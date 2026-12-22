@@ -1,0 +1,162 @@
+"""Home: how sessions read, what is put in front of the operator, and what is left out."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from src.actions.core import Actions
+from src.orchestrator.home import (
+    happened,
+    needs_you,
+    read_home,
+    read_jobs,
+    record_visit,
+    session_url,
+    sessions,
+)
+from src.orchestrator.trigger import HarnessListUnreadable
+
+NOW = datetime(2026, 12, 22, 12, tzinfo=UTC)
+_STATIC = Path(__file__).parent.parent / "src" / "ui" / "static"
+_NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(_NODE is None, reason="node not available in this environment")
+
+
+def _job(state: str, hours_ago: float = 0, **kw: Any) -> dict[str, Any]:
+    return {"state": state, "name": "[XX] ada", "cwd": "/w/tree",
+            "updatedAt": (NOW - timedelta(hours=hours_ago)).isoformat(), **kw}
+
+
+def _one(row: dict[str, Any] | None, job: dict[str, Any], listed: bool = True) -> dict[str, Any]:
+    rows = sessions(([{"id": "a", **row}] if row else []) if listed else None,
+                    {"a": job}, {}, NOW)
+    return rows[0]
+
+
+@pytest.mark.parametrize(("row", "job", "state", "line"), [
+    ({"status": "busy", "state": "working"}, _job("working", detail="running tests"),
+     "working", "running tests"),
+    # just given a message: the saved status still says blocked and holds that message
+    ({"status": "busy", "state": "working"}, _job("blocked", detail="fix the map"),
+     "working", "Answering: fix the map"),
+    ({"status": "busy"}, _job("blocked", detail="┌─ osiris mail · DM #1 ───\n│ from : jenny (x)"),
+     "working", "Reading mail from jenny"),
+    ({"status": "idle", "state": "blocked"}, _job("blocked", needs="pick a colour"),
+     "waiting", "pick a colour"),
+    ({"status": "idle", "state": "done"}, _job("done", output={"result": "shipped"}),
+     "finished", "shipped"),
+    (None, _job("done", output={"result": "shipped"}), "finished", "shipped"),
+    (None, _job("working", detail="was busy"), "stopped", "was busy"),
+])
+def test_a_session_reads_as_what_it_is(
+    row: dict[str, Any] | None, job: dict[str, Any], state: str, line: str,
+) -> None:
+    got = _one(row, job)
+    assert (got["state"], got["line"], got["name"], got["project"]) == (state, line, "Ada", "tree")
+
+
+def test_ended_sessions_leave_after_a_day_and_running_ones_never() -> None:
+    jobs = {"old": _job("done", 30), "new": _job("done", 2), "run": _job("working", 90)}
+    got = sessions([{"id": "run", "status": "busy"}], jobs, {"run": "osiris"}, NOW)
+    assert [(s["id"], s["project"]) for s in got] == [("run", "osiris"), ("new", "tree")]
+
+
+def test_an_unreadable_session_list_is_not_read_as_everyone_stopped() -> None:
+    assert _one(None, _job("working"), listed=False)["state"] == "working"
+    assert _one(None, _job("blocked"), listed=False)["state"] == "waiting"
+
+
+def test_session_page_link() -> None:
+    assert session_url({"bridgeSessionId": "cse_01Ab"}) == "https://claude.ai/code/session_01Ab"
+    assert session_url({}) is None
+
+
+def test_only_what_the_operator_can_move_needs_them() -> None:
+    def card(sender: str, days: float, n: int) -> dict[str, Any]:
+        return {"id": str(n), "from": sender, "from_project": "p", "body": f"**ask** {n}",
+                "when": (NOW - timedelta(days=days)).isoformat()}
+
+    rows = sessions([{"id": "w", "status": "idle", "state": "blocked"},
+                     {"id": "r", "status": "busy"}],
+                    {"w": _job("blocked"), "r": _job("working"), "s": _job("stopped", needs="key"),
+                     "q": _job("stopped")}, {}, NOW)
+    desk = {"needs_decision": [card("agent:x", 1, 1), card("system:prune", 1, 2),
+                               card("agent:x", 9, 3)],
+            "needs_hands": [card("cron:at_home", 1, 4)], "fyi": [card("agent:x", 0, 5)]}
+    items, older = needs_you(rows, desk, [{"unit": "u.service", "what": "Backup"}], NOW)
+    assert [(i["kind"], i.get("id")) for i in items] == [
+        ("session", None), ("session", None), ("request", "1"), ("request", "4"),
+        ("failure", None)]
+    assert older == 1 and items[2]["title"] == "ask 1"
+
+
+async def test_read_home_end_to_end(actions: Actions, tmp_path: Path) -> None:
+    now = datetime.now(UTC)
+    proj = await actions.create_or_find_object("SoftwareProject", "repo:here", "test")
+    commit = await actions.create_or_find_object("Commit", "commit:h1", "git")
+    await actions.create_link(commit, proj, "in_repo", "git", now, 0.9)
+    thread = await actions.create_or_find_object("Thread", "thread:h1", "test")
+    await actions.create_link(thread, proj, "in_repo", "test", now, 0.9)
+    await actions.assert_property(thread, "status", "resolved", "test", now, 0.9)
+    (tmp_path / "abc").mkdir()
+    (tmp_path / "abc" / "state.json").write_text(json.dumps({**_job("working"),
+                                                            "updatedAt": now.isoformat()}))
+    (tmp_path / "bad").mkdir()
+    (tmp_path / "bad" / "state.json").write_text("{half")
+    assert list(read_jobs(tmp_path)) == ["abc"]
+
+    async def none() -> list[dict[str, str]]:
+        return []
+
+    async def broken() -> list[dict[str, Any]]:
+        raise HarnessListUnreadable("no")
+
+    home = await read_home(actions.pool, list_sessions=broken, failures=none, jobs_root=tmp_path)
+    assert home["unsure"] is True and [s["id"] for s in home["sessions"]] == ["abc"]
+    assert home["happened"] == [{"project": "here", "commits": 1, "decisions": 0, "closed": 1}]
+    assert await happened(actions.pool, now + timedelta(hours=1)) == []
+
+
+def test_visits_are_noted_and_never_break_the_page(tmp_path: Path) -> None:
+    log = tmp_path / "d" / "visits.jsonl"
+    record_visit("home", log, NOW)
+    record_visit("browse", log, NOW)
+    assert [json.loads(x)["page"] for x in log.read_text().splitlines()] == ["home", "browse"]
+    record_visit("home", tmp_path)  # a directory: cannot be written, and must not raise
+
+
+def _js(expression: str) -> Any:
+    assert _NODE is not None
+    done = subprocess.run(
+        [_NODE, "-e", f"const h=require({json.dumps(str(_STATIC / 'home.js'))});"
+                      f"process.stdout.write(JSON.stringify({expression}))"],
+        capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(done.stdout)
+
+
+@needs_node
+def test_the_page_escapes_what_agents_write_and_says_when_nothing_is_wrong() -> None:
+    base = {"needs_you": [], "older_requests": 0, "unsure": False, "happened": [],
+            "since": NOW.isoformat(), "sessions": []}
+    quiet = _js(f"h.homeHtml({json.dumps(base)}, Date.now())")
+    assert "Nothing needs you" in quiet and "0 sessions running" in quiet
+    hostile = {**_one({"status": "busy"}, _job("working", detail="<img src=x onerror=1>")),
+               "name": '"><script>'}
+    page = _js(f"h.homeHtml({json.dumps({**base, 'sessions': [hostile]})}, Date.now())")
+    assert "<img" not in page and "<script>" not in page and "&lt;img" in page
+
+
+@needs_node
+def test_a_glance_away_does_not_empty_the_list_of_what_is_new() -> None:
+    minute = 60000
+    first = _js("h.homePeriod(null, 1e12)")
+    assert first == {"since": 1e12 - 86400000, "seen": 1e12}
+    soon = _js(f"h.homePeriod({{since: 5, seen: 1e12}}, 1e12 + {10 * minute})")
+    assert soon["since"] == 5
+    later = _js(f"h.homePeriod({{since: 5, seen: 1e12}}, 1e12 + {31 * minute})")
+    assert later["since"] == 1e12

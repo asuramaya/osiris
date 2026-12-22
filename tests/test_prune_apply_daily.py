@@ -281,3 +281,27 @@ def test_the_backlog_limit_is_a_registered_setting_defaulting_to_fifty() -> None
 
     assert spec_by_key("backup.wal_backlog_gb").default == 50
     assert Settings().osiris_wal_backlog_gb == 50
+
+
+def test_no_two_units_wait_for_each_other() -> None:
+    """systemd refuses to start units ordered in a circle, and the timer then stays failed."""
+    after: dict[str, set[str]] = {}
+    for unit in DEPLOY.glob("*.service"):
+        text = unit.read_text()
+        after.setdefault(unit.name, set()).update(
+            name for line in re.findall(r"^After=(.*)$", text, re.M) for name in line.split())
+        for line in re.findall(r"^Before=(.*)$", text, re.M):
+            for name in line.split():
+                after.setdefault(name, set()).add(unit.name)
+
+    def reaches(start: str) -> set[str]:
+        seen: set[str] = set()
+        todo = list(after.get(start, ()))
+        while todo:
+            name = todo.pop()
+            if name not in seen:
+                seen.add(name)
+                todo.extend(after.get(name, ()))
+        return seen
+
+    assert [name for name in sorted(after) if name in reaches(name)] == []

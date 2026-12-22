@@ -1,0 +1,243 @@
+"""Home: who is running, what is stopped until the operator acts, and what happened since they
+last looked. Read-only. Sessions come from Claude Code itself, which already reports each one as
+working, waiting or done, so no agent has to post its status anywhere."""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from collections import Counter
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import asyncpg
+
+JOBS = Path.home() / ".claude" / "jobs"
+VISITS = Path.home() / ".osiris" / "console-visits.jsonl"
+
+# How long an ended session stays on Home, and how long an agent's request does before it only
+# counts as an older one in the mailbox: a first screen of backlog hides the urgent item.
+ENDED_FOR = timedelta(hours=24)
+REQUEST_FOR = timedelta(days=3)
+LOOK_BACK = timedelta(days=7)
+
+_NAME_TAG = re.compile(r"^\[[^\]]*\]\s*")
+_MAIL = re.compile(r"┌─ osiris mail.*?from\s*:\s*([\w.-]+)", re.S)
+_ORDER = {"waiting": 0, "working": 1, "idle": 2, "finished": 3, "stopped": 4}
+
+ListSessions = Callable[[], Awaitable[list[dict[str, Any]]]]
+
+
+def read_jobs(root: Path = JOBS) -> dict[str, dict[str, Any]]:
+    """`{job id: its state file}`. A file being rewritten as we read is skipped this time."""
+    jobs: dict[str, dict[str, Any]] = {}
+    for path in root.glob("*/state.json"):
+        try:
+            state = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(state, dict):
+            jobs[path.parent.name] = state
+    return jobs
+
+
+def session_url(job: dict[str, Any]) -> str | None:
+    """The session's own page, from the id Claude Code records for remote control."""
+    bridge = str(job.get("bridgeSessionId") or "")
+    return f"https://claude.ai/code/session_{bridge[4:]}" if bridge.startswith("cse_") else None
+
+
+def _when(value: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _state_of(row: dict[str, Any] | None, job: dict[str, Any]) -> str:
+    if row is None:
+        return "finished" if job.get("state") == "done" else "stopped"
+    if row.get("status") == "busy":
+        return "working"
+    if row.get("status") == "waiting" or "blocked" in (row.get("state"), job.get("state")):
+        return "waiting"
+    return "finished" if "done" in (row.get("state"), job.get("state")) else "idle"
+
+
+def _line_of(state: str, job: dict[str, Any]) -> str:
+    """One line on what the session is doing, in its own words."""
+    result = job.get("output")
+    if state == "finished" and isinstance(result, dict) and result.get("result"):
+        return _short(result["result"])
+    needs = str(job.get("needs") or "")
+    if state in ("waiting", "stopped") and needs:
+        return _short(needs)
+    detail = str(job.get("detail") or "")
+    if mail := _MAIL.search(detail):
+        return f"Reading mail from {mail.group(1)}"
+    if detail in ("", "stopped"):
+        return ""
+    # a session that has just been given a message still shows that message as its status
+    return f"Answering: {_short(detail)}" if (state, job.get("state")) == (
+        "working", "blocked") else _short(detail)
+
+
+def _short(text: Any, limit: int = 160) -> str:
+    flat = re.sub(r"\s+", " ", re.sub(r"[*`#]+", "", str(text))).strip()
+    return flat if len(flat) <= limit else flat[:limit - 1].rsplit(" ", 1)[0] + "…"
+
+
+def sessions(
+    listed: list[dict[str, Any]] | None, jobs: dict[str, dict[str, Any]],
+    projects: dict[str, str], now: datetime,
+) -> list[dict[str, Any]]:
+    """Every running session, then those that ended lately. `listed` is Claude Code's own list
+    of running sessions, or None when it could not be read: the state files alone cannot tell a
+    running session from one that died, so each is then marked by its file and `unsure`."""
+    running = {str(r.get("id") or str(r.get("sessionId"))[:8]): r for r in listed or []}
+    out = []
+    for job_id in {*jobs, *running}:
+        row, job = running.get(job_id), jobs.get(job_id, {})
+        at = _when(job.get("updatedAt"))
+        if row is None:
+            if at is None or now - at > ENDED_FOR:
+                continue
+            state = _state_of(row, job) if listed is not None else {
+                "blocked": "waiting", "done": "finished", "stopped": "stopped"}.get(
+                str(job.get("state")), "working")
+        else:
+            state = _state_of(row, job)
+        name = str(job.get("name") or (row or {}).get("name") or job_id)
+        cwd = str(job.get("cwd") or (row or {}).get("cwd") or "")
+        out.append({
+            "id": job_id, "name": _NAME_TAG.sub("", name).capitalize(), "state": state,
+            "project": projects.get(job_id) or Path(cwd).name or "elsewhere",
+            "line": _line_of(state, job), "needs": bool(job.get("needs")),
+            "at": at.isoformat() if at else None,
+            "url": session_url(job), "command": f"claude attach {job_id}"})
+    return sorted(out, key=lambda s: (_ORDER[s["state"]], s["project"], s["name"]))
+
+
+def needs_you(
+    session_rows: list[dict[str, Any]], desk: dict[str, Any], failed: list[dict[str, str]],
+    now: datetime,
+) -> tuple[list[dict[str, Any]], int]:
+    """What only the operator can move, and how many older requests are left in the mailbox.
+    A stopped session, a live request, or a failure; never a notice, an idea or a backlog item."""
+    items: list[dict[str, Any]] = []
+    for s in session_rows:
+        if s["state"] == "waiting" or (s["state"] == "stopped" and s["needs"]):
+            items.append({"kind": "session", "label": "Waiting" if s["state"] == "waiting"
+                          else "Stopped", "title": f"{s['name']} needs your input"
+                          if s["state"] == "waiting" else f"{s['name']} stopped, needing you",
+                          "text": s["line"], "project": s["project"], "at": s["at"],
+                          "url": s["url"], "command": s["command"]})
+    older = 0
+    for band, label in (("needs_decision", "Decide"), ("needs_hands", "Hands")):
+        for card in desk.get(band, []):
+            # a scheduled job may ask for hands (keys, drives), but its reports are not requests
+            sender = str(card["from"])
+            if not sender.startswith("agent:") and sender != "cron:at_home":
+                continue
+            at = _when(card["when"])
+            if at is None or now - at > REQUEST_FOR:
+                older += 1
+                continue
+            items.append({"kind": "request", "label": label, "id": card["id"],
+                          "title": _short(card["body"], 140), "text": card["body"],
+                          "project": card["from_project"], "at": card["when"]})
+    items += [{"kind": "failure", "label": "Failed", "title": f["what"], "text": "",
+               "command": f"journalctl --user -u {f['unit']} -n 50", "project": None, "at": None}
+              for f in failed]
+    return items, older
+
+
+async def failed_units() -> list[dict[str, str]]:
+    """Osiris's own services and scheduled jobs whose last run failed."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "systemctl", "--user", "list-units", "osiris*", "--state=failed", "--output=json",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
+        rows = json.loads(out or b"[]")
+    except (OSError, ValueError, TimeoutError):
+        return []
+    failed = []
+    for r in rows:
+        what = re.split(r" [\u2014(]", str(r.get("description") or r["unit"]))[0]
+        # a failed timer is worse than a failed run: the job is no longer scheduled at all
+        failed.append({"unit": r["unit"], "what": f"{what}: no longer scheduled"
+                       if r["unit"].endswith(".timer") else f"{what}: last run failed"})
+    return failed
+
+
+async def happened(pool: asyncpg.Pool, since: datetime) -> list[dict[str, Any]]:
+    """Per project since `since`: commits, decisions and threads closed, busiest first."""
+    from src.orchestrator.filing import projects_of
+
+    kinds = {r["id"]: r["kind"] for r in await pool.fetch(
+        "SELECT id, lower(type) AS kind FROM objects "
+        "WHERE type IN ('Commit','Decision') AND created_at > $1 AND status='active' "
+        "UNION ALL SELECT DISTINCT a.object_id, 'closed' FROM current_assertions a "
+        "JOIN objects o ON o.id=a.object_id AND o.type='Thread' "
+        "WHERE a.name='status' AND a.value #>> '{}' = 'resolved' AND a.observed_at > $1",
+        since)}
+    filed = await projects_of(pool, list(kinds))
+    names = {r["id"]: str(r["canonical"]).removeprefix("repo:") for r in await pool.fetch(
+        "SELECT id, canonical FROM objects WHERE id = ANY($1::uuid[])", list(set(filed.values())))}
+    by: dict[str, Counter[str]] = {}
+    for oid, kind in kinds.items():
+        if (project := names.get(filed.get(oid))) is not None:
+            by.setdefault(project, Counter())[kind] += 1
+    return [{"project": p, "commits": c["commit"], "decisions": c["decision"],
+             "closed": c["closed"]}
+            for p, c in sorted(by.items(), key=lambda kv: (-kv[1].total(), kv[0]))]
+
+
+async def _job_projects(pool: asyncpg.Pool) -> dict[str, str]:
+    rows = await pool.fetch(
+        "SELECT job_dir, project FROM agent_mounts WHERE project IS NOT NULL "
+        "AND job_dir LIKE '%/.claude/jobs/%'")
+    return {Path(r["job_dir"]).name: str(r["project"]) for r in rows}
+
+
+async def read_home(
+    pool: asyncpg.Pool, *, since: datetime | None = None, now: datetime | None = None,
+    list_sessions: ListSessions | None = None,
+    failures: Callable[[], Awaitable[list[dict[str, str]]]] = failed_units,
+    jobs_root: Path = JOBS,
+) -> dict[str, Any]:
+    from src.orchestrator.mailbox import read_desk
+    from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
+
+    now = now or datetime.now(UTC)
+    since = max(since or now - timedelta(days=1), now - LOOK_BACK)
+
+    async def listing() -> list[dict[str, Any]] | None:
+        try:
+            return await (list_sessions or _claude_agents_json_strict)()
+        except HarnessListUnreadable:
+            return None
+
+    listed, jobs, projects, desk, failed, done = await asyncio.gather(
+        listing(), asyncio.to_thread(read_jobs, jobs_root), _job_projects(pool),
+        read_desk(pool), failures(), happened(pool, since))
+    rows = sessions(listed, jobs, projects, now)
+    items, older = needs_you(rows, desk, failed, now)
+    return {"sessions": rows, "unsure": listed is None, "needs_you": items,
+            "older_requests": older, "owed": desk.get("owed"),
+            "since": since.isoformat(), "happened": done, "now": now.isoformat()}
+
+
+def record_visit(surface: str, path: Path = VISITS, now: datetime | None = None) -> None:
+    """Note which page was opened, on this machine only: whether Home earns its place is decided
+    from this after two weeks. Losing a line is fine; failing the page is not."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as f:
+            f.write(json.dumps({"at": (now or datetime.now(UTC)).isoformat(timespec="seconds"),
+                                "page": surface}) + "\n")
+    except OSError:
+        return

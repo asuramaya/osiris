@@ -3,12 +3,14 @@
 # base backup. A pass writes the .verified marker beside the base backup, which is what lets
 # the retention plan remove anything older (scripts/osiris_prune_ladder.py): nothing is
 # pruned on the strength of a backup nobody has restored. DEPLOY-MANAGED
-# (scripts/install_prune_timers.sh); it runs after the Sunday base backup and the prune pass,
+# (scripts/install_prune_timers.sh); it runs after the Sunday base backup, before the prune pass,
 # and ends well before Monday's preflight.
 [Unit]
 Description=Osiris weekly point-in-time restore drill (marks the base backup verified)
 # Ordering only: a catch-up run after downtime starts behind these, never alongside them.
-After=osiris-base-backup.service osiris-prune-apply.service osiris-preflight.service
+# Not osiris-prune-apply: that one waits for this drill, and two units that each wait for the
+# other are refused by systemd, which then stops this timer for good.
+After=osiris-base-backup.service osiris-preflight.service
 
 [Service]
 Type=oneshot

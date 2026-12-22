@@ -2094,7 +2094,8 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
   background: var(--bg);
   display: none;
 }
-#stage.panel #cy { display: none; }
+/* hidden, not removed: the graph loads behind Home and needs its real size to do it */
+#stage.panel #cy { visibility: hidden; }
 #stage.panel #result { display: block; }
 
 #statusbar {
@@ -2430,3 +2431,53 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
 
 /* Appearance choice in Settings */
 .theme-choice { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+
+/* Home */
+.home { max-width: 960px; margin: 0 auto; font-size: 14px; line-height: 1.45; }
+.home section { margin: 8px 0 36px; }
+.home h2 { font-size: 20px; font-weight: 600; margin: 0 0 12px; color: var(--text-strong); }
+.home h3 { font-size: 13px; font-weight: 600; margin: 18px 0 4px; color: var(--muted); }
+.home-list { list-style: none; margin: 0; padding: 0; }
+.home-list > li { display: flex; align-items: baseline; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); }
+.home-need .home-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.home-tag { flex: 0 0 62px; font-weight: 600; color: var(--amber); }
+.home-need.failure .home-tag { color: var(--danger-text); }
+.home-title { color: var(--text-strong); }
+.home-where, .home-ago, .home-quiet { color: var(--muted); font-size: 13px; }
+.home-quiet { margin: 10px 0 0; }
+.home-quiet.warn { color: var(--amber); }
+.home-quiet a { color: var(--blue); }
+.home-body { white-space: pre-wrap; margin: 8px 0; padding: 10px 12px; background: var(--panel2); border-radius: 6px; font-size: 13px; }
+.home summary { cursor: pointer; }
+.home section > details { margin-top: 14px; }
+.home section > details > summary { color: var(--muted); font-size: 13px; }
+.home-dot { flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--faint); align-self: center; }
+.home-dot.working { background: var(--green); }
+.home-dot.waiting { background: var(--amber); }
+.home-dot.finished { background: var(--blue); }
+.home-name { flex: 0 0 130px; font-weight: 600; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-state { flex: 0 0 104px; color: var(--muted); }
+.home-state.waiting { color: var(--amber); }
+.home-line { flex: 1; min-width: 0; color: var(--text); }
+.home-session .home-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-ago { flex: 0 0 48px; text-align: right; white-space: nowrap; }
+.home-act { flex: none; font: inherit; font-size: 13px; color: var(--blue); background: none; border: 1px solid var(--border2); border-radius: 6px; padding: 3px 10px; cursor: pointer; text-decoration: none; }
+.home-act:hover, .home-act:focus-visible { border-color: var(--border-focus); background: var(--chip); }
+.home-count { margin-left: auto; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--amber); color: var(--bg); font-size: 11px; font-weight: 700; text-align: center; }
+.home-count[hidden] { display: none; }
+@media (max-width: 720px) {
+  .home-list > li { flex-wrap: wrap; gap: 4px 10px; }
+  .home-tag { flex-basis: 100%; }
+  .home-need .home-main { flex-basis: 100%; }
+  .home-session .home-name { flex: 0 1 auto; }
+  .home-session .home-state { flex: 1; }
+  .home-session .home-line { order: 5; flex-basis: calc(100% - 80px); white-space: normal; }
+  .home-act { min-height: 36px; display: inline-flex; align-items: center; }
+}
+/* nothing on Home is an object to inspect, so the inspector steps aside there */
+@media (min-width: 721px) {
+  #main.on-home { grid-template-columns: var(--lw, 230px) minmax(0, 1fr) 0; }
+  #main.on-home.lefthidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
+}
+#main.on-home #right, #main.on-home .grip.r { display: none; }
+#fleet-pulse { cursor: pointer; }

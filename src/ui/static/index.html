@@ -98,7 +98,7 @@
       </button>
       <div class="app-identity">
         <span class="app-brand">OSIRIS</span>
-        <span class="app-title" id="page-title">Browse</span>
+        <span class="app-title" id="page-title">Home</span>
       </div>
       <div class="bar-divider"></div>
       <div class="scope-pill-wrap" id="repo-pill-wrap">
@@ -148,7 +148,8 @@
       <div id="left-body" class="rail-body">
         <div class="railhead"><span>Console</span></div>
         <div class="pad core-lenses" id="nav-items">
-          <div class="lens-item sel" data-surface="browse" id="nav-browse" onclick="switchSurface('browse')"><span class="lens-icon">▤</span><span>Browse</span></div>
+          <div class="lens-item sel" data-surface="home" id="nav-home" onclick="switchSurface('home')"><span class="lens-icon">⌂</span><span>Home</span><span class="home-count" id="home-count" hidden></span></div>
+          <div class="lens-item" data-surface="browse" id="nav-browse" onclick="switchSurface('browse')"><span class="lens-icon">▤</span><span>Browse</span></div>
           <div class="lens-item" data-surface="mailbox" id="nav-mailbox" onclick="switchSurface('mailbox')"><span class="lens-icon">✉</span><span>Mailbox</span></div>
           <div class="lens-item" data-surface="pane" id="nav-pane" onclick="switchSurface('pane')"><span class="lens-icon">▶</span><span>Pane</span></div>
         </div>
@@ -187,9 +188,9 @@
     <aside id="right" class="rail"><div class="insp-empty" id="insp"><div style="font-weight:700;font-size:13px;letter-spacing:0.5px;text-transform:uppercase;color:var(--text);margin-bottom:8px">Provenance Inspector</div>Select any entity to inspect its evidence grade and relationships.</div></aside>
   </div>
   <footer id="statusbar">
-  <span class="status-label" id="status">Browse the graph.</span>
+  <span class="status-label" id="status"></span>
   <span class="spacer"></span>
-  <span class="fleet-pulse" id="fleet-pulse"></span>
+  <span class="fleet-pulse" id="fleet-pulse" onclick="switchSurface('home')" title="Open Home"></span>
   <span class="bar-divider-vert"></span>
   <span class="focused-badge" id="focused-badge" style="display:none" onclick="inspectOnly(FOCUS)"></span>
 </footer>
@@ -198,6 +199,7 @@
 <script src="/ui/osiris.js"></script>
 <script src="/ui/console.js"></script>
 <script src="/ui/athome.js"></script>
+<script src="/ui/home.js"></script>
 <script src="/ui/timemachine.js"></script>
 <script type="module">
   // Mounts the three.js renderer into #cy in place of the old cytoscape whole-graph/
