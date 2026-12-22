@@ -112,6 +112,22 @@ export function buildPathAdjacency(edges) {
   }
   return { outAdj, inAdj };
 }
+// ---- the period in view -----------------------------------------------------------------
+// The graph opens on what is new since the reader last looked. A look lasts until half an hour
+// passes without the graph being open, so a reload or a quick return keeps the same period
+// instead of declaring everything already seen. Times are epoch seconds.
+const LOOK_GAP_SECONDS = 1800;
+export function continueLook(saved, now) {
+  if (!saved || !(saved.at > 0)) return { since: null, at: now }; // first visit: nothing to compare
+  return { since: now - saved.at > LOOK_GAP_SECONDS ? saved.at : saved.since, at: now };
+}
+export function periodStart(period, look, now) {
+  if (period === "all") return null;
+  if (period === "week") return now - 7 * 86400;
+  if (period === "last" && look.since) return look.since;
+  return new Date(now * 1000).setHours(0, 0, 0, 0) / 1000; // today
+}
+
 // ---- live changes ----------------------------------------------------------------------
 // One /graph/stream/deltas message is a LIST of {op, id}. Returns the ids it names, or null
 // for a message that is not one.
@@ -1096,6 +1112,8 @@ export async function initSpace(container) {
     for (const e of highDegreeBadgeEntries) {
       const nd = idById.get(e.id);
       if (!nd) continue;
+      e.div.hidden = !nodeVisible(nd); // a total belongs to its object: neither shows alone
+      if (e.div.hidden) continue;
       _screenV.set(nd.x || 0, nd.y || 0, 0).project(camera);
       e.div.style.left = `${(_screenV.x * 0.5 + 0.5) * wrap.clientWidth}px`;
       e.div.style.top = `${(-_screenV.y * 0.5 + 0.5) * wrap.clientHeight}px`;
@@ -1329,6 +1347,7 @@ export async function initSpace(container) {
       // stable hash-to-hue keeps a given edge type the same colour across reloads without
       // inventing new server state.
       ec.set(colorForEdgeType(e.type));
+      if (outsidePeriod(na) && outsidePeriod(nb)) ec.multiplyScalar(PERIOD_DIM);
       const ax = na.x || 0, ay = na.y || 0, bx = nb.x || 0, by = nb.y || 0;
       positions[vi] = ax; positions[vi + 1] = ay; positions[vi + 2] = -0.1;
       otherPositions[vi] = bx; otherPositions[vi + 1] = by; otherPositions[vi + 2] = -0.1;
@@ -1516,8 +1535,72 @@ export async function initSpace(container) {
   // Reachable-but-not-focused nodes stay visible at their normal type colour (still legible
   // as part of the path); the focused node alone gets the accent colour. A type hidden via
   // the header/legend filter (hiddenNodeTypes) is invisible regardless of focus state.
+  // THE PERIOD: what is new in the chosen period keeps its colour and the rest of the map stays
+  // where it is, dimmed. A focus is its own question, so nothing is dimmed inside one.
+  // Drawing is additive and tens of thousands of objects overlap, so a dim that looks right on
+  // one dot still sums to a glare. New objects also get a minimum size: most are the smallest
+  // dots there are, having had no time to gather relationships.
+  const PERIOD_DIM = 0.03, PERIOD_MIN_PX = 5;
+  const LOOK_KEY = "osiris.graph.look";
+  const nowSeconds = () => Date.now() / 1000;
+  const look = continueLook((() => {
+    try { return JSON.parse(localStorage.getItem(LOOK_KEY)); } catch { return null; }
+  })(), nowSeconds());
+  function saveLook() {
+    look.at = nowSeconds();
+    try { localStorage.setItem(LOOK_KEY, JSON.stringify(look)); } catch { /* private window */ }
+  }
+  saveLook();
+  setInterval(() => { if (running) saveLook(); }, 60000);
+  let period = look.since ? "last" : "today";
+  let periodSince = periodStart(period, look, nowSeconds());
+  function outsidePeriod(nd) {
+    return !pathFocusId && periodSince != null && !(nd.createdAt > periodSince);
+  }
+  const periodBar = document.createElement("div");
+  periodBar.className = "graph-period";
+  periodBar.style.cssText = "position:absolute;left:14px;bottom:68px;z-index:10;display:flex;" +
+    "gap:6px;align-items:center;font-size:12px;color:var(--muted);background:var(--panel);" +
+    "border:1px solid var(--border2);border-radius:9px;padding:4px 10px 4px 4px";
+  const periodButtons = new Map();
+  for (const [key, text] of [["last", "Since you last looked"], ["today", "Today"],
+    ["week", "This week"], ["all", "Everything"]]) {
+    if (key === "last" && !look.since) continue;
+    const btn = document.createElement("button");
+    btn.className = "iconbtn";
+    btn.textContent = text;
+    if (key === "last") btn.title = new Date(look.since * 1000).toLocaleString();
+    btn.addEventListener("click", () => setPeriod(key));
+    periodButtons.set(key, btn);
+    periodBar.appendChild(btn);
+  }
+  const periodCount = document.createElement("span");
+  periodBar.appendChild(periodCount);
+  wrap.parentElement.appendChild(periodBar);
+  function setPeriod(key) {
+    period = key;
+    periodSince = periodStart(key, look, nowSeconds());
+    applyDim();
+    buildEdgeLines(idToNode, edges);
+    scheduleLabelPick();
+  }
+  function updatePeriodBar() {
+    periodBar.style.display = pathFocusId || !idToNode.length ? "none" : "flex";
+    for (const [key, btn] of periodButtons) {
+      btn.setAttribute("aria-pressed", String(key === period));
+      btn.style.borderColor = key === period ? "var(--accent)" : "";
+      btn.style.color = key === period ? "var(--text)" : "";
+    }
+    if (periodSince == null) { periodCount.textContent = ""; return; }
+    let fresh = 0;
+    for (const nd of idToNode) if (nd.createdAt > periodSince) fresh++;
+    periodCount.textContent = fresh
+      ? `${fresh.toLocaleString()} new of ${idToNode.length.toLocaleString()}` : "nothing new";
+  }
+
   function applyDim() {
     if (!mesh) return;
+    updatePeriodBar();
     const color = new THREE.Color();
     const focused = !!pathFocusId;
     for (let i = 0; i < idToNode.length; i++) {
@@ -1527,9 +1610,12 @@ export async function initSpace(container) {
         !revealedStubIds.has(nd.id);
       const focusHidden = focused && nd.id !== pathFocusId && !pathReachable.has(nd.id);
       visibleAttr.setX(i, (typeHidden || projectHidden || focusHidden) ? 0 : 1);
+      if (!focused && periodSince != null && nd.radiusPx < PERIOD_MIN_PX &&
+          visibleAttr.getX(i) && !outsidePeriod(nd)) visibleAttr.setX(i, PERIOD_MIN_PX / nd.radiusPx);
       color.set(typeColors.get(nd.type) || "#6e7681");
       if (focused && nd.id === pathFocusId) color.set("#58a6ff");
       else if (!focused && nd.id === selectedId) color.set("#58a6ff");
+      else if (outsidePeriod(nd)) color.multiplyScalar(PERIOD_DIM);
       mesh.instanceColor.setXYZ(i, color.r, color.g, color.b);
     }
     mesh.instanceColor.needsUpdate = true;
@@ -2031,7 +2117,7 @@ export async function initSpace(container) {
       div.className = "lod-glyph-label ego-drill-label";
       div.style.cursor = "pointer";
       div.textContent = entry.kind === "more"
-        ? `+${entry.count} more ${entry.type} (${entry.direction})`
+        ? `more, ${groupLabel(entry.type, entry.direction, entry.count)}`
         : groupLabel(entry.type, entry.direction, entry.count);
       div.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -2160,6 +2246,7 @@ export async function initSpace(container) {
   // never resets egoGroupExpandedKey/egoGroupPageCount itself (the caller, focusObject or a
   // click handler, decides that), the exact bug an earlier clearDrillState hit if this had
   // reset unconditionally instead.
+  const EGO_GROUP_MIN_RING = 160; // world units; the closest fit is 400 across
   function renderFocusEgoGroups(id, hopsUp, hopsDown) {
     const center = idById.get(id);
     if (!center) return;
@@ -2182,6 +2269,23 @@ export async function initSpace(container) {
       if (!nd || nd.x == null || nd.y == null) continue;
       minX = Math.min(minX, nd.x); maxX = Math.max(maxX, nd.x);
       minY = Math.min(minY, nd.y); maxY = Math.max(maxY, nd.y);
+    }
+    // The folded counts are placed before the members are arranged, at whole-graph distance,
+    // which left the members a speck between them. Draw them in to just outside the members,
+    // then frame both: a count framed out of view cannot be opened.
+    let reach = 0;
+    for (const rid of pathReachable) {
+      const nd = idById.get(rid);
+      if (nd) reach = Math.max(reach, Math.hypot(nd.x - center.x, nd.y - center.y));
+    }
+    for (const g of [...egoGroupEntries, ...egoContainerAnchorEntries]) {
+      const dx = g.x - center.x, dy = g.y - center.y;
+      const pull = Math.min(1, Math.max(reach * 1.25, EGO_GROUP_MIN_RING) / (Math.hypot(dx, dy) || 1));
+      g.x = center.x + dx * pull; g.y = center.y + dy * pull;
+    }
+    for (const g of [...egoGroupEntries, ...egoContainerAnchorEntries]) {
+      minX = Math.min(minX, g.x); maxX = Math.max(maxX, g.x);
+      minY = Math.min(minY, g.y); maxY = Math.max(maxY, g.y);
     }
     if (Number.isFinite(minX)) {
       camera.position.x = (minX + maxX) / 2;
@@ -2401,6 +2505,7 @@ export async function initSpace(container) {
     restoreEgoLayout();
     if (restored) syncMovedInstancePositions(restored);
     disposeProjectAnchors(); // a drill replaces the normal focus view entirely
+    clearEgoGroupState(); // including the previous focus's folded counts
     // THE DRILL EXPANSION FIX: clearDrillState() used to run unconditionally on every call
     // here, wiping drillExpandedType/drillPageCount the same turn a type/"more" click had
     // just set them (buildDrillDivs' own click handler sets one then calls straight back
@@ -3536,12 +3641,15 @@ export async function initSpace(container) {
     const minX = camera.position.x - halfW, maxX = camera.position.x + halfW;
     const minY = camera.position.y - halfH, maxY = camera.position.y + halfH;
     const inView = (nd) => nd.x >= minX && nd.x <= maxX && nd.y >= minY && nd.y <= maxY;
-    const pool = idToNode.filter((nd) => nodeVisible(nd) && inView(nd));
-    const projectPool = projectLabelCandidates.filter(inView);
+    // names go to what is lit; a dimmed object is named on hover
+    const pool = idToNode.filter((nd) => nodeVisible(nd) && inView(nd) &&
+      (nd.id === selectedId || !outsidePeriod(nd)));
+    // a focus rearranges its own objects, so whole-graph region names would sit over nothing
+    const projectPool = pathFocusId ? [] : projectLabelCandidates.filter(inView);
     // community labels only ever compete for a slot once communities are actually visible
     // (mid zoom); below that they'd just be noise nobody asked for yet, the exact same
     // reasoning the fill/ribbon gates above already use.
-    const communityPool = communityRegionsVisible ? communityLabelCandidates.filter(inView) : [];
+    const communityPool = communityRegionsVisible && !pathFocusId ? communityLabelCandidates.filter(inView) : [];
     // THE FOCUS LABEL POOL FIX: a plain top-N-by-degree sort ignores the focus entirely; a
     // real focus's own reachable set is mostly low-natural-degree nodes (Message, chain
     // members), so the pool filled with whatever happened to have the highest degree
@@ -3557,7 +3665,7 @@ export async function initSpace(container) {
     // won a slot against ordinary high-degree nodes in the same view). A project/community
     // pseudo-node now sits in its own tier, between lit and ordinary; ranked by its own
     // size within that tier, never competing against unrelated object degree.
-    const tier = (nd) => (isLit(nd) ? 2 : (nd.__isProjectFill || nd.__isCommunity) ? 1 : 0);
+    const tier = (nd) => (nd.id === pathFocusId ? 3 : isLit(nd) ? 2 : (nd.__isProjectFill || nd.__isCommunity) ? 1 : 0);
     labeledNodes = pool.concat(projectPool, communityPool)
       .sort((a, b) => tier(b) - tier(a) || (b.degree || 0) - (a.degree || 0))
       .slice(0, N_LABELS);
@@ -3598,6 +3706,7 @@ export async function initSpace(container) {
   // of overlapping strings into an unreadable wall of text. _placed/overlapsPlaced
   // themselves are declared much earlier in this function now; see that declaration's own
   // comment for why.
+  const LABEL_ROW_STEPS = [2, -1, 3, -2, 4, -3, 5, -4, 6, -5]; // +1 would cover the dot itself
   function positionLabels() {
     _placed.length = 0;
     // THE LAST RENDERER: object titles show at every zoom now, no tier gate; the same
@@ -3607,7 +3716,7 @@ export async function initSpace(container) {
       if (!div) continue;
       _screenV.set(nd.x || 0, nd.y || 0, 0).project(camera);
       const x = (_screenV.x * 0.5 + 0.5) * wrap.clientWidth;
-      const y = (-_screenV.y * 0.5 + 0.5) * wrap.clientHeight;
+      let y = (-_screenV.y * 0.5 + 0.5) * wrap.clientHeight;
       const w = labelWidths.get(nd) || LABEL_W;
       // a project (or community) pseudo-node is never focus-reachable and never the
       // succession-chain declutter's own concern; it just competes for a slot and yields to
@@ -3639,6 +3748,14 @@ export async function initSpace(container) {
       // because pickLabels' own isLit-first sort already places it first into an empty
       // _placed.
       const alwaysShown = lit && !storylineActive;
+      // a lit label is always shown, but never on top of another: it steps to the nearest free
+      // row above or below its object. With no row free it hides like any other: hovering the
+      // object still names it, and a label nobody can read names nothing
+      if (alwaysShown && !chainDeclutters && overlapsPlaced(x, y, w)) {
+        const free = LABEL_ROW_STEPS.find((k) => !overlapsPlaced(x, y + k * LABEL_H, w));
+        if (free) y += free * LABEL_H;
+        else { div.hidden = true; continue; }
+      }
       // lit/focused labels always win their spot (never declutter the thing you asked to
       // see) UNLESS this chain rule (or being in a storyline) says otherwise; ordinary
       // labels yield to anything already placed.
@@ -3650,7 +3767,9 @@ export async function initSpace(container) {
       // merely-lit one, never just bold-and-bright; pinned is already true for it via `lit`
       // above, this is the "larger" half of the same ask.
       div.className = "lbl" + (lit ? " lit" : "") + (nd.id === pathFocusId ? " focus-label" : "");
-      _placed.push([x - w / 2, y - LABEL_H, x + w / 2, y]);
+      // the focus label is set larger than the text its width was measured in
+      const grow = nd.id === pathFocusId ? 1.4 : 1;
+      _placed.push([x - (w * grow) / 2, y - LABEL_H * grow, x + (w * grow) / 2, y]);
     }
     positionFocusRing();
     positionHighDegreeBadges();
@@ -3685,7 +3804,8 @@ export async function initSpace(container) {
   markDirty();
 
   const api = {
-    focusObject, clearFocus, inspect, pause, resume, goBack, setHiddenTypes,
+    focusObject, clearFocus, inspect, pause, resume, goBack, setHiddenTypes, setPeriod,
+    get period() { return { key: period, since: periodSince }; },
     setHiddenProjects,
     get idToNode() { return idToNode; },
     get edges() { return edges; },

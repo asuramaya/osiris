@@ -226,7 +226,7 @@ def test_storyline_nodes_never_get_the_lit_always_wins_declutter_bypass() -> Non
     # ordinary ego-focus "lit always wins its spot" guarantee, unchanged, would disable
     # declutter almost entirely (measured live: 780 overlap pairs). A storyline node
     # never gets that bypass; it declutters like an ordinary label.
-    body = _SPACE_JS.split("function positionLabels()", 1)[1][:4000]
+    body = _SPACE_JS.split("function positionLabels()", 1)[1].split("\n  }\n", 1)[0]
     assert "const alwaysShown = lit && !storylineActive;" in body
     assert "if ((!alwaysShown || chainDeclutters) && overlapsPlaced(x, y, w))" in body
 

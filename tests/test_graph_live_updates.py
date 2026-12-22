@@ -263,3 +263,58 @@ const { outAdj, inAdj } = buildPathAdjacency([
 process.stdout.write(JSON.stringify([[...walkPath(outAdj, inAdj, 'd', 9)],
   groupLabel('possible_upstream', 'out', 24), groupLabel('cites', 'in', 2)]));""")
     assert got == [["d", "old"], "read before writing this: 24", "cites (in) 2"]
+
+
+# source checks for what only a browser can show; seen there on 2026-12-22
+
+_SPACE_JS = (_STATIC / "space.js").read_text()
+
+
+def test_folded_counts_are_framed_and_cleared_with_their_focus() -> None:
+    body = _SPACE_JS.split("function renderFocusEgoGroups(", 1)[1][:3200]
+    framed = body.index("for (const g of [...egoGroupEntries, ...egoContainerAnchorEntries])")
+    assert framed < body.index("camera.position.x = (minX + maxX) / 2;")
+    drill = _SPACE_JS.split("async function renderContainerDrill(", 1)[1][:700]
+    assert "clearEgoGroupState();" in drill
+
+
+def test_whole_graph_names_and_totals_stay_out_of_a_focus() -> None:
+    assert "const projectPool = pathFocusId ? [] : " in _SPACE_JS
+    assert "e.div.hidden = !nodeVisible(nd);" in _SPACE_JS
+
+
+# --- the opening view: what is new since the reader last looked -----------------------------
+
+
+@needs_node
+def test_a_look_survives_a_reload_and_ends_after_half_an_hour_away() -> None:
+    got = _node("""
+import { continueLook as c, periodStart as p } from './space.js';
+const now = 1_800_000_000;
+process.stdout.write(JSON.stringify([
+  c(null, now).since,                                  // first visit
+  c({ since: now - 9000, at: now - 60 }, now).since,   // reloaded a minute later
+  c({ since: now - 9000, at: now - 3600 }, now).since, // came back after an hour
+  p('all', {}, now), p('week', {}, now), p('last', { since: 5 }, now),
+  p('last', { since: null }, now) === p('today', {}, now)]));""")
+    now = 1_800_000_000
+    assert got == [None, now - 9000, now - 3600, None, now - 7 * 86400, 5, True]
+
+
+def test_a_period_dims_the_rest_of_the_map_and_never_hides_it() -> None:
+    dim = _SPACE_JS.split("function applyDim()", 1)[1].split("\n  }\n", 1)[0]
+    assert "else if (outsidePeriod(nd)) color.multiplyScalar(PERIOD_DIM);" in dim
+    visible = _SPACE_JS.split("function nodeVisible(nd)", 1)[1].split("\n  }\n", 1)[0]
+    assert "outsidePeriod" not in visible
+
+
+async def test_an_object_filed_under_two_projects_is_drawn_once(actions: Actions) -> None:
+    a = await _thread(actions, "live-two-homes")
+    for name in ("one", "two"):
+        await actions.create_or_find_object("SoftwareProject", f"repo:live-{name}", "test")
+        await actions.assert_property(
+            a, "project", f"live-{name}", f"test-{name}", datetime.now(UTC), 0.9)
+    await layout_batch(actions, limit=1000)
+    snap = decode_snapshot(await fetch_snapshot(actions.pool))
+    assert snap["object_ids"].count(str(a)) == 1
+    assert len(snap["object_ids"]) == len(snap["x"]) == len(snap["type_code"])

@@ -160,20 +160,20 @@ def test_edges_are_no_longer_bundled_or_density_scaled() -> None:
 # --- rule 3: top-N-by-degree labels inside the current viewport, every zoom, no tiers ------
 
 def test_labels_are_top_n_by_degree_within_the_viewport_no_tier_gating() -> None:
-    body = _SPACE_JS.split("function pickLabels()", 1)[1][:2500]
+    body = _SPACE_JS.split("function pickLabels()", 1)[1].split("\n  }\n", 1)[0]
     # THE DRAWING TIP factored the viewport bounds check into a shared `inView`
     # predicate (project labels reuse it too) -- the underlying rule is unchanged: a node
     # must be nodeVisible AND genuinely on screen to be a label candidate.
     assert "const inView = (nd) => nd.x >= minX && nd.x <= maxX && nd.y >= minY && " \
         "nd.y <= maxY;" in body
-    assert "const pool = idToNode.filter((nd) => nodeVisible(nd) && inView(nd));" in body
+    assert "const pool = idToNode.filter((nd) => nodeVisible(nd) && inView(nd) &&" in body
     assert "(b.degree || 0) - (a.degree || 0)" in body
     assert "N_LABELS" in body
     assert "const N_LABELS = 40;" in _SPACE_JS
 
 
 def test_position_labels_has_no_tier_branch_left() -> None:
-    body = _SPACE_JS.split("function positionLabels()", 1)[1][:4000]
+    body = _SPACE_JS.split("function positionLabels()", 1)[1].split("\n  }\n", 1)[0]
     # no more tier GATE -- the loop over labeledNodes runs unconditionally, no branch on any
     # zoom tier (a lingering explanatory comment mentioning "tier" in prose is fine; a real
     # tier conditional, e.g. `if (tier ===`, is not).

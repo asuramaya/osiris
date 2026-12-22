@@ -733,9 +733,11 @@ async def fetch_snapshot(pool: asyncpg.Pool) -> bytes:
     project_membership: dict[uuid.UUID, uuid.UUID] = {}
     project_uuid_to_code: dict[uuid.UUID, int] = {}
 
-    for i, r in enumerate(rows):
+    for r in rows:
         oid = r["id"]
-        id_index[oid] = i
+        if oid in id_index:
+            continue  # filed under two projects: one object is still one dot
+        id_index[oid] = len(object_ids)
         object_ids.append(str(oid))
         xs.append(float(r["x"] or 0.0))
         ys.append(float(r["y"] or 0.0))

@@ -109,7 +109,7 @@ def test_project_label_candidate_carries_its_own_canonical_for_hover() -> None:
 
 
 def test_project_label_div_gets_the_canonical_as_its_title() -> None:
-    body = _SPACE_JS.split("function pickLabels()", 1)[1][:3600]
+    body = _SPACE_JS.split("function pickLabels()", 1)[1].split("\n  }\n", 1)[0]
     assert 'if (nd.__isProjectFill) div.title = nd.canonical || "";' in body
 
 

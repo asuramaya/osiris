@@ -150,8 +150,8 @@ def test_edge_accounting_adds_a_community_ribbon_bucket_gated_on_visibility() ->
 # --- labels: share the SAME N_LABELS pool and real-width declutter, gated on visibility ---
 
 def test_community_labels_only_compete_for_a_slot_once_communities_are_visible() -> None:
-    body = _SPACE_JS.split("function pickLabels()", 1)[1][:2500]
-    assert "const communityPool = communityRegionsVisible ? " \
+    body = _SPACE_JS.split("function pickLabels()", 1)[1].split("\n  }\n", 1)[0]
+    assert "const communityPool = communityRegionsVisible && !pathFocusId ? " \
         "communityLabelCandidates.filter(inView) : [];" in body
     assert "labeledNodes = pool.concat(projectPool, communityPool)" in body
 
@@ -163,20 +163,20 @@ def test_pseudo_nodes_get_their_own_priority_tier_never_crowded_out_by_object_de
     # degree-only sort silently crowded EVERY community label out (0 ever won a slot
     # against ordinary high-degree nodes sharing the same view). Measured live: 0 visible
     # community labels at a real osiris mid-zoom before this fix, non-zero after.
-    body = _SPACE_JS.split("function pickLabels()", 1)[1][:2500]
-    assert "const tier = (nd) => (isLit(nd) ? 2 : " \
+    body = _SPACE_JS.split("function pickLabels()", 1)[1].split("\n  }\n", 1)[0]
+    assert "const tier = (nd) => (nd.id === pathFocusId ? 3 : isLit(nd) ? 2 : " \
         "(nd.__isProjectFill || nd.__isCommunity) ? 1 : 0);" in body
 
 
 def test_community_pseudo_nodes_get_their_own_css_class_and_text() -> None:
-    body = _SPACE_JS.split("function pickLabels()", 1)[1][:3400]
+    body = _SPACE_JS.split("function pickLabels()", 1)[1].split("\n  }\n", 1)[0]
     assert 'div.className = nd.__isProjectFill ? "lbl project-label"\n' \
         '        : nd.__isCommunity ? "lbl community-label" : "lbl";' in body
     assert "div.textContent = (nd.__isProjectFill || nd.__isCommunity)" in body
 
 
 def test_community_pseudo_nodes_declutter_like_project_ones_never_lit() -> None:
-    body = _SPACE_JS.split("function positionLabels()", 1)[1][:1500]
+    body = _SPACE_JS.split("function positionLabels()", 1)[1].split("\n  }\n", 1)[0]
     assert "if (nd.__isProjectFill || nd.__isCommunity) {" in body
 
 
