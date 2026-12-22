@@ -8080,6 +8080,26 @@ async def test_bind_before_spawn_trusts_tenure_over_the_handle_assertions_author
     assert row["canonical"] == heir
 
 
+async def test_a_seat_that_changed_hands_continues_with_the_line_that_holds_it_now(
+    actions: Actions,
+) -> None:
+    """Live: a seat held for 24 generations by its present line was still launched as the next
+    generation of the line before it, which had ended weeks earlier but had held it for 30."""
+    from src.orchestrator.agents import mint_heir
+    seat_id = (await ensure_seat(actions, house="alfred", handle="Changed",
+                                 source="agent:0c1d1111"))["seat_id"]
+    for line, generations in (("agent:0c1d1111", 4), ("agent:4e3a2222", 2)):
+        who = line
+        await actions.create_or_find_object("Agent", who, "test")
+        await bind_holder(actions, seat_id=seat_id, agent_id=who)
+        for _ in range(generations - 1):
+            oid = await actions.create_or_find_object("Agent", who, "test")
+            who, _ = await mint_heir(actions, who, oid, because="test", succession=None)
+            await bind_holder(actions, seat_id=seat_id, agent_id=who)
+    assert who == "agent:4e3a2222-ii"
+    assert await trigger_module._seat_lineage_ancestor(actions.pool, seat_id) == who
+
+
 async def test_bind_before_spawn_a_single_stale_edge_is_not_tenure(actions: Actions) -> None:
     """The tenure guard survives: ONE holds edge from an unrelated agent is not tenure, so
     the handle-source lineage still wins there (the test above this file already pins)."""

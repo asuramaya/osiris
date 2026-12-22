@@ -2414,11 +2414,9 @@ async def _report_half_healed_phantom(
     owner/status were all identical every 15 minutes for the live specimen this was
     measured from (1,119 identical rows on one Thread). Only a genuinely new sighting (no
     Thread canon exists yet) calls open_thread at all now; every repeat sweep of an
-    already-open or already-resolved Thread annotates instead, same no-write outcome,
-    still records "still present"."""
-    logger.warning(
-        "half-healed phantom detected: %s (ancestor %s's succeeded_by never restored)",
-        phantom, grandancestor)
+    already-open Thread writes nothing, and an already-resolved one is annotated once per
+    resolve. Repeating that note every sweep left seven Threads with about 6,900 identical
+    notes each, and as many log lines."""
     from src.orchestrator.capture import _thread_canon, annotate_thread, open_thread
 
     summary = (
@@ -2432,6 +2430,12 @@ async def _report_half_healed_phantom(
         "ON a.object_id=o.id WHERE o.canonical=$1 AND o.type='Thread' AND a.name='status' "
         "ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1", canon)
     if current_status == "resolved":
+        if await actions.pool.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM objects o JOIN assertions n ON n.object_id=o.id "
+                "WHERE o.canonical=$1 AND n.source_id=$2 AND n.name LIKE 'note:%' "
+                "AND n.observed_at > (SELECT max(s.observed_at) FROM assertions s "
+                "  WHERE s.object_id=o.id AND s.name='status'))", canon, _HALF_HEAL_SRC):
+            return
         await annotate_thread(
             actions, canon,
             f"still present at {datetime.now(UTC).isoformat()}: {grandancestor}'s "
@@ -2440,15 +2444,10 @@ async def _report_half_healed_phantom(
             source=_HALF_HEAL_SRC)
         return
     if current_status is not None:
-        # already open from an earlier sweep, nothing has changed, annotate rather than
-        # reassert kind/summary/owner/status identically on every 15-minute tick
-        await annotate_thread(
-            actions, canon,
-            f"still present at {datetime.now(UTC).isoformat()}: {grandancestor}'s "
-            f"succeeded_by remains unwound past {phantom}. Already open from an earlier "
-            "sweep.",
-            source=_HALF_HEAL_SRC)
-        return
+        return  # already open from an earlier sweep: nothing has changed, nothing to say
+    logger.warning(
+        "half-healed phantom detected: %s (ancestor %s's succeeded_by never restored)",
+        phantom, grandancestor)
     await open_thread(actions, summary, kind="obligation", owner="operator",
                       source=_HALF_HEAL_SRC)
 
@@ -4485,9 +4484,12 @@ async def seat_bearings(pool: asyncpg.Pool, agent_id: str) -> dict[str, Any]:
     # independently), the exact bypass orient() shipped through. An unseated agent has no
     # seat to walk, so the raw stamp remains its only signal; that branch is unchanged.
     house = bound["house"] if bound and bound.get("house") else (seat["house"] if seat else None)
-    if seat and seat["handle"]:
-        gen = int(seat["gen"]) if seat["gen"] else None
-        return {"seat": seat_label(agent_id, seat["handle"], gen), "house": house,
+    # The name it claimed for itself, else the name of the seat it holds: a holder that never
+    # claimed one was told it was anonymous, with its own seat listed as standing empty.
+    handle = (seat["handle"] if seat else None) or (bound["handle"] if bound else None)
+    if handle:
+        gen = int(seat["gen"]) if seat and seat["gen"] else None
+        return {"seat": seat_label(agent_id, handle, gen), "house": house,
                 **binding}
 
     if not house:
@@ -4502,7 +4504,8 @@ async def seat_bearings(pool: asyncpg.Pool, agent_id: str) -> dict[str, Any]:
         "  WHERE a.object_id=o.id AND a.name='project' "
         "  ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1), '') = $1", house)]
     vacant = []
-    for n in (x for x in names if x):
+    # one entry per name: spelling a seat in another letter case is no second seat
+    for n in {x.lower(): x for x in sorted((x for x in names if x), reverse=True)}.values():
         holders = await seat_holders(pool, house, n)
         live = await pool.fetchval(
             "SELECT count(*) FROM agent_mounts WHERE agent_id = ANY($1::text[]) "

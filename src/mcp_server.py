@@ -6288,9 +6288,9 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
         # is already committed, the sweep will retry, and the result says so honestly.
         if not res["dedup"]:
             try:
-                from src.orchestrator.trigger import dispatch_dm
-                out["dispatch"] = await dispatch_dm(
-                    pool, addressee=res["to_agent"], msg_id=res["id"], sender=actor)
+                from src.orchestrator.trigger import answer_within, dispatch_dm
+                out["dispatch"] = await answer_within(dispatch_dm(
+                    pool, addressee=res["to_agent"], msg_id=res["id"], sender=actor))
             except Exception as exc:  # noqa: BLE001, the send already committed; confess
                 out["dispatch"] = {"mode": "deferred",
                                    "detail": f"immediate dispatch failed ({exc}), the "
@@ -6321,9 +6321,9 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
         # result says so honestly.
         if not res["dedup"]:
             try:
-                from src.orchestrator.trigger import dispatch_broadcast
-                out["dispatch"] = await dispatch_broadcast(
-                    pool, project=dest, msg_id=res["id"], sender=actor)
+                from src.orchestrator.trigger import answer_within, dispatch_broadcast
+                out["dispatch"] = await answer_within(dispatch_broadcast(
+                    pool, project=dest, msg_id=res["id"], sender=actor))
             except Exception as exc:  # noqa: BLE001, the send already committed; confess
                 out["dispatch"] = {"mode": "deferred",
                                    "detail": f"immediate dispatch failed ({exc}), the "

@@ -90,9 +90,9 @@ async def test_record_decision_renders_in_the_decision_log(actions: Actions) -> 
     rows = next(iter(res["items"].values()))
     row = next(r for r in rows if r["decision"] == "We event-source merges")
     assert row["kind"] == "ruling"
-    # a session decision has no decided_in commit → the log's "in"/"when" columns are empty,
-    # gracefully (the whole point of linking in_repo, not decided_in).
-    assert row["in"] is None and row["when"] is None
+    # a session decision has no decided_in commit → the log's "in" column is empty, gracefully
+    # (the whole point of linking in_repo, not decided_in), and "when" is when it was recorded.
+    assert row["in"] is None and row["when"][:4] == str(datetime.now(UTC).year)
 
 
 async def test_captured_decision_is_self_declared_from_the_session(actions: Actions) -> None:
@@ -211,12 +211,12 @@ async def test_record_decision_with_repo_links_in_repo_and_still_renders(
                           kind="reset", repo="osiris")
     assert await actions.pool.fetchval(
         "SELECT count(*) FROM links WHERE from_id=$1 AND type='in_repo'", d) == 1
-    # still renders in the log, in/when empty (linked in_repo, not decided_in)
+    # still renders in the log, "in" empty (linked in_repo, not decided_in), dated when recorded
     await seed_default_compositions(actions.pool)
     res = await run_composition(actions.pool, "decision-log")
     rows = next(iter(res["items"].values()))
     row = next(r for r in rows if r["decision"] == "The composer is the front end, not a page")
-    assert row["kind"] == "reset" and row["in"] is None and row["when"] is None
+    assert row["kind"] == "reset" and row["in"] is None and row["when"]
 
 
 # --- task #107: a path-shaped `repo` refuses, it never mints a bogus second project -----

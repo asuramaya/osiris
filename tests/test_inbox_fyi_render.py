@@ -119,6 +119,28 @@ async def test_ack_named_ids_settles_exactly_those(
     assert "acked 2" in capsys.readouterr().out
 
 
+async def test_ack_says_which_messages_it_did_not_settle_and_why(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    replies: list[dict[str, Any]] = [
+        {"settled": [5], "skipped": {"9": "not yet read in full", "11": "not yet read in full"}},
+        {"settled": [], "skipped": {"5": "already settled by you"}}]
+
+    async def _call(url: str, tool: str, params: dict[str, Any]) -> Any:
+        return replies.pop(0)
+
+    async def _url() -> str:
+        return "http://fake"
+
+    monkeypatch.setattr(cli, "_mcp_url", _url)
+    monkeypatch.setattr("src.orchestrator.mcp_client.call_mcp_tool", _call)
+    assert await cli.cmd_inbox(project="osiris", ack="5,9,11") == 1
+    seen = capsys.readouterr()
+    assert "acked 1 message(s): 5" in seen.out
+    assert "2 message(s) NOT acked" in seen.err and "9, 11: not yet read in full" in seen.err
+    assert await cli.cmd_inbox(project="osiris", ack="5") == 0  # already done is no failure
+
+
 async def test_ack_with_nothing_to_ack_says_so_and_writes_nothing(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:

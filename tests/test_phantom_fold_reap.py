@@ -344,7 +344,21 @@ async def test_report_half_healed_phantom_never_reasserts_an_already_open_thread
         "SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=$1 "
         "AND a.name='status' ORDER BY a.confidence DESC, a.observed_at DESC LIMIT 1",
         thread_id)
-    assert status == "open"  # still open: the repeat sweep annotated, never closed/reopened
+    assert status == "open"  # still open: the repeat sweep never closed or reopened it
+
+    async def notes() -> int:
+        return int(await actions.pool.fetchval(
+            "SELECT count(*) FROM assertions WHERE object_id=$1 AND name LIKE 'note:%'",
+            thread_id))
+
+    assert await notes() == 0  # and wrote nothing at all: 6,900 identical notes a thread, live
+    from src.orchestrator.capture import resolve_thread
+    await resolve_thread(actions, str(thread_id), because="judged", source="agent:human")
+    before = await notes()
+    for _ in range(3):
+        await _report_half_healed_phantom(
+            actions, phantom="agent:pf500001-ii", grandancestor="agent:pf500001")
+    assert await notes() == before + 1  # said once after the resolve, not once a sweep
 
 
 async def test_half_healed_phantom_threads_are_counted_and_never_acted_on(

@@ -3245,9 +3245,18 @@ async def _ack_mail(
         print(f"osiris inbox: the ack failed ({why})", file=sys.stderr)
         return 1
     settled = result.get("settled") or []
-    print(f"osiris inbox: acked {len(settled)} message(s): "
-          + ", ".join(str(i) for i in settled))
-    return 0
+    print(f"osiris inbox: acked {len(settled)} message(s)"
+          + (": " + ", ".join(str(i) for i in settled) if settled else ""))
+    skipped = result.get("skipped") or {}
+    if skipped:
+        by_reason: dict[str, list[str]] = {}
+        for msg_id, why in skipped.items():
+            by_reason.setdefault(str(why), []).append(str(msg_id))
+        print(f"osiris inbox: {len(skipped)} message(s) NOT acked:", file=sys.stderr)
+        for why, not_acked in by_reason.items():
+            print(f"  {', '.join(not_acked)}: {why}", file=sys.stderr)
+    # settling something already settled is no failure; leaving named mail unsettled is
+    return 1 if any("already settled" not in str(w) for w in skipped.values()) else 0
 
 
 async def cmd_inbox(*, project: str | None, session: str | None = None,

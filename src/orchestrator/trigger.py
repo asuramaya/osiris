@@ -22,10 +22,11 @@ import json
 import logging
 import os
 import re
+import shutil
 import tempfile
 import time
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypeVar, cast
@@ -36,7 +37,11 @@ from src.actions.core import Actions
 from src.config.settings import Settings, get_settings
 from src.db.pool import pin
 from src.ingest.providers import spend_is_metered
-from src.ingest.sessions import locate_current_transcript, resume_verdict
+from src.ingest.sessions import (
+    locate_current_transcript,
+    resume_verdict,
+    transcripts_with_prefix,
+)
 from src.orchestrator.bodies import BodyProvider, LocalProvider
 from src.orchestrator.ceiling import may_spend
 from src.orchestrator.mailbox import OPERATOR_ADDR, send_message
@@ -3173,9 +3178,7 @@ def _marker_landed_sync(root: Path, sid_prefix: str, marker: str) -> bool:
     same rule `locate_current_transcript` uses) while keeping the loop over every match."""
     if not sid_prefix or not marker:
         return False
-    for t in root.expanduser().glob("*/*.jsonl"):
-        if not t.stem.startswith(sid_prefix):
-            continue
+    for t in transcripts_with_prefix(root.expanduser(), sid_prefix):
         try:
             size = t.stat().st_size
             with t.open("rb") as f:
@@ -3874,6 +3877,11 @@ async def _seat_lineage_ancestor(pool: asyncpg.Pool, seat_id: str) -> str | None
         tenure.setdefault(_generation(str(r["canonical"]))[0], []).append(i)
     tenured = [(len(v), max(v), b) for b, v in tenure.items() if len(v) >= 2]
     if tenured:
+        # The line sitting here now, once it has held the seat across generations itself, is
+        # the seat's line: a seat that changed hands long ago must not be sent back to an
+        # ended line because that one had lasted longer.
+        if holding and any(b == _generation(holding)[0] for _, _, b in tenured):
+            return await newest_of(_generation(holding)[0])
         tenured.sort(reverse=True)
         return await newest_of(tenured[0][2])
     if moved_to is not None:
@@ -5937,13 +5945,66 @@ async def _spawn_claude(
             out = asyncio.subprocess.DEVNULL
             receipt = None
     proc = await asyncio.create_subprocess_exec(
-        *cmd, cwd=repo, env=env, stdout=out, stderr=asyncio.subprocess.DEVNULL,
+        *outside_our_service(), *cmd, cwd=repo, env=env, stdout=out,
+        stderr=asyncio.subprocess.DEVNULL,
     )
     if receipt is not None and out is not asyncio.subprocess.DEVNULL:
         out.close()  # The child holds the fd; the parent must not, or the file never closes.
     _log.info("trigger: woke %s in %s (pid %s, receipt %s)",
               f"resume:{resume_session}" if resume_session else f"mint:{job_dir}",
               repo, proc.pid, receipt or "NONE: this wake will be invisible in the ledger")
+
+
+# How long a sender waits to hear how its message was delivered. The message itself is saved
+# before delivery starts, and most deliveries answer in well under a second.
+_SEND_WAIT_SECS = 8.0
+_still_delivering: set[asyncio.Task[dict[str, Any]]] = set()
+
+
+async def answer_within(
+    delivery: Coroutine[Any, Any, dict[str, Any]], *, secs: float = _SEND_WAIT_SECS,
+) -> dict[str, Any]:
+    """`delivery`'s own result, or, once `secs` have passed, that it is still under way. It is
+    never cancelled: stopping one half way could leave an agent woken with no record of it.
+    One that fails late is logged, and the worker's sweep picks the message up as always."""
+    task = asyncio.create_task(delivery)
+    done, _ = await asyncio.wait({task}, timeout=secs)
+    if done:
+        return task.result()
+
+    def _finished(t: asyncio.Task[dict[str, Any]]) -> None:
+        _still_delivering.discard(t)
+        if not t.cancelled() and t.exception() is not None:
+            _log.warning("trigger: a delivery failed after its sender was answered: %s",
+                         t.exception())
+
+    _still_delivering.add(task)
+    task.add_done_callback(_finished)
+    return {"mode": "delivering",
+            "detail": f"the message is saved; waking its reader is taking longer than "
+                      f"{secs:g}s and carries on without you. Do not send it again"}
+
+
+def outside_our_service(cgroup: Path = Path("/proc/self/cgroup")) -> list[str]:
+    """The command prefix that starts an agent session outside the Osiris service starting it.
+
+    A child of a service lives in that service's control group: it shares the memory limit, and
+    it dies when the service stops. An agent resumed from the MCP server ran a video job that
+    used the server's whole allowance, and the kernel's answer took the server down for every
+    session; a deploy would have killed that agent mid-turn. In a scope of its own the session
+    has neither problem. Empty when we are not such a service (a terminal, a container, a test)
+    or systemd cannot be asked, so a session is never refused for want of a scope.
+    `--scope` runs the command in place: same process id, environment, folder and output."""
+    try:
+        unit = cgroup.read_text().strip().rsplit("/", 1)[-1]
+    except OSError:
+        return []
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    if not (unit.startswith("osiris") and unit.endswith(".service")
+            and shutil.which("systemd-run") and Path(runtime, "systemd", "private").exists()):
+        return []
+    os.environ.setdefault("XDG_RUNTIME_DIR", runtime)
+    return ["systemd-run", "--user", "--scope", "--collect", "--quiet", "--"]
 
 
 # The body lane's default envelope (a ceiling knob, no metering policy attached yet;
@@ -6107,7 +6168,8 @@ async def _spawn_claude_bg(
     if prompt:
         cmd.append(prompt)
     proc = await asyncio.create_subprocess_exec(
-        *cmd, cwd=repo, env=env, start_new_session=True, stdin=asyncio.subprocess.DEVNULL,
+        *outside_our_service(), *cmd, cwd=repo, env=env, start_new_session=True,
+        stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
     # `claude --bg` hands the session to the harness daemon and exits within moments, so
     # its exit code and one-line output ARE the harness's answer: "backgrounded · <id>" on

@@ -23,7 +23,7 @@ from typing import Any
 SERVER = "osiris"
 
 
-def _home() -> Path:
+def claude_home() -> Path:
     """The directory whose `.claude/` and `.claude.json` are meant. `OSIRIS_CLAUDE_HOME`
     stands in for HOME so a test (or a second Claude profile) can point elsewhere; the real
     default is the user's own home."""
@@ -31,11 +31,11 @@ def _home() -> Path:
 
 
 def _settings_path() -> Path:
-    return _home() / ".claude" / "settings.json"
+    return claude_home() / ".claude" / "settings.json"
 
 
 def _claude_json_path() -> Path:
-    return _home() / ".claude.json"
+    return claude_home() / ".claude.json"
 
 
 def user_scope_registered() -> bool:

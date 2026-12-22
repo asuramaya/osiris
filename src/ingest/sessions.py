@@ -456,12 +456,38 @@ def resume_diagnostics(transcript: Path) -> tuple[int, int, int]:
     (a tail so large, 64MB+ by default, that something is actually broken, independent of
     what the occupancy read says). `tail_bytes` itself is unchanged in meaning or
     computation; only what a caller does with it for the ceiling changed."""
+    return _scan_from(transcript, 0)
+
+
+# How much of a file's end is read first when only what follows the last compaction matters.
+# Live sessions run to hundreds of MB while that part is a few: every message sent to one read
+# its whole file, seconds at a time.
+_TAIL_WINDOW_BYTES = 8 * 1024 * 1024
+
+
+def resume_tail(transcript: Path) -> tuple[int, int]:
+    """(tail_bytes, tail_lines) exactly as `resume_diagnostics` gives them, read from the end:
+    the window grows until it holds a compaction boundary or the whole file."""
+    size, window = transcript.stat().st_size, _TAIL_WINDOW_BYTES
+    while window < size:
+        count, tail_bytes, tail_lines = _scan_from(transcript, size - window)
+        if count:
+            return tail_bytes, tail_lines
+        window *= 4
+    return _scan_from(transcript, 0)[1:]
+
+
+def _scan_from(transcript: Path, start: int) -> tuple[int, int, int]:
+    """`resume_diagnostics` over the whole lines after byte `start`."""
     total = 0
     count = 0
     lines_total = 0
     last_boundary_bytes: int | None = None
     last_boundary_lines: int | None = None
     with transcript.open("rb") as f:
+        if start:
+            f.seek(start)
+            f.readline()  # the rest of the line `start` fell inside
         for line in f:
             if all(marker in line for marker in _COMPACT_BOUNDARY_MARKERS):
                 count += 1
@@ -479,7 +505,7 @@ def resumable_tail_bytes(transcript: Path) -> int:
     """The bytes a resume would actually have to hydrate; see `resume_diagnostics`'s own
     docstring for the full finding. Thin wrapper kept for callers that only need this one
     number (and for the tests that already pin its exact behavior)."""
-    return resume_diagnostics(transcript)[1]
+    return resume_tail(transcript)[0]
 
 
 def _verdict_from_diagnostics(
@@ -611,10 +637,10 @@ def resume_verdict(
 
     The two gates themselves now live in `_verdict_from_diagnostics` (the floor, plus the
     corruption-sanity bound) and `_occupancy_ceiling_verdict` (the real ceiling); this
-    function is `resume_diagnostics` (the disk read) followed by the first pure check,
+    function is `resume_tail` (the disk read) followed by the first pure check,
     then, only once that passes, `context_lens.last_usage` (a second, small tail-only disk
     read) followed by the second pure check."""
-    _count, tail_bytes, tail_lines = resume_diagnostics(transcript)
+    tail_bytes, tail_lines = resume_tail(transcript)
     verdict = _verdict_from_diagnostics(
         tail_bytes, tail_lines, ceiling_bytes=ceiling_bytes, min_tail_bytes=min_tail_bytes)
     if verdict is not None:
@@ -761,7 +787,7 @@ def locate_current_transcript(
         # Names first, stats only for the few that match: the old walk stat()ed every
         # transcript under every project directory (13k directories on this box, about
         # 0.55 s warm and 5 s cold) to answer a question about one session id.
-        anchored = [p for p in _jsonl_with_prefix(root, jid) if p.is_file()]
+        anchored = [p for p in transcripts_with_prefix(root, jid) if p.is_file()]
         if anchored:
             return max(anchored, key=lambda p: p.stat().st_mtime)
     if anchored_only:  # no true anchor: report 'unknown', never guess a neighbor's transcript
@@ -776,7 +802,7 @@ _dir_listing_cache: dict[str, dict[str, tuple[int, tuple[str, ...]]]] = {}
 _dir_listing_lock = threading.Lock()
 
 
-def _jsonl_with_prefix(root: Path, prefix: str) -> list[Path]:
+def transcripts_with_prefix(root: Path, prefix: str) -> list[Path]:
     """Every `<root>/<dir>/<name>.jsonl` whose file name starts with `prefix`, same set the
     old `root.glob("*/*.jsonl")` + `stem.startswith` produced. Directory listings are cached
     per process and re-read only for a directory whose own mtime moved (a file added or

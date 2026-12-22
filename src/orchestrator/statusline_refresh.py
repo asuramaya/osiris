@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from src.orchestrator.mcp_approval import _home
+from src.orchestrator.mcp_approval import claude_home
 
 REFRESH_SECONDS = 30
 
@@ -23,7 +23,7 @@ def candidate_paths(repo_root: Path | None = None) -> list[Path]:
     office's. Worktrees carry the repo's committed copy and follow it through git."""
     from src.orchestrator.offices import _default_office_root
 
-    paths = [_home() / ".claude" / "settings.json"]
+    paths = [claude_home() / ".claude" / "settings.json"]
     if repo_root is not None:
         paths.append(Path(repo_root) / ".claude" / "settings.json")
     office_root = _default_office_root()
