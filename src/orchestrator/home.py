@@ -14,13 +14,15 @@ from typing import Any
 
 import asyncpg
 
+from src.orchestrator.requests import REQUEST_DAYS
+
 JOBS = Path.home() / ".claude" / "jobs"
 VISITS = Path.home() / ".osiris" / "console-visits.jsonl"
 
 # How long an ended session stays on Home, and how long an agent's request does before it only
 # counts as an older one in the mailbox: a first screen of backlog hides the urgent item.
 ENDED_FOR = timedelta(hours=24)
-REQUEST_FOR = timedelta(days=3)
+REQUEST_FOR = timedelta(days=REQUEST_DAYS)
 LOOK_BACK = timedelta(days=7)
 
 _NAME_TAG = re.compile(r"^\[[^\]]*\]\s*")
@@ -145,7 +147,7 @@ def needs_you(
             if at is None or now - at > REQUEST_FOR:
                 older += 1
                 continue
-            items.append({"kind": "request", "label": label, "id": card["id"],
+            items.append({"kind": "request", "label": label, "id": card["id"], "from": sender,
                           "title": _short(card["body"], 140), "text": card["body"],
                           "project": card["from_project"], "at": card["when"]})
     items += [{"kind": "failure", "label": "Failed", "title": f["what"], "text": "",
@@ -196,11 +198,16 @@ async def happened(pool: asyncpg.Pool, since: datetime) -> list[dict[str, Any]]:
             for p, c in sorted(by.items(), key=lambda kv: (-kv[1].total(), kv[0]))]
 
 
-async def _job_projects(pool: asyncpg.Pool) -> dict[str, str]:
+async def _mounted_jobs(pool: asyncpg.Pool) -> tuple[dict[str, str], dict[str, str]]:
+    """Each session's project, and the latest session of each agent line."""
+    from src.orchestrator.agents import _generation
+
     rows = await pool.fetch(
-        "SELECT job_dir, project FROM agent_mounts WHERE project IS NOT NULL "
-        "AND job_dir LIKE '%/.claude/jobs/%'")
-    return {Path(r["job_dir"]).name: str(r["project"]) for r in rows}
+        "SELECT job_dir, project, agent_id FROM agent_mounts "
+        "WHERE job_dir LIKE '%/.claude/jobs/%' ORDER BY last_seen")
+    return ({Path(r["job_dir"]).name: str(r["project"]) for r in rows if r["project"]},
+            {_generation(r["agent_id"])[0]: Path(r["job_dir"]).name for r in rows
+             if r["agent_id"]})
 
 
 async def read_home(
@@ -209,6 +216,7 @@ async def read_home(
     failures: Callable[[], Awaitable[list[dict[str, str]]]] = failed_units,
     jobs_root: Path = JOBS,
 ) -> dict[str, Any]:
+    from src.orchestrator.agents import _generation
     from src.orchestrator.mailbox import read_desk
     from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
 
@@ -221,11 +229,17 @@ async def read_home(
         except HarnessListUnreadable:
             return None
 
-    listed, jobs, projects, desk, failed, done = await asyncio.gather(
-        listing(), asyncio.to_thread(read_jobs, jobs_root), _job_projects(pool),
+    listed, jobs, (projects, lines), desk, failed, done = await asyncio.gather(
+        listing(), asyncio.to_thread(read_jobs, jobs_root), _mounted_jobs(pool),
         read_desk(pool), failures(), happened(pool, since))
     rows = sessions(listed, jobs, projects, now)
     items, older = needs_you(rows, desk, failed, now)
+    # a request is answered where it was asked: point it at the session of the agent behind it
+    for item in items:
+        if item["kind"] == "request" and (
+                job := lines.get(_generation(str(item["from"]))[0])) in jobs:
+            item["url"] = session_url(jobs[job])
+            item["command"] = f"claude attach {job}"
     return {"sessions": rows, "unsure": listed is None, "needs_you": items,
             "older_requests": older, "owed": desk.get("owed"),
             "since": since.isoformat(), "happened": done, "now": now.isoformat()}

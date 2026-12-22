@@ -1265,6 +1265,16 @@ async def automount(
     # the desk, SCOPED (2026-07-16): this seat's own unanswered briefs, never the
     # fleet-wide backlog. A number identical in every interface informs nobody.
     desk = await desk_briefs_from(actions.pool, ident.agent_id)
+    # and what those briefs ASK, its own and its workers', so opening the session shows them
+    requests: dict[str, str] = {}
+    try:
+        from src.orchestrator.requests import for_the_agent, for_the_operator, waiting_requests
+
+        waiting = await waiting_requests(actions.pool, ident.agent_id)
+        if waiting:
+            requests = {"agent": for_the_agent(waiting), "operator": for_the_operator(waiting)}
+    except Exception:  # noqa: BLE001 - the handshake must never break on this
+        requests = {}
     away = await mounts.while_away(actions.pool, ident.project, ident.agent_id, prev)
     try:
         pulse: str | None = await mounts.fleet_pulse(actions.pool, lease_secs=lease_secs)
@@ -1516,6 +1526,8 @@ async def automount(
         "mail_asks": mail_asks,
         **({"co_agents": co_agents} if co_agents else {}),
         "desk": desk,
+        # unanswered requests to the operator, worded for each reader; absent when there are none
+        **({"requests": requests} if requests else {}),
         "pulse": pulse,
         "away": away,
         # the durable anchor for THIS session (derived from its id, not $CLAUDE_JOB_DIR which is

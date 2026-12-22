@@ -1322,12 +1322,21 @@ MAIL_GRADES = ("ask", "fyi")
 _SAME_STORY_SIM = 0.30
 
 
-def classify_brief(body: str, desk_kind: str | None) -> str:
+def classify_brief(
+    body: str, desk_kind: str | None, grade: str | None = None, from_agent: str = "",
+) -> str:
     """The band a brief belongs to. The SENDER's declaration wins; unclassified (legacy)
     briefs are banded by heuristic, biased UPWARD (a CRITICAL misfiled under fyi costs
-    more than an FYI misfiled under decision)."""
+    more than an FYI misfiled under decision). A scheduled job's report is a notice unless the
+    job says otherwise: it often contains words like "decide" without asking anything, so only
+    an outright alarm lifts it. An agent's own grade is a declaration too: `fyi` asks nothing,
+    and `ask` is never less than a decision."""
     if desk_kind in DESK_KINDS:
         return desk_kind
+    if _is_automated(from_agent):
+        return "decision" if "🚨" in (body or "") or "CRITICAL" in (body or "") else "fyi"
+    if grade == "fyi":
+        return "fyi"
     low = (body or "").lower()
     if any(t in low for t in ("🚨", "critical", "needs your decision", "judgment call",
                               "decide", "ruling needed", "your call")):
@@ -1335,7 +1344,7 @@ def classify_brief(body: str, desk_kind: str | None) -> str:
     if any(t in low for t in ("needs your hands", "blocked on you", "physically",
                               "authorization", "authorize", "refill", "your word")):
         return "hands"
-    return "fyi"
+    return "decision" if grade == "ask" else "fyi"
 
 
 async def settle_automated_desk_backlog(
@@ -1623,7 +1632,7 @@ async def read_desk(pool: asyncpg.Pool, *, limit: int = 100) -> dict[str, Any]:
     each at the bottom, annotated moot by an agent, still the human's to dismiss."""
     rows = await pool.fetch(
         "SELECT m.id, m.from_agent, m.from_project, m.body, m.created_at, m.thread_id, "
-        " m.desk_kind, m.moot_note, m.moot_by "
+        " m.desk_kind, m.grade, m.moot_note, m.moot_by "
         "FROM fleet_messages m WHERE m.to_project=$1 AND m.read_at IS NULL "
         "AND NOT EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id=m.id "
         "  AND r.agent_id=$1 AND r.read_at IS NOT NULL) "
@@ -1671,7 +1680,8 @@ async def read_desk(pool: asyncpg.Pool, *, limit: int = 100) -> dict[str, Any]:
                            "headline": (lead["body"] or "")[:100],
                            "moot": lead["moot_note"], "by": lead["moot_by"]})
             continue
-        card["band"] = classify_brief(lead["body"], lead["desk_kind"])
+        card["band"] = classify_brief(
+            lead["body"], lead["desk_kind"], lead["grade"], lead["from_agent"])
         cards.append(card)
     bands: dict[str, list[dict[str, Any]]] = {k: [] for k in DESK_KINDS}
     for c in cards:

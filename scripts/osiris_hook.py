@@ -1065,6 +1065,9 @@ def render_whisper(out: dict[str, Any], *, cwd: str, env_job: str) -> str:
                 + "), after that this connection knows you. Any osiris call before that "
                 "mount will bounce with 'mount first'; after an MCP reconnect, mount the "
                 "same way again."]
+    # what is waiting on the person now looking at this session comes before housekeeping
+    if (out.get("requests") or {}).get("agent"):
+        bits.append(out["requests"]["agent"])
     if out.get("attach"):
         att = out["attach"]
         if att.get("error"):
@@ -1234,7 +1237,14 @@ def _cmd_whisper(hook: dict[str, Any]) -> int:
         print(f"◈ OSIRIS available: automount failed ({out['error']}); "
               f"call mount(cwd='{cwd}') by hand, then orient().")
         return 0
-    print(render_whisper(out, cwd=cwd, env_job=os.environ.get("CLAUDE_JOB_DIR") or ""))
+    text = render_whisper(out, cwd=cwd, env_job=os.environ.get("CLAUDE_JOB_DIR") or "")
+    for_operator = (out.get("requests") or {}).get("operator")
+    if for_operator and not out.get("mechanical_seat_mount"):
+        # plain stdout reaches only the agent; systemMessage is what the person sees
+        print(json.dumps({"systemMessage": for_operator, "hookSpecificOutput": {
+            "hookEventName": "SessionStart", "additionalContext": text}}))
+    else:
+        print(text)
     return 0
 
 
