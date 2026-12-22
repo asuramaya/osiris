@@ -158,7 +158,7 @@ import asyncpg
 
 from src.ontology.link_classes import link_class
 from src.orchestrator.capture import CONTESTED_SQL
-from src.orchestrator.project_identity import resolve_merge_survivors
+from src.orchestrator.filing import projects_of
 
 _log = logging.getLogger(__name__)
 
@@ -572,6 +572,124 @@ async def safe_outbox_ceiling(pool: asyncpg.Pool, after: int | None = None) -> t
     return tip, tip
 
 
+# Every placed, live object with what the canvas needs to draw it. Shared by the whole-graph
+# snapshot and `fetch_objects`, so an object added live looks the same as after a reload.
+_OBJECT_ROWS_SQL = (
+    "SELECT o.id, o.type, o.canonical, o.created_at, "
+    "  (SELECT g.x FROM graph_layout g WHERE g.object_id=o.id) AS x, "
+    "  (SELECT g.y FROM graph_layout g WHERE g.object_id=o.id) AS y, "
+    "  (SELECT a.value #>> '{}' FROM current_assertions a "
+    "   WHERE a.object_id=o.id AND a.name='handle' "
+    "   ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS handle, "
+    "  (SELECT a.value #>> '{}' FROM current_assertions a "
+    "   WHERE a.object_id=o.id AND a.name='name' "
+    "   ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS name, "
+    "  (SELECT a.value #>> '{}' FROM current_assertions a "
+    "   WHERE a.object_id=o.id AND a.name IN ('summary','title','subject','name') "
+    "   ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS title, "
+    f"  {CONTESTED_SQL} AS contested "
+    "FROM objects o "
+    "WHERE o.status NOT IN ('archived','merged','retired') "
+    "  AND EXISTS (SELECT 1 FROM graph_layout g WHERE g.object_id=o.id) "
+)
+
+# Every live relationship. A decision that replaces another records it as a `supersedes`
+# PROPERTY (see that LinkType's own entry in ontology/schema.py), so reading `links` alone
+# never drew most replacements; the property is read as an edge here. An emptied property is
+# an undone replacement and yields nothing.
+_EDGES_CTE = (
+    "WITH replaced AS ("
+    "  SELECT DISTINCT ON (a.object_id) a.object_id AS from_id, a.value #>> '{}' AS ref "
+    "  FROM current_assertions a WHERE a.name='supersedes' "
+    "  ORDER BY a.object_id, a.confidence DESC, a.observed_at DESC, a.id DESC"
+    "), edges AS ("
+    "  SELECT from_id, to_id, type FROM links "
+    "  WHERE valid_until IS NULL OR valid_until > now() "
+    "  UNION ALL "
+    "  SELECT r.from_id, t.id, 'supersedes' FROM replaced r "
+    "  JOIN objects t ON t.id = CASE WHEN r.ref ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' "
+    "                               THEN r.ref::uuid END "
+    "  WHERE NOT EXISTS (SELECT 1 FROM links l WHERE l.from_id=r.from_id AND l.to_id=t.id "
+    "                      AND l.type='supersedes' "
+    "                      AND (l.valid_until IS NULL OR l.valid_until > now()))"
+    ") "
+)
+
+
+# Housekeeping belongs to no project and is not missing one: the graph's own type definitions,
+# its queue of proposals, and what its scheduled jobs write (notices to the operator, mostly).
+_SYSTEM_SQL = (
+    "SELECT o.id FROM objects o WHERE o.id = ANY($1::uuid[]) AND (o.type IN ('Type','Proposal') "
+    "  OR EXISTS (SELECT 1 FROM object_events e WHERE e.object_id=o.id AND e.event_type='create' "
+    "               AND (e.actor LIKE 'cron:%' OR e.actor LIKE 'system:%')))"
+)
+
+
+async def _project_names(
+    pool: asyncpg.Pool, ids: list[uuid.UUID],
+) -> dict[uuid.UUID, tuple[uuid.UUID | None, str]]:
+    """`{object id: (its project's id, that project's canonical)}` (see `filing.projects_of`),
+    or `(None, "system")` for housekeeping. An id left out names no project: "unfiled"."""
+    filed = await projects_of(pool, ids)
+    canon = {r["id"]: r["canonical"] for r in await pool.fetch(
+        "SELECT id, canonical FROM objects WHERE id = ANY($1::uuid[])",
+        list(set(filed.values())))}
+    names: dict[uuid.UUID, tuple[uuid.UUID | None, str]] = {
+        oid: (pid, canon[pid]) for oid, pid in filed.items() if pid in canon}
+    rest = [i for i in ids if i not in names]
+    names.update({r["id"]: (None, "system") for r in await pool.fetch(_SYSTEM_SQL, rest)})
+    return names
+
+
+MAX_LIVE_OBJECTS = 500
+
+
+async def fetch_objects(
+    pool: asyncpg.Pool, ids: list[uuid.UUID], new_ids: list[uuid.UUID],
+) -> dict[str, Any]:
+    """The current state of a few objects, for a canvas applying a delta without reloading
+    the graph. `nodes` omits any id that is not placed or no longer live, which is how the
+    caller learns to drop it. `edges` is every relationship leaving any of these objects, plus
+    those arriving at `new_ids`, the objects the caller has never drawn: an edge that already
+    existed when an object was first placed is announced by nothing else."""
+    wanted = list(dict.fromkeys([*ids, *new_ids]))[:MAX_LIVE_OBJECTS]
+    rows = await pool.fetch(_OBJECT_ROWS_SQL + "AND o.id = ANY($1::uuid[])", wanted)
+    projects = await _project_names(pool, [r["id"] for r in rows])
+    agent_labels = await _agent_identity_labels(pool, rows)
+    degrees = {r["id"]: int(r["n"]) for r in await pool.fetch(
+        "SELECT i.id, "
+        "  (SELECT count(*) FROM links WHERE from_id=i.id "
+        "     AND (valid_until IS NULL OR valid_until > now())) + "
+        "  (SELECT count(*) FROM links WHERE to_id=i.id "
+        "     AND (valid_until IS NULL OR valid_until > now())) AS n "
+        "FROM unnest($1::uuid[]) AS i(id)", [r["id"] for r in rows])}
+    nodes: dict[uuid.UUID, dict[str, Any]] = {}
+    for r in rows:
+        nodes.setdefault(r["id"], {
+            "id": str(r["id"]), "type": r["type"],
+            "project": projects.get(r["id"], (None, "unfiled"))[1],
+            "x": float(r["x"] or 0.0), "y": float(r["y"] or 0.0),
+            "degree": degrees.get(r["id"], 0),
+            "statusFlag": STATUS_CONTESTED if r["contested"] else 0,
+            "createdAt": r["created_at"].timestamp() if r["created_at"] else 0.0,
+            "label": _short_label(
+                r["type"], r["canonical"], r["handle"], r["name"], r["title"],
+                agent_fallback=agent_labels.get(r["id"])),
+        })
+    edge_rows = await pool.fetch(
+        _EDGES_CTE + "SELECT DISTINCT e.from_id, e.to_id, e.type FROM edges e "
+        "JOIN objects f ON f.id=e.from_id JOIN objects t ON t.id=e.to_id "
+        "WHERE (e.from_id = ANY($1::uuid[]) OR e.to_id = ANY($2::uuid[])) "
+        "  AND f.status NOT IN ('archived','merged','retired') "
+        "  AND t.status NOT IN ('archived','merged','retired') "
+        "  AND EXISTS (SELECT 1 FROM graph_layout g WHERE g.object_id=f.id) "
+        "  AND EXISTS (SELECT 1 FROM graph_layout g WHERE g.object_id=t.id)",
+        list(nodes), [i for i in new_ids if i in nodes])
+    return {"nodes": list(nodes.values()), "edges": [
+        {"source": str(r["from_id"]), "target": str(r["to_id"]), "type": r["type"],
+         "edgeClass": link_class(r["type"])} for r in edge_rows]}
+
+
 async def fetch_snapshot(pool: asyncpg.Pool) -> bytes:
     """The live query: every already-placed object's position/type/project/weight/
     status, plus every live edge between two objects both in that set, encoded via
@@ -587,43 +705,8 @@ async def fetch_snapshot(pool: asyncpg.Pool) -> bytes:
     ordering accepts is a rare harmless replay (the client re-applies a delta whose
     effect the snapshot already carried), never a silent drop."""
     watermark, _ = await safe_outbox_ceiling(pool)
-    rows = await pool.fetch(
-        "SELECT o.id, o.type, o.canonical, o.created_at, "
-        "  (SELECT g.x FROM graph_layout g WHERE g.object_id=o.id) AS x, "
-        "  (SELECT g.y FROM graph_layout g WHERE g.object_id=o.id) AS y, "
-        "  (SELECT a.value #>> '{}' FROM current_assertions a "
-        "   WHERE a.object_id=o.id AND a.name='handle' "
-        "   ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS handle, "
-        "  (SELECT a.value #>> '{}' FROM current_assertions a "
-        "   WHERE a.object_id=o.id AND a.name='name' "
-        "   ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS name, "
-        "  (SELECT a.value #>> '{}' FROM current_assertions a "
-        "   WHERE a.object_id=o.id AND a.name IN ('summary','title','subject','name') "
-        "   ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS title, "
-        "  COALESCE(p.id, ap.id) AS project_obj_id, "
-        f"  {CONTESTED_SQL} AS contested "
-        "FROM objects o "
-        "LEFT JOIN links l ON l.from_id=o.id AND l.type='in_repo' "
-        "  AND (l.valid_until IS NULL OR l.valid_until > now()) "
-        "LEFT JOIN objects p ON p.id=l.to_id AND p.type='SoftwareProject' "
-        "LEFT JOIN current_assertions pa ON pa.object_id=o.id AND pa.name='project' "
-        "LEFT JOIN objects ap ON ap.type='SoftwareProject' "
-        "  AND ap.canonical = 'repo:' || (pa.value #>> '{}') "
-        "WHERE o.status NOT IN ('archived','merged','retired') "
-        "  AND EXISTS (SELECT 1 FROM graph_layout g WHERE g.object_id=o.id) "
-        "ORDER BY o.created_at ASC, o.id ASC")
-    # MEMBERSHIP FOLLOWS A MERGE: either join above can name a
-    # SoftwareProject already folded into a survivor (in_repo minted, or a `project`
-    # assertion's bare name still matching the merged object's own canonical),
-    # resolved through the same merged_into walk graph_physics' own membership union
-    # uses, id-batched rather than per-row, then mapped back to the survivor's live
-    # canonical (never the folded object's own stale one).
-    project_obj_ids = {r["project_obj_id"] for r in rows if r["project_obj_id"] is not None}
-    survivors = await resolve_merge_survivors(pool, project_obj_ids)
-    survivor_ids = set(survivors.values()) | (project_obj_ids - set(survivors))
-    canon_rows = await pool.fetch(
-        "SELECT id, canonical FROM objects WHERE id = ANY($1::uuid[])", list(survivor_ids))
-    canonical_by_id = {r["id"]: r["canonical"] for r in canon_rows}
+    rows = await pool.fetch(_OBJECT_ROWS_SQL + "ORDER BY o.created_at ASC, o.id ASC")
+    project_names = await _project_names(pool, [r["id"] for r in rows])
     weight_rows = await pool.fetch(
         "SELECT node, count(*) AS n FROM ("
         "  SELECT from_id AS node FROM links "
@@ -650,16 +733,16 @@ async def fetch_snapshot(pool: asyncpg.Pool) -> bytes:
     project_membership: dict[uuid.UUID, uuid.UUID] = {}
     project_uuid_to_code: dict[uuid.UUID, int] = {}
 
-    for i, r in enumerate(rows):
+    for r in rows:
         oid = r["id"]
-        id_index[oid] = i
+        if oid in id_index:
+            continue
+        id_index[oid] = len(object_ids)
         object_ids.append(str(oid))
         xs.append(float(r["x"] or 0.0))
         ys.append(float(r["y"] or 0.0))
         type_codes.append(type_index.setdefault(r["type"], len(type_index)))
-        project_obj_id = r["project_obj_id"]
-        resolved_id = survivors.get(project_obj_id, project_obj_id) if project_obj_id else None
-        project_key = canonical_by_id.get(resolved_id, "unfiled") if resolved_id else "unfiled"
+        resolved_id, project_key = project_names.get(oid, (None, "unfiled"))
         pcode = project_index.setdefault(project_key, len(project_index))
         project_codes.append(pcode)
         weights.append(float(weight_by_id.get(oid, 0)))
@@ -679,9 +762,8 @@ async def fetch_snapshot(pool: asyncpg.Pool) -> bytes:
     edge_rows: list[asyncpg.Record] = []
     if id_index:
         edge_rows = await pool.fetch(
-            "SELECT from_id, to_id, type FROM links "
-            "WHERE (valid_until IS NULL OR valid_until > now()) "
-            "  AND from_id = ANY($1::uuid[]) AND to_id = ANY($1::uuid[])",
+            _EDGES_CTE + "SELECT from_id, to_id, type FROM edges "
+            "WHERE from_id = ANY($1::uuid[]) AND to_id = ANY($1::uuid[])",
             list(id_index.keys()))
         for r in edge_rows:
             f, t = r["from_id"], r["to_id"]
@@ -905,25 +987,36 @@ async def deltas_since(
     THE OUTBOX GAP: 'layout_moved' (graph_layout._LAYOUT_MOVED_EVENT)
     joins the type list here for exactly this reason and needs no new branch below --
     every type other than 'object_merged' already resolves to op='moved' and gets the
-    same graph_x/graph_y join, which is exactly what a freshly-positioned object needs."""
+    same graph_x/graph_y join, which is exactly what a freshly-positioned object needs.
+
+    A MERGE NAMES THE SURVIVOR: `object_merged` is written against the object that lives on,
+    with the folded one in its payload, so the payload's `loser` is what gets op='retired' and
+    the survivor is an ordinary change. Relationship events are keyed by the object the link
+    leaves. An op says only that an object changed; `fetch_objects` has its current state."""
     ceiling, tip = await safe_outbox_ceiling(pool, cursor)
     if gap_watch is not None:
         await gap_watch.observe(pool, ceiling, tip)
     rows = await pool.fetch(
         "WITH raw AS ("
-        "  SELECT o.id AS outbox_id, o.object_id, o.event_type "
+        "  SELECT o.id AS outbox_id, o.object_id, o.event_type, o.payload "
         "  FROM outbox o "
         "  WHERE o.id > $1 AND o.id <= $3 AND o.event_type IN "
-        "    ('object_created','property_added','object_merged','layout_moved') "
+        "    ('object_created','property_added','object_merged','object_unmerged', "
+        "     'layout_moved','link_created','link_invalidated') "
         "    AND o.object_id IS NOT NULL "
         "  ORDER BY o.id ASC "
         "  LIMIT $2"
+        "), changed AS ("
+        "  SELECT object_id, outbox_id, false AS retired FROM raw "
+        "  UNION ALL "
+        "  SELECT (payload->>'loser')::uuid, outbox_id, true FROM raw "
+        "  WHERE event_type='object_merged' AND payload->>'loser' IS NOT NULL"
         ") "
         "SELECT DISTINCT ON (r.object_id) "
-        "  r.object_id, r.outbox_id, r.event_type, "
+        "  r.object_id, r.outbox_id, r.retired, "
         "  g.x AS x, g.y AS y, "
         "  max(r.outbox_id) OVER () AS page_max "
-        "FROM raw r "
+        "FROM changed r "
         "LEFT JOIN graph_layout g ON g.object_id=r.object_id "
         "ORDER BY r.object_id, r.outbox_id DESC",
         cursor, limit, ceiling)
@@ -932,7 +1025,7 @@ async def deltas_since(
     new_cursor = max(int(r["page_max"]) for r in rows)
     deltas: list[dict[str, Any]] = []
     for r in rows:
-        op = "retired" if r["event_type"] == "object_merged" else "moved"
+        op = "retired" if r["retired"] else "moved"
         delta: dict[str, Any] = {"op": op, "id": str(r["object_id"])}
         if r["x"] is not None and r["y"] is not None:
             delta["x"] = float(r["x"])

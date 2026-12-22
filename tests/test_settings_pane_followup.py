@@ -115,7 +115,7 @@ def test_labeled_nodes_is_declared_before_every_path_that_can_reach_position_lab
 
 
 def test_pick_labels_own_body_is_unchanged_by_the_labeled_nodes_hoist() -> None:
-    body = _SPACE_JS.split("function pickLabels() {", 1)[1][:2500]
+    body = _SPACE_JS.split("function pickLabels() {", 1)[1].split("\n  }\n", 1)[0]
     assert "labeledNodes = pool.concat(projectPool, communityPool)" in body
     assert ".slice(0, N_LABELS);" in body
 

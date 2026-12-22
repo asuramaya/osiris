@@ -111,14 +111,14 @@ def test_project_label_candidates_gate_on_a_minimum_size() -> None:
 
 
 def test_pick_labels_merges_project_candidates_into_the_same_n_labels_pool() -> None:
-    body = _SPACE_JS.split("function pickLabels()", 1)[1][:2500]
-    assert "const projectPool = projectLabelCandidates.filter(inView);" in body
+    body = _SPACE_JS.split("function pickLabels()", 1)[1].split("\n  }\n", 1)[0]
+    assert "const projectPool = pathFocusId ? [] : projectLabelCandidates.filter(inView);" in body
     assert "labeledNodes = pool.concat(projectPool, communityPool)" in body
     assert ".slice(0, N_LABELS);" in body
 
 
 def test_a_project_label_declutters_like_an_ordinary_label_and_keeps_its_own_class() -> None:
-    body = _SPACE_JS.split("function positionLabels()", 1)[1][:1500]
+    body = _SPACE_JS.split("function positionLabels()", 1)[1].split("\n  }\n", 1)[0]
     assert "if (nd.__isProjectFill || nd.__isCommunity) {" in body
     assert "if (overlapsPlaced(x, y, w)) { div.hidden = true; continue; }" in body
 
@@ -130,10 +130,10 @@ def test_declutter_uses_each_labels_own_real_rendered_width_not_a_fixed_box() ->
     # visual overlap the old fixed-box declutter had no way to catch. Caught live (1 overlap
     # pair measured against the real DOM), fixed, reverified (0 overlap pairs after).
     assert "const labelWidths = new Map();" in _SPACE_JS
-    pick_body = _SPACE_JS.split("function pickLabels()", 1)[1][:4200]
+    pick_body = _SPACE_JS.split("function pickLabels()", 1)[1].split("\n  }\n", 1)[0]
     assert "labelWidths.set(nd, div.offsetWidth || LABEL_W);" in pick_body
     assert "labelWidths.delete(nd);" in pick_body
-    pos_body = _SPACE_JS.split("function positionLabels()", 1)[1][:1000]
+    pos_body = _SPACE_JS.split("function positionLabels()", 1)[1].split("\n  }\n", 1)[0]
     assert "const w = labelWidths.get(nd) || LABEL_W;" in pos_body
 
 

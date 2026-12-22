@@ -49,7 +49,9 @@ def test_one_hop_by_type_direction_scans_all_edge_types_both_directions() -> Non
 
 def test_small_buckets_place_directly_large_buckets_page_like_the_container_drill() -> None:
     body = _SPACE_JS.split("function buildEgoGroups(id, center)", 1)[1][:3900]
-    assert "if (members.length <= DRILL_PAGE_SIZE && members.length <= budgetLeft) {" in body
+    # a guessed relationship is always folded, however few it has
+    assert "if (!folded && members.length <= DRILL_PAGE_SIZE && " \
+        "members.length <= budgetLeft) {" in body
     assert "const take = Math.min(ranked.length, DRILL_PAGE_SIZE * egoGroupPageCount, " \
         "Math.max(0, budgetLeft));" in body
     assert 'egoGroupEntries.push({ key: `more:${key}`, kind: "more"' in body
@@ -70,7 +72,9 @@ def test_group_expand_click_never_wipes_its_own_just_set_state() -> None:
     body = _SPACE_JS.split("function focusObject(id, opts)", 1)[1][:3700]
     assert "if (egoGroupFocusId !== id) { egoGroupExpandedKey = null; " \
         "egoGroupPageCount = 1; }" in body
-    render_body = _SPACE_JS.split("function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1][:400]
+    render_body = _SPACE_JS.split(
+        "function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1].split(
+        "\n  }\n", 1)[0]
     assert "egoGroupExpandedKey = null" not in render_body
     assert "egoGroupPageCount = 1" not in render_body
 
@@ -99,7 +103,7 @@ def test_focus_label_is_bigger_than_a_merely_lit_label() -> None:
     for html in ("index.html", "space.html"):
         page = (_STATIC / html).read_text()
         assert ".lbl.focus-label { font-size: 13px" in page
-    body = _SPACE_JS.split("function positionLabels()", 1)[1][:3800]
+    body = _SPACE_JS.split("function positionLabels()", 1)[1].split("\n  }\n", 1)[0]
     assert '(nd.id === pathFocusId ? " focus-label" : "")' in body
     assert "positionFocusRing();" in body
 
@@ -108,7 +112,8 @@ def test_every_focus_and_every_group_click_refits_the_camera() -> None:
     # live-verified regression: refitting only lived inside the original focusObject body;
     # a group/"more" click re-rendered through a path that never touched the camera. Now
     # the fit lives inside renderFocusEgoGroups, the ONE shared render path both use.
-    body = _SPACE_JS.split("function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1][:1600]
+    body = _SPACE_JS.split("function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1].split(
+        "\n  }\n", 1)[0]
     assert "for (const rid of pathReachable) {" in body
     assert "camera.position.x = (minX + maxX) / 2;" in body
 
@@ -132,7 +137,7 @@ def test_hover_card_and_label_read_off_the_identical_identity_string() -> None:
     # card were already structurally incapable of disagreeing before this tip; generation
     # is the new piece.
     body = _SPACE_JS.split("function updateHoverCard(nd)", 1)[1][:500]
-    assert "${labelTextFor(nd)}" in body
+    assert "${Osiris.esc(labelTextFor(nd))}" in body
     assert "const generation = computeGeneration(nd);" in body
     assert '" · chain depth " + generation' in body
 
@@ -260,7 +265,7 @@ def test_chain_labels_declutter_past_generation_1_not_every_single_one() -> None
     # storyline fix (test_storyline.py) narrowed the "always shown" bypass itself from
     # bare `lit` to `alwaysShown` (lit AND NOT storylineActive) -- the chain-generation
     # exception below is unchanged, still keyed off the same `lit`/`generation` values.
-    body = _SPACE_JS.split("function positionLabels()", 1)[1][:3300]
+    body = _SPACE_JS.split("function positionLabels()", 1)[1].split("\n  }\n", 1)[0]
     assert "const generation = lit ? computeGeneration(nd) : null;" in body
     assert "const chainDeclutters = generation != null && generation !== 1 " \
         "&& generation % 5 !== 0;" in body
@@ -274,7 +279,8 @@ def test_group_expansion_notifies_the_table_not_just_the_initial_focus() -> None
     # the table pathReachable had grown, so it stayed at the pre-expansion row count.
     # Live-verified after the fix: table rows == pathReachable.size (281 == 281) after a
     # real expansion, not stuck at the pre-expansion count.
-    body = _SPACE_JS.split("function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1][:900]
+    body = _SPACE_JS.split("function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1].split(
+        "\n  }\n", 1)[0]
     assert "if (onFocus) onFocus(id);" in body
 
 
@@ -295,7 +301,7 @@ def test_label_pool_fills_lit_nodes_before_ranking_by_degree() -> None:
     # top-N-by-degree alone ignores the focus: a real ego focus is mostly low-natural-degree
     # nodes (Message, chain members), so the old sort filled the pool with unrelated
     # high-degree nodes elsewhere in the viewport instead of what was actually focused.
-    body = _SPACE_JS.split("function pickLabels()", 1)[1][:2500]
+    body = _SPACE_JS.split("function pickLabels()", 1)[1].split("\n  }\n", 1)[0]
     assert "const isLit = (nd) => nd.id === pathFocusId || pathReachable.has(nd.id) || " \
         "nd.id === selectedId;" in body
     # the later tier()'s own tier() wraps isLit -- lit still ranks strictly highest (tier 2), the

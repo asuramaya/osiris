@@ -481,6 +481,11 @@ async def fold_project(
         return {"error": f"unknown SoftwareProject(s): {', '.join(missing)}; fold_project "
                          "never invents either side; if the target doesn't exist yet, this "
                          "is a RENAME, not a fold; a different function for a different act"}
+    if dupe_row["id"] == into_row["id"]:
+        # Two names, one project: a renamed project answers to its old name too. The label
+        # check above cannot see that, and folding it into itself once ended every link it had.
+        return {"error": f"{dupe!r} and {into!r} are both {into_row['canonical']}, one project "
+                         "under two names; nothing to fold"}
     if dupe_row["status"] == "merged":
         return {"error": f"{dupe_row['canonical']} is already folded; nothing to do"}
     if into_row["status"] == "merged":
@@ -668,6 +673,8 @@ async def _move_project_estate(
     permanently, with no way for any read-side fix to recover it after the fact. `actor`
     is passed to `invalidate_link` only, where it correctly records WHO performed the
     fold, that act really is the fold's own, unlike the edge's authorship."""
+    if dupe_oid == into_oid:
+        raise ValueError(f"{into_canonical} cannot be moved into itself: every link would end")
     moved: dict[str, int] = {}
     for link_type in _PROJECT_ESTATE_LINK_TYPES:
         rows = await actions.pool.fetch(

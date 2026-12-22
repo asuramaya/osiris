@@ -114,7 +114,7 @@ def test_inspector_carries_a_focus_button() -> None:
 
 def test_focus_walk_uses_the_curated_provenance_types_never_structural() -> None:
     # TIP 1 AMENDMENT added grounded_by/decided_in/answers to the walk.
-    for t in ("possible_upstream", "cites", "derived_from", "spawned_by",
+    for t in ("cites", "derived_from", "spawned_by",
               "succeeded_from", "supersedes", "resolves",
               "grounded_by", "decided_in", "answers"):
         assert f'"{t}"' in _SPACE_JS
@@ -156,7 +156,8 @@ def test_the_structural_edges_of_focus_carve_out_is_retired() -> None:
 
 
 def test_camera_fits_to_the_reachable_set_not_a_fixed_view() -> None:
-    body = _SPACE_JS.split("function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1][:2000]
+    body = _SPACE_JS.split("function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1].split(
+        "\n  }\n", 1)[0]
     assert "for (const rid of pathReachable)" in body
     assert "Math.min(maxViewSize, span * 1.6 + 40)" in body
 

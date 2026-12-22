@@ -20,7 +20,10 @@ let OBJECTS_LIMIT = 1500, OBJECTS_HAS_MORE = false, OBJECTS_LOADING_MORE = false
 
 function setStatus(s) { $("status").textContent = s; }
 function showBoard() { $("stage").classList.remove("panel"); }
-function showPanel() { $('stage').classList.add('panel'); }
+// Every surface that is not the graph shares one panel. A slow answer checks this turn before
+// drawing, so it can never land under the title of a surface opened after it.
+let PANEL_TURN = 0;
+function showPanel() { PANEL_TURN++; $('stage').classList.add('panel'); }
 
 // ── Surface Switching ────────────────────────────────────────────────────────
 async function switchSurface(surface) {
@@ -122,7 +125,7 @@ function applyRepoFilter() {
 // sibling to setHiddenTypes). SELECTED_REPOS is an ALLOWLIST of stripped repo names
 // (empty = show all, "All Repos"), translated to a hidden-set of RAW nd.project values
 // (space.js's own project field carries the "repo:" canonical prefix, or the literal
-// "unfiled") before handing it to the graph, which speaks "hidden" not "allowed": the
+// "unfiled" or "system") before handing it to the graph, which speaks "hidden" not "allowed": the
 // same translation shape syncSpaceTypeFilter already does for types.
 function syncSpaceProjectFilter() {
   const space = window.OsirisSpace; if (!space || !space.setHiddenProjects) return;
@@ -384,6 +387,7 @@ let TABLE_DRAWER_OPEN = false;
 function toggleTableDrawer() {
   TABLE_DRAWER_OPEN = !TABLE_DRAWER_OPEN;
   const el = $('browse-drawer'); if (el) el.classList.toggle('open', TABLE_DRAWER_OPEN);
+  if (TABLE_DRAWER_OPEN) renderEntityExplorerStage(); // rows for a focus load only once visible
 }
 // THE TABLE-DRAWER-READS-0 FIX: SET is a paginated, created_at-DESC page of RECENT
 // objects (loadObjectSet/runBrowseSelect), architecturally unrelated to a focus walk's
@@ -394,21 +398,34 @@ function toggleTableDrawer() {
 // (MAX_EGO_NODES = 300), never unbounded.
 const FOCUS_HYDRATED_OBJECTS = new Map(); // id -> object, cleared whenever the focus changes
 let FOCUS_HYDRATE_FOR = null; // the pathFocusId this cache's own in-flight fetch belongs to
-async function hydrateFocusReachable(reachable, focusId) {
+const FOCUS_HYDRATING = new Set(); // asked for, not answered yet: a repaint must not ask again
+const HYDRATE_BATCH = 500; // the server's own cap per request
+async function hydrateFocusReachable(reachable) {
   const known = new Set(SET.map(function(o) { return o.id; }));
   const missing = [...reachable].filter(function(id) {
-    return !known.has(id) && !FOCUS_HYDRATED_OBJECTS.has(id);
+    return !known.has(id) && !FOCUS_HYDRATED_OBJECTS.has(id) && !FOCUS_HYDRATING.has(id);
   });
   if (!missing.length) return;
-  const fetched = await Promise.all(missing.map(function(id) {
-    return fetch('/objects/' + id).then(function(r) { return r.ok ? r.json() : null; }).catch(function() { return null; });
-  }));
-  for (let i = 0; i < missing.length; i++) {
-    if (fetched[i]) FOCUS_HYDRATED_OBJECTS.set(missing[i], fetched[i]);
+  missing.forEach(function(id) { FOCUS_HYDRATING.add(id); });
+  let got = 0;
+  try {
+    for (let i = 0; i < missing.length; i += HYDRATE_BATCH) {
+      const rows = await fetch('/objects/batch', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ids: missing.slice(i, i + HYDRATE_BATCH) }),
+      }).then(function(r) { if (!r.ok) throw new Error(r.status + ' ' + r.statusText); return r.json(); });
+      // kept even if the focus has moved on: the new one may share these ids, and it did not
+      // ask for them again while they were in flight
+      rows.forEach(function(o) { FOCUS_HYDRATED_OBJECTS.set(o.id, o); });
+      got += rows.length;
+    }
+  } catch (e) {
+    console.error('table rows for the focused objects failed to load', e);
+  } finally {
+    missing.forEach(function(id) { FOCUS_HYDRATING.delete(id); });
   }
-  // the focus (or the drill's own expanded page within it) may have moved on while this
-  // was in flight -- only repaint if it's still the same one asking.
-  if (window.OsirisSpace && window.OsirisSpace.pathFocusId === focusId) renderEntityExplorerStage();
+  // only repaint for real news: repainting after a failure would ask again, forever
+  if (got && window.OsirisSpace && window.OsirisSpace.pathFocusId) renderEntityExplorerStage();
 }
 function renderEntityExplorerStage() {
   let filtered = getFilteredEntities();
@@ -424,10 +441,12 @@ function renderEntityExplorerStage() {
     var hydrated = [...reachable].filter(function(id) { return !knownIds.has(id) && FOCUS_HYDRATED_OBJECTS.has(id); })
       .map(function(id) { return FOCUS_HYDRATED_OBJECTS.get(id); });
     filtered = known.concat(hydrated);
-    hydrateFocusReachable(reachable, space.pathFocusId); // fire-and-forget; re-renders itself when it lands
+    if (TABLE_DRAWER_OPEN) hydrateFocusReachable(reachable); // fire-and-forget; re-renders itself when it lands
   }
-  setStatus(filtered.length + ' of ' + SET.length + ' entities');
-  const countEl = $('browse-drawer-count'); if (countEl) countEl.textContent = filtered.length.toLocaleString();
+  // while focused, the count is the focus itself, not however many of its rows have loaded
+  var focusCount = space && space.pathFocusId ? space.pathReachable.size : null;
+  setStatus(focusCount !== null ? focusCount.toLocaleString() + ' in focus' : filtered.length + ' of ' + SET.length + ' entities');
+  const countEl = $('browse-drawer-count'); if (countEl) countEl.textContent = (focusCount !== null ? focusCount : filtered.length).toLocaleString();
   renderTableProjection($('browse-table'), filtered);
 }
 // Shares the selection between the space canvas and the table drawer. space.js calls
@@ -436,6 +455,7 @@ function renderEntityExplorerStage() {
 // table click paints the same way.
 function onSpaceFocus(id) {
   FOCUS = id;
+  renderBreadcrumbs();
   if (ACTIVE_SURFACE === 'browse') {
     renderEntityExplorerStage(); // repaints the 'sel' row
     renderEntityToolbar(); // review flaw #5: the header total must track the focus too
@@ -525,6 +545,7 @@ async function renderMailbox() { await runMailboxComposition('mail', {}); }
 
 async function runMailboxComposition(name, args) {
   var container = $('result'); showPanel();
+  var turn = PANEL_TURN;
   container.innerHTML = '<div class="o-empty" style="padding:40px">Loading…</div>';
   try {
     var isFunctionDrill = args && Object.keys(args).length > 0;
@@ -537,6 +558,7 @@ async function runMailboxComposition(name, args) {
           method: 'POST', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ subject: null }),
         }).then(function(r){ return r.json(); });
+    if (turn !== PANEL_TURN) return;
     if (res.error) {
       container.innerHTML = '<div class="o-empty" style="padding:40px">' + esc(res.error) + '</div>';
       return;
@@ -550,6 +572,7 @@ async function runMailboxComposition(name, args) {
     var panel = document.createElement('div');
     panel.style.padding = '16px';
     await Osiris.renderResult(res, { panel: panel }, Osiris.defaultView(res), null, null, null);
+    if (turn !== PANEL_TURN) return;
     container.innerHTML = '';
     if (isFunctionDrill) {
       var back = document.createElement('div');
@@ -561,6 +584,7 @@ async function runMailboxComposition(name, args) {
     setStatus(res.count + (res.count === 1 ? ' item' : ' items'));
   } catch(e) {
     console.error('runMailboxComposition failed', name, args, e);
+    if (turn !== PANEL_TURN) return;
     container.innerHTML = '<div class="o-empty" style="padding:40px">Could not load mailbox.</div>';
   }
 }
@@ -2151,43 +2175,33 @@ function readinessJump(targetId) {
 
 
 // ── Focus / Inspect ──────────────────────────────────────────────────────────
-// The breadcrumb trail behind focus()'s own navigation: every node a click/search/dbltap
-// brought into focus, in order, deduped only when it repeats the CURRENT tail (revisiting
-// an older crumb truncates forward, browser-history style, rather than growing a trail
-// that loops on itself).
-let BREADCRUMBS = [];
-function pushBreadcrumb(id, label) {
-  if (BREADCRUMBS.length && BREADCRUMBS[BREADCRUMBS.length - 1].id === id) return;
-  BREADCRUMBS.push({ id, label: label || id.slice(0, 8) });
-  if (BREADCRUMBS.length > 12) BREADCRUMBS = BREADCRUMBS.slice(-12);
-  renderBreadcrumbs();
-}
+// The trail belongs to the graph (space.js), which every way of focusing goes through: a click on
+// the canvas, a table row, a link in the side panel, search. This only draws it.
+const TRAIL_SHOWN = 6;
 function renderBreadcrumbs() {
-  var el = $('graph-breadcrumbs'); if (!el) return;
-  el.innerHTML = BREADCRUMBS.map(function(c, i) {
-    var cur = i === BREADCRUMBS.length - 1;
-    return (i ? '<span class="crumb-sep">/</span>' : '') +
-      '<span class="crumb' + (cur ? ' current' : '') + '" title="' + esc(c.label) + '" onclick="jumpToBreadcrumb(' + i + ')">' + esc(c.label) + '</span>';
-  }).join('');
+  var el = $('graph-breadcrumbs'), space = window.OsirisSpace; if (!el || !space) return;
+  var trail = space.trail, first = Math.max(0, trail.length - TRAIL_SHOWN), onMap = !space.pathFocusId;
+  if (!trail.length) { el.innerHTML = ''; return; }
+  var crumb = function(i, label, cur) {
+    return '<span class="crumb' + (cur ? ' current' : '') + '" title="' + esc(label) + '" onclick="jumpToBreadcrumb(' + i + ')">' +
+      esc(label.length > 28 ? label.slice(0, 27) + '\u2026' : label) + '</span>';
+  };
+  el.innerHTML = [crumb(-1, 'Whole map', onMap)].concat(trail.slice(first).map(function(c, k) {
+    return crumb(first + k, c.label, !onMap && first + k === trail.length - 1);
+  })).join('<span class="crumb-sep">/</span>');
 }
-function jumpToBreadcrumb(i) {
-  if (i < 0 || i >= BREADCRUMBS.length) return;
-  var target = BREADCRUMBS[i];
-  BREADCRUMBS = BREADCRUMBS.slice(0, i + 1);
-  focus(target.id, true);
-}
+function jumpToBreadcrumb(i) { if (window.OsirisSpace) window.OsirisSpace.openTrailStep(i); }
 // NAVIGABLE SPACE, INTEGRATION: focus() used to fetch a fresh one-hop neighborhood and
 // merge it into the cytoscape board. Now the whole graph is already loaded client-side in
 // space.js, so "focus a node" is exactly space's own focusObject:
 // walk upstream, hide the rest, zoom-to-fit, open the inspector. No REST round-trip, no
 // board to clear. Falls back to the plain inspector fetch if space hasn't finished
 // mounting yet (a cold click right at page load).
-async function focus(id, fromBreadcrumb) {
+async function focus(id) {
   FOCUS = id; postConsole({ focused_object_id: id });
   if (ACTIVE_SURFACE !== 'browse') await switchSurface('browse');
   const space = window.OsirisSpace || (window.__spaceReady && await window.__spaceReady);
   if (space) await space.focusObject(id); else await inspect(id);
-  if (!fromBreadcrumb) pushBreadcrumb(id, id.slice(0, 8));
 }
 // Select-vs-focus is retired: select, inspector, hide, fit, one gesture. The old
 // select-only helper and space's own selectObject primitive are both gone; every

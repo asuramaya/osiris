@@ -1289,8 +1289,8 @@ def test_the_console_resumes_its_delta_stream_from_the_snapshots_own_watermark()
     js = (Path(__file__).parent.parent / "src" / "ui" / "static" / "space.js").read_text()
     assert 'new EventSource(\n      "/graph/stream/deltas" + (watermark != null' in js
     assert "watermark: snap.watermark" in js
-    # a resync and the empty-graph poll must not be answered from the cache
-    assert js.count("fetchStreamSnapshot(true)") == 2
+    # the empty-graph poll must not be answered from the cache
+    assert js.count("fetchStreamSnapshot(true)") == 1
 
 
 # --- a restart does not start with an empty cache ------------------------------------------

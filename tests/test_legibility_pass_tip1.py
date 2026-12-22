@@ -173,8 +173,21 @@ def test_status_line_and_legend_panel_moved_off_the_drawers_bottom_band() -> Non
 
 def test_click_on_empty_canvas_still_clears() -> None:
     click_body = _SPACE_JS.split(
-        'renderer.domElement.addEventListener("click", (ev) => {', 1)[1][:300]
+        'renderer.domElement.addEventListener("click", (ev) => {', 1)[1].split("\n  });", 1)[0]
     assert "else clearFocus();" in click_body
+
+
+def test_a_click_on_a_name_opens_what_it_names() -> None:
+    click_body = _SPACE_JS.split(
+        'renderer.domElement.addEventListener("click", (ev) => {', 1)[1].split("\n  });", 1)[0]
+    # looked up before the dots: a name often sits over somebody else's dot
+    assert click_body.index("labelAt(") < click_body.index("pickAt(")
+
+
+def test_leaving_a_focus_returns_to_the_map_it_was_opened_from() -> None:
+    clear = _SPACE_JS.split("function clearFocus()", 1)[1].split("\n  }\n", 1)[0]
+    assert "viewSize = mapView.viewSize;" in clear
+    assert "focusStack = []" not in clear  # Back undoes a stray click on empty canvas
 
 
 # --- AMENDMENT item 2: the 100ms budget -- client-side, inspector fetch never gates it -----

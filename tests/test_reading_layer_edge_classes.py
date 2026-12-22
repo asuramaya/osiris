@@ -150,8 +150,9 @@ def test_legend_checkboxes_rebuild_edge_lines_on_change() -> None:
     # into a badge vs. draw as a line). The same pass's hash-restore fix
     # added a twelfth: a hashchange listener reapplies a shared lens link's state and
     # must rebuild the edge layer the same way a legend checkbox does, since the restored
-    # state can change which edge classes/types are hidden. This slice runs unbounded to
+    # state can change which edge classes/types are hidden. THE PERIOD added a thirteenth:
+    # setPeriod, since an edge dims with the objects it joins. This slice runs unbounded to
     # end-of-file (no closing boundary in the split above), so it catches every function
     # defined after renderLegend, not just renderLegend's own body: noted rather than
     # silently re-scoping an existing test's own slicing choice.
-    assert body.count("buildEdgeLines(idToNode, edges);") == 12
+    assert body.count("buildEdgeLines(idToNode, edges);") == 13

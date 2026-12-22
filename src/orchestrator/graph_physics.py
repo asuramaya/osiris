@@ -172,6 +172,7 @@ import numpy as np
 from src.actions.core import Actions
 from src.db.session_lock import session_lock_connection
 from src.ontology.link_classes import CONTAINER_LINK_TYPES, STRUCTURAL_LINK_TYPES
+from src.orchestrator.filing import projects_of
 from src.orchestrator.graph_layout import (
     _MEMBERSHIP_CONTAINER_LINK_TYPES,
     _MIN_SEPARATION,
@@ -186,7 +187,6 @@ from src.orchestrator.graph_layout import (
     _try_acquire_layout_lock,
     positions_for,
 )
-from src.orchestrator.project_identity import resolve_merge_survivors
 
 _CONTAINER_SPRING_WEIGHT = 0.05  # flat, NOT degree-normalised: "weak gravity," never
                                 # a real spring; small enough that a member's own
@@ -383,47 +383,9 @@ async def _live_link_rows(actions: Actions) -> list[asyncpg.Record]:
 
 
 async def _project_membership(actions: Actions) -> dict[uuid.UUID, uuid.UUID]:
-    """object_id -> project_id, UNION of a LIVE in_repo link (DISTINCT ON the
-    object, lowest link id wins a rare multi-project membership) and a `project`
-    assertion mapped to its repo object by canonical `repo:<name>` (membership is
-    in_repo UNION the project assertion). THE MEMBERSHIP UNION FIX (live specimen,
-    a follow-up measurement after the first real v8 write): 16,226 objects carried
-    a `project` assertion with ZERO carrying an in_repo link at the same time
-    (threads/decisions/messages minted with a project but never actually linked
-    in_repo), and the OLD in_repo-only query laid every one of them out as unfiled
-    fog. in_repo wins when an object somehow carries both and they disagree (the
-    assertion is a `dict.setdefault` fallback, never an override).
-
-    MEMBERSHIP FOLLOWS A MERGE: either source can name a SoftwareProject that has
-    since been folded into a survivor (`status='merged'`, `merged_into` set): an
-    in_repo link minted before the fold, or a `project` assertion whose bare name
-    still resolves to the now-merged object's own canonical, neither one rewritten
-    by the fold itself (resolve-on-read, same doctrine as every other merged_into
-    reader in this codebase). Both project_id columns above are resolved through
-    `resolve_merge_survivors` before the union so a member never lands in a
-    district that no longer draws: an id the resolver can't place (a broken/cyclic
-    chain) passes through unresolved rather than being dropped from membership
-    entirely."""
-    rows = await actions.pool.fetch(
-        "SELECT DISTINCT ON (l.from_id) l.from_id AS object_id, l.to_id AS project_id "
-        "FROM links l WHERE l.type='in_repo' "
-        "  AND (l.valid_until IS NULL OR l.valid_until > now()) "
-        "ORDER BY l.from_id, l.id")
-    membership = {r["object_id"]: r["project_id"] for r in rows}
-
-    assertion_rows = await actions.pool.fetch(
-        "SELECT a.object_id, p.id AS project_id "
-        "FROM current_assertions a "
-        "JOIN objects p ON p.type='SoftwareProject' "
-        "  AND p.canonical = 'repo:' || (a.value #>> '{}') "
-        "WHERE a.name='project'")
-    for r in assertion_rows:
-        membership.setdefault(r["object_id"], r["project_id"])
-
-    survivors = await resolve_merge_survivors(actions.pool, set(membership.values()))
-    for oid, pid in membership.items():
-        membership[oid] = survivors.get(pid, pid)
-    return membership
+    """object_id -> project_id, by the same rule the canvas colours and names regions with
+    (`filing.projects_of`). A project itself is an anchor here, not one of its own members."""
+    return {oid: pid for oid, pid in (await projects_of(actions.pool)).items() if oid != pid}
 
 
 def _semantic_weight(link_type: str, deg_u: int, deg_v: int) -> float:

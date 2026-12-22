@@ -89,9 +89,18 @@ function isStructuralLike(edgeClass) {
 // The lens is the tree to source: grounded_by, decided_in, answers are added to the walk so
 // a decision's own grounding trail is reachable, not just its narrower derivation chain.
 export const PATH_EDGE_TYPES = new Set([
-  "possible_upstream", "cites", "derived_from", "spawned_by",
+  "cites", "derived_from", "spawned_by",
   "succeeded_from", "supersedes", "resolves", "grounded_by", "decided_in", "answers",
 ]);
+// GUESSED, NOT DECLARED: possible_upstream only records that an author had read something
+// before writing. It is over a third of all relationships and mostly messages, so walking it
+// buried what a decision actually cites or replaces. It stays one click away, as a folded
+// count beside the declared path, never mixed into it.
+export const GUESSED_EDGE_TYPES = new Set(["possible_upstream"]);
+export function groupLabel(type, direction, count) {
+  if (!GUESSED_EDGE_TYPES.has(type)) return `${type} (${direction}) ${count}`;
+  return direction === "out" ? `read before writing this: ${count}` : `read this before writing: ${count}`;
+}
 export function buildPathAdjacency(edges) {
   const outAdj = new Map(), inAdj = new Map(); // node id -> [neighbor ids]
   for (const e of edges) {
@@ -102,6 +111,79 @@ export function buildPathAdjacency(edges) {
     inAdj.get(e.target).push(e.source);
   }
   return { outAdj, inAdj };
+}
+// ---- the period in view -----------------------------------------------------------------
+// The graph opens on what is new since the reader last looked. A look lasts until half an hour
+// passes without the graph being open, so a reload or a quick return keeps the same period
+// instead of declaring everything already seen. Times are epoch seconds.
+const LOOK_GAP_SECONDS = 1800;
+export function continueLook(saved, now) {
+  if (!saved || !(saved.at > 0)) return { since: null, at: now }; // first visit: nothing to compare
+  return { since: now - saved.at > LOOK_GAP_SECONDS ? saved.at : saved.since, at: now };
+}
+export function periodStart(period, look, now) {
+  if (period === "all") return null;
+  if (period === "week") return now - 7 * 86400;
+  if (period === "last" && look.since) return look.since;
+  return new Date(now * 1000).setHours(0, 0, 0, 0) / 1000; // today
+}
+
+// ---- live changes ----------------------------------------------------------------------
+// One /graph/stream/deltas message is a LIST of {op, id}. Returns the ids it names, or null
+// for a message that is not one.
+export function changedIdsOf(data) {
+  let deltas;
+  try { deltas = JSON.parse(data); } catch { return null; }
+  if (!Array.isArray(deltas)) return null;
+  const changed = [], retired = [];
+  for (const d of deltas) (d.op === "retired" ? retired : changed).push(d.id);
+  return { changed, retired };
+}
+// Folds the answer to POST /graph/stream/objects into the graph this tab holds. `asked` is
+// {ids, newIds, retired}; an asked-for id missing from the answer is no longer drawable and is
+// dropped. Known nodes are updated in place so nothing holding one goes stale, except their
+// position, which is only reported in `moved`: a focused graph is temporarily rearranged and
+// its caller knows where the real position belongs.
+export function mergeLiveObjects(nodesById, edges, asked, answer) {
+  const fresh = new Map(answer.nodes.map((n) => [n.id, n]));
+  const removed = new Set();
+  for (const id of [...asked.ids, ...asked.newIds, ...asked.retired]) {
+    if (!fresh.has(id) && nodesById.delete(id)) removed.add(id);
+  }
+  const added = [], moved = [];
+  let restyled = false;
+  for (const [id, n] of fresh) {
+    const nd = nodesById.get(id);
+    if (!nd) { const made = { communityCode: 0, ...n }; nodesById.set(id, made); added.push(made); continue; }
+    // float32 on the wire of the snapshot, float64 here: compare with room for the rounding
+    if (Math.abs(nd.x - n.x) > 0.01 || Math.abs(nd.y - n.y) > 0.01) moved.push({ id, x: n.x, y: n.y });
+    if (nd.degree !== n.degree || nd.project !== n.project) restyled = true;
+    nd.label = n.label; nd.degree = n.degree; nd.project = n.project; nd.statusFlag = n.statusFlag;
+  }
+  const key = (e) => `${e.source}|${e.target}|${e.type}`;
+  const current = new Map(answer.edges.map((e) => [key(e), e]));
+  const asksFrom = new Set([...asked.ids, ...asked.newIds]);
+  const present = new Set();
+  let edgesChanged = false;
+  const kept = edges.filter((e) => {
+    if (removed.has(e.source) || removed.has(e.target)) { edgesChanged = true; return false; }
+    if (!asksFrom.has(e.source)) return true;
+    const k = key(e);
+    if (!current.has(k)) { edgesChanged = true; return false; }
+    present.add(k);
+    return true;
+  });
+  for (const [k, e] of current) {
+    if (present.has(k) || !nodesById.has(e.source) || !nodesById.has(e.target)) continue;
+    kept.push(e);
+    edgesChanged = true;
+    // the far end of a new edge is not itself a change the server announces
+    for (const end of [e.source, e.target]) {
+      const nd = fresh.has(end) ? null : nodesById.get(end);
+      if (nd) nd.degree = (nd.degree || 0) + 1;
+    }
+  }
+  return { added, removed, moved, restyled, edgesChanged, edges: edgesChanged ? kept : edges };
 }
 // bidirectional BFS, depth-limited (a widen control raises depth interactively rather than
 // a hardcoded ceiling). Osiris convention: from_id = the dependent/newer fact, to_id = what
@@ -462,6 +544,7 @@ export async function initSpace(container) {
   // `w` defaults to LABEL_W for any caller that doesn't have a real measured width handy
   // (e.g. a synthetic probe); every real call site below always passes the label's own
   // cached labelWidths entry.
+  const labelBoxes = []; // where each name was last drawn, for labelAt
   function overlapsPlaced(x, y, w = LABEL_W) {
     const x0 = x - w / 2, x1 = x + w / 2, y0 = y - LABEL_H, y1 = y;
     for (const b of _placed) {
@@ -631,7 +714,11 @@ export async function initSpace(container) {
   let selectedId = null;
   let pathFocusId = null;
   let pathReachable = new Set();
-  let focusStack = []; // ids, most recent last: back() pops, Escape/Clear focus wipes the overlay
+  let focusStack = [];
+  // The trail: {id, open} per step, most recent last. `open` is which group was unfolded there, so
+  // going back shows the step as it was left. Clearing the focus returns to the map and keeps the
+  // trail, so Back undoes a stray click; the next focus started from the map begins a new one.
+  let mapView = null; // where the camera was on the map before the focus
   // THE DRILL: cross-project anchor click targets. Declared here (not next to
   // buildProjectObjectIndex/buildProjectAnchors further down) because buildScene calls
   // buildProjectObjectIndex() on every load; a `let` declared below buildScene's own call
@@ -1030,6 +1117,8 @@ export async function initSpace(container) {
     for (const e of highDegreeBadgeEntries) {
       const nd = idById.get(e.id);
       if (!nd) continue;
+      e.div.hidden = !nodeVisible(nd); // a total belongs to its object: neither shows alone
+      if (e.div.hidden) continue;
       _screenV.set(nd.x || 0, nd.y || 0, 0).project(camera);
       e.div.style.left = `${(_screenV.x * 0.5 + 0.5) * wrap.clientWidth}px`;
       e.div.style.top = `${(-_screenV.y * 0.5 + 0.5) * wrap.clientHeight}px`;
@@ -1263,6 +1352,7 @@ export async function initSpace(container) {
       // stable hash-to-hue keeps a given edge type the same colour across reloads without
       // inventing new server state.
       ec.set(colorForEdgeType(e.type));
+      if (outsidePeriod(na) && outsidePeriod(nb)) ec.multiplyScalar(PERIOD_DIM);
       const ax = na.x || 0, ay = na.y || 0, bx = nb.x || 0, by = nb.y || 0;
       positions[vi] = ax; positions[vi + 1] = ay; positions[vi + 2] = -0.1;
       otherPositions[vi] = bx; otherPositions[vi + 1] = by; otherPositions[vi + 2] = -0.1;
@@ -1450,8 +1540,73 @@ export async function initSpace(container) {
   // Reachable-but-not-focused nodes stay visible at their normal type colour (still legible
   // as part of the path); the focused node alone gets the accent colour. A type hidden via
   // the header/legend filter (hiddenNodeTypes) is invisible regardless of focus state.
+  // THE PERIOD: what is new in the chosen period keeps its colour and the rest of the map stays
+  // where it is, dimmed. A focus is its own question, so nothing is dimmed inside one.
+  // Drawing is additive and tens of thousands of objects overlap, so a dim that looks right on
+  // one dot still sums to a glare. New objects also get a minimum size: most are the smallest
+  // dots there are, having had no time to gather relationships.
+  const PERIOD_DIM = 0.03, PERIOD_MIN_PX = 5;
+  const LOOK_KEY = "osiris.graph.look";
+  const nowSeconds = () => Date.now() / 1000;
+  const look = continueLook((() => {
+    try { return JSON.parse(localStorage.getItem(LOOK_KEY)); } catch { return null; }
+  })(), nowSeconds());
+  function saveLook() {
+    look.at = nowSeconds();
+    try { localStorage.setItem(LOOK_KEY, JSON.stringify(look)); } catch { /* private window */ }
+  }
+  saveLook();
+  setInterval(() => { if (running) saveLook(); }, 60000);
+  let period = look.since ? "last" : "today";
+  let periodSince = periodStart(period, look, nowSeconds());
+  function outsidePeriod(nd) {
+    return !pathFocusId && periodSince != null && !(nd.createdAt > periodSince);
+  }
+  const periodBar = document.createElement("div");
+  periodBar.className = "graph-period";
+  periodBar.style.cssText = "position:absolute;left:14px;bottom:68px;z-index:10;display:flex;" +
+    "gap:6px;align-items:center;font-size:12px;color:var(--muted);background:var(--panel);" +
+    "border:1px solid var(--border2);border-radius:9px;padding:4px 10px 4px 4px";
+  const periodButtons = new Map();
+  for (const [key, text] of [["last", "Since you last looked"], ["today", "Today"],
+    ["week", "This week"], ["all", "Everything"]]) {
+    if (key === "last" && !look.since) continue;
+    const btn = document.createElement("button");
+    btn.className = "iconbtn";
+    btn.textContent = text;
+    if (key === "last") btn.title = new Date(look.since * 1000).toLocaleString();
+    btn.addEventListener("click", () => setPeriod(key));
+    periodButtons.set(key, btn);
+    periodBar.appendChild(btn);
+  }
+  const periodCount = document.createElement("span");
+  periodBar.appendChild(periodCount);
+  wrap.parentElement.appendChild(periodBar);
+  function setPeriod(key) {
+    period = key;
+    periodSince = periodStart(key, look, nowSeconds());
+    applyDim();
+    buildEdgeLines(idToNode, edges);
+    scheduleLabelPick();
+  }
+  function updatePeriodBar() {
+    levelBadge.textContent = pathFocusId ? "in focus" : "whole graph";
+    periodBar.style.display = pathFocusId || !idToNode.length ? "none" : "flex";
+    for (const [key, btn] of periodButtons) {
+      btn.setAttribute("aria-pressed", String(key === period));
+      btn.style.borderColor = key === period ? "var(--accent)" : "";
+      btn.style.color = key === period ? "var(--text)" : "";
+    }
+    if (periodSince == null) { periodCount.textContent = ""; return; }
+    let fresh = 0;
+    for (const nd of idToNode) if (nd.createdAt > periodSince) fresh++;
+    periodCount.textContent = fresh
+      ? `${fresh.toLocaleString()} new of ${idToNode.length.toLocaleString()}` : "nothing new";
+  }
+
   function applyDim() {
     if (!mesh) return;
+    updatePeriodBar();
     const color = new THREE.Color();
     const focused = !!pathFocusId;
     for (let i = 0; i < idToNode.length; i++) {
@@ -1461,9 +1616,12 @@ export async function initSpace(container) {
         !revealedStubIds.has(nd.id);
       const focusHidden = focused && nd.id !== pathFocusId && !pathReachable.has(nd.id);
       visibleAttr.setX(i, (typeHidden || projectHidden || focusHidden) ? 0 : 1);
+      if (!focused && periodSince != null && nd.radiusPx < PERIOD_MIN_PX &&
+          visibleAttr.getX(i) && !outsidePeriod(nd)) visibleAttr.setX(i, PERIOD_MIN_PX / nd.radiusPx);
       color.set(typeColors.get(nd.type) || "#6e7681");
       if (focused && nd.id === pathFocusId) color.set("#58a6ff");
       else if (!focused && nd.id === selectedId) color.set("#58a6ff");
+      else if (outsidePeriod(nd)) color.multiplyScalar(PERIOD_DIM);
       mesh.instanceColor.setXYZ(i, color.r, color.g, color.b);
     }
     mesh.instanceColor.needsUpdate = true;
@@ -1629,6 +1787,7 @@ export async function initSpace(container) {
       ({ nodes, edges, edgeClassByType, projectAggregates, communityAggregates, watermark } =
         fresh);
       nodesById = new Map(nodes.map((nd) => [nd.id, nd]));
+      refreshPathAdjacency();
       applyLensStateFromHash();
       buildProjectFillModel(projectAggregates, edges);
       buildCommunityModel(communityAggregates);
@@ -1645,64 +1804,63 @@ export async function initSpace(container) {
   // from the next full rebuild rather than trying to hide a single InstancedMesh instance
   // (there is no per-instance visibility toggle cheaper than a rebuild at this node count).
   // nodesById is declared above, next to the empty-graph poll that also needs it.
-  let pendingRebuild = false;
-  // THE NEVER-APPEARS BUG: a 'moved' delta only ever carries {id, x, y} -- enough to
-  // reposition a node this tab already knows about, never enough to build a whole new one
-  // (type/project/degree/label all live in the snapshot's own typed arrays, not the delta
-  // wire format). Every object the layout worker positions for the FIRST time after this
-  // tab's initial snapshot loaded -- the entire graph, on a fresh install where the
-  // snapshot raced the worker's own startup batch and loaded empty -- used to arrive here
-  // as a 'moved' delta for an id `nodesById` had never seen, silently dropped by the old
-  // `if (nd && ...)` guard: the worker had genuinely finished, but the canvas stayed black
-  // forever, until a manual reload re-ran fetchStreamSnapshot() from scratch. A newly-seen
-  // id now sets needsFullResync instead of being dropped, and the debounced rebuild below
-  // re-fetches the whole snapshot (cheap and correct) rather than trying to fabricate a
-  // node from three numbers.
-  let needsFullResync = false;
-  function scheduleRebuild() {
-    if (pendingRebuild) return;
-    pendingRebuild = true;
-    setTimeout(async () => {
-      pendingRebuild = false;
-      if (needsFullResync) {
-        needsFullResync = false;
-        ({ nodes, edges, edgeClassByType, projectAggregates, communityAggregates } =
-          await fetchStreamSnapshot(true));
-        nodesById = new Map(nodes.map((nd) => [nd.id, nd]));
-        buildProjectFillModel(projectAggregates, edges);
-        buildCommunityModel(communityAggregates);
-      } else {
-        nodes = Array.from(nodesById.values());
-      }
-      buildScene(nodes, edges);
-      if (pathFocusId || selectedId) applyDim();
-      setStatus(`${nodes.length} objects, ${edges.length} edges (live)`);
-      updateEmptyOverlay(nodes.length);
-    }, 250);
+  // A delta only says WHICH objects changed. Their ids collect here and one small request asks
+  // for their current state, which is folded into the graph already on screen: no reload, no
+  // camera move, and a focus stays as it was. Most changes alter nothing drawn (a property was
+  // written) and end there without touching the scene.
+  const liveIds = new Set(), liveRetired = new Set();
+  const LIVE_BATCH = 400;
+  let liveTimer = null;
+  function scheduleLive(ms) {
+    if (!liveTimer) liveTimer = setTimeout(() => { liveTimer = null; applyLive(); }, ms);
   }
-  try {
-    // resume from the snapshot's own watermark: the snapshot may come from the server's cache,
-    // so "now" would silently skip whatever changed between it and this connection
-    const es = new EventSource(
-      "/graph/stream/deltas" + (watermark != null ? `?since=${watermark}` : ""));
-    es.onmessage = (ev) => {
-      let delta;
-      try { delta = JSON.parse(ev.data); } catch { return; }
-      if (delta.op === "retired") {
-        nodesById.delete(delta.id);
-        scheduleRebuild();
-      } else if (delta.op === "moved") {
-        const nd = nodesById.get(delta.id);
-        if (nd && delta.x != null && delta.y != null) {
-          nd.x = delta.x; nd.y = delta.y; scheduleRebuild();
-        } else if (!nd && delta.x != null && delta.y != null) {
-          needsFullResync = true; scheduleRebuild();
-        }
-      }
+  async function applyLive() {
+    const batch = [...liveIds].slice(0, LIVE_BATCH);
+    const retired = [...liveRetired];
+    for (const id of batch) liveIds.delete(id);
+    liveRetired.clear();
+    const asked = {
+      ids: batch.filter((id) => nodesById.has(id)),
+      newIds: batch.filter((id) => !nodesById.has(id)), retired,
     };
-    es.onerror = () => { /* browser auto-reconnects an EventSource; nothing to do here */ };
-  } catch (err) {
-    console.error("graph/stream/deltas unavailable", err);
+    let answer = { nodes: [], edges: [] };
+    if (batch.length) {
+      try {
+        const res = await fetch("/graph/stream/objects", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ids: asked.ids, new_ids: asked.newIds }),
+        });
+        if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+        answer = await res.json();
+      } catch (err) {
+        console.error("live update failed, will retry", err);
+        for (const id of batch) liveIds.add(id);
+        for (const id of retired) liveRetired.add(id);
+        scheduleLive(5000);
+        return;
+      }
+    }
+    const change = mergeLiveObjects(nodesById, edges, asked, answer);
+    for (const m of change.moved) {
+      const nd = nodesById.get(m.id);
+      if (egoSaved && egoSaved.has(m.id)) egoSaved.set(m.id, { x: m.x, y: m.y });
+      else { nd.x = m.x; nd.y = m.y; }
+    }
+    if (change.added.length || change.removed.size || change.moved.length ||
+        change.restyled || change.edgesChanged) {
+      for (const e of answer.edges) edgeClassByType[e.type] ??= e.edgeClass;
+      nodes = Array.from(nodesById.values());
+      buildProjectFillModel(projectAggregates, change.edges); // also makes these the live edges
+      refreshPathAdjacency();
+      if (selectedId && !nodesById.has(selectedId)) selectedId = null;
+      buildScene(nodes, edges);
+      if (pathFocusId && !nodesById.has(pathFocusId)) clearFocus();
+      else if (pathFocusId) updatePathEdges();
+      else setStatus(`${nodes.length} objects, ${edges.length} edges (live)`);
+      scheduleLabelPick();
+      updateEmptyOverlay(nodes.length);
+    }
+    if (liveIds.size || liveRetired.size) scheduleLive(1000);
   }
 
   // THE READING LAYER, part B: the lens is the tree to source. Upstream (X's outgoing edges,
@@ -1718,7 +1876,11 @@ export async function initSpace(container) {
   const FOCUS_DEPTH_DEFAULT = Infinity; // "until roots": walkPath/bfsHops stop naturally
   let focusDepth = FOCUS_DEPTH_DEFAULT;
   let includeDownstream = false;
-  const { outAdj: outAdjPath, inAdj: inAdjPath } = buildPathAdjacency(edges);
+  let outAdjPath, inAdjPath;
+  function refreshPathAdjacency() {
+    ({ outAdj: outAdjPath, inAdj: inAdjPath } = buildPathAdjacency(edges));
+  }
+  refreshPathAdjacency();
 
   // EGO RELAYOUT: while a focus is on, the reachable set is relaid out locally; focus at
   // centre, ancestors ranked leftward by hop (roots farthest left), siblings spread within
@@ -1961,8 +2123,8 @@ export async function initSpace(container) {
       div.className = "lod-glyph-label ego-drill-label";
       div.style.cursor = "pointer";
       div.textContent = entry.kind === "more"
-        ? `+${entry.count} more ${entry.type} (${entry.direction})`
-        : `${entry.type} (${entry.direction}) ${entry.count}`;
+        ? `more, ${groupLabel(entry.type, entry.direction, entry.count)}`
+        : groupLabel(entry.type, entry.direction, entry.count);
       div.addEventListener("click", (ev) => {
         ev.stopPropagation();
         if (entry.kind === "more") { egoGroupPageCount++; } else { egoGroupExpandedKey = entry.key; egoGroupPageCount = 1; }
@@ -2050,7 +2212,7 @@ export async function initSpace(container) {
             // regardless of how many pages are open.
             const a2 = angle + (k - (take - 1) / 2) * 0.08;
             const r2 = ringR * 1.3 + k * 2;
-            extraSeed.set(nd.id, { x: cx + Math.cos(a2) * r2, y: cy + Math.sin(a2) * r2 });
+            extraSeed.set(nd.id, { x: cx + Math.cos(a2) * r2, y: cy + Math.sin(a2) * r2, fan: angle });
           }
         }
         if (ranked.length > take) {
@@ -2058,7 +2220,8 @@ export async function initSpace(container) {
         }
         continue;
       }
-      if (members.length <= DRILL_PAGE_SIZE && members.length <= budgetLeft) {
+      const folded = GUESSED_EDGE_TYPES.has(type);
+      if (!folded && members.length <= DRILL_PAGE_SIZE && members.length <= budgetLeft) {
         if (isChain) {
           const chain = orderSuccessionChain(id, members, type);
           chain.forEach(({ nd }, i) => {
@@ -2089,6 +2252,7 @@ export async function initSpace(container) {
   // never resets egoGroupExpandedKey/egoGroupPageCount itself (the caller, focusObject or a
   // click handler, decides that), the exact bug an earlier clearDrillState hit if this had
   // reset unconditionally instead.
+  const EGO_GROUP_MIN_RING = 160; // world units; the closest fit is 400 across
   function renderFocusEgoGroups(id, hopsUp, hopsDown) {
     const center = idById.get(id);
     if (!center) return;
@@ -2101,6 +2265,30 @@ export async function initSpace(container) {
     // row count after an expansion. Every call here re-notifies, same id or not.
     if (onFocus) onFocus(id);
     applyEgoLayout(id, hopsUp, hopsDown, extraSeed);
+    const reachOf = (skip) => {
+      let r = 0;
+      for (const rid of pathReachable) {
+        const nd = idById.get(rid);
+        if (nd && !skip.has(rid)) r = Math.max(r, Math.hypot(nd.x - center.x, nd.y - center.y));
+      }
+      return r;
+    };
+    // An opened group sits beside the declared path as an even disc in its own direction. Every
+    // member shares one link to the focus, so left to the springs they pile up on it.
+    const fan = [...extraSeed].filter(([, p]) => p.fan != null);
+    const reach = reachOf(new Set(fan.map(([fid]) => fid)));
+    let beyondFan = 0;
+    if (fan.length) {
+      const gap = Math.max(36, reach * 0.12), discR = gap * 0.6 * Math.sqrt(fan.length);
+      const dist = Math.max(reach, EGO_GROUP_MIN_RING) + discR + gap;
+      beyondFan = dist + discR + gap;
+      fan.forEach(([fid, p], k) => {
+        const nd = idById.get(fid);
+        const r = gap * 0.6 * Math.sqrt(k + 0.5), a = k * 2.39996; // sunflower spacing
+        nd.x = center.x + Math.cos(p.fan) * dist + Math.cos(a) * r;
+        nd.y = center.y + Math.sin(p.fan) * dist + Math.sin(a) * r;
+      });
+    }
     syncMovedInstancePositions(egoSaved ? new Set(egoSaved.keys()) : null);
     // zoom-to-fit: frame the camera around exactly the reachable set's own (now relaid-out)
     // bounding box -- every focus (and every group expand within it) refits, per mail
@@ -2111,6 +2299,19 @@ export async function initSpace(container) {
       if (!nd || nd.x == null || nd.y == null) continue;
       minX = Math.min(minX, nd.x); maxX = Math.max(maxX, nd.x);
       minY = Math.min(minY, nd.y); maxY = Math.max(maxY, nd.y);
+    }
+    // The folded counts are placed before the members are arranged, at whole-graph distance,
+    // which left the members a speck between them. Draw them in to just outside the members,
+    // then frame both: a count framed out of view cannot be opened.
+    for (const g of [...egoGroupEntries, ...egoContainerAnchorEntries]) {
+      const dx = g.x - center.x, dy = g.y - center.y;
+      const ring = g.kind === "more" && beyondFan ? beyondFan : Math.max(reach * 1.25, EGO_GROUP_MIN_RING);
+      const pull = Math.min(1, ring / (Math.hypot(dx, dy) || 1));
+      g.x = center.x + dx * pull; g.y = center.y + dy * pull;
+    }
+    for (const g of [...egoGroupEntries, ...egoContainerAnchorEntries]) {
+      minX = Math.min(minX, g.x); maxX = Math.max(maxX, g.x);
+      minY = Math.min(minY, g.y); maxY = Math.max(maxY, g.y);
     }
     if (Number.isFinite(minX)) {
       camera.position.x = (minX + maxX) / 2;
@@ -2126,8 +2327,10 @@ export async function initSpace(container) {
     updatePathEdges();
     buildProjectAnchors(id);
     positionEgoGroups();
+    rememberOpenGroup();
     setStatus(`focused: ${pathReachable.size} reachable` +
-      (includeDownstream ? " (upstream+downstream)" : " (upstream)"));
+      (includeDownstream ? " (upstream+downstream)" : " (upstream)") +
+      (pathReachable.size >= MAX_EGO_NODES ? `, stopped at the ${MAX_EGO_NODES} limit` : ""));
     scheduleLabelPick();
     markDirty();
   }
@@ -2329,6 +2532,7 @@ export async function initSpace(container) {
     restoreEgoLayout();
     if (restored) syncMovedInstancePositions(restored);
     disposeProjectAnchors(); // a drill replaces the normal focus view entirely
+    clearEgoGroupState(); // including the previous focus's folded counts
     // THE DRILL EXPANSION FIX: clearDrillState() used to run unconditionally on every call
     // here, wiping drillExpandedType/drillPageCount the same turn a type/"more" click had
     // just set them (buildDrillDivs' own click handler sets one then calls straight back
@@ -2339,12 +2543,12 @@ export async function initSpace(container) {
     // path) just needs its stale divs disposed, not its just-set intent wiped.
     if (drillContainerId !== id) clearDrillState();
     else disposeDrillDivs();
+    if (options.open) { drillExpandedType = options.open.type; drillPageCount = options.open.typePages; }
     selectedId = id;
     pathFocusId = id;
     drillContainerId = id;
     drillMembersByType = containerMembersByType(id);
     if (!options.skipStackPush) pushFocusStack(id);
-    if (onFocus) onFocus(id);
 
     const center = idById.get(id);
     const cx = center.x || 0, cy = center.y || 0;
@@ -2398,6 +2602,8 @@ export async function initSpace(container) {
     }
     syncMovedInstancePositions(new Set(egoSaved.keys()));
     buildDrillDivs();
+    rememberOpenGroup();
+    if (onFocus) onFocus(id); // after the members are known: the table and counts read them
 
     let minX = cx, maxX = cx, minY = cy, maxY = cy;
     for (const rid of pathReachable) {
@@ -2723,10 +2929,12 @@ export async function initSpace(container) {
     for (const e of projectAnchorEntries) e.div.remove();
     projectAnchorEntries = [];
   }
+  // "unfiled" and "system" are where objects without a project are drawn, not projects
+  function isProjectKey(key) { return !!key && key !== "unfiled" && key !== "system"; }
   function buildProjectObjectIndex() {
     projectObjectByName = new Map();
     for (const nd of idToNode) {
-      if (nd.type === "SoftwareProject" && nd.label) projectObjectByName.set(`repo:${nd.label}`, nd.id);
+      if (nd.type === "SoftwareProject" && nd.label) projectObjectByName.set(`repo:${nd.label}`.toLowerCase(), nd.id);
     }
   }
   function buildProjectAnchors(focusId) {
@@ -2734,7 +2942,7 @@ export async function initSpace(container) {
     const byProject = new Map(); // project name -> {sumX,sumY,count}
     for (const rid of pathReachable) {
       const nd = idById.get(rid);
-      if (!nd || !nd.project || nd.project === "unfiled") continue;
+      if (!nd || !isProjectKey(nd.project)) continue;
       const agg = byProject.get(nd.project) || { sumX: 0, sumY: 0, count: 0 };
       agg.sumX += nd.x || 0; agg.sumY += nd.y || 0; agg.count++;
       byProject.set(nd.project, agg);
@@ -2742,11 +2950,11 @@ export async function initSpace(container) {
     if (byProject.size < 2) return; // one project (or none) -- nothing to distinguish
     for (const [proj, agg] of byProject) {
       const x = agg.sumX / agg.count, y = agg.sumY / agg.count;
-      const targetId = projectObjectByName.get(proj);
+      const targetId = projectObjectByName.get(proj.toLowerCase());
       const div = document.createElement("div");
       div.className = "lod-glyph-label ego-drill-label";
       div.style.cursor = targetId ? "pointer" : "default";
-      div.textContent = `${proj} (${agg.count})`;
+      div.textContent = `${Osiris.projectDisplayName(proj)} (${agg.count})`;
       if (targetId) {
         div.addEventListener("click", (ev) => { ev.stopPropagation(); focusObject(targetId); });
       }
@@ -2813,7 +3021,7 @@ export async function initSpace(container) {
       if (aHidden === bHidden) continue; // both or neither hidden -- not a filter boundary
       const visible = aHidden ? nb : na, hiddenNd = aHidden ? na : nb;
       if (!nodeVisible(visible)) continue; // the visible side must actually be shown itself
-      if (hiddenNd.project === "unfiled") continue; // never a real, pickable project
+      if (!isProjectKey(hiddenNd.project)) continue; // never a real, pickable project
       const key = `${visible.project}|${hiddenNd.project}`;
       const g = groups.get(key) || { visibleProject: visible.project, hiddenProject: hiddenNd.project, count: 0 };
       g.count++;
@@ -3121,6 +3329,32 @@ export async function initSpace(container) {
     return bestId === 0 ? null : idToNode[bestId - 1];
   }
 
+  // Labels let the pointer through, so dragging and zooming work over them; what they name is
+  // looked up from where they were last drawn. Later boxes are drawn on top.
+  const LABEL_SLOP_PX = 5;
+  function labelAt(clientX, clientY) {
+    let near = null;
+    const rect = wrap.getBoundingClientRect();
+    const x = clientX - rect.left, y = clientY - rect.top;
+    for (let i = labelBoxes.length - 1; i >= 0; i--) {
+      const b = labelBoxes[i];
+      if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return b.nd;
+      // just off its edge still means the name, unless another name is squarely under the pointer
+      if (!near && x >= b.x0 - LABEL_SLOP_PX && x <= b.x1 + LABEL_SLOP_PX &&
+          y >= b.y0 - LABEL_SLOP_PX && y <= b.y1 + LABEL_SLOP_PX) near = b.nd;
+    }
+    return near;
+  }
+  function openLabel(nd) {
+    if (!nd.__isProjectFill && !nd.__isCommunity) { focusObject(nd.id); return; }
+    const projectId = nd.__isProjectFill && projectObjectByName.get((nd.canonical || "").toLowerCase());
+    if (projectId) { focusObject(projectId); return; }
+    // a region with no object of its own (unfiled, a community): go and look at it
+    fitToNodes(idToNode.filter((o) => (nd.__isProjectFill
+      ? o.project === nd.canonical : `community:${o.communityCode}` === nd.id) && nodeVisible(o)));
+    scheduleLabelPick();
+  }
+
   // a single click on a node is focus: select, inspector, hide, fit, one gesture. No
   // double-click, no Enter-to-promote; a click on empty canvas still clears. Back/Escape
   // are the only acts left that navigate history. DENSITY NOT DISCS simplifies this back to
@@ -3128,6 +3362,8 @@ export async function initSpace(container) {
   // zoom now, no separate glyph layer or drill-in branch to special-case any more.
   renderer.domElement.addEventListener("click", (ev) => {
     if (dragDistance > CLICK_SLOP_PX) return; // the trailing click after a real pan/drag
+    const named = labelAt(ev.clientX, ev.clientY); // a name is as much the object as its dot
+    if (named) { openLabel(named); return; }
     const hit = pickAt(ev.clientX, ev.clientY);
     if (hit) focusObject(hit.id);
     else clearFocus();
@@ -3196,7 +3432,7 @@ export async function initSpace(container) {
   }
   function updateHoverCard(nd) {
     const generation = computeGeneration(nd);
-    hoverEl.innerHTML = `<div class="hover-label">${labelTextFor(nd)}</div>` +
+    hoverEl.innerHTML = `<div class="hover-label">${Osiris.esc(labelTextFor(nd))}</div>` +
       `<div class="hover-meta" title="${nd.project ? Osiris.esc(nd.project) : ""}">${nd.type}` +
       `${nd.project ? " · " + Osiris.esc(Osiris.projectDisplayName(nd.project)) : ""}` +
       `${generation != null ? " · chain depth " + generation : ""}</div>`;
@@ -3209,9 +3445,12 @@ export async function initSpace(container) {
   renderer.domElement.addEventListener("mousemove", (ev) => {
     if (dragging) { hoverEl.hidden = true; hoverNode = null; return; }
     positionHoverCard(ev.clientX, ev.clientY);
+    const named = labelAt(ev.clientX, ev.clientY);
+    renderer.domElement.style.cursor = named || hoverNode ? "pointer" : "";
     clearTimeout(hoverTimer);
     hoverTimer = setTimeout(() => {
-      const hit = pickAt(ev.clientX, ev.clientY);
+      const hit = named && idById.has(named.id) ? named : named ? null : pickAt(ev.clientX, ev.clientY);
+      renderer.domElement.style.cursor = named || hit ? "pointer" : "";
       hoverNode = hit || null;
       if (hit) { updateHoverCard(hit); hoverEl.hidden = false; } else { hoverEl.hidden = true; }
     }, 80);
@@ -3223,6 +3462,7 @@ export async function initSpace(container) {
   });
 
   function clearFocus() {
+    inspectTurn++; // an inspector answer still on its way belongs to what was just cleared
     selectedId = null;
     pathFocusId = null;
     pathReachable = new Set();
@@ -3248,6 +3488,16 @@ export async function initSpace(container) {
       'letter-spacing:0.5px;text-transform:uppercase;color:var(--text);margin-bottom:8px">' +
       "Provenance Inspector</div>Click any object to inspect its evidence grade and relationships.</div>";
     setStatus(`${idToNode.length} objects, ${edges.length} edges`);
+    if (mapView) {
+      camera.position.x = mapView.x; camera.position.y = mapView.y; viewSize = mapView.viewSize;
+      mapView = null;
+      updateFrustum();
+      rescaleForZoom();
+      syncRibbonResolve();
+      syncCommunityVisibility();
+      scheduleLabelPick();
+      markDirty();
+    }
     if (onFocus) onFocus(null); // shares the clear with an embedding table (console.js)
   }
 
@@ -3268,15 +3518,27 @@ export async function initSpace(container) {
     });
   }
   function pushFocusStack(id) {
-    if (focusStack[focusStack.length - 1] === id) return;
-    focusStack.push(id);
+    if (focusStack.length && focusStack[focusStack.length - 1].id === id) return;
+    focusStack.push({ id, open: null });
     if (focusStack.length > 50) focusStack.shift();
   }
+  function rememberOpenGroup() {
+    const here = focusStack[focusStack.length - 1];
+    if (!here || here.id !== pathFocusId) return;
+    here.open = { type: drillExpandedType, typePages: drillPageCount,
+      key: egoGroupExpandedKey, keyPages: egoGroupPageCount };
+  }
+  function openTrailStep(i) {
+    if (i < 0) { clearFocus(); return; }
+    if (i >= focusStack.length) return;
+    focusStack.length = i + 1;
+    focusObject(focusStack[i].id, { skipStackPush: true, open: focusStack[i].open });
+  }
   function goBack() {
+    if (!pathFocusId) { openTrailStep(focusStack.length - 1); return; } // undo a clear
     if (focusStack.length < 2) { clearFocus(); return; }
     focusStack.pop(); // the current focus
-    const prev = focusStack[focusStack.length - 1];
-    focusObject(prev, { skipStackPush: true });
+    openTrailStep(focusStack.length - 1);
   }
 
   // ---- FOCUS = THE TREE TO SOURCE: a single click is the whole gesture now, select,
@@ -3291,6 +3553,10 @@ export async function initSpace(container) {
     // onclick, or a failed pick) used to set pathFocusId=null yet still walk and report
     // "focused: 1 reachable" against a degenerate single-null-entry set.
     if (!id) { clearFocus(); return; }
+    if (!pathFocusId) {
+      mapView = { x: camera.position.x, y: camera.position.y, viewSize };
+      if (!opts || !opts.skipStackPush) focusStack = [];
+    }
     // THE DRILL: a container-scale focus never runs the ordinary ego walk at all; it would
     // either blow straight past MAX_EGO_NODES or (worse, an observed bug) silently
     // truncate while updatePathEdges still drew every one of the focus's own uncapped
@@ -3339,6 +3605,7 @@ export async function initSpace(container) {
     focusBasePathReachable = new Set(pathReachable);
     focusHopsUp = hopsUp; focusHopsDown = hopsDown;
     if (egoGroupFocusId !== id) { egoGroupExpandedKey = null; egoGroupPageCount = 1; }
+    if (options.open) { egoGroupExpandedKey = options.open.key; egoGroupPageCount = options.open.keyPages; }
     egoGroupFocusId = id;
 
     // EGO RELAYOUT: focus at centre, ancestors ranked leftward by hop (roots farthest
@@ -3355,6 +3622,7 @@ export async function initSpace(container) {
     await inspect(id);
   }
 
+  let inspectTurn = 0;
   async function inspect(id) {
     // the right pane must show the focused object's details; it used to stay empty after a
     // click. Root cause: no response check plus objectDetail() throwing synchronously (e.g.
@@ -3363,14 +3631,18 @@ export async function initSpace(container) {
     // before the click (the "Click any object to inspect..." placeholder on a fresh
     // session, read as "empty"). Every path below now writes something real to the rail,
     // success or failure.
+    // Only the newest click may write here: a slow answer to an earlier one is dropped.
+    const turn = ++inspectTurn;
     let obj;
     try {
       const res = await fetch(`/objects/${id}`);
       if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
       obj = await res.json();
+      if (turn !== inspectTurn) return;
       rightRail.className = "rail";
       rightRail.innerHTML = Osiris.objectDetail(obj, "");
     } catch (err) {
+      if (turn !== inspectTurn) return;
       console.error("inspect() failed for", id, err);
       rightRail.className = "rail";
       rightRail.innerHTML = `<div class="insp-empty">Could not load ${id.slice(0, 8)}: ` +
@@ -3453,17 +3725,32 @@ export async function initSpace(container) {
         x: d.cx, y: d.cy, degree: d.count,
       }));
   }
+  // the controls drawn over the canvas, in its own pixels: a name under a button can be neither
+  // read nor clicked. Measured when labels are picked, not on every frame.
+  let controlBoxes = [];
+  function measureControls() {
+    const base = wrap.getBoundingClientRect();
+    const over = [periodBar, levelBadge.parentElement, document.getElementById("graph-breadcrumbs")];
+    controlBoxes = over.filter((el) => el && el.offsetWidth).map((el) => {
+      const r = el.getBoundingClientRect();
+      return [r.left - base.left, r.top - base.top, r.right - base.left, r.bottom - base.top + LABEL_H];
+    });
+  }
   function pickLabels() {
+    measureControls();
     const halfW = (camera.right - camera.left) / 2, halfH = (camera.top - camera.bottom) / 2;
     const minX = camera.position.x - halfW, maxX = camera.position.x + halfW;
     const minY = camera.position.y - halfH, maxY = camera.position.y + halfH;
     const inView = (nd) => nd.x >= minX && nd.x <= maxX && nd.y >= minY && nd.y <= maxY;
-    const pool = idToNode.filter((nd) => nodeVisible(nd) && inView(nd));
-    const projectPool = projectLabelCandidates.filter(inView);
+    // names go to what is lit; a dimmed object is named on hover
+    const pool = idToNode.filter((nd) => nodeVisible(nd) && inView(nd) &&
+      (nd.id === selectedId || !outsidePeriod(nd)));
+    // a focus rearranges its own objects, so whole-graph region names would sit over nothing
+    const projectPool = pathFocusId ? [] : projectLabelCandidates.filter(inView);
     // community labels only ever compete for a slot once communities are actually visible
     // (mid zoom); below that they'd just be noise nobody asked for yet, the exact same
     // reasoning the fill/ribbon gates above already use.
-    const communityPool = communityRegionsVisible ? communityLabelCandidates.filter(inView) : [];
+    const communityPool = communityRegionsVisible && !pathFocusId ? communityLabelCandidates.filter(inView) : [];
     // THE FOCUS LABEL POOL FIX: a plain top-N-by-degree sort ignores the focus entirely; a
     // real focus's own reachable set is mostly low-natural-degree nodes (Message, chain
     // members), so the pool filled with whatever happened to have the highest degree
@@ -3479,7 +3766,7 @@ export async function initSpace(container) {
     // won a slot against ordinary high-degree nodes in the same view). A project/community
     // pseudo-node now sits in its own tier, between lit and ordinary; ranked by its own
     // size within that tier, never competing against unrelated object degree.
-    const tier = (nd) => (isLit(nd) ? 2 : (nd.__isProjectFill || nd.__isCommunity) ? 1 : 0);
+    const tier = (nd) => (nd.id === pathFocusId ? 3 : isLit(nd) ? 2 : (nd.__isProjectFill || nd.__isCommunity) ? 1 : 0);
     labeledNodes = pool.concat(projectPool, communityPool)
       .sort((a, b) => tier(b) - tier(a) || (b.degree || 0) - (a.degree || 0))
       .slice(0, N_LABELS);
@@ -3520,8 +3807,30 @@ export async function initSpace(container) {
   // of overlapping strings into an unreadable wall of text. _placed/overlapsPlaced
   // themselves are declared much earlier in this function now; see that declaration's own
   // comment for why.
+  const LABEL_ROW_STEPS = [2, -1, 3, -2, 4, -3, 5, -4, 6, -5]; // +1 would cover the dot itself
+  function placeLabel(nd, div, x, y, w, h) {
+    div.style.left = `${x}px`;
+    div.style.top = `${y}px`;
+    // .lbl is drawn translate(-50%, -140%) from its anchor
+    labelBoxes.push({ nd, x0: x - w / 2, x1: x + w / 2, y0: y - 1.4 * h, y1: y - 0.4 * h });
+  }
+  function reserveCounts() {
+    for (const box of controlBoxes) _placed.push(box);
+    for (const e of [...highDegreeBadgeEntries.filter((b) => idById.has(b.id)).map((b) =>
+      ({ div: b.div, x: idById.get(b.id).x, y: idById.get(b.id).y })), ...drillNodeEntries, ...egoGroupEntries, ...egoContainerAnchorEntries,
+      ...projectAnchorEntries]) {
+      if (!e.div) continue;
+      e.w = e.w || e.div.offsetWidth;
+      _screenV.set(e.x, e.y, 0).project(camera);
+      const x = (_screenV.x * 0.5 + 0.5) * wrap.clientWidth;
+      const y = (-_screenV.y * 0.5 + 0.5) * wrap.clientHeight;
+      _placed.push([x - e.w / 2, y - 7, x + e.w / 2, y + 17]);
+    }
+  }
   function positionLabels() {
     _placed.length = 0;
+    labelBoxes.length = 0;
+    reserveCounts(); // a count is a button: names go around it
     // THE LAST RENDERER: object titles show at every zoom now, no tier gate; the same
     // top-N-by-degree-in-viewport pool pickLabels() computed applies universally.
     for (const nd of labeledNodes) {
@@ -3529,7 +3838,7 @@ export async function initSpace(container) {
       if (!div) continue;
       _screenV.set(nd.x || 0, nd.y || 0, 0).project(camera);
       const x = (_screenV.x * 0.5 + 0.5) * wrap.clientWidth;
-      const y = (-_screenV.y * 0.5 + 0.5) * wrap.clientHeight;
+      let y = (-_screenV.y * 0.5 + 0.5) * wrap.clientHeight;
       const w = labelWidths.get(nd) || LABEL_W;
       // a project (or community) pseudo-node is never focus-reachable and never the
       // succession-chain declutter's own concern; it just competes for a slot and yields to
@@ -3537,8 +3846,7 @@ export async function initSpace(container) {
       if (nd.__isProjectFill || nd.__isCommunity) {
         if (overlapsPlaced(x, y, w)) { div.hidden = true; continue; }
         div.hidden = false;
-        div.style.left = `${x}px`;
-        div.style.top = `${y}px`;
+        placeLabel(nd, div, x, y, w, LABEL_H);
         _placed.push([x - w / 2, y - LABEL_H, x + w / 2, y]);
         continue;
       }
@@ -3561,18 +3869,27 @@ export async function initSpace(container) {
       // because pickLabels' own isLit-first sort already places it first into an empty
       // _placed.
       const alwaysShown = lit && !storylineActive;
+      // a lit label is always shown, but never on top of another: it steps to the nearest free
+      // row above or below its object. With no row free it hides like any other: hovering the
+      // object still names it, and a label nobody can read names nothing
+      if (alwaysShown && !chainDeclutters && overlapsPlaced(x, y, w)) {
+        const free = LABEL_ROW_STEPS.find((k) => !overlapsPlaced(x, y + k * LABEL_H, w));
+        if (free) y += free * LABEL_H;
+        else { div.hidden = true; continue; }
+      }
       // lit/focused labels always win their spot (never declutter the thing you asked to
       // see) UNLESS this chain rule (or being in a storyline) says otherwise; ordinary
       // labels yield to anything already placed.
       if ((!alwaysShown || chainDeclutters) && overlapsPlaced(x, y, w)) { div.hidden = true; continue; }
       div.hidden = false;
-      div.style.left = `${x}px`;
-      div.style.top = `${y}px`;
+      placeLabel(nd, div, x, y, nd.id === pathFocusId ? w * 1.4 : w, nd.id === pathFocusId ? 20 : 15);
       // THE UNMISTAKABLE FOCUS: the clicked object's own label is strictly bigger than a
       // merely-lit one, never just bold-and-bright; pinned is already true for it via `lit`
       // above, this is the "larger" half of the same ask.
       div.className = "lbl" + (lit ? " lit" : "") + (nd.id === pathFocusId ? " focus-label" : "");
-      _placed.push([x - w / 2, y - LABEL_H, x + w / 2, y]);
+      // the focus label is set larger than the text its width was measured in
+      const grow = nd.id === pathFocusId ? 1.4 : 1;
+      _placed.push([x - (w * grow) / 2, y - LABEL_H * grow, x + (w * grow) / 2, y]);
     }
     positionFocusRing();
     positionHighDegreeBadges();
@@ -3607,7 +3924,12 @@ export async function initSpace(container) {
   markDirty();
 
   const api = {
-    focusObject, clearFocus, inspect, pause, resume, goBack, setHiddenTypes,
+    focusObject, clearFocus, inspect, pause, resume, goBack, setHiddenTypes, setPeriod,
+    openTrailStep,
+    get trail() {
+      return focusStack.map(({ id }) => ({ id, label: idById.has(id) ? labelTextFor(idById.get(id)) : id.slice(0, 8) }));
+    },
+    get period() { return { key: period, since: periodSince }; },
     setHiddenProjects,
     get idToNode() { return idToNode; },
     get edges() { return edges; },
@@ -3687,6 +4009,23 @@ export async function initSpace(container) {
     expandEgoGroup(key) { egoGroupExpandedKey = key; egoGroupPageCount = 1; renderFocusEgoGroups(pathFocusId, focusHopsUp, focusHopsDown); },
     get focusBasePathReachable() { return focusBasePathReachable; },
   };
+  // Connected last: every binding applyLive touches exists by now. Resumes from the snapshot's
+  // own watermark: the snapshot may come from the server's cache, so "now" would silently skip
+  // whatever changed between it and this connection.
+  try {
+    const es = new EventSource(
+      "/graph/stream/deltas" + (watermark != null ? `?since=${watermark}` : ""));
+    es.onmessage = (ev) => {
+      const change = changedIdsOf(ev.data);
+      if (!change) return;
+      for (const id of change.changed) { liveIds.add(id); liveRetired.delete(id); }
+      for (const id of change.retired) { liveRetired.add(id); liveIds.delete(id); }
+      scheduleLive(1000);
+    };
+    es.onerror = () => { /* browser auto-reconnects an EventSource; nothing to do here */ };
+  } catch (err) {
+    console.error("graph/stream/deltas unavailable", err);
+  }
   window.__space = api; // kept for existing debugging/test scripts, same shape as before
   return api;
 }

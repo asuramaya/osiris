@@ -182,6 +182,7 @@ import numpy as np
 from src.actions.core import Actions
 from src.db.session_lock import session_lock_connection
 from src.ontology.link_classes import CONTAINER_LINK_TYPES, STRUCTURAL_LINK_TYPES
+from src.orchestrator.filing import projects_of
 
 GRAPH_LAYOUT_SOURCE = "cron:graph_layout"
 _BATCH_SIZE = 1000
@@ -310,38 +311,16 @@ async def positions_for(
 async def _project_and_type(
     actions: Actions, ids: list[uuid.UUID],
 ) -> dict[uuid.UUID, tuple[uuid.UUID | None, str]]:
-    """Each id's own (project OBJECT ID or None, object type) -- the same `in_repo` ->
-    SoftwareProject membership /graph/supernodes already reads, DISTINCT ON the object so
-    a rare multi-project membership still yields exactly one (deterministic: the lowest
-    link id) rather than fanning an id out into two placement candidates. The project's
-    own ID (not its canonical) is what a caller needs to look up ITS stored center via
-    `positions_for` -- THE READING LAYER: a project's position is no
-    longer derivable from a rank alone, it has to be read back from wherever
-    `_place_projects` actually put it.
-
-    THE MEMBERSHIP UNION FIX: `project_id` is
-    now `COALESCE(<in_repo target>, <project assertion mapped to its repo object
-    by canonical 'repo:'||name>)` -- in_repo still wins when an object somehow
-    carries both, the assertion is only ever a fallback for an object with NO live
-    in_repo link at all. Live specimen: 16,226 objects carried a `project`
-    assertion with ZERO carrying an in_repo link, all incrementally placed as
-    unfiled before this fix."""
+    """Each id's own (project OBJECT ID or None, object type), by the same rule the canvas uses
+    (`filing.projects_of`), so a new object is placed beside the project it is shown under. A
+    project is not a member of itself: its own place comes from `_place_projects`."""
     if not ids:
         return {}
+    filed = await projects_of(actions.pool, ids)
     rows = await actions.pool.fetch(
-        "SELECT DISTINCT ON (o.id) o.id, o.type, "
-        "  COALESCE(p.id, ap.id) AS project_id "
-        "FROM objects o "
-        "LEFT JOIN links l ON l.from_id=o.id AND l.type='in_repo' "
-        "  AND (l.valid_until IS NULL OR l.valid_until > now()) "
-        "LEFT JOIN objects p ON p.id=l.to_id AND p.type='SoftwareProject' "
-        "LEFT JOIN current_assertions a ON a.object_id=o.id AND a.name='project' "
-        "LEFT JOIN objects ap ON ap.type='SoftwareProject' "
-        "  AND ap.canonical = 'repo:' || (a.value #>> '{}') "
-        "WHERE o.id = ANY($1::uuid[]) "
-        "ORDER BY o.id, l.id",
-        ids)
-    return {r["id"]: (r["project_id"], r["type"]) for r in rows}
+        "SELECT id, type FROM objects WHERE id = ANY($1::uuid[])", ids)
+    return {r["id"]: (filed.get(r["id"]) if filed.get(r["id"]) != r["id"] else None, r["type"])
+            for r in rows}
 
 
 async def _neighbors_of(

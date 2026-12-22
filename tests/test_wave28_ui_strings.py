@@ -34,7 +34,7 @@ def test_project_pseudo_node_id_template_no_longer_says_district() -> None:
 
 
 def test_project_pseudo_node_css_class_no_longer_says_district() -> None:
-    body = _SPACE_JS.split("function pickLabels()", 1)[1][:3400]
+    body = _SPACE_JS.split("function pickLabels()", 1)[1].split("\n  }\n", 1)[0]
     assert 'div.className = nd.__isProjectFill ? "lbl project-label"' in body
 
 
