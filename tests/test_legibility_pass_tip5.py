@@ -405,10 +405,11 @@ def test_table_drawer_hydrates_real_objects_for_reachable_ids_not_in_set() -> No
     # architecturally disjoint from a focus walk's own reachable ids in general. Bounded by
     # the walk's own cap (MAX_EGO_NODES = 300) via the reachable set itself, never
     # unbounded; cached per focus so re-renders don't refetch.
-    assert "async function hydrateFocusReachable(reachable, focusId)" in _CONSOLE_JS
+    assert "async function hydrateFocusReachable(reachable)" in _CONSOLE_JS
     assert "const FOCUS_HYDRATED_OBJECTS = new Map();" in _CONSOLE_JS
     body = _CONSOLE_JS.split("function renderEntityExplorerStage()", 1)[1][:1400]
-    assert "hydrateFocusReachable(reachable, space.pathFocusId);" in body
+    # only while the drawer is open: a closed one used to cost hundreds of requests per click
+    assert "if (TABLE_DRAWER_OPEN) hydrateFocusReachable(reachable);" in body
 
 
 def test_edges_are_a_live_verification_debug_hook_too() -> None:

@@ -89,9 +89,18 @@ function isStructuralLike(edgeClass) {
 // The lens is the tree to source: grounded_by, decided_in, answers are added to the walk so
 // a decision's own grounding trail is reachable, not just its narrower derivation chain.
 export const PATH_EDGE_TYPES = new Set([
-  "possible_upstream", "cites", "derived_from", "spawned_by",
+  "cites", "derived_from", "spawned_by",
   "succeeded_from", "supersedes", "resolves", "grounded_by", "decided_in", "answers",
 ]);
+// GUESSED, NOT DECLARED: possible_upstream only records that an author had read something
+// before writing. It is over a third of all relationships and mostly messages, so walking it
+// buried what a decision actually cites or replaces. It stays one click away, as a folded
+// count beside the declared path, never mixed into it.
+export const GUESSED_EDGE_TYPES = new Set(["possible_upstream"]);
+export function groupLabel(type, direction, count) {
+  if (!GUESSED_EDGE_TYPES.has(type)) return `${type} (${direction}) ${count}`;
+  return direction === "out" ? `read before writing this: ${count}` : `read this before writing: ${count}`;
+}
 export function buildPathAdjacency(edges) {
   const outAdj = new Map(), inAdj = new Map(); // node id -> [neighbor ids]
   for (const e of edges) {
@@ -102,6 +111,63 @@ export function buildPathAdjacency(edges) {
     inAdj.get(e.target).push(e.source);
   }
   return { outAdj, inAdj };
+}
+// ---- live changes ----------------------------------------------------------------------
+// One /graph/stream/deltas message is a LIST of {op, id}. Returns the ids it names, or null
+// for a message that is not one.
+export function changedIdsOf(data) {
+  let deltas;
+  try { deltas = JSON.parse(data); } catch { return null; }
+  if (!Array.isArray(deltas)) return null;
+  const changed = [], retired = [];
+  for (const d of deltas) (d.op === "retired" ? retired : changed).push(d.id);
+  return { changed, retired };
+}
+// Folds the answer to POST /graph/stream/objects into the graph this tab holds. `asked` is
+// {ids, newIds, retired}; an asked-for id missing from the answer is no longer drawable and is
+// dropped. Known nodes are updated in place so nothing holding one goes stale, except their
+// position, which is only reported in `moved`: a focused graph is temporarily rearranged and
+// its caller knows where the real position belongs.
+export function mergeLiveObjects(nodesById, edges, asked, answer) {
+  const fresh = new Map(answer.nodes.map((n) => [n.id, n]));
+  const removed = new Set();
+  for (const id of [...asked.ids, ...asked.newIds, ...asked.retired]) {
+    if (!fresh.has(id) && nodesById.delete(id)) removed.add(id);
+  }
+  const added = [], moved = [];
+  let restyled = false;
+  for (const [id, n] of fresh) {
+    const nd = nodesById.get(id);
+    if (!nd) { const made = { communityCode: 0, ...n }; nodesById.set(id, made); added.push(made); continue; }
+    // float32 on the wire of the snapshot, float64 here: compare with room for the rounding
+    if (Math.abs(nd.x - n.x) > 0.01 || Math.abs(nd.y - n.y) > 0.01) moved.push({ id, x: n.x, y: n.y });
+    if (nd.degree !== n.degree || nd.project !== n.project) restyled = true;
+    nd.label = n.label; nd.degree = n.degree; nd.project = n.project; nd.statusFlag = n.statusFlag;
+  }
+  const key = (e) => `${e.source}|${e.target}|${e.type}`;
+  const current = new Map(answer.edges.map((e) => [key(e), e]));
+  const asksFrom = new Set([...asked.ids, ...asked.newIds]);
+  const present = new Set();
+  let edgesChanged = false;
+  const kept = edges.filter((e) => {
+    if (removed.has(e.source) || removed.has(e.target)) { edgesChanged = true; return false; }
+    if (!asksFrom.has(e.source)) return true;
+    const k = key(e);
+    if (!current.has(k)) { edgesChanged = true; return false; }
+    present.add(k);
+    return true;
+  });
+  for (const [k, e] of current) {
+    if (present.has(k) || !nodesById.has(e.source) || !nodesById.has(e.target)) continue;
+    kept.push(e);
+    edgesChanged = true;
+    // the far end of a new edge is not itself a change the server announces
+    for (const end of [e.source, e.target]) {
+      const nd = fresh.has(end) ? null : nodesById.get(end);
+      if (nd) nd.degree = (nd.degree || 0) + 1;
+    }
+  }
+  return { added, removed, moved, restyled, edgesChanged, edges: edgesChanged ? kept : edges };
 }
 // bidirectional BFS, depth-limited (a widen control raises depth interactively rather than
 // a hardcoded ceiling). Osiris convention: from_id = the dependent/newer fact, to_id = what
@@ -1629,6 +1695,7 @@ export async function initSpace(container) {
       ({ nodes, edges, edgeClassByType, projectAggregates, communityAggregates, watermark } =
         fresh);
       nodesById = new Map(nodes.map((nd) => [nd.id, nd]));
+      refreshPathAdjacency();
       applyLensStateFromHash();
       buildProjectFillModel(projectAggregates, edges);
       buildCommunityModel(communityAggregates);
@@ -1645,64 +1712,63 @@ export async function initSpace(container) {
   // from the next full rebuild rather than trying to hide a single InstancedMesh instance
   // (there is no per-instance visibility toggle cheaper than a rebuild at this node count).
   // nodesById is declared above, next to the empty-graph poll that also needs it.
-  let pendingRebuild = false;
-  // THE NEVER-APPEARS BUG: a 'moved' delta only ever carries {id, x, y} -- enough to
-  // reposition a node this tab already knows about, never enough to build a whole new one
-  // (type/project/degree/label all live in the snapshot's own typed arrays, not the delta
-  // wire format). Every object the layout worker positions for the FIRST time after this
-  // tab's initial snapshot loaded -- the entire graph, on a fresh install where the
-  // snapshot raced the worker's own startup batch and loaded empty -- used to arrive here
-  // as a 'moved' delta for an id `nodesById` had never seen, silently dropped by the old
-  // `if (nd && ...)` guard: the worker had genuinely finished, but the canvas stayed black
-  // forever, until a manual reload re-ran fetchStreamSnapshot() from scratch. A newly-seen
-  // id now sets needsFullResync instead of being dropped, and the debounced rebuild below
-  // re-fetches the whole snapshot (cheap and correct) rather than trying to fabricate a
-  // node from three numbers.
-  let needsFullResync = false;
-  function scheduleRebuild() {
-    if (pendingRebuild) return;
-    pendingRebuild = true;
-    setTimeout(async () => {
-      pendingRebuild = false;
-      if (needsFullResync) {
-        needsFullResync = false;
-        ({ nodes, edges, edgeClassByType, projectAggregates, communityAggregates } =
-          await fetchStreamSnapshot(true));
-        nodesById = new Map(nodes.map((nd) => [nd.id, nd]));
-        buildProjectFillModel(projectAggregates, edges);
-        buildCommunityModel(communityAggregates);
-      } else {
-        nodes = Array.from(nodesById.values());
-      }
-      buildScene(nodes, edges);
-      if (pathFocusId || selectedId) applyDim();
-      setStatus(`${nodes.length} objects, ${edges.length} edges (live)`);
-      updateEmptyOverlay(nodes.length);
-    }, 250);
+  // A delta only says WHICH objects changed. Their ids collect here and one small request asks
+  // for their current state, which is folded into the graph already on screen: no reload, no
+  // camera move, and a focus stays as it was. Most changes alter nothing drawn (a property was
+  // written) and end there without touching the scene.
+  const liveIds = new Set(), liveRetired = new Set();
+  const LIVE_BATCH = 400;
+  let liveTimer = null;
+  function scheduleLive(ms) {
+    if (!liveTimer) liveTimer = setTimeout(() => { liveTimer = null; applyLive(); }, ms);
   }
-  try {
-    // resume from the snapshot's own watermark: the snapshot may come from the server's cache,
-    // so "now" would silently skip whatever changed between it and this connection
-    const es = new EventSource(
-      "/graph/stream/deltas" + (watermark != null ? `?since=${watermark}` : ""));
-    es.onmessage = (ev) => {
-      let delta;
-      try { delta = JSON.parse(ev.data); } catch { return; }
-      if (delta.op === "retired") {
-        nodesById.delete(delta.id);
-        scheduleRebuild();
-      } else if (delta.op === "moved") {
-        const nd = nodesById.get(delta.id);
-        if (nd && delta.x != null && delta.y != null) {
-          nd.x = delta.x; nd.y = delta.y; scheduleRebuild();
-        } else if (!nd && delta.x != null && delta.y != null) {
-          needsFullResync = true; scheduleRebuild();
-        }
-      }
+  async function applyLive() {
+    const batch = [...liveIds].slice(0, LIVE_BATCH);
+    const retired = [...liveRetired];
+    for (const id of batch) liveIds.delete(id);
+    liveRetired.clear();
+    const asked = {
+      ids: batch.filter((id) => nodesById.has(id)),
+      newIds: batch.filter((id) => !nodesById.has(id)), retired,
     };
-    es.onerror = () => { /* browser auto-reconnects an EventSource; nothing to do here */ };
-  } catch (err) {
-    console.error("graph/stream/deltas unavailable", err);
+    let answer = { nodes: [], edges: [] };
+    if (batch.length) {
+      try {
+        const res = await fetch("/graph/stream/objects", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ids: asked.ids, new_ids: asked.newIds }),
+        });
+        if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+        answer = await res.json();
+      } catch (err) {
+        console.error("live update failed, will retry", err);
+        for (const id of batch) liveIds.add(id);
+        for (const id of retired) liveRetired.add(id);
+        scheduleLive(5000);
+        return;
+      }
+    }
+    const change = mergeLiveObjects(nodesById, edges, asked, answer);
+    for (const m of change.moved) {
+      const nd = nodesById.get(m.id);
+      if (egoSaved && egoSaved.has(m.id)) egoSaved.set(m.id, { x: m.x, y: m.y });
+      else { nd.x = m.x; nd.y = m.y; }
+    }
+    if (change.added.length || change.removed.size || change.moved.length ||
+        change.restyled || change.edgesChanged) {
+      for (const e of answer.edges) edgeClassByType[e.type] ??= e.edgeClass;
+      nodes = Array.from(nodesById.values());
+      buildProjectFillModel(projectAggregates, change.edges); // also makes these the live edges
+      refreshPathAdjacency();
+      if (selectedId && !nodesById.has(selectedId)) selectedId = null;
+      buildScene(nodes, edges);
+      if (pathFocusId && !nodesById.has(pathFocusId)) clearFocus();
+      else if (pathFocusId) updatePathEdges();
+      else setStatus(`${nodes.length} objects, ${edges.length} edges (live)`);
+      scheduleLabelPick();
+      updateEmptyOverlay(nodes.length);
+    }
+    if (liveIds.size || liveRetired.size) scheduleLive(1000);
   }
 
   // THE READING LAYER, part B: the lens is the tree to source. Upstream (X's outgoing edges,
@@ -1718,7 +1784,11 @@ export async function initSpace(container) {
   const FOCUS_DEPTH_DEFAULT = Infinity; // "until roots": walkPath/bfsHops stop naturally
   let focusDepth = FOCUS_DEPTH_DEFAULT;
   let includeDownstream = false;
-  const { outAdj: outAdjPath, inAdj: inAdjPath } = buildPathAdjacency(edges);
+  let outAdjPath, inAdjPath;
+  function refreshPathAdjacency() {
+    ({ outAdj: outAdjPath, inAdj: inAdjPath } = buildPathAdjacency(edges));
+  }
+  refreshPathAdjacency();
 
   // EGO RELAYOUT: while a focus is on, the reachable set is relaid out locally; focus at
   // centre, ancestors ranked leftward by hop (roots farthest left), siblings spread within
@@ -1962,7 +2032,7 @@ export async function initSpace(container) {
       div.style.cursor = "pointer";
       div.textContent = entry.kind === "more"
         ? `+${entry.count} more ${entry.type} (${entry.direction})`
-        : `${entry.type} (${entry.direction}) ${entry.count}`;
+        : groupLabel(entry.type, entry.direction, entry.count);
       div.addEventListener("click", (ev) => {
         ev.stopPropagation();
         if (entry.kind === "more") { egoGroupPageCount++; } else { egoGroupExpandedKey = entry.key; egoGroupPageCount = 1; }
@@ -2058,7 +2128,8 @@ export async function initSpace(container) {
         }
         continue;
       }
-      if (members.length <= DRILL_PAGE_SIZE && members.length <= budgetLeft) {
+      const folded = GUESSED_EDGE_TYPES.has(type);
+      if (!folded && members.length <= DRILL_PAGE_SIZE && members.length <= budgetLeft) {
         if (isChain) {
           const chain = orderSuccessionChain(id, members, type);
           chain.forEach(({ nd }, i) => {
@@ -2127,7 +2198,8 @@ export async function initSpace(container) {
     buildProjectAnchors(id);
     positionEgoGroups();
     setStatus(`focused: ${pathReachable.size} reachable` +
-      (includeDownstream ? " (upstream+downstream)" : " (upstream)"));
+      (includeDownstream ? " (upstream+downstream)" : " (upstream)") +
+      (pathReachable.size >= MAX_EGO_NODES ? `, stopped at the ${MAX_EGO_NODES} limit` : ""));
     scheduleLabelPick();
     markDirty();
   }
@@ -3223,6 +3295,7 @@ export async function initSpace(container) {
   });
 
   function clearFocus() {
+    inspectTurn++; // an inspector answer still on its way belongs to what was just cleared
     selectedId = null;
     pathFocusId = null;
     pathReachable = new Set();
@@ -3355,6 +3428,7 @@ export async function initSpace(container) {
     await inspect(id);
   }
 
+  let inspectTurn = 0;
   async function inspect(id) {
     // the right pane must show the focused object's details; it used to stay empty after a
     // click. Root cause: no response check plus objectDetail() throwing synchronously (e.g.
@@ -3363,14 +3437,18 @@ export async function initSpace(container) {
     // before the click (the "Click any object to inspect..." placeholder on a fresh
     // session, read as "empty"). Every path below now writes something real to the rail,
     // success or failure.
+    // Only the newest click may write here: a slow answer to an earlier one is dropped.
+    const turn = ++inspectTurn;
     let obj;
     try {
       const res = await fetch(`/objects/${id}`);
       if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
       obj = await res.json();
+      if (turn !== inspectTurn) return;
       rightRail.className = "rail";
       rightRail.innerHTML = Osiris.objectDetail(obj, "");
     } catch (err) {
+      if (turn !== inspectTurn) return;
       console.error("inspect() failed for", id, err);
       rightRail.className = "rail";
       rightRail.innerHTML = `<div class="insp-empty">Could not load ${id.slice(0, 8)}: ` +
@@ -3687,6 +3765,23 @@ export async function initSpace(container) {
     expandEgoGroup(key) { egoGroupExpandedKey = key; egoGroupPageCount = 1; renderFocusEgoGroups(pathFocusId, focusHopsUp, focusHopsDown); },
     get focusBasePathReachable() { return focusBasePathReachable; },
   };
+  // Connected last: every binding applyLive touches exists by now. Resumes from the snapshot's
+  // own watermark: the snapshot may come from the server's cache, so "now" would silently skip
+  // whatever changed between it and this connection.
+  try {
+    const es = new EventSource(
+      "/graph/stream/deltas" + (watermark != null ? `?since=${watermark}` : ""));
+    es.onmessage = (ev) => {
+      const change = changedIdsOf(ev.data);
+      if (!change) return;
+      for (const id of change.changed) { liveIds.add(id); liveRetired.delete(id); }
+      for (const id of change.retired) { liveRetired.add(id); liveIds.delete(id); }
+      scheduleLive(1000);
+    };
+    es.onerror = () => { /* browser auto-reconnects an EventSource; nothing to do here */ };
+  } catch (err) {
+    console.error("graph/stream/deltas unavailable", err);
+  }
   window.__space = api; // kept for existing debugging/test scripts, same shape as before
   return api;
 }

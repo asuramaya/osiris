@@ -31,7 +31,7 @@ from arq.connections import RedisSettings
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
 from src.actions.core import Actions
 from src.api import chrome
@@ -507,20 +507,19 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         # disambiguate_labels across the whole returned set: this IS the sidebar/table's
         # own object list, the surface a reported collision bug (three rows truncating
         # to one string) was most visible on.
-        props_by_id = await fetch_label_props(p, [r["id"] for r in rows])
-        items = [
-            {"id": r["id"], "type": r["type"], "canonical": r["canonical"],
-             "status": r["status"],
-             "created_at": r["created_at"].isoformat() if r["created_at"] else None,
-             "props": props_by_id.get(r["id"], {}),
-             "name": resolve_label(r["type"], props_by_id.get(r["id"], {}),
-                                   r["canonical"]).label}
-            for r in rows
-        ]
-        disp = disambiguate_labels([(str(it["id"]), it["name"], it["canonical"]) for it in items])
-        for it in items:
-            it["display_label"] = disp[str(it["id"])]
-        return items
+        return await _object_list_rows(p, rows)
+
+    @app.post("/objects/batch")
+    async def objects_batch(
+        body: ObjectIdsBody, p: asyncpg.Pool = Depends(get_pool)
+    ) -> list[dict[str, Any]]:
+        """The same rows /objects returns, for up to 500 named objects in one request: the
+        browse table's rows for whatever the graph is focused on. Read-only; a POST because
+        500 ids do not fit in a URL. Ids that match nothing are left out."""
+        rows = await p.fetch(
+            "SELECT id, type, canonical, status, created_at FROM objects "
+            "WHERE id = ANY($1::uuid[]) ORDER BY created_at DESC, id DESC", body.ids)
+        return await _object_list_rows(p, rows)
 
     @app.get("/objects/edge_counts")
     async def object_edge_counts(
@@ -816,6 +815,17 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         data, age = await _snapshot_cache(request.app).get(p, fresh=fresh)
         return Response(content=data, media_type="application/octet-stream",
                         headers={"X-Graph-Snapshot-Age": f"{age:.1f}"})
+
+    @app.post("/graph/stream/objects")
+    async def graph_stream_objects(
+        body: LiveObjectsBody, p: asyncpg.Pool = Depends(get_pool)
+    ) -> dict[str, Any]:
+        """What the canvas asks after a delta names changed objects: their current drawing
+        state and relationships (see graph_stream.fetch_objects), so one new object costs one
+        small read instead of a rebuild of the whole snapshot. Read-only."""
+        from src.orchestrator.graph_stream import fetch_objects
+
+        return await fetch_objects(p, body.ids, body.new_ids)
 
     @app.get("/graph/stream/deltas")
     async def graph_stream_deltas(
@@ -3165,6 +3175,43 @@ class LayoutMigrateBody(BaseModel):
     """THE MIGRATION ENDPOINT's own body: `limit` overrides the live
     `layout.batch_size` setting for this one run; omit it to use the setting."""
     limit: int | None = None
+
+
+class ObjectIdsBody(BaseModel):
+    ids: list[uuid.UUID] = Field(max_length=500)
+
+
+class LiveObjectsBody(BaseModel):
+    """`new_ids` are objects the caller has never drawn: their incoming relationships are
+    returned too. The two lists together are capped at 500."""
+    ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
+    new_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
+
+    @model_validator(mode="after")
+    def _together(self) -> LiveObjectsBody:
+        if len(self.ids) + len(self.new_ids) > 500:
+            raise ValueError("ids and new_ids together are limited to 500")
+        return self
+
+
+async def _object_list_rows(
+    p: asyncpg.Pool, rows: list[Any]
+) -> list[dict[str, Any]]:
+    """The browse table's row shape, shared by /objects and /objects/batch."""
+    props_by_id = await fetch_label_props(p, [r["id"] for r in rows])
+    items = [
+        {"id": r["id"], "type": r["type"], "canonical": r["canonical"],
+         "status": r["status"],
+         "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+         "props": props_by_id.get(r["id"], {}),
+         "name": resolve_label(r["type"], props_by_id.get(r["id"], {}),
+                               r["canonical"]).label}
+        for r in rows
+    ]
+    disp = disambiguate_labels([(str(it["id"]), it["name"], it["canonical"]) for it in items])
+    for it in items:
+        it["display_label"] = disp[str(it["id"])]
+    return items
 
 
 class ResolveCanonicalsBody(BaseModel):

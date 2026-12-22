@@ -37,10 +37,10 @@ _OSIRIS_CSS = (_STATIC / "osiris.css").read_text()
 # --- (1) the inspector always writes SOMETHING to the rail, success or failure -----------
 
 def test_inspect_checks_the_response_and_never_silently_stays_stale() -> None:
-    body = _SPACE_JS.split("async function inspect(id)", 1)[1][:1000]
+    body = _SPACE_JS.split("async function inspect(id)", 1)[1][:1300]
     assert "if (!res.ok) throw new Error(" in body
     assert "} catch (err) {" in body
-    body2 = _SPACE_JS.split("async function inspect(id)", 1)[1][:1400]
+    body2 = _SPACE_JS.split("async function inspect(id)", 1)[1][:1700]
     assert 'rightRail.innerHTML = `<div class="insp-empty">Could not load' in body2
     assert "return;" in body2
 

@@ -114,7 +114,7 @@ def test_inspector_carries_a_focus_button() -> None:
 
 def test_focus_walk_uses_the_curated_provenance_types_never_structural() -> None:
     # TIP 1 AMENDMENT added grounded_by/decided_in/answers to the walk.
-    for t in ("possible_upstream", "cites", "derived_from", "spawned_by",
+    for t in ("cites", "derived_from", "spawned_by",
               "succeeded_from", "supersedes", "resolves",
               "grounded_by", "decided_in", "answers"):
         assert f'"{t}"' in _SPACE_JS

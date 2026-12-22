@@ -49,7 +49,9 @@ def test_one_hop_by_type_direction_scans_all_edge_types_both_directions() -> Non
 
 def test_small_buckets_place_directly_large_buckets_page_like_the_container_drill() -> None:
     body = _SPACE_JS.split("function buildEgoGroups(id, center)", 1)[1][:3900]
-    assert "if (members.length <= DRILL_PAGE_SIZE && members.length <= budgetLeft) {" in body
+    # a guessed relationship is always folded, however few it has
+    assert "if (!folded && members.length <= DRILL_PAGE_SIZE && " \
+        "members.length <= budgetLeft) {" in body
     assert "const take = Math.min(ranked.length, DRILL_PAGE_SIZE * egoGroupPageCount, " \
         "Math.max(0, budgetLeft));" in body
     assert 'egoGroupEntries.push({ key: `more:${key}`, kind: "more"' in body
