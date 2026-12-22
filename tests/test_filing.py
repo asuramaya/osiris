@@ -13,6 +13,7 @@ from src.orchestrator.graph_migrations import run_migration
 from src.orchestrator.graph_physics import _project_membership
 from src.orchestrator.graph_stream import decode_snapshot, fetch_objects, fetch_snapshot
 from src.orchestrator.projects import _move_project_estate, fold_project
+from src.orchestrator.seats import held_seat, held_seat_handles
 
 NOW = datetime(2026, 7, 1, tzinfo=UTC)
 
@@ -157,3 +158,17 @@ async def test_links_lost_to_a_self_fold_come_back_once(actions: Actions) -> Non
         "git", 0.7, "DERIVED")
     assert await projects_of(actions.pool, [commit, refiled]) == {commit: project, refiled: other}
     assert (await run())["links"] == 0
+
+
+async def test_many_agents_get_the_seat_each_would_get_alone(actions: Actions) -> None:
+    seats = [await _obj(actions, "Seat", f"seat:m{i}", handle=f"handle{i}") for i in range(3)]
+    ids = ["agent:m1", "agent:m1-ii", "agent:m1-iii", "agent:m2", "agent:m2-ii", "agent:m2-iii",
+           "agent:m22", "agent:m3"]
+    agents = {i: await _obj(actions, "Agent", i) for i in ids}
+    await _link(actions, agents["agent:m1-ii"], seats[0], "holds")
+    await _link(actions, agents["agent:m2"], seats[1], "holds")  # one lineage, two seats: only
+    await _link(actions, agents["agent:m2-ii"], seats[2], "holds")  # an exact holder is answered
+    alone = {i: seat["handle"] for i in ids if (seat := await held_seat(actions.pool, i))}
+    assert await held_seat_handles(actions.pool, ids) == alone
+    assert alone == {"agent:m1": "handle0", "agent:m1-ii": "handle0", "agent:m1-iii": "handle0",
+                     "agent:m2": "handle1", "agent:m2-ii": "handle2"}
