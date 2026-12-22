@@ -210,6 +210,48 @@ async def _mounted_jobs(pool: asyncpg.Pool) -> tuple[dict[str, str], dict[str, s
              if r["agent_id"]})
 
 
+async def seatless(
+    pool: asyncpg.Pool, session_rows: list[dict[str, Any]], now: datetime,
+) -> list[dict[str, Any]]:
+    """Agents working without their seat: started but never checked in, or running under a
+    seat's name while Osiris knows the session as somebody else. Either way its mail and its
+    memory go to an identity nobody is using, and nothing else on the page would say so."""
+    from src.orchestrator.agents import _generation
+    from src.orchestrator.launch_tickets import never_checked_in
+
+    def item(name: str, title: str, text: str, job: str | None, project: str | None,
+             at: str | None) -> dict[str, Any]:
+        row = next((s for s in session_rows if s["id"] == job), {})
+        return {"kind": "seat", "label": "No seat", "title": f"{name.capitalize()} {title}",
+                "text": text, "project": row.get("project") or project, "at": at,
+                "url": row.get("url"), "command": row.get("command")}
+
+    late = await never_checked_in(pool, now)
+    out = [item(t["name"], "was started but never checked in",
+                "It may not be running, or it may not have reached Osiris.",
+                t["session"], t["project"], t["at"].isoformat()) for t in late]
+    running = {s["id"]: s for s in session_rows if s["state"] not in ("finished", "stopped")}
+    known = {Path(r["job_dir"]).name: _generation(r["agent_id"])[0] for r in await pool.fetch(
+        "SELECT job_dir, agent_id FROM agent_mounts WHERE job_dir LIKE '%/.claude/jobs/%'")}
+    holders: dict[str, str] = {}
+    for r in await pool.fetch(
+            "SELECT DISTINCT ON (s.id) lower(h.value #>> '{}') AS handle, a.canonical AS holder "
+            "FROM objects s JOIN current_assertions h ON h.object_id=s.id AND h.name='handle' "
+            "JOIN links l ON l.to_id=s.id AND l.type='holds' "
+            " AND (l.valid_until IS NULL OR l.valid_until > now()) "
+            "JOIN objects a ON a.id=l.from_id WHERE s.type='Seat' AND s.status='active' "
+            "ORDER BY s.id, h.confidence DESC, h.observed_at DESC, h.id DESC"):
+        holders[_generation(r["holder"])[0]] = r["handle"]
+    told = {t["session"] for t in late}
+    for job, s in running.items():
+        if (job not in told and job in known and known[job] not in holders
+                and s["name"].lower() in holders.values()):
+            out.append(item(s["name"], "is running without its seat",
+                            "Osiris knows this session as a visitor, so it does not get "
+                            "the seat's mail or history.", job, None, s["at"]))
+    return out
+
+
 async def read_home(
     pool: asyncpg.Pool, *, since: datetime | None = None, now: datetime | None = None,
     list_sessions: ListSessions | None = None,
@@ -234,6 +276,7 @@ async def read_home(
         read_desk(pool), failures(), happened(pool, since))
     rows = sessions(listed, jobs, projects, now)
     items, older = needs_you(rows, desk, failed, now)
+    items += await seatless(pool, rows, now)
     # a request is answered where it was asked: point it at the session of the agent behind it
     for item in items:
         if item["kind"] == "request" and (

@@ -1794,6 +1794,24 @@ async def _resume_office(
     return office or fallback or ""
 
 
+async def seat_resumed(
+    actions: Actions, session: str, *, holder: str, seat_id: str | None, cwd: str,
+    project: str | None, actor: str,
+) -> bool:
+    """Seat a session being resumed as the seat's holder. A failure here must not stop the
+    resume: the session can still be recognised by its ledger entry when it checks in."""
+    from src.orchestrator.launch_tickets import seat_session
+
+    try:
+        return await seat_session(
+            actions, session=session, agent_id=holder, seat_id=seat_id, office=cwd,
+            project=project, actor=actor)
+    except Exception:  # noqa: BLE001 - see above
+        _log.warning("resume: could not seat session %s as %s", session[:8], holder,
+                     exc_info=True)
+        return False
+
+
 def _row_is_this_spawn(row: dict[str, Any], req8: str, started_after: float | None) -> bool:
     """Is this roster row the body the resume just started? The continued session itself
     (its id starts with the requested one), or, for the copy the harness makes of a stopped
@@ -2836,19 +2854,26 @@ async def _dispatch_dm_body(
             # place, used only as `_bind_before_spawn`'s own fallback (its real ancestor
             # resolution reads the seat's lineage first, never the `holds` edge, same as
             # launch_seat's own call).
+            from src.orchestrator.launch_tickets import fail_ticket, seat_ticket, ticket_path
+
             bound = await _bind_before_spawn(
                 Actions(pool), target_seat=seat_id, handle=handle, house=house,
                 current_holder=target, office=office, anchor=anchor,
                 source=sender or "session")
             boot_prompt = _bg_boot_prompt_bound(
-                office=office, anchor=anchor, handle=handle, agent=bound["agent"],
-                generation=bound["generation"])
+                office=office, anchor=ticket_path(anchor, bound["ticket"]), handle=handle,
+                agent=bound["agent"], generation=bound["generation"])
             try:
                 window = await _window_name(
                     pool, house, handle, await _governed_project_name(pool, seat_id))
-                await fresh_spawn(launch_cwd, name=window,
-                                  model=st.osiris_wake_model or None, prompt=boot_prompt)
+                spawned = await fresh_spawn(launch_cwd, name=window,
+                                            model=st.osiris_wake_model or None,
+                                            prompt=boot_prompt)
+                if spawned:
+                    await seat_ticket(Actions(pool), bound["ticket"], spawned,
+                                      actor=sender or "session")
             except OSError as exc:
+                await fail_ticket(pool, bound["ticket"])
                 return {"mode": "refused-spawn",
                         "detail": f"fresh-heir spawn failed ({exc}): {who}'s compacted "
                                   "generation still holds the mail; nothing else spent"}
@@ -3675,8 +3700,13 @@ async def _bind_before_spawn(
     resolution. This is the same discipline `save_mount`'s own docstring already describes
     for an heir minted at ordinary succession time (a session is seated the moment it
     exists), fired one step earlier than usual: before the session exists, not at its first
-    call."""
+    call.
+
+    That row alone never seated a session whose harness gives it a folder of its own, so a
+    launch ticket is opened beside it (`launch_tickets`): `out["ticket"]` goes into the boot
+    prompt, and the caller redeems it itself as soon as the harness names the session."""
     from src.orchestrator.agents import _generation, mint_heir
+    from src.orchestrator.launch_tickets import open_ticket
     from src.orchestrator.mounts import save_mount
     from src.orchestrator.seats import bind_holder
 
@@ -3744,7 +3774,11 @@ async def _bind_before_spawn(
     await save_mount(actions.pool, job_dir=anchor, agent_id=heir_id,
                      project=resolved_project if resolved_project is not None else house,
                      cwd=office, model=None, session_key=None, alive=False)
-    out: dict[str, Any] = {"agent": heir_id, "generation": _generation(heir_id)[1]}
+    ticket = await open_ticket(
+        actions.pool, seat_id=target_seat, agent_id=heir_id, office=office,
+        project=resolved_project if resolved_project is not None else house)
+    out: dict[str, Any] = {"agent": heir_id, "generation": _generation(heir_id)[1],
+                           "ticket": ticket}
     if legacy_warning:
         out["legacy_lineage_warning"] = legacy_warning
     return out
@@ -3811,16 +3845,39 @@ async def _seat_lineage_ancestor(pool: asyncpg.Pool, seat_id: str) -> str | None
     # change" rule let post-reboot launches mint both as the founder's own later
     # generations). Most generations wins; the most recent hold breaks a tie.
     rows = await pool.fetch(
-        "SELECT f.canonical, l.id FROM links l JOIN objects f ON f.id=l.from_id "
+        "SELECT f.canonical, l.id, l.first_seen, l.valid_until "
+        "FROM links l JOIN objects f ON f.id=l.from_id "
         "JOIN objects t ON t.id=l.to_id WHERE t.canonical=$1 AND l.type='holds' "
         "AND f.type='Agent' ORDER BY l.id", seat_id)
+    holding = next((str(r["canonical"]) for r in reversed(rows) if r["valid_until"] is None), None)
+
+    async def newest_of(base: str) -> str:
+        """The line's head, or the seat's own holder when it is a later generation of the same
+        line: a history that split can lead the walk down its longer, older branch."""
+        head = await lineage_head(pool, base)
+        if holding and _generation(holding)[0] == _generation(head)[0] and (
+                _generation(holding)[1] > _generation(head)[1]):
+            return await lineage_head(pool, holding)
+        return head
+
+    # A deliberate move of the seat (`rehold_seat`) outranks everything before it: only the
+    # holds written since then count, and one is enough, because someone chose it.
+    moved_at = await pool.fetchval(
+        "SELECT max(a.observed_at) FROM assertions a JOIN objects o ON o.id=a.object_id "
+        "WHERE o.canonical=$1 AND o.type='Seat' AND a.name='rehold_because'", seat_id)
+    moved_to: str | None = None
+    if moved_at is not None:
+        rows = [r for r in rows if r["valid_until"] is None or r["first_seen"] >= moved_at]
+        moved_to = _generation(str(rows[0]["canonical"]))[0] if rows else None
     tenure: dict[str, list[int]] = {}
     for i, r in enumerate(rows):
         tenure.setdefault(_generation(str(r["canonical"]))[0], []).append(i)
     tenured = [(len(v), max(v), b) for b, v in tenure.items() if len(v) >= 2]
     if tenured:
         tenured.sort(reverse=True)
-        return await lineage_head(pool, tenured[0][2])
+        return await newest_of(tenured[0][2])
+    if moved_to is not None:
+        return await newest_of(moved_to)
 
     # One generation can still be tenure, with real occupancy evidence behind it:
     # "prefer resume" alone left several seats exposed to the same founder-side mis-mint
@@ -3854,7 +3911,7 @@ async def _seat_lineage_ancestor(pool: asyncpg.Pool, seat_id: str) -> str | None
                 "AND (seat_id=$2 OR ($3::text IS NOT NULL AND cwd=$3)) LIMIT 1",
                 base, seat_id, anchor_cwd)
             if occupied:
-                return await lineage_head(pool, base)
+                return await newest_of(base)
             # The graph, not the cache: agent_mounts is swept, so a real single holder
             # whose rows aged out looked like a stray edge and the founder's lineage won
             # again, minutes after the cache-only check deployed. The holder's own
@@ -3869,7 +3926,7 @@ async def _seat_lineage_ancestor(pool: asyncpg.Pool, seat_id: str) -> str | None
                 "      AND lower(a.value #>> '{}') = lower($3))) LIMIT 1",
                 base, anchor_cwd, seat_handle)
             if named:
-                return await lineage_head(pool, base)
+                return await newest_of(base)
 
     source = await pool.fetchval(
         "SELECT h.source_id FROM current_assertions h JOIN objects o ON o.id=h.object_id "
@@ -3890,7 +3947,7 @@ async def _seat_lineage_ancestor(pool: asyncpg.Pool, seat_id: str) -> str | None
     if str(source).startswith(_FOUNDER_SOURCE_PREFIX):
         return None
     base = _generation(str(source))[0]
-    return await lineage_head(pool, base)
+    return await newest_of(base)
 
 
 async def _legacy_lineage_confession(
@@ -4723,6 +4780,8 @@ async def launch_seat(
         # generation math needs (office, handle, house, `current_holder` from the
         # occupancy check above); `_bind_before_spawn` writes that identity now,
         # deterministically, server-side.
+        from src.orchestrator.launch_tickets import fail_ticket, seat_ticket, ticket_path
+
         bound = await _bind_before_spawn(
             actions, target_seat=target_seat, handle=handle, house=house,
             current_holder=current_holder, office=office, anchor=anchor, source=caller,
@@ -4736,7 +4795,8 @@ async def launch_seat(
         # re-attaches to the identity `_bind_before_spawn` just wrote, through the
         # pre-registered anchor row, nothing left to negotiate.
         boot_prompt = _bg_boot_prompt_bound(
-            office=office, anchor=anchor, handle=handle, agent=bound["agent"],
+            office=office, anchor=ticket_path(anchor, bound["ticket"]), handle=handle,
+            agent=bound["agent"],
             generation=bound["generation"], resolved_project=resolved_project)
 
         # The dormant-history confession: a fresh session can land on a transcript full of
@@ -4760,6 +4820,7 @@ async def launch_seat(
             spawned_id = await spawn(launch_cwd, name=name, model=argv_model,
                                      prompt=boot_prompt)
         except OSError as exc:
+            await fail_ticket(pool, bound["ticket"])
             fix = (f" Fix (the operator's to grant): run `claude` once in {launch_cwd} and "
                    "accept the trust prompt, then launch again."
                    if "not trusted" in str(exc).lower() else "")
@@ -4786,6 +4847,11 @@ async def launch_seat(
         await bind_holder(actions, seat_id=target_seat, agent_id=bound["agent"],
                           source=caller)
         heir_agent_id = bound["agent"]
+        # The harness has just said which session this is, so seat that session now rather
+        # than wait for it to find its own way. Without an id the ticket in its opening
+        # message still seats it when it checks in.
+        seated = bool(spawned_id) and await seat_ticket(
+            actions, bound["ticket"], str(spawned_id), actor=caller)
 
         # Same rule as the PTY lane: body_exists is the spawn's own word; can_receive is a
         # separate, independent read. `claude --bg` returns as soon as the harness's own
@@ -4809,8 +4875,11 @@ async def launch_seat(
                        "body created; mount NOT yet confirmed: the claude is booting and "
                        "will self-bind via its own boot prompt; confirm with `claude agents "
                        "--json`"),
-            "attach": attach,
+            "attach": attach, "agent": bound["agent"], "seated": seated,
         }
+        if not seated:
+            out["seat_note"] = (f"the session started, but {handle}'s seat is not confirmed: "
+                                "it takes the seat when it checks in with its launch ticket")
         if spawned_id:
             out["spawned_id"] = spawned_id   # the harness's own id for the new background session
         if dormant is not None:
@@ -5098,8 +5167,17 @@ async def resume_seat(
     if await clear_stale_record(session_id[:8]):
         resume_log.append(f"cleared a stale stopped record for {session_id[:8]} before "
                           "spawning: pre-empting the copy quirk, not just adopting it")
-    await resume_spawn(spawn_cwd, _DM_RESUME_PROMPT, resume_session=session_id,
-                       model=argv_model, allowed_tools=st.osiris_wake_allowed_tools or None)
+    # Seated before it starts, so its first greeting already finds it; and seated again under
+    # the id the harness answers with, which differs when it started a copy.
+    seated = await seat_resumed(actions, session_id, holder=str(holder), seat_id=target_seat,
+                                cwd=spawn_cwd, project=facts.get("house"), actor=caller)
+    resumed_id = await resume_spawn(
+        spawn_cwd, _DM_RESUME_PROMPT, resume_session=session_id,
+        model=argv_model, allowed_tools=st.osiris_wake_allowed_tools or None)
+    if resumed_id and resumed_id != session_id[:8]:
+        seated = await seat_resumed(actions, resumed_id, holder=str(holder),
+                                    seat_id=target_seat, cwd=spawn_cwd,
+                                    project=facts.get("house"), actor=caller)
     adoption = await _adopt_resumed_body(
         pool, agents_json=agents_json, office=spawn_cwd, requested_sid=session_id,
         holder=str(holder), project=facts.get("house"))
@@ -5109,7 +5187,7 @@ async def resume_seat(
                           "still on file; adopted as the seat's own continuation")
     out = {
         "status": "launched", "mode": "resumed", "seat": target_seat, "path": "resumed",
-        "session": session_id, "body_exists": True, "can_receive": True,
+        "session": session_id, "body_exists": True, "can_receive": True, "seated": seated,
         "spawned_model": argv_model, "model_source": model_source, "attach": attach,
         "resume_check": resume_log,
         "detail": f"resumed session {session_id[:8]} as a ONE-SHOT turn: walked "

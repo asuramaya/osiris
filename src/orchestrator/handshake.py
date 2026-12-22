@@ -929,7 +929,13 @@ async def automount(
     # --resume` gives one running conversation a brand-new session id, and the transcript it
     # carries REWRITES every record's sessionId to the new one, so the fork swears it is newborn.
     # Ask its record uuids who its parent is before minting it a second identity.
-    forked = await fork_seat(actions, job_dir=job_dir, root=root) if bound is None else None
+    # A session starting now whose own file does not exist yet has written nothing, so every
+    # question below that searches for that file is skipped: on a machine with thousands of
+    # project folders the searches took longer than the greeting may.
+    unwritten = (source == "startup" and transcript_path is not None
+                 and not await asyncio.to_thread(Path(transcript_path).exists))
+    forked = (await fork_seat(actions, job_dir=job_dir, root=root)
+              if bound is None and not unwritten else None)
     if forked is not None:
         forked_contradiction = await asyncio.to_thread(
             _transcript_contradicts, session_id, forked, root)
@@ -950,7 +956,8 @@ async def automount(
     # PRIOR session's own last message, not a fork (no shared uuid, a genuinely new file),
     # so ask compact_seat before falling through to a fresh mint.
     compacted = (await compact_seat(actions, job_dir=job_dir, root=root)
-                if bound is None and forked is None and resumed_job is None else None)
+                if bound is None and forked is None and resumed_job is None
+                and not unwritten else None)
     # THE TAB VIEW (the duplicate-registration class): neither a row nor a fork, but the
     # hook's own transcript_path names the session this tab continues, so adopt, never
     # duplicate.
@@ -1021,8 +1028,8 @@ async def automount(
     # the model reading rides the store (the sole path since the JSONL-fallback removal).
     # Fail-open inside identity_reading: a store outage degrades the handshake to an
     # unobserved-model mount, it never blocks the greeting
-    reading = await identity_reading(actions.pool, cwd=cwd, job_dir=job_dir, root=root,
-                                     transcript_path=transcript_path)
+    reading = None if unwritten else await identity_reading(
+        actions.pool, cwd=cwd, job_dir=job_dir, root=root, transcript_path=transcript_path)
     ident = resolve_identity(cwd=cwd, job_dir=job_dir, root=root, project_label=project_label,
                              store_reading=reading)
     # FORKS ARE SUBAGENTS OF THE CURRENT GENERATION, NOT SUCCESSIONS: a `--fork-session` is

@@ -2499,6 +2499,18 @@ async def rehold_seat(
                           "written; call again with dry_run=False to perform this rebind"}
     now = datetime.now(UTC)
     await bind_holder(actions, seat_id=seat_id, agent_id=agent_id, source=actor)
+    if old_holder and _generation(old_holder)[0] != _generation(agent_id)[0]:
+        # What the seat's previous line already dealt with stays dealt with, as in an ordinary
+        # succession. Without this the seat's whole history comes back as unread.
+        await actions.pool.execute(
+            "INSERT INTO message_recipients (message_id, agent_id, delivered_at, read_at, "
+            "deliveries) SELECT DISTINCT ON (r.message_id) r.message_id, $1, r.delivered_at, "
+            "r.read_at, r.deliveries FROM message_recipients r "
+            "JOIN fleet_messages m ON m.id=r.message_id AND m.to_agent=$3 "
+            "WHERE (r.agent_id=$2 OR r.agent_id LIKE $2 || '-%') AND r.read_at IS NOT NULL "
+            "ORDER BY r.message_id, r.read_at ON CONFLICT (message_id, agent_id) DO UPDATE "
+            "SET read_at=COALESCE(message_recipients.read_at, EXCLUDED.read_at)",
+            agent_id, _generation(old_holder)[0], seat_id)
     await actions.assert_property(seat_row["id"], "rehold_because", because, actor, now,
                                   _CONF, evidence_class=_EC)
     return {"seat_id": seat_id, "old_holder": old_holder, "new_holder": agent_id,

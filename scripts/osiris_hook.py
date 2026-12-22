@@ -249,7 +249,8 @@ def _operator_swap(transcript_path: str, session_id: str, model_id: str) -> bool
     return hit
 
 _TIMEOUTS: dict[str, int] = {
-    "statusline": 3, "stop": 3, "whisper": 3, "session-end": 2,
+    # the greeting tells a session who it is, once: a cold server can need several seconds
+    "statusline": 3, "stop": 3, "whisper": 8, "session-end": 2,
     "precompact": 2, "spawn": 2, "anchor": 5, "stop_stage_a": 2,
     "settle_gate": 3,
 }
