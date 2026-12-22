@@ -3331,14 +3331,19 @@ export async function initSpace(container) {
 
   // Labels let the pointer through, so dragging and zooming work over them; what they name is
   // looked up from where they were last drawn. Later boxes are drawn on top.
+  const LABEL_SLOP_PX = 5;
   function labelAt(clientX, clientY) {
+    let near = null;
     const rect = wrap.getBoundingClientRect();
     const x = clientX - rect.left, y = clientY - rect.top;
     for (let i = labelBoxes.length - 1; i >= 0; i--) {
       const b = labelBoxes[i];
       if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return b.nd;
+      // just off its edge still means the name, unless another name is squarely under the pointer
+      if (!near && x >= b.x0 - LABEL_SLOP_PX && x <= b.x1 + LABEL_SLOP_PX &&
+          y >= b.y0 - LABEL_SLOP_PX && y <= b.y1 + LABEL_SLOP_PX) near = b.nd;
     }
-    return null;
+    return near;
   }
   function openLabel(nd) {
     if (!nd.__isProjectFill && !nd.__isCommunity) { focusObject(nd.id); return; }
