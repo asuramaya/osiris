@@ -87,7 +87,9 @@ def test_breadcrumbs_are_still_wired_in_console_js() -> None:
     # stepBackBreadcrumb is gone (review flaw) -- Escape now
     # clears the focus outright instead of stepping back one crumb, per the amendment's own
     # ruling ("Escape clears, Back walks the stack"); the function had no other caller left.
-    assert "function pushBreadcrumb(id, label)" in _CONSOLE_JS
+    # the trail is the graph's own, so every way of focusing lands in it, canvas clicks included
+    assert "space.trail" in _CONSOLE_JS and "pushBreadcrumb" not in _CONSOLE_JS
+    assert "openTrailStep(i)" in _CONSOLE_JS
     assert "function jumpToBreadcrumb(i)" in _CONSOLE_JS
     assert "function stepBackBreadcrumb()" not in _CONSOLE_JS
 
@@ -115,7 +117,7 @@ def test_edge_count_badge_still_renders_on_the_table_row() -> None:
 
 
 def test_focus_still_never_touches_a_board() -> None:
-    body = _CONSOLE_JS.split("async function focus(id, fromBreadcrumb)", 1)[1].split(
+    body = _CONSOLE_JS.split("async function focus(id)", 1)[1].split(
         "\n}\n", 1)[0]
     assert "ensureBoard" not in body
     assert "space.focusObject(id)" in body

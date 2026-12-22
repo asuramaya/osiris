@@ -1,0 +1,159 @@
+"""One answer to "which project is this in", and the fold that once emptied a project."""
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from src.actions.core import Actions
+from src.orchestrator.filing import projects_of
+from src.orchestrator.graph_layout import layout_batch
+from src.orchestrator.graph_migrations import run_migration
+from src.orchestrator.graph_physics import _project_membership
+from src.orchestrator.graph_stream import decode_snapshot, fetch_objects, fetch_snapshot
+from src.orchestrator.projects import _move_project_estate, fold_project
+
+NOW = datetime(2026, 7, 1, tzinfo=UTC)
+
+
+async def _obj(a: Actions, type_: str, canonical: str, **props: Any) -> uuid.UUID:
+    oid = await a.create_or_find_object(type_, canonical, "test")
+    for name, value in props.items():
+        await a.assert_property(oid, name, value, "test", NOW, 0.9)
+    return oid
+
+
+async def _repo(a: Actions, name: str) -> uuid.UUID:
+    return await _obj(a, "SoftwareProject", f"repo:{name}", name=name)
+
+
+async def _link(a: Actions, f: uuid.UUID, t: uuid.UUID, kind: str) -> None:
+    await a.create_link(f, t, kind, "test", NOW, 0.9)
+
+
+async def _alias(a: Actions, old: str, oid: uuid.UUID) -> None:
+    await a.pool.execute(
+        "INSERT INTO object_aliases (type, alias, object_id, because, actor) "
+        "VALUES ('SoftwareProject', $1, $2, 'renamed', 'test')", f"repo:{old}", oid)
+
+
+async def test_every_stated_way_of_naming_a_project_files_the_object(actions: Actions) -> None:
+    here, other = await _repo(actions, "here"), await _repo(actions, "other")
+    await _alias(actions, "oldname", here)
+    linked = await _obj(actions, "Thread", "thread:f1", project="other")
+    await _link(actions, linked, here, "in_repo")
+    renamed = await _obj(actions, "Agent", "agent:f2", project="oldname")
+    tree = await _obj(actions, "Worktree", "worktree:f3")
+    await _link(actions, tree, here, "worktree_of")
+    worker = await _obj(actions, "Agent", "agent:f4")
+    await _link(actions, worker, here, "works_in")
+    await actions.invalidate_link(worker, here, "works_in", "test", NOW)
+    broadcast = await _obj(actions, "Message", "message:f5")
+    await _link(actions, broadcast, other, "broadcast_to")
+    await _link(actions, broadcast, worker, "sent_by")
+    mail = await _obj(actions, "Message", "message:f6")
+    await _link(actions, mail, worker, "sent_by")
+    by_property = await _obj(actions, "Message", "message:f7")
+    await _link(actions, by_property, renamed, "sent_by")
+    seat = await _obj(actions, "Seat", "seat:f8")
+    await _link(actions, seat, here, "governs")
+
+    want = {linked: here, renamed: here, tree: here, worker: here, broadcast: other, mail: here,
+            by_property: here, seat: here, here: here, other: other}
+    assert await projects_of(actions.pool) == want
+    for oid, project in want.items():  # asked one at a time, as a live update does
+        assert await projects_of(actions.pool, [oid]) == {oid: project}
+
+
+async def test_what_names_no_single_project_stays_unfiled(actions: Actions) -> None:
+    one, two, closed = [await _repo(actions, n) for n in ("one", "two", "closed")]
+    await actions.pool.execute("UPDATE objects SET status='retired' WHERE id=$1", closed)
+    both = await _obj(actions, "Seat", "seat:g1")
+    await _link(actions, both, one, "governs")
+    await _link(actions, both, two, "governs")
+    desk = await _obj(actions, "Message", "message:g2")
+    await _link(actions, desk, closed, "broadcast_to")
+    loose = await _obj(actions, "Thread", "thread:g3")
+    assert await projects_of(actions.pool, [both, desk, loose]) == {}
+    assert await projects_of(actions.pool, []) == {}
+
+
+async def test_mail_is_filed_where_its_sender_worked_when_it_was_sent(actions: Actions) -> None:
+    first, later = await _repo(actions, "first"), await _repo(actions, "later")
+    sender = await _obj(actions, "Agent", "agent:h1")
+    await _link(actions, sender, first, "works_in")
+    mail = await _obj(actions, "Message", "message:h2")
+    await _link(actions, mail, sender, "sent_by")
+    await _link(actions, sender, later, "works_in")
+    assert (await projects_of(actions.pool, [mail]))[mail] == first
+
+
+async def test_canvas_live_updates_and_layout_agree(actions: Actions) -> None:
+    here = await _repo(actions, "here")
+    worker = await _obj(actions, "Agent", "agent:i1")
+    await _link(actions, worker, here, "works_in")
+    mail = await _obj(actions, "Message", "message:i2")
+    await _link(actions, mail, worker, "sent_by")
+    loose = await _obj(actions, "Thread", "thread:i3")
+    notice = await actions.create_or_find_object("Message", "message:i4", "cron:housekeeping")
+    await layout_batch(actions, limit=1000)
+    snap = decode_snapshot(await fetch_snapshot(actions.pool))
+    drawn = {i: snap["projects"][c]
+             for i, c in zip(snap["object_ids"], snap["project_code"], strict=True)}
+    assert drawn[str(mail)] == "repo:here"
+    assert drawn[str(notice)] == "system" and drawn[str(loose)] == "unfiled"
+    assert (await fetch_objects(actions.pool, [mail], []))["nodes"][0]["project"] == "repo:here"
+    membership = await _project_membership(actions)
+    assert membership[mail] == here and here not in membership
+
+
+async def test_folding_a_project_into_its_own_old_name_changes_nothing(actions: Actions) -> None:
+    project = await _repo(actions, "newname")
+    await _alias(actions, "oldname", project)
+    commit = await _obj(actions, "Commit", "commit:j1")
+    await _link(actions, commit, project, "in_repo")
+    out = await fold_project(actions, dupe="oldname", into="newname", evidence="same",
+                             actor="agent:test")
+    if "one project" not in out["error"]:  # the old name was not resolvable: refused earlier
+        assert "unknown" in out["error"]
+    out = await fold_project(actions, dupe="repo:newname", into="newname", evidence="same",
+                             actor="agent:test")
+    assert "one project under two names" in out["error"]
+    with pytest.raises(ValueError, match="into itself"):
+        await _move_project_estate(actions, project, project, "repo:newname", "repo:newname",
+                                   "agent:test", NOW)
+    assert await actions.pool.fetchval(
+        "SELECT count(*) FROM links WHERE to_id=$1 AND valid_until IS NULL", project) == 1
+
+
+async def test_links_lost_to_a_self_fold_come_back_once(actions: Actions) -> None:
+    project, other = await _repo(actions, "hurt"), await _repo(actions, "fine")
+    commit = await _obj(actions, "Commit", "commit:k1")
+    agent = await _obj(actions, "Agent", "agent:k2")
+    refiled = await _obj(actions, "Thread", "thread:k3")
+    await actions.create_link(commit, project, "in_repo", "git", NOW, 0.7, evidence_class="DERIVED")
+    await _link(actions, agent, project, "works_in")
+    await _link(actions, refiled, project, "in_repo")
+    moved = await _obj(actions, "Commit", "commit:k4")
+    await _link(actions, moved, other, "in_repo")
+    when = datetime(2026, 7, 2, tzinfo=UTC)
+    for f, kind in ((commit, "in_repo"), (agent, "works_in"), (refiled, "in_repo")):
+        await actions.invalidate_link(f, project, kind, "test", when)
+    await actions.invalidate_link(moved, other, "in_repo", "test", when)  # one kind only
+    await _link(actions, refiled, other, "in_repo")
+
+    async def run(**kw: Any) -> dict[str, Any]:
+        return await run_migration(actions.pool, "self_fold_links", actor="agent:test", **kw)
+
+    assert (await run())["links"] == 2
+    assert "requires because" in (await run(dry_run=False))["error"]
+    assert await projects_of(actions.pool, [commit]) == {}
+    assert (await run(dry_run=False, because="repair"))["links"] == 2
+    back = await actions.pool.fetchrow(
+        "SELECT source_id, confidence, evidence_class, first_seen FROM links "
+        "WHERE from_id=$1 AND valid_until IS NULL", commit)
+    assert (back["source_id"], round(back["confidence"], 2), back["evidence_class"]) == (
+        "git", 0.7, "DERIVED")
+    assert await projects_of(actions.pool, [commit, refiled]) == {commit: project, refiled: other}
+    assert (await run())["links"] == 0

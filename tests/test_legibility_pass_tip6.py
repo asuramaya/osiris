@@ -137,7 +137,7 @@ def test_hover_card_and_label_read_off_the_identical_identity_string() -> None:
     # card were already structurally incapable of disagreeing before this tip; generation
     # is the new piece.
     body = _SPACE_JS.split("function updateHoverCard(nd)", 1)[1][:500]
-    assert "${labelTextFor(nd)}" in body
+    assert "${Osiris.esc(labelTextFor(nd))}" in body
     assert "const generation = computeGeneration(nd);" in body
     assert '" · chain depth " + generation' in body
 

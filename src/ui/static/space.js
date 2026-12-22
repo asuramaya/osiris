@@ -544,6 +544,7 @@ export async function initSpace(container) {
   // `w` defaults to LABEL_W for any caller that doesn't have a real measured width handy
   // (e.g. a synthetic probe); every real call site below always passes the label's own
   // cached labelWidths entry.
+  const labelBoxes = []; // where each name was last drawn, for labelAt
   function overlapsPlaced(x, y, w = LABEL_W) {
     const x0 = x - w / 2, x1 = x + w / 2, y0 = y - LABEL_H, y1 = y;
     for (const b of _placed) {
@@ -713,7 +714,11 @@ export async function initSpace(container) {
   let selectedId = null;
   let pathFocusId = null;
   let pathReachable = new Set();
-  let focusStack = []; // ids, most recent last: back() pops, Escape/Clear focus wipes the overlay
+  let focusStack = [];
+  // The trail: {id, open} per step, most recent last. `open` is which group was unfolded there, so
+  // going back shows the step as it was left. Clearing the focus returns to the map and keeps the
+  // trail, so Back undoes a stray click; the next focus started from the map begins a new one.
+  let mapView = null; // where the camera was on the map before the focus
   // THE DRILL: cross-project anchor click targets. Declared here (not next to
   // buildProjectObjectIndex/buildProjectAnchors further down) because buildScene calls
   // buildProjectObjectIndex() on every load; a `let` declared below buildScene's own call
@@ -1585,6 +1590,7 @@ export async function initSpace(container) {
     scheduleLabelPick();
   }
   function updatePeriodBar() {
+    levelBadge.textContent = pathFocusId ? "in focus" : "whole graph";
     periodBar.style.display = pathFocusId || !idToNode.length ? "none" : "flex";
     for (const [key, btn] of periodButtons) {
       btn.setAttribute("aria-pressed", String(key === period));
@@ -2206,7 +2212,7 @@ export async function initSpace(container) {
             // regardless of how many pages are open.
             const a2 = angle + (k - (take - 1) / 2) * 0.08;
             const r2 = ringR * 1.3 + k * 2;
-            extraSeed.set(nd.id, { x: cx + Math.cos(a2) * r2, y: cy + Math.sin(a2) * r2 });
+            extraSeed.set(nd.id, { x: cx + Math.cos(a2) * r2, y: cy + Math.sin(a2) * r2, fan: angle });
           }
         }
         if (ranked.length > take) {
@@ -2259,6 +2265,30 @@ export async function initSpace(container) {
     // row count after an expansion. Every call here re-notifies, same id or not.
     if (onFocus) onFocus(id);
     applyEgoLayout(id, hopsUp, hopsDown, extraSeed);
+    const reachOf = (skip) => {
+      let r = 0;
+      for (const rid of pathReachable) {
+        const nd = idById.get(rid);
+        if (nd && !skip.has(rid)) r = Math.max(r, Math.hypot(nd.x - center.x, nd.y - center.y));
+      }
+      return r;
+    };
+    // An opened group sits beside the declared path as an even disc in its own direction. Every
+    // member shares one link to the focus, so left to the springs they pile up on it.
+    const fan = [...extraSeed].filter(([, p]) => p.fan != null);
+    const reach = reachOf(new Set(fan.map(([fid]) => fid)));
+    let beyondFan = 0;
+    if (fan.length) {
+      const gap = Math.max(36, reach * 0.12), discR = gap * 0.6 * Math.sqrt(fan.length);
+      const dist = Math.max(reach, EGO_GROUP_MIN_RING) + discR + gap;
+      beyondFan = dist + discR + gap;
+      fan.forEach(([fid, p], k) => {
+        const nd = idById.get(fid);
+        const r = gap * 0.6 * Math.sqrt(k + 0.5), a = k * 2.39996; // sunflower spacing
+        nd.x = center.x + Math.cos(p.fan) * dist + Math.cos(a) * r;
+        nd.y = center.y + Math.sin(p.fan) * dist + Math.sin(a) * r;
+      });
+    }
     syncMovedInstancePositions(egoSaved ? new Set(egoSaved.keys()) : null);
     // zoom-to-fit: frame the camera around exactly the reachable set's own (now relaid-out)
     // bounding box -- every focus (and every group expand within it) refits, per mail
@@ -2273,14 +2303,10 @@ export async function initSpace(container) {
     // The folded counts are placed before the members are arranged, at whole-graph distance,
     // which left the members a speck between them. Draw them in to just outside the members,
     // then frame both: a count framed out of view cannot be opened.
-    let reach = 0;
-    for (const rid of pathReachable) {
-      const nd = idById.get(rid);
-      if (nd) reach = Math.max(reach, Math.hypot(nd.x - center.x, nd.y - center.y));
-    }
     for (const g of [...egoGroupEntries, ...egoContainerAnchorEntries]) {
       const dx = g.x - center.x, dy = g.y - center.y;
-      const pull = Math.min(1, Math.max(reach * 1.25, EGO_GROUP_MIN_RING) / (Math.hypot(dx, dy) || 1));
+      const ring = g.kind === "more" && beyondFan ? beyondFan : Math.max(reach * 1.25, EGO_GROUP_MIN_RING);
+      const pull = Math.min(1, ring / (Math.hypot(dx, dy) || 1));
       g.x = center.x + dx * pull; g.y = center.y + dy * pull;
     }
     for (const g of [...egoGroupEntries, ...egoContainerAnchorEntries]) {
@@ -2301,6 +2327,7 @@ export async function initSpace(container) {
     updatePathEdges();
     buildProjectAnchors(id);
     positionEgoGroups();
+    rememberOpenGroup();
     setStatus(`focused: ${pathReachable.size} reachable` +
       (includeDownstream ? " (upstream+downstream)" : " (upstream)") +
       (pathReachable.size >= MAX_EGO_NODES ? `, stopped at the ${MAX_EGO_NODES} limit` : ""));
@@ -2516,12 +2543,12 @@ export async function initSpace(container) {
     // path) just needs its stale divs disposed, not its just-set intent wiped.
     if (drillContainerId !== id) clearDrillState();
     else disposeDrillDivs();
+    if (options.open) { drillExpandedType = options.open.type; drillPageCount = options.open.typePages; }
     selectedId = id;
     pathFocusId = id;
     drillContainerId = id;
     drillMembersByType = containerMembersByType(id);
     if (!options.skipStackPush) pushFocusStack(id);
-    if (onFocus) onFocus(id);
 
     const center = idById.get(id);
     const cx = center.x || 0, cy = center.y || 0;
@@ -2575,6 +2602,8 @@ export async function initSpace(container) {
     }
     syncMovedInstancePositions(new Set(egoSaved.keys()));
     buildDrillDivs();
+    rememberOpenGroup();
+    if (onFocus) onFocus(id); // after the members are known: the table and counts read them
 
     let minX = cx, maxX = cx, minY = cy, maxY = cy;
     for (const rid of pathReachable) {
@@ -2900,10 +2929,12 @@ export async function initSpace(container) {
     for (const e of projectAnchorEntries) e.div.remove();
     projectAnchorEntries = [];
   }
+  // "unfiled" and "system" are where objects without a project are drawn, not projects
+  function isProjectKey(key) { return !!key && key !== "unfiled" && key !== "system"; }
   function buildProjectObjectIndex() {
     projectObjectByName = new Map();
     for (const nd of idToNode) {
-      if (nd.type === "SoftwareProject" && nd.label) projectObjectByName.set(`repo:${nd.label}`, nd.id);
+      if (nd.type === "SoftwareProject" && nd.label) projectObjectByName.set(`repo:${nd.label}`.toLowerCase(), nd.id);
     }
   }
   function buildProjectAnchors(focusId) {
@@ -2911,7 +2942,7 @@ export async function initSpace(container) {
     const byProject = new Map(); // project name -> {sumX,sumY,count}
     for (const rid of pathReachable) {
       const nd = idById.get(rid);
-      if (!nd || !nd.project || nd.project === "unfiled") continue;
+      if (!nd || !isProjectKey(nd.project)) continue;
       const agg = byProject.get(nd.project) || { sumX: 0, sumY: 0, count: 0 };
       agg.sumX += nd.x || 0; agg.sumY += nd.y || 0; agg.count++;
       byProject.set(nd.project, agg);
@@ -2919,11 +2950,11 @@ export async function initSpace(container) {
     if (byProject.size < 2) return; // one project (or none) -- nothing to distinguish
     for (const [proj, agg] of byProject) {
       const x = agg.sumX / agg.count, y = agg.sumY / agg.count;
-      const targetId = projectObjectByName.get(proj);
+      const targetId = projectObjectByName.get(proj.toLowerCase());
       const div = document.createElement("div");
       div.className = "lod-glyph-label ego-drill-label";
       div.style.cursor = targetId ? "pointer" : "default";
-      div.textContent = `${proj} (${agg.count})`;
+      div.textContent = `${Osiris.projectDisplayName(proj)} (${agg.count})`;
       if (targetId) {
         div.addEventListener("click", (ev) => { ev.stopPropagation(); focusObject(targetId); });
       }
@@ -2990,7 +3021,7 @@ export async function initSpace(container) {
       if (aHidden === bHidden) continue; // both or neither hidden -- not a filter boundary
       const visible = aHidden ? nb : na, hiddenNd = aHidden ? na : nb;
       if (!nodeVisible(visible)) continue; // the visible side must actually be shown itself
-      if (hiddenNd.project === "unfiled") continue; // never a real, pickable project
+      if (!isProjectKey(hiddenNd.project)) continue; // never a real, pickable project
       const key = `${visible.project}|${hiddenNd.project}`;
       const g = groups.get(key) || { visibleProject: visible.project, hiddenProject: hiddenNd.project, count: 0 };
       g.count++;
@@ -3298,6 +3329,27 @@ export async function initSpace(container) {
     return bestId === 0 ? null : idToNode[bestId - 1];
   }
 
+  // Labels let the pointer through, so dragging and zooming work over them; what they name is
+  // looked up from where they were last drawn. Later boxes are drawn on top.
+  function labelAt(clientX, clientY) {
+    const rect = wrap.getBoundingClientRect();
+    const x = clientX - rect.left, y = clientY - rect.top;
+    for (let i = labelBoxes.length - 1; i >= 0; i--) {
+      const b = labelBoxes[i];
+      if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return b.nd;
+    }
+    return null;
+  }
+  function openLabel(nd) {
+    if (!nd.__isProjectFill && !nd.__isCommunity) { focusObject(nd.id); return; }
+    const projectId = nd.__isProjectFill && projectObjectByName.get((nd.canonical || "").toLowerCase());
+    if (projectId) { focusObject(projectId); return; }
+    // a region with no object of its own (unfiled, a community): go and look at it
+    fitToNodes(idToNode.filter((o) => (nd.__isProjectFill
+      ? o.project === nd.canonical : `community:${o.communityCode}` === nd.id) && nodeVisible(o)));
+    scheduleLabelPick();
+  }
+
   // a single click on a node is focus: select, inspector, hide, fit, one gesture. No
   // double-click, no Enter-to-promote; a click on empty canvas still clears. Back/Escape
   // are the only acts left that navigate history. DENSITY NOT DISCS simplifies this back to
@@ -3305,6 +3357,8 @@ export async function initSpace(container) {
   // zoom now, no separate glyph layer or drill-in branch to special-case any more.
   renderer.domElement.addEventListener("click", (ev) => {
     if (dragDistance > CLICK_SLOP_PX) return; // the trailing click after a real pan/drag
+    const named = labelAt(ev.clientX, ev.clientY); // a name is as much the object as its dot
+    if (named) { openLabel(named); return; }
     const hit = pickAt(ev.clientX, ev.clientY);
     if (hit) focusObject(hit.id);
     else clearFocus();
@@ -3373,7 +3427,7 @@ export async function initSpace(container) {
   }
   function updateHoverCard(nd) {
     const generation = computeGeneration(nd);
-    hoverEl.innerHTML = `<div class="hover-label">${labelTextFor(nd)}</div>` +
+    hoverEl.innerHTML = `<div class="hover-label">${Osiris.esc(labelTextFor(nd))}</div>` +
       `<div class="hover-meta" title="${nd.project ? Osiris.esc(nd.project) : ""}">${nd.type}` +
       `${nd.project ? " · " + Osiris.esc(Osiris.projectDisplayName(nd.project)) : ""}` +
       `${generation != null ? " · chain depth " + generation : ""}</div>`;
@@ -3386,9 +3440,12 @@ export async function initSpace(container) {
   renderer.domElement.addEventListener("mousemove", (ev) => {
     if (dragging) { hoverEl.hidden = true; hoverNode = null; return; }
     positionHoverCard(ev.clientX, ev.clientY);
+    const named = labelAt(ev.clientX, ev.clientY);
+    renderer.domElement.style.cursor = named || hoverNode ? "pointer" : "";
     clearTimeout(hoverTimer);
     hoverTimer = setTimeout(() => {
-      const hit = pickAt(ev.clientX, ev.clientY);
+      const hit = named && idById.has(named.id) ? named : named ? null : pickAt(ev.clientX, ev.clientY);
+      renderer.domElement.style.cursor = named || hit ? "pointer" : "";
       hoverNode = hit || null;
       if (hit) { updateHoverCard(hit); hoverEl.hidden = false; } else { hoverEl.hidden = true; }
     }, 80);
@@ -3426,6 +3483,16 @@ export async function initSpace(container) {
       'letter-spacing:0.5px;text-transform:uppercase;color:var(--text);margin-bottom:8px">' +
       "Provenance Inspector</div>Click any object to inspect its evidence grade and relationships.</div>";
     setStatus(`${idToNode.length} objects, ${edges.length} edges`);
+    if (mapView) {
+      camera.position.x = mapView.x; camera.position.y = mapView.y; viewSize = mapView.viewSize;
+      mapView = null;
+      updateFrustum();
+      rescaleForZoom();
+      syncRibbonResolve();
+      syncCommunityVisibility();
+      scheduleLabelPick();
+      markDirty();
+    }
     if (onFocus) onFocus(null); // shares the clear with an embedding table (console.js)
   }
 
@@ -3446,15 +3513,27 @@ export async function initSpace(container) {
     });
   }
   function pushFocusStack(id) {
-    if (focusStack[focusStack.length - 1] === id) return;
-    focusStack.push(id);
+    if (focusStack.length && focusStack[focusStack.length - 1].id === id) return;
+    focusStack.push({ id, open: null });
     if (focusStack.length > 50) focusStack.shift();
   }
+  function rememberOpenGroup() {
+    const here = focusStack[focusStack.length - 1];
+    if (!here || here.id !== pathFocusId) return;
+    here.open = { type: drillExpandedType, typePages: drillPageCount,
+      key: egoGroupExpandedKey, keyPages: egoGroupPageCount };
+  }
+  function openTrailStep(i) {
+    if (i < 0) { clearFocus(); return; }
+    if (i >= focusStack.length) return;
+    focusStack.length = i + 1;
+    focusObject(focusStack[i].id, { skipStackPush: true, open: focusStack[i].open });
+  }
   function goBack() {
+    if (!pathFocusId) { openTrailStep(focusStack.length - 1); return; } // undo a clear
     if (focusStack.length < 2) { clearFocus(); return; }
     focusStack.pop(); // the current focus
-    const prev = focusStack[focusStack.length - 1];
-    focusObject(prev, { skipStackPush: true });
+    openTrailStep(focusStack.length - 1);
   }
 
   // ---- FOCUS = THE TREE TO SOURCE: a single click is the whole gesture now, select,
@@ -3469,6 +3548,10 @@ export async function initSpace(container) {
     // onclick, or a failed pick) used to set pathFocusId=null yet still walk and report
     // "focused: 1 reachable" against a degenerate single-null-entry set.
     if (!id) { clearFocus(); return; }
+    if (!pathFocusId) {
+      mapView = { x: camera.position.x, y: camera.position.y, viewSize };
+      if (!opts || !opts.skipStackPush) focusStack = [];
+    }
     // THE DRILL: a container-scale focus never runs the ordinary ego walk at all; it would
     // either blow straight past MAX_EGO_NODES or (worse, an observed bug) silently
     // truncate while updatePathEdges still drew every one of the focus's own uncapped
@@ -3517,6 +3600,7 @@ export async function initSpace(container) {
     focusBasePathReachable = new Set(pathReachable);
     focusHopsUp = hopsUp; focusHopsDown = hopsDown;
     if (egoGroupFocusId !== id) { egoGroupExpandedKey = null; egoGroupPageCount = 1; }
+    if (options.open) { egoGroupExpandedKey = options.open.key; egoGroupPageCount = options.open.keyPages; }
     egoGroupFocusId = id;
 
     // EGO RELAYOUT: focus at centre, ancestors ranked leftward by hop (roots farthest
@@ -3636,7 +3720,19 @@ export async function initSpace(container) {
         x: d.cx, y: d.cy, degree: d.count,
       }));
   }
+  // the controls drawn over the canvas, in its own pixels: a name under a button can be neither
+  // read nor clicked. Measured when labels are picked, not on every frame.
+  let controlBoxes = [];
+  function measureControls() {
+    const base = wrap.getBoundingClientRect();
+    const over = [periodBar, levelBadge.parentElement, document.getElementById("graph-breadcrumbs")];
+    controlBoxes = over.filter((el) => el && el.offsetWidth).map((el) => {
+      const r = el.getBoundingClientRect();
+      return [r.left - base.left, r.top - base.top, r.right - base.left, r.bottom - base.top + LABEL_H];
+    });
+  }
   function pickLabels() {
+    measureControls();
     const halfW = (camera.right - camera.left) / 2, halfH = (camera.top - camera.bottom) / 2;
     const minX = camera.position.x - halfW, maxX = camera.position.x + halfW;
     const minY = camera.position.y - halfH, maxY = camera.position.y + halfH;
@@ -3707,8 +3803,29 @@ export async function initSpace(container) {
   // themselves are declared much earlier in this function now; see that declaration's own
   // comment for why.
   const LABEL_ROW_STEPS = [2, -1, 3, -2, 4, -3, 5, -4, 6, -5]; // +1 would cover the dot itself
+  function placeLabel(nd, div, x, y, w, h) {
+    div.style.left = `${x}px`;
+    div.style.top = `${y}px`;
+    // .lbl is drawn translate(-50%, -140%) from its anchor
+    labelBoxes.push({ nd, x0: x - w / 2, x1: x + w / 2, y0: y - 1.4 * h, y1: y - 0.4 * h });
+  }
+  function reserveCounts() {
+    for (const box of controlBoxes) _placed.push(box);
+    for (const e of [...highDegreeBadgeEntries.filter((b) => idById.has(b.id)).map((b) =>
+      ({ div: b.div, x: idById.get(b.id).x, y: idById.get(b.id).y })), ...drillNodeEntries, ...egoGroupEntries, ...egoContainerAnchorEntries,
+      ...projectAnchorEntries]) {
+      if (!e.div) continue;
+      e.w = e.w || e.div.offsetWidth;
+      _screenV.set(e.x, e.y, 0).project(camera);
+      const x = (_screenV.x * 0.5 + 0.5) * wrap.clientWidth;
+      const y = (-_screenV.y * 0.5 + 0.5) * wrap.clientHeight;
+      _placed.push([x - e.w / 2, y - 7, x + e.w / 2, y + 17]);
+    }
+  }
   function positionLabels() {
     _placed.length = 0;
+    labelBoxes.length = 0;
+    reserveCounts(); // a count is a button: names go around it
     // THE LAST RENDERER: object titles show at every zoom now, no tier gate; the same
     // top-N-by-degree-in-viewport pool pickLabels() computed applies universally.
     for (const nd of labeledNodes) {
@@ -3724,8 +3841,7 @@ export async function initSpace(container) {
       if (nd.__isProjectFill || nd.__isCommunity) {
         if (overlapsPlaced(x, y, w)) { div.hidden = true; continue; }
         div.hidden = false;
-        div.style.left = `${x}px`;
-        div.style.top = `${y}px`;
+        placeLabel(nd, div, x, y, w, LABEL_H);
         _placed.push([x - w / 2, y - LABEL_H, x + w / 2, y]);
         continue;
       }
@@ -3761,8 +3877,7 @@ export async function initSpace(container) {
       // labels yield to anything already placed.
       if ((!alwaysShown || chainDeclutters) && overlapsPlaced(x, y, w)) { div.hidden = true; continue; }
       div.hidden = false;
-      div.style.left = `${x}px`;
-      div.style.top = `${y}px`;
+      placeLabel(nd, div, x, y, nd.id === pathFocusId ? w * 1.4 : w, nd.id === pathFocusId ? 20 : 15);
       // THE UNMISTAKABLE FOCUS: the clicked object's own label is strictly bigger than a
       // merely-lit one, never just bold-and-bright; pinned is already true for it via `lit`
       // above, this is the "larger" half of the same ask.
@@ -3805,6 +3920,10 @@ export async function initSpace(container) {
 
   const api = {
     focusObject, clearFocus, inspect, pause, resume, goBack, setHiddenTypes, setPeriod,
+    openTrailStep,
+    get trail() {
+      return focusStack.map(({ id }) => ({ id, label: idById.has(id) ? labelTextFor(idById.get(id)) : id.slice(0, 8) }));
+    },
     get period() { return { key: period, since: periodSince }; },
     setHiddenProjects,
     get idToNode() { return idToNode; },

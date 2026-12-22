@@ -158,7 +158,7 @@ import asyncpg
 
 from src.ontology.link_classes import link_class
 from src.orchestrator.capture import CONTESTED_SQL
-from src.orchestrator.project_identity import resolve_merge_survivors
+from src.orchestrator.filing import projects_of
 
 _log = logging.getLogger(__name__)
 
@@ -587,15 +587,8 @@ _OBJECT_ROWS_SQL = (
     "  (SELECT a.value #>> '{}' FROM current_assertions a "
     "   WHERE a.object_id=o.id AND a.name IN ('summary','title','subject','name') "
     "   ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS title, "
-    "  COALESCE(p.id, ap.id) AS project_obj_id, "
     f"  {CONTESTED_SQL} AS contested "
     "FROM objects o "
-    "LEFT JOIN links l ON l.from_id=o.id AND l.type='in_repo' "
-    "  AND (l.valid_until IS NULL OR l.valid_until > now()) "
-    "LEFT JOIN objects p ON p.id=l.to_id AND p.type='SoftwareProject' "
-    "LEFT JOIN current_assertions pa ON pa.object_id=o.id AND pa.name='project' "
-    "LEFT JOIN objects ap ON ap.type='SoftwareProject' "
-    "  AND ap.canonical = 'repo:' || (pa.value #>> '{}') "
     "WHERE o.status NOT IN ('archived','merged','retired') "
     "  AND EXISTS (SELECT 1 FROM graph_layout g WHERE g.object_id=o.id) "
 )
@@ -623,16 +616,29 @@ _EDGES_CTE = (
 )
 
 
+# Housekeeping belongs to no project and is not missing one: the graph's own type definitions,
+# its queue of proposals, and what its scheduled jobs write (notices to the operator, mostly).
+_SYSTEM_SQL = (
+    "SELECT o.id FROM objects o WHERE o.id = ANY($1::uuid[]) AND (o.type IN ('Type','Proposal') "
+    "  OR EXISTS (SELECT 1 FROM object_events e WHERE e.object_id=o.id AND e.event_type='create' "
+    "               AND (e.actor LIKE 'cron:%' OR e.actor LIKE 'system:%')))"
+)
+
+
 async def _project_names(
-    pool: asyncpg.Pool, rows: list[asyncpg.Record],
-) -> dict[uuid.UUID, tuple[uuid.UUID, str]]:
-    """`{project id named by a row: (live project id, its canonical)}`, following merges."""
-    named = {r["project_obj_id"] for r in rows if r["project_obj_id"] is not None}
-    survivors = await resolve_merge_survivors(pool, named)
-    live = {pid: survivors.get(pid, pid) for pid in named}
+    pool: asyncpg.Pool, ids: list[uuid.UUID],
+) -> dict[uuid.UUID, tuple[uuid.UUID | None, str]]:
+    """`{object id: (its project's id, that project's canonical)}` (see `filing.projects_of`),
+    or `(None, "system")` for housekeeping. An id left out names no project: "unfiled"."""
+    filed = await projects_of(pool, ids)
     canon = {r["id"]: r["canonical"] for r in await pool.fetch(
-        "SELECT id, canonical FROM objects WHERE id = ANY($1::uuid[])", list(live.values()))}
-    return {pid: (to, canon.get(to, "unfiled")) for pid, to in live.items()}
+        "SELECT id, canonical FROM objects WHERE id = ANY($1::uuid[])",
+        list(set(filed.values())))}
+    names: dict[uuid.UUID, tuple[uuid.UUID | None, str]] = {
+        oid: (pid, canon[pid]) for oid, pid in filed.items() if pid in canon}
+    rest = [i for i in ids if i not in names]
+    names.update({r["id"]: (None, "system") for r in await pool.fetch(_SYSTEM_SQL, rest)})
+    return names
 
 
 MAX_LIVE_OBJECTS = 500
@@ -648,7 +654,7 @@ async def fetch_objects(
     existed when an object was first placed is announced by nothing else."""
     wanted = list(dict.fromkeys([*ids, *new_ids]))[:MAX_LIVE_OBJECTS]
     rows = await pool.fetch(_OBJECT_ROWS_SQL + "AND o.id = ANY($1::uuid[])", wanted)
-    projects = await _project_names(pool, rows)
+    projects = await _project_names(pool, [r["id"] for r in rows])
     agent_labels = await _agent_identity_labels(pool, rows)
     degrees = {r["id"]: int(r["n"]) for r in await pool.fetch(
         "SELECT i.id, "
@@ -661,7 +667,7 @@ async def fetch_objects(
     for r in rows:
         nodes.setdefault(r["id"], {
             "id": str(r["id"]), "type": r["type"],
-            "project": projects.get(r["project_obj_id"], (None, "unfiled"))[1],
+            "project": projects.get(r["id"], (None, "unfiled"))[1],
             "x": float(r["x"] or 0.0), "y": float(r["y"] or 0.0),
             "degree": degrees.get(r["id"], 0),
             "statusFlag": STATUS_CONTESTED if r["contested"] else 0,
@@ -700,13 +706,7 @@ async def fetch_snapshot(pool: asyncpg.Pool) -> bytes:
     effect the snapshot already carried), never a silent drop."""
     watermark, _ = await safe_outbox_ceiling(pool)
     rows = await pool.fetch(_OBJECT_ROWS_SQL + "ORDER BY o.created_at ASC, o.id ASC")
-    # MEMBERSHIP FOLLOWS A MERGE: either join above can name a
-    # SoftwareProject already folded into a survivor (in_repo minted, or a `project`
-    # assertion's bare name still matching the merged object's own canonical),
-    # resolved through the same merged_into walk graph_physics' own membership union
-    # uses, id-batched rather than per-row, then mapped back to the survivor's live
-    # canonical (never the folded object's own stale one).
-    project_names = await _project_names(pool, rows)
+    project_names = await _project_names(pool, [r["id"] for r in rows])
     weight_rows = await pool.fetch(
         "SELECT node, count(*) AS n FROM ("
         "  SELECT from_id AS node FROM links "
@@ -736,14 +736,13 @@ async def fetch_snapshot(pool: asyncpg.Pool) -> bytes:
     for r in rows:
         oid = r["id"]
         if oid in id_index:
-            continue  # filed under two projects: one object is still one dot
+            continue
         id_index[oid] = len(object_ids)
         object_ids.append(str(oid))
         xs.append(float(r["x"] or 0.0))
         ys.append(float(r["y"] or 0.0))
         type_codes.append(type_index.setdefault(r["type"], len(type_index)))
-        project_obj_id = r["project_obj_id"]
-        resolved_id, project_key = project_names.get(project_obj_id, (None, "unfiled"))
+        resolved_id, project_key = project_names.get(oid, (None, "unfiled"))
         pcode = project_index.setdefault(project_key, len(project_index))
         project_codes.append(pcode)
         weights.append(float(weight_by_id.get(oid, 0)))

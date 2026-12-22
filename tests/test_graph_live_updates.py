@@ -271,7 +271,7 @@ _SPACE_JS = (_STATIC / "space.js").read_text()
 
 
 def test_folded_counts_are_framed_and_cleared_with_their_focus() -> None:
-    body = _SPACE_JS.split("function renderFocusEgoGroups(", 1)[1][:3200]
+    body = _SPACE_JS.split("function renderFocusEgoGroups(", 1)[1].split("\n  }\n", 1)[0]
     framed = body.index("for (const g of [...egoGroupEntries, ...egoContainerAnchorEntries])")
     assert framed < body.index("camera.position.x = (minX + maxX) / 2;")
     drill = _SPACE_JS.split("async function renderContainerDrill(", 1)[1][:700]

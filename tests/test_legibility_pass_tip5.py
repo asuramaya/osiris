@@ -195,7 +195,7 @@ def test_project_names_are_not_a_separate_label_pass_theyre_just_high_degree_obj
 # --- acceptance: focusing a container opens under 30 nodes with zero global geometry -------
 
 def test_container_focus_short_circuits_before_the_ordinary_ego_walk() -> None:
-    body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1][:800]
+    body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1][:1100]
     assert "if (isContainerFocus(id)) { await renderContainerDrill(id, opts); return; }" in body
 
 
@@ -265,8 +265,11 @@ def test_the_inspector_follows_a_container_focus_too() -> None:
     # the second confirm ("the table drawer and the inspector follow the
     # focus set") -- the inspector half: renderContainerDrill's own trailing await mirrors
     # the ordinary focusObject's own trailing inspect(id) call.
-    body = _SPACE_JS.split("async function renderContainerDrill(id, opts)", 1)[1][:5000]
+    body = _SPACE_JS.split("async function renderContainerDrill(id, opts)", 1)[1].split(
+        "\n  }\n", 1)[0]
     assert "await inspect(id);" in body
+    # the table and its count read the members, so they are told once the members are known
+    assert body.index("pathReachable.add(nd.id)") < body.index("if (onFocus) onFocus(id);")
 
 
 # --- three real bugs live verification caught, invisible to every other test
@@ -279,7 +282,7 @@ def test_project_object_index_is_declared_before_build_scene_ever_calls_it() -> 
     # to sit far below, still in its own temporal dead zone at that point. Moved next to
     # the rest of the early top-level state (pathReachable, focusStack) so it is
     # initialized before buildScene's own call site, not after.
-    early_state = _SPACE_JS.split("let focusStack = [];", 1)[1][:600]
+    early_state = _SPACE_JS.split("let focusStack = [];", 1)[1][:1100]
     assert "let projectObjectByName = new Map();" in early_state
     build_scene_call = _SPACE_JS.index("buildProjectObjectIndex(); // THE DRILL")
     declaration = _SPACE_JS.index("let projectObjectByName = new Map();")
@@ -298,7 +301,7 @@ def test_screen_projection_scratch_vector_is_shared_not_an_undefined_leftover() 
     # world->screen positioning pass, including positionLabels' own (no separate `_v`).
     assert "_tierV" not in _SPACE_JS
     assert "let _v " not in _SPACE_JS and "const _v " not in _SPACE_JS
-    early_state = _SPACE_JS.split("let focusStack = [];", 1)[1][:1300]
+    early_state = _SPACE_JS.split("let focusStack = [];", 1)[1][:1800]
     assert "const _screenV = new THREE.Vector3();" in early_state
     for fn in ("function positionDrillDivs", "function positionProjectAnchors",
                "function positionProjectStubs", "function positionLabels"):
@@ -370,7 +373,7 @@ def test_project_stubs_are_aggregated_by_project_pair_not_by_individual_node() -
     # individual boundary node was the wrong unit; regrouped to (visible node's own
     # project, hidden project), aggregated across every node in that pair.
     body = _SPACE_JS.split("function buildProjectStubs()", 1)[1][:3900]
-    assert 'if (hiddenNd.project === "unfiled") continue;' in body
+    assert "if (!isProjectKey(hiddenNd.project)) continue;" in body
     assert "const key = `${visible.project}|${hiddenNd.project}`;" in body
     assert "visibleProject: visible.project, hiddenProject: hiddenNd.project," in body
     # nodeVisible itself stays untouched by the unfiled carve-out -- the revert.
@@ -418,7 +421,7 @@ def test_edges_are_a_live_verification_debug_hook_too() -> None:
     # edges (edgeClass included) was the one live-verification kept having to reach for and
     # not have, forcing a decodeSnapshot reimplementation each time. Same convention as the
     # rest of this api object.
-    body = _SPACE_JS.split("const api = {", 1)[1][:400]
+    body = _SPACE_JS.split("const api = {", 1)[1][:800]
     assert "get edges() { return edges; }," in body
 
 

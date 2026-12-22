@@ -125,7 +125,7 @@ function applyRepoFilter() {
 // sibling to setHiddenTypes). SELECTED_REPOS is an ALLOWLIST of stripped repo names
 // (empty = show all, "All Repos"), translated to a hidden-set of RAW nd.project values
 // (space.js's own project field carries the "repo:" canonical prefix, or the literal
-// "unfiled") before handing it to the graph, which speaks "hidden" not "allowed": the
+// "unfiled" or "system") before handing it to the graph, which speaks "hidden" not "allowed": the
 // same translation shape syncSpaceTypeFilter already does for types.
 function syncSpaceProjectFilter() {
   const space = window.OsirisSpace; if (!space || !space.setHiddenProjects) return;
@@ -455,6 +455,7 @@ function renderEntityExplorerStage() {
 // table click paints the same way.
 function onSpaceFocus(id) {
   FOCUS = id;
+  renderBreadcrumbs();
   if (ACTIVE_SURFACE === 'browse') {
     renderEntityExplorerStage(); // repaints the 'sel' row
     renderEntityToolbar(); // review flaw #5: the header total must track the focus too
@@ -2174,43 +2175,33 @@ function readinessJump(targetId) {
 
 
 // ── Focus / Inspect ──────────────────────────────────────────────────────────
-// The breadcrumb trail behind focus()'s own navigation: every node a click/search/dbltap
-// brought into focus, in order, deduped only when it repeats the CURRENT tail (revisiting
-// an older crumb truncates forward, browser-history style, rather than growing a trail
-// that loops on itself).
-let BREADCRUMBS = [];
-function pushBreadcrumb(id, label) {
-  if (BREADCRUMBS.length && BREADCRUMBS[BREADCRUMBS.length - 1].id === id) return;
-  BREADCRUMBS.push({ id, label: label || id.slice(0, 8) });
-  if (BREADCRUMBS.length > 12) BREADCRUMBS = BREADCRUMBS.slice(-12);
-  renderBreadcrumbs();
-}
+// The trail belongs to the graph (space.js), which every way of focusing goes through: a click on
+// the canvas, a table row, a link in the side panel, search. This only draws it.
+const TRAIL_SHOWN = 6;
 function renderBreadcrumbs() {
-  var el = $('graph-breadcrumbs'); if (!el) return;
-  el.innerHTML = BREADCRUMBS.map(function(c, i) {
-    var cur = i === BREADCRUMBS.length - 1;
-    return (i ? '<span class="crumb-sep">/</span>' : '') +
-      '<span class="crumb' + (cur ? ' current' : '') + '" title="' + esc(c.label) + '" onclick="jumpToBreadcrumb(' + i + ')">' + esc(c.label) + '</span>';
-  }).join('');
+  var el = $('graph-breadcrumbs'), space = window.OsirisSpace; if (!el || !space) return;
+  var trail = space.trail, first = Math.max(0, trail.length - TRAIL_SHOWN), onMap = !space.pathFocusId;
+  if (!trail.length) { el.innerHTML = ''; return; }
+  var crumb = function(i, label, cur) {
+    return '<span class="crumb' + (cur ? ' current' : '') + '" title="' + esc(label) + '" onclick="jumpToBreadcrumb(' + i + ')">' +
+      esc(label.length > 28 ? label.slice(0, 27) + '\u2026' : label) + '</span>';
+  };
+  el.innerHTML = [crumb(-1, 'Whole map', onMap)].concat(trail.slice(first).map(function(c, k) {
+    return crumb(first + k, c.label, !onMap && first + k === trail.length - 1);
+  })).join('<span class="crumb-sep">/</span>');
 }
-function jumpToBreadcrumb(i) {
-  if (i < 0 || i >= BREADCRUMBS.length) return;
-  var target = BREADCRUMBS[i];
-  BREADCRUMBS = BREADCRUMBS.slice(0, i + 1);
-  focus(target.id, true);
-}
+function jumpToBreadcrumb(i) { if (window.OsirisSpace) window.OsirisSpace.openTrailStep(i); }
 // NAVIGABLE SPACE, INTEGRATION: focus() used to fetch a fresh one-hop neighborhood and
 // merge it into the cytoscape board. Now the whole graph is already loaded client-side in
 // space.js, so "focus a node" is exactly space's own focusObject:
 // walk upstream, hide the rest, zoom-to-fit, open the inspector. No REST round-trip, no
 // board to clear. Falls back to the plain inspector fetch if space hasn't finished
 // mounting yet (a cold click right at page load).
-async function focus(id, fromBreadcrumb) {
+async function focus(id) {
   FOCUS = id; postConsole({ focused_object_id: id });
   if (ACTIVE_SURFACE !== 'browse') await switchSurface('browse');
   const space = window.OsirisSpace || (window.__spaceReady && await window.__spaceReady);
   if (space) await space.focusObject(id); else await inspect(id);
-  if (!fromBreadcrumb) pushBreadcrumb(id, id.slice(0, 8));
 }
 // Select-vs-focus is retired: select, inspector, hide, fit, one gesture. The old
 // select-only helper and space's own selectObject primitive are both gone; every

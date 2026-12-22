@@ -85,7 +85,7 @@ def test_a_table_row_click_highlights_the_canvas_too() -> None:
 
 
 def test_search_around_and_omni_picks_delegate_to_the_mounted_space_instance() -> None:
-    body = _CONSOLE_JS.split("async function focus(id, fromBreadcrumb)", 1)[1].split(
+    body = _CONSOLE_JS.split("async function focus(id)", 1)[1].split(
         "\n}\n", 1)[0]
     assert "space.focusObject(id)" in body
     assert "window.OsirisSpace" in body

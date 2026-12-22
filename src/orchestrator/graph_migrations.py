@@ -29,7 +29,7 @@ from src.parsers.evidence import confidence_for
 MIGRATION_TARGETS = frozenset({
     "repo_seats_fix", "file_the_unfiled", "assertion_links",
     "owned_by_second_pass", "file_the_residual", "commits_to_agents",
-    "house_to_project", "holds_sandwich", "project_name_singular",
+    "house_to_project", "holds_sandwich", "project_name_singular", "self_fold_links",
 })
 
 _BIND_BEFORE_SPAWN_PREFIX = "launch_seat: bind-before-spawn"
@@ -87,6 +87,9 @@ async def run_migration(
             actions, actor=actor, dry_run=dry_run, because=because, only_seat=only_seat)
     if name == "project_name_singular":
         return await migrate_project_name_singular(
+            actions, actor=actor, dry_run=dry_run, because=because)
+    if name == "self_fold_links":
+        return await migrate_self_fold_links(
             actions, actor=actor, dry_run=dry_run, because=because)
     return {"error": f"unknown migration {name!r}", "valid_targets": sorted(MIGRATION_TARGETS)}
 
@@ -1404,3 +1407,53 @@ async def migrate_project_name_singular(
         "dry_run": dry_run, "found": len(entries), "entries": entries,
         "because": because if not dry_run else None,
     }
+
+
+async def migrate_self_fold_links(
+    actions: Actions, *, actor: str, dry_run: bool = True, because: str | None = None,
+) -> dict[str, Any]:
+    """Restore the links a project lost by being folded into itself. `fold_project` compared the
+    two names it was given, not the two projects, so folding a renamed project's old name into its
+    new one ended every link to it and then failed, leaving nothing in their place
+    (repo:handlingtheloop, 2026-09-18: 2,930 links). The fold now refuses; this puts back what it
+    ended.
+
+    Recognised by what only that fault leaves behind: links of several kinds, `in_repo` among
+    them, ended at the same instant on one project that is still active, by objects that have had
+    no live link of that kind since. A real move always leaves a replacement. Each link returns
+    under its original writer, confidence and evidence class; the ended rows are untouched, and a
+    second run finds nothing."""
+    if not dry_run and not (because or "").strip():
+        return {"error": "applying self_fold_links requires because"}
+    rows = await actions.pool.fetch(
+        "WITH hit AS ("
+        "  SELECT l.to_id, l.valid_until FROM links l "
+        "  JOIN objects p ON p.id=l.to_id AND p.type='SoftwareProject' AND p.status='active' "
+        "  WHERE l.valid_until <= now() AND l.type IN ('in_repo','works_in','governs','informs') "
+        "  GROUP BY 1, 2 "
+        "  HAVING count(DISTINCT l.type) > 1 AND bool_or(l.type='in_repo') "
+        "    AND NOT EXISTS (SELECT 1 FROM links r WHERE r.to_id=l.to_id "
+        "                      AND r.created_at BETWEEN l.valid_until - interval '1 second' "
+        "                                           AND l.valid_until + interval '1 second' "
+        "                      AND r.type IN ('in_repo','works_in','governs','informs'))"
+        ") SELECT DISTINCT ON (l.from_id, l.to_id, l.type) l.from_id, l.to_id, l.type, "
+        "    l.source_id, l.confidence, l.evidence_class, l.valid_until, "
+        "    COALESCE(l.last_seen, l.first_seen, l.created_at) AS observed, "
+        "    p.canonical, o.type AS object_type "
+        "FROM links l JOIN hit h ON h.to_id=l.to_id AND h.valid_until=l.valid_until "
+        "JOIN objects p ON p.id=l.to_id JOIN objects o ON o.id=l.from_id "
+        "WHERE l.type IN ('in_repo','works_in','governs','informs') "
+        "  AND o.status NOT IN ('archived','merged','retired') "
+        "  AND NOT EXISTS (SELECT 1 FROM links x WHERE x.from_id=l.from_id AND x.type=l.type "
+        "                    AND (x.valid_until IS NULL OR x.valid_until > now())) "
+        "ORDER BY l.from_id, l.to_id, l.type, l.confidence DESC, l.id DESC")
+    counts = Counter(
+        f"{r['canonical']} {r['valid_until'].isoformat()} {r['object_type']} {r['type']}"
+        for r in rows)
+    if not dry_run:
+        for r in rows:
+            await actions.create_link(
+                r["from_id"], r["to_id"], r["type"], r["source_id"], r["observed"],
+                r["confidence"], evidence_class=r["evidence_class"], actor=actor)
+    return {"dry_run": dry_run, "links": len(rows), "by_kind": dict(counts.most_common()),
+            "because": because if not dry_run else None}
