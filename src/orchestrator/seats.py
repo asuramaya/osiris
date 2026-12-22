@@ -281,6 +281,39 @@ _HELD_SEAT_SQL = (
     "AND (l.valid_until IS NULL OR l.valid_until > now())")
 
 
+def _held_row(rows: list[asyncpg.Record], agent_id: str) -> asyncpg.Record | None:
+    """Which of a lineage's live holds answers for `agent_id`; the rule is `held_seat`'s."""
+    from src.orchestrator.agents import _generation
+
+    if len({r["seat_id"] for r in rows}) > 1:
+        return next((r for r in rows if r["holder"] == agent_id), None)
+    return max(rows, key=lambda r: _generation(r["holder"])[1], default=None)
+
+
+async def held_seat_handles(pool: asyncpg.Pool, agent_ids: list[str]) -> dict[str, str]:
+    """`{agent id: the handle of the seat held_seat would answer}` for many agents in one read.
+    There are a few dozen live holds and tens of thousands of agents, so the holds are fetched
+    once and matched here; asking `held_seat` per agent took over a minute."""
+    from src.orchestrator.agents import _generation
+
+    holds = await pool.fetch(
+        "SELECT h.canonical AS holder, t.canonical AS seat_id, "
+        " (SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=t.id "
+        "   AND a.name='handle' ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC "
+        "   LIMIT 1) AS handle "
+        "FROM links l JOIN objects h ON h.id=l.from_id AND h.type='Agent' "
+        "JOIN objects t ON t.id=l.to_id AND t.type='Seat' AND t.status='active' "
+        "WHERE l.type='holds' AND (l.valid_until IS NULL OR l.valid_until > now())")
+    out: dict[str, str] = {}
+    for agent_id in agent_ids:
+        base = _generation(agent_id)[0]
+        best = _held_row([r for r in holds if r["holder"] in (agent_id, base)
+                          or r["holder"].startswith(f"{base}-")], agent_id)
+        if best is not None and best["handle"]:
+            out[agent_id] = best["handle"]
+    return out
+
+
 async def held_seat(pool: asyncpg.Pool, agent_id: str) -> dict[str, Any] | None:
     """The Seat this agent actively holds, with its display facts: the "who am I" half of
     the binding. orient/mount tell a bound agent which role it sits in, whether or not it
@@ -311,16 +344,9 @@ async def held_seat(pool: asyncpg.Pool, agent_id: str) -> dict[str, Any] | None:
     from src.orchestrator.agents import _generation
 
     base = _generation(agent_id)[0]
-    rows = await pool.fetch(_HELD_SEAT_SQL, agent_id, base)
-    if not rows:
+    best = _held_row(await pool.fetch(_HELD_SEAT_SQL, agent_id, base), agent_id)
+    if best is None:
         return None
-    if len({r["seat_id"] for r in rows}) > 1:
-        exact = [r for r in rows if r["holder"] == agent_id]
-        if not exact:
-            return None
-        best = exact[0]
-    else:
-        best = max(rows, key=lambda r: _generation(r["holder"])[1])
     house = await derive_house(pool, best["seat_id"])
     return {"seat_id": best["seat_id"], "handle": best["handle"], "house": house}
 

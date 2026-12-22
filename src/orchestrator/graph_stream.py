@@ -434,7 +434,7 @@ async def _agent_identity_labels(
     if not agents:
         return {}
     from src.orchestrator.agents import _generation, _roman_display
-    from src.orchestrator.seats import held_seat
+    from src.orchestrator.seats import held_seat_handles
 
     ids = [r["id"] for r in agents]
     detail_rows = await pool.fetch(
@@ -452,6 +452,7 @@ async def _agent_identity_labels(
         "   AND a.name='is_sidechain' AND a.value #>> '{}' = 'true') AS is_sidechain "
         "FROM objects o WHERE o.id = ANY($1::uuid[])", ids)
     detail_by_id = {r["id"]: r for r in detail_rows}
+    seat_handles = await held_seat_handles(pool, [r["canonical"] for r in agents])
 
     out: dict[uuid.UUID, str] = {}
     for r in agents:
@@ -466,8 +467,8 @@ async def _agent_identity_labels(
         model_suffix = f" · {_model_short(model)}" if model else ""
         sub_suffix = " ⌊ sub" if detail and detail["is_sidechain"] else ""
 
-        seat = await held_seat(pool, canonical)
-        if seat and seat.get("handle"):
+        seat_handle = seat_handles.get(canonical)
+        if seat_handle:
             # THE SEAT-GENERATION FIX: a
             # seat-succession canonical (agent:seat-<id>-g<N>) stamps its own
             # ordinal as a `seat_generation` assertion (`agents.seat_label`'s
@@ -495,7 +496,7 @@ async def _agent_identity_labels(
             # used to omit the roman suffix entirely, so a first-generation
             # seat-holder read as a bare handle indistinguishable from the old
             # bypass this whole arc exists to kill: show "I" rather than drop it.
-            out[oid] = (f"{_display_stem(seat['handle'])} {_roman_display(gen)}"
+            out[oid] = (f"{_display_stem(seat_handle)} {_roman_display(gen)}"
                        f"{model_suffix}{sub_suffix}")
             continue
         # STOP PATTERN-MATCHING NAME STRINGS: the `name`
