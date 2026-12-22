@@ -11,7 +11,7 @@ const esc = s => (s == null ? "" : String(s)).replace(/[<>&]/g, c => ({ "<": "&l
 // and the room_id: null literal authorComposition/forkComposition's own POST bodies carried,
 // are gone. Both were a provable no-op (ROOM was always '', room_id: null and omitting the
 // key entirely reach save_composition identically), never a live behavior change.
-let FOCUS = null, SET = [], PROJECTS = [], ACTIVE_SURFACE = 'browse';
+let FOCUS = null, SET = [], PROJECTS = [], ACTIVE_SURFACE = null;
 let SELECTED_ENTITY_TYPES = new Set(), ENTITY_SEARCH_QUERY = '', ENTITY_VIEW_MODE = 'table';
 let TABLE_SORT_COL = 'date', TABLE_SORT_DIR = 'desc', EXPANDED_ROWS = new Set();
 let SYNCING = false, CONSOLE_REV = 0, SHOW_AGENTS = false, SCOPE_FILTER = '';
@@ -26,12 +26,31 @@ let PANEL_TURN = 0;
 function showPanel() { PANEL_TURN++; $('stage').classList.add('panel'); }
 
 // ── Surface Switching ────────────────────────────────────────────────────────
+// Which pages get opened, kept in a file on this machine, to judge later whether they earn their place.
+function noteVisit(page) {
+  fetch('/home/visit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ page: page }) }).catch(function() {});
+}
+// Where to start: a reload stays put, a link into the graph opens the graph, anything else is Home.
+function firstSurface() {
+  var last = null;
+  try { last = sessionStorage.getItem('osiris.surface'); } catch (e) { /* private window */ }
+  if (['home', 'browse', 'mailbox', 'pane'].indexOf(last) >= 0) return last;
+  return location.hash.length > 1 ? 'browse' : 'home';
+}
+function markSurface(surface) {
+  document.querySelectorAll('.lens-item').forEach(el => el.classList.toggle('sel', el.dataset.surface === surface));
+  $('page-title').textContent = surface.charAt(0).toUpperCase() + surface.slice(1);
+}
 async function switchSurface(surface) {
   if (surface !== 'pane') closePaneStream();  // never leak an open SSE connection off-pane
   if (typeof athomeClearCode === 'function') athomeClearCode();  // a recovery code never outlives its screen
+  if (surface !== ACTIVE_SURFACE) noteVisit(surface);
+  try { sessionStorage.setItem('osiris.surface', surface); } catch (e) { /* a reload then starts at Home */ }
   ACTIVE_SURFACE = surface; postConsole({ surface });
-  document.querySelectorAll('.lens-item').forEach(el => el.classList.toggle('sel', el.dataset.surface === surface));
-  $('page-title').textContent = surface.charAt(0).toUpperCase() + surface.slice(1);
+  $('main').classList.toggle('on-home', surface === 'home');
+  $('repo-pill').style.visibility = surface === 'home' ? 'hidden' : ''; // Home covers every project
+  if (surface === 'home') $('status').textContent = '';
+  markSurface(surface);
   if (surface === 'browse') {
     $('entity-taxonomy-bar').style.display = 'flex';
     showBoard(); // the space canvas (#cy) + browse's own table drawer, never the shared #result panel
@@ -41,6 +60,7 @@ async function switchSurface(surface) {
     $('entity-taxonomy-bar').style.display = 'none';
     showPanel();
     if (window.OsirisSpace) window.OsirisSpace.pause();
+    if (surface === 'home') renderHome();
     if (surface === 'mailbox') renderMailbox();
     if (surface === 'pane') renderPane();
   }
@@ -2312,14 +2332,6 @@ function setSyncBadge(by) { $('syncbadge').textContent = by === 'claude' ? '\u25
 function watchConsole() { const es = new EventSource('/console/stream'); es.onmessage = async ev => { const s = JSON.parse(ev.data); if (s.rev == null || s.rev <= CONSOLE_REV) return; CONSOLE_REV = s.rev; if (s.updated_by !== 'human') { SYNCING = true; try { setSyncBadge(s.updated_by); if (s.focused_object_id && s.focused_object_id !== FOCUS) inspectOnly(s.focused_object_id); } finally { SYNCING = false; } } }; }
 
 // ── Pulse ────────────────────────────────────────────────────────────────────
-async function updatePulse() {
-  try {
-    var p = await fetch("/pulse").then(function(r){return r.json();});
-    var pulseEl = document.getElementById("fleet-pulse");
-    if (pulseEl) pulseEl.textContent = p.line || "";
-  } catch(e) {}
-}
-
 // ── Panes ────────────────────────────────────────────────────────────────────
 const PANE = { l: { var: '--lw', min: 180, max: 640, def: 274 }, r: { var: '--rw', min: 220, max: 760, def: 350 } };
 function loadPanes() { for (const k of ['l','r']) { const v = localStorage.getItem('osiris.pane.' + k); if (v) $('main').style.setProperty(PANE[k].var, v + 'px'); } }
@@ -2600,7 +2612,7 @@ function openPeek(title, bodyHtml) {
 // instead, unscoped.
 Osiris.loadSchema().then(async function() {
   await Promise.all([loadProjects(), loadObjectSet(), loadCompositions()]);
-  switchSurface('browse');
+  if (!ACTIVE_SURFACE) switchSurface(firstSurface()); // Home is already up, see home.js
   loadPanes(); wireGrips(); watchConsole();
-  updatePulse(); setInterval(updatePulse, 8000);
+  homeStart();
 });

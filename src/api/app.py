@@ -23,7 +23,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import asyncpg
 from arq import create_pool as create_arq_pool
@@ -2414,6 +2414,26 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await verb(p, body.args)
 
     # ---- the shared console cursor (real-time Claude/front sync) -------------
+    @app.get("/home")
+    async def home_route(
+        since: datetime | None = None, p: asyncpg.Pool = Depends(get_pool)
+    ) -> dict[str, Any]:
+        """Running sessions, what is stopped until the operator acts, and what happened since
+        `since` (see orchestrator/home.py). Read-only."""
+        from src.orchestrator.home import read_home
+
+        if since is not None and since.tzinfo is None:
+            since = since.replace(tzinfo=UTC)
+        return await read_home(p, since=since)
+
+    @app.post("/home/visit")
+    async def home_visit_route(body: VisitBody) -> dict[str, bool]:
+        """The page the operator just opened, noted in a local file."""
+        from src.orchestrator.home import record_visit
+
+        await asyncio.to_thread(record_visit, body.page)
+        return {"noted": True}
+
     @app.get("/console")
     async def console_get(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
         """The current shared cursor: room / composition / view / focused object."""
@@ -3232,6 +3252,10 @@ class ActBody(BaseModel):
     row it clicked already carried."""
     action: str
     args: dict[str, Any] = {}
+
+
+class VisitBody(BaseModel):
+    page: Literal["home", "browse", "mailbox", "pane", "settings"]
 
 
 class ConsoleBody(BaseModel):
