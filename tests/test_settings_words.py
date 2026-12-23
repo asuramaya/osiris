@@ -189,11 +189,10 @@ def test_set_up_folds_away_when_done_and_says_what_is_left() -> None:
 
 
 def test_settings_is_a_page_of_the_console() -> None:
-    html = (_STATIC / "index.html").read_text()
     js = (_STATIC / "console.js").read_text()
-    assert 'data-surface="settings"' in html and "openSettings()" in html
+    assert "key: 'settings'" in js
     assert "if (surface === 'settings') renderSettings();" in js
-    assert "'settings'].indexOf(last)" in js  # a reload stays on it
+    assert "s.key === last" in js  # a reload stays on it
     ours = (_STATIC / "settings.js").read_text()
     assert "confirm(" not in ours and "prompt(" not in ours and "alert(" not in ours
 

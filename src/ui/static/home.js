@@ -142,7 +142,7 @@ function homeHtml(d, now, ui) {
   return '<div class="home">' +
     '<section><h2>' + (n ? homeCount(n, 'thing needs you', 'things need you') : 'Nothing needs you') + '</h2>' + homeGone(d, ui) +
       (n ? '<ul class="home-list">' + d.needs_you.map(function(i) { return homeNeedHtml(i, now, ui); }).join('') + '</ul>' : '') +
-      (d.older_requests ? '<p class="home-quiet">' + homeCount(d.older_requests, 'request') + ' older than three days in the <a href="#" onclick="switchSurface(\'messages\');return false">messages</a>.</p>' : '') +
+      (d.older_requests ? '<p class="home-quiet">' + homeCount(d.older_requests, 'request') + ' older than three days in <a href="#" onclick="switchSurface(\'messages\');return false">Messages</a>.</p>' : '') +
     '</section>' +
     '<section><h2>' + homeCount(live.length, 'session') + ' running' + (groups.length > 1 ? ' in ' + groups.length + ' projects' : '') + '</h2>' +
       (d.unsure ? '<p class="home-quiet warn">Claude Code did not list its sessions, so these states are from their last saved status and may be out of date.</p>' : '') +
@@ -174,9 +174,6 @@ async function homeLoad() {
   HOME_DATA = await res.json();
   var badge = document.getElementById('home-count'), n = HOME_DATA.needs_you.length;
   HOME_READ = Date.now();
-  // the footer says the same thing Home does, from the same answer, so the two cannot disagree
-  var foot = document.getElementById('fleet-pulse'), live = HOME_DATA.sessions.filter(homeLive).length;
-  if (foot) foot.textContent = homeCount(live, 'session') + ' running' + (n ? ' · ' + homeCount(n, 'thing needs you', 'things need you') : '');
   if (badge) { badge.hidden = !n; badge.textContent = n; badge.title = homeCount(n, 'thing needs you', 'things need you'); }
 }
 // Typed text is kept as it is typed, so a redraw (or a failed send) never loses it.

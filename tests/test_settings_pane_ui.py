@@ -17,43 +17,19 @@ _INDEX_HTML = (Path(__file__).parent.parent / "src" / "ui" / "static" / "index.h
 
 # --- reachable from CMD-K and the header, the three old panels consolidated -----------
 
-# --- the shell: five sections, loaded in parallel, each degrading independently -------
+def test_settings_is_a_line_in_the_menu_and_not_a_gear() -> None:
+    assert 'title="Settings"' not in _INDEX_HTML
+    assert "{ key: 'settings', label: 'Settings'" in _CONSOLE_JS
+    for label in ("At home…", "Vault keys…", "Backups…", "Browse a past moment…"):
+        entry = _CONSOLE_JS.split("label: '" + label + "'", 1)[1].split("\n", 1)[0][:400]
+        assert "switchSurface('backups')" in entry, label
 
-def test_backups_open_with_one_history_line_and_hold_a_slot_for_past_moments() -> None:
-    body = _CONSOLE_JS.split("async function renderSettingsSectionOffload() {", 1)[1][:1500]
-    assert body.index('id="settings-backup-line"') < body.index('id="settings-restic-credential"')
-    assert "tmSlotHtml()" in body and "tmInit()" in body
-    text = _CONSOLE_JS.split("function backupHistoryText(h) {", 1)[1][:900]
-    for field in ("h.last_backup", "h.oldest_restorable", "h.gaps", "h.known"):
-        assert field in text
-    assert "status.restore_points" in _CONSOLE_JS
-    waiting = _CONSOLE_JS.split("function renderBackupHistory(h) {", 1)[1][:900]
-    assert "h.overdue" in waiting and "settings-waiting-backup" in waiting
+
 
 
 # --- section 1: KEY, embedded not re-implemented ---------------------------------------
 
-def test_section_key_embeds_the_shared_key_renderer() -> None:
-    body = _CONSOLE_JS.split("async function renderSettingsSectionKey() {", 1)[1][:150]
-    assert "renderKeyInto('settings-sec-key')" in body
-
-
 # --- section 2: BACKUP & OFFLOAD ------------------------------------------------------
-
-def test_section_offload_embeds_the_editable_panel_and_reads_backup_status() -> None:
-    # GUI parity: split the backup-status fetch into its own
-    # reusable renderBackupStatusSection() (the "Run offload now" button's own refresh
-    # calls it too) -- the section's own body just kicks off both in parallel now.
-    body = _CONSOLE_JS.split("async function renderSettingsSectionOffload() {", 1)[1][:1800]
-    assert "renderOffloadInto('settings-offload-targets')" in body
-    assert "renderBackupStatusSection()" in body
-    status_body = _CONSOLE_JS.split("async function renderBackupStatusSection() {", 1)[1][:700]
-    assert "'/compositions/run-spec'" in status_body
-    assert "name: 'backup_status'" in status_body
-    # run_spec packages a Function's own output under `items`, never top-level -- a
-    # bug this test would have caught: res.timers instead of res.items.timers.
-    assert "res.items || {}" in status_body
-
 
 def test_backup_status_flags_a_schedule_configured_but_not_taken_effect() -> None:
     body = _CONSOLE_JS.split("function renderBackupStatusHtml(status) {", 1)[1][:900]
@@ -188,13 +164,6 @@ def test_replace_key_and_test_restore_live_in_one_collapsed_advanced_section() -
     assert "enrollRecoveryBrowser()" not in adv
 
 
-def test_run_offload_now_lives_in_an_advanced_section() -> None:
-    body = _CONSOLE_JS.split("async function renderSettingsSectionOffload() {", 1)[1][:1100]
-    adv = body.split('<details class="adv-section">', 1)[1].split("</details>", 1)[0]
-    assert "runOffloadTick()" in adv
-    assert body.count("runOffloadTick()") == 1
-
-
 def test_panel_descriptions_are_one_line_captions_with_the_detail_in_a_tooltip() -> None:
     for caption in ("The key that protects stored data.",
                     "Copies for a drive or server that is only sometimes connected."):
@@ -229,14 +198,6 @@ def test_merge_candidates_and_desk_prose_are_captions_and_one_line_cards() -> No
     css = (Path(__file__).parent.parent / "src" / "ui" / "static" / "osiris.css").read_text()
     assert ".desk-body { white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" in css
     assert ".desk-body.open { white-space: pre-wrap; overflow: visible; }" in css
-
-
-def test_backups_show_a_thinning_line_from_the_restore_points() -> None:
-    body = _CONSOLE_JS.split("function thinningText(h, now) {", 1)[1][:1500]
-    assert "h.thinning" in body and "t.last_run" in body and "run.failure" in body
-    assert "t.plan && !t.approved" in body and "Next weekly run" in body
-    shell = _CONSOLE_JS.split("async function renderSettingsSectionOffload() {", 1)[1][:1200]
-    assert 'id="settings-thinning-line"' in shell
 
 
 def test_thinning_approval_is_one_click_on_the_plan_and_never_on_load() -> None:
