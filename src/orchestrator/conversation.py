@@ -26,14 +26,13 @@ MAX_LINE = 8 * 1024 * 1024
 DETAIL_LIMIT = 4000
 # How far past a page to look for the result of a call whose result line comes later.
 RESULT_REACH = 4 * 1024 * 1024
+# How far behind the end of the file a stream may start: further than this, the page reloads.
+AFTER_REACH = 4 * 1024 * 1024
 DEFAULT_LIMIT = 60
 MAX_LIMIT = 200
 
 _SESSION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _JOB_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-_MACHINE_START = ("<", "[SYSTEM", "Caveat:", "Stop hook feedback",
-                  "This session is being continued", "[Request interrupted",
-                  "Base directory for this skill")
 _MACHINE_INSIDE = ("┌─ osiris mail", "<system-reminder>", "<task-notification>")
 
 _TOOL_NAMES = {"Bash": "Command", "Read": "Read", "Edit": "Edit", "MultiEdit": "Edit",
@@ -166,11 +165,32 @@ def _blocks(content: Any) -> list[dict[str, Any]]:
     return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
 
 
-def _who_typed(text: str, intent: str, meta: bool) -> str:
-    """"you" only for words the operator typed. Mail, hooks, reminders, the launch brief and other
-    machine text are notes, never shown as the operator's own."""
-    flat = text.lstrip()
-    if (meta or flat.startswith(_MACHINE_START) or any(m in text for m in _MACHINE_INSIDE)
+_PLAIN_MACHINE = re.compile(
+    r"\s*(?:<(?:command-|local-command|system-reminder|task-notification|artifact-content|"
+    r"agent-message)|Project: \S+\s+\[thread:|A private Osiris DM|You are \S+ \S*,? ?agent:|"
+    r"Stop hook feedback|Caveat:|This session is being continued|\[Request interrupted|"
+    r"\[SYSTEM|Base directory for this skill|Another Claude session sent)")
+
+
+_GENERATED = re.compile(r"\s*You are \S+ \S*,? ?agent:\S+, working ")
+
+
+def _who_typed(text: str, intent: str, obj: dict[str, Any]) -> str:
+    """"you" only for words the operator typed. Claude Code itself says where a user line came from
+    (`origin`: a human, a task notification, a peer; `isMeta`; the entry point), and that is used
+    when it is there. Only a line with no such record, as in older transcripts, is judged by what
+    it looks like: mail, hooks, reminders, the launch brief and other machine text are notes."""
+    origin = obj.get("origin")
+    if isinstance(origin, dict) and origin.get("kind"):
+        # a human origin still covers text the console put in front of them: a mail box a slash
+        # command printed, the brief a launched session opens with
+        generated = _GENERATED.match(text) or "┌─ osiris mail" in text
+        return "note" if origin["kind"] != "human" or generated else "you"
+    if obj.get("isMeta"):
+        return "note"
+    if obj.get("entrypoint") == "sdk-cli":
+        return "note"   # driven by a program: reminders, mail nudges and launch prompts
+    if (_PLAIN_MACHINE.match(text) or any(m in text for m in _MACHINE_INSIDE)
             or (intent and text.strip() == intent.strip())):
         return "note"
     return "you"
@@ -265,8 +285,7 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "") -> tuple[
                     "text": _result_text(block.get("content"))}
             elif btype == "text" and str(block.get("text") or "").strip():
                 items.append({"id": f"{offset}.{i}", "at": at,
-                              "who": _who_typed(str(block["text"]), intent,
-                                                bool(obj.get("isMeta"))),
+                              "who": _who_typed(str(block["text"]), intent, obj),
                               "text": str(block["text"]), "tool": None})
     return items, results
 
@@ -341,18 +360,31 @@ def _last_newline_end(path: Path, end: int) -> int:
     return start + cut + 1 if cut >= 0 else 0
 
 
-def read_after(path: Path, after: int, intent: str = "") -> tuple[
-        list[dict[str, Any]], dict[str, dict[str, Any]], int]:
-    """New items and results from whole lines at or past `after`, and the next cursor."""
-    items: list[dict[str, Any]] = []
-    results: dict[str, dict[str, Any]] = {}
+def events_after(path: Path, after: int, intent: str = "") -> tuple[
+        list[tuple[str, dict[str, Any], int]], int]:
+    """What happened in whole lines at or past `after`, in line order: ("item", item, cursor) and
+    ("update", {id, ok, text}, cursor). Each carries the cursor to resume from after IT: the end of
+    its own line, or for all but the last item of a line, that line's start (a repeat of the same
+    ids is harmless, a lost item is not). Also the cursor past everything read."""
+    events: list[tuple[str, dict[str, Any], int]] = []
     cursor = after
     for off, raw, nxt in lines_forward(path, after):
         its, res = parse_line(off, raw, intent)
-        items += its
-        results.update(res)
+        for n, item in enumerate(its):
+            events.append(("item", item, nxt if n == len(its) - 1 else off))
+        for call, result in res.items():
+            events.append(("update", {"id": call, **result}, nxt))
         cursor = nxt
-    return items, results, cursor
+    return events, cursor
+
+
+def read_after(path: Path, after: int, intent: str = "") -> tuple[
+        list[dict[str, Any]], dict[str, dict[str, Any]], int]:
+    """New items and results from whole lines at or past `after`, and the next cursor."""
+    events, cursor = events_after(path, after, intent)
+    return ([e for k, e, _ in events if k == "item"],
+            {e["id"]: {"ok": e["ok"], "text": e["text"]} for k, e, _ in events if k == "update"},
+            cursor)
 
 
 def describe(state: dict[str, Any], row: dict[str, Any] | None) -> dict[str, Any]:

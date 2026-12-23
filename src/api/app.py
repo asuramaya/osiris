@@ -2510,41 +2510,41 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             start = conversation.parse_cursor(resume)
         except ValueError as exc:
             return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
+        size = (await asyncio.to_thread(path.stat)).st_size
         if start is None:
-            start = (await asyncio.to_thread(path.stat)).st_size
+            start = size
         intent = str(state.get("intent") or "")
+        too_far = size - start > conversation.AFTER_REACH or start > size
 
         async def gen() -> AsyncIterator[str]:
+            if too_far:
+                # asked to replay more than a stream should: the page reloads its newest page
+                yield "event: reset\ndata: {}\n\n"
+                return
             cursor, quiet, waiting = start, 0, {}
             while (not request.app.state.shutting_down.is_set()
                    and not await request.is_disconnected()):
                 try:
-                    size = (await asyncio.to_thread(path.stat)).st_size
+                    now = (await asyncio.to_thread(path.stat)).st_size
                 except OSError:
                     return
-                if size < cursor:
+                if now < cursor:
                     yield "event: reset\ndata: {}\n\n"
                     return
-                items, results, nxt = await asyncio.to_thread(
-                    conversation.read_after, path, cursor, intent)
-                for item in items:
-                    tool = item["tool"]
-                    if tool is not None:
-                        if item["id"] in results:
-                            conversation._fold(item, results.pop(item["id"]))
-                        else:
-                            waiting[item["id"]] = tool["detail"]
-                    yield (f"id: {nxt}\nevent: item\n"
-                           f"data: {_json.dumps(item, ensure_ascii=False)}\n\n")
-                for call, result in results.items():
-                    detail = conversation._cut(
-                        f"{waiting.pop(call)}\n\n{result['text']}" if call in waiting
-                        else result["text"])
-                    body = {"id": call, "tool": {"ok": result["ok"], "detail": detail}}
-                    yield (f"id: {nxt}\nevent: update\n"
+                events, cursor = await asyncio.to_thread(
+                    conversation.events_after, path, cursor, intent)
+                for kind, body, resume in events:
+                    if kind == "item":
+                        if body["tool"] is not None:
+                            waiting[body["id"]] = body["tool"]["detail"]
+                    else:
+                        call = body["id"]
+                        body = {"id": call, "tool": {"ok": body["ok"], "detail": conversation._cut(
+                            f"{waiting.pop(call)}\n\n{body['text']}" if call in waiting
+                            else body["text"])}}
+                    yield (f"id: {resume}\nevent: {kind}\n"
                            f"data: {_json.dumps(body, ensure_ascii=False)}\n\n")
-                cursor = nxt
-                quiet = 0 if items or results else quiet + 1
+                quiet = 0 if events else quiet + 1
                 if quiet and quiet % 30 == 0:
                     yield ": keep-alive\n\n"
                 await asyncio.sleep(0.5)
