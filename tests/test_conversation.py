@@ -197,5 +197,8 @@ async def test_the_routes_serve_a_page_and_refuse_other_origins(
                await get("/sessions/cafe1234/conversation/stream", host="10.0.0.9")]
     assert [r.status_code for r in refused] == [403] * 5
     app.state.shutting_down.set()
+    # a reconnecting browser's Last-Event-ID beats the old ?after=
+    assert (await get("/sessions/cafe1234/conversation/stream?after=0",
+                      **{"last-event-id": "oops"})).status_code == 400
     ended = await get(f"/sessions/cafe1234/conversation/stream?after={body['latest']}")
     assert ended.status_code == 200 and ended.text == ""

@@ -2453,14 +2453,14 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return JSONResponse({"ok": False, "detail": "This only works from the console, on the "
                              "machine it runs on."}, status_code=403)
 
-    def _conversation_of(job: str) -> tuple[dict[str, Any], Path] | JSONResponse:
+    async def _conversation_of(job: str) -> tuple[dict[str, Any], Path] | JSONResponse:
         from src.orchestrator import conversation
 
-        state = conversation.find_job(job)
+        state = await asyncio.to_thread(conversation.find_job, job)
         if state is None:
             return JSONResponse({"ok": False, "detail": "There is no such session."},
                                 status_code=404)
-        path = conversation.find_transcript(state)
+        path = await asyncio.to_thread(conversation.find_transcript, state)
         if path is None:
             return JSONResponse({"ok": False, "detail": "This session has no conversation "
                                  "recorded on this machine."}, status_code=404)
@@ -2477,7 +2477,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
-        found = _conversation_of(job)
+        found = await _conversation_of(job)
         if isinstance(found, JSONResponse):
             return found
         state, path = found
@@ -2500,16 +2500,19 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
-        found = _conversation_of(job)
+        found = await _conversation_of(job)
         if isinstance(found, JSONResponse):
             return found
         state, path = found
+        # a browser that reconnects a dropped stream keeps the old ?after= but says where it got
+        # to in Last-Event-ID: that one wins, or everything since the page opened comes again
+        resume = request.headers.get("last-event-id") or after
         try:
-            start = conversation.parse_cursor(after)
+            start = conversation.parse_cursor(resume)
         except ValueError as exc:
             return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
         if start is None:
-            start = path.stat().st_size
+            start = (await asyncio.to_thread(path.stat)).st_size
         intent = str(state.get("intent") or "")
         shutting = request.app.state.shutting_down
 
