@@ -381,7 +381,7 @@ async function renderWork() {
 // jump to one pile (from the command menu)
 function workPick(pile) {
   WORK.pile = pile; WORK.picked.clear(); WORK.confirm = null; WORK.said = null; WORK.items = []; WORK.older = null;
-  workSaveView(); workPaint(true); return workLoad(false);
+  WORK.loading = true; workSaveView(); workPaint(true); return workLoad(false);
 }
 function workSaveView() { try { sessionStorage.setItem(WORK_KEY, JSON.stringify({ pile: WORK.pile, project: WORK.project })); } catch (e) { /* private window */ } }
 function workOpen(id) {
@@ -399,7 +399,7 @@ function workClick(e) {
   var t = e.target.closest && e.target.closest('.work [data-pile], .work [data-act], .work [data-go], .work [data-cancel], .work [data-undo], .work [data-dismiss], .work [data-older], .work [data-retry], .work [data-open]');
   if (!t) return;
   var d = t.dataset;
-  if (d.pile) { WORK.pile = d.pile; WORK.picked.clear(); WORK.confirm = null; WORK.said = null; WORK.items = []; WORK.older = null; workSaveView(); workPaint(true); workLoad(false); }
+  if (d.pile) { WORK.pile = d.pile; WORK.picked.clear(); WORK.confirm = null; WORK.said = null; WORK.items = []; WORK.older = null; WORK.loading = true; workSaveView(); workPaint(true); workLoad(false); }
   else if (d.act) workAsk(d.act);
   else if (t.hasAttribute('data-go')) {
     var c = WORK.confirm; if (!c || WORK.busy) return;
@@ -429,7 +429,7 @@ function workChange(e) {
     document.querySelectorAll('.work-tick').forEach(function(c) { c.checked = t.checked; });
     WORK.confirm = null; workRefreshBar();
   } else if (t.dataset.project != null) {
-    WORK.project = t.value; WORK.picked.clear(); WORK.confirm = null; WORK.said = null; workSaveView(); workPaint(true); workLoad(false);
+    WORK.project = t.value; WORK.picked.clear(); WORK.confirm = null; WORK.said = null; WORK.loading = true; workSaveView(); workPaint(true); workLoad(false);
   }
 }
 function workInput(e) {
