@@ -131,3 +131,19 @@ def test_names_lose_gits_number_a_seat_shows_no_age_and_a_time_has_its_exact_too
 
 def test_a_commit_in_a_list_of_links_is_named_by_its_subject() -> None:
     assert "name='subject'" in (Path(__file__).parent.parent / "src/api/object_links.py").read_text()
+
+
+@needs_node
+def test_an_agent_names_its_own_project_and_a_project_shows_no_age() -> None:
+    got = _run(_STUB + """
+      objs.a1={id:'a1',type:'Agent',canonical:'agent:x',name:'Khnum',status:'active',properties:[
+        {name:'project',value:'osiris',source_id:'x',confidence:.9}]};
+      objs.r1={id:'r1',type:'SoftwareProject',canonical:'repo:lso',name:'lso',status:'active',properties:[]};
+      const lk=global.fetch; global.fetch=async(u)=>u.includes('/links')?{ok:true,status:200,json:async()=>({
+        self:{at:new Date().toISOString()},groups:[{link:'works_in',dir:'out',count:3,
+        items:[{id:'c',type:'SoftwareProject',label:'repo:cdking',at:''}]}]})}:lk(u);
+      const b=box(); await O.showObject(b,'a1',{}); const agent=b.innerHTML;
+      await O.showObject(b,'r1',{}); return {agent, project:b.innerHTML};""")
+    quiet = lambda h: h.split("dp-quiet")[1].split("</div>")[0]  # noqa: E731
+    assert "osiris" in quiet(got["agent"]) and "cdking" not in quiet(got["agent"])
+    assert " ago" not in quiet(got["project"])

@@ -962,11 +962,15 @@ const Osiris = (() => {
     const out = (l) => (groups || []).find((g) => g.link === l && g.dir === "out" && g.items.length);
     const bits = [typeWords(o.type)];
     const repo = o.type === "SoftwareProject" ? null : out("in_repo") || out("works_in");
-    if (repo) bits.push(plain(repo.items[0]));
+    // an agent that worked in several projects names the one it is recorded in (its own
+    // project, the one the map uses), not whichever project object was created last
+    const home = o.type === "Agent" ? pvText(o, "project") : "";
+    if (home) bits.push(home);
+    else if (repo) bits.push(plain(repo.items[0]));
     const who = WHO_LINKS.map(out).find(Boolean);
     if (who) bits.push(clip(plain(who.items[0]), 40));
-    // a seat or agent is a long-lived thing: when it was first recorded says nothing of when it was last active
-    const when = o.type === "Seat" || o.type === "Agent" ? "" : agoHtml(at);
+    // a seat, agent or project is a long-lived thing: when it was first recorded says nothing of when it was last active
+    const when = o.type === "Seat" || o.type === "Agent" || o.type === "SoftwareProject" ? "" : agoHtml(at);
     return bits.map(esc).concat(when || []).join(" · ");
   }
   function whoToWhom(o, groups) {
