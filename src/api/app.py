@@ -2585,6 +2585,32 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         ok, detail = await answer(p, body.request, body.text)
         return {"ok": ok, "detail": detail}
 
+    @app.get("/work", response_model=None)
+    async def work_route(
+        project: str | None = None, pile: str | None = None, limit: int = 50,
+        before: str | None = None, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Everything still open, sorted into what needs the operator and what can go (see
+        orchestrator/work.py). Read only."""
+        from src.orchestrator import work
+
+        if pile is not None and pile not in {k for k, _ in work.PILES}:
+            return JSONResponse({"ok": False, "detail": "That is not one of the piles."},
+                                status_code=400)
+        return await work.read_work(p, project=project, pile=pile, limit=limit, before=before)
+
+    @app.post("/work/act", response_model=None)
+    async def work_act_route(
+        request: Request, body: WorkActBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Close, give, answer, keep or reopen threads, as the operator. Only this console on this
+        machine."""
+        from src.orchestrator import work
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        return await work.act(p, body.ids, body.act, to=body.to, text=body.text)
+
     @app.get("/console")
     async def console_get(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
         """The current shared cursor: room / composition / view / focused object."""
@@ -3217,6 +3243,13 @@ class HomeResumeBody(BaseModel):
 class HomeSendBody(BaseModel):
     session: str
     text: str
+
+
+class WorkActBody(BaseModel):
+    ids: list[str]
+    act: str
+    to: str | None = None
+    text: str | None = None
 
 
 class HomeAnswerBody(BaseModel):
