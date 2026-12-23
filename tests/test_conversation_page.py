@@ -74,3 +74,11 @@ def test_the_box_says_what_sending_will_do() -> None:
     assert "Message Ada" in box(["send"]) and "&lt;kept&gt;" in box(["send"])
     assert "not running" in box(["resume"]) and "Start and send" in box(["resume"])
     assert "<textarea" not in box([]) and "only be read" in box([])
+
+
+def test_only_a_claude_address_becomes_the_outside_link() -> None:
+    def head(url: str) -> str:
+        return str(_js(f"t.talkHeadHtml({json.dumps({'name': 'Ada', 'url': url})})"))
+
+    assert "Open in claude.ai" in head("https://claude.ai/code/session_1")
+    assert "href" not in head("javascript:alert(1)") + head("https://claude.ai.example.org/")

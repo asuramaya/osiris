@@ -95,7 +95,7 @@ function talkHeadHtml(a) {
   if (!a) return '';
   return '<h2>' + homeText(a.name) + '</h2><span class="home-dot ' + a.state + '"></span><span class="talk-when">' + (TALK_STATE[a.state] || '') + ' · ' + homeText(a.project) + '</span><span class="talk-space"></span>' +
     (a.object ? '<button type="button" class="home-act" data-talk="map">On the map</button>' : '') +
-    (a.url ? '<a class="home-act" href="' + homeText(a.url) + '" target="_blank" rel="noopener">Open in claude.ai</a>' : '');
+    (/^https:\/\/claude\.ai\//.test(a.url || '') ? '<a class="home-act" href="' + homeText(a.url) + '" target="_blank" rel="noopener">Open in claude.ai</a>' : '');
 }
 function talkBoxHtml(a, talk) {
   if (!a) return '';
@@ -273,4 +273,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', function(e) { if (e.target.id === 'talk-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); talkSend(); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkListHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkListHtml, talkHeadHtml };
