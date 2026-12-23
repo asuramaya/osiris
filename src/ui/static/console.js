@@ -18,7 +18,14 @@ let SYNCING = false, CONSOLE_REV = 0, SHOW_AGENTS = false, SCOPE_FILTER = '';
 let TRUE_COUNTS = null; // uncapped per-type census from /objects/counts, null until loaded
 let OBJECTS_LIMIT = 1500, OBJECTS_HAS_MORE = false, OBJECTS_LOADING_MORE = false;
 
-function setStatus(s) { $("status").textContent = s; }
+// A message in the footer fades after a few seconds; with nothing to say the footer is hidden.
+var STATUS_TIMER = null;
+function setStatus(s) {
+  $("status").textContent = s;
+  $("statusbar").hidden = !s;
+  clearTimeout(STATUS_TIMER);
+  if (s) STATUS_TIMER = setTimeout(function() { $("status").textContent = ''; $("statusbar").hidden = true; }, 9000);
+}
 function showBoard() { $("stage").classList.remove("panel"); }
 // Every surface that is not the graph shares one panel. A slow answer checks this turn before
 // drawing, so it can never land under the title of a surface opened after it.
@@ -31,15 +38,41 @@ function noteVisit(page) {
   fetch('/home/visit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ page: page }) }).catch(function() {});
 }
 // Where to start: a reload stays put, a link into the graph opens the graph, anything else is Home.
+// The left menu: one list, in the order a reader reaches for the pages (what needs me, talk and
+// mail, the map), then the rarely used ones after a rule. A page adds one line here. `key` is
+// the surface name the code uses; `label` is what the reader sees.
+var SURFACES = [
+  { key: 'home', label: 'Home', icon: '\u2302' },
+  { key: 'conversations', label: 'Conversations', icon: '\u25B6' },
+  { key: 'mailbox', label: 'Messages', icon: '\u2709' },
+  { key: 'browse', label: 'Map', icon: '\u25A4' },
+  { key: 'backups', label: 'Backups', icon: '\u26C1', after: true },
+  { key: 'settings', label: 'Settings', icon: '\u2699' },
+];
+function surfaceLabel(key) {
+  var s = SURFACES.filter(function(x) { return x.key === key; })[0];
+  return s ? s.label : key.charAt(0).toUpperCase() + key.slice(1);
+}
+function renderNav() {
+  $('nav-items').innerHTML = SURFACES.map(function(s) {
+    return (s.after ? '<div class="nav-rule"></div>' : '') +
+      '<div class="lens-item" data-surface="' + s.key + '" id="nav-' + s.key + '" onclick="switchSurface(\'' + s.key + '\')" onkeydown="if(event.key===\'Enter\')this.click()" role="link" tabindex="0">' +
+      '<span class="lens-icon">' + s.icon + '</span><span>' + s.label + '</span>' +
+      (s.key === 'home' ? '<span class="home-count" id="home-count" hidden></span>' : '') + '</div>';
+  }).join('');
+}
+if (typeof document !== 'undefined' && document.getElementById('nav-items')) renderNav();
 function firstSurface() {
   var last = null;
   try { last = sessionStorage.getItem('osiris.surface'); } catch (e) { /* private window */ }
-  if (['home', 'browse', 'mailbox', 'conversations'].indexOf(last) >= 0) return last;
+  if (['home', 'browse', 'mailbox', 'conversations', 'backups', 'settings'].indexOf(last) >= 0) return last;
   return location.hash.length > 1 ? 'browse' : 'home';
 }
 function markSurface(surface) {
   document.querySelectorAll('.lens-item').forEach(el => el.classList.toggle('sel', el.dataset.surface === surface));
-  $('page-title').textContent = surface.charAt(0).toUpperCase() + surface.slice(1);
+  $('page-title').textContent = surfaceLabel(surface);
+  // the detail panel belongs to the map; no other page has one
+  var inspector = $('inspector-btn'); if (inspector) inspector.hidden = surface !== 'browse';
 }
 async function switchSurface(surface) {
   if (surface !== 'conversations') talkClose();  // a live connection never outlives its page
@@ -47,9 +80,9 @@ async function switchSurface(surface) {
   if (surface !== ACTIVE_SURFACE) noteVisit(surface);
   try { sessionStorage.setItem('osiris.surface', surface); } catch (e) { /* a reload then starts at Home */ }
   ACTIVE_SURFACE = surface; postConsole({ surface });
-  $('main').classList.toggle('on-home', surface === 'home' || surface === 'conversations'); // no detail panel beside these
-  $('repo-pill').style.visibility = surface === 'home' || surface === 'conversations' ? 'hidden' : ''; // these cover every project
-  if (surface === 'home') $('status').textContent = '';
+  $('main').classList.toggle('on-home', surface === 'home' || surface === 'conversations' || surface === 'backups' || surface === 'settings'); // no detail panel beside these
+  $('repo-pill').style.visibility = surface === 'home' || surface === 'conversations' || surface === 'backups' || surface === 'settings' ? 'hidden' : ''; // these cover every project
+  if (surface === 'home') setStatus('');
   markSurface(surface);
   if (surface === 'browse') {
     $('entity-taxonomy-bar').style.display = 'flex';
@@ -63,6 +96,8 @@ async function switchSurface(surface) {
     if (surface === 'home') renderHome();
     if (surface === 'mailbox') renderMailbox();
     if (surface === 'conversations') renderConversations();
+    if (surface === 'backups') renderBackups();
+    if (surface === 'settings') renderSettingsPane();
   }
 }
 
@@ -1464,10 +1499,12 @@ async function renderSettingsPane(section) {
   container.innerHTML =
     '<div class="settings-pane" style="padding:16px;max-width:1100px;margin:0 auto">' +
     '<h2 style="font-size:13px;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin-bottom:12px">Settings</h2>' +
-    settingsSectionShell('waiting', 'Waiting on you', 'waiting', true) +
+    // backups, the vault keys and what waits on you at home have their own page
+    '<section id="settings-group-backups" style="margin-bottom:28px;border-top:1px solid var(--border);padding-top:16px">' +
+    '<h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin-bottom:8px">Backups and keys</h3>' +
+    'Backups, restore points, the vault keys, recovery codes and what waits on you at home are on their own page. ' +
+    '<button class="iconbtn" onclick="switchSurface(\'backups\')">Open Backups</button></section>' +
     settingsSectionShell('setup', 'Setting up this computer', 'box') +
-    settingsSectionShell('vault', 'Vault keys', 'key', false, typeof athomeKeysBlockHtml === 'function' ? athomeKeysBlockHtml() : '') +
-    settingsSectionShell('backups', 'Backups', 'offload') +
     settingsSectionShell('desk', 'Operator desk', 'desk') +
     settingsSectionShell('appearance', 'Appearance', 'appearance') +
     settingsSectionShell('advanced', 'Advanced', 'advanced') +
@@ -1476,13 +1513,14 @@ async function renderSettingsPane(section) {
   renderSettingsSectionAppearance();
   settingsRevealSection(section);
   await Promise.all([
-    renderSettingsSectionWaiting(), renderSettingsSectionKey(), renderSettingsSectionOffload(),
     renderSettingsSectionAdvanced(), renderSettingsSectionDesk(), renderSettingsSectionBox(),
   ]);
   settingsRevealSection(section);
 }
 // Deep links: the palette entries and the readiness jumps land on one section of this pane.
 function openSettings(section) {
+  // backups, the vault keys and what waits on you at home have their own page
+  if (section === 'vault' || section === 'backups' || section === 'waiting') return switchSurface('backups');
   if ($('settings-group-waiting') && $('page-title').textContent === 'Settings') {
     settingsRevealSection(section);
     return Promise.resolve();
@@ -1527,15 +1565,6 @@ function settingsSectionShell(group, title, id, fixed, after) {
     ' style="margin-bottom:28px;border-top:1px solid var(--border);padding-top:16px">' +
     '<summary style="cursor:pointer;' + head + ';margin-bottom:8px">' + title + '</summary>' + body + '</details>';
 }
-// Waiting on you: a backup that is overdue, then the At home checklist (athome.js).
-async function renderSettingsSectionWaiting() {
-  var el = $('settings-sec-waiting');
-  if (!el) return;
-  el.className = '';
-  el.innerHTML = '<div id="settings-waiting-backup"></div>' +
-    (typeof athomeWaitingHtml === 'function' ? athomeWaitingHtml() : '');
-  if (typeof athomeLoadAll === 'function') await athomeLoadAll();
-}
 // Advanced: the settings registry and the repairs, closed until opened.
 async function renderSettingsSectionAdvanced() {
   var el = $('settings-sec-advanced');
@@ -1568,36 +1597,7 @@ function setThemeChoice(mode) {
   renderSettingsSectionAppearance();
 }
 
-// --- section 1: KEY, the existing Key panel, embedded not re-implemented ---------------
-async function renderSettingsSectionKey() {
-  await renderKeyInto('settings-sec-key');
-}
 
-// --- section 2: BACKUP & OFFLOAD, the existing Offload panel + a read-only backup-
-// status view (timers set-vs-took-effect, per-target last offload) off the existing
-// backup_status Function (POST /compositions/run-spec, no new route needed) -----------
-async function renderSettingsSectionOffload() {
-  var container = $('settings-sec-offload');
-  if (!container) return;
-  container.className = '';
-  container.innerHTML =
-    '<div id="settings-backup-line" class="o-faint" style="margin-bottom:4px;overflow-wrap:anywhere">Loading backup history…</div>' +
-    '<div id="settings-thinning-line" class="o-faint" style="margin-bottom:6px;overflow-wrap:anywhere"></div>' +
-    '<div id="settings-thinning" style="margin-bottom:10px"></div>' +
-    '<div id="settings-restic-credential" class="o-faint">Loading remote backup password…</div>' +
-    '<div id="settings-offload-targets" style="margin-top:12px"></div>' +
-    (typeof athomeRestoreBlockHtml === 'function' ? athomeRestoreBlockHtml() : '') +
-    (typeof tmSlotHtml === 'function' ? tmSlotHtml() : '<div id="settings-past-moment"></div>') +
-    '<details class="adv-section"><summary>Advanced</summary><div style="margin-top:8px">' +
-    '<button class="iconbtn" onclick="runOffloadTick()">Run offload now</button></div></details>' +
-    '<div id="settings-backup-status" class="o-faint" style="margin-top:12px">Loading backup status…</div>';
-  await Promise.all([
-    renderResticCredentialWidget(), renderOffloadInto('settings-offload-targets'),
-    renderBackupStatusSection(),
-  ]);
-  if (typeof tmInit === 'function') tmInit();  // reads only whether a past moment is already open
-  renderThinningApproval();
-}
 // Setting up the remote backup password used to have no route or button.
 async function renderResticCredentialWidget() {
   var el = $('settings-restic-credential');
@@ -1714,6 +1714,15 @@ function thinningText(h, now) {
 }
 // The weekly tidy-up of old backups: the plan the Sunday run made (plan only), approved here with
 // one click. The routes answer on the console's own computer; before they exist the block says nothing.
+// What approving does, in numbers, before the button: the space it frees and the copies it forgets.
+function thinningEffectText(plan) {
+  var freed = plan.freed_bytes == null ? null : (plan.freed_bytes / 1e9).toFixed(plan.freed_bytes >= 1e11 ? 0 : 1) + ' GB';
+  var forgets = plan.to_forget == null ? null : (Array.isArray(plan.to_forget) ? plan.to_forget.length : plan.to_forget);
+  var parts = [];
+  if (freed) parts.push('frees ' + freed);
+  if (forgets != null) parts.push('forgets ' + forgets + ' of the ' + (plan.snapshots != null ? plan.snapshots : plan.total != null ? plan.total : 'stored') + ' old copies');
+  return parts.length ? 'Approving this ' + parts.join(' and ') + '.' : 'Approving this removes old copies by the keep rule.';
+}
 function thinningApprovalHtml(d, nowMs) {
   var plan = d && d.plan;
   // a plan the last run already applied is done, not waiting (the record keeps it until a new one)
@@ -1730,6 +1739,7 @@ function thinningApprovalHtml(d, nowMs) {
   var why = old ? 'This plan is more than a day old. Make a fresh one.'
     : (problems.length ? 'It cannot be applied yet: ' + problems.map(esc).join(' ') : '');
   return '<div style="overflow-wrap:anywhere"><strong>Waiting for your approval:</strong> ' + esc(plan.text) + '</div>' +
+    '<div>' + esc(thinningEffectText(plan)) + '</div>' +
     '<div class="o-faint">Made ' + esc(fmtWhen(plan.at)) + ', good for 24 hours. It only runs at home, and stops if anything changed.</div>' +
     (why ? '<div style="overflow-wrap:anywhere">' + esc(why) + '</div>' : '') +
     '<div style="margin:6px 0"><button class="iconbtn" id="thinning-apply" data-plan="' + esc(plan.id) + '"' +
@@ -1764,7 +1774,7 @@ function renderBackupHistory(h) {
   if (wait) {
     wait.innerHTML = h && h.overdue
       ? '<div style="margin:0 0 12px;overflow-wrap:anywhere"><strong>A backup is overdue.</strong> ' +
-        esc(backupHistoryText(h)) + ' <button class="iconbtn" onclick="openSettings(\'backups\')">Open backups</button></div>'
+        esc(backupHistoryText(h)) + ' <button class="iconbtn" onclick="switchSurface(\'backups\')">Open backups</button></div>'
       : '';
   }
 }
@@ -2017,8 +2027,8 @@ async function rejectMergeCandidate(btn) {
 // jump to where the real control already lives. Every automatic step shows state and
 // live progress, never a button. Help lives only in the tooltips below.
 var READINESS_STEP_ACTIONS = {
-  enroll_recovery: { kind: 'jump', target: 'settings-sec-key', label: 'Enroll' },
-  configure_offload: { kind: 'jump', target: 'settings-sec-offload', label: 'Set destination' },
+  enroll_recovery: { kind: 'jump', target: 'bk-sec-keys', label: 'Enroll' },
+  configure_offload: { kind: 'jump', target: 'bk-sec-copies', label: 'Set destination' },
   // needs a physical touch, so it runs from a terminal: a button that copies the command
   verify_recovery: { kind: 'copy', label: 'Copy command', command: 'osiris soul-key verify-recovery' },
   // needs sudo, so it can never be automatic: a button that copies the command
@@ -2105,7 +2115,9 @@ function readinessCopy(btn) {
   try { navigator.clipboard.writeText(cmd); setStatus('Copied: ' + cmd); }
   catch (e) { setStatus('Copy failed. Run: ' + cmd); }
 }
-function readinessJump(targetId) {
+async function readinessJump(targetId) {
+  // keys and backup destinations live on the Backups page
+  if (targetId.indexOf('bk-') === 0 && ACTIVE_SURFACE !== 'backups') await switchSurface('backups');
   var el = $(targetId);
   if (!el) return;
   var group = el.closest ? el.closest('details') : null;
@@ -2220,11 +2232,6 @@ function bindUpstreamExpansions(scope) {
 }
 function inspectOnly(id) {
   FOCUS = id;
-  var badge = document.getElementById("focused-badge");
-  if (badge && id) {
-    badge.style.display = "inline";
-    badge.textContent = "Inspect: " + id.slice(0, 8) + "";
-  }
   // A table-drawer row click "shares the selection" with the space canvas: focusObject
   // also opens the inspector, so this replaces the plain inspect(id) call whenever the
   // canvas is actually mounted and visible (browse). Select-vs-focus is retired: a row
@@ -2308,8 +2315,8 @@ const POWER_TOOLS = [
   { label: 'Echoes', hint: 'Open questions', run: () => runTool('echoes') },
   { label: 'The Wall', hint: 'Obligations wall', run: () => runTool('the-wall') },
   { label: 'Backlog', hint: 'Open obligations by project and by seat', run: () => runTool('backlog') },
-  { label: 'Go to Browse', hint: 'Entity explorer', cat: 'Navigation', run: () => switchSurface('browse') },
-  { label: 'Go to Mailbox', hint: 'Messages', cat: 'Navigation', run: () => switchSurface('mailbox') },
+  { label: 'Go to Map', hint: 'The whole graph', cat: 'Navigation', run: () => switchSurface('browse') },
+  { label: 'Go to Messages', hint: 'Mail to and from the agents', cat: 'Navigation', run: () => switchSurface('mailbox') },
   { label: 'Author composition…', hint: 'Save a new lens', cat: 'Compositions', run: () => authorComposition() },
   { label: 'Repairs…', hint: 'The backfill repair verbs, under Settings, Advanced', cat: 'Admin', run: () => openSettings('advanced') },
   // THE SETTINGS PANE consolidates the three formerly-separate "Key…"/"Offload
@@ -2319,12 +2326,12 @@ const POWER_TOOLS = [
   // renderSettingsPanel) still exists and is still reachable directly (nothing deleted),
   // just no longer surfaced as its own separate palette row; the pane below embeds each
   // one's shared fetch+render (renderKeyInto/renderOffloadInto/renderSettingsInto) instead.
-  { label: 'Settings', hint: 'What waits on you, setup, vault keys, backups, the operator desk, appearance, advanced', cat: 'Admin', run: () => renderSettingsPane() },
-  { label: 'Vault keys…', hint: 'Settings: the keys that open the vault, a recovery code, a second key', cat: 'Admin', run: () => openSettings('vault') },
-  { label: 'Backups…', hint: 'Settings: last backup, offload targets, the restore test', cat: 'Admin', run: () => openSettings('backups') },
-  { label: 'Browse a past moment…', hint: 'Settings, Backups: open an earlier state of the database and bring one item back', cat: 'Admin', run: () => openSettings('backups') },
+  { label: 'Settings', hint: 'Setup, the operator desk, appearance, advanced', cat: 'Admin', run: () => renderSettingsPane() },
+  { label: 'Vault keys…', hint: 'Backups: the keys that open the vault, a recovery code, a second key', cat: 'Admin', run: () => switchSurface('backups') },
+  { label: 'Backups…', hint: 'Last backup, where the copies are, the restore test', cat: 'Admin', run: () => switchSurface('backups') },
+  { label: 'Browse a past moment…', hint: 'Backups: open an earlier state of the database and bring one item back', cat: 'Admin', run: () => switchSurface('backups') },
   { label: 'Operator desk…', hint: 'Settings: proposals, the desk and merge candidates', cat: 'Admin', run: () => openSettings('desk') },
-  { label: 'At home…', hint: 'What waits on you: vault keys, a recovery code, the first offload, the restore test', cat: 'Admin', run: () => openSettings('waiting') },
+  { label: 'At home…', hint: 'What waits on you: vault keys, a recovery code, the first offload, the restore test', cat: 'Admin', run: () => switchSurface('backups') },
 ];
 
 // THE COMPOSER SHELL: "run" used to mean "POST /compositions/{name}/run and dump the raw
@@ -2350,7 +2357,7 @@ async function runComposition(name, args, subject) {
     const panel = document.createElement('div'); panel.style.padding = '16px';
     await Osiris.renderResult(res, { panel: panel }, Osiris.defaultView(res), null, null, null);
     container.innerHTML = '<div style="padding:8px 16px;display:flex;gap:8px">' +
-      '<button class="iconbtn" onclick="switchSurface(\'browse\')">\u2190 Back to Browse</button>' +
+      '<button class="iconbtn" onclick="switchSurface(\'browse\')">\u2190 Back to the map</button>' +
       (LAST_COMPOSITION_RUN ? '<button class="iconbtn" onclick="forkComposition()">\u2942 Fork (save as)\u2026</button>' : '') +
       '</div>';
     container.appendChild(panel);

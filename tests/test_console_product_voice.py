@@ -137,8 +137,9 @@ def test_registry_secret_replace_uses_an_inline_password_field() -> None:
 
 # --- item 3: layout order -- Readiness moved up near the top --------------------------
 
-def test_section_order_is_waiting_setup_vault_backups_desk() -> None:
+def test_section_order_is_the_backups_link_setup_desk_appearance_advanced() -> None:
     body = _CONSOLE_JS.split("async function renderSettingsPane(section) {", 1)[1][:2400]
     at = [body.index("settingsSectionShell('" + k + "'") for k in
-          ("waiting", "setup", "vault", "backups", "desk", "appearance", "advanced")]
+          ("setup", "desk", "appearance", "advanced")]
     assert at == sorted(at)
+    assert body.index("settings-group-backups") < at[0]  # a link to the Backups page comes first

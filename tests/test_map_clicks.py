@@ -187,3 +187,10 @@ def test_the_timeline_dates_fit_say_it_in_words_and_the_wheel_zooms_along_time()
     assert "buildStorylineLines();" in zoom
     # the picture uses the width and the height of its space
     assert "wrap.clientWidth * 0.85 * wpp" in _JS and "wrap.clientHeight * 0.34" in _JS
+
+
+def test_captions_of_a_kind_step_down_instead_of_overlapping() -> None:
+    body = _body("function positionHighDegreeBadges() {")
+    assert "taken.push(" in body and "clash[3]" in body  # a caption under the one it would cover
+    reserve = _body("function reserveCounts() {")
+    assert "dy: b.shift" in reserve  # and names keep off it where it ended up

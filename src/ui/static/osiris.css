@@ -2625,3 +2625,36 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .conn.narrow .conn-middle { order: -1; }
 .conn-open .run-ring, .conn-open .focus-ring, .conn-open .hover-card { display: none; }
 .graph-breadcrumbs .crumb:first-child { flex: none; }
+
+/* The Backups page. */
+.bk-page { padding: 16px; max-width: 980px; margin: 0 auto; }
+.bk-title { font-size: 16px; margin: 0 0 12px; color: var(--text-strong); }
+.bk-top { margin-bottom: 22px; }
+.bk-answer { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.bk-dot { flex: 0 0 10px; height: 10px; margin-top: 5px; border-radius: 50%; background: var(--faint); }
+.bk-dot.ok { background: var(--green); }
+.bk-dot.bad { background: var(--err); }
+.bk-answer-body { min-width: 0; overflow-wrap: anywhere; }
+.bk-q { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); }
+.bk-a { font-size: 14px; color: var(--text-strong); }
+.bk-problems { margin: 8px 0 0 20px; padding: 0; overflow-wrap: anywhere; }
+.bk-section { margin: 0 0 28px; padding-top: 16px; border-top: 1px solid var(--border); }
+.bk-section h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin: 0 0 2px; }
+.bk-hint { margin-bottom: 8px; }
+.bk-sub { font-size: 12px; color: var(--muted); margin: 14px 0 4px; font-weight: 600; }
+.bk-row { display: flex; gap: 12px; padding: 5px 0; border-bottom: 1px solid var(--border); }
+.bk-k { flex: 0 0 200px; color: var(--muted); }
+.bk-v { min-width: 0; overflow-wrap: anywhere; }
+.bk-target { padding: 6px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.bk-bad { color: var(--err); }
+.bk-list { margin: 4px 0 0 20px; padding: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .bk-page { padding: 12px; }
+  .bk-row { flex-direction: column; gap: 2px; }
+  .bk-k { flex: none; }
+}
+
+/* The shell: a rule before the rarely used pages, and a footer that only exists while it has a message. */
+.nav-rule { height: 1px; margin: 8px 12px; background: var(--border); }
+#statusbar[hidden] { display: none; }
+#inspector-btn[hidden] { display: none; }
