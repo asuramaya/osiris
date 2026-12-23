@@ -122,9 +122,12 @@ async def test_read_home_end_to_end(actions: Actions, tmp_path: Path) -> None:
         "VALUES ('/h/.claude/jobs/abc', 'agent:12345678-ii', 'here', '/w')")
     await send_message(actions.pool, from_agent="agent:12345678", from_project="here",
                        to_project="operator", body="may I?", desk_kind="decision")
+    agent = await actions.create_or_find_object("Agent", "agent:12345678-ii", "test")
 
     home = await read_home(actions.pool, list_sessions=broken, failures=none, jobs_root=tmp_path)
     assert home["unsure"] is True and [s["id"] for s in home["sessions"]] == ["abc"]
+    # the map rings the session's own Agent object, found by the identity it mounted as
+    assert [s["object"] for s in home["sessions"]] == [str(agent)]
     # the request opens the session that asked, whichever generation is in it now
     assert [n["command"] for n in home["needs_you"]] == ["claude attach abc"]
     assert home["happened"] == [{"project": "here", "commits": 1, "decisions": 0, "closed": 1}]
@@ -260,3 +263,24 @@ def test_what_was_said_outlives_the_row_or_button_it_was_about() -> None:
     ask = [{"kind": "request", "label": "Decide", "id": 7, "title": "t", "text": "t",
             "project": "p", "at": None, "can": ["answer"]}]
     assert _page([], ask, ui=said).count("Answered.") == 1  # still there: said once, beside it
+
+
+@needs_node
+def test_the_map_rings_only_running_agents_it_can_place() -> None:
+    script = """
+import { ringsFor } from './space.js';
+import { readFileSync } from 'node:fs';
+process.stdout.write(JSON.stringify(ringsFor(JSON.parse(readFileSync(0, 'utf8')))));
+"""
+    rows = [{"id": "a", "name": "Ada", "state": "working", "object": "o1"},
+            {"id": "b", "name": "Bo", "state": "waiting", "object": "o2"},
+            {"id": "c", "name": "Cy", "state": "idle", "object": "o3"},
+            {"id": "d", "name": "Di", "state": "finished", "object": "o4"},
+            {"id": "e", "name": "Ed", "state": "stopped", "object": "o5"},
+            {"id": "f", "name": "Flo", "state": "working", "object": None}]
+    assert _NODE is not None
+    done = subprocess.run([_NODE, "--input-type=module", "-e", script], cwd=_STATIC,
+                          input=json.dumps(rows), capture_output=True, text=True,
+                          timeout=30, check=True)
+    assert [(r["job"], r["state"]) for r in json.loads(done.stdout)] == [
+        ("a", "working"), ("b", "waiting"), ("c", "idle")]

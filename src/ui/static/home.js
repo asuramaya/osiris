@@ -112,10 +112,12 @@ function homeNeedHtml(item, now, ui) {
     '<div class="home-main">' + body + '<div class="home-where">' + homeText(where) + '</div></div>' + act + homeButtons(item, ui) + homeExtras(item, ui, 'n') + '</li>';
 }
 function homeSessionHtml(s, now, ui) {
-  return '<li class="home-session"><span class="home-dot ' + s.state + '"></span><span class="home-name">' + homeText(s.name) + '</span>' +
+  return '<li class="home-session" id="home-job-' + homeText(s.id) + '"><span class="home-dot ' + s.state + '"></span><span class="home-name">' + homeText(s.name) + '</span>' +
     '<span class="home-state ' + s.state + '">' + HOME_STATE[s.state] + '</span>' +
     '<span class="home-line" title="' + homeText(s.line) + '">' + homeText(s.line) + '</span>' +
-    '<span class="home-ago">' + homeAgo(s.at, now) + '</span>' + homeOpen(s, 'Open') + homeButtons(s, ui) + homeExtras(s, ui, 's') + '</li>';
+    '<span class="home-ago">' + homeAgo(s.at, now) + '</span>' + homeOpen(s, 'Open') +
+    (s.object && homeLive(s) ? '<button class="home-act" onclick="homeOnMap(\'' + homeText(s.object) + '\')">On the map</button>' : '') +
+    homeButtons(s, ui) + homeExtras(s, ui, 's') + '</li>';
 }
 function homeLive(s) { return s.state !== 'finished' && s.state !== 'stopped'; }
 function homeByProject(rows) {
@@ -289,6 +291,18 @@ async function renderHome() {
   document.getElementById('result').innerHTML = HOME_DATA ? '' : '<div class="home"><p class="home-quiet">Loading…</p></div>';
   if (HOME_DATA) homePaint();
   await homeTick();
+}
+// A row's link to its agent on the map, and (from space.js) the ring's link back to the row.
+async function homeOnMap(object) {
+  await switchSurface('browse');
+  var space = window.OsirisSpace || (window.__spaceReady && await window.__spaceReady);
+  if (space) space.focusObject(object);
+}
+function homeShowRow(job) {
+  switchSurface('home').then(function() {
+    var row = document.getElementById('home-job-' + job);
+    if (row) { row.scrollIntoView({ block: 'center' }); row.classList.add('home-flash'); setTimeout(function() { row.classList.remove('home-flash'); }, 1600); }
+  });
 }
 async function homeCopy(b) {
   try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied'; } catch (e) { b.textContent = b.dataset.copy; }

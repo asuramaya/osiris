@@ -101,7 +101,7 @@ def _short(text: Any, limit: int = 160) -> str:
 
 def sessions(
     listed: list[dict[str, Any]] | None, jobs: dict[str, dict[str, Any]],
-    projects: dict[str, str], now: datetime,
+    projects: dict[str, str], now: datetime, agents: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Every running session, then those that ended lately. `listed` is Claude Code's own list
     of running sessions, or None when it could not be read: the state files alone cannot tell a
@@ -122,7 +122,8 @@ def sessions(
         name = str(job.get("name") or (row or {}).get("name") or job_id)
         cwd = str(job.get("cwd") or (row or {}).get("cwd") or "")
         out.append({
-            "id": job_id, "name": _NAME_TAG.sub("", name).capitalize(), "state": state,
+            "id": job_id, "object": (agents or {}).get(job_id),
+            "name": _NAME_TAG.sub("", name).capitalize(), "state": state,
             "project": projects.get(job_id) or Path(cwd).name or "elsewhere",
             "line": _line_of(state, job), "needs": bool(job.get("needs")),
             "at": at.isoformat() if at else None,
@@ -222,6 +223,15 @@ async def _mounted_jobs(pool: asyncpg.Pool) -> tuple[dict[str, str], dict[str, s
              if r["agent_id"]})
 
 
+async def _agent_objects(pool: asyncpg.Pool) -> dict[str, str]:
+    """Each session's own Agent object on the map, by the identity it mounted under."""
+    rows = await pool.fetch(
+        "SELECT DISTINCT ON (m.job_dir) m.job_dir, o.id FROM agent_mounts m "
+        "JOIN objects o ON o.canonical = m.agent_id AND o.type = 'Agent' "
+        "WHERE m.job_dir LIKE '%/.claude/jobs/%' ORDER BY m.job_dir, m.last_seen DESC")
+    return {Path(r["job_dir"]).name: str(r["id"]) for r in rows}
+
+
 async def seatless(
     pool: asyncpg.Pool, session_rows: list[dict[str, Any]], now: datetime,
 ) -> list[dict[str, Any]]:
@@ -287,7 +297,8 @@ async def read_home(
     listed, jobs, (projects, lines), desk, failed, done = await asyncio.gather(
         listing(), asyncio.to_thread(read_jobs, jobs_root), _mounted_jobs(pool),
         read_desk(pool), failures(), happened(pool, since))
-    rows = sessions(listed, jobs, projects, now)
+    agents = await _agent_objects(pool)
+    rows = sessions(listed, jobs, projects, now, agents)
     items, older = needs_you(rows, desk, failed, now)
     items += await seatless(pool, rows, now)
     # a request is answered where it was asked: point it at the session of the agent behind it
