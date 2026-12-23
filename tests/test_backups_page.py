@@ -78,8 +78,10 @@ def test_a_missing_status_is_unknown_never_a_false_yes() -> None:
 
 
 def test_the_page_is_wired_in_after_the_other_pages_and_settings_links_to_it() -> None:
-    assert 'id="nav-backups" onclick="switchSurface(\'backups\')"' in _INDEX
-    assert _INDEX.index('id="nav-backups"') > _INDEX.index('id="nav-conversations"')
+    # the menu is built from one list (SURFACES): Backups sits after the day-to-day pages
+    keys = [k for k in ("home", "conversations", "mailbox", "browse", "backups", "settings")]
+    at = [_CONSOLE.index("{ key: '" + k + "'") for k in keys]
+    assert at == sorted(at)
     assert '<script src="/ui/backups.js"></script>' in _INDEX
     assert "if (surface === 'backups') renderBackups();" in _CONSOLE
     pane = _CONSOLE.split("async function renderSettingsPane(section) {", 1)[1][:2200]
@@ -119,4 +121,14 @@ def test_the_old_settings_entries_open_the_backups_page() -> None:
     for section in ("vault", "backups", "waiting"):
         assert f"section === '{section}'" in opener
     # a reload stays on the page
-    assert "'backups'].indexOf(last)" in _CONSOLE
+    assert "'backups', 'settings'].indexOf(last)" in _CONSOLE
+
+
+def test_the_shell_menu_names_pages_for_what_they_are_and_drops_the_gear_and_raw_footer() -> None:
+    assert "label: 'Map'" in _CONSOLE and "label: 'Messages'" in _CONSOLE
+    assert "Search the graph and commands" in _INDEX
+    assert "fleet-pulse" not in _INDEX and "focused-badge" not in _INDEX
+    assert '<footer id="statusbar" hidden>' in _INDEX
+    assert "Console</span>" not in _INDEX
+    conv = (_STATIC / "conversation.js").read_text()
+    assert "talkLatest(" in conv.split("async function renderConversations() {", 1)[1][:2400]

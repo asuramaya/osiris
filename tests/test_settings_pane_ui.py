@@ -28,7 +28,9 @@ def test_settings_is_the_single_admin_palette_entry_now() -> None:
 
 
 def test_header_carries_a_settings_link() -> None:
-    assert 'onclick="renderSettingsPane()" title="Settings"' in _INDEX_HTML
+    # no gear in the header: Settings is a line in the left menu (SURFACES in console.js)
+    assert 'title="Settings"' not in _INDEX_HTML
+    assert "{ key: 'settings', label: 'Settings'" in _CONSOLE_JS
 
 
 def test_old_panel_renderers_still_exist_nothing_deleted() -> None:

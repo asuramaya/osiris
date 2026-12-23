@@ -2653,3 +2653,8 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
   .bk-row { flex-direction: column; gap: 2px; }
   .bk-k { flex: none; }
 }
+
+/* The shell: a rule before the rarely used pages, and a footer that only exists while it has a message. */
+.nav-rule { height: 1px; margin: 8px 12px; background: var(--border); }
+#statusbar[hidden] { display: none; }
+#inspector-btn[hidden] { display: none; }

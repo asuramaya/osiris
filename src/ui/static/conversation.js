@@ -249,6 +249,14 @@ async function openConversation(job) {
   TALK.job = job;
   await switchSurface('conversations');
 }
+// The session that was active most recently, running ones before ended ones.
+function talkLatest(sessions) {
+  var live = (sessions || []).filter(function(s) { return s.state !== 'finished' && s.state !== 'stopped'; });
+  var pool = live.length ? live : (sessions || []);
+  var best = null;
+  pool.forEach(function(s) { if (!best || String(s.at || '') > String(best.at || '')) best = s; });
+  return best ? best.id : null;
+}
 async function renderConversations() {
   showPanel();
   var turn = PANEL_TURN;
@@ -263,6 +271,8 @@ async function renderConversations() {
   if (typeof HOME_DATA !== 'undefined' && !HOME_DATA) { try { await homeLoad(); } catch (e) { /* the list stays empty until the next read */ } }
   if (turn !== PANEL_TURN) return;
   var job = TALK.job; if (!job) try { job = sessionStorage.getItem(TALK_KEY); } catch (e) { /* none kept */ }
+  // nothing picked yet: open the most recently active session, so the page never opens empty
+  if (!job) job = talkLatest(typeof HOME_DATA !== 'undefined' && HOME_DATA ? HOME_DATA.sessions : []);
   if (job) talkOpen(job, true);
   else { talkPaintFrame(); body.innerHTML = '<p class="home-quiet">Pick a session to read it and talk to it.</p>'; }
 }
@@ -273,4 +283,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', function(e) { if (e.target.id === 'talk-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); talkSend(); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkListHtml, talkHeadHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkListHtml, talkHeadHtml };
