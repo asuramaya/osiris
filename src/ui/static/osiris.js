@@ -909,7 +909,11 @@ const Osiris = (() => {
   // a name for a person, never its internal form: "person:operator" reads "operator"
   const plain = (it) => {
     const l = firstLine(objectDisplayLabel(it) || it.label);
-    return /^[a-z_]+:[^\s:]+$/.test(l) ? l.replace(/^[a-z_]+:/, "") : l;
+    return (/^[a-z_]+:[^\s:]+$/.test(l) ? l.replace(/^[a-z_]+:/, "") : l).replace(/^\d+\+/, "");
+  };
+  const agoHtml = (iso) => {
+    const w = ago(iso), d = new Date(iso);
+    return w ? `<span title="${escA(isNaN(d) ? "" : d.toLocaleString())}">${esc(w)}</span>` : "";
   };
   const firstLine = (s) => String(s == null ? "" : s).trim().split("\n")[0].trim();
   const clip = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
@@ -934,7 +938,7 @@ const Osiris = (() => {
   }
   // the readable body: the longer texts the object carries, minus the one already used as title
   const TEXT_FIELDS = [["rationale", "Why"], ["body", ""], ["text", ""], ["content", ""], ["summary", ""],
-    ["description", "About"], ["notes", "Notes"], ["detail", "Detail"], ["stopped_reason", "Why it stopped"]];
+    ["description", "About"], ["notes", "Notes"], ["detail", "Detail"], ];
   function panelTexts(o, title) {
     const out = [], seen = new Set([title]);
     for (const [n, label] of TEXT_FIELDS) {
@@ -946,6 +950,7 @@ const Osiris = (() => {
     }
     return out;
   }
+  const pvText = (o, n) => { const p = (o.properties || []).find((q) => q.name === n && typeof q.value === "string" && q.value.trim()); return p ? p.value.trim() : ""; };
   const FOLD_CHARS = 600, FOLD_LINES = 10;
   function foldHtml(text, i) {
     const long = text.length > FOLD_CHARS || text.split("\n").length > FOLD_LINES;
@@ -960,9 +965,9 @@ const Osiris = (() => {
     if (repo) bits.push(plain(repo.items[0]));
     const who = WHO_LINKS.map(out).find(Boolean);
     if (who) bits.push(clip(plain(who.items[0]), 40));
-    const when = ago(at);
-    if (when) bits.push(when);
-    return bits.map(esc).join(" · ");
+    // a seat or agent is a long-lived thing: when it was first recorded says nothing of when it was last active
+    const when = o.type === "Seat" || o.type === "Agent" ? "" : agoHtml(at);
+    return bits.map(esc).concat(when || []).join(" · ");
   }
   function whoToWhom(o, groups) {
     if (o.type !== "Message") return "";
@@ -1046,6 +1051,8 @@ const Osiris = (() => {
           <div class="dp-quiet">${quietLine(o, groups, links && links.self && links.self.at)}</div>
           <div class="dp-live" data-live></div>
           <div class="dp-acts">${buttons}</div></header>
+        ${(o.type === "Seat" || o.type === "Agent") && pvText(o, "stopped_reason")
+          ? `<section class="dp-body" data-stopped hidden><h4>Why it stopped</h4>${foldHtml(pvText(o, "stopped_reason"), 90)}</section>` : ""}
         ${texts.map((t, i) => `<section class="dp-body">${t.label ? `<h4>${esc(t.label)}</h4>` : ""}${foldHtml(t.text, i)}</section>`).join("")}
         ${groups.length ? `<div class="dp-groups">${groups.map(groupHtml).join("")}</div>` : `<p class="o-faint">Nothing is linked to this yet.</p>`}
         ${techHtml(o)}</div>`;
@@ -1113,7 +1120,8 @@ const Osiris = (() => {
       const held = o.type === "Seat" ? ((groups || []).find((g) => g.link === "holds" && g.dir === "in") || { items: [] }).items.map((i) => i.id) : [o.id];
       const s = (home.sessions || []).find((x) => held.indexOf(x.object) >= 0);
       const states = { working: "Working", waiting: "Waiting on you", idle: "Idle", finished: "Finished", stopped: "Stopped" };
-      if (!s) { slot.textContent = "Not running now."; return; }
+      const why = container.querySelector("[data-stopped]");
+      if (!s) { slot.textContent = "Not running now."; if (why) why.hidden = false; return; }
       slot.textContent = (states[s.state] || s.state) + (s.line ? ": " + clip(firstLine(s.line), 140) : "");
       slot.classList.add(s.state);
       if (opts.onOpenConversation) {
@@ -1122,7 +1130,10 @@ const Osiris = (() => {
         host.firstChild.onclick = () => opts.onOpenConversation(s.id);
       }
     } catch (e) {
-      if (!stale()) slot.textContent = "Could not tell whether it is running.";
+      if (stale()) return;
+      slot.textContent = "Could not tell whether it is running.";
+      const why = container.querySelector("[data-stopped]");
+      if (why) why.hidden = false;
     }
   }
 

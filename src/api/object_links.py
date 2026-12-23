@@ -54,11 +54,18 @@ async def object_links(
         object_id, link, dir, keep,
     )
     labels = await fetch_label_props(p, [r["id"] for r in rows])
+    # a commit is named by its subject, which the shared label rule does not carry
+    subjects = {r["object_id"]: r["v"] for r in await p.fetch(
+        "SELECT DISTINCT ON (object_id) object_id, value #>> '{}' AS v FROM current_assertions "
+        "WHERE name='subject' AND object_id = ANY($1::uuid[]) "
+        "ORDER BY object_id, confidence DESC NULLS LAST, observed_at DESC",
+        [r["id"] for r in rows if r["type"] == "Commit"])}
     groups: dict[tuple[str, str], dict[str, Any]] = {}
     for r in rows:
         g = groups.setdefault((r["link"], r["dir"]), {
             "link": r["link"], "dir": r["dir"], "count": r["total"], "items": []})
         g["items"].append({
             "id": str(r["id"]), "type": r["type"], "at": r["created_at"].isoformat(),
-            "label": resolve_label(r["type"], labels.get(r["id"], {}), r["canonical"]).label})
+            "label": subjects.get(r["id"])
+            or resolve_label(r["type"], labels.get(r["id"], {}), r["canonical"]).label})
     return {"self": {"at": me["created_at"].isoformat()}, "groups": list(groups.values())}
