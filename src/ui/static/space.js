@@ -189,6 +189,20 @@ export function mergeLiveObjects(nodesById, edges, asked, answer) {
 // a hardcoded ceiling). Osiris convention: from_id = the dependent/newer fact, to_id = what
 // it points at, so "upstream" follows outAdj (X.source -> target) and "downstream" follows
 // the same relation reversed, via inAdj.
+// Which running agents get a ring: the sessions Home already reports (src/orchestrator/home.py),
+// each with the Agent object the session mounted as, in the same three states Home shows.
+// Ended sessions get none, and neither does a session Osiris cannot place on the map.
+export const RING_STATES = new Set(["waiting", "working", "idle"]);
+export function ringsFor(sessions) {
+  const rings = [];
+  for (const s of sessions || []) {
+    if (s && s.object && RING_STATES.has(s.state)) {
+      rings.push({ job: s.id, object: s.object, state: s.state, name: s.name });
+    }
+  }
+  return rings;
+}
+
 export function walkPath(outAdj, inAdj, startId, depth) {
   const seen = new Set([startId]);
   let frontier = [startId];
@@ -3400,6 +3414,72 @@ export async function initSpace(container) {
     focusRingEl.style.height = `${r * 2}px`;
     focusRingEl.hidden = false;
   }
+  // RUNNING AGENTS: a ring on each running agent's own object, coloured by Home's state, with a
+  // small link back to its row on Home. One small read of /home every few seconds while the map
+  // is showing; the snapshot is never refetched, and a ring is placed from idById each frame, so
+  // an agent that arrives through the live feed gets its ring as soon as its dot exists.
+  const RING_POLL_MS = 8000;
+  const ringEls = new Map(); // job id -> its ring element
+  let ringList = [];
+  function setRings(sessions) {
+    ringList = ringsFor(sessions);
+    const keep = new Set(ringList.map((r) => r.job));
+    for (const [job, el] of ringEls) if (!keep.has(job)) { el.remove(); ringEls.delete(job); }
+    for (const r of ringList) {
+      let el = ringEls.get(r.job);
+      if (!el) {
+        el = document.createElement("div");
+        el.hidden = true;
+        const link = document.createElement("button");
+        link.className = "run-ring-link";
+        link.textContent = "Home";
+        link.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (typeof window.homeShowRow === "function") window.homeShowRow(el.dataset.job);
+        });
+        el.appendChild(link);
+        wrap.appendChild(el);
+        ringEls.set(r.job, el);
+      }
+      el.dataset.job = r.job;
+      el.className = "run-ring " + r.state;
+      el.title = `${r.name}: ${r.state}`;
+      el.firstChild.title = `Show ${r.name} on Home`;
+    }
+    // an agent newer than the held snapshot is asked for once, through the same in-place fold
+    // the live feed uses; one that still never arrives just goes without a ring
+    for (const r of ringList) {
+      if (!nodesById.has(r.object) && !ringAsked.has(r.object)) {
+        ringAsked.add(r.object); liveIds.add(r.object); liveRetired.delete(r.object);
+      }
+    }
+    if (liveIds.size) scheduleLive(0);
+    markDirty();
+  }
+  const ringAsked = new Set();
+  function positionRunningRings() {
+    for (const r of ringList) {
+      const el = ringEls.get(r.job), nd = idById.get(r.object);
+      if (!el) continue;
+      if (!nd || !nodeVisible(nd)) { el.hidden = true; continue; }
+      _screenV.set(nd.x || 0, nd.y || 0, 0).project(camera);
+      const rad = Math.max(8, (nd.radiusPx || 6) + 4);
+      el.style.left = `${(_screenV.x * 0.5 + 0.5) * wrap.clientWidth}px`;
+      el.style.top = `${(-_screenV.y * 0.5 + 0.5) * wrap.clientHeight}px`;
+      el.style.width = `${rad * 2}px`;
+      el.style.height = `${rad * 2}px`;
+      el.hidden = false;
+    }
+  }
+  async function readRunning() {
+    if (!running || document.hidden) return;
+    try {
+      const res = await fetch("/home");
+      if (res.ok) setRings((await res.json()).sessions);
+    } catch (err) { /* the rings stay as they were until the next read */ }
+  }
+  setInterval(readRunning, RING_POLL_MS);
+  readRunning();
   // THE UNMISTAKABLE FOCUS: the hover card shows the same identity string as the label plus
   // type, project and generation; label and card never disagree. labelTextFor(nd) is
   // already the same call pickLabels' own div.textContent uses; label and card were already
@@ -3892,6 +3972,7 @@ export async function initSpace(container) {
       _placed.push([x - (w * grow) / 2, y - LABEL_H * grow, x + (w * grow) / 2, y]);
     }
     positionFocusRing();
+    positionRunningRings();
     positionHighDegreeBadges();
     positionStorylineAxis();
     if (window.__spaceWheelTiming) {
@@ -3925,7 +4006,8 @@ export async function initSpace(container) {
 
   const api = {
     focusObject, clearFocus, inspect, pause, resume, goBack, setHiddenTypes, setPeriod,
-    openTrailStep,
+    openTrailStep, setRings,
+    get rings() { return ringList.map((r) => ({ ...r, shown: !!ringEls.get(r.job) && !ringEls.get(r.job).hidden })); },
     get trail() {
       return focusStack.map(({ id }) => ({ id, label: idById.has(id) ? labelTextFor(idById.get(id)) : id.slice(0, 8) }));
     },
