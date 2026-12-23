@@ -24,6 +24,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import asyncpg
 from arq import create_pool as create_arq_pool
@@ -2434,6 +2435,53 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         await asyncio.to_thread(record_visit, body.page)
         return {"noted": True}
 
+    def _home_guard(request: Request) -> JSONResponse | None:
+        """These speak to agents as the operator, so only a page of this console on this machine
+        may call them: another site open in the same browser could otherwise post here."""
+        host = request.client.host if request.client else ""
+        served = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
+        origin = request.headers.get("origin")
+        ours = {"127.0.0.1", "::1", "localhost"}
+        if host in ours and served in ours and (
+                origin is None or urlsplit(origin).netloc == request.headers.get("host")) and (
+                request.headers.get("content-type", "").startswith("application/json")):
+            return None
+        return JSONResponse({"ok": False, "detail": "This only works from the console, on the "
+                             "machine it runs on."}, status_code=403)
+
+    @app.post("/home/resume", response_model=None)
+    async def home_resume_route(
+        request: Request, body: HomeResumeBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Bring stopped sessions back; one result per session."""
+        from src.orchestrator.home_actions import resume
+
+        return _home_guard(request) or {"results": await resume(p, body.sessions)}
+
+    @app.post("/home/send", response_model=None)
+    async def home_send_route(
+        request: Request, body: HomeSendBody,
+    ) -> dict[str, Any] | JSONResponse:
+        """Say something to a running session, as if typed in its own window."""
+        from src.orchestrator.home_actions import send
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        ok, detail = await send(body.session, body.text)
+        return {"ok": ok, "detail": detail}
+
+    @app.post("/home/answer", response_model=None)
+    async def home_answer_route(
+        request: Request, body: HomeAnswerBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Answer an agent's request to the operator."""
+        from src.orchestrator.home_actions import answer
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        ok, detail = await answer(p, body.request, body.text)
+        return {"ok": ok, "detail": detail}
+
     @app.get("/console")
     async def console_get(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
         """The current shared cursor: room / composition / view / focused object."""
@@ -3173,6 +3221,20 @@ class SoulKeyRecoverFromBrowserBody(BaseModel):
     key_fingerprint: str
     resolved_path: str
     backend: str | None = None
+
+
+class HomeResumeBody(BaseModel):
+    sessions: list[str]
+
+
+class HomeSendBody(BaseModel):
+    session: str
+    text: str
+
+
+class HomeAnswerBody(BaseModel):
+    request: int
+    text: str
 
 
 class OperatorDeskReplyBody(BaseModel):

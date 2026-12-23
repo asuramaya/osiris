@@ -68,6 +68,14 @@ def _state_of(row: dict[str, Any] | None, job: dict[str, Any]) -> str:
     return "finished" if "done" in (row.get("state"), job.get("state")) else "idle"
 
 
+def _can(row: dict[str, Any] | None, job: dict[str, Any], sure: bool) -> list[str]:
+    """What the operator can do to this session from Home (home_actions.py does it). Nothing
+    when Claude Code's list could not be read: restarting a running session cuts it off."""
+    if row is not None:
+        return ["send"] if row.get("kind", "background") == "background" else []
+    return ["resume"] if sure and job else []
+
+
 def _line_of(state: str, job: dict[str, Any]) -> str:
     """One line on what the session is doing, in its own words."""
     result = job.get("output")
@@ -118,7 +126,8 @@ def sessions(
             "project": projects.get(job_id) or Path(cwd).name or "elsewhere",
             "line": _line_of(state, job), "needs": bool(job.get("needs")),
             "at": at.isoformat() if at else None,
-            "url": session_url(job), "command": f"claude attach {job_id}"})
+            "url": session_url(job), "command": f"claude attach {job_id}",
+            "can": _can(row, job, listed is not None)})
     return sorted(out, key=lambda s: (_ORDER[s["state"]], s["project"], s["name"]))
 
 
@@ -135,7 +144,8 @@ def needs_you(
                           else "Stopped", "title": f"{s['name']} needs your input"
                           if s["state"] == "waiting" else f"{s['name']} stopped, needing you",
                           "text": s["line"], "project": s["project"], "at": s["at"],
-                          "url": s["url"], "command": s["command"]})
+                          "url": s["url"], "command": s["command"],
+                          "id": s["id"], "can": s["can"]})
     older = 0
     for band, label in (("needs_decision", "Decide"), ("needs_hands", "Hands")):
         for card in desk.get(band, []):
@@ -149,9 +159,11 @@ def needs_you(
                 continue
             items.append({"kind": "request", "label": label, "id": card["id"], "from": sender,
                           "title": _short(card["body"], 140), "text": card["body"],
-                          "project": card["from_project"], "at": card["when"]})
+                          "project": card["from_project"], "at": card["when"],
+                          "can": ["answer"] if sender.startswith("agent:") else []})
     items += [{"kind": "failure", "label": "Failed", "title": f["what"], "text": "",
-               "command": f"journalctl --user -u {f['unit']} -n 50", "project": None, "at": None}
+               "command": f"journalctl --user -u {f['unit']} -n 50", "project": None, "at": None,
+               "can": []}
               for f in failed]
     return items, older
 
@@ -224,7 +236,8 @@ async def seatless(
         row = next((s for s in session_rows if s["id"] == job), {})
         return {"kind": "seat", "label": "No seat", "title": f"{name.capitalize()} {title}",
                 "text": text, "project": row.get("project") or project, "at": at,
-                "url": row.get("url"), "command": row.get("command")}
+                "url": row.get("url"), "command": row.get("command"),
+                "id": row.get("id"), "can": row.get("can", [])}
 
     late = await never_checked_in(pool, now)
     out = [item(t["name"], "was started but never checked in",
