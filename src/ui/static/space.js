@@ -29,6 +29,7 @@
 // standalone dev harness by calling initSpace() against its own fixed ids.
 
 import * as THREE from "./vendor/three.module.js";
+import { createConnections } from "./connections.js";
 
 // colour-code an edge by its relationship type: a stable hash-to-hue, since no link-type
 // palette exists server-side yet (only /schema's own object_types carry colours). Falls back
@@ -80,38 +81,6 @@ function isStructuralLike(edgeClass) {
   return edgeClass === "structural" || edgeClass === "container";
 }
 
-// THE READING LAYER, part B: the curated provenance/evidence edge-type allowlist a real
-// focus walk traces, the actual long paths leading back and upstream, as opposed to part A's
-// structural containment edges, which never widen a path. Pure, DOM-free module-level
-// functions (not closures inside initSpace) so an acceptance test (a synthetic 5-hop chain
-// where focus at the tail lights exactly the chain and nothing else) can exercise the real
-// algorithm directly via Node, not a string-presence proof.
-// The lens is the tree to source: grounded_by, decided_in, answers are added to the walk so
-// a decision's own grounding trail is reachable, not just its narrower derivation chain.
-export const PATH_EDGE_TYPES = new Set([
-  "cites", "derived_from", "spawned_by",
-  "succeeded_from", "supersedes", "resolves", "grounded_by", "decided_in", "answers",
-]);
-// GUESSED, NOT DECLARED: possible_upstream only records that an author had read something
-// before writing. It is over a third of all relationships and mostly messages, so walking it
-// buried what a decision actually cites or replaces. It stays one click away, as a folded
-// count beside the declared path, never mixed into it.
-export const GUESSED_EDGE_TYPES = new Set(["possible_upstream"]);
-export function groupLabel(type, direction, count) {
-  if (!GUESSED_EDGE_TYPES.has(type)) return `${type} (${direction}) ${count}`;
-  return direction === "out" ? `read before writing this: ${count}` : `read this before writing: ${count}`;
-}
-export function buildPathAdjacency(edges) {
-  const outAdj = new Map(), inAdj = new Map(); // node id -> [neighbor ids]
-  for (const e of edges) {
-    if (!PATH_EDGE_TYPES.has(e.type)) continue;
-    if (!outAdj.has(e.source)) outAdj.set(e.source, []);
-    outAdj.get(e.source).push(e.target);
-    if (!inAdj.has(e.target)) inAdj.set(e.target, []);
-    inAdj.get(e.target).push(e.source);
-  }
-  return { outAdj, inAdj };
-}
 // ---- the period in view -----------------------------------------------------------------
 // The graph opens on what is new since the reader last looked. A look lasts until half an hour
 // passes without the graph being open, so a reload or a quick return keeps the same period
@@ -185,24 +154,6 @@ export function mergeLiveObjects(nodesById, edges, asked, answer) {
   }
   return { added, removed, moved, restyled, edgesChanged, edges: edgesChanged ? kept : edges };
 }
-// bidirectional BFS, depth-limited (a widen control raises depth interactively rather than
-// a hardcoded ceiling). Osiris convention: from_id = the dependent/newer fact, to_id = what
-// it points at, so "upstream" follows outAdj (X.source -> target) and "downstream" follows
-// the same relation reversed, via inAdj.
-export function walkPath(outAdj, inAdj, startId, depth) {
-  const seen = new Set([startId]);
-  let frontier = [startId];
-  for (let d = 0; d < depth && frontier.length; d++) {
-    const next = [];
-    for (const cur of frontier) {
-      for (const t of outAdj.get(cur) || []) { if (!seen.has(t)) { seen.add(t); next.push(t); } }
-      for (const t of inAdj.get(cur) || []) { if (!seen.has(t)) { seen.add(t); next.push(t); } }
-    }
-    frontier = next;
-  }
-  return seen;
-}
-
 // Which running agents get a ring: the sessions Home already reports (src/orchestrator/home.py),
 // each with the Agent object the session mounted as, in the same three states Home shows.
 // Ended sessions get none, and neither does a session Osiris cannot place on the map.
@@ -286,8 +237,7 @@ async function fetchStreamSnapshot(fresh = false) {
   // distinguished "structural" from everything else, so collapsing it avoided special-casing
   // every call site. The lens panel asks for container as its own lens toggle, alongside
   // semantic/structural, kept distinct now; every call site that relied on container reading
-  // as structural (isContainerFocus, containerMembersByType, the pathReachable one-hop widen
-  // fallback) goes through isStructuralLike() instead, below, so their own behavior is
+  // as structural goes through isStructuralLike() instead, below, so their own behavior is
   // unchanged. Built once from the type vocabulary itself (edge_types), not per-edge, so a
   // type with zero edges in this snapshot still has a real effective class to report on the
   // debug API.
@@ -349,21 +299,16 @@ function resolveContainer(container) {
     levelBadge: (container && container.levelBadge) || byId("graph-level-badge"),
     rightRail: (container && container.rightRail) || byId("right"),
     fitBtn: (container && container.fitBtn) || byId("fit-btn"),
-    upBtn: (container && container.upBtn) || byId("up-btn"),
     legendBtn: (container && container.legendBtn) || byId("legend-btn"),
     legendPanel: (container && container.legendPanel) || byId("legend-panel"),
     backBtn: (container && container.backBtn) || byId("back-btn"),
-    // TIP 1 AMENDMENT: "Widen" is retired -- depth is unlimited by default now ("until
-    // roots"), so raising a capped depth is moot. The same button/id is repurposed as the
-    // downstream toggle ("downstream is a toggle, off by default").
-    downstreamBtn: (container && container.downstreamBtn) || byId("downstream-btn"),
     onFocus: (container && container.onFocus) || null, // (id) => void, shares selection with the table
   };
 }
 
 export async function initSpace(container) {
-  const { wrap, labelsEl, statusEl, levelBadge, rightRail, fitBtn, upBtn,
-    legendBtn, legendPanel, backBtn, downstreamBtn, onFocus } =
+  const { wrap, labelsEl, statusEl, levelBadge, rightRail, fitBtn,
+    legendBtn, legendPanel, backBtn, onFocus } =
     resolveContainer(container);
   function setStatus(text) { statusEl.textContent = text; }
 
@@ -657,8 +602,7 @@ export async function initSpace(container) {
   let visibleAttr = null;
   let idToNode = [];
   // one id->node index, rebuilt only when the node set itself changes (buildScene). Worth
-  // the cost: rebuilding a 49k-entry Map costs ~15ms each, and focusObject used to build
-  // four of them (ego layout, restore, path edges, camera fit) on every single click.
+  // the cost: rebuilding a 49k-entry Map costs ~15ms each, which a click must never pay.
   let idById = new Map();
   // header taxonomy-pill type filters hide instances through the same per-instance aVisible
   // flag focus uses; empty means nothing filtered, everything shown.
@@ -735,6 +679,7 @@ export async function initSpace(container) {
   const SELECT_DIM = 0.22;
   let selNeighbors = new Set();
   let selectionLines = null;
+  let connViewOpen = false; // the connections overlay is showing (see connections.js)
   const undoStack = []; // the state before each step, newest last: Back and Esc pop it
   let connectionsBase = null; // how deep the undo stack was when the connections view opened
   const unplacedLabels = new Map(); // a name for a selected object that has no dot yet
@@ -747,7 +692,7 @@ export async function initSpace(container) {
   let mapView = null; // where the camera was on the map before the focus
   let frameCeil = 0; // how far out the wheel may go in a framed view; maxViewSize itself sets the layout's scale and must not drift
   // THE DRILL: cross-project anchor click targets. Declared here (not next to
-  // buildProjectObjectIndex/buildProjectAnchors further down) because buildScene calls
+  // buildProjectObjectIndex further down) because buildScene calls
   // buildProjectObjectIndex() on every load; a `let` declared below buildScene's own call
   // site is still in its temporal dead zone at that point, a real crash-on-every-load bug
   // live verification caught (ReferenceError: Cannot access 'projectObjectByName' before
@@ -755,8 +700,7 @@ export async function initSpace(container) {
   let projectObjectByName = new Map(); // "repo:foo" -> that SoftwareProject object's own id
   // shared world->screen scratch vector for every per-frame div-positioning pass (labels,
   // drill entries, project anchors, project stubs), same TDZ reasoning as
-  // projectObjectByName above: positionDrillDivs/positionProjectAnchors/
-  // positionProjectStubs are all reachable during a container focus called well before a
+  // projectObjectByName above: positionProjectStubs is reachable well before a
   // declaration placed down near positionLabels would have run. One shared instance is also
   // just correct: it's pure per-call scratch, never carries state between calls.
   const _screenV = new THREE.Vector3();
@@ -912,6 +856,7 @@ export async function initSpace(container) {
   let storylineSubAgentOf = new Map();
   let storylineTickOf = new Map();
   let storylineMinT = 0, storylineMaxT = 1, storylineAxisWidthWorld = 1;
+  let storylineW0 = 0, storylineW1 = 1; // the stretch of time the axis shows now (the wheel narrows it)
   let storylineLines = null;
   let storylineAxisEntries = []; // [{t, x, y, div}]
   let storylineMaxSubrowOffsetPx = 0; // deepest sub-agent arc offset (raw px) used this render (THE SPAWN ROW)
@@ -1071,7 +1016,7 @@ export async function initSpace(container) {
       const da = projectFillByName.get(r.a), db = projectFillByName.get(r.b);
       if (!da || !db) continue;
       // Reinhard-shaped brightness by count, same convention as the bundled-curve alpha
-      // falloff (BUNDLE_ALPHA_FLOOR) elsewhere in this file -- baked into vertex color
+      // falloff elsewhere in this file -- baked into vertex color
       // since LineBasicMaterial has no per-vertex width/alpha attribute.
       const bright = Math.max(RIBBON_ALPHA_FLOOR, Math.log1p(r.count) / Math.log1p(maxCount));
       ec.set(colorForEdgeType(r.type)).multiplyScalar(bright);
@@ -1135,7 +1080,10 @@ export async function initSpace(container) {
       const div = document.createElement("div");
       div.className = "lod-glyph-label";
       const nd = idById.get(lm.id);
-      div.textContent = `${nd ? labelTextFor(nd) : lm.id}: ${lm.count} ${t}`;
+      // plain words: "asuramaya wrote 11,048", never the raw edge name
+      const who = (nd ? labelTextFor(nd) : "this object").replace(/^\d+\+/, "");
+      const n = lm.count.toLocaleString();
+      div.textContent = t === "authored_by" ? `${who} wrote ${n}` : `${n} act for ${who}`;
       labelsEl.appendChild(div);
       highDegreeBadgeEntries.push({ id: lm.id, type: t, div });
     }
@@ -1312,8 +1260,8 @@ export async function initSpace(container) {
   const hiddenEdgeTypes = new Set();
   // Focus hides unreachable nodes and edges: an edge whose endpoint is currently invisible
   // (focus-unreachable or type-filtered, same aVisible flag applyDim maintains) is dropped
-  // from the base layer too, not just faded; the bright path overlay (updatePathEdges) draws
-  // the reachable ones on top regardless.
+  // from the base layer too, not just faded; a selected object's own links draw bright on top
+  // (paintSelection).
   function nodeVisible(nd) {
     if (!nd) return false;
     if (hiddenNodeTypes.has(nd.type)) return false;
@@ -1617,8 +1565,8 @@ export async function initSpace(container) {
     scheduleLabelPick();
   }
   function updatePeriodBar() {
-    levelBadge.textContent = pathFocusId ? "in focus" : "whole graph";
-    periodBar.style.display = pathFocusId || !idToNode.length ? "none" : "flex";
+    levelBadge.hidden = true; // the toolbar is Fit, Back and Legend
+    periodBar.style.display = pathFocusId || connViewOpen || !idToNode.length ? "none" : "flex";
     for (const [key, btn] of periodButtons) {
       btn.setAttribute("aria-pressed", String(key === period));
       btn.style.borderColor = key === period ? "var(--accent)" : "";
@@ -1744,12 +1692,11 @@ export async function initSpace(container) {
   // After a view is built and its names are on screen, measure them and, if any sits outside
   // the usable area, zoom out and re-centre until they all fit. The framing above is only an
   // estimate of how wide the names are; this is the check on what is really drawn.
-  function settleFrame(topPx = 70, botPx = 40) {
+  function settleFrame(topPx = 70, botPx = 40, dotMargin = 110) {
     const W = wrap.clientWidth, H = wrap.clientHeight, m = 12;
     for (let pass = 0; pass < 6; pass++) {
       pickLabels();
       positionLabels();
-      positionEgoGroups();
       const base = wrap.getBoundingClientRect();
       let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity;
       for (const d of labelsEl.children) {
@@ -1766,7 +1713,7 @@ export async function initSpace(container) {
         if (!nd || !nodeVisible(nd)) continue;
         _screenV.set(nd.x || 0, nd.y || 0, 0).project(camera);
         const x = (_screenV.x * 0.5 + 0.5) * W, y = (-_screenV.y * 0.5 + 0.5) * H;
-        l = Math.min(l, x - 110); r = Math.max(r, x + 110); t = Math.min(t, y - 28); b = Math.max(b, y + 8);
+        l = Math.min(l, x - dotMargin); r = Math.max(r, x + dotMargin); t = Math.min(t, y - 28); b = Math.max(b, y + 8);
       }
       if (!Number.isFinite(l)) return;
       const fits = l >= m && r <= W - m && t >= topPx - 20 && b <= H - botPx + 20;
@@ -1782,7 +1729,6 @@ export async function initSpace(container) {
       updateFrustum();
       camera.updateMatrixWorld(true);
       rescaleForZoom();
-      positionEgoGroups();
     }
   }
   function fitToNodes(list) {
@@ -1837,7 +1783,7 @@ export async function initSpace(container) {
   fitToNodes(nodes);
   setStatus(`${nodes.length} objects, ${edges.length} edges`);
   updateEmptyOverlay(nodes.length);
-  levelBadge.textContent = "whole graph";
+  levelBadge.hidden = true;
 
   // THE LENS PANEL hash-restore bug, root cause: applyLensStateFromHash only ran once, at
   // the top of this async function, on the assumption that a shared #lens link always means
@@ -1881,7 +1827,6 @@ export async function initSpace(container) {
       ({ nodes, edges, edgeClassByType, projectAggregates, communityAggregates, watermark } =
         fresh);
       nodesById = new Map(nodes.map((nd) => [nd.id, nd]));
-      refreshPathAdjacency();
       applyLensStateFromHash();
       buildProjectFillModel(projectAggregates, edges);
       buildCommunityModel(communityAggregates);
@@ -1945,11 +1890,9 @@ export async function initSpace(container) {
       for (const e of answer.edges) edgeClassByType[e.type] ??= e.edgeClass;
       nodes = Array.from(nodesById.values());
       buildProjectFillModel(projectAggregates, change.edges); // also makes these the live edges
-      refreshPathAdjacency();
       if (selectedId && !nodesById.has(selectedId)) selectedId = null;
       buildScene(nodes, edges);
       if (pathFocusId && !nodesById.has(pathFocusId)) clearFocus();
-      else if (pathFocusId) updatePathEdges();
       else setStatus(`${nodes.length} objects, ${edges.length} edges (live)`);
       scheduleLabelPick();
       updateEmptyOverlay(nodes.length);
@@ -1957,66 +1900,7 @@ export async function initSpace(container) {
     if (liveIds.size || liveRetired.size) scheduleLive(1000);
   }
 
-  // THE READING LAYER, part B: the lens is the tree to source. Upstream (X's outgoing edges,
-  // X.source -> target, Osiris's own from_id->to_id convention) walks by default, until
-  // roots (no depth cap; focusDepth is Infinity now, not a fixed 4); downstream (incoming
-  // edges) is a toggle, off by default (includeDownstream). Structural containment (in_repo,
-  // works_in, ...) never widens the walk itself, per part A; only the "focus is never
-  // empty" one-hop fallback below reaches into it.
-  // buildPathAdjacency/walkPath are pure, DOM-free, module-level functions (below the module
-  // docstring) precisely so an acceptance test (a synthetic 5-hop chain where focus at the
-  // tail lights exactly the chain and nothing else) can exercise the real algorithm directly
-  // via Node, not a string-presence proof.
-  const FOCUS_DEPTH_DEFAULT = Infinity; // "until roots": walkPath/bfsHops stop naturally
-  let focusDepth = FOCUS_DEPTH_DEFAULT;
-  let includeDownstream = false;
-  let outAdjPath, inAdjPath;
-  function refreshPathAdjacency() {
-    ({ outAdj: outAdjPath, inAdj: inAdjPath } = buildPathAdjacency(edges));
-  }
-  refreshPathAdjacency();
-
-  // EGO RELAYOUT: while a focus is on, the reachable set is relaid out locally; focus at
-  // centre, ancestors ranked leftward by hop (roots farthest left), siblings spread within
-  // their own rank; downstream (when toggled) ranked rightward the same way. Spacing is
-  // fixed in screen pixels, converted to world units at the current zoom so the fan-out
-  // reads the same size regardless of viewSize. Temporary: the real stored x/y (the
-  // server's own layout heartbeat) is saved before the first move and restored by
-  // clearFocus or before laying out a new focus, never written back anywhere.
-  const EGO_COL_SPACING_PX = 150;
-  const EGO_ROW_SPACING_PX = 34;
-  // "until roots" with no cap once let a real high-degree object (repo:osiris, degree
-  // 20,560) reach 20,266 nodes in 3.1s and light the whole graph, not a lens any more.
-  // Rank-capped now: the walk still goes to genuine roots for an ordinary object, but never
-  // surfaces more than this many nodes for one direction, so a high-degree focus stays a
-  // legible tree.
-  const MAX_EGO_NODES = 300;
   let egoSaved = null; // Map<id, {x,y}> of positions the active relayout overwrote
-  // THE ONE-HOP FOCUS FIX: measured defect, focus walked PATH_EDGE_TYPES only, so focusing a
-  // real high-degree agent object (degree 402) reached 43 nodes over
-  // succeeded_from/succeeds_seat and nothing else; a reader saw a wall of same-named labels
-  // and never what the agent actually did. focusBasePathReachable is the original
-  // provenance-path walk's own reachable set (upstream/downstream over PATH_EDGE_TYPES,
-  // unchanged); the one-hop-all-types focus is additive on top of it, grouped per (type,
-  // direction) into a paged count node when a bucket exceeds DRILL_PAGE_SIZE, added as real
-  // objects otherwise.
-  let focusBasePathReachable = new Set();
-  let focusHopsUp = new Map(), focusHopsDown = new Map();
-  function bfsHops(adj, startId, depth) {
-    const hops = new Map([[startId, 0]]);
-    let frontier = [startId];
-    for (let d = 1; d <= depth && frontier.length && hops.size < MAX_EGO_NODES; d++) {
-      const next = [];
-      for (const cur of frontier) {
-        for (const t of adj.get(cur) || []) {
-          if (hops.size >= MAX_EGO_NODES) break;
-          if (!hops.has(t)) { hops.set(t, d); next.push(t); }
-        }
-      }
-      frontier = next;
-    }
-    return hops;
-  }
   function restoreEgoLayout() {
     if (!egoSaved) return;
     for (const [id, pos] of egoSaved) {
@@ -2025,133 +1909,7 @@ export async function initSpace(container) {
     }
     egoSaved = null;
   }
-  function applyEgoLayout(focusId, hopsUp, hopsDown, extraSeed) {
-    restoreEgoLayout(); // a fresh focus always starts from the real stored positions
-    const idx = idById;
-    const focusNode = idx.get(focusId);
-    if (!focusNode) return;
-    const cx = focusNode.x || 0, cy = focusNode.y || 0;
-    // using the current (pre-focus) worldPerPx made the ego layout's own scale track
-    // whatever zoom the camera happened to be at; a small reachable set following another
-    // tight focus could spiral the fit down to a near-empty viewSize, where the 48px screen
-    // cap then dominates the whole frame. maxViewSize (the whole graph's own fitted scale,
-    // stable since fitToNodes) gives a reference wpp that never shrinks just because the
-    // camera was already zoomed in.
-    const wpp = maxViewSize / wrap.clientHeight;
-    const colW = EGO_COL_SPACING_PX * wpp, rowH = EGO_ROW_SPACING_PX * wpp;
-    const chainW = CHAIN_SPACING_PX * wpp;
-    egoSaved = new Map();
-    const byRank = new Map(); // signed hop (-left/+right) -> [ids]
-    for (const [id, hop] of hopsUp) {
-      if (id === focusId || hop === 0) continue;
-      (byRank.get(-hop) || (byRank.set(-hop, []), byRank.get(-hop))).push(id);
-    }
-    for (const [id, hop] of hopsDown) {
-      if (id === focusId || hop === 0) continue;
-      (byRank.get(hop) || (byRank.set(hop, []), byRank.get(hop))).push(id);
-    }
-    // SUCCESSION CHAIN COLUMN COMPRESSION: live-verified root cause of "the camera does not
-    // refit to something legible" for a long-lineage agent. A pure single-file succession
-    // run (rank K has exactly one member, connected to rank K-1's own single member by a
-    // succession edge) used to pay the full EGO_COL_SPACING_PX every hop, same as any
-    // unrelated provenance hop. A real 43-generation agent succession chain measured a
-    // 544,433-world-unit span from that alone. Adjacent succession-only ranks now use the
-    // same tight CHAIN_SPACING_PX the one-hop groups use; a branching or mixed-type rank
-    // still gets the normal column width.
-    const successionAdj = new Map(); // id -> Set of ids reachable by one succession edge
-    for (const e of edges) {
-      if (!SUCCESSION_EDGE_TYPES.has(e.type)) continue;
-      (successionAdj.get(e.source) || (successionAdj.set(e.source, new Set()), successionAdj.get(e.source))).add(e.target);
-      (successionAdj.get(e.target) || (successionAdj.set(e.target, new Set()), successionAdj.get(e.target))).add(e.source);
-    }
-    const colX = new Map([[0, cx]]);
-    const chainRankIds = new Set(); // rank members whose column used the tight chain width
-    for (const [side, cmp] of [[-1, (a, b) => b - a], [1, (a, b) => a - b]]) {
-      const ranks = [...byRank.keys()].filter((r) => Math.sign(r) === side).sort(cmp);
-      let x = cx, prevSingle = focusId;
-      for (const r of ranks) {
-        const ids = byRank.get(r);
-        const isChainStep = ids.length === 1 && prevSingle && successionAdj.get(ids[0])?.has(prevSingle);
-        x += side * (isChainStep ? chainW : colW);
-        colX.set(r, x);
-        if (isChainStep) chainRankIds.add(ids[0]);
-        prevSingle = ids.length === 1 ? ids[0] : null;
-      }
-    }
-    const seed = new Map([[focusId, { x: cx, y: cy }]]);
-    for (const [signedHop, ids] of byRank) {
-      const x = colX.get(signedHop);
-      ids.sort(); // deterministic, not otherwise meaningful
-      ids.forEach((id, i) => {
-        const nd = idx.get(id);
-        if (!nd) return;
-        egoSaved.set(id, { x: nd.x, y: nd.y });
-        seed.set(id, { x, y: cy + (i - (ids.length - 1) / 2) * rowH });
-      });
-    }
-    // ONE-HOP FOCUS: real neighbour objects a (type, direction) bucket was small enough to
-    // place directly, seeded radially around the center by buildEgoGroups; merged into the
-    // same seed/relax pass so real edges between them and the path-ranked members still
-    // pull toward each other, not just toward the center. A node already placed by the path
-    // walk keeps its ranked-column seed; the one-hop walk never fights it.
-    // pinned ids (SUCCESSION CHAIN LAYOUT): a chain member's own position is a deliberate,
-    // ordered-by-generation placement, not a physics seed; exempted from repulsion/springs
-    // entirely, or the same O(n^2) spread that unfolds a wide rank into a fan would just as
-    // happily unfold a 50-member chain back into the "40-wide row of labels" this layout
-    // exists to prevent.
-    const fixedIds = new Set([focusId, ...chainRankIds]);
-    if (extraSeed) {
-      for (const [id, p] of extraSeed) {
-        if (seed.has(id)) continue;
-        const nd = idx.get(id);
-        if (!nd) continue;
-        egoSaved.set(id, { x: nd.x, y: nd.y });
-        seed.set(id, p);
-        if (p.pinned) fixedIds.add(id);
-      }
-    }
-    // THE DRILL, item 6: relax the rank layout's own output -- a wide rank (many siblings
-    // at the same hop) used to stack in one straight column, reading as a solid bar/disc
-    // once density-not-discs made every one of them a real point; the physics step spreads
-    // them apart while real edges among the reachable set still pull related nodes toward
-    // each other.
-    const springs = [];
-    for (const e of edges) {
-      if (seed.has(e.source) && seed.has(e.target)) springs.push([e.source, e.target]);
-    }
-    const relaxed = relaxedOrSeed(seed, relaxPositions(seed, springs, fixedIds));
-    for (const [id, p] of relaxed) {
-      if (id === focusId) continue;
-      const nd = idx.get(id);
-      if (nd) { nd.x = p.x; nd.y = p.y; }
-    }
-  }
 
-  // THE ONE-HOP FOCUS: focus = the clicked object plus its one-hop focus over all link
-  // types, both directions; container-class neighbours appear as one anchor each. Groups
-  // every real one-hop neighbour by (edge type, direction relative to id); a container-scale
-  // neighbour (isContainerFocus of its own) gets pulled out separately, one anchor each,
-  // never grouped into a bucket.
-  function oneHopByTypeDirection(id) {
-    const byKey = new Map(); // "type|direction" -> Map<id, nd>
-    const containerNeighbors = new Map(); // id -> nd
-    for (const e of edges) {
-      let otherId, direction;
-      if (e.source === id && e.target !== id) { otherId = e.target; direction = "out"; }
-      else if (e.target === id && e.source !== id) { otherId = e.source; direction = "in"; }
-      else continue;
-      const nd = idById.get(otherId);
-      if (!nd) continue;
-      if (isContainerFocus(otherId)) { containerNeighbors.set(otherId, nd); continue; }
-      const key = `${e.type}|${direction}`;
-      let m = byKey.get(key);
-      if (!m) { m = new Map(); byKey.set(key, m); }
-      m.set(otherId, nd);
-    }
-    const groups = new Map();
-    for (const [key, m] of byKey) groups.set(key, [...m.values()]);
-    return { groups, containerNeighbors: [...containerNeighbors.values()] };
-  }
 
   // SUCCESSION CHAIN LAYOUT: a succession chain renders as a chain (ordered by generation,
   // spaced by pixels), never overlapping. Live-verified without this: focusing a real
@@ -2161,350 +1919,8 @@ export async function initSpace(container) {
   // (BFS outward from the focus over only that edge type, among this bucket's own members)
   // instead of a radial fan; distance from focus doubles as generation.
   const SUCCESSION_EDGE_TYPES = new Set(["succeeded_from", "succeeds_seat"]);
-  function orderSuccessionChain(focusId, members, edgeType) {
-    const memberIds = new Set(members.map((m) => m.id));
-    const universe = new Set([focusId, ...memberIds]);
-    const adj = new Map();
-    for (const e of edges) {
-      if (e.type !== edgeType) continue;
-      if (!universe.has(e.source) || !universe.has(e.target)) continue;
-      (adj.get(e.source) || (adj.set(e.source, []), adj.get(e.source))).push(e.target);
-      (adj.get(e.target) || (adj.set(e.target, []), adj.get(e.target))).push(e.source);
-    }
-    const dist = new Map([[focusId, 0]]);
-    const queue = [focusId];
-    for (let qi = 0; qi < queue.length; qi++) {
-      const cur = queue[qi];
-      for (const n of adj.get(cur) || []) {
-        if (dist.has(n)) continue;
-        dist.set(n, dist.get(cur) + 1);
-        queue.push(n);
-      }
-    }
-    // members the chain walk never reached (a disconnected outlier within the same edge
-    // type/direction bucket) still need a slot; appended past the real chain, sorted by
-    // degree so at least the ordering stays deterministic.
-    const ordered = members.filter((m) => dist.has(m.id))
-      .sort((a, b) => dist.get(a.id) - dist.get(b.id));
-    const unreached = members.filter((m) => !dist.has(m.id))
-      .sort((a, b) => (b.degree || 0) - (a.degree || 0) || (a.id < b.id ? -1 : 1));
-    return [...ordered, ...unreached].map((nd) => ({ nd, generation: dist.get(nd.id) ?? null }));
-  }
 
-  let egoGroupFocusId = null; // which focus these groups belong to
-  let egoGroupExpandedKey = null; // "type|direction" currently paged open, or null
-  let egoGroupPageCount = 1;
-  let egoGroupEntries = []; // [{key, kind:'group'|'more', type, direction, count, x, y, div}]
-  let egoContainerAnchorEntries = []; // [{id, label, x, y, div}]
-  function disposeEgoGroupDivs() {
-    for (const e of egoGroupEntries) e.div.remove();
-    egoGroupEntries = [];
-  }
-  function disposeEgoContainerAnchors() {
-    for (const e of egoContainerAnchorEntries) e.div.remove();
-    egoContainerAnchorEntries = [];
-  }
-  function clearEgoGroupState() {
-    disposeEgoGroupDivs();
-    disposeEgoContainerAnchors();
-    egoGroupFocusId = null;
-    egoGroupExpandedKey = null;
-    egoGroupPageCount = 1;
-  }
-  function buildEgoGroupDivs() {
-    for (const entry of egoGroupEntries) {
-      const div = document.createElement("div");
-      div.className = "lod-glyph-label ego-drill-label";
-      div.style.cursor = "pointer";
-      div.textContent = entry.kind === "more"
-        ? `more, ${groupLabel(entry.type, entry.direction, entry.count)}`
-        : groupLabel(entry.type, entry.direction, entry.count);
-      div.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        if (entry.kind === "more") { egoGroupPageCount++; } else { egoGroupExpandedKey = entry.key; egoGroupPageCount = 1; }
-        renderFocusEgoGroups(pathFocusId, focusHopsUp, focusHopsDown);
-      });
-      labelsEl.appendChild(div);
-      entry.div = div;
-    }
-  }
-  function buildEgoContainerAnchorDivs() {
-    for (const entry of egoContainerAnchorEntries) {
-      const div = document.createElement("div");
-      div.className = "lod-glyph-label ego-drill-label";
-      div.style.cursor = "pointer";
-      div.textContent = entry.label || entry.id.slice(0, 8);
-      div.addEventListener("click", (ev) => { ev.stopPropagation(); focusObject(entry.id); });
-      labelsEl.appendChild(div);
-      entry.div = div;
-    }
-  }
-  function positionEgoGroups() {
-    for (const entry of egoGroupEntries) {
-      if (!entry.div) continue;
-      _screenV.set(entry.x, entry.y, 0).project(camera);
-      entry.div.style.left = `${(_screenV.x * 0.5 + 0.5) * wrap.clientWidth}px`;
-      entry.div.style.top = `${(-_screenV.y * 0.5 + 0.5) * wrap.clientHeight}px`;
-    }
-    for (const entry of egoContainerAnchorEntries) {
-      if (!entry.div) continue;
-      _screenV.set(entry.x, entry.y, 0).project(camera);
-      entry.div.style.left = `${(_screenV.x * 0.5 + 0.5) * wrap.clientWidth}px`;
-      entry.div.style.top = `${(-_screenV.y * 0.5 + 0.5) * wrap.clientHeight}px`;
-    }
-  }
-  // computes this focus's own one-hop groups/anchors and returns the real member ids to
-  // seed into applyEgoLayout's own relax pass; small buckets (<= DRILL_PAGE_SIZE, and
-  // budget-permitting) place directly; a bucket over the page size (or one that would blow
-  // the MAX_EGO_NODES budget) becomes a paged count node instead, same mechanic THE DRILL's
-  // own container buckets use.
-  const CHAIN_SPACING_PX = 22; // tighter than EGO_ROW_SPACING_PX (34): lineage siblings, not the ranked tree
-  function buildEgoGroups(id, center) {
-    disposeEgoGroupDivs();
-    disposeEgoContainerAnchors();
-    const { groups, containerNeighbors } = oneHopByTypeDirection(id);
-    const cx = center.x || 0, cy = center.y || 0;
-    const wpp = maxViewSize / wrap.clientHeight;
-    const ringR = EGO_COL_SPACING_PX * wpp * 1.6;
-    const chainStep = CHAIN_SPACING_PX * wpp;
-    const extraSeed = new Map(); // id -> {x,y,pinned?}
-    const keys = [...groups.keys()].sort();
-    const slotCount = keys.length + containerNeighbors.length;
-    const angleStep = slotCount ? (2 * Math.PI / slotCount) : 0;
-    let slot = 0;
-    for (const key of keys) {
-      // THE NO-OP EXPANSION FIX: oneHopByTypeDirection walks all edges touching id,
-      // including ones the original PATH_EDGE_TYPES walk already reached (a real Thread's
-      // own "possible_upstream|out" one-hop bucket can be entirely a subset of
-      // focusBasePathReachable); offering, and letting a reader page open, a group that
-      // adds zero new nodes to the reachable set is a dead click. Filter to members not
-      // already reachable; a group left with none is never offered at all.
-      const members = groups.get(key).filter((nd) => !focusBasePathReachable.has(nd.id));
-      if (members.length === 0) continue;
-      const [type, direction] = key.split("|");
-      const angle = slot * angleStep; slot++;
-      const tx = cx + Math.cos(angle) * ringR, ty = cy + Math.sin(angle) * ringR;
-      const isChain = SUCCESSION_EDGE_TYPES.has(type);
-      const dirX = Math.cos(angle), dirY = Math.sin(angle);
-      const budgetLeft = MAX_EGO_NODES - focusBasePathReachable.size - extraSeed.size;
-      if (key === egoGroupExpandedKey) {
-        const ranked = isChain
-          ? orderSuccessionChain(id, members, type).map((c) => c.nd)
-          : members.slice().sort((a, b) => (b.degree || 0) - (a.degree || 0) || (a.id < b.id ? -1 : 1));
-        const take = Math.min(ranked.length, DRILL_PAGE_SIZE * egoGroupPageCount, Math.max(0, budgetLeft));
-        for (let k = 0; k < take; k++) {
-          const nd = ranked[k];
-          if (isChain) {
-            const d = ringR + (k + 1) * chainStep;
-            extraSeed.set(nd.id, { x: cx + dirX * d, y: cy + dirY * d, pinned: true });
-          } else {
-            // THE PHYSICS DIVERGENCE FIX: a page angle step of 0.08 rad wraps past a full
-            // 2*PI revolution once `take` (DRILL_PAGE_SIZE * egoGroupPageCount, unbounded by
-            // repeated "more" clicks) exceeds ~79, at a constant radius that puts two
-            // genuinely different members at the exact same seed (x,y). A small per-index
-            // radius growth (a spiral, not a circle) makes that structurally impossible
-            // regardless of how many pages are open.
-            const a2 = angle + (k - (take - 1) / 2) * 0.08;
-            const r2 = ringR * 1.3 + k * 2;
-            extraSeed.set(nd.id, { x: cx + Math.cos(a2) * r2, y: cy + Math.sin(a2) * r2, fan: angle });
-          }
-        }
-        if (ranked.length > take) {
-          egoGroupEntries.push({ key: `more:${key}`, kind: "more", type, direction, count: ranked.length - take, x: tx, y: ty, div: null });
-        }
-        continue;
-      }
-      const folded = GUESSED_EDGE_TYPES.has(type);
-      if (!folded && members.length <= DRILL_PAGE_SIZE && members.length <= budgetLeft) {
-        if (isChain) {
-          const chain = orderSuccessionChain(id, members, type);
-          chain.forEach(({ nd }, i) => {
-            const d = ringR + (i + 1) * chainStep;
-            extraSeed.set(nd.id, { x: cx + dirX * d, y: cy + dirY * d, pinned: true });
-          });
-        } else {
-          members.forEach((nd, i) => {
-            const a2 = angle + (i - (members.length - 1) / 2) * 0.1;
-            const r2 = ringR + i * 2; // same spiral defence as the expanded-page branch
-            extraSeed.set(nd.id, { x: cx + Math.cos(a2) * r2, y: cy + Math.sin(a2) * r2 });
-          });
-        }
-        continue;
-      }
-      egoGroupEntries.push({ key, kind: "group", type, direction, count: members.length, x: tx, y: ty, div: null });
-    }
-    containerNeighbors.forEach((nd, i) => {
-      const angle = (keys.length + i) * angleStep;
-      const tx = cx + Math.cos(angle) * ringR, ty = cy + Math.sin(angle) * ringR;
-      egoContainerAnchorEntries.push({ id: nd.id, label: nd.label, x: tx, y: ty, div: null });
-    });
-    buildEgoGroupDivs();
-    buildEgoContainerAnchorDivs();
-    return extraSeed;
-  }
-  // the shared render path for both the initial focus and any group/"more" click after it;
-  // never resets egoGroupExpandedKey/egoGroupPageCount itself (the caller, focusObject or a
-  // click handler, decides that), the exact bug an earlier clearDrillState hit if this had
-  // reset unconditionally instead.
-  const EGO_GROUP_MIN_RING = 160; // world units; the closest fit is 400 across
-  function renderFocusEgoGroups(id, hopsUp, hopsDown) {
-    const center = idById.get(id);
-    if (!center) return;
-    const extraSeed = buildEgoGroups(id, center);
-    pathReachable = new Set([...focusBasePathReachable, ...extraSeed.keys()]);
-    // THE STALE TABLE FIX: onFocus (console.js's own onSpaceFocus, wired through to
-    // renderEntityExplorerStage/hydrateFocusReachable) used to fire only from focusObject's
-    // own initial call; a group/"more" click re-renders through this shared path directly,
-    // never notifying the table that pathReachable just grew, so it stayed at the original
-    // row count after an expansion. Every call here re-notifies, same id or not.
-    if (onFocus) onFocus(id);
-    applyEgoLayout(id, hopsUp, hopsDown, extraSeed);
-    const reachOf = (skip) => {
-      let r = 0;
-      for (const rid of pathReachable) {
-        const nd = idById.get(rid);
-        if (nd && !skip.has(rid)) r = Math.max(r, Math.hypot(nd.x - center.x, nd.y - center.y));
-      }
-      return r;
-    };
-    // An opened group sits beside the declared path as an even disc in its own direction. Every
-    // member shares one link to the focus, so left to the springs they pile up on it.
-    const fan = [...extraSeed].filter(([, p]) => p.fan != null);
-    const reach = reachOf(new Set(fan.map(([fid]) => fid)));
-    let beyondFan = 0;
-    if (fan.length) {
-      const gap = Math.max(36, reach * 0.12), discR = gap * 0.6 * Math.sqrt(fan.length);
-      const dist = Math.max(reach, EGO_GROUP_MIN_RING) + discR + gap;
-      beyondFan = dist + discR + gap;
-      fan.forEach(([fid, p], k) => {
-        const nd = idById.get(fid);
-        const r = gap * 0.6 * Math.sqrt(k + 0.5), a = k * 2.39996; // sunflower spacing
-        nd.x = center.x + Math.cos(p.fan) * dist + Math.cos(a) * r;
-        nd.y = center.y + Math.sin(p.fan) * dist + Math.sin(a) * r;
-      });
-    }
-    syncMovedInstancePositions(egoSaved ? new Set(egoSaved.keys()) : null);
-    // zoom-to-fit: frame the camera around exactly the reachable set's own (now relaid-out)
-    // bounding box -- every focus (and every group expand within it) refits, per mail
-    // 11272 item 2 ("the operator reports it does not").
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const rid of pathReachable) {
-      const nd = idById.get(rid);
-      if (!nd || nd.x == null || nd.y == null) continue;
-      minX = Math.min(minX, nd.x); maxX = Math.max(maxX, nd.x);
-      minY = Math.min(minY, nd.y); maxY = Math.max(maxY, nd.y);
-    }
-    // The folded counts are placed before the members are arranged, at whole-graph distance,
-    // which left the members a speck between them. Draw them in to just outside the members,
-    // then frame both: a count framed out of view cannot be opened.
-    for (const g of [...egoGroupEntries, ...egoContainerAnchorEntries]) {
-      const dx = g.x - center.x, dy = g.y - center.y;
-      const ring = g.kind === "more" && beyondFan ? beyondFan : Math.max(reach * 1.25, EGO_GROUP_MIN_RING);
-      const pull = Math.min(1, ring / (Math.hypot(dx, dy) || 1));
-      g.x = center.x + dx * pull; g.y = center.y + dy * pull;
-    }
-    for (const g of [...egoGroupEntries, ...egoContainerAnchorEntries]) {
-      minX = Math.min(minX, g.x); maxX = Math.max(maxX, g.x);
-      minY = Math.min(minY, g.y); maxY = Math.max(maxY, g.y);
-    }
-    if (Number.isFinite(minX)) frameBox(minX, maxX, minY, maxY, { labelPx: 240, topPx: 70, botPx: 40 });
-    applyDim();
-    buildEdgeLines(idToNode, edges); // review flaw #1: base layer must hide too, see clearFocus
-    updatePathEdges();
-    buildProjectAnchors(id);
-    positionEgoGroups();
-    settleFrame();
-    rememberOpenGroup();
-    setStatus(`focused: ${pathReachable.size} reachable` +
-      (includeDownstream ? " (upstream+downstream)" : " (upstream)") +
-      (pathReachable.size >= MAX_EGO_NODES ? `, stopped at the ${MAX_EGO_NODES} limit` : ""));
-    scheduleLabelPick();
-    markDirty();
-  }
 
-  // THE DRILL: physics on the visible set only, a small force step (repulsion + springs, a
-  // few hundred iterations, seeded) over the expanded nodes, nothing else moves. `seed` is a
-  // Map<id,{x,y}> of starting positions (the rank layout's own output, or a simple radial
-  // scatter for the drill); a good seed matters far more than iteration count for this to
-  // converge quickly and legibly; `edges` is a list of [aId, bId] pairs to spring together
-  // (real reachable-set edges for an ego tree, synthetic center-to-child pairs for a drill's
-  // star topology). `fixedId` (usually the focus/center) never moves. O(n^2) repulsion is
-  // fine at this scale: the whole point of THE DRILL and the ego cap is that n never exceeds
-  // MAX_EGO_NODES.
-  const EGO_FORCE_ITERATIONS = 180;
-  const EGO_REPULSION = 3200;
-  const EGO_SPRING = 0.02;
-  // THE PHYSICS DIVERGENCE FIX: live-verified, focusing a real 223-degree Thread (177
-  // reachable, 154 Message) or 125-degree Decision (213 reachable, 211 Message) left
-  // camera.position at 3.6e83 / -1.0e85, canvas black. Root cause: buildEgoGroups' own
-  // small-bucket seeding fans members by angle alone at a constant radius (`a2 = angle + i *
-  // step`); once a bucket's own member count pushes the total angular spread past 2*PI (154
-  // members * a 0.1 rad step ~= 15.4 rad, 2.4 full turns), cos/sin periodicity puts
-  // genuinely different members at the exact same (x,y). The old `d2 = max(d2, 1)` clamp
-  // bounds any one pair's force, but dozens of exactly-coincident pairs at one point still
-  // sum to an enormous single-iteration displacement, and 180 iterations of that compounds
-  // into non-finite territory. Three independent guards, not just one, since seeding is only
-  // one of several places a coincidence or a runaway sum could originate: a real
-  // minimum-separation floor (not 1 world unit, big enough that even a full pile-up sums to
-  // a bounded force), a hard per-iteration displacement cap (so a raw force spike can never
-  // move a point further than a fraction of the graph's own real scale in one step
-  // regardless of how many neighbours pile onto it), and a finite-position assertion at the
-  // caller (renderFocusEgoGroups/renderContainerDrill) with a fallback to the pre-relax
-  // seed.
-  const EGO_MIN_SEP2 = 400; // d2 floor: max single-pair force EGO_REPULSION/400 = 8
-  const EGO_MAX_DISPLACEMENT = 400; // per node, per iteration, in world units
-  function relaxPositions(seed, springs, fixedId) {
-    const ids = [...seed.keys()];
-    if (ids.length < 2) return seed;
-    const pos = new Map(ids.map((id) => [id, { x: seed.get(id).x, y: seed.get(id).y }]));
-    for (let iter = 0; iter < EGO_FORCE_ITERATIONS; iter++) {
-      const force = new Map(ids.map((id) => [id, { x: 0, y: 0 }]));
-      for (let i = 0; i < ids.length; i++) {
-        const a = pos.get(ids[i]);
-        for (let j = i + 1; j < ids.length; j++) {
-          const b = pos.get(ids[j]);
-          let dx = a.x - b.x, dy = a.y - b.y;
-          let d2 = dx * dx + dy * dy;
-          if (d2 < EGO_MIN_SEP2) d2 = EGO_MIN_SEP2;
-          const d = Math.sqrt(d2);
-          const f = EGO_REPULSION / d2;
-          const fx = (dx / d) * f, fy = (dy / d) * f;
-          const fa = force.get(ids[i]), fb = force.get(ids[j]);
-          fa.x += fx; fa.y += fy;
-          fb.x -= fx; fb.y -= fy;
-        }
-      }
-      for (const [aId, bId] of springs) {
-        const a = pos.get(aId), b = pos.get(bId);
-        if (!a || !b) continue;
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const fa = force.get(aId), fb = force.get(bId);
-        if (fa) { fa.x += dx * EGO_SPRING; fa.y += dy * EGO_SPRING; }
-        if (fb) { fb.x -= dx * EGO_SPRING; fb.y -= dy * EGO_SPRING; }
-      }
-      for (const id of ids) {
-        if (id === fixedId || (fixedId instanceof Set && fixedId.has(id))) continue;
-        const p = pos.get(id), f = force.get(id);
-        const mag = Math.hypot(f.x, f.y);
-        if (mag > EGO_MAX_DISPLACEMENT) {
-          const scale = EGO_MAX_DISPLACEMENT / mag;
-          f.x *= scale; f.y *= scale;
-        }
-        p.x += f.x; p.y += f.y;
-      }
-    }
-    return pos;
-  }
-  // last-resort safety net: a non-finite position anywhere in the relaxed set means the
-  // physics genuinely diverged (a real bug, not something to paper over silently); the
-  // caller falls back to the pre-relax seed rather than feeding NaN/Infinity into the camera
-  // fit, which is what actually produced the black-canvas symptom.
-  function relaxedOrSeed(seed, relaxed) {
-    for (const p of relaxed.values()) {
-      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return seed;
-    }
-    return relaxed;
-  }
 
   // pushes the (few) moved nodes' new positions into the GPU buffers directly; never a full
   // buildScene rebuild, so this stays well inside the 100ms budget below regardless of total
@@ -2526,197 +1942,7 @@ export async function initSpace(container) {
     if (touched) { mesh.instanceMatrix.needsUpdate = true; pickMesh.instanceMatrix.needsUpdate = true; }
   }
 
-  // ---- THE DRILL ----------------------------------------------------------------------
-  // A container is any object whose own structural (containment/membership) degree exceeds
-  // MAX_EGO_NODES: a project, an agent with a huge working set, any high-degree object the
-  // ordinary ego walk could never show in full. The server's own `container` value in
-  // link_type_class is normalized into "structural" at decode time (fetchStreamSnapshot's
-  // own edgeClassByType), the exact set every other container-shaped check in this file
-  // already uses. Focusing a container is a drill, not the ordinary ego tree: the center
-  // plus one count node per member type, sorted by count, real members hidden until a
-  // reader clicks a type open. Acceptance: focusing repo:osiris opens under 30 nodes,
-  // confirmed live.
-  function containerMembersByType(id) {
-    const byType = new Map(); // type -> nd[]
-    for (const e of edges) {
-      if (!isStructuralLike(e.edgeClass)) continue;
-      const other = e.source === id ? e.target : e.target === id ? e.source : null;
-      if (other == null) continue;
-      const nd = idById.get(other);
-      if (!nd) continue;
-      (byType.get(nd.type) || (byType.set(nd.type, []), byType.get(nd.type))).push(nd);
-    }
-    return byType;
-  }
-  // THE MEMBERSHIP-CLASS FIX: a high structural degree alone is not a container; since
-  // spawned_by went structural, a busy Agent seat's own structural degree can exceed
-  // MAX_EGO_NODES the same way a real project's membership degree does, and the drill
-  // wrongly ate the whole focus (three count stubs, "0 shown", none of the agent's own
-  // succession/messages visible). Only genuine membership-container types ever take the
-  // drill; everything else, however high its structural degree, goes through the ordinary
-  // one-hop ego groups (which already page a huge bucket).
-  const CONTAINER_FOCUS_TYPES = new Set(["SoftwareProject", "Seat"]);
-  function isContainerFocus(id) {
-    const nd = idById.get(id);
-    if (!nd || !CONTAINER_FOCUS_TYPES.has(nd.type)) return false;
-    let n = 0;
-    for (const e of edges) {
-      if (!isStructuralLike(e.edgeClass)) continue;
-      if (e.source === id || e.target === id) { n++; if (n > MAX_EGO_NODES) return true; }
-    }
-    return false;
-  }
 
-  let drillContainerId = null;
-  let drillMembersByType = null;
-  let drillExpandedType = null; // the one type currently paged open, or null
-  let drillPageCount = 1; // pages of DRILL_PAGE_SIZE shown for drillExpandedType
-  const DRILL_PAGE_SIZE = 50;
-  let drillNodeEntries = []; // [{key, kind:'type'|'more', type, count, x, y, div}]
-  function disposeDrillDivs() {
-    for (const e of drillNodeEntries) e.div.remove();
-    drillNodeEntries = [];
-  }
-  function clearDrillState() {
-    disposeDrillDivs();
-    drillContainerId = null;
-    drillMembersByType = null;
-    drillExpandedType = null;
-    drillPageCount = 1;
-  }
-  function buildDrillDivs() {
-    for (const entry of drillNodeEntries) {
-      const div = document.createElement("div");
-      div.className = "lod-glyph-label ego-drill-label";
-      div.style.cursor = "pointer";
-      div.textContent = entry.kind === "more"
-        ? `+${entry.count} more ${entry.type}`
-        : `${entry.type} ${entry.count}`;
-      div.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        if (entry.kind === "more") { drillPageCount++; } else { drillExpandedType = entry.type; drillPageCount = 1; }
-        renderContainerDrill(drillContainerId, { skipStackPush: true });
-      });
-      labelsEl.appendChild(div);
-      entry.div = div;
-    }
-  }
-  function positionDrillDivs() {
-    for (const entry of drillNodeEntries) {
-      if (!entry.div) continue;
-      _screenV.set(entry.x, entry.y, 0).project(camera);
-      entry.div.style.left = `${(_screenV.x * 0.5 + 0.5) * wrap.clientWidth}px`;
-      entry.div.style.top = `${(-_screenV.y * 0.5 + 0.5) * wrap.clientHeight}px`;
-    }
-  }
-  // "top 50 by degree then recency" -- recency isn't on the wire (fetchStreamSnapshot's own
-  // node shape carries no timestamp), so degree desc with a stable id tiebreak stands in
-  // until a real recency field exists to sort by; noted rather than faked.
-  async function renderContainerDrill(id, opts) {
-    const t0 = performance.now();
-    const options = opts || {};
-    const restored = egoSaved ? new Set(egoSaved.keys()) : null;
-    restoreEgoLayout();
-    if (restored) syncMovedInstancePositions(restored);
-    disposeProjectAnchors(); // a drill replaces the normal focus view entirely
-    clearEgoGroupState(); // including the previous focus's folded counts
-    // THE DRILL EXPANSION FIX: clearDrillState() used to run unconditionally on every call
-    // here, wiping drillExpandedType/drillPageCount the same turn a type/"more" click had
-    // just set them (buildDrillDivs' own click handler sets one then calls straight back
-    // into this function); expanding a type or paging "more" always looked like nothing
-    // happened, because the state that was supposed to drive the new render was destroyed
-    // before this function ever read it. Only reset the expand state when the container
-    // itself is actually changing; a same-container re-render (the expand/page click's own
-    // path) just needs its stale divs disposed, not its just-set intent wiped.
-    if (drillContainerId !== id) clearDrillState();
-    else disposeDrillDivs();
-    if (options.open) { drillExpandedType = options.open.type; drillPageCount = options.open.typePages; }
-    selectedId = id;
-    pathFocusId = id;
-    drillContainerId = id;
-    drillMembersByType = containerMembersByType(id);
-    if (!options.skipStackPush) pushFocusStack(id);
-
-    const center = idById.get(id);
-    const cx = center.x || 0, cy = center.y || 0;
-    const wpp = maxViewSize / wrap.clientHeight;
-    const ringR = EGO_COL_SPACING_PX * wpp;
-
-    pathReachable = new Set([id]);
-    egoSaved = new Map();
-    const seed = new Map([[id, { x: cx, y: cy }]]);
-    const springs = [];
-    const typeEntries = [...drillMembersByType.entries()].sort((a, b) => b[1].length - a[1].length);
-    const angleStep = typeEntries.length ? (2 * Math.PI / typeEntries.length) : 0;
-
-    typeEntries.forEach(([type, members], i) => {
-      const angle = i * angleStep;
-      const tx = cx + Math.cos(angle) * ringR, ty = cy + Math.sin(angle) * ringR;
-      if (type === drillExpandedType) {
-        const ranked = members.slice().sort((a, b) =>
-          (b.degree || 0) - (a.degree || 0) || (a.id < b.id ? -1 : 1));
-        const budget = MAX_EGO_NODES - pathReachable.size;
-        const take = Math.min(ranked.length, DRILL_PAGE_SIZE * drillPageCount, Math.max(0, budget));
-        for (let k = 0; k < take; k++) {
-          const nd = ranked[k];
-          pathReachable.add(nd.id);
-          egoSaved.set(nd.id, { x: nd.x, y: nd.y });
-          const a2 = angle + (k - (take - 1) / 2) * 0.12;
-          seed.set(nd.id, { x: cx + Math.cos(a2) * ringR * 1.8, y: cy + Math.sin(a2) * ringR * 1.8 });
-          springs.push([id, nd.id]);
-        }
-        if (ranked.length > take) {
-          const key = `more:${type}`;
-          seed.set(key, { x: tx, y: ty });
-          springs.push([id, key]);
-          drillNodeEntries.push({ key, kind: "more", type, count: ranked.length - take, x: tx, y: ty, div: null });
-        }
-      } else {
-        const key = `type:${type}`;
-        seed.set(key, { x: tx, y: ty });
-        springs.push([id, key]);
-        drillNodeEntries.push({ key, kind: "type", type, count: members.length, x: tx, y: ty, div: null });
-      }
-    });
-
-    const relaxed = relaxedOrSeed(seed, relaxPositions(seed, springs, id));
-    for (const [key, p] of relaxed) {
-      if (key === id) continue;
-      const nd = idById.get(key);
-      if (nd) { nd.x = p.x; nd.y = p.y; continue; }
-      const entry = drillNodeEntries.find((e) => e.key === key);
-      if (entry) { entry.x = p.x; entry.y = p.y; }
-    }
-    syncMovedInstancePositions(new Set(egoSaved.keys()));
-    buildDrillDivs();
-    rememberOpenGroup();
-    if (onFocus) onFocus(id); // after the members are known: the table and counts read them
-
-    let minX = cx, maxX = cx, minY = cy, maxY = cy;
-    for (const rid of pathReachable) {
-      const nd = idById.get(rid);
-      if (!nd) continue;
-      minX = Math.min(minX, nd.x); maxX = Math.max(maxX, nd.x);
-      minY = Math.min(minY, nd.y); maxY = Math.max(maxY, nd.y);
-    }
-    for (const e of drillNodeEntries) {
-      minX = Math.min(minX, e.x); maxX = Math.max(maxX, e.x);
-      minY = Math.min(minY, e.y); maxY = Math.max(maxY, e.y);
-    }
-    frameBox(minX, maxX, minY, maxY, { labelPx: 240, topPx: 70, botPx: 40 });
-
-    applyDim();
-    buildEdgeLines(idToNode, edges);
-    updatePathEdges();
-    setStatus(`container: ${drillMembersByType.size} member types, ` +
-      `${pathReachable.size - 1} shown`);
-    settleFrame();
-    scheduleLabelPick();
-    markDirty();
-    if (window.__spaceDebugTiming) console.debug("renderContainerDrill sync ms:", performance.now() - t0);
-    paintSelection();
-    await showPanel(id);
-  }
 
   // THE STORYLINE: every lineage gets a lane, since lineages are time. Focusing an Agent
   // lays its own succession chain (succeeded_from/succeeds_seat, both directions from the
@@ -2737,10 +1963,9 @@ export async function initSpace(container) {
   }
   const MAX_STORYLINE_NODES = 4000;
   const STORYLINE_LINE_TYPES = new Set(["succeeded_from", "succeeds_seat", "spawned_by"]);
-  const STORYLINE_AXIS_WIDTH_PX = 3600;
   const STORYLINE_ROW_OFFSET_PX = 90;
   const STORYLINE_SUBROW_STEP_PX = 26;
-  const STORYLINE_AXIS_TICK_COUNT = 6;
+  const STORYLINE_AXIS_LABEL_PX = 96; // room one date label needs along the axis
   // THE SPAWN ROW: a real burst-spawned parent (50 sub-agents minted within the same short
   // window) collapsed onto a handful of rows once the old tier count wrapped modulo a fixed
   // cap (5); two siblings 10 apart in spawn order landed on the exact same (dir, tier), and
@@ -2785,7 +2010,7 @@ export async function initSpace(container) {
   // one pass each for branches (spawned_by INTO a chain member, from a non-chain-member --
   // a fork off that body) and ticks (recorded_by INTO a chain member or a sub-agent) --
   // first-writer-wins on a rare double attribution, same convention as the rest of this
-  // file's grouping passes (oneHopByTypeDirection et al).
+  // file's grouping passes.
   function buildStorylineBranchesAndTicks(chainIds) {
     const subAgentOf = new Map(); // subAgentId -> parent chain-member id
     for (const e of edges) {
@@ -2818,9 +2043,8 @@ export async function initSpace(container) {
     storylineTickOf = new Map();
     storylineMaxSubrowOffsetPx = 0;
   }
-  // a dedicated straight-line overlay -- NOT updatePathEdges (its own cross-project bow/
-  // bundle logic answers a different question, "how far apart are two projects", which
-  // means nothing on a time axis where every body sits in the same single view).
+  // a dedicated straight-line overlay: on a time axis every body sits in the same single
+  // view, so there is nothing to bend or bundle.
   function buildStorylineLines() {
     if (storylineLines) {
       scene.remove(storylineLines);
@@ -2862,18 +2086,28 @@ export async function initSpace(container) {
   // whatever time window the camera's own current frustum actually covers -- a reader
   // zoomed into one decade of a long chain sees date labels for that decade, not the
   // whole span. Cheap to fully rebuild: STORYLINE_AXIS_TICK_COUNT+1 divs, never more.
+  // "12 Sep"; the year joins when the window is long, the time when it is short
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function axisDate(t, spanSeconds) {
+    const d = new Date(t * 1000);
+    const day = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+    if (spanSeconds > 300 * 86400) return `${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+    if (spanSeconds < 2 * 86400) return `${day} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    return day;
+  }
   function buildStorylineAxis(fromT, toT) {
     disposeStorylineAxis();
     if (!Number.isFinite(fromT) || !Number.isFinite(toT) || toT <= fromT) return;
     const wpp = maxViewSize / wrap.clientHeight;
     const axisY = -((storylineMaxSubrowOffsetPx + 40) * wpp);
-    for (let i = 0; i <= STORYLINE_AXIS_TICK_COUNT; i++) {
-      const frac = i / STORYLINE_AXIS_TICK_COUNT;
-      const t = fromT + frac * (toT - fromT);
-      const x = ((t - storylineMinT) / (storylineMaxT - storylineMinT || 1)) * storylineAxisWidthWorld;
+    // as many dates as fit without touching: one per STORYLINE_AXIS_LABEL_PX of screen width
+    const count = Math.max(2, Math.min(8, Math.floor(wrap.clientWidth / STORYLINE_AXIS_LABEL_PX)));
+    for (let i = 0; i < count; i++) {
+      const t = fromT + (i / (count - 1)) * (toT - fromT);
+      const x = ((t - storylineW0) / (storylineW1 - storylineW0 || 1)) * storylineAxisWidthWorld;
       const div = document.createElement("div");
       div.className = "lod-glyph-label storyline-axis-label";
-      div.textContent = new Date(t * 1000).toISOString().slice(0, 10);
+      div.textContent = axisDate(t, toT - fromT);
       labelsEl.appendChild(div);
       storylineAxisEntries.push({ t, x, y: axisY, div });
     }
@@ -2890,11 +2124,36 @@ export async function initSpace(container) {
     const halfW = (camera.right - camera.left) / 2;
     const visLeft = camera.position.x - halfW, visRight = camera.position.x + halfW;
     const clamp = (v) => Math.max(0, Math.min(storylineAxisWidthWorld, v));
-    const fromT = storylineMinT +
-      (clamp(visLeft) / (storylineAxisWidthWorld || 1)) * (storylineMaxT - storylineMinT);
-    const toT = storylineMinT +
-      (clamp(visRight) / (storylineAxisWidthWorld || 1)) * (storylineMaxT - storylineMinT);
-    buildStorylineAxis(fromT, toT);
+    const at = (x) => storylineW0 + (clamp(x) / (storylineAxisWidthWorld || 1)) * (storylineW1 - storylineW0);
+    buildStorylineAxis(at(visLeft), at(visRight));
+  }
+  // places every body of the timeline along the axis for the time window now shown
+  function placeStorylineX() {
+    const span = storylineW1 - storylineW0 || 1;
+    const xOf = (t) => ((t - storylineW0) / span) * storylineAxisWidthWorld;
+    for (const rid of pathReachable) {
+      const nd = idById.get(rid);
+      if (nd) nd.x = xOf(nd.createdAt || storylineMinT);
+    }
+  }
+  // the wheel zooms along time: the stretch of time shown narrows or widens around the
+  // pointer, and the bodies spread along the same width; the picture's height stays put
+  function zoomTimeline(clientX, deltaY) {
+    const rect = wrap.getBoundingClientRect();
+    const nx = rect.width ? (clientX - rect.left) / rect.width : 0.5;
+    const wx = camera.position.x + THREE.MathUtils.lerp(camera.left, camera.right, nx);
+    const full = storylineMaxT - storylineMinT || 1, span = storylineW1 - storylineW0;
+    const at = storylineW0 + Math.max(0, Math.min(1, wx / (storylineAxisWidthWorld || 1))) * span;
+    const next = Math.max(Math.min(full, 60), Math.min(full, span * Math.exp(deltaY * 0.001)));
+    let w0 = at - ((at - storylineW0) / span) * next;
+    w0 = Math.max(storylineMinT, Math.min(storylineMaxT - next, w0));
+    storylineW0 = w0; storylineW1 = w0 + next;
+    placeStorylineX();
+    syncMovedInstancePositions(new Set(egoSaved.keys()));
+    buildStorylineLines();
+    syncStorylineAxis();
+    scheduleLabelPick();
+    markDirty();
   }
   async function renderStoryline(id, opts) {
     const t0 = performance.now();
@@ -2902,9 +2161,6 @@ export async function initSpace(container) {
     const restored = egoSaved ? new Set(egoSaved.keys()) : null;
     restoreEgoLayout();
     if (restored) syncMovedInstancePositions(restored);
-    clearDrillState();
-    clearEgoGroupState();
-    disposeProjectAnchors();
     clearStorylineState();
 
     selectedId = id;
@@ -2915,7 +2171,6 @@ export async function initSpace(container) {
     const chainIds = buildStorylineChain(id, adj);
     const { subAgentOf, ticksOf } = buildStorylineBranchesAndTicks(chainIds);
     pathReachable = new Set([...chainIds, ...subAgentOf.keys(), ...ticksOf.keys()]);
-    focusBasePathReachable = new Set(pathReachable);
 
     let minT = Infinity, maxT = -Infinity;
     for (const rid of pathReachable) {
@@ -2928,9 +2183,10 @@ export async function initSpace(container) {
     if (!Number.isFinite(minT) || !Number.isFinite(maxT)) { minT = 0; maxT = 1; }
     const timeSpan = Math.max(maxT - minT, 1);
     const wpp = maxViewSize / wrap.clientHeight;
-    const axisWidth = STORYLINE_AXIS_WIDTH_PX * wpp;
+    const axisWidth = wrap.clientWidth * 0.85 * wpp; // as wide as the space it is drawn in
     const timeToX = (t) => ((t - minT) / timeSpan) * axisWidth;
     storylineMinT = minT; storylineMaxT = maxT; storylineAxisWidthWorld = axisWidth;
+    storylineW0 = minT; storylineW1 = maxT;
 
     egoSaved = new Map();
     for (const rid of pathReachable) {
@@ -2944,7 +2200,8 @@ export async function initSpace(container) {
       nd.y = 0;
     }
     const subAgentRow = new Map(); // parentId -> siblings placed so far (staggers them)
-    storylineMaxSubrowOffsetPx = STORYLINE_ROW_OFFSET_PX;
+    const rows = []; // [node, direction, offset in px] before the rows are stretched to the space
+    let deepest = STORYLINE_ROW_OFFSET_PX;
     for (const [subId, parentId] of subAgentOf) {
       const nd = idById.get(subId);
       if (!nd) continue;
@@ -2953,9 +2210,15 @@ export async function initSpace(container) {
       const dir = n % 2 === 0 ? 1 : -1;
       const tier = Math.floor(n / 2); // sqrt(tier) is injective on tier -- never repeats
       const offsetPx = STORYLINE_ROW_OFFSET_PX + Math.sqrt(tier) * STORYLINE_SUBROW_STEP_PX;
-      if (offsetPx > storylineMaxSubrowOffsetPx) storylineMaxSubrowOffsetPx = offsetPx;
+      if (offsetPx > deepest) deepest = offsetPx;
+      rows.push([nd, dir, offsetPx]);
+    }
+    // the rows use the height of the space the way the axis uses its width
+    const stretch = Math.max(0.5, Math.min(3, (wrap.clientHeight * 0.34) / deepest));
+    storylineMaxSubrowOffsetPx = deepest * stretch;
+    for (const [nd, dir, offsetPx] of rows) {
       nd.x = timeToX(nd.createdAt || minT);
-      nd.y = dir * offsetPx * wpp;
+      nd.y = dir * offsetPx * stretch * wpp;
     }
     for (const [tickId, bodyId] of ticksOf) {
       const nd = idById.get(tickId), body = idById.get(bodyId);
@@ -2978,14 +2241,20 @@ export async function initSpace(container) {
       minX = Math.min(minX, nd.x); maxX = Math.max(maxX, nd.x);
       minY = Math.min(minY, nd.y); maxY = Math.max(maxY, nd.y);
     }
-    if (Number.isFinite(minX)) { frameBox(minX, maxX, minY, maxY, { pad: 200, labelPx: 240, topPx: 70, botPx: 40 }); syncStorylineAxis(); }
+    if (Number.isFinite(minX)) {
+      // the axis dates hang below the lowest row, so the bottom needs room for them too
+      const below = 56 * (maxViewSize / wrap.clientHeight);
+      frameBox(minX, maxX, minY - below, maxY, { pad: 0, min: 60, labelPx: 70, topPx: 64, botPx: 64 });
+      syncStorylineAxis();
+    }
 
     applyDim();
     buildEdgeLines(idToNode, edges);
     if (onFocus) onFocus(id);
-    setStatus(`storyline: ${chainIds.size} chain, ${subAgentOf.size} sub-agents, ` +
-      `${ticksOf.size} ticks`);
-    settleFrame();
+    const said = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+    setStatus(`${said(chainIds.size, "generation", "generations")}, ` +
+      `${said(subAgentOf.size, "helper", "helpers")}, ${said(ticksOf.size, "note", "notes")}`);
+    settleFrame(64, 64, 6); // dots only: the timeline's names are few and sit on the axis
     syncStorylineAxis();
     scheduleLabelPick();
     markDirty();
@@ -2994,57 +2263,12 @@ export async function initSpace(container) {
     await showPanel(id);
   }
 
-  // THE DRILL, items 2/4: "the walk stops at a container... containers passed through are
-  // single anchor nodes, so a thread-to-decision walk across two projects reads as two
-  // anchors and the path." The ordinary ego walk (bfsHops over outAdjPath/inAdjPath) only
-  // ever follows PATH_EDGE_TYPES, never structural/container edges, so it already never
-  // walks INTO a container -- nothing to enforce there. What's new: when the reachable set
-  // spans more than one real project, each distinct project gets one small anchor label
-  // (not per member) so a cross-project path still reads as "which project is this part of"
-  // at a glance; clicking an anchor drills into that project's own container view.
-  let projectAnchorEntries = [];
-  function disposeProjectAnchors() {
-    for (const e of projectAnchorEntries) e.div.remove();
-    projectAnchorEntries = [];
-  }
   // "unfiled" and "system" are where objects without a project are drawn, not projects
   function isProjectKey(key) { return !!key && key !== "unfiled" && key !== "system"; }
   function buildProjectObjectIndex() {
     projectObjectByName = new Map();
     for (const nd of idToNode) {
       if (nd.type === "SoftwareProject" && nd.label) projectObjectByName.set(`repo:${nd.label}`.toLowerCase(), nd.id);
-    }
-  }
-  function buildProjectAnchors(focusId) {
-    disposeProjectAnchors();
-    const byProject = new Map(); // project name -> {sumX,sumY,count}
-    for (const rid of pathReachable) {
-      const nd = idById.get(rid);
-      if (!nd || !isProjectKey(nd.project)) continue;
-      const agg = byProject.get(nd.project) || { sumX: 0, sumY: 0, count: 0 };
-      agg.sumX += nd.x || 0; agg.sumY += nd.y || 0; agg.count++;
-      byProject.set(nd.project, agg);
-    }
-    if (byProject.size < 2) return; // one project (or none) -- nothing to distinguish
-    for (const [proj, agg] of byProject) {
-      const x = agg.sumX / agg.count, y = agg.sumY / agg.count;
-      const targetId = projectObjectByName.get(proj.toLowerCase());
-      const div = document.createElement("div");
-      div.className = "lod-glyph-label ego-drill-label";
-      div.style.cursor = targetId ? "pointer" : "default";
-      div.textContent = `${Osiris.projectDisplayName(proj)} (${agg.count})`;
-      if (targetId) {
-        div.addEventListener("click", (ev) => { ev.stopPropagation(); focusObject(targetId); });
-      }
-      labelsEl.appendChild(div);
-      projectAnchorEntries.push({ x, y, div });
-    }
-  }
-  function positionProjectAnchors() {
-    for (const e of projectAnchorEntries) {
-      _screenV.set(e.x, e.y, 0).project(camera);
-      e.div.style.left = `${(_screenV.x * 0.5 + 0.5) * wrap.clientWidth}px`;
-      e.div.style.top = `${(-_screenV.y * 0.5 + 0.5) * wrap.clientHeight}px`;
     }
   }
 
@@ -3193,87 +2417,7 @@ export async function initSpace(container) {
     markDirty();
   }
 
-  // a second LineSegments drawn over the dim base edges: the reachable path edges (bright,
-  // with direction, a vertex-colour gradient, brighter at the source/dependent end, dimmer
-  // at the target/depended-on end, per Osiris's own from_id->to_id convention). An earlier
-  // "the focused object's structural edges draw on focus only" carve-out is gone (THE LAST
-  // RENDERER: an edge draws only when both ends are visible, no structural-hop exception);
-  // it used to draw every structural edge touching the focus regardless of whether the
-  // other end was ever positioned or visible, which for a container-scale focus
-  // (repo:osiris, ~20k structural neighbours) meant thousands of lines fanning to scattered
-  // original positions, a solid disc of edges. A structural edge among the reachable set
-  // (e.g. a drill's own center-to-member link) still draws through the ordinary base layer
-  // (buildEdgeLines) if the legend's own structural checkbox is opted back in; no separate
-  // exception needed or wanted any more.
-  let pathHighlightEdges = null;
-  const PATH_EDGE_BRIGHT = new THREE.Color(0x58a6ff);
-  const PATH_EDGE_DIM = new THREE.Color(0x58a6ff).multiplyScalar(0.35);
-  // CROSS-PROJECT FOCUS EDGE BUNDLING: cross-project edges longer than a threshold in
-  // screen pixels draw as bundled quadratic curves with alpha falling with length. Scoped
-  // to the focus overlay only (this function); THE LAST RENDERER's own "no bundling,
-  // straight lines" rule stays in force for the base dim layer (buildEdgeLines); this
-  // reopens rendering for focus/preview specifically, not a blanket reversal.
-  const BUNDLE_SCREEN_PX_THRESHOLD = 220;
-  const BUNDLE_CURVE_SEGMENTS = 14;
-  const BUNDLE_BOW_PX = 60; // how far the curve's own midpoint bows off the straight line
-  const BUNDLE_ALPHA_FLOOR = 0.15; // never fades a real edge to invisible, same spirit as uMinAlpha
-  function updatePathEdges() {
-    if (pathHighlightEdges) {
-      scene.remove(pathHighlightEdges);
-      pathHighlightEdges.geometry.dispose();
-      pathHighlightEdges.material.dispose();
-      pathHighlightEdges = null;
-    }
-    markDirty();
-    if (!pathFocusId) return;
-    const wpp = worldPerPx();
-    const pos = [], col = [];
-    for (const e of edges) {
-      const onPath = PATH_EDGE_TYPES.has(e.type) && pathReachable.has(e.source) && pathReachable.has(e.target);
-      if (!onPath) continue;
-      const a = idById.get(e.source), b = idById.get(e.target);
-      if (!a || !b) continue;
-      const ax = a.x || 0, ay = a.y || 0, bx = b.x || 0, by = b.y || 0;
-      const worldLen = Math.hypot(bx - ax, by - ay);
-      const screenLen = worldLen / wpp;
-      const crossProject = a.project && b.project && a.project !== b.project;
-      if (!crossProject || screenLen <= BUNDLE_SCREEN_PX_THRESHOLD) {
-        pos.push(ax, ay, -0.05, bx, by, -0.05);
-        col.push(PATH_EDGE_BRIGHT.r, PATH_EDGE_BRIGHT.g, PATH_EDGE_BRIGHT.b,
-          PATH_EDGE_DIM.r, PATH_EDGE_DIM.g, PATH_EDGE_DIM.b);
-        continue;
-      }
-      // alpha falls with length past the threshold, baked into the vertex color here (this
-      // material has no separate alpha attribute), scaling the bright/dim endpoints toward
-      // black so additive blending reads as dimmer without ever hitting true zero.
-      const over = (screenLen - BUNDLE_SCREEN_PX_THRESHOLD) / BUNDLE_SCREEN_PX_THRESHOLD;
-      const alpha = Math.max(BUNDLE_ALPHA_FLOOR, 1 / (1 + over)); // Reinhard-shaped falloff, bounded
-      const midX = (ax + bx) / 2, midY = (ay + by) / 2;
-      const nx = -(by - ay) / worldLen, ny = (bx - ax) / worldLen; // unit perpendicular
-      const bow = BUNDLE_BOW_PX * wpp;
-      const ctrlX = midX + nx * bow, ctrlY = midY + ny * bow;
-      let px = ax, py = ay;
-      for (let s = 1; s <= BUNDLE_CURVE_SEGMENTS; s++) {
-        const t = s / BUNDLE_CURVE_SEGMENTS;
-        const omt = 1 - t;
-        const x = omt * omt * ax + 2 * omt * t * ctrlX + t * t * bx;
-        const y = omt * omt * ay + 2 * omt * t * ctrlY + t * t * by;
-        pos.push(px, py, -0.05, x, y, -0.05);
-        const t0 = (s - 1) / BUNDLE_CURVE_SEGMENTS;
-        const c0 = PATH_EDGE_DIM.clone().lerp(PATH_EDGE_BRIGHT, 1 - t0).multiplyScalar(alpha);
-        const c1 = PATH_EDGE_DIM.clone().lerp(PATH_EDGE_BRIGHT, 1 - t).multiplyScalar(alpha);
-        col.push(c0.r, c0.g, c0.b, c1.r, c1.g, c1.b);
-        px = x; py = y;
-      }
-    }
-    if (!pos.length) return;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(pos), 3));
-    geo.setAttribute("color", new THREE.Float32BufferAttribute(new Float32Array(col), 3));
-    pathHighlightEdges = new THREE.LineSegments(
-      geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85 }));
-    scene.add(pathHighlightEdges);
-  }
+  const PATH_EDGE_BRIGHT = new THREE.Color(0x58a6ff); // the selected object's own links
 
   // ---- pan + zoom: looking only, never changes what's loaded --------------------------
   // a browser fires a real "click" event at pointerup even after a long drag, as long as it
@@ -3323,6 +2467,7 @@ export async function initSpace(container) {
   let pendingWheelDelta = 0, wheelClientX = 0, wheelClientY = 0, wheelRafPending = false;
   let wheelReceivedAt = 0; // wheel-hang instrumentation only
   function zoomAt(clientX, clientY, deltaY) {
+    if (storylineActive) { zoomTimeline(clientX, deltaY); return; }
     const t = window.__spaceWheelTiming ? performance.now() : 0;
     const rect = wrap.getBoundingClientRect();
     const nx = rect.width ? (clientX - rect.left) / rect.width : 0.5;
@@ -3380,7 +2525,26 @@ export async function initSpace(container) {
   // How many different dots sit within this many screen pixels of the pointer: when it is
   // more than one the dots cannot be told apart by aiming, and a click means their project.
   const CROWD_PX = 5;
-  let lastPickCrowd = 0;
+  // Counts the dots within CROWD_PX of the pointer by position, so a dot hidden under another
+  // still counts. Looks at what is shown (hidden types and projects, a focus's unreachable
+  // objects are not under the pointer), dimmed ones included.
+  function dotsUnder(clientX, clientY) {
+    const rect = wrap.getBoundingClientRect();
+    const wpp = viewSize / wrap.clientHeight;
+    const wx = camera.position.x + (clientX - rect.left - wrap.clientWidth / 2) * wpp;
+    const wy = camera.position.y - (clientY - rect.top - wrap.clientHeight / 2) * wpp;
+    const reach = CROWD_PX * wpp, reach2 = reach * reach;
+    let count = 0, project = null;
+    for (const nd of idToNode) {
+      const dx = nd.x - wx;
+      if (dx > reach || dx < -reach) continue;
+      const dy = nd.y - wy;
+      if (dx * dx + dy * dy > reach2 || !nodeVisible(nd)) continue;
+      count++;
+      if (!project) project = nd.project;
+    }
+    return { count, project };
+  }
   function pickAt(clientX, clientY) {
     const rect = renderer.domElement.getBoundingClientRect();
     // setViewOffset's (x,y) origin is top-left (matching a mouse event's own coordinates,
@@ -3398,7 +2562,6 @@ export async function initSpace(container) {
     camera.clearViewOffset();
     renderer.readRenderTargetPixels(pickTarget, 0, 0, PICK_BOX, PICK_BOX, pickBuf);
     let bestId = 0, bestDist = Infinity;
-    const crowdR = CROWD_PX * (window.devicePixelRatio || 1), crowd = new Set();
     for (let y = 0; y < PICK_BOX; y++) {
       for (let x = 0; x < PICK_BOX; x++) {
         const o = (y * PICK_BOX + x) * 4;
@@ -3407,10 +2570,8 @@ export async function initSpace(container) {
         const dx = x - PICK_HALF, dy = y - PICK_HALF;
         const dist = dx * dx + dy * dy;
         if (dist < bestDist) { bestDist = dist; bestId = id; }
-        if (dist <= crowdR * crowdR) crowd.add(id);
       }
     }
-    lastPickCrowd = crowd.size;
     return bestId === 0 ? null : idToNode[bestId - 1];
   }
 
@@ -3446,15 +2607,19 @@ export async function initSpace(container) {
   // zoom now, no separate glyph layer or drill-in branch to special-case any more.
   renderer.domElement.addEventListener("click", (ev) => {
     if (dragDistance > CLICK_SLOP_PX) return; // the trailing click after a real pan/drag
+    const ringed = ringAt(ev.clientX, ev.clientY); // a running agent's ring is the agent
+    if (ringed) { selectObject(ringed); return; }
     const named = labelAt(ev.clientX, ev.clientY); // a name is as much the object as its dot
     if (named) { openLabel(named); return; }
     const hit = pickAt(ev.clientX, ev.clientY);
-    if (hit) {
-      // dots too close to tell apart (a few pixels) stand for the project around them
-      if (lastPickCrowd >= 2 && hit.project && fillOfProject(hit.project)) selectProject(hit.project);
-      else selectObject(hit.id);
-      return;
+    // every dot under the pointer counts, not only the one drawn on top: dots too close to
+    // tell apart (a few pixels) stand for the project around them
+    const crowd = dotsUnder(ev.clientX, ev.clientY);
+    if (crowd.count >= 2) {
+      const project = (hit && hit.project) || crowd.project;
+      if (project && fillOfProject(project)) { selectProject(project); return; }
     }
+    if (hit && crowd.count >= 1) { selectObject(hit.id); return; }
     const fill = fillAt(ev.clientX, ev.clientY);
     if (fill) selectProject(fill.name);
     else clearSelection();
@@ -3507,21 +2672,16 @@ export async function initSpace(container) {
       if (!el) {
         el = document.createElement("div");
         el.hidden = true;
-        const link = document.createElement("button");
-        link.className = "run-ring-link";
-        link.textContent = "Home";
-        link.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          if (typeof window.homeShowRow === "function") window.homeShowRow(el.dataset.job);
-        });
-        el.appendChild(link);
+        const tag = document.createElement("span");
+        tag.className = "run-ring-name";
+        el.appendChild(tag);
         wrap.appendChild(el);
         ringEls.set(r.job, el);
       }
       el.dataset.job = r.job;
       el.className = "run-ring " + r.state;
       el.title = `${r.name}: ${r.state}`;
-      el.firstChild.title = `Show ${r.name} on Home`;
+      el.firstChild.textContent = r.name;
     }
     // an agent newer than the held snapshot is asked for once, through the same in-place fold
     // the live feed uses; one that still never arrives just goes without a ring
@@ -3534,19 +2694,45 @@ export async function initSpace(container) {
     markDirty();
   }
   const ringAsked = new Set();
+  // where each ring is on screen, for a click on it to select its agent
+  let ringSpots = [];
+  const overlaps = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
   function positionRunningRings() {
+    ringSpots = [];
+    const taken = []; // boxes of the short names already shown, in this canvas's pixels
     for (const r of ringList) {
       const el = ringEls.get(r.job), nd = idById.get(r.object);
       if (!el) continue;
       if (!nd || !nodeVisible(nd)) { el.hidden = true; continue; }
       _screenV.set(nd.x || 0, nd.y || 0, 0).project(camera);
       const rad = Math.max(8, (nd.radiusPx || 6) + 4);
-      el.style.left = `${(_screenV.x * 0.5 + 0.5) * wrap.clientWidth}px`;
-      el.style.top = `${(-_screenV.y * 0.5 + 0.5) * wrap.clientHeight}px`;
+      const x = (_screenV.x * 0.5 + 0.5) * wrap.clientWidth, y = (-_screenV.y * 0.5 + 0.5) * wrap.clientHeight;
+      el.style.left = `${x}px`;
+      el.style.top = `${y}px`;
       el.style.width = `${rad * 2}px`;
       el.style.height = `${rad * 2}px`;
       el.hidden = false;
+      ringSpots.push({ x, y, rad, object: r.object });
+      // the short name beside the ring, only where it fits: never over another name, a
+      // control, or another agent's tag
+      const tag = el.firstChild, w = r.name.length * 6.5 + 10;
+      const box = [x + rad + 3, y - 8, x + rad + 3 + w, y + 8];
+      const clear = box[2] <= wrap.clientWidth - 4 && !taken.some((b) => overlaps(box, b)) &&
+        !labelBoxes.some((b) => overlaps(box, [b.x0, b.y0, b.x1, b.y1])) &&
+        !controlBoxes.some((b) => overlaps(box, b));
+      tag.hidden = !clear;
+      if (clear) taken.push(box);
     }
+  }
+  function ringAt(clientX, clientY) {
+    const rect = wrap.getBoundingClientRect();
+    const x = clientX - rect.left, y = clientY - rect.top;
+    let best = null;
+    for (const s of ringSpots) {
+      const d = Math.hypot(x - s.x, y - s.y);
+      if (d <= s.rad + 3 && (!best || d < best.d)) best = { d, object: s.object };
+    }
+    return best && best.object;
   }
   async function readRunning() {
     if (!running || document.hidden) return;
@@ -3623,7 +2809,7 @@ export async function initSpace(container) {
   // shifts only when the object would otherwise be out of sight. Dots too close to tell apart
   // stand for their project: the click selects the project and zooms to fit it. Back and Esc
   // undo one step each, a zoom included. "Show connections" (in the panel) is the only way into
-  // the rearranged view, which is focusObject below.
+  // the connections view (connections.js), opened by openConnections below.
   function fillOfProject(canonical) { return projectFills.find((d) => d.canonical === canonical) || null; }
   function fillAt(clientX, clientY) {
     const rect = wrap.getBoundingClientRect();
@@ -3709,9 +2895,11 @@ export async function initSpace(container) {
     if (!opts.noPush && id !== selectedId) pushStep();
     if (!selectedId && !pathFocusId && !opts.fromTrail) focusStack = [];
     if (!opts.fromTrail) pushFocusStack(id);
+    // in the connections view a chosen thing becomes the middle (and Back walks the middles)
+    if (connViewOpen && !opts.noConn && id !== connections.current) { connHistory.push(id); connections.open(id); }
     selectedId = id;
     paintSelection();
-    if (!opts.keepCamera) keepInView(id);
+    if (!opts.keepCamera && !connViewOpen) keepInView(id);
     if (onFocus) onFocus(id);
     await showPanel(id);
   }
@@ -3745,13 +2933,83 @@ export async function initSpace(container) {
   function showEmptyPanel() {
     rightRail.className = "rail";
     rightRail.innerHTML =
-      '<div class="insp-empty" id="insp"><div style="font-weight:700;font-size:13px;' +
-      'letter-spacing:0.5px;text-transform:uppercase;color:var(--text);margin-bottom:8px">' +
-      "Provenance Inspector</div>Click any object to inspect its evidence grade and relationships.</div>";
+      '<div class="insp-empty" id="insp">Click anything on the map to see what it is.</div>';
   }
-  function leaveConnections() { clearFocus({ keepSelection: true }); }
+  // ---- THE CONNECTIONS VIEW (connections.js): the thing in the middle, what it came from on the
+  // left, what came after on the right, laid over the map as ordinary HTML. The map under it is
+  // never moved, so leaving returns to exactly the earlier camera with the thing still selected.
+  const connections = createConnections({
+    wrap,
+    words: { linkWords: Osiris.linkWords, typeWords: Osiris.typeWords },
+    describe: describeObject,
+    onPick: (id) => selectObject(id, { keepCamera: true }),
+    onOverTime: (id) => showTimeline(id),
+  });
+  let connHistory = []; // the middles visited in this view, newest last: Back walks it
+  async function describeObject(id) {
+    // the full name, from the object itself: the map's own label is cut to 40 characters
+    try {
+      const obj = await (await fetch(`/objects/${id}`)).json();
+      return { label: String(Osiris.panelTitle(obj) || objectName(obj)), type: obj.type };
+    } catch (err) {
+      const nd = idById.get(id);
+      return { label: nd ? labelTextFor(nd).replace(/^\d+\+/, "") : "this object", type: nd ? nd.type : "" };
+    }
+  }
+  function openConnections(id) {
+    if (!id) return;
+    if (pathFocusId) clearFocus({ keepSelection: true }); // from the timeline, back to the map first
+    if (connectionsBase == null) connectionsBase = undoStack.length;
+    connHistory = [id];
+    connViewOpen = true;
+    wrap.classList.add("conn-open");
+    labelsEl.style.display = "none"; // the names of the map stay out from under the diagram
+    setStatus("");
+    updatePeriodBar();
+    connections.open(id);
+    if (selectedId !== id) selectObject(id, { keepCamera: true, noConn: true });
+  }
+  function closeConnections() {
+    if (!connViewOpen) return;
+    connections.close();
+    connHistory = [];
+    connViewOpen = false;
+    wrap.classList.remove("conn-open");
+    labelsEl.style.display = "";
+    if (connectionsBase != null && !pathFocusId) { undoStack.length = Math.min(undoStack.length, connectionsBase); connectionsBase = null; }
+    updatePeriodBar();
+    setStatus(`${idToNode.length} objects, ${edges.length} edges`);
+    scheduleLabelPick();
+    markDirty();
+  }
+  // Esc and "Whole map": back to the map as it was, the thing still selected
+  function leaveConnections() {
+    if (connViewOpen) closeConnections();
+    else if (pathFocusId) clearFocus({ keepSelection: true });
+  }
+  // an agent's timeline, behind "Show over time" inside the connections view
+  async function showTimeline(id) {
+    if (!isAgentFocus(id)) return;
+    closeConnections();
+    if (!pathFocusId) { mapView = cameraState(); connectionsBase = undoStack.length; }
+    await renderStoryline(id, { skipStackPush: true });
+  }
   function goBack() {
-    if (pathFocusId) { leaveConnections(); return; }
+    if (connViewOpen) {
+      if (connHistory.length > 1) { // the middle before this one
+        connHistory.pop();
+        const prev = connHistory[connHistory.length - 1];
+        selectObject(prev, { noPush: true, keepCamera: true, fromTrail: true, noConn: true });
+        connections.open(prev);
+      } else closeConnections();
+      return;
+    }
+    if (pathFocusId) { // the timeline was opened from the connections view: back to it
+      const id = pathFocusId;
+      clearFocus({ keepSelection: true });
+      openConnections(id);
+      return;
+    }
     const step = undoStack.pop();
     if (!step) { clearSelection({ noPush: true }); return; }
     setCamera(step.cam);
@@ -3761,38 +3019,33 @@ export async function initSpace(container) {
       selectObject(step.sel, { noPush: true, keepCamera: true, fromTrail: true });
     } else { focusStack = []; clearSelection({ noPush: true }); }
   }
-  // Esc is Back, unless something else on the page wants it first.
+  // Esc leaves the view it is in (the connections view entirely, the timeline back to the
+  // connections); on the plain map it is Back. Typing in a field or an open overlay keeps it.
   window.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape" || !running || ev.defaultPrevented) return;
     const t = ev.target;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
     if (document.querySelector(".peek-overlay.on")) return;
-    if (!pathFocusId && !selectedId && !undoStack.length) return;
+    if (!pathFocusId && !connViewOpen && !selectedId && !undoStack.length) return;
     ev.stopImmediatePropagation();
-    goBack();
+    if (connViewOpen) leaveConnections(); else goBack();
   }, true);
 
+  // Leaves the timeline (the only view that rearranges the map) and, unless asked to keep it,
+  // clears the selection too. The connections view is a separate overlay: closeConnections.
   function clearFocus(opts = {}) {
     inspectTurn++; // an inspector answer still on its way belongs to what was just cleared
-    if (!opts.keepSelection) selectedId = null;
+    if (!opts.keepSelection) { selectedId = null; closeConnections(); }
     pathFocusId = null;
     pathReachable = new Set();
     const restored = egoSaved ? new Set(egoSaved.keys()) : null;
     restoreEgoLayout();
     if (restored) syncMovedInstancePositions(restored);
-    clearDrillState();
-    clearEgoGroupState();
     clearStorylineState();
-    focusBasePathReachable = new Set();
-    disposeProjectAnchors();
     applyDim();
-    // review flaw #1: the BASE edge layer is its own static geometry (built once from
-    // node x/y at buildEdgeLines time) -- hiding a NODE's own instance (aVisible=0) never
-    // touched its EDGES, so the whole unreachable graph stayed drawn in faint lines after a
-    // focus. Rebuilding here (nodeVisible already gates on pathReachable/hiddenNodeTypes)
-    // is what actually drops them; clearing needs it too, to restore the full base layer.
+    // the base edge layer is its own static geometry: rebuilt so a hidden object's lines go
+    // with it, and so clearing restores the whole layer
     buildEdgeLines(idToNode, edges);
-    updatePathEdges();
     frameCeil = 0;
     if (connectionsBase != null) { undoStack.length = Math.min(undoStack.length, connectionsBase); connectionsBase = null; }
     if (!opts.keepSelection) showEmptyPanel();
@@ -3801,6 +3054,7 @@ export async function initSpace(container) {
       camera.position.x = mapView.x; camera.position.y = mapView.y; viewSize = mapView.viewSize;
       mapView = null;
       updateFrustum();
+      camera.updateMatrixWorld(true);
       rescaleForZoom();
       syncRibbonResolve();
       syncCommunityVisibility();
@@ -3809,127 +3063,24 @@ export async function initSpace(container) {
     }
     paintSelection(); // the bright links follow the dots back to where they were
     if (onFocus) onFocus(opts.keepSelection ? selectedId : null); // shares the clear with the table (console.js)
-    if (opts.keepSelection && selectedId) showPanel(selectedId); // its button reads "Show connections" again
+    if (opts.keepSelection && selectedId) showPanel(selectedId);
   }
 
   fitBtn.addEventListener("click", () => {
     fitToNodes(visibleNodesForFit());
     scheduleLabelPick();
   });
-  upBtn.addEventListener("click", clearFocus);
   if (backBtn) backBtn.addEventListener("click", goBack);
-  // the downstream toggle (was "Widen": depth is unlimited by default now, so raising a cap
-  // is moot). Off by default; re-runs the current focus on toggle.
-  if (downstreamBtn) {
-    downstreamBtn.textContent = "Downstream: off";
-    downstreamBtn.addEventListener("click", () => {
-      includeDownstream = !includeDownstream;
-      downstreamBtn.textContent = `Downstream: ${includeDownstream ? "on" : "off"}`;
-      if (pathFocusId) focusObject(pathFocusId, { skipStackPush: true });
-    });
-  }
   function pushFocusStack(id) {
     if (focusStack.length && focusStack[focusStack.length - 1].id === id) return;
     focusStack.push({ id, open: null });
     if (focusStack.length > 50) focusStack.shift();
   }
-  function rememberOpenGroup() {
-    const here = focusStack[focusStack.length - 1];
-    if (!here || here.id !== pathFocusId) return;
-    here.open = { type: drillExpandedType, typePages: drillPageCount,
-      key: egoGroupExpandedKey, keyPages: egoGroupPageCount };
-  }
   function openTrailStep(i) {
-    if (i < 0) { clearFocus(); return; }
+    if (i < 0) { if (connectionsOpen() || pathFocusId) leaveConnections(); else clearFocus(); return; }
     if (i >= focusStack.length) return;
     focusStack.length = i + 1;
-    if (pathFocusId) { focusObject(focusStack[i].id, { skipStackPush: true, open: focusStack[i].open }); return; }
-    selectObject(focusStack[i].id, { fromTrail: true });
-  }
-  // ---- FOCUS = THE TREE TO SOURCE: a single click is the whole gesture now, select,
-  // inspector, hide, fit, all synchronous, all client-side off the already-loaded edge list
-  // (never a network wait; `inspect(id)`'s own fetch is awaited last, below, and never
-  // gates any of this). Walks upstream by default until roots, downstream only when
-  // toggled on, hides everything unreachable (no dim), relays out the reachable set
-  // locally (the ego-layout amendment), fits the camera, then the inspector fetch fills in
-  // after.
-  const WIDEN_CAP = 12;
-  async function focusObject(id, opts) {
-    // focusObject(null) (a stray call with no real hit, the footer's own "focused-badge"
-    // onclick, or a failed pick) used to set pathFocusId=null yet still walk and report
-    // "focused: 1 reachable" against a degenerate single-null-entry set.
-    if (!id) { clearFocus(); return; }
-    if (!pathFocusId) {
-      mapView = { x: camera.position.x, y: camera.position.y, viewSize };
-      connectionsBase = undoStack.length;
-      if ((!opts || !opts.skipStackPush) && !selectedId) focusStack = [];
-    }
-    // THE DRILL: a container-scale focus never runs the ordinary ego walk at all; it would
-    // either blow straight past MAX_EGO_NODES or (worse, an observed bug) silently
-    // truncate while updatePathEdges still drew every one of the focus's own uncapped
-    // structural edges, a solid disc.
-    if (isContainerFocus(id)) { await renderContainerDrill(id, opts); return; }
-    // THE STORYLINE: an Agent focus lays out on a time axis instead of the ordinary
-    // ranked-column ego tree; checked after the container gate (an Agent is never a
-    // CONTAINER_FOCUS_TYPES member, so this never races it).
-    if (isAgentFocus(id)) { await renderStoryline(id, opts); return; }
-    if (storylineActive) clearStorylineState(); // leaving a storyline for an ordinary focus
-    clearDrillState(); // leaving a drill (if any) for an ordinary small-object focus
-    const t0 = performance.now();
-    const options = opts || {};
-    selectedId = id;
-    pathFocusId = id;
-    focusDepth = options.depth || FOCUS_DEPTH_DEFAULT;
-    const hopsUp = bfsHops(outAdjPath, id, focusDepth);
-    const hopsDown = includeDownstream ? bfsHops(inAdjPath, id, focusDepth) : new Map([[id, 0]]);
-    pathReachable = new Set([...hopsUp.keys(), ...hopsDown.keys()]);
-    // "focus is never empty": live measurement found a degree-8 Decision with no
-    // PATH_EDGE_TYPES links reaching only itself and collapsing the camera fit to a point.
-    // When the walk finds nothing beyond the focused node itself, widen one hop over its
-    // own structural edges instead (ranked as upstream, hop 1, for the ego layout below),
-    // still just this node's real neighbours, never a synthetic minimum. This loop once had
-    // no cap at all: a real high-degree object (repo:osiris, structural degree 20k+) has
-    // few/no PATH_EDGE_TYPES links of its own, so pathReachable.size<=1 was true and this
-    // fallback alone reproduced the exact same whole-graph blowup the rank cap above was
-    // built to prevent. Same MAX_EGO_NODES cap.
-    if (pathReachable.size <= 1) {
-      // a handful only: the folded counts beside the object already stand for the rest, and a
-      // column of three hundred names cannot be read or framed
-      for (const e of edges) {
-        if (pathReachable.size >= WIDEN_CAP) break;
-        if (!isStructuralLike(e.edgeClass)) continue;
-        const other = e.source === id ? e.target : e.target === id ? e.source : null;
-        if (other == null || pathReachable.has(other)) continue;
-        pathReachable.add(other);
-        hopsUp.set(other, 1);
-      }
-    }
-    if (!options.skipStackPush) pushFocusStack(id);
-    if (onFocus) onFocus(id); // shares the selection with an embedding table (console.js)
-
-    // ONE-HOP FOCUS: the provenance-path walk above stays the base reachable set (unchanged
-    // semantics); the one-hop-all-types focus is additive on top of it. A fresh focus onto
-    // a different object resets the group/page expand state; re-focusing the same one (or a
-    // group/"more" click within it) keeps it.
-    focusBasePathReachable = new Set(pathReachable);
-    focusHopsUp = hopsUp; focusHopsDown = hopsDown;
-    if (egoGroupFocusId !== id) { egoGroupExpandedKey = null; egoGroupPageCount = 1; }
-    if (options.open) { egoGroupExpandedKey = options.open.key; egoGroupPageCount = options.open.keyPages; }
-    egoGroupFocusId = id;
-
-    // EGO RELAYOUT: focus at centre, ancestors ranked leftward by hop (roots farthest
-    // left), downstream (if on) ranked rightward; distance rational instead of the
-    // world-unit spread. The one-hop groups/anchors, camera refit, edge rebuild and status
-    // line all live in renderFocusEgoGroups now, shared with every group/"more" click after
-    // this one so they behave identically.
-    renderFocusEgoGroups(id, hopsUp, hopsDown);
-    // everything above is client-side and synchronous, within a 100ms budget; only the
-    // inspector's own network fetch happens after, unawaited by the visual. Logged, not
-    // asserted, since a live DevTools/CPU throttle can't be simulated in a unit test; the
-    // discipline is the guarantee, not this one measurement.
-    if (window.__spaceDebugTiming) console.debug("focusObject sync ms:", performance.now() - t0);
-    paintSelection();
-    await showPanel(id);
+    selectObject(focusStack[i].id, { fromTrail: true, keepCamera: connectionsOpen() });
   }
 
   let inspectTurn = 0;
@@ -3942,7 +3093,7 @@ export async function initSpace(container) {
     rightRail.className = "rail";
     await Osiris.showObject(rightRail, id, {
       onPick: (pickId) => selectObject(pickId),
-      onShowConnections: (pickId) => focusObject(pickId),
+      onShowConnections: (pickId) => openConnections(pickId),
       onOpenConversation: (job) => { if (typeof window.openConversation === "function") window.openConversation(job); },
     });
     if (turn !== inspectTurn || idById.has(id)) return;
@@ -4022,7 +3173,11 @@ export async function initSpace(container) {
   let controlBoxes = [];
   function measureControls() {
     const base = wrap.getBoundingClientRect();
-    const over = [periodBar, levelBadge.parentElement, document.getElementById("graph-breadcrumbs")];
+    const over = [periodBar, levelBadge.parentElement, document.getElementById("graph-breadcrumbs"),
+      statusEl];
+    // the trail ends where the toolbar begins, however wide the toolbar is just now
+    const tools = levelBadge.parentElement, trail = document.getElementById("graph-breadcrumbs");
+    if (tools && trail && tools.offsetWidth) trail.style.right = `${wrap.clientWidth - (tools.getBoundingClientRect().left - base.left) + 10}px`;
     controlBoxes = over.filter((el) => el && el.offsetWidth).map((el) => {
       const r = el.getBoundingClientRect();
       return [r.left - base.left, r.top - base.top, r.right - base.left, r.bottom - base.top + LABEL_H];
@@ -4109,8 +3264,7 @@ export async function initSpace(container) {
   function reserveCounts() {
     for (const box of controlBoxes) _placed.push(box);
     for (const e of [...highDegreeBadgeEntries.filter((b) => idById.has(b.id)).map((b) =>
-      ({ div: b.div, x: idById.get(b.id).x, y: idById.get(b.id).y })), ...drillNodeEntries, ...egoGroupEntries, ...egoContainerAnchorEntries,
-      ...projectAnchorEntries]) {
+      ({ div: b.div, x: idById.get(b.id).x, y: idById.get(b.id).y })), ]) {
       if (!e.div) continue;
       e.w = e.w || e.div.offsetWidth;
       _screenV.set(e.x, e.y, 0).project(camera);
@@ -4187,25 +3341,7 @@ export async function initSpace(container) {
     positionRunningRings();
     positionHighDegreeBadges();
     positionStorylineAxis();
-    if (window.__spaceWheelTiming) {
-      const t0 = performance.now();
-      positionDrillDivs();
-      const t1 = performance.now();
-      positionProjectAnchors();
-      const t2 = performance.now();
-      positionProjectStubs();
-      const t3 = performance.now();
-      positionEgoGroups();
-      const t4 = performance.now();
-      console.debug("[wheel] positionLabels tail: drillDivs", (t1 - t0).toFixed(2),
-        "ms; projectAnchors", (t2 - t1).toFixed(2), "ms; projectStubs", (t3 - t2).toFixed(2),
-        "ms; egoGroups", (t4 - t3).toFixed(2), "ms");
-    } else {
-      positionDrillDivs();
-      positionProjectAnchors();
-      positionProjectStubs();
-      positionEgoGroups();
-    }
+    positionProjectStubs();
   }
 
   // the render loop itself is defined above (markDirty/renderIfDirty, right after the
@@ -4219,7 +3355,8 @@ export async function initSpace(container) {
   spaceWatch.observe(wrap); // measures at once, and draws: so not before everything above exists
   const api = {
     // from outside (search, table rows, Home) focusing an object selects it
-    focusObject: selectObject, selectObject, showConnections: focusObject, leaveConnections,
+    focusObject: selectObject, selectObject, showConnections: openConnections, showTimeline, leaveConnections,
+    get connectionsOpen() { return connViewOpen; },
     clearFocus, inspect, pause, resume, goBack, setHiddenTypes, setPeriod,
     openTrailStep, setRings,
     // Home's "On the map": a just-started agent has details before it has a dot
@@ -4294,24 +3431,9 @@ export async function initSpace(container) {
     get toneMapActive() { return !!sceneTarget; },
     get labeledNodeCount() { return labeledNodes.length; },
     get visibleLabelCount() { return [...labelDivs.values()].filter((d) => !d.hidden).length; },
-    // THE DRILL: live-verification/test hooks for the container drill, cross-project
-    // anchors, and the project-filter stub reveal.
-    isContainerFocus, containerMembersByType,
-    get drillContainerId() { return drillContainerId; },
-    get drillNodeEntries() { return drillNodeEntries.map((e) => ({ key: e.key, kind: e.kind, type: e.type, count: e.count })); },
-    get drillExpandedType() { return drillExpandedType; },
-    expandDrillType(type) { drillExpandedType = type; drillPageCount = 1; return renderContainerDrill(drillContainerId, { skipStackPush: true }); },
-    get projectAnchorCount() { return projectAnchorEntries.length; },
+    // live-verification hook for the project-filter stub reveal
     get projectStubEntries() { return projectStubEntries.map((e) => ({ visibleProject: e.visibleProject, hiddenProject: e.hiddenProject, count: e.count })); },
     revealProjectStub,
-    // THE ONE-HOP FOCUS: live-verification/test hooks, same convention as the container
-    // drill's own hooks above.
-    oneHopByTypeDirection,
-    get egoGroupEntries() { return egoGroupEntries.map((e) => ({ key: e.key, kind: e.kind, type: e.type, direction: e.direction, count: e.count, x: e.x, y: e.y })); },
-    get egoContainerAnchorEntries() { return egoContainerAnchorEntries.map((e) => ({ id: e.id, label: e.label })); },
-    get egoGroupExpandedKey() { return egoGroupExpandedKey; },
-    expandEgoGroup(key) { egoGroupExpandedKey = key; egoGroupPageCount = 1; renderFocusEgoGroups(pathFocusId, focusHopsUp, focusHopsDown); },
-    get focusBasePathReachable() { return focusBasePathReachable; },
   };
   // Connected last: every binding applyLive touches exists by now. Resumes from the snapshot's
   // own watermark: the snapshot may come from the server's cache, so "now" would silently skip

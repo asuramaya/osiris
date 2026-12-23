@@ -253,30 +253,9 @@ async def test_the_table_batch_matches_the_list_rows_and_is_capped(
 # --- focus: declared relationships first ---------------------------------------------------
 
 
-@needs_node
-def test_focus_walks_declared_links_and_never_a_guessed_one() -> None:
-    got = _node("""
-import { buildPathAdjacency, walkPath, groupLabel } from './space.js';
-const { outAdj, inAdj } = buildPathAdjacency([
-  { source: 'd', target: 'old', type: 'supersedes' },
-  { source: 'd', target: 'msg', type: 'possible_upstream' }]);
-process.stdout.write(JSON.stringify([[...walkPath(outAdj, inAdj, 'd', 9)],
-  groupLabel('possible_upstream', 'out', 24), groupLabel('cites', 'in', 2)]));""")
-    assert got == [["d", "old"], "read before writing this: 24", "cites (in) 2"]
-
-
 # source checks for what only a browser can show; seen there on 2026-12-22
 
 _SPACE_JS = (_STATIC / "space.js").read_text()
-
-
-def test_folded_counts_are_framed_and_cleared_with_their_focus() -> None:
-    body = _SPACE_JS.split("function renderFocusEgoGroups(", 1)[1].split("\n  }\n", 1)[0]
-    framed = body.index("for (const g of [...egoGroupEntries, ...egoContainerAnchorEntries])")
-    # the counts widen the box before it is framed (frameBox now owns the camera maths)
-    assert framed < body.index("frameBox(minX, maxX, minY, maxY")
-    drill = _SPACE_JS.split("async function renderContainerDrill(", 1)[1][:700]
-    assert "clearEgoGroupState();" in drill
 
 
 def test_whole_graph_names_and_totals_stay_out_of_a_focus() -> None:

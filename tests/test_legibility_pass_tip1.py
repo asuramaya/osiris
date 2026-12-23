@@ -85,22 +85,6 @@ def test_focus_uses_a_per_instance_visibility_flag_not_a_dim_scalar() -> None:
     assert "* aVisible;" in _SPACE_JS
 
 
-def test_a_focused_node_with_no_semantic_edges_still_lights_its_structural_neighbours() -> None:
-    # THE DRILL inserted a container-focus dispatch and clearDrillState()
-    # call at the top of focusObject, pushing this fallback further into the body.
-    # THE LENS PANEL: the literal "structural" check became isStructuralLike() so a genuine
-    # "container"-class edge (now distinct from "structural") still widens this fallback the
-    # same as before.
-    # The widening is now a handful (WIDEN_CAP), not three hundred: the folded counts beside
-    # the object stand for the rest, and three hundred names in one column cannot be framed.
-    body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1][:4300]
-    assert "if (pathReachable.size <= 1) {" in body
-    assert "if (!isStructuralLike(e.edgeClass)) continue;" in body
-    assert "pathReachable.add(other);" in body
-    assert "pathReachable.size >= WIDEN_CAP" in body
-    assert "const WIDEN_CAP = 12;" in _SPACE_JS
-
-
 def test_base_edge_layer_hides_edges_touching_an_invisible_node() -> None:
     body = _SPACE_JS.split("function nodeVisible(nd)", 1)[1][:600]
     assert "hiddenNodeTypes.has(nd.type)" in body
@@ -199,81 +183,9 @@ def test_leaving_a_focus_returns_to_the_map_it_was_opened_from() -> None:
 
 # --- AMENDMENT item 2: the 100ms budget -- client-side, inspector fetch never gates it -----
 
-def test_the_visual_work_is_synchronous_the_inspector_fetch_is_awaited_last() -> None:
-    body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1]
-    # every `await` inside focusObject's own body must be the final `await showPanel(id);` --
-    # no earlier await (a network call) can gate the synchronous select/hide/fit work above.
-    fn_body = body.split("\n  let inspectTurn", 1)[0]
-    # THE DRILL inserted an early-exit container dispatch at the top -- a
-    # SEPARATE branch (renderContainerDrill owns its own synchronous-then-one-await shape)
-    # that returns before any of the ordinary ego-walk work below ever runs, excluded here.
-    # THE STORYLINE added a second, sibling early-exit branch
-    # (renderStoryline, same shape) for an Agent focus -- excluded for the identical reason.
-    awaits = [ln.strip() for ln in fn_body.splitlines()
-              if "await " in ln and "renderContainerDrill" not in ln
-              and "renderStoryline" not in ln]
-    assert awaits, "expected at least one await in focusObject"
-    assert awaits[-1] == "await showPanel(id);"
-    assert len(awaits) == 1  # the ONLY await is the trailing inspector fetch
-
-
 # --- AMENDMENT item 3: upstream until roots, downstream a toggle off by default -----------
 
-def test_depth_is_unlimited_by_default_until_roots() -> None:
-    assert "const FOCUS_DEPTH_DEFAULT = Infinity;" in _SPACE_JS
-
-
-def test_downstream_is_a_toggle_off_by_default() -> None:
-    assert "let includeDownstream = false;" in _SPACE_JS
-    body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1][:1700]
-    assert "includeDownstream ? bfsHops(inAdjPath, id, focusDepth) : new Map([[id, 0]])" in body
-    btn_body = _SPACE_JS.split("if (downstreamBtn) {", 1)[1][:500]
-    assert "includeDownstream = !includeDownstream;" in btn_body
-    assert 'downstreamBtn.textContent = "Downstream: off";' in _SPACE_JS
-
-
 # --- AMENDMENT item 4: ego relayout while focused, temporary, restored on clear -----------
-
-def test_ego_relayout_exists_and_ranks_ancestors_leftward_roots_farthest() -> None:
-    assert "function applyEgoLayout(focusId, hopsUp, hopsDown, extraSeed)" in _SPACE_JS
-    body = _SPACE_JS.split(
-        "function applyEgoLayout(focusId, hopsUp, hopsDown, extraSeed)", 1)[1][:3600]
-    # ancestors (hopsUp) get a NEGATIVE signed rank -- more hops (closer to root) = further
-    # negative = further left; downstream (hopsDown) gets a positive rank, mirrored right.
-    assert "(byRank.get(-hop) || (byRank.set(-hop, []), byRank.get(-hop))).push(id);" in body
-    assert "(byRank.get(hop) || (byRank.set(hop, []), byRank.get(hop))).push(id);" in body
-    # THE SUCCESSION CHAIN COLUMN COMPRESSION (items 2/4) replaced the old flat
-    # `const x = cx + signedHop * colW;` with a progressive per-side accumulation (colX) so
-    # a pure succession run can use the tighter chain width instead of the full column
-    # width every hop -- still ranks ancestors leftward/roots farthest, just not at a fixed
-    # per-hop multiple any more.
-    assert "const colX = new Map([[0, cx]]);" in body
-    assert "const x = colX.get(signedHop);" in body
-
-
-def test_ego_layout_spacing_is_screen_pixels_converted_to_world_at_a_stable_scale() -> None:
-    # TIP 1c review flaw #6: the CURRENT (pre-focus) worldPerPx made the
-    # ego layout's own scale track whatever zoom the camera happened to already be at -- a
-    # small reachable set following a tight prior focus could spiral the fit down to a
-    # near-empty viewSize. maxViewSize (the whole graph's own stable fitted scale) fixes it.
-    assert "const EGO_COL_SPACING_PX = 150;" in _SPACE_JS
-    assert "const EGO_ROW_SPACING_PX = 34;" in _SPACE_JS
-    body = _SPACE_JS.split(
-        "function applyEgoLayout(focusId, hopsUp, hopsDown, extraSeed)", 1)[1][:900]
-    assert "const wpp = maxViewSize / wrap.clientHeight;" in body
-    assert "const colW = EGO_COL_SPACING_PX * wpp, rowH = EGO_ROW_SPACING_PX * wpp;" in body
-
-
-def test_ego_layout_is_temporary_clear_restores_the_stored_positions() -> None:
-    assert "function restoreEgoLayout()" in _SPACE_JS
-    restore_body = _SPACE_JS.split("function restoreEgoLayout()", 1)[1].split("\n  }\n", 1)[0]
-    assert "nd.x = pos.x; nd.y = pos.y;" in restore_body
-    clear_body = _SPACE_JS.split("function clearFocus(opts = {})", 1)[1][:500]
-    assert "restoreEgoLayout();" in clear_body
-    apply_body = _SPACE_JS.split(
-        "function applyEgoLayout(focusId, hopsUp, hopsDown, extraSeed)", 1)[1][:200]
-    assert "restoreEgoLayout();" in apply_body  # a fresh focus never layers onto a stale one
-
 
 def test_ego_layout_moves_only_gpu_instances_for_the_moved_nodes_not_a_full_rebuild() -> None:
     # O(moved), never O(49k) -- the perf discipline this whole arc has held throughout.

@@ -25,7 +25,7 @@ def test_cy_hosts_the_space_canvas_not_cytoscape_markup() -> None:
     assert 'id="canvas-wrap"' in cy_block
     assert 'id="labels"' in cy_block
     assert 'id="fit-btn"' in cy_block
-    assert 'id="up-btn"' in cy_block
+    assert 'id="up-btn"' not in cy_block  # Esc and Back leave a view; there is no Clear focus
     assert "cytoscape" not in cy_block.lower()
 
 

@@ -84,18 +84,3 @@ def test_on_space_focus_repaints_the_toolbar_too() -> None:
 
 
 # --- (6) a stable ego-layout scale plus a real minimum fit view size ---------------------
-
-def test_ego_layout_uses_the_stable_whole_graph_scale_not_the_transient_zoom() -> None:
-    body = _SPACE_JS.split(
-        "function applyEgoLayout(focusId, hopsUp, hopsDown, extraSeed)", 1)[1][:900]
-    assert "const wpp = maxViewSize / wrap.clientHeight;" in body
-
-
-def test_ego_fit_has_a_real_minimum_view_size() -> None:
-    body = _SPACE_JS.split("function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1].split(
-        "\n  }\n", 1)[0]
-    # the fit is frameBox now, which owns the 400-unit floor and frames both axes
-    assert "frameBox(minX, maxX, minY, maxY" in body
-    frame = _SPACE_JS.split("function frameBox(", 1)[1].split("\n  }\n", 1)[0]
-    assert "min = 400" in frame
-    assert "viewSize = Math.max(min," in frame

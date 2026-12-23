@@ -2016,9 +2016,8 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
   right: 14px;
   z-index: 10;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap; /* Fit, Back and Legend on one row; "what came after" joins them in a connections view */
   justify-content: flex-end;
-  max-width: 56%;
   gap: 6px;
   background: rgb(var(--panel-rgb) / 0.85);
   backdrop-filter: blur(8px);
@@ -2044,13 +2043,12 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
   position: absolute;
   top: 14px;
   left: 14px;
+  right: 240px; /* space.js moves this to wherever the toolbar starts */
   z-index: 10;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap; /* one line: the crumbs shrink, with an ellipsis, before they would wrap or reach the toolbar */
+  overflow: hidden;
   gap: 4px;
-  /* narrowed from 60% now that the canvas controls sit top-right (TIP 1(f)) rather than
-     bottom-left — leaves room for both rows to wrap independently on a normal viewport. */
-  max-width: calc(44% - 34px); /* with the toolbar's 56% the two never overlap */
 }
 .graph-breadcrumbs .crumb {
   background: rgb(var(--panel-rgb) / 0.85);
@@ -2062,10 +2060,13 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
   color: var(--muted);
   cursor: pointer;
   max-width: 140px;
+  min-width: 0;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.graph-breadcrumbs .crumb-gap { color: var(--faint); font-size: 11px; align-self: center; flex: none; }
 .graph-breadcrumbs .crumb:hover { color: var(--text-strong); border-color: var(--blue); }
 .graph-breadcrumbs .crumb.current { color: var(--text-strong); border-color: var(--blue); }
 .graph-breadcrumbs .crumb-sep { color: var(--faint); font-size: 11px; align-self: center; }
@@ -2504,7 +2505,7 @@ button.home-act:disabled { opacity: .55; cursor: default; }
 .run-ring { position: absolute; border: 2px solid var(--faint); border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
 .run-ring.working { border-color: var(--green); }
 .run-ring.waiting { border-color: var(--amber); }
-.run-ring-link { position: absolute; left: 100%; top: -4px; pointer-events: auto; font: inherit; font-size: 10px; line-height: 1; color: var(--blue); background: var(--panel2); border: 1px solid var(--border2); border-radius: 8px; padding: 2px 5px; cursor: pointer; }
+.run-ring-name { position: absolute; left: calc(100% + 3px); top: 50%; transform: translateY(-50%); font-size: 10px; line-height: 1; white-space: nowrap; color: var(--text); background: rgb(var(--panel-rgb) / 0.8); border-radius: 4px; padding: 2px 4px; pointer-events: none; }
 .home-flash { outline: 2px solid var(--blue); outline-offset: 2px; }
 
 /* Conversations: the list of sessions, the words, and a box to answer in. */
@@ -2593,3 +2594,34 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .dp-tech { margin-top: 20px; border-top: 1px solid var(--border); padding-top: 10px; }
 .dp-tech > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
 .dp-ids { font-size: 11px; margin: 8px 0; word-break: break-all; }
+.graph-canvas-controls [hidden] { display: none; }
+
+/* The connections view: one thing in the middle, what it came from on the left, what came after
+   on the right. Ordinary HTML over the map, so names wrap and nothing overlaps. */
+.conn { position: absolute; inset: 0; z-index: 5; background: rgb(var(--panel-rgb) / 0.98); }
+.conn[hidden] { display: none; }
+.conn-scroll { position: absolute; inset: 0; overflow: auto; padding: 64px 16px 24px; }
+.conn-stage { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 230px) minmax(0, 1fr); gap: 36px; align-items: start; min-height: 100%; }
+.conn.narrow .conn-stage { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.conn-lines { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 0; }
+.conn-lines path { stroke: var(--border2); stroke-width: 1; fill: none; }
+.conn-col, .conn-middle { position: relative; z-index: 1; min-width: 0; }
+.conn-col { display: flex; flex-direction: column; gap: 16px; }
+.conn-middle { align-self: start; position: sticky; top: 8px; }
+.conn.narrow .conn-middle { position: relative; top: 0; }
+.conn-center { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 2px solid var(--blue); border-radius: 10px; background: var(--panel2); overflow-wrap: anywhere; }
+.conn-center-name { font-size: 15px; font-weight: 700; color: var(--text-strong); }
+.conn-block { border: 1px solid var(--border2); border-radius: 8px; padding: 8px; background: var(--panel2); }
+.conn-heading { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 6px; font-size: 12px; font-weight: 700; color: var(--text-strong); }
+.conn-count { font-weight: 400; color: var(--muted); }
+.conn-cards { display: flex; flex-direction: column; gap: 4px; }
+.conn-card { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 5px 8px; font: inherit; font-size: 12px; text-align: left; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
+.conn-card:hover, .conn-card:focus-visible, .conn-more:hover, .conn-over-time:hover { border-color: var(--blue); outline: none; }
+.conn-card-type { font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--muted); }
+.conn-more, .conn-over-time { margin-top: 6px; padding: 3px 8px; font: inherit; font-size: 12px; color: var(--blue); background: none; border: 1px solid var(--border2); border-radius: 6px; cursor: pointer; }
+.conn-more:disabled { color: var(--muted); cursor: default; }
+.conn-say, .conn-quiet { grid-column: 1 / -1; padding: 24px; text-align: center; color: var(--muted); }
+.conn-quiet { padding: 6px 0 0; font-size: 12px; }
+.conn.narrow .conn-middle { order: -1; }
+.conn-open .run-ring, .conn-open .focus-ring, .conn-open .hover-card { display: none; }
+.graph-breadcrumbs .crumb:first-child { flex: none; }

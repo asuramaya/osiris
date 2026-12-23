@@ -2134,15 +2134,19 @@ function readinessJump(targetId) {
 const TRAIL_SHOWN = 6;
 function renderBreadcrumbs() {
   var el = $('graph-breadcrumbs'), space = window.OsirisSpace; if (!el || !space) return;
-  var trail = space.trail, first = Math.max(0, trail.length - TRAIL_SHOWN), onMap = !space.pathFocusId;
+  var trail = space.trail;
   if (!trail.length) { el.innerHTML = ''; return; }
+  // one line: where you started, then the last two steps, with a gap mark for the ones between.
+  // The current one is the object that is selected, or the whole map when nothing is.
+  var current = space.selectedId ? trail.length - 1 : -1, first = Math.max(0, trail.length - 2);
   var crumb = function(i, label, cur) {
     return '<span class="crumb' + (cur ? ' current' : '') + '" title="' + esc(label) + '" onclick="jumpToBreadcrumb(' + i + ')">' +
       esc(label.length > 28 ? label.slice(0, 27) + '\u2026' : label) + '</span>';
   };
-  el.innerHTML = [crumb(-1, 'Whole map', onMap)].concat(trail.slice(first).map(function(c, k) {
-    return crumb(first + k, c.label, !onMap && first + k === trail.length - 1);
-  })).join('<span class="crumb-sep">/</span>');
+  var parts = [crumb(-1, 'Whole map', current < 0)];
+  if (first > 0) parts.push('<span class="crumb-gap" title="' + esc(trail.slice(0, first).map(function(c) { return c.label; }).join(' / ')) + '">\u2026</span>');
+  trail.slice(first).forEach(function(c, k) { parts.push(crumb(first + k, c.label, first + k === current)); });
+  el.innerHTML = parts.join('<span class="crumb-sep">/</span>');
 }
 function jumpToBreadcrumb(i) { if (window.OsirisSpace) window.OsirisSpace.openTrailStep(i); }
 // NAVIGABLE SPACE, INTEGRATION: focus() used to fetch a fresh one-hop neighborhood and
