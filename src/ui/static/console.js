@@ -34,7 +34,7 @@ function noteVisit(page) {
 function firstSurface() {
   var last = null;
   try { last = sessionStorage.getItem('osiris.surface'); } catch (e) { /* private window */ }
-  if (['home', 'browse', 'mailbox', 'conversations'].indexOf(last) >= 0) return last;
+  if (['home', 'work', 'browse', 'mailbox', 'conversations'].indexOf(last) >= 0) return last;
   return location.hash.length > 1 ? 'browse' : 'home';
 }
 function markSurface(surface) {
@@ -48,7 +48,7 @@ async function switchSurface(surface) {
   try { sessionStorage.setItem('osiris.surface', surface); } catch (e) { /* a reload then starts at Home */ }
   ACTIVE_SURFACE = surface; postConsole({ surface });
   $('main').classList.toggle('on-home', surface === 'home' || surface === 'conversations'); // no detail panel beside these
-  $('repo-pill').style.visibility = surface === 'home' || surface === 'conversations' ? 'hidden' : ''; // these cover every project
+  $('repo-pill').style.visibility = surface === 'home' || surface === 'conversations' || surface === 'work' ? 'hidden' : ''; // these cover every project
   if (surface === 'home') $('status').textContent = '';
   markSurface(surface);
   if (surface === 'browse') {
@@ -61,6 +61,7 @@ async function switchSurface(surface) {
     showPanel();
     if (window.OsirisSpace) window.OsirisSpace.pause();
     if (surface === 'home') renderHome();
+    if (surface === 'work') renderWork();
     if (surface === 'mailbox') renderMailbox();
     if (surface === 'conversations') renderConversations();
   }
