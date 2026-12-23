@@ -1,0 +1,399 @@
+"""Reading one session's conversation inside the console.
+
+The text comes from Claude Code's own transcript file for that session, found by the session's id
+(its job's state file names it), never by "the newest file in the folder". Transcripts reach
+hundreds of MB, so nothing here reads a file whole: a page is read backwards from a byte offset in
+bounded chunks, and the live tail reads forward from one.
+
+A cursor is the byte offset where a line of the transcript starts, written as a string. A page
+holds the items of the lines just before its `before` cursor, newest page first, each page in time
+order; `older` is the cursor for the next page back. `latest` is the end of the last whole line
+read, which is where the live stream picks up: no gap and no repeat.
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+PROJECTS = Path.home() / ".claude" / "projects"
+CHUNK = 256 * 1024
+# A single line this large is a pasted image or a dump: left out, and said so, never parsed.
+MAX_LINE = 8 * 1024 * 1024
+DETAIL_LIMIT = 4000
+# How far past a page to look for the result of a call whose result line comes later.
+RESULT_REACH = 4 * 1024 * 1024
+DEFAULT_LIMIT = 60
+MAX_LIMIT = 200
+
+_SESSION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_JOB_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_MACHINE_START = ("<", "[SYSTEM", "Caveat:", "Stop hook feedback",
+                  "This session is being continued", "[Request interrupted",
+                  "Base directory for this skill")
+_MACHINE_INSIDE = ("┌─ osiris mail", "<system-reminder>", "<task-notification>")
+
+_TOOL_NAMES = {"Bash": "Command", "Read": "Read", "Edit": "Edit", "MultiEdit": "Edit",
+               "Write": "Write", "Grep": "Search", "Glob": "Search", "Agent": "Helper agent",
+               "Task": "Helper agent", "WebFetch": "Web page", "WebSearch": "Web search",
+               "ToolSearch": "Tool lookup", "Skill": "Skill", "NotebookEdit": "Edit"}
+
+
+def find_job(job: str, root: Path | None = None) -> dict[str, Any] | None:
+    """The state file of job `job`, or None. The id is checked before it touches a path."""
+    from src.orchestrator import home
+
+    if not _JOB_ID.match(job):
+        return None
+    path = (root or home.JOBS) / job / "state.json"
+    try:
+        state = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return state if isinstance(state, dict) else None
+
+
+def find_transcript(state: dict[str, Any], projects: Path | None = None) -> Path | None:
+    """The transcript of the session this job is running now: `<projects>/<folder>/<id>.jsonl`
+    for the session id in its state file. Matching on the id, not on the folder."""
+    sid = str(state.get("sessionId") or "")
+    if not _SESSION_ID.match(sid):
+        return None
+    root = projects or PROJECTS
+    named = state.get("linkScanPath")
+    if isinstance(named, str) and Path(named).name == f"{sid}.jsonl":
+        candidate = Path(named)
+        if candidate.parent.parent == root and candidate.is_file():
+            return candidate
+    for candidate in root.glob(f"*/{sid}.jsonl"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+# ---- reading a file without reading the file ---------------------------------------------------
+
+
+def newest_first(path: Path, end: int) -> Iterator[tuple[int, bytes | None]]:
+    """Whole lines that end before byte `end`, newest first, as (start offset, bytes), read in
+    chunks of CHUNK from the end. A line over MAX_LINE comes as (start, None): its place is known,
+    its text is never held."""
+    with path.open("rb") as fh:
+        pos = end
+        carry = b""         # the front of a line whose start is further back
+        skipping = False    # inside a line too long to hold; looking for where it starts
+        while pos > 0:
+            take = min(CHUNK, pos)
+            pos -= take
+            fh.seek(pos)
+            block = fh.read(take)
+            if skipping:
+                cut = block.rfind(b"\n")
+                if cut < 0:
+                    continue
+                yield pos + cut + 1, None
+                block, skipping = block[:cut], False
+            else:
+                block += carry
+            parts = block.split(b"\n")
+            carry = parts[0]
+            offset = pos + len(parts[0]) + 1
+            found = []
+            for part in parts[1:]:
+                found.append((offset, part))
+                offset += len(part) + 1
+            for off, part in reversed(found):
+                if part:
+                    yield off, (None if len(part) > MAX_LINE else part)
+            if len(carry) > MAX_LINE:
+                carry, skipping = b"", True
+        if skipping:
+            yield 0, None
+        elif carry:
+            yield 0, carry
+
+
+def lines_forward(
+    path: Path, start: int, stop: int | None = None,
+) -> Iterator[tuple[int, bytes | None, int]]:
+    """Whole lines (ending in a newline) from byte `start`, oldest first, as (start offset, bytes,
+    offset of the next line). A half-written last line is left for next time. Stops once a line
+    starts at or past `stop`."""
+    with path.open("rb") as fh:
+        fh.seek(start)
+        line_start, length, carry, skipping = start, 0, b"", False
+        while stop is None or line_start < stop:
+            block = fh.read(CHUNK)
+            if not block:
+                return
+            pieces = block.split(b"\n")
+            for i, piece in enumerate(pieces):
+                length += len(piece)
+                if not skipping:
+                    carry += piece
+                    if len(carry) > MAX_LINE:
+                        carry, skipping = b"", True
+                if i == len(pieces) - 1:
+                    break
+                if stop is not None and line_start >= stop:
+                    return
+                if length:
+                    yield line_start, (None if skipping else carry), line_start + length + 1
+                line_start += length + 1
+                length, carry, skipping = 0, b"", False
+
+
+# ---- turning a transcript line into items ------------------------------------------------------
+
+
+def _short(text: Any, limit: int = 110) -> str:
+    flat = re.sub(r"\s+", " ", str(text)).strip()
+    return flat if len(flat) <= limit else flat[:limit - 1].rstrip() + "…"
+
+
+def _cut(text: str, limit: int = DETAIL_LIMIT) -> str:
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}\n… (cut, {len(text) - limit} more characters)"
+
+
+def _blocks(content: Any) -> list[dict[str, Any]]:
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def _who_typed(text: str, intent: str, meta: bool) -> str:
+    """"you" only for words the operator typed. Mail, hooks, reminders, the launch brief and other
+    machine text are notes, never shown as the operator's own."""
+    flat = text.lstrip()
+    if (meta or flat.startswith(_MACHINE_START) or any(m in text for m in _MACHINE_INSIDE)
+            or (intent and text.strip() == intent.strip())):
+        return "note"
+    return "you"
+
+
+def _result_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    out = []
+    for b in _blocks(content):
+        if b.get("type") == "text":
+            out.append(str(b.get("text") or ""))
+        elif b.get("type") == "image":
+            out.append("[an image]")
+        elif b.get("type") == "tool_reference":
+            out.append(str(b.get("tool_name") or ""))
+    return "\n".join(out)
+
+
+def tool_summary(name: str, args: Any) -> tuple[str, str]:
+    """(friendly name, one short plain line) for a call."""
+    args = args if isinstance(args, dict) else {}
+    shown = _TOOL_NAMES.get(name)
+    if shown is None:
+        shown = re.sub(r"[_\s]+", " ", name.split("__")[-1]).strip().capitalize() or "Tool"
+    if name == "Bash":
+        line = args.get("description") or str(args.get("command") or "").splitlines()[0:1] or ""
+        return shown, _short(line[0] if isinstance(line, list) and line else line)
+    for key in ("file_path", "path", "notebook_path"):
+        if args.get(key):
+            return shown, _short(args[key])
+    for key in ("pattern", "query", "url", "description", "prompt", "skill", "command"):
+        if args.get(key):
+            return shown, _short(args[key])
+    for value in args.values():
+        if isinstance(value, str) and value:
+            return shown, _short(value)
+    return shown, ""
+
+
+def _call_detail(name: str, args: Any) -> str:
+    if isinstance(args, dict):
+        if name == "Bash" and isinstance(args.get("command"), str):
+            return str(args["command"])
+        try:
+            return json.dumps(args, ensure_ascii=False, indent=1)
+        except (TypeError, ValueError):
+            pass
+    return str(args or "")
+
+
+def parse_line(offset: int, raw: bytes | None, intent: str = "") -> tuple[
+        list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """(items, results) from one transcript line. `results` maps a call id to
+    {ok, text}. Thinking, sub-agent chatter and Claude Code's own bookkeeping give nothing."""
+    if raw is None:
+        return [{"id": f"{offset}.0", "at": None, "who": "note", "tool": None,
+                 "text": "A very large entry was left out here."}], {}
+    try:
+        obj = json.loads(raw)
+    except ValueError:
+        return [], {}
+    if not isinstance(obj, dict) or obj.get("isSidechain"):
+        return [], {}
+    kind = obj.get("type")
+    if kind not in ("user", "assistant"):
+        return [], {}
+    msg = obj.get("message")
+    if not isinstance(msg, dict):
+        return [], {}
+    at = obj.get("timestamp")
+    items: list[dict[str, Any]] = []
+    results: dict[str, dict[str, Any]] = {}
+    synthetic = msg.get("model") == "<synthetic>"
+    for i, block in enumerate(_blocks(msg.get("content"))):
+        btype = block.get("type")
+        if kind == "assistant":
+            if btype == "text" and not synthetic and str(block.get("text") or "").strip():
+                items.append({"id": f"{offset}.{i}", "at": at, "who": "agent",
+                              "text": str(block["text"]), "tool": None})
+            elif btype == "tool_use":
+                name, summary = tool_summary(str(block.get("name") or ""), block.get("input"))
+                detail = _cut(_call_detail(str(block.get("name") or ""), block.get("input")))
+                items.append({"id": str(block.get("id") or f"{offset}.{i}"), "at": at,
+                              "who": "tool", "text": "",
+                              "tool": {"name": name, "summary": summary, "detail": detail,
+                                       "ok": None}})
+        else:
+            if btype == "tool_result":
+                results[str(block.get("tool_use_id") or "")] = {
+                    "ok": not block.get("is_error"),
+                    "text": _result_text(block.get("content"))}
+            elif btype == "text" and str(block.get("text") or "").strip():
+                items.append({"id": f"{offset}.{i}", "at": at,
+                              "who": _who_typed(str(block["text"]), intent,
+                                                bool(obj.get("isMeta"))),
+                              "text": str(block["text"]), "tool": None})
+    return items, results
+
+
+def _fold(item: dict[str, Any], result: dict[str, Any]) -> None:
+    """Put a call's result into the call: ok, and the result under the call's detail."""
+    tool = item["tool"]
+    tool["ok"] = result["ok"]
+    text = result["text"]
+    tool["detail"] = _cut(f"{tool['detail']}\n\n{text}" if text else tool["detail"])
+
+
+def _results_ahead(path: Path, start: int, wanted: set[str]) -> dict[str, dict[str, Any]]:
+    """Results for calls whose result line is past the page, looked for within RESULT_REACH."""
+    found: dict[str, dict[str, Any]] = {}
+    for off, raw, _next in lines_forward(path, start, start + RESULT_REACH):
+        if raw is None or b'"tool_result"' not in raw:
+            continue
+        _, res = parse_line(off, raw)
+        found.update({k: v for k, v in res.items() if k in wanted})
+        if wanted <= found.keys():
+            break
+    return found
+
+
+def read_page(
+    path: Path, *, before: int | None = None, limit: int = DEFAULT_LIMIT, intent: str = "",
+) -> dict[str, Any]:
+    """One page, newest first by page and oldest first inside it: `items`, `older` (cursor or
+    None) and `latest`. Reads only the bytes the page needs."""
+    limit = max(1, min(limit, MAX_LIMIT))
+    size = path.stat().st_size
+    end = size if before is None else max(0, min(before, size))
+    # the end of the last whole line: a half-written final line is not part of any page
+    if before is None and end > 0:
+        with path.open("rb") as fh:
+            fh.seek(end - 1)
+            if fh.read(1) != b"\n":
+                end = _last_newline_end(path, end)
+    latest = end if before is None else size
+    collected: list[tuple[int, list[dict[str, Any]]]] = []
+    results: dict[str, dict[str, Any]] = {}
+    count = 0
+    oldest = end
+    for off, raw in newest_first(path, end):
+        its, res = parse_line(off, raw, intent)
+        results.update({k: v for k, v in res.items() if k not in results})
+        oldest = off
+        if its:
+            collected.append((off, its))
+            count += len(its)
+        if count >= limit:
+            break
+    items = [it for _, its in reversed(collected) for it in its]
+    unresolved = {it["id"] for it in items if it["who"] == "tool" and it["id"] not in results}
+    if unresolved:
+        results.update(_results_ahead(path, end, unresolved))
+    for it in items:
+        if it["who"] == "tool" and it["id"] in results:
+            _fold(it, results[it["id"]])
+    return {"items": items, "older": str(oldest) if oldest > 0 and count >= limit else None,
+            "latest": str(latest)}
+
+
+def _last_newline_end(path: Path, end: int) -> int:
+    """The byte after the last newline before `end` (0 when there is none in the last 8 MB)."""
+    with path.open("rb") as fh:
+        start = max(0, end - MAX_LINE)
+        fh.seek(start)
+        block = fh.read(end - start)
+    cut = block.rfind(b"\n")
+    return start + cut + 1 if cut >= 0 else 0
+
+
+def read_after(path: Path, after: int, intent: str = "") -> tuple[
+        list[dict[str, Any]], dict[str, dict[str, Any]], int]:
+    """New items and results from whole lines at or past `after`, and the next cursor."""
+    items: list[dict[str, Any]] = []
+    results: dict[str, dict[str, Any]] = {}
+    cursor = after
+    for off, raw, nxt in lines_forward(path, after):
+        its, res = parse_line(off, raw, intent)
+        items += its
+        results.update(res)
+        cursor = nxt
+    return items, results, cursor
+
+
+def describe(state: dict[str, Any], row: dict[str, Any] | None) -> dict[str, Any]:
+    """The header fields, taken from the same row GET /home gives for the session."""
+    return {k: (row or {}).get(k) for k in ("id", "name", "project", "state", "can", "url")}
+
+
+def parse_cursor(value: str | None) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        n = int(value)
+    except ValueError:
+        raise ValueError("That position is not one this page gave.") from None
+    if n < 0:
+        raise ValueError("That position is not one this page gave.")
+    return n
+
+
+def at_of(state: dict[str, Any]) -> datetime | None:
+    from src.orchestrator.home import _when
+
+    return _when(state.get("updatedAt"))
+
+
+async def header(pool: Any, job: str, state: dict[str, Any]) -> dict[str, Any]:
+    """id, name, project, state, can and url for one session, exactly as GET /home gives them:
+    the same row, built by the same function. A stopped or finished session is still described,
+    however long ago it ended."""
+    from src.orchestrator import home
+    from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
+
+    try:
+        listed: list[dict[str, Any]] | None = await _claude_agents_json_strict()
+    except HarnessListUnreadable:
+        listed = None
+    projects, _lines = await home._mounted_jobs(pool)
+    agents = await home._agent_objects(pool)
+    now = at_of(state) or datetime.now().astimezone()
+    # "now" is the session's own last change, so a session that ended days ago is still listed
+    for row in home.sessions(listed, {job: state}, projects, now, agents):
+        if row["id"] == job:
+            return describe(state, row)
+    return describe(state, None) | {"id": job}

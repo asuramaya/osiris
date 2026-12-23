@@ -1110,6 +1110,40 @@ async def test_pane_reply_resolves_the_resume_session_by_cwd_and_calls_the_real_
     assert calls["resume_session"] == "sess-right"
 
 
+async def test_pane_reply_reaches_the_agents_own_session_not_the_first_in_its_folder(
+    client: httpx.AsyncClient, actions: Actions, monkeypatch: Any, tmp_path: Any,
+) -> None:
+    """Two agents started in one folder: the reply goes to the session its own job names, and
+    when nothing names it and the folder holds several, it refuses instead of guessing."""
+    from src.orchestrator.mounts import save_mount
+
+    mine = tmp_path / "job-mine"
+    mine.mkdir()
+    (mine / "state.json").write_text('{"sessionId": "sess-mine"}')
+    await save_mount(actions.pool, job_dir=str(mine), agent_id="agent:panereply-two",
+                     project="p", cwd="/tmp/panereply-shared", model=None, session_key=None)
+    await save_mount(actions.pool, job_dir=str(tmp_path / "job-unnamed"),
+                     agent_id="agent:panereply-three", project="p", cwd="/tmp/panereply-shared",
+                     model=None, session_key=None)
+    calls: dict[str, Any] = {}
+
+    async def _list_sessions(*, cwd: str | None = None, **k: Any) -> list[dict[str, Any]]:
+        return [{"sessionId": "sess-first", "cwd": cwd}, {"sessionId": "sess-mine", "cwd": cwd}]
+
+    async def _reply(**kw: Any) -> dict[str, Any]:
+        calls.update(kw)
+        return {"replied": True}
+
+    monkeypatch.setattr(
+        "src.orchestrator.harness_process.resolve_process_adapter",
+        lambda *a, **k: SimpleNamespace(list_sessions=_list_sessions, reply=_reply))
+    r = await client.post("/pane/agent:panereply-two/reply", json={"prompt": "hi"})
+    assert r.json() == {"replied": True} and calls["resume_session"] == "sess-mine"
+    calls.clear()
+    r = await client.post("/pane/agent:panereply-three/reply", json={"prompt": "hi"})
+    assert "more than one session" in r.json()["error"] and not calls
+
+
 async def test_pane_stream_refuses_honestly_when_no_live_mount_exists(
     client: httpx.AsyncClient,
 ) -> None:
