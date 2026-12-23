@@ -49,6 +49,7 @@ def test_upstream_expansion_click_through_reuses_inspect_only(
 
 
 def test_inspect_binds_the_upstream_expansions() -> None:
-    body = _CONSOLE_JS.split("async function inspect(id)", 1)[1].split(
-        "\nfunction ", 1)[0]
-    assert "bindUpstreamExpansions(right)" in body
+    # replaced: the console's inspect() is now Osiris.showObject, which binds them on every draw
+    shown = _OSIRIS_JS.split("async function showObject(", 1)[1]
+    body = shown.split("async function panelLive", 1)[0]
+    assert "bindUpstreamExpansions(container)" in body

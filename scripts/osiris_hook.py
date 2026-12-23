@@ -1761,6 +1761,30 @@ def _implies_an_act(args: list[str]) -> bool:
     return any(a.lower().strip("-") in _ACT_WORDS for a in args)
 
 
+_MAIL_CONTEXT_CHARS = 9000   # Claude Code moves a hook's text over 10,000 characters to a file
+_MAIL_BODY_CHARS = 700
+
+
+def _mail_context(raw: str) -> str | None:
+    """The mailbox as text for Claude to answer from, or None when the CLI's answer is unreadable.
+    Every message is listed; long ones are cut and say so."""
+    try:
+        messages = json.loads(raw)["messages"]
+        rows = [(f"message {m['id']} ({m.get('grade') or 'ungraded'}) from {m.get('from')}, "
+                 f"{m.get('when')}", str(m.get("body") or "")) for m in messages]
+    except (ValueError, KeyError, TypeError):
+        return None
+    head = (f"The mailbox was just read (nothing was marked as read): {len(rows)} waiting."
+            " Answer /mail from this; no tool call is needed.")
+    room = max(80, min(_MAIL_BODY_CHARS, _MAIL_CONTEXT_CHARS // max(1, len(rows)) - 120))
+    parts = [f"{title}\n{body if len(body) <= room else body[:room] + '… (cut)'}"
+             for title, body in rows]
+    text = "\n\n".join([head, *parts])
+    if len(text) <= _MAIL_CONTEXT_CHARS:
+        return text
+    return text[:_MAIL_CONTEXT_CHARS] + "\n… (more: read the rest with the inbox tool)"
+
+
 def _cmd_read(hook: dict[str, Any]) -> int:
     """UserPromptSubmit filter. Never raises past `main`'s own fail-open wrapper; every
     branch below that isn't a clean serve returns 0 with no output, the same as if this
@@ -1808,7 +1832,7 @@ def _cmd_read(hook: dict[str, Any]) -> int:
         # asked for. Falling through to the model (which reads the real flag correctly)
         # is the safe failure; guessing at a scope is not.
         return 0
-    cli_args.append("--text")
+    cli_args.append("--json" if verb == "mail" else "--text")
     import subprocess
 
     try:
@@ -1820,6 +1844,14 @@ def _cmd_read(hook: dict[str, Any]) -> int:
         return 0  # includes an unrecognized subcommand -- a door not yet on this machine
     rendered = proc.stdout.strip()
     if not rendered:
+        return 0
+    if verb == "mail":
+        # Mail is for reading, and Claude Code prints "operation blocked by hook" over anything a
+        # hook answers itself: so the mailbox goes along with the prompt and Claude answers it.
+        context = _mail_context(rendered)
+        if context is not None:
+            print(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit", "additionalContext": context}}))
         return 0
     header = _ANSWERED_BY_OSIRIS.format(verb=verb)
     print(json.dumps({"decision": "block", "reason": f"{header}\n{rendered}",

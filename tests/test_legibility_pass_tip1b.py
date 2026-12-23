@@ -40,33 +40,13 @@ async def test_ui_static_assets_force_revalidation() -> None:
 
 # --- flaw #1: focus rebuilds the BASE edge layer too, not just node visibility ------------
 
-def test_focus_rebuilds_the_base_edge_layer_not_just_node_visibility() -> None:
-    focus_body = _SPACE_JS.split("function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1].split(
-        "\n  }\n", 1)[0]
-    assert "buildEdgeLines(idToNode, edges); // review flaw #1" in focus_body
-    clear_body = _SPACE_JS.split("function clearFocus()", 1)[1][:1100]
-    assert "buildEdgeLines(idToNode, edges);" in clear_body
-
-
 # --- flaw #2: the walk is rank-capped, a hub can never light the whole graph --------------
-
-def test_the_walk_is_rank_capped_a_hub_focus_cannot_light_the_whole_graph() -> None:
-    assert "const MAX_EGO_NODES = 300;" in _SPACE_JS
-    body = _SPACE_JS.split("function bfsHops(adj, startId, depth)", 1)[1][:500]
-    assert "hops.size < MAX_EGO_NODES" in body
-    assert "if (hops.size >= MAX_EGO_NODES) break;" in body
-    # the SAME cap must also bound the "never empty" structural fallback below -- a real
-    # hub (repo:osiris, structural degree 20k+) has few/no PATH_EDGE_TYPES links of its own,
-    # so the primary walk alone reaches only itself and this fallback is what actually runs.
-    fallback_body = _SPACE_JS.split("if (pathReachable.size <= 1) {", 1)[1][:400]
-    assert "if (pathReachable.size >= MAX_EGO_NODES) break;" in fallback_body
-
 
 # --- flaw #3 / #8: GPU pick has real tolerance, fixing both click-miss and empty hover ----
 
 def test_gpu_pick_has_tolerance_not_exact_pixel_only() -> None:
     assert "const PICK_BOX = 33;" in _SPACE_JS
-    body = _SPACE_JS.split("function pickAt(clientX, clientY)", 1)[1][:1400]
+    body = _SPACE_JS.split("function pickAt(clientX, clientY)", 1)[1][:1900]
     assert "let bestId = 0, bestDist = Infinity;" in body
     assert "if (dist < bestDist) { bestDist = dist; bestId = id; }" in body
 
@@ -119,7 +99,3 @@ def test_omnibox_fallback_awaits_space_readiness_not_just_a_truthy_global() -> N
 
 
 # --- flaw #9: a null/undefined focus id never produces a degenerate focused state ---------
-
-def test_focus_object_guards_against_a_null_id() -> None:
-    body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1][:500]
-    assert "if (!id) { clearFocus(); return; }" in body

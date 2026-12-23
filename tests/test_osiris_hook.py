@@ -1716,7 +1716,7 @@ def _capture_mail_read(monkeypatch: Any, hook: dict[str, Any]) -> tuple[list[str
 
     def _fake_run(args: list[str], **kw: Any) -> Any:
         seen.extend(args)
-        return _subprocess.CompletedProcess(args, returncode=0, stdout="mail: empty\n",
+        return _subprocess.CompletedProcess(args, returncode=0, stdout='{"messages": []}\n',
                                             stderr="")
 
     monkeypatch.setattr(osiris_hook.subprocess, "run", _fake_run)
@@ -1734,7 +1734,7 @@ def test_cmd_read_mail_reads_the_sessions_own_mailbox_not_just_the_project(
     seen, printed = _capture_mail_read(monkeypatch, {
         "prompt": "/mail", "session_id": "sessnid1-0000-4000-8000-000000000000"})
     assert seen == [osiris_hook._OSIRIS_BIN, "inbox", "--session",
-                    "sessnid1-0000-4000-8000-000000000000", "--project", "osiris", "--text"]
+                    "sessnid1-0000-4000-8000-000000000000", "--project", "osiris", "--json"]
     assert len(printed) == 1
 
 
@@ -1745,7 +1745,7 @@ def test_cmd_read_mail_serves_a_session_even_with_no_project_baked_in(
     seen, printed = _capture_mail_read(monkeypatch, {
         "prompt": "/mail", "session_id": "sessnid1-0000-4000-8000-000000000000"})
     assert seen == [osiris_hook._OSIRIS_BIN, "inbox", "--session",
-                    "sessnid1-0000-4000-8000-000000000000", "--text"]
+                    "sessnid1-0000-4000-8000-000000000000", "--json"]
     assert len(printed) == 1
 
 
@@ -1754,18 +1754,26 @@ def test_cmd_read_mail_with_only_a_project_still_serves_and_names_no_session(
 ) -> None:
     monkeypatch.setenv("OSIRIS_HOOK_PROJECT", "osiris")
     seen, _printed = _capture_mail_read(monkeypatch, {"prompt": "/mail"})
-    assert seen == [osiris_hook._OSIRIS_BIN, "inbox", "--project", "osiris", "--text"]
+    assert seen == [osiris_hook._OSIRIS_BIN, "inbox", "--project", "osiris", "--json"]
 
 
-def test_cmd_read_answer_opens_with_a_line_saying_osiris_answered(
-    monkeypatch: Any,
-) -> None:
+def test_mail_reaches_claude_with_the_mailbox_and_is_never_blocked(monkeypatch: Any) -> None:
+    # blocked, it showed "operation blocked by hook" over cut-off lines: it looked broken
     monkeypatch.setenv("OSIRIS_HOOK_PROJECT", "osiris")
     _seen, printed = _capture_mail_read(monkeypatch, {
         "prompt": "/mail", "session_id": "sessnid1-0000-4000-8000-000000000000"})
-    reason = json.loads(printed[0])["reason"]
-    assert reason.splitlines()[0].startswith("/mail worked. Osiris answered it directly")
-    assert reason.splitlines()[1] == "mail: empty"
+    answer = json.loads(printed[0])
+    assert "decision" not in answer and "reason" not in answer
+    assert "0 waiting" in answer["hookSpecificOutput"]["additionalContext"]
+
+
+def test_the_mailbox_text_lists_every_message_and_stays_within_the_limit() -> None:
+    one = {"id": 1, "from": "agent:x", "grade": "ask", "when": "2026-12-23", "body": "y" * 5000}
+    text = osiris_hook._mail_context(json.dumps(
+        {"messages": [{**one, "id": i} for i in range(1, 31)]}))
+    assert text is not None and len(text) < 10_000
+    assert all(f"message {i} (ask)" in text for i in range(1, 31)) and "(cut)" in text
+    assert osiris_hook._mail_context("not json") is None
 
 
 def test_cmd_read_renders_a_matched_verb_as_a_block_decision(monkeypatch: Any) -> None:
@@ -2084,8 +2092,8 @@ def _fake_cli(tmp_path: Path, canned: str) -> tuple[str, Path]:
 def test_mail_serves_the_fyi_rows_the_cli_prints_and_never_acks(
     tmp_path: Path, monkeypatch: Any,
 ) -> None:
-    canned = ("7 fyi from:deploy:disconnect-warning thread:7: osiris-mcp is back up.\n"
-              "1 fyi message(s); to settle them: osiris inbox --ack all-fyi (or --ack <id,id>)")
+    canned = json.dumps({"messages": [{"id": 7, "from": "deploy:disconnect-warning",
+                                       "grade": "fyi", "body": "osiris-mcp is back up."}]})
     binary, log = _fake_cli(tmp_path, canned)
     monkeypatch.setattr(osiris_hook, "_OSIRIS_BIN", binary)
     monkeypatch.setenv("OSIRIS_HOOK_PROJECT", "osiris")
@@ -2095,11 +2103,11 @@ def test_mail_serves_the_fyi_rows_the_cli_prints_and_never_acks(
     hook = {"prompt": "/mail", "session_id": "sessnid1-0000-4000-8000-000000000000"}
     assert _cmd_read(hook) == 0
 
-    reason = json.loads(printed[0])["reason"]
-    assert "7 fyi from:deploy:disconnect-warning" in reason
-    assert "osiris inbox --ack all-fyi" in reason
+    text = json.loads(printed[0])["hookSpecificOutput"]["additionalContext"]
+    assert "message 7 (fyi) from deploy:disconnect-warning" in text
+    assert "osiris-mcp is back up." in text
     argv = log.read_text()
-    assert "inbox" in argv and "--text" in argv and "--ack" not in argv
+    assert "inbox" in argv and "--json" in argv and "--ack" not in argv
 
 
 def test_mail_ack_is_an_act_the_hook_never_serves(tmp_path: Path, monkeypatch: Any) -> None:

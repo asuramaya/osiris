@@ -36,22 +36,6 @@ _OSIRIS_CSS = (_STATIC / "osiris.css").read_text()
 
 # --- (1) the inspector always writes SOMETHING to the rail, success or failure -----------
 
-def test_inspect_checks_the_response_and_never_silently_stays_stale() -> None:
-    body = _SPACE_JS.split("async function inspect(id)", 1)[1][:1300]
-    assert "if (!res.ok) throw new Error(" in body
-    assert "} catch (err) {" in body
-    body2 = _SPACE_JS.split("async function inspect(id)", 1)[1][:1700]
-    assert 'rightRail.innerHTML = `<div class="insp-empty">Could not load' in body2
-    assert "return;" in body2
-
-
-def test_load_rels_failure_never_blanks_an_already_populated_rail() -> None:
-    body = _SPACE_JS.split("async function inspect(id)", 1)[1][:2300]
-    assert "await Osiris.loadRels(relsEl, id, (pickId) => focusObject(pickId), () => {}, obj);" \
-        in body
-    assert 'console.error("loadRels() failed for", id, err);' in body
-
-
 # --- (2) Escape clears the focus outright -------------------------------------------------
 
 def test_escape_clears_focus_stepbackbreadcrumb_is_gone() -> None:
@@ -100,16 +84,3 @@ def test_on_space_focus_repaints_the_toolbar_too() -> None:
 
 
 # --- (6) a stable ego-layout scale plus a real minimum fit view size ---------------------
-
-def test_ego_layout_uses_the_stable_whole_graph_scale_not_the_transient_zoom() -> None:
-    body = _SPACE_JS.split(
-        "function applyEgoLayout(focusId, hopsUp, hopsDown, extraSeed)", 1)[1][:900]
-    assert "const wpp = maxViewSize / wrap.clientHeight;" in body
-
-
-def test_ego_fit_has_a_real_minimum_view_size() -> None:
-    body = _SPACE_JS.split("function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1].split(
-        "\n  }\n", 1)[0]
-    assert "const EGO_FIT_MIN_VIEWSIZE = 400;" in body
-    assert "viewSize = Math.max(EGO_FIT_MIN_VIEWSIZE, " \
-        "Math.min(maxViewSize, span * 1.6 + 40));" in body

@@ -30,17 +30,6 @@ def test_the_old_hardcoded_wheel_clamp_is_gone() -> None:
     assert "Math.max(8, Math.min(2000" not in _SPACE_JS
 
 
-def test_focus_zoom_to_fit_no_longer_clips_to_a_stale_1300_ceiling() -> None:
-    # the same stale-constant bug class as in the wheel clamp -- a wide-spread
-    # upstream chain was being clipped back down to a fixed small view.
-    # THE READING LAYER, part B later gave focusObject a second `opts`
-    # parameter (depth/skipStackPush) -- the signature changed, the ceiling fix didn't.
-    body = _SPACE_JS.split("function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1].split(
-        "\n  }\n", 1)[0]
-    assert "Math.min(maxViewSize, span * 1.6 + 40)" in body
-    assert "Math.min(1300" not in body
-
-
 # --- zoom is cursor-anchored and coalesced to one update per animation frame ---------------
 
 def test_zoom_is_anchored_at_the_cursor() -> None:

@@ -2271,8 +2271,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await read_desk(p)
 
     # THE OPERATOR'S OWN REPLY ENDPOINT: no REST route let the operator SEND a mail
-    # reply before this (only /pane/{agent}/reply, a different endpoint entirely: a
-    # live seat's own session transcript, never the graph mailbox). Wraps
+    # reply before this. Wraps
     # `mailbox.send_message` exactly as the MCP `send(reply_to=...)` tool does,
     # `from_agent=OPERATOR_ADDR` hardcoded here (never trusted from the request body),
     # the SAME "his click, his signature" law /desk/settle's own docstring states.
@@ -2435,19 +2434,123 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         await asyncio.to_thread(record_visit, body.page)
         return {"noted": True}
 
-    def _home_guard(request: Request) -> JSONResponse | None:
+    def _home_guard(request: Request, *, reading: bool = False) -> JSONResponse | None:
         """These speak to agents as the operator, so only a page of this console on this machine
-        may call them: another site open in the same browser could otherwise post here."""
+        may call them: another site open in the same browser could otherwise post here. A
+        `reading` call (a GET of private text) has no body to type-check, so it is refused
+        instead when the browser says the page that asked is from another site."""
         host = request.client.host if request.client else ""
         served = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
         origin = request.headers.get("origin")
         ours = {"127.0.0.1", "::1", "localhost"}
+        typed = reading and request.headers.get("sec-fetch-site", "same-origin") in (
+            "same-origin", "none") or request.headers.get(
+            "content-type", "").startswith("application/json")
         if host in ours and served in ours and (
-                origin is None or urlsplit(origin).netloc == request.headers.get("host")) and (
-                request.headers.get("content-type", "").startswith("application/json")):
+                origin is None or urlsplit(origin).netloc == request.headers.get("host")) and typed:
             return None
         return JSONResponse({"ok": False, "detail": "This only works from the console, on the "
                              "machine it runs on."}, status_code=403)
+
+    async def _conversation_of(job: str) -> tuple[dict[str, Any], Path] | JSONResponse:
+        from src.orchestrator import conversation
+
+        state = await asyncio.to_thread(conversation.find_job, job)
+        if state is None:
+            return JSONResponse({"ok": False, "detail": "There is no such session."},
+                                status_code=404)
+        path = await asyncio.to_thread(conversation.find_transcript, state)
+        if path is None:
+            return JSONResponse({"ok": False, "detail": "This session has no conversation "
+                                 "recorded on this machine."}, status_code=404)
+        return state, path
+
+    @app.get("/sessions/{job}/conversation", response_model=None)
+    async def session_conversation_route(
+        job: str, request: Request, limit: int = 60, before: str | None = None,
+        p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """One page of a session's conversation, newest page first (orchestrator/conversation.py
+        has the shape). Private: this machine, this console only."""
+        from src.orchestrator import conversation
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        found = await _conversation_of(job)
+        if isinstance(found, JSONResponse):
+            return found
+        state, path = found
+        try:
+            cursor = conversation.parse_cursor(before)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
+        page = await asyncio.to_thread(
+            conversation.read_page, path, before=cursor, limit=limit,
+            intent=str(state.get("intent") or ""))
+        head = await conversation.header(p, job, state)
+        return {**head, **page}
+
+    @app.get("/sessions/{job}/conversation/stream", response_model=None)
+    async def session_conversation_stream(
+        job: str, request: Request, after: str | None = None,
+    ) -> StreamingResponse | JSONResponse:
+        """The same items as they happen, from the cursor a page gave as `latest`."""
+        from src.orchestrator import conversation
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        found = await _conversation_of(job)
+        if isinstance(found, JSONResponse):
+            return found
+        state, path = found
+        # a browser that reconnects a dropped stream keeps the old ?after= but says where it got
+        # to in Last-Event-ID: that one wins, or everything since the page opened comes again
+        resume = request.headers.get("last-event-id") or after
+        try:
+            start = conversation.parse_cursor(resume)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
+        size = (await asyncio.to_thread(path.stat)).st_size
+        if start is None:
+            start = size
+        intent = str(state.get("intent") or "")
+        too_far = size - start > conversation.AFTER_REACH or start > size
+
+        async def gen() -> AsyncIterator[str]:
+            if too_far:
+                # asked to replay more than a stream should: the page reloads its newest page
+                yield "event: reset\ndata: {}\n\n"
+                return
+            cursor, quiet, waiting = start, 0, {}
+            while (not request.app.state.shutting_down.is_set()
+                   and not await request.is_disconnected()):
+                try:
+                    now = (await asyncio.to_thread(path.stat)).st_size
+                except OSError:
+                    return
+                if now < cursor:
+                    yield "event: reset\ndata: {}\n\n"
+                    return
+                events, cursor = await asyncio.to_thread(
+                    conversation.events_after, path, cursor, intent)
+                for kind, body, resume in events:
+                    if kind == "item":
+                        if body["tool"] is not None:
+                            waiting[body["id"]] = body["tool"]["detail"]
+                    else:
+                        call = body["id"]
+                        body = {"id": call, "tool": {"ok": body["ok"], "detail": conversation._cut(
+                            f"{waiting.pop(call)}\n\n{body['text']}" if call in waiting
+                            else body["text"])}}
+                    yield (f"id: {resume}\nevent: {kind}\n"
+                           f"data: {_json.dumps(body, ensure_ascii=False)}\n\n")
+                quiet = 0 if events else quiet + 1
+                if quiet and quiet % 30 == 0:
+                    yield ": keep-alive\n\n"
+                await asyncio.sleep(0.5)
+
+        return StreamingResponse(gen(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store"})
 
     @app.post("/home/resume", response_model=None)
     async def home_resume_route(
@@ -2514,121 +2617,6 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 await asyncio.sleep(1.0)
 
         return StreamingResponse(gen(), media_type="text/event-stream")
-
-    @app.get("/pane/live")
-    async def pane_live_agents(p: asyncpg.Pool = Depends(get_pool)) -> list[dict[str, Any]]:
-        """THE PICK half of the read-only pane: the same live/seated fold
-        chrome.fleet_data already computes for /fleet, narrowed to the fields a picker
-        needs (agent_id to open the stream, seat/project to label the row); no new
-        liveness logic, just a leaner slice of an existing read."""
-        from src.api.chrome import fleet_data
-
-        data = await fleet_data(p)
-        return [{"agent_id": m["agent_id"], "seat": m.get("seat") or m["agent_id"],
-                 "project": m.get("project") or "?"}
-                for m in data["mounts"] if m.get("live") and m.get("seated")]
-
-    @app.get("/pane/{agent_id}/stream")
-    async def pane_transcript_stream(
-        agent_id: str, request: Request, p: asyncpg.Pool = Depends(get_pool)
-    ) -> StreamingResponse:
-        """SSE: THE READ-ONLY PANE: a composer-shell pane tails a live seat's own
-        transcript, no writes, no new spawn path. Reuses sessions.py's byte-offset chunk
-        reader (the SAME primitive the session miner already polls in production)
-        against the transcript file locate_current_transcript/locate_transcript_by_cwd
-        already resolve for identity; this route only adds the interval-poll-and-push
-        wrapper `distill()` already turns into role-tagged dialogue text
-        (OPERATOR:/CLAUDE:), skipping tool noise/thinking/sidechains the same way the
-        miner does. STARTS AT THE CURRENT FILE SIZE, not byte 0: a live pane watches
-        what happens FROM HERE, never replays a whole transcript's history in one SSE
-        burst. CLAUDE-CODE JSONL ONLY FOR NOW (dsh/crush's own live-tail is a graceful
-        degrade for later, matching harness_process.py's own refuse-by-name discipline
-        elsewhere); a picked agent whose transcript can't be found gets an honest error
-        event, never a silent empty pane."""
-        async def gen() -> AsyncIterator[str]:
-            row = await p.fetchrow(
-                "SELECT cwd, job_dir FROM agent_mounts WHERE agent_id=$1 "
-                "ORDER BY last_seen DESC LIMIT 1", agent_id)
-            if row is None:
-                yield f"data: {_json.dumps({'error': f'no live mount for {agent_id!r}'})}\n\n"
-                return
-            from src.ingest.sessions import (
-                _file_size,
-                _read_chunk,
-                distill,
-                locate_current_transcript,
-                locate_transcript_by_cwd,
-            )
-
-            root = Path.home() / ".claude" / "projects"
-            path = await asyncio.to_thread(
-                locate_current_transcript, root, row["job_dir"], anchored_only=True)
-            if path is None and row["cwd"]:
-                path = await asyncio.to_thread(locate_transcript_by_cwd, row["cwd"], root)
-            if path is None:
-                yield f"data: {_json.dumps({'error': f'no transcript found for {agent_id!r}'})}\n\n"
-                return
-
-            watermark = await asyncio.to_thread(_file_size, path)
-            while (not request.app.state.shutting_down.is_set()
-                  and not await request.is_disconnected()):
-                lines, watermark = await _read_chunk(path, watermark, 512 * 1024)
-                text, _cwd = distill(lines) if lines else ("", None)
-                if text:
-                    yield f"data: {_json.dumps({'text': text})}\n\n"
-                else:
-                    yield ": keep-alive\n\n"
-                await asyncio.sleep(1.0)
-
-        return StreamingResponse(gen(), media_type="text/event-stream")
-
-    @app.post("/pane/{agent_id}/reply")
-    async def pane_reply(
-        agent_id: str, body: PaneReplyBody, p: asyncpg.Pool = Depends(get_pool)
-    ) -> dict[str, Any]:
-        """THE REPLY ENDPOINT: a turn typed in the pane goes through the seat's own
-        ProcessAdapter.reply(), harness-agnostic by construction
-        (resolve_process_adapter() picks claude/dsh/crush the same way every other
-        endpoint already does), so the pane talks to whatever harness the session is
-        actually running, never assumes claude. A non-claude adapter's reply() already
-        self-refuses by name (harness_process.py's own capability contract); this route
-        adds no second refusal mechanism, just surfaces whatever the adapter says.
-
-        SPAWNS NOTHING NEW: spawning only ever happens through launch's own admission
-        path, with its own spend gate. Reply is a ONE-SHOT headless turn against the
-        seat's OWN already-running session (resume_session=), the same lane
-        wake_worker's own reply dispatch already uses; this route only picks the
-        target session via list_sessions(cwd=...) rather than minting a body. Still a
-        REAL billed turn, so it carries the SAME may_spend gate every other hand-birth
-        path uses; a new call site with no gate would be exactly the bug that spend
-        gate exists to close."""
-        row = await p.fetchrow(
-            "SELECT cwd, job_dir FROM agent_mounts WHERE agent_id=$1 "
-            "ORDER BY last_seen DESC LIMIT 1", agent_id)
-        if row is None:
-            return {"error": f"no live mount for {agent_id!r}"}
-
-        from src.config.settings import get_settings
-        from src.ingest.providers import spend_is_metered
-        from src.orchestrator.ceiling import may_spend
-
-        st = get_settings()
-        ok, why = await may_spend(p, cap=st.osiris_daily_usd, metered=spend_is_metered(st))
-        if not ok:
-            return {"error": str(why)}
-
-        from src.orchestrator.harness_process import resolve_process_adapter
-
-        adapter = resolve_process_adapter(st)
-        cwd = row["cwd"]
-        if not cwd:
-            return {"error": f"{agent_id!r} carries no cwd to reply into"}
-        sessions = await adapter.list_sessions(cwd=cwd)
-        session_id = next(
-            (s.get("sessionId") or s.get("session_id") for s in sessions
-             if isinstance(s, dict) and s.get("cwd") == cwd), None)
-        return await adapter.reply(
-            repo=cwd, prompt=body.prompt, job_dir=row["job_dir"], resume_session=session_id)
 
     @app.post("/subscriptions")
     async def create_subscription_route(
@@ -2850,6 +2838,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     from src.api.inbox.app import router as inbox_router
 
     app.include_router(inbox_router)
+    from src.api.object_links import router as object_links_router
+
+    app.include_router(object_links_router)
     if _INBOX_STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(_INBOX_STATIC_DIR)), name="inbox-static")
 
@@ -3097,10 +3088,6 @@ class RunSpecBody(BaseModel):
     name: str | None = None
 
 
-class PaneReplyBody(BaseModel):
-    prompt: str
-
-
 class ThreadTriageBody(BaseModel):
     """`assign` needs `owner` (the project/agent taking it); `defer` needs `days`."""
     ids: list[str]
@@ -3317,7 +3304,7 @@ class ActBody(BaseModel):
 
 
 class VisitBody(BaseModel):
-    page: Literal["home", "browse", "mailbox", "pane", "settings"]
+    page: Literal["home", "browse", "mailbox", "conversations", "settings"]
 
 
 class ConsoleBody(BaseModel):

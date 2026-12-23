@@ -34,7 +34,7 @@ function noteVisit(page) {
 function firstSurface() {
   var last = null;
   try { last = sessionStorage.getItem('osiris.surface'); } catch (e) { /* private window */ }
-  if (['home', 'browse', 'mailbox', 'pane'].indexOf(last) >= 0) return last;
+  if (['home', 'browse', 'mailbox', 'conversations'].indexOf(last) >= 0) return last;
   return location.hash.length > 1 ? 'browse' : 'home';
 }
 function markSurface(surface) {
@@ -42,13 +42,13 @@ function markSurface(surface) {
   $('page-title').textContent = surface.charAt(0).toUpperCase() + surface.slice(1);
 }
 async function switchSurface(surface) {
-  if (surface !== 'pane') closePaneStream();  // never leak an open SSE connection off-pane
+  if (surface !== 'conversations') talkClose();  // a live connection never outlives its page
   if (typeof athomeClearCode === 'function') athomeClearCode();  // a recovery code never outlives its screen
   if (surface !== ACTIVE_SURFACE) noteVisit(surface);
   try { sessionStorage.setItem('osiris.surface', surface); } catch (e) { /* a reload then starts at Home */ }
   ACTIVE_SURFACE = surface; postConsole({ surface });
-  $('main').classList.toggle('on-home', surface === 'home');
-  $('repo-pill').style.visibility = surface === 'home' ? 'hidden' : ''; // Home covers every project
+  $('main').classList.toggle('on-home', surface === 'home' || surface === 'conversations'); // no detail panel beside these
+  $('repo-pill').style.visibility = surface === 'home' || surface === 'conversations' ? 'hidden' : ''; // these cover every project
   if (surface === 'home') $('status').textContent = '';
   markSurface(surface);
   if (surface === 'browse') {
@@ -62,7 +62,7 @@ async function switchSurface(surface) {
     if (window.OsirisSpace) window.OsirisSpace.pause();
     if (surface === 'home') renderHome();
     if (surface === 'mailbox') renderMailbox();
-    if (surface === 'pane') renderPane();
+    if (surface === 'conversations') renderConversations();
   }
 }
 
@@ -616,72 +616,6 @@ document.addEventListener('osiris:run', function(e) {
   if (ACTIVE_SURFACE !== 'mailbox') return;
   runMailboxComposition(e.detail.name, e.detail.args || {});
 });
-
-// ── Pane ─────────────────────────────────────────────────────────────────────
-// THE READ-ONLY PANE: pick a live seat, watch its transcript stream live, no writes, no
-// spawn. PICK is /pane/live (a lean slice of the same live/seated fold /fleet already
-// computes); the stream is /pane/{agent_id}/stream (SSE), text already role-tagged
-// OPERATOR:/CLAUDE: server-side by sessions.py's own distill(); this surface only appends
-// what arrives, never re-derives or re-parses it.
-var PANE_SOURCE = null;
-function closePaneStream() { if (PANE_SOURCE) { PANE_SOURCE.close(); PANE_SOURCE = null; } }
-async function renderPane() {
-  closePaneStream();
-  var container = $('result'); showPanel();
-  container.innerHTML = '<div class="o-empty" style="padding:40px">Loading live seats…</div>';
-  try {
-    var agents = await fetch('/pane/live').then(function(r){ return r.json(); });
-    if (!agents.length) { container.innerHTML = '<div class="o-empty" style="padding:40px">No live seated agents right now. ' +
-      'Run <code>osiris launch &lt;name&gt;</code> to start one, then come back here to watch it.</div>'; return; }
-    var picker = '<div style="padding:16px;max-width:900px;margin:0 auto">' +
-      '<h2 style="font-size:13px;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin-bottom:12px">Pick a live seat (' + agents.length + ')</h2>' +
-      agents.map(function(a){ return '<button class="iconbtn" style="margin:0 8px 8px 0" onclick="openPaneStream(' + JSON.stringify(a.agent_id) + ')">' + esc(a.seat) + ' <span class="o-faint">(' + esc(a.project) + ')</span></button>'; }).join('') +
-      '</div><div id="pane-stream" style="padding:0 16px"></div>';
-    container.innerHTML = picker;
-  } catch(e) {
-    console.error('renderPane failed', e);
-    container.innerHTML = '<div class="o-empty" style="padding:40px">Could not load live seats.</div>';
-  }
-}
-var PANE_AGENT = null;
-function openPaneStream(agentId) {
-  closePaneStream();
-  PANE_AGENT = agentId;
-  var out = $('pane-stream');
-  if (!out) return;
-  out.innerHTML = '<h2 style="font-size:13px;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin:12px 0">' + esc(agentId) + '</h2><pre id="pane-text" style="white-space:pre-wrap;font-size:12px;line-height:1.6;color:var(--text);max-height:60vh;overflow-y:auto;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:12px 14px"></pre>' +
-    '<div style="display:flex;gap:8px;margin-top:8px"><input id="pane-reply-input" class="filter" style="flex:1" placeholder="Reply into this seat’s own session…" onkeydown="if(event.key===\'Enter\')sendPaneReply()" /><button class="iconbtn" onclick="sendPaneReply()">Send</button></div>';
-  var pre = $('pane-text');
-  PANE_SOURCE = new EventSource('/pane/' + encodeURIComponent(agentId) + '/stream');
-  PANE_SOURCE.onmessage = function(ev) {
-    var msg; try { msg = JSON.parse(ev.data); } catch(e) { return; }
-    if (msg.error) { pre.textContent += '\n[' + msg.error + ']\n'; closePaneStream(); return; }
-    if (msg.text) { pre.textContent += (pre.textContent ? '\n\n' : '') + msg.text; pre.scrollTop = pre.scrollHeight; }
-  };
-  PANE_SOURCE.onerror = function() { /* EventSource auto-retries; nothing to do here */ };
-}
-// THE REPLY ENDPOINT: posts through the seat's own harness-agnostic adapter
-// (/pane/{agent}/reply), a one-shot turn against the seat's ALREADY-RUNNING session,
-// never a new spawn. The reply itself lands in the same transcript file the stream above
-// is already tailing, so it needs no separate render path; it just shows up.
-async function sendPaneReply() {
-  var input = $('pane-reply-input');
-  if (!input || !PANE_AGENT) return;
-  var prompt = input.value.trim();
-  if (!prompt) return;
-  input.value = ''; input.disabled = true;
-  try {
-    var res = await fetch('/pane/' + encodeURIComponent(PANE_AGENT) + '/reply', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt: prompt }),
-    }).then(function(r){ return r.json(); });
-    if (res.error) { setStatus(res.error); }
-  } catch(e) {
-    setStatus('Reply failed: ' + e);
-  } finally {
-    input.disabled = false; input.focus();
-  }
-}
 
 // ── Settings Menu ──────────────────────────────────────────────────────────
 // One generic view over src/config/settings_registry.py's own SETTINGS tuple, rendered
@@ -2200,15 +2134,19 @@ function readinessJump(targetId) {
 const TRAIL_SHOWN = 6;
 function renderBreadcrumbs() {
   var el = $('graph-breadcrumbs'), space = window.OsirisSpace; if (!el || !space) return;
-  var trail = space.trail, first = Math.max(0, trail.length - TRAIL_SHOWN), onMap = !space.pathFocusId;
+  var trail = space.trail;
   if (!trail.length) { el.innerHTML = ''; return; }
+  // one line: where you started, then the last two steps, with a gap mark for the ones between.
+  // The current one is the object that is selected, or the whole map when nothing is.
+  var current = space.selectedId ? trail.length - 1 : -1, first = Math.max(0, trail.length - 2);
   var crumb = function(i, label, cur) {
     return '<span class="crumb' + (cur ? ' current' : '') + '" title="' + esc(label) + '" onclick="jumpToBreadcrumb(' + i + ')">' +
       esc(label.length > 28 ? label.slice(0, 27) + '\u2026' : label) + '</span>';
   };
-  el.innerHTML = [crumb(-1, 'Whole map', onMap)].concat(trail.slice(first).map(function(c, k) {
-    return crumb(first + k, c.label, !onMap && first + k === trail.length - 1);
-  })).join('<span class="crumb-sep">/</span>');
+  var parts = [crumb(-1, 'Whole map', current < 0)];
+  if (first > 0) parts.push('<span class="crumb-gap" title="' + esc(trail.slice(0, first).map(function(c) { return c.label; }).join(' / ')) + '">\u2026</span>');
+  trail.slice(first).forEach(function(c, k) { parts.push(crumb(first + k, c.label, first + k === current)); });
+  el.innerHTML = parts.join('<span class="crumb-sep">/</span>');
 }
 function jumpToBreadcrumb(i) { if (window.OsirisSpace) window.OsirisSpace.openTrailStep(i); }
 // NAVIGABLE SPACE, INTEGRATION: focus() used to fetch a fresh one-hop neighborhood and
@@ -2230,14 +2168,14 @@ async function focus(id) {
 // search, and a hit always focuses regardless of click vs Enter.
 async function inspect(id) {
   FOCUS = id;
-  var obj = await fetch('/objects/' + id).then(function(r){return r.json();}).catch(function(){return null;});
-  if (!obj) return;
   var right = $('right');
   right.className = 'rail';
-  right.innerHTML = Osiris.objectDetail(obj, '');
-  var relsEl = right.querySelector('[data-rels]');
-  if (relsEl) await Osiris.loadRels(relsEl, id, inspectOnly, openAsSet, obj);
-  bindUpstreamExpansions(right);
+  // one panel for every object: it says Loading at once, says what failed, and only the newest click draws
+  await Osiris.showObject(right, id, {
+    onPick: inspectOnly,
+    onShowConnections: function(oid) { var space = window.OsirisSpace; if (space) space.focusObject(oid); else focus(oid); },
+    onOpenConversation: typeof openConversation === 'function' ? openConversation : undefined,
+  });
 }
 // "Who else read this upstream": a property row's own upstream_ids[0] drives one call to
 // the upstream_readers Function (via the existing generic composition endpoint, not a

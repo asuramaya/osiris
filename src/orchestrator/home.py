@@ -122,7 +122,7 @@ def sessions(
         name = str(job.get("name") or (row or {}).get("name") or job_id)
         cwd = str(job.get("cwd") or (row or {}).get("cwd") or "")
         out.append({
-            "id": job_id, "object": (agents or {}).get(job_id),
+            "id": job_id, "session": job_id, "object": (agents or {}).get(job_id),
             "name": _NAME_TAG.sub("", name).capitalize(), "state": state,
             "project": projects.get(job_id) or Path(cwd).name or "elsewhere",
             "line": _line_of(state, job), "needs": bool(job.get("needs")),
@@ -146,7 +146,7 @@ def needs_you(
                           if s["state"] == "waiting" else f"{s['name']} stopped, needing you",
                           "text": s["line"], "project": s["project"], "at": s["at"],
                           "url": s["url"], "command": s["command"],
-                          "id": s["id"], "can": s["can"]})
+                          "id": s["id"], "session": s["id"], "can": s["can"]})
     older = 0
     for band, label in (("needs_decision", "Decide"), ("needs_hands", "Hands")):
         for card in desk.get(band, []):
@@ -247,7 +247,7 @@ async def seatless(
         return {"kind": "seat", "label": "No seat", "title": f"{name.capitalize()} {title}",
                 "text": text, "project": row.get("project") or project, "at": at,
                 "url": row.get("url"), "command": row.get("command"),
-                "id": row.get("id"), "can": row.get("can", [])}
+                "id": row.get("id"), "session": row.get("id"), "can": row.get("can", [])}
 
     late = await never_checked_in(pool, now)
     out = [item(t["name"], "was started but never checked in",
@@ -307,6 +307,7 @@ async def read_home(
                 job := lines.get(_generation(str(item["from"]))[0])) in jobs:
             item["url"] = session_url(jobs[job])
             item["command"] = f"claude attach {job}"
+            item["session"] = job
     return {"sessions": rows, "unsure": listed is None, "needs_you": items,
             "older_requests": older, "owed": desk.get("owed"),
             "since": since.isoformat(), "happened": done, "now": now.isoformat()}

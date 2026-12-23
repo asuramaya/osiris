@@ -31,12 +31,6 @@ def test_agent_focus_is_detected_by_node_type() -> None:
     assert 'nd.type === "Agent"' in body
 
 
-def test_focus_object_dispatches_to_the_storyline_before_the_ordinary_ego_walk() -> None:
-    body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1][:1200]
-    assert "if (isContainerFocus(id)) { await renderContainerDrill(id, opts); return; }" in body
-    assert "if (isAgentFocus(id)) { await renderStoryline(id, opts); return; }" in body
-
-
 # --- the chain walk: BOTH succession edge types, both directions, from the focus ----------
 
 def test_storyline_chain_walks_succession_adjacency_both_directions() -> None:
@@ -82,9 +76,10 @@ def test_chain_members_sit_on_the_time_axis_at_y_zero() -> None:
 
 
 def test_sub_agents_branch_off_their_own_parent_at_their_own_spawn_time() -> None:
-    body = _SPACE_JS.split("async function renderStoryline(id, opts)", 1)[1][:3800]
+    body = _SPACE_JS.split("async function renderStoryline(id, opts)", 1)[1][:5200]
     assert "for (const [subId, parentId] of subAgentOf) {" in body
-    assert "nd.y = dir * offsetPx * wpp;" in body
+    # the rows are then stretched to the height of the space, still one row per sibling
+    assert "nd.y = dir * offsetPx * stretch * wpp;" in body
 
 
 # --- THE SPAWN ROW: a burst-spawned parent's siblings never ---
@@ -107,17 +102,17 @@ def test_spawn_row_offset_grows_with_sqrt_not_linearly() -> None:
     # extent to +-12,000 world units -- "0 label overlaps" only because nothing was legible
     # any more. sqrt(tier) keeps every position distinct while growing sub-linearly, so a
     # burst 100x bigger only needs ~10x the height.
-    body = _SPACE_JS.split("async function renderStoryline(id, opts)", 1)[1][:3800]
+    body = _SPACE_JS.split("async function renderStoryline(id, opts)", 1)[1][:5200]
     assert "const offsetPx = STORYLINE_ROW_OFFSET_PX + Math.sqrt(tier) * " \
         "STORYLINE_SUBROW_STEP_PX;" in body
-    assert "nd.y = dir * offsetPx * wpp;" in body
+    assert "nd.y = dir * offsetPx * stretch * wpp;" in body
 
 
 def test_spawn_row_tracks_the_deepest_offset_actually_used_this_render() -> None:
-    body = _SPACE_JS.split("async function renderStoryline(id, opts)", 1)[1][:3800]
-    assert "storylineMaxSubrowOffsetPx = STORYLINE_ROW_OFFSET_PX;" in body
-    assert "if (offsetPx > storylineMaxSubrowOffsetPx) " \
-        "storylineMaxSubrowOffsetPx = offsetPx;" in body
+    body = _SPACE_JS.split("async function renderStoryline(id, opts)", 1)[1][:5200]
+    assert "let deepest = STORYLINE_ROW_OFFSET_PX;" in body
+    assert "if (offsetPx > deepest) deepest = offsetPx;" in body
+    assert "storylineMaxSubrowOffsetPx = deepest * stretch;" in body
 
 
 def test_spawn_row_axis_clearance_follows_the_actual_max_offset_not_a_fixed_constant() -> None:
@@ -164,15 +159,15 @@ def test_storyline_lines_cover_both_succession_types_and_the_branch_connector() 
 # --- the axis: date labels, regenerated over the CURRENT visible window on every zoom -----
 
 def test_axis_labels_are_generated_across_a_time_range_not_a_fixed_set() -> None:
-    body = _SPACE_JS.split("function buildStorylineAxis(fromT, toT)", 1)[1][:900]
-    assert "const t = fromT + frac * (toT - fromT);" in body
-    assert 'div.textContent = new Date(t * 1000).toISOString().slice(0, 10);' in body
+    body = _SPACE_JS.split("function buildStorylineAxis(fromT, toT)", 1)[1][:1500]
+    assert "const t = fromT + (i / (count - 1)) * (toT - fromT);" in body
+    assert "div.textContent = axisDate(t, toT - fromT);" in body
 
 
 def test_zoom_scrubs_the_axis_to_the_current_visible_time_window() -> None:
-    body = _SPACE_JS.split("function syncStorylineAxis()", 1)[1][:700]
+    body = _SPACE_JS.split("function syncStorylineAxis()", 1)[1][:800]
     assert "if (!storylineActive) return;" in body
-    assert "buildStorylineAxis(fromT, toT);" in body
+    assert "buildStorylineAxis(at(visLeft), at(visRight));" in body
     for call_site in ('updateFrustum();\n    rescaleForZoom();\n    syncRibbonResolve();\n'
                        '    syncStorylineAxis();\n    syncCommunityVisibility();\n    markDirty();',
                        'rescaleForZoom();\n    syncRibbonResolve();\n    syncStorylineAxis();\n'
@@ -204,13 +199,6 @@ def test_camera_fit_only_moves_on_a_finite_bbox() -> None:
 
 
 # --- cleanup: leaving a storyline restores real positions and disposes its own divs -------
-
-def test_clear_focus_and_switching_away_both_dispose_storyline_state() -> None:
-    clear_body = _SPACE_JS.split("function clearFocus()", 1)[1][:600]
-    assert "clearStorylineState();" in clear_body
-    focus_body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1][:1200]
-    assert "if (storylineActive) clearStorylineState();" in focus_body
-
 
 def test_clear_storyline_state_disposes_lines_and_axis_and_resets_membership() -> None:
     body = _SPACE_JS.split("function clearStorylineState()", 1)[1][:800]

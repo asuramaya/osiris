@@ -27,21 +27,6 @@ def test_is_structural_like_treats_structural_and_container_alike() -> None:
     assert 'edgeClass === "structural" || edgeClass === "container";' in body
 
 
-def test_container_focus_membership_walk_uses_is_structural_like() -> None:
-    # THE MEMBERSHIP-CLASS FIX's own container-focus detection, and containerMembersByType,
-    # and focusObject's own one-hop structural-widen fallback -- all three used to check
-    # `e.edgeClass !== "structural"` directly; a genuine container-class edge (now distinct)
-    # must still count as membership-shaped for all three, unchanged from before this tip.
-    for anchor in (
-        "function containerMembersByType(id)",
-        "function isContainerFocus(id)",
-    ):
-        body = _SPACE_JS.split(anchor, 1)[1][:700]
-        assert "if (!isStructuralLike(e.edgeClass)) continue;" in body
-    focus_body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1][:2900]
-    assert "if (!isStructuralLike(e.edgeClass)) continue;" in focus_body
-
-
 # --- the legend: container gets its own class row, alongside semantic/structural ----------
 
 def test_legend_lists_a_container_class_row_alongside_semantic_and_structural() -> None:
