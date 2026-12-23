@@ -2435,19 +2435,120 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         await asyncio.to_thread(record_visit, body.page)
         return {"noted": True}
 
-    def _home_guard(request: Request) -> JSONResponse | None:
+    def _home_guard(request: Request, *, reading: bool = False) -> JSONResponse | None:
         """These speak to agents as the operator, so only a page of this console on this machine
-        may call them: another site open in the same browser could otherwise post here."""
+        may call them: another site open in the same browser could otherwise post here. A
+        `reading` call (a GET of private text) has no body to type-check, so it is refused
+        instead when the browser says the page that asked is from another site."""
         host = request.client.host if request.client else ""
         served = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
         origin = request.headers.get("origin")
         ours = {"127.0.0.1", "::1", "localhost"}
+        typed = reading and request.headers.get("sec-fetch-site", "same-origin") in (
+            "same-origin", "none") or request.headers.get(
+            "content-type", "").startswith("application/json")
         if host in ours and served in ours and (
-                origin is None or urlsplit(origin).netloc == request.headers.get("host")) and (
-                request.headers.get("content-type", "").startswith("application/json")):
+                origin is None or urlsplit(origin).netloc == request.headers.get("host")) and typed:
             return None
         return JSONResponse({"ok": False, "detail": "This only works from the console, on the "
                              "machine it runs on."}, status_code=403)
+
+    def _conversation_of(job: str) -> tuple[dict[str, Any], Path] | JSONResponse:
+        from src.orchestrator import conversation
+
+        state = conversation.find_job(job)
+        if state is None:
+            return JSONResponse({"ok": False, "detail": "There is no such session."},
+                                status_code=404)
+        path = conversation.find_transcript(state)
+        if path is None:
+            return JSONResponse({"ok": False, "detail": "This session has no conversation "
+                                 "recorded on this machine."}, status_code=404)
+        return state, path
+
+    @app.get("/sessions/{job}/conversation", response_model=None)
+    async def session_conversation_route(
+        job: str, request: Request, limit: int = 60, before: str | None = None,
+        p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """One page of a session's conversation, newest page first (orchestrator/conversation.py
+        has the shape). Private: this machine, this console only."""
+        from src.orchestrator import conversation
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        found = _conversation_of(job)
+        if isinstance(found, JSONResponse):
+            return found
+        state, path = found
+        try:
+            cursor = conversation.parse_cursor(before)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
+        page = await asyncio.to_thread(
+            conversation.read_page, path, before=cursor, limit=limit,
+            intent=str(state.get("intent") or ""))
+        head = await conversation.header(p, job, state)
+        return {**head, **page}
+
+    @app.get("/sessions/{job}/conversation/stream", response_model=None)
+    async def session_conversation_stream(
+        job: str, request: Request, after: str | None = None,
+    ) -> StreamingResponse | JSONResponse:
+        """The same items as they happen, from the cursor a page gave as `latest`."""
+        from src.orchestrator import conversation
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        found = _conversation_of(job)
+        if isinstance(found, JSONResponse):
+            return found
+        state, path = found
+        try:
+            start = conversation.parse_cursor(after)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
+        if start is None:
+            start = path.stat().st_size
+        intent = str(state.get("intent") or "")
+        shutting = request.app.state.shutting_down
+
+        async def gen() -> AsyncIterator[str]:
+            cursor, quiet, waiting = start, 0, {}
+            while not shutting.is_set() and not await request.is_disconnected():
+                try:
+                    size = (await asyncio.to_thread(path.stat)).st_size
+                except OSError:
+                    return
+                if size < cursor:
+                    yield "event: reset\ndata: {}\n\n"
+                    return
+                items, results, nxt = await asyncio.to_thread(
+                    conversation.read_after, path, cursor, intent)
+                for item in items:
+                    tool = item["tool"]
+                    if tool is not None:
+                        if item["id"] in results:
+                            conversation._fold(item, results.pop(item["id"]))
+                        else:
+                            waiting[item["id"]] = tool["detail"]
+                    yield (f"id: {nxt}\nevent: item\n"
+                           f"data: {_json.dumps(item, ensure_ascii=False)}\n\n")
+                for call, result in results.items():
+                    detail = conversation._cut(
+                        f"{waiting.pop(call)}\n\n{result['text']}" if call in waiting
+                        else result["text"])
+                    body = {"id": call, "tool": {"ok": result["ok"], "detail": detail}}
+                    yield (f"id: {nxt}\nevent: update\n"
+                           f"data: {_json.dumps(body, ensure_ascii=False)}\n\n")
+                cursor = nxt
+                quiet = 0 if items or results else quiet + 1
+                if quiet and quiet % 30 == 0:
+                    yield ": keep-alive\n\n"
+                await asyncio.sleep(0.5)
+
+        return StreamingResponse(gen(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store"})
 
     @app.post("/home/resume", response_model=None)
     async def home_resume_route(
@@ -2582,6 +2683,14 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         return StreamingResponse(gen(), media_type="text/event-stream")
 
+    def _job_session(job_dir: str | None) -> str | None:
+        try:
+            state = _json.loads((Path(job_dir) / "state.json").read_text()) if job_dir else None
+        except (OSError, ValueError):
+            return None
+        sid = str(state.get("sessionId") or "") if isinstance(state, dict) else ""
+        return sid or None
+
     @app.post("/pane/{agent_id}/reply")
     async def pane_reply(
         agent_id: str, body: PaneReplyBody, p: asyncpg.Pool = Depends(get_pool)
@@ -2623,10 +2732,18 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         cwd = row["cwd"]
         if not cwd:
             return {"error": f"{agent_id!r} carries no cwd to reply into"}
-        sessions = await adapter.list_sessions(cwd=cwd)
-        session_id = next(
-            (s.get("sessionId") or s.get("session_id") for s in sessions
-             if isinstance(s, dict) and s.get("cwd") == cwd), None)
+        # The session is the one this agent's own job runs: its state file names it. A folder
+        # is shared by every agent started there, so "first session in the folder" can reach
+        # the wrong one; the folder is only a last resort, and only when it names exactly one.
+        session_id = _job_session(row["job_dir"])
+        if session_id is None:
+            sessions = await adapter.list_sessions(cwd=cwd)
+            same = [s.get("sessionId") or s.get("session_id") for s in sessions
+                    if isinstance(s, dict) and s.get("cwd") == cwd]
+            if len(same) > 1:
+                return {"error": f"more than one session is running in {cwd}, and "
+                                 f"{agent_id!r} does not say which is its own"}
+            session_id = same[0] if same else None
         return await adapter.reply(
             repo=cwd, prompt=body.prompt, job_dir=row["job_dir"], resume_session=session_id)
 
