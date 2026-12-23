@@ -24,7 +24,6 @@ from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 import asyncpg
 from arq import create_pool as create_arq_pool
@@ -2029,8 +2028,13 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return JSONResponse(payload, status_code=status, headers={"Cache-Control": "no-store"})
 
     def _envelope_guard(request: Request) -> JSONResponse | None:
-        host = request.client.host if request.client else ""
-        if host in ("127.0.0.1", "::1", "localhost", "testclient"):
+        from src.api.read_guard import from_this_machine
+
+        h = request.headers
+        if from_this_machine(
+                request.client.host if request.client else "", h.get("host"), h.get("origin"),
+                h.get("sec-fetch-site"), h.get("sec-fetch-mode"), h.get("sec-fetch-dest"),
+                page_load_ok=request.method in ("GET", "HEAD")):
             return None
         return _envelope_reply(
             {"error": "the key panel only answers on the machine it runs on"}, 403)
@@ -2438,19 +2442,18 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return {"noted": True}
 
     def _home_guard(request: Request, *, reading: bool = False) -> JSONResponse | None:
-        """These speak to agents as the operator, so only a page of this console on this machine
-        may call them: another site open in the same browser could otherwise post here. A
-        `reading` call (a GET of private text) has no body to type-check, so it is refused
-        instead when the browser says the page that asked is from another site."""
-        host = request.client.host if request.client else ""
-        served = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
-        origin = request.headers.get("origin")
-        ours = {"127.0.0.1", "::1", "localhost"}
-        typed = reading and request.headers.get("sec-fetch-site", "same-origin") in (
-            "same-origin", "none") or request.headers.get(
-            "content-type", "").startswith("application/json")
-        if host in ours and served in ours and (
-                origin is None or urlsplit(origin).netloc == request.headers.get("host")) and typed:
+        """These speak to agents as the operator, so only a page of this console on this
+        machine may call them: another site open in the same browser could otherwise post here.
+        A `reading` call (a GET of private text, which the ReadGuard middleware already covers)
+        has no body to type-check; a post must also say it is JSON."""
+        from src.api.read_guard import from_this_machine
+
+        h = request.headers
+        ok = from_this_machine(
+            request.client.host if request.client else "", h.get("host"), h.get("origin"),
+            h.get("sec-fetch-site"), h.get("sec-fetch-mode"), h.get("sec-fetch-dest"),
+            page_load_ok=reading)
+        if ok and (reading or h.get("content-type", "").startswith("application/json")):
             return None
         return JSONResponse({"ok": False, "detail": "This only works from the console, on the "
                              "machine it runs on."}, status_code=403)
@@ -2884,6 +2887,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         inner = chrome.render_overhead(data, telemetry)
         return Response(inner if partial else chrome.page("overhead", "overhead", inner),
                         media_type="text/html")
+
+    # every GET is private to this machine's console unless read_guard.OPEN_ROUTES says otherwise
+    from src.api.read_guard import ReadGuard
+
+    app.add_middleware(ReadGuard)
 
     if _UI_DIR.is_dir():
         app.mount("/ui", _RevalidatingStaticFiles(directory=str(_UI_DIR), html=True), name="ui")
