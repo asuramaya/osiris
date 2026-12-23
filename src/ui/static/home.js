@@ -1,11 +1,14 @@
 /* Home: who is running, what is stopped until you act, and what happened since you last looked.
- * Read-only. The server side is src/orchestrator/home.py. */
+ * The buttons (resume, send work, answer) show only where the server's `can` list names them; the
+ * server side is src/orchestrator/home.py and POST /home/resume, /home/send, /home/answer. */
 const HOME_STATE = {
   working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped',
 };
 const HOME_LOOK_KEY = 'osiris.home.look';
 const HOME_POLL_MS = 8000, HOME_POLL_AWAY_MS = 32000; // on Home, and on any other page
 let HOME_TIMER = null, HOME_READ = 0, HOME_DATA = null, HOME_SINCE = null;
+// What the page itself holds between redraws: typed text, requests in flight, what the server said back.
+const HOME_UI = { drafts: {}, busy: {}, said: {}, confirmAll: false };
 
 function homeText(t) {
   return String(t == null ? '' : t).replace(/[&<>"']/g, function(c) {
@@ -25,12 +28,68 @@ function homeSince(iso, now) {
 }
 function homeCount(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
 
+function homeCan(item, what) { return Array.isArray(item.can) && item.can.indexOf(what) >= 0; }
+function homeKey(kind, id) { return kind + ':' + id; }
+// What the server said, as returned, and only that: a failure must stay readable.
+function homeSaid(key, ui) {
+  var m = ui && ui.said[key];
+  if (!m) return '';
+  var lines = m.lines.map(function(l) { return homeText(l); });
+  return '<div class="home-result ' + (m.ok ? 'ok' : 'bad') + '" role="' + (m.ok ? 'status' : 'alert') + '">' +
+    (lines.length === 1 ? lines[0] : '<ul>' + lines.map(function(l) { return '<li>' + l + '</li>'; }).join('') + '</ul>') + '</div>';
+}
+function homeButton(kind, id, words, ui, extra) {
+  var key = homeKey(kind, id), busy = ui && ui.busy[key];
+  return '<button type="button" class="home-act" data-do="' + kind + '" data-id="' + homeText(id) + '"' + (extra || '') +
+    (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? 'Working…' : words) + '</button>';
+}
+// A text box for work to send to a session, or an answer to a request. The typed text is kept
+// across redraws and across a failed send; it is cleared only when the server says it worked.
+function homeCompose(kind, id, summary, label, button, ui, scope) {
+  var key = homeKey(kind, id), busy = ui && ui.busy[key], draft = (ui && ui.drafts[key]) || '';
+  var field = 'home-t-' + scope + '-' + key.replace(/[^\w-]/g, '_');
+  return '<details class="home-compose" data-key="' + scope + homeText(key) + '"' + (ui && ui.said[key] && !ui.said[key].ok ? ' open' : '') + '>' +
+    '<summary>' + summary + '</summary>' +
+    '<form class="home-form" data-do="' + kind + '" data-id="' + homeText(id) + '">' +
+    '<label for="' + field + '">' + homeText(label) + '</label>' +
+    '<textarea id="' + field + '" class="home-text" name="text" rows="3" required' + (busy ? ' readonly' : '') + '>' + homeText(draft) + '</textarea>' +
+    '<div class="home-formrow"><button type="submit" class="home-act"' + (busy ? ' disabled aria-busy="true"' : '') + '>' +
+    (busy ? 'Sending…' : button) + '</button><span class="home-hint">Ctrl+Enter sends</span></div></form>' + homeSaid(key, ui) + '</details>';
+}
+function homeButtons(item, ui) {
+  var out = '';
+  if (homeCan(item, 'resume')) out += homeButton('resume', item.id, 'Resume', ui);
+  return out;
+}
+function homeExtras(item, ui, scope) {
+  var out = '';
+  if (homeCan(item, 'send')) out += homeCompose('send', item.id, 'Send work', 'Work to send to ' + (item.name || 'this session'), 'Send', ui, scope);
+  if (homeCan(item, 'answer')) out += homeCompose('answer', item.id, 'Answer', 'Your answer', 'Send answer', ui, scope);
+  var said = homeSaid(homeKey('resume', item.id), ui);
+  return (said || out) ? '<div class="home-extra">' + said + out + '</div>' : '';
+}
+function homeStoppedAll(d) {
+  return d.sessions.filter(function(s) { return s.state === 'stopped' && homeCan(s, 'resume'); });
+}
+function homeResumeAll(d, ui) {
+  var stopped = homeStoppedAll(d);
+  if (stopped.length < 2) return '';
+  var busy = ui && ui.busy['resume:all'];
+  var said = homeSaid('resume:all', ui);
+  if (!(ui && ui.confirmAll) && !busy) return '<p class="home-quiet"><button type="button" class="home-act" data-do="confirm-all">Resume all ' +
+    stopped.length + ' stopped sessions…</button></p>' + said;
+  return '<div class="home-confirm" role="group" aria-label="Resume all stopped sessions"><p>Resume ' + homeCount(stopped.length, 'stopped session') + ': ' +
+    stopped.map(function(s) { return homeText(s.name); }).join(', ') + '. Each one costs money while it runs.</p>' +
+    '<button type="button" class="home-act" data-do="resume-all"' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? 'Working…' : 'Resume ' + stopped.length) + '</button> ' +
+    '<button type="button" class="home-act" data-do="cancel-all"' + (busy ? ' disabled' : '') + '>Cancel</button></div>' + said;
+}
+
 function homeOpen(item, words) {
   if (item.url) return '<a class="home-act" href="' + homeText(item.url) + '" target="_blank" rel="noopener">' + words + '</a>';
   if (item.command) return '<button class="home-act" data-copy="' + homeText(item.command) + '" onclick="homeCopy(this)" title="' + homeText(item.command) + '">Copy command</button>';
   return '';
 }
-function homeNeedHtml(item, now) {
+function homeNeedHtml(item, now, ui) {
   var where = [item.project, homeAgo(item.at, now)].filter(Boolean).join(' · ');
   var act = item.kind === 'request' && !item.url
     ? '<button class="home-act" onclick="switchSurface(\'mailbox\')">Open mailbox</button>' : homeOpen(item, 'Open session');
@@ -39,13 +98,13 @@ function homeNeedHtml(item, now) {
     ? '<details data-key="' + homeText(item.id) + '"><summary>' + title + '</summary><div class="home-body">' + homeText(item.text) + '</div></details>'
     : title + (item.text ? '<div class="home-line">' + homeText(item.text) + '</div>' : '');
   return '<li class="home-need ' + item.kind + '"><span class="home-tag">' + homeText(item.label) + '</span>' +
-    '<div class="home-main">' + body + '<div class="home-where">' + homeText(where) + '</div></div>' + act + '</li>';
+    '<div class="home-main">' + body + '<div class="home-where">' + homeText(where) + '</div></div>' + act + homeButtons(item, ui) + homeExtras(item, ui, 'n') + '</li>';
 }
-function homeSessionHtml(s, now) {
+function homeSessionHtml(s, now, ui) {
   return '<li class="home-session"><span class="home-dot ' + s.state + '"></span><span class="home-name">' + homeText(s.name) + '</span>' +
     '<span class="home-state ' + s.state + '">' + HOME_STATE[s.state] + '</span>' +
     '<span class="home-line" title="' + homeText(s.line) + '">' + homeText(s.line) + '</span>' +
-    '<span class="home-ago">' + homeAgo(s.at, now) + '</span>' + homeOpen(s, 'Open') + '</li>';
+    '<span class="home-ago">' + homeAgo(s.at, now) + '</span>' + homeOpen(s, 'Open') + homeButtons(s, ui) + homeExtras(s, ui, 's') + '</li>';
 }
 function homeLive(s) { return s.state !== 'finished' && s.state !== 'stopped'; }
 function homeByProject(rows) {
@@ -61,17 +120,18 @@ function homeHappenedHtml(rows) {
     return '<li class="home-did"><span class="home-name">' + homeText(r.project) + '</span><span class="home-line">' + parts.join(', ') + '</span></li>';
   }).join('') + '</ul>';
 }
-function homeHtml(d, now) {
+function homeHtml(d, now, ui) {
   var live = d.sessions.filter(homeLive), ended = d.sessions.filter(function(s) { return !homeLive(s); });
   var n = d.needs_you.length, groups = homeByProject(live);
-  var list = function(rows) { return '<ul class="home-list">' + rows.map(function(s) { return homeSessionHtml(s, now); }).join('') + '</ul>'; };
+  var list = function(rows) { return '<ul class="home-list">' + rows.map(function(s) { return homeSessionHtml(s, now, ui); }).join('') + '</ul>'; };
   return '<div class="home">' +
     '<section><h2>' + (n ? homeCount(n, 'thing needs you', 'things need you') : 'Nothing needs you') + '</h2>' +
-      (n ? '<ul class="home-list">' + d.needs_you.map(function(i) { return homeNeedHtml(i, now); }).join('') + '</ul>' : '') +
+      (n ? '<ul class="home-list">' + d.needs_you.map(function(i) { return homeNeedHtml(i, now, ui); }).join('') + '</ul>' : '') +
       (d.older_requests ? '<p class="home-quiet">' + homeCount(d.older_requests, 'request') + ' older than three days in the <a href="#" onclick="switchSurface(\'mailbox\');return false">mailbox</a>.</p>' : '') +
     '</section>' +
     '<section><h2>' + homeCount(live.length, 'session') + ' running' + (groups.length > 1 ? ' in ' + groups.length + ' projects' : '') + '</h2>' +
       (d.unsure ? '<p class="home-quiet warn">Claude Code did not list its sessions, so these states are from their last saved status and may be out of date.</p>' : '') +
+      homeResumeAll(d, ui) +
       groups.map(function(g) { return '<h3>' + homeText(g[0]) + '</h3>' + list(g[1]); }).join('') +
       (ended.length ? '<details data-key="ended"><summary>' + homeCount(ended.length, 'session') + ' ended in the last day</summary>' + list(ended) + '</details>' : '') +
     '</section>' +
@@ -104,15 +164,90 @@ async function homeLoad() {
   if (foot) foot.textContent = homeCount(live, 'session') + ' running' + (n ? ' · ' + homeCount(n, 'thing needs you', 'things need you') : '');
   if (badge) { badge.hidden = !n; badge.textContent = n; badge.title = homeCount(n, 'thing needs you', 'things need you'); }
 }
-function homePaint() {
+// Typed text is kept as it is typed, so a redraw (or a failed send) never loses it.
+function homeTyped(e) {
+  var t = e.target, f = t.closest && t.closest('.home form.home-form');
+  if (f && t.matches('textarea.home-text')) HOME_UI.drafts[homeKey(f.dataset.do, f.dataset.id)] = t.value;
+}
+function homePaint(force) {
   var box = document.getElementById('result');
-  // a click or a selection in progress must not be redrawn from under the reader
+  // a click, a selection or typing in progress must not be redrawn from under the reader
   if (String(window.getSelection()) && box.contains(window.getSelection().anchorNode)) return;
-  var html = homeHtml(HOME_DATA, Date.now());
+  var typing = document.activeElement && document.activeElement.matches && document.activeElement.matches('textarea.home-text') && box.contains(document.activeElement);
+  if (typing && !force) return;
+  var html = homeHtml(HOME_DATA, Date.now(), HOME_UI);
   if (box.dataset.home === html && box.querySelector('.home')) return;
   var open = new Set(Array.from(box.querySelectorAll('details[open]')).map(function(e) { return e.dataset.key; }));
+  var at = typing ? { id: document.activeElement.id, from: document.activeElement.selectionStart, to: document.activeElement.selectionEnd } : null;
   box.innerHTML = html; box.dataset.home = html;
-  box.querySelectorAll('details').forEach(function(e) { e.open = open.has(e.dataset.key); });
+  box.querySelectorAll('details').forEach(function(e) { e.open = open.has(e.dataset.key) || e.hasAttribute('open'); });
+  var back = at && document.getElementById(at.id);
+  if (back) { back.focus(); try { back.setSelectionRange(at.from, at.to); } catch (e) { /* not a text box */ } }
+}
+
+// One POST. Never throws: whatever happens comes back as {ok, detail} so the page can show it.
+async function homePost(path, body) {
+  try {
+    var res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    var out = null;
+    try { out = await res.json(); } catch (e) { /* not JSON */ }
+    if (!out || typeof out !== 'object') return { ok: false, detail: 'The console answered with error ' + res.status + '.' };
+    return res.ok ? out : { ...out, ok: false, detail: out.detail || 'The console answered with error ' + res.status + '.' };
+  } catch (e) {
+    return { ok: false, detail: 'Could not reach the console: ' + (e && e.message || e) + '.' };
+  }
+}
+function homeDetail(v) { return typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v); }
+// Run one action. A key already in flight is ignored, so a double click or a second Enter sends once.
+async function homeDo(key, path, body, names, onWorked) {
+  if (HOME_UI.busy[key]) return;
+  HOME_UI.busy[key] = true; delete HOME_UI.said[key];
+  if (typeof document !== 'undefined' && ACTIVE_SURFACE === 'home' && HOME_DATA) homePaint(true);
+  var out = await homePost(path, body), lines, ok;
+  if (Array.isArray(out.results)) {
+    lines = out.results.map(function(r, i) { return (names[r.id] || names[i] ? (names[r.id] || names[i]) + ': ' : '') + (homeDetail(r.detail) || (r.ok ? 'Done.' : 'Failed.')); });
+    ok = out.results.length > 0 && out.results.every(function(r) { return r.ok; });
+    if (!lines.length) { lines = [homeDetail(out.detail) || 'The console returned nothing.']; ok = false; }
+  } else { ok = out.ok === true; lines = [homeDetail(out.detail) || (ok ? 'Done.' : 'Failed.')]; }
+  delete HOME_UI.busy[key];
+  HOME_UI.said[key] = { ok: ok, lines: lines };
+  if (ok && onWorked) onWorked();
+  if (typeof document !== 'undefined' && ACTIVE_SURFACE === 'home') {
+    if (HOME_DATA) homePaint(true);
+    homeLoad().then(function() { homePaint(true); }, function() { /* the next poll will say */ });
+  }
+  return HOME_UI.said[key];
+}
+function homeClick(e) {
+  var b = e.target.closest && e.target.closest('.home [data-do]');
+  if (!b || b.tagName !== 'BUTTON' || b.type === 'submit') return;
+  var what = b.dataset.do, id = b.dataset.id;
+  if (what === 'resume') {
+    var s = HOME_DATA && HOME_DATA.sessions.concat(HOME_DATA.needs_you).find(function(x) { return x.id === id; });
+    homeDo(homeKey('resume', id), '/home/resume', { sessions: [id] }, { 0: s && s.name || '' });
+  } else if (what === 'confirm-all') { HOME_UI.confirmAll = true; homePaint(true); }
+  else if (what === 'cancel-all') { HOME_UI.confirmAll = false; homePaint(true); }
+  else if (what === 'resume-all') {
+    var all = homeStoppedAll(HOME_DATA), names = {};
+    all.forEach(function(x) { names[x.id] = x.name; });
+    homeDo('resume:all', '/home/resume', { sessions: all.map(function(x) { return x.id; }) }, names, function() { HOME_UI.confirmAll = false; });
+  }
+}
+function homeSubmit(e) {
+  var f = e.target.closest && e.target.closest('.home form.home-form');
+  if (!f) return;
+  e.preventDefault();
+  var kind = f.dataset.do, id = f.dataset.id, key = homeKey(kind, id), text = f.elements.text.value;
+  HOME_UI.drafts[key] = text;
+  if (!text.trim()) { HOME_UI.said[key] = { ok: false, lines: ['Write something first.'] }; homePaint(true); return; }
+  homeDo(key, '/home/' + kind, kind === 'answer' ? { request: id, text: text } : { session: id, text: text }, {},
+    function() { delete HOME_UI.drafts[key]; });
+}
+function homeKeys(e) {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.matches && e.target.matches('.home textarea.home-text')) {
+    e.preventDefault();
+    e.target.closest('form').requestSubmit ? e.target.closest('form').requestSubmit() : homeSubmit({ target: e.target, preventDefault: function() {} });
+  }
 }
 async function homeTick() {
   if (document.hidden) return;
@@ -129,6 +264,10 @@ function homeStart() {
   if (HOME_TIMER) return;
   HOME_TIMER = setInterval(homeTick, HOME_POLL_MS);
   document.addEventListener('visibilitychange', homeTick);
+  document.addEventListener('click', homeClick);
+  document.addEventListener('submit', homeSubmit);
+  document.addEventListener('keydown', homeKeys);
+  document.addEventListener('input', homeTyped);
   if (ACTIVE_SURFACE !== 'home') homeTick();
 }
 async function renderHome() {
@@ -147,4 +286,4 @@ if (typeof document !== 'undefined') {
   else markSurface(firstSurface()); // still loading, but say which page is coming
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { homeHtml, homePeriod, homeAgo };
+if (typeof module !== 'undefined' && module.exports) module.exports = { homeHtml, homePeriod, homeAgo, homeDo, homePost, HOME_UI };

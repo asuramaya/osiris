@@ -169,3 +169,82 @@ def test_a_glance_away_does_not_empty_the_list_of_what_is_new() -> None:
     assert soon["since"] == 5
     later = _js(f"h.homePeriod({{since: 5, seen: 1e12}}, 1e12 + {31 * minute})")
     assert later["since"] == 1e12
+
+
+def _page(sessions: list[dict[str, Any]], needs: list[dict[str, Any]] | None = None,
+          ui: str = "{drafts:{},busy:{},said:{}}") -> str:
+    d = {"needs_you": needs or [], "older_requests": 0, "unsure": False, "happened": [],
+         "since": NOW.isoformat(), "sessions": sessions}
+    return str(_js(f"h.homeHtml({json.dumps(d)}, Date.now(), {ui})"))
+
+
+def _row(i: str, state: str, can: list[str] | None, name: str = "Ada") -> dict[str, Any]:
+    return {"id": i, "name": name, "state": state, "project": "p", "line": "x",
+            "at": NOW.isoformat(), "url": None, "command": f"claude attach {i}",
+            **({} if can is None else {"can": can})}
+
+
+@needs_node
+def test_a_button_shows_only_where_the_server_says_it_can() -> None:
+    bare = _page([_row("a", "stopped", None), _row("b", "working", [])])
+    assert 'data-do="' not in bare
+    full = _page([_row("a", "stopped", ["resume", "send"])])
+    assert 'data-do="resume"' in full and "Send work" in full and "Answer" not in full
+    ask = _page([], [{"kind": "request", "label": "Decide", "id": 7, "title": "t", "text": "t",
+                      "project": "p", "at": None, "can": ["answer"]}])
+    assert 'data-do="answer"' in ask and 'data-id="7"' in ask and "Send work" not in ask
+
+
+@needs_node
+def test_resume_all_names_the_sessions_and_waits_for_one_confirmation() -> None:
+    two = [_row("a", "stopped", ["resume"], "Ada"), _row("b", "stopped", ["resume"], "Bo")]
+    ask = _page(two)
+    assert 'data-do="confirm-all"' in ask and 'data-do="resume-all"' not in ask
+    sure = _page(two, ui="{drafts:{},busy:{},said:{},confirmAll:true}")
+    assert "Ada, Bo" in sure and "costs money" in sure and 'data-do="resume-all"' in sure
+    # one stopped session has its own Resume button; no "all" for one
+    assert "confirm-all" not in _page(two[:1])
+
+
+@needs_node
+def test_typed_text_is_kept_escaped_and_a_failure_is_shown_as_returned() -> None:
+    ui = ('{drafts:{"send:a":"<b>keep me</b>"},busy:{},said:{"send:a":'
+          '{ok:false,lines:["No seat is held <now>"]}}}')
+    page = _page([_row("a", "idle", ["send"])], ui=ui)
+    assert "&lt;b&gt;keep me&lt;/b&gt;" in page and "<b>" not in page
+    assert 'role="alert"' in page and "No seat is held &lt;now&gt;" in page and " open>" in page
+    busy = _page([_row("a", "idle", ["send"])], ui='{drafts:{},busy:{"send:a":true},said:{}}')
+    assert "readonly" in busy and "disabled" in busy
+
+
+def _run(script: str) -> Any:
+    assert _NODE is not None
+    done = subprocess.run(
+        [_NODE, "-e", f"const h=require({json.dumps(str(_STATIC / 'home.js'))});"
+                      f"(async()=>{{{script}}})().then(r=>process.stdout.write(JSON.stringify(r)))"],
+        capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(done.stdout)
+
+
+@needs_node
+def test_an_action_posts_once_shows_the_servers_words_and_never_throws() -> None:
+    got = _run("""
+      const calls=[]; global.fetch=async(u,o)=>{calls.push([u,JSON.parse(o.body)]);
+        await new Promise(r=>setTimeout(r,20));
+        return {ok:true,status:200,json:async()=>({results:[{id:'a',ok:true,detail:'resumed'},
+                                                            {id:'b',ok:false,detail:'no seat'}]})}};
+      let worked=0;
+      const names={a:'Ada',b:'Bo'};
+      const first=h.homeDo('resume:all','/home/resume',{sessions:['a','b']},names,()=>worked++);
+      const second=h.homeDo('resume:all','/home/resume',{sessions:['a','b']},names,()=>worked++);
+      await second; const said=await first;
+      global.fetch=async()=>{throw new Error('connection refused')};
+      const down=await h.homeDo('send:a','/home/send',{session:'a',text:'x'},{},()=>worked++);
+      global.fetch=async()=>({ok:false,status:500,json:async()=>{throw new Error('html')}});
+      const bad=await h.homeDo('answer:9','/home/answer',{request:9,text:'x'},{},()=>worked++);
+      return {calls:calls.length,said,down,bad,worked,busy:h.HOME_UI.busy};
+    """)
+    assert got["calls"] == 1 and got["worked"] == 0 and got["busy"] == {}
+    assert got["said"] == {"ok": False, "lines": ["Ada: resumed", "Bo: no seat"]}
+    assert not got["down"]["ok"] and "connection refused" in got["down"]["lines"][0]
+    assert not got["bad"]["ok"] and "500" in got["bad"]["lines"][0]
