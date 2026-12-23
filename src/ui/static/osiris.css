@@ -2018,7 +2018,7 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  max-width: 70%;
+  max-width: 56%;
   gap: 6px;
   background: rgb(var(--panel-rgb) / 0.85);
   backdrop-filter: blur(8px);
@@ -2050,7 +2050,7 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
   gap: 4px;
   /* narrowed from 60% now that the canvas controls sit top-right (TIP 1(f)) rather than
      bottom-left — leaves room for both rows to wrap independently on a normal viewport. */
-  max-width: 45%;
+  max-width: calc(44% - 34px); /* with the toolbar's 56% the two never overlap */
 }
 .graph-breadcrumbs .crumb {
   background: rgb(var(--panel-rgb) / 0.85);

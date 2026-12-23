@@ -726,6 +726,14 @@ export async function initSpace(container) {
   // selectedId just shows the inspector, while pathFocusId/pathReachable are the real
   // path-lens state (only non-empty while an actual focus is active).
   let selectedId = null;
+  // A click only selects: the object keeps its place, its direct links draw bright, and the rest
+  // dims. `selNeighbors` is who it links to directly; `selectionLines` is the bright overlay.
+  const SELECT_DIM = 0.22;
+  let selNeighbors = new Set();
+  let selectionLines = null;
+  const undoStack = []; // the state before each step, newest last: Back and Esc pop it
+  let connectionsBase = null; // how deep the undo stack was when the connections view opened
+  const unplacedLabels = new Map(); // a name for a selected object that has no dot yet
   let pathFocusId = null;
   let pathReachable = new Set();
   let focusStack = [];
@@ -733,6 +741,7 @@ export async function initSpace(container) {
   // going back shows the step as it was left. Clearing the focus returns to the map and keeps the
   // trail, so Back undoes a stray click; the next focus started from the map begins a new one.
   let mapView = null; // where the camera was on the map before the focus
+  let frameCeil = 0; // how far out the wheel may go in a framed view; maxViewSize itself sets the layout's scale and must not drift
   // THE DRILL: cross-project anchor click targets. Declared here (not next to
   // buildProjectObjectIndex/buildProjectAnchors further down) because buildScene calls
   // buildProjectObjectIndex() on every load; a `let` declared below buildScene's own call
@@ -1623,6 +1632,7 @@ export async function initSpace(container) {
     updatePeriodBar();
     const color = new THREE.Color();
     const focused = !!pathFocusId;
+    const selectionOn = !!selectedId && idById.has(selectedId);
     for (let i = 0; i < idToNode.length; i++) {
       const nd = idToNode[i];
       const typeHidden = hiddenNodeTypes.has(nd.type);
@@ -1634,8 +1644,9 @@ export async function initSpace(container) {
           visibleAttr.getX(i) && !outsidePeriod(nd)) visibleAttr.setX(i, PERIOD_MIN_PX / nd.radiusPx);
       color.set(typeColors.get(nd.type) || "#6e7681");
       if (focused && nd.id === pathFocusId) color.set("#58a6ff");
-      else if (!focused && nd.id === selectedId) color.set("#58a6ff");
+      else if (nd.id === selectedId) color.set("#58a6ff");
       else if (outsidePeriod(nd)) color.multiplyScalar(PERIOD_DIM);
+      if (selectionOn && nd.id !== selectedId && !selNeighbors.has(nd.id)) color.multiplyScalar(SELECT_DIM);
       mesh.instanceColor.setXYZ(i, color.r, color.g, color.b);
     }
     mesh.instanceColor.needsUpdate = true;
@@ -1706,6 +1717,69 @@ export async function initSpace(container) {
   // button and a filter change now pass it, instead of raw idToNode.
   function visibleNodesForFit() {
     return idToNode.filter(nodeVisible);
+  }
+  // Frames a box so every part of it is on screen: both axes are checked against the real
+  // aspect (viewSize is the height), the zoom ceiling grows to allow it, and a margin keeps
+  // names clear of the toolbar and trail along the top.
+  function frameBox(minX, maxX, minY, maxY, { min = 400, pad = 40, labelPx = 0, topPx = 0, botPx = 0 } = {}) {
+    // names hang off the right of their dot and above it: `labelPx` is the width they need on
+    // the right, `topPx` the strip under the toolbar and trail, `botPx` the strip above the
+    // table drawer; all of it must fit on screen too
+    const W = wrap.clientWidth, H = Math.max(1, wrap.clientHeight);
+    const w = maxX - minX + pad, h = maxY - minY + pad;
+    const roomX = Math.max(80, W * 0.94 - labelPx), roomY = Math.max(60, H * 0.96 - topPx - botPx);
+    viewSize = Math.max(min, (h * H) / roomY, (w * H) / roomX);
+    frameCeil = Math.max(frameCeil, viewSize * 2); // see zoomAt: the layout's scale stays put
+    const wpp = viewSize / H;
+    camera.position.x = (minX + maxX) / 2 + (labelPx * wpp) / 2 - 20 * wpp;
+    camera.position.y = (minY + maxY) / 2 + ((topPx - botPx) * wpp) / 2;
+    updateFrustum();
+    camera.updateMatrixWorld(true); // projections below read it before the next render
+    rescaleForZoom();
+  }
+  // After a view is built and its names are on screen, measure them and, if any sits outside
+  // the usable area, zoom out and re-centre until they all fit. The framing above is only an
+  // estimate of how wide the names are; this is the check on what is really drawn.
+  function settleFrame(topPx = 70, botPx = 40) {
+    const W = wrap.clientWidth, H = wrap.clientHeight, m = 12;
+    for (let pass = 0; pass < 6; pass++) {
+      pickLabels();
+      positionLabels();
+      positionEgoGroups();
+      const base = wrap.getBoundingClientRect();
+      let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity;
+      for (const d of labelsEl.children) {
+        if (d.hidden || !d.offsetParent) continue;
+        const q = d.getBoundingClientRect();
+        if (!q.width) continue;
+        l = Math.min(l, q.left - base.left); r = Math.max(r, q.right - base.left);
+        t = Math.min(t, q.top - base.top); b = Math.max(b, q.bottom - base.top);
+      }
+      // the dots count too: a name is only picked for a dot already inside the view, so a
+      // dot out of frame has no name to measure yet; its name hangs about 110px either side
+      for (const rid of pathReachable) {
+        const nd = idById.get(rid);
+        if (!nd || !nodeVisible(nd)) continue;
+        _screenV.set(nd.x || 0, nd.y || 0, 0).project(camera);
+        const x = (_screenV.x * 0.5 + 0.5) * W, y = (-_screenV.y * 0.5 + 0.5) * H;
+        l = Math.min(l, x - 110); r = Math.max(r, x + 110); t = Math.min(t, y - 28); b = Math.max(b, y + 8);
+      }
+      if (!Number.isFinite(l)) return;
+      const fits = l >= m && r <= W - m && t >= topPx - 20 && b <= H - botPx + 20;
+      if (window.__spaceDebugSettle) (window.__settleLog ||= []).push({ pass, l, r, t, b, W, H, fits, vs: viewSize });
+      if (fits) return;
+      const wpp = viewSize / H;
+      const ty = (topPx + (H - botPx)) / 2;
+      camera.position.x += ((l + r) / 2 - W / 2) * wpp;
+      camera.position.y -= ((t + b) / 2 - ty) * wpp;
+      const scale = Math.max((r - l) / (W - 2 * m), (b - t) / (H - topPx - botPx + 40), 1) * 1.06;
+      viewSize *= scale;
+      frameCeil = Math.max(frameCeil, viewSize * 2); // see zoomAt: the layout's scale stays put
+      updateFrustum();
+      camera.updateMatrixWorld(true);
+      rescaleForZoom();
+      positionEgoGroups();
+    }
   }
   function fitToNodes(list) {
     // THE 98TH-PERCENTILE FIT FIX: a handful of far outliers in the visible set stretched
@@ -2327,20 +2401,13 @@ export async function initSpace(container) {
       minX = Math.min(minX, g.x); maxX = Math.max(maxX, g.x);
       minY = Math.min(minY, g.y); maxY = Math.max(maxY, g.y);
     }
-    if (Number.isFinite(minX)) {
-      camera.position.x = (minX + maxX) / 2;
-      camera.position.y = (minY + maxY) / 2;
-      const span = Math.max(maxX - minX, maxY - minY, 0);
-      const EGO_FIT_MIN_VIEWSIZE = 400;
-      viewSize = Math.max(EGO_FIT_MIN_VIEWSIZE, Math.min(maxViewSize, span * 1.6 + 40));
-      updateFrustum();
-      rescaleForZoom();
-    }
+    if (Number.isFinite(minX)) frameBox(minX, maxX, minY, maxY, { labelPx: 240, topPx: 70, botPx: 40 });
     applyDim();
     buildEdgeLines(idToNode, edges); // review flaw #1: base layer must hide too, see clearFocus
     updatePathEdges();
     buildProjectAnchors(id);
     positionEgoGroups();
+    settleFrame();
     rememberOpenGroup();
     setStatus(`focused: ${pathReachable.size} reachable` +
       (includeDownstream ? " (upstream+downstream)" : " (upstream)") +
@@ -2630,23 +2697,19 @@ export async function initSpace(container) {
       minX = Math.min(minX, e.x); maxX = Math.max(maxX, e.x);
       minY = Math.min(minY, e.y); maxY = Math.max(maxY, e.y);
     }
-    camera.position.x = (minX + maxX) / 2;
-    camera.position.y = (minY + maxY) / 2;
-    const span = Math.max(maxX - minX, maxY - minY, 0);
-    const EGO_FIT_MIN_VIEWSIZE = 400;
-    viewSize = Math.max(EGO_FIT_MIN_VIEWSIZE, Math.min(maxViewSize, span * 1.6 + 40));
-    updateFrustum();
-    rescaleForZoom();
+    frameBox(minX, maxX, minY, maxY, { labelPx: 240, topPx: 70, botPx: 40 });
 
     applyDim();
     buildEdgeLines(idToNode, edges);
     updatePathEdges();
     setStatus(`container: ${drillMembersByType.size} member types, ` +
       `${pathReachable.size - 1} shown`);
+    settleFrame();
     scheduleLabelPick();
     markDirty();
     if (window.__spaceDebugTiming) console.debug("renderContainerDrill sync ms:", performance.now() - t0);
-    await inspect(id);
+    paintSelection();
+    await showPanel(id);
   }
 
   // THE STORYLINE: every lineage gets a lane, since lineages are time. Focusing an Agent
@@ -2909,25 +2972,20 @@ export async function initSpace(container) {
       minX = Math.min(minX, nd.x); maxX = Math.max(maxX, nd.x);
       minY = Math.min(minY, nd.y); maxY = Math.max(maxY, nd.y);
     }
-    if (Number.isFinite(minX)) {
-      camera.position.x = (minX + maxX) / 2;
-      camera.position.y = (minY + maxY) / 2;
-      const span = Math.max(maxX - minX, maxY - minY, 0);
-      const STORYLINE_FIT_MIN_VIEWSIZE = 400;
-      viewSize = Math.max(STORYLINE_FIT_MIN_VIEWSIZE, Math.min(maxViewSize, span * 1.6 + 200));
-      updateFrustum();
-      rescaleForZoom();
-    }
+    if (Number.isFinite(minX)) { frameBox(minX, maxX, minY, maxY, { pad: 200, labelPx: 240, topPx: 70, botPx: 40 }); syncStorylineAxis(); }
 
     applyDim();
     buildEdgeLines(idToNode, edges);
     if (onFocus) onFocus(id);
     setStatus(`storyline: ${chainIds.size} chain, ${subAgentOf.size} sub-agents, ` +
       `${ticksOf.size} ticks`);
+    settleFrame();
+    syncStorylineAxis();
     scheduleLabelPick();
     markDirty();
     if (window.__spaceDebugTiming) console.debug("renderStoryline sync ms:", performance.now() - t0);
-    await inspect(id);
+    paintSelection();
+    await showPanel(id);
   }
 
   // THE DRILL, items 2/4: "the walk stops at a container... containers passed through are
@@ -3265,7 +3323,7 @@ export async function initSpace(container) {
     const ny = rect.height ? (clientY - rect.top) / rect.height : 0.5;
     const worldX = camera.position.x + THREE.MathUtils.lerp(camera.left, camera.right, nx);
     const worldY = camera.position.y + THREE.MathUtils.lerp(camera.top, camera.bottom, ny);
-    viewSize = Math.max(minViewSize, Math.min(maxViewSize, viewSize * Math.exp(deltaY * 0.001)));
+    viewSize = Math.max(minViewSize, Math.min(Math.max(maxViewSize, frameCeil), viewSize * Math.exp(deltaY * 0.001)));
     updateFrustum();
     const t1 = window.__spaceWheelTiming ? performance.now() : 0;
     // re-anchor: keep the same world point under the cursor after the frustum resize.
@@ -3313,6 +3371,10 @@ export async function initSpace(container) {
   const PICK_HALF = (PICK_BOX - 1) / 2;
   const pickTarget = new THREE.WebGLRenderTarget(PICK_BOX, PICK_BOX);
   const pickBuf = new Uint8Array(PICK_BOX * PICK_BOX * 4);
+  // How many different dots sit within this many screen pixels of the pointer: when it is
+  // more than one the dots cannot be told apart by aiming, and a click means their project.
+  const CROWD_PX = 5;
+  let lastPickCrowd = 0;
   function pickAt(clientX, clientY) {
     const rect = renderer.domElement.getBoundingClientRect();
     // setViewOffset's (x,y) origin is top-left (matching a mouse event's own coordinates,
@@ -3330,6 +3392,7 @@ export async function initSpace(container) {
     camera.clearViewOffset();
     renderer.readRenderTargetPixels(pickTarget, 0, 0, PICK_BOX, PICK_BOX, pickBuf);
     let bestId = 0, bestDist = Infinity;
+    const crowdR = CROWD_PX * (window.devicePixelRatio || 1), crowd = new Set();
     for (let y = 0; y < PICK_BOX; y++) {
       for (let x = 0; x < PICK_BOX; x++) {
         const o = (y * PICK_BOX + x) * 4;
@@ -3338,8 +3401,10 @@ export async function initSpace(container) {
         const dx = x - PICK_HALF, dy = y - PICK_HALF;
         const dist = dx * dx + dy * dy;
         if (dist < bestDist) { bestDist = dist; bestId = id; }
+        if (dist <= crowdR * crowdR) crowd.add(id);
       }
     }
+    lastPickCrowd = crowd.size;
     return bestId === 0 ? null : idToNode[bestId - 1];
   }
 
@@ -3360,9 +3425,8 @@ export async function initSpace(container) {
     return near;
   }
   function openLabel(nd) {
-    if (!nd.__isProjectFill && !nd.__isCommunity) { focusObject(nd.id); return; }
-    const projectId = nd.__isProjectFill && projectObjectByName.get((nd.canonical || "").toLowerCase());
-    if (projectId) { focusObject(projectId); return; }
+    if (!nd.__isProjectFill && !nd.__isCommunity) { selectObject(nd.id); return; }
+    if (nd.__isProjectFill && fillOfProject(nd.canonical)) { selectProject(nd.canonical); return; }
     // a region with no object of its own (unfiled, a community): go and look at it
     fitToNodes(idToNode.filter((o) => (nd.__isProjectFill
       ? o.project === nd.canonical : `community:${o.communityCode}` === nd.id) && nodeVisible(o)));
@@ -3379,8 +3443,15 @@ export async function initSpace(container) {
     const named = labelAt(ev.clientX, ev.clientY); // a name is as much the object as its dot
     if (named) { openLabel(named); return; }
     const hit = pickAt(ev.clientX, ev.clientY);
-    if (hit) focusObject(hit.id);
-    else clearFocus();
+    if (hit) {
+      // dots too close to tell apart (a few pixels) stand for the project around them
+      if (lastPickCrowd >= 2 && hit.project && fillOfProject(hit.project)) selectProject(hit.project);
+      else selectObject(hit.id);
+      return;
+    }
+    const fill = fillAt(ev.clientX, ev.clientY);
+    if (fill) selectProject(fill.name);
+    else clearSelection();
   });
 
   // the hover card shows the label line plus type and project; the inspector (click) has
@@ -3401,7 +3472,7 @@ export async function initSpace(container) {
   focusRingEl.hidden = true;
   wrap.appendChild(focusRingEl);
   function positionFocusRing() {
-    const nd = pathFocusId ? idById.get(pathFocusId) : null;
+    const nd = (selectedId || pathFocusId) ? idById.get(selectedId || pathFocusId) : null;
     if (!focusRingEl) return;
     if (!nd) { focusRingEl.hidden = true; return; }
     _screenV.set(nd.x || 0, nd.y || 0, 0).project(camera);
@@ -3541,9 +3612,163 @@ export async function initSpace(container) {
     hoverNode = null;
   });
 
-  function clearFocus() {
-    inspectTurn++; // an inspector answer still on its way belongs to what was just cleared
+  // ---- SELECTION: what a click does. One click selects and nothing moves: the object gets a
+  // ring, its direct links draw bright, everything else dims, the panel shows it. The camera
+  // shifts only when the object would otherwise be out of sight. Dots too close to tell apart
+  // stand for their project: the click selects the project and zooms to fit it. Back and Esc
+  // undo one step each, a zoom included. "Show connections" (in the panel) is the only way into
+  // the rearranged view, which is focusObject below.
+  function fillOfProject(canonical) { return projectFills.find((d) => d.canonical === canonical) || null; }
+  function fillAt(clientX, clientY) {
+    const rect = wrap.getBoundingClientRect();
+    const nx = (clientX - rect.left) / rect.width, ny = (clientY - rect.top) / rect.height;
+    const wx = camera.position.x + THREE.MathUtils.lerp(camera.left, camera.right, nx);
+    const wy = camera.position.y + THREE.MathUtils.lerp(camera.top, camera.bottom, ny);
+    let best = null;
+    for (const d of projectFills) {
+      if (Math.hypot(wx - d.cx, wy - d.cy) > Math.max(d.radius, 1)) continue;
+      if (!best || d.radius < best.radius) best = d; // the innermost circle
+    }
+    return best;
+  }
+  function cameraState() { return { x: camera.position.x, y: camera.position.y, viewSize }; }
+  function setCamera(c) {
+    camera.position.x = c.x; camera.position.y = c.y; viewSize = c.viewSize;
+    frameCeil = Math.max(frameCeil, viewSize * 2); // see zoomAt: the layout's scale stays put
+    updateFrustum();
+    camera.updateMatrixWorld(true);
+    rescaleForZoom();
+    syncRibbonResolve();
+    syncStorylineAxis();
+    syncCommunityVisibility();
+    scheduleLabelPick();
+    markDirty();
+  }
+  function pushStep() {
+    undoStack.push({ sel: selectedId, cam: cameraState() });
+    if (undoStack.length > 50) undoStack.shift();
+  }
+  function paintSelection() {
+    selNeighbors = new Set();
+    const pairs = [];
+    if (selectedId && idById.has(selectedId)) {
+      for (const e of edges) {
+        const other = e.source === selectedId ? e.target : e.target === selectedId ? e.source : null;
+        if (other == null || other === selectedId || !idById.has(other)) continue;
+        if (!selNeighbors.has(other)) pairs.push(other);
+        selNeighbors.add(other);
+      }
+    }
+    applyDim();
+    if (selectionLines) {
+      scene.remove(selectionLines);
+      selectionLines.geometry.dispose();
+      selectionLines.material.dispose();
+      selectionLines = null;
+    }
+    const a = selectedId ? idById.get(selectedId) : null;
+    if (a && pairs.length) {
+      const pos = [], col = [];
+      for (const id of pairs.slice(0, 6000)) {
+        const b = idById.get(id);
+        if (!nodeVisible(b)) continue;
+        pos.push(a.x || 0, a.y || 0, -0.04, b.x || 0, b.y || 0, -0.04);
+        col.push(PATH_EDGE_BRIGHT.r, PATH_EDGE_BRIGHT.g, PATH_EDGE_BRIGHT.b,
+          PATH_EDGE_BRIGHT.r, PATH_EDGE_BRIGHT.g, PATH_EDGE_BRIGHT.b);
+      }
+      if (pos.length) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(pos), 3));
+        geo.setAttribute("color", new THREE.Float32BufferAttribute(new Float32Array(col), 3));
+        selectionLines = new THREE.LineSegments(
+          geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9 }));
+        scene.add(selectionLines);
+      }
+    }
+    markDirty();
+  }
+  // Pan, never zoom, and only when the object is out of sight or under the toolbar strip.
+  function keepInView(id) {
+    const nd = idById.get(id);
+    if (!nd || !nodeVisible(nd)) return;
+    _screenV.set(nd.x || 0, nd.y || 0, 0).project(camera);
+    const w = wrap.clientWidth, h = wrap.clientHeight;
+    const x = (_screenV.x * 0.5 + 0.5) * w, y = (-_screenV.y * 0.5 + 0.5) * h;
+    const m = 48;
+    if (x >= m && x <= w - m && y >= m + 24 && y <= h - m) return;
+    setCamera({ x: nd.x || 0, y: nd.y || 0, viewSize });
+  }
+  async function selectObject(id, opts = {}) {
+    if (!id) { clearSelection(); return; }
+    if (!opts.noPush && id !== selectedId) pushStep();
+    if (!selectedId && !pathFocusId && !opts.fromTrail) focusStack = [];
+    if (!opts.fromTrail) pushFocusStack(id);
+    selectedId = id;
+    paintSelection();
+    if (!opts.keepCamera) keepInView(id);
+    if (onFocus) onFocus(id);
+    await showPanel(id);
+  }
+  function selectProject(canonical) {
+    const d = fillOfProject(canonical);
+    if (!d) return;
+    const pid = projectObjectByName.get(canonical.toLowerCase());
+    if (!pid || pid === selectedId) { // no object of its own, or already chosen: just frame it
+      if (!pid) pushStep();
+      frameBox(d.cx - d.radius, d.cx + d.radius, d.cy - d.radius, d.cy + d.radius,
+        { min: 60, pad: d.radius * 0.1 });
+      setCamera(cameraState());
+      if (!pid) clearSelection({ noPush: true });
+      return;
+    }
+    pushStep();
+    frameBox(d.cx - d.radius, d.cx + d.radius, d.cy - d.radius, d.cy + d.radius,
+      { min: 60, pad: d.radius * 0.1 });
+    setCamera(cameraState());
+    return selectObject(pid, { noPush: true, keepCamera: true });
+  }
+  function clearSelection(opts = {}) {
+    if (!selectedId) return;
+    if (!opts.noPush) pushStep();
+    inspectTurn++; // an answer still on its way belongs to what was just cleared
     selectedId = null;
+    paintSelection();
+    showEmptyPanel();
+    if (onFocus) onFocus(null);
+  }
+  function showEmptyPanel() {
+    rightRail.className = "rail";
+    rightRail.innerHTML =
+      '<div class="insp-empty" id="insp"><div style="font-weight:700;font-size:13px;' +
+      'letter-spacing:0.5px;text-transform:uppercase;color:var(--text);margin-bottom:8px">' +
+      "Provenance Inspector</div>Click any object to inspect its evidence grade and relationships.</div>";
+  }
+  function leaveConnections() { clearFocus({ keepSelection: true }); }
+  function goBack() {
+    if (pathFocusId) { leaveConnections(); return; }
+    const step = undoStack.pop();
+    if (!step) { clearSelection({ noPush: true }); return; }
+    setCamera(step.cam);
+    if (step.sel) {
+      const at = focusStack.map((f) => f.id).lastIndexOf(step.sel);
+      focusStack.length = at < 0 ? 0 : at + 1;
+      selectObject(step.sel, { noPush: true, keepCamera: true, fromTrail: true });
+    } else { focusStack = []; clearSelection({ noPush: true }); }
+  }
+  // Esc is Back, unless something else on the page wants it first.
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || !running || ev.defaultPrevented) return;
+    const t = ev.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+    if (document.querySelector(".peek-overlay.on")) return;
+    if (!pathFocusId && !selectedId && !undoStack.length) return;
+    ev.stopImmediatePropagation();
+    goBack();
+  }, true);
+
+  function clearFocus(opts = {}) {
+    inspectTurn++; // an inspector answer still on its way belongs to what was just cleared
+    if (!opts.keepSelection) selectedId = null;
     pathFocusId = null;
     pathReachable = new Set();
     const restored = egoSaved ? new Set(egoSaved.keys()) : null;
@@ -3562,11 +3787,9 @@ export async function initSpace(container) {
     // is what actually drops them; clearing needs it too, to restore the full base layer.
     buildEdgeLines(idToNode, edges);
     updatePathEdges();
-    rightRail.className = "rail";
-    rightRail.innerHTML =
-      '<div class="insp-empty" id="insp"><div style="font-weight:700;font-size:13px;' +
-      'letter-spacing:0.5px;text-transform:uppercase;color:var(--text);margin-bottom:8px">' +
-      "Provenance Inspector</div>Click any object to inspect its evidence grade and relationships.</div>";
+    frameCeil = 0;
+    if (connectionsBase != null) { undoStack.length = Math.min(undoStack.length, connectionsBase); connectionsBase = null; }
+    if (!opts.keepSelection) showEmptyPanel();
     setStatus(`${idToNode.length} objects, ${edges.length} edges`);
     if (mapView) {
       camera.position.x = mapView.x; camera.position.y = mapView.y; viewSize = mapView.viewSize;
@@ -3578,7 +3801,9 @@ export async function initSpace(container) {
       scheduleLabelPick();
       markDirty();
     }
-    if (onFocus) onFocus(null); // shares the clear with an embedding table (console.js)
+    paintSelection(); // the bright links follow the dots back to where they were
+    if (onFocus) onFocus(opts.keepSelection ? selectedId : null); // shares the clear with the table (console.js)
+    if (opts.keepSelection && selectedId) showPanel(selectedId); // its button reads "Show connections" again
   }
 
   fitBtn.addEventListener("click", () => {
@@ -3612,15 +3837,9 @@ export async function initSpace(container) {
     if (i < 0) { clearFocus(); return; }
     if (i >= focusStack.length) return;
     focusStack.length = i + 1;
-    focusObject(focusStack[i].id, { skipStackPush: true, open: focusStack[i].open });
+    if (pathFocusId) { focusObject(focusStack[i].id, { skipStackPush: true, open: focusStack[i].open }); return; }
+    selectObject(focusStack[i].id, { fromTrail: true });
   }
-  function goBack() {
-    if (!pathFocusId) { openTrailStep(focusStack.length - 1); return; } // undo a clear
-    if (focusStack.length < 2) { clearFocus(); return; }
-    focusStack.pop(); // the current focus
-    openTrailStep(focusStack.length - 1);
-  }
-
   // ---- FOCUS = THE TREE TO SOURCE: a single click is the whole gesture now, select,
   // inspector, hide, fit, all synchronous, all client-side off the already-loaded edge list
   // (never a network wait; `inspect(id)`'s own fetch is awaited last, below, and never
@@ -3628,6 +3847,7 @@ export async function initSpace(container) {
   // toggled on, hides everything unreachable (no dim), relays out the reachable set
   // locally (the ego-layout amendment), fits the camera, then the inspector fetch fills in
   // after.
+  const WIDEN_CAP = 12;
   async function focusObject(id, opts) {
     // focusObject(null) (a stray call with no real hit, the footer's own "focused-badge"
     // onclick, or a failed pick) used to set pathFocusId=null yet still walk and report
@@ -3635,7 +3855,8 @@ export async function initSpace(container) {
     if (!id) { clearFocus(); return; }
     if (!pathFocusId) {
       mapView = { x: camera.position.x, y: camera.position.y, viewSize };
-      if (!opts || !opts.skipStackPush) focusStack = [];
+      connectionsBase = undoStack.length;
+      if ((!opts || !opts.skipStackPush) && !selectedId) focusStack = [];
     }
     // THE DRILL: a container-scale focus never runs the ordinary ego walk at all; it would
     // either blow straight past MAX_EGO_NODES or (worse, an observed bug) silently
@@ -3666,8 +3887,10 @@ export async function initSpace(container) {
     // fallback alone reproduced the exact same whole-graph blowup the rank cap above was
     // built to prevent. Same MAX_EGO_NODES cap.
     if (pathReachable.size <= 1) {
+      // a handful only: the folded counts beside the object already stand for the rest, and a
+      // column of three hundred names cannot be read or framed
       for (const e of edges) {
-        if (pathReachable.size >= MAX_EGO_NODES) break;
+        if (pathReachable.size >= WIDEN_CAP) break;
         if (!isStructuralLike(e.edgeClass)) continue;
         const other = e.source === id ? e.target : e.target === id ? e.source : null;
         if (other == null || pathReachable.has(other)) continue;
@@ -3699,56 +3922,71 @@ export async function initSpace(container) {
     // asserted, since a live DevTools/CPU throttle can't be simulated in a unit test; the
     // discipline is the guarantee, not this one measurement.
     if (window.__spaceDebugTiming) console.debug("focusObject sync ms:", performance.now() - t0);
-    await inspect(id);
+    paintSelection();
+    await showPanel(id);
   }
 
   let inspectTurn = 0;
-  async function inspect(id) {
-    // the right pane must show the focused object's details; it used to stay empty after a
-    // click. Root cause: no response check plus objectDetail() throwing synchronously (e.g.
-    // reading o.properties.some on a malformed/error body) meant the `rightRail.innerHTML =
-    // ...` assignment never happened at all; the rail silently kept whatever it showed
-    // before the click (the "Click any object to inspect..." placeholder on a fresh
-    // session, read as "empty"). Every path below now writes something real to the rail,
-    // success or failure.
-    // Only the newest click may write here: a slow answer to an earlier one is dropped.
-    const turn = ++inspectTurn;
+  // The panel on the right. The shared Osiris.showObject (the detail panel's own) is used when
+  // it exists; until then a small stand-in with the same signature does the job:
+  // showObject(container, id, { onPick, onShowConnections, onOpenConversation }) -> promise.
+  async function showObjectStandIn(container, id, h) {
+    const turn = inspectTurn; // only the newest click may draw
     let obj;
     try {
       const res = await fetch(`/objects/${id}`);
-      if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+      if (!res.ok) throw new Error(`${res.status}`);
       obj = await res.json();
       if (turn !== inspectTurn) return;
-      rightRail.className = "rail";
-      rightRail.innerHTML = Osiris.objectDetail(obj, "");
+      container.className = "rail";
+      container.innerHTML = Osiris.objectDetail(obj, "");
     } catch (err) {
       if (turn !== inspectTurn) return;
-      console.error("inspect() failed for", id, err);
-      rightRail.className = "rail";
-      rightRail.innerHTML = `<div class="insp-empty">Could not load ${id.slice(0, 8)}: ` +
-        `${(err && err.message) || err}</div>`;
+      console.error("showObject failed for", id, err);
+      container.className = "rail";
+      container.innerHTML = '<div class="insp-empty">This object could not be loaded. Try clicking it again.</div>';
       return;
     }
-    // the inspector's own Focus button: a re-focus shortcut, now that a plain click on the
-    // canvas already is focus (the old double-click/Enter triggers this button used to sit
-    // alongside are retired).
-    const focusBtn = document.createElement("button");
-    focusBtn.className = "iconbtn";
-    focusBtn.textContent = pathFocusId === id ? "Focused" : "Focus";
-    focusBtn.style.cssText = "margin-bottom:10px";
-    focusBtn.addEventListener("click", () => focusObject(id));
-    rightRail.prepend(focusBtn);
-    // every object reference in the inspector (upstream_ids, readers, links) walks the
-    // focus, the same click-through this inspector has always used.
-    const relsEl = rightRail.querySelector("[data-rels]");
+    const btn = document.createElement("button");
+    btn.className = "iconbtn";
+    btn.textContent = pathFocusId === id ? "Showing connections" : "Show connections";
+    btn.disabled = pathFocusId === id || !idById.has(id); // no dot, nothing to rearrange
+    btn.style.cssText = "margin-bottom:10px";
+    btn.addEventListener("click", () => h.onShowConnections(id));
+    container.prepend(btn);
+    const relsEl = container.querySelector("[data-rels]");
     if (relsEl) {
-      try {
-        await Osiris.loadRels(relsEl, id, (pickId) => focusObject(pickId), () => {}, obj);
-      } catch (err) {
-        console.error("loadRels() failed for", id, err);
-      }
+      try { await Osiris.loadRels(relsEl, id, (pickId) => h.onPick(pickId), () => {}, obj); }
+      catch (err) { console.error("loadRels failed for", id, err); }
     }
   }
+  function objectName(obj) {
+    return obj.name || obj.title || obj.label || obj.summary || (obj.canonical || "").replace(/^[a-z]+:/, "") || obj.type;
+  }
+  async function showPanel(id) {
+    const turn = ++inspectTurn;
+    const show = (window.Osiris && Osiris.showObject) || showObjectStandIn;
+    await show(rightRail, id, {
+      onPick: (pickId) => selectObject(pickId),
+      onShowConnections: (pickId) => focusObject(pickId),
+      onOpenConversation: (job) => { if (typeof window.openConversation === "function") window.openConversation(job); },
+    });
+    if (turn !== inspectTurn || idById.has(id)) return;
+    // an object with no dot yet still selects; say so, and name it in the trail
+    const note = document.createElement("div");
+    note.className = "insp-empty";
+    note.style.cssText = "margin-bottom:10px";
+    note.textContent = "This object has no dot on the map yet. New ones are placed every few minutes.";
+    rightRail.prepend(note);
+    try {
+      const obj = await (await fetch(`/objects/${id}`)).json();
+      if (turn === inspectTurn) {
+        unplacedLabels.set(id, String(objectName(obj)).slice(0, 40));
+        if (typeof window.renderBreadcrumbs === "function") window.renderBreadcrumbs();
+      }
+    } catch (err) { /* the trail keeps its placeholder */ }
+  }
+  const inspect = showPanel;
 
   // no double-click or Enter: a click already is focus, so the old Enter-promotes-selection
   // listener (and the dblclick listener above it) are retired outright, not left as
@@ -4005,17 +4243,20 @@ export async function initSpace(container) {
   markDirty();
 
   const api = {
-    focusObject, clearFocus, inspect, pause, resume, goBack, setHiddenTypes, setPeriod,
+    // from outside (search, table rows, Home) focusing an object selects it
+    focusObject: selectObject, selectObject, showConnections: focusObject, leaveConnections,
+    clearFocus, inspect, pause, resume, goBack, setHiddenTypes, setPeriod,
     openTrailStep, setRings,
     // Home's "On the map": a just-started agent has details before it has a dot
     showAgent(id) {
-      if (idById.has(id)) return focusObject(id);
-      inspect(id);
-      setStatus("This agent has no dot yet. New ones are placed every few minutes; its details are on the right.");
+      return selectObject(id);
     },
+    get view() { return cameraState(); },
+    get undoDepth() { return undoStack.length; },
     get rings() { return ringList.map((r) => ({ ...r, shown: !!ringEls.get(r.job) && !ringEls.get(r.job).hidden })); },
     get trail() {
-      return focusStack.map(({ id }) => ({ id, label: idById.has(id) ? labelTextFor(idById.get(id)) : id.slice(0, 8) }));
+      return focusStack.map(({ id }) => ({
+        id, label: idById.has(id) ? labelTextFor(idById.get(id)) : unplacedLabels.get(id) || "Loading…" }));
     },
     get period() { return { key: period, since: periodSince }; },
     setHiddenProjects,
@@ -4091,7 +4332,7 @@ export async function initSpace(container) {
     // THE ONE-HOP FOCUS: live-verification/test hooks, same convention as the container
     // drill's own hooks above.
     oneHopByTypeDirection,
-    get egoGroupEntries() { return egoGroupEntries.map((e) => ({ key: e.key, kind: e.kind, type: e.type, direction: e.direction, count: e.count })); },
+    get egoGroupEntries() { return egoGroupEntries.map((e) => ({ key: e.key, kind: e.kind, type: e.type, direction: e.direction, count: e.count, x: e.x, y: e.y })); },
     get egoContainerAnchorEntries() { return egoContainerAnchorEntries.map((e) => ({ id: e.id, label: e.label })); },
     get egoGroupExpandedKey() { return egoGroupExpandedKey; },
     expandEgoGroup(key) { egoGroupExpandedKey = key; egoGroupPageCount = 1; renderFocusEgoGroups(pathFocusId, focusHopsUp, focusHopsDown); },

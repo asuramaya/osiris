@@ -59,7 +59,7 @@ def test_small_buckets_place_directly_large_buckets_page_like_the_container_dril
 
 def test_focus_base_path_reachable_is_the_unchanged_provenance_walk() -> None:
     # the ORIGINAL PATH_EDGE_TYPES walk stays the base set; one-hop groups are additive.
-    body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1][:4300]
+    body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1][:5600]
     assert "focusBasePathReachable = new Set(pathReachable);" in body
     assert "renderFocusEgoGroups(id, hopsUp, hopsDown);" in body
 
@@ -69,7 +69,7 @@ def test_group_expand_click_never_wipes_its_own_just_set_state() -> None:
     # egoGroupExpandedKey/egoGroupPageCount then re-renders through the SAME shared path a
     # fresh focus uses -- renderFocusEgoGroups itself must never reset that state (only
     # focusObject, on an actual container change, does).
-    body = _SPACE_JS.split("function focusObject(id, opts)", 1)[1][:3700]
+    body = _SPACE_JS.split("function focusObject(id, opts)", 1)[1][:5600]
     assert "if (egoGroupFocusId !== id) { egoGroupExpandedKey = null; " \
         "egoGroupPageCount = 1; }" in body
     render_body = _SPACE_JS.split(
@@ -92,7 +92,9 @@ def test_ego_group_debug_hooks_exist_for_live_verification() -> None:
 def test_focus_ring_is_a_real_overlay_sized_off_the_nodes_own_screen_radius() -> None:
     assert 'focusRingEl.className = "focus-ring";' in _SPACE_JS
     body = _SPACE_JS.split("function positionFocusRing()", 1)[1][:700]
-    assert "const nd = pathFocusId ? idById.get(pathFocusId) : null;" in body
+    # the ring follows the selection (a click selects); the rearranged view's focus otherwise
+    assert ("const nd = (selectedId || pathFocusId) ? "
+            "idById.get(selectedId || pathFocusId) : null;") in body
     assert "if (!nd) { focusRingEl.hidden = true; return; }" in body
     for html in ("index.html", "space.html"):
         page = (_STATIC / html).read_text()
@@ -115,7 +117,9 @@ def test_every_focus_and_every_group_click_refits_the_camera() -> None:
     body = _SPACE_JS.split("function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1].split(
         "\n  }\n", 1)[0]
     assert "for (const rid of pathReachable) {" in body
-    assert "camera.position.x = (minX + maxX) / 2;" in body
+    assert "frameBox(minX, maxX, minY, maxY" in body
+    frame = _SPACE_JS.split("function frameBox(", 1)[1][:1600]
+    assert "camera.position.x = (minX + maxX) / 2" in frame
 
 
 def test_succession_only_ranks_use_the_tight_chain_width_not_the_full_column() -> None:

@@ -206,9 +206,9 @@ def test_camera_fit_only_moves_on_a_finite_bbox() -> None:
 # --- cleanup: leaving a storyline restores real positions and disposes its own divs -------
 
 def test_clear_focus_and_switching_away_both_dispose_storyline_state() -> None:
-    clear_body = _SPACE_JS.split("function clearFocus()", 1)[1][:600]
+    clear_body = _SPACE_JS.split("function clearFocus(opts = {})", 1)[1][:700]
     assert "clearStorylineState();" in clear_body
-    focus_body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1][:1200]
+    focus_body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1][:1600]
     assert "if (storylineActive) clearStorylineState();" in focus_body
 
 

@@ -37,8 +37,11 @@ def test_focus_zoom_to_fit_no_longer_clips_to_a_stale_1300_ceiling() -> None:
     # parameter (depth/skipStackPush) -- the signature changed, the ceiling fix didn't.
     body = _SPACE_JS.split("function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1].split(
         "\n  }\n", 1)[0]
-    assert "Math.min(maxViewSize, span * 1.6 + 40)" in body
-    assert "Math.min(1300" not in body
+    # frameBox sizes the view from the box itself, with no ceiling at all (the zoom-out limit
+    # grows to allow it), so a wide spread can never be clipped back to a smaller view
+    assert "frameBox(minX, maxX, minY, maxY" in body
+    frame = _SPACE_JS.split("function frameBox(", 1)[1].split("\n  }\n", 1)[0]
+    assert "Math.min(maxViewSize" not in frame and "Math.min(1300" not in frame
 
 
 # --- zoom is cursor-anchored and coalesced to one update per animation frame ---------------
