@@ -2416,14 +2416,17 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await verb(p, body.args)
 
     # ---- the shared console cursor (real-time Claude/front sync) -------------
-    @app.get("/home")
+    @app.get("/home", response_model=None)
     async def home_route(
-        since: datetime | None = None, p: asyncpg.Pool = Depends(get_pool)
-    ) -> dict[str, Any]:
+        request: Request, since: datetime | None = None, p: asyncpg.Pool = Depends(get_pool)
+    ) -> dict[str, Any] | JSONResponse:
         """Running sessions, what is stopped until the operator acts, and what happened since
-        `since` (see orchestrator/home.py). Read-only."""
+        `since` (see orchestrator/home.py). Read-only, and private: this console on this
+        machine only, since it carries what agents say and what is waiting on the operator."""
         from src.orchestrator.home import read_home
 
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
         if since is not None and since.tzinfo is None:
             since = since.replace(tzinfo=UTC)
         return await read_home(p, since=since)
@@ -2575,6 +2578,30 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         ok, detail = await send(body.session, body.text)
         return {"ok": ok, "detail": detail}
 
+    @app.get("/home/startable", response_model=None)
+    async def home_startable_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Every seat with nobody running it, most recently worked first. Read only, and
+        private: this console on this machine only."""
+        from src.orchestrator.home_start import startable
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return {"seats": await startable(p)}
+
+    @app.post("/home/start", response_model=None)
+    async def home_start_route(
+        request: Request, body: HomeStartBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Start an agent, with an optional first message, through the same launch path as
+        `osiris launch`. Only this console on this machine."""
+        from src.orchestrator.home_start import start
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        return await start(p, body.seat, body.text)
+
     @app.post("/home/answer", response_model=None)
     async def home_answer_route(
         request: Request, body: HomeAnswerBody, p: asyncpg.Pool = Depends(get_pool),
@@ -2643,6 +2670,35 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         """The operator has dealt with these exchanges."""
         return _home_guard(request) or {"ok": True, "settled": await messages.done(
             p, body.exchanges)}
+
+    @app.get("/work", response_model=None)
+    async def work_route(
+        request: Request, project: str | None = None, pile: str | None = None, limit: int = 50,
+        before: str | None = None, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Everything still open, sorted into what needs the operator and what can go (see
+        orchestrator/work.py). Read only, and private: this console on this machine only."""
+        from src.orchestrator import work
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+
+        if pile is not None and pile not in {k for k, _ in work.PILES}:
+            return JSONResponse({"ok": False, "detail": "That is not one of the piles."},
+                                status_code=400)
+        return await work.read_work(p, project=project, pile=pile, limit=limit, before=before)
+
+    @app.post("/work/act", response_model=None)
+    async def work_act_route(
+        request: Request, body: WorkActBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Close, give, answer, keep or reopen threads, as the operator. Only this console on this
+        machine."""
+        from src.orchestrator import work
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        return await work.act(p, body.ids, body.act, to=body.to, text=body.text)
 
     @app.get("/console")
     async def console_get(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
@@ -3286,6 +3342,18 @@ class MessageSendBody(BaseModel):
 
 class MessagesDoneBody(BaseModel):
     exchanges: list[int] = Field(max_length=200)
+
+
+class HomeStartBody(BaseModel):
+    seat: str
+    text: str | None = None
+
+
+class WorkActBody(BaseModel):
+    ids: list[str]
+    act: str
+    to: str | None = None
+    text: str | None = None
 
 
 class HomeAnswerBody(BaseModel):
