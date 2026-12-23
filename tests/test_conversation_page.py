@@ -58,12 +58,12 @@ def test_steps_in_a_row_are_one_line_and_words_stand_alone() -> None:
 
 
 def test_a_result_completes_its_step_and_a_new_one_is_added() -> None:
-    old = [_item("1", "tool", name="Ran", ok=None), _item("2", "agent", "x")]
+    old = [_item("1", "tool", name="Ran", ok=None, detail="ls"), _item("2", "agent", "x")]
     new = [{"id": "1", "tool": {"ok": True, "detail": "done"}}, _item("3", "agent", "y"),
            {"id": "9", "tool": {"ok": True}}]  # a result for a step not on the page
     got = _js(f"t.talkMerge({json.dumps(old)},{json.dumps(new)})")
     assert [i["id"] for i in got] == ["1", "2", "3"] and got[0]["who"] == "tool"
-    assert got[0]["tool"] == {"name": "Ran", "ok": True, "detail": "done"}
+    assert got[0]["tool"] == {"name": "Ran", "ok": True, "detail": "ls\n\ndone"}
 
 
 def test_the_box_says_what_sending_will_do() -> None:

@@ -71,7 +71,10 @@ function talkMerge(items, fresh) {
   fresh.forEach(function(i) {
     if (i.id in at) {
       var was = out[at[i.id]];
-      out[at[i.id]] = Object.assign({}, was, i, i.tool ? { tool: Object.assign({}, was.tool, i.tool) } : {});
+      var tool = i.tool && Object.assign({}, was.tool, i.tool), had = (was.tool || {}).detail;
+      // a step begun before the page opened gets its result alone: keep the command above it
+      if (tool && had && tool.detail && tool.detail.indexOf(had) !== 0) tool.detail = had + '\n\n' + tool.detail;
+      out[at[i.id]] = Object.assign({}, was, i, tool ? { tool: tool } : {});
     } else if (i.who) { at[i.id] = out.length; out.push(i); }
   });
   return out;
