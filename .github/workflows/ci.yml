@@ -1,15 +1,11 @@
 name: CI
 
-# The quality gates that run on every change — the same ones enforced locally:
-# ruff (lint), mypy --strict (types), and the full pytest suite (real Postgres + Redis via
-# testcontainers, never mocks). Chromium is installed so the renderer STRESS test
-# (tests/test_ui_render.py) runs in CI — it renders the generic renderer with adversarial
-# content and fails on CSS overflow / crushed columns, so a render regression can't merge.
+# Runs only when started by hand. The checks run on the developer's own computer before a merge:
+# scripts/check_all.sh (ruff, mypy --strict and the whole test suite, against real Postgres and
+# Redis). This does the same on a clean machine, for when that is wanted.
 
 on:
-  push:
-    branches: [main, composer, cron-persistence]
-  pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -17,7 +13,11 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04  # the pinned Playwright has no Chromium for newer images
+    # 26.04, not 24.04: the key-storage tests need `systemd-creds --user` (systemd 256 or newer).
+    runs-on: ubuntu-26.04
+    env:
+      # the pinned Playwright has no Chromium of its own for 26.04; its 24.04 build runs there
+      PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: ubuntu24.04-x64
     steps:
       # fetch-depth: 0 (full history) — actions/checkout@v4's default (1) is a shallow
       # clone with no parent commit, and tests/test_handoff_compiler.py's `git rev-parse
@@ -45,6 +45,11 @@ jobs:
 
       - name: Install Chromium (for the renderer stress test)
         run: uv run playwright install --with-deps chromium
+
+      - name: What the tests expect of the machine (restic; the checkout where the units look)
+        run: |
+          sudo apt-get install -y restic
+          mkdir -p ~/code && ln -s "$GITHUB_WORKSPACE" ~/code/osiris
 
       - name: Tests — pytest (real Postgres/Redis via testcontainers + UI render stress)
         run: uv run pytest -q
