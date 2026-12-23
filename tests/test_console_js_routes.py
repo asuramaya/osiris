@@ -19,40 +19,11 @@ def test_tag_it_posts_to_the_real_tags_route() -> None:
     assert "/objects/' + id + '/tag'" not in _JS
 
 
-# #92's tail: the Mailbox surface used to fetch /pulse, which
-# never carried a `messages` array (src/api/app.py's pulse_route returns
-# {line, live, owed, briefs, wakes, spend} only), so renderMailbox() always rendered a false
-# "no JSON mail-list route exists yet" wall. Ported onto the REAL mail read: the "mail" saved
-# composition (MAIL_OVERVIEW, compositions.py, chrome.mail_overview's own fold-aware room/soul
-# read), run through the same generic Osiris.renderResult() pipeline every other composition
-# surface uses, with each row's "run:mail_threads" drill-in (test_row_action_ui.py's own
-# documented gap: "the page shell, index.html, owns actually running the Function... untested
-# here") finally caught by a scoped `osiris:run` listener.
-
-
-def test_mailbox_no_longer_reads_the_messageless_pulse_route() -> None:
-    assert "fetch('/pulse')" not in _JS.split("// ── Mailbox")[1].split("// ── ")[0]
-    assert "no JSON mail-list route exists yet" not in _JS
-
-
-def test_render_mailbox_runs_the_mail_composition() -> None:
-    assert "async function renderMailbox() { await runMailboxComposition('mail', {}); }" in _JS
-
-
-def test_mailbox_composition_runner_hits_the_saved_composition_route_with_no_args() -> None:
-    assert "'/compositions/' + encodeURIComponent(name) + '/run'" in _JS
-
-
-def test_mailbox_composition_runner_hits_run_spec_for_a_function_drill_in() -> None:
-    assert "'/compositions/run-spec'" in _JS
-    assert "op: 'function', name: name, args: args" in _JS
-
-
-def test_mailbox_listens_for_the_osiris_run_navigation_event_scoped_to_its_own_surface() -> None:
-    assert "document.addEventListener('osiris:run'" in _JS
-    listener = _JS.split("document.addEventListener('osiris:run'", 1)[1][:300]
-    assert "if (ACTIVE_SURFACE !== 'mailbox') return;" in listener
-    assert "runMailboxComposition(e.detail.name, e.detail.args || {});" in listener
+def test_the_old_mailbox_of_message_counts_is_gone_everywhere() -> None:
+    home = (Path(__file__).parent.parent / "src" / "ui" / "static" / "home.js").read_text()
+    for source in (_JS, _INDEX_HTML, home):
+        assert "mailbox" not in source.lower()
+    assert "if (surface === 'messages') renderMessages();" in _JS
 
 
 # THE COMPOSER SHELL: pick a room, run/author/
@@ -80,12 +51,11 @@ def test_composer_runner_hits_run_spec_for_a_function_drill_in() -> None:
     assert "op: 'function', name: name, args: args" in body
 
 
-def test_shell_listens_for_osiris_run_scoped_away_from_the_mailbox_surface() -> None:
+def test_shell_listens_for_osiris_run_once() -> None:
     needle = "document.addEventListener('osiris:run'"
     hits = [i for i in range(len(_JS)) if _JS.startswith(needle, i)]
-    assert len(hits) == 2  # renderMailbox's own listener (piece 1) + this general one
-    shell_listener = _JS[hits[1]:hits[1] + 700]
-    assert "if (ACTIVE_SURFACE === 'mailbox') return;" in shell_listener
+    assert len(hits) == 1
+    shell_listener = _JS[hits[0]:hits[0] + 700]
     # `bind_subject`: a row_action whose target
     # is an op-tree, not a Function (browse), carries the row's own object as an `_action.
     # subject`, the listener must prefer it over the currently-focused node (FOCUS is

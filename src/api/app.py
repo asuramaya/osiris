@@ -56,6 +56,7 @@ from src.ontology.resolution import (
     review_tray,
 )
 from src.ontology.schema import catalog as ontology_catalog
+from src.orchestrator import messages
 from src.orchestrator.cobrowse import cobrowse_open
 from src.orchestrator.compositions import (
     _project_filter_arrays,
@@ -2585,6 +2586,63 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         ok, detail = await answer(p, body.request, body.text)
         return {"ok": ok, "detail": detail}
 
+    @app.get("/messages", response_model=None)
+    async def messages_route(
+        request: Request, which: str = "mine", project: str | None = None, q: str | None = None,
+        before: int | None = None, limit: int = 40, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The operator's and the agents' mail as exchanges (orchestrator/messages.py)."""
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        try:
+            return await messages.list_exchanges(
+                p, _names(), which=which, project=project, q=q, before=before, limit=limit)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
+
+    def _names() -> messages.Names:
+        names: messages.Names | None = getattr(app.state, "message_names", None)
+        if names is None:
+            names = app.state.message_names = messages.Names()
+        return names
+
+    @app.get("/messages/people", response_model=None)
+    async def messages_people_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Everyone the operator can write to."""
+        return _home_guard(request, reading=True) or {"people": await messages.people(p)}
+
+    @app.get("/messages/{exchange}", response_model=None)
+    async def messages_read_route(
+        exchange: int, request: Request, before: int | None = None, limit: int = 40,
+        p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """One exchange, oldest message first. Reading it settles nothing."""
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        found = await messages.read_exchange(p, _names(), exchange, before=before, limit=limit)
+        return found or JSONResponse({"ok": False, "detail": "There is no such exchange."},
+                                     status_code=404)
+
+    @app.post("/messages/send", response_model=None)
+    async def messages_send_route(
+        request: Request, body: MessageSendBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Write to an agent, or into an exchange."""
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        ok, detail = await messages.write(p, body.text, to=body.to, exchange=body.exchange)
+        return {"ok": ok, "detail": detail}
+
+    @app.post("/messages/done", response_model=None)
+    async def messages_done_route(
+        request: Request, body: MessagesDoneBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The operator has dealt with these exchanges."""
+        return _home_guard(request) or {"ok": True, "settled": await messages.done(
+            p, body.exchanges)}
+
     @app.get("/console")
     async def console_get(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
         """The current shared cursor: room / composition / view / focused object."""
@@ -3217,6 +3275,16 @@ class HomeResumeBody(BaseModel):
 class HomeSendBody(BaseModel):
     session: str
     text: str
+
+
+class MessageSendBody(BaseModel):
+    text: str
+    to: str | None = None
+    exchange: int | None = None
+
+
+class MessagesDoneBody(BaseModel):
+    exchanges: list[int] = Field(max_length=200)
 
 
 class HomeAnswerBody(BaseModel):

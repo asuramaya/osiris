@@ -2559,6 +2559,36 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
   .talk-pick { width: auto; flex: 0 0 auto; }
 }
 
+/* Messages: the same two panes as Conversations; a narrow screen shows one at a time. */
+.talk.mail { grid-template-columns: 340px minmax(0, 1fr); }
+.mail-side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
+.mail-tools { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); }
+.mail-tools input, .mail-to { width: 100%; padding: 7px 9px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border2); border-radius: 6px; }
+.mail-tabs { display: flex; gap: 4px; }
+.mail-tabs button { flex: 1 1 auto; padding: 6px 4px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.mail-tabs button[aria-pressed="true"] { color: var(--text-strong); border-color: var(--blue); font-weight: 600; }
+.mail-list { flex: 1; min-height: 0; overflow-y: auto; }
+.mail-list > p { padding: 12px; }
+.mail-row { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.mail-row:hover, .mail-row[aria-current] { background: var(--panel2); }
+.mail-row:focus-visible, .mail-tabs button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.mail-top { display: flex; gap: 8px; align-items: baseline; }
+.mail-who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-who.new { font-weight: 600; color: var(--text-strong); }
+.mail-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; overflow-wrap: anywhere; }
+.mail-asks { color: var(--amber); font-weight: 600; }
+.mail-more { margin: 12px; }
+.mail.writing .talk-body { display: none; }
+.mail.writing .talk-box { border-top: 0; }
+.mail-back { display: none; }
+.mail .talk-head:empty, .mail .talk-box[hidden] { display: none; }
+@media (max-width: 720px) {
+  .talk.mail { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .mail:not(.reading) .talk-main, .mail.reading .mail-side { display: none; }
+  .mail-side { border-right: 0; }
+  .mail-back { display: inline-block; }
+}
+
 /* ---- the detail panel (Osiris.showObject) ---- */
 .dp { padding: 16px 18px 28px; font-size: 13.5px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
 .dp-loading, .dp-failed { color: var(--muted); }

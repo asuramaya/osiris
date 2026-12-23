@@ -1,5 +1,5 @@
 /* Osiris Console: three-surface operator interface.
- * Surfaces: Browse (entity explorer), Mailbox (fleet messages), Fleet (live agents).
+ * Surfaces: Browse (entity explorer), Messages, Fleet (live agents).
  * Power tools via Ctrl+K palette. Depends on: osiris.js (Osiris namespace).
  */
 
@@ -34,7 +34,7 @@ function noteVisit(page) {
 function firstSurface() {
   var last = null;
   try { last = sessionStorage.getItem('osiris.surface'); } catch (e) { /* private window */ }
-  if (['home', 'browse', 'mailbox', 'conversations'].indexOf(last) >= 0) return last;
+  if (['home', 'browse', 'messages', 'conversations'].indexOf(last) >= 0) return last;
   return location.hash.length > 1 ? 'browse' : 'home';
 }
 function markSurface(surface) {
@@ -47,8 +47,9 @@ async function switchSurface(surface) {
   if (surface !== ACTIVE_SURFACE) noteVisit(surface);
   try { sessionStorage.setItem('osiris.surface', surface); } catch (e) { /* a reload then starts at Home */ }
   ACTIVE_SURFACE = surface; postConsole({ surface });
-  $('main').classList.toggle('on-home', surface === 'home' || surface === 'conversations'); // no detail panel beside these
-  $('repo-pill').style.visibility = surface === 'home' || surface === 'conversations' ? 'hidden' : ''; // these cover every project
+  var wide = ['home', 'messages', 'conversations'].indexOf(surface) >= 0;
+  $('main').classList.toggle('on-home', wide); // no detail panel beside these
+  $('repo-pill').style.visibility = wide ? 'hidden' : ''; // these cover every project
   if (surface === 'home') $('status').textContent = '';
   markSurface(surface);
   if (surface === 'browse') {
@@ -61,7 +62,7 @@ async function switchSurface(surface) {
     showPanel();
     if (window.OsirisSpace) window.OsirisSpace.pause();
     if (surface === 'home') renderHome();
-    if (surface === 'mailbox') renderMailbox();
+    if (surface === 'messages') renderMessages();
     if (surface === 'conversations') renderConversations();
   }
 }
@@ -551,71 +552,6 @@ function renderTableRow(o) {
     '</tr>' +
     (isExp ? '<tr class="ee-tray-row"><td colspan="5"><div class="ee-inline-tray"><div class="ee-tray-head"><span class="ee-tray-title">STATEMENT / RATIONALE</span><div class="ee-tray-badges">' + (grade ? '<span class="card-tag grade-' + esc(grade) + '">' + esc(grade.replace(/_/g, ' ')) + '</span>' : '') + (source ? '<span class="card-tag">source: ' + esc(source) + '</span>' : '') + '<button class="iconbtn" style="padding:1px 6px;font-size:10px" onclick="event.stopPropagation();focus(\'' + o.id + '\')">Open in Graph &#9658;</button></div></div><div class="ee-tray-body">' + esc(summary || o.name || '') + '</div>' + (Object.keys(p).length ? '<div class="ee-tray-props">' + Object.entries(p).filter(function(e){return ['summary','rationale','statement','title','description'].indexOf(e[0]) === -1;}).slice(0, 8).map(function(e){return '<div class="ee-prop-item"><span class="ee-prop-k">' + esc(e[0]) + ':</span> <span class="ee-prop-v">' + esc(String(e[1])) + '</span></div>';}).join('') + '</div>' : '') + '</div></td></tr>' : '');
 }
-
-// ── Mailbox ──────────────────────────────────────────────────────────────────
-// Ported off /pulse (which never carried a `messages` array; src/api/app.py's pulse_route
-// only ever returned {line, live, owed, briefs, wakes, spend}, and the old code silently
-// rendered "No messages" even when mail was waiting) onto the REAL mail read: the "mail"
-// saved composition (MAIL_OVERVIEW, compositions.py) wraps chrome.mail_overview, the same
-// fold-aware room/soul read /mail's own HTML view uses. #92's own drill-in (task #90):
-// each row's `row_action` is "run:mail_threads"; the click delegate in osiris.js
-// dispatches an `osiris:run` DOM event rather than POSTing, and this is the page shell
-// that event was always meant to be caught by (never wired to any listener until now).
-async function renderMailbox() { await runMailboxComposition('mail', {}); }
-
-async function runMailboxComposition(name, args) {
-  var container = $('result'); showPanel();
-  var turn = PANEL_TURN;
-  container.innerHTML = '<div class="o-empty" style="padding:40px">Loading…</div>';
-  try {
-    var isFunctionDrill = args && Object.keys(args).length > 0;
-    var res = isFunctionDrill
-      ? await fetch('/compositions/run-spec', {
-          method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ spec: { op: 'function', name: name, args: args }, name: name }),
-        }).then(function(r){ return r.json(); })
-      : await fetch('/compositions/' + encodeURIComponent(name) + '/run', {
-          method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ subject: null }),
-        }).then(function(r){ return r.json(); });
-    if (turn !== PANEL_TURN) return;
-    if (res.error) {
-      container.innerHTML = '<div class="o-empty" style="padding:40px">' + esc(res.error) + '</div>';
-      return;
-    }
-    if (!isFunctionDrill && res.count === 0) {
-      container.innerHTML = '<div class="o-empty" style="padding:40px">Nothing here yet. Mail shows up once an ' +
-        'agent working in a project sends or receives a message. Run <code>osiris launch &lt;name&gt;</code> to ' +
-        'start one.</div>';
-      return;
-    }
-    var panel = document.createElement('div');
-    panel.style.padding = '16px';
-    await Osiris.renderResult(res, { panel: panel }, Osiris.defaultView(res), null, null, null);
-    if (turn !== PANEL_TURN) return;
-    container.innerHTML = '';
-    if (isFunctionDrill) {
-      var back = document.createElement('div');
-      back.style.padding = '0 0 8px';
-      back.innerHTML = '<button class="iconbtn" onclick="renderMailbox()">' + String.fromCharCode(8592) + ' Back to Mailbox</button>';
-      container.appendChild(back);
-    }
-    container.appendChild(panel);
-    setStatus(res.count + (res.count === 1 ? ' item' : ' items'));
-  } catch(e) {
-    console.error('runMailboxComposition failed', name, args, e);
-    if (turn !== PANEL_TURN) return;
-    container.innerHTML = '<div class="o-empty" style="padding:40px">Could not load mailbox.</div>';
-  }
-}
-
-// osiris.js's click delegate dispatches this for any `"run:<function>"` row action (built
-// for exactly this case, see its own comment). Scoped to the mailbox surface so a future
-// consumer of the same event elsewhere in the shell (the composer) isn't shadowed by this one.
-document.addEventListener('osiris:run', function(e) {
-  if (ACTIVE_SURFACE !== 'mailbox') return;
-  runMailboxComposition(e.detail.name, e.detail.args || {});
-});
 
 // ── Settings Menu ──────────────────────────────────────────────────────────
 // One generic view over src/config/settings_registry.py's own SETTINGS tuple, rendered
@@ -2309,7 +2245,7 @@ const POWER_TOOLS = [
   { label: 'The Wall', hint: 'Obligations wall', run: () => runTool('the-wall') },
   { label: 'Backlog', hint: 'Open obligations by project and by seat', run: () => runTool('backlog') },
   { label: 'Go to Browse', hint: 'Entity explorer', cat: 'Navigation', run: () => switchSurface('browse') },
-  { label: 'Go to Mailbox', hint: 'Messages', cat: 'Navigation', run: () => switchSurface('mailbox') },
+  { label: 'Go to Messages', hint: 'Mail to and from agents', cat: 'Navigation', run: () => switchSurface('messages') },
   { label: 'Author composition…', hint: 'Save a new lens', cat: 'Compositions', run: () => authorComposition() },
   { label: 'Repairs…', hint: 'The backfill repair verbs, under Settings, Advanced', cat: 'Admin', run: () => openSettings('advanced') },
   // THE SETTINGS PANE consolidates the three formerly-separate "Key…"/"Offload
@@ -2330,7 +2266,7 @@ const POWER_TOOLS = [
 // THE COMPOSER SHELL: "run" used to mean "POST /compositions/{name}/run and dump the raw
 // JSON in a <pre>", every saved composition paid for osiris.js's generic renderer (P4,
 // commit 9c5e923) without ever reaching it. Now it runs through Osiris.renderResult
-// exactly like the mailbox did, so a table composition gets a real table, an objects
+// so a table composition gets a real table, an objects
 // composition gets the board, row_action buttons work, and "run:<function>" drill-ins
 // dispatch through the same scoped listener pattern.
 let LAST_COMPOSITION_RUN = null; // {name, spec} of whatever's on screen, Fork's own source
@@ -2360,11 +2296,8 @@ async function runComposition(name, args, subject) {
 
 // osiris.js's click delegate dispatches this for any row's "run:<function>" action (built for
 // exactly this navigation, task #90/#91; see osiris.js's own comment on the click delegate).
-// The mailbox surface has its own narrower-scoped listener (piece 1); this one is the general
-// composer-shell catch-all for every OTHER surface, so a "run:" button on any saved
-// composition's row (not just mail's) has somewhere to land.
+// A "run:" button on any saved composition's row lands here.
 document.addEventListener('osiris:run', function(e) {
-  if (ACTIVE_SURFACE === 'mailbox') return; // owned by renderMailbox's own listener
   // e.detail.subject: a `bind_subject` row_action's own target, THIS row's object, not
   // whatever the shell was last focused on. Falls back to FOCUS for every other "run:"
   // button (args-drill or no subject at all).
