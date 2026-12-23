@@ -203,7 +203,7 @@ def test_the_visual_work_is_synchronous_the_inspector_fetch_is_awaited_last() ->
     body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1]
     # every `await` inside focusObject's own body must be the final `await showPanel(id);` --
     # no earlier await (a network call) can gate the synchronous select/hide/fit work above.
-    fn_body = body.split("\n  async function showObjectStandIn(", 1)[0]
+    fn_body = body.split("\n  let inspectTurn", 1)[0]
     # THE DRILL inserted an early-exit container dispatch at the top -- a
     # SEPARATE branch (renderContainerDrill owns its own synchronous-then-one-await shape)
     # that returns before any of the ordinary ego-walk work below ever runs, excluded here.

@@ -111,7 +111,7 @@ def test_rescale_for_zoom_no_longer_touches_edge_style_at_all() -> None:
 
 
 def test_viewport_uniform_is_kept_current_on_resize() -> None:
-    body = _SPACE_JS.split('window.addEventListener("resize"', 1)[1][:400]
+    body = _SPACE_JS.split("new ResizeObserver(", 1)[1][:500]
     assert "edgeFadeUniforms.uViewportPx.value.set" in body
 
 

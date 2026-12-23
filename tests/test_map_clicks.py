@@ -58,8 +58,9 @@ def test_show_connections_is_the_only_way_into_the_rearranged_view() -> None:
     api = _JS.split("const api = {", 1)[1][:600]
     assert "focusObject: selectObject" in api  # from outside, "focus" only selects
     assert "showConnections: focusObject" in api
-    stand_in = _body("async function showObjectStandIn(", "\n  function objectName")
-    assert "onShowConnections" in stand_in and "Show connections" in stand_in
+    panel = _body("async function showPanel(id) {", "\n  const inspect")
+    assert "await Osiris.showObject(rightRail, id, {" in panel  # the one shared panel
+    assert "onShowConnections: (pickId) => focusObject(pickId)" in panel
     leave = _body("function clearFocus(opts = {}) {", "\n  fitBtn")
     assert "opts.keepSelection" in leave and "mapView" in leave  # back to the exact earlier camera
 
@@ -92,3 +93,18 @@ def test_the_trail_and_the_toolbar_never_share_a_width() -> None:
         return int(re.search(r"max-width:\s*(?:calc\()?(\d+)%", block).group(1))  # type: ignore[union-attr]
 
     assert width(".graph-canvas-controls") + width(".graph-breadcrumbs") <= 100
+
+
+def test_the_map_is_drawn_to_the_size_of_its_own_space() -> None:
+    # names and clicks are placed by the space; the picture used to follow only the window, so
+    # coming from Home or hiding a side panel left it lying beside its names
+    watch = _body("new ResizeObserver(() => {", "\n  });")
+    for part in ("renderer.setSize(", "updateFrustum()", "resizeSceneTarget()", "markDirty()"):
+        assert part in watch
+    assert 'window.addEventListener("resize"' not in _JS
+    # it draws at once, so it starts only when everything a frame uses exists
+    assert "spaceWatch.observe(wrap);" in _JS.split("const api = {", 1)[0][-200:]
+
+
+def test_fit_uses_the_narrow_side_of_the_space() -> None:
+    assert "/ Math.min(1, aspect)" in _body("function fitToNodes(list) {")

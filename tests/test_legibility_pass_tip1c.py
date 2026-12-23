@@ -36,22 +36,6 @@ _OSIRIS_CSS = (_STATIC / "osiris.css").read_text()
 
 # --- (1) the inspector always writes SOMETHING to the rail, success or failure -----------
 
-def test_inspect_checks_the_response_and_never_silently_stays_stale() -> None:
-    # the panel loader is showObjectStandIn now (until the shared Osiris.showObject lands)
-    body = _SPACE_JS.split("async function showObjectStandIn(", 1)[1][:1300]
-    assert "if (!res.ok) throw new Error(" in body
-    assert "} catch (err) {" in body
-    assert "This object could not be loaded" in body
-    assert "return;" in body
-
-
-def test_load_rels_failure_never_blanks_an_already_populated_rail() -> None:
-    body = _SPACE_JS.split("async function showObjectStandIn(", 1)[1][:2300]
-    assert "await Osiris.loadRels(relsEl, id, (pickId) => h.onPick(pickId), () => {}, obj);" \
-        in body
-    assert 'console.error("loadRels failed for", id, err);' in body
-
-
 # --- (2) Escape clears the focus outright -------------------------------------------------
 
 def test_escape_clears_focus_stepbackbreadcrumb_is_gone() -> None:

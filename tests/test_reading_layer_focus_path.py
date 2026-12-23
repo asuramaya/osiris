@@ -109,13 +109,6 @@ def test_enter_no_longer_promotes_a_selection_a_click_already_focused() -> None:
     assert 'if (ev.key !== "Enter") return;' not in _SPACE_JS
 
 
-def test_inspector_carries_a_focus_button() -> None:
-    # the panel's button is "Show connections" now, and it is the only way into the view
-    body = _SPACE_JS.split("async function showObjectStandIn(", 1)[1][:2300]
-    assert 'btn.addEventListener("click", () => h.onShowConnections(id));' in body
-    assert "Show connections" in body
-
-
 def test_focus_walk_uses_the_curated_provenance_types_never_structural() -> None:
     # TIP 1 AMENDMENT added grounded_by/decided_in/answers to the walk.
     for t in ("cites", "derived_from", "spawned_by",

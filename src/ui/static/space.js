@@ -515,7 +515,11 @@ export async function initSpace(container) {
   }
   updateFrustum();
   resizeSceneTarget();
-  window.addEventListener("resize", () => {
+  // The picture must always be exactly as large as the space it is in: names are placed, and
+  // clicks are read, by that space. It changes without the window changing (coming from Home,
+  // hiding a side panel, dragging an edge), so the space itself is watched.
+  const spaceWatch = new ResizeObserver(() => {
+    if (!wrap.clientWidth || !wrap.clientHeight) return; // not on screen
     renderer.setSize(wrap.clientWidth, wrap.clientHeight);
     updateFrustum();
     resizeSceneTarget();
@@ -1800,7 +1804,9 @@ export async function initSpace(container) {
     const minX = xs[lo], maxX = xs[hi], minY = ys[lo], maxY = ys[hi];
     camera.position.x = (minX + maxX) / 2;
     camera.position.y = (minY + maxY) / 2;
-    const span = Math.max(maxX - minX, maxY - minY, 0);
+    // viewSize is the height in view; in a space taller than wide, the width is what runs out
+    const aspect = wrap.clientWidth / wrap.clientHeight || 1;
+    const span = Math.max((maxX - minX) / Math.min(1, aspect), maxY - minY, 0);
     viewSize = Math.max(30, span * 1.1 + 40);
     // the wheel clamp's own bounds, derived from this fit's real span, not a guess: a floor
     // small enough to inspect one dense group, a ceiling about 2x the whole fitted graph so
@@ -3927,46 +3933,14 @@ export async function initSpace(container) {
   }
 
   let inspectTurn = 0;
-  // The panel on the right. The shared Osiris.showObject (the detail panel's own) is used when
-  // it exists; until then a small stand-in with the same signature does the job:
-  // showObject(container, id, { onPick, onShowConnections, onOpenConversation }) -> promise.
-  async function showObjectStandIn(container, id, h) {
-    const turn = inspectTurn; // only the newest click may draw
-    let obj;
-    try {
-      const res = await fetch(`/objects/${id}`);
-      if (!res.ok) throw new Error(`${res.status}`);
-      obj = await res.json();
-      if (turn !== inspectTurn) return;
-      container.className = "rail";
-      container.innerHTML = Osiris.objectDetail(obj, "");
-    } catch (err) {
-      if (turn !== inspectTurn) return;
-      console.error("showObject failed for", id, err);
-      container.className = "rail";
-      container.innerHTML = '<div class="insp-empty">This object could not be loaded. Try clicking it again.</div>';
-      return;
-    }
-    const btn = document.createElement("button");
-    btn.className = "iconbtn";
-    btn.textContent = pathFocusId === id ? "Showing connections" : "Show connections";
-    btn.disabled = pathFocusId === id || !idById.has(id); // no dot, nothing to rearrange
-    btn.style.cssText = "margin-bottom:10px";
-    btn.addEventListener("click", () => h.onShowConnections(id));
-    container.prepend(btn);
-    const relsEl = container.querySelector("[data-rels]");
-    if (relsEl) {
-      try { await Osiris.loadRels(relsEl, id, (pickId) => h.onPick(pickId), () => {}, obj); }
-      catch (err) { console.error("loadRels failed for", id, err); }
-    }
-  }
+  // The panel on the right is the one shared detail panel (osiris.js).
   function objectName(obj) {
     return obj.name || obj.title || obj.label || obj.summary || (obj.canonical || "").replace(/^[a-z]+:/, "") || obj.type;
   }
   async function showPanel(id) {
     const turn = ++inspectTurn;
-    const show = (window.Osiris && Osiris.showObject) || showObjectStandIn;
-    await show(rightRail, id, {
+    rightRail.className = "rail";
+    await Osiris.showObject(rightRail, id, {
       onPick: (pickId) => selectObject(pickId),
       onShowConnections: (pickId) => focusObject(pickId),
       onOpenConversation: (job) => { if (typeof window.openConversation === "function") window.openConversation(job); },
@@ -4242,6 +4216,7 @@ export async function initSpace(container) {
   pickLabels();
   markDirty();
 
+  spaceWatch.observe(wrap); // measures at once, and draws: so not before everything above exists
   const api = {
     // from outside (search, table rows, Home) focusing an object selects it
     focusObject: selectObject, selectObject, showConnections: focusObject, leaveConnections,

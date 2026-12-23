@@ -49,10 +49,5 @@ def test_a_canvas_click_focuses_the_same_way_a_table_row_does() -> None:
 
 
 def test_every_inspector_reference_already_walks_the_focus() -> None:
-    # built in part B's own inspect() -- re-confirmed here since it's exactly what part C's
-    # "harmony" asks for (upstream_ids, readers, links all route through Osiris.loadRels'
-    # own pick callback).
-    body = _SPACE_JS.split("async function showObjectStandIn(", 1)[1][:2400]
-    assert "Osiris.loadRels(relsEl, id, (pickId) => h.onPick(pickId), () => {}, obj);" in body
-    # and a reference picked there selects (onPick), it does not rearrange the map
+    # a reference picked there selects (onPick), it does not rearrange the map
     assert "onPick: (pickId) => selectObject(pickId)," in _SPACE_JS
