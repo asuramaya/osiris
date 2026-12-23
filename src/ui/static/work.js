@@ -4,8 +4,9 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homePost } = require('./home.js');
 }
-const WORK_PILES = { yours: 'Yours', working: 'Working', waiting: 'Waiting', finished: 'Finished', old: 'Old' };
+const WORK_PILES = { decide: 'To decide', yours: 'Yours', working: 'Working', waiting: 'Waiting', finished: 'Finished', old: 'Old' };
 const WORK_PILE_HELP = {
+  decide: 'Things the system suggests and only you can say yes or no to.',
   yours: 'Waiting for you to decide or do something.',
   working: 'Someone is on it now.',
   waiting: 'Waiting on someone else or on something else.',
@@ -17,7 +18,7 @@ const WORK_LIMIT = 100;
 // pile and project: what is shown. picked: ticked item ids. confirm: an action waiting for a yes on the page.
 // said: what the last action did (with its Undo). turn: which load is current, so a slow answer is dropped.
 const WORK = { pile: 'yours', project: '', data: null, items: [], older: null, picked: new Set(), confirm: null,
-  said: null, busy: false, drafts: {}, turn: 0, error: '', open: null, loading: false };
+  said: null, busy: false, drafts: {}, turn: 0, error: '', open: null, loading: false, decideN: 0 };
 
 // ── Words ───────────────────────────────────────────────────────────────────
 function workIso(v) {
@@ -45,6 +46,9 @@ const WORK_ACTS = [
   ['give', 'Give to…', 'Hand these to someone else'],
   ['keep', 'Keep open', 'Keep these open and stop calling them old'],
   ['reopen', 'Reopen', 'Open these again'],
+  ['yes', 'Yes, file', 'File these notes where suggested'],
+  ['no', 'No', 'Do not file these notes'],
+  ['notsame', 'Not the same', 'Say these are different records'],
 ];
 function workAllowed(items, picked) {
   var rows = items.filter(function(i) { return picked.has(i.id); });
@@ -65,16 +69,28 @@ function workSentence(act, n, pileName, to) {
   if (act === 'give') return 'Give ' + what + from + ' to ' + (to || 'someone') + '?';
   if (act === 'keep') return 'Keep ' + what + from + ' open?';
   if (act === 'reopen') return 'Reopen ' + what + '?';
+  if (act === 'yes') return 'File ' + workCount(n, 'note') + ' under the projects suggested?';
+  if (act === 'no') return 'Say no to filing ' + workCount(n, 'note') + '?';
+  if (act === 'notsame') return 'Say ' + workCount(n, 'pair') + ' of records are not the same?';
   return 'Do this to ' + what + '?';
 }
 function workDone(act, n) {
+  if (act === 'yes') return 'Filed ' + workCount(n, 'note') + '.';
+  if (act === 'no') return 'Said no to ' + workCount(n, 'note') + '.';
+  if (act === 'notsame') return 'Marked ' + workCount(n, 'pair') + ' as different records.';
+  if (act === 'unno') return 'Put back ' + workCount(n, 'note') + '.';
   var verb = { close: 'Closed', give: 'Gave', keep: 'Kept open', reopen: 'Reopened', answer: 'Answered' }[act] || 'Done';
   return verb + ' ' + workCount(n, 'item') + '.';
 }
 
 // ── Drawing ─────────────────────────────────────────────────────────────────
-function workPilesHtml(d, pile) {
-  var piles = (d && d.piles && d.piles.length) ? d.piles : Object.keys(WORK_PILES).map(function(k) { return { key: k, name: WORK_PILES[k], count: 0 }; });
+function workPileList(d, pile, decideN) {
+  var base = (d && d.piles && d.piles.length) ? d.piles : Object.keys(WORK_PILES).filter(function(k) { return k !== 'decide'; }).map(function(k) { return { key: k, name: WORK_PILES[k], count: null }; });
+  base = base.filter(function(p) { return p.key !== 'decide'; });
+  return decideN > 0 || pile === 'decide' ? [{ key: 'decide', name: 'To decide', count: decideN }].concat(base) : base;
+}
+function workPilesHtml(d, pile, decideN) {
+  var piles = workPileList(d, pile, decideN);
   return '<div class="work-piles" role="group" aria-label="Piles">' + piles.map(function(p) {
     return '<button type="button" class="work-pile' + (p.key === pile ? ' on' : '') + '" data-pile="' + homeText(p.key) + '" aria-pressed="' + (p.key === pile) +
       '" title="' + homeText(WORK_PILE_HELP[p.key] || '') + '">' + homeText(p.name || WORK_PILES[p.key]) + ' <span class="work-n">' + (p.count == null ? '' : p.count) + '</span></button>';
@@ -86,7 +102,42 @@ function workProjectHtml(d, project) {
     return '<option value="' + homeText(p.name) + '"' + (p.name === project ? ' selected' : '') + '>' + homeText(p.name) + ' (' + p.count + ')</option>';
   }).join('') + '</select></label>';
 }
+const WORK_SIGNAL = {
+  dominance: 'Most of what it mentions belongs to this project.',
+  author_tiebreak: 'Its author works in this project.',
+};
+function workLapse(days) { return days <= 0 ? 'Lapses today' : days === 1 ? '1 day left' : days + ' days left'; }
+function workMergeLine(c) {
+  return '/merge ' + c.a_id + ' ' + c.b_id + ' because: ' + c.a_label + ' / ' + c.b_label + ' look like the same ' + c.a_type;
+}
+// the two kinds of thing only you can decide: a filing suggestion, and two records that may be one
+function workDecideRows(proposals, merges) {
+  var rows = (proposals || []).map(function(it) {
+    return { id: 'p:' + it.ref, title: it.title, kind: 'proposal', project: it.target, days: it.days_left,
+      ask: 'File this note under ' + it.target + '?', why: WORK_SIGNAL[it.signal] || 'It looks like it belongs in this project.',
+      can: ['yes', 'no'] };
+  });
+  return rows.concat((merges || []).map(function(c) {
+    var type = String(c.a_type || 'record').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+    var signals = c.reasons && c.reasons.signals && c.reasons.signals.length ? c.reasons.signals.slice(0, 2).join('. ') : '';
+    return { id: 'm:' + c.id, kind: 'duplicate', title: workWho(c.a_label) + ' and ' + workWho(c.b_label), ask: 'Are these two the same ' + type + '?',
+      why: signals, line: workMergeLine(c), can: ['notsame'] };
+  }));
+}
+function workDecideRowHtml(it, st) {
+  var on = st.picked.has(it.id), key = homeText(it.id);
+  var buttons = it.kind === 'proposal'
+    ? '<button type="button" class="home-act" data-row="yes" data-id="' + key + '">Yes</button> <button type="button" class="home-act" data-row="no" data-id="' + key + '">No</button>'
+    : '<button type="button" class="home-act" data-row="notsame" data-id="' + key + '">Not the same</button> <button type="button" class="home-act" data-copy="' + homeText(it.line) + '" title="Merging is a step you run yourself in a terminal. This copies the command.">Copy merge command</button>';
+  return '<li class="work-item' + (on ? ' picked' : '') + '" data-id="' + key + '">' +
+    '<input type="checkbox" class="work-tick" data-tick="' + key + '"' + (on ? ' checked' : '') + ' aria-label="Select: ' + homeText(it.ask) + '">' +
+    '<div class="work-main"><div class="work-ask">' + homeText(it.ask) + '</div><div class="work-title-plain">' + homeText(it.title) + '</div>' +
+    (it.why ? '<div class="work-why">' + homeText(it.why) + '</div>' : '') +
+    (it.days != null ? '<div class="work-meta">' + homeText(workLapse(it.days)) + '</div>' : '') +
+    '<div class="work-rowacts">' + buttons + '</div></div></li>';
+}
 function workRowHtml(it, st, now) {
+  if (it.kind === 'proposal' || it.kind === 'duplicate') return workDecideRowHtml(it, st);
   var on = st.picked.has(it.id), key = homeText(it.id);
   var meta = [it.project && homeText(it.project), it.kind && homeText(it.kind), it.who && ('by ' + homeText(workWho(it.who))),
     it.opened && ('opened ' + workWhen(it.opened, now)), it.touched && ('last touched ' + workWhen(it.touched, now))].filter(Boolean).join(' · ');
@@ -135,7 +186,7 @@ function workSaidHtml(st) {
 }
 function workGoWords(c) {
   var n = c.ids.length;
-  return ({ close: 'Close ', give: 'Give ', keep: 'Keep ', reopen: 'Reopen ' }[c.act] || 'Do it to ') + n;
+  return ({ close: 'Close ', give: 'Give ', keep: 'Keep ', reopen: 'Reopen ', yes: 'File ', no: 'Say no to ', notsame: 'Mark ' }[c.act] || 'Do it to ') + n;
 }
 function workListHtml(st, now) {
   if (st.error) return '<p class="work-fail" role="alert">' + homeText(st.error) + ' <button type="button" class="home-act" data-retry>Try again</button></p>';
@@ -146,7 +197,7 @@ function workListHtml(st, now) {
 }
 function workHtml(st, now) {
   return '<div class="work"><h2>Work</h2>' +
-    '<div class="work-top">' + workPilesHtml(st.data, st.pile) + workProjectHtml(st.data, st.project) + '</div>' +
+    '<div class="work-top">' + workPilesHtml(st.data, st.pile, st.decideN) + (st.pile === 'decide' ? '' : workProjectHtml(st.data, st.project)) + '</div>' +
     '<p class="work-help home-quiet">' + homeText(WORK_PILE_HELP[st.pile] || '') + '</p>' +
     '<div id="work-bar" class="work-bar">' + workBarHtml(st, now) + '</div>' +
     '<div id="work-said">' + workSaidHtml(st) + '</div>' +
