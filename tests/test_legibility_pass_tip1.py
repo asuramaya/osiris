@@ -229,7 +229,7 @@ def test_downstream_is_a_toggle_off_by_default() -> None:
     assert "includeDownstream ? bfsHops(inAdjPath, id, focusDepth) : new Map([[id, 0]])" in body
     btn_body = _SPACE_JS.split("if (downstreamBtn) {", 1)[1][:500]
     assert "includeDownstream = !includeDownstream;" in btn_body
-    assert 'downstreamBtn.textContent = "Downstream: off";' in _SPACE_JS
+    assert 'downstreamBtn.textContent = "Show what came after";' in _SPACE_JS
 
 
 # --- AMENDMENT item 4: ego relayout while focused, temporary, restored on clear -----------

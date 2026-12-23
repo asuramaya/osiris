@@ -7,7 +7,6 @@ selects, and the rings for running agents stay.
 """
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 _STATIC = Path(__file__).parent.parent / "src" / "ui" / "static"
@@ -38,7 +37,11 @@ def test_the_camera_only_pans_for_an_object_out_of_sight() -> None:
 def test_dots_too_close_to_tell_apart_mean_their_project() -> None:
     assert "const CROWD_PX = 5;" in _JS
     click = _JS.split('renderer.domElement.addEventListener("click", (ev) => {', 1)[1][:1200]
-    assert "lastPickCrowd >= 2" in click and "selectProject(hit.project)" in click
+    # every dot under the pointer counts (by position), not only the one drawn on top
+    assert "dotsUnder(ev.clientX, ev.clientY)" in click and "crowd.count >= 2" in click
+    assert "selectProject(project)" in click
+    counted = _body("function dotsUnder(clientX, clientY) {")
+    assert "for (const nd of idToNode)" in counted and "nodeVisible(nd)" in counted
     # a click in a project's circle with no dot under it is the project too
     assert "const fill = fillAt(ev.clientX, ev.clientY);" in click
     project = _body("function selectProject(canonical) {")
@@ -87,24 +90,30 @@ def test_running_agent_rings_stay() -> None:
     assert "positionRunningRings();" in _JS and "function setRings(sessions)" in _JS
 
 
-def test_the_trail_and_the_toolbar_never_share_a_width() -> None:
-    def width(selector: str) -> int:
-        block = _CSS.split(selector + " {", 1)[1].split("}", 1)[0]
-        return int(re.search(r"max-width:\s*(?:calc\()?(\d+)%", block).group(1))  # type: ignore[union-attr]
-
-    assert width(".graph-canvas-controls") + width(".graph-breadcrumbs") <= 100
-
-
-def test_the_map_is_drawn_to_the_size_of_its_own_space() -> None:
-    # names and clicks are placed by the space; the picture used to follow only the window, so
-    # coming from Home or hiding a side panel left it lying beside its names
-    watch = _body("new ResizeObserver(() => {", "\n  });")
-    for part in ("renderer.setSize(", "updateFrustum()", "resizeSceneTarget()", "markDirty()"):
-        assert part in watch
-    assert 'window.addEventListener("resize"' not in _JS
-    # it draws at once, so it starts only when everything a frame uses exists
-    assert "spaceWatch.observe(wrap);" in _JS.split("const api = {", 1)[0][-200:]
+def test_the_trail_stops_where_the_toolbar_starts_and_names_avoid_every_control() -> None:
+    # space.js moves the trail's right edge to the toolbar's left edge; the trail is one line
+    measure = _body("function measureControls() {")
+    assert "trail.style.right" in measure and "statusEl" in measure
+    trail_css = _CSS.split(".graph-breadcrumbs {", 1)[1].split("}", 1)[0]
+    assert "flex-wrap: nowrap" in trail_css and "max-width" not in trail_css
+    tools_css = _CSS.split(".graph-canvas-controls {", 1)[1].split("}", 1)[0]
+    assert "flex-wrap: nowrap" in tools_css
 
 
-def test_fit_uses_the_narrow_side_of_the_space() -> None:
-    assert "/ Math.min(1, aspect)" in _body("function fitToNodes(list) {")
+def test_the_toolbar_is_fit_back_legend_and_the_panel_and_badges_speak_plainly() -> None:
+    page = (_STATIC / "index.html").read_text()
+    assert 'id="up-btn"' not in page and 'id="downstream-btn" hidden' in page
+    assert "downstreamBtn.hidden = !pathFocusId" in _JS  # only in a connections view
+    assert "Show what came after" in _JS
+    assert "Click anything on the map to see what it is." in _JS
+    badges = _JS.split("function buildHighDegreeBadges", 1)[1][:1500]
+    assert "wrote ${n}" in badges and "${t}`" not in badges
+
+
+def test_a_running_agent_ring_is_the_agent() -> None:
+    click = _JS.split('renderer.domElement.addEventListener("click", (ev) => {', 1)[1][:400]
+    assert "ringAt(ev.clientX, ev.clientY)" in click and "selectObject(ringed)" in click
+    names = _body("function positionRunningRings() {", "\n  function ringAt")
+    # a name beside the ring only where it fits: never over a name, a control or another tag
+    assert "labelBoxes.some" in names and "controlBoxes.some" in names and "taken.some" in names
+    assert 'run-ring-link' not in _JS

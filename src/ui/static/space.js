@@ -1135,7 +1135,10 @@ export async function initSpace(container) {
       const div = document.createElement("div");
       div.className = "lod-glyph-label";
       const nd = idById.get(lm.id);
-      div.textContent = `${nd ? labelTextFor(nd) : lm.id}: ${lm.count} ${t}`;
+      // plain words: "asuramaya wrote 11,048", never the raw edge name
+      const who = (nd ? labelTextFor(nd) : "this object").replace(/^\d+\+/, "");
+      const n = lm.count.toLocaleString();
+      div.textContent = t === "authored_by" ? `${who} wrote ${n}` : `${n} act for ${who}`;
       labelsEl.appendChild(div);
       highDegreeBadgeEntries.push({ id: lm.id, type: t, div });
     }
@@ -1617,7 +1620,10 @@ export async function initSpace(container) {
     scheduleLabelPick();
   }
   function updatePeriodBar() {
-    levelBadge.textContent = pathFocusId ? "in focus" : "whole graph";
+    // the toolbar is Fit, Back and Legend; "what came after" only means something in the
+    // connections view, so it only shows there
+    levelBadge.hidden = true;
+    if (downstreamBtn) downstreamBtn.hidden = !pathFocusId;
     periodBar.style.display = pathFocusId || !idToNode.length ? "none" : "flex";
     for (const [key, btn] of periodButtons) {
       btn.setAttribute("aria-pressed", String(key === period));
@@ -1837,7 +1843,7 @@ export async function initSpace(container) {
   fitToNodes(nodes);
   setStatus(`${nodes.length} objects, ${edges.length} edges`);
   updateEmptyOverlay(nodes.length);
-  levelBadge.textContent = "whole graph";
+  levelBadge.hidden = true;
 
   // THE LENS PANEL hash-restore bug, root cause: applyLensStateFromHash only ran once, at
   // the top of this async function, on the assumption that a shared #lens link always means
@@ -3380,7 +3386,26 @@ export async function initSpace(container) {
   // How many different dots sit within this many screen pixels of the pointer: when it is
   // more than one the dots cannot be told apart by aiming, and a click means their project.
   const CROWD_PX = 5;
-  let lastPickCrowd = 0;
+  // Counts the dots within CROWD_PX of the pointer by position, so a dot hidden under another
+  // still counts. Looks at what is shown (hidden types and projects, a focus's unreachable
+  // objects are not under the pointer), dimmed ones included.
+  function dotsUnder(clientX, clientY) {
+    const rect = wrap.getBoundingClientRect();
+    const wpp = viewSize / wrap.clientHeight;
+    const wx = camera.position.x + (clientX - rect.left - wrap.clientWidth / 2) * wpp;
+    const wy = camera.position.y - (clientY - rect.top - wrap.clientHeight / 2) * wpp;
+    const reach = CROWD_PX * wpp, reach2 = reach * reach;
+    let count = 0, project = null;
+    for (const nd of idToNode) {
+      const dx = nd.x - wx;
+      if (dx > reach || dx < -reach) continue;
+      const dy = nd.y - wy;
+      if (dx * dx + dy * dy > reach2 || !nodeVisible(nd)) continue;
+      count++;
+      if (!project) project = nd.project;
+    }
+    return { count, project };
+  }
   function pickAt(clientX, clientY) {
     const rect = renderer.domElement.getBoundingClientRect();
     // setViewOffset's (x,y) origin is top-left (matching a mouse event's own coordinates,
@@ -3398,7 +3423,6 @@ export async function initSpace(container) {
     camera.clearViewOffset();
     renderer.readRenderTargetPixels(pickTarget, 0, 0, PICK_BOX, PICK_BOX, pickBuf);
     let bestId = 0, bestDist = Infinity;
-    const crowdR = CROWD_PX * (window.devicePixelRatio || 1), crowd = new Set();
     for (let y = 0; y < PICK_BOX; y++) {
       for (let x = 0; x < PICK_BOX; x++) {
         const o = (y * PICK_BOX + x) * 4;
@@ -3407,10 +3431,8 @@ export async function initSpace(container) {
         const dx = x - PICK_HALF, dy = y - PICK_HALF;
         const dist = dx * dx + dy * dy;
         if (dist < bestDist) { bestDist = dist; bestId = id; }
-        if (dist <= crowdR * crowdR) crowd.add(id);
       }
     }
-    lastPickCrowd = crowd.size;
     return bestId === 0 ? null : idToNode[bestId - 1];
   }
 
@@ -3446,15 +3468,19 @@ export async function initSpace(container) {
   // zoom now, no separate glyph layer or drill-in branch to special-case any more.
   renderer.domElement.addEventListener("click", (ev) => {
     if (dragDistance > CLICK_SLOP_PX) return; // the trailing click after a real pan/drag
+    const ringed = ringAt(ev.clientX, ev.clientY); // a running agent's ring is the agent
+    if (ringed) { selectObject(ringed); return; }
     const named = labelAt(ev.clientX, ev.clientY); // a name is as much the object as its dot
     if (named) { openLabel(named); return; }
     const hit = pickAt(ev.clientX, ev.clientY);
-    if (hit) {
-      // dots too close to tell apart (a few pixels) stand for the project around them
-      if (lastPickCrowd >= 2 && hit.project && fillOfProject(hit.project)) selectProject(hit.project);
-      else selectObject(hit.id);
-      return;
+    // every dot under the pointer counts, not only the one drawn on top: dots too close to
+    // tell apart (a few pixels) stand for the project around them
+    const crowd = dotsUnder(ev.clientX, ev.clientY);
+    if (crowd.count >= 2) {
+      const project = (hit && hit.project) || crowd.project;
+      if (project && fillOfProject(project)) { selectProject(project); return; }
     }
+    if (hit && crowd.count >= 1) { selectObject(hit.id); return; }
     const fill = fillAt(ev.clientX, ev.clientY);
     if (fill) selectProject(fill.name);
     else clearSelection();
@@ -3507,21 +3533,16 @@ export async function initSpace(container) {
       if (!el) {
         el = document.createElement("div");
         el.hidden = true;
-        const link = document.createElement("button");
-        link.className = "run-ring-link";
-        link.textContent = "Home";
-        link.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          if (typeof window.homeShowRow === "function") window.homeShowRow(el.dataset.job);
-        });
-        el.appendChild(link);
+        const tag = document.createElement("span");
+        tag.className = "run-ring-name";
+        el.appendChild(tag);
         wrap.appendChild(el);
         ringEls.set(r.job, el);
       }
       el.dataset.job = r.job;
       el.className = "run-ring " + r.state;
       el.title = `${r.name}: ${r.state}`;
-      el.firstChild.title = `Show ${r.name} on Home`;
+      el.firstChild.textContent = r.name;
     }
     // an agent newer than the held snapshot is asked for once, through the same in-place fold
     // the live feed uses; one that still never arrives just goes without a ring
@@ -3534,19 +3555,45 @@ export async function initSpace(container) {
     markDirty();
   }
   const ringAsked = new Set();
+  // where each ring is on screen, for a click on it to select its agent
+  let ringSpots = [];
+  const overlaps = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
   function positionRunningRings() {
+    ringSpots = [];
+    const taken = []; // boxes of the short names already shown, in this canvas's pixels
     for (const r of ringList) {
       const el = ringEls.get(r.job), nd = idById.get(r.object);
       if (!el) continue;
       if (!nd || !nodeVisible(nd)) { el.hidden = true; continue; }
       _screenV.set(nd.x || 0, nd.y || 0, 0).project(camera);
       const rad = Math.max(8, (nd.radiusPx || 6) + 4);
-      el.style.left = `${(_screenV.x * 0.5 + 0.5) * wrap.clientWidth}px`;
-      el.style.top = `${(-_screenV.y * 0.5 + 0.5) * wrap.clientHeight}px`;
+      const x = (_screenV.x * 0.5 + 0.5) * wrap.clientWidth, y = (-_screenV.y * 0.5 + 0.5) * wrap.clientHeight;
+      el.style.left = `${x}px`;
+      el.style.top = `${y}px`;
       el.style.width = `${rad * 2}px`;
       el.style.height = `${rad * 2}px`;
       el.hidden = false;
+      ringSpots.push({ x, y, rad, object: r.object });
+      // the short name beside the ring, only where it fits: never over another name, a
+      // control, or another agent's tag
+      const tag = el.firstChild, w = r.name.length * 6.5 + 10;
+      const box = [x + rad + 3, y - 8, x + rad + 3 + w, y + 8];
+      const clear = box[2] <= wrap.clientWidth - 4 && !taken.some((b) => overlaps(box, b)) &&
+        !labelBoxes.some((b) => overlaps(box, [b.x0, b.y0, b.x1, b.y1])) &&
+        !controlBoxes.some((b) => overlaps(box, b));
+      tag.hidden = !clear;
+      if (clear) taken.push(box);
     }
+  }
+  function ringAt(clientX, clientY) {
+    const rect = wrap.getBoundingClientRect();
+    const x = clientX - rect.left, y = clientY - rect.top;
+    let best = null;
+    for (const s of ringSpots) {
+      const d = Math.hypot(x - s.x, y - s.y);
+      if (d <= s.rad + 3 && (!best || d < best.d)) best = { d, object: s.object };
+    }
+    return best && best.object;
   }
   async function readRunning() {
     if (!running || document.hidden) return;
@@ -3745,9 +3792,7 @@ export async function initSpace(container) {
   function showEmptyPanel() {
     rightRail.className = "rail";
     rightRail.innerHTML =
-      '<div class="insp-empty" id="insp"><div style="font-weight:700;font-size:13px;' +
-      'letter-spacing:0.5px;text-transform:uppercase;color:var(--text);margin-bottom:8px">' +
-      "Provenance Inspector</div>Click any object to inspect its evidence grade and relationships.</div>";
+      '<div class="insp-empty" id="insp">Click anything on the map to see what it is.</div>';
   }
   function leaveConnections() { clearFocus({ keepSelection: true }); }
   function goBack() {
@@ -3776,6 +3821,8 @@ export async function initSpace(container) {
     inspectTurn++; // an inspector answer still on its way belongs to what was just cleared
     if (!opts.keepSelection) selectedId = null;
     pathFocusId = null;
+    includeDownstream = false; // "what came after" belongs to one connections view
+    if (downstreamBtn) downstreamBtn.textContent = "Show what came after";
     pathReachable = new Set();
     const restored = egoSaved ? new Set(egoSaved.keys()) : null;
     restoreEgoLayout();
@@ -3816,15 +3863,15 @@ export async function initSpace(container) {
     fitToNodes(visibleNodesForFit());
     scheduleLabelPick();
   });
-  upBtn.addEventListener("click", clearFocus);
+  if (upBtn) upBtn.addEventListener("click", clearFocus);
   if (backBtn) backBtn.addEventListener("click", goBack);
   // the downstream toggle (was "Widen": depth is unlimited by default now, so raising a cap
   // is moot). Off by default; re-runs the current focus on toggle.
   if (downstreamBtn) {
-    downstreamBtn.textContent = "Downstream: off";
+    downstreamBtn.textContent = "Show what came after";
     downstreamBtn.addEventListener("click", () => {
       includeDownstream = !includeDownstream;
-      downstreamBtn.textContent = `Downstream: ${includeDownstream ? "on" : "off"}`;
+      downstreamBtn.textContent = includeDownstream ? "Hide what came after" : "Show what came after";
       if (pathFocusId) focusObject(pathFocusId, { skipStackPush: true });
     });
   }
@@ -4022,7 +4069,11 @@ export async function initSpace(container) {
   let controlBoxes = [];
   function measureControls() {
     const base = wrap.getBoundingClientRect();
-    const over = [periodBar, levelBadge.parentElement, document.getElementById("graph-breadcrumbs")];
+    const over = [periodBar, levelBadge.parentElement, document.getElementById("graph-breadcrumbs"),
+      statusEl];
+    // the trail ends where the toolbar begins, however wide the toolbar is just now
+    const tools = levelBadge.parentElement, trail = document.getElementById("graph-breadcrumbs");
+    if (tools && trail && tools.offsetWidth) trail.style.right = `${wrap.clientWidth - (tools.getBoundingClientRect().left - base.left) + 10}px`;
     controlBoxes = over.filter((el) => el && el.offsetWidth).map((el) => {
       const r = el.getBoundingClientRect();
       return [r.left - base.left, r.top - base.top, r.right - base.left, r.bottom - base.top + LABEL_H];
