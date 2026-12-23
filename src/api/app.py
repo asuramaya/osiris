@@ -2271,8 +2271,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await read_desk(p)
 
     # THE OPERATOR'S OWN REPLY ENDPOINT: no REST route let the operator SEND a mail
-    # reply before this (only /pane/{agent}/reply, a different endpoint entirely: a
-    # live seat's own session transcript, never the graph mailbox). Wraps
+    # reply before this. Wraps
     # `mailbox.send_message` exactly as the MCP `send(reply_to=...)` tool does,
     # `from_agent=OPERATOR_ADDR` hardcoded here (never trusted from the request body),
     # the SAME "his click, his signature" law /desk/settle's own docstring states.
@@ -2514,11 +2513,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         if start is None:
             start = (await asyncio.to_thread(path.stat)).st_size
         intent = str(state.get("intent") or "")
-        shutting = request.app.state.shutting_down
 
         async def gen() -> AsyncIterator[str]:
             cursor, quiet, waiting = start, 0, {}
-            while not shutting.is_set() and not await request.is_disconnected():
+            while (not request.app.state.shutting_down.is_set()
+                   and not await request.is_disconnected()):
                 try:
                     size = (await asyncio.to_thread(path.stat)).st_size
                 except OSError:
@@ -2618,137 +2617,6 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 await asyncio.sleep(1.0)
 
         return StreamingResponse(gen(), media_type="text/event-stream")
-
-    @app.get("/pane/live")
-    async def pane_live_agents(p: asyncpg.Pool = Depends(get_pool)) -> list[dict[str, Any]]:
-        """THE PICK half of the read-only pane: the same live/seated fold
-        chrome.fleet_data already computes for /fleet, narrowed to the fields a picker
-        needs (agent_id to open the stream, seat/project to label the row); no new
-        liveness logic, just a leaner slice of an existing read."""
-        from src.api.chrome import fleet_data
-
-        data = await fleet_data(p)
-        return [{"agent_id": m["agent_id"], "seat": m.get("seat") or m["agent_id"],
-                 "project": m.get("project") or "?"}
-                for m in data["mounts"] if m.get("live") and m.get("seated")]
-
-    @app.get("/pane/{agent_id}/stream")
-    async def pane_transcript_stream(
-        agent_id: str, request: Request, p: asyncpg.Pool = Depends(get_pool)
-    ) -> StreamingResponse:
-        """SSE: THE READ-ONLY PANE: a composer-shell pane tails a live seat's own
-        transcript, no writes, no new spawn path. Reuses sessions.py's byte-offset chunk
-        reader (the SAME primitive the session miner already polls in production)
-        against the transcript file locate_current_transcript/locate_transcript_by_cwd
-        already resolve for identity; this route only adds the interval-poll-and-push
-        wrapper `distill()` already turns into role-tagged dialogue text
-        (OPERATOR:/CLAUDE:), skipping tool noise/thinking/sidechains the same way the
-        miner does. STARTS AT THE CURRENT FILE SIZE, not byte 0: a live pane watches
-        what happens FROM HERE, never replays a whole transcript's history in one SSE
-        burst. CLAUDE-CODE JSONL ONLY FOR NOW (dsh/crush's own live-tail is a graceful
-        degrade for later, matching harness_process.py's own refuse-by-name discipline
-        elsewhere); a picked agent whose transcript can't be found gets an honest error
-        event, never a silent empty pane."""
-        async def gen() -> AsyncIterator[str]:
-            row = await p.fetchrow(
-                "SELECT cwd, job_dir FROM agent_mounts WHERE agent_id=$1 "
-                "ORDER BY last_seen DESC LIMIT 1", agent_id)
-            if row is None:
-                yield f"data: {_json.dumps({'error': f'no live mount for {agent_id!r}'})}\n\n"
-                return
-            from src.ingest.sessions import (
-                _file_size,
-                _read_chunk,
-                distill,
-                locate_current_transcript,
-                locate_transcript_by_cwd,
-            )
-
-            root = Path.home() / ".claude" / "projects"
-            path = await asyncio.to_thread(
-                locate_current_transcript, root, row["job_dir"], anchored_only=True)
-            if path is None and row["cwd"]:
-                path = await asyncio.to_thread(locate_transcript_by_cwd, row["cwd"], root)
-            if path is None:
-                yield f"data: {_json.dumps({'error': f'no transcript found for {agent_id!r}'})}\n\n"
-                return
-
-            watermark = await asyncio.to_thread(_file_size, path)
-            while (not request.app.state.shutting_down.is_set()
-                  and not await request.is_disconnected()):
-                lines, watermark = await _read_chunk(path, watermark, 512 * 1024)
-                text, _cwd = distill(lines) if lines else ("", None)
-                if text:
-                    yield f"data: {_json.dumps({'text': text})}\n\n"
-                else:
-                    yield ": keep-alive\n\n"
-                await asyncio.sleep(1.0)
-
-        return StreamingResponse(gen(), media_type="text/event-stream")
-
-    def _job_session(job_dir: str | None) -> str | None:
-        try:
-            state = _json.loads((Path(job_dir) / "state.json").read_text()) if job_dir else None
-        except (OSError, ValueError):
-            return None
-        sid = str(state.get("sessionId") or "") if isinstance(state, dict) else ""
-        return sid or None
-
-    @app.post("/pane/{agent_id}/reply")
-    async def pane_reply(
-        agent_id: str, body: PaneReplyBody, p: asyncpg.Pool = Depends(get_pool)
-    ) -> dict[str, Any]:
-        """THE REPLY ENDPOINT: a turn typed in the pane goes through the seat's own
-        ProcessAdapter.reply(), harness-agnostic by construction
-        (resolve_process_adapter() picks claude/dsh/crush the same way every other
-        endpoint already does), so the pane talks to whatever harness the session is
-        actually running, never assumes claude. A non-claude adapter's reply() already
-        self-refuses by name (harness_process.py's own capability contract); this route
-        adds no second refusal mechanism, just surfaces whatever the adapter says.
-
-        SPAWNS NOTHING NEW: spawning only ever happens through launch's own admission
-        path, with its own spend gate. Reply is a ONE-SHOT headless turn against the
-        seat's OWN already-running session (resume_session=), the same lane
-        wake_worker's own reply dispatch already uses; this route only picks the
-        target session via list_sessions(cwd=...) rather than minting a body. Still a
-        REAL billed turn, so it carries the SAME may_spend gate every other hand-birth
-        path uses; a new call site with no gate would be exactly the bug that spend
-        gate exists to close."""
-        row = await p.fetchrow(
-            "SELECT cwd, job_dir FROM agent_mounts WHERE agent_id=$1 "
-            "ORDER BY last_seen DESC LIMIT 1", agent_id)
-        if row is None:
-            return {"error": f"no live mount for {agent_id!r}"}
-
-        from src.config.settings import get_settings
-        from src.ingest.providers import spend_is_metered
-        from src.orchestrator.ceiling import may_spend
-
-        st = get_settings()
-        ok, why = await may_spend(p, cap=st.osiris_daily_usd, metered=spend_is_metered(st))
-        if not ok:
-            return {"error": str(why)}
-
-        from src.orchestrator.harness_process import resolve_process_adapter
-
-        adapter = resolve_process_adapter(st)
-        cwd = row["cwd"]
-        if not cwd:
-            return {"error": f"{agent_id!r} carries no cwd to reply into"}
-        # The session is the one this agent's own job runs: its state file names it. A folder
-        # is shared by every agent started there, so "first session in the folder" can reach
-        # the wrong one; the folder is only a last resort, and only when it names exactly one.
-        session_id = _job_session(row["job_dir"])
-        if session_id is None:
-            sessions = await adapter.list_sessions(cwd=cwd)
-            same = [s.get("sessionId") or s.get("session_id") for s in sessions
-                    if isinstance(s, dict) and s.get("cwd") == cwd]
-            if len(same) > 1:
-                return {"error": f"more than one session is running in {cwd}, and "
-                                 f"{agent_id!r} does not say which is its own"}
-            session_id = same[0] if same else None
-        return await adapter.reply(
-            repo=cwd, prompt=body.prompt, job_dir=row["job_dir"], resume_session=session_id)
 
     @app.post("/subscriptions")
     async def create_subscription_route(
@@ -3218,10 +3086,6 @@ class RunSpecBody(BaseModel):
     spec: dict[str, Any]
     subject: str | None = None
     name: str | None = None
-
-
-class PaneReplyBody(BaseModel):
-    prompt: str
 
 
 class ThreadTriageBody(BaseModel):

@@ -970,8 +970,8 @@ async def deltas_since(
     gap_watch: GapWatch | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """Poll the outbox table for graph-relevant events past `cursor` (an outbox id):
-    the same poll-and-diff idiom /cases/{id}/stream, /console/stream and /pane/{id}/
-    stream already use (app.py), never a new push mechanism. Returns
+    the same poll-and-diff idiom /cases/{id}/stream and /console/stream
+    already use (app.py), never a new push mechanism. Returns
     `(deltas, new_cursor)`; an empty list with an unchanged cursor means nothing
     graph-relevant happened since the last poll. Each delta is keyed by object id (a
     string), see the module docstring for why, not array index.
