@@ -28,7 +28,9 @@ def _node(expr: str) -> object:
 
 def test_the_panel_is_loaded_after_the_console_and_reachable_from_the_palette() -> None:
     assert _INDEX.index("/ui/console.js") < _INDEX.index("/ui/athome.js")
-    assert "label: 'At home…'" in _CONSOLE and "openSettings('waiting')" in _CONSOLE
+    # it opens the Backups page now, where the checklist, the keys and the restore test live
+    entry = _CONSOLE.split("label: 'At home…'", 1)[1].split("\n", 1)[0]
+    assert "switchSurface('backups')" in entry
 
 
 def test_it_talks_to_the_key_and_at_home_routes() -> None:

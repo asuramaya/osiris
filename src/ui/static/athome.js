@@ -139,9 +139,19 @@ function athomeActionHtml(it) {
   if (k === 'plaintext_copy') return '<div id="athome-plain" class="o-faint">Loading…</div>';
   return '';
 }
+// Still to do on top, each with its one button; the steps already done are folded into one line.
 function athomeChecklistHtml(data) {
   var items = (data && data.items) || [];
   if (!items.length) return '<div class="o-empty">Nothing is waiting on you.</div>';
+  var open = items.filter(function (it) { return it.status !== 'done'; });
+  var done = items.filter(function (it) { return it.status === 'done'; });
+  var doneLine = done.length
+    ? '<details style="margin-top:10px"><summary class="o-faint" style="cursor:pointer">' + done.length +
+      (done.length === 1 ? ' step is' : ' steps are') + ' done</summary>' + athomeItemsHtml(done) + '</details>'
+    : '';
+  return athomeItemsHtml(open) + doneLine;
+}
+function athomeItemsHtml(items) {
   return items.map(function (it) {
     var cmd = it.command && it.key === 'rebuild_probe'
       ? '<div class="o-faint" style="margin-top:6px">This one runs from a terminal because it uses a model call. Run: ' +
@@ -254,7 +264,7 @@ function athomeRestoreBlockHtml() {
 }
 // "At home…" in the palette opens Settings at its Waiting on you section.
 function renderAtHomePanel() {
-  return typeof openSettings === 'function' ? openSettings('waiting') : Promise.resolve();
+  return typeof switchSurface === 'function' ? switchSurface('backups') : Promise.resolve();
 }
 
 // Nothing pending: say so in one calm line and keep the checklist one click away.
