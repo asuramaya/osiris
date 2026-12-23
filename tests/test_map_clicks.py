@@ -37,7 +37,7 @@ def test_the_camera_only_pans_for_an_object_out_of_sight() -> None:
 
 def test_dots_too_close_to_tell_apart_mean_their_project() -> None:
     assert "const CROWD_PX = 5;" in _JS
-    click = _JS.split('renderer.domElement.addEventListener("click", (ev) => {', 1)[1][:1200]
+    click = _JS.split('renderer.domElement.addEventListener("click", (ev) => {', 1)[1][:2400]
     # every dot under the pointer counts (by position), not only the one drawn on top
     assert "dotsUnder(ev.clientX, ev.clientY)" in click and "crowd.count >= 2" in click
     assert "selectProject(project)" in click
@@ -47,6 +47,10 @@ def test_dots_too_close_to_tell_apart_mean_their_project() -> None:
     assert "const fill = fillAt(ev.clientX, ev.clientY);" in click
     project = _body("function selectProject(canonical) {")
     assert "frameBox(" in project and "pushStep();" in project
+    # a dot wide enough to aim at is itself, whatever lies near it; and inside a project that
+    # is already chosen, a crowd brings you closer instead of choosing it again
+    assert click.index("nodeScreenPx(hit) >= CROWD_PX") < click.index("dotsUnder(")
+    assert "zoomAt(ev.clientX, ev.clientY, -Math.log(4) * 1000)" in click
 
 
 def test_empty_space_clears_and_back_and_esc_undo_one_step() -> None:

@@ -1139,5 +1139,5 @@ const Osiris = (() => {
 
   return { $, esc, pct, OPSYM, loadSchema, ty, objectDetail, loadRels, showObject,
     renderResult, viewsFor, defaultView, lineage, innerSelect, cardsGrid,
-    projectDisplayName, objectDisplayLabel, linkWords, typeWords, panelTitle };
+    projectDisplayName, objectDisplayLabel, linkWords, typeWords, panelTitle, plainName: plain };
 })();

@@ -2613,11 +2613,18 @@ export async function initSpace(container) {
     if (named) { openLabel(named); return; }
     const hit = pickAt(ev.clientX, ev.clientY);
     // every dot under the pointer counts, not only the one drawn on top: dots too close to
-    // tell apart (a few pixels) stand for the project around them
+    // tell apart (a few pixels) stand for the project around them. A dot wide enough to aim at
+    // is itself, whatever small ones lie near it.
+    if (hit && nodeScreenPx(hit) >= CROWD_PX) { selectObject(hit.id); return; }
     const crowd = dotsUnder(ev.clientX, ev.clientY);
     if (crowd.count >= 2) {
       const project = (hit && hit.project) || crowd.project;
-      if (project && fillOfProject(project)) { selectProject(project); return; }
+      const fill = project && fillOfProject(project);
+      if (fill && selectedId !== projectObjectByName.get(project.toLowerCase()) && viewSize > fill.radius) {
+        selectProject(project); return;
+      }
+      // already inside that project: go closer, until the dots come apart
+      if (viewSize > minViewSize * 1.01) { pushStep(); zoomAt(ev.clientX, ev.clientY, -Math.log(4) * 1000); return; }
     }
     if (hit && crowd.count >= 1) { selectObject(hit.id); return; }
     const fill = fillAt(ev.clientX, ev.clientY);
@@ -2940,7 +2947,7 @@ export async function initSpace(container) {
   // never moved, so leaving returns to exactly the earlier camera with the thing still selected.
   const connections = createConnections({
     wrap,
-    words: { linkWords: Osiris.linkWords, typeWords: Osiris.typeWords },
+    words: { linkWords: Osiris.linkWords, typeWords: Osiris.typeWords, plainName: Osiris.plainName },
     describe: describeObject,
     onPick: (id) => selectObject(id, { keepCamera: true }),
     onOverTime: (id) => showTimeline(id),

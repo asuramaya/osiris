@@ -35,7 +35,7 @@ const el = (tag, cls, text) => {
   return n;
 };
 
-// words: { linkWords(link, dir), typeWords(type) } from Osiris
+// words: { linkWords(link, dir), typeWords(type), plainName(item) } from Osiris
 // describe(id) -> Promise<{label, type}>; onPick(id): a card was chosen
 export function createConnections({ wrap, words, describe, onPick, onOverTime }) {
   const root = el("div", "conn");
@@ -68,7 +68,7 @@ export function createConnections({ wrap, words, describe, onPick, onOverTime })
   function card(item) {
     const b = el("button", "conn-card");
     b.type = "button";
-    b.append(el("span", "conn-card-type", words.typeWords(item.type)), el("span", "conn-card-name", item.label || "(no name)"));
+    b.append(el("span", "conn-card-type", words.typeWords(item.type)), el("span", "conn-card-name", words.plainName(item) || "(no name)"));
     b.addEventListener("click", () => onPick(item.id));
     return b;
   }

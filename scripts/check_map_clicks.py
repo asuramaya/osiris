@@ -5,9 +5,9 @@ Opens the console (its Browse surface: the map and the detail panel) in a headle
 decision, thread, commit, agent, seat, message, file), at three zoom levels, it puts the object
 somewhere on the map, clicks the pixel where it is drawn, and records:
 
-  select   the object clicked is the one that got selected. A dot too small to aim at (5 px or
-           less on screen) counts as right when the PROJECT that holds it is selected, and
-           as wrong when the single object is; those clicks also form the "far,project" row
+  select   what was really under the pointer got selected: a dot at least 5 px wide there; else, of
+           several small dots within 5 px, the PROJECT they are in (those clicks also form the
+           "far,project" row; going closer counts too); else the lone small dot itself
   moved    clicks on a big enough dot that moved any other dot (should be none)
   esc      Esc afterwards brings the camera back to where it was before the click
   screen   it is still on screen afterwards (the focus ring, or its drawn spot)
@@ -51,7 +51,6 @@ TYPES: dict[str, str] = {
 }
 # The map's zoom levels as fractions of the fitted whole-graph view size.
 ZOOMS: dict[str, float] = {"far": 1.0, "mid": 1 / 8, "near": 1 / 40}
-TINY_DOT_PX = 5     # on-screen size at or under which a click means the project round the dot
 STAGE_HEIGHT = 900  # px; width is what varies
 FILL_TIMEOUT_MS = 2500
 # The graph draws tens of thousands of points: on the GPU a click costs milliseconds, in software
@@ -137,12 +136,26 @@ PREPARE_JS = """async ([id, factor, fx, fy]) => {
   for (let i = 0; i < nodes.length; i++) { window.__pos[2 * i] = nodes[i].x || 0; window.__pos[2 * i + 1] = nodes[i].y || 0; }
   window.__camBefore = [cam.position.x, cam.position.y, cam.top - cam.bottom];
   const size = S.nodeScreenPx(nd);
-  const proj = window.__projectOf.get(String(nd.project || '').toLowerCase()) || null;
-  return { x: px, y: py, view: cam.top - cam.bottom, label: nd.label || '', degree: nd.degree || 0,
+  const projectId = (n) => window.__projectOf.get(String(n.project || '').toLowerCase()) || null;
+  const proj = projectId(nd);
+  // What is really under the pointer, worked out here from positions and drawn names, never by
+  // asking the map's own click code. A name or a running agent's ring lies over the dots.
+  const named = [...document.querySelectorAll('.lbl, [class*=ring], [class*=agent]')].some(e => {
+    if (e.hidden || !e.offsetWidth || !document.getElementById('cy')?.contains(e)) return false;
+    const b = e.getBoundingClientRect();
+    return px >= b.left - 5 && px <= b.right + 5 && py >= b.top - 5 && py <= b.bottom + 5; });
+  const wpp = (cam.right - cam.left) / rect.width, big = [], small = [];
+  for (const n of nodes) {
+    if ([...S.hiddenNodeTypes].includes(n.type)) continue;
+    const d = Math.hypot((n.x || 0) - (nd.x || 0), (n.y || 0) - (nd.y || 0)) / wpp, r = S.nodeScreenPx(n);
+    if (r >= 5 && d <= r) big.push(n); else if (d <= 5) small.push(n);
+  }
+  const accept = big.length ? big.map(n => n.id) : small.length > 1 ? [...new Set(small.map(projectId))].filter(Boolean) : [id];
+  return { named, crowd: !big.length && small.length > 1, accept, x: px, y: py, view: cam.top - cam.bottom, label: nd.label || '', degree: nd.degree || 0,
            dot: size, projectId: proj };
 }"""
 
-SETTLE_JS = """async ([id, timeoutMs, wantId]) => {
+SETTLE_JS = """async ([id, timeoutMs, accept]) => {
   const S = window.__space, nd = window.__byId.get(id);
   const rail = document.getElementById('right');
   const t0 = window.__tClick || performance.now();
@@ -191,18 +204,19 @@ SETTLE_JS = """async ([id, timeoutMs, wantId]) => {
     if (inRail && (r.bottom < rr.top || r.top > rr.bottom)) continue;   // scrolled out of the panel
     const x = r.left + r.width / 2, y = r.top + Math.min(r.height / 2, 12);
     if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) continue;
+    if (inRail && (y < rr.top || y > rr.bottom)) continue;               // just under the panel's edge
     const top = document.elementFromPoint(x, y);
     if (!top || top === el || el.contains(top) || top.contains(el)) continue;
-    covered.push((el.innerText || el.getAttribute('aria-label') || el.id || el.tagName).trim().slice(0, 30));
+    covered.push((el.innerText || el.getAttribute('aria-label') || el.id || el.tagName).trim().slice(0, 30) + ' <- ' + (top.id || top.className || top.tagName));
   }
   return {
-    fill, sel: S.selectedId === wantId || S.pathFocusId === wantId || S.drillContainerId === wantId,
+    fill, closer: (cam.top - cam.bottom) < window.__camBefore[2] * 0.6, sel: accept.includes(S.selectedId) || accept.includes(S.pathFocusId),
     pickedSingle: S.selectedId === id || S.pathFocusId === id,
     moved: (() => { let m = 0; const ns = S.idToNode, me = window.__idx.get(id);
       for (let i = 0; i < ns.length; i++) { if (i === me) continue;
         if (Math.abs((ns[i].x || 0) - window.__pos[2 * i]) > 1e-6 || Math.abs((ns[i].y || 0) - window.__pos[2 * i + 1]) > 1e-6) m++; }
       return m; })(),
-    selectedOther: S.selectedId && S.selectedId !== wantId ? (window.__byId.get(S.selectedId) || {}).type || '?' : null,
+    selectedOther: S.selectedId && !accept.includes(S.selectedId) ? (window.__byId.get(S.selectedId) || {}).type || '?' : null,
     onScreen, via, cx, cy, head: rail.innerText.trim().split('\\n').map(s => s.trim()).filter(Boolean).slice(0, 6),
     covered,
   };
@@ -238,8 +252,9 @@ class Trial:
     fill_ms: float | None = None
     covered: list[str] = field(default_factory=list)
     note: str = ""
-    tiny: bool = False       # a dot too small to aim at: the right answer is the project round it
+    tiny: bool = False       # several dots too small to tell apart: the right answer is their project
     moved: int = 0           # other dots that changed place because of the click
+    under_name: bool = False  # a name lay over the dot at every try: a click there is that name
     picked_single: bool = False  # the single object itself was selected
     esc_back: bool = False   # Esc brought the camera back to where it was before the click
 
@@ -252,13 +267,14 @@ def _plain(head: list[str], label: str) -> tuple[bool, str]:
     for line in head[:4]:   # an internal type name run together: SoftwareProject, BlindSpot
         if line.lower() in _JOINED_TYPES:
             return False, f"type name {line!r}"
+    # the title itself must be words, not an id; a sentence that mentions an id is still a sentence
     for bad, why in ((_UUID, "uuid"), (_HANDLE, "handle"), (_SNAKE, "snake_case"), (_HEXID, "id")):
-        m = bad.search(top)
-        if m:
-            return False, f"{why} {m.group(0)[:24]!r}"
-    want = re.sub(r"[…\.]+$", "", label or "").strip().lower()
-    if want and want[:14] not in " ".join(head[:6]).lower():
-        return False, "own name missing"
+        if bad.fullmatch(head[0].strip()):
+            return False, f"{why} {head[0][:24]!r}"
+    # the map's label starts with the type ("Seat ada"); the panel says that on its own line
+    want = re.sub(r"\s*[·⌊].*|[…\.]+$", "", label or "").strip().lower().split(" ", 1)[-1]
+    if want and want[:12] not in re.sub(r"\s+", " ", " ".join(head)).lower():
+        return False, f"own name missing: {head[0][:30]!r} for {label[:30]!r}"
     return True, ""
 
 
@@ -275,18 +291,19 @@ def _p(values: list[float], q: float) -> float:
 
 def _row(name: str, ts: list[Trial]) -> tuple[str, dict[str, float]]:
     n = len(ts)
-    sel = sum(t.selected for t in ts)
+    aimed = [t for t in ts if not t.under_name]
+    sel = sum(t.selected for t in aimed)
     scr = sum(t.on_screen for t in ts)
     nam = sum(t.name_ok for t in ts)
-    fills = [t.fill_ms for t in ts if t.fill_ms is not None]
-    never = sum(t.fill_ms is None for t in ts)
+    fills = [t.fill_ms for t in aimed if t.fill_ms is not None]
+    never = sum(t.fill_ms is None and not t.tiny for t in aimed)
     cov = sum(bool(t.covered) for t in ts)
     mov = sum(t.moved > 0 for t in ts if not t.tiny)   # only a dot big enough to aim at is owed stillness
     esc = sum(t.esc_back for t in ts)
     p50, p95 = _p(fills, 0.5), _p(fills, 0.95)
-    line = (f"{name:<10}{n:>4}  {_pct(sel, n):>6}{_pct(scr, n):>8}{_pct(nam, n):>7}"
+    line = (f"{name:<10}{n:>4}  {_pct(sel, len(aimed)):>6}{_pct(scr, n):>8}{_pct(nam, n):>7}"
             f"{p50:>8.0f}{p95:>8.0f}{never:>7}{cov:>8}{mov:>7}{_pct(esc, n):>6}")
-    return line, {"n": n, "select": sel / n if n else 1, "screen": scr / n if n else 1,
+    return line, {"n": n, "select": sel / len(aimed) if aimed else 1, "screen": scr / n if n else 1,
                   "name": nam / n if n else 1, "p95": 0 if math.isnan(p95) else p95,
                   "never": never, "covered": cov, "moved": mov, "esc": esc / n if n else 1}
 
@@ -311,7 +328,8 @@ def report(width: int, trials: list[Trial]) -> tuple[list[str], list[str]]:
     row, allst = _row("ALL", trials)
     single = sum(t.picked_single for t in trials)
     lines += ["", row, f"the single object itself was selected in {_pct(single, len(trials)).strip()} of clicks "
-              f"(under the earlier rule, where that was the only right answer)"]
+              f"(under the earlier rule, where that was the only right answer)",
+              f"{sum(t.under_name for t in trials)} clicks are left out of select: a name lay over the dot wherever it was put"]
     bad: list[str] = []
     tag = f"{width}px"
     if allst["select"] < LIMITS["select_min"]:
@@ -375,15 +393,18 @@ async def run_width(pw: Any, url: str, width: int, per_type: int, seed: int,
             plan.sort(key=lambda p: list(ZOOMS).index(p[0]))
             if True:
                 for zoom, factor, oid in plan:
-                    fx, fy = rng.uniform(0.2, 0.8), rng.uniform(0.2, 0.8)
                     t = Trial(kind, zoom, width, oid)
                     trials.append(t)
                     try:
-                        spot = await page.evaluate(PREPARE_JS, [oid, factor, fx, fy])
+                        for _ in range(6):  # a name lying over the dot is a click on that name
+                            spot = await page.evaluate(PREPARE_JS, [
+                                oid, factor, rng.uniform(0.2, 0.8), rng.uniform(0.2, 0.8)])
+                            if not spot["named"]:
+                                break
+                        t.under_name = bool(spot["named"])
                         await page.mouse.click(spot["x"], spot["y"])
-                        t.tiny = spot["dot"] <= TINY_DOT_PX and spot["projectId"] is not None
-                        want = spot["projectId"] if t.tiny else oid
-                        got = await page.evaluate(SETTLE_JS, [oid, FILL_TIMEOUT_MS, want])
+                        t.tiny = bool(spot["crowd"]) and bool(spot["accept"])
+                        got = await page.evaluate(SETTLE_JS, [oid, FILL_TIMEOUT_MS, spot["accept"] or [oid]])
                         t.moved = int(got["moved"])
                         await page.keyboard.press("Escape")
                         t.esc_back = bool((await page.evaluate(ESC_JS))["back"])
@@ -392,11 +413,11 @@ async def run_width(pw: Any, url: str, width: int, per_type: int, seed: int,
                         await page.wait_for_timeout(200)
                         continue
                     t.picked_single = bool(got["pickedSingle"])
-                    t.selected = bool(got["sel"])
+                    t.selected = bool(got["sel"]) or (t.tiny and bool(got["closer"]))  # a crowd may also bring you closer
                     t.on_screen = bool(got["onScreen"])
                     t.fill_ms = got["fill"]
                     t.covered = got["covered"]
-                    t.name_ok, why = _plain(got["head"], spot["label"] if not t.tiny else "")
+                    t.name_ok, why = _plain(got["head"], spot["label"] if t.picked_single else "")
                     t.note = why or (f"selected a {got['selectedOther']}" if got["selectedOther"] else "")
                     if verbose and (not t.selected or not t.on_screen or not t.name_ok):
                         print(f"  {width}px {kind}/{zoom} {oid[:8]}: sel={t.selected} "
