@@ -40,6 +40,7 @@ async def object_links(
           SELECT type AS link, CASE WHEN from_id=$1 THEN 'out' ELSE 'in' END AS dir,
                  CASE WHEN from_id=$1 THEN to_id ELSE from_id END AS other
           FROM links WHERE (from_id=$1 OR to_id=$1)
+            AND (valid_until IS NULL OR valid_until > now())
             AND ($2::text IS NULL OR type=$2)
             AND ($3::text IS NULL OR (CASE WHEN from_id=$1 THEN 'out' ELSE 'in' END)=$3)
         ), j AS (
@@ -58,7 +59,7 @@ async def object_links(
     subjects = {r["object_id"]: r["v"] for r in await p.fetch(
         "SELECT DISTINCT ON (object_id) object_id, value #>> '{}' AS v FROM current_assertions "
         "WHERE name='subject' AND object_id = ANY($1::uuid[]) "
-        "ORDER BY object_id, confidence DESC NULLS LAST, observed_at DESC",
+        "ORDER BY object_id, confidence DESC NULLS LAST, observed_at DESC, id DESC",
         [r["id"] for r in rows if r["type"] == "Commit"])}
     groups: dict[tuple[str, str], dict[str, Any]] = {}
     for r in rows:

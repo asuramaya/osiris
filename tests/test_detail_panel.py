@@ -50,6 +50,12 @@ async def test_links_come_grouped_with_counts_newest_first_and_can_be_asked_in_f
     full = (await client.get(f"/objects/{hub}/links?link=closed_by&dir=out&limit=0")).json()
     assert len(full["groups"]) == 1 and len(full["groups"][0]["items"]) == 7
 
+    # a link that was withdrawn is history, not a connection
+    await actions.invalidate_link(hub, made[0], "closed_by", "test", datetime.now(UTC))
+    now = (await client.get(f"/objects/{hub}/links?link=closed_by&dir=out&limit=0")).json()
+    assert now["groups"][0]["count"] == 6
+    assert str(made[0]) not in [i["id"] for i in now["groups"][0]["items"]]
+
 
 async def test_links_of_nothing_is_a_404_not_an_empty_panel(client: httpx.AsyncClient) -> None:
     r = await client.get("/objects/00000000-0000-0000-0000-000000000000/links")
