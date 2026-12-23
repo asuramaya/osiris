@@ -922,8 +922,6 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
 }
 /* A desk card shows its message as one line; clicking the line opens the rest, and the full
    text is also the tooltip. */
-.desk-body { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-.desk-body.open { white-space: pre-wrap; overflow: visible; }
 /* the advanced doors (replace the key, run an offload, test a restore) stay out of the setup
    path: one collapsed section per panel, closed until someone opens it. */
 .adv-section { margin-top: 14px; }
@@ -2672,3 +2670,6 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
   .work-item { gap: 10px; }
   .work-bar .home-act, .work-confirm .home-act, .work-said .home-act { min-height: 40px; }
 }
+.work-ask { color: var(--text-strong); font-weight: 600; }
+.work-title-plain { color: var(--text); margin-top: 2px; }
+.work-rowacts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }

@@ -179,6 +179,7 @@ function workSaidHtml(st) {
   if (s) {
     out += '<div class="work-said ' + (s.ok ? 'ok' : 'bad') + '" role="' + (s.ok ? 'status' : 'alert') + '"><span>' + homeText(s.text) + '</span>' +
       (s.undo ? ' <button type="button" class="home-act" data-undo' + (st.busy ? ' disabled' : '') + '>Undo</button>' : '') +
+      (s.notes && s.notes.length ? '<ul>' + s.notes.map(function(n) { return '<li>' + homeText(n.title ? n.title + ': ' : '') + homeText(n.note) + '</li>'; }).join('') + '</ul>' : '') +
       (s.failed && s.failed.length ? '<ul>' + s.failed.map(function(f) { return '<li>' + homeText(f.title ? f.title + ': ' : '') + homeText(f.why) + '</li>'; }).join('') + '</ul>' : '') +
       ' <button type="button" class="work-x" data-dismiss aria-label="Dismiss">Dismiss</button></div>';
   }
@@ -220,6 +221,18 @@ async function workBadgeTick() {
   } catch (e) { /* the count keeps what it last said */ }
 }
 // ── Loading ─────────────────────────────────────────────────────────────────
+// What waits on you to decide: filing suggestions and possible duplicates, read from their own routes.
+async function workDecideRead() {
+  var got = await Promise.all([fetch('/proposals'), fetch('/merge-candidates')]);
+  if (!got[0].ok) throw new Error('The filing suggestions could not be read (error ' + got[0].status + ').');
+  if (!got[1].ok) throw new Error('The possible duplicates could not be read (error ' + got[1].status + ').');
+  var p = await got[0].json(), m = await got[1].json();
+  return workDecideRows((p && p.items) || [], Array.isArray(m) ? m : []);
+}
+// the count beside "To decide"; a failure leaves it as it was
+async function workDecideCount() {
+  try { WORK.decideN = (await workDecideRead()).length; } catch (e) { /* keeps the last count */ }
+}
 async function workFetch(st, before) {
   var q = 'pile=' + encodeURIComponent(st.pile) + '&limit=' + WORK_LIMIT + (st.project ? '&project=' + encodeURIComponent(st.project) : '') +
     (before != null ? '&before=' + encodeURIComponent(before) : '');
@@ -232,10 +245,21 @@ async function workLoad(more) {
   var turn = ++WORK.turn;
   if (!more) { WORK.error = ''; WORK.loading = true; }
   try {
+    if (WORK.pile === 'decide') {
+      var rows = await workDecideRead();
+      if (turn !== WORK.turn) return;
+      WORK.items = rows; WORK.older = null; WORK.decideN = rows.length; WORK.loading = false;
+      var live = new Set(rows.map(function(i) { return i.id; }));
+      WORK.picked.forEach(function(id) { if (!live.has(id)) WORK.picked.delete(id); });
+      if (!rows.length && !WORK.said) { WORK.pile = 'yours'; WORK.items = []; workSaveView(); WORK.loading = true; var again = await workFetch(WORK, null); if (turn !== WORK.turn) return; WORK.data = again.body; WORK.items = again.body.items || []; WORK.older = again.body.older == null ? null : again.body.older; }
+      WORK.loading = false;
+      if (typeof document !== 'undefined' && ACTIVE_SURFACE === 'work') workPaint(true);
+      return;
+    }
     var got = await workFetch(WORK, more ? WORK.older : null);
     if (turn !== WORK.turn) return;
     var b = got.body;
-    WORK.data = b; workBadge(b);
+    WORK.data = b; workBadge(b); workDecideCount().then(function() { if (typeof document !== 'undefined' && ACTIVE_SURFACE === 'work') workRefreshPiles(); });
     WORK.items = more ? WORK.items.concat(b.items || []) : (b.items || []);
     WORK.older = b.older == null ? null : b.older;
     var ids = new Set(WORK.items.map(function(i) { return i.id; }));
@@ -248,14 +272,43 @@ async function workLoad(more) {
   if (typeof document !== 'undefined' && ACTIVE_SURFACE === 'work') workPaint(true);
 }
 
-// ── Acting ──────────────────────────────────────────────────────────────────
+// ── Acting ───
+const WORK_DECIDE_ACTS = ['yes', 'no', 'unno', 'notsame'];
+// A note the server returns for a done item (an object by id, or a list of {id, note}) is shown with it.
+function workNotes(notes, titles, done) {
+  var list = [];
+  if (Array.isArray(notes)) list = notes.map(function(n) { return [n.id, n.note || n.text]; });
+  else if (notes && typeof notes === 'object') list = Object.keys(notes).map(function(k) { return [k, notes[k]]; });
+  return list.filter(function(n) { return n[1] && done.indexOf(n[0]) >= 0; }).map(function(n) { return { id: n[0], title: titles[n[0]] || '', note: String(n[1]) }; });
+}
+// The filing suggestions and duplicates go to their own routes. Only a rejection of a merge is ever sent:
+// the console never carries a merge out.
+async function workDecideSend(send, act, ids) {
+  var strip = function(id) { return id.slice(2); };
+  if (act === 'yes' || act === 'no') {
+    var out = await send('/proposals/judge', { decision: act === 'yes' ? 'accept' : 'reject', refs: ids.map(strip) });
+    if (!out || !Array.isArray(out.results)) return { ok: false, detail: (out && (out.error || out.detail)) || 'The server did not say what happened.' };
+    return { done: out.results.filter(function(r) { return r.ok; }).map(function(r) { return 'p:' + r.ref; }),
+      failed: out.results.filter(function(r) { return !r.ok; }).map(function(r) { return { id: 'p:' + r.ref, why: r.error || 'It was refused.' }; }) };
+  }
+  var done = [], failed = [];
+  for (var i = 0; i < ids.length; i++) {
+    var r = act === 'unno' ? await send('/proposals/reopen', { ref: strip(ids[i]) })
+      : await send('/merge-candidates/' + encodeURIComponent(strip(ids[i])) + '/resolve', { decision: 'rejected' });
+    var ok = act === 'unno' ? r && r.ok === true : r && r.resolved;
+    if (ok) done.push(ids[i]); else failed.push({ id: ids[i], why: (r && (r.error || r.detail)) || 'It was refused.' });
+  }
+  return { done: done, failed: failed };
+}
 // One request at a time. Whatever the server says is shown; nothing is assumed done that it did not say.
 async function workRun(act, ids, extra, post) {
   if (WORK.busy) return;
   WORK.busy = true;
   if (typeof document !== 'undefined') workRefreshBar();
   var titles = {}; WORK.items.forEach(function(i) { titles[i.id] = i.title; });
-  var out = await (post || homePost)('/work/act', Object.assign({ ids: ids, act: act }, extra || {}));
+  var send = post || homePost;
+  var out = WORK_DECIDE_ACTS.indexOf(act) >= 0 ? await workDecideSend(send, act, ids)
+    : await send('/work/act', Object.assign({ ids: ids, act: act }, extra || {}));
   var done = out && Array.isArray(out.done) ? out.done : null;
   WORK.busy = false;
   if (!done) {
@@ -264,7 +317,8 @@ async function workRun(act, ids, extra, post) {
   }
   var failed = (out.failed || []).map(function(f) { return { id: f.id, why: f.why, title: titles[f.id] }; });
   WORK.said = { ok: !failed.length, text: workDone(act, done.length) + (failed.length ? ' ' + workCount(failed.length, 'item') + ' could not be done:' : ''),
-    undo: act === 'close' && done.length ? done : null, failed: failed };
+    undo: (act === 'close' || act === 'no') && done.length ? done : null, undoAct: act === 'no' ? 'unno' : 'reopen', failed: failed,
+    notes: workNotes(out.notes, titles, done) };
   done.forEach(function(id) { WORK.picked.delete(id); });
   return WORK.said;
 }
@@ -274,6 +328,7 @@ async function workAfter(act, ids, extra) {
   if (said && said.ok !== undefined && typeof document !== 'undefined') {
     workPaint(true);
     await workLoad(false);
+    await workDecideCount(); workRefreshPiles();
   }
   return said;
 }
@@ -282,7 +337,7 @@ async function workAfter(act, ids, extra) {
 function workAsk(act) {
   var ids = Array.from(WORK.picked);
   if (!ids.length) return;
-  if (ids.length === 1 && (act === 'close' || act === 'keep' || act === 'reopen')) { workAfter(act, ids); return; }
+  if (ids.length === 1 && ['close', 'keep', 'reopen', 'yes', 'no', 'notsame'].indexOf(act) >= 0) { workAfter(act, ids); return; }
   WORK.confirm = { act: act, ids: ids, pile: WORK.pile, to: '' };
   WORK.said = null;
   workPaint(true);
@@ -304,6 +359,10 @@ function workPaint(force) {
     if (back) { back.focus(); try { back.setSelectionRange(at.from, at.from); } catch (e) { /* not text */ } }
   }
 }
+function workRefreshPiles() {
+  var el = document.querySelector('.work-piles');
+  if (el) el.outerHTML = workPilesHtml(WORK.data, WORK.pile, WORK.decideN);
+}
 // the bar and the said area change as ticks and acts do; the list is left alone so focus stays where it is
 function workRefreshBar() {
   var bar = document.getElementById('work-bar'), said = document.getElementById('work-said');
@@ -313,11 +372,16 @@ function workRefreshBar() {
 }
 async function renderWork() {
   showPanel();
-  try { var k = JSON.parse(sessionStorage.getItem(WORK_KEY)); if (k && WORK_PILES[k.pile] && !WORK.data) { WORK.pile = k.pile; WORK.project = k.project || ''; } } catch (e) { /* first visit */ }
+  try { var k = JSON.parse(sessionStorage.getItem(WORK_KEY)); if (k && WORK_PILES[k.pile] && k.pile !== 'decide' && !WORK.data) { WORK.pile = k.pile; WORK.project = k.project || ''; } } catch (e) { /* first visit */ }
   var right = document.getElementById('right');
   if (right && !right.querySelector('.dp')) right.innerHTML = '<div class="insp-empty">Click an item to read it here.</div>';
   workPaint(true);
-  await workLoad(false);
+  await Promise.all([workLoad(false), workDecideCount().then(function() { if (ACTIVE_SURFACE === 'work') workRefreshPiles(); })]);
+}
+// jump to one pile (from the command menu)
+function workPick(pile) {
+  WORK.pile = pile; WORK.picked.clear(); WORK.confirm = null; WORK.said = null; WORK.items = []; WORK.older = null;
+  workSaveView(); workPaint(true); return workLoad(false);
 }
 function workSaveView() { try { sessionStorage.setItem(WORK_KEY, JSON.stringify({ pile: WORK.pile, project: WORK.project })); } catch (e) { /* private window */ } }
 function workOpen(id) {
@@ -328,6 +392,10 @@ function workOpen(id) {
   if (typeof inspect === 'function') inspect(id);
 }
 function workClick(e) {
+  var rowAct = e.target.closest && e.target.closest('.work [data-row]');
+  if (rowAct) { WORK.picked = new Set([rowAct.dataset.id]); workAsk(rowAct.dataset.row); return; }
+  var copy = e.target.closest && e.target.closest('.work [data-copy]');
+  if (copy) { try { navigator.clipboard.writeText(copy.dataset.copy); copy.textContent = 'Copied'; } catch (x) { copy.textContent = 'Select and copy by hand'; } return; }
   var t = e.target.closest && e.target.closest('.work [data-pile], .work [data-act], .work [data-go], .work [data-cancel], .work [data-undo], .work [data-dismiss], .work [data-older], .work [data-retry], .work [data-open]');
   if (!t) return;
   var d = t.dataset;
@@ -344,7 +412,8 @@ function workClick(e) {
   else if (t.hasAttribute('data-dismiss')) { WORK.said = null; workRefreshBar(); }
   else if (t.hasAttribute('data-undo')) {
     var ids = WORK.said && WORK.said.undo; if (!ids || WORK.busy) return;
-    workAfter('reopen', ids).then(function() { if (WORK.said && WORK.said.ok) { WORK.said.text = 'Put back ' + workCount(ids.length, 'item') + '.'; WORK.said.undo = null; } workPaint(true); });
+    var back = WORK.said.undoAct || 'reopen';
+    workAfter(back, ids).then(function() { if (WORK.said && WORK.said.ok) { WORK.said.text = 'Put back ' + workCount(ids.length, back === 'unno' ? 'note' : 'item') + '.'; WORK.said.undo = null; } workPaint(true); });
   }
   else if (t.hasAttribute('data-older')) workLoad(true);
   else if (t.hasAttribute('data-retry')) { workPaint(true); workLoad(false); }
@@ -392,4 +461,4 @@ if (typeof document !== 'undefined') {
     if (!document.hidden && ACTIVE_SURFACE === 'work' && !WORK.picked.size && !WORK.confirm && !WORK.busy) workLoad(false);
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { workHtml, workBarHtml, workSentence, workAllowed, workRun, WORK, workWho };
+if (typeof module !== 'undefined' && module.exports) module.exports = { workDecideRows, workHtml, workBarHtml, workSentence, workAllowed, workRun, WORK, workWho };

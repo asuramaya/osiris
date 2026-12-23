@@ -104,3 +104,54 @@ def test_the_menu_count_is_for_the_pile_that_is_yours_and_hidden_at_zero() -> No
     src = (_STATIC / "work.js").read_text()
     body = src.split("function workBadge(body)", 1)[1].split("async function workBadgeTick", 1)[0]
     assert "x.key === 'yours'" in body and "el.hidden = !n" in body
+
+
+_DECIDE = """
+const props=[{ref:'proposal:r1',title:'A note about ramstein',type:'Decision',target:'ramstein',signal:'dominance',days_left:0},
+             {ref:'proposal:r2',title:'Another note',type:'Decision',target:'phanspeed',signal:'author_tiebreak',days_left:2}];
+const merges=[{id:687,score:.9,reasons:{signals:['github handle matches identity: ada']},a_id:'x',a_label:'ada',a_type:'Person',b_id:'y',b_label:'69973947+ada',b_type:'Person'}];
+W.items=w.workDecideRows(props,merges); W.pile='decide'; W.decideN=W.items.length;
+W.data={piles:[{key:'yours',name:'Needs you',count:3}],projects:[]};
+"""
+
+
+@needs_node
+def test_to_decide_is_first_in_the_row_hidden_at_zero_and_says_things_plainly() -> None:
+    page = _run(_DECIDE + "return w.workHtml(W, Date.now());")
+    assert page.index("To decide") < page.index("Needs you")
+    assert "File this note under ramstein?" in page and "Lapses today" in page and "2 days left" in page
+    assert "Most of what it mentions belongs to this project." in page and "dominance" not in page
+    assert "Its author works in this project." in page
+    assert "Are these two the same person?" in page and "ada and ada" in page  # the copied command keeps the raw names
+    assert "Copy merge command" in page and "Not the same" in page
+    none = _run(_DECIDE + "W.pile='yours'; W.decideN=0; return w.workHtml(W, Date.now());")
+    assert "To decide" not in none
+
+
+@needs_node
+def test_yes_and_no_go_by_ref_a_no_can_be_put_back_and_a_merge_is_only_ever_rejected() -> None:
+    got = _run(_DECIDE + """
+      const calls=[]; const post=async(u,b)=>{calls.push([u,b]);
+        if(u==='/proposals/judge') return {results:b.refs.map(r=>({ref:r,ok:true}))};
+        if(u==='/proposals/reopen') return {ok:true};
+        return {resolved:'rejected'}};
+      const no=await w.workRun('no',['p:proposal:r1','p:proposal:r2'],null,post);
+      const back=await w.workRun('unno',no.undo,null,post);
+      const same=await w.workRun('notsame',['m:687'],null,post);
+      return {calls,no,back,same};""")
+    urls = [c[0] for c in got["calls"]]
+    assert urls == ["/proposals/judge", "/proposals/reopen", "/proposals/reopen", "/merge-candidates/687/resolve"]
+    assert got["calls"][0][1] == {"decision": "reject", "refs": ["proposal:r1", "proposal:r2"]}
+    assert got["calls"][3][1] == {"decision": "rejected"}
+    assert got["no"]["undo"] == ["p:proposal:r1", "p:proposal:r2"] and got["no"]["undoAct"] == "unno"
+    assert got["same"]["ok"] is True
+    src = (_STATIC / "work.js").read_text()
+    assert "'accepted'" not in src and "decision: 'merge" not in src   # no merge write exists on this page
+
+
+@needs_node
+def test_a_note_the_server_returns_for_a_done_item_is_shown() -> None:
+    got = _run(_ITEMS + """
+      const said=await w.workRun('close',['a'],null,async()=>({done:['a'],failed:[],notes:{a:'Its owner was told.'}}));
+      W.said=said; return w.workHtml(W, Date.now());""")
+    assert "Item a: Its owner was told." in got

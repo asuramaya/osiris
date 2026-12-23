@@ -48,7 +48,6 @@ def test_pane_shell_builds_all_seven_sections_in_order() -> None:
              "settingsSectionShell('setup', 'Setting up this computer', 'box')",
              "settingsSectionShell('vault', 'Vault keys', 'key'",
              "settingsSectionShell('backups', 'Backups', 'offload')",
-             "settingsSectionShell('desk', 'Operator desk', 'desk')",
              "settingsSectionShell('appearance', 'Appearance', 'appearance')",
              "settingsSectionShell('advanced', 'Advanced', 'advanced')")
     at = [body.index(n) for n in names]
@@ -60,7 +59,7 @@ def test_pane_shell_loads_sections_independently_via_promise_all() -> None:
     assert "Promise.all([" in body
     for fn in ("renderSettingsSectionWaiting()", "renderSettingsSectionKey()",
                "renderSettingsSectionOffload()", "renderSettingsSectionAdvanced()",
-               "renderSettingsSectionDesk()", "renderSettingsSectionBox()"):
+               "renderSettingsSectionBox()"):
         assert fn in body
 
 
@@ -74,7 +73,7 @@ def test_deep_links_open_the_section_and_the_palette_uses_them() -> None:
     assert "function openSettings(section)" in _CONSOLE_JS
     assert "function settingsRevealSection(section)" in _CONSOLE_JS
     for label, section in (("At home…", "waiting"), ("Vault keys…", "vault"),
-                           ("Backups…", "backups"), ("Operator desk…", "desk"),
+                           ("Backups…", "backups"),
                            ("Repairs…", "advanced")):
         entry = _CONSOLE_JS.split("label: '" + label + "'", 1)[1].split("\n", 1)[0][:400]
         assert "openSettings('" + section + "')" in entry, label
@@ -137,55 +136,13 @@ def test_section_registry_embeds_the_shared_settings_renderer() -> None:
     assert "renderSettingsInto('settings-sec-registry')" in body
 
 
-# --- section 4: OPERATOR DESK -----------------------------------------------------------
+# --- the operator desk left Settings: its filing suggestions and duplicates are on the Work page
+# (tests/test_work_page.py); its mail part is on the Messages page.
 
-def test_section_desk_reads_both_the_desk_json_door_and_merge_candidates() -> None:
-    body = _CONSOLE_JS.split("async function renderSettingsSectionDesk() {", 1)[1][:1200]
-    assert "fetch('/operator/desk')" in body
-    assert "fetch('/merge-candidates')" in body
-    assert "renderMergeCandidatesHtml(merges)" in body
-
-
-def test_desk_card_settles_in_place_and_folds_earlier_ids_into_the_ack() -> None:
-    body = _CONSOLE_JS.split("function deskCardHtml(c, band) {", 1)[1][:1200]
-    assert "c.thread_folded.count" in body
-    assert "data-folded=" in body
-    assert "onclick=\"ackDeskCard(this)\"" in body
-
-
-def test_decision_cards_get_a_reply_box_other_bands_do_not() -> None:
-    body = _CONSOLE_JS.split("function deskCardHtml(c, band) {", 1)[1][:1200]
-    assert "band === 'decision'" in body
-    assert "replyDeskCard(" in body
-
-
-def test_ack_desk_card_posts_the_lead_id_plus_every_folded_id() -> None:
-    body = _CONSOLE_JS.split("async function ackDeskCard(btn) {", 1)[1][:400]
-    assert "'/desk/settle'" in body
-    assert "[id].concat(folded ? JSON.parse(folded) : [])" in body
-
-
-def test_reply_desk_card_posts_to_the_operator_reply_door() -> None:
-    body = _CONSOLE_JS.split("async function replyDeskCard(id) {", 1)[1][:350]
-    assert "'/operator/desk/reply'" in body
-    assert "id: id, body: body" in body
-
-
-def test_merge_candidates_show_a_copy_line_never_auto_execute() -> None:
-    # constitution #1: identity merges are review-gated, always -- this sub-band must
-    # never wire a click directly to a merge write, only to REJECT and to a copy line
-    # the operator pastes themselves.
-    body = _CONSOLE_JS.split("function renderMergeCandidatesHtml(list) {", 1)[1][:1100]
-    assert "Merging is a deliberate step you run yourself" in body
-    assert "copyMergeLine(this)" in body
-    assert "rejectMergeCandidate(this)" in body
-    assert "'/merge-candidates/" not in body
-
-
-def test_reject_merge_candidate_uses_the_existing_resolve_route() -> None:
-    body = _CONSOLE_JS.split("async function rejectMergeCandidate(btn) {", 1)[1][:300]
-    assert "'/merge-candidates/' + id + '/resolve'" in body
-    assert "decision: 'rejected'" in body
+def test_the_operator_desk_is_no_longer_a_settings_section() -> None:
+    body = _CONSOLE_JS.split("async function renderSettingsPane(section) {", 1)[1][:2400]
+    assert "'Operator desk'" not in body and "renderSettingsSectionDesk" not in _CONSOLE_JS
+    assert "label: 'To decide…'" in _CONSOLE_JS and "switchSurface('work')" in _CONSOLE_JS
 
 
 # --- section 5: THE FIRST-RUN STEPPER ---------------------------------------------------
@@ -308,7 +265,6 @@ def test_phone_widths_close_both_rails_and_float_them_over_the_stage() -> None:
 def test_timestamps_are_shown_to_a_person_not_as_raw_iso() -> None:
     assert "function fmtWhen(iso)" in _CONSOLE_JS
     assert "esc(fmtWhen(status.as_of))" in _CONSOLE_JS
-    assert "esc(fmtWhen(c.when))" in _CONSOLE_JS
 
 
 # --- the advanced doors stay out of the setup path; no inline prose on the panels ----------
@@ -363,18 +319,6 @@ def test_registry_tables_scroll_inside_their_own_box_when_wider_than_the_pane() 
     body = _CONSOLE_JS.split("function renderSettingsPanelHtml(items) {", 1)[1][:2600]
     assert ('<div class="ee-form-scroll"><table class="ee-table ee-form">'
             '<thead><tr><th>Setting') in body
-
-
-def test_merge_candidates_and_desk_prose_are_captions_and_one_line_cards() -> None:
-    merge = _CONSOLE_JS.split("function renderMergeCandidatesHtml(list) {", 1)[1][:2200]
-    assert "Records that may be the same thing." in merge
-    assert "Merging is a deliberate step you run yourself" in merge  # kept, as the tooltip
-    assert "These records may describe the same thing." not in _CONSOLE_JS
-    card = _CONSOLE_JS.split("function deskCardHtml(c, band) {", 1)[1][:1500]
-    assert 'class="desk-body" title="' in card and "classList.toggle(" in card
-    css = (Path(__file__).parent.parent / "src" / "ui" / "static" / "osiris.css").read_text()
-    assert ".desk-body { white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" in css
-    assert ".desk-body.open { white-space: pre-wrap; overflow: visible; }" in css
 
 
 def test_backups_show_a_thinning_line_from_the_restore_points() -> None:
