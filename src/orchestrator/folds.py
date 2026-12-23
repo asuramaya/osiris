@@ -94,9 +94,9 @@ async def living_heads(pool: asyncpg.Pool, agent_ids: list[str]) -> dict[str, st
 
     EXACT BY FALLBACK, NOT BY APPROXIMATION: any base this cannot prove it resolves identically
     (a fork at any hop, an ambiguous or looping merge chain, a label LIKE would treat as a
-    pattern, a walk that runs out of the 64-edge budget) is handed to the real `living_head`. The
+    pattern) is handed to the real `living_head`. The
     walk below mirrors `_lineage_head_walk` / `lineage_head` / `canonical_agent` step for step
-    (seen set, hop budget, 10-hop merge loops, husk and merged tails); tests/test_folds_bulk.py
+    (seen set, 10-hop merge loops, husk and merged tails); tests/test_folds_bulk.py
     holds it equal to the real function over forks, husks, merges, cycles and mounts."""
     from src.orchestrator.agents import _generation
 
@@ -156,22 +156,18 @@ async def living_heads(pool: asyncpg.Pool, agent_ids: list[str]) -> dict[str, st
 
     def walk(start: str) -> tuple[bool, str | None]:
         """The no-fork walk: (True, head) with head None for "nothing valid", or (False, None)
-        when this lineage needs the real walk (a fork, or the hop budget is in play)."""
+        when this lineage needs the real walk (a fork)."""
         seen = {start}
-        budget = 64
         path: list[str] = [start]
         cur = start
         while True:
-            cands = [c for c in sorted(succ.get(cur, ())) if c not in seen] if budget > 0 else []
+            cands = [c for c in sorted(succ.get(cur, ())) if c not in seen]
             if len(cands) >= 2:
                 return False, None
             if not cands:
                 break
             nxt = cands[0]
             seen.add(nxt)
-            budget -= 1
-            if budget <= 0:
-                return False, None  # leave the budget edge to the real walk
             path.append(nxt)
             cur = nxt
         for name in reversed(path):  # deepest valid node wins, falling back toward the base

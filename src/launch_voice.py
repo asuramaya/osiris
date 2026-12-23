@@ -88,6 +88,11 @@ def resumed(verb: str, handle: str, sid: str) -> str:
     return f"osiris {verb}: {handle} resumed (session {sid[:8]})."
 
 
+def not_seated(verb: str, handle: str) -> str:
+    return (f"osiris {verb}: {handle} is running, but its seat is not confirmed yet. "
+            f"If it does not check in, Home will say so.")
+
+
 def nothing_to_resume(handle: str) -> str:
     return (f"osiris resume: {handle} has nothing to resume. "
             f"Start a new session instead: osiris launch {handle}")

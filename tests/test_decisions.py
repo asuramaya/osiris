@@ -8,6 +8,7 @@ commit, graded DERIVED), so "why is it this way?" becomes a query. The harder li
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 from src.actions.core import Actions
 from src.ingest.decisions import extract_decisions, mine_decisions
@@ -76,6 +77,41 @@ async def test_mine_decisions_links_and_dedups(actions: Actions) -> None:
     assert again["decisions"] == 3
     assert await p.fetchval("SELECT count(*) FROM objects WHERE type='Decision'") == 3
     assert await p.fetchval("SELECT count(*) FROM links WHERE type='decided_in'") == 3
+
+
+async def test_the_decision_log_dates_every_decision_and_asks_few_questions(
+    actions: Actions,
+) -> None:
+    """Live: 8,739 of 10,384 decisions had no commit to date them, so they showed no date and led
+    the log in no order; and the page asked one query per decision per column, 24,000 in all."""
+    from src.orchestrator.capture import record_decision
+
+    await _commit(actions, "commit:old", "We chose to event-source merges.",
+                  "2026-01-02T00:00:00+00:00")
+    await mine_decisions(actions)
+    for i in range(30):
+        await record_decision(actions, f"a decision with no commit, number {i} of {i * 7919}")
+    await seed_default_compositions(actions.pool)
+
+    asked: list[str] = []
+    async with actions.pool.acquire() as conn:
+        conn.add_query_logger(lambda q: asked.append(q.query))
+        res = await run_composition(_OneConnection(conn), "decision-log")  # type: ignore[arg-type]
+    log = next(iter(res["items"].values()))
+    whens = [r["when"] for r in log]
+    assert len(log) >= 25 and all(whens) and whens == sorted(whens, reverse=True)
+    assert log[-1]["in"] == "commit:old"  # the commit's own date still wins where there is one
+    assert len(asked) < 20, f"{len(asked)} queries for {len(log)} rows"
+
+
+class _OneConnection:
+    """A pool of the one connection being listened to."""
+
+    def __init__(self, conn: Any) -> None:
+        self._conn = conn
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
 
 
 async def test_decision_log_is_a_sections_op_tree(actions: Actions) -> None:

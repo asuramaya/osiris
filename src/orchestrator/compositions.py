@@ -485,10 +485,10 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
         "  WHERE a.name IN (" + _FTS_FIELDS + ") "
         "    AND to_tsvector('english', a.value #>> '{}') @@ tq.v "
         "  ORDER BY o.id, rank DESC), "
-        "top AS (SELECT * FROM cand ORDER BY rank DESC LIMIT $2) "
+        "top AS (SELECT * FROM cand ORDER BY rank DESC, id LIMIT $2) "
         "SELECT top.*, ts_headline('english', top.text, tq.v, "
         "         'MaxWords=20, MinWords=8, MaxFragments=1') AS snippet "
-        "FROM top, tq ORDER BY top.rank DESC")
+        "FROM top, tq ORDER BY top.rank DESC, top.id")
     rows = await pool.fetch(_SQL, q, limit)
     lap("fts")
     relaxed = fuzzy = typo_timed_out = False
@@ -720,13 +720,14 @@ _RELAX_SQL = (
     "  GROUP BY p.aid, p.oid, p.type, p.canonical, p.field, p.source_id, "
     "   p.evidence_class, p.observed_at, p.gw), "
     "cand AS (SELECT DISTINCT ON (oid) * FROM scored ORDER BY oid, rank DESC), "
-    "top AS (SELECT * FROM cand ORDER BY rank DESC LIMIT $3) "
+    "top AS (SELECT * FROM cand ORDER BY rank DESC, oid LIMIT $3) "
     # the text is read only for the rows that survive, to headline them
     "SELECT top.oid AS id, top.type, top.canonical, top.field, a.value #>> '{}' AS text, "
     "  top.source_id, top.evidence_class, top.observed_at, top.rank, "
     "  ts_headline('english', a.value #>> '{}', websearch_to_tsquery('english', $2), "
     "   'MaxWords=20, MinWords=8, MaxFragments=1') AS snippet "
-    "FROM top JOIN current_assertions a ON a.id = top.aid ORDER BY top.rank DESC")
+    "FROM top JOIN current_assertions a ON a.id = top.aid ORDER BY top.rank DESC, "
+    "top.oid")
 
 
 # THE TYPO ROUTE'S TIME BUDGET: the spelling-tolerant leg scans every searchable row with
@@ -764,8 +765,8 @@ _TRGM_SQL = (
     "  WHERE a.name IN (" + _FTS_FIELDS + ") "
     "    AND (SELECT min(word_similarity(words.w, a.value #>> '{}')) FROM words) > 0.4 "
     "  ORDER BY o.id, rank DESC), "
-    "top AS (SELECT * FROM cand ORDER BY rank DESC LIMIT $2) "
-    "SELECT top.*, left(top.text, 160) AS snippet FROM top ORDER BY top.rank DESC")
+    "top AS (SELECT * FROM cand ORDER BY rank DESC, id LIMIT $2) "
+    "SELECT top.*, left(top.text, 160) AS snippet FROM top ORDER BY top.rank DESC, top.id")
 
 
 async def _semantic_hits(pool: asyncpg.Pool, q: str, limit: int) -> list[dict[str, Any]]:
@@ -6131,8 +6132,9 @@ async def _eval(pool: asyncpg.Pool, node: dict[str, Any], subject: uuid.UUID | N
         props = node.get("properties", []) or []
         transform = _TRANSFORMS.get(node.get("transform", "identity"), _TRANSFORMS["identity"])
         vals: list[str] = []
+        props_by_id = await _props_batch(pool, base.objects)
         for oid in base.objects:
-            facts = await _props(pool, oid)
+            facts = props_by_id[oid]
             for p in props:
                 v = facts.get(p)
                 if v is None:
@@ -6443,6 +6445,13 @@ async def _table(
                            if isinstance(data, list) else {})
     rows: list[dict[str, Any]] = []
     props_by_id = await _props_batch(pool, objects)
+    rolled = {id(c): await _rollup_many(pool, objects, c["rollup"])
+              for c in columns if "property" not in c and "rollup" in c}
+    # `"else": "created_at"`: a rollup that finds nothing shows when the object was recorded.
+    born: dict[uuid.UUID, str] = {}
+    if objects and any(c.get("else") == "created_at" for c in columns):
+        born = {r["id"]: r["created_at"].astimezone(UTC).isoformat() for r in await pool.fetch(
+            "SELECT id, created_at FROM objects WHERE id = ANY($1::uuid[])", objects)}
     for oid in objects:
         facts = props_by_id.get(oid, {})
         if oid in obj_cols:
@@ -6453,7 +6462,9 @@ async def _table(
             if "property" in col:
                 row[name] = _col_value(oid, facts, str(col["property"]))
             elif "rollup" in col:
-                row[name] = await _rollup(pool, oid, col["rollup"])
+                row[name] = rolled[id(col)].get(oid)
+                if row[name] is None and col.get("else") == "created_at":
+                    row[name] = born.get(oid)
             elif "function" in col:
                 fn_spec = col["function"]
                 key = (str(fn_spec.get("name")) + "|"
@@ -6507,44 +6518,61 @@ async def _table(
 _OBJ_COLS = frozenset({"canonical", "type", "status"})
 
 
-async def _rollup(pool: asyncpg.Pool, oid: uuid.UUID, spec: dict[str, Any]) -> Any:
-    """A single rollup over one object's links: count / max / min / sum / avg of a property on
+async def _rollup_many(
+    pool: asyncpg.Pool, oids: list[uuid.UUID], spec: dict[str, Any],
+) -> dict[uuid.UUID, Any]:
+    """One rollup column for a whole table: count / max / min / sum / avg of a property on
     the objects reached by `link_type` in `direction`, optionally filtered to `object_type`.
     `of:"first"` is Notion's SHOW-ORIGINAL, for a single relation, plucks the one related
     object's value (a property OR an object column like `canonical`); the enabler for showing
-    a linked commit's hash/date without abusing max()."""
-    direction = spec.get("direction", "both")
-    ltype = spec.get("link_type")
-    if direction == "in":
-        clause, rel = "l.to_id = $1", "l.from_id"
-    elif direction == "out":
-        clause, rel = "l.from_id = $1", "l.to_id"
-    else:
-        clause = "(l.from_id = $1 OR l.to_id = $1)"
-        rel = "CASE WHEN l.from_id = $1 THEN l.to_id ELSE l.from_id END"
-    rids = [r["rid"] for r in await pool.fetch(
-        f"SELECT {rel} AS rid FROM links l WHERE {clause} AND ($2::text IS NULL OR l.type=$2)",
-        oid, ltype)]
-    otype = spec.get("object_type")
-    if otype and rids:
-        rids = [r["id"] for r in await pool.fetch(
-            "SELECT id FROM objects WHERE id = ANY($1::uuid[]) AND type=$2", rids, otype)]
-    of = spec.get("of", "count")
+    a linked commit's hash/date without abusing max(). An object with nothing to roll up is
+    absent (its cell is None), except for a count, which is 0.
+
+    Three queries for the column, however many rows: asked per row, the decision log's two
+    columns were 24,000 queries and 19 s."""
+    direction, of = spec.get("direction", "both"), spec.get("of", "count")
+    out_leg = "SELECT l.from_id AS oid, l.to_id AS rid, l.id AS lid FROM links l " \
+              "WHERE l.from_id = ANY($1::uuid[]) AND ($2::text IS NULL OR l.type=$2)"
+    in_leg = "SELECT l.to_id AS oid, l.from_id AS rid, l.id AS lid FROM links l " \
+             "WHERE l.to_id = ANY($1::uuid[]) AND ($2::text IS NULL OR l.type=$2)"
+    legs = {"in": in_leg, "out": out_leg}.get(
+        str(direction), f"{out_leg} UNION ALL {in_leg} AND l.from_id <> l.to_id")
+    reached: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for r in await pool.fetch(f"SELECT oid, rid FROM ({legs}) x ORDER BY lid",
+                              oids, spec.get("link_type")):
+        reached.setdefault(r["oid"], []).append(r["rid"])
+    if spec.get("object_type"):
+        every = list({rid for rids in reached.values() for rid in rids})
+        kept = {r["id"] for r in await pool.fetch(
+            "SELECT id FROM objects WHERE id = ANY($1::uuid[]) AND type=$2",
+            every, spec["object_type"])}
+        reached = {o: [rid for rid in dict.fromkeys(rids) if rid in kept]
+                   for o, rids in reached.items()}
     if of == "count":
-        return len(rids)
-    prop = spec.get("property")
-    if not rids or not prop:
-        return None
-    if str(prop) in _OBJ_COLS:            # an object column (canonical/type/status), whitelisted
-        values = [r["v"] for r in await pool.fetch(
-            f"SELECT {prop} AS v FROM objects WHERE id = ANY($1::uuid[]) ORDER BY {prop}",
-            rids) if r["v"] is not None]
-    else:
-        values = [r["v"] for r in await pool.fetch(
-            "SELECT value #>> '{}' AS v FROM winning_props($1::uuid[]) WHERE name=$2",
-            rids, str(prop)) if r["v"] is not None]
-    if not values:
-        return None
+        return {o: len(reached.get(o, ())) for o in oids}
+    prop = str(spec.get("property") or "")
+    if not prop or not reached:
+        return {}
+    every = list({rid for rids in reached.values() for rid in rids})
+    is_column = prop in _OBJ_COLS         # an object column (canonical/type/status), whitelisted
+    found = await pool.fetch(
+        f"SELECT id AS rid, {prop} AS v FROM objects WHERE id = ANY($1::uuid[]) ORDER BY {prop}",
+        every) if is_column else await pool.fetch(
+        "SELECT object_id AS rid, value #>> '{}' AS v FROM winning_props($1::uuid[]) "
+        "WHERE name=$2", every, prop)
+    value = {r["rid"]: r["v"] for r in found if r["v"] is not None}
+    rank = {rid: i for i, rid in enumerate(value)} if is_column else {}
+    out: dict[uuid.UUID, Any] = {}
+    for o, rids in reached.items():
+        hit = [rid for rid in dict.fromkeys(rids) if rid in value]
+        if is_column:
+            hit.sort(key=rank.__getitem__)
+        if hit:
+            out[o] = _rolled_up(str(of), [value[rid] for rid in hit])
+    return out
+
+
+def _rolled_up(of: str, values: list[Any]) -> Any:
     if of == "first":                     # show-original: the single related object's value
         return values[0]
     if of == "max":
@@ -6567,8 +6595,9 @@ async def _group_by(
     (which keeps each bucket as its own renderable sub-result). Each bucket keeps (object id,
     its already-fetched facts) so neither caller re-queries the same properties twice."""
     groups: dict[tuple[str | None, ...], list[tuple[uuid.UUID, dict[str, str]]]] = {}
+    props_by_id = await _props_batch(pool, objects)
     for oid in objects:
-        facts = await _props(pool, oid)
+        facts = props_by_id[oid]
         key = tuple(facts.get(g) for g in group_by)
         groups.setdefault(key, []).append((oid, facts))
     return groups
@@ -6625,7 +6654,7 @@ async def _order(
             else:                               # an aggregate group dimension
                 v = r.get("group", {}).get(by)
             n = _num(v)
-            return (n if n is not None else 0.0, str(v))
+            return (n if n is not None else 0.0, "" if v is None else str(v))
         return Result("rows", rows=sorted(base.rows, key=rkey, reverse=rev))
     if base.kind == "values":
         def vkey(v: str) -> tuple[float, str]:
@@ -6645,8 +6674,9 @@ async def _order(
         return Result("objects", objects=[r["id"] for r in rows])
     # objects: order by a property (numeric if possible, else lexical)
     keyed: list[tuple[float, str, uuid.UUID]] = []
+    facts = await _props_batch(pool, base.objects) if by else {}
     for oid in base.objects:
-        raw = (await _props(pool, oid)).get(by) if by else None
+        raw = facts.get(oid, {}).get(by) if by else None
         n = _num(raw)
         keyed.append((n if n is not None else float("inf"), str(raw or ""), oid))
     keyed.sort(key=lambda t: (t[0], t[1]), reverse=rev)
@@ -7091,7 +7121,10 @@ DECISION_LOG: dict[str, Any] = {
                                     "property": "canonical"}},
                                {"name": "when", "rollup": {"direction": "out",
                                     "link_type": "decided_in", "of": "first",
-                                    "property": "authored_date"}},
+                                    "property": "authored_date"},
+                                # most decisions are recorded directly, with no commit to
+                                # date them: undated, they led the log in no order at all
+                                "else": "created_at"},
                            ]}}},
     ],
 }

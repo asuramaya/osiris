@@ -2063,6 +2063,8 @@ async def _cmd_launch_harness(
     if out.get("can_receive"):
         await _hold_until_claimed(None)
         print(voice.started_new(handle, window))
+        if out.get("spawned_id") and not out.get("seated"):
+            print(voice.not_seated("launch", handle), file=sys.stderr)
         return 0
 
     spawned_id = out.get("spawned_id")
@@ -2088,6 +2090,8 @@ async def _cmd_launch_harness(
         return 0
     await _hold_until_claimed(alive_row)
     print(voice.started_new(handle, window))
+    if out.get("spawned_id") and not out.get("seated"):
+        print(voice.not_seated("launch", handle), file=sys.stderr)
     if verbose and alive_row.get("sessionId"):
         print(f"  session {alive_row.get('sessionId')}")
     return 0
@@ -2374,13 +2378,20 @@ async def _cmd_resume_harness(
             handle, model=model, pool=pool, wake_default=wake_default,
             spawn=launch_spawn or _spawn_claude_bg, agents_json=agents_json, message=brief,
             verbose=verbose, fresh=True)
+    from src.actions.core import Actions
+    from src.orchestrator.trigger import seat_resumed
+
     cleared = await clear_stale_record(resumed_session_id[:8])
     spawn_started = time.time()
+    project = facts.get("house")
+    seat = {"holder": str(holder), "seat_id": facts["seat_id"], "cwd": spawn_cwd,
+            "project": project, "actor": "operator"}
+    seated = await seat_resumed(Actions(pool), resumed_session_id, **seat)
     try:
-        await resume_spawn(spawn_cwd, prompt=_DM_RESUME_PROMPT,
-                           resume_session=resumed_session_id, name=name,
-                           model=resolved_model,
-                           allowed_tools=st.osiris_wake_allowed_tools or None)
+        resumed_id = await resume_spawn(
+            spawn_cwd, prompt=_DM_RESUME_PROMPT, resume_session=resumed_session_id,
+            name=name, model=resolved_model,
+            allowed_tools=st.osiris_wake_allowed_tools or None)
     except OSError as exc:
         if voice.is_untrusted(exc):
             print(voice.untrusted_line(verb, spawn_cwd, exc), file=sys.stderr)
@@ -2389,13 +2400,15 @@ async def _cmd_resume_harness(
             if verbose:
                 print(f"  why: {exc}", file=sys.stderr)
         return 1
+    if resumed_id and resumed_id != resumed_session_id[:8]:
+        seated = await seat_resumed(Actions(pool), resumed_id, **seat)
     # WHAT THE HARNESS ACTUALLY STARTED: a stopped record still on file makes
     # `--bg --resume` start a COPY under a new id. Read the body back and say so, and
     # adopt the copy as the seat's own continuation before its first act mints an
     # unattributed session.
     adoption = await _adopt_resumed_body(
         pool, agents_json=agents_json, office=spawn_cwd, requested_sid=resumed_session_id,
-        holder=str(holder), project=facts.get("house"), started_after=spawn_started)
+        holder=str(holder), project=project, started_after=spawn_started)
     if verbose and adoption.get("copied"):
         print(f"  note: the harness started a copy (session "
               f"{str(adoption['session_id'])[:8]}) instead of continuing "
@@ -2405,6 +2418,8 @@ async def _cmd_resume_harness(
         print(f"  note: cleared a stale stopped record for {resumed_session_id[:8]} "
               "before spawning.", file=sys.stderr)
     print(voice.resumed(verb, handle, resumed_session_id))
+    if not seated:
+        print(voice.not_seated(verb, handle), file=sys.stderr)
     if not adoption.get("copied") and adoption.get("session_id") is None:
         print("  not in claude agents yet; check `osiris fleet` in a few seconds.")
     if verbose:
@@ -3230,9 +3245,18 @@ async def _ack_mail(
         print(f"osiris inbox: the ack failed ({why})", file=sys.stderr)
         return 1
     settled = result.get("settled") or []
-    print(f"osiris inbox: acked {len(settled)} message(s): "
-          + ", ".join(str(i) for i in settled))
-    return 0
+    print(f"osiris inbox: acked {len(settled)} message(s)"
+          + (": " + ", ".join(str(i) for i in settled) if settled else ""))
+    skipped = result.get("skipped") or {}
+    if skipped:
+        by_reason: dict[str, list[str]] = {}
+        for msg_id, why in skipped.items():
+            by_reason.setdefault(str(why), []).append(str(msg_id))
+        print(f"osiris inbox: {len(skipped)} message(s) NOT acked:", file=sys.stderr)
+        for why, not_acked in by_reason.items():
+            print(f"  {', '.join(not_acked)}: {why}", file=sys.stderr)
+    # settling something already settled is no failure; leaving named mail unsettled is
+    return 1 if any("already settled" not in str(w) for w in skipped.values()) else 0
 
 
 async def cmd_inbox(*, project: str | None, session: str | None = None,

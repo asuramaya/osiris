@@ -35,6 +35,8 @@ from typing import Any
 
 import asyncpg
 
+from src.orchestrator.mcp_approval import claude_home
+
 _SENTINEL_NAME = ".osiris-lineage"
 
 
@@ -49,9 +51,10 @@ def encode_claude_project_slug(cwd: str) -> str:
 
 def claude_memory_dir(cwd: str, *, home: Path | None = None) -> Path:
     """Where Claude Code's own harness-native auto-memory system stores this cwd's
-    MEMORY.md + topic files. `home` is injectable only for tests; real callers always
-    use the actual home directory."""
-    home = home if home is not None else Path.home()
+    MEMORY.md + topic files. `home` is injectable for tests; real callers use the actual
+    home directory, unless `OSIRIS_CLAUDE_HOME` points elsewhere, as it does in every test:
+    without that, each test that mounted left a folder among the real sessions' own."""
+    home = home if home is not None else claude_home()
     return home / ".claude" / "projects" / encode_claude_project_slug(cwd) / "memory"
 
 

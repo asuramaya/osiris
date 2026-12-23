@@ -4,6 +4,7 @@ long query). The old statement is kept here, frozen, so the two can be run again
 rows and shown to rank them the same way."""
 from __future__ import annotations
 
+from itertools import pairwise
 from typing import Any
 
 from src.actions.core import Actions
@@ -72,11 +73,15 @@ async def test_the_pairs_form_ranks_exactly_as_the_form_it_replaced(actions: Act
         old = await _run(actions, _OLD_RELAX_SQL, q)
         new = await _run(actions, _RELAX_SQL, q)
         assert old, q
-        assert [str(r["id"]) for r in new] == [str(r["id"]) for r in old]
-        assert [r["field"] for r in new] == [r["field"] for r in old]
-        for a, b in zip(old, new, strict=True):
-            assert abs(float(a["rank"]) - float(b["rank"])) < 1e-3
-            assert a["snippet"] == b["snippet"]
+        # rows of equal rank have no order to agree on: each query reads its own clock, so a
+        # tie can fall either way. Same rows, same ranks, and never out of the old order.
+        was, now = {r["id"]: r for r in old}, {r["id"]: r for r in new}
+        assert was.keys() == now.keys()
+        for i, a in was.items():
+            assert abs(float(a["rank"]) - float(now[i]["rank"])) < 1e-3
+            assert (a["field"], a["snippet"]) == (now[i]["field"], now[i]["snippet"])
+        by_old_rank = [float(was[r["id"]]["rank"]) for r in new]
+        assert all(x > y - 1e-3 for x, y in pairwise(by_old_rank))
 
 
 async def test_the_pairs_form_never_returns_an_unranked_row(actions: Actions) -> None:

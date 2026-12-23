@@ -995,6 +995,9 @@ async def test_seat_bearings_carries_the_binding(actions: Actions) -> None:
     assert out["seat_binding"]["seat_id"] == seat["seat_id"]
     assert out["seat_binding"]["handle"] == "Nefer"
     assert out["seat_binding"]["house"] == "osiris"
+    # ...and is never told it is anonymous with its own seat standing empty
+    assert out["seat"] == "Nefer I"
+    assert "vacant_seats" not in out and "note" not in out
 
     # an unbound mind sees no phantom binding
     await _seated_agent(actions, "agent:mmmm0002", "/jobs/mmmm0002")

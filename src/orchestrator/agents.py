@@ -1810,7 +1810,7 @@ async def _succeeded_by_candidates(pool: asyncpg.Pool, canonical: str) -> list[s
 
 
 async def _lineage_head_walk(
-    pool: asyncpg.Pool, canonical: str, *, seen: set[str], budget: list[int],
+    pool: asyncpg.Pool, canonical: str, *, seen: set[str],
 ) -> tuple[str | None, bool, int]:
     """Returns `(head, live, depth)` for the best branch reachable from `canonical`.
     `head` is the last node on that branch judged active and not false_mint (the same two
@@ -1827,10 +1827,9 @@ async def _lineage_head_walk(
     specific-generation caller has its own exact counterpart). `depth` is real hops travelled
     along the winning branch since this call (0 when a real head sits right here), the
     tenure signal, a longer-continuing branch over a shorter one, compared only among
-    branches that both found a real head. `budget[0]` is a shared, mutable total-hop
-    ceiling across the whole fork exploration (never per-branch), decremented once per
-    edge taken anywhere in the recursion, so a wide fork can never cost more than an old
-    single-path walk's own 64-hop bound already allowed.
+    branches that both found a real head. `seen` is shared across the whole exploration, so
+    every generation is visited at most once and the walk always ends. There is no step limit:
+    a 64-step one made a launch continue a 133-generation line from its 117th.
 
     Liveness only decides a genuine fork, never an ordinary hop (caught live building
     this: an invariant test broke on the first draft, which let a live-but-unsucceeded
@@ -1844,52 +1843,55 @@ async def _lineage_head_walk(
     against the candidate branches."""
     from src.orchestrator.mounts import agent_liveness_exact
 
-    row = await pool.fetchrow(
-        "SELECT o.status='active' AS active, "
-        " (SELECT ca.value #>> '{}' FROM current_assertions ca WHERE ca.object_id=o.id "
-        "   AND ca.name='false_mint' ORDER BY ca.confidence DESC, ca.observed_at DESC, ca.id DESC "
-        "   LIMIT 1) = 'true' AS false_mint "
-        "FROM objects o WHERE o.canonical=$1 AND o.type='Agent'", canonical)
-    self_head = canonical if (row and row["active"] and not row["false_mint"]) else None
-
-    candidates: list[str] = []
-    if budget[0] > 0:
+    # Walked as a loop, not one call per hop: a line grows for as long as its seat is used.
+    # `behind` is the unforked stretch already covered, each node with its own validity.
+    behind: list[str | None] = []
+    while True:
+        row = await pool.fetchrow(
+            "SELECT o.status='active' AS active, "
+            " (SELECT ca.value #>> '{}' FROM current_assertions ca WHERE ca.object_id=o.id "
+            "   AND ca.name='false_mint' ORDER BY ca.confidence DESC, ca.observed_at DESC, "
+            "   ca.id DESC LIMIT 1) = 'true' AS false_mint "
+            "FROM objects o WHERE o.canonical=$1 AND o.type='Agent'", canonical)
+        self_head = canonical if (row and row["active"] and not row["false_mint"]) else None
         candidates = [c for c in await _succeeded_by_candidates(pool, canonical)
-                     if c not in seen]
+                      if c not in seen]
+        if len(candidates) != 1:
+            break
+        # NOT a fork: advance unconditionally, self_head is irrelevant to a choice that was
+        # never there to make.
+        behind.append(self_head)
+        canonical = candidates[0]
+        seen.add(canonical)
 
-    if not candidates:
-        if self_head is None:
-            return None, False, 0
-        live = (await agent_liveness_exact(pool, self_head)).get("live", False)
-        return self_head, live, 0
+    head: str | None = self_head
+    live, depth = False, 0
+    if candidates:
+        head, live, depth = await _lineage_fork(pool, self_head, candidates, seen=seen)
+    if head is not None:
+        if not candidates:
+            live = (await agent_liveness_exact(pool, head)).get("live", False)
+        return head, live, depth + len(behind)
+    # nothing valid at or past the end of the stretch: the last valid node behind it stands
+    for hops in range(len(behind) - 1, -1, -1):
+        if (node := behind[hops]) is not None:
+            return node, (await agent_liveness_exact(pool, node)).get("live", False), hops
+    return None, False, 0
 
-    if len(candidates) == 1:
-        # NOT a fork: the old algorithm's own unconditional advance, self_head is
-        # irrelevant to a choice that was never there to make.
-        nxt = candidates[0]
-        seen.add(nxt)
-        budget[0] -= 1
-        head, live, depth = await _lineage_head_walk(pool, nxt, seen=seen, budget=budget)
-        if head is not None:
-            return head, live, depth + 1
-        # the rest of the chain dead-ends with nothing valid at all, exactly the old
-        # loop's own `if not nxt or nxt in seen: return head` shape, falling back to
-        # whatever this hop's own self_head was (possibly still None, propagating on).
-        if self_head is None:
-            return None, False, 0
-        live = (await agent_liveness_exact(pool, self_head)).get("live", False)
-        return self_head, live, 0
 
-    # a genuine fork (2+ distinct candidates): explore every branch, then self_head joins.
+async def _lineage_fork(
+    pool: asyncpg.Pool, self_head: str | None, candidates: list[str], *, seen: set[str],
+) -> tuple[str | None, bool, int]:
+    """Two or more successors were declared for one generation: explore each, and let the
+    generation itself join the contest."""
+    from src.orchestrator.mounts import agent_liveness_exact
+
     branches: list[tuple[str, bool, int]] = []
     for nxt in candidates:
         seen.add(nxt)
-        budget[0] -= 1
-        head, live, depth = await _lineage_head_walk(pool, nxt, seen=seen, budget=budget)
+        head, live, depth = await _lineage_head_walk(pool, nxt, seen=seen)
         if head is not None:                # a fully-dead branch never enters the contest
             branches.append((head, live, depth + 1))
-        if budget[0] <= 0:
-            break
     if self_head is not None:
         self_live = (await agent_liveness_exact(pool, self_head)).get("live", False)
         branches.append((self_head, self_live, 0))
@@ -1946,8 +1948,7 @@ async def lineage_head(pool: asyncpg.Pool, canonical: str) -> str:
     candidate at that same fork led on to today's live head. Live specimen: three
     different generations of the same lineage all independently walked to the same
     six-way fork and stalled there instead of reaching the live head. Now
-    `_lineage_head_walk` explores every distinct candidate at a fork (bounded by a shared
-    64-edge budget across the whole exploration, matching the old per-path bound exactly)
+    `_lineage_head_walk` explores every distinct candidate at a fork
     and the branch reaching a currently-live head wins, tie-broken by which branch
     travelled further (tenure), tie-broken again by the old rank order. A node with 0 or 1
     candidates at every hop, the overwhelmingly common case, walks node-for-node
@@ -1962,7 +1963,7 @@ async def lineage_head(pool: asyncpg.Pool, canonical: str) -> str:
         cur = str(winner)
     canonical = cur
     head, _live, _depth = await _lineage_head_walk(
-        pool, canonical, seen={canonical}, budget=[64])
+        pool, canonical, seen={canonical})
     return head if head is not None else canonical
 
 
@@ -2413,11 +2414,9 @@ async def _report_half_healed_phantom(
     owner/status were all identical every 15 minutes for the live specimen this was
     measured from (1,119 identical rows on one Thread). Only a genuinely new sighting (no
     Thread canon exists yet) calls open_thread at all now; every repeat sweep of an
-    already-open or already-resolved Thread annotates instead, same no-write outcome,
-    still records "still present"."""
-    logger.warning(
-        "half-healed phantom detected: %s (ancestor %s's succeeded_by never restored)",
-        phantom, grandancestor)
+    already-open Thread writes nothing, and an already-resolved one is annotated once per
+    resolve. Repeating that note every sweep left seven Threads with about 6,900 identical
+    notes each, and as many log lines."""
     from src.orchestrator.capture import _thread_canon, annotate_thread, open_thread
 
     summary = (
@@ -2431,6 +2430,12 @@ async def _report_half_healed_phantom(
         "ON a.object_id=o.id WHERE o.canonical=$1 AND o.type='Thread' AND a.name='status' "
         "ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1", canon)
     if current_status == "resolved":
+        if await actions.pool.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM objects o JOIN assertions n ON n.object_id=o.id "
+                "WHERE o.canonical=$1 AND n.source_id=$2 AND n.name LIKE 'note:%' "
+                "AND n.observed_at > (SELECT max(s.observed_at) FROM assertions s "
+                "  WHERE s.object_id=o.id AND s.name='status'))", canon, _HALF_HEAL_SRC):
+            return
         await annotate_thread(
             actions, canon,
             f"still present at {datetime.now(UTC).isoformat()}: {grandancestor}'s "
@@ -2439,15 +2444,10 @@ async def _report_half_healed_phantom(
             source=_HALF_HEAL_SRC)
         return
     if current_status is not None:
-        # already open from an earlier sweep, nothing has changed, annotate rather than
-        # reassert kind/summary/owner/status identically on every 15-minute tick
-        await annotate_thread(
-            actions, canon,
-            f"still present at {datetime.now(UTC).isoformat()}: {grandancestor}'s "
-            f"succeeded_by remains unwound past {phantom}. Already open from an earlier "
-            "sweep.",
-            source=_HALF_HEAL_SRC)
-        return
+        return  # already open from an earlier sweep: nothing has changed, nothing to say
+    logger.warning(
+        "half-healed phantom detected: %s (ancestor %s's succeeded_by never restored)",
+        phantom, grandancestor)
     await open_thread(actions, summary, kind="obligation", owner="operator",
                       source=_HALF_HEAL_SRC)
 
@@ -2628,6 +2628,8 @@ async def _fold_zero_turn_ancestors(
     sweep) used to have only `agent_has_acted` to ask, and a session a few seconds old has
     usually made no graph write of its own yet - graph-silent is not the same fact as
     dead."""
+    from src.orchestrator.launch_tickets import launch_hold
+
     cur_id, cur_oid = ancestor_id, ancestor_oid
     for _ in range(64):
         meta = {r["name"]: (r["v"], r["at"]) for r in await actions.pool.fetch(
@@ -2647,7 +2649,15 @@ async def _fold_zero_turn_ancestors(
         minted_at = meta["minted_because"][1]
         if not grandancestor:
             break
-        if minted_at is None or (now - minted_at).total_seconds() > _SEAM_DEBOUNCE_SECS:
+        # A launch reserves its generation before the session exists, so "never acted" says
+        # nothing yet: keep it until the launch checks in, let it go once the launch failed.
+        hold = await launch_hold(actions.pool, cur_id, now)
+        if hold == "keep":
+            break
+        failed_launch = hold == "go" and not await _succeeded_by_candidates(
+            actions.pool, cur_id)
+        if not failed_launch and (
+                minted_at is None or (now - minted_at).total_seconds() > _SEAM_DEBOUNCE_SECS):
             break  # outside the mint gate's own window, too old to call "back-to-back"
         grand_oid = await actions.pool.fetchval(
             "SELECT id FROM objects WHERE canonical=$1 AND type='Agent'", grandancestor)
@@ -4474,9 +4484,12 @@ async def seat_bearings(pool: asyncpg.Pool, agent_id: str) -> dict[str, Any]:
     # independently), the exact bypass orient() shipped through. An unseated agent has no
     # seat to walk, so the raw stamp remains its only signal; that branch is unchanged.
     house = bound["house"] if bound and bound.get("house") else (seat["house"] if seat else None)
-    if seat and seat["handle"]:
-        gen = int(seat["gen"]) if seat["gen"] else None
-        return {"seat": seat_label(agent_id, seat["handle"], gen), "house": house,
+    # The name it claimed for itself, else the name of the seat it holds: a holder that never
+    # claimed one was told it was anonymous, with its own seat listed as standing empty.
+    handle = (seat["handle"] if seat else None) or (bound["handle"] if bound else None)
+    if handle:
+        gen = int(seat["gen"]) if seat and seat["gen"] else None
+        return {"seat": seat_label(agent_id, handle, gen), "house": house,
                 **binding}
 
     if not house:
@@ -4491,7 +4504,8 @@ async def seat_bearings(pool: asyncpg.Pool, agent_id: str) -> dict[str, Any]:
         "  WHERE a.object_id=o.id AND a.name='project' "
         "  ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1), '') = $1", house)]
     vacant = []
-    for n in (x for x in names if x):
+    # one entry per name: spelling a seat in another letter case is no second seat
+    for n in {x.lower(): x for x in sorted((x for x in names if x), reverse=True)}.values():
         holders = await seat_holders(pool, house, n)
         live = await pool.fetchval(
             "SELECT count(*) FROM agent_mounts WHERE agent_id = ANY($1::text[]) "

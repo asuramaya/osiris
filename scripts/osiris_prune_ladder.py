@@ -813,7 +813,7 @@ async def mail_manifest(
     session_plan: list[SessionRow] | None = None,
     seat_transcript_groups: dict[str, list[SessionRow]] | None = None,
 ) -> int:
-    """Send the dry-run plan to the operator's desk as a decision-band brief. Uses
+    """Send the dry-run plan to the operator's desk as a notice (it goes ahead unless dimmed). Uses
     src.db.pool.create_pool, not bare asyncpg.create_pool: the jsonb codec it registers
     is what makes send_message's own graph-edge write actually land. Returns the sent
     message id, the same id --apply-if-clear looks up the next day."""
@@ -828,7 +828,7 @@ async def mail_manifest(
     try:
         result = await send_message(
             pool, from_agent=_MANIFEST_FROM_AGENT, from_project="osiris",
-            to_project="operator", desk_kind="decision", body=body)
+            to_project="operator", desk_kind="fyi", body=body)
         return int(result["id"])
     finally:
         await pool.close()
@@ -963,7 +963,7 @@ def main(argv: list[str] | None = None) -> int:
                              "first.")
     parser.add_argument("--manifest", action="store_true",
                         help="Mail the dry-run plan to the operator as a "
-                             "decision brief instead of "
+                             "notice instead of "
                              "printing it. Deletes nothing.")
     parser.add_argument("--apply-if-clear", action="store_true",
                         help="Apply ONLY if the newest --manifest brief this script "

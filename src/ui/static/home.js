@@ -32,7 +32,7 @@ function homeOpen(item, words) {
 }
 function homeNeedHtml(item, now) {
   var where = [item.project, homeAgo(item.at, now)].filter(Boolean).join(' · ');
-  var act = item.kind === 'request'
+  var act = item.kind === 'request' && !item.url
     ? '<button class="home-act" onclick="switchSurface(\'mailbox\')">Open mailbox</button>' : homeOpen(item, 'Open session');
   var title = '<span class="home-title">' + homeText(item.title) + '</span>';
   var body = item.kind === 'request' && item.text.length > item.title.length

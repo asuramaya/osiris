@@ -105,7 +105,8 @@ _RESET_TABLES = (
     # constraint and belongs in this unordered group.
     "harness_messages",
     "harness_telemetry", "harness_telemetry_files", "harness_turns", "helper_cache",
-    "links", "llm_usage", "mcp_tool_stats", "merge_candidates", "message_recipients",
+    "launch_tickets", "links", "llm_usage", "mcp_tool_stats", "merge_candidates",
+    "message_recipients",
     "graph_layout", "object_aliases", "object_events", "outbox", "pit_watch_alarms",
     "resource_leases",
     "search_log", "search_vectors",

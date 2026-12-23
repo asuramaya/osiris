@@ -19,6 +19,7 @@ from src.orchestrator.home import (
     session_url,
     sessions,
 )
+from src.orchestrator.mailbox import send_message
 from src.orchestrator.trigger import HarnessListUnreadable
 
 NOW = datetime(2026, 12, 22, 12, tzinfo=UTC)
@@ -116,8 +117,16 @@ async def test_read_home_end_to_end(actions: Actions, tmp_path: Path) -> None:
     async def broken() -> list[dict[str, Any]]:
         raise HarnessListUnreadable("no")
 
+    await actions.pool.execute(
+        "INSERT INTO agent_mounts (job_dir, agent_id, project, cwd) "
+        "VALUES ('/h/.claude/jobs/abc', 'agent:12345678-ii', 'here', '/w')")
+    await send_message(actions.pool, from_agent="agent:12345678", from_project="here",
+                       to_project="operator", body="may I?", desk_kind="decision")
+
     home = await read_home(actions.pool, list_sessions=broken, failures=none, jobs_root=tmp_path)
     assert home["unsure"] is True and [s["id"] for s in home["sessions"]] == ["abc"]
+    # the request opens the session that asked, whichever generation is in it now
+    assert [n["command"] for n in home["needs_you"]] == ["claude attach abc"]
     assert home["happened"] == [{"project": "here", "commits": 1, "decisions": 0, "closed": 1}]
     assert await happened(actions.pool, now + timedelta(hours=1)) == []
 

@@ -929,7 +929,13 @@ async def automount(
     # --resume` gives one running conversation a brand-new session id, and the transcript it
     # carries REWRITES every record's sessionId to the new one, so the fork swears it is newborn.
     # Ask its record uuids who its parent is before minting it a second identity.
-    forked = await fork_seat(actions, job_dir=job_dir, root=root) if bound is None else None
+    # A session starting now whose own file does not exist yet has written nothing, so every
+    # question below that searches for that file is skipped: on a machine with thousands of
+    # project folders the searches took longer than the greeting may.
+    unwritten = (source == "startup" and transcript_path is not None
+                 and not await asyncio.to_thread(Path(transcript_path).exists))
+    forked = (await fork_seat(actions, job_dir=job_dir, root=root)
+              if bound is None and not unwritten else None)
     if forked is not None:
         forked_contradiction = await asyncio.to_thread(
             _transcript_contradicts, session_id, forked, root)
@@ -950,7 +956,8 @@ async def automount(
     # PRIOR session's own last message, not a fork (no shared uuid, a genuinely new file),
     # so ask compact_seat before falling through to a fresh mint.
     compacted = (await compact_seat(actions, job_dir=job_dir, root=root)
-                if bound is None and forked is None and resumed_job is None else None)
+                if bound is None and forked is None and resumed_job is None
+                and not unwritten else None)
     # THE TAB VIEW (the duplicate-registration class): neither a row nor a fork, but the
     # hook's own transcript_path names the session this tab continues, so adopt, never
     # duplicate.
@@ -1021,8 +1028,8 @@ async def automount(
     # the model reading rides the store (the sole path since the JSONL-fallback removal).
     # Fail-open inside identity_reading: a store outage degrades the handshake to an
     # unobserved-model mount, it never blocks the greeting
-    reading = await identity_reading(actions.pool, cwd=cwd, job_dir=job_dir, root=root,
-                                     transcript_path=transcript_path)
+    reading = None if unwritten else await identity_reading(
+        actions.pool, cwd=cwd, job_dir=job_dir, root=root, transcript_path=transcript_path)
     ident = resolve_identity(cwd=cwd, job_dir=job_dir, root=root, project_label=project_label,
                              store_reading=reading)
     # FORKS ARE SUBAGENTS OF THE CURRENT GENERATION, NOT SUCCESSIONS: a `--fork-session` is
@@ -1265,6 +1272,16 @@ async def automount(
     # the desk, SCOPED (2026-07-16): this seat's own unanswered briefs, never the
     # fleet-wide backlog. A number identical in every interface informs nobody.
     desk = await desk_briefs_from(actions.pool, ident.agent_id)
+    # and what those briefs ASK, its own and its workers', so opening the session shows them
+    requests: dict[str, str] = {}
+    try:
+        from src.orchestrator.requests import for_the_agent, for_the_operator, waiting_requests
+
+        waiting = await waiting_requests(actions.pool, ident.agent_id)
+        if waiting:
+            requests = {"agent": for_the_agent(waiting), "operator": for_the_operator(waiting)}
+    except Exception:  # noqa: BLE001 - the handshake must never break on this
+        requests = {}
     away = await mounts.while_away(actions.pool, ident.project, ident.agent_id, prev)
     try:
         pulse: str | None = await mounts.fleet_pulse(actions.pool, lease_secs=lease_secs)
@@ -1516,6 +1533,8 @@ async def automount(
         "mail_asks": mail_asks,
         **({"co_agents": co_agents} if co_agents else {}),
         "desk": desk,
+        # unanswered requests to the operator, worded for each reader; absent when there are none
+        **({"requests": requests} if requests else {}),
         "pulse": pulse,
         "away": away,
         # the durable anchor for THIS session (derived from its id, not $CLAUDE_JOB_DIR which is

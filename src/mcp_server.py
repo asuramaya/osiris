@@ -58,6 +58,7 @@ from src.orchestrator import (
     census,
     digest,
     handshake,
+    launch_tickets,
     mailbox,
     mounts,
     provenance,
@@ -2762,7 +2763,21 @@ async def mount(
     # and the result says so. With nothing real to fall back on the mount still lands
     # (some harnesses and tests anchor to paths nothing creates) but warns loudly.
     anchor_note: dict[str, str] | None = None
-    if passed and not _is_dir(passed):
+    # A launch ticket is the one passed path that names no folder on purpose: it says which
+    # seat this session was started for. Redeeming it seats the session's own real anchor.
+    if passed and launch_tickets.split_path(passed) is not None:
+        passed, seated = await launch_tickets.redeem(
+            Actions(pool), job_dir=passed, actor=settings.osiris_actor,
+            own_anchor=_real_anchor_for(own_anchor, transcript_path))
+        if not seated:
+            anchor_note = {
+                "launch_ticket": "not accepted",
+                "note": ("the launch ticket in job_dir was already used by another session, has "
+                         "expired, or its seat has moved on. You are mounted as whoever your own "
+                         "session is; if that is not the seat you were started for, tell the "
+                         "operator rather than working as a visitor."),
+            }
+    elif passed and not _is_dir(passed):
         real_anchor = _real_anchor_for(own_anchor, transcript_path)
         if real_anchor is not None:
             anchor_note = {
@@ -6273,9 +6288,9 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
         # is already committed, the sweep will retry, and the result says so honestly.
         if not res["dedup"]:
             try:
-                from src.orchestrator.trigger import dispatch_dm
-                out["dispatch"] = await dispatch_dm(
-                    pool, addressee=res["to_agent"], msg_id=res["id"], sender=actor)
+                from src.orchestrator.trigger import answer_within, dispatch_dm
+                out["dispatch"] = await answer_within(dispatch_dm(
+                    pool, addressee=res["to_agent"], msg_id=res["id"], sender=actor))
             except Exception as exc:  # noqa: BLE001, the send already committed; confess
                 out["dispatch"] = {"mode": "deferred",
                                    "detail": f"immediate dispatch failed ({exc}), the "
@@ -6306,9 +6321,9 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
         # result says so honestly.
         if not res["dedup"]:
             try:
-                from src.orchestrator.trigger import dispatch_broadcast
-                out["dispatch"] = await dispatch_broadcast(
-                    pool, project=dest, msg_id=res["id"], sender=actor)
+                from src.orchestrator.trigger import answer_within, dispatch_broadcast
+                out["dispatch"] = await answer_within(dispatch_broadcast(
+                    pool, project=dest, msg_id=res["id"], sender=actor))
             except Exception as exc:  # noqa: BLE001, the send already committed; confess
                 out["dispatch"] = {"mode": "deferred",
                                    "detail": f"immediate dispatch failed ({exc}), the "
@@ -12309,6 +12324,7 @@ async def automount_route(request: Any) -> Any:
         if not session_id or not cwd:
             return JSONResponse({"error": "session_id and cwd required"}, status_code=400)
         settings = get_settings()
+        began = time.monotonic()
         out = await handshake.automount(
             Actions(await _pool_get()), session_id=session_id, cwd=cwd,
             actor=settings.osiris_actor, expected_model=settings.osiris_expected_model,
@@ -12334,6 +12350,10 @@ async def automount_route(request: Any) -> Any:
             # relying on derivation. Claude's own startup notice still omits it and
             # derives as before.
             job_dir=_sane_job_dir(str(body.get("job_dir") or "")) or None)
+        if (took := time.monotonic() - began) > 2:
+            # the hook stops waiting after 8 s, and a session it gave up on starts unseated
+            logging.getLogger("osiris.whisper").warning(
+                "greeting for %s took %.1f s", session_id[:8], took)
         # A mint may have happened as part of this mount: the ancestor's connection
         # outlives it, so evict the stale cached agent identity so no tool call answers
         # as it again
