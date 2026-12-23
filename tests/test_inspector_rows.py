@@ -95,6 +95,11 @@ def test_space_inspector_passes_the_fetched_object_into_load_rels() -> None:
         in body
 
 
-def test_console_browse_inspector_passes_the_fetched_object_into_load_rels() -> None:
+def test_console_browse_inspector_is_the_one_detail_panel() -> None:
+    # replaced: the console inspector no longer hand-wires objectDetail + loadRels;
+    # Osiris.showObject is the one panel (tests/test_detail_panel.py) and draws
+    # replaced/replacing decisions itself
     body = _CONSOLE_JS.split("async function inspect(id)", 1)[1][:900]
-    assert "await Osiris.loadRels(relsEl, id, inspectOnly, openAsSet, obj);" in body
+    assert "await Osiris.showObject(right, id," in body
+    assert "onPick: inspectOnly" in body
+    assert '"superseded_by", "supersedes", "in"' in _OSIRIS_JS
