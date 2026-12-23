@@ -4162,6 +4162,36 @@ async def _harness_row_seat(pool: asyncpg.Pool, row: dict[str, Any]) -> str | No
     return str(held["seat_id"]) if held and held.get("seat_id") else None
 
 
+async def _dormant_skip_sessions(
+    pool: asyncpg.Pool, agents_json: Any, cwds: list[str], *, seat_id: str,
+    read_cmdline: Any = None,
+) -> frozenset[str]:
+    """Session ids the dormant-history confession must never offer: any session the harness
+    lists as live (a running session is not dormant), and any session the ledger ties to a
+    different seat (the project folder is shared). A session tied to no seat stays eligible.
+    A roster that cannot be read skips nothing from it; the ownership check still runs."""
+    from src.ingest.sessions import transcript_stems_by_cwd
+
+    skip: set[str] = set()
+    try:
+        for row in await agents_json(cwd=None):
+            if isinstance(row, dict) and _harness_row_is_live(row, read_cmdline=read_cmdline):
+                sid = str(row.get("sessionId") or "").strip()
+                if sid:
+                    skip.add(sid)
+    except (OSError, TimeoutError, ValueError):
+        pass
+    for c in cwds:
+        for stem in transcript_stems_by_cwd(c):
+            if stem in skip:
+                continue
+            owner = await _harness_row_seat(pool, {"sessionId": stem})
+            if owner is None or owner == seat_id:
+                break  # the newest one this seat may be offered: nothing older is looked at
+            skip.add(stem)
+    return frozenset(skip)
+
+
 def _row_names_handle(row: dict[str, Any], handle: str | None) -> bool:
     """A harness roster row's window name is `[<tag>] <handle>`: true when it names `handle`."""
     if not handle:
@@ -4822,7 +4852,10 @@ async def launch_seat(
         dormant = dormant_history_confession(
             office, *([tree_cwd] if tree_cwd else []),
             ceiling_bytes=st.osiris_resume_ceiling_bytes,
-            min_tail_bytes=st.osiris_resume_min_tail_bytes)
+            min_tail_bytes=st.osiris_resume_min_tail_bytes,
+            skip_sessions=await _dormant_skip_sessions(
+                pool, agents_json, [office, *([tree_cwd] if tree_cwd else [])],
+                seat_id=target_seat, read_cmdline=read_cmdline))
 
         try:
             spawned_id = await spawn(launch_cwd, name=name, model=argv_model,

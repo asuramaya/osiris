@@ -296,7 +296,7 @@ async function renderHome() {
 async function homeOnMap(object) {
   await switchSurface('browse');
   var space = window.OsirisSpace || (window.__spaceReady && await window.__spaceReady);
-  if (space) space.focusObject(object);
+  if (space) space.showAgent(object);
 }
 function homeShowRow(job) {
   switchSurface('home').then(function() {

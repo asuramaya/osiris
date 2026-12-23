@@ -4007,6 +4007,12 @@ export async function initSpace(container) {
   const api = {
     focusObject, clearFocus, inspect, pause, resume, goBack, setHiddenTypes, setPeriod,
     openTrailStep, setRings,
+    // Home's "On the map": a just-started agent has details before it has a dot
+    showAgent(id) {
+      if (idById.has(id)) return focusObject(id);
+      inspect(id);
+      setStatus("This agent has no dot yet. New ones are placed every few minutes; its details are on the right.");
+    },
     get rings() { return ringList.map((r) => ({ ...r, shown: !!ringEls.get(r.job) && !ringEls.get(r.job).hidden })); },
     get trail() {
       return focusStack.map(({ id }) => ({ id, label: idById.has(id) ? labelTextFor(idById.get(id)) : id.slice(0, 8) }));
