@@ -2673,3 +2673,4 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .work-ask { color: var(--text-strong); font-weight: 600; }
 .work-title-plain { color: var(--text); margin-top: 2px; }
 .work-rowacts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.home-session > .home-compose { flex-basis: 100%; }

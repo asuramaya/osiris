@@ -119,7 +119,8 @@ function workDecideRows(proposals, merges) {
   });
   return rows.concat((merges || []).map(function(c) {
     var type = String(c.a_type || 'record').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
-    var signals = c.reasons && c.reasons.signals && c.reasons.signals.length ? c.reasons.signals.slice(0, 2).join('. ') : '';
+    // the server says it plainly; older answers fall back to the first signals
+    var signals = c.plain || (c.reasons && c.reasons.signals && c.reasons.signals.length ? c.reasons.signals.slice(0, 2).join('. ') : '');
     return { id: 'm:' + c.id, kind: 'duplicate', title: workWho(c.a_label) + ' and ' + workWho(c.b_label), ask: 'Are these two the same ' + type + '?',
       why: signals, line: workMergeLine(c), can: ['notsame'] };
   }));
