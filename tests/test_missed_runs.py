@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import time
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -14,6 +16,16 @@ CHI = ZoneInfo("America/Chicago")
 
 def at(day: int, hh: int, mm: int = 0) -> datetime:
     return datetime(2026, 11, day, hh, mm, tzinfo=CHI)
+
+
+@pytest.fixture(autouse=True)
+def _machine_in_chicago(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The code reads times in the machine's own zone; these tests are written in Chicago's."""
+    monkeypatch.setenv("TZ", "America/Chicago")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
 
 
 DUMP = mr.Slot(4, 30)
