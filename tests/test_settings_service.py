@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from src.actions.core import Actions
+from src.orchestrator import settings_service
 from src.orchestrator.settings_service import (
     _invalidate_overlay_cache,
     get_setting,
@@ -17,6 +18,15 @@ from src.orchestrator.settings_service import (
     settings_with_overlay,
     write_setting,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_running_services(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests must read the same on a computer where Osiris runs and one where it does not."""
+    async def none(unit: str) -> None:
+        return None
+
+    monkeypatch.setattr(settings_service, "_unit_env", none)
 
 
 async def test_list_settings_shows_every_registered_knob_with_its_default(
@@ -31,7 +41,7 @@ async def test_list_settings_shows_every_registered_knob_with_its_default(
 
 async def test_get_setting_falls_back_to_the_default_when_unset(actions: Actions) -> None:
     out = await get_setting(actions.pool, "miner.daily_budget_base")
-    assert out == {"key": "miner.daily_budget_base", "value": 5, "live": None}
+    assert out == {"key": "miner.daily_budget_base", "value": 5, "live": 5}
 
 
 async def test_get_setting_refuses_an_unregistered_key(actions: Actions) -> None:
@@ -163,6 +173,20 @@ async def test_overlay_fails_open_on_a_db_error(
     assert st.osiris_pit_watch_enabled is False  # the env/default, not a raised exception
 
 
+async def test_a_saved_off_does_not_come_back_on_when_the_database_stumbles(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await write_setting(actions.pool, "wake.dm_resume", False, actor="operator")
+    assert (await settings_with_overlay(actions.pool)).osiris_dm_resume is False
+    monkeypatch.setattr(settings_service, "_OVERLAY_TTL_SECS", -1.0)
+
+    class _BrokenPool:
+        async def fetch(self, *a: object, **k: object) -> list[object]:
+            raise RuntimeError("db is down")
+
+    assert (await settings_with_overlay(_BrokenPool())).osiris_dm_resume is False
+
+
 def test_invalidate_overlay_cache_is_idempotent_on_an_empty_cache() -> None:
     _invalidate_overlay_cache()  # must never raise even with nothing cached
     _invalidate_overlay_cache()
@@ -184,12 +208,76 @@ async def test_live_value_immediate_reads_the_overlay(actions: Actions) -> None:
     assert await live_value(actions.pool, spec) is True
 
 
-async def test_live_value_next_tick_is_null(actions: Actions) -> None:
+async def test_live_value_is_what_the_running_service_was_started_with(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from src.config.settings_registry import spec_by_key
 
-    spec = spec_by_key("miner.daily_budget_base")
-    assert spec is not None
-    assert await live_value(actions.pool, spec) is None
+    asked: list[str] = []
+
+    async def env(unit: str) -> dict[str, str] | None:
+        asked.append(unit)
+        return {"OSIRIS_TRIGGER_ENABLED": "1"}
+
+    monkeypatch.setattr(settings_service, "_unit_env", env)
+    on, cap, lease = (spec_by_key(k) for k in (
+        "wake.trigger.enabled", "wake.hourly_budget", "daemon.lease_refuse.enabled"))
+    assert on is not None and cap is not None and lease is not None
+    assert await live_value(actions.pool, on) is True      # the registry says off
+    assert await live_value(actions.pool, cap) == cap.default
+    await live_value(actions.pool, lease)
+    assert asked == ["osiris-worker", "osiris-worker", "osiris-manager"]
+    await write_setting(actions.pool, "wake.trigger.enabled", False, actor="operator",
+                        because="a test")
+    assert await live_value(actions.pool, on) is False     # what was saved wins
+
+
+async def test_every_saved_setting_that_needs_no_restart_reaches_the_code_that_reads_it(
+    actions: Actions,
+) -> None:
+    """Every wake limit and suggestion budget could once be saved and was never read."""
+    from src.config.settings_registry import SETTINGS
+
+    fresh = [s for s in SETTINGS if s.env_field and s.effect in ("immediate", "next_tick")]
+    assert len(fresh) > 40
+    other = {"bool": lambda v: not v, "int": lambda v: v + 1, "float": lambda v: v + 1,
+             "str": lambda v: v + "x"}
+    want = {}
+    for s in fresh:
+        want[s.env_field] = other[s.type](s.default)
+        out = await write_setting(actions.pool, s.key, want[s.env_field], actor="operator",
+                                  because="a test")
+        assert "error" not in out, (s.key, out)
+    st = await settings_with_overlay(actions.pool)
+    assert {f: getattr(st, str(f)) for f in want} == want
+
+
+def test_code_that_reads_such_a_setting_looks_at_what_was_saved() -> None:
+    """A bare `get_settings().<field>` sees only the environment, so a saved value is ignored."""
+    import ast
+    import re
+
+    from src.config.settings_registry import SETTINGS
+
+    fields = [s.env_field for s in SETTINGS
+              if s.env_field and s.effect in ("immediate", "next_tick")]
+    bare = re.compile(r"(?<!, )\bget_settings\(\)\.(" + "|".join(map(str, fields)) + r")\b")
+    root = Path(__file__).parent.parent / "src"
+    found = [f"{p.relative_to(root)}: {m.group(1)}" for p in root.rglob("*.py")
+             for m in bare.finditer(p.read_text())]
+    # the same hole in another shape: a job that falls back to the environment by itself
+    used = re.compile(r"\bst\.(" + "|".join(map(str, fields)) + r")\b")
+    for f in root.rglob("*.py"):
+        text = f.read_text()
+        if f.name == "cli.py" or not re.search(r"st = (settings or )?get_settings\(\)", text):
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.AsyncFunctionDef):
+                body = ast.get_source_segment(text, node) or ""
+                if re.search(r"^ +st = (settings or )?get_settings\(\)", body, re.M) and (
+                        "settings_with_overlay" not in body):
+                    found += [f"{node.name}: {m.group(1)}" for m in used.finditer(body)]
+    assert not found, found
 
 
 async def test_live_value_next_deploy_reads_the_shipped_timer_file(actions: Actions) -> None:

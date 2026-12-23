@@ -25,6 +25,7 @@ from typing import Any
 import asyncpg
 
 from src.config.settings import Settings, get_settings
+from src.orchestrator.settings_service import settings_with_overlay
 
 _PIT_WATCH_AGENT = "agent:osiris-pit-watch"
 
@@ -196,7 +197,7 @@ async def pit_watch_tick(actions: Any, *, settings: Settings | None = None) -> d
     mechanism that pages the operator earns its own, never inherits one. Every per-direction
     failure is caught and skipped, one broken pair must never blind the watch on every
     other one."""
-    st = settings or get_settings()
+    st = settings or await settings_with_overlay(actions.pool, get_settings())
     if not st.osiris_pit_watch_enabled:
         return {"pairs": 0, "sighted": 0, "escalated": 0}
     pool = actions.pool

@@ -119,6 +119,7 @@ import asyncpg
 from src.actions.core import Actions
 from src.config.settings import Settings, get_settings
 from src.orchestrator.folds import find_agent_fold_candidates
+from src.orchestrator.settings_service import settings_with_overlay
 
 # The confidence bar find_agent_fold_candidates already draws for itself, reused here
 # rather than invented fresh: 0.75 is its own single-seat presumption (one registered
@@ -608,7 +609,7 @@ async def reconcile_scheduled_tick(
     hiccup must never fail the tick that already decided whether to act."""
     from src.orchestrator.folds import _SANCTIONED_AUTO_FOLD_ACTOR
 
-    st = settings or get_settings()
+    st = settings or await settings_with_overlay(actions.pool, get_settings())
     if not st.osiris_fleet_reconcile_enabled:
         return {"enabled": False, "state": "DARK", "folded": [], "dropped": [],
                 "note": "the reaper's scheduled leg is dark "

@@ -52,6 +52,7 @@ from src.orchestrator.capture import (
 from src.orchestrator.mailbox import send_message
 from src.orchestrator.monitor import get_cursor, set_cursor
 from src.orchestrator.neighborhoods import discover_trees
+from src.orchestrator.settings_service import settings_with_overlay
 
 _ALARM_PREFIX = "tree-ingest-alarm"
 _ALARM_COOLDOWN_SECS = 86400  # one alarm per tree per day: a heartbeat firing every 15
@@ -202,7 +203,7 @@ async def uningested_trees_alarm_tick(
 
     Returns what it found and what it did, including trees it could NOT alarm (no governing
     seat, or more than one) and trees it self-resolved, reported, never silently dropped."""
-    st = settings or get_settings()
+    st = settings or await settings_with_overlay(actions.pool, get_settings())
     if not st.osiris_tree_ingest_alarm_enabled:
         return {"enabled": False, "alarmed": []}
     watched = [w.strip() for w in st.osiris_dev_repos.split(",") if w.strip()]

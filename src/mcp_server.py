@@ -113,6 +113,7 @@ from src.orchestrator.mailbox import (
 )
 from src.orchestrator.monitor import health_banner, organ_health
 from src.orchestrator.phase_clock import PhaseClock
+from src.orchestrator.settings_service import settings_with_overlay
 from src.orchestrator.smoke import smoke as run_smoke
 from src.orchestrator.sources import as_dicts, suggest
 from src.orchestrator.swaps import classify_swap, swap_banner
@@ -1228,7 +1229,7 @@ async def _wake_economy_standdown(
     minutes ago, the divergence is the policy working: the banner stands down to a calm
     note. The note still tells a non-wake how to tell the difference, confirmed against
     the ledger, never assumed."""
-    st = get_settings()
+    st = await settings_with_overlay(pool, get_settings())
     if not st.osiris_wake_model or observed != st.osiris_wake_model or not proj:
         return None
     woken = await pool.fetchval(
@@ -2714,7 +2715,7 @@ async def mount(
     mount_call_started_at = datetime.now(UTC)
     clock = PhaseClock()
     pool = await _pool_get()
-    settings = get_settings()
+    settings = await settings_with_overlay(pool, get_settings())
     lease = settings.osiris_mail_lease_secs
     # A spawn mounting (the anchor hook stamped this call as a sidechain's): the child
     # inherits its parent's $CLAUDE_JOB_DIR and MCP connection, so the normal path would
@@ -4625,7 +4626,7 @@ async def get_status(
                 "note": "you are a spawn: your writes are attributed to you; the seat, its "
                         "mail and its succession belong to your parent"}
     reader = ident.agent_id if ident else ""
-    lease = get_settings().osiris_mail_lease_secs
+    lease = (await settings_with_overlay(pool, get_settings())).osiris_mail_lease_secs
     counts = (await unread_counts(pool, proj, reader_agent=reader, lease_secs=lease)
               if proj else {"total": 0, "ask": 0})
     unread, asks = counts["total"], counts["ask"]
@@ -5095,7 +5096,7 @@ async def get_mail(ctx: Context | None = None) -> dict[str, Any]:
     proj = ident.project if ident else None
     if not ident or not proj:
         return {"mail": "unmounted -- call mount(cwd) first"}
-    lease = get_settings().osiris_mail_lease_secs
+    lease = (await settings_with_overlay(pool, get_settings())).osiris_mail_lease_secs
     counts = await unread_counts(pool, proj, reader_agent=ident.agent_id, lease_secs=lease)
     if counts is None:
         counts = {"total": 0, "ask": 0}
@@ -5120,7 +5121,7 @@ async def orient(project: str | None = None, subagent_id: str | None = None,
 
     `want_blind_spots=True` returns the full list; default is a count."""
     pool = await _pool_get()
-    lease = get_settings().osiris_mail_lease_secs
+    lease = (await settings_with_overlay(pool, get_settings())).osiris_mail_lease_secs
     ident = await _ident_for(ctx, session_anchor)
     proj = project or (ident.project if ident else None)  # explicit scope overrides the mount
     proj_canonical = None
@@ -5458,7 +5459,8 @@ async def fleet_digest(hours: int | None = None, mark_seen: bool = False) -> dic
     pool = await _pool_get()
     since = (datetime.now(UTC) - timedelta(hours=hours)) if hours is not None else None
     dg = await digest.fleet_digest(Actions(pool), since=since, mark_seen=mark_seen,
-                                   lease_secs=get_settings().osiris_mail_lease_secs)
+                                   lease_secs=(await settings_with_overlay(
+                                       pool, get_settings())).osiris_mail_lease_secs)
     # A console can render the roster as a table with plenty of room; a caller with a limited
     # context window cannot, and the roster array is a superset of `danger`, so shipping both
     # sent every flagged agent twice. The counts stay whole; the rows live behind fleet().
@@ -6216,7 +6218,7 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
                          "it's from (the anchor re-attaches you automatically after a bounce)",
                 "why": _anchorless(ctx)}
     pool = await _pool_get()
-    st = get_settings()
+    st = await settings_with_overlay(await _pool_get(), get_settings())
     # a spawn's mail goes out under its own name (the hook-stamped sidechain identity),
     # from the parent's project: the fleet must never mistake a child's word for the seat's
     actor = await _actor_for(ctx, subagent_id, subagent_type)
@@ -6601,7 +6603,7 @@ async def inbox(project: str | None = None, peek: bool = False,
         # several sessions independently filed it as "transient" and nobody chased it for a week.
         return {"error": "mount(cwd, job_dir=<your anchor>) first, or pass project=<repo>",
                 "why": _anchorless(ctx)}
-    st = get_settings()
+    st = await settings_with_overlay(await _pool_get(), get_settings())
     # a spawn reads over its parent's shoulder: peek only. It must never lease the seat's
     # mail (a lease a dying child holds blocks redelivery for the whole lease window) and
     # never settle it (settling is the seat's duty: a child acking mail the parent never
@@ -12323,7 +12325,7 @@ async def automount_route(request: Any) -> Any:
         cwd = str(body.get("cwd") or "")
         if not session_id or not cwd:
             return JSONResponse({"error": "session_id and cwd required"}, status_code=400)
-        settings = get_settings()
+        settings = await settings_with_overlay(await _pool_get(), get_settings())
         began = time.monotonic()
         out = await handshake.automount(
             Actions(await _pool_get()), session_id=session_id, cwd=cwd,
@@ -12499,7 +12501,8 @@ async def heartbeat_route(request: Any) -> Any:
             model_raw=str(body.get("model_raw") or ""),
             window_size=body.get("window_size"),
             intent_hint=(str(body.get("intent_hint") or "") or None),
-            lease_secs=get_settings().osiris_mail_lease_secs, on_succession=_succeed,
+            lease_secs=(await settings_with_overlay(
+                await _pool_get(), get_settings())).osiris_mail_lease_secs, on_succession=_succeed,
             cwd=str(body.get("cwd") or ""))
         return JSONResponse(result._asdict())
     except Exception as e:  # noqa: BLE001, the client falls back to its own connect; never block
@@ -12785,8 +12788,6 @@ async def diag_memory_route(request: Any) -> Any:
     current top-5 allocation sites, RSS/swap, and how much window time remains.
     `?stop=1` ends the window early regardless of state, canceling the guard task."""
     from starlette.responses import JSONResponse
-
-    from src.orchestrator.settings_service import settings_with_overlay
 
     try:
         st = await settings_with_overlay(await _pool_get())

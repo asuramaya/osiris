@@ -1276,10 +1276,6 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
 }
 /* THE FIRST-RUN STEPPER's own current-step highlight: the one row a newcomer
    should act on next, picked out from the rest without a paragraph explaining why. */
-.readiness-current {
-  background: rgb(var(--focus-rgb) / 0.1);
-  box-shadow: inset 3px 0 0 var(--border-focus);
-}
 .ee-table td {
   padding: 6px 10px;
   vertical-align: middle;
@@ -1300,8 +1296,6 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
   overflow-wrap: break-word;
 }
 .ee-table.ee-form td:first-child { min-width: 9em; }
-.readiness-label { white-space: nowrap; }
-@media (max-width: 720px) { .readiness-label { white-space: normal; } }
 .ee-table.ee-form button { white-space: nowrap; }
 /* the Offload targets editor has eight columns, wider than the pane beside the inspector:
    scroll it sideways rather than cutting the last columns off. */
@@ -2431,7 +2425,6 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
 .o-empty { color: var(--faint); font-size: 12px; padding: 20px 0; text-align: center; }
 
 /* Appearance choice in Settings */
-.theme-choice { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 
 /* Home */
 .home { max-width: 960px; margin: 0 auto; font-size: 14px; line-height: 1.45; }
@@ -2587,6 +2580,56 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
   .mail:not(.reading) .talk-main, .mail.reading .mail-side { display: none; }
   .mail-side { border-right: 0; }
   .mail-back { display: inline-block; }
+}
+
+/* Settings: sections on the left, one setting to a row, its save form under it. */
+.settings .talk-body p { margin-top: 0; margin-bottom: 0; }
+.settings .talk-body > .home-quiet { margin-bottom: 8px; }
+.set-find { width: 220px; max-width: 100%; }
+.set-find, .set-control input, .set-control select { box-sizing: border-box; padding: 6px 9px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border2); border-radius: 6px; }
+.set-find:focus-visible, .set-control input:focus-visible, .set-control select:focus-visible { outline: none; border-color: var(--border-focus); }
+.set-head { margin-top: 22px; margin-bottom: 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.talk-body > .set-head:first-child { margin-top: 0; }
+.set-row { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 4px 24px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--border); }
+.set-name { font-weight: 600; color: var(--text-strong); }
+.set-words p, .set-note, .set-steps p { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.set-control { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.set-control input, .set-control select { width: 100%; }
+.set-control input.num { width: 96px; text-align: right; }
+.set-unit { flex: 0 0 56px; color: var(--muted); font-size: 13px; }
+.set-foot { grid-column: 1 / -1; }
+.set-foot:empty { display: none; }
+.set-form { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 2px; }
+.set-form label { font-size: 13px; color: var(--muted); }
+.set-form .home-formrow { flex-wrap: wrap; }
+.set-switch { position: relative; flex: none; width: 40px; height: 22px; padding: 0; border: 1px solid var(--border2); border-radius: 11px; background: var(--panel2); cursor: pointer; }
+.set-switch span { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: left .12s; }
+.set-switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.set-switch[aria-checked="true"] span { left: 21px; background: var(--panel); }
+.set-switch:disabled { opacity: .55; }
+.set-switch:focus-visible, .set-link:focus-visible, .set-pick button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.set-link { padding: 0; border: 0; background: none; color: var(--blue); font: inherit; cursor: pointer; }
+.set-more { margin-top: 14px; }
+.set-more > summary { padding: 6px 0; color: var(--muted); font-size: 13px; cursor: pointer; }
+.set-pick { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.set-pick button { padding: 5px 10px; border: 1px solid var(--border2); border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.set-pick button[aria-pressed="true"] { border-color: var(--blue); color: var(--text-strong); font-weight: 600; }
+.set-steps { list-style: none; margin: 4px 0; padding: 0; }
+.set-steps li { padding: 6px 0 6px 20px; position: relative; }
+.set-steps li::before { content: "○"; position: absolute; left: 0; color: var(--faint); }
+.set-steps li.done::before { content: "✓"; color: var(--green); }
+.set-steps li.bad::before { content: "!"; font-weight: 700; color: var(--danger-text); }
+.set-steps li.done .set-name { font-weight: 400; color: var(--text); }
+@media (prefers-reduced-motion: reduce) { .set-switch span { transition: none; } }
+@media (max-width: 720px) {
+  .set-row { grid-template-columns: minmax(0, 1fr); }
+  .set-control { justify-content: flex-start; }
+  .set-row:has(.set-switch), .set-row:has(.num) { grid-template-columns: minmax(0, 1fr) auto; }
+  .set-row:has(.num) .set-unit { flex-basis: auto; }
+  .set-row:has(.num) .set-control input.num { width: 72px; }
+  .set-find { width: 100%; }
+  .settings .talk-space { display: none; }
+  .set-pick { justify-content: flex-start; }
 }
 
 /* ---- the detail panel (Osiris.showObject) ---- */

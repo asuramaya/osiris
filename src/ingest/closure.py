@@ -50,6 +50,7 @@ from src.config.settings import Settings, get_settings
 from src.ingest.mined import distinctive_terms
 from src.orchestrator.capture import _find_artifact
 from src.orchestrator.monitor import get_cursor, set_cursor
+from src.orchestrator.settings_service import settings_with_overlay
 from src.orchestrator.thread_closure import thread_closure_status
 from src.parsers.base import EvidenceClass
 from src.parsers.evidence import confidence_for
@@ -360,7 +361,7 @@ async def close_by_commits_scheduled_tick(
     `st = settings or get_settings()`) so a test can flip the flag without touching the
     real environment or monkeypatching `get_settings`.
     """
-    st = settings or get_settings()
+    st = settings or await settings_with_overlay(actions.pool, get_settings())
     if not st.osiris_closure_miner_enabled:
         return {"enabled": False, "resolved": 0, "candidates": 0,
                 "note": "the closure miner's scheduled leg is dark "

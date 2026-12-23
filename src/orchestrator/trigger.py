@@ -45,6 +45,7 @@ from src.ingest.sessions import (
 from src.orchestrator.bodies import BodyProvider, LocalProvider
 from src.orchestrator.ceiling import may_spend
 from src.orchestrator.mailbox import OPERATOR_ADDR, send_message
+from src.orchestrator.settings_service import settings_with_overlay
 from src.orchestrator.signatures import (
     SIGNED as _SIGNED,
 )
@@ -1687,7 +1688,7 @@ async def wake_gate_preflight(
     clears and a real wake would resume this addressee now."""
     from src.orchestrator.folds import wakeable_identity
 
-    st = settings or get_settings()
+    st = settings or await settings_with_overlay(pool, get_settings())
     wake_target = await wakeable_identity(pool, target)
     if wake_target is None:
         receipt = await _unresolved_wake_receipt(pool, target)
@@ -2475,7 +2476,7 @@ async def _dispatch_dm_body(
     A wake carries one nudge and no spawn authority (--allowedTools mcp__osiris); the
     ledger row is written under an advisory lock before the spend, so two dispatchers (the
     send leg and a concurrent tick) can never double-fire one message."""
-    st = settings or get_settings()
+    st = settings or await settings_with_overlay(pool, get_settings())
     spawn = spawn or _spawn_claude
     fresh_spawn = fresh_spawn or _spawn_claude_bg
     windows = windows or _manager_windows
@@ -3260,7 +3261,7 @@ async def _verify_landed(
     arrival is confirmed."""
     from src.orchestrator.seats import seat_receipt
 
-    st = settings or get_settings()
+    st = settings or await settings_with_overlay(pool, get_settings())
     holder = (await seat_receipt(pool, target_seat) or {}).get("holder")
     if not holder:
         return False
@@ -3404,7 +3405,7 @@ async def wake_worker(
     # here but silently dropped past this point (get_settings() is not memoized, so
     # dispatch_dm's own internal `settings or get_settings()` would re-resolve bare instead
     # of reusing this exact snapshot).
-    st = settings or get_settings()
+    st = settings or await settings_with_overlay(actions.pool, get_settings())
     if not st.osiris_wake_enabled:
         return {"mode": "refused-wake-frozen",
                 "detail": "wake() is switched off (osiris_wake_enabled=False): the pair is "
@@ -4629,7 +4630,8 @@ async def launch_seat(
         if setup.get("status") == "already-live" and message.strip():
             setup["brief_delivery"] = await _deliver_brief_to_live_seat(
                 pool, target_seat=setup["seat"], message=message, sender=caller,
-                settings=settings or get_settings())
+                settings=settings or await settings_with_overlay(
+                    actions.pool, get_settings()))
         return setup
     target_seat, handle, house = setup["target_seat"], setup["handle"], setup["house"]
     office, tree_cwd = setup["office"], setup["tree_cwd"]
@@ -4637,7 +4639,7 @@ async def launch_seat(
     current_holder, facts = setup["current_holder"], setup["facts"]
     tree_note = setup.get("tree_note") or ""
 
-    st = settings or get_settings()
+    st = settings or await settings_with_overlay(actions.pool, get_settings())
     lane = (substrate or st.osiris_launch_substrate or "harness").strip().lower()
     # Model precedence: an explicit caller param wins, then the seat's own stamped
     # intended_model (mint_seat's pin, the whole point of naming a model per worker), and
@@ -5126,7 +5128,7 @@ async def resume_seat(
     office, facts = setup["office"], setup["facts"]
     tree_note = setup.get("tree_note") or ""
 
-    st = settings or get_settings()
+    st = settings or await settings_with_overlay(actions.pool, get_settings())
     argv_model, model_source = await _resolve_launch_model(
         actions.pool, target_seat, model=model, facts=facts, settings=st)
 
@@ -6373,7 +6375,7 @@ async def dispatch_broadcast(
     advisory transaction lock before spawning, exactly as dispatch_dm's own resume
     arm does. The second caller finds the row already there and stops rather than
     double-spawning."""
-    st = settings or get_settings()
+    st = settings or await settings_with_overlay(pool, get_settings())
     spawn = spawn or _spawn_claude
     windows = windows or _manager_windows
     poke = poke or _poke_window
@@ -6509,7 +6511,7 @@ async def trigger_mail_tick(
     assert the decision without launching a process or a daemon. The wake is recorded
     (with its mode) before the spawn: the ledger is the rate limiter, the chain, and
     the alternation guard."""
-    st = settings or get_settings()
+    st = settings or await settings_with_overlay(actions.pool, get_settings())
     pool = actions.pool
     report = {"woke": 0, "resumed": 0, "poked": 0, "window_busy": 0, "skipped": 0,
               "owner_live": 0, "abandoned": 0, "scoped_out": 0, "poke_only_held": 0,

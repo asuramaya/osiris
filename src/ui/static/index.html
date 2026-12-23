@@ -131,7 +131,7 @@
       <span id="syncbadge" class="sync-indicator"></span>
       <!-- The header half of the top-level Settings entry (palette + a header link);
            POWER_TOOLS carries the palette entry (console.js). -->
-      <button class="nav-btn" onclick="renderSettingsPane()" title="Settings">
+      <button class="nav-btn" onclick="openSettings()" title="Settings" aria-label="Settings">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 4.754a3.246 3.246 0 1 0 0 6.492 3.246 3.246 0 0 0 0-6.492ZM5.754 8a2.246 2.246 0 1 1 4.492 0 2.246 2.246 0 0 1-4.492 0Z"/><path d="M9.796 1.343c-.527-1.79-3.065-1.79-3.592 0l-.094.319a.873.873 0 0 1-1.255.52l-.292-.16c-1.64-.892-3.433.902-2.54 2.541l.159.292a.873.873 0 0 1-.52 1.255l-.319.094c-1.79.527-1.79 3.065 0 3.592l.319.094a.873.873 0 0 1 .52 1.255l-.16.292c-.892 1.64.901 3.434 2.541 2.54l.292-.159a.873.873 0 0 1 1.255.52l.094.319c.527 1.79 3.065 1.79 3.592 0l.094-.319a.873.873 0 0 1 1.255-.52l.292.16c1.64.893 3.434-.902 2.54-2.541l-.159-.292a.873.873 0 0 1 .52-1.255l.319-.094c1.79-.527 1.79-3.065 0-3.592l-.319-.094a.873.873 0 0 1-.52-1.255l.16-.292c.893-1.64-.902-3.433-2.541-2.54l-.292.159a.873.873 0 0 1-1.255-.52l-.094-.319Z"/></svg>
       </button>
       <button class="nav-btn" onclick="toggleRight()" title="Toggle inspector ( ] )">
@@ -152,6 +152,7 @@
           <div class="lens-item" data-surface="browse" id="nav-browse" onclick="switchSurface('browse')"><span class="lens-icon">▤</span><span>Browse</span></div>
           <div class="lens-item" data-surface="messages" id="nav-messages" onclick="switchSurface('messages')"><span class="lens-icon">✉</span><span>Messages</span></div>
           <div class="lens-item" data-surface="conversations" id="nav-conversations" onclick="switchSurface('conversations')"><span class="lens-icon">▶</span><span>Conversations</span></div>
+          <div class="lens-item" data-surface="settings" id="nav-settings" onclick="switchSurface('settings')"><span class="lens-icon">⚙</span><span>Settings</span></div>
         </div>
         <div class="railhead collect-only" style="display:none">Add to Analysis</div>
         <div class="pad collect-only" style="display:none"><input id="seed" class="filter" placeholder="Paste identifier or name…" /><button class="iconbtn" style="width:100%" onclick="addSeed()">Add &amp; Classify</button><div id="seedmsg" class="o-faint" style="margin-top:6px;font-size:11px"></div></div>
@@ -199,6 +200,7 @@
 <script src="/ui/athome.js"></script>
 <script src="/ui/conversation.js"></script>
 <script src="/ui/messages.js"></script>
+<script src="/ui/settings.js"></script>
 <script src="/ui/home.js"></script>
 <script src="/ui/timemachine.js"></script>
 <script type="module">

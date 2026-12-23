@@ -45,6 +45,7 @@ import asyncpg
 
 from src.actions.core import Actions
 from src.config.settings import Settings, get_settings
+from src.orchestrator.settings_service import settings_with_overlay
 from src.parsers.base import EvidenceClass
 
 N1_IDLE_DAYS = 7
@@ -639,7 +640,7 @@ async def obligation_hygiene_scheduled_tick(
     unless `osiris_obligation_hygiene_enabled`, but by explicit instruction this ships
     enabled by default, a named exception to every sibling switch's dark-by-default
     convention."""
-    st = settings or get_settings()
+    st = settings or await settings_with_overlay(actions.pool, get_settings())
     if not st.osiris_obligation_hygiene_enabled:
         return {"enabled": False, "nudged": [], "staled": [],
                 "note": "the sweep's scheduled leg is dark "

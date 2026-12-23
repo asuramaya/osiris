@@ -34,7 +34,7 @@ function noteVisit(page) {
 function firstSurface() {
   var last = null;
   try { last = sessionStorage.getItem('osiris.surface'); } catch (e) { /* private window */ }
-  if (['home', 'browse', 'messages', 'conversations'].indexOf(last) >= 0) return last;
+  if (['home', 'browse', 'messages', 'conversations', 'settings'].indexOf(last) >= 0) return last;
   return location.hash.length > 1 ? 'browse' : 'home';
 }
 function markSurface(surface) {
@@ -47,7 +47,7 @@ async function switchSurface(surface) {
   if (surface !== ACTIVE_SURFACE) noteVisit(surface);
   try { sessionStorage.setItem('osiris.surface', surface); } catch (e) { /* a reload then starts at Home */ }
   ACTIVE_SURFACE = surface; postConsole({ surface });
-  var wide = ['home', 'messages', 'conversations'].indexOf(surface) >= 0;
+  var wide = ['home', 'messages', 'conversations', 'settings'].indexOf(surface) >= 0;
   $('main').classList.toggle('on-home', wide); // no detail panel beside these
   $('repo-pill').style.visibility = wide ? 'hidden' : ''; // these cover every project
   if (surface === 'home') $('status').textContent = '';
@@ -64,6 +64,7 @@ async function switchSurface(surface) {
     if (surface === 'home') renderHome();
     if (surface === 'messages') renderMessages();
     if (surface === 'conversations') renderConversations();
+    if (surface === 'settings') renderSettings();
   }
 }
 
@@ -553,28 +554,6 @@ function renderTableRow(o) {
     (isExp ? '<tr class="ee-tray-row"><td colspan="5"><div class="ee-inline-tray"><div class="ee-tray-head"><span class="ee-tray-title">STATEMENT / RATIONALE</span><div class="ee-tray-badges">' + (grade ? '<span class="card-tag grade-' + esc(grade) + '">' + esc(grade.replace(/_/g, ' ')) + '</span>' : '') + (source ? '<span class="card-tag">source: ' + esc(source) + '</span>' : '') + '<button class="iconbtn" style="padding:1px 6px;font-size:10px" onclick="event.stopPropagation();focus(\'' + o.id + '\')">Open in Graph &#9658;</button></div></div><div class="ee-tray-body">' + esc(summary || o.name || '') + '</div>' + (Object.keys(p).length ? '<div class="ee-tray-props">' + Object.entries(p).filter(function(e){return ['summary','rationale','statement','title','description'].indexOf(e[0]) === -1;}).slice(0, 8).map(function(e){return '<div class="ee-prop-item"><span class="ee-prop-k">' + esc(e[0]) + ':</span> <span class="ee-prop-v">' + esc(String(e[1])) + '</span></div>';}).join('') + '</div>' : '') + '</div></td></tr>' : '');
 }
 
-// ── Settings Menu ──────────────────────────────────────────────────────────
-// One generic view over src/config/settings_registry.py's own SETTINGS tuple, rendered
-// from settings(action='list'). A new knob needs a new registry entry, never a new
-// renderer, unless it introduces a genuinely new `type` this switch doesn't yet cover.
-// This section folded the old dedicated "Backup settings…" panel's own 3 fields
-// (backup.vault_path, one backup.timer_schedule.<unit> per timer, backup.offbox_
-// repositories) into this same tuple; they render here, grouped under one "backup"
-// section (key-prefix grouping, see renderSettingsPanelHtml below), no separate panel or
-// CMD-K entry anymore.
-// `live` (not yet built) is read defensively here: when a future list_settings response
-// carries a non-null `live` per item, it just appears beside `value`; no UI change needed
-// when it arrives. Reached via CMD-K ("Settings…"); no standing-lens case for a tab.
-function settingsEffectProse(effect) {
-  if (effect === 'immediate') return 'Takes effect immediately';
-  if (effect === 'next_tick') return 'Takes effect within a few seconds';
-  if (effect === 'next_deploy') return 'Takes effect on the next update';
-  if (effect && effect.indexOf('restart:') === 0) {
-    return 'Takes effect when ' + effect.slice(8) + ' next restarts';
-  }
-  return effect || '';
-}
-var SETTINGS_LIST = null, SETTINGS_CONTAINER_ID = 'result';
 // THE SETTINGS PANE embeds this section (Registry) too: same containerId-tracking
 // pattern renderKeyInto/renderOffloadInto above already use.
 // The Settings pane wraps each panel in its own titled section, so a panel embedded there
@@ -590,276 +569,7 @@ function fmtWhen(iso) {
   if (!iso || isNaN(d.getTime())) return iso || '';
   return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
-async function renderSettingsInto(containerId) {
-  SETTINGS_CONTAINER_ID = containerId;
-  var container = $(containerId);
-  if (!container) return;
-  container.innerHTML = '<div class="o-empty" style="padding:40px">Loading settings…</div>';
-  try {
-    SETTINGS_LIST = (await fetch('/settings').then(r => r.json())).settings || [];
-  } catch(e) {
-    container.innerHTML = '<div class="o-empty" style="padding:40px">Could not load settings.</div>';
-    return;
-  }
-  container.innerHTML = renderSettingsPanelHtml(SETTINGS_LIST);
-}
-async function renderSettingsPanel() {
-  const container = $('result'); showPanel();
-  $('entity-taxonomy-bar').style.display = 'none';
-  await renderSettingsInto('result');
-}
-function settingsFieldInput(item) {
-  var id = 'setting-val-' + item.key;
-  var v = item.value;
-  if (item.type === 'secret_ref') {
-    return '<span class="o-faint">' + (v && v.set ? 'Already set' : 'Not set') + '</span> ' +
-      '<input type="password" id="' + id + '" placeholder="New value" style="width:160px" ' +
-      'oninput="settingsUpdateButtonState(\'' + esc(item.key) + '\')" />';
-  }
-  if (item.type === 'bool') {
-    return '<input type="checkbox" id="' + id + '"' + (v ? ' checked' : '') + ' />';
-  }
-  if (item.type === 'enum') {
-    var opts = (item.choices || []).map(function(c) {
-      return '<option value="' + esc(c) + '"' + (c === v ? ' selected' : '') + '>' + esc(c) + '</option>';
-    }).join('');
-    return '<select id="' + id + '">' + opts + '</select>';
-  }
-  if (item.type === 'int' || item.type === 'float') {
-    return '<input type="number" id="' + id + '" value="' + esc(v) + '"' +
-      (item.type === 'float' ? ' step="any"' : '') + ' style="width:120px" />';
-  }
-  if (item.type === 'json' || item.type === 'records') {
-    return '<textarea id="' + id + '" rows="3" style="width:360px;font-family:monospace">' +
-      esc(JSON.stringify(v, null, 2)) + '</textarea>';
-  }
-  // str / path / schedule: plain text; path/schedule may be null (no override, uses
-  // the shipped default). An empty box round-trips to null on save (settingsFieldValue).
-  var ph = (item.type === 'path' || item.type === 'schedule')
-    ? ' placeholder="(not set, uses the default)"' : '';
-  return '<input type="text" id="' + id + '" value="' + esc(v == null ? '' : v) + '"' +
-    ph + ' style="width:280px" />';
-}
-function settingsActionCell(it) {
-  var isSecret = it.type === 'secret_ref';
-  var needsConfirm = it.consequence === 'high' || isSecret;
-  var reasonInput = it.requires_because
-    ? '<input id="setting-because-' + esc(it.key) + '" class="filter" style="width:150px;margin:0" ' +
-      'placeholder="Reason for this change" oninput="settingsUpdateButtonState(\'' + esc(it.key) + '\')" /> '
-    : '';
-  var confirmBox = needsConfirm
-    ? '<label style="font-size:11px;white-space:nowrap"><input type="checkbox" id="setting-confirm-' + esc(it.key) +
-      '" onchange="settingsUpdateButtonState(\'' + esc(it.key) + '\')" /> Confirm</label> '
-    : '';
-  var startsDisabled = it.requires_because || needsConfirm || isSecret;
-  var btn = isSecret
-    ? '<button class="iconbtn" id="setting-btn-' + esc(it.key) + '"' + (startsDisabled ? ' disabled' : '') +
-      ' onclick="rotateSecret(\'' + esc(it.key) + '\')">Replace</button>'
-    : '<button class="iconbtn" id="setting-btn-' + esc(it.key) + '"' + (startsDisabled ? ' disabled' : '') +
-      ' onclick="saveSetting(\'' + esc(it.key) + '\')">Save</button>';
-  return '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' + reasonInput + confirmBox + btn + '</div>';
-}
-function settingsUpdateButtonState(key) {
-  var item = (SETTINGS_LIST || []).filter(function(it) { return it.key === key; })[0];
-  var btn = $('setting-btn-' + key);
-  if (!item || !btn) return;
-  var ok = true;
-  if (item.requires_because) {
-    var r = $('setting-because-' + key);
-    ok = ok && !!(r && r.value.trim());
-  }
-  if (item.consequence === 'high' || item.type === 'secret_ref') {
-    var c = $('setting-confirm-' + key);
-    ok = ok && !!(c && c.checked);
-  }
-  if (item.type === 'secret_ref') {
-    var v = $('setting-val-' + key);
-    ok = ok && !!(v && v.value);
-  }
-  btn.disabled = !ok;
-}
-function renderSettingsPanelHtml(items) {
-  var groups = {}, order = [];
-  items.forEach(function(it) {
-    var g = it.key.split('.')[0];
-    if (!groups[g]) { groups[g] = []; order.push(g); }
-    groups[g].push(it);
-  });
-  var sections = order.map(function(g) {
-    var rows = groups[g].map(function(it) {
-      var live = (it.live !== undefined && it.live !== null)
-        ? ' <span class="o-faint" title="The value actually running right now">running: ' +
-          esc(JSON.stringify(it.live)) + '</span>' : '';
-      return '<tr><td style="vertical-align:top"><code>' + esc(it.key) + '</code>' +
-        (it.consequence === 'high' ? ' <span title="Significant change" style="color:var(--err)">▲</span>' : '') +
-        '</td><td style="vertical-align:top">' + settingsFieldInput(it) + live +
-        '<div id="setting-err-' + esc(it.key) + '" class="o-faint" style="color:var(--err)"></div></td>' +
-        '<td class="o-faint" style="vertical-align:top">' + esc(settingsEffectProse(it.effect)) + '</td>' +
-        '<td style="vertical-align:top">' + settingsActionCell(it) + '</td></tr>';
-    }).join('');
-    return '<h3 style="font-size:12px;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin:20px 0 8px">' +
-      esc(g) + '</h3><div class="ee-form-scroll"><table class="ee-table ee-form"><thead><tr><th>Setting</th><th>Value</th><th>Effect</th><th></th></tr></thead>' +
-      '<tbody>' + rows + '</tbody></table></div>';
-  }).join('');
-  return '<div style="padding:' + (panelEmbedded(SETTINGS_CONTAINER_ID) ? '0' : '16px 0') + '">' +
-    panelTitleHtml(SETTINGS_CONTAINER_ID, 'Registry') +
-    '<div class="o-faint" style="margin-bottom:8px" title="Change a value and save it, with a short reason where one is required.">Every configuration setting.</div>' +
-    sections + '</div>';
-}
-function settingsFieldValue(item) {
-  var id = 'setting-val-' + item.key;
-  var el = $(id);
-  if (item.type === 'bool') return el.checked;
-  if (item.type === 'int') return parseInt(el.value, 10);
-  if (item.type === 'float') return parseFloat(el.value);
-  if (item.type === 'json' || item.type === 'records') return JSON.parse(el.value);
-  if (item.type === 'path' || item.type === 'schedule') {
-    return el.value.trim() === '' ? null : el.value.trim();
-  }
-  return el.value;
-}
-async function saveSetting(key) {
-  var item = (SETTINGS_LIST || []).filter(function(it) { return it.key === key; })[0];
-  if (!item) return;
-  var errEl = $('setting-err-' + key); if (errEl) errEl.textContent = '';
-  var value;
-  try { value = settingsFieldValue(item); }
-  catch(e) { if (errEl) errEl.textContent = 'This value is not valid: ' + e; return; }
-  if (item.consequence === 'high') {
-    var confirmEl = $('setting-confirm-' + key);
-    if (!confirmEl || !confirmEl.checked) return;
-  }
-  var because = '';
-  if (item.requires_because) {
-    var becauseEl = $('setting-because-' + key);
-    because = becauseEl ? becauseEl.value.trim() : '';
-    if (!because) return;
-  }
-  var res = await fetch('/settings', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ key: key, value: value, because: because }),
-  }).then(function(r){ return r.json(); });
-  if (res.error) {
-    if (errEl) errEl.textContent = res.error;
-    setStatus('Save failed: ' + res.error);
-    return;
-  }
-  setStatus(key + ' saved.' + (res.note ? ' ' + res.note : ''));
-  renderSettingsInto(SETTINGS_CONTAINER_ID);
-}
-// THE SECRETS REPLACE ACT (a product form: an inline password field plus a required
-// confirm checkbox, never a browser dialog). The confirm is UNCONDITIONAL (never gated on
-// item.consequence: replacing a secret always replaces the live credential, no low-stakes
-// case the way an ordinary knob has one). The write endpoint is the SAME /settings POST
-// saveSetting already uses (settings_service.write_setting's own secret_ref branch IS the
-// replace, no second endpoint to learn); res.note (which service must restart) surfaces
-// the same way.
-async function rotateSecret(key) {
-  var item = (SETTINGS_LIST || []).filter(function(it) { return it.key === key; })[0];
-  if (!item) return;
-  var errEl = $('setting-err-' + key); if (errEl) errEl.textContent = '';
-  var confirmEl = $('setting-confirm-' + key);
-  if (!confirmEl || !confirmEl.checked) return;
-  var valueEl = $('setting-val-' + key);
-  var value = valueEl ? valueEl.value : '';
-  if (!value) return;
-  var because = '';
-  if (item.requires_because) {
-    var becauseEl = $('setting-because-' + key);
-    because = becauseEl ? becauseEl.value.trim() : '';
-    if (!because) return;
-  }
-  var res = await fetch('/settings', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ key: key, value: value, because: because }),
-  }).then(function(r){ return r.json(); });
-  if (res.error) {
-    if (errEl) errEl.textContent = res.error;
-    setStatus('Replace failed: ' + res.error);
-    return;
-  }
-  setStatus(key + ' replaced.' + (res.note ? ' ' + res.note : ''));
-  renderSettingsInto(SETTINGS_CONTAINER_ID);
-}
 
-// ── Repairs Panel ──────────────────────────────────────────────────────────
-// The eleven backfill repair targets, one dry-run/apply endpoint each, all through POST
-// /backfill, which itself calls orchestrator.backfill.run_backfill, the SAME function
-// the MCP tool and the CLI's `osiris backfill` command call. operator_charter's own apply
-// control is DELIBERATELY OMITTED here: its blast radius (fleet-wide operator authority)
-// needs a deliberate terminal act, not a browser click; /backfill itself refuses
-// dry_run=False for this target regardless, so this is belt-and-suspenders, never the
-// only guard. Reached via CMD-K ("Repairs…").
-var REPAIRS_TARGETS = [
-  { key: 'bootstrap_orphan_references', hint: 'Link an orphaned ref:osiris Reference to the SoftwareProject its own canonical names.' },
-  { key: 'boot_alarm_commit_links', hint: 'Link a zero-link boot-alarm Thread to the Commit its summary cites.' },
-  { key: 'task_sync_citation_links', hint: 'Link a zero-link task_sync Thread to the Thread it names.' },
-  { key: 'lineage_repo_links', hint: 'Link a zero-link Decision/Thread to its author’s lineage project.' },
-  { key: 'agent_project_links', hint: 'Move works_in/governs off an off-head Agent onto its living head.' },
-  { key: 'closed_by_real_sources', hint: 'Re-point closed_by edges off placeholder Agents onto the real Person/SystemSource, then retire the placeholder.' },
-  { key: 'operator_charter', hint: 'Mint governs from person:operator to every active SoftwareProject it doesn’t already cover. Fleet-wide authority scope. Apply is CLI-only: osiris backfill operator_charter --apply --because "..."', cliOnly: true },
-  { key: 'desk_triage', hint: 'Settle old agent-written operator mail by four named rules (noise, informational, answered by the sender, old asks and unclassified briefs). Counts by rule first.' },
-  { key: 'repack_cleanup', hint: 'Remove what a killed pg_repack left behind: its trigger on the table and its log and copy tables. Dry run lists them; refuses while a repack is running.' },
-  { key: 'abstention_churn_collapse', hint: 'Fold repeated in-repo abstentions: each distinct verdict keeps its first and latest row and the copies between go, with every pointer to a copy repointed (history delete; dry run shows rows, bytes and values lost).' },
-  { key: 'automated_desk_backlog', hint: 'Settle the operator desk’s unread automated notices (cron and system senders) older than a day; asks and decisions are kept.' },
-  { key: 'stale_in_repo_abstentions', hint: 'Retire in_repo abstentions on objects that already have a live in_repo link.' },
-  { key: 'provenance_possible_upstream', hint: 'Backfill possible_upstream provenance edges onto historical Decision/Thread writes made before the live upstream detector existed.' },
-];
-function renderRepairsPanel() {
-  // standalone (kept for direct calls): the same blocks, in the centred panel
-  const container = $('result'); showPanel();
-  $('entity-taxonomy-bar').style.display = 'none';
-  container.innerHTML = '<div style="padding:16px;max-width:900px;margin:0 auto">' +
-    '<h2 style="font-size:13px;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin-bottom:4px">Repairs</h2>' +
-    repairsHtml() + '</div>';
-}
-// The repairs as wrapping blocks (one per target), so they fit the 430 px Settings column:
-// the Settings pane shows these under Advanced.
-function repairsHtml() {
-  var rows = REPAIRS_TARGETS.map(function(t) {
-    var applyCell = t.cliOnly
-      ? '<span class="o-faint" title="' + esc(t.hint) + '">CLI-only</span>'
-      : '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px">' +
-        '<input id="repair-because-' + esc(t.key) + '" class="filter" style="flex:1 1 140px;min-width:0;margin:0" ' +
-        'placeholder="Reason for this change" oninput="repairUpdateButtonState(\'' + esc(t.key) + '\')" /> ' +
-        '<label style="font-size:11px;white-space:nowrap"><input type="checkbox" id="repair-confirm-' + esc(t.key) +
-        '" onchange="repairUpdateButtonState(\'' + esc(t.key) + '\')" /> Confirm</label> ' +
-        '<button class="iconbtn" id="repair-btn-' + esc(t.key) + '" disabled onclick="applyRepair(\'' + esc(t.key) + '\')">Apply</button></div>';
-    return '<div style="padding:8px 0;border-top:1px solid var(--border);overflow-wrap:anywhere">' +
-      '<div><code>' + esc(t.key) + '</code></div>' +
-      '<div class="o-faint" style="margin:2px 0 4px">' + esc(t.hint) + '</div>' +
-      '<div><button class="iconbtn" onclick="dryRunRepair(\'' + esc(t.key) + '\')">Dry run</button></div>' +
-      applyCell +
-      '<pre id="repair-out-' + esc(t.key) + '" class="o-faint" style="white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 0"></pre></div>';
-  }).join('');
-  return '<div class="o-faint" style="margin-bottom:8px" title="Dry run always writes nothing.">Backfill repairs.</div>' + rows;
-}
-function repairUpdateButtonState(target) {
-  var because = $('repair-because-' + target); var confirmBox = $('repair-confirm-' + target);
-  var btn = $('repair-btn-' + target);
-  if (btn) btn.disabled = !(because && because.value.trim() && confirmBox && confirmBox.checked);
-}
-async function dryRunRepair(target) {
-  var out = $('repair-out-' + target);
-  if (out) out.textContent = 'running…';
-  var res = await fetch('/backfill', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ target: target, dry_run: true }),
-  }).then(function(r){ return r.json(); });
-  if (out) out.textContent = JSON.stringify(res, null, 2);
-}
-async function applyRepair(target) {
-  var because = $('repair-because-' + target).value.trim(); if (!because) return;
-  var out = $('repair-out-' + target);
-  if (out) out.textContent = 'applying…';
-  var res = await fetch('/backfill', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ target: target, dry_run: false, because: because }),
-  }).then(function(r){ return r.json(); });
-  if (out) out.textContent = JSON.stringify(res, null, 2);
-  if (res.error) { setStatus('Apply failed: ' + res.error); return; }
-  setStatus(target + ' applied.');
-}
 
 // ── The Key Panel (over the soul-key encryption-key lifecycle) ───────────────────────
 // Status card + init/rotate/restore-drill over GET/POST /soul-key/*, plus browser
@@ -1380,88 +1090,13 @@ async function saveOffloadTargets() {
   refreshReadinessIfShown();
 }
 
-// ── THE SETTINGS PANE ──────────────────────────────────────────────────────────────
-// ONE console pane, five embedded sections, replacing the three formerly-separate
-// palette panels (see POWER_TOOLS' own comment above). Every section reads through an
-// EXISTING REST endpoint except four genuinely new thin ones: GET /restic-key/status,
-// GET /deploy-status, GET /operator/desk (JSON; the pre-existing /desk route only ever
-// served server-rendered HTML), POST /operator/desk/reply. No read endpoint existed for
-// these facts at all before now. Every section degrades independently: one endpoint's
-// own failure/404 never blanks the rest of the pane, same "unavailable, not silent" law
-// compositions.py's own _fn_backup_status already holds per-section. Reached via CMD-K
-// ("Settings") and the header's own gear-icon link.
-async function renderSettingsPane(section) {
-  const container = $('result'); showPanel();
-  $('entity-taxonomy-bar').style.display = 'none';
-  // the header and the left nav still said "Browse" over the Settings pane
-  $('page-title').textContent = 'Settings';
-  document.querySelectorAll('.lens-item').forEach(function(el) { el.classList.remove('sel'); });
-  if (typeof athomeClearCode === 'function') athomeClearCode();
-  container.innerHTML =
-    '<div class="settings-pane" style="padding:16px;max-width:1100px;margin:0 auto">' +
-    '<h2 style="font-size:13px;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin-bottom:12px">Settings</h2>' +
-    settingsSectionShell('waiting', 'Waiting on you', 'waiting', true) +
-    settingsSectionShell('setup', 'Setting up this computer', 'box') +
-    settingsSectionShell('vault', 'Vault keys', 'key', false, typeof athomeKeysBlockHtml === 'function' ? athomeKeysBlockHtml() : '') +
-    settingsSectionShell('backups', 'Backups', 'offload') +
-    settingsSectionShell('desk', 'Operator desk', 'desk') +
-    settingsSectionShell('appearance', 'Appearance', 'appearance') +
-    settingsSectionShell('advanced', 'Advanced', 'advanced') +
-    '</div>';
-  settingsGroupsWire();
-  renderSettingsSectionAppearance();
-  settingsRevealSection(section);
-  await Promise.all([
-    renderSettingsSectionWaiting(), renderSettingsSectionKey(), renderSettingsSectionOffload(),
-    renderSettingsSectionAdvanced(), renderSettingsSectionDesk(), renderSettingsSectionBox(),
-  ]);
-  settingsRevealSection(section);
-}
 // Deep links: the palette entries and the readiness jumps land on one section of this pane.
 function openSettings(section) {
-  if ($('settings-group-waiting') && $('page-title').textContent === 'Settings') {
-    settingsRevealSection(section);
-    return Promise.resolve();
-  }
-  return renderSettingsPane(section);
-}
-function settingsRevealSection(section) {
-  var el = section ? $('settings-group-' + section) : null;
-  if (!el) return;
-  if (el.tagName === 'DETAILS') el.open = true;
-  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-// Sections open and close, and the pane remembers which in this browser. "Waiting on you" is
-// not one of them: it stays in view. Advanced starts closed.
-var SETTINGS_CLOSED_BY_DEFAULT = { advanced: true };
-function settingsOpenState() {
-  try { return JSON.parse(localStorage.getItem('osiris.settings.open') || '{}') || {}; }
-  catch (e) { return {}; }
-}
-function settingsGroupsWire() {
-  document.querySelectorAll('.settings-pane details[data-group]').forEach(function(d) {
-    d.addEventListener('toggle', function() {
-      try {
-        var st = settingsOpenState();
-        st[d.getAttribute('data-group')] = d.open;
-        localStorage.setItem('osiris.settings.open', JSON.stringify(st));
-      } catch (e) { /* remembering is a convenience only */ }
-    });
-  });
-}
-function settingsSectionShell(group, title, id, fixed, after) {
-  id = id || group;
-  var head = 'font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)';
-  var body = '<div id="settings-sec-' + id + '" class="o-faint">Loading…</div>' + (after || '');
-  if (fixed) {
-    return '<section id="settings-group-' + group + '" style="margin-bottom:28px;border-top:1px solid var(--border);padding-top:16px">' +
-      '<h3 style="' + head + ';margin-bottom:8px">' + title + '</h3>' + body + '</section>';
-  }
-  var st = settingsOpenState();
-  var open = group in st ? !!st[group] : !SETTINGS_CLOSED_BY_DEFAULT[group];
-  return '<details id="settings-group-' + group + '" data-group="' + group + '"' + (open ? ' open' : '') +
-    ' style="margin-bottom:28px;border-top:1px solid var(--border);padding-top:16px">' +
-    '<summary style="cursor:pointer;' + head + ';margin-bottom:8px">' + title + '</summary>' + body + '</details>';
+  // what left Settings for a page of its own still opens from the old names
+  var moved = { vault: 'backups', backups: 'backups', waiting: 'backups', desk: 'work' }[section];
+  if (moved) return switchSurface(moved);
+  if (section) try { sessionStorage.setItem(SET_KEY, section); } catch (e) { /* private window */ }
+  return switchSurface('settings');
 }
 // Waiting on you: a backup that is overdue, then the At home checklist (athome.js).
 async function renderSettingsSectionWaiting() {
@@ -1472,37 +1107,7 @@ async function renderSettingsSectionWaiting() {
     (typeof athomeWaitingHtml === 'function' ? athomeWaitingHtml() : '');
   if (typeof athomeLoadAll === 'function') await athomeLoadAll();
 }
-// Advanced: the settings registry and the repairs, closed until opened.
-async function renderSettingsSectionAdvanced() {
-  var el = $('settings-sec-advanced');
-  if (!el) return;
-  el.className = '';
-  el.innerHTML = '<h4 class="o-faint" style="margin:0 0 6px">Registry</h4><div id="settings-sec-registry"></div>' +
-    '<h4 class="o-faint" style="margin:18px 0 6px">Repairs</h4><div id="settings-sec-repairs">' + repairsHtml() + '</div>';
-  await renderSettingsSectionRegistry();
-}
 
-// --- APPEARANCE: light, dark, or follow the device. theme.js owns the choice (it applies it
-// before first paint and remembers it in this browser); this is only the control. ----------
-var THEME_CHOICES = [['system', 'Match this device'], ['light', 'Light'], ['dark', 'Dark']];
-function renderSettingsSectionAppearance() {
-  var el = $('settings-sec-appearance');
-  if (!el) return;
-  var cur = window.OsirisTheme ? window.OsirisTheme.get() : 'system';
-  el.className = '';
-  el.innerHTML =
-    '<div class="theme-choice" role="group" aria-label="Colour theme">' +
-    THEME_CHOICES.map(function(c) {
-      return '<button class="iconbtn' + (c[0] === cur ? ' sel' : '') + '" data-theme-choice="' + c[0] +
-        '" aria-pressed="' + (c[0] === cur) + '" onclick="setThemeChoice(\'' + c[0] + '\')">' + c[1] + '</button>';
-    }).join('') + '</div>' +
-    '<div class="o-faint" style="margin-top:6px">Match this device follows your system setting. ' +
-    'Your choice is remembered in this browser.</div>';
-}
-function setThemeChoice(mode) {
-  if (window.OsirisTheme) window.OsirisTheme.set(mode);
-  renderSettingsSectionAppearance();
-}
 
 // --- section 1: KEY, the existing Key panel, embedded not re-implemented ---------------
 async function renderSettingsSectionKey() {
@@ -1737,10 +1342,6 @@ function renderBackupStatusHtml(status) {
     (targetRows ? '<h4 class="o-faint" style="margin:12px 0 2px">Targets</h4>' + targetRows : '');
 }
 
-// --- section 3: REGISTRY, the existing Settings-registry panel, embedded --------------
-async function renderSettingsSectionRegistry() {
-  await renderSettingsInto('settings-sec-registry');
-}
 
 // --- section 4: OPERATOR DESK, inbox(project='operator') in bands, settle-able in
 // place (GET/POST /operator/desk, /desk/settle) plus a fold sub-band over the EXISTING
@@ -1940,91 +1541,6 @@ async function rejectMergeCandidate(btn) {
   renderSettingsSectionDesk();
 }
 
-// --- section 5: READINESS, THE FIRST-RUN STEPPER (operator ruling: no paragraphs
-// in the console, a guided step-by-step with flags when something is missing).
-// GET /readiness does the aggregation (src.orchestrator.readiness.compute_readiness_
-// steps); this is display only, one line per step, the current step highlighted,
-// one action per step that either jumps to where the real control already lives
-// (the Key or Backup & Offload section above, both still on this same pane) or
-// performs the one-shot action directly (encrypt existing data, run an offload,
-// test a restore) with its own result line underneath. ---------------------------
-// Setup is automatic: only the hands-steps -- security-key
-// enrollment, the backup destination, the optional TPM upgrade -- carry an action, each a
-// jump to where the real control already lives. Every automatic step shows state and
-// live progress, never a button. Help lives only in the tooltips below.
-var READINESS_STEP_ACTIONS = {
-  enroll_recovery: { kind: 'jump', target: 'settings-sec-key', label: 'Enroll' },
-  configure_offload: { kind: 'jump', target: 'settings-sec-offload', label: 'Set destination' },
-  // needs a physical touch, so it runs from a terminal: a button that copies the command
-  verify_recovery: { kind: 'copy', label: 'Copy command', command: 'osiris soul-key verify-recovery' },
-  // needs sudo, so it can never be automatic: a button that copies the command
-  tpm_setup: { kind: 'copy', label: 'Copy command' },
-};
-var READINESS_STEP_TIPS = {
-  recovery_enrolled: 'Touch your security key when it blinks. Or run osiris soul-key enroll-recovery in a terminal.',
-  recovery_verified: 'Run osiris soul-key verify-recovery in a terminal, then enter your PIN and touch your security key. Nothing is changed.',
-  key_tpm_sealed: 'Run sudo usermod -aG tss $USER, then log out and back in. Osiris seals the key to the TPM by itself afterwards, or run osiris soul-key reseal.',
-  offload_target_present: 'Plug in a drive, or name a network location, under Backup & Offload.',
-};
-async function renderSettingsSectionBox() {
-  var container = $('settings-sec-box');
-  if (!container) return;
-  if (!container.innerHTML.trim()) container.innerHTML = 'Loading…';
-  var readiness, deployStatus;
-  try { readiness = await fetch('/readiness').then(function(r){ return r.json(); }); }
-  catch (e) { readiness = { error: 'Could not check.' }; }
-  try { deployStatus = await fetch('/deploy-status').then(function(r){ return r.json(); }); }
-  catch (e) { deployStatus = { error: 'Could not check.' }; }
-  container.innerHTML = renderReadinessStepperHtml(readiness, deployStatus);
-  // Live progress: while an automatic step is still working, re-read (every 10s with live progress, else every minute); the
-  // timer dies on its own once the stepper leaves the DOM or nothing is in flight.
-  clearTimeout(window._readinessTimer);
-  var steps = (readiness && readiness.steps) || [];
-  var working = steps.some(function(s) { return s.mode === 'auto' && s.status !== 'done'; });
-  var live = steps.some(function(s) { return s.progress && s.status !== 'done'; });
-  if (working) window._readinessTimer = setTimeout(refreshReadinessIfShown, live ? 10000 : 60000);
-}
-function readinessStepDot(status) {
-  if (status === 'done') return '<span style="color:var(--accent)">●</span>';
-  if (status === 'needs_attention') return '<span style="color:var(--err)">!</span>';
-  return '<span class="o-faint">○</span>';
-}
-function readinessStepRow(s) {
-  var act = s.action ? READINESS_STEP_ACTIONS[s.action.kind] : null;
-  var btn = act && act.kind === 'jump'
-    ? '<button class="iconbtn" onclick="readinessJump(' + JSON.stringify(act.target) + ')">' + esc(act.label) + '</button>'
-    : (act && act.kind === 'copy' && (act.command || (s.action.commands && s.action.commands[0]))
-      ? '<button class="iconbtn" data-cmd="' + esc(act.command || s.action.commands[0]) + '" onclick="readinessCopy(this)">' + esc(act.label) + '</button>'
-      : '');
-  var p = s.progress;
-  var pct = p && p.total ? Math.max(0, Math.min(100, Math.round(100 * p.done / p.total))) : null;
-  var pctText = pct === null ? '' : ' (' + (p.estimate ? 'about ' : '') + pct + '%)';
-  var bar = pct === null ? '' :
-    '<div style="height:3px;margin-top:3px;background:var(--panel2)"><div style="height:3px;width:' +
-    pct + '%;background:var(--border-focus)"></div></div>';
-  var reason = s.reason ? esc(s.reason) + (s.progress && s.status !== 'done' ? esc(pctText) : '') : '';
-  var tip = READINESS_STEP_TIPS[s.key] ? ' title="' + esc(READINESS_STEP_TIPS[s.key]) + '"' : '';
-  return '<tr class="' + (s.current ? 'readiness-current' : '') + '"' + tip + '>' +
-    '<td class="readiness-label">' + readinessStepDot(s.status) + ' ' + esc(s.label) + '</td>' +
-    '<td class="o-faint">' + reason + bar + '</td>' +
-    '<td>' + btn + '</td>' +
-    '</tr>';
-}
-function renderReadinessStepperHtml(readiness, deployStatus) {
-  if (readiness && readiness.error) {
-    return '<div class="o-empty" style="padding:16px">' + esc(readiness.error) + '</div>';
-  }
-  var steps = (readiness && readiness.steps) || [];
-  var rows = steps.map(readinessStepRow).join('');
-  var inSync = deployStatus && deployStatus.in_sync;
-  var version = deployStatus && deployStatus.running_sha
-    ? ('Running ' + deployStatus.running_sha.slice(0, 8) +
-       (inSync ? ', up to date' : ', update available (' +
-        (deployStatus.deploy_snapshot_sha || '').slice(0, 8) + ')'))
-    : '';
-  return '<div class="ee-form-scroll"><table class="ee-table ee-form"><tbody>' + rows + '</tbody></table></div>' +
-    (version ? '<div class="o-faint" style="margin-top:6px">' + esc(version) + '</div>' : '');
-}
 // Chrome-walk finding: the Key panel's own init/rotate/enroll/recover buttons, and the
 // Backup & Offload panel's own restic-init/save-targets/run-offload buttons, all live
 // on the SAME pane as the stepper and can each change a step's own state -- but only
@@ -2034,22 +1550,7 @@ function renderReadinessStepperHtml(readiness, deployStatus) {
 // (renderKeyPanel()/renderOffloadPanel() opened standalone, no settings-sec-box in the
 // DOM at all).
 function refreshReadinessIfShown() {
-  if ($('settings-sec-box')) renderSettingsSectionBox();
-}
-function readinessCopy(btn) {
-  var cmd = btn.getAttribute('data-cmd');
-  try { navigator.clipboard.writeText(cmd); setStatus('Copied: ' + cmd); }
-  catch (e) { setStatus('Copy failed. Run: ' + cmd); }
-}
-function readinessJump(targetId) {
-  var el = $(targetId);
-  if (!el) return;
-  var group = el.closest ? el.closest('details') : null;
-  if (group) group.open = true;
-  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  el.style.transition = 'background-color 0.3s';
-  el.style.backgroundColor = 'var(--chip)';
-  setTimeout(function() { el.style.backgroundColor = ''; }, 900);
+  if (setBoxOpen()) setLoadBox();
 }
 
 // ── Projects ────────────────────────────────────────────────────────────────
@@ -2247,15 +1748,8 @@ const POWER_TOOLS = [
   { label: 'Go to Browse', hint: 'Entity explorer', cat: 'Navigation', run: () => switchSurface('browse') },
   { label: 'Go to Messages', hint: 'Mail to and from agents', cat: 'Navigation', run: () => switchSurface('messages') },
   { label: 'Author composition…', hint: 'Save a new lens', cat: 'Compositions', run: () => authorComposition() },
-  { label: 'Repairs…', hint: 'The backfill repair verbs, under Settings, Advanced', cat: 'Admin', run: () => openSettings('advanced') },
-  // THE SETTINGS PANE consolidates the three formerly-separate "Key…"/"Offload
-  // Targets…"/"Settings…" palette entries into ONE destination: Ctrl+K used to reach
-  // Key…, Offload Targets… and Settings… as separate panels, now built as one console
-  // pane. Each old panel's own renderer (renderKeyPanel/renderOffloadPanel/
-  // renderSettingsPanel) still exists and is still reachable directly (nothing deleted),
-  // just no longer surfaced as its own separate palette row; the pane below embeds each
-  // one's shared fetch+render (renderKeyInto/renderOffloadInto/renderSettingsInto) instead.
-  { label: 'Settings', hint: 'What waits on you, setup, vault keys, backups, the operator desk, appearance, advanced', cat: 'Admin', run: () => renderSettingsPane() },
+  { label: 'Repairs…', hint: 'Look for known kinds of damage and mend them', cat: 'Admin', run: () => { PREFS.more.repairs = true; openSettings('box'); } },
+  { label: 'Settings', hint: 'Colours, this computer, and every setting', cat: 'Admin', run: () => openSettings() },
   { label: 'Vault keys…', hint: 'Settings: the keys that open the vault, a recovery code, a second key', cat: 'Admin', run: () => openSettings('vault') },
   { label: 'Backups…', hint: 'Settings: last backup, offload targets, the restore test', cat: 'Admin', run: () => openSettings('backups') },
   { label: 'Browse a past moment…', hint: 'Settings, Backups: open an earlier state of the database and bring one item back', cat: 'Admin', run: () => openSettings('backups') },

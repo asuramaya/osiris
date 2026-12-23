@@ -1533,9 +1533,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     # the console has no other identity to offer today.
     @app.get("/settings")
     async def list_settings_route(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
+        from src.config.settings_words import for_page
         from src.orchestrator.settings_service import list_settings
 
-        return {"settings": await list_settings(p)}
+        return for_page(await list_settings(p))
 
     @app.post("/settings")
     async def write_setting_route(
