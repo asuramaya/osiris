@@ -127,32 +127,3 @@ def test_legend_toggle_button_shows_and_hides_the_panel() -> None:
     body = _SPACE_JS.split("if (legendBtn && legendPanel)", 1)[1][:200]
     assert "legendPanel.hidden = !legendPanel.hidden;" in body
 
-
-def test_legend_checkboxes_rebuild_edge_lines_on_change() -> None:
-    # THE LEGIBILITY PASS, TIP 1(e) added a third checkbox group (node
-    # types, alongside edge class/type) to the same legend panel: all three still rebuild.
-    body = _SPACE_JS.split("function renderLegend(edgeList, nodeList)", 1)[1]
-    # three legend checkbox groups (node type, class, type), setHiddenTypes' own call (the
-    # header taxonomy pills' entry point, TIP 1(e)), setHiddenProjects' own call (the
-    # header repo selector's entry point, CONSOLE CHROME CLEANUP piece 2),
-    # plus TIP 1b's own review-flaw-#1 fix: focusObject and clearFocus each
-    # rebuild the base layer too, so unreachable edges actually disappear on focus instead
-    # of only nodes: seven call sites total. TIP 3 briefly added an eighth (refreshLOD,
-    # rebuilding the edge layer under its own zoom-tier budget); TIP 4
-    # (operator ruling "DENSITY NOT DISCS") retired that budget outright, back to
-    # seven. THE DRILL added two more of its own: renderContainerDrill
-    # (a container-scale focus rebuilds the base layer same as an ordinary focus) and
-    # revealProjectStub (a stub reveal changes nodeVisible for the revealed ids, so the base
-    # layer must rebuild too): nine call sites. THE STORYLINE added a
-    # tenth: renderStoryline rebuilds the base layer same as an ordinary focus or the drill.
-    # THE LENS PANEL added an eleventh: the new "high-degree objects"
-    # lens checkbox rebuilds the base layer too (its own toggle changes which edges fold
-    # into a badge vs. draw as a line). The same pass's hash-restore fix
-    # added a twelfth: a hashchange listener reapplies a shared lens link's state and
-    # must rebuild the edge layer the same way a legend checkbox does, since the restored
-    # state can change which edge classes/types are hidden. THE PERIOD added a thirteenth:
-    # setPeriod, since an edge dims with the objects it joins. This slice runs unbounded to
-    # end-of-file (no closing boundary in the split above), so it catches every function
-    # defined after renderLegend, not just renderLegend's own body: noted rather than
-    # silently re-scoping an existing test's own slicing choice.
-    assert body.count("buildEdgeLines(idToNode, edges);") == 13

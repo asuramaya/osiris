@@ -2595,3 +2595,33 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .dp-tech > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
 .dp-ids { font-size: 11px; margin: 8px 0; word-break: break-all; }
 .graph-canvas-controls [hidden] { display: none; }
+
+/* The connections view: one thing in the middle, what it came from on the left, what came after
+   on the right. Ordinary HTML over the map, so names wrap and nothing overlaps. */
+.conn { position: absolute; inset: 0; z-index: 5; background: rgb(var(--panel-rgb) / 0.98); }
+.conn[hidden] { display: none; }
+.conn-scroll { position: absolute; inset: 0; overflow: auto; padding: 64px 16px 24px; }
+.conn-stage { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 230px) minmax(0, 1fr); gap: 36px; align-items: start; min-height: 100%; }
+.conn.narrow .conn-stage { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.conn-lines { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 0; }
+.conn-lines path { stroke: var(--border2); stroke-width: 1; fill: none; }
+.conn-col, .conn-middle { position: relative; z-index: 1; min-width: 0; }
+.conn-col { display: flex; flex-direction: column; gap: 16px; }
+.conn-middle { align-self: start; position: sticky; top: 8px; }
+.conn.narrow .conn-middle { position: relative; top: 0; }
+.conn-center { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 2px solid var(--blue); border-radius: 10px; background: var(--panel2); overflow-wrap: anywhere; }
+.conn-center-name { font-size: 15px; font-weight: 700; color: var(--text-strong); }
+.conn-block { border: 1px solid var(--border2); border-radius: 8px; padding: 8px; background: var(--panel2); }
+.conn-heading { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 6px; font-size: 12px; font-weight: 700; color: var(--text-strong); }
+.conn-count { font-weight: 400; color: var(--muted); }
+.conn-cards { display: flex; flex-direction: column; gap: 4px; }
+.conn-card { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 5px 8px; font: inherit; font-size: 12px; text-align: left; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
+.conn-card:hover, .conn-card:focus-visible, .conn-more:hover, .conn-over-time:hover { border-color: var(--blue); outline: none; }
+.conn-card-type { font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--muted); }
+.conn-more, .conn-over-time { margin-top: 6px; padding: 3px 8px; font: inherit; font-size: 12px; color: var(--blue); background: none; border: 1px solid var(--border2); border-radius: 6px; cursor: pointer; }
+.conn-more:disabled { color: var(--muted); cursor: default; }
+.conn-say, .conn-quiet { grid-column: 1 / -1; padding: 24px; text-align: center; color: var(--muted); }
+.conn-quiet { padding: 6px 0 0; font-size: 12px; }
+.conn.narrow .conn-middle { order: -1; }
+.conn-open .run-ring, .conn-open .focus-ring, .conn-open .hover-card { display: none; }
+.graph-breadcrumbs .crumb:first-child { flex: none; }

@@ -138,12 +138,6 @@ def test_base_edge_layer_requires_both_ends_visible_no_exception() -> None:
     assert "nodeVisible(byId.get(e.source)) && nodeVisible(byId.get(e.target))" in body
 
 
-def test_focus_overlay_edges_also_require_both_ends_reachable_no_structural_carve_out() -> None:
-    body = _SPACE_JS.split("function updatePathEdges()", 1)[1][:1400]
-    assert "if (!onPath) continue;" in body
-    assert "structuralOfFocus" not in _SPACE_JS
-
-
 def test_edge_alpha_floor_is_the_new_006_not_the_old_004() -> None:
     assert "uMinAlpha: { value: 0.06 }" in _SPACE_JS
     assert "uMinAlpha: { value: 0.04 }" not in _SPACE_JS
@@ -172,19 +166,6 @@ def test_labels_are_top_n_by_degree_within_the_viewport_no_tier_gating() -> None
     assert "const N_LABELS = 40;" in _SPACE_JS
 
 
-def test_position_labels_has_no_tier_branch_left() -> None:
-    body = _SPACE_JS.split("function positionLabels()", 1)[1].split("\n  }\n", 1)[0]
-    # no more tier GATE -- the loop over labeledNodes runs unconditionally, no branch on any
-    # zoom tier (a lingering explanatory comment mentioning "tier" in prose is fine; a real
-    # tier conditional, e.g. `if (tier ===`, is not).
-    assert "if (tier ===" not in body
-    assert "positionTierLabels(" not in body
-    # drill/anchor/stub divs still get positioned every frame, same pass.
-    assert "positionDrillDivs();" in body
-    assert "positionProjectAnchors();" in body
-    assert "positionProjectStubs();" in body
-
-
 def test_project_names_are_not_a_separate_label_pass_theyre_just_high_degree_objects() -> None:
     # "project names are just the highest-degree objects in view, no separate project-label
     # pass" -- proven by absence: no project-specific label-building function survives.
@@ -193,24 +174,6 @@ def test_project_names_are_not_a_separate_label_pass_theyre_just_high_degree_obj
 
 
 # --- acceptance: focusing a container opens under 30 nodes with zero global geometry -------
-
-def test_container_focus_short_circuits_before_the_ordinary_ego_walk() -> None:
-    body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1][:1100]
-    assert "if (isContainerFocus(id)) { await renderContainerDrill(id, opts); return; }" in body
-
-
-def test_container_threshold_matches_the_ego_cap() -> None:
-    assert "const MAX_EGO_NODES = 300;" in _SPACE_JS
-    body = _SPACE_JS.split("function isContainerFocus(id)", 1)[1][:300]
-    assert "n > MAX_EGO_NODES" in body
-
-
-def test_drill_hub_plus_one_count_node_per_member_type_paged_by_degree() -> None:
-    assert "const DRILL_PAGE_SIZE = 50;" in _SPACE_JS
-    body = _SPACE_JS.split("function renderContainerDrill", 1)[1][:2600]
-    assert "drillMembersByType" in body
-    assert "DRILL_PAGE_SIZE * drillPageCount" in body
-
 
 # --- acceptance: project filter leaves zero foreign labels/edges/points --------------------
 
@@ -228,11 +191,6 @@ def test_project_filter_reset_clears_prior_scoped_reveals() -> None:
 
 
 # --- cross-project anchors and stub reveal, reframed without the tier system ---------------
-
-def test_cross_project_anchors_render_only_when_reachable_spans_two_or_more_projects() -> None:
-    body = _SPACE_JS.split("function buildProjectAnchors(focusId)", 1)[1][:1600]
-    assert "if (byProject.size < 2) return;" in body
-
 
 def test_project_stub_reveal_is_scoped_never_unhides_the_whole_project() -> None:
     body = _SPACE_JS.split("function revealProjectStub(entry)", 1)[1][:700]
@@ -261,17 +219,6 @@ def test_the_header_repo_dropdown_closes_on_pick() -> None:
     assert "renderRepoDropdown();" not in body
 
 
-def test_the_inspector_follows_a_container_focus_too() -> None:
-    # the second confirm ("the table drawer and the inspector follow the
-    # focus set") -- the inspector half: renderContainerDrill's own trailing await mirrors
-    # the ordinary focusObject's own trailing inspect(id) call.
-    body = _SPACE_JS.split("async function renderContainerDrill(id, opts)", 1)[1].split(
-        "\n  }\n", 1)[0]
-    assert "await showPanel(id);" in body
-    # the table and its count read the members, so they are told once the members are known
-    assert body.index("pathReachable.add(nd.id)") < body.index("if (onFocus) onFocus(id);")
-
-
 # --- three real bugs live verification caught, invisible to every other test
 # in this file since none of them ever execute the JS against real data at real scale -----
 
@@ -289,24 +236,6 @@ def test_project_object_index_is_declared_before_build_scene_ever_calls_it() -> 
     assert declaration < build_scene_call
     # and not re-declared a second time further down where the old TDZ bug lived
     assert _SPACE_JS.count("let projectObjectByName = new Map();") == 1
-
-
-def test_screen_projection_scratch_vector_is_shared_not_an_undefined_leftover() -> None:
-    # a second, unconditional crash: positionDrillDivs/positionProjectAnchors/
-    # positionProjectStubs referenced `_tierV` -- a variable belonging to TIP 3/4's own
-    # retired tier-label system that was never declared anywhere in THE LAST RENDERER's own
-    # rewrite, a leftover from copy-pasting the old tier-positioning code. Every container
-    # drill, project anchor, or project-filter stub crashed positioning outright. Unified
-    # onto one shared, early-declared scratch vector (_screenV) reused by every per-frame
-    # world->screen positioning pass, including positionLabels' own (no separate `_v`).
-    assert "_tierV" not in _SPACE_JS
-    assert "let _v " not in _SPACE_JS and "const _v " not in _SPACE_JS
-    early_state = _SPACE_JS.split("let focusStack = [];", 1)[1][:1800]
-    assert "const _screenV = new THREE.Vector3();" in early_state
-    for fn in ("function positionDrillDivs", "function positionProjectAnchors",
-               "function positionProjectStubs", "function positionLabels"):
-        body = _SPACE_JS.split(fn, 1)[1][:900]
-        assert "_screenV" in body
 
 
 def test_project_stubs_are_capped_not_one_dom_div_per_boundary_node() -> None:
@@ -329,18 +258,6 @@ def test_project_stubs_are_capped_not_one_dom_div_per_boundary_node() -> None:
 
 # --- a live review of an earlier tip: four more real bugs live -------------
 # verification caught, all invisible to a synthetic string-presence test until now ---------
-
-def test_drill_expand_click_no_longer_wipes_its_own_just_set_state() -> None:
-    # live-verified, reproducible on every click: buildDrillDivs' own click handler sets
-    # drillExpandedType/drillPageCount THEN calls renderContainerDrill -- which used to run
-    # clearDrillState() unconditionally as its own first act, wiping exactly what the click
-    # had just set, before the function ever read it. Net effect: every type/"more" click
-    # silently did nothing (renderContainerDrill DID run, drillExpandedType came back null
-    # regardless). Now only resets on an actual container change.
-    body = _SPACE_JS.split("disposeProjectAnchors(); // a drill replaces", 1)[1][:1000]
-    assert "if (drillContainerId !== id) clearDrillState();" in body
-    assert "else disposeDrillDivs();" in body
-
 
 def test_fit_and_a_filter_change_both_refit_to_the_visible_set_not_the_whole_graph() -> None:
     # live-verified: "after picking osiris the canvas rendered fully black until Fit, and

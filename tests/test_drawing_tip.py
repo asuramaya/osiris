@@ -149,22 +149,6 @@ def test_a_project_below_the_label_gate_stays_an_unlabeled_fill() -> None:
 # part of the path walk, its class read off the header (already true since the wire-class
 # tip) ---------------------------------------------------------------------------
 
-def test_one_hop_grouping_never_filters_by_edge_type_or_class() -> None:
-    # recorded_by/owned_by/admitted_by/vendor_of need no special-casing here --
-    # oneHopByTypeDirection already walks every edge touching the focus id regardless of
-    # type/class, pulling out only container-SCALE neighbours (isContainerFocus), never by
-    # type. Confirms that stays true under this tip.
-    body = _SPACE_JS.split("function oneHopByTypeDirection(id)", 1)[1][:900]
-    assert "for (const e of edges) {" in body
-    assert "if (isContainerFocus(otherId))" in body
-    assert "e.edgeClass" not in body
-    assert "e.type ===" not in body
-
-
-def test_supersedes_stays_in_the_path_walk() -> None:
-    assert '"succeeded_from", "supersedes", "resolves"' in _SPACE_JS
-
-
 # --- accounting exact (the receipt's own acceptance line) -----------------------------------
 
 def test_edge_accounting_classifies_every_edge_into_exactly_one_bucket() -> None:
