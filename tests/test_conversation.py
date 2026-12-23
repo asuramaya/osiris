@@ -202,3 +202,46 @@ async def test_the_routes_serve_a_page_and_refuse_other_origins(
                       **{"last-event-id": "oops"})).status_code == 400
     ended = await get(f"/sessions/cafe1234/conversation/stream?after={body['latest']}")
     assert ended.status_code == 200 and ended.text == ""
+    # asking to replay from further back than a stream should: the page reloads instead
+    monkeypatch.setattr(conv, "AFTER_REACH", 10)
+    far = await get("/sessions/cafe1234/conversation/stream?after=0")
+    assert far.text.startswith("event: reset")
+
+
+def test_where_the_line_says_it_came_from_decides_who_spoke(tmp_path: Path) -> None:
+    human, task = {"origin": {"kind": "human"}}, {"origin": {"kind": "task-notification"}}
+    lines = [
+        _line("user", "<b>bold</b> is what I typed", **human),
+        _line("user", "Caveat: I typed this", **human),
+        _line("user", "<task-notification>x</task-notification>", **task),
+        _line("user", "Project: x  [thread:open] a reminder", entrypoint="sdk-cli"),
+        _line("user", "You are Ada g1, agent:abc-g1, working osiris, bound.", **human),
+        _line("user", "┌─ osiris mail · DM #1 ──\n│ from : a", **human),
+        _line("user", "Project: x  [thread:open] an old line with no record"),
+        _line("user", "words typed long ago"),
+    ]
+    items = conv.read_page(_write(tmp_path / "t.jsonl", lines))["items"]
+    assert [i["who"] for i in items] == ["you", "you", "note", "note", "note", "note", "note",
+                                         "you"]
+
+
+def test_every_event_carries_the_end_of_its_own_line(tmp_path: Path) -> None:
+    call = _line("assistant", [{"type": "tool_use", "id": "t1", "name": "Bash",
+                                "input": {"command": "ls"}}])
+    result = _line("user", [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}])
+    two = _line("assistant", [{"type": "text", "text": "first"},
+                              {"type": "text", "text": "second"}])
+    f = _write(tmp_path / "t.jsonl", [*_talk(1), call, result, two])
+    events, end = conv.events_after(f, 0)
+    ends, starts = [], []
+    pos = 0
+    for raw in f.read_bytes().split(b"\n")[:-1]:
+        starts.append(pos)
+        pos += len(raw) + 1
+        ends.append(pos)
+    assert [(k, c) for k, _, c in events] == [
+        ("item", ends[0]), ("item", ends[1]), ("item", ends[2]), ("update", ends[3]),
+        ("item", starts[4]), ("item", ends[4])] and end == ends[4]
+    # read one of five, drop, reconnect from that event's cursor: the other four still arrive
+    again, _ = conv.events_after(f, events[0][2])
+    assert [e for _, e, _ in again] == [e for _, e, _ in events[1:]]
