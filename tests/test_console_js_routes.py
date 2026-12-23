@@ -171,40 +171,8 @@ def test_palette_has_an_author_composition_entry() -> None:
     assert "run: () => authorComposition()" in _JS
 
 
-# THE READ-ONLY PANE: pick a live seat
-# (/pane/live), watch its transcript stream live (/pane/{agent_id}/stream, SSE); no writes,
-# no spawn.
-
-
-def test_render_pane_loads_the_live_seat_picker() -> None:
-    assert "await fetch('/pane/live')" in _JS
-
-
-def test_open_pane_stream_opens_the_sse_route_for_the_picked_agent() -> None:
-    assert "new EventSource('/pane/' + encodeURIComponent(agentId) + '/stream')" in _JS
-
-
-def test_switching_away_from_pane_closes_the_open_sse_connection() -> None:
-    assert "if (surface !== 'pane') closePaneStream();" in _JS
-
-
-def test_pane_stream_error_events_close_the_connection_rather_than_looping_forever() -> None:
-    body = _JS.split("PANE_SOURCE.onmessage = function(ev) {", 1)[1].split("};", 1)[0]
-    assert "closePaneStream();" in body
-
-
-# THE REPLY ROUTE: a turn typed in the pane posts
-# through /pane/{agent}/reply, a one-shot turn against the seat's own session, never a
-# new spawn (spawn only goes through launch's own admission).
-
-
-def test_send_pane_reply_posts_to_the_reply_route_for_the_open_agent() -> None:
-    assert "'/pane/' + encodeURIComponent(PANE_AGENT) + '/reply'" in _JS
-
-
-def test_send_pane_reply_never_calls_the_launch_or_spawn_doors() -> None:
-    body = _JS.split("async function sendPaneReply()", 1)[1].split("\nasync function ", 1)[0]
-    assert "runTool(" not in body and "runComposition(" not in body
+def test_leaving_conversations_closes_its_live_connection() -> None:
+    assert "if (surface !== 'conversations') talkClose();" in _JS
 
 
 def test_palette_search_includes_saved_compositions_in_both_search_paths() -> None:

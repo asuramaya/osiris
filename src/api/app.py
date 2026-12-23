@@ -3317,7 +3317,7 @@ class ActBody(BaseModel):
 
 
 class VisitBody(BaseModel):
-    page: Literal["home", "browse", "mailbox", "pane", "settings"]
+    page: Literal["home", "browse", "mailbox", "conversations", "settings"]
 
 
 class ConsoleBody(BaseModel):

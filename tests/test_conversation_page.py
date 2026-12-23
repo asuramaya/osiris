@@ -1,0 +1,76 @@
+"""The Conversations page: what a session said is readable and safe to show, and the box says what
+sending will do. The page's own code runs in node; a real browser covers the rest by hand."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+_STATIC = Path(__file__).resolve().parents[1] / "src" / "ui" / "static"
+_NODE = shutil.which("node")
+pytestmark = pytest.mark.skipif(_NODE is None, reason="node is not installed")
+
+
+def _js(expression: str) -> Any:
+    assert _NODE is not None
+    script = (f"const t=require({json.dumps(str(_STATIC / 'conversation.js'))});"
+              f"const lib=require({json.dumps(str(_STATIC / 'vendor' / 'marked.min.js'))});"
+              "globalThis.marked=lib;"
+              f"process.stdout.write(JSON.stringify({expression}))")
+    done = subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30,
+                          check=True)
+    return json.loads(done.stdout)
+
+
+def _item(i: str, who: str, text: str = "", **tool: Any) -> dict[str, Any]:
+    return {"id": i, "at": "2026-12-23T12:00:00Z", "who": who, "text": text,
+            "tool": tool or None}
+
+
+def test_what_an_agent_quotes_is_shown_and_never_run() -> None:
+    text = ("**bold** <img src=x onerror=alert(1)> <script>alert(2)</script>\n\n"
+            "[web](https://example.org) [bad](javascript:alert(3)) ![pic](https://example.org/p.png)"
+            "\n\n```\n<b>code</b>\n```")
+    html = _js(f"t.talkMarkdown({json.dumps(text)})")
+    assert "<strong>bold</strong>" in html and 'href="https://example.org"' in html
+    assert "<img" not in html and "<script" not in html and "javascript:" not in html
+    assert "&lt;b&gt;code&lt;/b&gt;" in html
+
+
+def test_your_words_and_tool_output_are_plain_text() -> None:
+    you = _js(f"t.talkBodyHtml({{items:[{json.dumps(_item('1', 'you', '<i>x</i> **y**'))}]}},0)")
+    assert "&lt;i&gt;x&lt;/i&gt; **y**" in you
+    step = _item("2", "tool", name="Ran", summary="<u>", detail="<a>", ok=False)
+    assert "<u>" not in (html := _js(f"t.talkBodyHtml({{items:[{json.dumps(step)}]}},0)"))
+    assert "failed" in html and "&lt;a&gt;" in html
+
+
+def test_steps_in_a_row_are_one_line_and_words_stand_alone() -> None:
+    items = [_item("1", "agent", "a"), _item("2", "tool", name="Read", ok=True),
+             _item("3", "tool", name="Ran", ok=None), _item("4", "note", "mail"),
+             _item("5", "agent", "b"), _item("6", "agent", "c")]
+    groups = _js(f"t.talkGroups({json.dumps(items)}).map(g=>[g.kind,g.items.length])")
+    assert groups == [["agent", 1], ["tool", 2], ["note", 1], ["agent", 1], ["agent", 1]]
+
+
+def test_a_result_completes_its_step_and_a_new_one_is_added() -> None:
+    old = [_item("1", "tool", name="Ran", ok=None), _item("2", "agent", "x")]
+    new = [{"id": "1", "tool": {"ok": True, "detail": "done"}}, _item("3", "agent", "y"),
+           {"id": "9", "tool": {"ok": True}}]  # a result for a step not on the page
+    got = _js(f"t.talkMerge({json.dumps(old)},{json.dumps(new)})")
+    assert [i["id"] for i in got] == ["1", "2", "3"] and got[0]["who"] == "tool"
+    assert got[0]["tool"] == {"name": "Ran", "ok": True, "detail": "done"}
+
+
+def test_the_box_says_what_sending_will_do() -> None:
+    def box(can: list[str]) -> str:
+        about = {"id": "a", "name": "Ada", "can": can}
+        return str(_js(f"t.talkBoxHtml({json.dumps(about)},{{drafts:{{a:'<kept>'}}}})"))
+
+    assert "Message Ada" in box(["send"]) and "&lt;kept&gt;" in box(["send"])
+    assert "not running" in box(["resume"]) and "Start and send" in box(["resume"])
+    assert "<textarea" not in box([]) and "only be read" in box([])

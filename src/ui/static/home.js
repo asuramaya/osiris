@@ -96,6 +96,7 @@ function homeGone(d, ui) {
 }
 
 function homeOpen(item, words) {
+  if (item.session) return '<button type="button" class="home-act" onclick="openConversation(\'' + homeText(item.session) + '\')">' + words + '</button>';
   if (item.url) return '<a class="home-act" href="' + homeText(item.url) + '" target="_blank" rel="noopener">' + words + '</a>';
   if (item.command) return '<button class="home-act" data-copy="' + homeText(item.command) + '" onclick="homeCopy(this)" title="' + homeText(item.command) + '">Copy command</button>';
   return '';
@@ -103,7 +104,8 @@ function homeOpen(item, words) {
 function homeNeedHtml(item, now, ui) {
   var where = [item.project, homeAgo(item.at, now)].filter(Boolean).join(' · ');
   var act = item.kind === 'request' && !item.url
-    ? '<button class="home-act" onclick="switchSurface(\'mailbox\')">Open mailbox</button>' : homeOpen(item, 'Open session');
+    && !item.session
+    ? '<button class="home-act" onclick="switchSurface(\'mailbox\')">Open mailbox</button>' : homeOpen(item, 'Open conversation');
   var title = '<span class="home-title">' + homeText(item.title) + '</span>';
   var body = item.kind === 'request' && item.text.length > item.title.length
     ? '<details data-key="' + homeText(item.id) + '"><summary>' + title + '</summary><div class="home-body">' + homeText(item.text) + '</div></details>'
@@ -267,10 +269,11 @@ function homeKeys(e) {
 }
 async function homeTick() {
   if (document.hidden) return;
-  if (ACTIVE_SURFACE !== 'home' && Date.now() - HOME_READ < HOME_POLL_AWAY_MS) return;
+  if (ACTIVE_SURFACE !== 'home' && ACTIVE_SURFACE !== 'conversations' && Date.now() - HOME_READ < HOME_POLL_AWAY_MS) return;
   try {
     await homeLoad();
     if (ACTIVE_SURFACE === 'home') homePaint();
+    talkFromHome();
   } catch (e) {
     if (ACTIVE_SURFACE === 'home' && !HOME_DATA) document.getElementById('result').innerHTML =
       '<div class="home"><h2>Home could not be loaded</h2><p class="home-quiet">' + homeText(e.message) + '. It will be tried again shortly.</p></div>';
@@ -314,4 +317,4 @@ if (typeof document !== 'undefined') {
   else markSurface(firstSurface()); // still loading, but say which page is coming
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { homeHtml, homePeriod, homeAgo, homeDo, homePost, HOME_UI };
+if (typeof module !== 'undefined' && module.exports) module.exports = { homeText, homeCan, homeHtml, homePeriod, homeAgo, homeDo, homePost, HOME_UI };
