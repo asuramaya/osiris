@@ -76,6 +76,65 @@ def _can(row: dict[str, Any] | None, job: dict[str, Any], sure: bool) -> list[st
     return ["resume"] if sure and job else []
 
 
+_STEPS = (
+    (r"git|gh", "Working with git"),
+    (r"pytest|py\.test|vitest|jest|mocha|(?:cargo|npm|pnpm|yarn|go|bun) test", "Running tests"),
+    (r"ruff|mypy|eslint|tsc|pyright|flake8|prettier|(?:cargo|go) (?:clippy|check|vet)",
+     "Checking the code"),
+    (r"(?:cargo|npm|pnpm|yarn|go|bun|uv) (?:build|run build|sync|install|add)|make|pip3?|"
+     r"npm|pnpm|yarn", "Building"),
+    (r"ls|cat|head|tail|less|grep|rg|ugrep|find|fd|sed|awk|wc|sort|uniq|stat|tree|diff|file|"
+     r"du|df|pwd|echo|printf|which|realpath|basename|dirname|readlink", "Looking through files"),
+    (r"sleep|wait", "Waiting a moment"),
+    (r"curl|wget|http|httpie", "Calling a service"),
+    (r"systemctl|journalctl|ps|pgrep|pkill|kill|top|lsof|ss|ip|ping", "Checking services"),
+    (r"docker|podman|kubectl", "Working with containers"),
+    (r"psql|pg_dump|pg_restore|redis-cli|sqlite3", "Looking at a database"),
+    (r"osiris", "Using Osiris"),
+    (r"python3?|node|deno|bash|sh|ruby|perl", "Running a script"),
+    (r"rm|mv|cp|mkdir|touch|chmod|ln|tar|zip|unzip", "Changing files"),
+    (r"ssh|scp|rsync", "Talking to another machine"),
+)
+_WRAPPERS = {"sudo", "time", "nohup", "env", "command", "exec", "nice", "uv", "xargs", "timeout"}
+_FILEISH = re.compile(r"[/\\]|\.[A-Za-z0-9]{1,6}(?:\W|$)")
+
+
+def _step_of(command: str) -> str:
+    """What a shell command is for, in a few words, never the command itself."""
+    for part in re.split(r"&&|\|\||;|\n", command):
+        words = part.strip().split()
+        while words and (words[0] in ("cd", "export", "set") or "=" in words[0]
+                         or words[0] in _WRAPPERS or re.fullmatch(r"-\S*|\d+[smhd]?", words[0])):
+            if words[0] == "cd":
+                words = words[2:]
+            elif words[0] == "uv" and words[1:2] == ["run"]:
+                words = words[2:]
+            else:
+                words = words[1:]
+        if not words:
+            continue
+        head = " ".join(words[:2]) if len(words) > 1 else words[0]
+        base = words[0].rsplit("/", 1)[-1]
+        for pattern, label in _STEPS:
+            if re.fullmatch(pattern, base) or re.fullmatch(pattern, head):
+                return label
+        break
+    return "Running a command"
+
+
+def plain_status(detail: str) -> str:
+    """A session's status line without the raw command or file path in it: what is being done, in
+    a few words. Text an agent wrote itself is left alone."""
+    text = detail.strip()
+    if text.startswith("Running "):
+        return _step_of(text[len("Running "):].rstrip("…").strip("() "))
+    for verb, label in (("Reading ", "Reading a file"), ("Writing ", "Writing a file"),
+                        ("Editing ", "Editing a file")):
+        if text.startswith(verb) and _FILEISH.search(text[len(verb):].split(" ")[0]):
+            return label
+    return text
+
+
 def _line_of(state: str, job: dict[str, Any]) -> str:
     """One line on what the session is doing, in its own words."""
     result = job.get("output")
@@ -89,6 +148,7 @@ def _line_of(state: str, job: dict[str, Any]) -> str:
         return f"Reading mail from {mail.group(1)}"
     if detail in ("", "stopped"):
         return ""
+    detail = plain_status(detail)
     # a session that has just been given a message still shows that message as its status
     return f"Answering: {_short(detail)}" if (state, job.get("state")) == (
         "working", "blocked") else _short(detail)

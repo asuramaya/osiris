@@ -2573,6 +2573,25 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         ok, detail = await send(body.session, body.text)
         return {"ok": ok, "detail": detail}
 
+    @app.get("/home/startable")
+    async def home_startable_route(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
+        """Every seat with nobody running it, most recently worked first. Read only."""
+        from src.orchestrator.home_start import startable
+
+        return {"seats": await startable(p)}
+
+    @app.post("/home/start", response_model=None)
+    async def home_start_route(
+        request: Request, body: HomeStartBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Start an agent, with an optional first message, through the same launch path as
+        `osiris launch`. Only this console on this machine."""
+        from src.orchestrator.home_start import start
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        return await start(p, body.seat, body.text)
+
     @app.post("/home/answer", response_model=None)
     async def home_answer_route(
         request: Request, body: HomeAnswerBody, p: asyncpg.Pool = Depends(get_pool),
@@ -3249,6 +3268,11 @@ class WorkActBody(BaseModel):
     ids: list[str]
     act: str
     to: str | None = None
+    text: str | None = None
+
+
+class HomeStartBody(BaseModel):
+    seat: str
     text: str | None = None
 
 
