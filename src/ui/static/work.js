@@ -1,7 +1,6 @@
 /* Work: everything that is open, in five piles, with the means to close, give away or keep many at once.
  * Reads GET /work and acts through POST /work/act. A click on an item
- * opens it in the right-hand panel, the same one the map uses (Osiris.showObject, via inspect()).
- * Until the server answers, a 404 falls back to a small canned list so the page can be seen. */
+ * opens it in the right-hand panel, the same one the map uses (Osiris.showObject, via inspect()). */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homePost } = require('./home.js');
 }
@@ -18,7 +17,7 @@ const WORK_LIMIT = 100;
 // pile and project: what is shown. picked: ticked item ids. confirm: an action waiting for a yes on the page.
 // said: what the last action did (with its Undo). turn: which load is current, so a slow answer is dropped.
 const WORK = { pile: 'yours', project: '', data: null, items: [], older: null, picked: new Set(), confirm: null,
-  said: null, busy: false, drafts: {}, turn: 0, error: '', canned: false, open: null, loading: false };
+  said: null, busy: false, drafts: {}, turn: 0, error: '', open: null, loading: false };
 
 // ── Words ───────────────────────────────────────────────────────────────────
 function workIso(v) {
@@ -147,7 +146,6 @@ function workListHtml(st, now) {
 }
 function workHtml(st, now) {
   return '<div class="work"><h2>Work</h2>' +
-    (st.canned ? '<p class="home-quiet warn">The server did not answer, so these are sample items. Nothing here is real.</p>' : '') +
     '<div class="work-top">' + workPilesHtml(st.data, st.pile) + workProjectHtml(st.data, st.project) + '</div>' +
     '<p class="work-help home-quiet">' + homeText(WORK_PILE_HELP[st.pile] || '') + '</p>' +
     '<div id="work-bar" class="work-bar">' + workBarHtml(st, now) + '</div>' +
@@ -155,27 +153,28 @@ function workHtml(st, now) {
     '<div id="work-body">' + workListHtml(st, now) + '</div></div>';
 }
 
-// ── Loading ─────────────────────────────────────────────────────────────────
-function workCanned(pile, project) {
-  var piles = Object.keys(WORK_PILES), projects = ['osiris', 'cdking', 'monsterhouse'], items = [], now = Date.now();
-  for (var i = 0; i < 130; i++) {
-    var p = piles[i % piles.length], pr = projects[i % projects.length];
-    items.push({ id: 'sample-' + i, title: 'Sample item ' + (i + 1) + ' about ' + pr, pile: p, why: 'Sample reason ' + (i + 1), project: pr, kind: i % 3 ? 'Thread' : 'Question',
-      who: 'sample', opened: new Date(now - i * 7 * 3600e3).toISOString(), touched: new Date(now - i * 3 * 3600e3).toISOString(),
-      can: ['close', 'give', 'keep', 'reopen'].concat(i % 3 ? [] : ['answer']) });
-  }
-  var shown = items.filter(function(i) { return i.pile === pile && (!project || i.project === project); });
-  return { piles: piles.map(function(k) { return { key: k, name: WORK_PILES[k], count: items.filter(function(i) { return i.pile === k; }).length }; }),
-    projects: projects.map(function(n) { return { name: n, count: items.filter(function(i) { return i.project === n; }).length }; }),
-    items: shown.slice(0, WORK_LIMIT), older: shown.length > WORK_LIMIT ? 'sample' : null };
+// ── The count beside Work in the menu: only the pile that is yours, hidden at zero ──
+function workBadge(body) {
+  var el = typeof document !== 'undefined' && document.getElementById('work-count');
+  if (!el) return;
+  var p = body && (body.piles || []).find(function(x) { return x.key === 'yours'; });
+  var n = p ? Number(p.count) || 0 : 0;
+  el.hidden = !n; el.textContent = n; el.title = workCount(n, 'item') + ' waiting for you';
 }
+async function workBadgeTick() {
+  if (document.hidden || (ACTIVE_SURFACE === 'work' && WORK.data)) return;
+  try {
+    var res = await fetch('/work?pile=yours&limit=1');
+    if (res.ok) workBadge(await res.json());
+  } catch (e) { /* the count keeps what it last said */ }
+}
+// ── Loading ─────────────────────────────────────────────────────────────────
 async function workFetch(st, before) {
   var q = 'pile=' + encodeURIComponent(st.pile) + '&limit=' + WORK_LIMIT + (st.project ? '&project=' + encodeURIComponent(st.project) : '') +
     (before != null ? '&before=' + encodeURIComponent(before) : '');
   var res = await fetch('/work?' + q);
-  if (res.status === 404) return { canned: true, body: workCanned(st.pile, st.project) };
   if (!res.ok) throw new Error('The list could not be read (error ' + res.status + ').');
-  return { canned: false, body: await res.json() };
+  return { body: await res.json() };
 }
 // Load the pile on show. A slow answer to an earlier pile or project never overwrites a later one.
 async function workLoad(more) {
@@ -185,7 +184,7 @@ async function workLoad(more) {
     var got = await workFetch(WORK, more ? WORK.older : null);
     if (turn !== WORK.turn) return;
     var b = got.body;
-    WORK.canned = got.canned; WORK.data = b;
+    WORK.data = b; workBadge(b);
     WORK.items = more ? WORK.items.concat(b.items || []) : (b.items || []);
     WORK.older = b.older == null ? null : b.older;
     var ids = new Set(WORK.items.map(function(i) { return i.id; }));
@@ -205,7 +204,7 @@ async function workRun(act, ids, extra, post) {
   WORK.busy = true;
   if (typeof document !== 'undefined') workRefreshBar();
   var titles = {}; WORK.items.forEach(function(i) { titles[i.id] = i.title; });
-  var out = await (post || (WORK.canned ? async function(u, b) { return { done: b.ids, failed: [] }; } : homePost))('/work/act', Object.assign({ ids: ids, act: act }, extra || {}));
+  var out = await (post || homePost)('/work/act', Object.assign({ ids: ids, act: act }, extra || {}));
   var done = out && Array.isArray(out.done) ? out.done : null;
   WORK.busy = false;
   if (!done) {
@@ -216,12 +215,6 @@ async function workRun(act, ids, extra, post) {
   WORK.said = { ok: !failed.length, text: workDone(act, done.length) + (failed.length ? ' ' + workCount(failed.length, 'item') + ' could not be done:' : ''),
     undo: act === 'close' && done.length ? done : null, failed: failed };
   done.forEach(function(id) { WORK.picked.delete(id); });
-  if (WORK.canned) {
-    // sample data only: the page behaves as if the server had done it
-    WORK.trash = WORK.trash || [];
-    if (act === 'close') { WORK.trash = WORK.trash.concat(WORK.items.filter(function(i) { return done.indexOf(i.id) >= 0; })); WORK.items = WORK.items.filter(function(i) { return done.indexOf(i.id) < 0; }); }
-    if (act === 'reopen') { WORK.items = WORK.items.concat(WORK.trash.filter(function(i) { return done.indexOf(i.id) >= 0; })); WORK.trash = WORK.trash.filter(function(i) { return done.indexOf(i.id) < 0; }); }
-  }
   return WORK.said;
 }
 async function workAfter(act, ids, extra) {
@@ -229,7 +222,7 @@ async function workAfter(act, ids, extra) {
   WORK.confirm = null;
   if (said && said.ok !== undefined && typeof document !== 'undefined') {
     workPaint(true);
-    if (!WORK.canned) { await workLoad(false); }
+    await workLoad(false);
   }
   return said;
 }
@@ -281,7 +274,7 @@ function workOpen(id) {
   document.querySelectorAll('.work-item').forEach(function(li) { li.classList.toggle('current', li.dataset.id === id); });
   var main = document.getElementById('main');
   if (main) main.classList.remove('righthidden'); // on a phone the panel is hidden until asked for
-  if (typeof inspect === 'function' && !/^sample-/.test(id)) inspect(id);
+  if (typeof inspect === 'function') inspect(id);
 }
 function workClick(e) {
   var t = e.target.closest && e.target.closest('.work [data-pile], .work [data-act], .work [data-go], .work [data-cancel], .work [data-undo], .work [data-dismiss], .work [data-older], .work [data-retry], .work [data-open]');
@@ -343,6 +336,7 @@ if (typeof document !== 'undefined') {
   document.addEventListener('input', workInput);
   document.addEventListener('submit', workSubmit);
   document.addEventListener('keydown', workKeys);
+  setInterval(workBadgeTick, 32000); setTimeout(workBadgeTick, 1500);
   document.addEventListener('visibilitychange', function() {
     if (!document.hidden && ACTIVE_SURFACE === 'work' && !WORK.picked.size && !WORK.confirm && !WORK.busy) workLoad(false);
   });

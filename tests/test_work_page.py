@@ -87,3 +87,20 @@ def test_the_page_is_wired_in_after_home_and_uses_no_browser_dialog_or_em_dash()
     assert not re.search(r"\b(confirm|alert|prompt)\(", src) and "—" not in src
     console = (_STATIC / "console.js").read_text()
     assert "if (surface === 'work') renderWork();" in console and "'work', 'browse'" in console
+
+
+@needs_node
+def test_an_unreadable_list_is_an_error_line_with_try_again_and_never_made_up_work() -> None:
+    page = _run("""
+      W.data=null; W.items=[]; W.error='The list could not be read (error 404).';
+      return w.workHtml(W, Date.now());""")
+    assert "could not be read (error 404)" in page and "Try again" in page and "<li" not in page
+    src = (_STATIC / "work.js").read_text()
+    assert "canned" not in src and "sample" not in src.lower()
+
+
+def test_the_menu_count_is_for_the_pile_that_is_yours_and_hidden_at_zero() -> None:
+    assert 'id="work-count" hidden' in (_STATIC / "index.html").read_text()
+    src = (_STATIC / "work.js").read_text()
+    body = src.split("function workBadge(body)", 1)[1].split("async function workBadgeTick", 1)[0]
+    assert "x.key === 'yours'" in body and "el.hidden = !n" in body
