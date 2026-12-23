@@ -2164,14 +2164,14 @@ async function focus(id) {
 // search, and a hit always focuses regardless of click vs Enter.
 async function inspect(id) {
   FOCUS = id;
-  var obj = await fetch('/objects/' + id).then(function(r){return r.json();}).catch(function(){return null;});
-  if (!obj) return;
   var right = $('right');
   right.className = 'rail';
-  right.innerHTML = Osiris.objectDetail(obj, '');
-  var relsEl = right.querySelector('[data-rels]');
-  if (relsEl) await Osiris.loadRels(relsEl, id, inspectOnly, openAsSet, obj);
-  bindUpstreamExpansions(right);
+  // one panel for every object: it says Loading at once, says what failed, and only the newest click draws
+  await Osiris.showObject(right, id, {
+    onPick: inspectOnly,
+    onShowConnections: function(oid) { var space = window.OsirisSpace; if (space) space.focusObject(oid); else focus(oid); },
+    onOpenConversation: typeof openConversation === 'function' ? openConversation : undefined,
+  });
 }
 // "Who else read this upstream": a property row's own upstream_ids[0] drives one call to
 // the upstream_readers Function (via the existing generic composition endpoint, not a

@@ -848,7 +848,285 @@ const Osiris = (() => {
       `</tr>`).join("")}</tbody></table>`;
   }
 
-  return { $, esc, pct, OPSYM, loadSchema, ty, objectDetail, loadRels,
+  // ---- THE DETAIL PANEL ------------------------------------------------------
+  // One panel for every place that shows an object: what it is in human words, its text, what
+  // it is linked to (names you can click), buttons only where they work, and every raw property
+  // folded away under "Technical details". showObject(container, id, {onPick, onShowConnections,
+  // onOpenConversation}) answers with a promise; it says "Loading" at once, says what failed
+  // with a retry, and only the newest call for a container may draw.
+  const escA = (s) => esc(s).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  // plain words for a link, said from this object's side: [it points at them, they point at it]
+  const LINK_WORDS = {
+    authored_by: ["Written by", "Wrote"], committed_by: ["Committed by", "Committed"],
+    committer_for: ["Commits for", "Committers"], in_repo: ["In project", "Holds"],
+    follows: ["Follows", "Followed by"], sent_by: ["Sent by", "Sent"], addressed_to: ["Sent to", "Received"],
+    broadcast_to: ["Broadcast to", "Broadcast received"], replies_to: ["Replies to", "Replied to by"],
+    in_thread: ["In thread", "Holds"], answers: ["Answers", "Answered by"], ruled_by: ["Ruled by", "Ruled on"],
+    supersedes: ["Replaces", "Replaced by"], revises: ["Revises", "Revised by"], cites: ["Cites", "Cited by"],
+    informs: ["Informs", "Informed by"], mentions: ["Mentions", "Mentioned by"],
+    decided_in: ["Decided in", "Decided here"], grounded_by: ["Grounded by", "Grounds"],
+    implements: ["Carries out", "Carried out by"], resolved_by: ["Settled by", "Settles"],
+    closed_by: ["Closed by", "Closes"], recorded_by: ["Recorded by", "Recorded"],
+    noted_in: ["Noted in", "Notes"], witnesses: ["Witnessed", "Witnessed by"],
+    refuted_by: ["Refuted by", "Refutes"], killed_by: ["Ended by", "Ended"], narrows: ["Narrows", "Narrowed by"],
+    rediscovers: ["Rediscovers", "Rediscovered by"], derived_from: ["Drawn from", "Source of"],
+    produced: ["Produced", "Produced by"], authorized_by: ["Authorized by", "Authorized"],
+    evaluated_by: ["Evaluated by", "Evaluated"], admitted_by: ["Admitted by", "Admitted"],
+    holds: ["Holds", "Held by"], owned_by: ["Owned by", "Owns"], managed_by: ["Managed by", "Manages"],
+    governs: ["Governs", "Governed by"], acts_for: ["Acts for", "Acted for by"],
+    works_in: ["Works in", "Worked on by"], spawned_by: ["Started by", "Started"],
+    succeeded_from: ["Takes over from", "Handed over to"], succeeds_seat: ["Takes over seat of", "Seat taken over by"],
+    forked_from: ["Forked from", "Forked into"], worktree_of: ["Working copy of", "Working copies"],
+    peer_of: ["Peer of", "Peer of"], same_as: ["Same as", "Same as"], not_same_as: ["Not the same as", "Not the same as"],
+    possible_upstream: ["May come from", "May lead to"], archived_snapshot: ["Archived as", "Archive of"],
+    has_observation: ["Observed", "Observation of"], appears_in: ["Appears in", "Contains"],
+    related_to: ["Related to", "Related to"], linked_to: ["Linked to", "Linked to"],
+  };
+  const linkWords = (link, dir) => {
+    const w = LINK_WORDS[link];
+    if (w) return w[dir === "out" ? 0 : 1];
+    const plain = String(link).replace(/[_-]+/g, " ");
+    return plain.charAt(0).toUpperCase() + plain.slice(1) + (dir === "out" ? "" : " (from)");
+  };
+  const typeWords = (t) => {
+    if (t === "SoftwareProject") return "Project";
+    const w = String(t || "object").replace(/([a-z])([A-Z])/g, "$1 $2");
+    return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+  };
+  const ago = (iso) => {
+    const ms = Date.now() - Date.parse(iso);
+    if (!iso || isNaN(ms)) return "";
+    const m = Math.max(0, Math.round(ms / 60000));
+    if (m < 1) return "just now";
+    if (m < 60) return m + (m === 1 ? " minute ago" : " minutes ago");
+    const h = Math.round(m / 60);
+    if (h < 24) return h + (h === 1 ? " hour ago" : " hours ago");
+    const d = Math.round(h / 24);
+    if (d < 60) return d + (d === 1 ? " day ago" : " days ago");
+    const mo = Math.round(d / 30);
+    return mo < 24 ? mo + " months ago" : Math.round(d / 365) + " years ago";
+  };
+  // a name for a person, never its internal form: "person:operator" reads "operator"
+  const plain = (it) => {
+    const l = firstLine(objectDisplayLabel(it) || it.label);
+    return /^[a-z_]+:[^\s:]+$/.test(l) ? l.replace(/^[a-z_]+:/, "") : l;
+  };
+  const firstLine = (s) => String(s == null ? "" : s).trim().split("\n")[0].trim();
+  const clip = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
+  const textOf = (v) => (typeof v === "string" ? v : v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
+
+  // what the object is, in words: its sentence, subject, first line or name
+  function panelTitle(o) {
+    const pv = (n) => { const p = (o.properties || []).find((q) => q.name === n && textOf(q.value).trim()); return p ? textOf(p.value) : ""; };
+    const bare = (s) => !s || s === o.canonical;
+    let t = "";
+    switch (o.type) {
+      case "Decision": case "Thread": t = clip(firstLine(pv("summary")), 160); break;
+      case "Commit": t = clip(firstLine(pv("subject")), 160); break;
+      case "Message": t = clip(firstLine(pv("summary") || pv("body") || pv("text")), 160); break;
+      case "SoftwareProject": t = projectDisplayName(o.canonical); break;
+      case "Agent": case "Seat": t = pv("handle") || pv("name") || o.name; break;
+      default: t = o.name;
+    }
+    if (bare(t)) for (const n of ["name", "title", "subject", "summary", "label"]) { t = firstLine(pv(n)); if (!bare(t)) break; }
+    if (bare(t)) t = typeWords(o.type) + " " + String(o.canonical || "").replace(/^[^:]*:/, "").slice(0, 12);
+    return t;
+  }
+  // the readable body: the longer texts the object carries, minus the one already used as title
+  const TEXT_FIELDS = [["rationale", "Why"], ["body", ""], ["text", ""], ["content", ""], ["summary", ""],
+    ["description", "About"], ["notes", "Notes"], ["detail", "Detail"], ["stopped_reason", "Why it stopped"]];
+  function panelTexts(o, title) {
+    const out = [], seen = new Set([title]);
+    for (const [n, label] of TEXT_FIELDS) {
+      const p = (o.properties || []).find((q) => q.name === n && typeof q.value === "string" && q.value.trim());
+      if (!p) continue;
+      const v = p.value.trim();
+      if (seen.has(v) || (v === firstLine(v) && v.length <= title.length + 1 && title.indexOf(v.replace(/…$/, "")) === 0)) continue;
+      seen.add(v); out.push({ label, text: v });
+    }
+    return out;
+  }
+  const FOLD_CHARS = 600, FOLD_LINES = 10;
+  function foldHtml(text, i) {
+    const long = text.length > FOLD_CHARS || text.split("\n").length > FOLD_LINES;
+    return `<div class="dp-text${long ? " folded" : ""}" id="dp-text-${i}">${esc(text)}</div>` +
+      (long ? `<button type="button" class="dp-more" data-fold="dp-text-${i}" aria-expanded="false" aria-controls="dp-text-${i}">Show more</button>` : "");
+  }
+  const WHO_LINKS = ["authored_by", "sent_by", "recorded_by", "committed_by", "ruled_by", "owned_by", "acts_for"];
+  function quietLine(o, groups, at) {
+    const out = (l) => (groups || []).find((g) => g.link === l && g.dir === "out" && g.items.length);
+    const bits = [typeWords(o.type)];
+    const repo = o.type === "SoftwareProject" ? null : out("in_repo") || out("works_in");
+    if (repo) bits.push(plain(repo.items[0]));
+    const who = WHO_LINKS.map(out).find(Boolean);
+    if (who) bits.push(clip(plain(who.items[0]), 40));
+    const when = ago(at);
+    if (when) bits.push(when);
+    return bits.map(esc).join(" · ");
+  }
+  function whoToWhom(o, groups) {
+    if (o.type !== "Message") return "";
+    const g = (l) => (groups || []).find((x) => x.link === l && x.dir === "out");
+    const from = g("sent_by"), to = g("addressed_to");
+    if (!from && !to) return "";
+    const name = (it) => clip(plain(it), 40);
+    return `<div class="dp-sub">${esc(from ? name(from.items[0]) : "Someone")} → ` +
+      `${esc(to ? name(to.items[0]) + (to.count > 1 ? " and " + (to.count - 1) + " more" : "") : "everyone")}</div>`;
+  }
+  const NAMED_LIMIT = 5;
+  function linkItemsHtml(g, items) {
+    const mixed = new Set(items.map((it) => it.type)).size > 1;  // a type word only where it tells them apart
+    return items.map((it) => `<li><button type="button" class="dp-link" data-pick="${escA(it.id)}" title="${escA(plain(it))}">` +
+      `${mixed ? `<span class="dp-linktype">${esc(typeWords(it.type))}</span> ` : ""}${esc(clip(plain(it), 90))}</button></li>`).join("");
+  }
+  function groupHtml(g, i) {
+    const more = g.count > g.items.length
+      ? `<button type="button" class="dp-more" data-all="${i}">Show all ${g.count}</button>` : "";
+    return `<section class="dp-group" data-group="${i}"><h4>${esc(linkWords(g.link, g.dir))} <span class="dp-count">${g.count}</span></h4>` +
+      `<ul class="dp-links">${linkItemsHtml(g, g.items)}</ul>${more}<div class="dp-err" role="alert" hidden></div></section>`;
+  }
+  function techHtml(o) {
+    const rows = (o.properties || []).map((p) => {
+      const v = textOf(p.value);
+      const val = v.length > 200 ? `<div class="o-v clamp" onclick="this.classList.toggle('clamp')" title="click to expand">${esc(v)}</div>` : `<div class="o-v">${esc(v)}</div>`;
+      return `<div class="o-k">${esc(p.name)}</div>${val}
+        <div class="o-pv">${esc(p.source_label || p.source_id || "-")} (${esc(p.source_id || "-")}) · ${esc(p.how || "-")} · ${pct(p.confidence)}${p.observed ? " · " + esc(p.observed.slice(0, 16).replace("T", " ")) : ""}</div>
+        ${provenanceSignals(p)}
+        <div class="o-upstream-expansion" data-for="${escA(p.name)}" style="display:none;grid-column:1/4"></div>`;
+    }).join("") || `<div class="o-muted" style="grid-column:1/4">No properties.</div>`;
+    return `<details class="dp-tech"><summary>Technical details</summary>
+      <div class="dp-ids o-faint">${esc(o.canonical)} · ${esc(o.id)} · ${esc(o.status || "")}${o.merged_into ? " · merged into " + esc(o.merged_into) : ""}</div>
+      <div class="o-pvgrid">${rows}</div></details>`;
+  }
+
+  const PANEL_TURN = new WeakMap();
+  const JSON_OR_THROW = async (res, what) => {
+    if (!res.ok) throw new Error(`${what} (error ${res.status})`);
+    return res.json();
+  };
+  async function showObject(container, id, opts = {}) {
+    if (!container || !id) return;
+    const turn = (PANEL_TURN.get(container) || 0) + 1;
+    PANEL_TURN.set(container, turn);
+    const stale = () => PANEL_TURN.get(container) !== turn;
+    const again = (nid) => showObject(container, nid, opts);
+    container.innerHTML = `<div class="dp dp-loading" role="status" aria-live="polite">Loading…</div>`;
+    let o, links;
+    try {
+      [o, links] = await Promise.all([
+        fetch(`/objects/${encodeURIComponent(id)}`).then((r) => JSON_OR_THROW(r, "The object could not be read")),
+        fetch(`/objects/${encodeURIComponent(id)}/links?limit=${NAMED_LIMIT}`).then((r) => JSON_OR_THROW(r, "Its links could not be read")),
+      ]);
+    } catch (err) {
+      if (stale()) return;
+      container.innerHTML = `<div class="dp dp-failed" role="alert"><p>${esc((err && err.message) || err)}.</p>
+        <button type="button" class="dp-btn" data-retry>Try again</button></div>`;
+      container.querySelector("[data-retry]").onclick = () => again(id);
+      return;
+    }
+    if (stale()) return;
+    const groups = (links && links.groups) || [];
+    // a replaced or replacing decision is a property pair, not a link: shown as one all the same
+    const pointers = [];
+    for (const [name, link, dir] of [["supersedes", "supersedes", "out"], ["superseded_by", "supersedes", "in"]]) {
+      const p = (o.properties || []).find((q) => q.name === name && q.value);
+      if (!p || groups.some((g) => g.link === link && g.dir === dir)) continue;
+      const item = { id: String(p.value), type: "?", label: "Another decision", at: "" };
+      groups.push({ link, dir, count: 1, items: [item] }); pointers.push(item);
+    }
+    let title, texts, html;
+    try {
+      title = panelTitle(o); texts = panelTexts(o, title);
+      const m = ty(o.type);
+      const buttons = (opts.onShowConnections ? `<button type="button" class="dp-btn" data-connections>Show connections</button>` : "") +
+        `<span data-conversation></span>`;
+      html = `<div class="dp" data-object="${escA(o.id)}">
+        <header class="dp-head" style="border-left:3px solid ${m.c};padding-left:10px">
+          <h2 class="dp-title">${esc(title)}</h2>${whoToWhom(o, groups)}
+          <div class="dp-quiet">${quietLine(o, groups, links && links.self && links.self.at)}</div>
+          <div class="dp-live" data-live></div>
+          <div class="dp-acts">${buttons}</div></header>
+        ${texts.map((t, i) => `<section class="dp-body">${t.label ? `<h4>${esc(t.label)}</h4>` : ""}${foldHtml(t.text, i)}</section>`).join("")}
+        ${groups.length ? `<div class="dp-groups">${groups.map(groupHtml).join("")}</div>` : `<p class="o-faint">Nothing is linked to this yet.</p>`}
+        ${techHtml(o)}</div>`;
+    } catch (err) {
+      container.innerHTML = `<div class="dp dp-failed" role="alert"><p>This object could not be shown: ${esc((err && err.message) || err)}.</p>
+        <button type="button" class="dp-btn" data-retry>Try again</button></div>`;
+      container.querySelector("[data-retry]").onclick = () => again(id);
+      return;
+    }
+    container.innerHTML = html;
+    container.scrollTop = 0;
+    const pick = (nid) => (opts.onPick ? opts.onPick(nid) : again(nid));
+    container.querySelectorAll("[data-pick]").forEach((b) => (b.onclick = () => pick(b.dataset.pick)));
+    container.querySelectorAll("[data-fold]").forEach((b) => (b.onclick = () => {
+      const el = container.querySelector("#" + b.dataset.fold), open = el.classList.toggle("folded") === false;
+      b.textContent = open ? "Show less" : "Show more"; b.setAttribute("aria-expanded", String(open));
+    }));
+    const conn = container.querySelector("[data-connections]");
+    if (conn) conn.onclick = () => opts.onShowConnections(o.id);
+    container.querySelectorAll("[data-all]").forEach((b) => (b.onclick = async () => {
+      const g = groups[Number(b.dataset.all)], sec = b.closest(".dp-group"), err = sec.querySelector(".dp-err");
+      if (b.disabled) return;
+      b.disabled = true; b.textContent = "Loading…"; err.hidden = true;
+      try {
+        const all = await fetch(`/objects/${encodeURIComponent(id)}/links?link=${encodeURIComponent(g.link)}&dir=${g.dir}&limit=0`)
+          .then((r) => JSON_OR_THROW(r, "The full list could not be read"));
+        if (stale()) return;
+        const items = (all.groups[0] && all.groups[0].items) || g.items;
+        sec.querySelector(".dp-links").innerHTML = linkItemsHtml(g, items);
+        sec.querySelectorAll("[data-pick]").forEach((x) => (x.onclick = () => pick(x.dataset.pick)));
+        b.remove();
+        if (items.length < g.count) sec.insertAdjacentHTML("beforeend", `<div class="o-faint">The newest ${items.length} of ${g.count}.</div>`);
+      } catch (e) {
+        if (stale()) return;
+        err.textContent = ((e && e.message) || e) + ".";
+        err.hidden = false; b.disabled = false; b.textContent = `Show all ${g.count}, try again`;
+      }
+    }));
+    if (typeof bindUpstreamExpansions === "function") bindUpstreamExpansions(container);
+    panelLive(container, o, opts, stale, groups);
+    pointers.forEach((it) => fetch(`/objects/${encodeURIComponent(it.id)}`).then((r) => (r.ok ? r.json() : null)).then((x) => {
+      const b = x && !stale() && container.querySelector(`[data-pick="${CSS.escape(it.id)}"]`);
+      if (b) b.textContent = clip(panelTitle(x), 90);
+    }).catch(() => {}));
+  }
+
+  // Running now / what happened lately: from Home's own answer, filled in after the panel is
+  // up so a slow answer never holds the panel back. Failing, it says so rather than staying quiet.
+  async function panelLive(container, o, opts, stale, groups) {
+    const slot = container.querySelector("[data-live]");
+    if (!slot || !(o.type === "Agent" || o.type === "Seat" || o.type === "SoftwareProject")) return;
+    try {
+      const since = new Date(Date.now() - 864e5).toISOString();
+      const home = await fetch(`/home?since=${encodeURIComponent(since)}`).then((r) => JSON_OR_THROW(r, "Home could not be read"));
+      if (stale()) return;
+      if (o.type === "SoftwareProject") {
+        const name = projectDisplayName(o.canonical), row = (home.happened || []).find((r) => r.project === name);
+        const bits = row ? [row.commits && `${row.commits} commit${row.commits === 1 ? "" : "s"}`,
+          row.decisions && `${row.decisions} decision${row.decisions === 1 ? "" : "s"}`,
+          row.closed && `${row.closed} thread${row.closed === 1 ? "" : "s"} closed`].filter(Boolean) : [];
+        slot.textContent = bits.length ? "In the last day: " + bits.join(", ") + "." : "Nothing committed, decided or closed in the last day.";
+        return;
+      }
+      // a seat runs through whoever holds it now: its newest holders are the ones to look for
+      const held = o.type === "Seat" ? ((groups || []).find((g) => g.link === "holds" && g.dir === "in") || { items: [] }).items.map((i) => i.id) : [o.id];
+      const s = (home.sessions || []).find((x) => held.indexOf(x.object) >= 0);
+      const states = { working: "Working", waiting: "Waiting on you", idle: "Idle", finished: "Finished", stopped: "Stopped" };
+      if (!s) { slot.textContent = "Not running now."; return; }
+      slot.textContent = (states[s.state] || s.state) + (s.line ? ": " + clip(firstLine(s.line), 140) : "");
+      slot.classList.add(s.state);
+      if (opts.onOpenConversation) {
+        const host = container.querySelector("[data-conversation]");
+        host.innerHTML = `<button type="button" class="dp-btn">Open conversation</button>`;
+        host.firstChild.onclick = () => opts.onOpenConversation(s.id);
+      }
+    } catch (e) {
+      if (!stale()) slot.textContent = "Could not tell whether it is running.";
+    }
+  }
+
+  return { $, esc, pct, OPSYM, loadSchema, ty, objectDetail, loadRels, showObject,
     renderResult, viewsFor, defaultView, lineage, innerSelect, cardsGrid,
     projectDisplayName, objectDisplayLabel };
 })();
