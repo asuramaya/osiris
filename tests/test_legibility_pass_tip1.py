@@ -91,10 +91,14 @@ def test_a_focused_node_with_no_semantic_edges_still_lights_its_structural_neigh
     # THE LENS PANEL: the literal "structural" check became isStructuralLike() so a genuine
     # "container"-class edge (now distinct from "structural") still widens this fallback the
     # same as before.
-    body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1][:2900]
+    # The widening is now a handful (WIDEN_CAP), not three hundred: the folded counts beside
+    # the object stand for the rest, and three hundred names in one column cannot be framed.
+    body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1][:4300]
     assert "if (pathReachable.size <= 1) {" in body
     assert "if (!isStructuralLike(e.edgeClass)) continue;" in body
     assert "pathReachable.add(other);" in body
+    assert "pathReachable.size >= WIDEN_CAP" in body
+    assert "const WIDEN_CAP = 12;" in _SPACE_JS
 
 
 def test_base_edge_layer_hides_edges_touching_an_invisible_node() -> None:
@@ -174,7 +178,10 @@ def test_status_line_and_legend_panel_moved_off_the_drawers_bottom_band() -> Non
 def test_click_on_empty_canvas_still_clears() -> None:
     click_body = _SPACE_JS.split(
         'renderer.domElement.addEventListener("click", (ev) => {', 1)[1].split("\n  });", 1)[0]
-    assert "else clearFocus();" in click_body
+    # a click on empty canvas clears the SELECTION now (the rearranged view is left by Back,
+    # Esc or the toolbar), never the whole focus
+    assert "else clearSelection();" in click_body
+    assert "clearFocus()" not in click_body
 
 
 def test_a_click_on_a_name_opens_what_it_names() -> None:
@@ -185,7 +192,7 @@ def test_a_click_on_a_name_opens_what_it_names() -> None:
 
 
 def test_leaving_a_focus_returns_to_the_map_it_was_opened_from() -> None:
-    clear = _SPACE_JS.split("function clearFocus()", 1)[1].split("\n  }\n", 1)[0]
+    clear = _SPACE_JS.split("function clearFocus(opts = {})", 1)[1].split("\n  }\n", 1)[0]
     assert "viewSize = mapView.viewSize;" in clear
     assert "focusStack = []" not in clear  # Back undoes a stray click on empty canvas
 
@@ -194,9 +201,9 @@ def test_leaving_a_focus_returns_to_the_map_it_was_opened_from() -> None:
 
 def test_the_visual_work_is_synchronous_the_inspector_fetch_is_awaited_last() -> None:
     body = _SPACE_JS.split("async function focusObject(id, opts)", 1)[1]
-    # every `await` inside focusObject's own body must be the final `await inspect(id);` --
+    # every `await` inside focusObject's own body must be the final `await showPanel(id);` --
     # no earlier await (a network call) can gate the synchronous select/hide/fit work above.
-    fn_body = body.split("\n  async function inspect(id)", 1)[0]
+    fn_body = body.split("\n  async function showObjectStandIn(", 1)[0]
     # THE DRILL inserted an early-exit container dispatch at the top -- a
     # SEPARATE branch (renderContainerDrill owns its own synchronous-then-one-await shape)
     # that returns before any of the ordinary ego-walk work below ever runs, excluded here.
@@ -206,7 +213,7 @@ def test_the_visual_work_is_synchronous_the_inspector_fetch_is_awaited_last() ->
               if "await " in ln and "renderContainerDrill" not in ln
               and "renderStoryline" not in ln]
     assert awaits, "expected at least one await in focusObject"
-    assert awaits[-1] == "await inspect(id);"
+    assert awaits[-1] == "await showPanel(id);"
     assert len(awaits) == 1  # the ONLY await is the trailing inspector fetch
 
 
@@ -261,7 +268,7 @@ def test_ego_layout_is_temporary_clear_restores_the_stored_positions() -> None:
     assert "function restoreEgoLayout()" in _SPACE_JS
     restore_body = _SPACE_JS.split("function restoreEgoLayout()", 1)[1].split("\n  }\n", 1)[0]
     assert "nd.x = pos.x; nd.y = pos.y;" in restore_body
-    clear_body = _SPACE_JS.split("function clearFocus()", 1)[1][:400]
+    clear_body = _SPACE_JS.split("function clearFocus(opts = {})", 1)[1][:500]
     assert "restoreEgoLayout();" in clear_body
     apply_body = _SPACE_JS.split(
         "function applyEgoLayout(focusId, hopsUp, hopsDown, extraSeed)", 1)[1][:200]

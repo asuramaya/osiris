@@ -75,16 +75,18 @@ def test_a_shallower_depth_does_not_reach_the_whole_chain() -> None:
 # --- everything else: static-source-guard proofs, the existing convention -----------------
 
 def test_a_single_click_is_the_whole_focus_gesture() -> None:
-    # TIP 1 AMENDMENT: select-vs-focus is retired, selectObject is gone, a
-    # plain click focuses directly, and there is no separate double-click trigger left.
-    assert "async function selectObject" not in _SPACE_JS
+    # REPLACED (the map-clicks change): a click SELECTS and nothing moves; the rearranged view
+    # (focusObject) is entered only by the panel's "Show connections". There is still no
+    # separate double-click trigger.
+    assert "async function selectObject(id, opts = {})" in _SPACE_JS
     assert "async function focusObject(id, opts)" in _SPACE_JS
     # window widened for TIP 3: at the far/mid LOD tiers a click drills
     # into a glyph instead (no individual object to focus at that zoom), the near-tier
     # focusObject(hit.id) branch now sits after that.
     click_body = _SPACE_JS.split(
-        'renderer.domElement.addEventListener("click", (ev) => {', 1)[1][:500]
-    assert "focusObject(hit.id)" in click_body
+        'renderer.domElement.addEventListener("click", (ev) => {', 1)[1][:900]
+    assert "selectObject(hit.id)" in click_body
+    assert "focusObject(" not in click_body
     assert 'addEventListener("dblclick"' not in _SPACE_JS
 
 
@@ -108,8 +110,10 @@ def test_enter_no_longer_promotes_a_selection_a_click_already_focused() -> None:
 
 
 def test_inspector_carries_a_focus_button() -> None:
-    body = _SPACE_JS.split("async function inspect(id)", 1)[1][:1900]
-    assert 'focusBtn.addEventListener("click", () => focusObject(id));' in body
+    # the panel's button is "Show connections" now, and it is the only way into the view
+    body = _SPACE_JS.split("async function showObjectStandIn(", 1)[1][:2300]
+    assert 'btn.addEventListener("click", () => h.onShowConnections(id));' in body
+    assert "Show connections" in body
 
 
 def test_focus_walk_uses_the_curated_provenance_types_never_structural() -> None:
@@ -159,7 +163,7 @@ def test_camera_fits_to_the_reachable_set_not_a_fixed_view() -> None:
     body = _SPACE_JS.split("function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1].split(
         "\n  }\n", 1)[0]
     assert "for (const rid of pathReachable)" in body
-    assert "Math.min(maxViewSize, span * 1.6 + 40)" in body
+    assert "frameBox(minX, maxX, minY, maxY" in body
 
 
 def test_widen_is_retired_depth_is_unlimited_by_default() -> None:
@@ -173,15 +177,18 @@ def test_widen_is_retired_depth_is_unlimited_by_default() -> None:
 def test_focus_stack_supports_back_navigation() -> None:
     assert "function pushFocusStack(id)" in _SPACE_JS
     assert "function goBack()" in _SPACE_JS
-    body = _SPACE_JS.split("function goBack()", 1)[1][:300]
-    assert "focusStack.pop();" in body
+    # Back undoes one step (a selection or a zoom); inside the rearranged view it leaves it
+    body = _SPACE_JS.split("function goBack()", 1)[1][:700]
+    assert "undoStack.pop();" in body
+    assert "leaveConnections();" in body
 
 
 def test_escape_clears_rather_than_stepping_back() -> None:
-    # clearFocus (bound to both the Clear-focus button and, via console.js's own Escape
-    # handler, Escape itself) resets the overlay outright -- Back is the separate,
-    # deliberate stack-popping act.
-    body = _SPACE_JS.split("function clearFocus()", 1)[1][:400]
+    # REPLACED (the map-clicks change): Esc is Back (one step) via a capture-phase listener in
+    # space.js; clearFocus stays the full reset behind the Clear-focus button.
+    esc = _SPACE_JS.split('if (ev.key !== "Escape"', 1)[1][:700]
+    assert "goBack();" in esc
+    body = _SPACE_JS.split("function clearFocus(opts = {})", 1)[1][:500]
     assert "pathFocusId = null;" in body
     assert "pathReachable = new Set();" in body
 

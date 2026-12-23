@@ -44,7 +44,7 @@ def test_focus_rebuilds_the_base_edge_layer_not_just_node_visibility() -> None:
     focus_body = _SPACE_JS.split("function renderFocusEgoGroups(id, hopsUp, hopsDown)", 1)[1].split(
         "\n  }\n", 1)[0]
     assert "buildEdgeLines(idToNode, edges); // review flaw #1" in focus_body
-    clear_body = _SPACE_JS.split("function clearFocus()", 1)[1][:1100]
+    clear_body = _SPACE_JS.split("function clearFocus(opts = {})", 1)[1][:1100]
     assert "buildEdgeLines(idToNode, edges);" in clear_body
 
 
@@ -58,15 +58,17 @@ def test_the_walk_is_rank_capped_a_hub_focus_cannot_light_the_whole_graph() -> N
     # the SAME cap must also bound the "never empty" structural fallback below -- a real
     # hub (repo:osiris, structural degree 20k+) has few/no PATH_EDGE_TYPES links of its own,
     # so the primary walk alone reaches only itself and this fallback is what actually runs.
-    fallback_body = _SPACE_JS.split("if (pathReachable.size <= 1) {", 1)[1][:400]
-    assert "if (pathReachable.size >= MAX_EGO_NODES) break;" in fallback_body
+    # (tightened by the map-clicks change: the fallback now stops at WIDEN_CAP, far under it)
+    fallback_body = _SPACE_JS.split("if (pathReachable.size <= 1) {", 1)[1][:700]
+    assert "if (pathReachable.size >= WIDEN_CAP) break;" in fallback_body
+    assert "const WIDEN_CAP = 12;" in _SPACE_JS
 
 
 # --- flaw #3 / #8: GPU pick has real tolerance, fixing both click-miss and empty hover ----
 
 def test_gpu_pick_has_tolerance_not_exact_pixel_only() -> None:
     assert "const PICK_BOX = 33;" in _SPACE_JS
-    body = _SPACE_JS.split("function pickAt(clientX, clientY)", 1)[1][:1400]
+    body = _SPACE_JS.split("function pickAt(clientX, clientY)", 1)[1][:1900]
     assert "let bestId = 0, bestDist = Infinity;" in body
     assert "if (dist < bestDist) { bestDist = dist; bestId = id; }" in body
 

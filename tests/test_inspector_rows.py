@@ -90,8 +90,8 @@ def test_object_detail_excludes_supersedes_from_the_plain_property_grid() -> Non
 # --- both call sites (space's own inspector, console's own browse) pass obj through --------
 
 def test_space_inspector_passes_the_fetched_object_into_load_rels() -> None:
-    body = _SPACE_JS.split("async function inspect(id)", 1)[1][:2200]
-    assert "await Osiris.loadRels(relsEl, id, (pickId) => focusObject(pickId), () => {}, obj);" \
+    body = _SPACE_JS.split("async function showObjectStandIn(", 1)[1][:2300]
+    assert "await Osiris.loadRels(relsEl, id, (pickId) => h.onPick(pickId), () => {}, obj);" \
         in body
 
 

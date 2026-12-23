@@ -41,14 +41,18 @@ def test_a_table_row_click_always_focuses() -> None:
 def test_a_canvas_click_focuses_the_same_way_a_table_row_does() -> None:
     # window widened because a far/mid-tier glyph drill-in branch now
     # runs first; the near-tier focusObject(hit.id) call sits after it.
+    # (a canvas click and an outside focus now both SELECT; see tests/test_map_clicks.py)
     click_body = _SPACE_JS.split(
-        'renderer.domElement.addEventListener("click", (ev) => {', 1)[1][:500]
-    assert "focusObject(hit.id)" in click_body
+        'renderer.domElement.addEventListener("click", (ev) => {', 1)[1][:900]
+    assert "selectObject(hit.id)" in click_body
+    assert "focusObject: selectObject" in _SPACE_JS
 
 
 def test_every_inspector_reference_already_walks_the_focus() -> None:
     # built in part B's own inspect() -- re-confirmed here since it's exactly what part C's
     # "harmony" asks for (upstream_ids, readers, links all route through Osiris.loadRels'
     # own pick callback).
-    body = _SPACE_JS.split("async function inspect(id)", 1)[1][:2400]
-    assert "Osiris.loadRels(relsEl, id, (pickId) => focusObject(pickId), () => {}, obj);" in body
+    body = _SPACE_JS.split("async function showObjectStandIn(", 1)[1][:2400]
+    assert "Osiris.loadRels(relsEl, id, (pickId) => h.onPick(pickId), () => {}, obj);" in body
+    # and a reference picked there selects (onPick), it does not rearrange the map
+    assert "onPick: (pickId) => selectObject(pickId)," in _SPACE_JS

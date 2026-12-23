@@ -267,7 +267,7 @@ def test_the_inspector_follows_a_container_focus_too() -> None:
     # the ordinary focusObject's own trailing inspect(id) call.
     body = _SPACE_JS.split("async function renderContainerDrill(id, opts)", 1)[1].split(
         "\n  }\n", 1)[0]
-    assert "await inspect(id);" in body
+    assert "await showPanel(id);" in body
     # the table and its count read the members, so they are told once the members are known
     assert body.index("pathReachable.add(nd.id)") < body.index("if (onFocus) onFocus(id);")
 
@@ -421,7 +421,7 @@ def test_edges_are_a_live_verification_debug_hook_too() -> None:
     # edges (edgeClass included) was the one live-verification kept having to reach for and
     # not have, forcing a decodeSnapshot reimplementation each time. Same convention as the
     # rest of this api object.
-    body = _SPACE_JS.split("const api = {", 1)[1][:800]
+    body = _SPACE_JS.split("const api = {", 1)[1][:1800]
     assert "get edges() { return edges; }," in body
 
 
