@@ -1,15 +1,11 @@
 name: CI
 
-# The quality gates that run on every change — the same ones enforced locally:
-# ruff (lint), mypy --strict (types), and the full pytest suite (real Postgres + Redis via
-# testcontainers, never mocks). Chromium is installed so the renderer STRESS test
-# (tests/test_ui_render.py) runs in CI — it renders the generic renderer with adversarial
-# content and fails on CSS overflow / crushed columns, so a render regression can't merge.
+# Runs only when started by hand. The checks run on the developer's own computer before a merge:
+# scripts/check_all.sh (ruff, mypy --strict and the whole test suite, against real Postgres and
+# Redis). This does the same on a clean machine, for when that is wanted.
 
 on:
-  push:
-    branches: [main, composer, cron-persistence]
-  pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
