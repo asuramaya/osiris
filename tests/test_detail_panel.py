@@ -73,7 +73,7 @@ _STUB = """
 const objs={d1:{id:'d1',type:'Commit',canonical:'commit:aef79709d87a',name:'commit:aef79709d87a',status:'active',
   properties:[{name:'subject',value:'Merge branch x',confidence:.85,source_id:'git',evidence_class:'authoritative_api'}]}};
 global.fetch=async(u)=>{ if(u.includes('/links')) return {ok:true,status:200,json:async()=>({self:{at:new Date().toISOString()},
-  groups:[{link:'authored_by',dir:'out',count:1,items:[{id:'p',type:'Person',label:'person:ada',at:''}]}]})};
+  groups:[{link:'authored_by',dir:'out',count:1,items:[{id:'p',type:'Person',label:'69973947+ada',at:''}]}]})};
   const id=u.split('/')[2].split('?')[0];
   return objs[id]?{ok:true,status:200,json:async()=>objs[id]}:{ok:false,status:404,json:async()=>({})};};
 """
@@ -108,3 +108,20 @@ def test_the_one_panel_replaces_the_console_inspector() -> None:
     console = (_STATIC / "console.js").read_text()
     body = console.split("async function inspect(id) {", 1)[1].split("// \"Who else read", 1)[0]
     assert "Osiris.showObject(right, id," in body and "objectDetail" not in body
+
+
+@needs_node
+def test_names_lose_gits_number_a_seat_shows_no_age_and_a_time_has_its_exact_tooltip() -> None:
+    got = _run(_STUB + """
+      objs.s1={id:'s1',type:'Seat',canonical:'seat:1',name:'dustin',status:'active',properties:[
+        {name:'stopped_reason',value:'Wedged months ago',source_id:'x',confidence:.9}]};
+      const b=box(); await O.showObject(b,'s1',{}); const seat=b.innerHTML;
+      await O.showObject(b,'d1',{}); return {seat, commit:b.innerHTML};""")
+    assert "69973947+" not in got["commit"] and "ada" in got["commit"]
+    assert " ago" not in got["seat"].split("dp-live")[0].split("dp-quiet")[1]   # no age on a seat
+    assert 'data-stopped hidden' in got["seat"]  # shown only once it is known not to be running
+    assert 'title="' in got["commit"].split("dp-quiet")[1].split("</div>")[0]    # exact time on hover
+
+
+def test_a_commit_in_a_list_of_links_is_named_by_its_subject() -> None:
+    assert "name='subject'" in (Path(__file__).parent.parent / "src/api/object_links.py").read_text()
