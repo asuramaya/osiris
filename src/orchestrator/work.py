@@ -29,6 +29,7 @@ DORMANT_AFTER = timedelta(days=60)
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
 ACT_LIMIT = 200
+OWNER_LIMIT = 80
 TEXT_LIMIT = 4000
 OPERATOR = "analyst:operator"
 NOBODY_TOLD = "Noted, but nobody could be told."
@@ -70,6 +71,7 @@ SELECT op.id::text AS id, op.created_at,
   (SELECT p.v FROM props p WHERE p.object_id=op.id AND p.name='kind') AS kind,
   (SELECT p.v FROM props p WHERE p.object_id=op.id AND p.name='owner') AS owner,
   (SELECT p.v FROM props p WHERE p.object_id=op.id AND p.name='deferred_until') AS deferred,
+  (SELECT p.v FROM props p WHERE p.object_id=op.id AND p.name='retracted') AS retracted,
   (SELECT r.canonical FROM links l JOIN objects r ON r.id=l.to_id
     WHERE l.from_id=op.id AND l.type='in_repo' AND (l.valid_until IS NULL OR l.valid_until>now())
     ORDER BY l.created_at DESC LIMIT 1) AS repo,
@@ -253,6 +255,14 @@ async def read_work(
 # ---- the acts ----------------------------------------------------------------------------------
 
 
+def _normal(ref: str) -> str:
+    """The same thread spelt another way (capitals, no dashes) is the same id."""
+    try:
+        return str(uuid.UUID(str(ref).strip()))
+    except ValueError:
+        return str(ref).strip()
+
+
 async def _is_thread(pool: asyncpg.Pool, ref: str) -> bool:
     try:
         return bool(await pool.fetchval(
@@ -290,12 +300,15 @@ async def act(
         return {"done": [], "failed": [{"id": "", "why": "That is not something this page does."}]}
     if len(text) > TEXT_LIMIT:
         return {"done": [], "failed": [{"id": "", "why": "That text is too long."}]}
-    if what == "give" and not to:
-        return {"done": [], "failed": [{"id": "", "why": "Say who it goes to."}]}
+    if what == "give":
+        if not to:
+            return {"done": [], "failed": [{"id": "", "why": "Say who it goes to."}]}
+        if (why := await _bad_owner(pool, to)) is not None:
+            return {"done": [], "failed": [{"id": "", "why": why}]}
     if what == "answer" and not text:
         return {"done": [], "failed": [{"id": "", "why": "Write the answer first."}]}
     acts = Actions(pool)
-    for tid in list(dict.fromkeys(ids))[:ACT_LIMIT]:
+    for tid in list(dict.fromkeys(_normal(i) for i in ids))[:ACT_LIMIT]:
         if not await _is_thread(pool, tid):
             failed.append({"id": tid, "why": "There is no such thread."})
             continue
@@ -325,15 +338,44 @@ async def act(
     return {"done": done, "failed": failed, **({"notes": notes} if notes else {})}
 
 
+async def _bad_owner(pool: asyncpg.Pool, to: str) -> str | None:
+    """Why `to` cannot own a thread, in plain words, or None when it can: the operator, a seat
+    by name, a project, or an agent that exists."""
+    from src.orchestrator.capture import _resolve_repo
+
+    if len(to) > OWNER_LIMIT or not to.isprintable():
+        return "That is not a name an agent or project could have."
+    if to.lower() in ("operator", "asuramaya"):
+        return None
+    names, _live_now = await _live(pool, datetime.now(UTC))
+    if to.lower() in names or to.lower() in set(names.values()):
+        return None
+    if await _resolve_repo(pool, to) is not None:
+        return None
+    if await pool.fetchval("SELECT 1 FROM objects WHERE type='Agent' AND canonical=$1", to):
+        return None
+    return f"Nobody or no project is called {to!r}, so it cannot be given to them."
+
+
 async def _reopen(acts: Any, tid: str, because: str) -> bool:
-    """Undo a close: the thread is open again. The close stays in the record; a newer word from
-    the operator is what the thread now says."""
-    from src.orchestrator.capture import _CONF, _EC, annotate_thread
+    """Undo a close: the thread is open again and the operator's close no longer stands anywhere
+    it was written: its reason and place are blanked and its closing link is ended, so nothing
+    reads the thread as closed too. The history of the close stays in the record."""
+    from src.orchestrator.capture import _CONF, _EC, annotate_thread, ensure_operator_person
 
     observed = datetime.now(UTC)
-    await acts.assert_singular_property(
-        uuid.UUID(tid), "status", "open", OPERATOR, observed, _CONF,
-        evidence_class=_EC)
+    thread = uuid.UUID(tid)
+    await acts.assert_singular_property(thread, "status", "open", OPERATOR, observed, _CONF,
+                                        evidence_class=_EC)
+    for name in ("resolved_because", "resolved_in", "resolved_artifact"):
+        if await acts.pool.fetchval(
+                "SELECT 1 FROM current_assertions WHERE object_id=$1 AND name=$2 LIMIT 1",
+                thread, name):
+            await acts.assert_singular_property(thread, name, "", OPERATOR, observed, _CONF,
+                                                evidence_class=_EC)
+    closer = await ensure_operator_person(acts, OPERATOR)
+    await acts.invalidate_link(thread, closer, "closed_by", OPERATOR, observed,
+                               reason="Opened again from the Work page")
     await annotate_thread(acts, tid, because or "Opened again from the Work page.",
                           source=OPERATOR)
     return True

@@ -2414,14 +2414,17 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await verb(p, body.args)
 
     # ---- the shared console cursor (real-time Claude/front sync) -------------
-    @app.get("/home")
+    @app.get("/home", response_model=None)
     async def home_route(
-        since: datetime | None = None, p: asyncpg.Pool = Depends(get_pool)
-    ) -> dict[str, Any]:
+        request: Request, since: datetime | None = None, p: asyncpg.Pool = Depends(get_pool)
+    ) -> dict[str, Any] | JSONResponse:
         """Running sessions, what is stopped until the operator acts, and what happened since
-        `since` (see orchestrator/home.py). Read-only."""
+        `since` (see orchestrator/home.py). Read-only, and private: this console on this
+        machine only, since it carries what agents say and what is waiting on the operator."""
         from src.orchestrator.home import read_home
 
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
         if since is not None and since.tzinfo is None:
             since = since.replace(tzinfo=UTC)
         return await read_home(p, since=since)
@@ -2587,12 +2590,15 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     @app.get("/work", response_model=None)
     async def work_route(
-        project: str | None = None, pile: str | None = None, limit: int = 50,
+        request: Request, project: str | None = None, pile: str | None = None, limit: int = 50,
         before: str | None = None, p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any] | JSONResponse:
         """Everything still open, sorted into what needs the operator and what can go (see
-        orchestrator/work.py). Read only."""
+        orchestrator/work.py). Read only, and private: this console on this machine only."""
         from src.orchestrator import work
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
 
         if pile is not None and pile not in {k for k, _ in work.PILES}:
             return JSONResponse({"ok": False, "detail": "That is not one of the piles."},

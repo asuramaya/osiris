@@ -3,6 +3,7 @@ write as the operator, never touch what they were not asked to, and can be undon
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -91,6 +92,17 @@ async def test_close_gives_a_reason_and_reopen_undoes_it(actions: Actions) -> No
     assert saw["because"] == "Done by hand"
     back = await work.act(actions.pool, [tid], "reopen", text="It came back")
     assert back["done"] == [tid]
+    # nothing still says it was closed: no closing link, and the close's reason is blank
+    assert not await actions.pool.fetchval(
+        "SELECT count(*) FROM links WHERE from_id=$1::uuid AND type='closed_by' "
+        "AND (valid_until IS NULL OR valid_until > now())", tid)
+    assert not await actions.pool.fetchval(
+        "SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=$1::uuid "
+        "AND a.name IN ('resolved_because','resolved_in') AND a.value #>> '{}' <> '' LIMIT 1",
+        tid)
+    from src.orchestrator.thread_closure import thread_closure_status
+    row = (await thread_closure_status(actions.pool, thread_ids=[uuid.UUID(tid)]))[0]
+    assert not row["closed_by_topology"] and row["property_status"] == "open"
     again = await work.read_work(actions.pool)
     assert tid in {i["id"] for i in again["items"]}
 
@@ -99,9 +111,9 @@ async def test_give_keep_and_answer(actions: Actions) -> None:
     tid = await _open(actions, "Pick the sprinkler schedule for the lawn", "operator")
     unnamed = await work.act(actions.pool, [tid], "give")
     assert unnamed["failed"][0]["why"] == "Say who it goes to."
-    assert (await work.act(actions.pool, [tid], "give", to="ghost"))["done"] == [tid]
+    assert (await work.act(actions.pool, [tid], "give", to="p1"))["done"] == [tid]
     item = next(i for i in (await work.read_work(actions.pool))["items"] if i["id"] == tid)
-    assert item["who"] == "Ghost" and item["pile"] != "yours"
+    assert item["who"] == "P1" and item["pile"] != "yours"
     assert (await work.act(actions.pool, [tid], "keep"))["done"] == [tid]
     assert (await work.act(actions.pool, [tid], "answer"))["failed"][0]["why"].startswith("Write")
     told = await work.act(actions.pool, [tid], "answer", text="Yes, mornings")
@@ -143,3 +155,35 @@ async def test_only_this_console_may_act_and_bad_piles_are_refused(
         **typed, "origin": "https://evil.example"})).status_code == 403
     assert (await call("GET", "/work?pile=nonsense")).status_code == 400
     assert (await call("GET", "/work?pile=yours&limit=5")).status_code == 200
+    # what is on these pages is private: another host, origin or site is refused
+    for path in ("/work", "/home"):
+        assert (await call("GET", path, host="10.0.0.9")).status_code == 403
+        assert (await call("GET", path, headers={"origin": "https://evil.example"})
+                ).status_code == 403
+        assert (await call("GET", path, headers={"sec-fetch-site": "cross-site"})
+                ).status_code == 403
+
+
+async def test_a_withdrawn_thread_is_read_as_finished(actions: Actions) -> None:
+    tid = await _open(actions, "Sort out the old shed roof plan", "operator")
+    await actions.assert_property(uuid.UUID(tid), "retracted", "true", "agent:test",
+                                  datetime.now(UTC), 0.9, evidence_class="SELF_DECLARED")
+    item = next(i for i in (await work.read_work(actions.pool))["items"] if i["id"] == tid)
+    assert item["pile"] == "finished" and item["why"] == "It was withdrawn."
+
+
+async def test_give_refuses_an_owner_that_does_not_exist(actions: Actions) -> None:
+    tid = await _open(actions, "Paint the garden gate before May", "operator")
+    for bad in ("ghost-nobody", "x" * 100, "two\nlines", "<script>"):
+        out = await work.act(actions.pool, [tid], "give", to=bad)
+        assert out["done"] == [] and out["failed"][0]["why"], bad
+    assert "ghost-nobody" in (await work.act(
+        actions.pool, [tid], "give", to="ghost-nobody"))["failed"][0]["why"]
+    assert (await work.act(actions.pool, [tid], "give", to="p1"))["done"] == [tid]
+    assert (await work.act(actions.pool, [tid], "give", to="operator"))["done"] == [tid]
+
+
+async def test_one_thread_spelt_two_ways_is_acted_on_once(actions: Actions) -> None:
+    tid = await _open(actions, "Book the van for the move", "operator")
+    out = await work.act(actions.pool, [tid, tid.upper(), tid.replace("-", "")], "keep")
+    assert out["done"] == [tid] and out["failed"] == []
