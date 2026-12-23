@@ -2576,11 +2576,16 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         ok, detail = await send(body.session, body.text)
         return {"ok": ok, "detail": detail}
 
-    @app.get("/home/startable")
-    async def home_startable_route(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
-        """Every seat with nobody running it, most recently worked first. Read only."""
+    @app.get("/home/startable", response_model=None)
+    async def home_startable_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Every seat with nobody running it, most recently worked first. Read only, and
+        private: this console on this machine only."""
         from src.orchestrator.home_start import startable
 
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
         return {"seats": await startable(p)}
 
     @app.post("/home/start", response_model=None)

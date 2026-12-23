@@ -66,12 +66,23 @@ def _neg(iso: str | None) -> float:
     return -datetime.fromisoformat(iso).timestamp() if iso else 0.0
 
 
+async def _resume_bg(repo: str, prompt: str, **kw: Any) -> str | None:
+    """Continue a session as a standing background one, as `osiris launch` does for a seat with
+    something to resume (trigger's own resume lane calls its spawner with the prompt positional)."""
+    from src.orchestrator.trigger import _spawn_claude_bg
+
+    return await _spawn_claude_bg(repo, prompt=prompt, **kw)
+
+
 async def start(
     pool: asyncpg.Pool, seat: str, text: str | None = None, *, launch: Any = None,
+    resume: Any = None,
 ) -> dict[str, Any]:
-    """Start the seat `seat` (its id or its name), with `text` as its first message when given.
-    Says plainly what happened: {ok, detail, status}. A seat already running is never started a
-    second time."""
+    """Start the seat `seat` (its id or its name), as `osiris launch` does: continue its earlier
+    session when there is one that can be continued, start a new one otherwise, and say which.
+    `text` reaches the session as its next message either way. A seat already running is never
+    started a second time. Says plainly what happened: {ok, detail, status, how}, where `how` is
+    "resumed" or "new" when something was started."""
     from src.actions.core import Actions
 
     text = (text or "").strip()
@@ -80,17 +91,29 @@ async def start(
     target = await _handle_of(pool, seat)
     if target is None:
         return {"ok": False, "status": "refused-no-seat", "detail": "There is no such agent."}
-    if launch is None:
-        from src.orchestrator.trigger import launch_seat as launch
-    out = await launch(Actions(pool), caller="operator", target=target, message=text,
+    if launch is None or resume is None:
+        from src.orchestrator.trigger import launch_seat, resume_seat
+        launch, resume = launch or launch_seat, resume or resume_seat
+    acts = Actions(pool)
+    back = await resume(acts, caller="operator", target=target, message=text,
+                        operator_authorized=True, resume_spawn=_resume_bg)
+    if back.get("status") == "launched":
+        said = ("Continued its earlier session." if not text else
+                "Continued its earlier session, and your message is its next one.")
+        return {"ok": True, "status": "launched", "how": "resumed", "detail": said}
+    # nothing to continue, or it cannot be verified as its own, or somebody is running it: the
+    # launch path decides (it starts a new session, or tells a running one)
+    out = await launch(acts, caller="operator", target=target, message=text,
                        operator_authorized=True)
     status = str(out.get("status") or "")
     if status == "launched":
         sent = out.get("brief_delivery")
-        said = "Started." if not text else "Started, and its first message is on its way."
-        if text and isinstance(sent, dict) and sent.get("delivered") is False:
-            said = "Started, but its first message could not be delivered."
-        return {"ok": True, "status": status, "detail": said}
+        said = "Started a new session; there was nothing earlier to continue."
+        if text:
+            said += (" Its first message could not be delivered."
+                     if isinstance(sent, dict) and sent.get("delivered") is False
+                     else " Its first message is on its way.")
+        return {"ok": True, "status": status, "how": "new", "detail": said}
     detail = _SAYS.get(status) or str(out.get("detail") or out.get("error") or
                                        "It could not be started.")
     if status == "already-live" and text:

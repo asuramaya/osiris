@@ -5061,6 +5061,7 @@ async def resume_seat(
     model: str | None = None, settings: Settings | None = None,
     agents_json: Any = None, resume_spawn: Any = None,
     clear_stale_record: Any = None, launch_spawn: Any = None,
+    operator_authorized: bool = False,
 ) -> dict[str, Any]:
     """Continue a seat's own dormant session. This used to be `launch_seat`'s auto-resume
     branch and is now its own call: launch always mints fresh, resume always continues,
@@ -5118,7 +5119,8 @@ async def resume_seat(
     clear_stale_record = clear_stale_record or _clear_stale_stopped_record
 
     setup = await _launch_target_setup(
-        actions, caller=caller, target=target, agents_json=agents_json)
+        actions, caller=caller, target=target, agents_json=agents_json,
+        operator_authorized=operator_authorized)
     if "target_seat" not in setup:
         return setup
     target_seat, handle = setup["target_seat"], setup["handle"]

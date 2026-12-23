@@ -39,7 +39,36 @@ async def test_only_seats_nobody_is_running_are_offered(actions: Actions) -> Non
     assert [s["name"] for s in await startable(actions.pool)][0] == "Idle"
 
 
-async def test_starting_goes_through_launch_as_the_operator(actions: Actions) -> None:
+async def _nothing(acts: Actions, **kw: Any) -> dict[str, Any]:
+    return {"status": "refused-nothing-to-resume"}
+
+
+async def test_starting_continues_an_earlier_session_when_there_is_one(actions: Actions) -> None:
+    seat = await _seat(actions, "Idle", "agent:aaaa1111", running=False)
+    calls: list[dict[str, Any]] = []
+
+    async def resume(acts: Actions, **kw: Any) -> dict[str, Any]:
+        calls.append(kw)
+        return {"status": "launched", "mode": "resumed"}
+
+    async def never(acts: Actions, **kw: Any) -> dict[str, Any]:
+        raise AssertionError("a session that can be continued is not started over")
+
+    out = await start(actions.pool, seat, "  Please carry on with the report.  ",
+                      launch=never, resume=resume)
+    assert out == {"ok": True, "status": "launched", "how": "resumed", "detail":
+                   "Continued its earlier session, and your message is its next one."}
+    assert calls[0]["caller"] == "operator" and calls[0]["operator_authorized"] is True
+    assert calls[0]["target"] == "Idle"
+    assert calls[0]["message"] == "Please carry on with the report."
+    assert (await start(actions.pool, "idle", None, launch=never, resume=resume))["detail"] == (
+        "Continued its earlier session.")
+    assert (await start(actions.pool, "nobody", None, launch=never, resume=resume))[
+        "status"] == "refused-no-seat"
+    assert len(calls) == 2
+
+
+async def test_starting_starts_new_when_nothing_can_be_continued(actions: Actions) -> None:
     seat = await _seat(actions, "Idle", "agent:aaaa1111", running=False)
     calls: list[dict[str, Any]] = []
 
@@ -47,15 +76,14 @@ async def test_starting_goes_through_launch_as_the_operator(actions: Actions) ->
         calls.append(kw)
         return {"status": "launched", "brief_delivery": {"delivered": True}}
 
-    out = await start(actions.pool, seat, "  Please carry on with the report.  ", launch=launch)
-    assert out == {"ok": True, "status": "launched",
-                   "detail": "Started, and its first message is on its way."}
+    out = await start(actions.pool, seat, "Begin with the report.", launch=launch, resume=_nothing)
+    assert out["ok"] and out["how"] == "new" and out["detail"] == (
+        "Started a new session; there was nothing earlier to continue. "
+        "Its first message is on its way.")
     assert calls[0]["caller"] == "operator" and calls[0]["operator_authorized"] is True
-    assert calls[0]["target"] == "Idle"
-    assert calls[0]["message"] == "Please carry on with the report."
-    assert (await start(actions.pool, "idle", None, launch=launch))["detail"] == "Started."
-    assert (await start(actions.pool, "nobody", None, launch=launch))["status"] == "refused-no-seat"
-    assert len(calls) == 2
+    assert calls[0]["message"] == "Begin with the report."
+    assert (await start(actions.pool, seat, launch=launch, resume=_nothing))["detail"] == (
+        "Started a new session; there was nothing earlier to continue.")
 
 
 async def test_a_refusal_comes_back_in_plain_words(actions: Actions) -> None:
@@ -70,12 +98,18 @@ async def test_a_refusal_comes_back_in_plain_words(actions: Actions) -> None:
     async def odd(acts: Actions, **kw: Any) -> dict[str, Any]:
         return {"status": "refused-nothing", "detail": "No folder is set for it."}
 
-    said = await start(actions.pool, seat, "hello", launch=live)
+    # a seat somebody is running refuses the resume as occupied and goes to launch, which tells it
+    async def occupied(acts: Actions, **kw: Any) -> dict[str, Any]:
+        return {"status": "refused-occupied"}
+
+    said = await start(actions.pool, seat, "hello", launch=live, resume=occupied)
     assert not said["ok"]
     assert said["detail"] == "That agent is already running; your message was sent to it."
-    assert "not running" in (await start(actions.pool, seat, launch=cold))["detail"]
-    assert (await start(actions.pool, seat, launch=odd))["detail"] == "No folder is set for it."
-    assert not (await start(actions.pool, seat, "x" * 30_000, launch=odd))["ok"]
+    stopped = await start(actions.pool, seat, launch=cold, resume=_nothing)
+    assert "not running" in stopped["detail"]
+    assert (await start(actions.pool, seat, launch=odd, resume=_nothing))["detail"] == (
+        "No folder is set for it.")
+    assert not (await start(actions.pool, seat, "x" * 30_000, launch=odd, resume=_nothing))["ok"]
 
 
 async def test_only_this_console_may_start_an_agent(
@@ -108,10 +142,16 @@ async def test_only_this_console_may_start_an_agent(
     assert await post(origin="https://evil.example") == 403
     assert await post(**{"content-type": "text/plain"}) in (403, 422)
     assert started == [seat]
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
-                                 base_url="http://127.0.0.1:8011") as c:
-        listed = (await c.get("/home/startable")).json()
-    assert [s["name"] for s in listed["seats"]] == ["Idle"]
+    async def get(path: str, host: str = "127.0.0.1", **headers: str) -> httpx.Response:
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=(host, 5)),
+                base_url="http://127.0.0.1:8011") as c:
+            return await c.get(path, headers=headers)
+
+    assert [s["name"] for s in (await get("/home/startable")).json()["seats"]] == ["Idle"]
+    assert (await get("/home/startable", host="10.0.0.9")).status_code == 403
+    assert (await get("/home/startable", origin="https://evil.example")).status_code == 403
+    assert (await get("/home/startable", **{"sec-fetch-site": "cross-site"})).status_code == 403
 
 
 @pytest.mark.parametrize("raw,plain", [
