@@ -1,8 +1,10 @@
 [Unit]
-Description=Osiris weekly prune-ladder manifest (weekly, one day before apply)
+Description=Osiris prune-ladder manifest (daily, 23 hours before apply)
 
 [Timer]
-OnCalendar=Sat 03:00:00
+# Daily: a weekly plan let up to ten 10 GB dumps pile up between runs. 15:00 is just after the
+# 14:00 apply, so each plan is 23 hours old (20 are required) when the next apply reads it.
+OnCalendar=*-*-* 15:00:00
 Persistent=true
 
 [Install]

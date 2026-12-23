@@ -20,13 +20,13 @@ them all):
 | Postgres dump (`pg_dump -Fc`, compressed custom format) | daily at 04:30 | `osiris-backup.timer` |
 | Write-ahead log pull (completed segments from the database container into the vault) | every 15 minutes | `osiris-wal-pull.timer` |
 | Weekly base backup (`pg_basebackup`, for point-in-time recovery) | Sunday 02:00 | `osiris-base-backup.timer` |
-| Prune schedule: mail the dry-run plan | Saturday 03:00 | `osiris-prune-manifest.timer` |
-| Prune schedule: actually delete, if the plan is clear | Sunday 03:00 | `osiris-prune-apply.timer` |
+| Prune schedule: mail the dry-run plan | every day 15:00 (only if there is something to remove) | `osiris-prune-manifest.timer` |
+| Prune schedule: actually delete, if the plan is clear | every day 14:00 | `osiris-prune-apply.timer` |
 | Weekly preflight check (includes a full local restore drill) | Monday 05:00 | `osiris-preflight.timer` |
 
-The base backup runs an hour before the prune-apply pass on Sundays, on purpose. The prune
-schedule's own retention of write-ahead log segments needs a fresh base backup to anchor
-against before it decides what is safe to discard.
+Each day's plan is applied at 14:00 the next day unless its notice is dimmed. On Sundays that
+is after the base backup and its restore drill, on purpose: retention of write-ahead log
+segments anchors on the newest base backup that has passed the drill.
 
 Each dump also refreshes a full copy of the repository's version history into the vault, and
 a local cache of the last 4 dumps stays in `backups/` for fast access without touching the

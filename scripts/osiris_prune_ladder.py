@@ -1003,6 +1003,11 @@ def main(argv: list[str] | None = None) -> int:
         session_plan = asyncio.run(_collect_session_prune_plan())
         seat_groups = attribute_sessions_to_seats(
             session_plan, office_root=_office_root(), projects_root=_projects_root())
+        # planned every day, so a day with nothing to remove sends nothing
+        if not (session_plan or chain_plan["remove"] or wal_plan["remove"]
+                or legacy_plan["remove"] or any(p["remove"] for p in plans.values())):
+            print("nothing to remove, so no notice was sent")
+            return 0
         mid = asyncio.run(mail_manifest(
             plans, chain_plan, wal_plan, legacy_plan, session_plan, seat_groups))
         print(f"manifest mailed to the operator: message {mid}")

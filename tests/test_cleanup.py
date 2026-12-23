@@ -452,3 +452,22 @@ def test_the_timer_and_service_ship_and_the_installer_knows_them() -> None:
     installer = (root / "scripts" / "install_prune_timers.sh").read_text()
     assert "osiris-cleanup" in installer.split('UNITS="', 1)[1].split('"', 1)[0]
     assert "osiris-cleanup.timer" in installer.split("enable --now", 1)[1]
+
+
+def test_a_single_old_file_goes_and_a_future_date_does_not_keep_a_folder_for_ever(
+    tmp_path: Path,
+) -> None:
+    """Both were kept for ever: a plain file cannot be listed like a folder, which read as "cannot
+    tell", and a test's file dated in the future was always newer than any cutoff."""
+    log = tmp_path / "mat-debug-1.log"
+    log.write_text("")
+    os.utime(log, (time.time() - 9 * c.DAY,) * 2)
+    folder = tmp_path / "pt-1"
+    folder.mkdir()
+    (folder / "f").write_text("x")
+    os.utime(folder / "f", (time.time() + 900 * c.DAY,) * 2)
+    os.utime(folder, (time.time() - 9 * c.DAY,) * 2)
+    now = time.time()
+    assert not c.has_recent_file(log, now - 2 * c.DAY)
+    assert c.has_recent_file(folder, now - 2 * c.DAY)      # really written just now
+    assert not c.has_recent_file(folder, now + 2 * c.DAY)  # two days on, no longer

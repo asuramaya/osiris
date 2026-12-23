@@ -176,6 +176,7 @@ def render_mail_text(messages: list[dict[str, Any]]) -> str:
 
 
 _MAIL_ROW_CHARS = 100
+_MAIL_ASK_CHARS = 400  # an ask needs a decision, so enough of it to see what is asked
 
 
 def _render_mail_row(m: dict[str, Any], grade: str = "ask") -> str:
@@ -183,9 +184,11 @@ def _render_mail_row(m: dict[str, Any], grade: str = "ask") -> str:
     line says so and how much is missing, so a glance is never mistaken for the whole mail."""
     thread = m.get("thread")
     flat = " ".join((m.get("body") or "").split())
-    snippet = flat[:_MAIL_ROW_CHARS]
-    if len(flat) > _MAIL_ROW_CHARS:
-        snippet += f" [+{len(flat) - _MAIL_ROW_CHARS} more characters: inbox() reads it whole]"
+    room = _MAIL_ASK_CHARS if grade == "ask" else _MAIL_ROW_CHARS
+    snippet = flat[:room]
+    if len(flat) > room:
+        snippet += (f" [+{len(flat) - room} more characters: "
+                    f"ask Claude to read message {m.get('id')}]")
     return f"{m.get('id')} {grade} from:{m.get('from')} thread:{thread}: {snippet}"
 
 

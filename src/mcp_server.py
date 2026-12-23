@@ -6611,7 +6611,7 @@ async def inbox(project: str | None = None, peek: bool = False,
     spawn_reader = normalize_spawn_id(subagent_id) is not None
     if spawn_reader:
         peek, ack = True, None
-    # A text render is a one-line GLANCE: an ask is cut to 100 characters and fyi mail is only
+    # A text render is a one-line GLANCE: an ask is cut to 400 characters and fyi mail is only
     # counted. Leasing what it merely glanced at held the whole message back for the lease
     # window while the reader had seen one line of it, so two workers had to ask for a resend
     # of mail they had "read" this way. A glance never leases; inbox() reads it whole.

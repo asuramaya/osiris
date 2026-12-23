@@ -107,7 +107,9 @@ async def test_a_text_render_without_peek_does_not_lease_and_says_it_was_cut(
 
     proj = "glancebox"
     await _seed(actions.pool, proj)
-    await _send_ask(srv, actions.pool, proj, _LONG_BODY)
+    body = _LONG_BODY + "\n4. " + "and the reasons, at length. " * 20
+    body = body.strip()
+    await _send_ask(srv, actions.pool, proj, body)
 
     ctx = _Ctx()
     saved = srv._pool
@@ -119,7 +121,7 @@ async def test_a_text_render_without_peek_does_not_lease_and_says_it_was_cut(
 
     row = glance["text"].splitlines()[0]
     assert "Design review for the next tip" in row
-    assert "\n" not in row and "more characters: inbox() reads it whole" in row
+    assert "\n" not in row and "more characters: ask Claude to read message" in row
     assert await actions.pool.fetchval(
         "SELECT count(*) FROM fleet_messages WHERE to_project=$1 AND leased_by IS NOT NULL",
         proj) == 0
@@ -129,7 +131,7 @@ async def test_a_text_render_without_peek_does_not_lease_and_says_it_was_cut(
         whole = await srv.inbox(project=proj, ctx=ctx)
     finally:
         srv._pool = saved
-    assert whole["messages"][0]["body"] == _LONG_BODY
+    assert whole["messages"][0]["body"] == body
 
 
 async def test_the_whole_multi_line_body_is_delivered_by_the_read_after_the_nudge(
