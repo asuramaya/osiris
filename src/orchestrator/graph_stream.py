@@ -718,7 +718,24 @@ async def fetch_snapshot(pool: asyncpg.Pool) -> bytes:
         ") x GROUP BY node")
     weight_by_id: dict[uuid.UUID, int] = {r["node"]: int(r["n"]) for r in weight_rows}
     agent_fallback_by_id = await _agent_identity_labels(pool, rows)
+    edge_rows = await pool.fetch(
+        _EDGES_CTE + "SELECT from_id, to_id, type FROM edges "
+        "WHERE from_id = ANY($1::uuid[]) AND to_id = ANY($1::uuid[])",
+        list({r["id"] for r in rows})) if rows else []
+    # Seconds of calculation over every object and link: in a thread, because the same loop
+    # answers every click in the console, and it is rebuilt every few minutes.
+    return await asyncio.to_thread(
+        _assemble_snapshot, watermark, rows, project_names, weight_by_id, agent_fallback_by_id,
+        edge_rows)
 
+
+def _assemble_snapshot(
+    watermark: int, rows: list[asyncpg.Record],
+    project_names: dict[uuid.UUID, tuple[uuid.UUID | None, str]],
+    weight_by_id: dict[uuid.UUID, int], agent_fallback_by_id: dict[uuid.UUID, str],
+    edge_rows: list[asyncpg.Record],
+) -> bytes:
+    """The snapshot from rows already read. No database, no loop: safe in a thread."""
     type_index: dict[str, int] = {}
     project_index: dict[str, int] = {}
     id_index: dict[uuid.UUID, int] = {}
@@ -760,20 +777,13 @@ async def fetch_snapshot(pool: asyncpg.Pool) -> bytes:
     edge_dst: list[int] = []
     edge_type_codes: list[int] = []
     edge_type_index: dict[str, int] = {}
-    edge_rows: list[asyncpg.Record] = []
-    if id_index:
-        edge_rows = await pool.fetch(
-            _EDGES_CTE + "SELECT from_id, to_id, type FROM edges "
-            "WHERE from_id = ANY($1::uuid[]) AND to_id = ANY($1::uuid[])",
-            list(id_index.keys()))
-        for r in edge_rows:
-            f, t = r["from_id"], r["to_id"]
-            if f not in id_index or t not in id_index:
-                continue
-            edge_src.append(id_index[f])
-            edge_dst.append(id_index[t])
-            edge_type_codes.append(
-                edge_type_index.setdefault(r["type"], len(edge_type_index)))
+    for r in edge_rows:
+        f, t = r["from_id"], r["to_id"]
+        if f not in id_index or t not in id_index:
+            continue
+        edge_src.append(id_index[f])
+        edge_dst.append(id_index[t])
+        edge_type_codes.append(edge_type_index.setdefault(r["type"], len(edge_type_index)))
 
     # COMMUNITY CODE: reuses graph_physics._detect_communities
     # unchanged, the same Leiden partition the physics

@@ -1495,3 +1495,23 @@ def test_the_snapshot_file_is_private_to_the_owner_in_a_private_directory(
     assert oct(path.stat().st_mode & 0o777) == "0o600"
     assert oct(directory.stat().st_mode & 0o777) == "0o700"
     assert path.read_bytes() == b"names and summaries"
+
+
+async def test_the_whole_map_is_calculated_off_the_loop_that_answers_clicks(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # measured on the real graph: the console stood still for 11.7 s at every rebuild
+    import threading
+
+    from src.orchestrator import graph_stream
+
+    seen: list[int] = []
+    real = graph_stream._assemble_snapshot
+
+    def noted(*args: Any) -> bytes:
+        seen.append(threading.get_ident())
+        return real(*args)
+
+    monkeypatch.setattr(graph_stream, "_assemble_snapshot", noted)
+    assert await graph_stream.fetch_snapshot(actions.pool)
+    assert seen and seen[0] != threading.get_ident()
