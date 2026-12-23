@@ -1,0 +1,135 @@
+"""The Work page: every open thread in exactly one pile, by rules alone; and the acts, which
+write as the operator, never touch what they were not asked to, and can be undone."""
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+import pytest
+from src.actions.core import Actions
+from src.orchestrator import work
+from src.orchestrator.capture import open_thread, resolve_thread
+
+NOW = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
+NAMES = {"seat:aaaa1111": "ada", "ada": "ada", "seat:bbbb2222": "bo", "bo": "bo"}
+
+
+def _row(**kw: Any) -> dict[str, Any]:
+    return {"created_at": NOW - timedelta(days=5), "touched": NOW - timedelta(days=5),
+            "summary": "Do a thing", "owner": "", "answered": False, "twin_closed": False,
+            **kw}
+
+
+@pytest.mark.parametrize("row,pile", [
+    (_row(answered=True, owner="operator"), "finished"),
+    (_row(twin_closed=True), "finished"),
+    (_row(retracted="true"), "finished"),
+    (_row(owner="operator"), "yours"),
+    (_row(owner="ada", summary="OPERATOR TESTS owed after the deploy"), "yours"),
+    (_row(owner="ada", summary="Operator answers owed before the next key work"), "yours"),
+    (_row(owner="seat:aaaa1111", touched=NOW - timedelta(hours=3)), "working"),
+    (_row(owner="seat:aaaa1111", touched=NOW - timedelta(days=9)), "waiting"),
+    (_row(owner="seat:bbbb2222"), "waiting"),
+    (_row(owner="somebody"), "waiting"),
+    (_row(owner="", touched=NOW - timedelta(days=3)), "waiting"),
+    (_row(owner="", touched=NOW - timedelta(days=45)), "old"),
+    (_row(owner="ada", deferred="2027-01-10"), "waiting"),
+])
+def test_each_thread_lands_in_one_pile(row: dict[str, Any], pile: str) -> None:
+    got, why = work.pile_of(row, NAMES, {"ada"}, NOW)
+    assert got == pile and why and "  " not in why
+
+
+def test_a_word_about_the_operator_is_not_a_request() -> None:
+    row = _row(owner="ada", summary="Fixed the operator console layout")
+    assert work.pile_of(row, NAMES, set(), NOW)[0] == "waiting"
+
+
+async def _open(actions: Actions, text: str, owner: str | None, repo: str = "p1") -> str:
+    return str(await open_thread(actions, text, repo=repo, kind="task", owner=owner,
+                                 source="agent:test"))
+
+
+async def test_the_page_counts_piles_projects_and_pages(actions: Actions) -> None:
+    mine = await _open(actions, "The operator must pick the paint colour for the shed", "operator")
+    await _open(actions, "Somebody should sweep the dock this week", "ghost-owner", repo="p2")
+    done = await _open(actions, "Settle the drain question for the yard", None)
+    page = await work.read_work(actions.pool, now=NOW + timedelta(days=400))
+    keys = {i["id"]: i for i in page["items"]}
+    assert keys[mine]["pile"] == "yours" and keys[mine]["who"] == "You"
+    assert keys[mine]["can"][0] == "answer" and keys[mine]["project"] == "p1"
+    assert sum(p["count"] for p in page["piles"]) == len(page["items"]) == len(keys)
+    assert {p["name"] for p in page["projects"]} >= {"p1", "p2"}
+    assert keys[done]["pile"] == "old"
+    only = await work.read_work(actions.pool, project="p2", pile="waiting", limit=1)
+    assert [i["project"] for i in only["items"]] == ["p2"] and only["older"] is None
+    two = await work.read_work(actions.pool, limit=1)
+    assert len(two["items"]) == 1 and two["older"] == "1"
+    assert (await work.read_work(actions.pool, limit=1, before=two["older"]))["items"] != two[
+        "items"]
+
+
+async def test_close_gives_a_reason_and_reopen_undoes_it(actions: Actions) -> None:
+    tid = await _open(actions, "Water the tomatoes before the heatwave", "operator")
+    out = await work.act(actions.pool, [tid, "not-an-id"], "close", text="Done by hand")
+    assert out["done"] == [tid] and out["failed"][0]["why"] == "There is no such thread."
+    gone = await work.read_work(actions.pool)
+    assert tid not in {i["id"] for i in gone["items"]}
+    saw = await actions.pool.fetchrow(
+        "SELECT a.value #>> '{}' AS because, a.source_id FROM current_assertions a "
+        "WHERE a.object_id=$1::uuid AND a.name='resolved_because'", tid)
+    assert saw["because"] == "Done by hand"
+    back = await work.act(actions.pool, [tid], "reopen", text="It came back")
+    assert back["done"] == [tid]
+    again = await work.read_work(actions.pool)
+    assert tid in {i["id"] for i in again["items"]}
+
+
+async def test_give_keep_and_answer(actions: Actions) -> None:
+    tid = await _open(actions, "Pick the sprinkler schedule for the lawn", "operator")
+    unnamed = await work.act(actions.pool, [tid], "give")
+    assert unnamed["failed"][0]["why"] == "Say who it goes to."
+    assert (await work.act(actions.pool, [tid], "give", to="ghost"))["done"] == [tid]
+    item = next(i for i in (await work.read_work(actions.pool))["items"] if i["id"] == tid)
+    assert item["who"] == "Ghost" and item["pile"] != "yours"
+    assert (await work.act(actions.pool, [tid], "keep"))["done"] == [tid]
+    assert (await work.act(actions.pool, [tid], "answer"))["failed"][0]["why"].startswith("Write")
+    assert (await work.act(actions.pool, [tid], "answer", text="Yes, mornings"))["done"] == [tid]
+    assert (await work.act(actions.pool, [tid], "wave"))["done"] == []
+    # an answer on a thread the operator owns closes it
+    mine = await _open(actions, "Choose a name for the new boat", "operator")
+    assert (await work.act(actions.pool, [mine], "answer", text="Marigold"))["done"] == [mine]
+    assert mine not in {i["id"] for i in (await work.read_work(actions.pool))["items"]}
+
+
+async def test_a_closed_thread_stays_closed_until_reopened(actions: Actions) -> None:
+    tid = await _open(actions, "Mend the fence by the gate", "operator")
+    await resolve_thread(actions, tid, because="done", source="agent:test")
+    assert tid not in {i["id"] for i in (await work.read_work(actions.pool))["items"]}
+
+
+async def test_only_this_console_may_act_and_bad_piles_are_refused(
+    actions: Actions,
+) -> None:
+    from src.api.app import create_app, get_pool
+
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    tid = await _open(actions, "Order more compost for spring", "operator")
+    here, typed = "http://127.0.0.1:8011", {"content-type": "application/json"}
+    body = json.dumps({"ids": [tid], "act": "keep"})
+
+    async def call(method: str, path: str, host: str = "127.0.0.1", **kw: Any) -> httpx.Response:
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=(host, 5)), base_url=here) as c:
+            return await c.request(method, path, **kw)
+
+    assert (await call("POST", "/work/act", content=body, headers=typed)).json()["done"] == [tid]
+    assert (await call("POST", "/work/act", content=body, headers=typed,
+                       host="10.0.0.9")).status_code == 403
+    assert (await call("POST", "/work/act", content=body, headers={
+        **typed, "origin": "https://evil.example"})).status_code == 403
+    assert (await call("GET", "/work?pile=nonsense")).status_code == 400
+    assert (await call("GET", "/work?pile=yours&limit=5")).status_code == 200
