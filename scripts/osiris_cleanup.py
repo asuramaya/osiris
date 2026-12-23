@@ -34,6 +34,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -80,13 +81,22 @@ class Report:
 
 # --- scratch ------------------------------------------------------------------------------
 
+def _stamp(st: os.stat_result) -> float:
+    """When a file was last touched. Tests write files dated in the future, which would look new
+    for ever; the time the disk itself recorded cannot be set that way."""
+    return min(st.st_mtime, st.st_ctime)
+
+
 def has_recent_file(path: Path, cutoff: float) -> bool:
     """True as soon as anything under `path` (or `path` itself) is newer than `cutoff`. Stops
     at the first hit, so a busy directory costs a handful of stats and only a fully old one is
     walked to the end. Symlinks are never followed."""
     try:
-        if path.lstat().st_mtime >= cutoff:
+        own = path.lstat()
+        if _stamp(own) >= cutoff:
             return True
+        if not stat.S_ISDIR(own.st_mode):
+            return False  # a single file: nothing inside to look at
     except OSError:
         return True  # cannot tell: treat as recent, never delete on a guess
     stack = [path]
@@ -99,7 +109,7 @@ def has_recent_file(path: Path, cutoff: float) -> bool:
                         st = e.stat(follow_symlinks=False)
                     except OSError:
                         continue
-                    if st.st_mtime >= cutoff:
+                    if _stamp(st) >= cutoff:
                         return True
                     if e.is_dir(follow_symlinks=False):
                         stack.append(Path(e.path))

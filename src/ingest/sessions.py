@@ -373,7 +373,9 @@ def _job_id(job_dir: str | None) -> str | None:
     return None
 
 
-def locate_transcript_by_cwd(cwd: str, root: Path | None = None) -> Path | None:
+def locate_transcript_by_cwd(
+    cwd: str, root: Path | None = None, *, skip_sessions: frozenset[str] = frozenset(),
+) -> Path | None:
     """The active session's transcript for a project, found by its cwd: the fallback when
     CLAUDE_JOB_DIR is absent (not every session has it set; an unregistered agent surfaced
     this live, falling back to the anonymous `agent:unknown` bucket). Claude Code stores a
@@ -395,8 +397,21 @@ def locate_transcript_by_cwd(cwd: str, root: Path | None = None) -> Path | None:
     d = base / _harness_slug(str(cwd).rstrip("/"))
     if not d.is_dir():
         return None
-    files = [p for p in d.glob("*.jsonl") if p.is_file()]
+    files = [p for p in d.glob("*.jsonl") if p.is_file() and p.stem not in skip_sessions]
     return max(files, key=lambda p: p.stat().st_mtime) if files else None
+
+
+def transcript_stems_by_cwd(cwd: str, root: Path | None = None) -> list[str]:
+    """Session ids (file stems) of the transcripts in a cwd's project folder, newest first."""
+    from src.orchestrator.mounts import _harness_slug
+
+    base = (root or (Path.home() / ".claude/projects")).expanduser()
+    d = base / _harness_slug(str(cwd).rstrip("/"))
+    if not d.is_dir():
+        return []
+    files = sorted((p for p in d.glob("*.jsonl") if p.is_file()),
+                   key=lambda p: p.stat().st_mtime, reverse=True)
+    return [p.stem for p in files]
 
 
 # A pure-metadata shell (no real turns) runs a few KB; real conversational history is an
@@ -651,9 +666,13 @@ def resume_verdict(
 
 def dormant_history_confession(
     cwd: str, *extra_cwds: str, root: Path | None = None, ceiling_bytes: int = 64_000_000,
-    min_tail_bytes: int = 1,
+    min_tail_bytes: int = 1, skip_sessions: frozenset[str] = frozenset(),
 ) -> dict[str, Any] | None:
-    """None when every candidate cwd's newest transcript is absent or below the trivial
+    """`skip_sessions`: session ids never offered: running sessions, and sessions that belong
+    to another seat (a project folder is shared, so the newest file is not necessarily this
+    seat's). The caller, which has the roster and the graph, decides.
+
+    None when every candidate cwd's newest transcript is absent or below the trivial
     floor. Otherwise {"path", "size_bytes", "last_touched", "session_id", "resumable",
     "resume_command"?} naming exactly what a fresh `claude --bg` launch is about to land
     next to: a live specimen once showed a new instance appending to a 20.3MB transcript
@@ -699,7 +718,7 @@ def dormant_history_confession(
     instinct: watch, don't silently gate)."""
     best: Path | None = None
     for c in (cwd, *extra_cwds):
-        path = locate_transcript_by_cwd(c, root=root)
+        path = locate_transcript_by_cwd(c, root=root, skip_sessions=skip_sessions)
         if path is not None and (best is None or path.stat().st_mtime > best.stat().st_mtime):
             best = path
     if best is None:

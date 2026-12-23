@@ -1,5 +1,5 @@
 # Retention-ladder apply, run DAILY — ACTUALLY DELETES the files the newest manifest
-# (osiris-prune-manifest, weekly) listed, but ONLY if find_clear_manifest finds that brief at
+# (osiris-prune-manifest, daily) listed, but ONLY if find_clear_manifest finds that brief at
 # least 20h old and not dimmed, and only once per manifest (the last applied manifest is
 # recorded). A day with nothing to apply (too young, dimmed, already applied) is a quiet skip
 # that exits 0 and says why; see osiris_prune_ladder.py's own find_clear_manifest docstring.

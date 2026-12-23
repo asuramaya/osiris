@@ -68,6 +68,14 @@ def _state_of(row: dict[str, Any] | None, job: dict[str, Any]) -> str:
     return "finished" if "done" in (row.get("state"), job.get("state")) else "idle"
 
 
+def _can(row: dict[str, Any] | None, job: dict[str, Any], sure: bool) -> list[str]:
+    """What the operator can do to this session from Home (home_actions.py does it). Nothing
+    when Claude Code's list could not be read: restarting a running session cuts it off."""
+    if row is not None:
+        return ["send"] if row.get("kind", "background") == "background" else []
+    return ["resume"] if sure and job else []
+
+
 def _line_of(state: str, job: dict[str, Any]) -> str:
     """One line on what the session is doing, in its own words."""
     result = job.get("output")
@@ -93,7 +101,7 @@ def _short(text: Any, limit: int = 160) -> str:
 
 def sessions(
     listed: list[dict[str, Any]] | None, jobs: dict[str, dict[str, Any]],
-    projects: dict[str, str], now: datetime,
+    projects: dict[str, str], now: datetime, agents: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Every running session, then those that ended lately. `listed` is Claude Code's own list
     of running sessions, or None when it could not be read: the state files alone cannot tell a
@@ -114,11 +122,13 @@ def sessions(
         name = str(job.get("name") or (row or {}).get("name") or job_id)
         cwd = str(job.get("cwd") or (row or {}).get("cwd") or "")
         out.append({
-            "id": job_id, "name": _NAME_TAG.sub("", name).capitalize(), "state": state,
+            "id": job_id, "object": (agents or {}).get(job_id),
+            "name": _NAME_TAG.sub("", name).capitalize(), "state": state,
             "project": projects.get(job_id) or Path(cwd).name or "elsewhere",
             "line": _line_of(state, job), "needs": bool(job.get("needs")),
             "at": at.isoformat() if at else None,
-            "url": session_url(job), "command": f"claude attach {job_id}"})
+            "url": session_url(job), "command": f"claude attach {job_id}",
+            "can": _can(row, job, listed is not None)})
     return sorted(out, key=lambda s: (_ORDER[s["state"]], s["project"], s["name"]))
 
 
@@ -135,7 +145,8 @@ def needs_you(
                           else "Stopped", "title": f"{s['name']} needs your input"
                           if s["state"] == "waiting" else f"{s['name']} stopped, needing you",
                           "text": s["line"], "project": s["project"], "at": s["at"],
-                          "url": s["url"], "command": s["command"]})
+                          "url": s["url"], "command": s["command"],
+                          "id": s["id"], "can": s["can"]})
     older = 0
     for band, label in (("needs_decision", "Decide"), ("needs_hands", "Hands")):
         for card in desk.get(band, []):
@@ -149,9 +160,11 @@ def needs_you(
                 continue
             items.append({"kind": "request", "label": label, "id": card["id"], "from": sender,
                           "title": _short(card["body"], 140), "text": card["body"],
-                          "project": card["from_project"], "at": card["when"]})
+                          "project": card["from_project"], "at": card["when"],
+                          "can": ["answer"] if sender.startswith("agent:") else []})
     items += [{"kind": "failure", "label": "Failed", "title": f["what"], "text": "",
-               "command": f"journalctl --user -u {f['unit']} -n 50", "project": None, "at": None}
+               "command": f"journalctl --user -u {f['unit']} -n 50", "project": None, "at": None,
+               "can": []}
               for f in failed]
     return items, older
 
@@ -210,6 +223,15 @@ async def _mounted_jobs(pool: asyncpg.Pool) -> tuple[dict[str, str], dict[str, s
              if r["agent_id"]})
 
 
+async def _agent_objects(pool: asyncpg.Pool) -> dict[str, str]:
+    """Each session's own Agent object on the map, by the identity it mounted under."""
+    rows = await pool.fetch(
+        "SELECT DISTINCT ON (m.job_dir) m.job_dir, o.id FROM agent_mounts m "
+        "JOIN objects o ON o.canonical = m.agent_id AND o.type = 'Agent' "
+        "WHERE m.job_dir LIKE '%/.claude/jobs/%' ORDER BY m.job_dir, m.last_seen DESC")
+    return {Path(r["job_dir"]).name: str(r["id"]) for r in rows}
+
+
 async def seatless(
     pool: asyncpg.Pool, session_rows: list[dict[str, Any]], now: datetime,
 ) -> list[dict[str, Any]]:
@@ -224,7 +246,8 @@ async def seatless(
         row = next((s for s in session_rows if s["id"] == job), {})
         return {"kind": "seat", "label": "No seat", "title": f"{name.capitalize()} {title}",
                 "text": text, "project": row.get("project") or project, "at": at,
-                "url": row.get("url"), "command": row.get("command")}
+                "url": row.get("url"), "command": row.get("command"),
+                "id": row.get("id"), "can": row.get("can", [])}
 
     late = await never_checked_in(pool, now)
     out = [item(t["name"], "was started but never checked in",
@@ -274,7 +297,8 @@ async def read_home(
     listed, jobs, (projects, lines), desk, failed, done = await asyncio.gather(
         listing(), asyncio.to_thread(read_jobs, jobs_root), _mounted_jobs(pool),
         read_desk(pool), failures(), happened(pool, since))
-    rows = sessions(listed, jobs, projects, now)
+    agents = await _agent_objects(pool)
+    rows = sessions(listed, jobs, projects, now, agents)
     items, older = needs_you(rows, desk, failed, now)
     items += await seatless(pool, rows, now)
     # a request is answered where it was asked: point it at the session of the agent behind it

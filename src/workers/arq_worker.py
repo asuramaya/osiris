@@ -1826,6 +1826,9 @@ async def harness_backfill_heartbeat(ctx: dict[str, Any]) -> int:
     return stamped
 
 
+LAYOUT_ROWS_UNDER_BRAKE = 250
+
+
 async def graph_layout_heartbeat(ctx: dict[str, Any]) -> int:
     """THE GRAPH VISUALIZER, wave B item 1 (thread 8839): positions the graph
     INCREMENTALLY, one bounded batch per tick, off graph_layout.layout_batch -- see that
@@ -1847,15 +1850,16 @@ async def graph_layout_heartbeat(ctx: dict[str, Any]) -> int:
     )
 
     actions: Actions = ctx["cascade"].actions
-    if await pause_reason(actions.pool, "graph_layout"):
-        return 0
+    # The brake stops bulk rewrites. Placing what is new is a few kilobytes, and without it no
+    # session, message or decision appears on the map for as long as the disk stays low.
+    few = LAYOUT_ROWS_UNDER_BRAKE if await pause_reason(actions.pool, "graph_layout") else None
     from src.db.session_lock import session_lock_connection
 
     async with session_lock_connection(actions.pool) as lock_conn:
         if not await _try_acquire_layout_lock(lock_conn):
             return 0
         try:
-            placed = await layout_batch(actions)
+            placed = await layout_batch(actions, limit=few)
         except Exception as exc:  # noqa: BLE001 — a DB hiccup or a bad batch must not kill the cron
             _log.warning("graph layout heartbeat failed: %r", exc)
             return 0

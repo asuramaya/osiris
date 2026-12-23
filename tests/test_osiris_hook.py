@@ -1764,7 +1764,7 @@ def test_cmd_read_answer_opens_with_a_line_saying_osiris_answered(
     _seen, printed = _capture_mail_read(monkeypatch, {
         "prompt": "/mail", "session_id": "sessnid1-0000-4000-8000-000000000000"})
     reason = json.loads(printed[0])["reason"]
-    assert reason.splitlines()[0] == "answered by osiris: /mail (read-only, no model turn used)"
+    assert reason.splitlines()[0].startswith("/mail worked. Osiris answered it directly")
     assert reason.splitlines()[1] == "mail: empty"
 
 
@@ -1788,9 +1788,10 @@ def test_cmd_read_renders_a_matched_verb_as_a_block_decision(monkeypatch: Any) -
     assert seen["args"] == [osiris_hook._OSIRIS_BIN, "status", "--text"]
     assert len(printed) == 1
     payload = json.loads(printed[0])
-    assert payload == {"decision": "block", "reason": (
-        "answered by osiris: /osiris (read-only, no model turn used)\n"
-        "osiris: 3 open — oldest: Thoth")}
+    assert payload["decision"] == "block" and payload["reason"] == (
+        "/osiris worked. Osiris answered it directly, without using Claude:\n"
+        "osiris: 3 open — oldest: Thoth")
+    assert payload["suppressOriginalPrompt"] is True  # else it reads as a prompt thrown away
 
 
 def test_cmd_read_search_joins_its_words_into_one_query_arg(monkeypatch: Any) -> None:

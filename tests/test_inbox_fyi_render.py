@@ -48,7 +48,7 @@ def test_the_fyi_rows_are_capped_and_the_rest_counted() -> None:
 
 def test_a_cut_fyi_row_says_how_much_is_missing() -> None:
     out = render_mail_text([_msg(5, "fyi", "word " * 100)])
-    assert "more characters: inbox() reads it whole" in out.splitlines()[0]
+    assert "more characters: ask Claude to read message 5" in out.splitlines()[0]
 
 
 def test_only_asks_means_no_ack_line() -> None:

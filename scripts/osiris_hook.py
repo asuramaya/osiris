@@ -1692,8 +1692,9 @@ _OSIRIS_BIN = os.environ.get("OSIRIS_CLI_BIN", "osiris")
 # The one served-read output shape Claude Code offers that skips the model is a
 # `decision: block`, and it labels that "operation blocked by hook" itself, which reads as
 # a failure. The reason text is the only part we control, so its first line says what
-# actually happened: osiris answered the read.
-_ANSWERED_BY_OSIRIS = "answered by osiris: /{verb} (read-only, no model turn used)"
+# actually happened: osiris answered the read. `suppressOriginalPrompt` drops the "Original
+# prompt" line, which made it look like a prompt that had been thrown away.
+_ANSWERED_BY_OSIRIS = "/{verb} worked. Osiris answered it directly, without using Claude:"
 
 # verb -> (cli subcommand, needs_project). needs_project verbs read `OSIRIS_HOOK_PROJECT`
 # from the environment (baked into the wired hook command at onboarding time, `merge_
@@ -1821,7 +1822,10 @@ def _cmd_read(hook: dict[str, Any]) -> int:
     if not rendered:
         return 0
     header = _ANSWERED_BY_OSIRIS.format(verb=verb)
-    print(json.dumps({"decision": "block", "reason": f"{header}\n{rendered}"}))
+    print(json.dumps({"decision": "block", "reason": f"{header}\n{rendered}",
+                      "suppressOriginalPrompt": True,
+                      "hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                             "suppressOriginalPrompt": True}}))
     return 0
 
 

@@ -236,23 +236,25 @@ async def test_the_retention_heartbeat_pauses_and_then_deletes(
     assert await _count() == 0
 
 
-async def test_the_graph_layout_heartbeat_pauses(
+async def test_the_graph_layout_heartbeat_only_places_a_few_while_paused(
     actions: Actions, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import src.orchestrator.graph_layout as graph_layout
-    from src.workers.arq_worker import graph_layout_heartbeat
+    from src.workers.arq_worker import LAYOUT_ROWS_UNDER_BRAKE, graph_layout_heartbeat
 
-    calls: list[int] = []
+    calls: list[Any] = []
 
-    async def _batch(a: Any, **kwargs: Any) -> int:
-        calls.append(1)
+    async def _batch(a: Any, *, limit: int | None = None) -> int:
+        calls.append(limit)
         return 2
 
     monkeypatch.setattr(graph_layout, "layout_batch", _batch)
     _disk(monkeypatch, 10)
-    assert await graph_layout_heartbeat(_ctx(actions)) == 0 and calls == []
+    assert await graph_layout_heartbeat(_ctx(actions)) == 2
     _disk(monkeypatch, 500)
-    assert await graph_layout_heartbeat(_ctx(actions)) == 2 and calls == [1]
+    assert await graph_layout_heartbeat(_ctx(actions)) == 2
+    # new dots still appear; the full-size batch waits for the disk
+    assert calls == [LAYOUT_ROWS_UNDER_BRAKE, None] and LAYOUT_ROWS_UNDER_BRAKE < 1000
 
 
 async def test_the_housekeeping_heartbeat_does_nothing_while_paused_and_works_after(
