@@ -36,6 +36,14 @@ def _row(**kw: Any) -> dict[str, Any]:
     (_row(owner="", touched=NOW - timedelta(days=3)), "waiting"),
     (_row(owner="", touched=NOW - timedelta(days=45)), "old"),
     (_row(owner="ada", deferred="2027-01-10"), "waiting"),
+    (_row(owner="operator", touched=NOW - timedelta(days=70), kind="task"), "old"),
+    (_row(owner="seat:bbbb2222", touched=NOW - timedelta(days=70), kind="task"), "old"),
+    (_row(owner="seat:aaaa1111", touched=NOW - timedelta(days=70), kind="task"), "waiting"),
+    (_row(owner="operator", touched=NOW - timedelta(days=70), kind="question"), "yours"),
+    (_row(owner="seat:bbbb2222", touched=NOW - timedelta(days=70), kind="obligation"),
+     "waiting"),
+    (_row(owner="operator", summary="EPIC (deferred by the operator): auto mixing"), "waiting"),
+    (_row(owner="operator", summary="PARKED, PERSONAL: move the passwords"), "waiting"),
 ])
 def test_each_thread_lands_in_one_pile(row: dict[str, Any], pile: str) -> None:
     got, why = work.pile_of(row, NAMES, {"ada"}, NOW)
@@ -56,7 +64,7 @@ async def test_the_page_counts_piles_projects_and_pages(actions: Actions) -> Non
     mine = await _open(actions, "The operator must pick the paint colour for the shed", "operator")
     await _open(actions, "Somebody should sweep the dock this week", "ghost-owner", repo="p2")
     done = await _open(actions, "Settle the drain question for the yard", None)
-    page = await work.read_work(actions.pool, now=NOW + timedelta(days=400))
+    page = await work.read_work(actions.pool, now=datetime.now(UTC) + timedelta(days=40))
     keys = {i["id"]: i for i in page["items"]}
     assert keys[mine]["pile"] == "yours" and keys[mine]["who"] == "You"
     assert keys[mine]["can"][0] == "answer" and keys[mine]["project"] == "p1"
@@ -96,7 +104,9 @@ async def test_give_keep_and_answer(actions: Actions) -> None:
     assert item["who"] == "Ghost" and item["pile"] != "yours"
     assert (await work.act(actions.pool, [tid], "keep"))["done"] == [tid]
     assert (await work.act(actions.pool, [tid], "answer"))["failed"][0]["why"].startswith("Write")
-    assert (await work.act(actions.pool, [tid], "answer", text="Yes, mornings"))["done"] == [tid]
+    told = await work.act(actions.pool, [tid], "answer", text="Yes, mornings")
+    # nobody by that name can be mailed: the answer is kept on the thread and the page is told
+    assert told["done"] == [tid] and told["notes"] == {tid: "Noted, but nobody could be told."}
     assert (await work.act(actions.pool, [tid], "wave"))["done"] == []
     # an answer on a thread the operator owns closes it
     mine = await _open(actions, "Choose a name for the new boat", "operator")

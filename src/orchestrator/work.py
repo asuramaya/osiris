@@ -24,11 +24,14 @@ OLD_AFTER = timedelta(days=30)
 ACTIVE_WITHIN = timedelta(minutes=10)
 # An owner who is running but has not touched a thread for this long is not on it.
 ON_IT_WITHIN = timedelta(days=2)
+# A note nobody owns or runs, untouched this long, is old whoever it was once given to.
+DORMANT_AFTER = timedelta(days=60)
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
 ACT_LIMIT = 200
 TEXT_LIMIT = 4000
 OPERATOR = "analyst:operator"
+NOBODY_TOLD = "Noted, but nobody could be told."
 
 PILES = (
     ("yours", "Needs you"),
@@ -131,6 +134,9 @@ _NEEDS_YOU = re.compile(
     r"[^.]{0,30}\b(?:owed|needed|required|pending|first)\b", re.I)
 
 
+_SET_ASIDE = re.compile(r"\b(?:deferred|parked)\b", re.I)
+
+
 def _who(owner: str, names: dict[str, str]) -> str:
     if not owner:
         return "Nobody"
@@ -160,11 +166,19 @@ def pile_of(
     until = str(row.get("deferred") or "")
     if until and until >= now.date().isoformat():
         return "waiting", f"Set aside until {until}."
-    if owner.lower() in ("operator", "asuramaya"):
+    if _SET_ASIDE.search(str(row.get("summary") or "")):
+        return "waiting", "It says it was parked or deferred."
+    handle = names.get(owner.lower())
+    operators = owner.lower() in ("operator", "asuramaya")
+    if (now - touched >= DORMANT_AFTER and str(row.get("kind") or "") not in (
+            "question", "obligation") and (operators or (handle and handle not in live))):
+        who = "You" if operators else handle.capitalize() if handle else owner
+        return "old", (f"{who} own{'' if operators else 's'} it, nobody is running it, "
+                       f"untouched for {(now - touched).days} days.")
+    if operators:
         return "yours", "It is yours."
     if _NEEDS_YOU.search(str(row.get("summary") or "")):
         return "yours", "It says it is waiting on you."
-    handle = names.get(owner.lower())
     if handle and handle in live:
         if now - touched <= ON_IT_WITHIN:
             return "working", (f"{handle.capitalize()} is running and touched it "
@@ -268,6 +282,7 @@ async def act(
     )
 
     done: list[str] = []
+    notes: dict[str, str] = {}
     failed: list[dict[str, str]] = []
     text = (text or "").strip()
     to = (to or "").strip()
@@ -297,7 +312,9 @@ async def act(
             elif what == "reopen":
                 ok = await _reopen(acts, tid, text)
             else:
-                ok = await _answer(pool, acts, tid, text)
+                ok, note = await _answer(pool, acts, tid, text)
+                if ok and note:
+                    notes[tid] = note
         except ValueError as exc:
             failed.append({"id": tid, "why": str(exc)})
             continue
@@ -305,7 +322,7 @@ async def act(
             done.append(tid)
         else:
             failed.append({"id": tid, "why": "Nothing matched."})
-    return {"done": done, "failed": failed}
+    return {"done": done, "failed": failed, **({"notes": notes} if notes else {})}
 
 
 async def _reopen(acts: Any, tid: str, because: str) -> bool:
@@ -322,29 +339,33 @@ async def _reopen(acts: Any, tid: str, because: str) -> bool:
     return True
 
 
-async def _answer(pool: asyncpg.Pool, acts: Any, tid: str, text: str) -> bool:
+async def _answer(pool: asyncpg.Pool, acts: Any, tid: str, text: str) -> tuple[bool, str]:
     """The operator's answer goes on the thread, and to whoever owns it. A thread the operator
-    owns is closed by answering it."""
+    owns is closed by answering it. Returns (done, a note to show): the note says so when the
+    answer was kept on the thread but nobody could be told."""
     from src.orchestrator.capture import annotate_thread, resolve_thread
 
     owner = await _owner_of(pool, tid)
     if owner.lower() in ("operator", "asuramaya", ""):
-        return bool(await resolve_thread(acts, tid, because=f"Answered: {text}", source=OPERATOR))
-    ok = bool(await annotate_thread(acts, tid, f"The operator answered: {text}", source=OPERATOR))
-    if ok:
-        await _tell_owner(pool, owner, tid, text)
-    return ok
+        return bool(await resolve_thread(acts, tid, because=f"Answered: {text}",
+                                         source=OPERATOR)), ""
+    if not await annotate_thread(acts, tid, f"The operator answered: {text}", source=OPERATOR):
+        return False, ""
+    if await _tell_owner(pool, owner, tid, text):
+        return True, ""
+    return True, NOBODY_TOLD
 
 
-async def _tell_owner(pool: asyncpg.Pool, owner: str, tid: str, text: str) -> None:
-    """Mail the answer to the owner. The note on the thread is the record; if the mail cannot be
-    sent the owner still finds the answer there."""
+async def _tell_owner(pool: asyncpg.Pool, owner: str, tid: str, text: str) -> bool:
+    """Mail the answer to the owner; False when it could not be sent. The note on the thread is
+    the record either way."""
     from src.orchestrator.mailbox import OPERATOR_ADDR, send_message
 
-    target = owner.removeprefix("seat:")
     try:
-        await send_message(pool, from_agent=OPERATOR_ADDR, from_project=None, to_agent=target,
+        await send_message(pool, from_agent=OPERATOR_ADDR, from_project=None,
+                           to_agent=owner.removeprefix("seat:"),
                            body=f"The operator answered a thread of yours ({tid[:8]}): {text}",
                            grade="fyi")
     except (ValueError, asyncpg.PostgresError):
-        return
+        return False
+    return True
