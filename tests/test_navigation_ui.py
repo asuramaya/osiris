@@ -834,3 +834,22 @@ def test_global_on_a_phone_keeps_the_way_back_to_the_list(chromium_available: bo
 
     got = _run(go())
     assert got["height"] >= 36 and got["head"] >= got["height"] and got["list"]
+
+
+def test_the_menu_keeps_its_place_on_the_map(chromium_available: bool) -> None:
+    async def go() -> list[list[float]]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        tops = "[...document.querySelectorAll('#nav-items .lens-item')].map(e => e.getBoundingClientRect().top)"
+        async with async_playwright() as p:
+            browser, page, _errors = await _console(p, 1440, calls)
+            bar = "document.getElementById('entity-taxonomy-bar').style.display = "
+            await page.evaluate(bar + "'none'")
+            out = [await page.evaluate(tops)]
+            await page.evaluate(bar + "'flex'")
+            out.append(await page.evaluate(tops))
+            await browser.close()
+            return out
+
+    without, with_types = _run(go())
+    assert without and without == with_types

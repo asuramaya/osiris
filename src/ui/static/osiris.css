@@ -416,8 +416,7 @@ button, select, input, textarea {
 .omni-hint {
   font-size: 10.5px;
   color: var(--muted);
-  font-family: var(--font-mono);
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   max-width: 38%;
   white-space: nowrap;
   overflow: hidden;
@@ -1636,6 +1635,13 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
   overflow-y: hidden;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
+}
+/* the row of types stands beside the menu, not over it: the menu's pages keep their place on the Map */
+@media (min-width: 721px) {
+  #entity-taxonomy-bar { width: auto; margin-left: 48px; }
+  #app:has(> #main.railopen) > #entity-taxonomy-bar { margin-left: var(--lw, 230px); }
+  #entity-taxonomy-bar:not([style*="none"]) + #main { overflow: visible; }
+  #entity-taxonomy-bar:not([style*="none"]) + #main > #left { margin-top: -38px; height: calc(100% + 38px); }
 }
 #entity-taxonomy-bar::-webkit-scrollbar { height: 3px; }
 #entity-taxonomy-bar::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
