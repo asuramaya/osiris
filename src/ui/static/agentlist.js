@@ -9,7 +9,7 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
 var LIST_STATES = [['working', 'Working'], ['waiting', 'Waiting for you'], ['idle', 'Idle'], ['stopped', 'Stopped']];
 var LIST_ROLES = [['leader', 'Leaders'], ['worker', 'Workers'], ['alone', 'On their own']];
 var LIST_SORTS = [['activity', 'Activity'], ['name', 'Name'], ['context', 'Context used'], ['mine', 'My order']];
-var LIST = { hold: false, memo: {}, view: { states: [], roles: [], sort: 'activity', pins: { projects: [], agents: [] } }, q: '', loaded: false, menu: null, wide: false, drag: null, say: '' };
+var LIST = { hold: false, memo: {}, view: { states: [], roles: [], sort: 'activity', pins: { projects: [], agents: [] }, folded: [], width: 0 }, q: '', loaded: false, menu: null, wide: false, drag: null, say: '' };
 
 function listRoleOf(roles, id) { var r = roles && roles[id]; return r && r.role ? r.role : 'alone'; }
 function listStateOf(s) { return s.state === 'finished' ? 'stopped' : s.state; }
@@ -106,7 +106,7 @@ function listBarHtml(view, q) {
     return '<button type="button" role="menuitemradio" aria-checked="' + (view.sort === p[0]) + '" class="crew-opt" data-list="sort" data-key="' + p[0] + '">' + (view.sort === p[0] ? '\u2713 ' : '') + p[1] + '</button>';
   }).join('');
   var plus = '<button type="button" role="menuitem" class="crew-opt" data-newform-open="agent">New agent</button><button type="button" role="menuitem" class="crew-opt" data-newform-open="project">New project</button>';
-  return '<div class="crew-bar"><input type="search" class="crew-find" data-list="find" placeholder="Find an agent" aria-label="Find an agent" value="' + homeText(q) + '">' +
+  return '<div class="crew-bar">' +
     menu('filter', 'Filter', '\u25BD', filt) + menu('sort', 'Sort', '\u2195', sort) + menu('plus', 'Add', '+', plus) + '</div>' +
     (chips ? '<div class="crew-chips">' + chips + '</div>' : '');
 }
@@ -125,10 +125,34 @@ async function listLoad() {
     var ctl = new AbortController(), timer = setTimeout(function() { ctl.abort(); }, 4000);
     var res = await fetch('/console/list', { signal: ctl.signal }); clearTimeout(timer);
     var got = res.ok ? await res.json() : null, v = got && got.list || {};
-    LIST.view = { states: v.states || [], roles: v.roles || [], sort: v.sort || 'activity', pins: { projects: (v.pins && v.pins.projects) || [], agents: (v.pins && v.pins.agents) || [] } };
+    LIST.view = { states: v.states || [], roles: v.roles || [], sort: v.sort || 'activity', pins: { projects: (v.pins && v.pins.projects) || [], agents: (v.pins && v.pins.agents) || [] }, folded: v.folded || [], width: Number(v.width) || 0 };
   } catch (e) { /* the defaults stay */ }
   LIST.loaded = true;
   if (typeof talkPaintFrame === 'function') { if (typeof TALK !== 'undefined') TALK.listed = null; talkPaintFrame(); }
+}
+// ── The list's width: one handle. Dragged (or Left/Right keys) it is remembered; narrow enough, the
+// list is the strip by itself. With nothing saved it is 290 px, or the strip on a narrow window.
+var LIST_STRIP_BELOW = 150, LIST_MIN = 64, LIST_MAX = 480;
+function listWidth() { return LIST.view.width || (typeof innerWidth !== 'undefined' && innerWidth <= 1000 ? 68 : 290); }
+function listApplyWidth() {
+  var page = typeof document !== 'undefined' && document.querySelector('.talk.crew'); if (!page) return;
+  var w = Math.max(LIST_MIN, Math.min(LIST_MAX, listWidth()));
+  page.style.setProperty('--list-w', w + 'px'); page.classList.toggle('strip', w < LIST_STRIP_BELOW && innerWidth > 820); // the phone page has no strip
+  var h = page.querySelector('.talk-resize'); if (h) { h.setAttribute('aria-valuenow', Math.round(w)); }
+}
+function listSetWidth(px, save) {
+  LIST.view.width = Math.round(Math.max(LIST_MIN, Math.min(LIST_MAX, px))); listApplyWidth();
+  if (save) listSave();
+}
+function listResize(e) {
+  var h = e.target.closest && e.target.closest('.talk-resize');
+  if (e.type === 'pointerdown' && h) { LIST.sizing = true; e.preventDefault(); h.setPointerCapture && h.setPointerCapture(e.pointerId); return; }
+  if (e.type === 'pointermove' && LIST.sizing) { var page = document.querySelector('.talk.crew'); if (page) listSetWidth(e.clientX - page.getBoundingClientRect().left, false); return; }
+  if ((e.type === 'pointerup' || e.type === 'pointercancel') && LIST.sizing) { LIST.sizing = false; listSave(); return; }
+  if (e.type === 'keydown' && h && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End')) {
+    e.preventDefault(); var w = listWidth();
+    listSetWidth(e.key === 'Home' ? LIST_MIN : e.key === 'End' ? 290 : w + (e.key === 'ArrowRight' ? 16 : -16), true);
+  }
 }
 function listWideShut() {
   if (!LIST.wide) return;
@@ -141,6 +165,7 @@ function listClick(e) {
   if (what === 'chip') v[b.dataset.kind] = v[b.dataset.kind].filter(function(k) { return k !== key; });
   else if (what === 'sort') v.sort = key;
   else if (what === 'pin') v.pins[b.dataset.kind] = listTogglePin(v.pins[b.dataset.kind], key);
+  else if (what === 'fold') { v.folded = listTogglePin(v.folded, key); }
   else if (what === 'wide') { LIST.wide = !LIST.wide; LIST.hold = false; talkPaintFrame(); return; }
   else if (what === 'menu') { LIST.menu = LIST.menu === key ? null : key; LIST.hold = false; talkPaintFrame(); return; }
   else if (what === 'map') { LIST.menu = null; var s = (typeof talkSessions === 'function' ? talkSessions() : []).find(function(x) { return x.id === key; }); switchSurface('browse').then(function() { var sp = window.OsirisSpace; if (sp && s && s.object) sp.selectObject(s.object); }); return; }
@@ -189,6 +214,8 @@ if (typeof document !== 'undefined') {
   document.addEventListener('change', listChange);
   ['dragstart', 'dragover', 'dragleave', 'drop', 'dragend'].forEach(function(t) { document.addEventListener(t, listDrag); });
   document.addEventListener('keydown', listKey);
+  ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'keydown'].forEach(function(t) { document.addEventListener(t, listResize); });
+  window.addEventListener('resize', listApplyWidth);
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && LIST.wide) { listWideShut(); talkPaintFrame(); } });
   document.addEventListener('input', listInput);
   // the list holds still while the pointer or focus is in it, and settles when they leave
@@ -196,4 +223,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('mouseout', function(e) { if (e.target.closest && e.target.closest('#talk-list')) settle(); });
   document.addEventListener('focusout', function(e) { if (e.target.closest && e.target.closest('#talk-list')) settle(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { listInitials, listPlace, listStable, listFilter, listAgentOrder, listProjectOrder, listMove, listTogglePin, listBarHtml, listMatches, LIST };
+if (typeof module !== 'undefined' && module.exports) module.exports = { listWidth, listInitials, listPlace, listStable, listFilter, listAgentOrder, listProjectOrder, listMove, listTogglePin, listBarHtml, listMatches, LIST };

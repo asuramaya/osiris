@@ -283,7 +283,7 @@ function talkApplyAddress(a) {
         else if (o.indexOf('project:') === 0) talkOpenProject(o.slice(8), false);
         else if (o.indexOf('who:') === 0) talkOpenProject(o.slice(4), true);
         else if (o.indexOf('agent:') === 0) talkOpen(o.slice(6), false);
-      } else if (a.f) { DET.filter = a.f; DET.sel = a.i || null; detPaint(true); if (a.i) detOpenRow(a.i); }
+      } else if (a.f) { DET.filter = detGroupOf(a.f); DET.sel = a.i || null; detPaint(true); if (a.i) detOpenRow(a.i); }
       if (o.indexOf('agent:') === 0) { DET.userOpen = a.v === 'details'; detLayout(); }
     }
   } finally { ADDR.busy = false; ADDR.last = location.search; }
@@ -325,6 +325,7 @@ function talkPaintFrame() {
   var now = Date.now(), list = talkEl('talk-list'); if (!list) return;
   var at = { job: TALK.job, sub: TALK.sub && TALK.sub.id, project: CREW.who ? null : TALK.project }, here = [at.job, at.sub, at.project].join('/');
   var page = list.closest('.talk'); if (page) page.classList.toggle('wide', !!LIST.wide);
+  listApplyWidth();
   LIST.hold = list.matches(':hover') || list.contains(document.activeElement);
   var html = (typeof homeitemsUnsureHtml === 'function' ? homeitemsUnsureHtml(typeof HOME_DATA !== 'undefined' ? HOME_DATA : null) : '') + crewTreeHtml(talkSessions(), typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable, CREW, at);
   if (TALK.listed !== html) {
@@ -513,7 +514,7 @@ async function renderConversations() {
   }
 }
 async function talkRender(turn) {
-  $('result').innerHTML = '<div class="talk crew"><nav id="talk-list" class="talk-list" aria-label="Projects and agents"></nav><section class="talk-main"><div id="talk-head" class="talk-head"></div>' +
+  $('result').innerHTML = '<div class="talk crew"><nav id="talk-list" class="talk-list" aria-label="Projects and agents"></nav><div class="talk-resize" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the agent list" aria-valuemin="64" aria-valuemax="480" aria-valuenow="290" title="Drag, or press Left and Right"></div><section class="talk-main"><div id="talk-head" class="talk-head"></div>' +
     '<div class="det-tabs" role="tablist" aria-label="Chat or details"><button type="button" role="tab" data-det-tab="chat">Chat</button><button type="button" role="tab" data-det-tab="details">Details</button></div><div class="talk-split"><div class="talk-chat"><div id="talk-ctx" class="det-ctx" role="progressbar" aria-label="How much of its memory this conversation fills" aria-valuemin="0" aria-valuemax="100" hidden></div><div id="talk-body" class="talk-body" tabindex="0" aria-label="Conversation"></div><button type="button" id="talk-latest" class="home-act talk-latest" data-talk="latest" hidden>Newest ↓</button><div id="talk-box" class="talk-box"></div></div>' +
     '<aside id="det-side" class="det-side" aria-label="Details"><div id="det-grip" class="det-grip" role="separator" aria-orientation="vertical" aria-label="Resize the details" tabindex="0"></div><div id="det-host" class="det-hostbox"></div></aside></div></section></div>';
   delete $('result').dataset.home; TALK.listed = null; TALK.headed = null;
@@ -522,7 +523,7 @@ async function talkRender(turn) {
     TALK.follow = body.scrollHeight - body.scrollTop - body.clientHeight < 60;
     talkEl('talk-latest').hidden = TALK.follow;
   });
-  if (typeof HOME_DATA !== 'undefined' && !HOME_DATA) { try { await homeLoad(); } catch (e) { /* the list stays empty until the next read */ } }
+  if (typeof HOME_DATA !== 'undefined' && !HOME_DATA) { var wait = '<p class="home-quiet" role="status">Loading…</p>'; talkEl('talk-list').innerHTML = wait; body.innerHTML = wait; try { await homeLoad(); } catch (e) { /* the list stays empty until the next read */ } }
   if (turn !== PANEL_TURN) return;
   crewTick();
   var addr = talkAddress();

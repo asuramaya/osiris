@@ -69,32 +69,75 @@ def test_a_row_names_its_project_in_global_its_agent_in_a_project_and_neither_in
       D.scope={kind:'project',id:'osiris'}; const p=d.detHtml(D,ctx,Date.now());
       D.scope={kind:'agent',id:'a',name:'Ada'}; const a=d.detHtml(D,ctx,Date.now());
       return {g,p,a};""")
-    who = lambda h: h.split("det-who")[1].split("</span>")[0]  # noqa: E731
-    assert "cdking" in who(page["g"]) and "Bo" in who(page["g"])
-    assert who(page["p"]).endswith("Bo") and "cdking" not in who(page["p"])
+    who = lambda h: h.split("dr-who")[1].split("</span>")[0]  # noqa: E731
+    assert "cdking" in who(page["g"]) or "osiris" in who(page["g"])
+    assert "cdking" not in who(page["p"]) and "Ada" in who(page["p"]) + who(page["p"].split("dr-who", 1)[1])
     assert who(page["a"]).strip('">') == ""
 
 
 @needs_node
-def test_the_list_fits_pages_say_where_you_are_and_the_five_piles_are_filters() -> None:
+def test_a_group_alone_has_the_pages_that_fit_the_height_and_the_piles_as_subheadings() -> None:
     got = _run(_DATA + """
       D.scope={kind:'project',id:'x'}; D.filter='work'; D.size=1;
       const p1=d.detHtml(D,ctx,Date.now()); D.page=1; const p2=d.detHtml(D,ctx,Date.now());
-      D.page=0; D.pile='old'; D.size=12; const old=d.detHtml(D,ctx,Date.now());
-      return {p1,p2,old};""")
-    assert "1 to 1 of 2" in got["p1"] and "2 to 2 of 2" in got["p2"] and got["p1"].count("det-row") == 1 + got["p1"].count("det-row on")
-    assert "Being worked on" in got["p1"] and "Old, nobody owns it" in got["p1"] and "1 to 1 of 1" in got["old"]
+      D.page=0; D.size=12; const all=d.detHtml(D,ctx,Date.now());
+      return {p1,p2,all};""")
+    assert got["p1"].count('<li class="dr') == 1 and "older" in got["p1"] and "newer" not in got["p1"]
+    assert "newer" in got["p2"] and "older" not in got["p2"] and "data-det-back" in got["p1"]
+    assert "Waiting for someone" in got["all"] and "Old, nobody owns it" in got["all"] and "dg-sub" in got["all"]
+    assert "data-det-filter" not in got["all"] and "data-det-find" not in got["all"] and "data-det-sort" not in got["all"]
 
 
 @needs_node
-def test_filters_carry_counts_and_the_lower_part_shows_the_whole_text_with_its_acts_once() -> None:
+def test_the_overview_is_groups_with_three_rows_a_number_and_n_more_and_an_empty_group_is_not_drawn() -> None:
+    got = _run(_DATA + """
+      D.scope={kind:'global'}; D.filter='';
+      const page=d.detHtml(D,ctx,Date.now());
+      D.scope={kind:'agent',id:'s1',name:'Ra'}; const agent=d.detHtml(D,ctx,Date.now());
+      D.data.needs=[]; D.data.work={items:[]}; D.data.mail={items:[]}; D.data.since={projects:[]}; ctx.live={sessions:{}};
+      D.scope={kind:'global'}; const none=d.detHtml(D,ctx,Date.now());
+      return {page,agent,none};""")
+    order = [got["page"].index(f'data-group="{g}"') for g in ("needs", "work", "mail", "running", "happened")]
+    assert order == sorted(order) and 'data-group="lineage"' not in got["page"]
+    assert "1 more" in got["page"] and got["page"].count('data-det-open="n:') == 3   # four need you: three shown, one more
+    assert "Lineage" not in got["page"].split("dg-n")[0] and "For you" in got["page"] and "Between agents" in got["page"] and "Automatic" in got["page"]
+    assert 'data-group="running"' not in got["none"] and "nothing else is going on" in got["none"]
+
+
+@needs_node
+def test_an_open_item_shows_its_whole_text_and_its_acts_once_with_later_and_you_decide_refused_by_the_server() -> None:
     page = _run(_DATA + """
       D.scope={kind:'global'}; D.filter='needs'; D.sel='n:thread:t2'; D.text['n:thread:t2']={text:'The whole of it, all the words.'};
+      D.data.needs[1].decide={ok:false,why:'Its words suggest deleting, so only you should decide.'};
+      D.data.needs[1].back_again={why:'its time came',was:'until this evening'};
+      D.laterFor='n:thread:t2';
       return d.detHtml(D,ctx,Date.now());""")
-    for name in ("Needs you", "Work", "Mail", "Helpers", "Commands", "Happened"):
-        assert name in page
     assert "The whole of it, all the words." in page and page.count('data-det-act="close"') == 1
-    assert "Merge with yours" in page and "Filed under you" in page and "Team" not in page
+    assert 'data-det-act="later"' in page and 'data-det-act="decide"' in page and 'data-det-act="answer"' not in page.split("dr-in")[0]
+    assert "only you should decide" in page and 'aria-disabled="true"' in page
+    assert "back again" in page and "Back again: its time came" in page
+    for w in ("This evening", "Tomorrow morning", "Next week", "When it changes"):
+        assert w in page
+    assert "Merge with yours" in page and "Team" not in page and "Filed under you" not in page
+    assert page.count("data-det-open=") == 4   # one item is open in place; the rest stay as rows
+
+
+@needs_node
+def test_old_addresses_still_land_and_the_short_age_is_the_shortest_true_one() -> None:
+    got = _run(_DATA + """
+      const now=Date.parse('2026-12-24T00:00:00Z');
+      return {a:[d.detGroupOf('helpers'),d.detGroupOf('commands'),d.detGroupOf('mail'),d.detGroupOf('zzz')],
+        ages:['2026-11-16T00:00:00Z','2026-12-23T23:56:00Z','2026-12-23T21:00:00Z','2026-12-23T23:59:50Z'].map(t=>d.detShortAgo(t,now))};""")
+    assert got["a"] == ["running", "running", "mail", ""] and got["ages"] == ["38d", "4m", "3h", "now"]
+
+
+@needs_node
+def test_an_item_opened_from_the_overview_is_found_again_so_its_acts_work() -> None:
+    got = _run(_DATA + """
+      D.scope={kind:'global'}; D.filter=''; D.sel='n:thread:t2';
+      const here=d.detRowsFor(Object.assign({},D,{filter:'needs'}),ctx).map(r=>r.key);
+      return {here, group:d.detGroupOfKey('w:w1'), cur:(typeof d.detCurrent==='function')?d.detCurrent().key:null};""")
+    assert "n:thread:t2" in got["here"] and got["group"] == "work" and got["cur"] == "n:thread:t2"
 
 
 def test_the_address_says_what_is_open_and_the_page_never_names_a_harness() -> None:

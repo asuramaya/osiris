@@ -110,7 +110,33 @@ def test_hostile_names_are_shown_never_run() -> None:
 
 def test_details_asks_for_the_strip_and_the_backup_request_has_its_button() -> None:
     details = (_STATIC / "details.js").read_text()
-    assert "homeitemsHtml(st, undefined, now)" in details
+    assert "homeitemsGroupExtra(key, st, now)" in details
     assert "cron:at_home" in details and "data-hi-backups" in details
     assert "bk-sec-waiting" in (_STATIC / "homeitems.js").read_text()
     assert "homeitemsUnsureHtml" in (_STATIC / "conversation.js").read_text()
+
+
+@needs_node
+def test_each_group_gets_its_piece_in_global_scope_only() -> None:
+    g = f"(global.HOME_DATA={json.dumps(_D)}, "
+    needs = str(_js(f"{g}h.homeitemsGroupExtra('needs', {json.dumps(_GLOBAL)}, Date.now()))"))
+    assert "Resume all 2 stopped sessions…" in needs
+    happened = str(_js(f"{g}h.homeitemsGroupExtra('happened', {json.dumps(_GLOBAL)}, Date.now()))"))
+    assert happened.index("hi-first") < happened.index("By project") and "Since " in happened
+    running = str(_js(f"{g}h.homeitemsGroupExtra('running', {json.dumps(_GLOBAL)}, Date.now()))"))
+    assert "First message (optional)" in running and "Last worked" in running
+    assert _js(f"{g}h.homeitemsGroupExtra('work', {json.dumps(_GLOBAL)}, Date.now()))") == ""
+    agent = {"scope": {"kind": "agent", "id": "j1", "name": "Ada"}}
+    assert _js(f"{g}h.homeitemsGroupExtra('needs', {json.dumps(agent)}, Date.now()))") == ""
+
+
+@needs_node
+def test_a_first_message_waiting_for_trust_is_offered_once_the_agent_runs() -> None:
+    d = {**_D, "startable": [], "sessions": [*_D["sessions"], {"id": "j7", "name": "Dee", "state": "idle", "can": ["send"]}]}
+    store = "global.sessionStorage={s:{},getItem(k){return this.s[k]===undefined?null:this.s[k]},setItem(k,v){this.s[k]=v}},"
+    out = str(_js(f"({store}sessionStorage.setItem('osiris.start.first', JSON.stringify({{'seat:a': {{name: 'Dee', text: 'carry on'}}}})),"
+                  f"h.homeitemsFirstHtml({json.dumps(d)}))"))
+    assert "carry on" in out and "Send it" in out and "Dee is running" in out
+    still = {**d, "startable": [_D["startable"][0]], "sessions": _D["sessions"]}
+    assert _js(f"({store}sessionStorage.setItem('osiris.start.first', JSON.stringify({{'seat:a': {{name: 'Dee', text: 'x'}}}})),"
+               f"h.homeitemsFirstHtml({json.dumps(still)}))") == ""     # still not running: the start box holds it

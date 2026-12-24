@@ -105,11 +105,13 @@ async def search_objects(conn: Any, query: str, *, type: str | None = None, limi
         WITH hits AS (
             SELECT o.id, 'canonical'::text AS matched FROM objects o
              WHERE o.canonical ILIKE $1 AND ($2::text IS NULL OR o.type = $2)
+               AND o.type <> 'Postponement'
             UNION
             SELECT a.object_id, a.name FROM current_assertions a
               JOIN objects o ON o.id = a.object_id
              WHERE a.name = ANY($3::text[]) AND jsonb_typeof(a.value) = 'string'
                AND (a.value #>> '{}') ILIKE $1 AND ($2::text IS NULL OR o.type = $2)
+               AND o.type <> 'Postponement'
         ), one AS (
             SELECT DISTINCT ON (id) id, matched FROM hits ORDER BY id, matched
         )"""

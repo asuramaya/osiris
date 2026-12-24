@@ -253,3 +253,20 @@ def test_mount_is_safe_to_call_again_and_a_box_drawn_again_gets_its_place_back(c
     assert got["again"] == "not yet sent" and got["title"] == "Alice"
     assert [r["key"] for r in got["rows"]] == ["for-you", "between", "automatic"]
     assert got["rows"][0]["n"] == 2 and got["rows"][0]["at"] == "2026-12-23T13:00:00Z" and got["rows"][0]["title"] == "For you"
+
+
+def test_a_read_that_gets_no_answer_keeps_the_last_good_list_and_says_nothing(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page = await _page(p, calls)
+            await page.evaluate("OsirisMail.mount(document.getElementById('host'), {scope: {kind: 'global'}})")
+            await page.wait_for_selector(".mail-row")
+            await page.route("http://osiris.test/messages?**", lambda r: r.abort())   # the network changed under it
+            await page.evaluate("MAIL.quiet = false; mailLoad()"); await page.wait_for_timeout(600)
+            out = await page.evaluate("[document.querySelectorAll('.mail-row').length, document.getElementById('mail-list').textContent.includes('Could not read')]")
+            await browser.close()
+            return {"out": out}
+
+    assert _run(go())["out"] == [2, False]
