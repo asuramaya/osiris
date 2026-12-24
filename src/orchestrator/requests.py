@@ -50,6 +50,9 @@ async def waiting_requests(
             theirs = await held_seat(pool, sender)
             if theirs and theirs["seat_id"] in managed:
                 names[sender] = str(theirs.get("handle") or sender)
+    from src.orchestrator import later
+
+    state = await later.read_state(pool)
     out = []
     for r in rows:
         own = r["from_agent"] not in others
@@ -57,7 +60,8 @@ async def waiting_requests(
             continue
         days = (now - r["created_at"]).days
         out.append({"id": r["id"], "own": own, "from": None if own else names[r["from_agent"]],
-                    "title": headline(r["body"]), "days": days, "old": days >= REQUEST_DAYS})
+                    "title": headline(r["body"]), "days": days, "old": days >= REQUEST_DAYS,
+                    "put_off": later.put_off_words(state.get(f"request:{r['id']}"), now)})
     return out
 
 
@@ -68,7 +72,8 @@ def for_the_agent(requests: list[dict[str, Any]]) -> str:
 
     def line(r: dict[str, Any]) -> str:
         who = "you" if r["own"] else r["from"]
-        return f"#{r['id']} from {who}, {r['days']} day(s) ago: \"{r['title']}\""
+        off = f", put off {r['put_off']}" if r.get("put_off") else ""
+        return f"#{r['id']} from {who}, {r['days']} day(s) ago: \"{r['title']}\"{off}"
 
     more = len(requests) - _SHOWN
     text = (f"WAITING ON THE OPERATOR, {len(requests)} unanswered request(s): "
@@ -77,7 +82,10 @@ def for_the_agent(requests: list[dict[str, Any]]) -> str:
             + ". If the operator is here, open your next reply with these, one plain line each. "
               "When the operator answers one, act on it and clear it with "
               "inbox(project='operator', ack=[<id>]). No answer is not a yes.")
-    old = [r["id"] for r in requests if r["own"] and r["old"]]
+    if any(r.get("put_off") for r in requests):
+        text += (" A request marked put off was put off on purpose: do not ask it again, and "
+                 "expect no wake when its time comes.")
+    old = [r["id"] for r in requests if r["own"] and r["old"] and not r.get("put_off")]
     if old:
         text += (f" Older than {REQUEST_DAYS} days and yours: "
                  + ", ".join(f"#{i}" for i in old[:_SHOWN])
