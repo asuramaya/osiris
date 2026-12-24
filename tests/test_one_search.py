@@ -111,3 +111,25 @@ def test_a_query_matches_on_every_word_in_any_order() -> None:
     assert _js(f"s.searchHas({json.dumps(text)}, s.searchWords('weekly backups'))") is True
     assert _js(f"s.searchHas({json.dumps(text)}, s.searchWords('BACKUPS weekly'))") is True
     assert _js(f"s.searchHas({json.dumps(text)}, s.searchWords('weekly zzqq'))") is False
+
+
+def test_a_hit_shows_its_title_and_never_the_search_markup() -> None:
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import pytest
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    js = Path(__file__).resolve().parents[1] / "src/ui/static/search.js"
+    hits = [{"type": "Decision", "canonical": "decision:ab12cd34", "label": "Keep all history",
+             "label_source": "chain", "snippet": "into the <b>backup</b>, then"},
+            {"type": "Commit", "canonical": "commit:7cd078d16a85", "label": "commit:7cd078d16a85",
+             "label_source": "canonical", "snippet": "The <b>weekly</b> run"}]
+    code = (f"const m = require({json.dumps(str(js))});"
+            f"console.log(JSON.stringify({json.dumps(hits)}.map(h => m.searchGraphHit(h).label)))")
+    got = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=20, check=True)
+    assert json.loads(got.stdout) == ["Keep all history", "The weekly run"]

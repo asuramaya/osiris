@@ -182,14 +182,16 @@ function searchEverything(found, shownMail) {
 // file's path, a decision's summary; the kind small at the right, in our words, with the date.
 const SEARCH_KINDS = { Commit: 'Commit', File: 'File', Decision: 'Decision', Thread: 'Thread', SoftwareProject: 'Project', Agent: 'Agent', Person: 'Person', Reference: 'Reference', Message: 'Message', Organization: 'Organization' };
 function searchKind(type) { return SEARCH_KINDS[type] || String(type || 'Item').replace(/([a-z])([A-Z])/g, '$1 $2'); }
-function searchFirstLine(text) { var t = String(text || '').split('\n').map(function(l) { return l.trim(); }).filter(Boolean)[0] || ''; return t.length > 160 ? t.slice(0, 159) + '…' : t; }
+function searchFirstLine(text) { var t = String(text || '').replace(/<\/?b>/g, '').split('\n').map(function(l) { return l.trim(); }).filter(Boolean)[0] || ''; return t.length > 160 ? t.slice(0, 159) + '…' : t; }
 function searchDate(iso) {
   var t = Date.parse(iso || ''); if (isNaN(t)) return '';
   return new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 }
 function searchGraphHit(h) {
   var canon = String(h.canonical || ''), plain = canon.replace(/^[a-z]+:/i, '');
-  var label = h.type === 'File' ? plain : searchFirstLine(h.snippet) || (typeof Osiris !== 'undefined' && Osiris.objectDisplayLabel(h)) || h.name || plain || h.id;
+  // the record's own title when the server sent one; the passage around the found word only without it
+  var named = h.label && h.label_source !== 'canonical' ? searchFirstLine(h.label) : '';
+  var label = h.type === 'File' ? plain : named || searchFirstLine(h.snippet) || (typeof Osiris !== 'undefined' && Osiris.objectDisplayLabel(h)) || h.name || plain || h.id;
   if (/^[a-z]+:[0-9a-f]{8,}$/i.test(label)) label = searchFirstLine(h.snippet) || label;
   return { label: label, kind: searchKind(h.type), when: searchDate(h.when || (h.testimony && h.testimony.when) || h.at) };
 }
