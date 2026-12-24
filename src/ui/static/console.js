@@ -100,8 +100,10 @@ async function switchSurface(surface) {
     // the reader may have gone to another page while the list loaded: that page keeps the screen
     if (ACTIVE_SURFACE !== 'browse') return;
     renderEntityExplorer();
+    mapHintShow();
   } else {
     $('entity-taxonomy-bar').style.display = 'none';
+    mapHintHide();
     showPanel();
     if (window.OsirisSpace) window.OsirisSpace.pause();
     if (typeof homeLook === 'function') homeLook(); // the last look, for "since you last looked"
@@ -166,7 +168,7 @@ async function loadProjects() {
     var sel = $('scope-select');
     if (sel && PROJECTS) {
       var names = PROJECTS.filter(function(p){return p.status === 'active';}).map(function(p){return (p.canonical || '').replace('repo:', '');}).filter(Boolean).sort();
-      sel.innerHTML = '<option value="">All Repos</option>' + names.map(function(n){return '<option value="' + n + '">' + esc(n) + '</option>';}).join('');
+      sel.innerHTML = '<option value="">All projects</option>' + names.map(function(n){return '<option value="' + n + '">' + esc(n) + '</option>';}).join('');
     }
   } catch(e) {}
 }
@@ -218,7 +220,7 @@ function selectRepos(list) {
 }
 function applyRepoFilter() {
   var pill = document.getElementById("repo-pill-label");
-  if (pill) pill.textContent = SELECTED_REPOS.length ? SELECTED_REPOS.join(", ") : "All Repos";
+  if (pill) pill.textContent = SELECTED_REPOS.length ? SELECTED_REPOS.join(", ") : "All projects";
   SCOPE_FILTER = SELECTED_REPOS.join(",");
   SET = []; loadObjectSet().then(function(){ renderEntityExplorer(); });
   syncSpaceProjectFilter();
@@ -226,7 +228,7 @@ function applyRepoFilter() {
 // The header's repo selector drives the canvas through the SAME per-instance visibility
 // flag syncSpaceTypeFilter already uses for the type pills (space.js's setHiddenProjects,
 // sibling to setHiddenTypes). SELECTED_REPOS is an ALLOWLIST of stripped repo names
-// (empty = show all, "All Repos"), translated to a hidden-set of RAW nd.project values
+// (empty = show all, "All projects"), translated to a hidden-set of RAW nd.project values
 // (space.js's own project field carries the "repo:" canonical prefix, or the literal
 // "unfiled" or "system") before handing it to the graph, which speaks "hidden" not "allowed": the
 // same translation shape syncSpaceTypeFilter already does for types.
@@ -242,7 +244,7 @@ function syncSpaceProjectFilter() {
 }
 function updateRepoPill() {
   var pill = document.getElementById("repo-pill-label");
-  if (pill) pill.textContent = SELECTED_REPOS.length ? SELECTED_REPOS.join(", ") : "All Repos";
+  if (pill) pill.textContent = SELECTED_REPOS.length ? SELECTED_REPOS.join(", ") : "All projects";
 }
 
 function objectScopeParams() {
@@ -398,6 +400,10 @@ function getFilteredEntities() {
     return nm.includes(textQ) || ot.includes(textQ) || ps.includes(textQ);
   });
 }
+// The kinds a person can use on the Map, plural and in our words. Any other kind (the type catalogue,
+// filing suggestions, blind spots, superstitions, tensions, system sources, worktrees, practices,
+// web addresses) is not offered as a button.
+const MAP_KINDS = { Decision: 'Decisions', Thread: 'Threads', Reference: 'References', Commit: 'Commits', File: 'Files', SoftwareProject: 'Projects', Seat: 'Seats', Person: 'People', Message: 'Messages', Organization: 'Organizations', Agent: 'Agents' };
 function renderEntityToolbar() {
   if (ACTIVE_SURFACE !== 'browse') return;
   $('entity-taxonomy-bar').style.display = 'flex';
@@ -424,15 +430,20 @@ function renderEntityToolbar() {
   const trueTotal = focused ? space.pathReachable.size
     : filterActive ? SET.length : (TRUE_COUNTS ? TRUE_COUNTS.total : SET.length);
   if ($('entity-total-num')) $('entity-total-num').textContent = trueTotal.toLocaleString();
+  // Two numbers, each with its own meaning, said in words: what the list holds, and how many things the
+  // map draws (the map also draws the agents, which the list leaves out unless asked).
+  const onMap = space && space.idToNode ? space.idToNode.length : 0;
+  if ($('entity-map-total')) $('entity-map-total').textContent = onMap ? '\u00b7 ' + onMap.toLocaleString() + ' on the map' : '';
   const typeCounts = TRUE_COUNTS ? Object.assign({}, TRUE_COUNTS.by_type) : {};
   if (!TRUE_COUNTS) SET.forEach(o => { typeCounts[o.type] = (typeCounts[o.type] || 0) + 1; });
   const total = trueTotal;
-  const priorityOrder = ['Decision','Thread','Reference','Commit','File','Practice','Seat','SoftwareProject','Person','Organization'];
-  const availableTypes = Object.keys(typeCounts).sort((a,b)=>{const ai=priorityOrder.indexOf(a),bi=priorityOrder.indexOf(b);if(ai!==-1&&bi!==-1)return ai-bi;if(ai!==-1)return-1;if(bi!==-1)return 1;return(typeCounts[b]||0)-(typeCounts[a]||0)});
+  const priorityOrder = ['Decision','Thread','Reference','Commit','File','SoftwareProject','Seat','Person','Message','Organization','Agent'];
+  // only the kinds a person can use are offered as buttons (see MAP_KINDS); the rest still count in All and in the table
+  const availableTypes = Object.keys(typeCounts).filter(t => MAP_KINDS[t]).sort((a,b)=>{const ai=priorityOrder.indexOf(a),bi=priorityOrder.indexOf(b);if(ai!==-1&&bi!==-1)return ai-bi;if(ai!==-1)return-1;if(bi!==-1)return 1;return(typeCounts[b]||0)-(typeCounts[a]||0);});
   const isAllOn = SELECTED_ENTITY_TYPES.size === 0, nav = $('entity-type-pills'); if (!nav) return;
   nav.innerHTML = '<button class="tax-tab' + (isAllOn ? ' on' : '') + '" onclick="toggleEntityType(\'All\')"><span class="tax-title">ALL</span><span class="tax-count">' + total.toLocaleString() + '</span></button>' + availableTypes.map(t => {
     const count = typeCounts[t] || 0, sel = (!isAllOn && SELECTED_ENTITY_TYPES.has(t)) ? ' on' : '';
-    const dl = t === 'Thread' ? 'THREADS' : (t === 'Decision' ? 'DECISIONS' : (t === 'Reference' ? 'CANON' : (t === 'Commit' ? 'COMMITS' : (t === 'File' ? 'FILES' : (t === 'SoftwareProject' ? 'REPOS' : (t === 'Practice' ? 'PRACTICES' : (t === 'BlindSpot' ? 'BLINDSPOTS' : (t === 'Superstition' ? 'SUPERSTITIONS' : t.toUpperCase()))))))));
+    const dl = MAP_KINDS[t];
     return '<button class="tax-tab' + sel + '" onclick="toggleEntityType(\'' + t + '\')"><span class="tax-title">' + esc(dl) + '</span><span class="tax-count">' + count.toLocaleString() + '</span></button>';
   }).join('');
 }
@@ -564,6 +575,7 @@ function renderEntityExplorerStage() {
 // table click paints the same way.
 function onSpaceFocus(id) {
   FOCUS = id;
+  if (id) { mapHintHide(); $('main').classList.remove('righthidden'); } // a click on something opens the panel that says what it is
   renderBreadcrumbs();
   if (ACTIVE_SURFACE === 'browse') {
     renderEntityExplorerStage(); // repaints the 'sel' row
@@ -571,11 +583,12 @@ function onSpaceFocus(id) {
   }
 }
 window.onSpaceFocus = onSpaceFocus;
+window.onSpaceStatus = function() { if (ACTIVE_SURFACE === 'browse') renderEntityToolbar(); };
 // The map is built when it is first opened: what was chosen before that is applied now.
 window.onSpaceReady = function() {
   syncSpaceTypeFilter(); syncSpaceProjectFilter();
   if (ACTIVE_SURFACE !== 'browse') window.OsirisSpace.pause();
-  else renderEntityExplorerStage();
+  else { renderEntityExplorerStage(); renderEntityToolbar(); }
 };
 
 // ── Key/ID rendering ─────────────────────────────────────────────────────────
@@ -617,7 +630,7 @@ function renderKey(o) {
 // signaled there might be more (loadObjectSet's own heuristic, not a promise).
 function objectSetFooterHtml() {
   var total = TRUE_COUNTS ? TRUE_COUNTS.total : null;
-  var loadedText = 'Loaded ' + SET.length.toLocaleString() + (total != null ? ' of ' + total.toLocaleString() : '') + ' objects in scope';
+  var loadedText = 'Showing ' + SET.length.toLocaleString() + (total != null ? ' of ' + total.toLocaleString() : '') + ' in the list';
   var btn = OBJECTS_HAS_MORE
     ? '<button class="iconbtn" style="margin-left:10px" onclick="loadMoreObjects()"' + (OBJECTS_LOADING_MORE ? ' disabled' : '') + '>' + (OBJECTS_LOADING_MORE ? 'Loading…' : 'Load More') + '</button>'
     : '';
@@ -1608,6 +1621,15 @@ function railSet(open) {
   var b = $('rail-btn'); if (b) { b.setAttribute('aria-expanded', String(!!open)); b.title = open ? 'Show symbols only ( [ )' : 'Show names in the menu ( [ )'; }
   try { localStorage.setItem(RAIL_KEY, open ? 'open' : 'slim'); } catch (e) { /* private window */ }
 }
+// The right panel stays closed until something is clicked; the hint says so once, quietly, on the map.
+(function() { var m = $('main'); if (m) m.classList.add('righthidden'); else window.addEventListener('DOMContentLoaded', function() { $('main').classList.add('righthidden'); }); })();
+var MAP_HINT_KEY = 'osiris.maphint', MAP_HINT_TIMER = 0;
+function mapHintShow() {
+  var el = $('map-hint'); if (!el) return;
+  try { if (localStorage.getItem(MAP_HINT_KEY)) return; localStorage.setItem(MAP_HINT_KEY, '1'); } catch (e) { /* private window: shown again next time */ }
+  el.hidden = false; clearTimeout(MAP_HINT_TIMER); MAP_HINT_TIMER = setTimeout(mapHintHide, 12000);
+}
+function mapHintHide() { var el = $('map-hint'); if (el) el.hidden = true; clearTimeout(MAP_HINT_TIMER); }
 function toggleLeft() { railSet(!$('main').classList.contains('railopen')); _afterResize(); }
 (function() { var o = false; try { o = localStorage.getItem(RAIL_KEY) === 'open'; } catch (e) { /* slim */ } if ($('main')) railSet(o); else window.addEventListener('DOMContentLoaded', function() { railSet(o); }); })();
 function toggleRight() { $('main').classList.toggle('righthidden'); _afterResize(); }

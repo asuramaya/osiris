@@ -320,7 +320,8 @@ export async function initSpace(container) {
   const { wrap, labelsEl, statusEl, levelBadge, rightRail, fitBtn,
     legendBtn, legendPanel, backBtn, onFocus } =
     resolveContainer(container);
-  function setStatus(text) { statusEl.textContent = text; }
+  // the header says how many things the map draws, so it is told whenever the map says it
+  function setStatus(text) { statusEl.textContent = text; if (window.onSpaceStatus) window.onSpaceStatus(); }
 
   const typeColors = await loadTypeColors();
 
@@ -602,7 +603,7 @@ export async function initSpace(container) {
     if (idToNode.length) {
       buildScene(idToNode, edges);
       fitToNodes(idToNode);
-      setStatus(`${idToNode.length} objects, ${edges.length} edges (recovered)`);
+      setStatus(`${idToNode.length.toLocaleString()} things, ${edges.length.toLocaleString()} links (recovered)`);
     }
     resume();
   }, false);
@@ -1809,7 +1810,7 @@ export async function initSpace(container) {
   buildCommunityModel(communityAggregates);
   buildScene(nodes, edges);
   fitToNodes(nodes);
-  setStatus(`${nodes.length} objects, ${edges.length} edges`);
+  setStatus(`${nodes.length.toLocaleString()} things, ${edges.length.toLocaleString()} links`);
   updateEmptyOverlay(nodes.length);
   levelBadge.hidden = true;
 
@@ -1860,7 +1861,7 @@ export async function initSpace(container) {
       buildCommunityModel(communityAggregates);
       buildScene(nodes, edges);
       fitToNodes(nodes);
-      setStatus(`${nodes.length} objects, ${edges.length} edges`);
+      setStatus(`${nodes.length.toLocaleString()} things, ${edges.length.toLocaleString()} links`);
       updateEmptyOverlay(nodes.length);
     }, 3000);
   }
@@ -1921,7 +1922,7 @@ export async function initSpace(container) {
       if (selectedId && !nodesById.has(selectedId)) selectedId = null;
       buildScene(nodes, edges);
       if (pathFocusId && !nodesById.has(pathFocusId)) clearFocus();
-      else setStatus(`${nodes.length} objects, ${edges.length} edges (live)`);
+      else setStatus(`${nodes.length.toLocaleString()} things, ${edges.length.toLocaleString()} links (live)`);
       scheduleLabelPick();
       updateEmptyOverlay(nodes.length);
     }
@@ -3015,7 +3016,7 @@ export async function initSpace(container) {
     labelsEl.style.display = "";
     if (connectionsBase != null && !pathFocusId) { undoStack.length = Math.min(undoStack.length, connectionsBase); connectionsBase = null; }
     updatePeriodBar();
-    setStatus(`${idToNode.length} objects, ${edges.length} edges`);
+    setStatus(`${idToNode.length.toLocaleString()} things, ${edges.length.toLocaleString()} links`);
     scheduleLabelPick();
     markDirty();
   }
@@ -3086,7 +3087,7 @@ export async function initSpace(container) {
     frameCeil = 0;
     if (connectionsBase != null) { undoStack.length = Math.min(undoStack.length, connectionsBase); connectionsBase = null; }
     if (!opts.keepSelection) showEmptyPanel();
-    setStatus(`${idToNode.length} objects, ${edges.length} edges`);
+    setStatus(`${idToNode.length.toLocaleString()} things, ${edges.length.toLocaleString()} links`);
     if (mapView) {
       camera.position.x = mapView.x; camera.position.y = mapView.y; viewSize = mapView.viewSize;
       mapView = null;
