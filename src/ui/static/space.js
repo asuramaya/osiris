@@ -30,6 +30,7 @@
 
 import * as THREE from "./vendor/three.module.js";
 import { createConnections } from "./connections.js";
+import { hubCaption } from "./spacewords.js";
 
 // colour-code an edge by its relationship type: a stable hash-to-hue, since no link-type
 // palette exists server-side yet (only /schema's own object_types carry colours). Falls back
@@ -1077,13 +1078,14 @@ export async function initSpace(container) {
     for (const t of HIGH_DEGREE_EDGE_TYPES) {
       const lm = highDegreeTargets[t];
       if (!lm) continue;
+      const nd = idById.get(lm.id);
+      // plain words, never the raw edge name or an internal name (see spacewords.js)
+      const who = (nd ? labelTextFor(nd) : "").replace(/^\d+\+/, "");
+      const words = hubCaption(t, who, lm.count);
+      if (!words) continue;
       const div = document.createElement("div");
       div.className = "lod-glyph-label";
-      const nd = idById.get(lm.id);
-      // plain words: "asuramaya wrote 11,048", never the raw edge name
-      const who = (nd ? labelTextFor(nd) : "this object").replace(/^\d+\+/, "");
-      const n = lm.count.toLocaleString();
-      div.textContent = t === "authored_by" ? `${who} wrote ${n}` : `${n} act for ${who}`;
+      div.textContent = words;
       labelsEl.appendChild(div);
       highDegreeBadgeEntries.push({ id: lm.id, type: t, div });
     }
@@ -1101,6 +1103,17 @@ export async function initSpace(container) {
       const x = (_screenV.x * 0.5 + 0.5) * wrap.clientWidth;
       let y = (-_screenV.y * 0.5 + 0.5) * wrap.clientHeight;
       const w = e.div.offsetWidth || 160, h = e.div.offsetHeight || 22;
+      // never under the period bar (Today / This week / Everything) at the lower left: a caption
+      // that would land on it is set just above it instead
+      const bar = typeof periodBar !== "undefined" && periodBar.isConnected ? periodBar : null;
+      if (bar) {
+        const wr = wrap.getBoundingClientRect(), br = bar.getBoundingClientRect();
+        const bx0 = br.left - wr.left - 4, bx1 = br.right - wr.left + 4;
+        const by0 = br.top - wr.top - 4, by1 = br.bottom - wr.top + 4;
+        if (x - w / 2 < bx1 && bx0 < x + w / 2 && y - 7 < by1 && by0 < y - 7 + h) {
+          y = Math.max(h, by0 - h + 7 - 2);
+        }
+      }
       const hit = (yy) => taken.find((b) => x - w / 2 < b[2] && b[0] < x + w / 2 && yy - 7 < b[3] && b[1] < yy - 7 + h);
       for (let guard = 0; guard < 8; guard++) {
         const clash = hit(y);

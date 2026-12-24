@@ -78,3 +78,18 @@ def test_the_phone_header_is_one_row_and_a_new_answer_is_one_polite_line_for_a_s
     assert ".talk-body:focus-visible { outline: 2px solid" in css
     # the announcement carries no part of the text
     assert "now.text" not in talk.split("function talkAnnounce(", 1)[1].split("async function talkGoTo", 1)[0]
+
+
+@needs_node
+def test_code_and_tables_scroll_in_their_own_box_code_has_a_copy_button_and_a_helper_has_an_address() -> None:
+    got = _run("""
+      const m=require(MARKED);
+      return {html:c.talkMarkdown('| a | b |\\n|---|---|\\n| 1 | <x> |\\n\\n```py\\nprint(1 < 2)\\n```', m)};""".replace("MARKED", json.dumps(str(_STATIC / "vendor" / "marked.min.js"))))
+    html = got["html"]
+    assert '<div class="talk-scroll" tabindex="0" role="group"' in html and "&lt;x&gt;" in html
+    assert 'class="talk-code"' in html and "data-talk-copy" in html and "print(1 &lt; 2)" in html
+    talk = (_STATIC / "conversation.js").read_text()
+    for part in ("sub: q.get('sub')", "q.set('sub', here.sub)", "(helper|shell):(.+)", "TALK.wantSub"):
+        assert part in talk, part
+    css = (_STATIC / "osiris.css").read_text()
+    assert ".det > * { max-width: 900px" in css and ".talk-code:hover .talk-copy" in css
