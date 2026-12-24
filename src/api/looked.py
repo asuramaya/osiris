@@ -17,7 +17,9 @@ from fastapi.responses import JSONResponse
 from src.api.read_guard import from_this_machine
 
 router = APIRouter()
-FILE = Path.home() / ".osiris" / "conversation-looked.json"
+# a preview or a test points this at a temporary file with OSIRIS_LOOKED_FILE, never the real home
+FILE = Path(os.environ.get("OSIRIS_LOOKED_FILE")
+            or Path.home() / ".osiris" / "conversation-looked.json")
 _JOB = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 KEEP = 400  # sessions remembered; the oldest marks go first
 
