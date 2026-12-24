@@ -1,5 +1,5 @@
-"""The bar at the bottom of every page: each part is read on its own, says so in plain words when it
-cannot be read, and never hides the others."""
+"""The bar at the bottom of every page: one flat read, each part on its own. A part that cannot be
+read is left out and named in `unreadable`, never shown as zero, and never hides the others."""
 from __future__ import annotations
 
 import asyncio
@@ -19,8 +19,10 @@ NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 
 
 def test_the_newest_dump_and_whether_it_is_late(tmp_path: Path) -> None:
-    assert gb.backup_part(tmp_path / "nowhere", NOW)["error"].startswith("The backup folder")
-    assert gb.backup_part(tmp_path, NOW)["state"] == "none"
+    with pytest.raises(gb.Unreadable, match="backup folder"):
+        gb.backup_part(tmp_path / "nowhere", NOW)
+    assert gb.backup_part(tmp_path, NOW) == {
+        "last_ok": None, "late": True, "detail": "There is no backup yet."}
     old, new = tmp_path / "osiris-20261201-040000.dump", tmp_path / "osiris-20261223-040000.dump"
     (tmp_path / "osiris-20261224-040000.dump.part").write_text("x")
     old.write_text("x")
@@ -28,9 +30,10 @@ def test_the_newest_dump_and_whether_it_is_late(tmp_path: Path) -> None:
     os.utime(old, (NOW.timestamp() - 86400 * 20,) * 2)
     os.utime(new, (NOW.timestamp() - 3600 * 8,) * 2)
     got = gb.backup_part(tmp_path, NOW)
-    assert got["state"] == "ok" and got["age_seconds"] == 8 * 3600
+    assert got["late"] is False and got["detail"] == "" and got["last_ok"].startswith("2026-12-24")
     os.utime(new, (NOW.timestamp() - 3600 * 40,) * 2)
-    assert gb.backup_part(tmp_path, NOW)["state"] == "late"
+    late = gb.backup_part(tmp_path, NOW)
+    assert late["late"] is True and late["detail"] == "The newest backup is 40 hours old."
 
 
 def _line(folder: Path, sid: str, five: int | None, seven: int | None, at: float,
@@ -47,58 +50,86 @@ def test_the_plans_use_comes_from_the_newest_line_with_its_reset_times(tmp_path:
     _line(tmp_path, b, 41, 63, now - 30, {"five_hour": {"resets_at": now + 3600},
                                            "seven_day": {"resets_at": now + 86400}})
     got = gb.plan_part(tmp_path, now)
-    assert got["five_hour"]["used_percent"] == 41 and got["seven_day"]["used_percent"] == 63
-    assert got["five_hour"]["resets_at"] is not None and got["seven_day"]["resets_at"] is not None
-    # a line that did not carry the time says nothing rather than guessing one
-    _line(tmp_path, b, 41, 63, now - 30)
-    assert gb.plan_part(tmp_path, now)["five_hour"]["resets_at"] is None
-    # a reading from hours ago is not shown as now
-    old = time.time() - 5 * 3600
+    assert (got["five_hour"], got["seven_day"]) == (41, 63)
+    assert got["five_hour_resets"] and got["seven_day_resets"]
+    _line(tmp_path, b, 41, 63, now - 30)    # a line without the time says none rather than guess
+    assert gb.plan_part(tmp_path, now)["five_hour_resets"] is None
     for f in tmp_path.glob("*.json"):
         f.unlink()
-    _line(tmp_path, a, 10, 20, old)
-    assert "hours ago" in gb.plan_part(tmp_path, now)["error"]
+    _line(tmp_path, a, 10, 20, now - 5 * 3600)          # hours old: not shown as current
+    with pytest.raises(gb.Unreadable, match="hours ago"):
+        gb.plan_part(tmp_path, now)
 
 
-def test_no_readings_at_all_is_said_plainly(tmp_path: Path) -> None:
-    assert "No session" in gb.plan_part(tmp_path, time.time())["error"]
-    assert "No session" in gb.plan_part(tmp_path / "missing", time.time())["error"]
+def test_no_readings_at_all_is_unreadable(tmp_path: Path) -> None:
+    with pytest.raises(gb.Unreadable, match="No session"):
+        gb.plan_part(tmp_path, time.time())
 
 
-async def test_the_needs_you_count_is_homes_own_list() -> None:
-    assert await gb.needs_you_part({"needs_you": [{}, {}, {}], "older_requests": 2}) == {
-        "count": 3, "older_requests": 2}
-    assert "error" in await gb.needs_you_part({})
+async def test_the_needs_you_number_is_the_one_figure() -> None:
+    async def needs() -> dict[str, Any]:
+        return {"made_of": {"live prompts": 2, "failures and seats": 1,
+                            "open threads waiting on you": 3,
+                            "open threads yours by default": 40}}
+
+    assert await gb.needs_you_part(needs) == 6      # needs.needs_count: defaults are not counted
+
+    async def broken() -> dict[str, Any]:
+        return {}
+
+    with pytest.raises(gb.Unreadable):
+        await gb.needs_you_part(broken)
 
 
-async def test_one_part_failing_never_hides_the_others(
+async def test_an_unreadable_part_is_named_and_left_out_never_zero(
     actions: Actions, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def broken() -> dict[str, Any]:
         raise RuntimeError("no")
 
-    async def slow() -> dict[str, Any]:
+    async def slow() -> list[dict[str, str]]:
         await asyncio.sleep(5)
-        return {}
+        return []
 
     async def agents() -> dict[str, Any]:
-        return {"working": 2, "idle": 1, "total": 3}
+        return {"working": 2, "idle": 1}
+
+    async def needs() -> dict[str, Any]:
+        return {"made_of": {"live prompts": 1, "failures and seats": 0,
+                            "open threads waiting on you": 0,
+                            "open threads yours by default": 0}}
 
     monkeypatch.setattr(gb, "agents_part", broken)
     monkeypatch.setattr(gb, "services_part", slow)
     monkeypatch.setattr(gb, "PART_LIMIT", 0.3)
-
-    async def home() -> dict[str, Any]:
-        return {"needs_you": [{}], "older_requests": 0}
-
-    got = await gb.read_global(actions.pool, home=home, now=NOW)
-    assert set(got) == {"agents", "needs_you", "unread", "plan", "backup", "offload", "services",
-                        "now"}
-    assert got["agents"] == {"error": "This could not be read."}
-    assert "too slow" in got["services"]["error"]
-    assert got["needs_you"]["count"] == 1 and got["unread"]["count"] == 0
+    got = await gb.read_global(actions.pool, needs=needs, now=NOW)
+    assert "working" not in got and "idle" not in got
+    assert "agents" in got["unreadable"] and "services" in got["unreadable"]
+    assert got["needs_you"] == 1 and got["unread"] == 0 and got["problems"] is not None
     monkeypatch.setattr(gb, "agents_part", agents)
-    assert (await gb.read_global(actions.pool, home=home, now=NOW))["agents"]["working"] == 2
+    again = await gb.read_global(actions.pool, needs=needs, now=NOW)
+    assert (again["working"], again["idle"]) == (2, 1) and "agents" not in again["unreadable"]
+
+
+async def test_what_must_always_be_seen_is_in_problems(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    async def down() -> list[dict[str, str]]:
+        return [{"key": "service:osiris-worker", "words": "The worker service is not running."}]
+
+    monkeypatch.setattr(gb, "services_part", down)
+    monkeypatch.setattr(gb, "backup_part", lambda **k: {
+        "last_ok": None, "late": True, "detail": "There is no backup yet."})
+
+    async def needs() -> dict[str, Any]:
+        return {"made_of": {"live prompts": 0, "failures and seats": 0,
+                            "open threads waiting on you": 0,
+                            "open threads yours by default": 0}}
+
+    got = await gb.read_global(actions.pool, needs=needs, now=NOW)
+    keys = {p["key"] for p in got["problems"]}
+    assert {"service:osiris-worker", "backup"} <= keys
+    assert all(len(p["words"]) < 90 for p in got["problems"])
 
 
 async def test_unread_counts_what_the_desk_counts(actions: Actions) -> None:
@@ -106,7 +137,7 @@ async def test_unread_counts_what_the_desk_counts(actions: Actions) -> None:
 
     await send_message(actions.pool, from_agent="agent:aaaa1111", from_project="osiris",
                        to_project=OPERATOR_ADDR, body="A letter", grade="fyi")
-    assert (await gb.unread_part(actions.pool))["count"] == 1
+    assert await gb.unread_part(actions.pool) == 1
 
 
 async def test_the_route_is_private_and_kept_ready(
@@ -120,11 +151,12 @@ async def test_the_route_is_private_and_kept_ready(
 
     async def get(host: str = "127.0.0.1", **h: str) -> httpx.Response:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=(host, 5)),
-                                     base_url="http://127.0.0.1:8011", timeout=20) as c:
+                                     base_url="http://127.0.0.1:8011", timeout=30) as c:
             return await c.get("/global", headers=h)
 
     ok = await get()
-    assert ok.status_code == 200 and "services" in ok.json() and "needs_you" in ok.json()
+    body = ok.json()
+    assert ok.status_code == 200 and {"problems", "unreadable", "needs_you", "unread"} <= set(body)
     assert (await get(host="10.0.0.9")).status_code == 403
     assert (await get(origin="https://evil.example")).status_code == 403
     t = time.time()

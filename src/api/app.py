@@ -2478,15 +2478,15 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         which services are down. Each part on its own (see orchestrator/global_bar.py); one that
         cannot be read says so. Kept ready for every open tab (see warm_cache.py)."""
         from src.orchestrator.global_bar import read_global
-        from src.orchestrator.home import read_home
+        from src.orchestrator.needs import read_needs
 
-        async def home() -> dict[str, Any]:
-            # the same read, and the same kept answer, as GET /home with no `since`
+        async def needs() -> dict[str, Any]:
+            # the one "needs you" figure, kept ready for every reader (see needs.py)
             return await request.app.state.warm.get(  # type: ignore[no-any-return]
-                ("home", None), lambda: read_home(p, since=None))
+                "needs", lambda: read_needs(p))
 
         return await request.app.state.warm.get(  # type: ignore[no-any-return]
-            "global", lambda: read_global(p, home=home))
+            "global", lambda: read_global(p, needs=needs))
 
     @app.post("/home/visit")
     async def home_visit_route(body: VisitBody) -> dict[str, bool]:
