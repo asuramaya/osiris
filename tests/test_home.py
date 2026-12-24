@@ -261,3 +261,39 @@ def test_a_session_waiting_only_to_reconnect_its_tools_is_not_a_question_for_a_p
              "project": "p", "at": None, "url": "", "command": "", "id": "b", "can": []}]
     items, _older = needs_you(rows, {}, [], NOW)
     assert [i["id"] for i in items] == ["b"]          # only the one a person can answer
+
+
+def test_a_wait_nobody_can_answer_is_a_quiet_mark_never_needs_you() -> None:
+    """A session stood under Needs you with 'restore the osiris MCP server so settle can run' and 'You have
+    hit your 5-hour limit, resets 3:20am'. Not a list of phrases: a line that speaks of the memory server
+    or its tools being away, and a line that speaks of the usage limit, are waits no answer helps."""
+    from datetime import datetime, timedelta
+
+    from src.orchestrator.home import is_reconnect_advice, quiet_wait
+
+    for away in ("restore the osiris MCP server so settle can run",
+                 "the osiris tools are gone, please reconnect",
+                 "osiris MCP server is down: waiting for it to come back",
+                 "/mcp reconnect osiris"):
+        assert is_reconnect_advice(away), away
+    for real in ("Should I restore the database from last night's backup?",
+                 "Merge the MCP spec change into main?", "Which server should I deploy to?"):
+        assert not is_reconnect_advice(real), real
+    now = datetime(2026, 12, 24, 3, 0).astimezone()          # 3:00 on this computer's clock
+    stopped = now - timedelta(hours=1)
+    before = quiet_wait("You have hit your 5-hour limit, resets 3:20am", stopped, now)
+    assert before and before["kind"] == "paused" and "until 3:20 AM" in before["words"]
+    later = quiet_wait("You have hit your 5-hour limit, resets 3:20am", stopped,
+                       now.replace(hour=4, minute=0))
+    assert later and "can go on now" in later["words"] and "uses your usage" in later["words"]
+    assert quiet_wait("You have hit your limit", stopped, now)["until"] is None       # type: ignore[index]
+    assert quiet_wait("Which database should I use?", stopped, now) is None
+
+
+def test_a_command_whose_first_word_is_a_glob_a_pipe_or_an_id_says_nothing() -> None:
+    from src.orchestrator.home import _step_of
+
+    for nothing in ("ab12cd*.jsonl null |", "8f3a9c run", "> out.txt", "(cd x && ./run)",
+                    "/tmp/a/ab12cd.jsonl x"):
+        assert _step_of(nothing) == "Running a script", nothing
+    assert _step_of("wrangler dev --ip 1.2.3.4") == "wrangler dev"

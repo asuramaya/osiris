@@ -142,13 +142,21 @@ def _step_of(command: str) -> str:
     return "Running a script" if seen or command.strip() else "Running a command"
 
 
+_NOT_A_NAME = re.compile(r"[*?\[\]|<>&$`\\{}()~]")        # a glob, a pipe, a redirect, an expansion
+_AN_ID = re.compile(r"(?:[0-9a-f]{6,}|\d+)(?:[-_.*][\w.*-]*)?$", re.IGNORECASE)
+
+
 def _first_words(words: list[str]) -> str:
-    """A command nothing above names: its first words, as a person reads them. Up to the first flag,
-    nothing with =, ?, @ or : in it (it may be a key), and a path is only its last name."""
+    """A command nothing above names: its first words, as a person reads them. A first word that
+    is a glob, a pipe, a redirect or an id ('ab12cd*.jsonl null |') is nothing to say: empty, and
+    the caller says 'Running a script'. Up to the first flag or pipe; nothing with =, ?, @ or : in
+    it (it may be a key); a path is only its last name; 40 characters."""
+    if not words or _NOT_A_NAME.search(words[0]) or _AN_ID.fullmatch(words[0].rsplit("/", 1)[-1]):
+        return ""
     out: list[str] = []
     for w in words:
-        if w.startswith("-"):
-            break           # what follows a flag is its value, never the words of the command
+        if w.startswith("-") or _NOT_A_NAME.search(w):
+            break           # what follows a flag or a pipe is not the words of the command
         if _SECRETISH.search(w):
             continue
         out.append(w.rsplit("/", 1)[-1] or w)
@@ -216,12 +224,16 @@ def sessions(
         else:
             state = _state_of(row, job)
         name = str(job.get("name") or (row or {}).get("name") or job_id)
+        # a wait nobody can answer (the usage limit, its osiris tools away) is said at the agent
+        quiet = quiet_wait(job.get("needs") or job.get("detail"), at, now) \
+            if state in ("waiting", "stopped") else None
         cwd = str(job.get("cwd") or (row or {}).get("cwd") or "")
         out.append({
             "id": job_id, "session": job_id, "object": (agents or {}).get(job_id),
             "name": _NAME_TAG.sub("", name).capitalize(), "state": state,
             "project": projects.get(job_id) or Path(cwd).name or "elsewhere",
-            "line": _line_of(state, job), "needs": bool(job.get("needs")),
+            "line": quiet["words"] if quiet else _line_of(state, job),
+            "needs": bool(job.get("needs")), "quiet": quiet,
             "at": at.isoformat() if at else None,
             # the session still runs (a finished turn, not a closed session): the list keeps it
             "open": row is not None,
@@ -230,15 +242,54 @@ def sessions(
     return sorted(out, key=lambda s: (_ORDER[s["state"]], s["project"], s["name"]))
 
 
-_RECONNECT = re.compile(r"/mcp\b", re.IGNORECASE)
+_MCP = re.compile(r"/mcp\b|\bmcp\b|memory server|osiris (?:tools?|server)|osiris'?s? (?:mcp|tools)",
+                  re.IGNORECASE)
+_AWAY = re.compile(r"reconnect|restor|\baway\b|\bgone\b|\bdown\b|unavailable|not available|"
+                   r"disconnect|\blost\b|missing|not connected|failed to connect|can'?t reach|"
+                   r"cannot reach|offline|came back|bring (?:it )?back", re.IGNORECASE)
+_LIMIT = re.compile(r"(?:hit|reached|exceeded|used up|out of)\b[^.]{0,40}\blimit|usage limit|"
+                    r"5-hour limit|five-hour limit|limit (?:reached|resets)", re.IGNORECASE)
+_RESETS = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m", re.IGNORECASE)
 
 
 def is_reconnect_advice(text: Any) -> bool:
-    """A session whose only wait is the advice to reconnect its memory tools ('/mcp reconnect
-    osiris'): after a restart of the memory server its tools are gone and it says so. That is not
-    a question for the operator (no answer helps it), so it never counts as 'needs you'."""
+    """A waiting line that speaks of the osiris memory server or its tools being away ('/mcp
+    reconnect osiris', 'restore the osiris MCP server so settle can run'): after a restart of the
+    memory server its tools are gone and the agent says so. No answer helps it, so it is a quiet
+    mark at the agent, never 'needs you'. Not a list of phrases: it speaks of the server or its
+    tools AND of their being away."""
     t = str(text or "")
-    return bool(_RECONNECT.search(t)) and "reconnect" in t.lower() and len(t) <= 400
+    return len(t) <= 600 and bool(_MCP.search(t)) and bool(_AWAY.search(t))
+
+
+def quiet_wait(text: Any, at: datetime | None, now: datetime) -> dict[str, Any] | None:
+    """What a waiting session is waiting for when no person can answer it: {kind, words, until}.
+    'reconnect' (its memory tools are away) and 'paused' (the usage limit: 'You have hit your
+    5-hour limit, resets 3:20am'); the reset time, read as this computer's clock after the moment
+    the session stopped, says when it can go on. Nothing here starts anything: starting a paused
+    agent costs usage, so only a person does it."""
+    t = str(text or "")
+    if is_reconnect_advice(t):
+        return {"kind": "reconnect", "until": None,
+                "words": "Its osiris tools are away; nothing you can answer helps it."}
+    if not _LIMIT.search(t) or len(t) > 600:
+        return None
+    m = _RESETS.search(t)
+    if m is None:
+        return {"kind": "paused", "until": None,
+                "words": "Paused by the usage limit; it goes on when the limit resets."}
+    hour = int(m[1]) % 12 + (12 if m[3].lower() == "p" else 0)
+    base = (at or now).astimezone()
+    reset = base.replace(hour=hour, minute=int(m[2] or 0), second=0, microsecond=0)
+    if reset <= base:
+        reset += timedelta(days=1)
+    clock = f"{int(m[1])}:{int(m[2] or 0):02d} {m[3].upper()}M"
+    if now >= reset:
+        return {"kind": "paused", "until": reset.isoformat(), "words":
+                f"The usage limit reset at {clock}: it can go on now. Starting it uses your usage, "
+                "so it waits for you."}
+    return {"kind": "paused", "until": reset.isoformat(),
+            "words": f"Paused by the usage limit until {clock}. It goes on after that."}
 
 
 def needs_you(
@@ -249,7 +300,7 @@ def needs_you(
     A stopped session, a live request, or a failure; never a notice, an idea or a backlog item."""
     items: list[dict[str, Any]] = []
     for s in session_rows:
-        if is_reconnect_advice(s.get("line") or s.get("needs")):
+        if s.get("quiet") or quiet_wait(s.get("line"), None, now):
             continue        # no answer helps it: a quiet mark at the agent, not a question
         if s["state"] == "waiting" or (s["state"] == "stopped" and s["needs"]):
             items.append({"kind": "session", "label": "Waiting" if s["state"] == "waiting"

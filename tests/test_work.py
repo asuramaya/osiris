@@ -191,3 +191,26 @@ async def test_one_thread_spelt_two_ways_is_acted_on_once(actions: Actions) -> N
     tid = await _open(actions, "Book the van for the move", "operator")
     out = await work.act(actions.pool, [tid, tid.upper(), tid.replace("-", "")], "keep")
     assert out["done"] == [tid] and out["failed"] == []
+
+
+async def test_an_automatic_writer_does_not_move_a_thread_in_work(actions: Actions) -> None:
+    """The landing auditor writes to its audit threads on every pass, so they topped the newest
+    activity. What a person or an agent did is activity; what an automatic writer wrote is not."""
+    tid = await _open(actions, "LANDING AUDIT: branch x", "operator")
+    quiet = await _open(actions, "A thread nobody touches", "operator")
+    when = datetime.now(UTC)
+    before = (await work.read_work(actions.pool, pile="yours", limit=50))["items"]
+    first = {i["id"]: i["touched"] for i in before}
+    for source in ("landing-auditor", "half-heal-detect", "cron:obligation_hygiene_heartbeat",
+                   "migration:0060_classification_laws", "x-auditor"):
+        await actions.assert_property(uuid.UUID(tid), "stale_after", "2030-01-01", source,
+                                      when + timedelta(hours=1), 0.9)
+    after = (await work.read_work(actions.pool, pile="yours", limit=50))["items"]
+    now_touched = {i["id"]: i["touched"] for i in after}
+    assert now_touched[tid] == first[tid]                  # the auditor moved nothing
+    # a person or an agent writing does move it
+    await actions.assert_property(uuid.UUID(quiet), "kind", "question", "agent:test",
+                                  when + timedelta(hours=2), 0.9)
+    moved = {i["id"]: i["touched"] for i in
+             (await work.read_work(actions.pool, pile="yours", limit=50))["items"]}
+    assert moved[quiet] > first[quiet]
