@@ -187,3 +187,14 @@ def test_the_start_of_the_page_asks_for_the_first_screen_not_for_the_map() -> No
     assert "await ensureMapData();" in boot[boot.index("if (page === 'browse')"):]
     page = (_STATIC / "conversation.js").read_text()
     assert "homeReady = homeLoad()" in page and "try { await homeLoad(); }" not in page
+
+
+def test_the_page_starts_after_its_last_script() -> None:
+    """homeStart lives in home.js, read after console.js: starting inside console.js threw
+    'homeStart is not defined' on every load."""
+    page = (_STATIC / "index.html").read_text()
+    call = page.index("<script>osirisBoot();</script>")
+    assert page.count("osirisBoot()") == 1 and call > page.rindex('<script src="/ui/')
+    boot = (_STATIC / "console.js").read_text()
+    body = boot[boot.index("function osirisBoot() {"):]
+    assert "\n  homeStart();" in body and "\nhomeStart();" not in boot
