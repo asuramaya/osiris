@@ -2636,8 +2636,12 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                                    status_code=404)
 
     @app.get("/agents/status", response_model=None)
-    async def agents_status_route(request: Request) -> dict[str, Any] | JSONResponse:
-        """Each session's context, usage, helpers and shells (orchestrator/agent_status.py)."""
+    async def agents_status_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Each session's context, usage, helpers and shells (orchestrator/agent_status.py),
+        and its generation on its seat: {number, rests_on_offset, seat}, or null when the
+        session never mounted or its agent never held a seat."""
         from src.orchestrator import agent_status
         from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
 
@@ -2648,7 +2652,17 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                        for r in await _claude_agents_json_strict()}
         except HarnessListUnreadable:
             running = None
-        return await asyncio.to_thread(agent_status.read_status, running)
+        out = await asyncio.to_thread(agent_status.read_status, running)
+        from src.orchestrator import generations
+
+        try:
+            numbers = await generations.for_jobs(p, list(out["sessions"]))
+        except Exception:  # noqa: BLE001 - a number that cannot be read is left out, never a 500
+            numbers = {}
+            _log.exception("generation numbers could not be read")
+        for job, row in out["sessions"].items():
+            row["generation"] = numbers.get(job)
+        return out
 
     @app.get("/agents/lineage", response_model=None)
     async def agents_lineage_route(
