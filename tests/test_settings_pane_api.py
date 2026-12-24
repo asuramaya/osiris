@@ -114,49 +114,4 @@ async def test_deploy_status_route_reports_in_sync_when_shas_match(
 
 # --- GET /operator/desk -------------------------------------------------------------------
 
-async def test_operator_desk_json_route_returns_the_same_shape_read_desk_does(
-    client: httpx.AsyncClient, actions: Actions,
-) -> None:
-    from src.orchestrator.mailbox import send_message
-
-    await send_message(
-        actions.pool, from_agent="agent:test", from_project="osiris",
-        to_project="operator", body="needs a decision", desk_kind="decision", grade="ask")
-    r = await client.get("/operator/desk")
-    assert r.status_code == 200
-    body = r.json()
-    assert "needs_decision" in body
-    assert "needs_hands" in body
-    assert "fyi" in body
-    assert len(body["needs_decision"]) == 1
-    assert body["needs_decision"][0]["body"] == "needs a decision"
-
-
 # --- POST /operator/desk/reply -------------------------------------------------------------
-
-async def test_operator_desk_reply_route_sends_as_the_operator(
-    client: httpx.AsyncClient, actions: Actions,
-) -> None:
-    from src.orchestrator.mailbox import send_message
-
-    sent = await send_message(
-        actions.pool, from_agent="agent:test", from_project="osiris",
-        to_project="operator", body="needs a decision", desk_kind="decision", grade="ask")
-    r = await client.post("/operator/desk/reply", json={
-        "id": sent["id"], "body": "yes, go ahead"})
-    assert r.status_code == 200
-    body = r.json()
-    assert "error" not in body
-    row = await actions.pool.fetchrow(
-        "SELECT from_agent, body FROM fleet_messages WHERE id=$1", body["id"])
-    assert row["from_agent"] == "operator"
-    assert row["body"] == "yes, go ahead"
-
-
-async def test_operator_desk_reply_route_reports_an_unroutable_reply_as_an_error(
-    client: httpx.AsyncClient,
-) -> None:
-    r = await client.post("/operator/desk/reply", json={
-        "id": 2**31 - 1, "body": "whatever"})
-    body = r.json()
-    assert "error" in body

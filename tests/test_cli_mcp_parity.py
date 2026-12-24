@@ -120,6 +120,10 @@ NO_MCP_EQUIVALENT = {
         ", one tick runs real restic subprocess backups against real infrastructure "
         "(the docked drive, the NAS over sftp), meant as osiris-offload.timer's own "
         "ExecStart or a human's own by-hand run, not an ordinary agent-callable verb.",
+    "view-fold": "the rule the operator approved for folding the records of sessions that never "
+        "had a conversation, job, mail, seat or links of their own: a dry run lists them, "
+        "--execute folds through the existing merge path. Folding an agent is gated to the "
+        "operator or the sanctioned rule actor by design, so there is no agent door.",
     "time-machine": "the operator's past-moment panel: opens a throwaway database from a backup "
         "and, from the console, restores one item into the live graph. Operator-only by "
         "design (an agent restoring into the live graph is exactly what it refuses); the "

@@ -74,7 +74,9 @@ _SUBPROCESS_BASELINE: dict[str, int] = {
     # coarse name-match proxy matches `asyncio.run` the same as `subprocess.run`.
     # 93 -> 94: the `rebuild-transcript` dispatch adds one `asyncio.run(...)`, matched by the
     # same coarse `run` proxy as every command dispatch (not a subprocess wait).
-    "src/cli.py": 94,
+    # 94 -> 95: the `view-fold` dispatch adds one `asyncio.run(...)`, matched by the same coarse
+    # `run` proxy as every command dispatch (not a subprocess wait).
+    "src/cli.py": 95,
     "src/ingest/files.py": 3,
     "src/ingest/gitlog.py": 3,
     # src/ingest/sessions.py's count includes two `asyncio.run(...)` call sites added

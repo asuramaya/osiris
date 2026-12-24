@@ -23,8 +23,11 @@ import httpx
 # /canon was retired 2026-07-30: a pure pass-through to the "docs" composition, whose one
 # distinct capability (fixed topic order) became the `sequence` op and was verified live
 # in /ui before deletion.
+# /desk, /mail, /fleet and /overhead were retired with the server-drawn pages (nothing but this
+# walk and their own tab bar ever opened them, checked against the console's access log): the
+# console's page itself, /ui/, is what a deploy must be able to open. "/" only redirects to it.
 CHROME_ROUTES: tuple[str, ...] = (
-    "/", "/desk", "/mail", "/fleet", "/overhead",
+    "/", "/ui/",
 )
 
 

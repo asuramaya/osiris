@@ -15,7 +15,7 @@ from src.api.app import create_app, get_pool
 SETTING = {"key": "console.chin", "value": {"order": ["agents"]}, "because": "probe"}
 # older routes with no check of their own: a plain body each one accepts as valid
 UNCHECKED = [("/settings", SETTING), ("/console", {"by": "human"}),
-             ("/desk/settle", {"ids": [1]})]
+             ("/settings", {"key": "console.list", "value": {"pins": []}, "because": "probe"})]
 
 
 async def post(app: Any, path: str, body: Any, *, host: str = "127.0.0.1:8011",
