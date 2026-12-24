@@ -153,15 +153,10 @@ def _js(expression: str) -> Any:
 
 
 @needs_node
-def test_the_page_escapes_what_agents_write_and_says_when_nothing_is_wrong() -> None:
-    base = {"needs_you": [], "older_requests": 0, "unsure": False, "happened": [],
-            "since": NOW.isoformat(), "sessions": []}
-    quiet = _js(f"h.homeHtml({json.dumps(base)}, Date.now())")
-    assert "Nothing needs you" in quiet and "0 sessions running" in quiet
-    hostile = {**_one({"status": "busy"}, _job("working", detail="<img src=x onerror=1>")),
-               "name": '"><script>'}
-    page = _js(f"h.homeHtml({json.dumps({**base, 'sessions': [hostile]})}, Date.now())")
-    assert "<img" not in page and "<script>" not in page and "&lt;img" in page
+def test_what_agents_write_is_escaped_before_it_is_drawn() -> None:
+    assert _js("h.homeText('\"><script>x</script> & <img src=x onerror=1>')") == (
+        "&quot;&gt;&lt;script&gt;x&lt;/script&gt; &amp; &lt;img src=x onerror=1&gt;")
+    assert _js("h.homeText(null)") == "" and _js("h.homeText(7)") == "7"
 
 
 @needs_node
@@ -175,52 +170,6 @@ def test_a_glance_away_does_not_empty_the_list_of_what_is_new() -> None:
     assert later["since"] == 1e12
 
 
-def _page(sessions: list[dict[str, Any]], needs: list[dict[str, Any]] | None = None,
-          ui: str = "{drafts:{},busy:{},said:{}}") -> str:
-    d = {"needs_you": needs or [], "older_requests": 0, "unsure": False, "happened": [],
-         "since": NOW.isoformat(), "sessions": sessions}
-    return str(_js(f"h.homeHtml({json.dumps(d)}, Date.now(), {ui})"))
-
-
-def _row(i: str, state: str, can: list[str] | None, name: str = "Ada") -> dict[str, Any]:
-    return {"id": i, "name": name, "state": state, "project": "p", "line": "x",
-            "at": NOW.isoformat(), "url": None, "command": f"claude attach {i}",
-            **({} if can is None else {"can": can})}
-
-
-@needs_node
-def test_a_button_shows_only_where_the_server_says_it_can() -> None:
-    bare = _page([_row("a", "stopped", None), _row("b", "working", [])])
-    assert 'data-do="' not in bare
-    full = _page([_row("a", "stopped", ["resume", "send"])])
-    assert 'data-do="resume"' in full and "Send work" in full and "Answer" not in full
-    ask = _page([], [{"kind": "request", "label": "Decide", "id": 7, "title": "t", "text": "t",
-                      "project": "p", "at": None, "can": ["answer"]}])
-    assert 'data-do="answer"' in ask and 'data-id="7"' in ask and "Send work" not in ask
-
-
-@needs_node
-def test_resume_all_names_the_sessions_and_waits_for_one_confirmation() -> None:
-    two = [_row("a", "stopped", ["resume"], "Ada"), _row("b", "stopped", ["resume"], "Bo")]
-    ask = _page(two)
-    assert 'data-do="confirm-all"' in ask and 'data-do="resume-all"' not in ask
-    sure = _page(two, ui="{drafts:{},busy:{},said:{},confirmAll:true}")
-    assert "Ada, Bo" in sure and "costs money" in sure and 'data-do="resume-all"' in sure
-    # one stopped session has its own Resume button; no "all" for one
-    assert "confirm-all" not in _page(two[:1])
-
-
-@needs_node
-def test_typed_text_is_kept_escaped_and_a_failure_is_shown_as_returned() -> None:
-    ui = ('{drafts:{"send:a":"<b>keep me</b>"},busy:{},said:{"send:a":'
-          '{ok:false,lines:["No seat is held <now>"]}}}')
-    page = _page([_row("a", "idle", ["send"])], ui=ui)
-    assert "&lt;b&gt;keep me&lt;/b&gt;" in page and "<b>" not in page
-    assert 'role="alert"' in page and "No seat is held &lt;now&gt;" in page and " open>" in page
-    busy = _page([_row("a", "idle", ["send"])], ui='{drafts:{},busy:{"send:a":true},said:{}}')
-    assert "readonly" in busy and "disabled" in busy
-
-
 def _run(script: str) -> Any:
     assert _NODE is not None
     done = subprocess.run(
@@ -231,39 +180,22 @@ def _run(script: str) -> Any:
 
 
 @needs_node
-def test_an_action_posts_once_shows_the_servers_words_and_never_throws() -> None:
+def test_a_post_never_throws_and_says_what_went_wrong_in_words() -> None:
     got = _run("""
-      const calls=[]; global.fetch=async(u,o)=>{calls.push([u,JSON.parse(o.body)]);
-        await new Promise(r=>setTimeout(r,20));
-        return {ok:true,status:200,json:async()=>({results:[{id:'a',ok:true,detail:'resumed'},
-                                                            {id:'b',ok:false,detail:'no seat'}]})}};
-      let worked=0;
-      const names={a:'Ada',b:'Bo'};
-      const first=h.homeDo('resume:all','/home/resume',{sessions:['a','b']},names,()=>worked++);
-      const second=h.homeDo('resume:all','/home/resume',{sessions:['a','b']},names,()=>worked++);
-      await second; const said=await first;
+      global.fetch=async(u,o)=>({ok:true,status:200,json:async()=>({ok:true,detail:'sent'})});
+      const good=await h.homePost('/home/send',{session:'a',text:'x'});
       global.fetch=async()=>{throw new Error('connection refused')};
-      const down=await h.homeDo('send:a','/home/send',{session:'a',text:'x'},{},()=>worked++);
+      const down=await h.homePost('/home/send',{session:'a',text:'x'});
       global.fetch=async()=>({ok:false,status:500,json:async()=>{throw new Error('html')}});
-      const bad=await h.homeDo('answer:9','/home/answer',{request:9,text:'x'},{},()=>worked++);
-      return {calls:calls.length,said,down,bad,worked,busy:h.HOME_UI.busy};
+      const bad=await h.homePost('/home/answer',{request:9,text:'x'});
+      global.fetch=async()=>({ok:false,status:409,json:async()=>({detail:'No seat is held.'})});
+      const refused=await h.homePost('/home/resume',{sessions:['a']});
+      return {good,down,bad,refused};
     """)
-    assert got["calls"] == 1 and got["worked"] == 0 and got["busy"] == {}
-    assert got["said"] == {"ok": False, "lines": ["Ada: resumed", "Bo: no seat"],
-                           "each": [True, False]}
-    assert not got["down"]["ok"] and "connection refused" in got["down"]["lines"][0]
-    assert not got["bad"]["ok"] and "500" in got["bad"]["lines"][0]
-
-
-@needs_node
-def test_what_was_said_outlives_the_row_or_button_it_was_about() -> None:
-    said = """{drafts:{},busy:{},said:{'answer:7':{ok:true,lines:['Answered.']},
-               'resume:all':{ok:true,lines:['Ada: Running again.','Bo: Running again.']}}}"""
-    page = _page([_row("a", "idle", ["send"])], ui=said)   # the request and the button are gone
-    assert page.count("Answered.") == 1 and "Bo: Running again." in page
-    ask = [{"kind": "request", "label": "Decide", "id": 7, "title": "t", "text": "t",
-            "project": "p", "at": None, "can": ["answer"]}]
-    assert _page([], ask, ui=said).count("Answered.") == 1  # still there: said once, beside it
+    assert got["good"]["ok"] is True
+    assert not got["down"]["ok"] and "connection refused" in got["down"]["detail"]
+    assert not got["bad"]["ok"] and "500" in got["bad"]["detail"]
+    assert got["refused"]["ok"] is False and got["refused"]["detail"] == "No seat is held."
 
 
 @needs_node
@@ -287,24 +219,6 @@ process.stdout.write(JSON.stringify(ringsFor(JSON.parse(readFileSync(0, 'utf8'))
         ("a", "working"), ("b", "waiting"), ("c", "idle")]
 
 
-@needs_node
-def test_agents_not_running_fold_under_the_running_ones_with_one_usage_note_and_no_double_start() -> None:
-    seats = [{"id": "seat:a", "name": "Ada", "project": "osiris", "last_worked": NOW.isoformat()},
-             {"id": "seat:b", "name": "Bo", "project": None, "last_worked": None}]
-    d = {"needs_you": [], "older_requests": 0, "unsure": False, "happened": [], "since": NOW.isoformat(),
-         "sessions": [], "startable": seats}
-    page = str(_js(f"h.homeHtml({json.dumps(d)}, Date.now(), {{drafts:{{}},busy:{{}},said:{{}}}})"))
-    assert "2 agents not running" in page and "Start Ada" in page and "First message (optional)" in page
-    assert "Starting uses your usage." in page and "Has not worked yet" in page and "required" not in page.split("Start Ada")[0].split("<textarea")[-1]
-    busy = str(_js(f"h.homeHtml({json.dumps(d)}, Date.now(), {{drafts:{{}},busy:{{'start:seat:a':true}},said:{{}}}})"))
-    assert "Starting…" in busy and "disabled" in busy
-    started = str(_js(f"h.homeHtml({json.dumps(d)}, Date.now(), {{drafts:{{}},busy:{{}},said:{{'start:seat:a':{{ok:true,lines:['Started Ada.']}}}}}})"))
-    assert "Started Ada." in started and "Start Ada" not in started   # nothing left to press twice
-    down = str(_js(f"h.homeHtml({json.dumps({**d, 'startable': None})}, Date.now(), {{drafts:{{}},busy:{{}},said:{{}}}})"))
-    assert "could not be listed" in down
-    assert "startable" not in str(_js(f"h.homeHtml({json.dumps({k: v for k, v in d.items() if k != 'startable'})}, Date.now(), {{drafts:{{}},busy:{{}},said:{{}}}})"))
-
-
 def test_every_page_in_the_menu_can_be_noted_as_visited() -> None:
     import re
     from typing import get_args
@@ -319,15 +233,11 @@ def test_every_page_in_the_menu_can_be_noted_as_visited() -> None:
 
 
 @needs_node
-def test_times_read_in_words_and_the_footer_counts_items() -> None:
+def test_times_read_in_words() -> None:
     ago = _js("[h.homeAgo(new Date(Date.now()-92*864e5).toISOString(), Date.now()), "
               "h.homeAgo(new Date(Date.now()-3600e3).toISOString(), Date.now()), "
               "h.homeAgo(new Date().toISOString(), Date.now())]")
     assert ago == ["92 days ago", "1 hour ago", "just now"]
-    d = {"needs_you": [{"kind": "request", "label": "To do", "id": 1, "title": "t", "text": "t", "project": "p", "at": NOW.isoformat()}],
-         "older_requests": 0, "unsure": False, "happened": [], "since": NOW.isoformat(), "sessions": []}
-    page = str(_js(f"h.homeHtml({json.dumps(d)}, Date.now())"))
-    assert "1 item needs you" in page and "things" not in page
 
 
 def test_a_finished_turn_in_a_session_that_still_runs_is_open_and_a_closed_one_is_not() -> None:

@@ -9,7 +9,7 @@ const SET_THEMES = [['system', 'Same as this device'], ['light', 'Light'], ['dar
 // drafts: values typed but not saved, kept while moving between sections. why: the reasons typed.
 // What the two set-up steps done in a terminal still need after the command.
 const SET_TIPS = { recovery_verified: 'It asks for your PIN and a touch of your security key, and changes nothing.', key_tpm_sealed: 'Then log out and back in. Osiris does the rest by itself.' };
-const PREFS = { at: 'look', q: '', items: null, groups: [], repairs: [], drafts: {}, why: {}, busy: {}, said: {}, more: {}, checked: {}, box: null, failed: null };
+const PREFS = { at: 'look', items: null, groups: [], repairs: [], drafts: {}, why: {}, busy: {}, said: {}, more: {}, checked: {}, box: null, failed: null };
 
 // ── Text ────────────────────────────────────────────────────────────────────
 function setShown(s, v) { return s.type === 'int' && s.scale > 1 ? Math.round(v / s.scale * 100) / 100 : v; }
@@ -73,15 +73,6 @@ function setGroupHtml(set, g) {
   return '<p class="home-quiet">' + homeText(g.help) + (g.key === 'storage' ? ' <button type="button" class="set-link" data-set-do="backups">Open Backups</button>' : '') + '</p>' + rows(often) +
     (rare.length && often.length ? '<details class="set-more" data-more="' + g.key + '"' + (set.more[g.key] ? ' open' : '') + '><summary>Seldom needed (' + rare.length + ')</summary>' + rows(rare) + '</details>' : rows(rare));
 }
-function setFound(set) {
-  var words = set.q.toLowerCase().split(/\s+/).filter(Boolean);
-  return (set.items || []).filter(function(s) { var t = [s.label, s.help, s.key, s.unit].join(' ').toLowerCase(); return words.every(function(w) { return t.indexOf(w) >= 0; }); });
-}
-function setFoundHtml(set) {
-  var got = setFound(set), by = set.groups.map(function(g) { return [g, got.filter(function(s) { return s.group === g.key; })]; }).filter(function(p) { return p[1].length; });
-  if (!by.length) return '<p class="home-quiet">No setting has those words.</p>';
-  return by.map(function(p) { return '<h3 class="set-head">' + homeText(p[0].name) + '</h3>' + p[1].map(function(s) { return setRowHtml(set, s); }).join(''); }).join('');
-}
 function setLookHtml(now) {
   return '<div class="set-row"><div class="set-words"><span class="set-name" id="set-theme">Colours</span><p>Remembered in this browser.</p></div><div class="set-control"><div class="set-pick" role="group" aria-labelledby="set-theme">' +
     SET_THEMES.map(function(c) { return '<button type="button" data-set-theme="' + c[0] + '" aria-pressed="' + (c[0] === now) + '">' + c[1] + '</button>'; }).join('') + '</div></div></div>';
@@ -121,15 +112,14 @@ function setRepairsHtml(set) {
   return '<details class="set-more" data-more="repairs"' + (set.more.repairs ? ' open' : '') + '><summary>Repairs</summary><p class="home-quiet">Each looks for one known kind of damage. Checking changes nothing.</p>' + set.repairs.map(function(r) { return setRepairHtml(set, r); }).join('') + '</details>';
 }
 function setMenuHtml(set) {
-  var row = function(k, n) { return '<button type="button" class="talk-pick" data-set-at="' + k + '"' + (!set.q && set.at === k ? ' aria-current="true"' : '') + '><span class="talk-pick-name">' + homeText(n) + '</span></button>'; };
+  var row = function(k, n) { return '<button type="button" class="talk-pick" data-set-at="' + k + '"' + (set.at === k ? ' aria-current="true"' : '') + '><span class="talk-pick-name">' + homeText(n) + '</span></button>'; };
   return row('look', 'Appearance') + row('box', 'This computer') + set.groups.map(function(g) { return row(g.key, g.name); }).join('');
 }
 function setPageHtml(set, theme) {
-  if (set.at === 'look' && !set.q) return setLookHtml(theme);
-  if (set.at === 'box' && !set.q) return setBoxHtml(set.box) + (set.items ? setRepairsHtml(set) : '');
+  if (set.at === 'look') return setLookHtml(theme);
+  if (set.at === 'box') return setBoxHtml(set.box) + (set.items ? setRepairsHtml(set) : '');
   if (set.failed) return '<p class="home-result bad" role="alert">Could not read the settings. ' + homeText(set.failed) + '</p><button type="button" class="home-act" data-set-do="retry">Try again</button>';
   if (!set.items) return '<p class="home-quiet">Loading…</p>';
-  if (set.q) return setFoundHtml(set);
   var g = set.groups.find(function(x) { return x.key === set.at; });
   return g ? setGroupHtml(set, g) : '';
 }
@@ -138,7 +128,6 @@ function setPageHtml(set, theme) {
 function setEl(id) { return document.getElementById(id); }
 function setItem(key) { return (PREFS.items || []).find(function(s) { return s.key === key; }); }
 function setTitle() {
-  if (PREFS.q) return 'Settings with “' + PREFS.q + '”';
   var g = PREFS.groups.find(function(x) { return x.key === PREFS.at; });
   return { look: 'Appearance', box: 'This computer' }[PREFS.at] || (g ? g.name : 'Settings');
 }
@@ -175,10 +164,9 @@ async function setLoadBox() {
   clearTimeout(PREFS.again);
   if (left.length) PREFS.again = setTimeout(function() { if (setBoxOpen()) setLoadBox(); }, left.some(function(s) { return s.progress; }) ? 10000 : 60000);
 }
-function setBoxOpen() { return typeof overlayIs === 'function' && overlayIs('settings') && PREFS.at === 'box' && !PREFS.q; }
+function setBoxOpen() { return typeof overlayIs === 'function' && overlayIs('settings') && PREFS.at === 'box'; }
 function setGo(at) {
-  PREFS.at = at; PREFS.q = ''; PREFS.said = {};
-  var find = setEl('set-find'); if (find) find.value = '';
+  PREFS.at = at; PREFS.said = {};
   try { sessionStorage.setItem(SET_KEY, at); } catch (e) { /* a reload then starts at the top */ }
   setPaint(); if (at === 'box') setLoadBox();
 }
@@ -274,4 +262,4 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('toggle', function(e) { var k = e.target.dataset && e.target.dataset.more; if (k) PREFS.more[k] = e.target.open; }, true);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { setInputHtml, setPageHtml, setRead, setShown, setSay, setRowHtml, setGroupHtml, setFoundHtml, setMenuHtml, setBoxHtml, setRepairHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { setInputHtml, setPageHtml, setRead, setShown, setSay, setRowHtml, setGroupHtml, setMenuHtml, setBoxHtml, setRepairHtml };

@@ -223,3 +223,13 @@ def test_a_late_copy_off_this_computer_is_a_problem_and_is_said_in_the_sheet() -
     assert fine["problems"] == []
     gone = model({**GOOD, "unreadable": ["offload"], "offload": {"late": True}}, 1500)
     assert gone["problems"] == []                        # unreadable is said, not guessed
+
+
+def test_the_stand_in_gives_no_smaller_number_that_looks_true_and_a_good_answer_stays() -> None:
+    """Right after a deploy /global was not ready and the bar was made from Home: '5 need you'
+    where the truth was 14 (Home knows only the live prompts), and 'Backup could not be read'."""
+    text = (_STATIC / "chin.js").read_text()
+    stand = text[text.index("async function chinStandIn()"):text.index("async function chinRead()")]
+    assert "out.needs_you =" not in stand and "out.unreadable.push('needs_you')" in stand
+    read = text[text.index("async function chinRead()"):]
+    assert "if (CHIN.data && !CHIN.standIn) CHIN.old = true" in read     # the last good one, old

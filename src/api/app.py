@@ -14,6 +14,7 @@ go through actions/services.
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json as _json
 import logging
 import os
@@ -858,8 +859,18 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         after the request instead (a client that has just learned of a change, or found the
         graph empty)."""
         data, age = await _snapshot_cache(request.app).get(p, fresh=fresh)
-        return Response(content=data, media_type="application/octet-stream",
-                        headers={"X-Graph-Snapshot-Age": f"{age:.1f}"})
+        headers = {"X-Graph-Snapshot-Age": f"{age:.1f}", "Vary": "Accept-Encoding"}
+        if "gzip" in request.headers.get("accept-encoding", ""):
+            # 13 MB of typed arrays, 3.8 MB compressed. The middleware would compress it again on
+            # every request (0.4 s of the server's loop each time); it is compressed once per
+            # snapshot, off the loop, and the same bytes go to everyone who asks.
+            kept = getattr(request.app.state, "snapshot_gz", None)
+            if kept is None or kept[0] is not data:
+                packed = await asyncio.to_thread(gzip.compress, data, 6)
+                kept = request.app.state.snapshot_gz = (data, packed)
+            return Response(content=kept[1], media_type="application/octet-stream",
+                            headers={**headers, "Content-Encoding": "gzip"})
+        return Response(content=data, media_type="application/octet-stream", headers=headers)
 
     @app.post("/graph/stream/objects")
     async def graph_stream_objects(
@@ -2530,7 +2541,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         async def needs() -> dict[str, Any]:
             # the one "needs you" figure, kept ready for every reader (see needs.py)
             return await request.app.state.warm.get(  # type: ignore[no-any-return]
-                "needs", lambda: read_needs(p))
+                "needs", lambda: read_needs(p, children=False))
 
         got = await request.app.state.warm.get("global", lambda: read_global(p, needs=needs))
         # which build is running now, from memory: an open tab older than this offers to reload
@@ -3105,8 +3116,27 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return denied
         # the same answer the bar at the bottom (/global) keeps ready: one reading for the list, the
         # bar and the details, instead of one each every few seconds (see warm_cache.py)
+        # one reading for the list, the bar and the details; the notes and the possible duplicates
+        # come as their counts (children_pending) and are read when a row is opened: /needs/children
         return await request.app.state.warm.get(  # type: ignore[no-any-return]
-            "needs", lambda: read_needs(p))
+            "needs", lambda: read_needs(p, children=False))
+
+    @app.get("/needs/children", response_model=None)
+    async def needs_children_route(
+        request: Request, kind: str, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The words of one folded row of Needs you ('notes' or 'duplicates'), read when it is
+        opened. Read only, private."""
+        from src.orchestrator.needs import read_folded
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        if kind not in ("notes", "duplicates"):
+            return JSONResponse({"ok": False, "detail": "kind is notes or duplicates."},
+                                status_code=400)
+
+        return await request.app.state.warm.cached(  # type: ignore[no-any-return]
+            ("needs-children", kind), lambda: read_folded(p, kind), ttl=5.0)
 
     @app.get("/needs/item", response_model=None)
     async def needs_item_route(

@@ -38,7 +38,6 @@ function searchOpenName() {
   return TALK.about && TALK.about.name || '';
 }
 function searchHere() { return typeof talkAddressHere === 'function' ? talkAddressHere() : { open: '' }; }
-function searchOnPage() { return typeof talkOpenNow === 'function' && talkOpenNow() && !!document.getElementById('talk-list'); }
 
 // the open conversation's own lines
 function searchLines(words, cat) {
@@ -124,7 +123,7 @@ function searchSettings(words) {
 async function openSettingAt(s) {
   await switchSurface('settings');
   if (typeof PREFS === 'undefined') return;
-  PREFS.at = s.group || 'look'; PREFS.q = '';
+  PREFS.at = s.group || 'look';
   try { sessionStorage.setItem(SET_KEY, PREFS.at); } catch (e) { /* private window */ }
   if (typeof setPaint === 'function') setPaint();
   var row = s.key === 'theme' ? document.getElementById('set-theme') : document.querySelector('.set-row[data-row="' + CSS.escape(s.key) + '"]');

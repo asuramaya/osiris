@@ -21,10 +21,29 @@ function sugFoldedTitle(source, n) {
 // The folded rows for the scope the details view is in. Global: as the server sent them. A project:
 // only the notes that would be filed there (a duplicate has no project of its own, so none). An agent:
 // none. A row with nothing left in scope is dropped; one with fewer keeps its true count.
+// The words of a folded row are not in the first answer of Needs you (its count only, children_pending): they are
+// read when the row is opened, kept for a minute, and put into the row wherever it is drawn.
+var SUGKIDS = {};
+function sugFill(n) {
+  var k = n && n.children_pending && SUGKIDS[n.source];
+  if (!k || !k.row || Date.now() - k.at > 60000) return n;
+  return Object.assign({}, n, { children: k.row.children || [], children_pending: false, title: k.row.title || n.title });
+}
+async function sugLoad(source) {
+  var k = SUGKIDS[source] || (SUGKIDS[source] = {});
+  if (k.loading || (k.row && Date.now() - k.at < 60000)) return;
+  k.loading = true;
+  try { var got = await netJson('/needs/children?kind=' + encodeURIComponent(source)); if (got && got.row) { k.row = got.row; k.at = Date.now(); } }
+  catch (e) { k.error = (e && e.message) || 'It could not be read.'; }
+  k.loading = false;
+  if (typeof detPaint === 'function') detPaint(true);
+}
 function sugScoped(needs, scope) {
   var kind = scope && scope.kind || 'global';
-  return (needs || []).map(function(n) {
+  return (needs || []).map(function(n0) {
+    var n = sugFill(n0);
     if (!n || !n.folded || kind === 'global') return n;
+    if (kind === 'project' && n.children_pending) { sugLoad(n.source); return null; }   // its notes are read, then it appears
     if (kind !== 'project') return null;
     var kids = (n.children || []).filter(function(c) { return c.project && String(c.project).toLowerCase() === String(scope.id).toLowerCase(); });
     return kids.length ? Object.assign({}, n, { children: kids, title: sugFoldedTitle(n.source, kids.length) }) : null;
@@ -94,7 +113,14 @@ function sugSaidHtml() {
 
 // The lower part for a folded row: its children, in place.
 function sugLowerHtml(r) {
-  var raw = r.raw || r, kids = raw.children || [], notes = raw.source === 'notes';
+  var raw = sugFill(r.raw || r), kids = raw.children || [], notes = raw.source === 'notes';
+  if (raw.children_pending) {      // opened: now its words are read
+    sugLoad(raw.source);
+    var err = SUGKIDS[raw.source] && SUGKIDS[raw.source].error;
+    return '<h3 class="det-h">' + homeText(raw.title) + '</h3>' + (err ?
+      '<p class="home-result bad" role="alert">' + homeText(err) + ' <button type="button" class="home-act" data-sug-retry>Try again</button></p>' :
+      '<p class="home-quiet" role="status">Reading them\u2026</p>');
+  }
   // what was said, ticked or asked belongs to the list it was done in: another list starts clean
   if (SUG.shown !== raw.source) { SUG.shown = raw.source; SUG.said = null; SUG.undo = []; SUG.laterFor = null; SUG.ticked = new Set(); }
   var head = '<h3 class="det-h">' + homeText(raw.title) + '</h3>' +
@@ -165,9 +191,10 @@ async function sugNotSameMany(kids) {
   sugRefresh();
 }
 function sugClick(e) {
-  var t = e.target && e.target.closest ? e.target.closest('[data-sug-one],[data-sug-bulk],[data-sug-when],[data-sug-undo],[data-sug-same],[data-sug-merge],[data-sug-tick],[data-sug-all],[data-sug-group],[data-sug-allgroup],[data-sug-samebulk]') : null;
+  var t = e.target && e.target.closest ? e.target.closest('[data-sug-retry],[data-sug-one],[data-sug-bulk],[data-sug-when],[data-sug-undo],[data-sug-same],[data-sug-merge],[data-sug-tick],[data-sug-all],[data-sug-group],[data-sug-allgroup],[data-sug-samebulk]') : null;
   if (!t) return;
   var d = t.dataset;
+  if (d.sugRetry != null) { Object.keys(SUGKIDS).forEach(function(k) { SUGKIDS[k].error = ''; }); Object.keys(SUGKIDS).forEach(function(k) { sugLoad(k); }); if (typeof detPaint === 'function') detPaint(true); return; }
   if (d.sugTick != null) { if (t.checked) SUG.ticked.add(d.sugTick); else SUG.ticked.delete(d.sugTick); if (typeof detPaint === 'function') detPaint(true); return; }
   if (d.sugAll != null) {
     var cur = typeof detCurrent === 'function' ? detCurrent() : null, kids = cur && cur.raw && cur.raw.children || [];
@@ -200,4 +227,4 @@ function sugClick(e) {
   }
 }
 if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', sugClick);
-if (typeof module !== 'undefined' && module.exports) module.exports = { SUG, SUG_LATER, SUG_GROUPS, sugGroups, sugGroupHtml, sugFoldedTitle, sugScoped, sugNoteHtml, sugDupHtml, sugBarHtml, sugLowerHtml, sugSaidHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { SUGKIDS, sugFill, sugLoad, SUG, SUG_LATER, SUG_GROUPS, sugGroups, sugGroupHtml, sugFoldedTitle, sugScoped, sugNoteHtml, sugDupHtml, sugBarHtml, sugLowerHtml, sugSaidHtml };

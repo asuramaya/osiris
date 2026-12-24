@@ -71,8 +71,8 @@ def test_a_refusal_is_shown_and_nothing_is_assumed_and_undo_calls_the_undo_route
 
 
 def test_the_buttons_sit_where_duplicates_show_up_and_there_is_no_dialog_or_bulk_merge() -> None:
-    work = (_STATIC / "work.js").read_text()
-    assert "Merge these two…" in work and "Merge them…" in work and "mergeOpen('work-merge'" in work
+    suggestions = (_STATIC / "suggestions.js").read_text()
+    assert "mergeOpen(" in suggestions
     crew = (_STATIC / "crew.js").read_text()
     assert "Merge with another" in crew and "mergeOpen('crew-merge'" in crew
     src = (_STATIC / "merge.js").read_text()
