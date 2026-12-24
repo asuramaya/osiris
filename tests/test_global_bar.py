@@ -160,12 +160,30 @@ async def test_what_must_always_be_seen_is_in_problems(
     assert all(len(p["words"]) < 90 for p in got["problems"])
 
 
-async def test_unread_counts_what_the_desk_counts(actions: Actions) -> None:
+async def test_unread_is_one_number_for_the_bar_and_for_mail(actions: Actions) -> None:
+    from src.orchestrator import messages
     from src.orchestrator.mailbox import OPERATOR_ADDR, send_message
 
     await send_message(actions.pool, from_agent="agent:aaaa1111", from_project="osiris",
                        to_project=OPERATOR_ADDR, body="A letter", grade="fyi")
-    assert await gb.unread_part(actions.pool) == 1
+    await send_message(actions.pool, from_agent="cron:report", from_project=None,
+                       to_project=OPERATOR_ADDR, body="A scheduled report", grade="fyi")
+    bar = await gb.unread_part(actions.pool)
+    listed = await messages.list_exchanges(actions.pool, messages.Names(), which="mine")
+    # a letter to the operator counts; an automatic report does not
+    assert bar == 1 and listed["waiting"] == 1 and await messages.unread_count(actions.pool) == 1
+
+
+def test_the_bar_says_the_newest_copy_that_counts() -> None:
+    dump = {"last_ok": "2026-12-23T20:00:00+00:00", "late": False, "detail": ""}
+    sent = {"last_ok": "2026-12-24T11:48:00+00:00", "late": False, "detail": ""}
+    got = gb.newest_copy(dump, sent, NOW)
+    assert got["last_ok"] == "2026-12-24T11:48:00+00:00" and got["late"] is False
+    old = {"last_ok": "2026-12-20T00:00:00+00:00", "late": True, "detail": "x"}
+    still = gb.newest_copy(old, {"last_ok": None, "late": True, "detail": "n"}, NOW)
+    assert still["last_ok"] == "2026-12-20T00:00:00+00:00" and still["late"] is True
+    none = {"last_ok": None, "late": True, "detail": "d"}
+    assert gb.newest_copy(none, none, NOW)["last_ok"] is None
 
 
 async def test_the_route_is_private_and_kept_ready(

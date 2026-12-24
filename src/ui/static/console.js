@@ -115,6 +115,7 @@ async function openOverlay(key) {
   if (fresh) OVERLAY.opener = document.activeElement;
   OVERLAY.key = key;
   $('overlay').hidden = false; $('overlay-title').textContent = surfaceLabel(key); host.scrollTop = 0;
+  $('page-title').textContent = surfaceLabel(key); // the top bar says what is open
   document.querySelectorAll('.lens-item').forEach(function(el) { el.classList.toggle('sel', el.dataset.surface === key); }); // the menu says where you are
   if (fresh || !host.firstChild) noteVisit(key);
   $('overlay-close').focus({ preventScroll: true });
