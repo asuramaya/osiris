@@ -4,7 +4,7 @@
  * /sessions/{job}/shells/{id}. Reading a conversation itself is in conversation.js. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homePost } = require('./home.js');
-  var { listFilter, listAgentOrder, listProjectOrder, listBarHtml, listStable, listInitials, listGone, LIST } = require('./agentlist.js');
+  var { listFilter, listAgentOrder, listProjectOrder, listBarParts, listStable, listInitials, listGone, LIST } = require('./agentlist.js');
 }
 const CREW_STATE = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped' };
 // CREW_WORK_MS: the list no longer shows open counts; /work is read only for the project names
@@ -174,6 +174,8 @@ function crewOffHtml(seats, project, ui) {
 function crewTreeHtml(sessions, seats, ui, at) {
   // the saved view is read before the first drawing, so the list never flashes unfiltered
   if (!LIST.loaded) return '';
+  // before the first answer about the agents the list says nothing: quiet placeholder rows, never "No agent is running."
+  if (sessions === null) return '<div class="crew-skel" role="status" aria-label="Reading the agents"><span></span><span></span><span></span><span></span><span></span></div>';
   CREW.ini = listInitials(sessions.filter(function(s) { return !listGone(s); }).map(function(s) { return s.name; }));
   var searching = !!(LIST.q || LIST.view.states.length || LIST.view.roles.length);
   sessions = listFilter(sessions, LIST.view, LIST.q, ui.roles);
@@ -190,9 +192,13 @@ function crewTreeHtml(sessions, seats, ui, at) {
       '<button type="button" class="crew-name" data-crew="project" data-id="' + homeText(p) + '"' + (at.project === p ? ' aria-current="true"' : '') + '><span>' + homeText(p) + '</span>' + (folded ? '<span class="crew-right">' + crewSlotOf(by[p].live, ui.live) + '</span>' : '') + '</button></div>' +
       (folded ? '' : agents.map(function(s) { return crewAgentHtml(s, ui.live, at, ui.roles); }).join('') + crewOffHtml(by[p].off, p, ui)) + '</section>';
   };
+  var bar = listBarParts(LIST.view);
   return '<button type="button" class="crew-expand" data-list="wide" aria-expanded="' + !!LIST.wide + '" aria-label="' + (LIST.wide ? 'Close the full list' : 'Open the full list') + '" title="' + (LIST.wide ? 'Close the full list' : 'Open the full list') + '"><span aria-hidden="true">' + (LIST.wide ? '\u2715' : '\u2630') + '</span></button>' +
-    '<button type="button" class="crew-name crew-everywhere" data-crew="project" data-id="*"' + (at.project === '*' ? ' aria-current="true"' : '') + '><span>Global</span>' + (ui.needs && ui.needs.count ? '<span class="crew-unread" title="What needs you, in every project">' + ui.needs.count + '</span>' : '') + '</button>' +
-    listBarHtml(LIST.view, LIST.q) + '<p class="crew-say" role="status" aria-live="polite">' + homeText(LIST.say) + '</p>' +
+    // Global's own line: its name, then the three quiet buttons, then its number
+    '<div class="crew-ghead"><button type="button" class="crew-name crew-everywhere" data-crew="project" data-id="*"' + (at.project === '*' ? ' aria-current="true"' : '') + '><span>Global</span></button>' +
+    '<span class="crew-tools">' + bar.tools + '</span>' +
+    (ui.needs && ui.needs.count ? '<button type="button" class="crew-unread crew-gcount" data-crew="project" data-id="*" title="What needs you, in every project" aria-label="' + ui.needs.count + ' need you, in every project">' + ui.needs.count + '</button>' : '') + '</div>' +
+    bar.chips + '<p class="crew-say" role="status" aria-live="polite">' + homeText(LIST.say) + '</p>' +
     (busy.map(one).join('') || '<p class="home-quiet">No agent is running.</p>') +
     (quiet.length ? '<details class="crew-more crew-quiet" data-key="quiet"' + (searching ? ' open' : '') + '><summary>' + crewCount(quiet.length, 'quiet project') + ', ' + crewCount(quiet.reduce(function(n, p) { return n + by[p].off.length; }, 0), 'agent') + '</summary>' + quiet.map(one).join('') + '</details>' : '');
 }

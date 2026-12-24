@@ -95,7 +95,9 @@ function listStable(items, key, id) {
   LIST.memo[key] = out.map(id);
   return out;
 }
-function listBarHtml(view, q) {
+// The three buttons (filter, sort, add) and the chips of what is on, separately: the buttons stand on
+// Global's own line (crew.js), the chips under it. `listBarHtml` is both in one bar.
+function listBarParts(view) {
   var chips = listChips(view).map(function(c) {
     return '<button type="button" class="crew-chip" data-list="chip" data-kind="' + c[0] + '" data-key="' + c[1] + '" title="Clear this filter" aria-label="Clear the filter ' + homeText(c[2]) + '">' + homeText(c[2]) + ' \u00D7</button>';
   }).join('');
@@ -108,10 +110,10 @@ function listBarHtml(view, q) {
     return '<button type="button" role="menuitemradio" aria-checked="' + (view.sort === p[0]) + '" class="crew-opt" data-list="sort" data-key="' + p[0] + '">' + (view.sort === p[0] ? '\u2713 ' : '') + p[1] + '</button>';
   }).join('');
   var plus = '<button type="button" role="menuitem" class="crew-opt" data-newform-open="agent">New agent</button><button type="button" role="menuitem" class="crew-opt" data-newform-open="project">New project</button>';
-  return '<div class="crew-bar">' +
-    menu('filter', 'Filter', '\u25BD', filt) + menu('sort', 'Sort', '\u2195', sort) + menu('plus', 'Add', '+', plus) + '</div>' +
-    (chips ? '<div class="crew-chips">' + chips + '</div>' : '');
+  return { tools: menu('filter', 'Filter', '\u25BD', filt) + menu('sort', 'Sort', '\u2195', sort) + menu('plus', 'Add', '+', plus),
+    chips: chips ? '<div class="crew-chips">' + chips + '</div>' : '' };
 }
+function listBarHtml(view) { var p = listBarParts(view); return '<div class="crew-bar">' + p.tools + '</div>' + p.chips; }
 function listCheck(kind, p, on) {
   return '<label class="crew-opt"><input type="checkbox" data-list="check" data-kind="' + kind + '" data-key="' + p[0] + '"' + (on.indexOf(p[0]) >= 0 ? ' checked' : '') + '> ' + p[1] + '</label>';
 }
@@ -223,4 +225,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('mouseout', function(e) { if (e.target.closest && e.target.closest('#talk-list')) settle(); });
   document.addEventListener('focusout', function(e) { if (e.target.closest && e.target.closest('#talk-list')) settle(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { listGone, listWidth, listInitials, listPlace, listStable, listFilter, listAgentOrder, listProjectOrder, listMove, listTogglePin, listBarHtml, listMatches, LIST };
+if (typeof module !== 'undefined' && module.exports) module.exports = { listBarParts, listGone, listWidth, listInitials, listPlace, listStable, listFilter, listAgentOrder, listProjectOrder, listMove, listTogglePin, listBarHtml, listMatches, LIST };

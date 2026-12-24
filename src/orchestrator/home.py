@@ -96,6 +96,7 @@ _STEPS = (
     (r"ssh|scp|rsync", "Talking to another machine"),
 )
 _WRAPPERS = {"sudo", "time", "nohup", "env", "command", "exec", "nice", "uv", "xargs", "timeout"}
+_SECRETISH = re.compile(r"[=?@:]|^\$|^['\"]")
 _FILEISH = re.compile(r"[/\\]|\.[A-Za-z0-9]{1,6}(?:\W|$)")
 
 
@@ -118,8 +119,24 @@ def _step_of(command: str) -> str:
         for pattern, label in _STEPS:
             if re.fullmatch(pattern, base) or re.fullmatch(pattern, head):
                 return label
-        break
+        return _first_words(words) or "Running a command"
     return "Running a command"
+
+
+def _first_words(words: list[str]) -> str:
+    """A command nothing above names: its first words, as a person reads them. Up to the first flag,
+    nothing with =, ?, @ or : in it (it may be a key), and a path is only its last name."""
+    out: list[str] = []
+    for w in words:
+        if w.startswith("-"):
+            break           # what follows a flag is its value, never the words of the command
+        if _SECRETISH.search(w):
+            continue
+        out.append(w.rsplit("/", 1)[-1] or w)
+        if len(out) == 3:
+            break
+    text = " ".join(out)
+    return text if len(text) <= 40 else text[:39].rstrip() + "…"
 
 
 def plain_status(detail: str) -> str:

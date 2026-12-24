@@ -389,7 +389,7 @@ function talkPaintFrame() {
   var page = list.closest('.talk'); if (page) page.classList.toggle('wide', !!LIST.wide);
   listApplyWidth();
   LIST.hold = list.matches(':hover') || list.contains(document.activeElement);
-  var html = (typeof homeitemsUnsureHtml === 'function' ? homeitemsUnsureHtml(typeof HOME_DATA !== 'undefined' ? HOME_DATA : null) : '') + crewTreeHtml(talkSessions(), typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable, CREW, at);
+  var html = (typeof homeitemsUnsureHtml === 'function' ? homeitemsUnsureHtml(typeof HOME_DATA !== 'undefined' ? HOME_DATA : null) : '') + crewTreeHtml(typeof HOME_DATA !== 'undefined' && HOME_DATA ? talkSessions() : null, typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable, CREW, at);
   if (TALK.listed !== html) {
     var open = new Set(Array.from(list.querySelectorAll('details[open]')).map(function(e) { return e.dataset.key; })), top = list.scrollTop;
     var had = list.contains(document.activeElement) && document.activeElement.dataset, key = had && [had.crew, had.of, had.id, had.job].join('/');
@@ -594,7 +594,13 @@ async function talkRender(turn) {
     TALK.follow = body.scrollHeight - body.scrollTop - body.clientHeight < 60;
     talkEl('talk-latest').hidden = TALK.follow;
   });
-  if (typeof HOME_DATA !== 'undefined' && !HOME_DATA) { var wait = '<p class="home-quiet" role="status">Loading…</p>'; talkEl('talk-list').innerHTML = wait; body.innerHTML = wait; try { await homeLoad(); } catch (e) { /* the list stays empty until the next read */ } }
+  var homeReady = null;
+  if (typeof HOME_DATA !== 'undefined' && !HOME_DATA) { var wait = '<p class="home-quiet" role="status">Loading…</p>'; talkEl('talk-list').innerHTML = wait; body.innerHTML = wait; 
+    // Home's read is NOT waited for: the list draws when it arrives, and the conversation, the details and
+    // the list's own reads start at once. Only the choices that need the session list wait for it, below.
+    homeReady = homeLoad().catch(function() { /* the list stays empty until the next read */ });
+    homeReady.then(function() { if (turn === PANEL_TURN) { TALK.listed = null; talkPaintFrame(); } });
+  }
   if (turn !== PANEL_TURN) return;
   crewTick();
   var addr = talkAddress();
@@ -602,6 +608,7 @@ async function talkRender(turn) {
   if (TALK.project) { talkOpenProject(TALK.project, CREW.who); return; }
   if (TALK.job && TALK.sub) { talkOpen(TALK.job, false, TALK.sub); return; }
   var job = TALK.job; if (!job) try { job = sessionStorage.getItem(TALK_KEY); } catch (e) { /* none kept */ }
+  if (!job && homeReady) { await homeReady; if (turn !== PANEL_TURN) return; } // picking the latest needs the session list
   // nothing picked yet: a phone opens on the list; a wider screen on the most recently active session
   if (!job && window.matchMedia && matchMedia('(max-width: 720px)').matches) { talkPicking(true); talkPaintFrame(); body.innerHTML = '<p class="home-quiet">Pick a session to read it and talk to it.</p>'; return; }
   if (!job) job = talkLatest(typeof HOME_DATA !== 'undefined' && HOME_DATA ? HOME_DATA.sessions : []);
