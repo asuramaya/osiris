@@ -64,6 +64,7 @@ function renderNav() {
 }
 if (typeof document !== 'undefined' && document.getElementById('nav-items')) renderNav();
 function firstSurface() {
+  if (new URLSearchParams(location.search).get('open')) return 'conversations'; // an address that names what is open
   var last = null;
   try { last = sessionStorage.getItem('osiris.surface'); } catch (e) { /* private window */ }
   if (SURFACES.some(function(s) { return s.key === last; })) return last;

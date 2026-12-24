@@ -80,5 +80,5 @@ def test_only_a_claude_address_becomes_the_outside_link() -> None:
     def head(url: str) -> str:
         return str(_js(f"t.talkHeadHtml({json.dumps({'name': 'Ada', 'url': url})})"))
 
-    assert "Open in claude.ai" in head("https://claude.ai/code/session_1")
+    assert "Open on the web" in head("https://claude.ai/code/session_1")
     assert "href" not in head("javascript:alert(1)") + head("https://claude.ai.example.org/")
