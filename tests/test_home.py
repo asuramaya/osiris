@@ -303,3 +303,14 @@ def test_agents_not_running_fold_under_the_running_ones_with_one_usage_note_and_
     down = str(_js(f"h.homeHtml({json.dumps({**d, 'startable': None})}, Date.now(), {{drafts:{{}},busy:{{}},said:{{}}}})"))
     assert "could not be listed" in down
     assert "startable" not in str(_js(f"h.homeHtml({json.dumps({k: v for k, v in d.items() if k != 'startable'})}, Date.now(), {{drafts:{{}},busy:{{}},said:{{}}}})"))
+
+
+def test_every_page_in_the_menu_can_be_noted_as_visited() -> None:
+    import re
+    from typing import get_args
+
+    from src.api.app import VisitBody
+
+    js = (Path(__file__).parent.parent / "src" / "ui" / "static" / "console.js").read_text()
+    menu = re.findall(r"\{ key: '(\w+)'", js.split("var SURFACES = [", 1)[1].split("];", 1)[0])
+    assert menu and set(menu) == set(get_args(VisitBody.model_fields["page"].annotation))

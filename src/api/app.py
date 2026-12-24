@@ -3451,7 +3451,8 @@ class ActBody(BaseModel):
 
 
 class VisitBody(BaseModel):
-    page: Literal["home", "browse", "mailbox", "conversations", "settings"]
+    # the pages in SURFACES (console.js); tests/test_home.py holds the two together
+    page: Literal["home", "work", "conversations", "messages", "browse", "backups", "settings"]
 
 
 class ConsoleBody(BaseModel):

@@ -454,6 +454,7 @@ button, select, input, textarea {
   margin: 0 2px;
   flex-shrink: 0;
 }
+body:has(#main.on-home) .bar-divider { visibility: hidden; } /* nothing follows it on these pages */
 
 .nav-btn {
   background: transparent;
@@ -1131,7 +1132,7 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-bottom: 8px;
+  margin: 8px 0;
 }
 .lens-item {
   display: flex;
