@@ -104,7 +104,8 @@ def test_load_compositions_is_never_room_scoped() -> None:
     assert "const ROOM" not in _JS
     assert "await fetch('/compositions').then(r => r.json());" in _JS
     assert "function switchRoom(" not in _JS
-    assert "loadCompositions()" in _JS.split("Osiris.loadSchema().then", 1)[1][:300]
+    # read once, when the map or the search first needs them, no longer at the start of the page
+    assert "COMP_DATA || (COMP_DATA = loadCompositions())" in _JS
 
 
 # ROOM RETIREMENT: room-based scoping had died and become obsolete, so it was removed too. The

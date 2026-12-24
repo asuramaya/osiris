@@ -123,11 +123,17 @@ async def read_needs(
     # what the operator put off leaves the list and every count; it returns by itself
     from src.orchestrator import decide, later
 
-    joined, put_off = later.apply(
-        joined, await later.read_state(pool) if pool is not None else {}, datetime.now(UTC))
+    state = await later.read_state(pool) if pool is not None else {}
+    now = datetime.now(UTC)
+    joined, put_off = later.apply(joined, state, now)
     for e in joined:                      # the page offers You decide only where it may
         why = decide.refusal(e)
         e["decide"] = {"ok": why is None, "why": why}
+    folded_rows = await _suggestion_rows(pool, state, now, put_off) if pool is not None else []
+    for e in folded_rows:                 # one row each, last, so they never drown the questions
+        e["decide"] = {"ok": False, "why": "These are the miner's and the matcher's, not an "
+                                           "agent's question."}
+        joined.append(e)
     sources = Counter(e["source"] for e in joined)
     flags = Counter(str(e["session"]) for e in joined
                     if e.get("session") and not e.get("default_owner"))
@@ -136,6 +142,7 @@ async def read_needs(
                "failures and seats": sources["failure"] + sources["seat"],
                "open threads waiting on you": sources["thread"] - default,
                "open threads yours by default": default,
+               "notes to file": sources["notes"], "possible duplicates": sources["duplicates"],
                "joined as duplicates": duplicates}
     return {"items": joined, "count": len(joined), "needs_you": needs_count({"made_of": made_of}),
             "made_of": made_of,
@@ -144,13 +151,50 @@ async def read_needs(
 
 
 
+async def _suggestion_rows(
+    pool: asyncpg.Pool, state: dict[str, dict[str, Any]], now: datetime,
+    put_off: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """The two folded rows (notes to file, possible duplicates), each only when something is
+    left to judge. A child put off leaves its row and is listed with the others put off. A
+    failure to read either leaves its row out, never the whole list."""
+    import logging
+
+    from src.orchestrator import later, suggestions
+
+    rows: list[dict[str, Any]] = []
+    for kind, read in ((suggestions.NOTE, suggestions.read_notes),
+                       (suggestions.DUPLICATE, suggestions.read_duplicates)):
+        try:
+            kids = await read(pool)
+        except Exception:  # noqa: BLE001 - one kind unreadable must not empty Needs you
+            logging.getLogger("osiris.needs").exception("suggestions could not be read: %s", kind)
+            continue
+        shown, off = later.apply(kids, state, now, handed_requests=False)
+        put_off.extend(off)
+        row = suggestions.folded(kind, shown)
+        if row is not None:
+            rows.append(row)
+    return rows
+
+
+def flat(out: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every entry a person can act on by its key, the children of a folded row included."""
+    items: list[dict[str, Any]] = []
+    for e in out["items"]:
+        items.append(e)
+        items.extend(e.get("children") or [])
+    return items
+
+
 def needs_count(out: dict[str, Any]) -> int:
     """The one figure every place shows for "needs you": the live prompts, the failures and seat
     problems, and the open threads that say they are waiting on the operator. Threads that are the
     operator's only by default are not counted (they sit behind a fold)."""
     made = out["made_of"]
     return int(made["live prompts"] + made["failures and seats"]
-               + made["open threads waiting on you"])
+               + made["open threads waiting on you"]
+               + made.get("notes to file", 0) + made.get("possible duplicates", 0))
 
 
 async def item_text(pool: asyncpg.Pool, source: str, ident: str) -> dict[str, Any]:

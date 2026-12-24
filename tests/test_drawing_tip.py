@@ -96,9 +96,9 @@ def test_a_high_degree_targets_incoming_edge_is_excluded_from_lines_folded_into_
     assert "if (lm && e.target === lm.id) {" in edge_body
     assert "if (!highDegreeBadgesHiddenByLens) return false;" in edge_body
     badge_body = _SPACE_JS.split("function buildHighDegreeBadges()", 1)[1][:900]
-    # the badge says it in words ("asuramaya wrote 11,048"), never the raw edge name
+    # the badge says it in words ("11,048 commits by asuramaya", spacewords.js), not the edge name
     badge_body = _SPACE_JS.split("function buildHighDegreeBadges()", 1)[1][:1500]
-    assert "`${who} wrote ${n}`" in badge_body
+    assert "hubCaption(t, who, lm.count)" in badge_body
 
 
 # --- item 4: project labels earn a slot in the SAME shared budget as object labels ----------

@@ -3196,3 +3196,17 @@ button.dg-name:hover { color: var(--text-strong); }
 .det > * { max-width: 900px; margin-left: auto; margin-right: auto; }
 .det > .dg, .det > .home-quiet { box-sizing: border-box; width: 100%; }
 .talk-scroll table { display: table; }
+
+/* Needs you: the folded rows of filing suggestions and possible duplicates (suggestions.js) */
+.sug-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.sug-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.sug-main { flex: 1; min-width: 0; }
+.sug-say { margin: 0 0 2px; overflow-wrap: anywhere; }
+.sug-acts { display: flex; flex-wrap: wrap; gap: 6px; flex: 0 0 auto; }
+.sug-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+.sug-pair { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+.sug-card { display: grid; gap: 2px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; min-width: 0; max-width: 100%; }
+.sug-kind { color: var(--muted); font-size: 12px; }
+.sug-name { overflow-wrap: anywhere; }
+.sug-vs { align-self: center; color: var(--muted); }
+@media (max-width: 600px) { .sug-row { flex-direction: column; } }
