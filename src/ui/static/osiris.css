@@ -3226,3 +3226,9 @@ button.dg-name:hover { color: var(--text-strong); }
   .global-search-container.expanded .omni-foot { display: none; }
 }
 .set-row.set-flash { outline: 2px solid var(--border-focus); outline-offset: 2px; border-radius: 6px; background: var(--chip); transition: background .4s; }
+
+.sug-group { margin: 8px 0; }
+.sug-gh { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; cursor: pointer; }
+.sug-gh[aria-expanded="true"] { border-color: var(--border-focus); }
+.sug-line { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.sug-check { margin: 4px 0; padding: 6px 8px; border-left: 3px solid var(--border-focus); }
