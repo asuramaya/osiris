@@ -2864,3 +2864,79 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .crew-merge > summary { color: var(--blue); font-size: 13px; cursor: pointer; }
 .crew-merge select { font: inherit; font-size: 13px; max-width: 100%; color: var(--text); background: var(--panel2); border: 1px solid var(--border2); border-radius: 6px; padding: 4px 8px; }
 @media (max-width: 720px) { .merge-pair { grid-template-columns: 1fr; } .merge-acts .home-act, .merge .home-act { min-height: 40px; } }
+
+/* ---- Conversations: the header, the context bar, and the details beside or instead of the chat ---- */
+.talk-split { position: relative; flex: 1; min-height: 0; display: flex; }
+.talk-chat { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.det-side { position: relative; flex: none; width: var(--det-w, 420px); display: flex; min-height: 0; border-left: 1px solid var(--border); background: var(--bg); }
+.det-hostbox { flex: 1; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.det-grip { flex: none; width: 6px; margin-left: -3px; cursor: col-resize; z-index: 2; }
+.det-grip:hover, .det-grip:focus-visible { background: var(--border-focus); outline: none; }
+.talk-main.det-shut .det-side { display: none; }
+.talk-main.det-wide .talk-chat { display: none; }
+.talk-main.det-wide .det-side { flex: 1; width: auto; border-left: 0; }
+.talk-main.det-wide .det-grip { display: none; }
+.talk-main.det-over .det-side { position: absolute; right: 0; top: 0; bottom: 0; z-index: 5; box-shadow: -12px 0 28px rgb(var(--shadow-rgb) / calc(0.5 * var(--shadow-k))); }
+.det-name { margin: 0; font-size: 16px; color: var(--text-strong); display: flex; align-items: center; gap: 6px; }
+.det-model { color: var(--muted); font-size: 13px; }
+.det-more { position: relative; }
+.det-more > summary { list-style: none; cursor: pointer; display: inline-block; }
+.det-more > summary::-webkit-details-marker { display: none; }
+.det-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 190px; padding: 4px; background: var(--panel); border: 1px solid var(--border2); border-radius: 8px; box-shadow: 0 12px 28px rgb(var(--shadow-rgb) / calc(0.5 * var(--shadow-k))); display: flex; flex-direction: column; }
+.det-menu-item { display: block; width: 100%; text-align: left; font: inherit; font-size: 13px; color: var(--text); background: none; border: 0; border-radius: 5px; padding: 7px 10px; cursor: pointer; text-decoration: none; }
+.det-menu-item:hover, .det-menu-item:focus-visible { background: var(--panel2); outline: none; }
+.det-menu-item.danger { color: var(--danger-text); margin-top: 4px; border-top: 1px solid var(--border); border-radius: 0 0 5px 5px; }
+.det-ctx { position: relative; height: 10px; background: var(--panel2); flex: none; }
+.det-ctx[hidden] { display: none; }
+.det-ctx::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: var(--ctx, 0); background: var(--green); transition: width .3s; }
+.det-ctx[data-level="amber"]::before { background: var(--amber); }
+.det-ctx[data-level="red"]::before { background: var(--danger-text); }
+.det-ctx-label { position: absolute; left: 6px; top: 0; font-size: 9px; line-height: 10px; font-weight: 700; color: var(--text-strong); mix-blend-mode: normal; text-shadow: 0 0 2px var(--bg); }
+.det-tabs { display: none; }
+.det { display: flex; flex-direction: column; min-height: 0; flex: 1; padding: 10px 12px; gap: 8px; }
+.det-filters { display: flex; flex-wrap: wrap; gap: 4px; }
+.det-filter, .det-pile { font: inherit; font-size: 13px; color: var(--text); background: none; border: 1px solid var(--border2); border-radius: 14px; padding: 3px 10px; cursor: pointer; min-height: 28px; }
+.det-filter.on, .det-pile.on { background: var(--chip); border-color: var(--border-focus); color: var(--text-strong); font-weight: 600; }
+.det-n { color: var(--muted); font-weight: 500; }
+.det-piles { display: flex; flex-wrap: wrap; gap: 4px; }
+.det-pile { font-size: 12px; padding: 2px 8px; min-height: 24px; }
+.det-filed { font-size: 12.5px; color: var(--muted); }
+.det-bar { display: flex; gap: 8px; align-items: center; }
+.det-find { flex: 1; min-width: 0; }
+.det-find input { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; color: var(--text); background: var(--panel2); border: 1px solid var(--border2); border-radius: 6px; padding: 5px 8px; min-height: 30px; }
+.det-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.det-tickbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+.det-list { list-style: none; margin: 0; padding: 0; flex: none; overflow: hidden; border-top: 1px solid var(--border); }
+.det-row { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--border); }
+.det-row.on { background: var(--chip); }
+.det-tick, .det-tick-gap { flex: none; width: 16px; height: 16px; margin: 0 0 0 4px; }
+.det-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; text-align: left; font: inherit; font-size: 13px; color: var(--text); background: none; border: 0; padding: 8px 4px; cursor: pointer; min-height: 38px; box-sizing: border-box; }
+.det-open:focus-visible, .det-filter:focus-visible, .det-pile:focus-visible, .det-tick:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.det-mark { flex: none; width: 16px; text-align: center; color: var(--amber); }
+.det-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-strong); }
+.det-who, .det-ago { flex: none; color: var(--muted); font-size: 12px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.det-pages { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.det-pages span { flex: 1; }
+.det-lower { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--border); padding-top: 8px; overflow-wrap: anywhere; }
+.det-h { margin: 0 0 2px; font-size: 14px; color: var(--text-strong); }
+.det-meta { color: var(--muted); font-size: 12.5px; margin-bottom: 6px; }
+.det-text { white-space: pre-wrap; font-size: 13px; max-height: 30vh; overflow-y: auto; margin-bottom: 8px; }
+.det-out { font-size: 12.5px; max-height: 40vh; overflow: auto; white-space: pre-wrap; background: var(--panel2); border-radius: 6px; padding: 8px 10px; }
+.det-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.det-form { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+.det-form label, .det-give { font-size: 13px; color: var(--muted); }
+.det-give input { font: inherit; font-size: 13px; color: var(--text); background: var(--panel2); border: 1px solid var(--border2); border-radius: 6px; padding: 4px 8px; }
+@media (max-width: 720px) {
+  .det-tabs { display: flex; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+  .talk-main.det-wide .det-tabs { display: none; }
+  .det-tabs button { flex: 1; font: inherit; font-size: 14px; color: var(--text); background: none; border: 1px solid var(--border2); border-radius: 8px; padding: 6px; min-height: 40px; }
+  .det-tabs button.on { background: var(--chip); border-color: var(--border-focus); font-weight: 600; }
+  .talk-main:not(.det-wide):not(.det-shut) .talk-chat { display: none; }
+  .talk-main .det-side { width: auto; flex: 1; position: static; box-shadow: none; border-left: 0; }
+  .det-grip { display: none; }
+  .det-title { white-space: normal; }
+  .det-who { display: none; }
+}
+.talk-split, .det-side, .det-hostbox, .det, .det-list, .det-row, .det-bar, .det-lower { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.talk-main { overflow: hidden; }
+.det-title { max-width: 100%; }
