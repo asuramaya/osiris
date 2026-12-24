@@ -175,6 +175,8 @@ WORDS: dict[str, Words] = {
         empty="The usual folder", seldom=True),
     "backup.offload_targets": Words("storage", "Places backups are copied to", "Drives and "
         "servers.", hidden=True),
+    "console.list": Words("storage", "The agent list", "Pins, order, filter and sort of the agent "
+        "list on Conversations.", hidden=True),
     "backup.offbox_repositories": Words("storage", "Older list of backup places",
         "Replaced by the list on the Backups page.", hidden=True),
     "backup.timer_schedule.osiris-backup.timer": _backup_time("Daily database backup"),

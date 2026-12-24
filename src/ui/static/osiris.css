@@ -2861,3 +2861,22 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .crew-unread { padding: 0 6px; border-radius: 8px; background: var(--blue); color: var(--panel); font-weight: 600; }
 .crew-count { padding: 0 6px; border: 1px solid var(--border2); border-radius: 8px; color: var(--muted); cursor: pointer; }
 .crew-worker { margin-left: 14px; }
+.crew-agent { position: relative; display: flex; flex-wrap: wrap; align-items: center; }
+.crew-agent .crew-row { flex: 1; min-width: 0; }
+.crew-more-btn { flex: none; width: 28px; height: 28px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 16px; cursor: pointer; opacity: 0; }
+.crew-agent:hover .crew-more-btn, .crew-more-btn:focus-visible, .crew-more-btn[aria-expanded=true] { opacity: 1; }
+.crew-menu { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px 8px 26px; }
+.crew-bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 4px; align-items: center; padding: 6px 4px; background: var(--panel); }
+.crew-find { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 5px 8px; color: var(--text); background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; }
+.crew-pop { position: relative; }
+.crew-pop > summary { list-style: none; display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; color: var(--muted); }
+.crew-pop > summary::-webkit-details-marker { display: none; }
+.crew-popbody { position: absolute; right: 0; top: 34px; z-index: 5; min-width: 180px; padding: 6px; background: var(--panel); border: 1px solid var(--border2); border-radius: 8px; display: flex; flex-direction: column; }
+.crew-poph { margin: 6px 6px 2px; font-size: 11px; text-transform: uppercase; color: var(--muted); }
+.crew-opt { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.crew-opt:hover, .crew-opt:focus-visible { background: var(--panel2); }
+.crew-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 4px 6px; }
+.crew-chip { padding: 2px 8px; border: 1px solid var(--border2); border-radius: 10px; background: var(--chip); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+@media (max-width: 640px) { .crew-more-btn { opacity: 1; width: 40px; height: 40px; } .crew-opt { min-height: 40px; } }
+.crew-flag { color: var(--amber); font-size: 12px; }
+.crew-global .crew-unread, .crew-everywhere .crew-unread { margin-left: auto; }

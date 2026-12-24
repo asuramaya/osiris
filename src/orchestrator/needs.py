@@ -97,14 +97,18 @@ async def read_needs(
     joined = join(entries)
     joined.sort(key=lambda e: str(e.get("since") or ""), reverse=True)
     sources = Counter(e["source"] for e in joined)
+    flags = Counter(str(e["session"]) for e in joined
+                    if e.get("session") and not e.get("default_owner"))
     default = sum(1 for e in joined if e.get("default_owner"))
-    return {"items": joined, "count": len(joined),
-            "made_of": {"live prompts": sources["session"] + sources["request"],
-                        "failures and seats": sources["failure"] + sources["seat"],
-                        "open threads waiting on you": sources["thread"] - default,
-                        "open threads yours by default": default,
-                        "joined as duplicates": len(entries) - len(joined)},
-            "older_requests": got_home.get("older_requests", 0)}
+    made_of = {"live prompts": sources["session"] + sources["request"],
+               "failures and seats": sources["failure"] + sources["seat"],
+               "open threads waiting on you": sources["thread"] - default,
+               "open threads yours by default": default,
+               "joined as duplicates": len(entries) - len(joined)}
+    return {"items": joined, "count": len(joined), "needs_you": needs_count({"made_of": made_of}),
+            "made_of": made_of,
+            "older_requests": got_home.get("older_requests", 0), "flags": dict(flags)}
+
 
 
 def needs_count(out: dict[str, Any]) -> int:
