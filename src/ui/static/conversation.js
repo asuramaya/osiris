@@ -21,13 +21,63 @@ function talkMarkdown(text, lib) {
   if (!talkMarkdown.reader) {
     var r = new lib.Renderer();
     r.html = function(html) { return homeText(html); };
-    r.image = function(href, title, alt) { return homeText(alt || 'picture'); };
+    // a picture on this machine (an agent's file) is drawn small and opens large; one on the web is only
+    // its description, because loading it would call out
+    r.image = function(href, title, alt) {
+      var p = talkLocalPath(href); if (!p || !talkFilesHere()) return homeText(alt || 'picture');
+      var u = talkRawUrl(p.path);
+      return '<button type="button" class="talk-img" data-talk-img="' + homeText(u) + '" aria-label="' + homeText('Enlarge: ' + (alt || 'picture')) + '"><img src="' + homeText(u) + '" alt="' + homeText(alt || 'picture') + '" loading="lazy"></button>';
+    };
     r.link = function(href, title, words) {
       return /^https?:\/\//i.test(href || '') ? '<a href="' + homeText(href) + '" target="_blank" rel="noopener noreferrer">' + words + '</a>' : words;
     };
     talkMarkdown.reader = new lib.Marked({ renderer: r, gfm: true, breaks: true });
   }
-  return talkMarkdown.reader.parse(String(text || ''));
+  var html = talkMarkdown.reader.parse(String(text || ''));
+  return talkFilesHere() ? talkLinkPaths(html) : html;
+}
+// ── Paths and pictures ──────────────────────────────────────────────────────
+// A path an agent names is a link that opens the file in the details, in place of the list. Only what
+// plainly is a path is linked: it starts at the home or a known folder, or it ends in a file extension.
+const TALK_ROOTS = /^(home|tmp|usr|etc|var|opt|mnt|srv|root|Users|data)$/;
+const TALK_PATH = /(^|[\s(\[{"'`>])((?:~\/|\.{1,2}\/|\/)?[\w.@+-]+(?:\/[\w.@+-]+)+\/?)(?::(\d+)(?::\d+)?)?(?=$|[\s)\]}"'`,;:!?<]|\.(?:\s|$|<))/g;
+function talkLocalPath(href) {
+  href = String(href || ''); if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.indexOf('//') === 0) return null;
+  var m = /^(.*?)(?::(\d+))?$/.exec(href.replace(/^file:\/\//, '')); return { path: m[1], line: m[2] ? Number(m[2]) : 0 };
+}
+function talkIsPath(p) {
+  if (/\d+\/\d+$/.test(p) && !/[a-z]/i.test(p)) return false;                       // 3/4, 12/24
+  if (p.indexOf('~/') === 0 || /^\.{1,2}\//.test(p)) return true;
+  if (p.charAt(0) === '/') return TALK_ROOTS.test(p.split('/')[1] || '');                // a route is not a file
+  return /\.[A-Za-z][A-Za-z0-9]{0,7}\/?$/.test(p) && !/^\d/.test(p);                   // ends in an extension
+}
+function talkLinkPaths(html) {
+  var skip = 0;
+  return String(html).split(/(<[^>]*>)/).map(function(part) {
+    if (part.charAt(0) === '<') {
+      var t = /^<(\/?)(a|pre|button)\b/i.exec(part); if (t) skip += t[1] ? -1 : 1; if (skip < 0) skip = 0;
+      return part;
+    }
+    if (skip) return part;
+    return part.replace(TALK_PATH, function(all, lead, path, line) {
+      if (!talkIsPath(path)) return all;
+      return lead + '<a href="#" class="talk-path" data-talk-path="' + path + '"' + (line ? ' data-line="' + line + '"' : '') + '>' + path + (line ? ':' + line : '') + '</a>';
+    });
+  }).join('');
+}
+function talkFilesHere() { return typeof TALK !== 'undefined' && !!TALK.job && typeof detOpenFile === 'function' && typeof document !== 'undefined' && !!document.getElementById('det-host'); }
+function talkRawUrl(path) { return '/sessions/' + encodeURIComponent((typeof TALK !== 'undefined' && TALK.job) || '') + '/file?raw=1&path=' + encodeURIComponent(path); }
+// a picture opened large, in the page; Escape or a click closes it and focus goes back
+function talkLightbox(url, alt, from) {
+  talkLightboxClose();
+  var box = document.createElement('div'); box.id = 'talk-lightbox'; box.className = 'talk-lightbox'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', alt || 'Picture');
+  box.innerHTML = '<button type="button" class="home-act talk-lightbox-x" data-talk-lightbox-close>Close</button><img src="' + homeText(url) + '" alt="' + homeText(alt || 'picture') + '">';
+  box.addEventListener('click', function(e) { if (e.target.tagName !== 'IMG') talkLightboxClose(); });
+  talkLightbox.from = from || null; document.body.appendChild(box); box.querySelector('button').focus();
+}
+function talkLightboxClose() {
+  var box = typeof document !== 'undefined' && document.getElementById('talk-lightbox'); if (!box) return false;
+  box.remove(); if (talkLightbox.from && document.contains(talkLightbox.from)) talkLightbox.from.focus(); talkLightbox.from = null; return true;
 }
 
 // Steps an agent took one after another are one quiet line that opens; words are what you read.
@@ -45,7 +95,7 @@ function talkGroups(items) {
 // ── The calmer chat ─────────────────────────────────────────────────────────
 // The server says what each item is (kind). Everything between two real messages is one quiet line;
 // what the operator wrote, the answer, a question to the operator and a failure are never folded.
-const TALK_SAYS = { operator: 1, answer: 1, question: 1, failure: 1 };
+const TALK_SAYS = { operator: 1, peer: 1, answer: 1, question: 1, failure: 1 };
 function talkClock(iso) {
   var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
@@ -71,7 +121,8 @@ function talkFacts(items) {
 }
 function talkStretchLine(f, live, last) {
   var bits = [];
-  if (live) bits.push('<span class="talk-live-dot" aria-hidden="true"></span>Now: ' + homeText(((last && last.tool) || {}).name || 'working') + (last && last.tool && last.tool.summary ? ' ' + homeText(last.tool.summary) : ''));
+  if (live) bits.push('<span class="talk-live-dot" aria-hidden="true"></span>Now: ' + (function() { var t = (last && last.tool) || {}; // a command is its own words; the others say what they touch
+      return t.name === 'Command' && t.summary ? homeText(t.summary) : homeText(t.name || 'working') + (t.summary ? ' ' + homeText(t.summary) : ''); })());
   else if (f.from && f.to && f.from !== f.to) bits.push('Worked ' + talkSpan(f.from, f.to));
   else bits.push('Worked');
   if (f.steps) bits.push(f.steps + (f.steps === 1 ? ' step' : ' steps'));
@@ -107,16 +158,16 @@ function talkStretchHtml(g, now) {
   return '<details class="talk-stretch' + (g.live ? ' live' : '') + '" data-key="t' + homeText(g.id) + '"><summary>' + line + '</summary>' + g.items.map(talkPartHtml).join('') + '</details>' + notes;
 }
 function talkSayHtml(g, name, now, you) {
-  var it = g.items[0], mine = it.kind === 'operator';
+  var it = g.items[0], mine = it.kind === 'operator', peer = it.kind === 'peer';
   var when = '<span class="talk-when" title="' + homeText(new Date(it.at).toLocaleString()) + '">' + homeText(talkClock(it.at)) + ' · ' + homeText(homeAgo(it.at, now)) + '</span>';
   var tag = it.kind === 'question' ? ' question' : it.kind === 'failure' ? ' failure' : '';
-  var head = mine ? homeText(you || 'You') : it.kind === 'question' ? 'Question for you from ' + homeText(name) : it.kind === 'failure' ? 'It stopped' : homeText(name);
+  var head = mine ? homeText(you || 'You') : peer ? homeText(it.from || 'An agent') + ' <span class="talk-agentmark" title="An agent, not you" aria-label="an agent">◆</span>' : it.kind === 'question' ? 'Question for you from ' + homeText(name) : it.kind === 'failure' ? 'It stopped' : homeText(name);
   if (it.kind === 'question') {
     var t = it.tool || {};
     return '<article class="talk-turn agent' + tag + '"><header>' + head + ' ' + when + '</header><div class="talk-plain">' + homeText(t.summary || t.detail || '') + '</div></article>';
   }
-  return '<article class="talk-turn ' + (mine ? 'you' : 'agent') + tag + '"' + (it.kind === 'failure' ? ' role="alert"' : '') + '><header>' + head + ' ' + when + '</header>' +
-    (mine ? '<div class="talk-plain">' + homeText(it.text) + '</div>' : talkMarkdown(it.text)) + '</article>';
+  return '<article class="talk-turn ' + (mine ? 'you' : peer ? 'agent peer' : 'agent') + tag + '"' + (it.kind === 'failure' ? ' role="alert"' : '') + '><header>' + head + ' ' + when + '</header>' +
+    (mine || peer ? '<div class="talk-plain">' + homeText(it.text) + '</div>' : talkMarkdown(it.text)) + '</article>';
 }
 // Where the operator last looked: a thin line, and the chat opens there.
 function talkNewLine(items, looked) {
@@ -164,7 +215,7 @@ function talkMerge(items, fresh) {
   // A text that was the last word of the turn so far stops being the answer when a step follows it.
   var step = false;
   for (var n = out.length - 1; n >= 0; n--) {
-    if (out[n].kind === 'operator') break;
+    if (out[n].kind === 'operator' || out[n].kind === 'peer') break;
     if (out[n].kind === 'step' || out[n].kind === 'question') step = true;
     else if (step && out[n].kind === 'answer') out[n] = Object.assign({}, out[n], { kind: 'note' });
   }
@@ -190,7 +241,7 @@ function talkHeadHtml(a, line, now, ui) {
   return '<button type="button" class="home-act talk-all" data-talk="list">All agents</button><h2 class="det-name">' + (a.state ? '<span class="home-dot ' + a.state + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name) + '</h2>' +
     '<span class="talk-when det-role">' + (a.project && !wide ? '<button type="button" class="crew-link" data-crew="project" data-id="' + homeText(a.project) + '" title="Open the project">' + homeText(a.project) + '</button>' : '') + '</span><span class="talk-space"></span>' +
     (line && line.generation && line.generation.number && !wide && typeof lineageNumber === 'function' ? '<span class="det-model" title="' + homeText(lineageNumber(line.generation)) + '">Generation ' + line.generation.number + '</span>' : '') +
-    (line && line.model && !wide ? '<span class="det-model">' + homeText(crewModel(line.model)) + (line.context != null ? ', <span class="det-pct ' + (line.context >= 70 ? 'red' : line.context >= 50 ? 'amber' : 'green') + '" title="How much of its memory this conversation fills">' + line.context + '%</span>' : '') + '</span>' : '') +
+    (line && line.model && !wide ? '<span class="det-model">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model)) : homeText(crewModel(line.model))) + (line.context != null ? ', <span class="det-pct ' + (line.context >= 70 ? 'red' : line.context >= 50 ? 'amber' : 'green') + '" title="How much of its memory this conversation fills">' + line.context + '%</span>' : '') + '</span>' : '') +
     (wide ? '' : '<button type="button" class="home-act" data-det-toggle aria-expanded="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side">Details</button>') + menu + asking;
 }
 function talkBoxHtml(a, talk) {
@@ -283,7 +334,7 @@ function talkApplyAddress(a) {
         else if (o.indexOf('project:') === 0) talkOpenProject(o.slice(8), false);
         else if (o.indexOf('who:') === 0) talkOpenProject(o.slice(4), true);
         else if (o.indexOf('agent:') === 0) talkOpen(o.slice(6), false);
-      } else if (a.f) { DET.filter = detGroupOf(a.f); DET.sel = a.i || null; detPaint(true); if (a.i) detOpenRow(a.i); }
+      } else { DET.filter = detGroupOf(a.f); DET.sel = a.i || null; DET.file = null; detPaint(true); if (a.i) detOpenRow(a.i); }
       if (o.indexOf('agent:') === 0) { DET.userOpen = a.v === 'details'; detLayout(); }
     }
   } finally { ADDR.busy = false; ADDR.last = location.search; }
@@ -400,7 +451,7 @@ async function talkOpen(job, focus, sub) {
 // With `who`, an agent's own open work in every project.
 function talkOpenProject(name, who) {
   talkClose();
-  Object.assign(TALK, { job: null, sub: null, project: name, about: { name: who ? 'Open work of ' + name : name === '*' ? 'Needs you, everywhere' : name, project: '' }, items: [], older: null, pending: null, busy: '', said: null, follow: false });
+  Object.assign(TALK, { job: null, sub: null, project: name, about: { name: who ? 'Open work of ' + name : name === '*' ? 'Global' : name, project: '' }, items: [], older: null, pending: null, busy: '', said: null, follow: false });
   CREW.work = null; CREW.undo = null; CREW.who = !!who;
   detScope(name === '*' ? 'global' : who ? 'agent' : 'project', name === '*' ? null : name, name === '*' ? 'Everything' : name);
   var body = talkEl('talk-body'); if (body) { body.innerHTML = ''; body.scrollTop = 0; }
@@ -454,6 +505,9 @@ async function talkSend() {
 }
 
 function talkClick(e) {
+  if (e.target.closest && e.target.closest('#talk-lightbox')) return;
+  var pth = e.target.closest && e.target.closest('[data-talk-path]'); if (pth) { e.preventDefault(); detOpenFile(pth.dataset.talkPath, Number(pth.dataset.line) || 0); return; }
+  var img = e.target.closest && e.target.closest('[data-talk-img]'); if (img) { talkLightbox(img.dataset.talkImg, (img.querySelector('img') || {}).alt, img); return; }
   if (!e.target.closest || !e.target.closest('.talk')) return;
   var tab = e.target.closest('[data-det-tab]'); if (tab) { DET.userOpen = tab.dataset.detTab === 'details'; detLayout(); talkAddressPush(); return; }
   if (e.target.closest('[data-det-toggle]')) { DET.userOpen = !DET.shown; try { sessionStorage.setItem(DET_OPEN_KEY, DET.userOpen ? 'yes' : 'no'); } catch (x) { /* private window */ } detLayout(); talkAddressPush(); return; }
@@ -552,9 +606,10 @@ if (typeof document !== 'undefined') {
     talkApplyAddress(a);
   });
   document.addEventListener('click', talkClick);
+  document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && talkLightboxClose()) { e.preventDefault(); e.stopPropagation(); } }, true);
   document.addEventListener('submit', function(e) { if (e.target.matches('.crew .talk-form')) { e.preventDefault(); talkSend(); } });
   document.addEventListener('input', function(e) { if (e.target.id === 'talk-text' && TALK.about) TALK.drafts[TALK.about.id] = e.target.value; });
   document.addEventListener('keydown', function(e) { if (e.target.id === 'talk-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); talkSend(); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath };
