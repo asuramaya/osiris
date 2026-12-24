@@ -147,6 +147,7 @@ function talkStretchLine(f, live, last) {
 function talkStretches(items, running) {
   var out = [], cur = null;
   items.forEach(function(it) {
+    if (it.kind === 'condensed') { cur = null; out.push({ kind: 'condensed', id: it.id, items: [it] }); return; }
     if (TALK_SAYS[it.kind]) { cur = null; out.push({ kind: 'say', id: it.id, items: [it] }); return; }
     if (!cur) { cur = { kind: 'stretch', id: it.id, items: [] }; out.push(cur); }
     cur.items.push(it);
@@ -154,6 +155,13 @@ function talkStretches(items, running) {
   var last = out[out.length - 1];
   if (running && last && last.kind === 'stretch') last.live = true;
   return out;
+}
+// The agent's memory was condensed: a quiet line, with what it held before and after in plain numbers
+function talkCondensedHtml(it, name) {
+  var c = it.condensed || {}, k = function(v) { return Math.round(v / 1000) + 'k'; };
+  var size = typeof c.before === 'number' && typeof c.after === 'number' ? ' It held about ' + k(c.before) + ' tokens before and about ' + k(c.after) + ' after.' : '';
+  var words = talkClock(it.at) + ' ' + name + ' condensed its memory' + (c.by === 'you' ? ' (asked to).' : ' (it ran full).') + size;
+  return '<div class="talk-condensed" role="separator" data-item="' + homeText(it.id) + '" aria-label="' + homeText(name + ' condensed its memory') + '"><span>' + homeText(words) + '</span></div>';
 }
 function talkPartHtml(it) {
   if (it.kind === 'step') return talkStepHtml(it);
@@ -277,16 +285,56 @@ function talkBoxHtml(a, talk) {
     '<div class="home-formrow"><button type="submit" class="home-act"' + (talk.busy ? ' disabled aria-busy="true"' : '') + '>' + (talk.busy || (send ? 'Send' : 'Start and send')) + '</button>' +
     '<span class="home-hint">Enter sends, Shift+Enter starts a new line</span></div></form>';
 }
-function talkBodyGroups(talk, name, now, a) {
-  if (!talk.items.some(function(i) { return i.kind; })) return talkGroups(talk.items).map(function(g) { return talkGroupHtml(g, name, now, a && a.of); }).join('');
+function talkBodyGroups(talk, name, now, a) { return talkBodyGroupParts(talk, name, now, a).join(''); }
+// one string for each group, so a long conversation is patched from the first group that changed, not redrawn whole
+function talkBodyGroupParts(talk, name, now, a) {
+  if (!talk.items.some(function(i) { return i.kind; })) return talkGroups(talk.items).map(function(g) { return talkGroupHtml(g, name, now, a && a.of); });
   var last = talk.items[talk.items.length - 1], running = !!(a && a.state === 'working' && last && last.kind !== 'answer') || (last && (last.kind === 'step' || last.kind === 'note'));
-  var groups = talkStretches(talk.items, running), mark = talkNewLine(talk.items, talk.looked), seen = 0, html = '';
+  var groups = talkStretches(talk.items, running), mark = talkNewLine(talk.items, talk.looked), seen = 0, out = [];
   groups.forEach(function(g) {
+    var html = '';
     if (mark >= 0 && seen <= mark && mark < seen + g.items.length) html += '<div class="talk-new" role="separator" aria-label="New since ' + homeText(talkClock(talk.looked)) + '"><span>New since ' + homeText(talkClock(talk.looked)) + '</span></div>';
     seen += g.items.length;
-    html += g.kind === 'stretch' ? talkStretchHtml(g, now) : talkSayHtml(g, name, now, a && a.of);
+    out.push(html + (g.kind === 'stretch' ? talkStretchHtml(g, now) : g.kind === 'condensed' ? talkCondensedHtml(g.items[0], name) : talkSayHtml(g, name, now, a && a.of)));
   });
-  return html;
+  return out;
+}
+// The whole body as parts: the "Show earlier" line, each group, then what is waiting. null where the body is not a conversation.
+function talkBodyParts(talk, now) {
+  if (talk.project || (talk.sub && talk.sub.kind === 'shell')) return null;
+  var a = talk.about, name = a ? a.name : '';
+  return [talk.older ? '<button type="button" class="home-act talk-older" data-talk="older">Show earlier</button>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '']
+    .concat(talkBodyGroupParts(talk, name, now, a),
+      [(talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">delivered, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
+       (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '') + talkWorkingLine(talk, name)]);
+}
+// An agent at work with nothing live on the page yet (it has read your message, or finished a line and is on to the next)
+// says so, quietly and not aloud: no step or note stands open at the end.
+function talkWorkingLine(talk, name) {
+  var a = talk.about, last = talk.items[talk.items.length - 1];
+  if (!a || a.state !== 'working' || talk.sub || !last || last.kind === 'step' || last.kind === 'note' || last.kind === 'question') return '';
+  return '<p class="home-quiet talk-writing" role="presentation"><span class="talk-live-dot" aria-hidden="true"></span>' + homeText(name) + ' is working on it.</p>';
+}
+// Patch the body: a group whose html is unchanged is left alone (and keeps its folds, scroll and selection);
+// only groups that changed are replaced.
+function talkPatch(box, parts, open, drawn) {
+  var old = TALK.drawn, fresh = [];
+  // anything else that wrote into the body since (a loading line, a retry note) means the counts are not to be trusted
+  if (!old || old.job !== TALK.job || old.sub !== (TALK.sub && TALK.sub.id) || !box.firstChild || box.firstChild !== old.first || box.lastChild !== old.last) { box.innerHTML = ''; old = { parts: [], counts: [] }; }
+  var node = box.firstChild, counts = [];
+  for (var i = 0; i < parts.length; i++) {
+    var have = i < old.parts.length;
+    if (have && old.parts[i] === parts[i]) { for (var k = 0; k < old.counts[i]; k++) node = node.nextSibling; counts.push(old.counts[i]); continue; }
+    if (have) { for (var r = 0; r < old.counts[i]; r++) { var gone = node; node = node.nextSibling; box.removeChild(gone); } }
+    var t = document.createElement('template'); t.innerHTML = parts[i];
+    var made = Array.from(t.content.childNodes); counts.push(made.length);
+    made.forEach(function(n) { box.insertBefore(n, node); if (n.nodeType === 1) { fresh.push(n); } });
+  }
+  for (var j = parts.length; j < old.parts.length; j++) for (var q = 0; q < old.counts[j]; q++) { var x = node; node = node.nextSibling; box.removeChild(x); }
+  TALK.drawn = { job: TALK.job, sub: TALK.sub && TALK.sub.id, parts: parts, counts: counts, first: box.firstChild, last: box.lastChild };
+  fresh.forEach(function(n) {
+    (n.tagName === 'DETAILS' ? [n] : []).concat(Array.from(n.querySelectorAll('details'))).forEach(function(e) { e.open = drawn ? open.has(e.dataset.key) : e.hasAttribute('data-open'); });
+  });
 }
 function talkBodyHtml(talk, now) {
   if (talk.project) return crewWorkHtml(CREW.work, CREW, now);
@@ -388,8 +436,9 @@ function talkPaint(keepFromBottom) {
   var drawn = !!box.querySelector('details'), was = document.activeElement;
   var typed = was && box.contains(was) && was.tagName === 'TEXTAREA' ? { id: was.id, at: was.selectionStart } : null;
   var fromBottom = box.scrollHeight - box.scrollTop, top = box.scrollTop;
-  box.innerHTML = talkBodyHtml(TALK, Date.now());
-  box.querySelectorAll('details').forEach(function(e) { e.open = drawn ? open.has(e.dataset.key) : e.hasAttribute('data-open'); });
+  var parts = talkBodyParts(TALK, Date.now());
+  if (parts) talkPatch(box, parts, open, drawn);
+  else { TALK.drawn = null; box.innerHTML = talkBodyHtml(TALK, Date.now()); box.querySelectorAll('details').forEach(function(e) { e.open = drawn ? open.has(e.dataset.key) : e.hasAttribute('data-open'); }); }
   if (typed) { var back = document.getElementById(typed.id); if (back) { back.focus({ preventScroll: true }); back.setSelectionRange(typed.at, typed.at); } }
   box.scrollTop = keepFromBottom ? box.scrollHeight - fromBottom : TALK.follow ? box.scrollHeight : top;
   var mark = TALK.toMark && box.querySelector('.talk-new'); if (mark) { TALK.toMark = false; box.scrollTop = Math.max(0, mark.offsetTop - 60); }
@@ -500,7 +549,10 @@ function talkListen(job, after, turn) {
     var it; try { it = JSON.parse(ev.data); } catch (e) { return; }
     if (it.who === 'you') TALK.pending = null;
     TALK.items = talkMerge(TALK.items, [it]); talkAnnounce(it, turn);
-    cancelAnimationFrame(TALK.frame); TALK.frame = requestAnimationFrame(function() { talkPaint(); });
+    // a long conversation is not redrawn for every line that streams in: at most four times a second once it is long
+    cancelAnimationFrame(TALK.frame); clearTimeout(TALK.frameTimer);
+    var wait = TALK.items.length > 300 ? Math.max(0, 250 - (Date.now() - (TALK.paintedAt || 0))) : 0;
+    TALK.frameTimer = setTimeout(function() { TALK.frame = requestAnimationFrame(function() { TALK.paintedAt = Date.now(); talkPaint(); }); }, wait);
   };
   var helper = talkHelper('&');
   TALK.source = liveStream(function(last) {
@@ -693,4 +745,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', function(e) { if (e.target.id === 'talk-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); talkSend(); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };
