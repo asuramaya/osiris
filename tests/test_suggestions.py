@@ -161,3 +161,114 @@ async def test_a_request_handed_back_is_listed_once_however_many_rows_are_folded
     out = await needs.read_needs(actions.pool, home=_none, work=_none)
     assert [e["id"] for e in out["put_off"] if e["source"] == "request"] == ["99"]
     assert out["put_off_count"] == 1
+
+
+async def _agent(actions: Actions, canonical: str, *, handle: str | None = None,
+                 project: str = "monsterhouse", model: str = "claude-opus-5",
+                 seat: str | None = None, wrote: int = 0) -> Any:
+    now = datetime.now(UTC)
+    oid = await actions.create_or_find_object("Agent", canonical, canonical)
+    for name, value in (("project", project), ("source_model", model),
+                        ("cwd", "/home/u/code/dustin")) + ((("handle", handle),) if handle else ()):
+        await actions.assert_property(oid, name, value, canonical, now, 0.9,
+                                      evidence_class="self_declared")
+    if seat:
+        s = await actions.create_or_find_object("Seat", seat, seat)
+        await actions.assert_property(s, "handle", seat.split(":")[1].title(), "test", now, 0.9,
+                                      evidence_class="self_declared")
+        await actions.create_link(oid, s, "holds", "test", now, 0.9, evidence_class="self_declared")
+    other = await actions.create_or_find_object("Thread", f"thread:{canonical}-w", "w")
+    for i in range(wrote):
+        await actions.assert_property(other, f"note{i}", "x", canonical, now, 0.9,
+                                      evidence_class="self_declared")
+    return oid
+
+
+async def _pair(actions: Actions, a: Any, b: Any, reasons: dict[str, Any], score: float) -> int:
+    import json
+
+    x, y = sorted((a, b), key=str)
+    return int(await actions.pool.fetchval(
+        "INSERT INTO merge_candidates (a_id, b_id, score, reasons) VALUES ($1,$2,$3,$4::jsonb) "
+        "RETURNING id", x, y, score, json.dumps(reasons)))
+
+
+async def test_each_side_says_whose_session_where_when_and_how_much_and_never_an_id(
+        actions: Actions) -> None:
+    seat = await _agent(actions, "agent:667ed448-ii", seat="seat:nebbercracker", wrote=3)
+    anon = await _agent(actions, "agent:2618cd42-ii", model="claude-sonnet-5", wrote=0)
+    await _pair(actions, seat, anon, {"kind": "agent-fold", "class": "view-alias",
+                                      "dupe": "agent:2618cd42-ii", "into": "agent:667ed448-ii",
+                                      "signals": ["no transcript for sid 2618cd42 anywhere"]}, 0.9)
+    (dup,) = await suggestions.read_duplicates(actions.pool)
+    sides = {s["facts"]["who"]: s for s in (dup["a"], dup["b"])}
+    named = sides["Nebbercracker"]
+    assert named["lines"][0] == "The seat Nebbercracker, project monsterhouse"
+    assert named["lines"][1].startswith("Began ") and ", last active " in named["lines"][1]
+    assert named["lines"][2] == "Wrote 3 things, on claude-opus-5"
+    unnamed = next(s for s in (dup["a"], dup["b"]) if s is not named)
+    assert unnamed["lines"][0] == "an unnamed claude-sonnet-5 session, project monsterhouse"
+    assert unnamed["lines"][2] == "Wrote nothing of its own, on claude-sonnet-5"
+    everything = str(dup)
+    assert "agent:" not in everything and "2618cd42" not in everything.replace("signals", "")
+    assert dup["title"] == "Nebbercracker and an unnamed claude-sonnet-5 session" or \
+        dup["title"] == "an unnamed claude-sonnet-5 session and Nebbercracker"
+    assert dup["group"] == "view" and dup["differs"] == ""       # they do not read the same
+
+
+async def test_when_both_sides_read_the_same_it_says_what_differs(actions: Actions) -> None:
+    one = await _agent(actions, "agent:aaaa0001-ii", model="claude-opus-5", wrote=1)
+    two = await _agent(actions, "agent:aaaa0002-ii", model="claude-fable-5", wrote=9)
+    await _pair(actions, one, two, {"kind": "agent-fold", "class": "view-alias",
+                                    "dupe": "agent:aaaa0002-ii", "into": "agent:aaaa0001-ii",
+                                    "signals": []}, 0.9)
+    (dup,) = await suggestions.read_duplicates(actions.pool)
+    assert dup["differs"].startswith("They read the same by name and project. They differ in ")
+    assert "the model (claude-opus-5 and claude-fable-5)" in dup["differs"] or \
+        "the model (claude-fable-5 and claude-opus-5)" in dup["differs"]
+    assert "how much it wrote" in dup["differs"]
+    assert "agent:" not in dup["differs"]
+
+
+async def test_the_pairs_come_in_groups_by_their_reason_and_check_by_hand_says_what_to_check(
+        actions: Actions) -> None:
+    view1 = await _agent(actions, "agent:11110001-ii")
+    view2 = await _agent(actions, "agent:11110002-ii")
+    c1 = await _agent(actions, "agent:77afe60a")
+    c2 = await _agent(actions, "agent:8ca6f89a-vii", handle="Nebbercracker",
+                      seat="seat:nebbercracker")
+    await _agent(actions, "agent:7806f810-iii", handle="Chowder")
+    p1 = await _agent(actions, "agent:22220001-ii")
+    p2 = await _agent(actions, "agent:22220002-xx", seat="seat:atlas")
+    await _pair(actions, view1, view2, {"kind": "agent-fold", "class": "view-alias",
+                "dupe": "agent:11110001-ii", "into": "agent:11110002-ii", "signals": []}, 0.9)
+    await _pair(actions, c1, c2, {"kind": "agent-fold", "class": "charter-match",
+                "dupe": "agent:77afe60a", "into": "agent:8ca6f89a-vii", "signals": [
+                    "anonymous mount in room 'monsterhouse' — the charter names 2 souls for this "
+                    "room [agent:7806f810 (governs), agent:8ca6f89a (governs)], presumed "
+                    "agent:8ca6f89a-vii"]}, 0.6)
+    await _pair(actions, p1, p2, {"kind": "agent-fold", "class": "charter-match",
+                "dupe": "agent:22220001-ii", "into": "agent:22220002-xx", "signals": []}, 0.8)
+    out = await suggestions.read_duplicates(actions.pool)
+    assert [d["group"] for d in out] == ["view", "check", "probably"]
+    check = out[1]["check"]
+    assert "where these agents work: Chowder." in check or "Chowder, " in check
+    assert check.startswith("It started in the folder code/dustin of the project monsterhouse")
+    assert check.endswith("Check which of them it was; if none, it is not the same one.")
+    assert "agent:" not in check and "7806f810" not in check
+    assert out[0]["check"] == "" and out[2]["check"] == ""
+
+
+def test_an_internal_name_is_never_taken_for_a_plain_one() -> None:
+    from src.orchestrator import duplicate_words as dw
+
+    for text in ("agent:667ed448-ii", "seat:34f4e5fa", "claude in 667ed448", "repo:osiris",
+                 "thread:abc123456789"):
+        assert dw.is_internal(text), text
+    for text in ("Nebbercracker", "an unnamed claude-sonnet-5 session", "imhotep",
+                 "claude in imhotep"):
+        assert not dw.is_internal(text), text
+    side = dw.plain_side("x", "person", "dev:someone@example.com", "Person", None)
+    assert side["label"] == "someone@example.com"
+    assert dw.plain_side("x", "agent", "agent:667ed448-ii", "Agent", None)["label"] == \
+        "an unnamed agent"

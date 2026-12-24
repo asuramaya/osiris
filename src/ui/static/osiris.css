@@ -3226,3 +3226,8 @@ button.dg-name:hover { color: var(--text-strong); }
 .sug-name { overflow-wrap: anywhere; }
 .sug-vs { align-self: center; color: var(--muted); }
 @media (max-width: 600px) { .sug-row { flex-direction: column; } }
+.sug-group { margin: 8px 0; }
+.sug-gh { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; cursor: pointer; }
+.sug-gh[aria-expanded="true"] { border-color: var(--border-focus); }
+.sug-line { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.sug-check { margin: 4px 0; padding: 6px 8px; border-left: 3px solid var(--border-focus); }
