@@ -120,8 +120,8 @@ async def test_node_management(client: httpx.AsyncClient, actions: Actions, case
     assert "note" in names and "tag" in names
 
     # manual link
-    r = await client.post("/links", json={"from_id": str(a), "to_id": str(b), "type": "related_to"})
-    assert r.json()["link_id"] > 0
+    from datetime import UTC, datetime
+    await actions.create_link(a, b, "related_to", "analyst:test", datetime.now(UTC), 1.0)
     assert await actions.pool.fetchval(
         "SELECT count(*) FROM links WHERE from_id=$1 AND type='related_to'", a
     ) == 1

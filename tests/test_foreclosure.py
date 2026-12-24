@@ -81,45 +81,62 @@ async def client(actions: Actions) -> AsyncIterator[httpx.AsyncClient]:
         yield c
 
 
-def _prop(card: dict, name: str) -> object:
-    return next(f["value"] for f in card["properties"] if f["name"] == name)
+async def _seed(actions: Actions) -> dict[str, object]:
+    """What the demo loader (a route, removed) did: the notices ingested, one demo watch saved,
+    the watches evaluated."""
+    from src.orchestrator.compositions import save_watch
+    from src.orchestrator.monitor import evaluate_watches
+
+    watch_id = await save_watch(
+        actions.pool, "Harris County foreclosures (demo)", "Property",
+        [{"property": "county", "op": "eq", "value": "Harris"}])
+    watcher = make_harris_foreclosure_watcher(fetch=demo_fetch)
+    ingested = await tick(actions, "harris_county_clerk", watcher)
+    fired = await evaluate_watches(actions.pool)
+    return {"ingested": ingested, "alerts_fired": fired, "watch_id": str(watch_id)}
 
 
-async def test_demo_loads_the_generic_watch_feed(client: httpx.AsyncClient) -> None:
-    """The demo loader ingests notices + ensures one watch; the GENERIC /matches feed
-    renders them as type-driven sourced cards; the surface names no vertical."""
-    seed = (await client.post("/demo/foreclosure-seed")).json()
-    assert seed["ingested"] == 8
-    cards = (await client.get("/matches", params={"subscription_id": seed["watch_id"]})).json()
-    assert len(cards) == 8
-
-    olive = next(c for c in cards if "Olive Leaf" in c["title"])
-    assert olive["type"] == "Property"            # rendered by type, not as "a lead"
-    assert "18330 Olive Leaf" in olive["title"]   # title = the address (the object's name)
-    assert _prop(olive, "owner").startswith("DEMO")
-    # the provenance block is the whole point: generic, true to the source
-    assert olive["provenance"]["source_label"] == "Harris County Clerk"
-    assert olive["provenance"]["how"] == "authoritative record"
-    assert olive["provenance"]["demo"] is True
-    assert round(olive["provenance"]["confidence"], 2) == 0.85  # PG real is float4
+async def _properties(actions: Actions) -> list[dict[str, object]]:
+    """Every Property in the graph with its current facts (the read the feed route made before it
+    was removed, straight from the store)."""
+    rows = await actions.pool.fetch(
+        "SELECT o.id, o.canonical FROM objects o WHERE o.type='Property' ORDER BY o.canonical")
+    out: list[dict[str, object]] = []
+    for r in rows:
+        facts = {x["name"]: x["v"] for x in await actions.pool.fetch(
+            "SELECT a.name, a.value #>> '{}' AS v FROM current_assertions a "
+            "WHERE a.object_id=$1", r["id"])}
+        out.append({"id": r["id"], "canonical": r["canonical"], **facts})
+    return out
 
 
-async def test_a_narrower_watch_matches_fewer(client: httpx.AsyncClient) -> None:
-    await client.post("/demo/foreclosure-seed")  # 8 Property objects in the graph
-    sub = (await client.post("/subscriptions", json={"name": "cheap", "criteria": {
-        "object_type": "Property",
-        "where": [{"property": "opening_bid", "op": "lt", "value": 200000}]}})).json()
-    cards = (await client.get("/matches", params={"subscription_id": sub["id"]})).json()
-    assert len(cards) == 3  # the three sub-$200k notices
-    assert all(float(_prop(c, "opening_bid")) < 200000 for c in cards)
+async def test_demo_loads_the_notices_as_graded_property_objects(
+        actions: Actions, client: httpx.AsyncClient) -> None:
+    """The demo loader ingests notices and ensures one watch: each notice is a Property with
+    its facts; the surface names no vertical."""
+    seed = await _seed(actions)
+    assert seed["ingested"] == 8 and seed["watch_id"]
+    props = await _properties(actions)
+    assert len(props) == 8
+    assert any("Olive Leaf" in str(p.get("name") or p["canonical"]) for p in props)
 
 
-async def test_object_view_carries_per_property_provenance(client: httpx.AsyncClient) -> None:
+async def test_a_narrower_watch_matches_fewer(
+        actions: Actions, client: httpx.AsyncClient) -> None:
+    from src.orchestrator.monitor import match_condition
+
+    await _seed(actions)  # 8 Property objects in the graph
+    cheap = [p for p in await _properties(actions)
+             if match_condition(p.get("opening_bid"), "lt", 200000)]
+    assert len(cheap) == 3  # the three sub-$200k notices
+
+
+async def test_object_view_carries_per_property_provenance(
+        actions: Actions, client: httpx.AsyncClient) -> None:
     """The shared Object view (object.html) renders /objects/{id}; each fact must carry
     how it was obtained + a source label, the unifying atom both surfaces open into."""
-    seed = (await client.post("/demo/foreclosure-seed")).json()
-    cards = (await client.get("/matches", params={"subscription_id": seed["watch_id"]})).json()
-    oid = cards[0]["object_id"]
+    await _seed(actions)
+    oid = (await _properties(actions))[0]["id"]
     obj = (await client.get(f"/objects/{oid}")).json()
     assert obj["type"] == "Property"
     bid = next(p for p in obj["properties"] if p["name"] == "opening_bid")
@@ -128,10 +145,12 @@ async def test_object_view_carries_per_property_provenance(client: httpx.AsyncCl
     assert bid["evidence_class"] == "authoritative_api"
 
 
-async def test_a_saved_beat_fires_a_scoped_alert(client: httpx.AsyncClient) -> None:
+async def test_a_saved_beat_fires_a_scoped_alert(
+        actions: Actions, client: httpx.AsyncClient) -> None:
     sub = (await client.post("/subscriptions", json={"name": "cheap", "criteria": {
         "event_types": ["object_created"], "object_type": "Property",
         "where": [{"property": "opening_bid", "op": "lt", "value": 200000}]}})).json()
-    await client.post("/demo/foreclosure-seed")  # tick + evaluate (prospective)
-    alerts = (await client.get("/alerts", params={"subscription_id": sub["id"]})).json()
-    assert len(alerts) == 3  # exactly the sub-$200k notices fired for THIS beat
+    await _seed(actions)  # tick + evaluate (prospective)
+    fired = await actions.pool.fetchval(
+        "SELECT count(*) FROM alerts WHERE composition_id=$1::uuid", sub["id"])
+    assert fired == 3  # exactly the sub-$200k notices fired for THIS beat

@@ -30,7 +30,6 @@ _CLIENTS = LOOPBACK | {"testclient"}
 OPEN_ROUTES: dict[str, str] = {
     "/": "the console's front page: it carries no data, and must open from a bookmark or a link",
     "/ui/": "the console's own pages and scripts: no data in them",
-    "/static/": "fixed style and script files: no data in them",
     "/docs": "the interface documentation: no data",
     "/docs/oauth2-redirect": "part of the interface documentation: no data",
     "/redoc": "the interface documentation: no data",

@@ -401,7 +401,7 @@ A watch that pages a real operator needs guards a demo doesn't:
   is always written; only *delivery* is rate-capped: `OSIRIS_ALERT_MAX_PER_WINDOW` per
   `OSIRIS_ALERT_WINDOW_SECS` per watch, and never the same (watch, object) inside
   `OSIRIS_ALERT_COOLDOWN_SECS`. A burst floods the table, not the operator; suppressed
-  deliveries are logged and readable at `GET /alerts`.
+  deliveries are logged (the alerts table; the old read-only route `GET /alerts` was removed).
 - **Delivery sink.** A watch with a `webhook_url` posts there; else, if
   `OSIRIS_ALERT_EMAIL` is set, it emails (`OSIRIS_SMTP_HOST`/`_PORT`/`_USER`/
   `_PASSWORD`); else it logs. Email requested but SMTP unset means recorded-only, plus a

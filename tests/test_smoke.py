@@ -59,8 +59,8 @@ async def test_smoke_chrome_walks_every_named_route(client: httpx.AsyncClient) -
 
 
 async def test_smoke_chrome_names_a_real_failure(client: httpx.AsyncClient) -> None:
-    out = await smoke_chrome(client, routes=("/desk", "/not-a-real-route-at-all"))
-    assert out["/desk"] == "ok"
+    out = await smoke_chrome(client, routes=("/ui/", "/not-a-real-route-at-all"))
+    assert out["/ui/"] == "ok"
     assert out["/not-a-real-route-at-all"] == "http 404"
 
 
@@ -141,7 +141,7 @@ async def test_the_mcp_tool_wrapper_delegates_to_smoke(actions: Actions) -> None
 # --- summarize_failures: the judgment layer scripts/osiris_smoke.py and `osiris smoke` share -
 
 def _green_chrome() -> dict[str, str]:
-    return {"/": "ok", "/desk": "ok", "/mail": "ok", "/fleet": "ok", "/overhead": "ok"}
+    return {"/": "ok", "/ui/": "ok"}
 
 
 def test_summarize_failures_all_green_yields_nothing() -> None:
@@ -174,15 +174,15 @@ def test_summarize_failures_mcps_own_chrome_view_can_disagree() -> None:
     """The two chrome walks are INDEPENDENT (this script's own httpx client vs. osiris-mcp's):
     a route reachable from one vantage but not the other is a real, distinct finding, not
     a duplicate to be collapsed."""
-    mcp_chrome = {**_green_chrome(), "/desk": "error: connection refused"}
+    mcp_chrome = {**_green_chrome(), "/ui/": "error: connection refused"}
     fails = summarize_failures(_green_chrome(), {"chrome": mcp_chrome, "db": "ok", "ok": False})
-    assert fails == ["osiris-mcp's own chrome view /desk: error: connection refused"]
+    assert fails == ["osiris-mcp's own chrome view /ui/: error: connection refused"]
 
 
 def test_summarize_failures_from_both_sources_all_land() -> None:
-    chrome = {**_green_chrome(), "/mail": "http 404"}
+    chrome = {**_green_chrome(), "/": "http 404"}
     fails = summarize_failures(chrome, "error: timed out")
-    assert fails == ["chrome /mail: http 404", "osiris-mcp round-trip: error: timed out"]
+    assert fails == ["chrome /: http 404", "osiris-mcp round-trip: error: timed out"]
 
 
 # --- whisper_health: reads task #34's blind-spot channel back (task #179) ------------------

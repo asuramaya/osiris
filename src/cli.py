@@ -368,7 +368,9 @@ async def cmd_smoke(
         render.emit({"fails": fails, "warnings": warnings}, as_json=True)
         return 0 if not fails else 1
     if not fails:
-        print("smoke: all green (8 chrome routes + the live mcp pool)")
+        from src.orchestrator.smoke import CHROME_ROUTES
+
+        print(f"smoke: all green ({len(CHROME_ROUTES)} chrome routes + the live mcp pool)")
     else:
         print("SMOKE FAILURES:")
         for f in fails:
@@ -7064,6 +7066,36 @@ async def cmd_retire_agent(
     return 0
 
 
+async def cmd_view_fold(*, execute: bool = False, pool: asyncpg.Pool | None = None) -> int:
+    """osiris view-fold [--execute]: the rule the operator approved for the records that look like
+    another view of a session (orchestrator/view_fold.py). A dry run unless --execute."""
+    from src.orchestrator import view_fold
+
+    owns_pool = pool is None
+    if pool is None:
+        from src.config.dev_env import apply_dev_fallback
+        from src.config.settings import get_settings
+        from src.db.pool import create_pool
+
+        apply_dev_fallback()
+        settings = get_settings()
+        try:
+            pool = await create_pool(
+                settings.database_url, min_size=1, max_size=4,
+                application_name="osiris-cli:view-fold")
+        except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
+            print(f"osiris view-fold: could not reach postgres at {settings.database_url}: "
+                  f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
+            return 1
+    try:
+        out = await view_fold.apply_rule(pool, execute=execute)
+    finally:
+        if owns_pool:
+            await pool.close()
+    print("\n".join(view_fold.lines(out)))
+    return 1 if out["failed"] else 0
+
+
 async def cmd_fleet_reconcile(
     *, execute: bool = False, actor: str, pool: asyncpg.Pool | None = None,
 ) -> int:
@@ -8674,7 +8706,7 @@ COMMANDS, GROUPED BY WHAT YOU'RE TRYING TO DO:
   operate               deploy, migrate, seed, soul-key, restic-key, offload-runner,
                         nas-first-offload, envelope-drill, at-home, repo-thin,
                         time-machine, bootstrap, retention, rematerialize,
-                        rebuild-transcript, fleet-reconcile, fleet-prune, backfill,
+                        rebuild-transcript, fleet-reconcile, view-fold, fleet-prune, backfill,
                         graph-migrate, layout
 
 When osiris resume says a session's history is from another Claude account, the session is
@@ -10090,6 +10122,18 @@ def _build_parser() -> argparse.ArgumentParser:
                                    help=f"who is performing this reconcile. Defaults to "
                                         f"{_CONSOLE_ACTOR!r}")
 
+    p_view_fold = sub.add_parser(
+        "view-fold", description=_d(
+            "Fold the agent records that look like another view of a session AND have no "
+            "conversation, no job, no mail, no seat and no links of their own, into the session "
+            "beside them, each fold its own event with its reason and undoable with unmerge. "
+            "Dry run is the default: prints the list and why anything is refused, writes "
+            "nothing."),
+        epilog="example: osiris view-fold\n"
+            "example, to actually fold: osiris view-fold --execute")
+    p_view_fold.add_argument("--execute", action="store_true",
+                             help="fold them; the default only lists")
+
     p_fleet_prune = sub.add_parser(
         "fleet-prune", description=_d(
             "Remove two kinds of dead entries: dead_transcript (a mount row whose own "
@@ -10888,6 +10932,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "retire-agent":
         return asyncio.run(cmd_retire_agent(
             args.seat, args.because, override_live=args.override_live, actor=args.actor))
+    if args.command == "view-fold":
+        return asyncio.run(cmd_view_fold(execute=args.execute))
     if args.command == "fleet-reconcile":
         return asyncio.run(cmd_fleet_reconcile(execute=args.execute, actor=args.actor))
     if args.command == "fleet-prune":

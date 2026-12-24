@@ -70,25 +70,8 @@ _TAG_RE = re.compile(r"</?(?:" + "|".join(_TAGS) + r")\b", re.IGNORECASE)
 # you PORTED a page and the count dropped, lower the number to match: that direction is the
 # ratchet working, not friction to route around.
 _ALLOWLIST: dict[str, int] = {
-    # chrome.py: /desk /mail /fleet /overhead, an unfinished half of the composition-rendering
-    # migration. CURRENT-AND-FALLING, 21 render functions (/canon's own render_composition +
-    # its whole _comp_* helper chain retired, a SECOND generic composition renderer in Python,
-    # duplicating osiris.js client-side; ratchet moved 26 -> 21, verified by this test failing
-    # before the number was lowered).
-    # Only 3 functions in this file are irreplaceable data (mail_overview, mail_threads,
-    # fleet_data, async, they fetch, they don't render); the remaining render functions
-    # retire as each page moves onto the composition engine/the Block vocabulary
-    # (src/api/inbox/*) the way /live-desk and /roadmap did (commit bb86bbe) and /canon just
-    # did. /fleet is the one named exit still open, verified live in /ui: its composition
-    # is 721 unfolded Agent rows with no liveness signal.
-    # Neither it nor fleet-strip reproduces render_fleet's soul-folding by generation, the
-    # wake ledger, the wake budget, the visitor-vs-seated split, or the cross-project view.
-    # render_fleet retires when that port lands, not before.
-    "chrome.py": 21,
-    # membrane.py: TERMINAL, not ongoing debt: retired (commit 75297cf, "THE INBOX cutover:
-    # retire /membrane"), UNROUTED, slated for OUTRIGHT DELETION in a future wave, kept in
-    # the tree only because app.py still imports `_e` from it. Expected to reach 0 and
-    # be removed from this dict entirely, not ported function-by-function like chrome.py's.
+    # chrome.py had 21 hardcoded renderers (the /desk /mail /fleet /overhead pages); they were
+    # removed with the pages, and the file now holds only data functions (ratchet 21 -> 0).
     "membrane.py": 5,
 }
 

@@ -38,7 +38,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.middleware.gzip import GZipMiddleware
 
 from src.actions.core import Actions
-from src.api import chrome
 from src.api.deps import get_pool
 from src.api.merge_words import plain_reason
 from src.config.settings import get_settings
@@ -49,7 +48,6 @@ from src.connectors.searxng import search_manifests, searxng_search
 from src.db.pool import create_pool
 from src.db.redis import create_redis
 from src.dissemination.brief import build_case_brief
-from src.ingest.harris_foreclosure import demo_fetch, make_harris_foreclosure_watcher
 from src.ontology.catalog import seed_catalog
 from src.ontology.classify import classify
 from src.ontology.intake import intake
@@ -81,17 +79,13 @@ from src.orchestrator.handoff import tray as handoff_tray
 from src.orchestrator.kinds import run_outcome
 from src.orchestrator.manifests import load_manifests, project_triggers
 from src.orchestrator.monitor import (
-    evaluate_watches,
     heartbeat_age_secs,
-    match_condition,
-    tick,
 )
 from src.orchestrator.runner import load_input_object
 from src.orchestrator.watermark import graph_watermark
 
 _HELPERS_DIR = Path(__file__).resolve().parent.parent.parent / "helpers"
 _UI_DIR = Path(__file__).resolve().parent.parent / "ui" / "static"
-_INBOX_STATIC_DIR = Path(__file__).resolve().parent / "inbox" / "static"
 
 
 class _RevalidatingStaticFiles(StaticFiles):
@@ -428,111 +422,6 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         by_type = {r["type"]: r["n"] for r in rows}
         return {"by_type": by_type, "total": sum(by_type.values())}
 
-    @app.get("/projects")
-    async def list_projects(p: asyncpg.Pool = Depends(get_pool)) -> list[dict[str, Any]]:
-        """THE PROJECT INDEX: one endpoint over every SoftwareProject, bringing every
-        project and repo onto one page rather than leaving them scattered across other
-        surfaces. Measured first: 91 SoftwareProject rows ever minted, 42 active (31
-        retired + 18 merged), of which 41 carry at least one live link. NEVER collapses
-        the status dimension to one number: every status this graph actually has among
-        SoftwareProjects is returned, `status` on each row lets the caller pick "what's
-        live" vs "what has ever existed" without a second call needing a different shape.
-
-        Reuses, never re-derives (no second notion of a graph's own health):
-        `fetch_label_props`/`resolve_label` for the display name (same chain /objects
-        itself uses; the display name is always "project", never "repo", the `repo:`
-        canonical prefix must not leak into the UI); the `triage` composition Function
-        (buckets mode) for `links`/`last_touch`/`bucket`/`contradicted_on`, the SAME
-        identity-disagreement and connectivity classification `graph_lint`/the object
-        browser already trust, not a bespoke health check invented for this one page.
-        `object_count`/`object_counts_by_type` are a fresh grouped query (one query for
-        all projects, not one call per project) over the SAME live-scope status filter
-        `/objects`/`/objects/counts` use."""
-        rows = await p.fetch(
-            "SELECT id, canonical, status, created_at FROM objects "
-            "WHERE type='SoftwareProject' ORDER BY canonical"
-        )
-        if not rows:
-            return []
-        # WORKTREES NESTED UNDER THEIR PARENT: one query for every active worktree_of
-        # link, never a call per project, the same "one query for all, not one per row"
-        # discipline object_count/bucket already follow above. A worktree with no
-        # resolvable parent never reaches here at all: worktree_of is only ever written
-        # once the parent is known.
-        worktree_rows = await p.fetch(
-            "SELECT w.id, w.canonical, proj.id AS parent_id, "
-            " (SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=w.id "
-            "   AND a.name='branch' ORDER BY a.confidence DESC, a.observed_at DESC, "
-            "a.id DESC LIMIT 1) "
-            "   AS branch "
-            "FROM links l "
-            "JOIN objects w ON w.id = l.from_id AND w.type = 'Worktree' "
-            "JOIN objects proj ON proj.id = l.to_id AND proj.type = 'SoftwareProject' "
-            "WHERE l.type = 'worktree_of' AND (l.valid_until IS NULL OR l.valid_until > now())"
-        )
-        worktrees_by_parent: dict[uuid.UUID, list[dict[str, Any]]] = {}
-        for wr in worktree_rows:
-            worktrees_by_parent.setdefault(wr["parent_id"], []).append({
-                "canonical": wr["canonical"],
-                "name": wr["canonical"].removeprefix("worktree:"),
-                "branch": wr["branch"],
-            })
-        label_props = await fetch_label_props(p, [r["id"] for r in rows])
-        count_rows = await p.fetch(
-            "SELECT proj.id AS project_id, o.type, COUNT(*) AS n "
-            "FROM links l "
-            "JOIN objects proj ON proj.id = l.to_id AND proj.type = 'SoftwareProject' "
-            "JOIN objects o ON o.id = l.from_id "
-            "WHERE l.type = 'in_repo' "
-            "  AND (l.valid_until IS NULL OR l.valid_until > now()) "
-            "  AND o.status NOT IN ('archived', 'merged', 'retired') "
-            "GROUP BY proj.id, o.type"
-        )
-        counts_by_project: dict[uuid.UUID, dict[str, int]] = {}
-        for r in count_rows:
-            counts_by_project.setdefault(r["project_id"], {})[r["type"]] = r["n"]
-        # one triage(mode='buckets') call per status actually present, never a second,
-        # bespoke bucket/health notion for this one page
-        bucket_by_canonical: dict[str, dict[str, Any]] = {}
-        for status_val in sorted({r["status"] for r in rows}):
-            out = await run_spec(
-                p, {"op": "function", "name": "triage",
-                    "args": {"mode": "buckets", "object_type": "SoftwareProject",
-                             "status": status_val}},
-                None, name="triage")
-            for row in out["items"]:
-                bucket_by_canonical[row["canonical"]] = row
-        items = []
-        for r in rows:
-            resolved = resolve_label(
-                "SoftwareProject", label_props.get(r["id"], {}), r["canonical"])
-            # UNNAMED, HONESTLY: `.source == "canonical"` is
-            # already resolve_label's own exact signal for "nothing better was found",
-            # never re-derived here. A project falling to that tier showed its RAW
-            # canonical, `repo:` prefix and all, as if it were a chosen name; strip the
-            # scheme so at least the bare id shows (`operator`, not `repo:operator`), and
-            # carry `unnamed` so the frontend can mark it distinct rather than pass off a
-            # stripped id as a real name with no visual difference at all.
-            unnamed = resolved.source == "canonical"
-            name = resolved.label.removeprefix("repo:") if unnamed else resolved.label
-            b = bucket_by_canonical.get(r["canonical"], {})
-            by_type = counts_by_project.get(r["id"], {})
-            items.append({
-                "id": str(r["id"]), "canonical": r["canonical"], "name": name,
-                "unnamed": unnamed,
-                "status": r["status"],
-                "created_at": r["created_at"].isoformat() if r["created_at"] else None,
-                "object_count": sum(by_type.values()),
-                "object_counts_by_type": by_type,
-                "links": b.get("links"),
-                "last_touch": b.get("last_touch"),
-                "bucket": b.get("bucket", "normal"),
-                "contradicted_on": b.get("contradicted_on"),
-                "worktrees": sorted(worktrees_by_parent.get(r["id"], []),
-                                    key=lambda w: w["name"]),
-            })
-        return items
-
     @app.get("/objects")
     async def list_objects(
         p: asyncpg.Pool = Depends(get_pool),
@@ -623,71 +512,6 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         )
         return {str(r["node"]): int(r["n"]) for r in rows}
 
-    @app.get("/objects/viewport")
-    async def object_viewport(
-        minx: float, maxx: float, miny: float, maxy: float,
-        exclude: str | None = None,
-        limit: int = Query(2000, le=5000),
-        p: asyncpg.Pool = Depends(get_pool),
-    ) -> dict[str, list[dict[str, Any]]]:
-        """WAVE B item 2 (graph visualizer, thread 8839): nodes + edges inside a bounding
-        box, read straight off graph_x/graph_y (wave B item 1's own layout heartbeat) --
-        the full-view renderer's OWN pull, never a client-side force layout over the whole
-        graph. An unpositioned object (the heartbeat hasn't reached it yet) simply isn't
-        visible yet -- it appears once positioned, never guessed at.
-
-        `exclude` (a comma-separated id list, "delta on pan"): skip nodes the caller
-        already holds, so panning a few pixels re-fetches only what's newly exposed at the
-        strip's edge instead of the whole viewport every time. Edges are returned only
-        among the returned node set (both endpoints must be in THIS response, or already
-        on the caller's own side per `exclude` -- an edge to something off-screen is drawn
-        by the caller once that far node itself arrives, never guessed at here)."""
-        excl_ids: list[uuid.UUID] = []
-        if exclude:
-            for raw in exclude.split(","):
-                raw = raw.strip()
-                if not raw:
-                    continue
-                try:
-                    excl_ids.append(uuid.UUID(raw))
-                except ValueError:
-                    continue
-        # `degree` (live link count, both directions) drives the space view's own
-        # size-by-connectivity growth on top of a per-type base size; additive field,
-        # reuses _LIVE_LINK_COUNTS (the same shared CTE /graph/supernodes and
-        # /graph/clusters already join for their own orphan counts), never a second
-        # drifting degree query.
-        rows = await p.fetch(
-            f"WITH lc AS {_LIVE_LINK_COUNTS} "
-            "SELECT o.id, o.type, o.canonical, gx.v AS x, gy.v AS y, COALESCE(lc.n, 0) AS degree "
-            "FROM objects o "
-            "JOIN (SELECT object_id, x AS v FROM graph_layout) gx ON gx.object_id = o.id "
-            "JOIN (SELECT object_id, y AS v FROM graph_layout) gy ON gy.object_id = o.id "
-            "LEFT JOIN lc ON lc.node = o.id "
-            "WHERE o.status NOT IN ('archived','merged','retired') "
-            "  AND gx.v BETWEEN $1 AND $2 AND gy.v BETWEEN $3 AND $4 "
-            "  AND NOT (o.id = ANY($5::uuid[])) "
-            "LIMIT $6",
-            minx, maxx, miny, maxy, excl_ids, limit,
-        )
-        ids = [r["id"] for r in rows]
-        props_by_id = await fetch_label_props(p, ids)
-        nodes = [
-            {"id": str(r["id"]), "type": r["type"],
-             "label": resolve_label(r["type"], props_by_id.get(r["id"], {}),
-                                    r["canonical"]).label,
-             "x": r["x"], "y": r["y"], "degree": int(r["degree"])}
-            for r in rows
-        ]
-        edge_rows = await p.fetch(
-            "SELECT from_id, to_id, type FROM links "
-            "WHERE from_id = ANY($1::uuid[]) AND to_id = ANY($1::uuid[])",
-            ids,
-        ) if ids else []
-        edges = [{"source": str(r["from_id"]), "target": str(r["to_id"]), "type": r["type"]}
-                for r in edge_rows]
-        return {"nodes": nodes, "edges": edges}
-
     # WAVE B item 3 (graph visualizer, thread 8839): the two coarser LEVELS OF DETAIL above
     # item 2's own individual-node viewport -- level 0 (supernodes per project) and level 1
     # (clusters by type inside one project). Deliberately NOT heartbeat-precomputed like
@@ -711,159 +535,6 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         "LEFT JOIN (SELECT object_id, x AS v FROM graph_layout) gx ON gx.object_id = o.id "
         "LEFT JOIN (SELECT object_id, y AS v FROM graph_layout) gy ON gy.object_id = o.id "
     )
-
-    @app.get("/graph/supernodes")
-    async def graph_supernodes(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
-        """LOD level 0: one supernode per active project (count, orphan count, and a
-        position -- the centroid of its already-positioned members, so a supernode lands
-        somewhere real rather than an arbitrary layout of its own), plus the weighted
-        inter-project edges (how many live links cross from one project's members to
-        another's) and an `unfiled` bucket (objects with no in_repo link to any project),
-        positioned and sized the SAME way as a project supernode -- carrying its own
-        orphan count plus an `abstained` count (compositions.orphan_census's own
-        `derivation_abstained_%`-without-`resolved` predicate) so the client never
-        drifts from graph_lint's own reading. Orphans distinct at EVERY level, never
-        folded into a bare total."""
-        rows = await p.fetch(
-            f"WITH lc AS {_LIVE_LINK_COUNTS}, "
-            "proj_members AS ("
-            "  SELECT p.id AS project_id, p.canonical AS project_canonical, o.id AS object_id "
-            "  FROM objects p "
-            "  JOIN links l ON l.to_id = p.id AND l.type='in_repo' "
-            "    AND (l.valid_until IS NULL OR l.valid_until > now()) "
-            "  JOIN objects o ON o.id = l.from_id AND o.status NOT IN "
-            "    ('archived','merged','retired') "
-            "  WHERE p.type='SoftwareProject' AND p.status='active') "
-            "SELECT pm.project_id, pm.project_canonical, count(*) AS n, "
-            "  count(*) FILTER (WHERE COALESCE(lc.n,0)=0) AS orphans, "
-            "  avg(gx.v) AS x, avg(gy.v) AS y "
-            "FROM proj_members pm "
-            "LEFT JOIN lc ON lc.node = pm.object_id "
-            "LEFT JOIN (SELECT object_id, x AS v FROM graph_layout) gx "
-            "  ON gx.object_id = pm.object_id "
-            "LEFT JOIN (SELECT object_id, y AS v FROM graph_layout) gy "
-            "  ON gy.object_id = pm.object_id "
-            "GROUP BY pm.project_id, pm.project_canonical"
-        )
-        # NAME, NEVER THE RAW repo: CANONICAL: the retired project map view showed
-        # `project_canonical` verbatim, before the display convention (project, never
-        # repo) reached this endpoint. Reuses the SAME resolve_label chain /objects and
-        # the projects composition already use, never a second name notion; a genuinely unnamed
-        # project falls to its own canonical here exactly as resolve_label always does
-        # for any other type: no bespoke repo:-stripping in this shared function (that
-        # policy lives on the projects composition's own `name_fallback` column, not the
-        # graph endpoints).
-        label_props = await fetch_label_props(p, [r["project_id"] for r in rows])
-        supernodes = [
-            {"id": str(r["project_id"]),
-             "label": resolve_label(
-                 "SoftwareProject", label_props.get(r["project_id"], {}),
-                 r["project_canonical"]).label,
-             "count": int(r["n"]), "orphans": int(r["orphans"]),
-             "x": r["x"], "y": r["y"]}
-            for r in rows
-        ]
-        edge_rows = await p.fetch(
-            "WITH proj_of AS ("
-            "  SELECT o.id AS object_id, p.id AS project_id FROM objects o "
-            "  JOIN links l ON l.from_id=o.id AND l.type='in_repo' "
-            "    AND (l.valid_until IS NULL OR l.valid_until > now()) "
-            "  JOIN objects p ON p.id=l.to_id AND p.type='SoftwareProject' "
-            "    AND p.status='active') "
-            "SELECT LEAST(a.project_id, b.project_id) AS p1, "
-            "  GREATEST(a.project_id, b.project_id) AS p2, count(*) AS weight "
-            "FROM links l "
-            "JOIN proj_of a ON a.object_id = l.from_id "
-            "JOIN proj_of b ON b.object_id = l.to_id "
-            "WHERE a.project_id <> b.project_id "
-            "  AND (l.valid_until IS NULL OR l.valid_until > now()) "
-            "GROUP BY LEAST(a.project_id,b.project_id), GREATEST(a.project_id,b.project_id)"
-        )
-        project_edges = [
-            {"source": str(r["p1"]), "target": str(r["p2"]), "weight": int(r["weight"])}
-            for r in edge_rows
-        ]
-        # UNFILED, positioned and reconciled against the census: a project MEMBER can
-        # never itself be orphan (membership requires an in_repo edge), so the true
-        # orphan population graph_lint's own census measures necessarily concentrates
-        # entirely here; this is the one place on the project map view the eye should go.
-        # `abstained` mirrors compositions.orphan_census's own
-        # `derivation_abstained_%`-without-`resolved` predicate (matching a known
-        # stale-abstention pattern) so the count matches the census exactly, never a
-        # second drifting definition. Centroid position comes from the SAME
-        # heartbeat-stored graph_x/graph_y as every project supernode: sized and placed
-        # like a project, never a bespoke layout of its own.
-        unfiled = await p.fetchrow(
-            f"WITH lc AS {_LIVE_LINK_COUNTS} "
-            "SELECT count(*) AS n, "
-            "  count(*) FILTER (WHERE COALESCE(lc.n,0)=0) AS orphans, "
-            "  count(*) FILTER (WHERE COALESCE(lc.n,0)=0 AND EXISTS ("
-            "    SELECT 1 FROM current_assertions ca WHERE ca.object_id=o.id "
-            "    AND ca.name LIKE 'derivation_abstained_%' "
-            "    AND NOT (ca.value ? 'resolved'))) AS abstained, "
-            "  avg(gx.v) AS x, avg(gy.v) AS y "
-            f"FROM objects o LEFT JOIN lc ON lc.node = o.id {_GRAPH_POS_JOIN}"
-            "WHERE o.status NOT IN ('archived','merged','retired') "
-            "  AND NOT EXISTS (SELECT 1 FROM links l WHERE l.from_id=o.id "
-            "    AND l.type='in_repo' AND (l.valid_until IS NULL OR l.valid_until > now()))"
-        )
-        return {
-            "supernodes": supernodes, "project_edges": project_edges,
-            "unfiled": {
-                "id": "unfiled", "count": int(unfiled["n"]), "orphans": int(unfiled["orphans"]),
-                "abstained": int(unfiled["abstained"]), "x": unfiled["x"], "y": unfiled["y"],
-            },
-        }
-
-    @app.get("/graph/clusters")
-    async def graph_clusters(
-        project: str, p: asyncpg.Pool = Depends(get_pool),
-    ) -> dict[str, list[dict[str, Any]]]:
-        """LOD level 1: one cluster per object TYPE inside one project (count, orphan
-        count, centroid position) -- the zoomed-IN half of the same two-tier law
-        graph_supernodes serves for level 0. `project` is the project's own canonical
-        (e.g. "repo:osiris" or bare "osiris" -- both resolve) OR the sentinel "unfiled"
-        (graph_supernodes's own `unfiled.id`), which drills the last-resort bucket into
-        its members by type instead -- the same LOD shape, a different membership test
-        (no in_repo link at all, rather than one to a specific project)."""
-        if project == "unfiled":
-            rows = await p.fetch(
-                f"WITH lc AS {_LIVE_LINK_COUNTS} "
-                "SELECT o.type, count(*) AS n, "
-                "  count(*) FILTER (WHERE COALESCE(lc.n,0)=0) AS orphans, "
-                "  avg(gx.v) AS x, avg(gy.v) AS y "
-                f"FROM objects o LEFT JOIN lc ON lc.node = o.id {_GRAPH_POS_JOIN}"
-                "WHERE o.status NOT IN ('archived','merged','retired') "
-                "  AND NOT EXISTS (SELECT 1 FROM links l WHERE l.from_id=o.id "
-                "    AND l.type='in_repo' AND (l.valid_until IS NULL OR l.valid_until > now())) "
-                "GROUP BY o.type"
-            )
-            return {"clusters": [
-                {"type": r["type"], "count": int(r["n"]), "orphans": int(r["orphans"]),
-                 "x": r["x"], "y": r["y"]}
-                for r in rows
-            ]}
-        canon = project if ":" in project else f"repo:{project}"
-        rows = await p.fetch(
-            f"WITH lc AS {_LIVE_LINK_COUNTS} "
-            "SELECT o.type, count(*) AS n, "
-            "  count(*) FILTER (WHERE COALESCE(lc.n,0)=0) AS orphans, "
-            "  avg(gx.v) AS x, avg(gy.v) AS y "
-            "FROM objects o "
-            "JOIN links l ON l.from_id=o.id AND l.type='in_repo' "
-            "  AND (l.valid_until IS NULL OR l.valid_until > now()) "
-            "JOIN objects p ON p.id=l.to_id AND p.type='SoftwareProject' "
-            f"  AND (p.canonical=$1 OR p.canonical=$2) {_GRAPH_POS_JOIN}"
-            "LEFT JOIN lc ON lc.node = o.id "
-            "WHERE o.status NOT IN ('archived','merged','retired') "
-            "GROUP BY o.type",
-            canon, project,
-        )
-        return {"clusters": [
-            {"type": r["type"], "count": int(r["n"]), "orphans": int(r["orphans"]),
-             "x": r["x"], "y": r["y"]}
-            for r in rows
-        ]}
 
     @app.get("/graph/stream")
     async def graph_stream_snapshot(
@@ -1195,14 +866,6 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             object_id, "archived", "analyst archived", get_settings().osiris_actor
         )
         return {"status": "archived"}
-
-    @app.post("/links")
-    async def create_link_ep(body: LinkBody, p: asyncpg.Pool = Depends(get_pool)) -> dict[str, int]:
-        lid = await Actions(p).create_link(
-            body.from_id, body.to_id, body.type, get_settings().osiris_actor,
-            datetime.now(UTC), 1.0,
-        )
-        return {"link_id": lid}
 
     @app.get("/objects/{object_id}/graph")
     async def object_graph(
@@ -2370,35 +2033,6 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             storage_brake = {"error": str(exc)}
         return {"steps": steps, "storage_brake": storage_brake}
 
-    # THE OPERATOR DESK, AS JSON (for the Settings pane's own Operator Desk section):
-    # the EXISTING /desk route (above) only ever served server-rendered HTML (the old
-    # chrome surface); `read_desk`'s own dict was always plain-JSON-able, just never
-    # exposed that way. A genuinely new route, not a rewrite of /desk (that page stays
-    # exactly as it is for whoever still opens it directly).
-    @app.get("/operator/desk")
-    async def operator_desk_json_route(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
-        from src.orchestrator.mailbox import read_desk
-
-        return await read_desk(p)
-
-    # THE OPERATOR'S OWN REPLY ENDPOINT: no REST route let the operator SEND a mail
-    # reply before this. Wraps
-    # `mailbox.send_message` exactly as the MCP `send(reply_to=...)` tool does,
-    # `from_agent=OPERATOR_ADDR` hardcoded here (never trusted from the request body),
-    # the SAME "his click, his signature" law /desk/settle's own docstring states.
-    @app.post("/operator/desk/reply")
-    async def operator_desk_reply_route(
-        body: OperatorDeskReplyBody, p: asyncpg.Pool = Depends(get_pool)
-    ) -> dict[str, Any]:
-        from src.orchestrator.mailbox import OPERATOR_ADDR, send_message
-
-        try:
-            return await send_message(
-                p, from_agent=OPERATOR_ADDR, from_project=None, body=body.body,
-                reply_to=body.id)
-        except ValueError as exc:
-            return {"error": str(exc)}
-
     # THE REPAIRS PANEL'S OWN REST ENDPOINT: mirrors the `backfill` MCP tool and the
     # `osiris backfill` CLI command one-for-one, all three calling
     # orchestrator.backfill.run_backfill, never one wrapping another. A dry-run request
@@ -2434,40 +2068,6 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await run_backfill(
             p, body.target, actor="analyst:operator", dry_run=body.dry_run,
             because=body.because or None, only_bases=body.only_bases)
-
-    # THE MIGRATION ENDPOINT: mirrors the `layout_migrate` MCP tool and the
-    # `osiris layout --migrate` CLI command one-for-one, all three calling
-    # graph_layout.run_layout_migrate, never one wrapping another. Synchronous (the
-    # whole migration is a bounded loop over cheap batches, not a background job);
-    # refuses if the heartbeat is mid-tick.
-    @app.post("/layout/migrate")
-    async def layout_migrate_route(
-        body: LayoutMigrateBody, p: asyncpg.Pool = Depends(get_pool)
-    ) -> dict[str, Any]:
-        from src.actions.core import Actions
-        from src.orchestrator.graph_layout import run_layout_migrate
-
-        actions = Actions(p)
-        receipts = [r async for r in run_layout_migrate(actions, limit=body.limit)]
-        if receipts and "error" in receipts[0]:
-            return receipts[0]
-        total_placed = receipts[-1]["total_placed"] if receipts else 0
-        return {"batches": receipts, "total_placed": total_placed}
-
-    @app.post("/desk/settle")
-    async def desk_settle(
-        body: DeskSettleBody, p: asyncpg.Pool = Depends(get_pool)
-    ) -> dict[str, Any]:
-        """DISMISS briefs from the operator's desk. The membrane holds in the only way that
-        matters: an AGENT still cannot settle this desk (dim_brief annotates, never clears).
-        This route exists solely so the HUMAN'S OWN CLICK can, without him having to summon a
-        mind to run inbox(ack=[...]) for him. His hand, his signature."""
-        from src.orchestrator.mailbox import OPERATOR_ADDR, ack_messages
-        ids = body.ids[:200]
-        out = await ack_messages(p, OPERATOR_ADDR, ids, reader_agent=OPERATOR_ADDR)
-        return {"settled": len(out["settled"]), "asked": len(ids), "by": "operator",
-                **({"skipped": out["skipped"]} if out["skipped"] else {}),
-                "note": "dismissed by the human's own click"}
 
     @app.get("/proposals")
     async def proposals_pending(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
@@ -3322,85 +2922,6 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             })
         return out
 
-    @app.get("/alerts")
-    async def list_alerts(
-        subscription_id: uuid.UUID | None = None,
-        limit: int = Query(100, le=1000),
-        p: asyncpg.Pool = Depends(get_pool),
-    ) -> list[dict[str, Any]]:
-        """The dumb sink, read back: fired alerts newest-first (optionally one watch)."""
-        rows = await p.fetch(
-            "SELECT a.id, a.composition_id, c.name AS subscription, a.object_id, "
-            "       a.event_type, a.matched, a.created_at, a.delivered_at "
-            "FROM alerts a JOIN compositions c ON c.id = a.composition_id "
-            "WHERE ($1::uuid IS NULL OR a.composition_id = $1) "
-            "ORDER BY a.created_at DESC LIMIT $2",
-            subscription_id,
-            limit,
-        )
-        return [
-            {
-                "id": str(r["id"]), "subscription_id": str(r["composition_id"]),
-                "subscription": r["subscription"],
-                "object_id": str(r["object_id"]) if r["object_id"] else None,
-                "event_type": r["event_type"], "matched": _coerce_json(r["matched"]),
-                "created_at": r["created_at"].isoformat(),
-                "delivered_at": r["delivered_at"].isoformat() if r["delivered_at"] else None,
-            }
-            for r in rows
-        ]
-
-    @app.get("/matches")
-    async def watch_matches(
-        subscription_id: uuid.UUID,
-        limit: int = Query(200, le=1000),
-        p: asyncpg.Pool = Depends(get_pool),
-    ) -> list[dict[str, Any]]:
-        """The FEED for a watch: the objects currently matching its criteria, each
-        rendered GENERICALLY as a sourced card (type · graded properties · provenance).
-        Type-driven, not vertical: a Property reads like a foreclosure lead and an
-        Organization like a company because the DATA is, never because this surface
-        knows the words. The same console serves any beat over the public record."""
-        spec = _coerce_json(
-            await p.fetchval(
-                "SELECT spec FROM compositions WHERE id=$1 AND kind='watch'", subscription_id
-            )
-        )
-        if spec is None:
-            raise HTTPException(404, "no such watch")
-        object_type = spec.get("object_type")
-        where = spec.get("where", []) or []
-        rows = await p.fetch(
-            "SELECT id FROM objects WHERE status='active' AND ($1::text IS NULL OR type=$1)",
-            object_type,
-        )
-        cards: list[dict[str, Any]] = []
-        for r in rows:
-            card = await _object_card(p, r["id"])
-            if card is None:
-                continue
-            facts = {pp["name"]: pp["value"] for pp in card["properties"]}
-            facts["name"] = card["title"]
-            if all(match_condition(facts.get(c.get("property")), c.get("op", "contains"),
-                                   c.get("value")) for c in where):
-                cards.append(card)
-        cards.sort(key=lambda c: c["provenance"]["observed"] or "", reverse=True)
-        return cards[:limit]
-
-    @app.post("/demo/foreclosure-seed")
-    async def demo_foreclosure_seed(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
-        """Demo LOADER (clearly namespaced /demo/). Ingests the SYNTHETIC Harris County
-        notices and ensures one demo watch so the generic feed has something to show. The
-        foreclosure vertical lives ONLY here: the watch console and /matches never name it."""
-        watch_id = await save_watch(
-            p, "Harris County foreclosures (demo)", "Property",
-            [{"property": "county", "op": "eq", "value": "Harris"}],
-        )
-        watcher = make_harris_foreclosure_watcher(fetch=demo_fetch)
-        ingested = await tick(Actions(p), "harris_county_clerk", watcher)
-        fired = await evaluate_watches(p)  # also raise alerts (the bell), prospectively
-        return {"ingested": ingested, "alerts_fired": fired, "watch_id": str(watch_id)}
-
     # THE MEMBRANE ROUTE IS RETIRED: THE INBOX (src/api/inbox/) is :8011's new primary
     # entry point, mounted below. render_membrane's own module (src/api/membrane.py)
     # stayed in the tree, unrouted, for one deploy cycle deliberately, so nothing depended
@@ -3408,62 +2929,12 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     # test are gone, its three still-live names (_CSS/_age/_e) folded directly into
     # chrome.py, which was already their only caller.
 
-    # THE CHROME OPENED: /desk /mail /fleet, clickable, openable,
-    # ~4s-fresh lenses so the human looks WITHOUT calling an agent. Same read-only
-    # constitution the old /membrane page held; ?partial=1 serves just the content div for
-    # the poller.
-    @app.get("/desk")
-    async def desk_page(
-        partial: int = 0, p_: str | None = Query(None, alias="p"),
-        p: asyncpg.Pool = Depends(get_pool),
-    ) -> Response:
-        """THE DESK, PER PROJECT: a per-project view, like the mail, rather than the
-        operator's entire fleet-wide backlog flooding one tab.
-
-        No arg: the ROSTER, one line per project (owed / asked / age). `?p=<project>`
-        walks into one: its debts across the four exit paths, and the briefs that asked.
-        Reading leases nothing; the WRITES are the human's own clicks, signed
-        analyst:operator through the Actions waist."""
-        from src.orchestrator.mailbox import read_desk
-        desk = await read_desk(p)
-        inner = (chrome.render_desk_project(desk, p_) if p_
-                 else chrome.render_desk(desk))
-        title = f"desk · {p_}" if p_ else "desk"
-        return Response(inner if partial
-                        else chrome.page(title, "desk", inner, actions=True),
-                        media_type="text/html")
-
-    @app.get("/mail")
-    async def mail_page(
-        box: str | None = None, partial: int = 0, p: asyncpg.Pool = Depends(get_pool)
-    ) -> Response:
-        """The fleet's mail, walkable: all mailboxes to one box's conversations, threads
-        opening in place. Raw reads: a glance here never leases anyone's mail."""
-        if box:
-            inner = chrome.render_mail_box(box, await chrome.mail_threads(p, box))
-        else:
-            inner = chrome.render_mail_overview(await chrome.mail_overview(p))
-        return Response(inner if partial else chrome.page("mail", "mail", inner),
-                        media_type="text/html")
-
     # /live-desk RETIRED: its own docstring already said "this page has
     # no bespoke filtering of its own, only the composition + the generic renderer", a pure
     # duplicate of the "live-desk" composition already roomed in /ui, through the SAME
     # chrome.render_composition. Verified live before deletion: opened "live-desk" in /ui,
     # confirmed the owed/decisions/drift-alarm bands and real `_action` buttons render there
     # identically to what this route produced.
-
-    @app.get("/fleet")
-    async def fleet_page(partial: int = 0, p: asyncpg.Pool = Depends(get_pool)) -> Response:
-        """Who is mounted RIGHT NOW (live dots, seats, models, worktrees) + the wake ledger
-        and the hourly spend against its budget."""
-        from src.orchestrator.settings_service import settings_with_overlay
-
-        st = await settings_with_overlay(p)
-        data = await chrome.fleet_data(p, wake_budget=st.osiris_wake_hourly_budget)
-        inner = chrome.render_fleet(data)
-        return Response(inner if partial else chrome.page("fleet", "fleet", inner),
-                        media_type="text/html")
 
     # /roadmap RETIRED: a thin wrapper over the "roadmap" composition
     # through chrome.render_composition, no bespoke logic of its own beyond a `?p=` project
@@ -3483,21 +2954,6 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     # composition renderer in Python, duplicating osiris.js client-side, counted as debt by
     # the render-hygiene ratchet and never to be revived. The lens lives in /ui, the
     # vocabulary lives in the op-tree, and nothing here rendered anything unique.
-
-    @app.get("/overhead")
-    async def overhead_page(
-        partial: int = 0, p: asyncpg.Pool = Depends(get_pool),
-    ) -> Response:
-        """THE OVERHEAD LENS: what the harness itself costs, hidden channels, cache vs
-        fresh, reminder injections, compaction churn, read from the transcript store.
-        Below it, the retained-telemetry forensics."""
-        from src.ingest.telemetry import TelemetryStore
-        from src.ingest.transcript_store import TranscriptStore
-        data = await TranscriptStore(p).overhead_fleet(top=20)
-        telemetry = await TelemetryStore(p).summary()
-        inner = chrome.render_overhead(data, telemetry)
-        return Response(inner if partial else chrome.page("overhead", "overhead", inner),
-                        media_type="text/html")
 
     # every GET is private to this machine's console unless read_guard.OPEN_ROUTES says otherwise
     from src.api.body_limit import BodyLimit
@@ -3541,9 +2997,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     if _UI_DIR.is_dir():
         app.mount("/ui", _RevalidatingStaticFiles(directory=str(_UI_DIR), html=True), name="ui")
 
-    # THE INBOX: :8011's new primary entry point, replacing /membrane
-    # (retired above). Frozen static assets (vendored datastar.js, app.css) mounted
-    # separately from /ui (that mount is the OLD Cytoscape/MapLibre SPA, unrelated).
+    # What is left of the old inbox: GET / redirects to /ui/ (its page, stream and actions went).
     from src.api.inbox.app import router as inbox_router
 
     app.include_router(inbox_router)
@@ -3562,9 +3016,6 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     from src.api.pictures import router as pictures_router
 
     app.include_router(pictures_router)
-    if _INBOX_STATIC_DIR.is_dir():
-        app.mount("/static", StaticFiles(directory=str(_INBOX_STATIC_DIR)), name="inbox-static")
-
     return app
 
 
@@ -3766,10 +3217,6 @@ class SubjectBody(BaseModel):
     case_id: uuid.UUID
 
 
-class LinkBody(BaseModel):
-    from_id: uuid.UUID
-    to_id: uuid.UUID
-    type: str
 
 
 class CasePatch(BaseModel):
@@ -3831,9 +3278,6 @@ class ProposalReopenBody(BaseModel):
     reason: str = "undone from the desk"
 
 
-class DeskSettleBody(BaseModel):
-    """The operator DISMISSING briefs from his own desk: his click, his signature."""
-    ids: list[int]
 
 
 class BackupSettingsBody(BaseModel):
@@ -4018,12 +3462,6 @@ class HomeAnswerBody(BaseModel):
     text: str
 
 
-class OperatorDeskReplyBody(BaseModel):
-    """THE OPERATOR'S OWN REPLY ENDPOINT's own body: `id` is the
-    desk card's own message id (a folded card's LEAD id; `send_message`'s own reply
-    routing settles the whole thread), `body` the operator's own reply text."""
-    id: int
-    body: str
 
 
 class ResticKeyInitBody(BaseModel):
@@ -4034,10 +3472,6 @@ class ResticKeyInitBody(BaseModel):
     backend: str | None = None
 
 
-class LayoutMigrateBody(BaseModel):
-    """THE MIGRATION ENDPOINT's own body: `limit` overrides the live
-    `layout.batch_size` setting for this one run; omit it to use the setting."""
-    limit: int | None = None
 
 
 class ObjectIdsBody(BaseModel):

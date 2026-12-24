@@ -182,7 +182,7 @@ async def test_the_four_doors_off_the_operators_desk(
 
 
 async def test_the_desk_counts_debts_apart_from_letters_and_groups_by_project(
-        actions: Actions, client: httpx.AsyncClient) -> None:
+        actions: Actions) -> None:
     """The old combined "red 11" count was misleading: it summed debts the operator owed
     with condolence letters that owed nothing. `owed` counts only open threads owned by the
     operator; `letters` counts fyi briefs, which clear in bulk through the operator's own
@@ -203,8 +203,9 @@ async def test_the_desk_counts_debts_apart_from_letters_and_groups_by_project(
 
     # the human's own click dismisses; the count falls
     letter = desk["fyi"][0]["id"]
-    r = await client.post("/desk/settle", json={"ids": [letter]})
-    assert r.json()["settled"] == 1
+    from src.orchestrator.mailbox import OPERATOR_ADDR, ack_messages
+    out = await ack_messages(actions.pool, OPERATOR_ADDR, [letter], reader_agent=OPERATOR_ADDR)
+    assert len(out["settled"]) == 1
     assert (await read_desk(actions.pool))["letters"] == 0
 
 

@@ -335,8 +335,6 @@ from anywhere else, and none of them are exposed to an automated agent.
 | `/restic-key/status` | GET | restic-password status facts, never the password |
 | `/restic-key/init` | POST | mint the restic password (`{backend?}`) |
 | `/deploy-status` | GET | `{running_sha, deploy_snapshot_sha, in_sync}`, comparing the running process against the pinned deployment snapshot |
-| `/operator/desk` | GET | the same data the desk page shows, in structured form |
-| `/operator/desk/reply` | POST | reply to a desk item (`{id, body}`); the sender is always fixed and never taken from the request |
 | `/backup-settings` | GET / POST | read/write the backup configuration, see [`BACKUP.md`](BACKUP.md) |
 | `/offload-runner/tick` | POST | run one offload attempt by hand against every enabled target, same as `osiris offload-runner tick` |
 | `/settings` | GET / POST | read/write the general settings registry |

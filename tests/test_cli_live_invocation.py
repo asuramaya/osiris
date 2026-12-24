@@ -132,6 +132,7 @@ from src.cli import (
     cmd_transition_seat_project,
     cmd_unmerge,
     cmd_vacate_seat,
+    cmd_view_fold,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -262,6 +263,7 @@ NO_WRITE_INVOCATIONS: dict[str, Any] = {
         "bootstrap_orphan_references", apply=False, actor="operator", pool=a.pool),
     "graph-migrate": lambda a: cmd_graph_migrate(
         "repo_seats_fix", apply=False, actor="operator", pool=a.pool),
+    "view-fold": lambda a: cmd_view_fold(execute=False, pool=a.pool),
     "fleet-reconcile": lambda a: cmd_fleet_reconcile(
         execute=False, actor="operator", pool=a.pool),
     "fleet-prune": lambda a: cmd_fleet_prune(execute=False, actor="operator", pool=a.pool),

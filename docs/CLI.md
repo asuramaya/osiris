@@ -114,8 +114,8 @@ interactive attach.
 ## `osiris smoke [--chaos] [--reboot] [--json]`
 
 The deploy-time liveness probe used by the deploy process: two independent probes,
-neither silencing the other. Every named chrome route (`/desk`, `/fleet`, `/roadmap`,
-and so on) is walked directly over HTTP, and a real round-trip is made through
+neither silencing the other. Every named chrome route (`/` and the console page `/ui/`)
+is walked directly over HTTP, and a real round-trip is made through
 `osiris-mcp`'s own `smoke` tool, proving the connection pool a live agent actually gets
 rather than a throwaway one spun up just to answer this call (a real bug once shipped
 past more than 1600 green unit tests this way). Silent except for one line when
@@ -239,6 +239,18 @@ second implementation of the underlying query): the roster grouped by project, l
 agents expanded, retired sessions collapsed to a count. `--full` expands everything;
 the bare form is the glanceable tree. Reach for this the same moment you'd otherwise
 open the console's `/fleet` page from a terminal that has no browser.
+
+## `osiris view-fold [--execute]`
+
+The rule the operator approved on 2026-12-24 for the agent records that "look like another view
+of the same session". A record is folded only if ALL FIVE facts hold, each checked fresh: no
+transcript for its session, no job state file, no mail sent or received, no seat ever held, and no
+links beyond its birth bookkeeping (the project it works in, who it acts for, who it succeeded).
+It goes through the existing merge path, so every fold is its own event with its reason, and
+`osiris merge`'s undo (`unmerge`, which for a fold that cites the operator needs the operator's
+word in its reason) puts it back. A person is never touched: only agents. A record failing any one
+fact is refused and left to a person. The default is a dry run that prints the list and the
+refusals; `--execute` folds.
 
 ## `osiris migrate [--check]`
 
