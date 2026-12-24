@@ -200,3 +200,21 @@ async def lineage(pool: asyncpg.Pool, ref: str, *, limit: int = PAGE,
         "earlier": ({"count": off, "words": f"{off} earlier generations, no record here"}
                     if off > 0 and reached_oldest else None),
     }
+
+
+async def for_jobs(pool: asyncpg.Pool, jobs: list[str]) -> dict[str, dict[str, Any]]:
+    """The generation of each running session, keyed by job id. A session counts as the
+    agent that mounted from its job folder most recently; a session that never mounted, or
+    whose agent never held a seat, is left out (the page then shows no number, not 0).
+    Values: {number, rests_on_offset, seat}."""
+    if not jobs:
+        return {}
+    rows = await pool.fetch(
+        "SELECT DISTINCT ON (name) name, agent_id FROM ("
+        " SELECT regexp_replace(job_dir, '^.*/', '') AS name, agent_id, mounted_at "
+        " FROM agent_mounts WHERE job_dir LIKE '%/.claude/jobs/%') m "
+        "WHERE name = ANY($1::text[]) ORDER BY name, mounted_at DESC", jobs)
+    agent_of = {r["name"]: r["agent_id"] for r in rows}
+    got = await running_generations(pool, list(agent_of.values()))
+    return {job: {"number": got[a]["generation"], "rests_on_offset": got[a]["rests_on_offset"],
+                  "seat": got[a]["seat"]} for job, a in agent_of.items() if a in got}

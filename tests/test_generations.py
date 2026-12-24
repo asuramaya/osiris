@@ -151,3 +151,19 @@ async def test_route_reads_for_this_computer_only_and_404s_a_stranger(
     assert ok.json()["next_before"] == 2
     assert (await get("/agents/lineage?ref=agent:ghost")).status_code == 404
     assert (await get("/agents/lineage?ref=agent:r1", host="10.0.0.9")).status_code == 403
+
+
+async def test_running_sessions_get_their_number_by_job_folder(actions: Actions) -> None:
+    from src.orchestrator.generations import for_jobs
+
+    await _line(actions, "seat:g9", [{"id": "agent:s0", "seat_generation": "10"},
+                                     {"id": "agent:s1"}])
+    for job, agent, at in (("jobone", "agent:s1", T0 + timedelta(1)),
+                           ("jobtwo", "agent:lonely", T0)):
+        await actions.pool.execute(
+            "INSERT INTO agent_mounts (session_key, agent_id, job_dir, mounted_at, last_seen, cwd) "
+            "VALUES ($1,$2,$3,$4,$4,$5)", f"{job}{agent}", agent,
+            f"/h/.claude/jobs/{job}", at, "/h")
+    got = await for_jobs(actions.pool, ["jobone", "jobtwo", "jobthree"])
+    assert got == {"jobone": {"number": 11, "rests_on_offset": True, "seat": "seat:g9"}}
+    assert await for_jobs(actions.pool, []) == {}
