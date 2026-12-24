@@ -42,6 +42,88 @@ function talkGroups(items) {
   });
   return out;
 }
+// ── The calmer chat ─────────────────────────────────────────────────────────
+// The server says what each item is (kind). Everything between two real messages is one quiet line;
+// what the operator wrote, the answer, a question to the operator and a failure are never folded.
+const TALK_SAYS = { operator: 1, answer: 1, question: 1, failure: 1 };
+function talkClock(iso) {
+  var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+function talkSpan(a, b) {
+  var s = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 1000));
+  return isNaN(s) ? '' : s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : Math.floor(s / 3600) + ' h ' + Math.round((s % 3600) / 60) + ' min';
+}
+// Only what the transcript proves: steps counted, files only from writes, tests only from their own summary.
+function talkFacts(items) {
+  var f = { steps: 0, failed: 0, files: {}, ran: 0, passed: 0, testFailed: 0, auto: 0, from: null, to: null };
+  items.forEach(function(i) {
+    if (i.at) { if (!f.from) f.from = i.at; f.to = i.at; }
+    if (i.kind === 'automatic') f.auto++;
+    if (i.kind !== 'step') return;
+    f.steps++;
+    var t = i.tool || {};
+    if (t.ok === false) f.failed++;
+    (t.files || []).forEach(function(x) { f.files[x] = 1; });
+    if (t.test) { f.ran++; f.passed += t.test.passed; f.testFailed += t.test.failed; }
+  });
+  f.nfiles = Object.keys(f.files).length;
+  return f;
+}
+function talkStretchLine(f, live, last) {
+  var bits = [];
+  if (live) bits.push('<span class="talk-live-dot" aria-hidden="true"></span>Now: ' + homeText(((last && last.tool) || {}).name || 'working') + (last && last.tool && last.tool.summary ? ' ' + homeText(last.tool.summary) : ''));
+  else if (f.from && f.to && f.from !== f.to) bits.push('Worked ' + talkSpan(f.from, f.to));
+  else bits.push('Worked');
+  if (f.steps) bits.push(f.steps + (f.steps === 1 ? ' step' : ' steps'));
+  if (f.nfiles) bits.push(f.nfiles + (f.nfiles === 1 ? ' file changed' : ' files changed'));
+  if (f.ran) bits.push(f.testFailed ? 'tests failed (' + f.testFailed + ')' : 'tests passed (' + f.passed + ')');
+  if (f.failed) bits.push('<span class="talk-step-state failed">' + f.failed + ' failed</span>');
+  if (f.auto) bits.push(f.auto + (f.auto === 1 ? ' automatic message' : ' automatic messages'));
+  return bits.join(' · ');
+}
+// running: the agent is on this turn now, so its notes while it works are shown; once the answer is
+// there they fold into the line with the rest.
+function talkStretches(items, running) {
+  var out = [], cur = null;
+  items.forEach(function(it) {
+    if (TALK_SAYS[it.kind]) { cur = null; out.push({ kind: 'say', id: it.id, items: [it] }); return; }
+    if (!cur) { cur = { kind: 'stretch', id: it.id, items: [] }; out.push(cur); }
+    cur.items.push(it);
+  });
+  var last = out[out.length - 1];
+  if (running && last && last.kind === 'stretch') last.live = true;
+  return out;
+}
+function talkPartHtml(it) {
+  if (it.kind === 'step') return talkStepHtml(it);
+  if (it.kind === 'automatic') return '<pre class="talk-auto">' + homeText(it.text) + '</pre>';
+  return '<div class="talk-working">' + talkMarkdown(it.text) + '</div>';
+}
+function talkStretchHtml(g, now) {
+  var f = talkFacts(g.items), last = g.items.slice().reverse().find(function(i) { return i.kind === 'step'; });
+  var line = '<span class="talk-clock">' + homeText(talkClock(g.items[0].at)) + '</span> ' + talkStretchLine(f, g.live, last);
+  // notes written while it works are shown only while this turn is running
+  var notes = g.live ? g.items.filter(function(i) { return i.kind === 'note'; }).map(function(i) { return '<div class="talk-working">' + talkMarkdown(i.text) + '</div>'; }).join('') : '';
+  return '<details class="talk-stretch' + (g.live ? ' live' : '') + '" data-key="t' + homeText(g.id) + '"><summary>' + line + '</summary>' + g.items.map(talkPartHtml).join('') + '</details>' + notes;
+}
+function talkSayHtml(g, name, now, you) {
+  var it = g.items[0], mine = it.kind === 'operator';
+  var when = '<span class="talk-when" title="' + homeText(new Date(it.at).toLocaleString()) + '">' + homeText(talkClock(it.at)) + ' · ' + homeText(homeAgo(it.at, now)) + '</span>';
+  var tag = it.kind === 'question' ? ' question' : it.kind === 'failure' ? ' failure' : '';
+  var head = mine ? homeText(you || 'You') : it.kind === 'question' ? 'Question for you from ' + homeText(name) : it.kind === 'failure' ? 'It stopped' : homeText(name);
+  if (it.kind === 'question') {
+    var t = it.tool || {};
+    return '<article class="talk-turn agent' + tag + '"><header>' + head + ' ' + when + '</header><div class="talk-plain">' + homeText(t.summary || t.detail || '') + '</div></article>';
+  }
+  return '<article class="talk-turn ' + (mine ? 'you' : 'agent') + tag + '"' + (it.kind === 'failure' ? ' role="alert"' : '') + '><header>' + head + ' ' + when + '</header>' +
+    (mine ? '<div class="talk-plain">' + homeText(it.text) + '</div>' : talkMarkdown(it.text)) + '</article>';
+}
+// Where the operator last looked: a thin line, and the chat opens there.
+function talkNewLine(items, looked) {
+  if (!looked) return -1;
+  var at = items.findIndex(function(i) { return i.at && i.at > looked; });
+  return at > 0 ? at : -1;
+}
 function talkStepHtml(it) {
   var t = it.tool || {}, state = t.ok === false ? 'failed' : t.ok == null ? 'running' : '';
   var line = '<span class="talk-step-name">' + homeText(t.name) + '</span> ' + homeText(t.summary) +
@@ -79,6 +161,13 @@ function talkMerge(items, fresh) {
       out[at[i.id]] = Object.assign({}, was, i, tool ? { tool: tool } : {});
     } else if (i.who) { at[i.id] = out.length; out.push(i); }
   });
+  // A text that was the last word of the turn so far stops being the answer when a step follows it.
+  var step = false;
+  for (var n = out.length - 1; n >= 0; n--) {
+    if (out[n].kind === 'operator') break;
+    if (out[n].kind === 'step' || out[n].kind === 'question') step = true;
+    else if (step && out[n].kind === 'answer') out[n] = Object.assign({}, out[n], { kind: 'note' });
+  }
   return out;
 }
 
@@ -114,12 +203,23 @@ function talkBoxHtml(a, talk) {
     '<div class="home-formrow"><button type="submit" class="home-act"' + (talk.busy ? ' disabled aria-busy="true"' : '') + '>' + (talk.busy || (send ? 'Send' : 'Start and send')) + '</button>' +
     '<span class="home-hint">Enter sends, Shift+Enter starts a new line</span></div></form>';
 }
+function talkBodyGroups(talk, name, now, a) {
+  if (!talk.items.some(function(i) { return i.kind; })) return talkGroups(talk.items).map(function(g) { return talkGroupHtml(g, name, now, a && a.of); }).join('');
+  var last = talk.items[talk.items.length - 1], running = !!(a && a.state === 'working' && last && last.kind !== 'answer') || (last && (last.kind === 'step' || last.kind === 'note'));
+  var groups = talkStretches(talk.items, running), mark = talkNewLine(talk.items, talk.looked), seen = 0, html = '';
+  groups.forEach(function(g) {
+    if (mark >= 0 && seen <= mark && mark < seen + g.items.length) html += '<div class="talk-new" role="separator" aria-label="New since ' + homeText(talkClock(talk.looked)) + '"><span>New since ' + homeText(talkClock(talk.looked)) + '</span></div>';
+    seen += g.items.length;
+    html += g.kind === 'stretch' ? talkStretchHtml(g, now) : talkSayHtml(g, name, now, a && a.of);
+  });
+  return html;
+}
 function talkBodyHtml(talk, now) {
   if (talk.project) return crewWorkHtml(CREW.work, CREW, now);
   if (talk.sub && talk.sub.kind === 'shell') return crewShellHtml(CREW.shell);
   var a = talk.about, name = a ? a.name : '';
   return (talk.older ? '<button type="button" class="home-act talk-older" data-talk="older">Show earlier</button>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '') +
-    talkGroups(talk.items).map(function(g) { return talkGroupHtml(g, name, now, a && a.of); }).join('') +
+    talkBodyGroups(talk, name, now, a) +
     (talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">delivered, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
     (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '');
 }
@@ -208,6 +308,7 @@ function talkPaint(keepFromBottom) {
   box.querySelectorAll('details').forEach(function(e) { e.open = drawn ? open.has(e.dataset.key) : e.hasAttribute('data-open'); });
   if (typed) { var back = document.getElementById(typed.id); if (back) { back.focus({ preventScroll: true }); back.setSelectionRange(typed.at, typed.at); } }
   box.scrollTop = keepFromBottom ? box.scrollHeight - fromBottom : TALK.follow ? box.scrollHeight : top;
+  var mark = TALK.toMark && box.querySelector('.talk-new'); if (mark) { TALK.toMark = false; box.scrollTop = Math.max(0, mark.offsetTop - 60); }
   talkEl('talk-latest').hidden = TALK.follow || !!TALK.project;
 }
 function talkPaintFrame() {
@@ -278,6 +379,9 @@ async function talkOpen(job, focus, sub) {
     if (turn !== TALK.turn) return;
     TALK.about = Object.assign({}, got, { items: null }, row || {});
     TALK.items = got.items; TALK.older = got.older;
+    TALK.looked = null; try { TALK.looked = (await (await fetch('/sessions/' + encodeURIComponent(job) + '/looked')).json()).at; } catch (e) { /* no mark: open at the end */ }
+    if (turn !== TALK.turn) return;
+    TALK.follow = !(TALK.looked && talkNewLine(got.items, TALK.looked) > 0); TALK.toMark = !TALK.follow;
     talkPaintFrame(); talkPaintBox(focus); talkPaint();
     talkListen(job, got.latest, turn);
   } catch (e) {
@@ -395,6 +499,11 @@ async function renderConversations() {
   else { talkPaintFrame(); body.innerHTML = '<p class="home-quiet">Pick a session to read it and talk to it.</p>'; }
 }
 if (typeof document !== 'undefined') {
+  // Looking counts only when the page is visible and that agent is open and read to its end.
+  setInterval(function() {
+    if (document.hidden || !talkOpenNow() || !TALK.job || TALK.project || TALK.sub || !TALK.follow) return;
+    fetch('/sessions/' + encodeURIComponent(TALK.job) + '/looked', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(function() { /* tried again */ });
+  }, 15000);
   // the side panel is resized with the mouse or the arrow keys, and remembers its width
   var detSetWidth = function(w) { DET.width = Math.max(300, Math.min(900, Math.round(w))); try { sessionStorage.setItem(DET_WIDTH_KEY, String(DET.width)); } catch (x) { /* private window */ } detLayout(); };
   document.addEventListener('pointerdown', function(e) {
@@ -418,4 +527,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', function(e) { if (e.target.id === 'talk-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); talkSend(); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml };
