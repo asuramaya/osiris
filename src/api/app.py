@@ -2866,6 +2866,44 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await work.read_work(p, project=project, pile=pile, limit=limit, before=before,
                                     who=who)
 
+    @app.get("/console/list", response_model=None)
+    async def console_list_read_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The saved agent list view (pins, order, filter, sort), shared by every browser here."""
+        from src.orchestrator.settings_service import get_setting
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        got = await get_setting(p, "console.list")
+        return {"list": got.get("value") or {}}
+
+    @app.post("/console/list", response_model=None)
+    async def console_list_write_route(
+        request: Request, body: ConsoleListBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Save the agent list view. Only this console on this machine."""
+        from src.orchestrator.settings_service import write_setting
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        out = await write_setting(p, "console.list", body.list, actor="analyst:operator",
+                                  because="the agent list view, saved from the console")
+        if "error" in out:
+            return {"ok": False, "detail": str(out["error"])}
+        return {"ok": True}
+
+    @app.get("/agents/roles", response_model=None)
+    async def agent_roles_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Leader, worker or on its own, per running session (orchestrator/agent_roles.py)."""
+        from src.orchestrator.agent_roles import read_roles
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return {"roles": await read_roles(p)}
+
     @app.get("/needs", response_model=None)
     async def needs_route(
         request: Request, p: asyncpg.Pool = Depends(get_pool),
@@ -3577,6 +3615,10 @@ class AgentTrustBody(BaseModel):
 class AgentActBody(BaseModel):
     session: str
     interrupt: bool = False
+
+
+class ConsoleListBody(BaseModel):
+    list: dict[str, Any]
 
 
 class NewAgentBody(BaseModel):

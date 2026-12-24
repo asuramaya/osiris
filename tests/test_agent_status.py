@@ -134,10 +134,13 @@ def test_the_tree_has_every_project_agent_helper_and_who_can_be_started() -> Non
           "counts": {"yard": 7}, "said": {}, "busy": {}}
     page = _js(f"c.crewTreeHtml({json.dumps(sessions)},{json.dumps(seats)},{json.dumps(ui)},"
                "{job:'j1',sub:'h1'})")
-    assert "7 open" in page and "context 90%" in page and "owes 2" in page and "unread" not in page
-    assert 'data-crew="helper" data-of="j1" data-id="h1" aria-current="true"' in page
+    # one line per agent: no "owes", no helper rows; context shows from 70%, on the right
+    assert "7 open" in page and '<span class="crew-pct full"' in page and "owes" not in page
+    assert "unread" not in page and 'data-crew="helper"' not in page
+    assert 'class="crew-count"' in page and ">1</span>" in page  # one running helper, as a count
+    assert 'aria-current="true"' not in page.split("crew-agent", 1)[0]
     assert page.count('data-crew="start"') == 2 and 'data-id="seat:1"' not in page
-    assert "1 project with nobody running" in page and "<b>" not in page and "7 days" not in page
+    assert "1 quiet project, 1 agent" in page and "<b>" not in page and "7 days" not in page
 
 
 @needs_node
