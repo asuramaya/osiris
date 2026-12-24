@@ -2620,6 +2620,15 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         ok, detail = await send(body.session, body.text)
         return {"ok": ok, "detail": detail}
 
+    @app.post("/agents/trust", response_model=None)
+    async def agents_trust_route(
+        request: Request, body: AgentTrustBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The operator trusts one folder of one seat. Only this console on this machine."""
+        from src.orchestrator import home_start
+
+        return _home_guard(request) or await home_start.trust(p, body.seat, body.folder)
+
     @app.post("/agents/stop", response_model=None)
     async def agents_stop_route(
         request: Request, body: AgentActBody, p: asyncpg.Pool = Depends(get_pool),
@@ -3424,6 +3433,11 @@ class MessageSendBody(BaseModel):
 
 class MessagesDoneBody(BaseModel):
     exchanges: list[int] = Field(max_length=200)
+
+
+class AgentTrustBody(BaseModel):
+    seat: str
+    folder: str
 
 
 class AgentActBody(BaseModel):

@@ -85,12 +85,27 @@ function crewAgentHtml(s, live, at) {
     now.map(function(c) { return crewChildHtml(s.id, c, at); }).join('') +
     (done.length ? '<details class="crew-more" data-key="done:' + homeText(s.id) + '"><summary>' + crewCount(done.length, 'finished helper') + '</summary>' + done.map(function(c) { return crewChildHtml(s.id, c, at); }).join('') + '</details>' : '') + '</div>';
 }
+// The folder is not trusted yet: what that means, for this one folder, and your yes.
+function crewTrustHtml(a, t, busy) {
+  var id = homeText(a.id), off = busy ? ' disabled' : '';
+  return '<div class="crew-trust" role="group" aria-label="Trust this folder?"><p>Claude Code does not trust this folder yet:</p><p class="crew-folder">' + homeText(t.folder) + '</p>' +
+    '<p>Trusting it lets agents there use the folder\'s own settings and tools, now and later.' + (t.brings && t.brings.length ? ' It has ' + homeText(t.brings.join('; ')) + '.' : ' It has none of its own now.') + '</p>' +
+    '<button type="button" class="home-act" data-crew="trust" data-id="' + id + '"' + off + '>Trust it and start</button> <button type="button" class="home-act" data-crew="distrust" data-id="' + id + '"' + off + '>Not now</button></div>';
+}
+async function crewTrust(seat) {
+  var key = 'start:' + seat, said = CREW.said[key]; if (!said || !said.trust || CREW.busy[key]) return;
+  CREW.busy[key] = true; talkPaintFrame();
+  var out = await homePost('/agents/trust', { seat: seat, folder: said.trust.folder });
+  delete CREW.busy[key];
+  if (out.ok) return crewStart(seat);
+  CREW.said[key] = { ok: false, detail: out.detail || 'It could not be saved.' }; talkPaintFrame();
+}
 function crewOffHtml(seats, project, ui) {
   if (!seats.length) return '';
   return '<details class="crew-more" data-key="off:' + homeText(project) + '"><summary>' + seats.length + ' not running</summary>' + seats.map(function(a) {
     var said = ui.said['start:' + a.id], busy = ui.busy['start:' + a.id];
     return '<div class="crew-off"><span class="talk-pick-name">' + homeText(a.name) + '</span><button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '" title="Continues its last session, or starts a new one. Uses your usage."' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? 'Starting…' : 'Start') + '</button></div>' +
-      (said ? '<div class="home-result ' + (said.ok ? 'ok' : 'bad') + '" role="' + (said.ok ? 'status' : 'alert') + '">' + homeText(said.detail) + '</div>' : '');
+      (said && said.trust ? crewTrustHtml(a, said.trust, busy) : said ? '<div class="home-result ' + (said.ok ? 'ok' : 'bad') + '" role="' + (said.ok ? 'status' : 'alert') + '">' + homeText(said.detail) + '</div>' : '');
   }).join('') + '</details>';
 }
 function crewTreeHtml(sessions, seats, ui, at) {
@@ -192,7 +207,7 @@ async function crewStart(seat) {
   var key = 'start:' + seat; if (CREW.busy[key]) return;
   CREW.busy[key] = true; delete CREW.said[key]; talkPaintFrame();
   var out = await homePost('/home/start', { seat: seat });
-  delete CREW.busy[key]; CREW.said[key] = { ok: !!out.ok, detail: out.detail || 'It could not be started.' };
+  delete CREW.busy[key]; CREW.said[key] = { ok: !!out.ok, detail: out.detail || 'It could not be started.', trust: out.trust };
   talkPaintFrame();
   if (out.ok) { try { await homeLoad(); } catch (e) { /* the next poll shows it */ } crewTick(); }
 }
@@ -206,6 +221,8 @@ function crewClick(e) {
   else if (what === 'sure') crewSure(id);
   else if (what === 'mail') switchSurface('messages');
   else if (what === 'start') crewStart(id);
+  else if (what === 'trust') crewTrust(id);
+  else if (what === 'distrust') { delete CREW.said['start:' + id]; talkPaintFrame(); }
   else if (what === 'act') crewAct(id, b.dataset.act);
   else if (what === 'undo' && CREW.undo) crewAct(CREW.undo.id, 'reopen');
   else if (what === 'again') { CREW.work = null; talkPaint(); crewWork(TALK.project); }

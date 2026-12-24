@@ -22,12 +22,16 @@ An earlier version of this module applied the first rule to every directory, so 
 `/home/asuramaya/code/handlingtheloop` (a git repository with no entry of its own) trusted
 while the harness refused it.
 
-This module only reads. Trust is the operator's to grant, by running `claude` once in the
-directory and accepting the prompt; osiris never writes it.
+Trust is the operator's to grant: by running `claude` once in the directory and accepting the
+prompt, or with the console's "Trust this folder" button (`grant`), which shows the folder and what
+it brings first. Osiris never grants it by itself, and never for more than the one folder shown.
 """
 from __future__ import annotations
 
 import json
+import os
+import tempfile
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -124,3 +128,84 @@ async def governing_seat_dirs(pool: asyncpg.Pool, project_oid: Any) -> list[str]
         facts = await seat_facts(pool, r["canonical"])
         dirs += [str(d) for d in (facts.get("tree_cwd"), facts.get("anchor_cwd")) if d]
     return dirs
+
+
+def what_it_brings(directory: str) -> list[str]:
+    """What the folder itself holds that trusting it lets Claude Code use, in plain words."""
+    here, out = Path(directory), []
+    hooks = permits = False
+    for name in ("settings.json", "settings.local.json"):
+        try:
+            found = json.loads((here / ".claude" / name).read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(found, dict):
+            hooks = hooks or bool(found.get("hooks"))
+            allowed = found.get("permissions")
+            permits = permits or bool(isinstance(allowed, dict) and allowed.get("allow"))
+    if hooks:
+        out.append("commands that run by themselves")
+    if permits:
+        out.append("actions it allows without asking")
+    try:
+        servers = json.loads((here / ".mcp.json").read_text()).get("mcpServers") or {}
+        if servers:
+            out.append("tool servers: " + ", ".join(sorted(map(str, servers))[:6]))
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    return out
+
+
+async def seat_dirs(pool: asyncpg.Pool, seat: str) -> list[str]:
+    """The folders that belong to this seat: its own office and its code tree."""
+    from src.orchestrator.seats import seat_facts
+
+    facts = await seat_facts(pool, seat)
+    return list(dict.fromkeys(str(d) for d in (
+        facts.get("tree_cwd"), facts.get("anchor_cwd")) if d))
+
+
+_LOCK_TRIES = 30
+
+
+def grant(directory: str, home: Path | None = None) -> None:
+    """Record that the operator trusts this one folder, as accepting Claude Code's own question
+    does. Raises OSError or ValueError when it could not be done, and then nothing has changed.
+
+    `~/.claude.json` belongs to Claude Code, whose running sessions rewrite it often. So: its lock
+    is taken, everything else in the file is kept, the file is replaced whole, and if it changed
+    between the read and the replace the change is read again instead of being overwritten."""
+    here, base = Path(directory), home or Path.home()
+    if not here.is_absolute() or not here.is_dir() or here in (base, *base.parents):
+        raise ValueError("That folder cannot be trusted from here.")
+    path, lock = base / ".claude.json", base / ".claude.json.lock"
+    for _ in range(_LOCK_TRIES):
+        try:
+            lock.mkdir()
+            break
+        except FileExistsError:
+            time.sleep(0.1)
+    else:
+        raise OSError("Claude Code is using its settings file. Try again in a moment.")
+    try:
+        for _ in range(5):
+            before = path.stat()
+            data = json.loads(path.read_text())
+            if not isinstance(data, dict) or not isinstance(data.setdefault("projects", {}), dict):
+                raise ValueError("Claude Code's settings file is not in the form expected.")
+            entry = data["projects"].setdefault(str(here), {})
+            entry["hasTrustDialogAccepted"] = True
+            handle, name = tempfile.mkstemp(dir=base, prefix=".claude.json.osiris-")
+            try:
+                with os.fdopen(handle, "w") as fh:
+                    json.dump(data, fh, indent=2, ensure_ascii=False)
+                os.chmod(name, before.st_mode & 0o777)
+                now = path.stat()
+                if (now.st_mtime_ns, now.st_ino) == (before.st_mtime_ns, before.st_ino):
+                    os.replace(name, path)
+                    return
+            finally:
+                Path(name).unlink(missing_ok=True)
+        raise OSError("Claude Code keeps changing its settings file. Try again in a moment.")
+    finally:
+        lock.rmdir()

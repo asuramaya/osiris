@@ -5,11 +5,16 @@ seat, the same refusals), as the operator's own hand: a click on this machine. N
 session of its own accord."""
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import asyncpg
+
+_log = logging.getLogger(__name__)
 
 TEXT_LIMIT = 20_000
 
@@ -75,13 +80,53 @@ async def _resume_bg(repo: str, prompt: str, **kw: Any) -> str | None:
     return await _spawn_claude_bg(repo, prompt=prompt, **kw)
 
 
-def _refusal(said: str) -> str:
-    """Claude Code's own no, in plain words where it is a known one."""
-    if "Workspace not trusted" in said:
-        where = re.search(r"exited \d+ in ([^:]+):", said)
-        return (f"Claude Code does not trust {where[1] if where else 'its folder'} yet. Open a "
-                "terminal there, run claude once and accept its question. Then start it again.")
-    return said
+async def _refused(
+    pool: asyncpg.Pool, target: str, status: str, said: str,
+) -> dict[str, Any]:
+    """Claude Code's own no, in plain words where it is a known one. A folder it does not trust
+    yet comes back as `trust`, for the page to ask the operator about, when it is the seat's own."""
+    from src.orchestrator import workspace_trust
+
+    out: dict[str, Any] = {"ok": False, "status": status, "detail": said}
+    if "Workspace not trusted" not in said:
+        return out
+    where = re.search(r"exited \d+ in ([^:]+):", said)
+    folder = where[1] if where else None
+    out["detail"] = (f"Claude Code does not trust {folder or 'its folder'} yet. Open a terminal "
+                     "there, run claude once and accept its question. Then start it again.")
+    seat = await _seat_id(pool, target)
+    if folder and seat and folder in await workspace_trust.seat_dirs(pool, seat):
+        out["detail"] = f"Claude Code does not trust {folder} yet."
+        out["trust"] = {"folder": folder, "brings": await asyncio.to_thread(
+            workspace_trust.what_it_brings, folder)}
+    return out
+
+
+async def trust(
+    pool: asyncpg.Pool, seat: str, folder: str, *, home: Path | None = None,
+) -> dict[str, Any]:
+    """The operator trusts one folder of this seat, from the console: {ok, detail}. Any other
+    folder is refused, so this cannot be used to trust something the page did not show."""
+    from src.orchestrator import workspace_trust
+
+    ident = await _seat_id(pool, seat)
+    if ident is None:
+        return {"ok": False, "detail": "There is no such agent."}
+    if folder not in await workspace_trust.seat_dirs(pool, ident):
+        return {"ok": False, "detail": "That folder does not belong to this agent."}
+    try:
+        await asyncio.to_thread(workspace_trust.grant, folder, home)
+        ok, detail = True, f"{folder} is trusted now."
+    except (OSError, ValueError) as exc:
+        ok, detail = False, str(exc) or "It could not be saved."
+    try:
+        await pool.execute(
+            "INSERT INTO audit_log (action, actor, payload) VALUES ($1,$2,$3)",
+            "operator_trust_folder", "operator",
+            {"seat": ident, "folder": folder, "ok": ok, "detail": detail[:300]})
+    except Exception:  # noqa: BLE001 - a log hiccup must not hide what was done
+        _log.warning("could not record the trust given to %s", folder, exc_info=True)
+    return {"ok": ok, "detail": detail}
 
 
 async def start(
@@ -110,7 +155,7 @@ async def start(
         back = await resume(acts, caller="operator", target=target, message=text,
                             operator_authorized=True, resume_spawn=_resume_bg)
     except SpawnRefused as exc:  # Claude Code said no, so nothing was started
-        return {"ok": False, "status": "refused-spawn", "detail": _refusal(str(exc))}
+        return await _refused(pool, target, "refused-spawn", str(exc))
     if back.get("status") == "launched":
         said = ("Continued its earlier session." if not text else
                 "Continued its earlier session, and your message is its next one.")
@@ -128,8 +173,10 @@ async def start(
                      if isinstance(sent, dict) and sent.get("delivered") is False
                      else " Its first message is on its way.")
         return {"ok": True, "status": status, "how": "new", "detail": said}
-    detail = _SAYS.get(status) or _refusal(str(out.get("detail") or out.get("error") or
-                                                "It could not be started."))
+    detail = _SAYS.get(status) or str(out.get("detail") or out.get("error") or
+                                       "It could not be started.")
+    if "Workspace not trusted" in str(out.get("detail")):
+        return await _refused(pool, target, status, str(out["detail"]))
     if status == "already-live" and text:
         sent = out.get("brief_delivery")
         detail = ("That agent is already running; your message was sent to it."
@@ -138,13 +185,23 @@ async def start(
     return {"ok": False, "status": status or "refused", "detail": detail}
 
 
+async def _seat_id(pool: asyncpg.Pool, seat: str) -> str | None:
+    """The seat's own id, from its id or its name."""
+    return await _seat_field(pool, seat, "id")
+
+
 async def _handle_of(pool: asyncpg.Pool, seat: str) -> str | None:
     """The name `launch` takes: a seat given by id is turned into its handle."""
+    return await _seat_field(pool, seat, "handle")
+
+
+async def _seat_field(pool: asyncpg.Pool, seat: str, field: str) -> str | None:
     row = await pool.fetchrow(
         "SELECT (SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=s.id "
         " AND a.name='handle' ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC "
-        " LIMIT 1) AS handle FROM objects s WHERE s.type='Seat' AND s.status='active' "
+        " LIMIT 1) AS handle, s.canonical AS id "
+        "FROM objects s WHERE s.type='Seat' AND s.status='active' "
         "AND (s.canonical=$1 OR lower((SELECT a.value #>> '{}' FROM current_assertions a "
         " WHERE a.object_id=s.id AND a.name='handle' ORDER BY a.confidence DESC, "
         " a.observed_at DESC, a.id DESC LIMIT 1))=lower($1)) LIMIT 1", seat.strip())
-    return str(row["handle"]) if row and row["handle"] else None
+    return str(row[field]) if row and row["handle"] else None

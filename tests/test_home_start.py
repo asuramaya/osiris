@@ -4,6 +4,7 @@ command."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -193,3 +194,66 @@ async def test_a_refusal_by_claude_code_is_said_plainly_and_not_an_error(actions
 
     out = await start(actions.pool, seat, resume=refuse, launch=never)
     assert out["ok"] is False and "does not trust /code/yard yet" in out["detail"]
+
+
+async def test_an_untrusted_folder_is_asked_about_and_only_the_seats_own_can_be_trusted(
+    actions: Actions, tmp_path: Path,
+) -> None:
+    from src.orchestrator.home_start import trust
+    from src.orchestrator.trigger import SpawnRefused
+
+    office = tmp_path / "home" / "yard"
+    (office / ".claude").mkdir(parents=True)
+    (office / ".claude" / "settings.json").write_text('{"hooks": {"Stop": [1]}}')
+    (office / ".mcp.json").write_text('{"mcpServers": {"osiris": {}}}')
+    config = tmp_path / "home" / ".claude.json"
+    config.write_text(json.dumps({"userID": "é", "projects": {"/other": {"x": 1}}}))
+    seat = str((await ensure_seat(actions, house="osiris", handle="Idle",
+                                  anchor_cwd=str(office), source="test"))["seat_id"])
+
+    async def refuse(*a: Any, **kw: Any) -> dict[str, Any]:
+        raise SpawnRefused(f"claude --bg exited 1 in {office}: Workspace not trusted. Run it")
+
+    out = await start(actions.pool, seat, resume=refuse, launch=refuse)
+    assert out["trust"] == {"folder": str(office), "brings": [
+        "commands that run by themselves", "tool servers: osiris"]}
+    assert json.loads(config.read_text())["projects"] == {"/other": {"x": 1}}  # not yet
+
+    for bad in (str(tmp_path), "/", str(office) + "/..", "/other"):
+        assert (await trust(actions.pool, seat, bad, home=tmp_path / "home"))["ok"] is False
+    assert (await trust(actions.pool, seat, str(office), home=tmp_path / "home"))["ok"] is True
+    kept = json.loads(config.read_text())
+    assert kept == {"userID": "é", "projects": {
+        "/other": {"x": 1}, str(office): {"hasTrustDialogAccepted": True}}}
+    assert sorted(p.name for p in (tmp_path / "home").iterdir()) == [".claude.json", "yard"]
+    row = await actions.pool.fetchrow(
+        "SELECT actor, payload FROM audit_log WHERE action='operator_trust_folder'")
+    assert row["actor"] == "operator" and row["payload"]["folder"] == str(office)
+
+
+def test_a_change_made_by_claude_code_meanwhile_is_kept(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.orchestrator import workspace_trust as wt
+
+    (tmp_path / "yard").mkdir()
+    config = tmp_path / ".claude.json"
+    config.write_text('{"projects": {}}')
+    real, seen = wt.json.dump, []
+
+    def dump(data: Any, fh: Any, **kw: Any) -> None:
+        if not seen:  # a running session saves the file between the read and the replace
+            seen.append(1)
+            config.write_text('{"projects": {}, "new": true}')
+        real(data, fh, **kw)
+
+    monkeypatch.setattr(wt.json, "dump", dump)
+    wt.grant(str(tmp_path / "yard"), tmp_path)
+    kept = json.loads(config.read_text())
+    assert kept["new"] is True and kept["projects"][str(tmp_path / "yard")]
+    (tmp_path / ".claude.json.lock").mkdir()
+    monkeypatch.setattr(wt, "_LOCK_TRIES", 1)
+    with pytest.raises(OSError, match="Try again"):
+        wt.grant(str(tmp_path / "yard"), tmp_path)
+    for bad in (tmp_path, tmp_path.parent):
+        with pytest.raises(ValueError):
+            wt.grant(str(bad), tmp_path)

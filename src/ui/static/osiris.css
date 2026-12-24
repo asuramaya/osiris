@@ -2566,6 +2566,9 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .crew-quiet { margin: 16px 0 0; }
 .crew-off { display: flex; align-items: center; gap: 8px; padding: 3px 8px; }
 .crew-status { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 13px; color: var(--muted); }
+.crew-trust { margin: 4px 8px 10px; padding: 8px 10px; border: 1px solid var(--border2); border-radius: 6px; font-size: 13px; }
+.crew-trust p { margin: 0 0 6px; }
+.crew-folder { color: var(--text-strong); font-weight: 600; overflow-wrap: anywhere; }
 /* a question takes its own line under the buttons */
 .crew-ask { flex-basis: 100%; }
 .crew-ask p { margin: 0 0 6px; }

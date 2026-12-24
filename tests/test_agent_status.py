@@ -168,3 +168,14 @@ def test_stopping_asks_first_and_a_helper_or_an_own_window_has_no_such_button() 
     asked = acts(["resume"], {"job": "j1", "ask": "remove"})
     assert "cannot be brought back" in asked and 'data-crew="sure"' in asked and "Cancel" in asked
     assert 'data-crew="sure"' not in acts(["send"], {"job": "other", "ask": "stop"})
+
+
+@needs_node
+def test_trust_is_asked_for_one_named_folder() -> None:
+    seats = [{"id": "seat:3", "name": "Cy", "project": "dock"}]
+    said = {"start:seat:3": {"ok": False, "detail": "x", "trust": {
+        "folder": "/code/<dock>", "brings": ["tool servers: osiris"]}}}
+    page = str(_js(f"c.crewTreeHtml([],{json.dumps(seats)},"
+                   f"{json.dumps({'counts': {}, 'said': said, 'busy': {}})},{{}})"))
+    assert "/code/&lt;dock&gt;" in page and "tool servers: osiris" in page
+    assert 'data-crew="trust" data-id="seat:3"' in page and "Not now" in page
