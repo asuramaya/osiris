@@ -3050,3 +3050,4 @@ button.dg-name:hover { color: var(--text-strong); }
   .talk-head > .det-name.det-sr { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
 }
 @media (max-width: 720px) { .omni-label { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } }
+.dr-cmd { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 400; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
