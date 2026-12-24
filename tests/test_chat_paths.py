@@ -59,3 +59,10 @@ def test_an_absolute_path_needs_a_known_root_and_a_file_ending_and_a_route_after
     assert got["send"] == 0 and got["after"] == 0 and got["folder"] == 0
     assert got["file"] == 1 and got["tmp"] == 1 and got["rel"] == 1
     assert got["imgs"] == ""     # no conversation open in this check: no pictures drawn
+
+
+def test_a_place_in_a_conversation_has_an_address_and_every_kind_of_line_can_be_found_by_it() -> None:
+    talk = (_STATIC / "conversation.js").read_text()
+    for part in ("at: q.get('at')", "q.set('at', here.at)", "async function talkGoTo(", "TALK.want = a.at", "querySelectorAll('[data-item]')", "up.open = true"):
+        assert part in talk, part
+    assert talk.count('data-item="') >= 5     # says, steps, notes, automatic messages
