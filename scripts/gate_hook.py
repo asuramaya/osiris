@@ -45,8 +45,11 @@ strict majority of the candidate set (from an empirical mounts.py split: 27 of
 34 resolved files import ONLY `save_mount` and never call it as the function under test; 7
 import something else and do). A hub-module touch is no longer zero coverage: only the
 files that were never testing that module's own logic get skipped past the cap. A touched
-file with truly no resolvable test (scripts/, `__init__.py`, deploy config) correctly runs no
-pytest at all; ruff/mypy still gate it, whole-project, because both are already fast enough
+file with truly no resolvable test (`__init__.py`, deploy config) correctly runs no
+pytest at all. A file that is NOT a python module (a console page or style sheet under src/,
+a data file, a script) is read by NAME: every test whose text names it runs
+(`_tests_naming`), since no import could ever link them. ruff/mypy still gate it,
+whole-project, because both are already fast enough
 (single-digit seconds) to not need scoping. Every scoped pytest run passes `-n 4` explicitly
 (`_PYTEST_XDIST_CAP`) rather than inheriting whatever `-n auto` default lands in
 pyproject.toml, since this gate can fire from multiple concurrent agents' commits at once, and
@@ -371,6 +374,42 @@ def _file_references_module(test_file: Path, mod: str) -> bool:
     return False
 
 
+_NAMED_SUFFIXES = (".js", ".css", ".html", ".json", ".md", ".sql", ".sh", ".toml", ".yml", ".yaml")
+
+
+def _is_read_by_name(path: str) -> bool:
+    """A changed file the tests can only know by its name: anything under src/ that is not python
+    (the console's pages and styles, data files) and the scripts/ folder."""
+    if path.startswith("tests/"):
+        return False
+    under_src = path.startswith("src/") and path.endswith(_NAMED_SUFFIXES)
+    return under_src or path.startswith("scripts/")
+
+
+_NAME_CACHE: dict[str, str] = {}
+
+
+def _tests_naming(path: str, all_test_files: list[str], repo_root: Path) -> set[str]:
+    """Every test file whose text names `path`'s file: the bare file name standing on its own (not
+    inside a longer name: `console.js` is not `check_console.js`), so `(_STATIC / "console.js")`,
+    `"/ui/console.js"` and `'src/ui/static/console.js'` all count."""
+    name = Path(path).name
+    pattern = re.compile(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])")
+    hit: set[str] = set()
+    for tf in all_test_files:
+        key = f"{repo_root}:{tf}"
+        text = _NAME_CACHE.get(key)
+        if text is None:
+            try:
+                text = (repo_root / tf).read_text()
+            except OSError:
+                text = ""
+            _NAME_CACHE[key] = text
+        if pattern.search(text):
+            hit.add(tf)
+    return hit
+
+
 def resolve_test_files(changed_files: list[str], repo_root: Path = REPO_ROOT) -> set[str]:
     """Changed repo-relative paths -> the test files worth running for them. See the module
     docstring's "TOUCHED-FILES-ONLY" paragraph for the two-tier resolution and its named
@@ -388,6 +427,12 @@ def resolve_test_files(changed_files: list[str], repo_root: Path = REPO_ROOT) ->
             continue
         mod = _module_path(f)
         if mod is None:
+            # a file that is not a python module of src/ (a script, a page, a style sheet, a json
+            # file) is read BY NAME: every test that names it runs. Twice a change to space.js or
+            # console.js passed the hook while the tests that read those files were red: only
+            # python imports were followed.
+            if _is_read_by_name(f):
+                out.update(_tests_naming(f, all_test_files, repo_root))
             continue
         stem = Path(f).stem
         by_basename = f"tests/test_{stem}.py"

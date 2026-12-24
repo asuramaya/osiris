@@ -93,3 +93,14 @@ def test_code_and_tables_scroll_in_their_own_box_code_has_a_copy_button_and_a_he
         assert part in talk, part
     css = (_STATIC / "osiris.css").read_text()
     assert ".det > * { max-width: 900px" in css and ".talk-code:hover .talk-copy" in css
+
+
+@needs_node
+def test_a_condensed_memory_draws_as_a_quiet_line_and_a_long_chat_is_patched_not_redrawn() -> None:
+    got = _run("""
+      const it={id:'5.0',kind:'condensed',at:'2026-12-24T05:35:00Z',condensed:{before:753379,after:18664,by:'itself'}};
+      return {line:c.talkCondensedHtml(it,'Thoth'), groups:c.talkStretches([it,{id:'6.0',kind:'step',tool:{}}],false).map(g=>g.kind)};""")
+    assert "Thoth condensed its memory (it ran full)." in got["line"] and "753k tokens before and about 19k after" in got["line"] and got["groups"] == ["condensed", "stretch"]
+    talk = (_STATIC / "conversation.js").read_text()
+    for part in ("function talkPatch(", "function talkBodyParts(", "old.parts[i] === parts[i]", "box.firstChild !== old.first", "TALK.items.length > 300"):
+        assert part in talk, part
