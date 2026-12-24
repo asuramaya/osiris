@@ -3120,3 +3120,5 @@ button.dg-name:hover { color: var(--text-strong); }
 .dg-off .dr-open { cursor: default; }
 @media (max-width: 720px) { .dr-who { display: none; } .dr.ticked > .dr-tick { opacity: 1; } }
 .det > .home-quiet { padding: 4px 12px; margin: 0; }
+.dg > .hi { padding: 2px 12px 8px; border-bottom: 0; }
+.dg > .hi .home-name { font-weight: 600; }
