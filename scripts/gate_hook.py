@@ -126,6 +126,51 @@ from typing import Any
 from scripts.push_guard import git_common_dir
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_sibling(name: str) -> Any:
+    """A module that sits beside this script, from THIS copy of the scripts folder. The hook
+    runs the calling tree's own gate_hook.py with the main checkout's interpreter, where
+    `scripts` may resolve to the main checkout's package: a plain import would then find an
+    older folder that lacks the new file (or a different copy of it)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        f"_gate_{name}", Path(__file__).resolve().with_name(f"{name}.py"))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+class _NoQueue:
+    """Stands in for the turn queue when its file is not beside this script: the gates must never
+    stop working because a helper is missing, so they run without taking turns, and say so."""
+
+    waited = None
+    ran_anyway = False
+
+    def __init__(self, **_: Any) -> None:
+        self._said = False
+
+    def ensure(self) -> None:
+        if not self._said:
+            self._said = True
+            print("gate_hook: scripts/gate_queue.py is missing, so this gate does not take "
+                  "turns with the others", flush=True)
+
+    def release(self) -> None:
+        return None
+
+    def line(self) -> None:
+        return None
+
+
+try:
+    Turn = _load_sibling("gate_queue").Turn
+except (OSError, ImportError, AssertionError):
+    Turn = _NoQueue
 # NOT `REPO_ROOT / ".venv" / "bin"`: when this module's own copy is a
 # worktree's (a different tree than the interpreter running it -- worktrees have no
 # materialized .venv, .gitignore excludes it), REPO_ROOT is the worktree but the live
@@ -649,7 +694,8 @@ def _run_fixture_only_batch(
     seconds (`_fixture_only_budget()`, the base scaled by load). Returns ("passed" |
     "failed" | "timeout", output); a run that collected nothing counts as passed (a file
     with no tests is not a failure)."""
-    pytest_env, _ = _pytest_env(os.environ, {"TMPDIR": _SAFE_TMPDIR})
+    pytest_env, _ = _pytest_env(
+        os.environ, {"TMPDIR": _SAFE_TMPDIR, "OSIRIS_GATE_IN_TURN": "1"})
     try:
         proc = subprocess.run(
             [str(VENV_BIN / "pytest"), *files, "-q", "-p", "no:cacheprovider",
@@ -683,6 +729,31 @@ def pytest_summary_line(out: str) -> str | None:
 
 def run_gates(
     repo_root: Path, changed_files: list[str], info: dict[str, Any] | None = None,
+    turn: Turn | None = None,
+) -> dict[str, tuple[bool, str]]:
+    """The gates, with the test runs taking turns on this computer (scripts/gate_queue.py): ruff
+    and mypy run at once, and only a gate that is ready for its tests waits for a slot. A
+    simple mistake in ruff or mypy is told without waiting and the tests are not queued for a
+    commit that is refused anyway. The wait is not part of the tests' time limits. `turn`
+    is for tests with a fake lock.
+
+    See `_run_gates` for what each gate reports."""
+    if info is None:
+        info = {}
+    turn = turn or Turn(who=f"the gate of {repo_root.name}")
+    try:
+        return _run_gates(repo_root, changed_files, info, turn)
+    finally:
+        turn.release()
+        wait = turn.line()
+        if wait:
+            info["queue_line"] = wait
+            info["queue_wait_secs"] = turn.waited
+            print(wait, flush=True)
+
+
+def _run_gates(
+    repo_root: Path, changed_files: list[str], info: dict[str, Any], turn: Turn,
 ) -> dict[str, tuple[bool, str]]:
     """`info`, when given, is filled with the structured facts the report prints on every
     run so a pass is never a bare word: `files_run`, `omitted_files`, `omitted_reason`,
@@ -711,8 +782,6 @@ def run_gates(
     AND nothing omitted -> `(True, "no resolvable test files touched")`, the one case that
     is honestly a plain, unqualified "ok": there was nothing to skip in the first place."""
     results: dict[str, tuple[bool, str]] = {}
-    if info is None:
-        info = {}
     info.update(files_run=[], omitted_files=[], omitted_reason="", always_included=[],
                 rc=None, summary=None)
     results["ruff"] = _run(
@@ -724,6 +793,13 @@ def run_gates(
         results["shadow_lint"] = (False, "\n".join(lines))
     else:
         results["shadow_lint"] = (True, "")
+    stopped = [n for n in ("ruff", "mypy", "shadow_lint") if not results[n][0]]
+    if stopped:
+        # refused anyway: say so now, and do not queue a test run for a commit that will not pass
+        print(f"gate_hook: {', '.join(stopped)} failed, so the tests were not started "
+              "(fix that first; waiting for a turn would only delay the refusal)", flush=True)
+        info["tests_not_started"] = stopped
+        return results
     direct, fixture_only = classify_test_files(changed_files, repo_root)
     selected = set(direct)
     omitted = ""
@@ -734,6 +810,7 @@ def run_gates(
     if len(fixture_only) > _PYTEST_FANOUT_CAP:
         ordered = sorted(fixture_only)
         batch_files = ordered[:_PYTEST_FANOUT_CAP]
+        turn.ensure()
         batch_budget = _fixture_only_budget()
         batch_status, batch_out = _run_fixture_only_batch(batch_files, repo_root, batch_budget)
         info["fixture_budget_secs"] = batch_budget
@@ -816,6 +893,8 @@ def run_gates(
             # of whether pytest itself goes on to pass, fail, skip, or time out.
             print(f"gate_hook: {tmpdir_note}")
 
+        turn.ensure()        # the turn is taken before the limit is worked out: waiting is free
+        pytest_env = {**pytest_env, "OSIRIS_GATE_IN_TURN": "1"}
         pytest_timeout, load1, files_scale = _load_scaled_pytest_timeout(len(test_files))
         # RECEIPT NAMES THE COMPUTED CAP, ALWAYS ASKED FOR: unlike the
         # load-only note this replaces, this fires whenever the cap actually moved from
