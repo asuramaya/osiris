@@ -40,3 +40,40 @@ def test_pictures_are_taken_shown_removed_and_sent_with_the_words() -> None:
     assert got["taken"] is True and got["notTaken"] is False
     assert got["out"]["ok"] is True and got["after"] == 0
     assert got["sent"][0][0] == "/sessions/j1/picture" and got["sent"][0][1]["text"] == "look" and len(got["sent"][0][1]["pictures"]) == 3
+
+
+@needs_node
+def test_a_picture_is_a_number_in_the_words_and_goes_only_while_the_words_name_it() -> None:
+    got = _run("""
+      const f=(name)=>({name,type:'image/png',size:10});
+      global.TALK={drafts:{},about:{id:'j1'},job:'j1',items:[]}; global.talkPicsKnown=()=>({4:'/x'});
+      p.pasteAdd([f('a.png'),f('b.png')],'j2');  // another agent's box: its draft gets the numbers
+      TALK.job='j3'; TALK.about.id='j3'; global.document={getElementById:()=>null};
+      p.pasteAdd([f('c.png')],'j3');             // the conversation already has image 4
+      const drafts={...TALK.drafts}; TALK.drafts.j2='see {image 2} only';
+      const n=p.pasteCount('j2'), strip=p.pasteStripHtml('j2');
+      TALK.drafts.j2='{image 2} before {image 1}'; const back=p.pasteCount('j2');
+      await p.pasteSend('j2',TALK.drafts.j2);
+      return {drafts,n,strip,back,sent};""")
+    assert got["drafts"] == {"j2": "{image 1} {image 2} ", "j3": "{image 5} "}
+    assert got["n"] == 1 and "image 2" in got["strip"] and "image 1" not in got["strip"] and "data-talk-img" in got["strip"]
+    assert got["back"] == 2 and got["sent"][0][1]["numbers"] == [2, 1]       # taken back with undo, sent in the order of the words
+
+
+@needs_node
+def test_the_conversation_shows_a_picture_where_it_was_put_and_an_agent_naming_it_links_to_it() -> None:
+    assert _NODE is not None
+    path = "/w/.osiris-pasted/p-" + "a" * 24 + ".png"
+    script = (f"const c=require({json.dumps(str(_STATIC / 'conversation.js'))});const T=c.TALK;T.job='j1';global.DET={{}};global.detOpenFile=()=>1;"
+              "global.document={getElementById:()=>({})};"
+              f"const P={json.dumps(path)};const tail='\\n\\nPictures the operator pasted:\\n- {{image 3}}: '+P;"
+              "const mine=c.talkMineHtml('look <b> {image 3} here'+tail), old=c.talkMineHtml('hi\\n\\nA picture the operator pasted: '+P);"
+              "const fake=c.talkMineHtml('x\\n\\nPictures the operator pasted:\\n- {image 1}: /etc/passwd');"
+              "T.pics=c.talkPicsKnown([{kind:'operator',text:'a'+tail},{kind:'peer',text:'b\\n\\nPictures the operator pasted:\\n- {image 9}: '+P}]);"
+              "const agent=c.talkLinkPaths('<p>in {image 3} and {image 9}</p><pre>{image 3}</pre>');"
+              "process.stdout.write(JSON.stringify({mine,old,fake,agent}))")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    assert got["mine"].startswith("look &lt;b&gt; <button") and got["mine"].endswith("</button> here") and "operator pasted" not in got["mine"]
+    assert got["old"].startswith("hi<div") and "<img" in got["old"]
+    assert "<img" not in got["fake"] and "/etc/passwd" in got["fake"]
+    assert got["agent"].count("talk-picref") == 1 and "{image 9}" in got["agent"] and "<pre>{image 3}</pre>" in got["agent"]

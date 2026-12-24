@@ -205,3 +205,19 @@ def test_the_maps_table_is_drawn_when_its_drawer_is_open_not_with_the_first_draw
     assert "if (TABLE_DRAWER_OPEN) renderTableProjection($('browse-table'), filtered);" in page
     toggle = page[page.index("TABLE_DRAWER_OPEN = !TABLE_DRAWER_OPEN;"):]
     assert "if (TABLE_DRAWER_OPEN) renderEntityExplorerStage();" in toggle[:400]  # opening draws it
+
+
+def test_an_agent_that_is_not_running_follows_the_filters_too() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not available in this environment")
+    lib = Path(__file__).parent.parent / "src" / "ui" / "static"
+    script = (f"const L=require({json.dumps(str(lib / 'agentlist.js'))});"
+              f"const h=require({json.dumps(str(lib / 'home.js'))});"
+              "const v=(s,r)=>({states:s,roles:r}),a={name:'Bo',project:'yard'};"
+              "process.stdout.write(JSON.stringify([L.listOff(a,v([],[]),''),L.listOff(a,v(['stopped'],[]),''),"
+              "L.listOff(a,v(['working'],[]),''),L.listOff(a,v([],['leader']),''),[0,49,50,69,70,100].map(h.pctLevel)]))")
+    got = json.loads(subprocess.run([node, "-e", script], capture_output=True, text=True,
+                                    timeout=30, check=True).stdout)
+    assert got[:4] == [True, True, False, False]
+    assert got[4] == ["green", "green", "amber", "amber", "red", "red"]     # one scale everywhere

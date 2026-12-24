@@ -118,7 +118,7 @@ def test_the_context_bar_spans_only_the_chat_and_the_percent_stands_in_the_heade
     assert 'id="talk-ctx"' in chat                                  # inside the chat column, not above the details
     assert "det-ctx-label" not in talk                              # no number inside the bar
     head = talk.split("function talkHeadHtml(", 1)[1].split("function talkBoxHtml(", 1)[0]
-    assert "det-pct" in head and "'red' :" in head and "'amber' :" in head and "Generation ' + line.generation.number" in head
+    assert "'det-pct'" in head and "pctLevel(pct)" in talk and "Generation ' + line.generation.number" in head
 
 
 def test_the_lineage_filter_and_the_generation_number_are_wired_in() -> None:

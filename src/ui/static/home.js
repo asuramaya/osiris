@@ -13,6 +13,12 @@ function homeText(t) {
     return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
   });
 }
+// One scale for every percentage in the console: green, amber from 50, red from 70 (an agent sums up its memory
+// at 70). The style is `.pct` in osiris.css; nothing else decides a percentage's colour.
+function pctLevel(pct) { return pct >= 70 ? 'red' : pct >= 50 ? 'amber' : 'green'; }
+function pctHtml(pct, cls, title) { return '<span class="pct ' + pctLevel(pct) + (cls ? ' ' + cls : '') + '"' + (title ? ' title="' + homeText(title) + '"' : '') + '>' + pct + '%</span>'; }
+// Colours each "14%" in words that are already html.
+function pctWords(html) { return String(html).replace(/(\d+)%/g, function(all, n) { return pctHtml(Number(n)); }); }
 function homeAgo(iso, now) {
   if (!iso) return '';
   var m = Math.max(0, Math.round((now - Date.parse(iso)) / 60000));
@@ -106,4 +112,4 @@ if (typeof document !== 'undefined') {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', homeFirstPage); else homeFirstPage();
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { homeLook, homeText, homeCan, homeCount, homeSince, homePeriod, homeAgo, homePost };
+if (typeof module !== 'undefined' && module.exports) module.exports = { pctLevel, pctHtml, pctWords, homeLook, homeText, homeCan, homeCount, homeSince, homePeriod, homeAgo, homePost };

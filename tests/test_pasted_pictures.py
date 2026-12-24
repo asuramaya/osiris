@@ -53,7 +53,7 @@ async def test_a_picture_is_saved_in_the_sessions_folder_and_its_path_goes_in_th
     assert (folder / ".gitignore").read_bytes() == b"*\n" and oct(folder.stat().st_mode & 0o777) == "0o700"
     assert len([f for f in files if f.startswith("p-")]) == 2 and any(f.endswith(".png") for f in files) and any(f.endswith(".jpg") for f in files)
     (session, words), = said
-    assert session == "sess1" and words.startswith("look at this\n\nPictures the operator pasted:\n- ") and str(folder) in words
+    assert session == "sess1" and words.startswith("look at this\n\nPictures the operator pasted:\n- {image 1}: ") and "\n- {image 2}: " in words and str(folder) in words
     for p in folder.glob("p-*"):
         assert oct(p.stat().st_mode & 0o777) == "0o600" and str(p) in words
 
@@ -61,8 +61,17 @@ async def test_a_picture_is_saved_in_the_sessions_folder_and_its_path_goes_in_th
 async def test_one_picture_is_one_plain_line_and_the_name_is_the_servers_own(client: httpx.AsyncClient, tmp_path: Path, said: list[tuple[str, str]]) -> None:
     await client.post("/sessions/sess1/picture", json={"text": "", "pictures": [b64(PNG)], "name": "../../etc/passwd"})
     words = said[0][1]
-    assert words.startswith("A picture the operator pasted: ") and "passwd" not in words
+    assert words.startswith("Pictures the operator pasted:\n- {image 1}: ") and "passwd" not in words
     assert pasted.NAME.match(Path(words.split(": ", 1)[1]).name)
+
+
+async def test_each_picture_keeps_the_number_it_has_in_the_words(client: httpx.AsyncClient, said: list[tuple[str, str]]) -> None:
+    await client.post("/sessions/sess1/picture", json={"text": "first {image 7} then {image 4}", "pictures": [b64(PNG), b64(JPG)], "numbers": [7, 4]})
+    words = said[0][1]
+    assert words.startswith("first {image 7} then {image 4}\n\n") and "\n- {image 7}: " in words and words.split("{image 4}: ")[1].endswith(".jpg")
+    for bad in ([1], [2, 2], ["x", 3], [True, 2], [0, 1], "12", None):     # numbers that make no sense: 1, 2
+        await client.post("/sessions/sess1/picture", json={"text": "", "pictures": [b64(PNG), b64(JPG)], "numbers": bad})
+        assert "\n- {image 1}: " in said[-1][1] and "\n- {image 2}: " in said[-1][1]
 
 
 async def test_only_real_pictures_of_the_four_kinds_within_the_limits(client: httpx.AsyncClient, tmp_path: Path, said: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch) -> None:

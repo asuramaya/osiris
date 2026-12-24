@@ -146,7 +146,8 @@ def test_the_tree_has_every_project_agent_helper_and_who_can_be_started() -> Non
     # agents that are not running stand in their place, dimmed, with Start: no "not running" fold
     assert page.count('data-crew="start"') == 2 and 'data-id="seat:1"' not in page
     assert "not running</summary>" not in page
-    assert "1 quiet project, 1 agent" in page and "<b>" not in page and "7 days" not in page
+    assert "quiet" not in page and "crew-more\"" not in page
+    assert "<b>" not in page and "7 days" not in page
 
 
 @needs_node

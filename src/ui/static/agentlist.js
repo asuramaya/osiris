@@ -6,7 +6,7 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homePost } = require('./home.js');
 }
-var LIST_STATES = [['working', 'Working'], ['waiting', 'Waiting for you'], ['idle', 'Idle'], ['stopped', 'Stopped']];
+var LIST_STATES = [['working', 'Working'], ['waiting', 'Waiting for you'], ['idle', 'Idle'], ['stopped', 'Not running']];
 var LIST_ROLES = [['leader', 'Leaders'], ['worker', 'Workers'], ['alone', 'On their own']];
 var LIST_SORTS = [['activity', 'Activity'], ['name', 'Name'], ['context', 'Context used'], ['mine', 'My order']];
 var LIST = { hold: false, memo: {}, view: { states: [], roles: [], sort: 'activity', pins: { projects: [], agents: [] }, folded: [], width: 0 }, q: '', loaded: false, menu: null, wide: false, drag: null, say: '' };
@@ -30,6 +30,13 @@ function listFilter(sessions, view, q, roles) {
     return listMatches(s, view, q, roles);
   });
 }
+// An agent that is not running, by the same filters: it shows with none on, or when "Not running" is ticked. Its role
+// is known only while it runs, so a role filter leaves it out.
+function listOff(a, view, q) {
+  if (view.states.length && view.states.indexOf('stopped') < 0 || view.roles.length) return false;
+  q = String(q || '').trim().toLowerCase();
+  return !q || (a.name + ' ' + (a.project || '')).toLowerCase().indexOf(q) >= 0;
+}
 var LIST_RANK = { waiting: 0, working: 1, idle: 2, stopped: 3 };
 function listAgentOrder(sessions, view, live) {
   var pins = view.pins.agents, at = function(s) { return String(s.at || ''); };
@@ -45,7 +52,7 @@ function listAgentOrder(sessions, view, live) {
 function listProjectOrder(names, activity, view) {
   var pins = view.pins.projects.filter(function(p) { return names.indexOf(p) >= 0; });
   var rest = names.filter(function(p) { return pins.indexOf(p) < 0; }).sort(function(a, b) {
-    return view.sort === 'name' ? a.localeCompare(b) : (String(activity[b] || '') > String(activity[a] || '') ? 1 : -1);
+    return view.sort === 'name' ? a.localeCompare(b) : (String(activity[b] || '') > String(activity[a] || '') ? 1 : String(activity[b] || '') < String(activity[a] || '') ? -1 : a.localeCompare(b));
   });
   return pins.concat(rest);
 }
@@ -225,4 +232,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('mouseout', function(e) { if (e.target.closest && e.target.closest('#talk-list')) settle(); });
   document.addEventListener('focusout', function(e) { if (e.target.closest && e.target.closest('#talk-list')) settle(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { listBarParts, listGone, listWidth, listInitials, listPlace, listStable, listFilter, listAgentOrder, listProjectOrder, listMove, listTogglePin, listBarHtml, listMatches, LIST };
+if (typeof module !== 'undefined' && module.exports) module.exports = { listOff, listBarParts, listGone, listWidth, listInitials, listPlace, listStable, listFilter, listAgentOrder, listProjectOrder, listMove, listTogglePin, listBarHtml, listMatches, LIST };
