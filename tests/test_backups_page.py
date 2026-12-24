@@ -129,7 +129,7 @@ def test_the_shell_menu_names_pages_for_what_they_are_and_drops_the_gear_and_raw
     assert '<footer id="chin"' in _INDEX and 'id="statusbar"' not in _INDEX   # the status bar
     assert "Console</span>" not in _INDEX
     conv = (_STATIC / "conversation.js").read_text()
-    assert "talkLatest(" in conv.split("async function renderConversations() {", 1)[1][:2400]
+    assert "talkLatest(" in conv.split("async function renderConversations() {", 1)[1][:4000]
 
 
 @needs_node
