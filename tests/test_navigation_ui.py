@@ -448,7 +448,7 @@ def test_a_search_hit_for_a_closed_thread_opens_with_its_text_and_says_closed(ch
     assert not got["errors"], got["errors"]
 
 
-def test_the_mail_number_is_true_or_left_out(chromium_available: bool) -> None:
+def test_unread_means_one_thing_in_the_bar_the_tab_and_the_heading(chromium_available: bool) -> None:
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
         calls: list[tuple[str, str, Any]] = []
@@ -456,17 +456,24 @@ def test_the_mail_number_is_true_or_left_out(chromium_available: bool) -> None:
             browser, page, errors = await _console(p, 1440, calls)
             await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(2500)
             out: dict[str, Any] = {"errors": errors}
-            await page.evaluate("OsirisMail.state.counts = {}; OsirisMail.state.countedAt = Date.now() + 1e9; detPaint(true)")
-            out["unknown"] = await page.evaluate("[document.querySelector('[data-group=mail] .dg-n').textContent, document.querySelector('[data-group=mail]').textContent.includes('null')]")
-            await page.evaluate("OsirisMail.state.countedAt = 0; detPaint(true)"); await page.wait_for_timeout(1500)
-            out["known"] = await page.evaluate("[document.querySelector('[data-group=mail] .dg-n').textContent, [...document.querySelectorAll('[data-group=mail] .dr-who')].map(e => e.textContent)]")
+            await page.evaluate("OsirisMail.state.unread = 7; detPaint(true)")
+            out["seven"] = await page.evaluate("[document.querySelector('[data-group=mail] .dg-n').textContent, [...document.querySelectorAll('[data-group=mail] .dr-title')].map(e => e.textContent), [...document.querySelectorAll('[data-group=mail] .dr-who')].map(e => e.textContent)]")
+            await page.evaluate("OsirisMail.state.unread = 0; detPaint(true)")
+            out["none"] = await page.evaluate("[document.querySelector('[data-group=mail] .dg-n').textContent, document.querySelector('[data-group=mail] .dr-title').textContent]")
+            out["chin"] = await page.evaluate("(document.querySelector('.chin-unread .chin-text') || {}).textContent || ''")
+            await page.click("[data-det-group=mail] >> nth=0"); await page.wait_for_selector("#mail-waiting")
+            out["tab"] = await page.evaluate("(OsirisMail.state.unread = 5, mailPaintList(), document.getElementById('mail-waiting').textContent)")
             await browser.close()
             return out
 
     got = _run(go())
-    assert got["unknown"] == ["", False]                     # not counted yet: no number, never a 0
-    assert got["known"] == ["3", ["1", "1", "1"]]            # counted: the number is the three rows added up
+    assert got["seven"][0] == "7" and got["seven"][1][0] == "For you, 7 new" and got["seven"][1][1:] == ["Between agents", "Automatic"]
+    assert all(w == "" for w in got["seven"][2])              # mail between agents and automatic reports: no number
+    assert got["none"] == ["", "For you"]                    # nothing unread: no number, never a 0
+    assert "1 unread" in got["chin"] or "1" in got["chin"]   # the bar reads the same /messages count the mail does
+    assert got["tab"] == "5"
     assert not got["errors"], got["errors"]
+
 
 
 def test_reads_go_through_netget_and_an_old_number_is_called_old(chromium_available: bool) -> None:
@@ -484,16 +491,50 @@ def test_reads_go_through_netget_and_an_old_number_is_called_old(chromium_availa
             # a read that drops keeps the last good home data and does not blank it
             await page.evaluate("window.__fetch = window.fetch; window.fetch = (u, i) => String(u).startsWith('/home') ? Promise.reject(new TypeError('net::ERR_NETWORK_CHANGED')) : window.__fetch(u, i)")
             await page.evaluate("NET.retry = [10, 10, 10]")
-            out["kept"] = await page.evaluate("homeLoad().then(() => HOME_DATA.sessions.length)")
+            out["kept"] = await page.evaluate("homeLoad().then(() => 'read', () => 'failed').then(r => [r, HOME_DATA.sessions.length])")
             await browser.close()
             return out
 
     got = _run(go())
     assert got["order"][:2] == ["theme.js", "netget.js"]
-    assert got["wakers"] >= 3 and got["fresh"] is False and got["old"] == "old" and got["kept"] == 3
+    assert got["wakers"] >= 3 and got["fresh"] is False and got["old"] == "old" and got["kept"] == ["failed", 3]   # the read fails, what was on screen is not blanked
     assert not got["errors"], got["errors"]
 
 
 def test_none_of_my_files_opens_an_event_source_itself() -> None:
     for name in ("mail.js", "homeitems.js", "surfaces.js", "chin.js", "home.js", "details.js"):
         assert "new EventSource" not in (_STATIC / name).read_text(), name
+
+
+def test_the_top_bar_says_what_is_open_over_the_page(chromium_available: bool) -> None:
+    async def go() -> list[str]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, _errors = await _console(p, 1440, calls)
+            got = [await page.inner_text("#page-title")]
+            await page.click("#nav-backups"); await page.wait_for_timeout(500)
+            got.append(await page.inner_text("#page-title"))
+            await page.click("#nav-settings"); await page.wait_for_timeout(500)
+            got.append(await page.inner_text("#page-title"))
+            await page.keyboard.press("Escape"); await page.wait_for_timeout(300)
+            got.append(await page.inner_text("#page-title"))
+            await browser.close()
+            return got
+
+    assert _run(go()) == ["Agents", "Backups", "Settings", "Agents"]
+
+
+def test_agents_not_running_come_last_in_the_running_group(chromium_available: bool) -> None:
+    async def go() -> list[str]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, _errors = await _console(p, 1440, calls)
+            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(2500)
+            order = await page.evaluate("[...document.querySelector('[data-group=running]').children].map(e => e.className.split(' ')[0] || e.tagName)")
+            await browser.close()
+            return order
+
+    order = _run(go())
+    assert order[-1] == "hi" and "dr-list" in order and order.index("dr-list") < order.index("hi")
