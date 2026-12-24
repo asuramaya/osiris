@@ -187,6 +187,15 @@ function talkApplyAddress(a) {
     }
   } finally { ADDR.busy = false; ADDR.last = location.search; }
 }
+// From anywhere in the console: open Details on one scope, filter and row, by its own address.
+// `open` is global, project:NAME, who:NAME or agent:JOB; f the filter; i the row (m:<exchange> for mail).
+async function openDetails(open, f, i) {
+  var q = new URLSearchParams(); q.set('open', open); q.set('v', 'details'); if (f) q.set('f', f); if (i) q.set('i', i);
+  try { history.pushState({ osiris: 'conversations' }, '', '?' + q.toString() + location.hash); } catch (e) { /* a page that cannot change its address */ }
+  if (talkOpenNow() && talkEl('talk-list')) { ADDR.applied = true; talkApplyAddress({ open: open, v: 'details', f: f || null, i: i || null }); return; }
+  ADDR.applied = false; // Agents is drawn next, and reads the address
+  await switchSurface('conversations');
+}
 function talkEl(id) { return document.getElementById(id); }
 function talkOpenNow() { return typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'conversations'; }
 function talkClose() { if (TALK.reads) TALK.reads.abort(); TALK.reads = new AbortController(); if (TALK.source) { TALK.source.close(); TALK.source = null; } TALK.turn++; }
@@ -419,4 +428,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', function(e) { if (e.target.id === 'talk-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); talkSend(); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { openDetails, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml };

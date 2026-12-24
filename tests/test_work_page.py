@@ -79,15 +79,15 @@ def test_an_unreadable_answer_is_never_taken_as_done_and_a_second_click_waits() 
     assert got["n"] == 1
 
 
-def test_the_page_is_wired_in_after_home_and_uses_no_browser_dialog_or_em_dash() -> None:
+def test_work_is_no_page_any_more_but_its_list_code_is_kept_and_uses_no_browser_dialog_or_em_dash() -> None:
     html = (_STATIC / "index.html").read_text()
-    assert '<script src="/ui/work.js"></script>' in html
+    assert '<script src="/ui/work.js"></script>' in html      # kept until its removal, which is the last commit
     src = (_STATIC / "work.js").read_text()
     assert not re.search(r"\b(confirm|alert|prompt)\(", src) and "—" not in src
+    assert "async function workEmbed(" in src and "async function renderWork(" not in src
+    assert "DEAD since the two tabs" in src                   # said in the file, so nobody uses it by mistake
     console = (_STATIC / "console.js").read_text()
-    assert "if (surface === 'work') renderWork();" in console
-    at = [console.index("{ key: '" + k + "'") for k in ("home", "work", "browse")]
-    assert at == sorted(at)
+    assert "renderWork(" not in console and "'work'" not in console.split("function renderNav", 1)[1].split("function firstSurface", 1)[0]
 
 
 @needs_node
@@ -100,12 +100,12 @@ def test_an_unreadable_list_is_an_error_line_with_try_again_and_never_made_up_wo
     assert "canned" not in src and "sample" not in src.lower()
 
 
-def test_the_menu_count_is_for_the_pile_that_is_yours_and_hidden_at_zero() -> None:
-    menu = (_STATIC / "console.js").read_text().split("function renderNav() {", 1)[1][:900]
-    assert "s.key === 'work'" in menu and "-count\" hidden" in menu
+def test_the_count_code_is_for_the_pile_that_is_yours_and_stays_quiet_without_a_menu_count() -> None:
     src = (_STATIC / "work.js").read_text()
     body = src.split("function workBadge(body)", 1)[1].split("async function workBadgeTick", 1)[0]
     assert "x.key === 'yours'" in body and "el.hidden = !n" in body
+    tick = src.split("async function workBadgeTick", 1)[1][:200]
+    assert "getElementById('work-count')" in tick            # the menu has no Work count now: nothing is read
 
 
 _DECIDE = """
@@ -184,7 +184,6 @@ def test_a_project_filter_is_said_on_the_page_and_the_menu_count_ignores_it() ->
     assert "Showing only the project osiris" in page and "Show all projects" in page
     src = (_STATIC / "work.js").read_text()
     assert "if (!WORK.project) workBadge(b)" in src and "across all projects" in src
-    assert "WORK.project = ''; // a project filter never carries over" in src
 
 
 @needs_node

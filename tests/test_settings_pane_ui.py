@@ -19,7 +19,8 @@ _INDEX_HTML = (Path(__file__).parent.parent / "src" / "ui" / "static" / "index.h
 
 def test_settings_is_a_line_in_the_menu_and_not_a_gear() -> None:
     assert 'title="Settings"' not in _INDEX_HTML
-    assert "{ key: 'settings', label: 'Settings'" in _CONSOLE_JS
+    surfaces = Path(__file__).parent.parent / "src" / "ui" / "static" / "surfaces.js"
+    assert "['settings', 'Settings'" in surfaces.read_text()
     for label in ("At home…", "Vault keys…", "Backups…", "Browse a past moment…"):
         entry = _CONSOLE_JS.split("label: '" + label + "'", 1)[1].split("\n", 1)[0][:400]
         assert "switchSurface('backups')" in entry, label
@@ -51,7 +52,8 @@ def test_backup_status_shows_offload_target_presence_and_last_offload() -> None:
 
 def test_the_operator_desk_is_no_longer_a_settings_section() -> None:
     assert "'Operator desk" not in _CONSOLE_JS and "renderSettingsSectionDesk" not in _CONSOLE_JS
-    assert "label: 'To decide…'" in _CONSOLE_JS and "switchSurface('work')" in _CONSOLE_JS
+    assert "label: 'To decide…'" in _CONSOLE_JS
+    assert "run: () => openNeeds()" in _CONSOLE_JS   # Details, on what needs you
 
 
 # --- section 5: THE FIRST-RUN STEPPER ---------------------------------------------------
@@ -96,13 +98,14 @@ def test_panel_tables_wrap_instead_of_clipping_and_browse_keeps_its_one_line_row
     assert "white-space: normal" in form and "overflow: visible" in form
 
 
-def test_phone_widths_close_both_rails_and_float_them_over_the_stage() -> None:
+def test_phone_widths_drop_the_menu_rail_and_float_the_inspector_over_the_stage() -> None:
     css = (Path(__file__).parent.parent / "src" / "ui" / "static" / "osiris.css").read_text()
     phone = css.split("PHONE WIDTHS", 1)[1][:1200]
-    assert "grid-template-columns: 0 minmax(0, 1fr) 0" in phone
+    assert "grid-template-columns: minmax(0, 1fr) 0" in phone
+    assert "#left, #rail-btn { display: none; }" in phone
     assert "position: absolute" in phone
     setup = _CONSOLE_JS.split("function closeRailsOnPhone()", 1)[1][:300]
-    assert "matchMedia('(max-width: 720px)')" in setup and "'lefthidden', 'righthidden'" in setup
+    assert "matchMedia('(max-width: 720px)')" in setup and "m.classList.add('righthidden')" in setup
 
 
 def test_timestamps_are_shown_to_a_person_not_as_raw_iso() -> None:

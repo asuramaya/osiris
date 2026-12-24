@@ -311,9 +311,11 @@ def test_every_page_in_the_menu_can_be_noted_as_visited() -> None:
 
     from src.api.app import VisitBody
 
-    js = (Path(__file__).parent.parent / "src" / "ui" / "static" / "console.js").read_text()
-    menu = re.findall(r"\{ key: '(\w+)'", js.split("var SURFACES = [", 1)[1].split("];", 1)[0])
-    assert menu and set(menu) == set(get_args(VisitBody.model_fields["page"].annotation))
+    js = (Path(__file__).parent.parent / "src" / "ui" / "static" / "surfaces.js").read_text()
+    menu = re.findall(r"\['(\w+)', '[A-Z]\w+', '\\u", js)
+    assert menu == ["conversations", "browse", "backups", "settings"]
+    # the server still knows the old names too, for visits noted by an older page
+    assert set(menu) <= set(get_args(VisitBody.model_fields["page"].annotation))
 
 
 @needs_node
