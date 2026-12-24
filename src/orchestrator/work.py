@@ -50,6 +50,13 @@ _HOUSEKEEPING = ("hygiene_nudged_at", "hygiene_stage", "rot_candidate", "stale_a
                  "derivation_abstained_in_repo", "derivation_abstained_noted_in", "source_model",
                  "reclassified_because", "is_handoff")
 
+# Activity is what a person or an agent did. An automatic writer must not move an item (the
+# landing auditor writes to its audit threads on every pass and kept them at the top of the
+# newest activity): its assertions are not a touch, whatever the name they carry.
+AUTOMATIC_WRITERS = ("landing-auditor", "half-heal-detect", "session-miner")
+AUTOMATIC_LIKE = ("cron:%", "migration:%", "%-auditor", "%-detect", "%-heal", "%-miner",
+                  "heal:%", "backfill:%")
+
 _OPEN = (
     "COALESCE((SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=o.id "
     "AND a.name='status' ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1),"
@@ -66,7 +73,9 @@ props AS (
   ORDER BY a.object_id, a.name, a.confidence DESC, a.observed_at DESC, a.id DESC)
 SELECT op.id::text AS id, op.created_at,
   (SELECT max(a.observed_at) FROM current_assertions a
-    WHERE a.object_id=op.id AND a.name <> ALL($1::text[])) AS touched,
+    WHERE a.object_id=op.id AND a.name <> ALL($1::text[])
+      AND COALESCE(a.source_id, '') <> ALL($2::text[])
+      AND COALESCE(a.source_id, '') NOT LIKE ALL($3::text[])) AS touched,
   (SELECT p.v FROM props p WHERE p.object_id=op.id AND p.name='summary') AS summary,
   (SELECT p.v FROM props p WHERE p.object_id=op.id AND p.name='corrected_summary') AS corrected,
   (SELECT p.v FROM props p WHERE p.object_id=op.id AND p.name='kind') AS kind,
@@ -217,7 +226,8 @@ async def read_work(
     each list shows what picking it would give. `who` keeps one owner's, by the name shown."""
     now = now or datetime.now(UTC)
     names_live = await _live(pool, now)
-    rows = [dict(r) for r in await pool.fetch(_ROWS, list(_HOUSEKEEPING))]
+    rows = [dict(r) for r in await pool.fetch(
+        _ROWS, list(_HOUSEKEEPING), list(AUTOMATIC_WRITERS), list(AUTOMATIC_LIKE))]
     names, live = names_live
     items = []
     for row in rows:
