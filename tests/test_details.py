@@ -140,6 +140,20 @@ def test_an_item_opened_from_the_overview_is_found_again_so_its_acts_work() -> N
     assert "n:thread:t2" in got["here"] and got["group"] == "work" and got["cur"] == "n:thread:t2"
 
 
+@needs_node
+def test_a_file_opens_in_place_of_the_groups_text_with_the_line_picture_or_folder() -> None:
+    got = _run(_DATA + """
+      const f=(data,extra)=>d.detHtml(Object.assign({},D,{file:Object.assign({path:'/home/a/b/x.py',line:42,data},extra||{})}),ctx,Date.now());
+      return {text:f({kind:'text',path:'/home/a/b/x.py',from:40,lines:['a','b','<c>'],total:3}), image:f({kind:'image',image:'/files/raw?path=1'}),
+        folder:f({kind:'folder',path:'/home/a/b',parent:'/home/a',entries:[{name:'x.py',path:'/home/a/b/x.py',dir:false,size:'2 KB'},{name:'sub',path:'/home/a/b/sub',dir:true}]}),
+        missing:f({kind:'missing'}), loading:f(null), failed:f(null,{error:'The console did not answer'})};""")
+    assert 'data-n="42"' in got["text"] and "df-line hit" in got["text"] and "&lt;c&gt;" in got["text"] and "Lines before 40" in got["text"]
+    assert "Copy path" in got["text"] and "Open in the editor" in got["text"] and "data-det-fileback" in got["text"]
+    assert 'data-talk-img="/files/raw?path=1"' in got["image"] and "Open in the editor" not in got["image"]
+    assert got["folder"].count("data-det-file=") == 3 and "sub/" in got["folder"] and "Up one folder" in got["folder"]
+    assert "not there any more" in got["missing"] and "Loading" in got["loading"] and "Try again" in got["failed"]
+
+
 def test_the_address_says_what_is_open_and_the_page_never_names_a_harness() -> None:
     talk = (_STATIC / "conversation.js").read_text()
     for part in ("function talkAddressPush(", "function talkApplyAddress(", "window.addEventListener('popstate'", "?open="[:0] + "q.set('open'"):

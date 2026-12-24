@@ -110,9 +110,9 @@ function detShortAgo(iso, now) {
 }
 function detRowHtml(r, st, now) {
   var on = st.sel === r.key, tick = st.ticked.has(r.key), canTick = r.kind === 'work' || (r.kind === 'needs' && r.raw.source === 'thread');
-  var sk = st.scope && st.scope.kind, who = r.kind === 'needs' || r.kind === 'work' ? r.who : '';
-  // global names the project, a project names its agent, an agent neither
-  var where = sk === 'global' ? [r.project] : sk === 'project' ? [who] : [];
+  var sk = st.scope && st.scope.kind, run = r.kind === 'helper' || r.kind === 'command', who = r.kind === 'needs' || r.kind === 'work' || run ? r.who : '';
+  // global names the project, a project names its agent, an agent neither; what is running says whose it is, agent and project
+  var where = run ? (sk === 'agent' ? [] : sk === 'project' ? [who] : [who, r.project]) : sk === 'global' ? [r.project] : sk === 'project' ? [who] : [];
   var back = r.kind === 'needs' && r.raw.back_again ? ' <span class="dr-back" title="' + homeText('Back again: ' + r.raw.back_again.why) + '">back again</span>' : '';
   return '<li class="dr' + (on ? ' on' : '') + (tick ? ' ticked' : '') + '" role="option" aria-selected="' + on + '" data-key="' + homeText(r.key) + '">' +
     '<button type="button" class="dr-open" data-det-open="' + homeText(r.key) + '" aria-expanded="' + on + '"><span class="dr-mark" aria-hidden="true">' + r.mark + '</span>' +
@@ -211,7 +211,49 @@ function detPutOffHtml(st) {
       return '<li class="dr"><span class="dr-open"><span class="dr-mark" aria-hidden="true">·</span><span class="dr-title">' + homeText(i.title) + '</span><span class="dr-who">' + homeText((i.put_off && i.put_off.words) || '') + '</span></span><button type="button" class="dg-more" data-det-bring="' + homeText(i.source + ':' + i.id) + '">Bring back</button></li>';
     }).join('') + '</ul>' : '') + '</section>';
 }
+// ── A file, in place of the groups ──────────────────────────────────────────
+// A path named in the chat opens here: text with line numbers (the named line in view), a picture, or the
+// folder's list. It reads GET /files/view?job&path&line, and pictures from /files/raw.
+function detFileHtml(f) {
+  var name = String(f.path).replace(/\/+$/, '').split('/').pop() || f.path, d = f.data, body = '';
+  var head = '<h3 class="dg-h"><button type="button" class="dg-back" data-det-fileback aria-label="Back to the details">←</button><span class="dg-name" title="' + homeText(f.path) + '">' + homeText(name) + '</span></h3>' +
+    '<div class="df-path"><span class="df-where">' + homeText(d && d.path || f.path) + '</span> <button type="button" class="dg-more" data-det-copy="' + homeText(d && d.path || f.path) + '">Copy path</button>' +
+    (d && d.kind === 'text' && /^\//.test(d.path || '') ? ' <a class="dg-more" href="vscode://file' + homeText(d.path) + (f.line ? ':' + f.line : '') + '">Open in the editor</a>' : '') + '</div>';
+  if (f.error) body = '<p class="home-result bad" role="alert">' + homeText(f.error) + ' <button type="button" class="home-act" data-det-fileretry>Try again</button></p>';
+  else if (!d) body = '<p class="home-quiet" role="status">Loading…</p>';
+  else if (d.kind === 'missing') body = '<p class="home-quiet">That is not there any more.</p>';
+  else if (d.kind === 'refused') body = '<p class="home-quiet">' + homeText(d.why || 'It cannot be shown here.') + '</p>';
+  else if (d.kind === 'binary') body = '<p class="home-quiet">' + homeText(d.why || 'It is not text, so it is not shown.') + '</p>';
+  else if (d.kind === 'image') body = '<button type="button" class="talk-img df-img" data-talk-img="' + homeText(d.image) + '" aria-label="Enlarge"><img src="' + homeText(d.image) + '" alt="' + homeText(name) + '"></button>';
+  else if (d.kind === 'folder') {
+    var up = d.parent ? '<li class="dr"><button type="button" class="dr-open" data-det-file="' + homeText(d.parent) + '"><span class="dr-mark" aria-hidden="true">↑</span><span class="dr-title">Up one folder</span></button></li>' : '';
+    body = '<ul class="dr-list">' + up + (d.entries || []).map(function(e) {
+      return '<li class="dr"><button type="button" class="dr-open" data-det-file="' + homeText(e.path) + '"><span class="dr-mark" aria-hidden="true">' + (e.dir ? '▸' : '·') + '</span><span class="dr-title">' + homeText(e.name + (e.dir ? '/' : '')) + '</span><span class="dr-ago">' + homeText(e.size || '') + '</span></button></li>';
+    }).join('') + '</ul>' + (d.more ? '<p class="home-quiet">' + homeText(d.more) + '</p>' : '') + ((d.entries || []).length ? '' : '<p class="home-quiet">The folder is empty.</p>');
+  } else if (d.kind === 'text') {
+    var from = d.from || 1;
+    body = (from > 1 ? '<p class="home-quiet">Lines before ' + from + ' are not shown.</p>' : '') + '<div class="df-code" tabindex="0" role="group" aria-label="File text">' + (d.lines || []).map(function(t, i) {
+      var n = from + i; return '<div class="df-line' + (n === f.line ? ' hit' : '') + '" data-n="' + n + '">' + homeText(t) + '</div>';
+    }).join('') + '</div>' + (d.truncated ? '<p class="home-quiet">' + homeText(d.truncated) + '</p>' : '');
+  }
+  return '<div class="det df">' + head + body + '</div>';
+}
+function detOpenFile(path, line) {
+  DET.file = { path: String(path), line: Number(line) || 0, job: (typeof TALK !== 'undefined' && TALK.job) || '', data: null, error: '' };
+  if (typeof document !== 'undefined' && !document.getElementById('det-host')) return;
+  // the panel is shown if it was shut, or if a phone was on the chat
+  if (typeof DET !== 'undefined' && !DET.shown) { DET.userOpen = true; if (typeof detLayout === 'function') detLayout(); }
+  detPaint(true); detReadFile();
+}
+async function detReadFile() {
+  var f = DET.file; if (!f) return;
+  try { var d = await detGet('/files/view?job=' + encodeURIComponent(f.job) + '&path=' + encodeURIComponent(f.path) + (f.line ? '&line=' + f.line : '')); if (DET.file !== f) return; f.data = d; f.error = ''; }
+  catch (e) { if (DET.file !== f) return; f.error = ((e && e.message) || 'It could not be read.').replace(/Failed to fetch/i, 'The console did not answer'); }
+  detPaint(true);
+  var hit = typeof document !== 'undefined' && document.querySelector('#det-host .df-line.hit'); if (hit && hit.scrollIntoView) hit.scrollIntoView({ block: 'center' });
+}
 function detHtml(st, ctx, now) {
+  if (st.file) return detFileHtml(st.file);
   var sc = st.scope || { kind: 'global' }, groups = detGroupsOf(sc);
   var note = st.error ? '<p class="home-quiet" role="status">' + homeText(st.error) + ' <button type="button" class="home-act" data-det-retry>Try now</button></p>' : !st.loaded ? '<p class="home-quiet" role="status">Loading…</p>' : '';
   var whole = st.filter && groups.find(function(g) { return g[0] === st.filter; });
@@ -339,6 +381,7 @@ function detPaint(force) {
   var host = detHost(); if (!host || !DET.scope) return;
   var was = document.activeElement, typing = was && host.contains(was) && (was.tagName === 'TEXTAREA' || was.tagName === 'INPUT') && was.type !== 'checkbox';
   if (typing && !force && !DET.busy) return; // a half-written answer is never repainted away
+  if (DET.file && !force) return; // a file being read is not redrawn by the refresh
   var mail = DET.filter === 'mail' && host.querySelector('#det-mail');
   if (mail && mail.firstChild && !force) return; // mail draws and refreshes itself; a repaint would take what is being typed
   var at = typing ? { id: was.id || null, sel: was.dataset.detGiveto != null ? 'give' : 'answer', from: was.selectionStart } : null;
@@ -366,16 +409,19 @@ function detPageSize(host) {
 // an agent on what needs you if there is any, else its work.
 function detScope(kind, id, name) {
   DET.scope = { kind: kind, id: id, name: name || id };
-  Object.assign(DET, { page: 0, sel: null, ticked: new Set(), said: null, answering: null, giving: null, laterFor: null, showOff: false, error: '', loaded: false, filed: false, filter: '' });
+  Object.assign(DET, { file: null, page: 0, sel: null, ticked: new Set(), said: null, answering: null, giving: null, laterFor: null, showOff: false, error: '', loaded: false, filed: false, filter: '' });
   detPaint(true); detLoad();
 }
 function detClick(e) {
   if (DET.pressedAt && Date.now() - DET.pressedAt < 700) { DET.pressedAt = 0; return; } // the press that ticked it is not a click
   var more = e.target.closest && e.target.closest('#det-host [data-lineage-more]'); if (more) { detLineageMore(more.dataset.lineageMore); return; }
-  var t = e.target.closest && e.target.closest('#det-host [data-det-open], #det-host [data-det-group], #det-host [data-det-back], #det-host [data-det-off], #det-host [data-det-bring], #det-host [data-det-later], #det-host [data-det-page], #det-host [data-det-act], #det-host [data-det-bulk], #det-host [data-det-retry], #det-host [data-det-undo], #det-host [data-det-copy]');
+  var t = e.target.closest && e.target.closest('#det-host [data-det-open], #det-host [data-det-file], #det-host [data-det-fileback], #det-host [data-det-fileretry], #det-host [data-det-group], #det-host [data-det-back], #det-host [data-det-off], #det-host [data-det-bring], #det-host [data-det-later], #det-host [data-det-page], #det-host [data-det-act], #det-host [data-det-bulk], #det-host [data-det-retry], #det-host [data-det-undo], #det-host [data-det-copy]');
   if (!t) return;
   var d = t.dataset;
   if (d.detOpen != null) detOpenRow(d.detOpen);
+  else if (d.detFile) { detOpenFile(d.detFile, 0); }
+  else if (t.hasAttribute('data-det-fileback')) { DET.file = null; detPaint(true); }
+  else if (t.hasAttribute('data-det-fileretry')) { DET.file.error = ''; detPaint(true); detReadFile(); }
   else if (d.detGroup) { DET.filter = d.detGroup; DET.page = 0; DET.sel = null; DET.laterFor = null; detPaint(true); detMountMail(d.detMail); if (typeof talkAddressPush === 'function') talkAddressPush(); }
   else if (t.hasAttribute('data-det-back')) { DET.filter = ''; DET.page = 0; DET.sel = null; DET.laterFor = null; detPaint(true); if (typeof talkAddressPush === 'function') talkAddressPush(); }
   else if (t.hasAttribute('data-det-off')) { DET.showOff = !DET.showOff; detPaint(true); }
@@ -441,6 +487,7 @@ function detMountMail(open) {
   host.innerHTML = '<ul class="dr-list">' + rows.slice(0, 30).map(function(r) { return detRowHtml(r, DET, Date.now()); }).join('') + '</ul>';
 }
 function detKeys(e) {
+  if (e.key === 'Escape' && DET.file && !(e.target.matches && e.target.matches('textarea, input'))) { DET.file = null; detPaint(true); return; } // a file read from the chat closes from anywhere
   var host = detHost(); if (!host || !host.contains(e.target)) return;
   var rows = Array.from(host.querySelectorAll('.dr-open[data-det-open]'));
   if (e.target.matches('textarea, input[type=text], input[type=search]')) {
@@ -452,7 +499,7 @@ function detKeys(e) {
   else if (e.key === 'ArrowUp' && rows.length) { e.preventDefault(); rows[Math.max(0, at - 1)].focus(); }
   else if (e.key === 'Enter' && document.activeElement && document.activeElement.dataset.detOpen != null) { /* the button's own click opens it */ }
   else if (e.key === 'a' && DET.sel && !e.ctrlKey && !e.metaKey) { e.preventDefault(); DET.answering = DET.sel; detPaint(true); var ta = document.getElementById('det-answer'); if (ta) ta.focus(); }
-  else if (e.key === 'Escape') { if (DET.sel) { DET.sel = null; detPaint(true); } else if (DET.filter) { DET.filter = ''; DET.page = 0; detPaint(true); } }
+  else if (e.key === 'Escape') { if (DET.file) { DET.file = null; detPaint(true); } else if (DET.sel) { DET.sel = null; detPaint(true); } else if (DET.filter) { DET.filter = ''; DET.page = 0; detPaint(true); } }
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('click', detClick);
@@ -481,4 +528,4 @@ if (typeof document !== 'undefined') {
   });
   setInterval(function() { if (!document.hidden && DET.scope && detHost()) detLoad(); }, 8000);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { detRowsFor, detCounts, detHtml, detRank, DET, DET_FILTERS, DET_GROUPS, detGroupOf, detGroupOfKey, detCurrent, detShortAgo };
+if (typeof module !== 'undefined' && module.exports) module.exports = { detRowsFor, detCounts, detHtml, detRank, DET, DET_FILTERS, DET_GROUPS, detGroupOf, detGroupOfKey, detCurrent, detFileHtml, detShortAgo };

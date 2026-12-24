@@ -113,3 +113,13 @@ def test_a_bash_step_carries_its_command_so_a_streamed_result_can_say_the_same_a
     p = _transcript(tmp_path, [_call("c", "Bash", {"command": "uv run pytest -q"}, "2026-12-24T01:00:00Z")])
     events, _ = conversation.events_after(p, 0)
     assert events[0][1]["tool"]["command"] == "uv run pytest -q"
+
+
+def test_a_command_without_a_description_is_its_first_word_and_a_short_rest_never_heredoc_marks() -> None:
+    from src.orchestrator.conversation import command_line, tool_summary
+
+    assert command_line("python3 - <<'E'\nimport os\nE") == "python3 script"
+    assert command_line("cat <<EOF > f.txt\nx\nEOF") == "cat"
+    assert command_line("# note\nls -la /tmp") == "ls -la /tmp"
+    assert tool_summary("Bash", {"command": "ls", "description": "List files"}) == ("Command", "List files")
+    assert "<<" not in tool_summary("Bash", {"command": "python3 - <<'E'\nx\nE"})[1]
