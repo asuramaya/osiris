@@ -1047,7 +1047,10 @@ const Osiris = (() => {
     try {
       title = panelTitle(o); texts = panelTexts(o, title);
       const m = ty(o.type);
+      const state = (o.properties || []).find((q) => q.name === "status");
+      const closed = o.type === "Thread" && state && textOf(state.value) !== "open";
       const buttons = (opts.onShowConnections ? `<button type="button" class="dp-btn" data-connections>Show connections</button>` : "") +
+        (closed ? `<button type="button" class="dp-btn" data-reopen>Reopen</button>` : "") +
         `<span data-conversation></span>`;
       html = `<div class="dp" data-object="${escA(o.id)}">
         <header class="dp-head" style="border-left:3px solid ${m.c};padding-left:10px">
@@ -1074,6 +1077,26 @@ const Osiris = (() => {
       const el = container.querySelector("#" + b.dataset.fold), open = el.classList.toggle("folded") === false;
       b.textContent = open ? "Show less" : "Show more"; b.setAttribute("aria-expanded", String(open));
     }));
+    const reopen = container.querySelector("[data-reopen]");
+    if (reopen) reopen.onclick = async () => {
+      if (reopen.disabled) return;
+      reopen.disabled = true; reopen.textContent = "Reopening…";
+      let said = "";
+      try {
+        const out = await fetch("/work/act", { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ids: [o.id], act: "reopen" }) }).then((r) => r.json());
+        if (Array.isArray(out.done) && out.done.indexOf(o.id) >= 0) {
+          if (typeof workLoad === "function" && typeof ACTIVE_SURFACE !== "undefined" && ACTIVE_SURFACE === "work") workLoad(false);
+          return again(o.id);
+        }
+        said = ((out.failed || [])[0] || {}).why || out.detail || "It could not be reopened.";
+      } catch (e) { said = "Could not reach the console: " + ((e && e.message) || e) + "."; }
+      if (stale()) return;
+      reopen.disabled = false; reopen.textContent = "Reopen";
+      let note = container.querySelector("[data-reopen-said]");
+      if (!note) { note = document.createElement("div"); note.dataset.reopenSaid = ""; note.className = "dp-err"; note.setAttribute("role", "alert"); reopen.parentNode.after(note); }
+      note.textContent = said;
+    };
     const conn = container.querySelector("[data-connections]");
     if (conn) conn.onclick = () => opts.onShowConnections(o.id);
     container.querySelectorAll("[data-all]").forEach((b) => (b.onclick = async () => {

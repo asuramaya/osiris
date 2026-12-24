@@ -157,3 +157,41 @@ def test_a_note_the_server_returns_for_a_done_item_is_shown() -> None:
       const said=await w.workRun('close',['a'],null,async()=>({done:['a'],failed:[],notes:{a:'Its owner was told.'}}));
       W.said=said; return w.workHtml(W, Date.now());""")
     assert "Item a: Its owner was told." in got
+
+
+def test_the_piles_are_named_the_same_before_the_data_arrives_as_after() -> None:
+    from src.orchestrator.work import PILES
+    src = (_STATIC / "work.js").read_text()
+    for key, name in PILES:
+        assert f"{key}: '{name}'" in src, key
+
+
+@needs_node
+def test_plain_words_on_work_titles_kinds_and_times() -> None:
+    got = _run("""
+      W.items=[{id:'a',title:'HALF-HEALED: agent:d5c671c1-xxxv was flagged (decision 3c7b7f03) and seat:abcdef12 too',pile:'yours',
+        kind:'obligation',project:'osiris',who:'You',opened:new Date(Date.now()-92*864e5).toISOString(),can:['close']}];
+      W.data={piles:[{key:'yours',name:'Needs you',count:1}],projects:[]}; W.pile='yours';
+      return w.workHtml(W, Date.now());""")
+    assert "an agent was flagged and a seat too" in got
+    assert "Something owed" in got and "obligation" not in got.split("work-meta")[1]
+    assert "92 days ago" in got and "92 d ago" not in got
+
+
+@needs_node
+def test_a_project_filter_is_said_on_the_page_and_the_menu_count_ignores_it() -> None:
+    page = _run(_ITEMS + "W.project='osiris'; return w.workHtml(W, Date.now());")
+    assert "Showing only the project osiris" in page and "Show all projects" in page
+    src = (_STATIC / "work.js").read_text()
+    assert "if (!WORK.project) workBadge(b)" in src and "across all projects" in src
+    assert "WORK.project = ''; // a project filter never carries over" in src
+
+
+@needs_node
+def test_after_an_undo_the_page_says_which_pile_the_reopened_item_went_to() -> None:
+    got = _run(_ITEMS + """
+      global.fetch=async()=>({ok:true,json:async()=>({piles:[{key:'waiting',name:'Waiting for someone',count:1}],
+        items:[{id:'a',pile:'waiting'},{id:'b',pile:'old'}]})});
+      return await w.workWhere(['a','b']);""")
+    assert got["pile"] == "waiting" and "1 item now is under Waiting for someone" in got["text"]
+    assert "touching it" in got["text"]

@@ -2966,6 +2966,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     from src.api.object_links import router as object_links_router
 
     app.include_router(object_links_router)
+    from src.api.find import router as find_router
+
+    app.include_router(find_router)
     if _INBOX_STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(_INBOX_STATIC_DIR)), name="inbox-static")
 

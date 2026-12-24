@@ -18,7 +18,8 @@ function homeText(t) {
 function homeAgo(iso, now) {
   if (!iso) return '';
   var m = Math.max(0, Math.round((now - Date.parse(iso)) / 60000));
-  return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + ' d';
+  var n = function(k, w) { return k + ' ' + w + (k === 1 ? '' : 's') + ' ago'; };
+  return m < 1 ? 'just now' : m < 60 ? n(m, 'minute') : m < 1440 ? n(Math.floor(m / 60), 'hour') : n(Math.floor(m / 1440), 'day');
 }
 // "Since 14:05", "Since yesterday 14:05", "Since Sunday 14:05"
 function homeSince(iso, now) {
@@ -143,7 +144,7 @@ function homeStartableHtml(d, now, ui) {
   if (!d.startable.length) return '';
   return '<details data-key="startable"><summary>' + homeCount(d.startable.length, 'agent') + ' not running</summary><ul class="home-list">' +
     d.startable.map(function(a) {
-      var worked = a.last_worked ? 'Last worked <span title="' + homeText(new Date(a.last_worked).toLocaleString()) + '">' + homeText(homeAgo(a.last_worked, now)) + ' ago</span>' : 'Has not worked yet';
+      var worked = a.last_worked ? 'Last worked <span title="' + homeText(new Date(a.last_worked).toLocaleString()) + '">' + homeText(homeAgo(a.last_worked, now)) + '</span>' : 'Has not worked yet';
       var key = homeKey('start', a.id), started = ui && ui.said[key] && ui.said[key].ok; // good news is dropped after a minute, by then it shows as running
       return '<li class="home-session"><span class="home-name">' + homeText(a.name) + '</span>' +
         '<span class="home-line">' + [a.project && homeText(a.project), worked].filter(Boolean).join(' · ') + '</span>' +
@@ -157,7 +158,7 @@ function homeHtml(d, now, ui) {
   var n = d.needs_you.length, groups = homeByProject(live);
   var list = function(rows) { return '<ul class="home-list">' + rows.map(function(s) { return homeSessionHtml(s, now, ui); }).join('') + '</ul>'; };
   return '<div class="home">' +
-    '<section><h2>' + (n ? homeCount(n, 'thing needs you', 'things need you') : 'Nothing needs you') + '</h2>' + homeGone(d, ui) +
+    '<section><h2>' + (n ? homeCount(n, 'item needs you', 'items need you') : 'Nothing needs you') + '</h2>' + homeGone(d, ui) +
       (n ? '<ul class="home-list">' + d.needs_you.map(function(i) { return homeNeedHtml(i, now, ui); }).join('') + '</ul>' : '') +
       (d.older_requests ? '<p class="home-quiet">' + homeCount(d.older_requests, 'request') + ' older than three days in <a href="#" onclick="switchSurface(\'messages\');return false">Messages</a>.</p>' : '') +
     '</section>' +
@@ -197,7 +198,7 @@ async function homeLoad() {
   } catch (e) { HOME_DATA.startable = null; }
   var badge = document.getElementById('home-count'), n = HOME_DATA.needs_you.length;
   HOME_READ = Date.now();
-  if (badge) { badge.hidden = !n; badge.textContent = n; badge.title = homeCount(n, 'thing needs you', 'things need you'); }
+  if (badge) { badge.hidden = !n; badge.textContent = n; badge.title = homeCount(n, 'item needs you', 'items need you'); }
 }
 // Typed text is kept as it is typed, so a redraw (or a failed send) never loses it.
 function homeTyped(e) {

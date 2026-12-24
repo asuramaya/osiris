@@ -1666,11 +1666,12 @@ function expandSearchInput() { $('global-search-box').classList.add('expanded');
 function collapseSearchIfUnfocused() { if (document.activeElement !== $('search')) $('global-search-box').classList.remove('expanded'); }
 function handleOmniSearchInput(val) { const clear = $('search-clear-btn'); if (clear) clear.style.display = val ? 'block' : 'none'; filterEntitySearch(val); runOmniSearch(val); }
 function clearOmniSearch(e) { if (e) e.stopPropagation(); $('search').value = ''; handleOmniSearchInput(''); }
-let OMNI_SEARCH_TOKEN = 0, OMNI_SEARCH_TIMER = null;
+let OMNI_SEARCH_TOKEN = 0, OMNI_SEARCH_TIMER = null, OMNI_PENDING = false;
 function runOmniSearch(q) {
   const dd = $('omni-dropdown'); if (!dd) return;
   if (!q || q.trim().length < 1) { dd.style.display = 'none'; return; }
   dd.style.display = 'flex';
+  OMNI_PENDING = true; // the list says Searching, never No matches, until the answer is in
   const ql = q.toLowerCase();
   const toolHits = POWER_TOOLS.filter(t => t.label.toLowerCase().includes(ql) || (t.hint || '').toLowerCase().includes(ql)).slice(0, 8);
   // saved compositions: the PICK half of "run/author/fork compositions". Already loaded
@@ -1699,11 +1700,13 @@ function runOmniSearch(q) {
     // requests run together (one await, one token check), and the client-side agent scan is
     // UNCONDITIONAL once the graph is loaded, deduped against whatever the server found
     // rather than only stepping in when the server came back empty.
-    const [searchResult, space] = await Promise.all([
+    const [searchResult, space, found] = await Promise.all([
       fetch('/search?q=' + encodeURIComponent(q) + '&limit=8').then(r => r.json()).catch(() => null),
       window.OsirisSpace ? Promise.resolve(window.OsirisSpace) : (window.__spaceReady || Promise.resolve(null)),
+      fetch('/find?q=' + encodeURIComponent(q)).then(r => r.ok ? r.json() : null).catch(() => null),
     ]);
     if (myToken !== OMNI_SEARCH_TOKEN) return; // a newer keystroke already superseded this
+    OMNI_PENDING = false;
     const hits = searchResult
       ? (Array.isArray(searchResult.hits) ? searchResult.hits : (Array.isArray(searchResult) ? searchResult : []))
       : [];
@@ -1737,12 +1740,28 @@ function runOmniSearch(q) {
           run: () => { switchSurface('browse'); focus(n.id); },
         }));
     }
-    OMNI_ITEMS = toolHits.concat(compHits, graphHits, agentHits).slice(0, 16);
+    OMNI_ITEMS = toolHits.concat(compHits, omniFound(found, ql), graphHits, agentHits).slice(0, 30);
     OMNI_SEL = Math.min(OMNI_SEL, OMNI_ITEMS.length - 1);
     renderOmniList(q);
   }, 200);
 }
-function renderOmniList(q) { const list = $('omni-list'); if (!list) return; if (!OMNI_ITEMS.length) { list.innerHTML = '<div class="dd-empty">No matches for "' + esc(q) + '".</div>'; return; } let html = '', lastCat = null; OMNI_ITEMS.forEach((c, i) => { const cat = c.cat || 'Tools'; if (cat !== lastCat) { html += '<div class="omni-cat">' + esc(cat) + '</div>'; lastCat = cat; } html += '<div class="omni-row' + (i === OMNI_SEL ? ' sel' : '') + '" data-i="' + i + '" onclick="execOmniItem(' + i + ')"><span class="omni-label">' + esc(c.label) + '</span>' + (c.hint ? '<span class="omni-hint">' + esc(c.hint) + '</span>' : '') + '</div>'; }); list.innerHTML = html; list.querySelectorAll('[data-i]').forEach(el => el.onmouseenter = () => { OMNI_SEL = +el.dataset.i; paintOmniSel(); }); paintOmniSel(); }
+// Threads (open and closed), mail and conversations, as plain headings of the search list. Each
+// hit opens on its own page; a conversation is found among the sessions Home already holds.
+function omniFound(found, ql) {
+  const out = [];
+  const thread = t => ({ label: t.title, hint: t.project || '', cat: t.state === 'open' ? 'Open threads' : 'Closed threads',
+    run: () => { switchSurface('work').then(() => workOpen(t.id)); } });
+  const list = (found && found.threads) || [];
+  list.filter(t => t.state === 'open').forEach(t => out.push(thread(t)));
+  list.filter(t => t.state !== 'open').forEach(t => out.push(thread(t)));
+  ((found && found.messages) || []).forEach(m => out.push({ label: m.text, hint: (m.people || []).slice(0, 2).join(', '),
+    cat: 'Messages', run: () => { switchSurface('messages').then(() => openMessage(m.id)); } }));
+  const sessions = (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.sessions) || [];
+  sessions.filter(s => [s.name, s.project, s.line].some(x => String(x || '').toLowerCase().includes(ql))).slice(0, 6)
+    .forEach(s => out.push({ label: s.name, hint: s.project || '', cat: 'Conversations', run: () => openConversation(s.id) }));
+  return out;
+}
+function renderOmniList(q) { const list = $('omni-list'); if (!list) return; if (!OMNI_ITEMS.length) { list.innerHTML = OMNI_PENDING ? '<div class="dd-empty">Searching…</div>' : '<div class="dd-empty">No matches for "' + esc(q) + '".</div>'; return; } let html = '', lastCat = null; OMNI_ITEMS.forEach((c, i) => { const cat = c.cat || 'Tools'; if (cat !== lastCat) { html += '<div class="omni-cat">' + esc(cat) + '</div>'; lastCat = cat; } html += '<div class="omni-row' + (i === OMNI_SEL ? ' sel' : '') + '" data-i="' + i + '" onclick="execOmniItem(' + i + ')"><span class="omni-label">' + esc(c.label) + '</span>' + (c.hint ? '<span class="omni-hint">' + esc(c.hint) + '</span>' : '') + '</div>'; }); list.innerHTML = html; list.querySelectorAll('[data-i]').forEach(el => el.onmouseenter = () => { OMNI_SEL = +el.dataset.i; paintOmniSel(); }); paintOmniSel(); }
 function paintOmniSel() { document.querySelectorAll('#omni-list .omni-row').forEach(el => el.classList.toggle('sel', +el.dataset.i === OMNI_SEL)); const sel = document.querySelector('#omni-list .sel'); if (sel) sel.scrollIntoView({ block: 'nearest' }); }
 function omniKey(e) { const dd = $('omni-dropdown'), isOpen = dd && dd.style.display === 'flex'; if (e.key === 'ArrowDown') { e.preventDefault(); if (!isOpen) { runOmniSearch(e.target.value); return; } OMNI_SEL = Math.min(OMNI_SEL + 1, OMNI_ITEMS.length - 1); paintOmniSel(); } else if (e.key === 'ArrowUp') { e.preventDefault(); if (!isOpen) return; OMNI_SEL = Math.max(OMNI_SEL - 1, 0); paintOmniSel(); } else if (e.key === 'Enter') { if (isOpen && OMNI_ITEMS[OMNI_SEL]) { e.preventDefault(); execOmniItem(OMNI_SEL); } } else if (e.key === 'Escape') { e.preventDefault(); closeAllDropdowns(); } }
 function execOmniItem(idx) { const item = OMNI_ITEMS[idx]; if (!item) return; closeAllDropdowns(); item.run(); }

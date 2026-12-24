@@ -314,3 +314,15 @@ def test_every_page_in_the_menu_can_be_noted_as_visited() -> None:
     js = (Path(__file__).parent.parent / "src" / "ui" / "static" / "console.js").read_text()
     menu = re.findall(r"\{ key: '(\w+)'", js.split("var SURFACES = [", 1)[1].split("];", 1)[0])
     assert menu and set(menu) == set(get_args(VisitBody.model_fields["page"].annotation))
+
+
+@needs_node
+def test_times_read_in_words_and_the_footer_counts_items() -> None:
+    ago = _js("[h.homeAgo(new Date(Date.now()-92*864e5).toISOString(), Date.now()), "
+              "h.homeAgo(new Date(Date.now()-3600e3).toISOString(), Date.now()), "
+              "h.homeAgo(new Date().toISOString(), Date.now())]")
+    assert ago == ["92 days ago", "1 hour ago", "just now"]
+    d = {"needs_you": [{"kind": "request", "label": "To do", "id": 1, "title": "t", "text": "t", "project": "p", "at": NOW.isoformat()}],
+         "older_requests": 0, "unsure": False, "happened": [], "since": NOW.isoformat(), "sessions": []}
+    page = str(_js(f"h.homeHtml({json.dumps(d)}, Date.now())"))
+    assert "1 item needs you" in page and "things" not in page
