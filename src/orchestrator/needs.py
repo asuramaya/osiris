@@ -119,6 +119,15 @@ async def read_needs(
         if e["source"] == "request" and not e.get("session") and str(e.get("who")) in jobs:
             e["session"] = jobs[str(e["who"])]
     joined.sort(key=lambda e: str(e.get("since") or ""), reverse=True)
+    duplicates = len(entries) - len(joined)
+    # what the operator put off leaves the list and every count; it returns by itself
+    from src.orchestrator import decide, later
+
+    joined, put_off = later.apply(
+        joined, await later.read_state(pool) if pool is not None else {}, datetime.now(UTC))
+    for e in joined:                      # the page offers You decide only where it may
+        why = decide.refusal(e)
+        e["decide"] = {"ok": why is None, "why": why}
     sources = Counter(e["source"] for e in joined)
     flags = Counter(str(e["session"]) for e in joined
                     if e.get("session") and not e.get("default_owner"))
@@ -127,10 +136,11 @@ async def read_needs(
                "failures and seats": sources["failure"] + sources["seat"],
                "open threads waiting on you": sources["thread"] - default,
                "open threads yours by default": default,
-               "joined as duplicates": len(entries) - len(joined)}
+               "joined as duplicates": duplicates}
     return {"items": joined, "count": len(joined), "needs_you": needs_count({"made_of": made_of}),
             "made_of": made_of,
-            "older_requests": got_home.get("older_requests", 0), "flags": dict(flags)}
+            "older_requests": got_home.get("older_requests", 0), "flags": dict(flags),
+            "put_off": put_off, "put_off_count": len(put_off)}
 
 
 
@@ -178,4 +188,7 @@ async def since_looked(pool: asyncpg.Pool, since: datetime | None = None) -> dic
 
     now = datetime.now(UTC)
     start = max(since or now - timedelta(days=1), now - LOOK_BACK)
-    return {"since": start.isoformat(), "projects": await happened(pool, start)}
+    from src.orchestrator.decide import decided_lines
+
+    return {"since": start.isoformat(), "projects": await happened(pool, start),
+            "decided": await decided_lines(pool, start)}

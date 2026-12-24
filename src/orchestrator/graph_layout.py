@@ -289,6 +289,7 @@ async def unplaced_batch(actions: Actions, limit: int = _BATCH_SIZE) -> list[uui
     rows = await actions.pool.fetch(
         "SELECT o.id FROM objects o "
         "WHERE o.status NOT IN ('archived','merged','retired') "
+        "  AND o.type <> 'Postponement' "          # bookkeeping, never drawn on the map
         "  AND NOT EXISTS (SELECT 1 FROM graph_layout g "
         "    WHERE g.object_id=o.id AND g.layout_v = $2) "
         "ORDER BY o.created_at ASC LIMIT $1",
