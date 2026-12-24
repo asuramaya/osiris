@@ -293,7 +293,7 @@ function mailRestore() {
 function mailUnreadOf(items, scope) {
   var sc = scope || (typeof DET !== 'undefined' && DET.scope) || MAIL.scope || { kind: 'global' };
   if (sc.kind === 'global' && MAIL.unread != null) return MAIL.unread;
-  return (items || []).filter(function(r) { var m = r.raw || r; return m.waiting; }).length;
+  return (items || []).reduce(function(n, r) { var m = r.raw || r; return n + (m.waiting ? 1 : 0) + (m.alsoNew || 0); }, 0);  // a letter folded into a row still counts
 }
 // What Details' overview shows for Mail: three rows. "For you" says how many are new, in words;
 // mail between agents and automatic reports carry no number at all.
