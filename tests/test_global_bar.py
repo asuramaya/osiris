@@ -163,3 +163,87 @@ async def test_the_route_is_private_and_kept_ready(
     await get()
     assert time.time() - t < 1.0      # the second read is the kept one
     await app.state.warm.close()
+
+
+async def test_a_read_asked_by_several_readers_is_done_once_and_forgotten_on_a_change() -> None:
+    """WarmCache.cached: the list, the details and the bar ask for the same thing within seconds."""
+    import asyncio
+
+    from src.api.warm_cache import WarmCache
+
+    cache = WarmCache()
+    calls = 0
+
+    async def slow() -> int:
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.05)
+        return calls
+
+    # readers who ask while it is being read share that one reading
+    a, b, c = await asyncio.gather(*(cache.cached("k", slow, ttl=5) for _ in range(3)))
+    assert (a, b, c, calls) == (1, 1, 1, 1)
+    assert await cache.cached("k", slow, ttl=5) == 1 and calls == 1       # still young
+    assert await cache.cached("k", slow, ttl=0) == 2 and calls == 2       # too old: read again
+    cache.clear()                                                          # a button was pressed
+    assert await cache.cached("k", slow, ttl=5) == 3 and calls == 3
+
+    async def broken() -> int:
+        raise RuntimeError("no")
+
+    with pytest.raises(RuntimeError):
+        await cache.cached("bad", broken, ttl=5)
+    assert await cache.cached("bad", slow, ttl=5) == 4                     # an error is never kept
+    await cache.close()
+
+
+async def test_the_polled_routes_read_once_for_readers_in_the_same_seconds(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import src.orchestrator.agent_roles as roles_mod
+    from src.api.app import create_app, get_pool
+
+    monkeypatch.delenv("OSIRIS_TEST_ANY_HOST", raising=False)
+    seen = 0
+    real = roles_mod.read_roles
+
+    async def counting(pool: object) -> dict[str, object]:
+        nonlocal seen
+        seen += 1
+        return await real(pool)  # type: ignore[arg-type,no-any-return]
+
+    monkeypatch.setattr(roles_mod, "read_roles", counting)
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
+                                 base_url="http://127.0.0.1:8011", timeout=60) as c:
+        first = (await c.get("/agents/roles")).json()
+        again = (await c.get("/agents/roles")).json()
+        work1 = (await c.get("/work?limit=1")).json()
+        work2 = (await c.get("/work?limit=1")).json()
+        other = await c.get("/work?limit=2")
+        assert first == again == {"roles": {}} and work1 == work2 and other.status_code == 200
+        assert seen == 1                      # two readers, one reading
+        await c.post("/console/list", json={"list": {"sort": "name"}},
+                     headers={"origin": "http://127.0.0.1:8011"})   # a write forgets everything
+        await c.get("/agents/roles")
+        assert seen == 2
+    await app.state.warm.close()
+
+
+async def test_the_kept_answers_do_not_pile_up_when_many_different_reads_are_asked() -> None:
+    from src.api.warm_cache import WarmCache
+
+    cache = WarmCache()
+
+    async def one() -> int:
+        return 1
+
+    for i in range(200):
+        await cache.cached(("work", i), one, ttl=5)
+    assert len(cache._ttl) <= 200
+    for key in list(cache._ttl):                       # all of them are old now
+        cache._ttl[key] = (cache._ttl[key][0] - 120, 1)
+    await cache.cached(("work", "new"), one, ttl=5)
+    assert len(cache._ttl) == 1
+    await cache.close()
