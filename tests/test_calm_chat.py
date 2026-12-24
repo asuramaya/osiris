@@ -100,3 +100,13 @@ async def test_where_you_last_looked_is_kept_per_session_on_the_console_computer
     assert (await client.get("/sessions/..%2Fx/looked")).status_code in (404, 422)
     foreign = await client.post("/sessions/abc123/looked", json={}, headers={"origin": "http://evil.example", "sec-fetch-site": "cross-site"})
     assert foreign.status_code == 403
+
+
+def test_the_first_draw_waits_for_its_parts_a_failed_read_retries_and_a_phone_opens_on_the_list() -> None:
+    talk = (_STATIC / "conversation.js").read_text()
+    assert "function talkWhenReady()" in talk and "await talkWhenReady()" in talk
+    assert "await talkRender(turn)" in talk and "This page could not be drawn" in talk   # one broken part never leaves it empty
+    assert "Trying again in ' + wait + ' s." in talk.split("async function talkOpen(", 1)[1].split("async function talkOlder", 1)[0] or "Trying again in" in talk
+    assert "a phone opens on the list" in talk
+    details = (_STATIC / "details.js").read_text()
+    assert "Trying again in ' + wait + ' s." in details and "Math.min(60, 2 * Math.pow(2" in details
