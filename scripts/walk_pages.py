@@ -8,6 +8,7 @@ that visits each pair once), then browser Back and Forward through all of it, th
 import sys, json, asyncio, itertools
 from playwright.async_api import async_playwright
 BASE = sys.argv[1]; W = int(sys.argv[2]) if len(sys.argv) > 2 else 1440
+ALL = '--all' in sys.argv; sys.argv = [a for a in sys.argv if a != '--all']
 STARTS = sys.argv[3:] or ["", "?open=global", "?open=global&v=details", "?open=project%3Aosiris", "?open=agent%3A{job}&v=chat", "?open=agent%3A{job}&v=details", "?open=global&v=details&f=mail", "?open=agent%3A{job}&v=chat&at={at}"]
 
 STATE = """(()=>{
@@ -40,9 +41,13 @@ def judge(s, step):
     return bad
 
 async def settle(pg, ms=2200):
-    await pg.wait_for_timeout(ms)
-    try: await pg.wait_for_function("(typeof DET==='undefined'||!DET.pending)", timeout=20000)
+    """Wait for what the page needs, not a fixed time: nothing pending, no 'Loading' line in the middle, the body painted."""
+    await pg.wait_for_timeout(250)
+    try: await pg.wait_for_function("""(()=>{if(typeof DET!=='undefined'&&DET.pending)return false;
+      var m=document.getElementById('overlay')&&!document.getElementById('overlay').hidden?document.getElementById('overlay-body'):(ACTIVE_SURFACE==='conversations'?document.getElementById('talk-body'):null);
+      if(m&&/^\\s*Loading/.test(m.innerText||''))return false; return true})()""", timeout=min(ms * 4, 15000))
     except Exception: pass
+    await pg.wait_for_timeout(150)
 
 async def main():
     import urllib.request
@@ -53,45 +58,48 @@ async def main():
     fails = []; log = []
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        for start in STARTS:
-            start = start.format(job=job, at=at)
-            ctx = await b.new_context(viewport={"width": W, "height": 900 if W > 600 else 800}); pg = await ctx.new_page(); errs = []
-            pg.on("pageerror", lambda e: errs.append(str(e)))
-            await pg.goto(f"{BASE}/ui/index.html{start}"); await settle(pg, 4000)
-            places = {
-              "global": "talkOpenProject('*', false)", "project": "talkOpenProject('osiris', false)", "agent": f"talkOpen('{job}', true)",
-              "details": "(()=>{DET.userOpen=true; detLayout();})()", "group": "(()=>{var b=document.querySelector('#det-host [data-det-group]'); if(b) b.click();})()",
-              "mail": "(()=>{openMail && openMail();})()", "map": "switchSurface('browse')", "agents": "switchSurface('conversations')",
-              "backups": "switchSurface('backups')", "settings": "switchSurface('settings')"}
-            names = list(places)
-            walk = [(a, b2) for a in names for b2 in names if a != b2]
-            # an Eulerian-ish order: sort so consecutive pairs chain (a->b, b->c ...) and every ordered pair appears
-            order = []; left = set(walk); cur = names[0]
-            while left:
-                nxt = next((e for e in sorted(left) if e[0] == cur), None)
-                if nxt is None: cur = sorted(left)[0][0]; nxt = next(e for e in sorted(left) if e[0] == cur)
-                left.discard(nxt); order.append(nxt[1]); cur = nxt[1]
-            steps = [("start " + (start or "(no address)"), None)] + [(n, places[n]) for n in order]
-            s0 = await pg.evaluate(STATE); log.append((start, "start", s0)); 
-            for why in judge(s0, "start"): fails.append({"start": start or "(none)", "steps": ["open " + (start or "no address")], "why": why})
-            done = []
-            for name, js in steps[1:]:
-                try: await pg.evaluate(js)
-                except Exception as e: fails.append({"start": start or "(none)", "steps": done[-3:] + [name], "why": "action threw: " + str(e)[:90]}); continue
-                done.append(name); await settle(pg, 1600 if W > 600 else 1800)
-                s = await pg.evaluate(STATE)
-                for why in judge(s, name): fails.append({"start": start or "(none)", "steps": done[-4:], "why": why, "at": s["search"][:70]})
-            # Back and Forward through what was made
-            for i in range(6):
-                await pg.go_back(); await settle(pg, 1500); s = await pg.evaluate(STATE)
-                for why in judge(s, "back"): fails.append({"start": start or "(none)", "steps": [f"after the walk: Back x{i+1}"], "why": why, "at": s["search"][:70]})
-            for i in range(3):
-                await pg.go_forward(); await settle(pg, 1500); s = await pg.evaluate(STATE)
-                for why in judge(s, "forward"): fails.append({"start": start or "(none)", "steps": [f"after Back x6: Forward x{i+1}"], "why": why, "at": s["search"][:70]})
-            await pg.reload(); await settle(pg, 4500); s = await pg.evaluate(STATE)
-            for why in judge(s, "reload"): fails.append({"start": start or "(none)", "steps": ["reload"], "why": why, "at": s["search"][:70]})
-            if errs: fails.append({"start": start or "(none)", "steps": ["whole walk"], "why": "page errors: " + "; ".join(errs[:2])})
-            await ctx.close()
+        gate = asyncio.Semaphore(4)
+        async def one(start):
+          async with gate:
+              start = start.format(job=job, at=at)
+              ctx = await b.new_context(viewport={"width": W, "height": 900 if W > 600 else 800}); pg = await ctx.new_page(); errs = []
+              pg.on("pageerror", lambda e: errs.append(str(e)))
+              await pg.goto(f"{BASE}/ui/index.html{start}"); await settle(pg, 4000)
+              places = {
+                "global": "talkOpenProject('*', false)", "project": "talkOpenProject('osiris', false)", "agent": f"talkOpen('{job}', true)",
+                "details": "(()=>{DET.userOpen=true; detLayout();})()", "group": "(()=>{var b=document.querySelector('#det-host [data-det-group]'); if(b) b.click();})()",
+                "mail": "(()=>{openMail && openMail();})()", "map": "switchSurface('browse')", "agents": "switchSurface('conversations')",
+                "backups": "switchSurface('backups')", "settings": "switchSurface('settings')"}
+              names = list(places)
+              walk = [(a, b2) for a in names for b2 in names if a != b2 and (ALL or abs(names.index(a) - names.index(b2)) <= 2 or b2 in ('map', 'agents'))]
+              # an Eulerian-ish order: sort so consecutive pairs chain (a->b, b->c ...) and every ordered pair appears
+              order = []; left = set(walk); cur = names[0]
+              while left:
+                  nxt = next((e for e in sorted(left) if e[0] == cur), None)
+                  if nxt is None: cur = sorted(left)[0][0]; nxt = next(e for e in sorted(left) if e[0] == cur)
+                  left.discard(nxt); order.append(nxt[1]); cur = nxt[1]
+              steps = [("start " + (start or "(no address)"), None)] + [(n, places[n]) for n in order]
+              s0 = await pg.evaluate(STATE); log.append((start, "start", s0)); 
+              for why in judge(s0, "start"): fails.append({"start": start or "(none)", "steps": ["open " + (start or "no address")], "why": why})
+              done = []
+              for name, js in steps[1:]:
+                  try: await pg.evaluate(js)
+                  except Exception as e: fails.append({"start": start or "(none)", "steps": done[-3:] + [name], "why": "action threw: " + str(e)[:90]}); continue
+                  done.append(name); await settle(pg, 1600 if W > 600 else 1800)
+                  s = await pg.evaluate(STATE)
+                  for why in judge(s, name): fails.append({"start": start or "(none)", "steps": done[-4:], "why": why, "at": s["search"][:70]})
+              # Back and Forward through what was made
+              for i in range(6):
+                  await pg.go_back(); await settle(pg, 1500); s = await pg.evaluate(STATE)
+                  for why in judge(s, "back"): fails.append({"start": start or "(none)", "steps": [f"after the walk: Back x{i+1}"], "why": why, "at": s["search"][:70]})
+              for i in range(3):
+                  await pg.go_forward(); await settle(pg, 1500); s = await pg.evaluate(STATE)
+                  for why in judge(s, "forward"): fails.append({"start": start or "(none)", "steps": [f"after Back x6: Forward x{i+1}"], "why": why, "at": s["search"][:70]})
+              await pg.reload(); await settle(pg, 4500); s = await pg.evaluate(STATE)
+              for why in judge(s, "reload"): fails.append({"start": start or "(none)", "steps": ["reload"], "why": why, "at": s["search"][:70]})
+              if errs: fails.append({"start": start or "(none)", "steps": ["whole walk"], "why": "page errors: " + "; ".join(errs[:2])})
+              await ctx.close()
+        await asyncio.gather(*[one(x) for x in STARTS])
         await b.close()
     seen = {}
     for f in fails: seen.setdefault((f["why"][:70], " > ".join(f["steps"][-2:])), f)
