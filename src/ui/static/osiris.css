@@ -2908,3 +2908,51 @@ p.chin-sub { padding-left: 0; }
 .talk-new::before, .talk-new::after { content: ""; flex: 1; height: 1px; background: var(--blue); opacity: .5; }
 .talk-turn.question { border-left: 3px solid var(--amber); padding-left: 12px; }
 .talk-turn.failure { border-left: 3px solid var(--danger-text); padding-left: 12px; }
+/* The agent list: one line per agent. The state is a shape, not only a colour. */
+.crew-row { gap: 6px; padding: 5px 8px; }
+.crew-sym { flex: 0 0 12px; width: 12px; height: 12px; }
+.crew-sym.working { fill: var(--green); }
+.crew-sym.waiting { fill: var(--amber); }
+.crew-sym.idle { stroke: var(--muted); }
+.crew-sym.stopped { stroke: var(--faint); }
+.crew-nm { font-weight: 600; white-space: nowrap; }
+.crew-role { flex: none; font-size: 10px; color: var(--muted); }
+.crew-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.crew-right { flex: none; display: flex; gap: 6px; align-items: center; font-size: 11px; }
+.crew-unread { padding: 0 6px; border-radius: 8px; background: var(--blue); color: var(--panel); font-weight: 600; }
+.crew-count { padding: 0 6px; border: 1px solid var(--border2); border-radius: 8px; color: var(--muted); cursor: pointer; }
+.crew-worker { margin-left: 14px; }
+.crew-agent { position: relative; display: flex; flex-wrap: wrap; align-items: center; }
+.crew-agent .crew-row { flex: 1; min-width: 0; }
+.crew-more-btn { flex: none; width: 28px; height: 28px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 16px; cursor: pointer; opacity: 0; }
+.crew-agent:hover .crew-more-btn, .crew-more-btn:focus-visible, .crew-more-btn[aria-expanded=true] { opacity: 1; }
+.crew-menu { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px 8px 26px; }
+.crew-bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 4px; align-items: center; padding: 6px 4px; background: var(--panel); }
+.crew-find { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 5px 8px; color: var(--text); background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; }
+.crew-pop { position: relative; }
+.crew-pop > summary { list-style: none; display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; color: var(--muted); }
+.crew-pop > summary::-webkit-details-marker { display: none; }
+.crew-popbody { position: absolute; right: 0; top: 34px; z-index: 5; min-width: 180px; padding: 6px; background: var(--panel); border: 1px solid var(--border2); border-radius: 8px; display: flex; flex-direction: column; }
+.crew-poph { margin: 6px 6px 2px; font-size: 11px; text-transform: uppercase; color: var(--muted); }
+.crew-opt { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.crew-opt:hover, .crew-opt:focus-visible { background: var(--panel2); }
+.crew-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 4px 6px; }
+.crew-chip { padding: 2px 8px; border: 1px solid var(--border2); border-radius: 10px; background: var(--chip); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+@media (max-width: 640px) { .crew-more-btn { opacity: 1; width: 40px; height: 40px; } .crew-opt { min-height: 40px; } }
+.crew-flag { color: var(--amber); font-size: 12px; }
+.crew-global .crew-unread, .crew-everywhere .crew-unread { margin-left: auto; }
+
+/* Under about 1000 px the list can shrink to a strip of symbols and initials (a phone has its own page). */
+.crew-init { display: none; font-size: 11px; font-weight: 700; color: var(--muted); }
+@media (min-width: 641px) and (max-width: 1000px) {
+  .talk { grid-template-columns: 76px minmax(0, 1fr); }
+  .talk-list { padding: 8px 4px; }
+  .crew-nm, .crew-what, .crew-role, .crew-more-btn, .crew-menu, .crew-bar, .crew-chips, .crew-usage, .crew-unread, .crew-pct, .crew-count,
+  .crew-name > span:first-child, .crew-more > summary, .crew-off, .crew-name .talk-when { display: none; }
+  .crew-init { display: inline; }
+  .crew-row { justify-content: center; padding: 6px 4px; }
+  .crew-name { justify-content: center; margin-top: 8px; padding: 4px 0; font-size: 11px; }
+  .crew-name::before { content: attr(data-id); display: block; max-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .crew-everywhere::before { content: "Global"; }
+  .crew-worker { margin-left: 0; }
+}
