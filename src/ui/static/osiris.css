@@ -17,7 +17,7 @@
   --text: #f0f6fc;
   --text-strong: #ffffff;
   --muted: #8b949e;
-  --faint: #566069;
+  --faint: #7a828e;
   --accent: #2ea043;
   --accent-glow: rgba(46, 160, 67, 0.25);
   --blue: #58a6ff;
@@ -73,7 +73,7 @@
     --accent-glow: rgba(26, 127, 55, 0.18);
     --blue: #0860ca;
     --blue-glow: rgba(9, 105, 218, 0.16);
-    --amber: #9a6700;
+    --amber: #8a5d00;
     --purple: #8250df;
     --green: #1a7f37;
     --chip: #eaeef2;
@@ -122,7 +122,7 @@
   --accent-glow: rgba(26, 127, 55, 0.18);
   --blue: #0860ca;
   --blue-glow: rgba(9, 105, 218, 0.16);
-  --amber: #9a6700;
+  --amber: #8a5d00;
   --purple: #8250df;
   --green: #1a7f37;
   --chip: #eaeef2;
@@ -1065,7 +1065,7 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
 }
 .lens-item:hover { background: var(--panel2); color: var(--text-strong); }
 .lens-item.sel { background: var(--panel2); border-color: var(--border2); color: var(--blue); font-weight: 600; }
-.lens-icon { font-size: 14px; opacity: 0.9; width: 18px; text-align: center; }
+.lens-icon { font-size: 14px; width: 18px; text-align: center; }
 /* the slim menu rail: the symbol alone, centred; the name is the tooltip and the accessible name, and
    stays in the page for a screen reader */
 #main:not(.railopen) .lens-item { justify-content: center; padding: 10px 0; gap: 0; }
@@ -2794,7 +2794,7 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), var(--text) calc(100% - 1px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2px), var(--text) calc(100% - 1px)); }
 .crew-symw.green { --rc: var(--green); } .crew-symw.amber { --rc: var(--amber); } .crew-symw.red { --rc: var(--err); }
 .crew-run { position: absolute; bottom: -3px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--muted); }
-.crew-off { opacity: .55; display: flex; align-items: center; gap: 6px; padding: 4px 8px; }
+.crew-off { display: flex; align-items: center; gap: 6px; padding: 4px 8px; }
 .crew-off .home-act { margin-left: auto; }
 .talk-resize { position: absolute; z-index: 15; top: 0; bottom: 0; left: calc(var(--list-w, 290px) - 3px); width: 6px; cursor: col-resize; touch-action: none; }
 .talk-resize:hover, .talk-resize:focus-visible { background: var(--accent); opacity: .5; outline: none; }
@@ -3090,7 +3090,6 @@ p.chin-sub { padding-left: 0; }
 .crew-phead { margin-top: 12px; align-items: stretch; }
 .crew-phead .crew-name { margin-top: 0; padding-left: 4px; }
 .crew-caret { display: grid; place-items: center start; width: 18px; height: auto; min-height: 28px; padding: 0; line-height: 1; }
-.crew-agent[data-state="finished"] { opacity: .6; }
 .hi-quote { margin: 4px 0 8px; padding: 6px 10px; border-left: 3px solid var(--border2); background: var(--panel2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .hi-closed { color: var(--muted); text-transform: uppercase; font-size: 11px; letter-spacing: .5px; }
 
@@ -3183,7 +3182,6 @@ button.dg-name:hover { color: var(--text-strong); }
 .crew-phead { margin-top: 12px; align-items: stretch; }
 .crew-phead .crew-name { margin-top: 0; padding-left: 4px; }
 .crew-caret { display: grid; place-items: center start; width: 18px; height: auto; min-height: 28px; padding: 0; line-height: 1; }
-.crew-agent[data-state="finished"] { opacity: .6; }
 
 /* The model in the agent's header: a quiet button with a menu (modelpick.js) */
 .model-pick { position: relative; display: inline-block; }
@@ -3254,3 +3252,8 @@ button.dg-name:hover { color: var(--text-strong); }
 .det > * { max-width: 900px; margin-left: auto; margin-right: auto; }
 .det > .dg, .det > .home-quiet { box-sizing: border-box; width: 100%; }
 .talk-scroll table { display: table; }
+
+/* A finished agent still open, and one not running, are dimmed by colour and a paler symbol, never by
+   opacity: faded text fell under 4.5 to 1 (scripts/check_console.py). */
+.crew-off .crew-nm, .crew-agent[data-state="finished"] .crew-nm { color: var(--muted); font-weight: 400; }
+.crew-off .crew-symw, .crew-agent[data-state="finished"] .crew-symw { opacity: .6; }
