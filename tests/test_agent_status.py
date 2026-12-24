@@ -116,6 +116,7 @@ def test_only_the_end_of_this_sessions_own_command_is_read(tmp_path: Path) -> No
 def _js(expression: str) -> Any:
     assert _NODE is not None
     script = (f"const c=require({json.dumps(str(_STATIC / 'crew.js'))});"
+              "c.LIST.loaded=true;"  # the saved list view has been read
               f"process.stdout.write(JSON.stringify({expression}))")
     done = subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30,
                           check=True)

@@ -112,3 +112,23 @@ async def test_roles_say_leader_worker_or_on_its_own_from_the_managed_by_links(
     assert roles["jobL"]["role"] == "leader"
     assert roles["jobW"] == {"role": "worker", "leader": "jobL"}
     assert "jobS" not in roles  # on its own: no mark
+
+
+def test_strip_letters_tell_clashing_names_apart_and_a_drop_places_a_pin() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not available")
+    script = """
+const L=require('./agentlist.js');
+const ini=L.listInitials(['Sera','Seko','Ada','Bo']);
+const same=L.listInitials(['Sera','Sera']);
+process.stdout.write(JSON.stringify({ini,same,
+  above:L.listPlace(['a','b','c'],'c','a'), end:L.listPlace(['a','b'],'x','nobody'),
+  moved:L.listPlace(['a','b','c'],'a','c')}));
+"""
+    out = json.loads(subprocess.run([node, "-e", script], cwd=_STATIC, capture_output=True,
+                                    text=True, timeout=30, check=True).stdout)
+    assert out["ini"] == {"Sera": "Sr", "Seko": "Sk", "Ada": "A", "Bo": "B"}
+    assert out["same"] == {"Sera": "S"}  # one agent twice is still one agent
+    assert out["above"] == ["c", "a", "b"] and out["end"] == ["a", "b", "x"]
+    assert out["moved"] == ["b", "a", "c"]
