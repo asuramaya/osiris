@@ -17,6 +17,7 @@ invents rows, and every number says when it rests on an offset.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import asyncpg
@@ -109,19 +110,27 @@ async def running_generations(pool: asyncpg.Pool, agents: list[str]) -> dict[str
     "rests_on_offset": bool}}. One read per distinct seat, not per agent."""
     out: dict[str, dict[str, Any]] = {}
     seats: dict[str, list[str]] = {}
-    for a in dict.fromkeys(agents):
-        seat = await _seat_of_agent(pool, a)
-        if seat:
-            seats.setdefault(seat, []).append(a)
-    for seat, members in seats.items():
+    # every agent's seat in ONE read (the same pick as `_seat_of_agent`: a hold still running
+    # first, then the newest), where it was one read per agent
+    unique = list(dict.fromkeys(agents))
+    for r in await pool.fetch(
+            "SELECT DISTINCT ON (f.canonical) f.canonical AS agent, s.canonical AS seat "
+            "FROM links l JOIN objects f ON f.id=l.from_id JOIN objects s ON s.id=l.to_id "
+            "WHERE f.canonical = ANY($1::text[]) AND l.type='holds' "
+            "ORDER BY f.canonical, (l.valid_until IS NULL) DESC, l.first_seen DESC", unique):
+        seats.setdefault(str(r["seat"]), []).append(str(r["agent"]))
+
+    async def one(seat: str, members: list[str]) -> list[tuple[str, dict[str, Any]]]:
         holders = await seat_holders(pool, seat)
         props = await _props(pool, [h["agent"] for h in holders])
         off = offset_from(holders, props)
         ordinal = {h["agent"]: i + 1 for i, h in enumerate(holders)}
-        for a in members:
-            if a in ordinal:
-                out[a] = {"generation": ordinal[a] + off, "seat": seat, "offset": off,
-                          "counted": ordinal[a], "rests_on_offset": off > 0}
+        return [(a, {"generation": ordinal[a] + off, "seat": seat, "offset": off,
+                     "counted": ordinal[a], "rests_on_offset": off > 0})
+                for a in members if a in ordinal]
+
+    for rows in await asyncio.gather(*(one(s, m) for s, m in seats.items())):
+        out.update(rows)
     return out
 
 

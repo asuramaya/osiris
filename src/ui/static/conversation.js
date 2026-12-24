@@ -241,7 +241,7 @@ function talkHeadHtml(a, line, now, ui) {
   return '<button type="button" class="home-act talk-all" data-talk="list">All agents</button><h2 class="det-name">' + (a.state ? '<span class="home-dot ' + a.state + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name) + '</h2>' +
     '<span class="talk-when det-role">' + (a.project && !wide ? '<button type="button" class="crew-link" data-crew="project" data-id="' + homeText(a.project) + '" title="Open the project">' + homeText(a.project) + '</button>' : '') + '</span><span class="talk-space"></span>' +
     (line && line.generation && line.generation.number && !wide && typeof lineageNumber === 'function' ? '<span class="det-model" title="' + homeText(lineageNumber(line.generation)) + '">Generation ' + line.generation.number + '</span>' : '') +
-    (line && line.model && !wide ? '<span class="det-model">' + homeText(crewModel(line.model)) + (line.context != null ? ', <span class="det-pct ' + (line.context >= 70 ? 'red' : line.context >= 50 ? 'amber' : 'green') + '" title="How much of its memory this conversation fills">' + line.context + '%</span>' : '') + '</span>' : '') +
+    (line && line.model && !wide ? '<span class="det-model">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model)) : homeText(crewModel(line.model))) + (line.context != null ? ', <span class="det-pct ' + (line.context >= 70 ? 'red' : line.context >= 50 ? 'amber' : 'green') + '" title="How much of its memory this conversation fills">' + line.context + '%</span>' : '') + '</span>' : '') +
     (wide ? '' : '<button type="button" class="home-act" data-det-toggle aria-expanded="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side">Details</button>') + menu + asking;
 }
 function talkBoxHtml(a, talk) {
@@ -460,22 +460,26 @@ function talkOpenProject(name, who) {
 // On a phone the tree and the conversation take turns.
 function talkPicking(on) { var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk'); if (page) page.classList.toggle('picking', on); if (on) talkAddressPush(); }
 function talkListen(job, after, turn) {
-  var source = TALK.source = new EventSource('/sessions/' + encodeURIComponent(job) + '/conversation/stream' + '?after=' + encodeURIComponent(after || '0') + talkHelper('&'));
   var take = function(ev) {
-    if (turn !== TALK.turn) { source.close(); return; }
+    if (turn !== TALK.turn) return;
     var it; try { it = JSON.parse(ev.data); } catch (e) { return; }
     if (it.who === 'you') TALK.pending = null;
     TALK.items = talkMerge(TALK.items, [it]);
     cancelAnimationFrame(TALK.frame); TALK.frame = requestAnimationFrame(function() { talkPaint(); });
   };
-  source.addEventListener('item', take);
-  source.addEventListener('update', take);
-  source.addEventListener('reset', function() { if (turn === TALK.turn) talkOpen(job, false, TALK.sub); });
-  // The browser reconnects by itself and says where it was; only a refusal ends it for good.
-  source.onerror = function() {
-    if (turn !== TALK.turn || source.readyState !== EventSource.CLOSED) return;
-    TALK.said = { ok: false, detail: 'New words no longer arrive here. Open the conversation again to carry on.' }; talkPaintBox();
-  };
+  var helper = talkHelper('&');
+  TALK.source = liveStream(function(last) {
+    return '/sessions/' + encodeURIComponent(job) + '/conversation/stream?after=' + encodeURIComponent(last || after || '0') + helper;
+  }, {
+    item: take, update: take,
+    reset: function() { if (turn === TALK.turn) talkOpen(job, false, TALK.sub); }
+  }, {
+    wanted: function() { return turn === TALK.turn && talkOpenNow(); },
+    refused: function() {
+      if (turn !== TALK.turn) return;
+      TALK.said = { ok: false, detail: 'New words no longer arrive here. Open the conversation again to carry on.' }; talkPaintBox();
+    }
+  });
 }
 async function talkOlder() {
   var turn = TALK.turn, before = TALK.older; if (!before || TALK.reading) return;

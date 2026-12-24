@@ -3461,16 +3461,16 @@ export async function initSpace(container) {
   // own watermark: the snapshot may come from the server's cache, so "now" would silently skip
   // whatever changed between it and this connection.
   try {
-    const es = new EventSource(
-      "/graph/stream/deltas" + (watermark != null ? `?since=${watermark}` : ""));
-    es.onmessage = (ev) => {
+    window.liveStream((last) => "/graph/stream/deltas"
+      + (last || watermark != null ? `?since=${encodeURIComponent(last || watermark)}` : ""), {
+      message: (ev) => {
       const change = changedIdsOf(ev.data);
       if (!change) return;
       for (const id of change.changed) { liveIds.add(id); liveRetired.delete(id); }
       for (const id of change.retired) { liveRetired.add(id); liveIds.delete(id); }
       scheduleLive(1000);
-    };
-    es.onerror = () => { /* browser auto-reconnects an EventSource; nothing to do here */ };
+      },
+    }, { wanted: () => renderer.domElement.getClientRects().length > 0 });
   } catch (err) {
     console.error("graph/stream/deltas unavailable", err);
   }
