@@ -2668,6 +2668,28 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return JSONResponse({"ok": True, **out}, headers={"X-Content-Type-Options": "nosniff",
                                                           "Cache-Control": "private, no-store"})
 
+    @app.get("/sessions/{job}/image", response_model=None)
+    async def session_image_route(
+        job: str, request: Request, ref: str, helper: str | None = None,
+    ) -> Any:
+        """One picture a conversation carries inside itself, by the `ref` its item names. Only
+        a picture block of that line; read only, this console only."""
+        from src.orchestrator import conversation
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        found = await _conversation_of(job, helper)
+        if isinstance(found, JSONResponse):
+            return found
+        got = await asyncio.to_thread(conversation.read_image_ref, found[1], ref)
+        if got is None:
+            return JSONResponse({"ok": False, "detail": "That is not a picture in this "
+                                 "conversation."}, status_code=404,
+                                headers={"X-Content-Type-Options": "nosniff"})
+        return Response(got[0], media_type=got[1], headers={
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+            "Cross-Origin-Resource-Policy": "same-origin", "Content-Disposition": "inline"})
+
     @app.get("/sessions/{job}/shells/{shell}", response_model=None)
     async def session_shell_route(
         job: str, shell: str, request: Request,
