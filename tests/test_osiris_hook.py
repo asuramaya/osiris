@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -1974,7 +1975,7 @@ def test_settle_gate_refuses_past_the_line_when_unsettled(
     assert out["hookEventName"] == "PreToolUse"
     assert out["permissionDecision"] == "deny"
     assert "settle first: context 70% ≥ 65%" in out["permissionDecisionReason"]
-    assert "settle() then /compact" in out["permissionDecisionReason"]
+    assert "Call settle()" in out["permissionDecisionReason"]
 
 
 def test_settle_gate_permits_past_the_line_once_settled(
@@ -2118,3 +2119,149 @@ def test_mail_ack_is_an_act_the_hook_never_serves(tmp_path: Path, monkeypatch: A
         hook = {"prompt": prompt, "session_id": "sessnid1-0000-4000-8000-000000000000"}
         assert _cmd_read(hook) == 0
     assert not log.exists()   # the CLI was never even run
+
+
+# --- the settle and compaction lines, by the harness's own count ---------------------------
+
+_SID = "abcdef12-0000-4000-8000-000000000000"
+
+
+class _Life:
+    """One session on disk: a transcript, the status line last drawn for it, and its boxes."""
+
+    def __init__(self, monkeypatch: Any, tmp_path: Path, *, shown: int | None,
+                 boxes: dict[str, Any], tokens: int = 250_000, mail: int = 0) -> None:
+        self.home = tmp_path / "home"
+        self.renders = tmp_path / "renders"
+        self.renders.mkdir(parents=True)
+        self.transcript = tmp_path / "t.jsonl"
+        self.transcript.write_text(json.dumps({
+            "type": "assistant", "message": {"model": "claude-opus-5-6",
+                                             "usage": {"input_tokens": tokens}}}) + "\n")
+        self.boxes, self.mail, self.calls, self.out = boxes, mail, [], []
+        monkeypatch.setenv("OSIRIS_STATUSLINE_RENDER_DIR", str(self.renders))
+        monkeypatch.setattr(Path, "home", lambda: self.home)
+        monkeypatch.setattr(osiris_hook, "_post", self._post)
+        monkeypatch.setattr(osiris_hook, "_swap_confession", lambda hook: None)
+        monkeypatch.setattr("builtins.print", lambda s="", **kw: self.out.append(s))
+        if shown is not None:
+            self.show(shown)
+
+    def show(self, pct: int, *, ts: float | None = None) -> None:
+        sig = json.dumps(["/x", "claude-opus-5-6", pct, 1_000_000, [1, 2], ""])
+        (self.renders / f"{_SID}.json").write_text(
+            json.dumps({"ts": time.time() if ts is None else ts, "sig": sig, "out": ""}))
+
+    def _post(self, url: str, data: dict[str, Any], timeout: int = 3) -> dict[str, Any] | None:
+        self.calls.append(data["phase"])
+        if data["phase"] == "deliverable":
+            return {"result": {"n": self.mail, "senders": [], "window": 1_000_000, "bands": {},
+                               "blocking_ids": []}}
+        if data["phase"] == "offload":
+            return {"result": self.boxes}
+        if data["phase"] == "self_compact":
+            self.pct = data["pct"]
+            return {"result": {"compacted": True}}
+        return None
+
+    def hook(self, **more: Any) -> dict[str, Any]:
+        return {"session_id": _SID, "cwd": "/x", "transcript_path": str(self.transcript)} | more
+
+    def stop(self, **more: Any) -> str:
+        self.out.clear()
+        self.calls.clear()
+        _cmd_stop(self.hook(**more))
+        return str(json.loads(self.out[0])["reason"]) if self.out else ""
+
+    def gate(self, tool: str = "Bash", **tool_input: Any) -> bool:
+        self.out.clear()
+        _cmd_settle_gate(self.hook(tool_name=tool, tool_input=tool_input))
+        return bool(self.out)
+
+
+def test_the_fill_is_the_harness_s_own_not_tokens_over_the_reported_window(
+    monkeypatch: Any, tmp_path: Path,
+) -> None:
+    """250,000 tokens of a reported 1,000,000 is 25%, but the harness compacts this model near
+    368,000 and shows 68%."""
+    life = _Life(monkeypatch, tmp_path, shown=68, boxes={"decisions": False})
+    assert osiris_hook._offload_pct(life.hook(), 1_000_000) == (68, False)
+    assert "68% full" in life.stop()
+
+
+def test_a_status_line_from_before_the_last_compaction_is_not_used(
+    monkeypatch: Any, tmp_path: Path,
+) -> None:
+    life = _Life(monkeypatch, tmp_path, shown=None, boxes={"decisions": False})
+    life.show(92, ts=1_700_000_000.0)
+    with life.transcript.open("a") as fh:
+        fh.write(json.dumps({"type": "system", "subtype": "compact_boundary",
+                             "timestamp": "2026-12-24T10:00:00.000Z"}) + "\n")
+    assert osiris_hook._harness_pct(life.hook()) is None
+    life.show(12, ts=1_700_000_000.0)
+    assert osiris_hook._harness_pct(life.hook()) == 12  # below every line: nothing acts on it
+
+
+def test_a_settled_session_past_the_line_is_compacted_at_the_end_of_a_forced_turn_too(
+    monkeypatch: Any, tmp_path: Path,
+) -> None:
+    life = _Life(monkeypatch, tmp_path, shown=74, boxes={"decisions": True, "orders": None})
+    assert life.stop(stop_hook_active=True) == ""
+    assert "self_compact" in life.calls and life.pct == 74
+    assert life.stop() == "" and "self_compact" not in life.calls  # once a life
+
+
+def test_an_unsettled_session_is_never_compacted(monkeypatch: Any, tmp_path: Path) -> None:
+    life = _Life(monkeypatch, tmp_path, shown=90, boxes={"decisions": False})
+    life.stop()
+    life.stop(stop_hook_active=True)
+    assert "self_compact" not in life.calls
+
+
+def test_the_nudge_comes_again_as_the_context_fills_and_never_twice_at_one_fill(
+    monkeypatch: Any, tmp_path: Path,
+) -> None:
+    life = _Life(monkeypatch, tmp_path, shown=61, boxes={"standing orders": False})
+    said = []
+    for pct in (61, 61, 64, 66, 70, 71, 85, 86, 89, 90, 95, 95):
+        life.show(pct)
+        if life.stop():
+            said.append(pct)
+    assert said == [61, 66, 71, 85, 90, 95]
+    assert "standing_orders='unchanged'" in (life.show(100) or life.stop())
+
+
+def test_the_gate_measures_refuses_and_leaves_every_way_to_settle_open(
+    monkeypatch: Any, tmp_path: Path,
+) -> None:
+    life = _Life(monkeypatch, tmp_path, shown=66, boxes={"decisions": False})
+    assert life.gate(command="ls")
+    assert "decisions" in life.out[0] and "osiris settle" in life.out[0]
+    for command in ("osiris settle", ".venv/bin/osiris settle --decisions "
+                    "'[{\"summary\": \"a; b | c $x\"}]'", "git add -A", 'git commit -m "a; b"'):
+        assert not life.gate(command=command), command
+    for command in ("osiris settle; rm -rf x", 'git commit -m "$(rm x)"', "osiris deploy",
+                    "git push", "git add x && make"):
+        monkeypatch.setattr(osiris_hook, "_gate_refusals", lambda *a, **k: 1)
+        assert life.gate(command=command), command
+    assert not life.gate("ToolSearch", query="select:mcp__osiris__settle")
+    assert not life.gate("Edit", file_path="/office/charter.md")
+    assert life.gate("Edit", file_path="/repo/a.py")
+
+
+def test_the_gate_stands_aside_for_a_session_that_cannot_settle(
+    monkeypatch: Any, tmp_path: Path,
+) -> None:
+    life = _Life(monkeypatch, tmp_path, shown=80, boxes={"decisions": False})
+    refused = [life.gate(command="ls") for _ in range(12)]
+    assert refused == [True] * osiris_hook._SETTLE_GATE_TRIES + [False] * 4
+    osiris_hook._clear_life_markers(life.home / ".claude" / "jobs" / _SID[:8])
+    assert life.gate(command="ls")  # a new life counts from nothing
+
+
+def test_below_the_line_or_settled_the_gate_is_silent(monkeypatch: Any, tmp_path: Path) -> None:
+    life = _Life(monkeypatch, tmp_path, shown=64, boxes={"decisions": False})
+    assert not life.gate(command="ls") and life.calls == []
+    life.show(80)
+    life.boxes = {"decisions": True}
+    assert not life.gate(command="ls")

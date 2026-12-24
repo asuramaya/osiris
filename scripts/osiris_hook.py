@@ -147,6 +147,7 @@ if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "statusline":
 # here at all: each is imported inside the function that uses it, so a hook that never talks to
 # the server (the PreToolUse anchor, a pure stdin filter that runs before every osiris tool call)
 # never pays for them. tests/test_osiris_hook_imports.py pins it.
+import re  # noqa: E402
 from pathlib import Path  # noqa: E402
 from typing import Any  # noqa: E402
 
@@ -752,7 +753,16 @@ def _cmd_stop(hook: dict[str, Any]) -> int:
         if reason:
             print(json.dumps({"decision": "block", "reason": reason}))
             return 0
-        _fire_stage_a(hook, session_id, cwd, pct=None)
+        # an agent settles in the very turn a nudge or a letter forced: this stop is where its
+        # boxes are first complete, and returning here left the compaction to a later turn that
+        # an idle agent never takes. Nothing is blocked, so nothing can loop.
+        pct, assumed = _offload_pct(hook, None)
+        if pct is not None and not assumed:
+            sid8 = session_id[:8]
+            _self_compact_ready(session_id, cwd, Path.home() / ".claude" / "jobs" / sid8
+                                if len(sid8) == 8 else None, pct,
+                                transcript=str(hook.get("transcript_path") or ""))
+        _fire_stage_a(hook, session_id, cwd, pct=None if assumed else pct)
         return 0
 
     # Identity outranks mail: a mind that changed models must know before anything else.
@@ -848,12 +858,15 @@ def _cmd_stop(hook: dict[str, Any]) -> int:
         _fire_stage_a(hook, session_id, cwd, pct=good_pct)
         return 0
 
-    if soft_exists and not hard_exists and pct < HARD_ALARM_PCT:
+    # said once at each line and again for every few points more: two nudges for a whole life went
+    # silent for good, and an agent with one box open then ran on to the harness's own limit. A
+    # nudge never repeats at the same fill, so it cannot loop.
+    said = max(_nudged_at(soft, ALARM_PCT) if soft_exists else 0,
+               _nudged_at(hard, HARD_ALARM_PCT) if hard_exists else 0)
+    crossed_hard = pct >= HARD_ALARM_PCT and not hard_exists
+    if said and not crossed_hard and pct < said + NUDGE_AGAIN_PCT:
         _fire_stage_a(hook, session_id, cwd, pct=good_pct)
-        return 0  # soft already fired, below hard line
-    if soft_exists and hard_exists:
-        _fire_stage_a(hook, session_id, cwd, pct=good_pct)
-        return 0  # both already fired, never loop
+        return 0
 
     # Phase 2: offload box check
     resp2 = _post(_URLS["stop"], {"phase": "offload", "cwd": cwd,
@@ -872,14 +885,13 @@ def _cmd_stop(hook: dict[str, Any]) -> int:
     target = hard if hard_exists else (hard if pct >= HARD_ALARM_PCT else soft)
     is_hard = target is hard
     tier_note = (
-        "this is the harder nudge: nothing further will interrupt you this session, so "
-        "settle now" if is_hard else
-        f"a harder nudge fires again near {HARD_ALARM_PCT}% if you keep going without settling"
+        "this is the harder nudge: settle now, before anything else" if is_hard else
+        f"this is said again every {NUDGE_AGAIN_PCT}% until it is done"
     )
     try:
         if target:
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.touch()
+            target.write_text(str(pct))
     except OSError:
         pass
     print(json.dumps({
@@ -889,9 +901,26 @@ def _cmd_stop(hook: dict[str, Any]) -> int:
                    f"back: {listed}. Call settle(): it runs every one of these checks "
                    "itself (decisions/threads/charter.md/handoff/uncommitted git work; "
                    "pass repo_path naming your code repo if you're a seat-office agent, "
-                   f"since settle can't see it there otherwise). {tier_note}."),
+                   "since settle can't see it there otherwise). If your standing orders did "
+                   "not change, say so in the call: standing_orders='unchanged' with a "
+                   f"because. When all are done, the compaction at {_SELF_COMPACT_TEXT} comes "
+                   f"by itself. {tier_note}."),
     }))
     return 0
+
+
+NUDGE_AGAIN_PCT = 5
+_SELF_COMPACT_TEXT = "70%"
+
+
+def _nudged_at(marker: Path | None, line: int) -> int:
+    """The fill at which this marker's nudge was given. An empty one, written before the number
+    was kept, counts as given at its own line."""
+    try:
+        text = marker.read_text().strip() if marker else ""
+    except OSError:
+        return line
+    return int(text) if text.isdigit() else line
 
 
 def _self_compact_ready(session_id: str, cwd: str, marker_dir: Path | None, pct: int,
@@ -1015,6 +1044,42 @@ def _offload_pct(hook: dict[str, Any], window_hint: int | None) -> tuple[int | N
     Returns (pct, window_assumed); (None, True) means "nothing to read, never alarm" on
     any import or read failure, exactly the fail-open floor the rest of this file holds
     to."""
+    shown = _harness_pct(hook)
+    if shown is not None:
+        return max(shown, _own_pct(hook, window_hint)[0] or 0), False
+    return _own_pct(hook, window_hint)
+
+
+def _harness_pct(hook: dict[str, Any]) -> int | None:
+    """How full the context is by the harness's own count: in the hook's payload when it carries
+    one, else what the last status line drew. The window a model REPORTS is not where the harness
+    compacts it: an Opus session reports 1,000,000 and is compacted near 368,000, so tokens over
+    the reported window read 27% at a true 67% and no line below was ever reached. A status line
+    drawn before the last compaction speaks of a life that ended and is not used."""
+    cw = hook.get("context_window")
+    raw = cw.get("used_percentage") if isinstance(cw, dict) else None
+    if isinstance(raw, int | float) and not isinstance(raw, bool):
+        return int(raw)
+    sid = str(hook.get("session_id") or "")
+    if not re.fullmatch(r"[A-Za-z0-9-]{8,64}", sid):
+        return None
+    try:
+        kept = json.loads(Path(_render_dir(), f"{sid}.json").read_text())
+        raw, drawn = json.loads(kept["sig"])[2], float(kept["ts"])
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+    if not isinstance(raw, int | float) or isinstance(raw, bool):
+        return None
+    # below the first line nothing acts on it, so the transcript is not searched for a boundary
+    if raw >= ALARM_PCT:
+        boundary = _last_compaction_epoch(str(hook.get("transcript_path") or ""))
+        if boundary is not None and drawn < boundary:
+            return None
+    return int(raw)
+
+
+def _own_pct(hook: dict[str, Any], window_hint: int | None) -> tuple[int | None, bool]:
+    """The same from the transcript's last usage over the window known or assumed."""
     if _cl_last_usage is None or _cl_occupancy is None or _cl_window_for is None:
         return None, True
     transcript = str(hook.get("transcript_path") or "")
@@ -1286,7 +1351,7 @@ def _cmd_session_end(hook: dict[str, Any]) -> int:
 
 
 _LIFE_MARKERS = (".osiris_offload_blocked", ".osiris_offload_blocked_hard",
-                 ".osiris_self_compacted")
+                 ".osiris_self_compacted", ".osiris_settle_refused")
 
 
 def _last_compaction_epoch(transcript: str, *, tail_bytes: int = 8_000_000) -> float | None:
@@ -1367,6 +1432,44 @@ _SETTLE_GATE_ALLOWLIST = frozenset({
     "mcp__osiris__thread", "mcp__osiris__amend_decision", "mcp__osiris__get_status",
 })
 _CALL_LOG_CAP = 10
+# What settling itself needs. A session that lost its osiris tools settles through the command
+# line, and one that has them deferred loads them first: refusing those locked it out of the
+# only thing it was told to do.
+_SETTLE_GATE_COMMAND = re.compile(
+    r"^\s*(?:timeout \d+ )?(?:\S*/)?(?:osiris (?:settle|decide|thread|open|inbox|send|search|show"
+    r"|charter|practice)\b|git (?:status|add|commit|diff|log)\b)[^;&|`$<>\n]*$")
+_QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\$`]|\\.)*\"")
+# After this many refusals in one life the gate stands aside: a session that cannot settle must
+# be able to work on; the nudge at its turn's end still speaks.
+_SETTLE_GATE_TRIES = 8
+
+
+def _helps_settling(tool_name: str, tool_input: Any) -> bool:
+    if tool_name == "ToolSearch":
+        return True
+    ti = tool_input if isinstance(tool_input, dict) else {}
+    if tool_name == "Bash":
+        # what is quoted is text, not a second command
+        return bool(_SETTLE_GATE_COMMAND.match(_QUOTED.sub("''", str(ti.get("command") or ""))))
+    return tool_name in ("Read", "Edit", "Write") and \
+        Path(str(ti.get("file_path") or "")).name == "charter.md"
+
+
+def _gate_refusals(session_id: str, transcript: str, *, add: bool) -> int:
+    """How often the gate refused in this life; `add` counts one more."""
+    sid8 = session_id[:8]
+    if len(sid8) != 8:
+        return 0
+    path = Path.home() / ".claude" / "jobs" / sid8 / ".osiris_settle_refused"
+    n = _nudged_at(path, 0) if _marker_live(path, transcript) else 0
+    if add:
+        n += 1
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(str(n))
+        except OSError:
+            return _SETTLE_GATE_TRIES + 1  # cannot count: never risk a freeze
+    return n
 
 
 def _call_log_path(session_id: str) -> Path | None:
@@ -1446,6 +1549,8 @@ def _cmd_settle_gate(hook: dict[str, Any]) -> int:
         ti = hook.get("tool_input")
         if isinstance(ti, dict) and ti.get("peek"):
             return 0
+    if _helps_settling(tool_name, hook.get("tool_input")):
+        return 0
     try:
         from src.orchestrator.context_lens import MECHANICAL_SETTLE_PCT
     except Exception:  # noqa: BLE001, the hook never breaks on an import
@@ -1456,12 +1561,17 @@ def _cmd_settle_gate(hook: dict[str, Any]) -> int:
     boxes = _settle_boxes_now(str(hook.get("cwd") or ""), session_id)
     if boxes is None or not _missing_boxes(boxes):
         return 0  # settled, or unmeasurable, same fail-open floor `_missing_boxes` holds
+    if _gate_refusals(session_id, str(hook.get("transcript_path") or ""),
+                      add=True) > _SETTLE_GATE_TRIES:
+        return 0
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
         "permissionDecisionReason": (
-            f"settle first: context {pct}% ≥ {MECHANICAL_SETTLE_PCT}% and no "
-            "complete settle since; call settle() then /compact"),
+            f"settle first: context {pct}% ≥ {MECHANICAL_SETTLE_PCT}% and not written back yet: "
+            f"{'; '.join(_missing_boxes(boxes))}. Call settle() (or `osiris settle` on the "
+            "command line if the tool is gone; standing_orders='unchanged' with a because when "
+            "they did not change), then go on with your work"),
     }}))
     return 0
 
