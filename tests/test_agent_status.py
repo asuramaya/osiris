@@ -187,3 +187,17 @@ def test_trust_is_asked_for_one_named_folder() -> None:
                    f"{json.dumps({'counts': {}, 'said': said, 'busy': {}})},{{}})"))
     assert "/code/&lt;dock&gt;" in page and "tool servers: osiris" in page
     assert 'data-crew="trust" data-id="seat:3"' in page and "Not now" in page
+
+
+def test_a_command_nothing_could_name_is_marked_generic_so_an_overview_can_leave_it_out() -> None:
+    from src.orchestrator import agent_status
+
+    state = {"fan": [
+        {"id": "b1aaaaaaa", "kind": "shell", "label": "for i in 1 2; do sleep 1; done; cd /tmp"},
+        {"id": "b2aaaaaaa", "kind": "shell", "label": "pytest tests -q"}]}
+    rows = {r["id"]: r for r in agent_status.children(state, running=True)}
+    assert rows["b1aaaaaaa"]["name"] == "Waiting a moment" and rows["b1aaaaaaa"]["generic"] is False
+    assert rows["b2aaaaaaa"]["name"] == "Running tests" and rows["b2aaaaaaa"]["generic"] is False
+    state2 = {"fan": [{"id": "b3aaaaaaa", "kind": "shell", "label": "cd /tmp"}]}
+    only = agent_status.children(state2, running=True)[0]
+    assert only["name"] == "Running a script" and only["generic"] is True

@@ -3374,6 +3374,14 @@ def user_unit_sources(repo_root: Path) -> list[Path]:
     return sorted(d.glob("*.service"))
 
 
+def user_socket_sources(repo_root: Path) -> list[Path]:
+    """The socket units beside the services (deploy/user/*.socket): installed with them, never
+    restarted by a deploy (a socket that stays open across a restart is the point of it), and not
+    in `deploy_unit_names`."""
+    d = repo_root / "deploy" / "user"
+    return sorted(d.glob("*.socket")) if d.is_dir() else []
+
+
 def deploy_unit_names(repo_root: Path) -> list[str]:
     """The units `osiris deploy` restarts: DERIVED from `user_unit_sources` (deploy/
     user/*.service), NEVER hand-listed. A unit that owns `deploy/user/<name>.service` and
@@ -3486,20 +3494,22 @@ async def _real_install_user_units(repo_root: Path) -> list[str]:
         return ["unit files: no deploy/user/ found, nothing to install"]
     rendered = await _rendered_user_unit_contents(repo_root)
     contents = {src.name: rendered.get(src.name, src.read_text()) for src in sources}
+    sockets = user_socket_sources(repo_root)
     placeholder_notes = [
         f"unit: REFUSED {name}: {reason}"
         for name, text in contents.items()
         if (reason := _placeholder_unit_reason(text, repo_root)) is not None
-    ]
+    ] + [f"unit: REFUSED {s.name}: no ListenStream= line" for s in sockets
+         if "ListenStream=" not in s.read_text() or "Description=" not in s.read_text()]
     if placeholder_notes:
         return placeholder_notes
     target_dir = Path.home() / ".config" / "systemd" / "user"
     target_dir.mkdir(parents=True, exist_ok=True)
     notes: list[str] = []
     changed: list[str] = []
-    for src in sources:
+    for src in [*sources, *sockets]:
         dest = target_dir / src.name
-        new_content = contents[src.name]
+        new_content = contents.get(src.name) or src.read_text()
         old_content = dest.read_text() if dest.exists() else None
         if old_content == new_content:
             continue
@@ -3532,7 +3542,7 @@ def unit_install_drift(repo_root: Path) -> dict[str, str]:
     only writer."""
     target_dir = Path.home() / ".config" / "systemd" / "user"
     out: dict[str, str] = {}
-    for src in user_unit_sources(repo_root):
+    for src in [*user_unit_sources(repo_root), *user_socket_sources(repo_root)]:
         dest = target_dir / src.name
         if not dest.exists():
             out[src.name] = "missing"
@@ -3666,6 +3676,32 @@ def _port_open_probe(host: str, port: int) -> Callable[[], Awaitable[bool]]:
     return _probe
 
 
+def _http_answer_probe(host: str, port: int) -> Callable[[], Awaitable[bool]]:
+    """A zero-arg bool probe that is true only when a PROCESS answers with HTTP. The memory
+    server's port is held open by its systemd socket while no process runs, so a connection
+    alone proves nothing there. Any status counts: the question is whether somebody answers."""
+    async def _probe() -> bool:
+        writer = None
+        try:
+            async with asyncio.timeout(3.0):
+                reader, writer = await asyncio.open_connection(host, port)
+                writer.write(f"GET /mcp HTTP/1.1\r\nHost: {host}:{port}\r\n"
+                             "Connection: close\r\n\r\n".encode())
+                await writer.drain()
+                return (await reader.read(5)) == b"HTTP/"
+        except (OSError, TimeoutError):
+            return False
+        finally:
+            if writer is not None:
+                writer.close()
+    return _probe
+
+
+def _answers_probe(host: str, port: int) -> Callable[[], Awaitable[bool]]:
+    """Postgres speaks no HTTP: a connection is its answer. Every other port must answer HTTP."""
+    return (_port_open_probe if port == 5601 else _http_answer_probe)(host, port)
+
+
 def _worker_heartbeat_probe(
     pool: asyncpg.Pool, *, fresh_within_secs: float,
 ) -> Callable[[], Awaitable[bool]]:
@@ -3683,7 +3719,7 @@ def _worker_heartbeat_probe(
 async def cmd_smoke_reboot(
     *, pool: asyncpg.Pool | None = None, budget_secs: float = 90.0,
     restart: RestartServices = _real_restart_services,
-    port_open_probe: Callable[[str, int], Callable[[], Awaitable[bool]]] = _port_open_probe,
+    port_open_probe: Callable[[str, int], Callable[[], Awaitable[bool]]] = _answers_probe,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> int:
     """osiris smoke --reboot: the reboot drill. Restarts every unit in dependency order
@@ -4346,14 +4382,14 @@ async def _real_wait_for_pg_dump(
 
 
 async def _real_mcp_socket_probe() -> bool:
-    """The MCP server's own instance of `_port_open_probe` (the same zero-arg bool probe
+    """The MCP server's own instance of `_http_answer_probe` (the same zero-arg bool probe
     `cmd_smoke_reboot` already reuses for exactly this reason, rather than a second poll
     loop), resolved from live settings at call time, never import time, since
     `osiris_mcp_host`/`osiris_mcp_port` can differ between processes and tests."""
     from src.config.settings import get_settings
 
     settings = get_settings()
-    return await _port_open_probe(settings.osiris_mcp_host, settings.osiris_mcp_port)()
+    return await _http_answer_probe(settings.osiris_mcp_host, settings.osiris_mcp_port)()
 
 
 async def _wait_for_mcp_socket(
