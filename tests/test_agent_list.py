@@ -132,3 +132,11 @@ process.stdout.write(JSON.stringify({ini,same,
     assert out["same"] == {"Sera": "S"}  # one agent twice is still one agent
     assert out["above"] == ["c", "a", "b"] and out["end"] == ["a", "b", "x"]
     assert out["moved"] == ["b", "a", "c"]
+
+
+def test_the_list_is_drawn_again_when_the_roles_arrive_even_before_the_surface_is_named() -> None:
+    # opened straight on Global (?open=global) the surface name is not set when the first read
+    # returns: the tick must still redraw the list, or the role marks and order come late
+    crew = (_STATIC / "crew.js").read_text()
+    tick = crew[crew.index("async function crewTick()"):crew.index("async function crewWork(")]
+    assert "talkOpenNow() || document.getElementById('talk-list')" in tick
