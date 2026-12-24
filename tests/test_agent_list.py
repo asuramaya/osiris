@@ -160,3 +160,30 @@ process.stdout.write(JSON.stringify({ada:html.includes('data-key="ada" data-stat
     out = json.loads(subprocess.run([node, "-e", script], cwd=_STATIC, capture_output=True,
                                     text=True, timeout=30, check=True).stdout)
     assert out == {"ada": True, "bo": False, "cy": True, "words": True}
+
+
+def test_before_the_first_answer_the_list_says_nothing_it_could_get_wrong() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not available")
+    script = """
+const c=require('./crew.js'); c.LIST.loaded=true;
+const ui={live:null,counts:{},said:{},busy:{},roles:{},needs:{}};
+const before=c.crewTreeHtml(null,[],ui,{}), after=c.crewTreeHtml([],[],ui,{});
+process.stdout.write(JSON.stringify({before,after}));
+"""
+    out = json.loads(subprocess.run([node, "-e", script], cwd=_STATIC, capture_output=True,
+                                    text=True, timeout=30, check=True).stdout)
+    assert "crew-skel" in out["before"] and "No agent is running" not in out["before"]
+    assert "No agent is running" in out["after"]      # only after an answer that says so
+
+
+def test_the_start_of_the_page_asks_for_the_first_screen_not_for_the_map() -> None:
+    boot = (_STATIC / "console.js").read_text()
+    start = boot[boot.index("// The first screen first."):]
+    # nothing before homeStart() waits for the map's reads, and the map's reads are one lazy call
+    assert "await Promise.all([loadProjects(), loadObjectSet()" not in boot
+    assert start.index("homeStart();") < start.index("function ensureMapData") + 2000
+    assert "await ensureMapData();" in boot[boot.index("if (page === 'browse')"):]
+    page = (_STATIC / "conversation.js").read_text()
+    assert "homeReady = homeLoad()" in page and "try { await homeLoad(); }" not in page

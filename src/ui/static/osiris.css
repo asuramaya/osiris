@@ -2839,7 +2839,7 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .chin-more { flex: 0 0 auto; }
 .chin-items { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 0 4px; }
 .chin-tabs { display: none; }
-.chin-say { position: absolute; left: 8px; bottom: calc(100% + 6px); max-width: min(560px, calc(100% - 16px)); padding: 6px 10px; border: 1px solid var(--border2);
+.chin-say { pointer-events: none; position: absolute; left: 8px; bottom: calc(100% + 6px); max-width: min(560px, calc(100% - 16px)); padding: 6px 10px; border: 1px solid var(--border2);
   border-radius: 6px; background: var(--panel); color: var(--text); box-shadow: 0 6px 18px rgb(var(--shadow-rgb) / calc(0.4 * var(--shadow-k))); display: none; }
 .chin-say.on { display: block; }
 .chin-scrim { position: fixed; inset: 0; z-index: 58; background: rgb(var(--shadow-rgb) / calc(0.35 * var(--scrim-k))); }
@@ -3175,3 +3175,19 @@ button.dg-name:hover { color: var(--text-strong); }
 .talk-imgs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
 /* with the details closed the chat is a reading column, never wider than about 72 characters */
 .talk-main.det-shut .talk-body > * { max-width: 72ch; margin-left: auto; margin-right: auto; }
+
+/* Global's own line: the name, the three quiet buttons (24 px, no border), then its number */
+.crew-ghead { display: flex; align-items: center; gap: 2px; }
+.crew-ghead .crew-name { flex: 0 1 auto; width: auto; margin-top: 0; }
+.crew-tools { display: inline-flex; align-items: center; gap: 0; }
+.crew-tools .crew-pop > summary { width: 24px; height: 24px; border: 0; background: none; color: var(--muted); }
+.crew-tools .crew-pop > summary:hover, .crew-tools .crew-pop[open] > summary { background: var(--panel2); color: var(--text); }
+.crew-tools .crew-popbody { top: 26px; right: auto; left: 0; }
+.crew-gcount { margin-left: auto; border: 0; cursor: pointer; }
+.talk.crew.strip:not(.wide) .crew-tools { display: none; }
+
+/* before the first answer about the agents: quiet bars, no words that could be wrong */
+.crew-skel { display: grid; gap: 10px; padding: 14px 8px; }
+.crew-skel span { display: block; height: 14px; border-radius: 6px; background: var(--panel2); }
+.crew-skel span:nth-child(odd) { width: 70%; }
+.crew-skel span:nth-child(even) { width: 85%; margin-left: 14px; }

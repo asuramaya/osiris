@@ -15,12 +15,19 @@ const Osiris = (() => {
   let TYPE = {};
   const DEF = { c: "#6e7681", s: "ellipse", category: "Other", description: "An ontology object." };
   const ty = (t) => TYPE[t] || DEF;
-  async function loadSchema() {
-    const cat = await fetch("/schema").then((r) => r.json());
-    TYPE = Object.fromEntries(
-      cat.object_types.map((t) => [t.name, { c: t.color, s: t.shape, category: t.category, description: t.description }])
-    );
-    return cat;
+  // read once however many ask (the page start and the map both do); a failed read is asked again next time
+  let SCHEMA_READ = null;
+  function loadSchema() {
+    if (SCHEMA_READ) return SCHEMA_READ;
+    SCHEMA_READ = (async () => {
+      const cat = await fetch("/schema").then((r) => r.json());
+      TYPE = Object.fromEntries(
+        cat.object_types.map((t) => [t.name, { c: t.color, s: t.shape, category: t.category, description: t.description }])
+      );
+      return cat;
+    })();
+    SCHEMA_READ.catch(() => { SCHEMA_READ = null; });
+    return SCHEMA_READ;
   }
 
   const pct = (v) => (v != null ? Math.round(v * 100) + "%" : "-");
