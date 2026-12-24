@@ -48,7 +48,8 @@ function talkLocalPath(href) {
 function talkIsPath(p) {
   if (/\d+\/\d+$/.test(p) && !/[a-z]/i.test(p)) return false;                       // 3/4, 12/24
   if (p.indexOf('~/') === 0 || /^\.{1,2}\//.test(p)) return true;
-  if (p.charAt(0) === '/') return TALK_ROOTS.test(p.split('/')[1] || '');                // a route is not a file
+  // an absolute path needs a known root and a file ending: /home/send is a route, not a file
+  if (p.charAt(0) === '/') return TALK_ROOTS.test(p.split('/')[1] || '') && /\.[A-Za-z][A-Za-z0-9]{0,7}$/.test(p);
   return /\.[A-Za-z][A-Za-z0-9]{0,7}\/?$/.test(p) && !/^\d/.test(p);                   // ends in an extension
 }
 function talkLinkPaths(html) {
@@ -59,8 +60,9 @@ function talkLinkPaths(html) {
       return part;
     }
     if (skip) return part;
-    return part.replace(TALK_PATH, function(all, lead, path, line) {
+    return part.replace(TALK_PATH, function(all, lead, path, line, at, whole) {
       if (!talkIsPath(path)) return all;
+      if (/\b(GET|POST|PUT|PATCH|DELETE|HEAD)\s*$/.test(whole.slice(Math.max(0, at - 8), at + lead.length))) return all;   // a route after a method
       return lead + '<a href="#" class="talk-path" data-talk-path="' + path + '"' + (line ? ' data-line="' + line + '"' : '') + '>' + path + (line ? ':' + line : '') + '</a>';
     });
   }).join('');
@@ -167,7 +169,7 @@ function talkSayHtml(g, name, now, you) {
     return '<article class="talk-turn agent' + tag + '"><header>' + head + ' ' + when + '</header><div class="talk-plain">' + homeText(t.summary || t.detail || '') + '</div></article>';
   }
   return '<article class="talk-turn ' + (mine ? 'you' : peer ? 'agent peer' : 'agent') + tag + '"' + (it.kind === 'failure' ? ' role="alert"' : '') + '><header>' + head + ' ' + when + '</header>' +
-    (mine || peer ? '<div class="talk-plain">' + homeText(it.text) + '</div>' : talkMarkdown(it.text)) + '</article>';
+    (mine || peer ? (it.text ? '<div class="talk-plain">' + homeText(it.text) + '</div>' : '') : talkMarkdown(it.text)) + talkImagesHtml(it.images) + '</article>';
 }
 // Where the operator last looked: a thin line, and the chat opens there.
 function talkNewLine(items, looked) {
@@ -175,11 +177,19 @@ function talkNewLine(items, looked) {
   var at = items.findIndex(function(i) { return i.at && i.at > looked; });
   return at > 0 ? at : -1;
 }
+// pictures a transcript carries inside itself: small, bounded, click to enlarge (the bytes come from /sessions/<job>/image)
+function talkImagesHtml(images) {
+  if (!images || !images.length || typeof TALK === 'undefined' || !TALK.job) return '';
+  return '<div class="talk-imgs">' + images.map(function(im) {
+    var u = '/sessions/' + encodeURIComponent(TALK.job) + '/image?ref=' + encodeURIComponent(im.ref) + talkHelper('&');
+    return '<button type="button" class="talk-img" data-talk-img="' + homeText(u) + '" aria-label="Enlarge this picture"><img src="' + homeText(u) + '" alt="A picture in this conversation" loading="lazy"></button>';
+  }).join('') + '</div>';
+}
 function talkStepHtml(it) {
   var t = it.tool || {}, state = t.ok === false ? 'failed' : t.ok == null ? 'running' : '';
   var line = '<span class="talk-step-name">' + homeText(t.name) + '</span> ' + homeText(t.summary) +
     (state ? ' <span class="talk-step-state ' + state + '">' + (state === 'failed' ? 'failed' : 'running…') + '</span>' : '');
-  return t.detail ? '<details data-key="s' + homeText(it.id) + '"><summary>' + line + '</summary><pre>' + homeText(t.detail) + '</pre></details>' : '<div class="talk-step">' + line + '</div>';
+  return t.detail ? '<details data-key="s' + homeText(it.id) + '"><summary>' + line + '</summary><pre>' + homeText(t.detail) + '</pre>' + talkImagesHtml(t.images) + '</details>' : '<div class="talk-step">' + line + talkImagesHtml(t.images) + '</div>';
 }
 function talkGroupHtml(g, name, now, you) {
   var first = g.items[0], when = '<span class="talk-when">' + homeAgo(first.at, now) + '</span>';
@@ -283,8 +293,9 @@ function detLayout(status) {
   var wide = !!TALK.project;
   DET.shown = wide || (DET.userOpen == null ? (function() { if (window.matchMedia && matchMedia('(max-width: 720px)').matches) return false; /* a phone opens on the chat */ try { return sessionStorage.getItem(DET_OPEN_KEY) !== 'no'; } catch (e) { return true; } })() : DET.userOpen);
   main.classList.toggle('det-wide', wide); main.classList.toggle('det-shut', !DET.shown);
-  var w = DET.width || (function() { try { return Number(sessionStorage.getItem(DET_WIDTH_KEY)) || 420; } catch (e) { return 420; } })();
-  var avail = main.clientWidth || 1200, over = !wide && DET.shown && avail - w < DET_CHAT_MIN;
+  var avail = main.clientWidth || 1200, narrow = avail < 900;   // a narrow page shares its width: 320 px of details, the rest chat
+  var w = DET.width || (function() { try { return Number(sessionStorage.getItem(DET_WIDTH_KEY)) || (narrow ? 320 : 420); } catch (e) { return narrow ? 320 : 420; } })();
+  var over = !wide && DET.shown && avail - w < (narrow ? 340 : DET_CHAT_MIN);
   main.classList.toggle('det-over', over);
   main.style.setProperty('--det-w', Math.max(300, Math.min(w, Math.max(300, avail - 80))) + 'px');
   var bar = talkEl('talk-ctx'), pct = status && status.context != null && !wide ? status.context : null;
@@ -378,7 +389,7 @@ function talkPaintFrame() {
   var page = list.closest('.talk'); if (page) page.classList.toggle('wide', !!LIST.wide);
   listApplyWidth();
   LIST.hold = list.matches(':hover') || list.contains(document.activeElement);
-  var html = (typeof homeitemsUnsureHtml === 'function' ? homeitemsUnsureHtml(typeof HOME_DATA !== 'undefined' ? HOME_DATA : null) : '') + crewTreeHtml(talkSessions(), typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable, CREW, at);
+  var html = (typeof homeitemsUnsureHtml === 'function' ? homeitemsUnsureHtml(typeof HOME_DATA !== 'undefined' ? HOME_DATA : null) : '') + crewTreeHtml(typeof HOME_DATA !== 'undefined' && HOME_DATA ? talkSessions() : null, typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable, CREW, at);
   if (TALK.listed !== html) {
     var open = new Set(Array.from(list.querySelectorAll('details[open]')).map(function(e) { return e.dataset.key; })), top = list.scrollTop;
     var had = list.contains(document.activeElement) && document.activeElement.dataset, key = had && [had.crew, had.of, had.id, had.job].join('/');
@@ -583,7 +594,13 @@ async function talkRender(turn) {
     TALK.follow = body.scrollHeight - body.scrollTop - body.clientHeight < 60;
     talkEl('talk-latest').hidden = TALK.follow;
   });
-  if (typeof HOME_DATA !== 'undefined' && !HOME_DATA) { var wait = '<p class="home-quiet" role="status">Loading…</p>'; talkEl('talk-list').innerHTML = wait; body.innerHTML = wait; try { await homeLoad(); } catch (e) { /* the list stays empty until the next read */ } }
+  var homeReady = null;
+  if (typeof HOME_DATA !== 'undefined' && !HOME_DATA) { var wait = '<p class="home-quiet" role="status">Loading…</p>'; talkEl('talk-list').innerHTML = wait; body.innerHTML = wait; 
+    // Home's read is NOT waited for: the list draws when it arrives, and the conversation, the details and
+    // the list's own reads start at once. Only the choices that need the session list wait for it, below.
+    homeReady = homeLoad().catch(function() { /* the list stays empty until the next read */ });
+    homeReady.then(function() { if (turn === PANEL_TURN) { TALK.listed = null; talkPaintFrame(); } });
+  }
   if (turn !== PANEL_TURN) return;
   crewTick();
   var addr = talkAddress();
@@ -591,6 +608,7 @@ async function talkRender(turn) {
   if (TALK.project) { talkOpenProject(TALK.project, CREW.who); return; }
   if (TALK.job && TALK.sub) { talkOpen(TALK.job, false, TALK.sub); return; }
   var job = TALK.job; if (!job) try { job = sessionStorage.getItem(TALK_KEY); } catch (e) { /* none kept */ }
+  if (!job && homeReady) { await homeReady; if (turn !== PANEL_TURN) return; } // picking the latest needs the session list
   // nothing picked yet: a phone opens on the list; a wider screen on the most recently active session
   if (!job && window.matchMedia && matchMedia('(max-width: 720px)').matches) { talkPicking(true); talkPaintFrame(); body.innerHTML = '<p class="home-quiet">Pick a session to read it and talk to it.</p>'; return; }
   if (!job) job = talkLatest(typeof HOME_DATA !== 'undefined' && HOME_DATA ? HOME_DATA.sessions : []);
@@ -627,4 +645,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', function(e) { if (e.target.id === 'talk-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); talkSend(); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath };
+if (typeof module !== 'undefined' && module.exports) module.exports = { openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml };
