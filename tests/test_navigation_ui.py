@@ -967,3 +967,28 @@ def test_from_the_map_to_the_list_on_a_phone_the_address_is_the_lists(
     got = _run(go())
     assert got == {"map": "browse map", "list": "conversations ", "back": "browse map",
                    "errors": []}
+
+
+def test_agents_that_cannot_be_read_are_said_and_come_by_themselves(
+        chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, [])
+            words = "document.getElementById('talk-list').innerText"
+            await page.evaluate("""() => {
+              window.__load = homeLoad; HOME_DATA = null; TALK.job = null; TALK.project = null;
+              sessionStorage.clear(); history.replaceState({}, '', location.pathname);
+              homeLoad = () => Promise.reject(new Error('down')); return renderConversations(); }""")
+            await page.wait_for_timeout(500)
+            out: dict[str, Any] = {"down": await page.evaluate(words)}
+            await page.evaluate("homeLoad = window.__load; homeLoad().then(talkPaintFrame)")
+            await page.wait_for_timeout(1500)
+            out["up"] = await page.evaluate(words)
+            await browser.close()
+            return out | {"errors": errors}
+
+    got = _run(go())
+    assert "could not be read" in got["down"]
+    assert "could not be read" not in got["up"] and len(got["up"]) > 10, got
+    assert not got["errors"], got["errors"]
