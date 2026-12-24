@@ -304,3 +304,26 @@ async def test_a_mail_wake_reads_the_seats_intended_model_then_the_default(
         "INSERT INTO agent_mounts (job_dir, agent_id, project, cwd, seat_id, last_seen) "
         "VALUES ('/j/mail1','agent:eeee1111','osiris','/x',$1, now())", seat)
     assert await _wake_model(actions.pool, st, job_dir="/j/mail1") == "claude-opus-5-6"
+
+
+def test_a_model_has_a_name_a_family_and_a_version_for_the_menu() -> None:
+    d = agent_model.describe("claude-opus-5-6")
+    assert (d["name"], d["family"], d["version"], d["alias"]) == ("Opus 5.6", "opus", [5, 6], False)
+    assert agent_model.describe("claude-haiku-5-5[1m]")["name"] == "Haiku 5.5"
+    assert agent_model.describe("claude-sonnet-4-20250514")["name"] == "Sonnet 4"
+    assert agent_model.describe("opus")["alias"] is True
+    assert agent_model.describe("local-thing") == {
+        "id": "local-thing", "name": "local-thing", "family": "other", "version": [0, 0],
+        "alias": False}
+
+
+def test_the_menu_is_the_model_in_use_then_the_newest_of_each_family_then_the_older_ones() -> None:
+    ids = ["opus", "sonnet", "haiku", "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6",
+           "claude-sonnet-5-5", "claude-fable-5-2", "claude-haiku-5-5", "claude-opus-4-8"]
+    got = agent_model.menu([{"id": i, "why": "x"} for i in ids], "claude-opus-5-5")
+    assert got["in_use"]["name"] == "Opus 5.5"
+    assert [r["name"] for r in got["newest"]] == ["Opus 5.6", "Fable 5.2", "Sonnet 5.6",
+                                                  "Haiku 5.5"]
+    assert [r["name"] for r in got["older"]] == ["Opus 5.5", "Opus 4.8", "Sonnet 5.5"]
+    assert all(not r["alias"] for r in got["newest"] + got["older"])   # no alias is a row
+    assert agent_model.menu([], None)["in_use"] is None

@@ -2788,13 +2788,14 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     @app.get("/agents/models", response_model=None)
     async def agents_models_route(
-        request: Request, p: asyncpg.Pool = Depends(get_pool),
+        request: Request, current: str | None = None, p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any]:
         """The models that can be offered, from what this computer has really used (see
         orchestrator/agent_model.py). Read only; the read guard covers it."""
         from src.orchestrator import agent_model
 
-        return {"models": await agent_model.models_offered(p)}
+        offered = await agent_model.models_offered(p)
+        return {"models": offered, **agent_model.menu(offered, current)}
 
     @app.post("/agents/model", response_model=None)
     async def agents_model_route(
