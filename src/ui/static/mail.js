@@ -13,7 +13,7 @@ const MAIL_LISTS = [['mine', 'For you'], ['agents', 'Between agents'], ['auto', 
 // current, so a slow answer to an earlier one is dropped. drafts: kept until they are sent, and kept
 // when Details is closed or the filter changes, so a half-written message is still there.
 const MAIL = { host: null, scope: { kind: 'global' }, which: 'mine', q: '', items: [], older: null, waiting: 0, open: null, about: null, writing: false,
-  people: null, to: '', drafts: {}, busy: '', said: null, turn: 0, listTurn: 0, listed: null, flash: '', quiet: false, onOpen: null, timer: 0, typing: 0 };
+  people: null, to: '', drafts: {}, busy: '', said: null, turn: 0, listTurn: 0, listed: null, flash: '', loaded: false, scroll: {}, focus: null, lastAsked: null, counts: {}, countedAt: 0, quiet: false, onOpen: null, timer: 0, typing: 0 };
 
 // ── Text ────────────────────────────────────────────────────────────────────
 function mailNames(names, most) {
@@ -35,6 +35,7 @@ function mailInScope(items, scope) {
 function mailListHtml(mail, now) {
   var empty = mail.q ? 'Nothing here has those words.' : mail.which === 'mine' ? 'Nobody has written to you.' : 'Nothing here.';
   var items = mailInScope(mail.items, mail.scope);
+  if (mail.loaded === false && !items.length) return '<p class="home-quiet">Loading…</p>';
   return items.map(function(m) { return mailRowHtml(m, mail.open, now); }).join('') +
     (mail.older ? '<button type="button" class="home-act mail-more" data-mail-do="more">Show older</button>' : '') +
     (items.length ? '' : '<p class="home-quiet">' + empty + '</p>');
@@ -126,7 +127,7 @@ async function mailLoad(more) {
     if (more) { MAIL.items = MAIL.items.filter(function(m) { return !ids.has(m.id); }).concat(got.items); MAIL.older = got.older; }
     else if (MAIL.quiet && MAIL.items.length > got.items.length) MAIL.items = got.items.concat(rest);
     else { MAIL.items = got.items; MAIL.older = got.older; }
-    MAIL.waiting = got.waiting; mailPaintList();
+    MAIL.waiting = got.waiting; MAIL.loaded = true; mailPaintList();
     // one agent's mail is read through a list of everyone's: older pages are read until something shows
     if (MAIL.scope.kind === 'agent' && MAIL.older && !mailInScope(MAIL.items, MAIL.scope).length && !more) mailLoad(true);
   } catch (e) {
@@ -209,45 +210,99 @@ async function mailDone() {
   else MAIL.said = { ok: false, detail: out.detail || 'It could not be marked.' };
   mailPaint(true);
 }
+function mailSwitchList(which) {
+  Object.assign(MAIL, { which: which, items: [], older: null, quiet: false, listed: null, loaded: false });
+  var list = mailEl('mail-list'); if (list) list.innerHTML = '<p class="home-quiet">Loading…</p>';
+  mailLoad();
+}
 function mailInside(e) { return !!(MAIL.host && e.target && e.target.closest && MAIL.host.contains(e.target) && e.target.closest('.mailpane')); }
 function mailClick(e) {
   if (!mailInside(e)) return;
   var row = e.target.closest('[data-mail]'); if (row) { mailRead(Number(row.dataset.mail), true); return; }
   var tab = e.target.closest('[data-mail-list]');
-  if (tab) { Object.assign(MAIL, { which: tab.dataset.mailList, items: [], older: null, quiet: false, listed: null }); mailEl('mail-list').innerHTML = '<p class="home-quiet">Loading…</p>'; mailLoad(); return; }
+  if (tab) { mailSwitchList(tab.dataset.mailList); return; }
   var b = e.target.closest('[data-mail-do]'); if (!b) return;
   var act = { more: function() { mailLoad(true); }, earlier: mailEarlier, back: mailBack, done: mailDone, write: function() { mailWrite(); }, retry: function() { mailRead(MAIL.open); } }[b.dataset.mailDo];
   if (act) act();
 }
 
 // ── The way in ──────────────────────────────────────────────────────────────
-// Draw the mail into `host`. opts.scope: whose mail. opts.open: an exchange to read at once.
-// opts.onOpen(id): told whenever the exchange being read changes (null when none), so the caller can
-// keep its address current.
+const MAIL_KEYS = { 'for-you': 'mine', between: 'agents', automatic: 'auto' };
+// What Details asks for: one of the three lists by name, or an exchange (a number, or m:<number>).
+function mailAsk(open) {
+  if (typeof open === 'string' && MAIL_KEYS[open]) return { list: MAIL_KEYS[open] };
+  var m = /^(?:m:)?(\d+)$/.exec(String(open == null ? '' : open));
+  return m ? { exchange: Number(m[1]) } : {};
+}
+function mailSameScope(a, b) { return !!a && !!b && a.kind === b.kind && (a.id || null) === (b.id || null); }
+// Draw the mail into `host`; Details calls this again after each of its own repaints, so it is safe
+// to call at any time: what is typed, the exchange being read, the lists and their scroll stay as
+// they are, and only a new host (Details drew its box again) is filled in again, from what is held.
+// opts.scope: whose mail. opts.open: 'for-you' | 'between' | 'automatic' (the list to show, once per
+// ask) or an exchange to read. opts.onOpen(id): told when the exchange being read changes (null when
+// none), so the caller can keep its address current.
 function mailMount(host, opts) {
   opts = opts || {};
-  var scope = opts.scope || { kind: 'global' };
-  var was = MAIL.scope;
-  // another agent's or project's mail is another list; a message half written is kept as typed
-  if (!was || was.kind !== scope.kind || was.id !== scope.id) Object.assign(MAIL, { items: [], older: null, to: '', people: MAIL.people });
-  MAIL.host = host; MAIL.scope = scope; MAIL.onOpen = opts.onOpen || null; MAIL.listed = null; MAIL.quiet = false;
-  host.innerHTML = mailFrameHtml(MAIL);
-  clearInterval(MAIL.timer);
-  MAIL.timer = setInterval(function() {
-    if (MAIL.host && !mailMounted()) { mailUnmount(); return; } // its page was drawn again: nothing to refresh
-    if (MAIL.host && !document.hidden) { MAIL.quiet = true; mailLoad(); }
-  }, 15000);
-  mailLoad();
-  var open = opts.open != null ? Number(opts.open) : null;
-  Object.assign(MAIL, { open: null, about: null, failed: null, said: null, busy: '' });
-  if (open) mailRead(open);
-  else if (MAIL.writing) mailWrite();  // a message half written is where it was left
-  else mailPaint();
+  var scope = opts.scope || { kind: 'global' }, ask = mailAsk(opts.open);
+  if (opts.onOpen) MAIL.onOpen = opts.onOpen;
+  var drawn = MAIL.host === host && mailSameScope(MAIL.scope, scope) && !!host.querySelector('.mailpane');
+  if (!drawn) {
+    if (MAIL.host && MAIL.host !== host && MAIL.host.isConnected) MAIL.host.innerHTML = '';
+    // another agent's or project's mail is another list; a message half written is kept as typed
+    if (!mailSameScope(MAIL.scope, scope)) Object.assign(MAIL, { items: [], older: null, to: '', open: null, about: null, failed: null, said: null, busy: '', flash: '', which: 'mine', q: '', loaded: false, scroll: {}, focus: null, lastAsked: null });
+    MAIL.host = host; MAIL.scope = scope; MAIL.listed = null; MAIL.quiet = true;
+    host.innerHTML = mailFrameHtml(MAIL);
+    clearInterval(MAIL.timer);
+    MAIL.timer = setInterval(function() {
+      if (MAIL.host && !mailMounted()) { mailUnmount(); return; } // its page was drawn again: nothing to refresh
+      if (MAIL.host && !document.hidden) { MAIL.quiet = true; mailLoad(); }
+    }, 15000);
+    mailLoad(); mailPaintList();
+    if (MAIL.writing) { mailPaint(); if (!MAIL.people) mailWrite(); }
+    else if (MAIL.open && !MAIL.about) { var again = MAIL.open; MAIL.open = null; mailRead(again); }
+    else mailPaint();
+    mailRestore();
+  }
+  // what was asked for, once: a list by name, or an exchange not already being read
+  if (ask.exchange && ask.exchange !== MAIL.open) mailRead(ask.exchange);
+  else if (ask.list && opts.open !== MAIL.lastAsked && ask.list !== MAIL.which) mailSwitchList(ask.list);
+  MAIL.lastAsked = opts.open == null ? null : opts.open;
+}
+// Back to where the reader was in a box that was drawn again: scroll, and a field being typed in.
+function mailRestore() {
+  var list = mailEl('mail-list'), body = mailEl('mail-body');
+  if (list && MAIL.scroll.list != null) list.scrollTop = MAIL.scroll.list;
+  if (body && MAIL.scroll.body != null) body.scrollTop = MAIL.scroll.body;
+  var f = MAIL.focus, t = f && mailEl(f.id);
+  if (t) { t.focus({ preventScroll: true }); try { t.setSelectionRange(f.at, f.at); } catch (e) { /* not a text field */ } }
+}
+// What Details' overview shows for Mail: three rows, with the number in each. `rows` are the mail
+// rows it holds (the list "For you"); the other two lists are counted here in the background and
+// fill in a moment later (n is null until they are known).
+function mailGroupRows(rows) {
+  mailCountsRead();
+  var newest = function(list) { return list.reduce(function(m, r) { return String(r.at || '') > String(m || '') ? r.at : m; }, null); };
+  var known = function(k) { return MAIL.counts[k] || { n: null, at: null }; };
+  return [{ key: 'for-you', title: 'For you', n: (rows || []).length, at: newest(rows || []) },
+    { key: 'between', title: 'Between agents', n: known('agents').n, at: known('agents').at },
+    { key: 'automatic', title: 'Automatic', n: known('auto').n, at: known('auto').at }];
+}
+async function mailCountsRead() {
+  if (typeof fetch !== 'function' || typeof document === 'undefined' || Date.now() - MAIL.countedAt < 60000) return;
+  MAIL.countedAt = Date.now();
+  var sc = MAIL.scope || {}, project = sc.kind === 'project' && sc.id ? '&project=' + encodeURIComponent(sc.id) : '';
+  try {
+    await Promise.all(['agents', 'auto'].map(async function(k) {
+      var got = await mailGet('/messages?which=' + k + '&limit=40' + project), items = mailInScope(got.items, sc);
+      MAIL.counts[k] = { n: items.length, at: items.length ? items[0].at : null };
+    }));
+    if (typeof detPaint === 'function') detPaint(); // not forced: whatever is being typed stays
+  } catch (e) { /* the counts stay unknown */ }
 }
 function mailUnmount() {
   clearInterval(MAIL.timer); MAIL.timer = 0; MAIL.turn++; MAIL.listTurn++;
   if (MAIL.host) MAIL.host.innerHTML = '';
-  MAIL.host = null; MAIL.onOpen = null;
+  MAIL.host = null; MAIL.onOpen = null; MAIL.lastAsked = null; MAIL.focus = null;
 }
 function mailMounted() { return !!(MAIL.host && document.body.contains(MAIL.host)); }
 // For Details: `st` is its state (scope, filter, sel). The exchange being read rides in sel as "m:<id>".
@@ -265,7 +320,7 @@ function mailDraw(host, st) {
     if (typeof talkAddressPush === 'function') talkAddressPush();
   } });
 }
-const OsirisMail = { mount: mailMount, unmount: mailUnmount, mounted: mailMounted, keep: mailKeep, draw: mailDraw, open: mailOpen, state: MAIL };
+const OsirisMail = { mount: mailMount, unmount: mailUnmount, mounted: mailMounted, keep: mailKeep, draw: mailDraw, open: mailOpen, groupRows: mailGroupRows, state: MAIL };
 // From anywhere in the console: open the mail of everyone (or of one scope), with one exchange read.
 // openMail(id) in details.js does it for everyone's mail; this is the same for one scope.
 function mailOpen(id, scope) {
@@ -274,6 +329,17 @@ function mailOpen(id, scope) {
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('click', mailClick);
+  // where the reader is in the box, kept so a box drawn again can put them back
+  document.addEventListener('scroll', function(e) {
+    var t = e.target; if (!MAIL.host || !t || !t.id || !MAIL.host.contains(t)) return;
+    if (t.id === 'mail-list') MAIL.scroll.list = t.scrollTop; else if (t.id === 'mail-body') MAIL.scroll.body = t.scrollTop;
+  }, true);
+  var mailFocus = function(e) {
+    var t = e.target; if (!MAIL.host || !t || !t.id || !MAIL.host.contains(t) || !/^(mail-text|mail-find|mail-to)$/.test(t.id)) return;
+    MAIL.focus = { id: t.id, at: t.selectionStart == null ? 0 : t.selectionStart };
+  };
+  document.addEventListener('focusin', mailFocus); document.addEventListener('input', mailFocus); document.addEventListener('keyup', mailFocus);
+  document.addEventListener('focusout', function(e) { if (e.target && e.target.isConnected && MAIL.focus && e.target.id === MAIL.focus.id) MAIL.focus = null; });
   document.addEventListener('submit', function(e) { if (mailInside(e) && e.target.matches('.mail-form')) { e.preventDefault(); mailSend(); } });
   document.addEventListener('change', function(e) { if (mailInside(e) && e.target.id === 'mail-to') MAIL.to = e.target.value; });
   document.addEventListener('input', function(e) {
@@ -283,4 +349,4 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('keydown', function(e) { if (mailInside(e) && e.target.id === 'mail-text' && e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); mailSend(); } });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { mailNames, mailRowHtml, mailListHtml, mailBodyHtml, mailHeadHtml, mailBoxHtml, mailInScope, mailFrameHtml, mailListPath, OsirisMail, MAIL, mailMount, mailUnmount };
+if (typeof module !== 'undefined' && module.exports) module.exports = { mailGroupRows, mailAsk, mailNames, mailRowHtml, mailListHtml, mailBodyHtml, mailHeadHtml, mailBoxHtml, mailInScope, mailFrameHtml, mailListPath, OsirisMail, MAIL, mailMount, mailUnmount };

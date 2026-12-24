@@ -2500,7 +2500,6 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
   .crew-child, .crew-more summary, .crew-name { min-height: 40px; }
 }
 
-.talk.mail { grid-template-columns: 340px minmax(0, 1fr); }
 .mail-side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
 .mail-tools { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); }
 .mail-tools input, .mail-to { width: 100%; padding: 7px 9px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border2); border-radius: 6px; }
@@ -2518,16 +2517,6 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .mail-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; overflow-wrap: anywhere; }
 .mail-asks { color: var(--amber); font-weight: 600; }
 .mail-more { margin: 12px; }
-.mail.writing .talk-body { display: none; }
-.mail.writing .talk-box { border-top: 0; }
-.mail-back { display: none; }
-.mail .talk-head:empty, .mail .talk-box[hidden] { display: none; }
-@media (max-width: 720px) {
-  .talk.mail { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-  .mail:not(.reading) .talk-main, .mail.reading .mail-side { display: none; }
-  .mail-side { border-right: 0; }
-  .mail-back { display: inline-block; }
-}
 
 /* Settings: sections on the left, one setting to a row, its save form under it. */
 .settings .talk-body p { margin-top: 0; margin-bottom: 0; }
