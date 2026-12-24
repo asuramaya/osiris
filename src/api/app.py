@@ -2640,7 +2640,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         request: Request, p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any] | JSONResponse:
         """Each session's context, usage, helpers and shells (orchestrator/agent_status.py),
-        and its generation on its seat: {number, rests_on_offset, seat}, or null when the
+        and its generation on its seat: {number, rests_on_offset, seat, agent}, or null when the
         session never mounted or its agent never held a seat."""
         from src.orchestrator import agent_status
         from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
