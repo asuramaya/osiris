@@ -3141,11 +3141,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         """Put items on the Needs you list off until a time or until they change. Only this
         console on this machine, by the operator's own click (orchestrator/later.py)."""
         from src.orchestrator import later
-        from src.orchestrator.needs import read_needs
+        from src.orchestrator.needs import flat, read_needs
 
         if (denied := _home_guard(request)) is not None:
             return denied
-        live = (await read_needs(p))["items"]
+        live = flat(await read_needs(p))
         wanted = {f"{i.source}:{i.id}" for i in body.items}
         picked = [e for e in live if wanted & set(later.keys_of(e))]
         missing = sorted(wanted - {k for e in picked for k in later.keys_of(e)})
@@ -3161,11 +3161,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         this machine, by the operator's own click; refused where the item's words suggest
         deleting, money, publishing, permissions or merging people (orchestrator/decide.py)."""
         from src.orchestrator import decide, later
-        from src.orchestrator.needs import read_needs
+        from src.orchestrator.needs import flat, read_needs
 
         if (denied := _home_guard(request)) is not None:
             return denied
-        live = (await read_needs(p))["items"]
+        live = flat(await read_needs(p))
         wanted = set(body.keys)
         picked = [e for e in live if wanted & set(later.keys_of(e))]
         got = await decide.decide(p, picked)

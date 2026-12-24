@@ -124,12 +124,12 @@ def test_a_reload_stays_on_the_page() -> None:
 def test_the_shell_menu_names_pages_for_what_they_are_and_drops_the_gear_and_raw_footer() -> None:
     assert "['browse', 'Map'" in (_STATIC / "surfaces.js").read_text()
     assert "label: 'Go to Messages'" in _CONSOLE
-    assert "Search the graph and commands" in _INDEX
+    assert "Search agents, work, mail, settings, commands" in _INDEX
     assert "fleet-pulse" not in _INDEX and "focused-badge" not in _INDEX
     assert '<footer id="chin"' in _INDEX and 'id="statusbar"' not in _INDEX   # the status bar
     assert "Console</span>" not in _INDEX
     conv = (_STATIC / "conversation.js").read_text()
-    assert "talkLatest(" in conv.split("async function renderConversations() {", 1)[1][:4000]
+    assert "job = talkLatest(" in conv.split("async function renderConversations() {", 1)[1][:6000]
 
 
 @needs_node

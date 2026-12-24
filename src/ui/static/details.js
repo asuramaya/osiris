@@ -28,19 +28,20 @@ function detRank(n) {
 }
 const DET_MARK = { 0: '■', 1: '?', 2: '!', 3: '●' };
 function detNeedsRows(needs, scope, filed) {
+  if (typeof sugScoped === 'function') needs = sugScoped(needs, scope);   // the folded rows, for this scope (suggestions.js)
   return (needs || []).filter(function(n) {
     if (!!n.default_owner !== !!filed) return false;
     if (scope.kind === 'project') return n.project === scope.id;
     if (scope.kind === 'agent') return n.session === scope.id || n.id === scope.id || String(n.who || '').toLowerCase() === String(scope.name || '').toLowerCase();
     return true;
   }).map(function(n) {
-    return { key: 'n:' + n.source + ':' + n.id, kind: 'needs', title: n.title, who: n.who, project: n.project, at: n.since, mark: DET_MARK[detRank(n)], rank: detRank(n), raw: n };
+    return { key: 'n:' + n.source + ':' + n.id, kind: 'needs', title: n.title, who: n.who, project: n.project, at: n.since, mark: DET_MARK[detRank(n)], rank: n.folded ? 4 : detRank(n), raw: n };
   });
 }
 function detWorkRows(work) {
   var mark = {}; DET_PILES.forEach(function(p) { mark[p[0]] = p[2]; });
   return ((work && work.items) || []).map(function(i) {
-    return { key: 'w:' + i.id, kind: 'work', title: i.title, who: i.who, project: i.project, at: i.opened, touched: i.touched, pile: i.pile, mark: mark[i.pile] || '●', raw: i };
+    return { key: 'w:' + i.id, kind: 'work', title: i.title, who: i.who, project: i.project, at: i.touched || i.opened, opened: i.opened, touched: i.touched, pile: i.pile, mark: mark[i.pile] || '●', raw: i };
   });
 }
 function detMailRows(mail, scope) {
@@ -83,7 +84,10 @@ function detRowsFor(st, ctx) {
   var by = function(a, b) { return String(a.at || '') < String(b.at || '') ? -1 : 1; };
   var pile = function(r) { var i = DET_PILES.findIndex(function(p) { return p[0] === r.pile; }); return i < 0 ? 9 : i; };
   // the most important first: who is blocked, then the oldest
-  rows.sort(function(a, b) { return (f === 'needs' ? a.rank - b.rank : f === 'work' ? pile(a) - pile(b) : 0) || by(a, b); });
+  // Work: your pile first, and inside a pile the newest activity first; the rest, the oldest first
+  var active = function(r) { return String(r.touched || r.at || ''); };
+  // the overview (flat) has no piles: the newest activity stands first; the group alone keeps its piles
+  rows.sort(function(a, b) { return (f === 'needs' ? a.rank - b.rank : f === 'work' && !st.flat ? pile(a) - pile(b) : 0) || (f === 'work' ? (active(a) < active(b) ? 1 : active(a) > active(b) ? -1 : 0) : by(a, b)); });
   return rows;
 }
 // the filters of this scope: Lineage stands beside the others in the agent scope only
@@ -164,6 +168,7 @@ function detLaterHtml(r, st) {
 function detLowerHtml(r, st) {
   if (r && r.kind === 'lineage' && typeof lineageLower === 'function') return lineageLower(r, st.data.lineage, Date.now());
   if (!r) return '';
+  if (r.kind === 'needs' && r.raw && r.raw.folded && typeof sugLowerHtml === 'function') return sugLowerHtml(r);   // notes to file, possible duplicates (suggestions.js)
   if (r.kind === 'helper' || r.kind === 'command') {
     var o = st.text[r.key]; return (o == null ? '<p class="home-quiet" role="status">Loading…</p>' : o.error ? '<p class="home-result bad" role="alert">' + homeText(o.error) + '</p>' : '<pre class="det-out" tabindex="0">' + homeText(o.text || 'Nothing printed yet.') + '</pre>');
   }
@@ -195,6 +200,9 @@ function detGroupHtml(g, rows, st, now, whole, ctx) {
   var total = rows.length, name = g[1], left = '', body, runs = rows.filter(function(r) { return r.running; }).length;
   // in the overview the number is what runs; alone, it is all that is listed
   var count = g[0] === 'running' && !whole ? runs : total;
+  // Work says how many of its items have been quiet for over 30 days
+  var stale = g[0] === 'work' ? rows.filter(function(r) { var t = Date.parse(r.touched || r.at || ''); return !isNaN(t) && now - t > 30 * 24 * 3600 * 1000; }).length : 0;
+  var oldNote = stale ? '<span class="dg-old">' + stale + ' quiet for over 30 days</span>' : '';
   if (g[0] === 'mail' && !whole) {
     total = detMailTotal(rows);
     body = detMailGroups(rows).map(function(m) {
@@ -213,8 +221,8 @@ function detGroupHtml(g, rows, st, now, whole, ctx) {
   }).join('');
   var more = whole ? '' : pool.length > 3 ? '<button type="button" class="dg-more" data-det-group="' + g[0] + '">' + (pool.length - 3) + ' more</button>' : '';
   var pager = whole ? '<div class="dg-pager">' + (st.page > 0 ? '<button type="button" class="dg-more" data-det-page="-1">newer</button>' : '') + ((st.page + 1) * st.size < total ? '<button type="button" class="dg-more" data-det-page="1">older</button>' : '') + '</div>' : '';
-  var head = whole ? '<h3 class="dg-h"><button type="button" class="dg-back" data-det-back aria-label="Back to all groups">←</button><span class="dg-name">' + homeText(name) + '</span><span class="dg-n">' + count + '</span></h3>'
-    : '<h3 class="dg-h"><button type="button" class="dg-name" data-det-group="' + g[0] + '">' + homeText(name) + '</button><span class="dg-n">' + count + '</span></h3>';
+  var head = whole ? '<h3 class="dg-h"><button type="button" class="dg-back" data-det-back aria-label="Back to all groups">←</button><span class="dg-name">' + homeText(name) + '</span>' + oldNote + '<span class="dg-n">' + count + '</span></h3>'
+    : '<h3 class="dg-h"><button type="button" class="dg-name" data-det-group="' + g[0] + '">' + homeText(name) + '</button>' + oldNote + '<span class="dg-n">' + count + '</span></h3>';
   return '<section class="dg" data-group="' + g[0] + '">' + head + (g[0] === 'running' ? '' : detExtra(g[0], st, now)) + '<ul class="dr-list" role="listbox" aria-label="' + homeText(name) + '">' + body + '</ul>' + more + pager + (g[0] === 'running' ? detExtra(g[0], st, now) : '') + (g[0] === 'lineage' && whole && typeof lineageFoot === 'function' ? lineageFoot(st.data.lineage) : '') + '</section>';
 }
 // "N put off", with a way to bring them back
@@ -288,7 +296,7 @@ function detHtml(st, ctx, now) {
   }
   var parts = [], any = false;
   groups.forEach(function(g) {
-    var rows = detRowsFor(Object.assign({}, st, { filter: g[0] }), ctx);
+    var rows = detRowsFor(Object.assign({}, st, { filter: g[0], flat: true }), ctx);
     if (!rows.length && !detExtra(g[0], st, now)) return; any = true; parts.push(detGroupHtml(g, rows, st, now, false, ctx));
   });
   return '<div class="det">' + detTickBarHtml(st) + parts.join('') + (any || !st.loaded ? '' : '<p class="home-quiet">Nothing needs you here, and nothing else is going on.</p>') + detPutOffHtml(st) + note + '</div>';
