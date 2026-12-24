@@ -418,7 +418,15 @@ button, select, input, textarea {
   font-size: 10.5px;
   color: var(--muted);
   font-family: var(--font-mono);
+  flex: 0 1 auto;
+  max-width: 38%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
 }
+/* the text uses all the row has left; the ellipsis comes only at the row's own edge */
+.omni-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .omni-foot {
   display: flex;
   align-items: center;
@@ -3226,3 +3234,4 @@ button.dg-name:hover { color: var(--text-strong); }
   .global-search-container.expanded .omni-foot { display: none; }
 }
 .set-row.set-flash { outline: 2px solid var(--border-focus); outline-offset: 2px; border-radius: 6px; background: var(--chip); transition: background .4s; }
+@media (max-width: 720px) { .omni-label { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } }
