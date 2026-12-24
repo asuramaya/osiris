@@ -198,3 +198,10 @@ def test_the_page_starts_after_its_last_script() -> None:
     boot = (_STATIC / "console.js").read_text()
     body = boot[boot.index("function osirisBoot() {"):]
     assert "\n  homeStart();" in body and "\nhomeStart();" not in boot
+
+
+def test_the_maps_table_is_drawn_when_its_drawer_is_open_not_with_the_first_draw() -> None:
+    page = (_STATIC / "console.js").read_text()
+    assert "if (TABLE_DRAWER_OPEN) renderTableProjection($('browse-table'), filtered);" in page
+    toggle = page[page.index("TABLE_DRAWER_OPEN = !TABLE_DRAWER_OPEN;"):]
+    assert "if (TABLE_DRAWER_OPEN) renderEntityExplorerStage();" in toggle[:400]  # opening draws it
