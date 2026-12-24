@@ -1,4 +1,4 @@
-# ruff: noqa: E501
+# ruff: noqa: E501, E702
 """Mail inside Details (src/ui/static/mail.js): the three lists, find, reading an exchange, answering,
 "Mark as done", a new message with its "To" picker, and the scope (everyone's mail, or one agent's).
 
@@ -216,3 +216,40 @@ def test_a_half_written_message_survives_unmount_and_mount(chromium_available: b
 
     empty, kept, told = _run(go())
     assert empty == "" and kept == "half a thou" and told[0] == 2
+
+
+def test_mount_is_safe_to_call_again_and_a_box_drawn_again_gets_its_place_back(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page = await _page(p, calls)
+            mount = "OsirisMail.mount(document.getElementById('host'), {scope: {kind: 'global'}, open: %s})"
+            await page.evaluate(mount % "'between'")
+            await page.wait_for_selector(".mail-row, .home-quiet")
+            which = await page.evaluate("OsirisMail.state.which")
+            await page.evaluate(mount % "'for-you'")
+            await page.wait_for_selector("[data-mail='1']")
+            await page.click("[data-mail='1']"); await page.wait_for_selector("#mail-text")
+            await page.fill("#mail-text", "not yet sent")
+            node = await page.evaluate("document.querySelector('#mail-text').dataset.same = 'yes'; 1")
+            reads = len([c for c in calls if c[1].startswith("/messages/1")])
+            await page.evaluate(mount % "'for-you'")            # Details calls it again after a repaint: nothing is reset
+            same_reads = len([c for c in calls if c[1].startswith("/messages/1")]) == reads
+            kept = await page.eval_on_selector("#mail-text", "e => [e.value, e.dataset.same]")
+            # Details draws its box again: a new node, the same words, the same exchange
+            await page.evaluate("const h = document.getElementById('host'); h.id = 'old'; const n = document.createElement('div'); n.id = 'host'; document.body.appendChild(n); h.remove()")
+            await page.evaluate(mount % "'for-you'")
+            await page.wait_for_selector("#mail-text")
+            again = await page.eval_on_selector("#mail-text", "e => e.value")
+            title = await page.inner_text("#mail-head h2")
+            rows = await page.evaluate("OsirisMail.groupRows([{key: 'm:1', at: '2026-12-23T12:00:00Z'}, {key: 'm:2', at: '2026-12-23T13:00:00Z'}])")
+            await browser.close()
+            return {"between": which, "node": node, "same_reads": same_reads, "kept": kept, "again": again, "title": title, "rows": rows}
+
+    got = _run(go())
+    assert got["between"] == "agents" and got["same_reads"] is True
+    assert got["kept"] == ["not yet sent", "yes"]
+    assert got["again"] == "not yet sent" and got["title"] == "Alice"
+    assert [r["key"] for r in got["rows"]] == ["for-you", "between", "automatic"]
+    assert got["rows"][0]["n"] == 2 and got["rows"][0]["at"] == "2026-12-23T13:00:00Z" and got["rows"][0]["title"] == "For you"
