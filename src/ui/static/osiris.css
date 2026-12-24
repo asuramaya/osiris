@@ -3122,3 +3122,44 @@ button.dg-name:hover { color: var(--text-strong); }
 .det > .home-quiet { padding: 4px 12px; margin: 0; }
 .dg > .hi { padding: 2px 12px 8px; border-bottom: 0; }
 .dg > .hi .home-name { font-weight: 600; }
+
+/* Pictures in the chat, paths as links, and a file in the details. */
+.talk-img { display: inline-block; padding: 0; margin: 4px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel2); cursor: zoom-in; overflow: hidden; max-width: 100%; }
+.talk-img img { display: block; max-height: 240px; max-width: 100%; width: auto; height: auto; }
+.talk-img:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.talk-path { color: var(--link, var(--text-strong)); text-decoration: underline dotted; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.talk-path:hover { text-decoration: underline; }
+.talk-lightbox { position: fixed; inset: 0; z-index: 100; background: rgb(0 0 0 / .78); display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; cursor: zoom-out; }
+.talk-lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; cursor: default; background: var(--bg); }
+.talk-lightbox-x { position: absolute; top: 12px; right: 12px; }
+.df-path { padding: 2px 12px 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.df-path .dg-more { padding: 0 6px; display: inline; text-decoration: none; }
+.df-code { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin: 0 12px; padding: 4px 0; background: var(--panel2); border-radius: 6px; overflow-x: auto; }
+.df-line { white-space: pre; padding: 0 10px 0 52px; position: relative; min-height: 1.5em; color: var(--text); }
+.df-line::before { content: attr(data-n); position: absolute; left: 0; width: 40px; text-align: right; color: var(--muted); }
+.df-line.hit { background: var(--chip); box-shadow: inset 2px 0 0 var(--amber); }
+.df-img { margin: 0 12px; }
+.dr-mark { font-size: 11px; }
+@media (max-width: 720px) { .talk-head [data-det-toggle] { display: none; } }
+.talk-agentmark { color: var(--muted); font-size: 11px; }
+.talk-turn.peer { border-left: 2px solid var(--border2); padding-left: 10px; }
+/* The list's left edge: Global, the bar's buttons and the carets start at one line; a project's name
+   follows its caret on the same middle line; no empty strip above Global. */
+.talk.crew .talk-list { padding-top: 6px; }
+.crew-everywhere { margin-top: 0; padding-left: 0; }
+.crew-bar { padding: 6px 0; }
+.crew-phead { margin-top: 12px; align-items: stretch; }
+.crew-phead .crew-name { margin-top: 0; padding-left: 4px; }
+.crew-caret { display: grid; place-items: center start; width: 18px; height: auto; min-height: 28px; padding: 0; line-height: 1; }
+.crew-agent[data-state="finished"] { opacity: .6; }
+
+/* The model in the agent's header: a quiet button with a menu (modelpick.js) */
+.model-pick { position: relative; display: inline-block; }
+.model-btn { padding: 0 2px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.model-btn:hover, .model-btn:focus-visible { background: var(--panel2); text-decoration: underline; }
+.model-menu { position: absolute; z-index: 40; top: 100%; right: 0; min-width: 260px; max-width: 90vw; margin-top: 4px; padding: 6px; background: var(--panel); border: 1px solid var(--border2); border-radius: 8px; box-shadow: 0 6px 20px rgb(var(--shadow-rgb) / .3); text-align: left; font-size: 13px; }
+.model-row { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
+.model-id { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.model-row .crew-opt[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.model-confirm p { margin: 0 0 6px; }
+.model-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

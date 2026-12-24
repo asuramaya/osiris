@@ -30,7 +30,7 @@ def test_cy_hosts_the_space_canvas_not_cytoscape_markup() -> None:
 
 
 def test_index_mounts_space_via_a_module_script() -> None:
-    assert 'import { initSpace } from "/ui/space.js";' in _INDEX_HTML
+    assert 'import("/ui/space.js").then(({ initSpace }) => initSpace(' in _INDEX_HTML
     assert "window.__spaceReady" in _INDEX_HTML
     assert "window.OsirisSpace" in _INDEX_HTML
 
@@ -101,6 +101,7 @@ def test_space_decodes_the_graph_stream_binary_header() -> None:
 
 def test_space_consumes_the_deltas_sse_stream() -> None:
     # resumed from the snapshot's own watermark (the snapshot may come from the server's cache)
-    assert '"/graph/stream/deltas" + (watermark != null ? `?since=${watermark}` : "")' in _SPACE_JS
+    assert 'liveStream((last) => "/graph/stream/deltas"' in _SPACE_JS
+    assert "`?since=${encodeURIComponent(last || watermark)}`" in _SPACE_JS
     # what happens to a message is proven by running it: tests/test_graph_live_updates.py
     assert "changedIdsOf(ev.data)" in _SPACE_JS
