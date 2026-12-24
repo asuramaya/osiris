@@ -605,6 +605,7 @@ _OBJECT_ROWS_SQL = (
     f"  {CONTESTED_SQL} AS contested "
     "FROM objects o "
     "WHERE o.status NOT IN ('archived','merged','retired') "
+    "  AND o.type <> 'Postponement' "
     "  AND EXISTS (SELECT 1 FROM graph_layout g WHERE g.object_id=o.id) "
 )
 

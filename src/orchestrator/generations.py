@@ -215,7 +215,8 @@ async def for_jobs(pool: asyncpg.Pool, jobs: list[str]) -> dict[str, dict[str, A
     """The generation of each running session, keyed by job id. A session counts as the
     agent that mounted from its job folder most recently; a session that never mounted, or
     whose agent never held a seat, is left out (the page then shows no number, not 0).
-    Values: {number, rests_on_offset, seat}."""
+    Values: {number, rests_on_offset, seat, agent}: `agent` is the ref
+    GET /agents/lineage reads."""
     if not jobs:
         return {}
     rows = await pool.fetch(
@@ -226,4 +227,4 @@ async def for_jobs(pool: asyncpg.Pool, jobs: list[str]) -> dict[str, dict[str, A
     agent_of = {r["name"]: r["agent_id"] for r in rows}
     got = await running_generations(pool, list(agent_of.values()))
     return {job: {"number": got[a]["generation"], "rests_on_offset": got[a]["rests_on_offset"],
-                  "seat": got[a]["seat"]} for job, a in agent_of.items() if a in got}
+                  "seat": got[a]["seat"], "agent": a} for job, a in agent_of.items() if a in got}

@@ -283,7 +283,7 @@ function talkApplyAddress(a) {
         else if (o.indexOf('project:') === 0) talkOpenProject(o.slice(8), false);
         else if (o.indexOf('who:') === 0) talkOpenProject(o.slice(4), true);
         else if (o.indexOf('agent:') === 0) talkOpen(o.slice(6), false);
-      } else if (a.f) { DET.filter = a.f; DET.sel = a.i || null; detPaint(true); if (a.i) detOpenRow(a.i); }
+      } else if (a.f) { DET.filter = detGroupOf(a.f); DET.sel = a.i || null; detPaint(true); if (a.i) detOpenRow(a.i); }
       if (o.indexOf('agent:') === 0) { DET.userOpen = a.v === 'details'; detLayout(); }
     }
   } finally { ADDR.busy = false; ADDR.last = location.search; }
@@ -514,7 +514,7 @@ async function talkRender(turn) {
     TALK.follow = body.scrollHeight - body.scrollTop - body.clientHeight < 60;
     talkEl('talk-latest').hidden = TALK.follow;
   });
-  if (typeof HOME_DATA !== 'undefined' && !HOME_DATA) { try { await homeLoad(); } catch (e) { /* the list stays empty until the next read */ } }
+  if (typeof HOME_DATA !== 'undefined' && !HOME_DATA) { var wait = '<p class="home-quiet" role="status">Loading…</p>'; talkEl('talk-list').innerHTML = wait; body.innerHTML = wait; try { await homeLoad(); } catch (e) { /* the list stays empty until the next read */ } }
   if (turn !== PANEL_TURN) return;
   crewTick();
   var addr = talkAddress();
