@@ -109,6 +109,16 @@ def _like(q: str | None) -> str | None:
     return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
+async def unread_count(pool: asyncpg.Pool) -> int:
+    """Exchanges addressed to the operator that the operator has not read: the one meaning of
+    "unread" for the status bar, the "For you" tab and the Mail heading. Mail between agents and
+    automatic reports are not in it, unless a scheduled job asks the operator to act."""
+    n = await pool.fetchval(
+        f"SELECT count(DISTINCT coalesce(m.thread_id, m.id)) FROM fleet_messages m "
+        f"WHERE {_WAITS} AND (NOT ({_AUTO}) OR m.grade = 'ask')")
+    return int(n or 0)
+
+
 async def list_exchanges(
     pool: asyncpg.Pool, names: Names, *, which: str = "mine", project: str | None = None,
     q: str | None = None, before: int | None = None, limit: int = 40,
@@ -127,9 +137,7 @@ async def list_exchanges(
             "count": r["count"], "waiting": r["waiting"], "asks": r["asks"],
         } for r in page],
         "older": page[-1]["last"] if len(rows) > limit else None,
-        "waiting": await pool.fetchval(
-            f"SELECT count(DISTINCT coalesce(m.thread_id, m.id)) FROM fleet_messages m "
-            f"WHERE {_WAITS} AND (NOT ({_AUTO}) OR m.grade = 'ask')"),
+        "waiting": await unread_count(pool),
     }
 
 
