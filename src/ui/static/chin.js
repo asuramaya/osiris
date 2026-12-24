@@ -168,7 +168,7 @@ function chinModel(data, prefs, avail, measure, now, minTarget) {
 
 // ── Html ────────────────────────────────────────────────────────────────────
 function chinBarHtml(m) {
-  var out = '<div class="chin-problems' + (m.stack ? ' chin-stack' : '') + '">' + m.problems.map(function(x) {
+  var out = (typeof staleItemHtml === 'function' ? staleItemHtml() : '') + '<div class="chin-problems' + (m.stack ? ' chin-stack' : '') + '">' + m.problems.map(function(x) {
     return '<button type="button" class="chin-problem" data-chin="problem" title="' + homeText(x.words) + '" aria-label="Problem: ' + homeText(x.words) + ' Open the details.">' +
       '<span class="chin-glyph" aria-hidden="true">\u26A0</span><span class="chin-text">' + homeText(x.words) + '</span></button>';
   }).join('') + '</div>';
@@ -248,7 +248,7 @@ async function chinStandIn() {
 async function chinRead() {
   if (CHIN.reading) return; CHIN.reading = true;
   try {
-    try { CHIN.data = await chinGet('/global'); CHIN.standIn = false; }
+    try { CHIN.data = await chinGet('/global'); CHIN.standIn = false; if (typeof staleSeen === 'function') staleSeen(CHIN.data.build); }
     catch (e) { CHIN.data = await chinStandIn(); CHIN.standIn = true; }
   } catch (e) { /* keep the last answer on the bar */ }
   CHIN.reading = false; chinPaint();
