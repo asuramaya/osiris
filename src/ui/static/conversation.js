@@ -315,6 +315,7 @@ function talkPaint(keepFromBottom) {
 function talkPaintFrame() {
   var now = Date.now(), list = talkEl('talk-list'); if (!list) return;
   var at = { job: TALK.job, sub: TALK.sub && TALK.sub.id, project: CREW.who ? null : TALK.project }, here = [at.job, at.sub, at.project].join('/');
+  var page = list.closest('.talk'); if (page) page.classList.toggle('wide', !!LIST.wide);
   LIST.hold = list.matches(':hover') || list.contains(document.activeElement);
   var html = crewTreeHtml(talkSessions(), typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable, CREW, at);
   if (TALK.listed !== html) {
