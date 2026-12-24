@@ -110,3 +110,18 @@ def test_the_first_draw_waits_for_its_parts_a_failed_read_retries_and_a_phone_op
     assert "a phone opens on the list" in talk
     details = (_STATIC / "details.js").read_text()
     assert "Trying again in ' + wait + ' s." in details and "Math.min(60, 2 * Math.pow(2" in details
+
+
+def test_the_context_bar_spans_only_the_chat_and_the_percent_stands_in_the_header() -> None:
+    talk = (_STATIC / "conversation.js").read_text()
+    chat = talk.split('<div class="talk-chat">', 1)[1].split('<div id="talk-body"', 1)[0]
+    assert 'id="talk-ctx"' in chat                                  # inside the chat column, not above the details
+    assert "det-ctx-label" not in talk                              # no number inside the bar
+    head = talk.split("function talkHeadHtml(", 1)[1].split("function talkBoxHtml(", 1)[0]
+    assert "det-pct" in head and "'red' :" in head and "'amber' :" in head and "Generation ' + line.generation.number" in head
+
+
+def test_the_lineage_filter_and_the_generation_number_are_wired_in() -> None:
+    assert '<script src="/ui/lineage.js"></script>' in (_STATIC.parent / "static" / "index.html").read_text()
+    details = (_STATIC / "details.js").read_text()
+    assert "detFiltersOf(" in details and "lineageRows(st.data.lineage)" in details and "data-lineage-more" in details
