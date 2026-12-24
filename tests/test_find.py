@@ -28,13 +28,14 @@ async def test_find_lists_open_and_closed_threads_by_their_words(
     got = (await client.get("/find", params={"q": "zebra"})).json()
     states = {t["id"]: t["state"] for t in got["threads"]}
     assert states == {str(a): "open", str(b): "closed"}
-    assert got["threads"][0]["project"] == "p1" and got["messages"] == []
+    assert got["threads"][0]["project"] == "p1" and got["messages"] == [] and got["decisions"] == []
 
 
 async def test_find_is_short_bounded_and_only_for_this_consoles_own_pages(
     actions: Actions, client: httpx.AsyncClient,
 ) -> None:
-    assert (await client.get("/find", params={"q": "z"})).json() == {"threads": [], "messages": []}
+    nothing = {"threads": [], "decisions": [], "messages": []}
+    assert (await client.get("/find", params={"q": "z"})).json() == nothing
     for i in range(9):
         await open_thread(actions, f"Quokka task number {i}", repo="p1", kind="task")
     many = (await client.get("/find", params={"q": "quokka"})).json()
@@ -45,3 +46,14 @@ async def test_find_is_short_bounded_and_only_for_this_consoles_own_pages(
                                headers={"origin": "http://evil.example",
                                         "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors"})
     assert foreign.status_code == 403
+
+
+async def test_find_lists_decisions_by_their_words(
+    actions: Actions, client: httpx.AsyncClient,
+) -> None:
+    from src.orchestrator.capture import record_decision
+
+    await record_decision(actions, "We keep quokka records for a year", kind="ruling", repo="p1")
+    got = (await client.get("/find", params={"q": "quokka records"})).json()
+    assert [d["title"] for d in got["decisions"]] == ["We keep quokka records for a year"]
+    assert got["decisions"][0]["project"] == "p1" and got["threads"] == []

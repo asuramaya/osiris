@@ -352,10 +352,16 @@ function talkApplyAddress(a) {
 }
 // From anywhere in the console: open Details on one scope, filter and row, by its own address.
 // `open` is global, project:NAME, who:NAME or agent:JOB; f the filter; i the row (m:<exchange> for mail).
-async function openDetails(open, f, i) {
-  var q = new URLSearchParams(); q.set('open', open); q.set('v', 'details'); if (f) q.set('f', f); if (i) q.set('i', i);
+async function openDetails(open, f, i) { return openAddress({ open: open, v: 'details', f: f, i: i }); }
+// Any place of the page by its address: {open, v: list|chat|details, f, i, at, sub}. `at` is an item of a
+// conversation (v=chat), `sub` a helper of that agent. The search opens every hit through this.
+async function openAddress(a) {
+  if (typeof closeOverlay === 'function') closeOverlay(true); // a page open over this one gives way
+  var q = new URLSearchParams(); q.set('open', a.open); q.set('v', a.v || 'details');
+  ['f', 'i', 'at', 'sub'].forEach(function(k) { if (a[k]) q.set(k, a[k]); });
   try { history.pushState({ osiris: 'conversations' }, '', '?' + q.toString() + location.hash); } catch (e) { /* a page that cannot change its address */ }
-  if (talkOpenNow() && talkEl('talk-list')) { ADDR.applied = true; talkApplyAddress({ open: open, v: 'details', f: f || null, i: i || null }); return; }
+  var here = { open: a.open, v: a.v || 'details', f: a.f || null, i: a.i || null, at: a.at || null, sub: a.sub || null };
+  if (talkOpenNow() && talkEl('talk-list')) { ADDR.applied = true; talkApplyAddress(here); return; }
   ADDR.applied = false; // Agents is drawn next, and reads the address
   await switchSurface('conversations');
 }
@@ -550,6 +556,9 @@ function talkClick(e) {
 async function openConversation(job) {
   try { sessionStorage.setItem(TALK_KEY, job); } catch (e) { /* private window */ }
   TALK.job = job; TALK.sub = null; TALK.project = null;
+  if (typeof closeOverlay === 'function') closeOverlay(true);
+  // Agents already drawn is kept as it is: the agent is opened in it, not drawn again
+  if (talkOpenNow() && talkEl('talk-list')) { talkOpen(job, true); return; }
   await switchSurface('conversations');
 }
 // The session that was active most recently, running ones before ended ones.
@@ -645,4 +654,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', function(e) { if (e.target.id === 'talk-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); talkSend(); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml };

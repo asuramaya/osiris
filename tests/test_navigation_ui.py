@@ -144,7 +144,9 @@ async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search
             await r.fulfill(**json_body({"id": 1, "people": ["Ada"], "waiting": 1, "can": ["reply"], "older": None, "items": [
                 {"id": 9, "from": "Ada", "to": "You", "you": False, "at": _ISO, "text": "Can I delete the old logs?", "asks": True, "waiting": True}]}))
         elif bare == "/settings":
-            await r.fulfill(**json_body({"settings": [], "groups": [], "repairs": []}))
+            await r.fulfill(**json_body({"settings": [{"key": "backup_hour", "label": "When backups run", "help": "Backups at night, when this computer is idle", "group": "backups", "type": "bool", "value": True, "default": True, "effect": "immediate", "when": "At once."}], "groups": [{"key": "backups", "name": "Backups"}], "repairs": []}))
+        elif bare == "/find":
+            await r.fulfill(**json_body({"threads": [{"id": "0a1b2c3d-0000-4000-8000-0000000000c1", "title": "Old logs thread", "state": "closed", "project": "alpha"}, {"id": "0a1b2c3d-0000-4000-8000-0000000000c2", "title": "Live logs thread", "state": "open", "project": "alpha"}], "decisions": [{"id": "d1", "title": "We keep logs for a year", "project": "alpha"}], "messages": [{"id": 1, "text": "Can I delete the old logs?", "people": ["Ada"], "project": "alpha"}, {"id": 5, "text": "Other logs note", "people": ["Bo"], "project": "beta"}]}))
         elif bare.endswith("/conversation"):
             await r.fulfill(**json_body({"items": [], "older": None, "latest": "0", "name": "Ada"}))
         elif bare == "/objects/counts":
@@ -432,7 +434,7 @@ def test_a_search_hit_for_a_closed_thread_opens_with_its_text_and_says_closed(ch
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            hits = "omniFound({threads: [{id: '0a1b2c3d-0000-4000-8000-000000000001', title: 'Old thing', project: 'alpha', state: 'closed'}, {id: '0a1b2c3d-0000-4000-8000-000000000002', title: 'Live thing', project: 'alpha', state: 'open'}], messages: []}, 'zzz')"
+            hits = "searchEverything({threads: [{id: '0a1b2c3d-0000-4000-8000-000000000001', title: 'Old thing', project: 'alpha', state: 'closed'}, {id: '0a1b2c3d-0000-4000-8000-000000000002', title: 'Live thing', project: 'alpha', state: 'open'}], messages: []}, [])"
             await page.evaluate(f"{hits}[1].run()"); await page.wait_for_timeout(800)   # open hits come first
             out: dict[str, Any] = {"errors": errors}
             out["peek"] = await page.text_content("#peek") or ""
@@ -538,3 +540,192 @@ def test_agents_not_running_come_last_in_the_running_group(chromium_available: b
 
     order = _run(go())
     assert order[-1] == "hi" and "dr-list" in order and order.index("dr-list") < order.index("hi")
+
+
+def _type(page: Any, text: str) -> Any:
+    return page.evaluate("(t) => { const i = document.getElementById('search'); i.focus(); i.value = t; handleOmniSearchInput(t); }", text)
+
+
+def test_the_one_search_has_its_groups_in_order_and_instant_ones_come_first(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(2500)
+            out: dict[str, Any] = {"errors": errors}
+            # an agent by a few letters, at once (no server): Agents group only
+            await _type(page, "cy")
+            out["instant"] = await page.evaluate("OMNI_ITEMS.map(i => [i.cat, i.label])")
+            await page.wait_for_timeout(700)
+            await _type(page, "logs"); await page.wait_for_timeout(900)
+            out["groups"] = await page.evaluate("OMNI_ITEMS.map(i => i.cat).filter((c, n, a) => a.indexOf(c) === n)")
+            out["everything"] = await page.evaluate("OMNI_ITEMS.filter(i => i.cat === 'Everything').map(i => i.hint)")
+            out["listed"] = await page.evaluate("[...document.querySelectorAll('#omni-list .omni-cat')].map(e => e.textContent)")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["instant"] and got["instant"][0] == ["Agents", "Cy"]
+    assert got["groups"].index("In mail") < got["groups"].index("Everything")
+    assert "Agents" not in got["groups"] or got["groups"].index("Agents") < got["groups"].index("Everything")
+    assert any(h.startswith("Open thread") for h in got["everything"]) and any(h.startswith("Closed thread") for h in got["everything"])
+    assert any(h.startswith("Decision") for h in got["everything"])
+    assert got["listed"][-1] == "Everything" and got["listed"][0] == "In mail"
+    assert not got["errors"], got["errors"]
+
+
+def test_a_hit_inside_the_open_conversation_and_in_its_work_opens_by_address(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            await page.evaluate("openConversation('j1')"); await page.wait_for_timeout(2500)
+            out: dict[str, Any] = {"errors": errors}
+            await page.evaluate("TALK.items = [{id: '7.2', who: 'agent', text: 'We moved the zebra fence to the north side'}, {id: '8.1', who: 'tool', tool: {name: 'Edit', summary: 'a file'}}]")
+            await _type(page, "zebra")
+            out["cats"] = await page.evaluate("OMNI_ITEMS.map(i => [i.cat, i.hint])")
+            await page.keyboard.press("Enter"); await page.wait_for_timeout(900)
+            out["address"] = await page.evaluate("location.search")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["cats"][0][0] == "In Ada"
+    assert "open=agent%3Aj1" in got["address"] and "v=chat" in got["address"] and "at=7.2" in got["address"]
+    assert not got["errors"], got["errors"]
+
+
+def test_each_kind_of_hit_opens_where_it_lives(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            out: dict[str, Any] = {"errors": errors}
+            await _type(page, "logs"); await page.wait_for_timeout(900)
+            pick = "(h) => { const i = OMNI_ITEMS.findIndex(x => x.hint.startsWith(h)); execOmniItem(i); }"
+            await page.evaluate(pick, "Open thread"); await page.wait_for_timeout(1500)
+            out["thread"] = await page.evaluate("location.search")
+            await _type(page, "logs"); await page.wait_for_timeout(900)
+            await page.evaluate(pick, "Closed thread"); await page.wait_for_timeout(700)
+            out["closed"] = await page.text_content("#peek") or ""
+            await page.evaluate("closePeek()")
+            await _type(page, "logs"); await page.wait_for_timeout(900)
+            await page.evaluate("(() => { const i = OMNI_ITEMS.findIndex(x => x.cat === 'In mail'); execOmniItem(i); })()"); await page.wait_for_timeout(1500)
+            out["mail"] = await page.evaluate("location.search")
+            await _type(page, "agent:ada"); await page.wait_for_timeout(300)
+            await _type(page, "ada"); await page.wait_for_timeout(300)
+            await page.evaluate("execOmniItem(OMNI_ITEMS.findIndex(x => x.cat === 'Agents'))"); await page.wait_for_timeout(1500)
+            out["agent"] = await page.evaluate("[ACTIVE_SURFACE, TALK.job]")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert "open=project%3Aalpha" in got["thread"] and "f=work" in got["thread"] and "i=w%3A0a1b2c3d" in got["thread"]
+    assert "Closed" in got["closed"] and "The whole text of the old thread." in got["closed"]
+    assert "open=global" in got["mail"] and "f=mail" in got["mail"] and "i=m%3A1" in got["mail"]
+    assert got["agent"] == ["conversations", "j1"]
+    assert not got["errors"], got["errors"]
+
+
+def test_the_keys_move_open_and_close_the_list(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            out: dict[str, Any] = {"errors": errors}
+            await page.keyboard.press("Control+k"); await page.wait_for_timeout(200)
+            out["ctrlk"] = await page.evaluate("document.activeElement.id")
+            await page.keyboard.press("Escape"); await page.evaluate("document.activeElement.blur()")
+            await page.keyboard.press("/"); await page.wait_for_timeout(200)
+            out["slash"] = await page.evaluate("document.activeElement.id")
+            await page.keyboard.type("c"); await page.wait_for_timeout(300)
+            await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown")
+            out["sel"] = await page.evaluate("OMNI_SEL")
+            await page.keyboard.press("ArrowUp")
+            out["up"] = await page.evaluate("OMNI_SEL")
+            await page.keyboard.press("Escape"); await page.wait_for_timeout(200)
+            out["closed"] = await page.evaluate("document.getElementById('omni-dropdown').style.display")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["ctrlk"] == "search" and got["slash"] == "search"
+    assert got["sel"] == got["up"] + 1 and got["closed"] == "none"
+    assert not got["errors"], got["errors"]
+
+
+def test_a_setting_is_found_by_name_and_opens_in_place(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            out: dict[str, Any] = {"errors": errors}
+            await _type(page, "x"); await page.wait_for_timeout(600)   # the settings list is read the first time the search opens
+            await _type(page, "backups night"); await page.wait_for_timeout(300)
+            out["hits"] = await page.evaluate("OMNI_ITEMS.filter(i => i.hint.startsWith('Setting')).map(i => [i.label, i.hint])")
+            await page.evaluate("execOmniItem(OMNI_ITEMS.findIndex(x => x.hint.startsWith('Setting')))"); await page.wait_for_timeout(1800)
+            out["open"] = await page.evaluate("[!document.getElementById('overlay').hidden, document.getElementById('page-title').textContent, !!document.querySelector('.set-row.set-flash'), document.getElementById('set-title').textContent]")
+            await page.keyboard.press("Escape"); await page.wait_for_timeout(300)
+            await _type(page, "dark"); await page.wait_for_timeout(300)
+            out["dark"] = await page.evaluate("OMNI_ITEMS.filter(i => i.hint.startsWith('Setting')).map(i => i.label)")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["hits"] == [["When backups run", "Setting · Backups"]]
+    assert got["open"][:3] == [True, "Settings", True] and got["open"][3] == "Backups"
+    assert got["dark"] == ["Colours"]
+    assert not got["errors"], got["errors"]
+
+
+def test_there_is_no_other_search_box_on_the_page(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            out: dict[str, Any] = {"errors": errors}
+            seen = "[...document.querySelectorAll('input[type=search], input[placeholder*=Find], input[placeholder*=find]')].map(e => e.id || e.placeholder)"
+            await page.evaluate("openMail()"); await page.wait_for_timeout(2500)
+            out["mail"] = await page.evaluate(seen)
+            await page.click("#nav-settings"); await page.wait_for_timeout(1200)
+            out["settings"] = await page.evaluate(seen)
+            await page.keyboard.press("Escape")
+            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(1500)
+            out["details"] = await page.evaluate(seen)
+            out["agents"] = await page.evaluate("[!!document.querySelector('.crew-find'), (document.getElementById('talk-list').textContent.indexOf('Find an agent') >= 0)]")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["mail"] == [] and got["settings"] == [] and got["details"] == [] and got["agents"] == [False, False]
+    assert not got["errors"], got["errors"]
+
+
+def test_on_a_phone_the_search_is_a_whole_screen(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, calls)
+            out: dict[str, Any] = {"errors": errors}
+            await page.click("#search-compact-btn"); await page.wait_for_timeout(400)
+            out["box"] = await page.evaluate("(() => { const r = document.getElementById('global-search-box').getBoundingClientRect(); return [r.left, r.top, r.width] })()")
+            await page.fill("#search", "ada"); await page.wait_for_timeout(500)
+            out["list"] = await page.evaluate("(() => { const r = document.getElementById('omni-dropdown').getBoundingClientRect(); return [r.left, r.top, r.width, r.height, innerHeight] })()")
+            await page.click(".search-close"); await page.wait_for_timeout(300)
+            out["closed"] = await page.evaluate("[document.getElementById('search-container').classList.contains('expanded'), document.getElementById('search').value]")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["box"][0] == 0 and got["box"][1] == 0 and got["box"][2] == 390
+    left, t, w, h, vh = got["list"]
+    assert left == 0 and w == 390 and t < 60 and abs((t + h) - vh) < 2          # under the box, to the bottom edge
+    assert got["closed"] == [False, ""]
+    assert not got["errors"], got["errors"]
