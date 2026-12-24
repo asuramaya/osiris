@@ -5949,6 +5949,17 @@ async def open_or_annotate_persisting_alarm(
         "ON a.object_id=o.id WHERE o.canonical=$1 AND o.type='Thread' AND a.name='status' "
         "ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1", canon)
     if current_status == "resolved":
+        # said once per close: a note from this source after the thread's newest status row
+        # already tells the reader. Without this the audit wrote a new one every run, 156 on
+        # each of 12 resolved branch threads, 5,151 in all.
+        already = await actions.pool.fetchval(
+            "SELECT o.id FROM objects o WHERE o.canonical=$1 AND EXISTS ("
+            "SELECT 1 FROM assertions n WHERE n.object_id=o.id AND n.source_id=$2 "
+            "AND n.name LIKE 'note:%' "
+            "AND n.observed_at > (SELECT max(s.observed_at) FROM assertions s "
+            "  WHERE s.object_id=o.id AND s.name='status'))", canon, source)
+        if already is not None:
+            return str(already)
         tid = await annotate_thread(
             actions, canon,
             f"still present at {datetime.now(UTC).isoformat()}: this alarm's own "

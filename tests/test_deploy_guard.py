@@ -1928,6 +1928,35 @@ async def test_landing_audit_never_reopens_a_stale_branch_thread_a_human_resolve
     assert note is not None and "still present" in note
 
 
+async def test_landing_audit_says_so_once_on_a_resolved_thread_not_every_run(
+    actions: Actions, main_repo: Path,
+) -> None:
+    """Live: 5,151 "still present" notes, a fresh one on every resolved branch thread each
+    run (156 on each of 12 threads). A resolved thread whose branch is still stale is told
+    once; later runs add nothing until something changes the thread's status again."""
+    from src.orchestrator.capture import resolve_thread, thread_notes
+
+    _git(main_repo, "checkout", "-q", "-b", "wip-said-once")
+    _commit_dated(main_repo, "old, unclaimed", "2020-01-01T00:00:00")
+    _git(main_repo, "checkout", "-q", "main")
+
+    first = await landing_audit(actions, main_repo)
+    tid = first["obligations"][0]
+    await resolve_thread(actions, tid, because="acceptable, leaving as-is",
+                         source="agent:human-reviewer")
+    for _ in range(4):
+        again = await landing_audit(actions, main_repo)
+        assert again["obligations"] == [tid]  # the same thread id every run, told or not
+    notes = await thread_notes(actions.pool, uuid.UUID(tid))
+    assert len([n for n in notes if "still present" in n["note"]]) == 1
+
+    # a new close after a reopen is a new fact: it is told once more
+    await resolve_thread(actions, tid, because="again", source="agent:human-reviewer")
+    await landing_audit(actions, main_repo)
+    notes = await thread_notes(actions.pool, uuid.UUID(tid))
+    assert len([n for n in notes if "still present" in n["note"]]) == 2
+
+
 async def test_landing_audit_skips_a_branch_an_open_held_work_thread_already_claims(
     actions: Actions, main_repo: Path,
 ) -> None:
