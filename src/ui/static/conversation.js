@@ -712,7 +712,9 @@ async function talkRender(turn) {
   if (turn !== PANEL_TURN) return;
   crewTick();
   var addr = talkAddress();
-  if (addr.open && !ADDR.applied) { ADDR.applied = true; talkApplyAddress(addr); return; }
+  // the page was just drawn empty: nothing in it is open yet, whatever was open before (else going to the
+  // Map and back found "already open" and left the conversation blank)
+  if (addr.open && !ADDR.applied) { ADDR.applied = true; TALK.job = null; TALK.sub = null; TALK.project = null; talkApplyAddress(addr); return; }
   if (TALK.project) { talkOpenProject(TALK.project, CREW.who); return; }
   if (TALK.job && TALK.sub) { talkOpen(TALK.job, false, TALK.sub); return; }
   var job = TALK.job; if (!job) try { job = sessionStorage.getItem(TALK_KEY); } catch (e) { /* none kept */ }
