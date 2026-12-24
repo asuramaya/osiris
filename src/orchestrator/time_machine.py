@@ -318,11 +318,63 @@ def live_volumes(sh: Run = _default_run) -> set[str]:
 
 # --- the lifecycle -----------------------------------------------------------------------
 
-def _docker(sh: Run, cmd: list[str], timeout: float, what: str) -> str:
+_KILLED = {137, 143, -9, -15}     # codes of a process that was stopped, not one that failed
+
+
+class RestoreKilled(TimeMachineError):
+    """The restore was stopped (by its memory limit, the machine or something outside), not
+    refused by the database. Worth one more try, slower."""
+
+
+def _unsaid(sh: Run, rc: int, container: str | None) -> tuple[str, bool]:
+    """Why a command failed and printed nothing: ask docker what happened to the container.
+    Returns (sentence, killed). An empty reason is never shown."""
+    state = ""
+    if container:
+        try:
+            got = sh(["docker", "inspect", "-f",
+                      "{{.State.OOMKilled}}|{{.State.Status}}|{{.State.ExitCode}}|"
+                      "{{.State.Error}}", container], 30)
+            state = (got.stdout or "").strip() if got.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            state = ""
+    oom, _, rest = state.partition("|")
+    status, _, rest = rest.partition("|")
+    code, _, err = rest.partition("|")
+    if oom == "true":
+        return (f"The scratch database used more than its {SCRATCH_MEMORY.upper()} memory "
+                "limit and was stopped.", True)
+    if container and status and status != "running":
+        return (f"The scratch database was stopped from outside (it is {status}, exit code "
+                f"{code or '?'}{', ' + err if err else ''}).", True)
+    if rc in _KILLED:
+        return (f"The command was stopped (exit code {rc}) while the scratch database was "
+                "still running: something outside ended it.", True)
+    return (f"The command ended with exit code {rc} and printed nothing.", False)
+
+
+def _docker(sh: Run, cmd: list[str], timeout: float, what: str, *,
+            container: str | None = None) -> str:
     out = sh(cmd, timeout)
     if out.returncode != 0:
-        raise TimeMachineError(f"{what} failed: {(out.stderr or out.stdout or '').strip()[:400]}")
+        said = (out.stderr or out.stdout or "").strip()[:400]
+        if said:
+            raise (RestoreKilled if out.returncode in _KILLED else TimeMachineError)(
+                f"{what} failed: {said}")
+        why, killed = _unsaid(sh, out.returncode, container)
+        raise (RestoreKilled if killed else TimeMachineError)(f"{what} failed: {why}")
     return out.stdout or ""
+
+
+def _restore_jobs(load: float | None = None, cpus: int | None = None) -> int:
+    """How many restore workers to run: all it can on a quiet machine, fewer on a busy one, so
+    the scratch database stays inside its memory and does not fight everything else."""
+    try:
+        busy = (load if load is not None else os.getloadavg()[0]) / max(1, cpus or os.cpu_count()
+                                                                       or 1)
+    except OSError:
+        return 2
+    return 4 if busy < 0.5 else 2 if busy < 1.5 else 1
 
 
 def _runner_pid_path(record_path: Path | None = None) -> Path:
@@ -442,8 +494,32 @@ def _labelled(sh: Run, kind: str) -> list[str]:
 
 def _materialize_dump(moment: Moment, rec: Throwaway, phase: Callable[[str], None], *,
                       sh: Run, now: Callable[[], float],
-                      sleep: Callable[[float], None]) -> None:
-    """A vault dump into a fresh scratch database: start it, pg_restore, add the reader."""
+                      sleep: Callable[[float], None],
+                      progress: Callable[[str], None] | None = None) -> None:
+    """A vault dump into a fresh scratch database: start it, pg_restore, add the reader. On a
+    busy machine the restore runs fewer workers; if it is stopped anyway, everything it made is
+    removed and it runs once more with one worker."""
+    jobs = _restore_jobs()
+    try:
+        _restore_once(moment, rec, phase, sh=sh, now=now, sleep=sleep, jobs=jobs)
+    except RestoreKilled:
+        if jobs == 1:
+            raise
+        if progress:
+            progress("The restore was stopped on a busy machine; trying again, slower.")
+        _docker_quiet(sh, ["docker", "rm", "-f", "-v", rec.container])
+        _docker_quiet(sh, ["docker", "volume", "rm", "-f", rec.volume])
+        _restore_once(moment, rec, phase, sh=sh, now=now, sleep=sleep, jobs=1)
+
+
+def _docker_quiet(sh: Run, cmd: list[str]) -> None:
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        sh(cmd, 60)
+
+
+def _restore_once(moment: Moment, rec: Throwaway, phase: Callable[[str], None], *,
+                  sh: Run, now: Callable[[], float], sleep: Callable[[float], None],
+                  jobs: int) -> None:
     image = image_name(sh)
     _docker(sh, ["docker", "volume", "create", "--label", f"{LABEL}=1", rec.volume], 60,
             "creating the scratch volume")
@@ -468,8 +544,8 @@ def _materialize_dump(moment: Moment, rec: Throwaway, phase: Callable[[str], Non
 
     phase("restoring")
     _docker(sh, ["docker", "exec", rec.container, "pg_restore", "-U", "osiris", "-d", "osiris",
-                 "--no-owner", "-j", "4", "/tm/restore.dump"], RESTORE_TIMEOUT_SECS,
-            "restoring the dump")
+                 "--no-owner", "-j", str(jobs), "/tm/restore.dump"], RESTORE_TIMEOUT_SECS,
+            "restoring the dump", container=rec.container)
     finish_scratch(sh, rec)
 
 
@@ -583,11 +659,11 @@ def start(
             phase("pulling")
             fetched = (pull or restic.pull)(moment, scratch)
             local = Moment(**{**asdict(moment), "path": str(fetched)})
-            _materialize_dump(local, rec, phase, sh=sh, now=now, sleep=sleep)
+            _materialize_dump(local, rec, phase, sh=sh, now=now, sleep=sleep, progress=progress)
             restic.remove_scratch(scratch)          # the dump is in the database now
             rec.scratch = ""
         else:
-            _materialize_dump(moment, rec, phase, sh=sh, now=now, sleep=sleep)
+            _materialize_dump(moment, rec, phase, sh=sh, now=now, sleep=sleep, progress=progress)
         phase("ready")
         return rec
     except BaseException as exc:

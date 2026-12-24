@@ -132,3 +132,31 @@ process.stdout.write(JSON.stringify({ini,same,
     assert out["same"] == {"Sera": "S"}  # one agent twice is still one agent
     assert out["above"] == ["c", "a", "b"] and out["end"] == ["a", "b", "x"]
     assert out["moved"] == ["b", "a", "c"]
+
+
+def test_the_list_is_drawn_again_when_the_roles_arrive_even_before_the_surface_is_named() -> None:
+    # opened straight on Global (?open=global) the surface name is not set when the first read
+    # returns: the tick must still redraw the list, or the role marks and order come late
+    crew = (_STATIC / "crew.js").read_text()
+    tick = crew[crew.index("async function crewTick()"):crew.index("async function crewWork(")]
+    assert "talkOpenNow() || document.getElementById('talk-list')" in tick
+
+
+def test_a_finished_agent_whose_session_still_runs_stands_in_the_list_dimmed() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not available")
+    script = """
+const c=require('./crew.js'); c.LIST.loaded=true;
+const mk=(id,name,state,open)=>({id,name,project:'p',state,open,at:'2026-12-24T01:00Z',line:'x'});
+const S=[mk('a','Ada','finished',true),
+ mk('b','Bo','finished',false),
+ mk('c','Cy','working',true)];
+const html=c.crewTreeHtml(S,[],{live:null,counts:{},said:{},busy:{},roles:{},needs:{}},{});
+process.stdout.write(JSON.stringify({ada:html.includes('data-key="ada" data-state="finished"'),
+  bo:html.includes('data-key="bo"'),cy:html.includes('data-key="cy"'),
+  words:html.includes('finished, still open')}));
+"""
+    out = json.loads(subprocess.run([node, "-e", script], cwd=_STATIC, capture_output=True,
+                                    text=True, timeout=30, check=True).stdout)
+    assert out == {"ada": True, "bo": False, "cy": True, "words": True}

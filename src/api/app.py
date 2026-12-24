@@ -3018,7 +3018,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
-        return await read_needs(p)
+        # the same answer the bar at the bottom (/global) keeps ready: one reading for the list, the
+        # bar and the details, instead of one each every few seconds (see warm_cache.py)
+        return await request.app.state.warm.get(  # type: ignore[no-any-return]
+            "needs", lambda: read_needs(p))
 
     @app.get("/needs/item", response_model=None)
     async def needs_item_route(
