@@ -18,13 +18,10 @@ let SYNCING = false, CONSOLE_REV = 0, SHOW_AGENTS = false, SCOPE_FILTER = '';
 let TRUE_COUNTS = null; // uncapped per-type census from /objects/counts, null until loaded
 let OBJECTS_LIMIT = 1500, OBJECTS_HAS_MORE = false, OBJECTS_LOADING_MORE = false;
 
-// A message in the footer fades after a few seconds; with nothing to say the footer is hidden.
-var STATUS_TIMER = null;
+// A short message is said in the status bar (chin.js) for a few seconds.
 function setStatus(s) {
-  $("status").textContent = s;
-  $("statusbar").hidden = !s;
-  clearTimeout(STATUS_TIMER);
-  if (s) STATUS_TIMER = setTimeout(function() { $("status").textContent = ''; $("statusbar").hidden = true; }, 9000);
+  // a short message: said above the status bar for a few seconds (chin.js)
+  if (typeof chinSay === 'function') chinSay(s || '');
 }
 function showBoard() { $("stage").classList.remove("panel"); }
 // Every surface that is not the graph shares one panel. A slow answer checks this turn before

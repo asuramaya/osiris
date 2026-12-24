@@ -174,11 +174,14 @@
     <div class="grip r" data-grip="r" title="drag to resize · double-click to reset"></div>
     <aside id="right" class="rail"><div class="insp-empty" id="insp">Click anything on the map to see what it is.</div></aside>
   </div>
-  <footer id="statusbar" hidden>
-  <span class="status-label" id="status"></span>
-</footer>
+  <footer id="chin" class="chin" aria-label="Status">
+    <div id="chin-say" class="chin-say" role="status" aria-live="polite"></div>
+    <div id="chin-bar" class="chin-bar"></div>
+  </footer>
 </div>
 <div id="peek" class="peek-overlay"></div>
+<div id="chin-scrim" class="chin-scrim" hidden></div>
+<div id="chin-sheet" class="chin-sheet" role="dialog" aria-modal="true" aria-labelledby="chin-sheet-title" hidden></div>
 <script src="/ui/osiris.js"></script>
 <script src="/ui/console.js"></script>
 <script src="/ui/athome.js"></script>
@@ -189,6 +192,7 @@
 <script src="/ui/messages.js"></script>
 <script src="/ui/settings.js"></script>
 <script src="/ui/home.js"></script>
+<script src="/ui/chin.js"></script>
 <script src="/ui/work.js"></script>
 <script src="/ui/timemachine.js"></script>
 <script type="module">

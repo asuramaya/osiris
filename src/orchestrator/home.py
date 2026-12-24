@@ -354,10 +354,11 @@ async def read_home(
         except HarnessListUnreadable:
             return None
 
+    agents_read = asyncio.ensure_future(_agent_objects(pool))
     listed, jobs, (projects, lines), desk, failed, done = await asyncio.gather(
         listing(), asyncio.to_thread(read_jobs, jobs_root), _mounted_jobs(pool),
         read_desk(pool), failures(), happened(pool, since))
-    agents = await _agent_objects(pool)
+    agents = await agents_read
     rows = sessions(listed, jobs, projects, now, agents)
     items, older = needs_you(rows, desk, failed, now)
     items += await seatless(pool, rows, now)

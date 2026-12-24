@@ -64,12 +64,6 @@ async function crewSure(job) {
   talkPaintFrame();
   if (out.ok) { try { await homeLoad(); } catch (e) { /* the next poll shows it */ } talkFromHome(); }
 }
-function crewUsageHtml(u) {
-  if (!u) return '';
-  var one = function(words, n) { return n == null ? '' : '<span>' + words + ' <span class="crew-pct ' + crewLevel(n) + '">' + n + '%</span></span>'; };
-  return '<div class="crew-usage" title="How much of your Claude plan is used, for all agents together"><span>Plan used</span>' + one('5 hours', u.five_hour) + one('7 days', u.seven_day) + '</div>';
-}
-
 // ── Tree ────────────────────────────────────────────────────────────────────
 // at: what is open now, {job, sub, project}.
 function crewChildHtml(job, c, at) {
@@ -118,7 +112,7 @@ function crewTreeHtml(sessions, seats, ui, at) {
     return '<section class="crew-project"><button type="button" class="crew-name" data-crew="project" data-id="' + homeText(p) + '"' + (at.project === p ? ' aria-current="true"' : '') + '><span>' + homeText(p) + '</span>' +
       (n ? '<span class="talk-when">' + n + ' open</span>' : '') + '</button>' + by[p].live.map(function(s) { return crewAgentHtml(s, ui.live, at); }).join('') + crewOffHtml(by[p].off, p, ui) + '</section>';
   };
-  return crewUsageHtml(ui.live && ui.live.usage) +
+  return '<button type="button" class="crew-name crew-everywhere" data-crew="project" data-id="*"' + (at.project === '*' ? ' aria-current="true"' : '') + '><span>Needs you, every project</span></button>' +
     '<div class="crew-new"><button type="button" class="home-act" data-newform-open="agent">New agent</button>' +
     '<button type="button" class="home-act" data-newform-open="project">New project</button></div>' +
     (busy.map(one).join('') || '<p class="home-quiet">No agent is running.</p>') +
@@ -178,6 +172,7 @@ async function crewTick() {
   if (talkOpenNow()) talkPaintFrame();
 }
 async function crewWork(project) {
+  if (!CREW.who) { talkPaint(); return; } // a project's work is the Work list itself (work.js), drawn in the page
   try { var got = await crewGet('/work?limit=200&' + (CREW.who ? 'who=' : 'project=') + encodeURIComponent(project)); if (TALK.project === project) CREW.work = got; }
   catch (e) { if (TALK.project === project) CREW.work = { error: e.message }; }
   if (TALK.project === project) talkPaint();
