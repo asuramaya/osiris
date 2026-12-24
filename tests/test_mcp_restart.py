@@ -195,3 +195,14 @@ async def test_a_held_port_with_nobody_behind_it_is_not_taken_for_a_running_serv
     server = await asyncio.start_server(hello, "127.0.0.1", 0)
     async with server:
         assert await _http_answer_probe("127.0.0.1", server.sockets[0].getsockname()[1])()
+
+
+def test_the_deploy_guard_runs_alongside_serving_not_before_it() -> None:
+    """The guard is 'a loud alarm, never a refusal', yet it ran before the server listened and held
+    every client in the queue for its three database checks. It now starts as a task next to
+    serve_http (its pools open and close inside the task)."""
+    text = (ROOT / "src" / "mcp_server.py").read_text()
+    main = text[text.index("def main() -> None:"):]
+    assert "asyncio.run(_boot_check())" not in main
+    assert "guard = asyncio.create_task(_boot_check())" in main
+    assert main.index("guard = asyncio.create_task") < main.index("await serve_http(")
