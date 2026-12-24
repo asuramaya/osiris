@@ -75,19 +75,26 @@ function detHappenedRows(since, scope) {
 function detRowsFor(st, ctx) {
   var f = st.filter, sc = st.scope || { kind: 'global' };
   var rows = f === 'needs' ? detNeedsRows(st.data.needs, sc, st.filed) : f === 'work' ? detWorkRows(st.data.work) : f === 'mail' ? detMailRows(st.data.mail, sc)
+    : f === 'lineage' ? (typeof lineageRows === 'function' ? lineageRows(st.data.lineage) : [])
     : f === 'helpers' ? detChildRows(ctx.live, ctx.sessions, sc, 'helper') : f === 'commands' ? detChildRows(ctx.live, ctx.sessions, sc, 'shell') : detHappenedRows(st.data.since, sc);
   if (f === 'work' && st.pile) rows = rows.filter(function(r) { return r.pile === st.pile; });
   var q = st.q.trim().toLowerCase();
   if (q) rows = rows.filter(function(r) { return [r.title, r.who, r.project].join(' ').toLowerCase().indexOf(q) >= 0; });
+  if (f === 'lineage') return rows;
   var by = function(a, b) { return String(a.at || '') < String(b.at || '') ? -1 : 1; };
   if (st.sort === 'new') rows.sort(function(a, b) { return -by(a, b); });
   else if (st.sort === 'title') rows.sort(function(a, b) { return a.title < b.title ? -1 : 1; });
   else rows.sort(function(a, b) { return (f === 'needs' ? a.rank - b.rank : 0) || by(a, b); });
   return rows;
 }
+// the filters of this scope: Lineage stands beside the others in the agent scope only
+function detFiltersOf(scope) {
+  var extra = typeof lineageFilterFor === 'function' ? lineageFilterFor(scope) : null;
+  return extra ? DET_FILTERS.concat([extra]) : DET_FILTERS;
+}
 function detCounts(st, ctx) {
   var sc = st.scope || { kind: 'global' }, own = function(f) { return detRowsFor(Object.assign({}, st, { filter: f, pile: '', q: '', filed: false }), ctx).length; };
-  var out = {}; DET_FILTERS.forEach(function(f) { out[f[0]] = own(f[0]); });
+  var out = {}; detFiltersOf(sc).forEach(function(f) { out[f[0]] = own(f[0]); });
   return out;
 }
 
@@ -106,7 +113,7 @@ function detRowHtml(r, st, now) {
     '<span class="det-ago">' + homeText(detAgo(r.at, now)) + '</span></button></li>';
 }
 function detFiltersHtml(st, counts) {
-  return '<div class="det-filters" role="tablist" aria-label="What to list">' + DET_FILTERS.map(function(f) {
+  return '<div class="det-filters" role="tablist" aria-label="What to list">' + detFiltersOf(st.scope).map(function(f) {
     var on = st.filter === f[0];
     return '<button type="button" role="tab" class="det-filter' + (on ? ' on' : '') + '" aria-selected="' + on + '" data-det-filter="' + f[0] + '">' + f[1] + ' <span class="det-n">' + (counts[f[0]] == null ? '' : counts[f[0]]) + '</span></button>';
   }).join('') + '</div>' +
@@ -141,6 +148,7 @@ function detActsHtml(r, st) {
   return out.join(' ');
 }
 function detLowerHtml(r, st) {
+  if (r && r.kind === 'lineage' && typeof lineageLower === 'function') return lineageLower(r, st.data.lineage, Date.now());
   if (!r) return '<p class="home-quiet">Pick one to read all of it.</p>';
   if (r.kind === 'helper' || r.kind === 'command') {
     var o = st.text[r.key]; return '<h3 class="det-h">' + homeText(r.title) + '</h3>' + (o == null ? '<p class="home-quiet" role="status">Loading…</p>' : o.error ? '<p class="home-result bad" role="alert">' + homeText(o.error) + '</p>' : '<pre class="det-out" tabindex="0">' + homeText(o.text || 'Nothing printed yet.') + '</pre>');
@@ -163,11 +171,11 @@ function detHtml(st, ctx, now) {
   var counts = detCounts(st, ctx), rows = detRowsFor(st, ctx), total = rows.length;
   var page = Math.min(st.page, Math.max(0, Math.ceil(total / st.size) - 1)), shown = rows.slice(page * st.size, (page + 1) * st.size);
   var cur = rows.find(function(r) { return r.key === st.sel; });
-  var empty = st.error ? '<p class="home-result bad" role="alert">' + homeText(st.error) + ' <button type="button" class="home-act" data-det-retry>Try again</button></p>' :
+  var empty = st.error ? '<p class="home-quiet" role="status">' + homeText(st.error) + ' <button type="button" class="home-act" data-det-retry>Try now</button></p>' :
     !st.loaded ? '<p class="home-quiet" role="status">Loading…</p>' : !shown.length ? '<p class="home-quiet">' + (st.q ? 'Nothing here has those words.' : st.filter === 'needs' ? 'Nothing needs you here.' : 'Nothing here.') + '</p>' : '';
   return '<div class="det">' + detFiltersHtml(st, counts) + detBarHtml(st) + detTickBarHtml(st) +
     '<ul class="det-list" role="listbox" aria-label="List" tabindex="0">' + shown.map(function(r) { return detRowHtml(r, st, now); }).join('') + '</ul>' + empty +
-    detPageHtml(total, Object.assign({}, st, { page: page })) + '<div class="det-lower" aria-live="off">' + detLowerHtml(cur, st) + '</div></div>';
+    detPageHtml(total, Object.assign({}, st, { page: page })) + (st.filter === 'lineage' && typeof lineageFoot === 'function' ? lineageFoot(st.data.lineage) : '') + '<div class="det-lower" aria-live="off">' + detLowerHtml(cur, st) + '</div></div>';
 }
 
 // ── Reading ─────────────────────────────────────────────────────────────────
@@ -186,9 +194,35 @@ async function detLoad() {
       detGet('/needs/since' + (DET.since ? '?since=' + encodeURIComponent(DET.since) : ''))]);
     if (turn !== DET.turn) return;
     DET.data = { needs: got[0].items, work: got[1], mail: got[2], since: got[3] }; DET.error = ''; DET.loaded = true;
+    DET.data.lineage = await detLineage(sc);
     if (DET.want) { var w = DET.want; DET.want = null; if (w.f) DET.filter = w.f; if (w.i) { DET.sel = w.i; detPaint(); detOpenRow(w.i); return; } }
-  } catch (e) { if (turn !== DET.turn) return; DET.error = (e && e.message) || 'It could not be read.'; DET.loaded = true; }
+    DET.tries = 0; clearTimeout(DET.retryTimer);
+  } catch (e) {
+    if (turn !== DET.turn) return;
+    // it tries again by itself, with a growing pause, and says so in one quiet line
+    var wait = Math.min(60, 2 * Math.pow(2, DET.tries || 0)); DET.tries = (DET.tries || 0) + 1;
+    DET.error = ((e && e.message) || 'It could not be read.').replace(/Failed to fetch/i, 'The console did not answer') + ' Trying again in ' + wait + ' s.'; DET.loaded = true;
+    clearTimeout(DET.retryTimer); DET.retryTimer = setTimeout(function() { if (DET.scope) detLoad(); }, wait * 1000);
+  }
   detPaint();
+}
+// The generations of the agent's seat (agent scope only), newest first, twenty to a page.
+function detSeatOf(sc) {
+  var mine = typeof CREW !== 'undefined' && CREW.live && CREW.live.sessions && CREW.live.sessions[sc.id];
+  return mine && mine.generation && mine.generation.seat || null;
+}
+async function detLineage(sc) {
+  if (sc.kind !== 'agent' || typeof lineagePath !== 'function') return null;
+  var ref = detSeatOf(sc); if (!ref) return null;
+  try { var got = await detGet(lineagePath(ref)); got.ref = ref; return got; } catch (e) { return null; }
+}
+async function detLineageMore(before) {
+  var read = DET.data.lineage; if (!read || DET.busy) return;
+  try {
+    var more = await detGet(lineagePath(read.ref, before));
+    read.rows = read.rows.concat(more.rows || []); read.more = more.more; read.next_before = more.next_before; read.earlier = more.earlier || read.earlier;
+  } catch (e) { DET.said = { ok: false, text: ((e && e.message) || 'It could not be read.') }; }
+  detPaint(true);
 }
 // The open row's whole text; a helper's or command's output.
 async function detOpenRow(key) {
@@ -196,6 +230,7 @@ async function detOpenRow(key) {
   if (typeof talkAddressPush === 'function') talkAddressPush();
   var r = detCurrent(); if (!r) return;
   var turn = DET.turn;
+  if (r.kind === 'lineage') return;
   try {
     if (r.kind === 'needs') DET.text[key] = { text: (await detGet('/needs/item?source=' + encodeURIComponent(r.raw.source) + '&id=' + encodeURIComponent(r.raw.id))).text || r.raw.text || r.title };
     else if (r.kind === 'work') DET.text[key] = { text: (await detGet('/needs/item?source=thread&id=' + encodeURIComponent(r.raw.id))).text || r.title };
@@ -280,6 +315,7 @@ function detScope(kind, id, name) {
   });
 }
 function detClick(e) {
+  var more = e.target.closest && e.target.closest('#det-host [data-lineage-more]'); if (more) { detLineageMore(more.dataset.lineageMore); return; }
   var t = e.target.closest && e.target.closest('#det-host [data-det-open], #det-host [data-det-filter], #det-host [data-det-pile], #det-host [data-det-sort], #det-host [data-det-page], #det-host [data-det-act], #det-host [data-det-bulk], #det-host [data-det-retry], #det-host [data-det-undo], #det-host [data-det-copy]');
   if (!t) return;
   var d = t.dataset;
