@@ -8004,3 +8004,42 @@ def test_a_missing_office_names_one_cli_command_for_each_shape() -> None:
     assert "Fix it with: osiris establish-seat-dir Wardenx" in text and "MCP" not in text
     elsewhere = cli._missing_office_text("resume", "Wardenx", "/srv/elsewhere/wardenx")
     assert "osiris rebind-seat Wardenx <the real directory>" in elsewhere
+
+
+async def test_real_install_user_units_installs_a_socket_unit_beside_its_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The memory server's socket (deploy/user/osiris-mcp.socket) is installed with its service,
+    is not one of the units a deploy restarts, and a socket with no ListenStream= is refused."""
+    from src.cli import deploy_unit_names, unit_install_drift, user_socket_sources
+
+    fake_home = tmp_path / "home"
+    repo_root = tmp_path / "repo"
+    src_dir = repo_root / "deploy" / "user"
+    src_dir.mkdir(parents=True)
+    (src_dir / "osiris-mcp.service").write_text(_real_shaped_unit(repo_root))
+    sock = ("[Unit]\nDescription=a socket\n[Socket]\nListenStream=127.0.0.1:8790\n"
+            "[Install]\nWantedBy=sockets.target\n")
+    (src_dir / "osiris-mcp.socket").write_text(sock)
+    monkeypatch.setattr(Path, "home", lambda: fake_home)
+
+    async def _fake_exec(*args: str, **kwargs: Any) -> Any:
+        class _Proc:
+            returncode = 0 if args and args[0] == "systemctl" else 1
+
+            async def communicate(self) -> tuple[bytes, bytes]:
+                return b"", b""
+
+        return _Proc()
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", _fake_exec)
+    notes = await _real_install_user_units(repo_root)
+    installed = fake_home / ".config" / "systemd" / "user" / "osiris-mcp.socket"
+    assert installed.read_text() == sock
+    assert any("installed (new) osiris-mcp.socket" in n for n in notes)
+    assert [p.name for p in user_socket_sources(repo_root)] == ["osiris-mcp.socket"]
+    assert deploy_unit_names(repo_root) == ["osiris-mcp"]            # the socket is not restarted
+    assert unit_install_drift(repo_root)["osiris-mcp.socket"] == "ok"
+    (src_dir / "osiris-mcp.socket").write_text("[Unit]\nDescription=x\n[Socket]\n")
+    refused = await _real_install_user_units(repo_root)
+    assert any("REFUSED osiris-mcp.socket" in n for n in refused)

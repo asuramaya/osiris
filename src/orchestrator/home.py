@@ -100,6 +100,7 @@ _SECRETISH = re.compile(r"[=?@:]|^\$|^['\"]")
 _FILEISH = re.compile(r"[/\\]|\.[A-Za-z0-9]{1,6}(?:\W|$)")
 
 
+GENERIC_STEPS = frozenset({"Running a script", "Running a command"})
 _LOOP_OPENERS = {"for", "case", "function", "select"}     # a whole segment that names nothing
 _LOOP_WORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "(", ")"}
 _LOOP_ENDS = {"done", "fi", "esac"}
@@ -229,6 +230,17 @@ def sessions(
     return sorted(out, key=lambda s: (_ORDER[s["state"]], s["project"], s["name"]))
 
 
+_RECONNECT = re.compile(r"/mcp\b", re.IGNORECASE)
+
+
+def is_reconnect_advice(text: Any) -> bool:
+    """A session whose only wait is the advice to reconnect its memory tools ('/mcp reconnect
+    osiris'): after a restart of the memory server its tools are gone and it says so. That is not
+    a question for the operator (no answer helps it), so it never counts as 'needs you'."""
+    t = str(text or "")
+    return bool(_RECONNECT.search(t)) and "reconnect" in t.lower() and len(t) <= 400
+
+
 def needs_you(
     session_rows: list[dict[str, Any]], desk: dict[str, Any], failed: list[dict[str, str]],
     now: datetime,
@@ -237,6 +249,8 @@ def needs_you(
     A stopped session, a live request, or a failure; never a notice, an idea or a backlog item."""
     items: list[dict[str, Any]] = []
     for s in session_rows:
+        if is_reconnect_advice(s.get("line") or s.get("needs")):
+            continue        # no answer helps it: a quiet mark at the agent, not a question
         if s["state"] == "waiting" or (s["state"] == "stopped" and s["needs"]):
             items.append({"kind": "session", "label": "Waiting" if s["state"] == "waiting"
                           else "Stopped", "title": f"{s['name']} needs your input"

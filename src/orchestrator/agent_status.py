@@ -97,6 +97,9 @@ def children(
             "id": str(item["id"]), "kind": kind, "running": live,
             "started": _at(item.get("startedAt")),
             "name": home._step_of(label) if kind == "shell" else home._short(label, 90),
+            # a command nothing could name ("Running a script"): says nothing, so an overview may
+            # leave it out (it still counts as running)
+            "generic": kind == "shell" and home._step_of(label) in home.GENERIC_STEPS,
             "command": label[:400] if kind == "shell" else None}
     folder = _helpers_dir(state, projects)
     ended: list[tuple[float, dict[str, Any]]] = []

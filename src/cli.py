@@ -3374,6 +3374,14 @@ def user_unit_sources(repo_root: Path) -> list[Path]:
     return sorted(d.glob("*.service"))
 
 
+def user_socket_sources(repo_root: Path) -> list[Path]:
+    """The socket units beside the services (deploy/user/*.socket): installed with them, never
+    restarted by a deploy (a socket that stays open across a restart is the point of it), and not
+    in `deploy_unit_names`."""
+    d = repo_root / "deploy" / "user"
+    return sorted(d.glob("*.socket")) if d.is_dir() else []
+
+
 def deploy_unit_names(repo_root: Path) -> list[str]:
     """The units `osiris deploy` restarts: DERIVED from `user_unit_sources` (deploy/
     user/*.service), NEVER hand-listed. A unit that owns `deploy/user/<name>.service` and
@@ -3486,20 +3494,22 @@ async def _real_install_user_units(repo_root: Path) -> list[str]:
         return ["unit files: no deploy/user/ found, nothing to install"]
     rendered = await _rendered_user_unit_contents(repo_root)
     contents = {src.name: rendered.get(src.name, src.read_text()) for src in sources}
+    sockets = user_socket_sources(repo_root)
     placeholder_notes = [
         f"unit: REFUSED {name}: {reason}"
         for name, text in contents.items()
         if (reason := _placeholder_unit_reason(text, repo_root)) is not None
-    ]
+    ] + [f"unit: REFUSED {s.name}: no ListenStream= line" for s in sockets
+         if "ListenStream=" not in s.read_text() or "Description=" not in s.read_text()]
     if placeholder_notes:
         return placeholder_notes
     target_dir = Path.home() / ".config" / "systemd" / "user"
     target_dir.mkdir(parents=True, exist_ok=True)
     notes: list[str] = []
     changed: list[str] = []
-    for src in sources:
+    for src in [*sources, *sockets]:
         dest = target_dir / src.name
-        new_content = contents[src.name]
+        new_content = contents.get(src.name) or src.read_text()
         old_content = dest.read_text() if dest.exists() else None
         if old_content == new_content:
             continue
@@ -3532,7 +3542,7 @@ def unit_install_drift(repo_root: Path) -> dict[str, str]:
     only writer."""
     target_dir = Path.home() / ".config" / "systemd" / "user"
     out: dict[str, str] = {}
-    for src in user_unit_sources(repo_root):
+    for src in [*user_unit_sources(repo_root), *user_socket_sources(repo_root)]:
         dest = target_dir / src.name
         if not dest.exists():
             out[src.name] = "missing"
