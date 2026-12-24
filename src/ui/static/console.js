@@ -1887,7 +1887,10 @@ function ensureCompositions() { return COMP_DATA || (COMP_DATA = loadComposition
 function ensureMapData() {
   return MAP_DATA || (MAP_DATA = Promise.all([Osiris.loadSchema(), loadProjects(), loadObjectSet(), ensureCompositions()]));
 }
-if (!ACTIVE_SURFACE) switchSurface(firstSurface()); // Agents is already up, see home.js
-loadPanes(); wireGrips(); watchConsole();
-homeStart();
-Osiris.loadSchema().catch(function() { /* asked again when the map opens */ }); // the type words, in the background
+// Called by index.html after the last page script: the agents page lives in files read after this one.
+function osirisBoot() {
+  if (!ACTIVE_SURFACE) switchSurface(firstSurface()); // Agents is already up, see home.js
+  loadPanes(); wireGrips(); watchConsole();
+  homeStart();
+  Osiris.loadSchema().catch(function() { /* asked again when the map opens */ }); // the type words, in the background
+}

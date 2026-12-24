@@ -3175,6 +3175,8 @@ button.dg-name:hover { color: var(--text-strong); }
 .talk-imgs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
 /* with the details closed the chat is a reading column, never wider than about 72 characters */
 .talk-main.det-shut .talk-body > * { max-width: 72ch; margin-left: auto; margin-right: auto; }
+/* the writing box stands under the text it answers, on the same edges */
+.talk-main.det-shut .talk-form { width: 100%; max-width: 72ch; margin-left: auto; margin-right: auto; }
 
 /* Global's own line: the name, the three quiet buttons (24 px, no border), then its number */
 .crew-ghead { display: flex; align-items: center; gap: 2px; }
