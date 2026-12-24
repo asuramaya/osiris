@@ -292,9 +292,22 @@ def quiet_wait(text: Any, at: datetime | None, now: datetime) -> dict[str, Any] 
             "words": f"Paused by the usage limit until {clock}. It goes on after that."}
 
 
+async def retired_senders(pool: asyncpg.Pool, senders: list[str]) -> set[str]:
+    """Which of these agents sat only on seats that are retired. A request from one of them asks
+    nobody any more: nobody can act on the answer. It stays in Mail as it is, not Needs you."""
+    if not senders:
+        return set()
+    rows = await pool.fetch(
+        "SELECT f.canonical AS agent FROM links l JOIN objects f ON f.id=l.from_id "
+        "JOIN objects s ON s.id=l.to_id WHERE l.type='holds' AND s.type='Seat' "
+        "AND f.canonical = ANY($1::text[]) GROUP BY f.canonical "
+        "HAVING bool_and(s.status='retired')", list(dict.fromkeys(senders)))
+    return {str(r["agent"]) for r in rows}
+
+
 def needs_you(
     session_rows: list[dict[str, Any]], desk: dict[str, Any], failed: list[dict[str, str]],
-    now: datetime,
+    now: datetime, retired: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[list[dict[str, Any]], int]:
     """What only the operator can move, and how many older requests are left in the mailbox.
     A stopped session, a live request, or a failure; never a notice, an idea or a backlog item."""
@@ -316,6 +329,8 @@ def needs_you(
             sender = str(card["from"])
             if not sender.startswith("agent:") and sender != "cron:at_home":
                 continue
+            if sender in retired:
+                continue        # its seat is retired: nobody is left to act on the answer
             at = _when(card["when"])
             if at is None or now - at > REQUEST_FOR:
                 older += 1
@@ -491,7 +506,9 @@ async def read_home_core(
         read_desk(pool), failures())
     agents = await agents_read
     rows = sessions(listed, jobs, projects, now, agents)
-    items, older = needs_you(rows, desk, failed, now)
+    senders = [str(c["from"]) for band in ("needs_decision", "needs_hands")
+               for c in desk.get(band, []) if str(c["from"]).startswith("agent:")]
+    items, older = needs_you(rows, desk, failed, now, await retired_senders(pool, senders))
     items += await seatless(pool, rows, now)
     # a request is answered where it was asked: point it at the session of the agent behind it
     for item in items:
