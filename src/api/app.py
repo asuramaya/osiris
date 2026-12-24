@@ -838,11 +838,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     @app.get("/graph/stream/deltas")
     async def graph_stream_deltas(
-        request: Request, since: int | None = Query(None),
-    ) -> StreamingResponse:
+        request: Request, since: int | None = Query(None), v: int = 1,
+    ) -> Response:
         """SSE: pushes graph deltas (moved/added/retired, keyed by object id, see the
         module docstring for why not array index) since the last poll, over the SAME
-        poll-and-diff loop /cases/{id}/stream and /console/stream already use.
+        poll-and-diff loop /cases/{id}/stream already uses.
 
         THE DELTA CURSOR FIX: a fresh connection NEVER starts from cursor 0 any more.
         That scanned the whole outbox (5.3M+ rows and growing) on every page load,
@@ -861,6 +861,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             resolve_deltas_start_cursor,
         )
 
+        # A page loaded before livestream.js existed holds this stream even when nobody looks at the
+        # map; a few such tabs use up the browser's connections. 204 ends an EventSource for good.
+        if v < 2:
+            return Response(status_code=204)
         cursor = await resolve_deltas_start_cursor(
             request.app.state.pool, since=since,
             last_event_id=request.headers.get("last-event-id"))
@@ -3135,23 +3139,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await set_console(p, by=body.by, **fields)
 
     @app.get("/console/stream")
-    async def console_stream(request: Request) -> StreamingResponse:
-        """SSE: push the shared cursor whenever its `rev` changes (same poll-and-diff loop
-        as the case stream). The browser applies remote moves; its own it suppresses by rev."""
-        async def gen() -> AsyncIterator[str]:
-            last = ""
-            while (not request.app.state.shutting_down.is_set()
-                  and not await request.is_disconnected()):
-                state = await get_console(request.app.state.pool)
-                payload = _json.dumps(state)
-                if payload != last:
-                    yield f"data: {payload}\n\n"
-                    last = payload
-                else:
-                    yield ": keep-alive\n\n"
-                await asyncio.sleep(1.0)
-
-        return StreamingResponse(gen(), media_type="text/event-stream")
+    async def console_stream() -> Response:
+        """Nothing more: the page reads /console every few seconds instead. Kept for tabs that were
+        opened before that change: 204 tells their EventSource to stop for good, so they no longer
+        take one of the browser's six connections each."""
+        return Response(status_code=204)
 
     @app.post("/subscriptions")
     async def create_subscription_route(
