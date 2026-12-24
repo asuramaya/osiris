@@ -33,6 +33,16 @@ def compute_build(ui_dir: Path) -> str:
     return digest.hexdigest()[:12]
 
 
+_ASSET = re.compile(r'((?:src|href)=")(/ui/[^"?#]+\.(?:js|css))(")')
+
+
+def version_assets(html: str, version: str) -> str:
+    """Each script and stylesheet of the page gets `?v=<build>`: a file that changes is a new
+    address, so an unchanged one can be kept by the browser for good (no request next visit)."""
+    safe = re.sub(r"[^0-9a-z]", "", version)
+    return _ASSET.sub(lambda m: f"{m[1]}{m[2]}?v={safe}{m[3]}", html) if safe else html
+
+
 def render_index(ui_dir: Path, build: str) -> str | None:
     """index.html with the build where its meta tag says @BUILD@, or None when the file cannot
     be read. The build is made safe (letters and digits only) before it goes in."""

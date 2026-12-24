@@ -30,7 +30,7 @@
 
 import * as THREE from "./vendor/three.module.js";
 import { createConnections } from "./connections.js";
-import { hubCaption } from "./spacewords.js";
+import { captionY, hubCaption } from "./spacewords.js";
 
 // colour-code an edge by its relationship type: a stable hash-to-hue, since no link-type
 // palette exists server-side yet (only /schema's own object_types carry colours). Falls back
@@ -1106,20 +1106,12 @@ export async function initSpace(container) {
       // never under the period bar (Today / This week / Everything) at the lower left: a caption
       // that would land on it is set just above it instead
       const bar = typeof periodBar !== "undefined" && periodBar.isConnected ? periodBar : null;
+      let barBox = null;
       if (bar) {
         const wr = wrap.getBoundingClientRect(), br = bar.getBoundingClientRect();
-        const bx0 = br.left - wr.left - 4, bx1 = br.right - wr.left + 4;
-        const by0 = br.top - wr.top - 4, by1 = br.bottom - wr.top + 4;
-        if (x - w / 2 < bx1 && bx0 < x + w / 2 && y - 7 < by1 && by0 < y - 7 + h) {
-          y = Math.max(h, by0 - h + 7 - 2);
-        }
+        barBox = [br.left - wr.left - 4, br.top - wr.top - 4, br.right - wr.left + 4, br.bottom - wr.top + 4];
       }
-      const hit = (yy) => taken.find((b) => x - w / 2 < b[2] && b[0] < x + w / 2 && yy - 7 < b[3] && b[1] < yy - 7 + h);
-      for (let guard = 0; guard < 8; guard++) {
-        const clash = hit(y);
-        if (!clash) break;
-        y = clash[3] + 7 + 2; // just under the one it would cover
-      }
+      y = captionY(x, y, w, h, taken, barBox);
       taken.push([x - w / 2, y - 7, x + w / 2, y - 7 + h]);
       e.shift = y - (-_screenV.y * 0.5 + 0.5) * wrap.clientHeight; // reserveCounts keeps names off it
       e.div.style.left = `${x}px`;
