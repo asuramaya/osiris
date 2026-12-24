@@ -14,6 +14,7 @@ go through actions/services.
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json as _json
 import logging
 import os
@@ -858,8 +859,18 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         after the request instead (a client that has just learned of a change, or found the
         graph empty)."""
         data, age = await _snapshot_cache(request.app).get(p, fresh=fresh)
-        return Response(content=data, media_type="application/octet-stream",
-                        headers={"X-Graph-Snapshot-Age": f"{age:.1f}"})
+        headers = {"X-Graph-Snapshot-Age": f"{age:.1f}", "Vary": "Accept-Encoding"}
+        if "gzip" in request.headers.get("accept-encoding", ""):
+            # 13 MB of typed arrays, 3.8 MB compressed. The middleware would compress it again on
+            # every request (0.4 s of the server's loop each time); it is compressed once per
+            # snapshot, off the loop, and the same bytes go to everyone who asks.
+            kept = getattr(request.app.state, "snapshot_gz", None)
+            if kept is None or kept[0] is not data:
+                packed = await asyncio.to_thread(gzip.compress, data, 6)
+                kept = request.app.state.snapshot_gz = (data, packed)
+            return Response(content=kept[1], media_type="application/octet-stream",
+                            headers={**headers, "Content-Encoding": "gzip"})
+        return Response(content=data, media_type="application/octet-stream", headers=headers)
 
     @app.post("/graph/stream/objects")
     async def graph_stream_objects(

@@ -119,3 +119,69 @@ def test_what_was_said_in_one_list_does_not_follow_into_the_other() -> None:
     again = js("(()=>{c.sugLowerHtml({raw:n});c.SUG.said={ok:true,text:'Filed 1.'};"
                "return c.sugLowerHtml({raw:n})})()", n=NOTES)
     assert "Filed 1." in again                         # the same list keeps its own answer
+
+
+def pair(i: int, group: str | None, **kw: object) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "source": "duplicate", "id": str(i), "candidate": i, "person": False, "project": None,
+        "group": group, "plain": "Why they may be the same.", "differs": "", "check": "",
+        "a": {"id": f"a{i}", "kind": "agent", "label": "Nebbercracker", "lines": [
+            "The seat Nebbercracker, project monsterhouse",
+            "Began 7 Sep 2026, last active 8 Sep 2026", "Wrote 3 things, on claude-opus-5"]},
+        "b": {"id": f"b{i}", "kind": "agent", "label": "an unnamed session", "lines": [
+            "an unnamed claude-sonnet-5 session, project monsterhouse",
+            "Began 9 Sep 2026, last active 9 Sep 2026", "Wrote nothing of its own"]}}
+    return {**base, **kw}
+
+
+GROUPED = {"source": "duplicates", "id": "duplicates", "title": "5 possible duplicates",
+           "folded": True, "children": [
+               pair(1, "view"), pair(2, "view"),
+               pair(3, "check", check=(
+                   "It started in the folder code/dustin of the project monsterhouse, where "
+                   "these agents work: Chowder, Jenny. Check which of them it was; if none, it "
+                   "is not the same one.")),
+               pair(4, "probably"), pair(5, None)]}
+
+
+def test_duplicates_come_in_groups_one_line_each_closed_until_opened() -> None:
+    html = js("c.sugLowerHtml({raw:d})", d=GROUPED)
+    for line in ("2 look like another view of the same session",
+                 "1 where several agents work: check by hand", "1 is probably that one"):
+        assert line in html, line
+    assert html.count('aria-expanded="false"') == 3 and "sug-list" in html   # only "the others"
+    assert "The others" in html and 'data-sug-same="5"' in html
+    assert (
+        'data-sug-same="1"' not in html and 'data-sug-same="3"' not in html)   # closed groups
+
+
+def test_an_open_group_shows_its_pairs_in_words_with_a_bar_of_its_own() -> None:
+    html = js("(()=>{c.sugLowerHtml({raw:d});c.SUG.open.add('check');c.SUG.open.add('view');"
+              "return c.sugLowerHtml({raw:d})})()", d=GROUPED)
+    assert html.count('aria-expanded="true"') == 2
+    assert "The seat Nebbercracker, project monsterhouse" in html
+    assert "an unnamed claude-sonnet-5 session, project monsterhouse" in html
+    assert "Began 7 Sep 2026, last active 8 Sep 2026" in html
+    assert "Wrote nothing of its own" in html
+    assert "To check:" in html and "where these agents work: Chowder, Jenny." in html
+    assert 'data-sug-allgroup="view"' in html and 'data-sug-samebulk="view"' in html
+    assert "Select all 2" in html and "Tick the ones that are not the same" in html
+    assert "agent:" not in html
+
+
+def test_ticking_in_a_group_counts_only_that_group_and_enables_its_not_the_same() -> None:
+    html = js("(()=>{c.sugLowerHtml({raw:d});c.SUG.open.add('view');c.SUG.open.add('check');"
+              "c.SUG.ticked.add('1');c.SUG.ticked.add('3');return c.sugLowerHtml({raw:d})})()",
+              d=GROUPED)
+    view = html.split('data-sug-group="view"')[1].split("</section>")[0]
+    check = html.split('data-sug-group="check"')[1].split("</section>")[0]
+    assert "1 ticked" in view and "1 ticked" in check
+    assert 'data-sug-samebulk="view">Not the same' in view.replace(" disabled", "")
+    assert 'data-sug-samebulk="view" disabled' not in view
+
+
+def test_the_differences_are_said_when_both_sides_read_the_same() -> None:
+    kid = pair(9, None, differs="They read the same by name and project. They differ in when it "
+                                "began (7 Sep 2026 and 9 Sep 2026).")
+    html = js("c.sugDupHtml(k)", k=kid)
+    assert "They read the same by name and project." in html

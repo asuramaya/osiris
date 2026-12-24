@@ -373,6 +373,14 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
     if not isinstance(obj, dict) or (obj.get("isSidechain") and not helper):
         return [], {}
     kind = obj.get("type")
+    if kind == "system" and obj.get("subtype") == "compact_boundary":
+        # the agent's memory was condensed here: its own line, with what it held before and after
+        raw_meta = obj.get("compactMetadata")
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+        by = "you" if meta.get("trigger") == "manual" else "itself"
+        return [{"id": f"{offset}.0", "at": obj.get("timestamp"), "who": "condense", "text": "",
+                 "tool": None, "condensed": {"before": meta.get("preTokens"),
+                                             "after": meta.get("postTokens"), "by": by}}], {}
     if kind not in ("user", "assistant"):
         return [], {}
     msg = obj.get("message")

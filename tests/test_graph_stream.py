@@ -1519,3 +1519,28 @@ async def test_the_whole_map_is_calculated_off_the_loop_that_answers_clicks(
     monkeypatch.setattr(graph_stream, "_assemble_snapshot", noted)
     assert await graph_stream.fetch_snapshot(actions.pool)
     assert seen and seen[0] != threading.get_ident()
+
+
+async def test_the_snapshot_is_compressed_once_per_snapshot_and_reads_the_same(
+    client: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """13 MB of typed arrays: the compression middleware paid 0.4 s of the server loop per request.
+    Compressed once per snapshot, a client unpacks the same bytes that a plain client is sent."""
+    import gzip as gz
+
+    packs: list[int] = []
+    real = gz.compress
+
+    def counted(data: bytes, level: int = 9) -> bytes:
+        packs.append(1)
+        return real(data, level)
+
+    monkeypatch.setattr("src.api.app.gzip.compress", counted)
+    plain = await client.get("/graph/stream", headers={"accept-encoding": "identity"})
+    one = await client.get("/graph/stream", headers={"accept-encoding": "gzip"})
+    two = await client.get("/graph/stream", headers={"accept-encoding": "gzip"})
+    assert plain.status_code == one.status_code == two.status_code == 200
+    assert "content-encoding" not in plain.headers
+    assert one.headers["content-encoding"] == "gzip" and one.headers["vary"] == "Accept-Encoding"
+    assert one.content == plain.content == two.content     # the client unpacks it to the same bytes
+    assert len(packs) == 1                                  # one compression for the two requests

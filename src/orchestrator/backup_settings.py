@@ -97,16 +97,19 @@ async def get_backup_settings(pool: asyncpg.Pool) -> dict[str, Any]:
     starting values (the read half, `backup_status`, shows LIVE facts; this shows what
     the operator has actually SET, which may not have taken effect yet if deploy hasn't
     re-run)."""
-    from src.orchestrator.settings_service import get_setting
+    from src.orchestrator.settings_service import get_settings_many
 
-    vault = await get_setting(pool, _VAULT_KEY)
+    # all of the panel's keys in one read (it was one each: eleven round trips, three times a page)
+    got = await get_settings_many(pool, [_VAULT_KEY, *(_timer_key(u) for u in BACKUP_TIMER_UNITS),
+                                         _OFFBOX_KEY, _OFFLOAD_KEY])
+    vault = got[_VAULT_KEY]
     timer_schedules: dict[str, str] = {}
     for unit in BACKUP_TIMER_UNITS:
-        val = (await get_setting(pool, _timer_key(unit)))["value"]
+        val = got[_timer_key(unit)]["value"]
         if val:
             timer_schedules[unit] = val
-    offbox_rows: list[dict[str, Any]] = (await get_setting(pool, _OFFBOX_KEY))["value"] or []
-    offload_rows: list[dict[str, Any]] = (await get_setting(pool, _OFFLOAD_KEY))["value"] or []
+    offbox_rows: list[dict[str, Any]] = got[_OFFBOX_KEY]["value"] or []
+    offload_rows: list[dict[str, Any]] = got[_OFFLOAD_KEY]["value"] or []
     if not offload_rows and offbox_rows:
         offload_rows = _synthesize_offload_targets_from_offbox(offbox_rows)
     with_presence: list[dict[str, Any]] = []

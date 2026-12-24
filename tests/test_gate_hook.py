@@ -1752,3 +1752,41 @@ def test_the_batch_budget_scales_with_live_load_like_the_main_timeout(
 def test_the_batch_budget_is_the_base_on_a_quiet_box(monkeypatch: Any) -> None:
     monkeypatch.setattr(gate_hook.os, "getloadavg", lambda: (1.0, 1.0, 1.0))
     assert gate_hook._fixture_only_budget() == gate_hook._FIXTURE_ONLY_BUDGET_SECS
+
+
+def test_a_changed_page_or_style_runs_every_test_that_names_it(tmp_path: Path) -> None:
+    """Twice a change to space.js or console.js passed the hook while the tests that read those
+    files were red: only python imports were followed. A file that is not a python module is read BY
+    NAME: every test whose text names it runs, and only a whole file name counts."""
+    (tmp_path / "src" / "ui" / "static").mkdir(parents=True)
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "src" / "ui" / "static" / "space.js").write_text("x")
+    names = {
+        "test_a_reads_it.py": '(_STATIC / "space.js").read_text()',
+        "test_b_by_address.py": 'assert "/ui/space.js" in page',
+        "test_c_by_path.py": "p = 'src/ui/static/space.js'",
+        "test_d_other_file.py": 'read("spacewords.js"); read("check_space.js"); "myspace.js"',
+        "test_e_nothing.py": "assert 1",
+    }
+    for name, text in names.items():
+        (tmp_path / "tests" / name).write_text(text)
+    got = gate_hook.resolve_test_files(["src/ui/static/space.js"], tmp_path)
+    assert got == {"tests/test_a_reads_it.py", "tests/test_b_by_address.py",
+                   "tests/test_c_by_path.py"}
+    # a script is the same: it is found by its name
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "tests" / "test_f_script.py").write_text("run('scripts/check_console.py')")
+    assert gate_hook.resolve_test_files(["scripts/check_console.py"], tmp_path) == {
+        "tests/test_f_script.py"}
+    # a change to a test file itself, or to something nobody names, adds nothing by name
+    assert gate_hook.resolve_test_files(["docs/other.md"], tmp_path) == set()
+
+
+def test_in_this_repo_the_console_files_bring_the_tests_that_read_them() -> None:
+    """The five that went red unseen: each is picked by the file it reads."""
+    by = gate_hook.resolve_test_files
+    assert {"tests/test_map_clicks.py", "tests/test_drawing_tip.py"} <= by(
+        ["src/ui/static/space.js"])
+    assert {"tests/test_settings_words.py", "tests/test_backups_page.py"} <= by(
+        ["src/ui/static/console.js"])
+    assert "tests/test_fold_work.py" in by(["src/ui/static/work.js"])

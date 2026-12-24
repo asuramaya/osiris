@@ -120,6 +120,13 @@ class WarmCache:
             await asyncio.gather(task, return_exceptions=True)
 
 
+# POSTs that only READ (a body too big for an address, a note in a local file): they change
+# nothing the kept answers show, so they leave them alone. Each of these used to throw every kept
+# answer away: opening Backups or the Map, or any page visit, made the next /home, /global and
+# /needs cold.
+READ_ONLY_POSTS = ("/compositions/run-spec", "/home/visit", "/objects/batch", "/graph/stream/")
+
+
 class ClearOnWrite:
     """ASGI middleware: any request that is not a read and was accepted clears the warm cache,
     so a button on a page is never followed by a read of how things were before it."""
@@ -128,7 +135,8 @@ class ClearOnWrite:
         self.app = app
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        if scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS"):
+        if (scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS")
+                or str(scope.get("path", "")).startswith(READ_ONLY_POSTS)):
             await self.app(scope, receive, send)
             return
 
