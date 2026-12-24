@@ -176,7 +176,7 @@ def test_the_address_says_what_is_open_and_the_page_never_names_a_harness() -> N
     talk = (_STATIC / "conversation.js").read_text()
     for part in ("function talkAddressPush(", "function talkApplyAddress(", "window.addEventListener('popstate'", "?open="[:0] + "q.set('open'"):
         assert part in talk, part
-    assert "new URLSearchParams(search || '').get('open')" in (_STATIC / "surfaces.js").read_text()  # the bare address starts at Agents
+    assert "q.get('open')" in (_STATIC / "surfaces.js").read_text()  # the bare address starts at Agents
     for name in ("details.js", "merge.js"):
         src = (_STATIC / name).read_text()
         assert "Claude Code" not in src and "claude" not in src.lower(), name
