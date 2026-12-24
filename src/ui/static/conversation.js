@@ -283,7 +283,7 @@ function talkBoxHtml(a, talk) {
   // the whole strip is the text: no label, button or hint around it (the name is there for a screen reader)
   return said + (talk.busy === 'Starting…' ? '<p class="home-quiet" role="status">Starting ' + homeText(a.name) + '…</p>' : '') +
     '<form class="talk-form"><div id="slash-list" class="slash-list" role="listbox" aria-label="Commands" hidden></div>' + (typeof pasteStripHtml === 'function' ? pasteStripHtml(a.id) : '') +
-    '<textarea id="talk-text" class="talk-input" rows="2" enterkeyhint="send" aria-label="Message ' + homeText(a.name) + '" aria-controls="slash-list" aria-expanded="false" aria-autocomplete="list"' +
+    '<textarea id="talk-text" class="talk-input" rows="1" enterkeyhint="send" aria-label="Message ' + homeText(a.name) + '" aria-controls="slash-list" aria-expanded="false" aria-autocomplete="list"' +
     (send ? '' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(talk.drafts[a.id] || '') + '</textarea></form>';
 }
 function talkBodyGroups(talk, name, now, a) { return talkBodyGroupParts(talk, name, now, a).join(''); }
@@ -535,6 +535,11 @@ function talkPaintFrame() {
   detLayout(live && live.status);
   if (TALK.headed !== head) { talkEl('talk-head').innerHTML = head; TALK.headed = head; }
 }
+// One line, taller as more is typed. The style does it (field-sizing) where the browser knows how.
+function talkGrow(t) {
+  if (!t || (window.CSS && CSS.supports && CSS.supports('field-sizing', 'content'))) return;
+  t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px';
+}
 function talkPaintBox(focus) {
   var box = talkEl('talk-box'); if (!box) return;
   var had = document.activeElement && document.activeElement.id === 'talk-text' ? document.activeElement.selectionStart : null;
@@ -542,6 +547,7 @@ function talkPaintBox(focus) {
   var t = talkEl('talk-text');
   // on a touch screen the keyboard would cover half the page unasked
   if (focus && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) focus = false;
+  talkGrow(t);
   if (t && typeof slashPaint === 'function') setTimeout(slashPaint, 0);
   if (t && (focus || had != null)) { t.focus({ preventScroll: true }); if (had != null) t.setSelectionRange(had, had); }
 }
@@ -837,7 +843,7 @@ if (typeof document !== 'undefined') {
   document.addEventListener('click', talkClick);
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && talkLightboxClose()) { e.preventDefault(); e.stopPropagation(); } }, true);
   document.addEventListener('submit', function(e) { if (e.target.matches('.crew .talk-form')) { e.preventDefault(); talkSend(); } });
-  document.addEventListener('input', function(e) { if (e.target.id === 'talk-text' && TALK.about) TALK.drafts[TALK.about.id] = e.target.value; });
+  document.addEventListener('input', function(e) { if (e.target.id === 'talk-text') talkGrow(e.target); if (e.target.id === 'talk-text' && TALK.about) TALK.drafts[TALK.about.id] = e.target.value; });
   document.addEventListener('keydown', function(e) { if (e.target.id === 'talk-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); talkSend(); } });
   // a phone's keyboard may send its Enter as text only
   document.addEventListener('beforeinput', function(e) { if (e.target.id === 'talk-text' && e.inputType === 'insertLineBreak' && window.matchMedia && matchMedia('(pointer: coarse)').matches) { e.preventDefault(); talkSend(); } });
