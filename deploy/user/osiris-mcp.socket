@@ -1,0 +1,19 @@
+# The memory server's own socket (systemd socket activation).
+#
+# Every deploy restarts osiris-mcp.service, and for the 5 to 13 seconds between the old process
+# stopping and the new one listening, the port refused every connection (measured: Stopped 02:34:38,
+# Started 02:34:46, listening 02:34:51). A running Claude Code that meets ONE refused connection
+# marks the server failed and drops its tools for good until a person types /mcp: that is how the
+# sessions lost osiris after every deploy. This unit keeps the port open across the restart: a client
+# that connects meanwhile waits in the queue and is answered when the new process is up.
+# The service takes the socket as file descriptor 3 (src/shutdown_signal.py, activated_fd).
+[Unit]
+Description=Osiris persistent MCP server socket (dev, :8790, held open across restarts)
+
+[Socket]
+ListenStream=127.0.0.1:8790
+# a deploy's wait is queued here; it is a few seconds of one fleet's requests
+Backlog=512
+
+[Install]
+WantedBy=sockets.target

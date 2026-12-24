@@ -336,3 +336,18 @@ def test_a_finished_turn_in_a_session_that_still_runs_is_open_and_a_closed_one_i
                                         jobs, {}, NOW)}
     assert got["still"]["state"] == "finished" and got["still"]["open"] is True
     assert got["gone"]["state"] == "finished" and got["gone"]["open"] is False
+
+
+def test_a_session_waiting_only_to_reconnect_its_tools_is_not_a_question_for_a_person() -> None:
+    from src.orchestrator.home import is_reconnect_advice, needs_you
+
+    assert is_reconnect_advice("Waiting for you to run /mcp and reconnect osiris")
+    assert is_reconnect_advice("the osiris tools are gone: /mcp reconnect osiris")
+    assert not is_reconnect_advice("Should I merge the branch? (not /mcp related)")
+    assert not is_reconnect_advice("")
+    rows = [{"state": "waiting", "needs": "", "line": "/mcp reconnect osiris", "name": "A",
+             "project": "p", "at": None, "url": "", "command": "", "id": "a", "can": []},
+            {"state": "waiting", "needs": "", "line": "Which database?", "name": "B",
+             "project": "p", "at": None, "url": "", "command": "", "id": "b", "can": []}]
+    items, _older = needs_you(rows, {}, [], NOW)
+    assert [i["id"] for i in items] == ["b"]          # only the one a person can answer

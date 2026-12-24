@@ -10,7 +10,9 @@
 # infra) — it is no longer hand-authored or hand-copied.
 [Unit]
 Description=Osiris persistent MCP server (dev, streamable-http :8790)
-After=network-online.target docker.service
+# osiris-mcp.socket owns :8790 and stays open while this service restarts (see that file)
+Requires=osiris-mcp.socket
+After=osiris-mcp.socket network-online.target docker.service
 Wants=network-online.target
 # REBOOT SURVIVAL (thread 194eac83, operator ruling aaa8e841): disables systemd's own
 # default 5-tries/10s start-limit so a slow-to-answer dependency after a cold boot never
