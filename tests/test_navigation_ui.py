@@ -116,6 +116,8 @@ async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search
                 await r.fulfill(status=200, content_type=ctype, body=f.read_text())
                 return
             await r.fulfill(status=404, body="")
+        elif req.method == "POST" and bare == "/home/start" and (body or {}).get("text") == "trusty":
+            await r.fulfill(**json_body({"ok": False, "detail": "Not trusted yet.", "trust": {"folder": "/x/dee", "brings": []}}))
         elif req.method == "POST":
             await r.fulfill(**json_body({"ok": True, "rev": 1, "detail": ""}))
         elif bare == "/home":
@@ -128,6 +130,8 @@ async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search
             await r.fulfill(**json_body({"roles": {}}))
         elif bare == "/needs":
             await r.fulfill(**json_body({"items": [], "needs_you": 0, "flags": {}}))
+        elif bare == "/needs/item":
+            await r.fulfill(**json_body({"ok": True, "source": "thread", "id": "x", "text": "The whole text of the old thread."}))
         elif bare == "/needs/since":
             await r.fulfill(**json_body({"since": _ISO, "projects": []}))
         elif bare == "/work":
@@ -386,3 +390,57 @@ def test_openmail_and_opennedes_exist_and_set_the_right_filter() -> None:
               "process.stdout.write(JSON.stringify(calls))")
     done = subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True)
     assert json.loads(done.stdout) == [["global", "mail", None], ["global", "mail", "m:5"], ["global", "needs", None]]
+
+
+def test_a_first_message_survives_the_trust_question(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            await page.evaluate("openNeeds()"); await page.wait_for_timeout(2500)
+            out: dict[str, Any] = {"errors": errors}
+            await page.click(".hi-more summary >> nth=-1"); await page.wait_for_timeout(200)
+            await page.fill(".hi-agent textarea", "trusty")
+            await page.click(".hi-agent button[type=submit]"); await page.wait_for_timeout(900)
+            out["box"] = await page.eval_on_selector(".hi-agent textarea", "e => e.value")
+            out["kept"] = await page.evaluate("sessionStorage.getItem('osiris.start.first')")
+            out["said"] = await page.inner_text(".hi-agent .home-result")
+            # the agent is started from the list after the trust answer: it now runs, the words are offered again
+            await page.evaluate("HOME_DATA.startable = []; HOME_DATA.sessions.push({id: 'j9', name: 'Dee', project: 'alpha', state: 'idle', line: '', at: new Date().toISOString(), can: ['send'], object: null, url: '', session: 'j9'}); detPaint(true)")
+            out["offer"] = await page.inner_text(".hi-first-msg")
+            await page.click("[data-hi=send-first]"); await page.wait_for_timeout(700)
+            out["posts"] = [(pth, b) for m, pth, b in calls if m == "POST" and pth in ("/home/send", "/home/start")]
+            out["after"] = await page.evaluate("sessionStorage.getItem('osiris.start.first')")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["box"] == "trusty" and "trusty" in got["kept"] and "Dee" in got["kept"]
+    assert "not trusted" in got["said"].lower()
+    assert "was not sent yet" in got["offer"] and "trusty" in got["offer"]
+    assert ("/home/send", {"session": "j9", "text": "trusty"}) in got["posts"]
+    assert got["after"] in (None, "{}")
+    assert not got["errors"], got["errors"]
+
+
+def test_a_search_hit_for_a_closed_thread_opens_with_its_text_and_says_closed(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            hits = "omniFound({threads: [{id: '0a1b2c3d-0000-4000-8000-000000000001', title: 'Old thing', project: 'alpha', state: 'closed'}, {id: '0a1b2c3d-0000-4000-8000-000000000002', title: 'Live thing', project: 'alpha', state: 'open'}], messages: []}, 'zzz')"
+            await page.evaluate(f"{hits}[1].run()"); await page.wait_for_timeout(800)   # open hits come first
+            out: dict[str, Any] = {"errors": errors}
+            out["peek"] = await page.text_content("#peek") or ""
+            await page.evaluate("closePeek()")
+            await page.evaluate(f"{hits}[0].run()"); await page.wait_for_timeout(1500)
+            out["open_hit"] = await page.evaluate("[location.search, DET.scope && DET.scope.kind + ':' + DET.scope.id, DET.filter]")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert "Closed" in got["peek"] and "The whole text of the old thread." in got["peek"] and "Old thing" in got["peek"]
+    assert "open=project%3Aalpha" in got["open_hit"][0] and "f=work" in got["open_hit"][0]
+    assert not got["errors"], got["errors"]

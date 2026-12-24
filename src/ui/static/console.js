@@ -1803,7 +1803,7 @@ function runOmniSearch(q) {
 function omniFound(found, ql) {
   const out = [];
   const thread = t => ({ label: t.title, hint: t.project || '', cat: t.state === 'open' ? 'Open threads' : 'Closed threads',
-    run: () => { openDetails(t.project ? 'project:' + t.project : 'global', 'work', 'w:' + t.id); } });
+    run: () => { if (t.state === 'open') openDetails(t.project ? 'project:' + t.project : 'global', 'work', 'w:' + t.id); else homeitemsOpenClosed(t); } });
   const list = (found && found.threads) || [];
   list.filter(t => t.state === 'open').forEach(t => out.push(thread(t)));
   list.filter(t => t.state !== 'open').forEach(t => out.push(thread(t)));
