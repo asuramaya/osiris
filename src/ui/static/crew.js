@@ -119,6 +119,7 @@ function crewTreeHtml(sessions, seats, ui, at) {
       (n ? '<span class="talk-when">' + n + ' open</span>' : '') + '</button>' + by[p].live.map(function(s) { return crewAgentHtml(s, ui.live, at); }).join('') + crewOffHtml(by[p].off, p, ui) + '</section>';
   };
   return crewUsageHtml(ui.live && ui.live.usage) +
+    '<button type="button" class="crew-name crew-everywhere" data-crew="project" data-id="*"' + (at.project === '*' ? ' aria-current="true"' : '') + '><span>Needs you, every project</span></button>' +
     '<div class="crew-new"><button type="button" class="home-act" data-newform-open="agent">New agent</button>' +
     '<button type="button" class="home-act" data-newform-open="project">New project</button></div>' +
     (busy.map(one).join('') || '<p class="home-quiet">No agent is running.</p>') +
@@ -178,6 +179,7 @@ async function crewTick() {
   if (talkOpenNow()) talkPaintFrame();
 }
 async function crewWork(project) {
+  if (!CREW.who) { talkPaint(); return; } // a project's work is the Work list itself (work.js), drawn in the page
   try { var got = await crewGet('/work?limit=200&' + (CREW.who ? 'who=' : 'project=') + encodeURIComponent(project)); if (TALK.project === project) CREW.work = got; }
   catch (e) { if (TALK.project === project) CREW.work = { error: e.message }; }
   if (TALK.project === project) talkPaint();

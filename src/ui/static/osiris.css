@@ -2842,3 +2842,7 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .newform-folder code { overflow-wrap: anywhere; }
 .newform-actions { display: flex; gap: 8px; }
 .newform-actions button:disabled { opacity: 0.45; cursor: default; }
+
+/* A project's work inside Conversations is the Work list; one entry above the tree for everything that needs you. */
+.work-embed { padding: 4px 6px 24px; }
+.crew-everywhere { font-weight: 600; }
