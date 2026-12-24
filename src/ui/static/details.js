@@ -247,6 +247,11 @@ async function detBulk(act) {
   DET.ticked.clear(); await detLoad(); detPaint();
 }
 
+// ── Ways in from the rest of the console ────────────────────────────────────
+// Global's Details on the Mail filter (with one exchange read, if given), and on the Needs you filter.
+function openMail(id) { return typeof openDetails === 'function' ? openDetails('global', 'mail', id != null ? 'm:' + id : null) : undefined; }
+function openNeeds() { return typeof openDetails === 'function' ? openDetails('global', 'needs', null) : undefined; }
+
 // ── Page ────────────────────────────────────────────────────────────────────
 function detHost() { return typeof document !== 'undefined' ? document.getElementById('det-host') : null; }
 function detPaint(force) {
@@ -353,4 +358,4 @@ if (typeof document !== 'undefined') {
   });
   setInterval(function() { if (!document.hidden && DET.scope && detHost()) detLoad(); }, 8000);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { detRowsFor, detCounts, detHtml, detRank, DET, DET_FILTERS };
+if (typeof module !== 'undefined' && module.exports) module.exports = { openMail, openNeeds, detRowsFor, detCounts, detHtml, detRank, DET, DET_FILTERS };

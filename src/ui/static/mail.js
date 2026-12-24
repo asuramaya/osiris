@@ -1,6 +1,6 @@
 /* Mail: the messages between you and the agents, and among the agents, drawn inside the Details
  * view (its Mail filter). OsirisMail.mount(host, {scope, open, onOpen}) draws it into `host`,
- * OsirisMail.unmount() lets go of it; openMail(...) is for the rest of the console. The words come
+ * OsirisMail.unmount() lets go of it; OsirisMail.open(id, scope) is for the rest of the console (openMail, in details.js, opens everyone's). The words come
  * from GET /messages and /messages/{id} (src/orchestrator/messages.py). Reading settles nothing;
  * answering or "Mark as done" does. scope is {kind: global|project|agent, id, name}: everyone's mail
  * under global, a project's mail under a project, one agent's mail under that agent. */
@@ -265,14 +265,12 @@ function mailDraw(host, st) {
     if (typeof talkAddressPush === 'function') talkAddressPush();
   } });
 }
-const OsirisMail = { mount: mailMount, unmount: mailUnmount, mounted: mailMounted, keep: mailKeep, draw: mailDraw, state: MAIL };
+const OsirisMail = { mount: mailMount, unmount: mailUnmount, mounted: mailMounted, keep: mailKeep, draw: mailDraw, open: mailOpen, state: MAIL };
 // From anywhere in the console: open the mail of everyone (or of one scope), with one exchange read.
-// Details is opened on its Mail filter by openDetails (console.js).
-async function openMail(id, scope) {
-  if (typeof openDetails === 'function') {
-    var s = scope || { kind: 'global' };
-    await openDetails(s.kind === 'agent' ? 'agent:' + s.id : s.kind === 'project' ? 'project:' + s.id : 'global', 'mail', id != null ? 'm:' + id : null);
-  }
+// openMail(id) in details.js does it for everyone's mail; this is the same for one scope.
+function mailOpen(id, scope) {
+  var s = scope || { kind: 'global' };
+  return typeof openDetails === 'function' ? openDetails(s.kind === 'agent' ? 'agent:' + s.id : s.kind === 'project' ? 'project:' + s.id : 'global', 'mail', id != null ? 'm:' + id : null) : undefined;
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('click', mailClick);

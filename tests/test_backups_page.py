@@ -78,12 +78,15 @@ def test_a_missing_status_is_unknown_never_a_false_yes() -> None:
 
 
 def test_the_page_is_wired_in_after_the_other_pages_and_settings_links_to_it() -> None:
-    # the menu is built from one list (SURFACES): Backups sits after the day-to-day pages
-    keys = [k for k in ("home", "conversations", "messages", "browse", "backups", "settings")]
-    at = [_CONSOLE.index("{ key: '" + k + "'") for k in keys]
+    # the menu is built from two lists (surfaces.js): Backups and Settings come after the two
+    # pages, and open over the page in view instead of replacing it
+    surfaces = (_STATIC / "surfaces.js").read_text()
+    keys = ("conversations", "browse", "backups", "settings")
+    at = [surfaces.index("['" + k + "'") for k in keys]
     assert at == sorted(at)
     assert '<script src="/ui/backups.js"></script>' in _INDEX
-    assert "if (surface === 'backups') renderBackups();" in _CONSOLE
+    assert "if (target.overlay) return openOverlay(target.overlay);" in _CONSOLE
+    assert "renderBackups(host)" in _CONSOLE
     settings = (_STATIC / "settings.js").read_text()
     assert "Open Backups" in settings
 
@@ -115,11 +118,12 @@ def test_the_tidy_up_approval_says_what_it_frees_and_forgets_before_the_button()
 
 
 def test_a_reload_stays_on_the_page() -> None:
-    assert "SURFACES.some(function(s) { return s.key === last; })" in _CONSOLE
+    assert "return surfaceFirst(last, location.search, location.hash);" in _CONSOLE
 
 
 def test_the_shell_menu_names_pages_for_what_they_are_and_drops_the_gear_and_raw_footer() -> None:
-    assert "label: 'Map'" in _CONSOLE and "label: 'Messages'" in _CONSOLE
+    assert "['browse', 'Map'" in (_STATIC / "surfaces.js").read_text()
+    assert "label: 'Go to Messages'" in _CONSOLE
     assert "Search the graph and commands" in _INDEX
     assert "fleet-pulse" not in _INDEX and "focused-badge" not in _INDEX
     assert '<footer id="chin"' in _INDEX and 'id="statusbar"' not in _INDEX   # the status bar
@@ -147,7 +151,7 @@ def test_a_skipped_home_storage_copy_turns_the_top_answer_amber_and_says_why() -
 
 
 def test_the_page_paints_each_part_as_it_arrives_and_keeps_the_last_status() -> None:
-    body = _JS.split("async function renderBackups() {", 1)[1]
+    body = _JS.split("async function renderBackups(host) {", 1)[1]
     assert "await Promise.all([bkReadStatus()" not in body  # nothing waits for the slowest read
     assert body.index("athomeLoadAll()") > body.index("bkReadStatus().then(")  # started together
     assert "bkCacheGet()" in body and "bkCachePut(st, STATE.restore)" in body
@@ -157,17 +161,18 @@ def test_the_page_paints_each_part_as_it_arrives_and_keeps_the_last_status() -> 
 def test_wording_names_the_two_terminal_steps_and_the_notices_name_the_page() -> None:
     assert "except two, which need a terminal" in _JS and "model call" in _JS
     assert "thinningPlanText(plan.text)" in _CONSOLE
-    home = (_STATIC / "home.js").read_text()
-    assert "openBackupsAt(\\'bk-sec-waiting\\')" in home and "item.from === 'cron:at_home'" in home
+    details, items = (_STATIC / "details.js").read_text(), (_STATIC / "homeitems.js").read_text()
+    assert "openBackupsAt('bk-sec-waiting')" in items
+    assert "r.raw.who === 'cron:at_home'" in details
     notice = (Path(__file__).parent.parent / "src" / "orchestrator" / "at_home.py").read_text()
     assert "CONSOLE_STEPS" in notice and "open Backups" in notice and "thing(s)" not in notice
 
 
 def test_a_page_switch_can_never_leave_another_page_or_the_maps_bar_behind() -> None:
-    body = _CONSOLE.split("async function switchSurface(surface) {", 1)[1][:3200]
+    body = _CONSOLE.split("async function switchSurface(surface) {", 1)[1][:3600]
     # an unknown page name returns before anything changes
-    assert body.index("SURFACES.some(") < body.index("ACTIVE_SURFACE = surface")
-    assert "closeAllDropdowns();" in body.split("ACTIVE_SURFACE = surface", 1)[0]
+    assert body.index("if (!target) return;") < body.index("ACTIVE_SURFACE = page")
+    assert "closeAllDropdowns();" in body.split("ACTIVE_SURFACE = page", 1)[0]
     # the map's slow list load may not draw once another page has the screen
     assert "if (ACTIVE_SURFACE !== 'browse') return;" in body
     for fn in ("async function renderEntityExplorer() {", "function renderEntityToolbar() {"):

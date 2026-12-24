@@ -860,7 +860,7 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
 /* 3-PANE BODY: Left Rail + Center Stage + Right Inspector (All start UNDER the 3 headers) */
 #main {
   display: grid;
-  grid-template-columns: var(--lw, 230px) minmax(0, 1fr) var(--rw, 330px);
+  grid-template-columns: 48px minmax(0, 1fr) var(--rw, 330px); /* the menu rail is slim (symbols) until opened wide */
   /* TIP 1c review flaw #4 (Thoth mail 10891): with no grid-template-rows, the single
      implicit row sizes to AUTO -- its own content's intrinsic height, not this element's
      own height:100% -- so #stage/#cy (bound to #main's own grid cell via percentage
@@ -879,21 +879,21 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
   transition: grid-template-columns .16s ease;
 }
 #main.dragging { transition: none; user-select: none; cursor: col-resize; }
-#main.lefthidden { grid-template-columns: 0 minmax(0, 1fr) var(--rw, 330px); }
-#main.lefthidden #left { overflow: hidden; }
-#main.righthidden { grid-template-columns: var(--lw, 230px) minmax(0, 1fr) 0; }
+#main.railopen { grid-template-columns: var(--lw, 230px) minmax(0, 1fr) var(--rw, 330px); }
+#main.righthidden { grid-template-columns: 48px minmax(0, 1fr) 0; }
 #main.righthidden #right { overflow: hidden; }
-#main.lefthidden.righthidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
+#main.railopen.righthidden { grid-template-columns: var(--lw, 230px) minmax(0, 1fr) 0; }
 
-/* PHONE WIDTHS: the left rail (230px) and the inspector (330px) together are wider than the
-   screen, which left the centre stage with no width at all. Below 720px the stage always gets
-   the full width, and an opened rail floats over it (toggled from the header, closed by
-   default -- see the matching setup beside toggleLeft in console.js). */
+/* PHONE WIDTHS: the menu rail and the inspector together are wider than the screen. Below 720px the
+   stage always gets the full width: the menu rail is not there (Agents and Map are the tabs in the
+   bottom bar, Backups and Settings are behind its More), and an opened inspector floats over the
+   stage (see the matching setup beside toggleLeft in console.js). */
 @media (max-width: 720px) {
-  #main, #main.lefthidden, #main.righthidden, #main.lefthidden.righthidden {
-    grid-template-columns: 0 minmax(0, 1fr) 0;
+  #main, #main.railopen, #main.righthidden, #main.railopen.righthidden {
+    grid-template-columns: minmax(0, 1fr) 0;
   }
-  #main:not(.lefthidden) #left, #main:not(.righthidden) #right {
+  #left, #rail-btn { display: none; }
+  #main:not(.righthidden) #right {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -903,7 +903,6 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
     box-shadow: 0 0 24px rgb(var(--shadow-rgb) / calc(0.6 * var(--shadow-k)));
     overflow-y: auto;
   }
-  #main:not(.lefthidden) #left { left: 0; }
   #main:not(.righthidden) #right { right: 0; }
   .grip { display: none; }
   /* wide lens-result tables scroll sideways inside their own box instead of being cut off */
@@ -938,8 +937,9 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
 .grip { position: absolute; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 20; }
 .grip:hover, .grip.on { background: var(--blue); opacity: .45; }
 .grip.l { left: calc(var(--lw, 230px) - 3px); }
+#main:not(.railopen) .grip.l { display: none; }
 .grip.r { right: calc(var(--rw, 330px) - 3px); }
-#main.lefthidden .grip.l, #main.righthidden .grip.r { display: none; }
+#main.righthidden .grip.r { display: none; }
 
 .rail {
   background: var(--panel);
@@ -1066,6 +1066,13 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
 .lens-item:hover { background: var(--panel2); color: var(--text-strong); }
 .lens-item.sel { background: var(--panel2); border-color: var(--border2); color: var(--blue); font-weight: 600; }
 .lens-icon { font-size: 14px; opacity: 0.9; width: 18px; text-align: center; }
+/* the slim menu rail: the symbol alone, centred; the name is the tooltip and the accessible name, and
+   stays in the page for a screen reader */
+#main:not(.railopen) .lens-item { justify-content: center; padding: 10px 0; gap: 0; }
+#main:not(.railopen) .lens-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+#main:not(.railopen) .nav-rule { margin: 8px 10px; }
+#main:not(.railopen) .core-lenses { padding-left: 4px; padding-right: 4px; }
+.lens-item:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 
 
 /* Entity Explorer in Center Stage */
@@ -2386,8 +2393,8 @@ button.home-act:disabled { opacity: .55; cursor: default; }
 }
 /* nothing on Home is an object to inspect, so the inspector steps aside there */
 @media (min-width: 721px) {
-  #main.on-home { grid-template-columns: var(--lw, 230px) minmax(0, 1fr) 0; }
-  #main.on-home.lefthidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
+  #main.on-home { grid-template-columns: 48px minmax(0, 1fr) 0; }
+  #main.on-home.railopen { grid-template-columns: var(--lw, 230px) minmax(0, 1fr) 0; }
 }
 #main.on-home #right, #main.on-home .grip.r { display: none; }
 #fleet-pulse { cursor: pointer; }
@@ -2764,7 +2771,9 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .chin-unknown .chin-text { font-style: italic; }
 .chin-problem { color: var(--danger-text); background: var(--danger-bg); border: 1px solid var(--danger-border); font-weight: 600; flex: 0 1 auto; margin: 2px 0; }
 .chin-problem .chin-text { overflow: hidden; text-overflow: ellipsis; }
-.chin-more { margin-left: auto; flex: 0 0 auto; }
+.chin-more { flex: 0 0 auto; }
+.chin-items { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 0 4px; }
+.chin-tabs { display: none; }
 .chin-say { position: absolute; left: 8px; bottom: calc(100% + 6px); max-width: min(560px, calc(100% - 16px)); padding: 6px 10px; border: 1px solid var(--border2);
   border-radius: 6px; background: var(--panel); color: var(--text); box-shadow: 0 6px 18px rgb(var(--shadow-rgb) / calc(0.4 * var(--shadow-k))); display: none; }
 .chin-say.on { display: block; }
@@ -2789,7 +2798,13 @@ p.chin-sub { padding-left: 0; }
 .chin-size legend { padding: 0; font-weight: 600; margin-bottom: 4px; color: var(--text-strong); }
 .chin-size label { margin-right: 14px; }
 .chin-move { white-space: nowrap; }
-.chin.chin-typing { display: none; }
+.chin.chin-typing .chin-bar, .chin.chin-typing .chin-say { display: none; }
+@media (max-width: 720px) {
+  .chin-tabs { display: flex; border-bottom: 1px solid var(--border); }
+  .chin-tab { flex: 1; min-height: 44px; font: inherit; font-size: 14px; color: var(--muted); background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; }
+  .chin-tab[aria-current] { color: var(--text-strong); font-weight: 600; border-bottom-color: var(--blue); }
+  .chin-tab:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+}
 @media (pointer: coarse) {
   .chin-bar { min-height: 48px; }
   .chin-item, .chin-more, .chin-problem { min-height: 44px; min-width: 44px; justify-content: center; padding: 0 12px; }
@@ -2970,3 +2985,13 @@ p.chin-sub { padding-left: 0; }
 .hi-agent .home-name { font-weight: 600; color: var(--text-strong); }
 .hi-start { max-height: 36vh; overflow-y: auto; }
 .hi-unsure { margin: 6px 8px; font-size: 12px; }
+
+/* ---- Backups and Settings: a page that opens over the one in view and closes again ---- */
+.overlay { position: absolute; inset: 0; z-index: 40; display: flex; flex-direction: column; background: var(--bg); }
+.overlay[hidden] { display: none; }
+.overlay-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 20px; border-bottom: 1px solid var(--border); background: var(--panel); }
+.overlay-head h2 { margin: 0; font-size: 16px; color: var(--text-strong); }
+.overlay-space { flex: 1; }
+.overlay-body { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px 64px 20px; }
+.overlay-body:has(> .talk) { padding: 0; overflow: hidden; }
+@media (max-width: 720px) { .overlay-head { padding: 6px 12px; } .overlay-body { padding: 12px 12px 48px; } .overlay-head .home-act { min-height: 40px; } }

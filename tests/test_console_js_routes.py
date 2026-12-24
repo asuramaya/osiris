@@ -23,7 +23,8 @@ def test_the_old_mailbox_of_message_counts_is_gone_everywhere() -> None:
     home = (Path(__file__).parent.parent / "src" / "ui" / "static" / "home.js").read_text()
     for source in (_JS, _INDEX_HTML, home):
         assert "mailbox" not in source.lower()
-    assert "if (surface === 'messages') renderMessages();" in _JS
+    assert "renderMessages" not in _JS
+    assert "if (target.details === 'mail'" in _JS   # messages are the Mail filter of Details
 
 
 # THE COMPOSER SHELL: pick a room, run/author/
@@ -142,7 +143,7 @@ def test_palette_has_an_author_composition_entry() -> None:
 
 
 def test_leaving_conversations_closes_its_live_connection() -> None:
-    assert "if (surface !== 'conversations') talkClose();" in _JS
+    assert "if (page !== 'conversations') talkClose();" in _JS
 
 
 def test_palette_search_includes_saved_compositions_in_both_search_paths() -> None:

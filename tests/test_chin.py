@@ -145,9 +145,9 @@ def test_every_button_has_a_full_label_and_no_item_relies_on_colour() -> None:
     html = js("c.chinBarHtml(c.chinModel(data,null,1500,meas,Date.now(),0))", data=GOOD)
     assert html.count("<button") == 7                      # six items and More
     assert html.count("aria-label=") == 7
-    assert 'aria-label="6 agents are working and 5 are idle. Open Conversations."' in html
-    assert 'aria-label="5 things need you. Open Home."' in html
-    assert 'aria-label="3 messages are unread. Open Messages."' in html
+    assert 'aria-label="6 agents are working and 5 are idle. Open Agents."' in html
+    assert 'aria-label="5 things need you. Open what needs you."' in html
+    assert 'aria-label="3 messages are unread. Open Mail."' in html
     assert 'aria-label="The last good backup was 2 hours ago. Open Backups."' in html
     assert 'aria-label="Settings. Open Settings."' in html
     assert html.count('aria-hidden="true"') >= 7           # the pictures are never the only word
@@ -176,7 +176,8 @@ def test_the_sheet_says_everything_in_full_words_with_the_reset_times() -> None:
                   "3 messages are unread.", "The last good backup was 2 hours ago.",
                   "5 hours: 52% used, resets", "7 days: 56% used, resets", "(in 2 hours)"):
         assert words in sheet, words
-    assert "Open Conversations" in sheet and "Open Backups" in sheet and "Open Settings" in sheet
+    assert "Open Agents" in sheet and "Open what needs you" in sheet and "Open Mail" in sheet
+    assert "Open Backups" in sheet and "Open Settings" in sheet
     stand_in = js("c.chinSheetHtml(c.chinModel(d,null,300,meas,Date.now(),0),Date.now(),true,'')",
                   d={**GOOD, "plan": {"five_hour": 52, "seven_day": 56}})
     assert "reset time not known" in stand_in and "not checked yet" in stand_in
