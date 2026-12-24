@@ -2956,3 +2956,7 @@ p.chin-sub { padding-left: 0; }
   .crew-everywhere::before { content: "Global"; }
   .crew-worker { margin-left: 0; }
 }
+.det-pct.green { color: var(--green); }
+.det-pct.amber { color: var(--amber); }
+.det-pct.red { color: var(--danger-text); }
+.talk-chat > .det-ctx { flex: none; }
