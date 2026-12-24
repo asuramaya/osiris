@@ -186,12 +186,14 @@ async function detLoad() {
       detGet('/needs/since' + (DET.since ? '?since=' + encodeURIComponent(DET.since) : ''))]);
     if (turn !== DET.turn) return;
     DET.data = { needs: got[0].items, work: got[1], mail: got[2], since: got[3] }; DET.error = ''; DET.loaded = true;
+    if (DET.want) { var w = DET.want; DET.want = null; if (w.f) DET.filter = w.f; if (w.i) { DET.sel = w.i; detPaint(); detOpenRow(w.i); return; } }
   } catch (e) { if (turn !== DET.turn) return; DET.error = (e && e.message) || 'It could not be read.'; DET.loaded = true; }
   detPaint();
 }
 // The open row's whole text; a helper's or command's output.
 async function detOpenRow(key) {
   DET.sel = key; DET.said = null; DET.giving = null; DET.answering = null; detPaint();
+  if (typeof talkAddressPush === 'function') talkAddressPush();
   var r = detCurrent(); if (!r) return;
   var turn = DET.turn;
   try {
@@ -282,7 +284,7 @@ function detClick(e) {
   if (!t) return;
   var d = t.dataset;
   if (d.detOpen != null) detOpenRow(d.detOpen);
-  else if (d.detFilter) { DET.filter = d.detFilter; DET.page = 0; DET.sel = null; DET.pile = ''; detPaint(true); }
+  else if (d.detFilter) { DET.filter = d.detFilter; DET.page = 0; DET.sel = null; DET.pile = ''; detPaint(true); if (typeof talkAddressPush === 'function') talkAddressPush(); }
   else if (d.detPile != null && t.hasAttribute('data-det-pile')) { DET.pile = d.detPile; DET.page = 0; DET.sel = null; detPaint(true); }
   else if (t.hasAttribute('data-det-sort')) { var i = DET_SORTS.findIndex(function(s) { return s[0] === DET.sort; }); DET.sort = DET_SORTS[(i + 1) % DET_SORTS.length][0]; DET.page = 0; detPaint(true); }
   else if (d.detPage) { DET.page = Math.max(0, DET.page + Number(d.detPage)); detPaint(true); }
