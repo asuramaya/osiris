@@ -12,7 +12,7 @@ const MAIL_LISTS = [['mine', 'For you'], ['agents', 'Between agents'], ['auto', 
 // open: the exchange being read. writing: a new message is being written. turn: which opening is
 // current, so a slow answer to an earlier one is dropped. drafts: kept until they are sent, and kept
 // when Details is closed or the filter changes, so a half-written message is still there.
-const MAIL = { host: null, scope: { kind: 'global' }, which: 'mine', q: '', items: [], older: null, waiting: 0, open: null, about: null, writing: false,
+const MAIL = { host: null, scope: { kind: 'global' }, which: 'mine', items: [], older: null, waiting: 0, open: null, about: null, writing: false,
   people: null, to: '', drafts: {}, busy: '', said: null, turn: 0, listTurn: 0, listed: null, flash: '', loaded: false, unread: null, scroll: {}, focus: null, lastAsked: null, counts: {}, countedAt: 0, quiet: false, onOpen: null, timer: 0, typing: 0 };
 
 // ── Text ────────────────────────────────────────────────────────────────────
@@ -33,7 +33,7 @@ function mailInScope(items, scope) {
   return items.filter(function(m) { return (m.people || []).some(function(p) { return String(p).toLowerCase() === name; }); });
 }
 function mailListHtml(mail, now) {
-  var empty = mail.q ? 'Nothing here has those words.' : mail.which === 'mine' ? 'Nobody has written to you.' : 'Nothing here.';
+  var empty = mail.which === 'mine' ? 'Nobody has written to you.' : 'Nothing here.';
   var items = mailInScope(mail.items, mail.scope);
   if (mail.loaded === false && !items.length) return '<p class="home-quiet">Loading…</p>';
   return items.map(function(m) { return mailRowHtml(m, mail.open, now); }).join('') +
@@ -72,8 +72,7 @@ function mailBoxHtml(mail) {
     '<div class="home-formrow"><button type="submit" class="home-act"' + (mail.busy ? ' disabled aria-busy="true"' : '') + '>' + (mail.busy || 'Send') + '</button><span class="home-hint">Ctrl+Enter sends. It arrives even if the agent is not running now.</span></div></form>';
 }
 function mailFrameHtml(mail) {
-  return '<div class="mailpane" id="mail-page"><div class="mail-side"><div class="mail-tools"><div class="mail-toolrow"><button type="button" class="home-act" data-mail-do="write">New message</button>' +
-    '<input id="mail-find" type="search" placeholder="Find in messages" aria-label="Find in messages" value="' + homeText(mail.q) + '"></div>' +
+  return '<div class="mailpane" id="mail-page"><div class="mail-side"><div class="mail-tools"><div class="mail-toolrow"><button type="button" class="home-act" data-mail-do="write">New message</button></div>' +
     '<div class="mail-tabs" role="group" aria-label="Which messages">' + MAIL_LISTS.map(function(l) { return '<button type="button" data-mail-list="' + l[0] + '">' + l[1] + (l[0] === 'mine' ? ' <span id="mail-waiting" class="home-count" hidden></span>' : '') + '</button>'; }).join('') + '</div></div>' +
     '<div id="mail-flash" class="home-result ok" role="status" hidden></div><div id="mail-list" class="mail-list" aria-label="Messages"><p class="home-quiet">Loading…</p></div></div>' +
     '<section class="mail-main"><div id="mail-head" class="talk-head"></div><div id="mail-body" class="talk-body" tabindex="0" aria-label="Message"></div><div id="mail-box" class="talk-box"></div></section></div>';
@@ -123,7 +122,7 @@ function mailPaintBox(focus) {
 }
 function mailListPath(more) {
   var sc = MAIL.scope || {};
-  return '/messages?which=' + MAIL.which + '&limit=40' + (MAIL.q ? '&q=' + encodeURIComponent(MAIL.q) : '') + (sc.kind === 'project' && sc.id ? '&project=' + encodeURIComponent(sc.id) : '') + (more ? '&before=' + MAIL.older : '');
+  return '/messages?which=' + MAIL.which + '&limit=40' + (sc.kind === 'project' && sc.id ? '&project=' + encodeURIComponent(sc.id) : '') + (more ? '&before=' + MAIL.older : '');
 }
 async function mailLoad(more) {
   var turn = ++MAIL.listTurn;
@@ -135,7 +134,7 @@ async function mailLoad(more) {
     if (more) { MAIL.items = MAIL.items.filter(function(m) { return !ids.has(m.id); }).concat(got.items); MAIL.older = got.older; }
     else if (MAIL.quiet && MAIL.items.length > got.items.length) MAIL.items = got.items.concat(rest);
     else { MAIL.items = got.items; MAIL.older = got.older; }
-    MAIL.waiting = got.waiting; if (MAIL.which === 'mine' && !MAIL.q) MAIL.unread = got.waiting; MAIL.loaded = true; mailPaintList();
+    MAIL.waiting = got.waiting; if (MAIL.which === 'mine') MAIL.unread = got.waiting; MAIL.loaded = true; mailPaintList();
     // one agent's mail is read through a list of everyone's: older pages are read until something shows
     if (MAIL.scope.kind === 'agent' && MAIL.older && !mailInScope(MAIL.items, MAIL.scope).length && !more) mailLoad(true);
   } catch (e) {
@@ -257,7 +256,7 @@ function mailMount(host, opts) {
   if (!drawn) {
     if (MAIL.host && MAIL.host !== host && MAIL.host.isConnected) MAIL.host.innerHTML = '';
     // another agent's or project's mail is another list; a message half written is kept as typed
-    if (!mailSameScope(MAIL.scope, scope)) Object.assign(MAIL, { items: [], older: null, to: '', open: null, about: null, failed: null, said: null, busy: '', flash: '', which: 'mine', q: '', loaded: false, scroll: {}, focus: null, lastAsked: null });
+    if (!mailSameScope(MAIL.scope, scope)) Object.assign(MAIL, { items: [], older: null, to: '', open: null, about: null, failed: null, said: null, busy: '', flash: '', which: 'mine', loaded: false, scroll: {}, focus: null, lastAsked: null });
     MAIL.host = host; MAIL.scope = scope; MAIL.listed = null; MAIL.quiet = true;
     host.innerHTML = mailFrameHtml(MAIL);
     clearInterval(MAIL.timer);
@@ -340,7 +339,7 @@ if (typeof document !== 'undefined') {
     if (t.id === 'mail-list') MAIL.scroll.list = t.scrollTop; else if (t.id === 'mail-body') MAIL.scroll.body = t.scrollTop;
   }, true);
   var mailFocus = function(e) {
-    var t = e.target; if (!MAIL.host || !t || !t.id || !MAIL.host.contains(t) || !/^(mail-text|mail-find|mail-to)$/.test(t.id)) return;
+    var t = e.target; if (!MAIL.host || !t || !t.id || !MAIL.host.contains(t) || !/^(mail-text|mail-to)$/.test(t.id)) return;
     MAIL.focus = { id: t.id, at: t.selectionStart == null ? 0 : t.selectionStart };
   };
   document.addEventListener('focusin', mailFocus); document.addEventListener('input', mailFocus); document.addEventListener('keyup', mailFocus);
@@ -350,7 +349,6 @@ if (typeof document !== 'undefined') {
   document.addEventListener('input', function(e) {
     if (!mailInside(e)) return;
     if (e.target.id === 'mail-text') MAIL.drafts[mailDraftKey(MAIL)] = e.target.value;
-    if (e.target.id === 'mail-find') { clearTimeout(MAIL.typing); MAIL.typing = setTimeout(function() { MAIL.q = e.target.value.trim(); MAIL.quiet = false; mailLoad(); }, 300); }
   });
   document.addEventListener('keydown', function(e) { if (mailInside(e) && e.target.id === 'mail-text' && e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); mailSend(); } });
 }

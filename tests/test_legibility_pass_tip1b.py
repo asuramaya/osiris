@@ -79,8 +79,7 @@ def test_omnibox_falls_back_to_a_client_side_agent_handle_scan() -> None:
     body = _CONSOLE_JS.split("const graphHits = hits.filter", 1)[1][:2000]
     assert "n.type === 'Agent'" in body
     assert "n.label || `${n.type} ${n.id.slice(0, 8)}`" in body
-    assert ("OMNI_ITEMS = toolHits.concat(compHits, omniFound(found, ql), graphHits, "
-            "agentHits)") in body
+    assert "OMNI_ITEMS = compose(found, graphHits.concat(agentHits))" in body
 
 
 def test_omnibox_fallback_awaits_space_readiness_not_just_a_truthy_global() -> None:
