@@ -183,3 +183,11 @@ def test_a_picture_inside_a_transcript_is_listed_small_and_read_back_from_its_ow
     _, res = conversation.parse_line(start, lines[2])
     assert res["t1"]["images"][0]["ref"] == f"{start}.0.1"
     assert conversation.read_image_ref(path, f"{start}.0.1") is not None
+
+
+def test_the_chat_names_a_command_the_way_the_running_rows_do() -> None:
+    from src.orchestrator.conversation import tool_summary
+
+    assert tool_summary("Bash", {"command": "cd /a && uv run pytest tests/x.py -q"})[1] == "Running tests"
+    assert tool_summary("Bash", {"command": "sleep 30"})[1] == "Waiting a moment"
+    assert tool_summary("Bash", {"command": "ls", "description": "List the files"})[1] == "List the files"

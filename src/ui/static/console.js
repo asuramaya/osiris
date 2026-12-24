@@ -1743,45 +1743,39 @@ async function loadCompositions() {
   } catch(e) { SAVED_COMPOSITIONS = []; }
 }
 
-function expandSearchInput() { $('global-search-box').classList.add('expanded'); setTimeout(() => $('search').focus(), 50); }
-function collapseSearchIfUnfocused() { if (document.activeElement !== $('search')) $('global-search-box').classList.remove('expanded'); }
+function expandSearchInput() { $('search-container').classList.add('expanded'); setTimeout(() => $('search').focus(), 50); }
+// On a phone the search is a whole screen: the box across the top, the answers under it, one Close.
+function closeSearchPhone() { $('search').value = ''; handleOmniSearchInput(''); $('search').blur(); $('search-container').classList.remove('expanded'); }
+function collapseSearchIfUnfocused() { if (document.activeElement !== $('search')) $('search-container').classList.remove('expanded'); }
 function handleOmniSearchInput(val) { const clear = $('search-clear-btn'); if (clear) clear.style.display = val ? 'block' : 'none'; filterEntitySearch(val); runOmniSearch(val); }
 function clearOmniSearch(e) { if (e) e.stopPropagation(); $('search').value = ''; handleOmniSearchInput(''); }
 let OMNI_SEARCH_TOKEN = 0, OMNI_SEARCH_TIMER = null, OMNI_PENDING = false;
 function runOmniSearch(q) {
   ensureCompositions(); // the saved compositions are read the first time the search is used
+  if (typeof searchSettingsLoad === 'function') searchSettingsLoad(); // the settings list, kept in memory for the search
   const dd = $('omni-dropdown'); if (!dd) return;
   if (!q || q.trim().length < 1) { dd.style.display = 'none'; return; }
   dd.style.display = 'flex';
   OMNI_PENDING = true; // the list says Searching, never No matches, until the answer is in
-  const ql = q.toLowerCase();
-  const toolHits = POWER_TOOLS.filter(t => t.label.toLowerCase().includes(ql) || (t.hint || '').toLowerCase().includes(ql)).slice(0, 8);
-  // saved compositions: the PICK half of "run/author/fork compositions". Already loaded
-  // client-side (loadCompositions, called on boot and refreshed after author/fork), so
-  // this filters synchronously same as POWER_TOOLS rather than round-tripping per
-  // keystroke the way /search's graph hits do below.
-  const compHits = SAVED_COMPOSITIONS.filter(c => c.name.toLowerCase().includes(ql)).slice(0, 8)
-    .map(c => ({ label: c.name, hint: c.description || c.kind, cat: 'Compositions', run: () => runTool(c.name) }));
-  OMNI_ITEMS = toolHits.concat(compHits);
+  const ql = q.toLowerCase().trim();
+  // The one search: what the page holds answers at once, the server's groups follow and never block
+  // them (see search.js). Order: In <what is open>, In mail, Agents, then Everything.
+  const toolHits = POWER_TOOLS.filter(t => t.label.toLowerCase().includes(ql) || (t.hint || '').toLowerCase().includes(ql)).slice(0, 6)
+    .map(t => Object.assign({}, t, { cat: 'Everything', hint: 'Command' + (t.hint ? ' · ' + t.hint : '') }));
+  const compHits = SAVED_COMPOSITIONS.filter(c => c.name.toLowerCase().includes(ql)).slice(0, 6)
+    .map(c => ({ label: c.name, hint: 'Command · ' + (c.description || c.kind || ''), cat: 'Everything', run: () => runTool(c.name) }));
+  const compose = (found, graph) => {
+    const quick = typeof searchInstant === 'function' ? searchInstant(q, found) : { open: [], mail: [], agents: [], memory: [] };
+    const more = typeof searchEverything === 'function' ? searchEverything(found, quick.mail) : [];
+    return quick.open.concat(quick.mail, quick.agents, quick.memory, more, toolHits, compHits, graph || []).slice(0, 40);
+  };
+  OMNI_ITEMS = compose(null);
   OMNI_SEL = Math.min(OMNI_SEL, OMNI_ITEMS.length - 1);
   renderOmniList(q);
-  // Search is an ADDITION to enumeration, never a replacement: this palette used to
-  // match ONLY the hardcoded POWER_TOOLS list, never the graph itself, so "find a known
-  // thing by name" had no path here at all (#196). Debounced (200ms) and token-guarded
-  // so a fast typist's stale response never clobbers a newer one.
+  // The server's groups, debounced and token-guarded so a fast typist's stale answer never lands.
   const myToken = ++OMNI_SEARCH_TOKEN;
   clearTimeout(OMNI_SEARCH_TIMER);
   OMNI_SEARCH_TIMER = setTimeout(async () => {
-    // The fallback used to be gated on `hits.length === 0`, computed only AFTER the
-    // /search fetch's own await. A second, sequential await (window.__spaceReady) then
-    // followed, with its own token re-check. Two sequential awaits, two chances for a
-    // race, and a gate that skipped the client scan entirely on any response shape that
-    // didn't trip that one condition; the live page kept saying "No matches" regardless,
-    // the exact contributing bug never pinned down with certainty.
-    // Rather than patch one more edge case onto a fragile gate, the gate is gone: both
-    // requests run together (one await, one token check), and the client-side agent scan is
-    // UNCONDITIONAL once the graph is loaded, deduped against whatever the server found
-    // rather than only stepping in when the server came back empty.
     const [searchResult, space, found] = await Promise.all([
       fetch('/search?q=' + encodeURIComponent(q) + '&limit=8').then(r => r.json()).catch(() => null),
       window.OsirisSpace ? Promise.resolve(window.OsirisSpace) : (window.__spaceReady || Promise.resolve(null)),
@@ -1792,62 +1786,36 @@ function runOmniSearch(q) {
     const hits = searchResult
       ? (Array.isArray(searchResult.hits) ? searchResult.hits : (Array.isArray(searchResult) ? searchResult : []))
       : [];
-    // THE LEGIBILITY PASS: ONE search. The graph's own in-canvas "Find a node" box is
-    // gone, this omnibox drives it directly. One gesture: a Graph hit always focuses now,
-    // click or Enter, matching the canvas's own single-click-is-focus (select-vs-focus is
-    // retired outright).
     const seenIds = new Set(hits.filter(h => h && h.id).map(h => h.id));
+    // THE NAME, NEVER THE SLUG: Osiris.objectDisplayLabel strips the repo: scheme as every other list does.
     const graphHits = hits.filter(h => h && h.id).map(h => ({
-      // THE NAME, NEVER THE SLUG: /search's own display_label has no SoftwareProject-
-      // specific rule the way graph_stream.py's _short_label does for the space canvas,
-      // so a repo hit here reads its raw canonical. Osiris.objectDisplayLabel strips the
-      // repo: scheme the same way every other palette/table surface now does.
       label: Osiris.objectDisplayLabel(h) || h.name || h.canonical || h.id,
-      hint: h.type || '', cat: 'Graph',
+      hint: 'Graph · ' + (h.type || ''), cat: 'Everything',
       run: () => { switchSurface('browse'); focus(h.id); },
     }));
     let agentHits = [];
     if (space && space.idToNode) {
-      // Read the label the same fallback-safe way space.js's own pickLabels/labelTextFor
-      // do (nd.label, else
-      // `${type} ${id.slice(0,8)}`), so the scan always has real text to search; skip any
-      // id the server already returned so the same agent never appears twice.
       agentHits = space.idToNode
         .filter(n => n.type === 'Agent' && !seenIds.has(n.id))
         .map(n => ({ n, text: n.label || `${n.type} ${n.id.slice(0, 8)}` }))
         .filter(({ text }) => text.toLowerCase().includes(ql))
-        .slice(0, 8)
-        .map(({ n, text }) => ({
-          label: text, hint: 'Agent', cat: 'Graph',
-          run: () => { switchSurface('browse'); focus(n.id); },
-        }));
+        .slice(0, 4)
+        .map(({ n, text }) => ({ label: text, hint: 'Graph · Agent', cat: 'Everything', run: () => { switchSurface('browse'); focus(n.id); } }));
     }
-    OMNI_ITEMS = toolHits.concat(compHits, omniFound(found, ql), graphHits, agentHits).slice(0, 30);
+    OMNI_ITEMS = compose(found, graphHits.concat(agentHits));
     OMNI_SEL = Math.min(OMNI_SEL, OMNI_ITEMS.length - 1);
     renderOmniList(q);
   }, 200);
 }
-// Threads (open and closed), mail and conversations, as plain headings of the search list. Each
-// hit opens where it lives (Details, or Mail inside it); an agent is found among the sessions already held.
-function omniFound(found, ql) {
-  const out = [];
-  const thread = t => ({ label: t.title, hint: t.project || '', cat: t.state === 'open' ? 'Open threads' : 'Closed threads',
-    run: () => { if (t.state === 'open') openDetails(t.project ? 'project:' + t.project : 'global', 'work', 'w:' + t.id); else homeitemsOpenClosed(t); } });
-  const list = (found && found.threads) || [];
-  list.filter(t => t.state === 'open').forEach(t => out.push(thread(t)));
-  list.filter(t => t.state !== 'open').forEach(t => out.push(thread(t)));
-  ((found && found.messages) || []).forEach(m => out.push({ label: m.text, hint: (m.people || []).slice(0, 2).join(', '),
-    cat: 'Messages', run: () => { openMail(m.id); } }));
-  const sessions = (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.sessions) || [];
-  sessions.filter(s => [s.name, s.project, s.line].some(x => String(x || '').toLowerCase().includes(ql))).slice(0, 6)
-    .forEach(s => out.push({ label: s.name, hint: s.project || '', cat: 'Agents', run: () => openConversation(s.id) }));
-  return out;
-}
 function renderOmniList(q) { const list = $('omni-list'); if (!list) return; if (!OMNI_ITEMS.length) { list.innerHTML = OMNI_PENDING ? '<div class="dd-empty">Searching…</div>' : '<div class="dd-empty">No matches for "' + esc(q) + '".</div>'; return; } let html = '', lastCat = null; OMNI_ITEMS.forEach((c, i) => { const cat = c.cat || 'Tools'; if (cat !== lastCat) { html += '<div class="omni-cat">' + esc(cat) + '</div>'; lastCat = cat; } html += '<div class="omni-row' + (i === OMNI_SEL ? ' sel' : '') + '" data-i="' + i + '" onclick="execOmniItem(' + i + ')"><span class="omni-label">' + esc(c.label) + '</span>' + (c.hint ? '<span class="omni-hint">' + esc(c.hint) + '</span>' : '') + '</div>'; }); list.innerHTML = html; list.querySelectorAll('[data-i]').forEach(el => el.onmouseenter = () => { OMNI_SEL = +el.dataset.i; paintOmniSel(); }); paintOmniSel(); }
 function paintOmniSel() { document.querySelectorAll('#omni-list .omni-row').forEach(el => el.classList.toggle('sel', +el.dataset.i === OMNI_SEL)); const sel = document.querySelector('#omni-list .sel'); if (sel) sel.scrollIntoView({ block: 'nearest' }); }
 function omniKey(e) { const dd = $('omni-dropdown'), isOpen = dd && dd.style.display === 'flex'; if (e.key === 'ArrowDown') { e.preventDefault(); if (!isOpen) { runOmniSearch(e.target.value); return; } OMNI_SEL = Math.min(OMNI_SEL + 1, OMNI_ITEMS.length - 1); paintOmniSel(); } else if (e.key === 'ArrowUp') { e.preventDefault(); if (!isOpen) return; OMNI_SEL = Math.max(OMNI_SEL - 1, 0); paintOmniSel(); } else if (e.key === 'Enter') { if (isOpen && OMNI_ITEMS[OMNI_SEL]) { e.preventDefault(); execOmniItem(OMNI_SEL); } } else if (e.key === 'Escape') { e.preventDefault(); closeAllDropdowns(); } }
-function execOmniItem(idx) { const item = OMNI_ITEMS[idx]; if (!item) return; closeAllDropdowns(); item.run(); }
-function openPalette() { $('search').focus(); $('global-search-box').classList.add('expanded'); runOmniSearch($('search').value || ' '); }
+function execOmniItem(idx) {
+  const item = OMNI_ITEMS[idx]; if (!item) return;
+  closeAllDropdowns(); $('search').blur(); collapseSearchIfUnfocused(); // the answer is opened: the list gives way
+  item.run();
+}
+function openPalette() { $('search-container').classList.add('expanded'); $('search').focus(); runOmniSearch($('search').value || ' '); }
 async function openOmniSearch(val) { runOmniSearch(val); }
 
 // ── Keyboard Shortcuts ───────────────────────────────────────────────────────

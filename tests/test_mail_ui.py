@@ -148,15 +148,14 @@ def test_answer_done_and_the_other_lists(chromium_available: bool) -> None:
     assert any("which=agents" in path for method, path, _ in calls if method == "GET")
 
 
-def test_find_and_new_message_with_a_picker(chromium_available: bool) -> None:
+def test_new_message_with_a_picker_and_no_box_of_its_own_for_finding(chromium_available: bool) -> None:
     async def go() -> tuple[list[tuple[str, str, Any]], str, str]:
         from playwright.async_api import async_playwright
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page = await _page(p, calls)
             await page.evaluate("OsirisMail.mount(document.getElementById('host'), {scope: {kind: 'global'}})")
-            await page.fill("#mail-find", "logs")
-            await page.wait_for_function("document.querySelectorAll('.mail-row').length === 1")
+            assert await page.query_selector("#mail-find") is None   # mail is searched from the one search
             await page.click("[data-mail-do=write]")
             await page.wait_for_selector("#mail-to option[value='agent:bob']", state="attached")
             empty_to = await page.eval_on_selector("#mail-to", "e => e.value")
@@ -171,7 +170,6 @@ def test_find_and_new_message_with_a_picker(chromium_available: bool) -> None:
 
     calls, empty_to, warned = _run(go())
     assert empty_to == "" and warned == "Pick who it is for."
-    assert any("q=logs" in path for method, path, _ in calls if method == "GET")
     assert ("POST", "/messages/send", {"to": "agent:bob", "text": "Hello there"}) in calls
 
 

@@ -250,7 +250,7 @@ async function renderSettings(host) {
   var box = host || $('result');
   if (!host) showPanel();
   box.innerHTML = '<div class="talk settings"><nav id="set-menu" class="talk-list" aria-label="Settings"></nav><section class="talk-main"><div class="talk-head"><h2 id="set-title"></h2><span class="talk-space"></span>' +
-    '<input id="set-find" type="search" class="set-find" placeholder="Find a setting" aria-label="Find a setting" value="' + homeText(PREFS.q) + '"></div><div id="set-body" class="talk-body" tabindex="0" aria-labelledby="set-title"></div></section></div>';
+    '</div><div id="set-body" class="talk-body" tabindex="0" aria-labelledby="set-title"></div></section></div>';
   delete box.dataset.home;
   try { PREFS.at = sessionStorage.getItem(SET_KEY) || PREFS.at; } catch (e) { /* private window */ }
   setPaint(); if (PREFS.at === 'box') setLoadBox();
@@ -266,8 +266,7 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('input', function(e) {
     var d = e.target.dataset || {};
-    if (e.target.id === 'set-find') { PREFS.q = e.target.value.trim(); setPaint(); }
-    else if (d.setWhy) PREFS.why[d.setWhy] = e.target.value;
+    if (d.setWhy) PREFS.why[d.setWhy] = e.target.value;
     else if (d.set) setDraft(d.set, e.target.value);
   });
   document.addEventListener('keydown', function(e) {
