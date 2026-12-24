@@ -1,0 +1,115 @@
+# ruff: noqa: E501
+"""What each item of a conversation is, decided once on the server, on real shapes of transcripts."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from src.orchestrator import conversation
+from src.orchestrator.kinds import classify, files_of, run_outcome
+
+
+def _line(kind: str, content: Any, ts: str, **extra: Any) -> str:
+    return json.dumps({"type": kind, "timestamp": ts, "message": {"role": kind, "content": content},
+                       **extra})
+
+
+def _text(who: str, text: str, ts: str, **extra: Any) -> str:
+    return _line(who, [{"type": "text", "text": text}], ts, **extra)
+
+
+def _call(i: str, name: str, args: dict[str, Any], ts: str) -> str:
+    return _line("assistant", [{"type": "tool_use", "id": i, "name": name, "input": args}], ts)
+
+
+def _result(i: str, text: str, ts: str, error: bool = False) -> str:
+    return _line("user", [{"type": "tool_result", "tool_use_id": i, "content": text,
+                           "is_error": error}], ts)
+
+
+def _transcript(tmp_path: Path, lines: list[str]) -> Path:
+    p = tmp_path / "t.jsonl"
+    p.write_text("\n".join(lines) + "\n")
+    return p
+
+
+def _kinds(page: dict[str, Any]) -> list[str]:
+    return [i["kind"] for i in page["items"]]
+
+
+def test_a_turn_is_operator_notes_steps_and_one_answer_after_the_last_step(tmp_path: Path) -> None:
+    p = _transcript(tmp_path, [
+        _text("user", "please fix it", "2026-12-24T01:00:00Z", origin={"kind": "human"}),
+        _text("assistant", "Looking at it now.", "2026-12-24T01:00:05Z"),
+        _call("a", "Read", {"file_path": "/x/a.py"}, "2026-12-24T01:00:06Z"),
+        _result("a", "code", "2026-12-24T01:00:07Z"),
+        _call("b", "Edit", {"file_path": "/x/a.py"}, "2026-12-24T01:00:20Z"),
+        _result("b", "ok", "2026-12-24T01:00:21Z"),
+        _text("assistant", "Fixed it. Tests are green.", "2026-12-24T01:00:30Z"),
+    ])
+    page = conversation.read_page(p)
+    assert _kinds(page) == ["operator", "note", "step", "step", "answer"]
+    edit = page["items"][3]["tool"]
+    assert edit["files"] == ["/x/a.py"] and page["items"][2]["tool"]["files"] == []   # only a write changes a file
+
+
+def test_machine_text_is_automatic_a_question_and_a_failure_are_never_notes(tmp_path: Path) -> None:
+    p = _transcript(tmp_path, [
+        _text("user", "go", "2026-12-24T01:00:00Z", origin={"kind": "human"}),
+        _text("user", "Stop hook feedback: 2 messages", "2026-12-24T01:00:01Z", isMeta=True),
+        _call("q", "AskUserQuestion", {"questions": [{"question": "Which one?"}]}, "2026-12-24T01:00:02Z"),
+        _result("q", "the first", "2026-12-24T01:00:30Z"),
+        _line("assistant", [{"type": "text", "text": "API Error: overloaded"}], "2026-12-24T01:00:40Z",
+              isApiErrorMessage=True),
+    ])
+    page = conversation.read_page(p)
+    # the error line is a synthetic assistant message in real transcripts
+    assert _kinds(page)[:3] == ["operator", "automatic", "question"]
+
+
+def test_a_slash_command_reads_as_words_with_its_arguments(tmp_path: Path) -> None:
+    raw = "<command-message>mail</command-message>\n<command-name>/mail</command-name>\n<command-args>peek</command-args>"
+    p = _transcript(tmp_path, [_text("user", raw, "2026-12-24T01:00:00Z", origin={"kind": "human"})])
+    item = conversation.read_page(p)["items"][0]
+    assert item["text"] == "/mail peek" and item["kind"] == "operator"
+
+
+def test_a_turn_cut_by_the_page_looks_ahead_before_calling_a_text_the_answer(tmp_path: Path) -> None:
+    lines = [_text("user", "go", "2026-12-24T01:00:00Z", origin={"kind": "human"}),
+             _text("assistant", "First I will look.", "2026-12-24T01:00:01Z"),
+             _call("a", "Read", {"file_path": "/x"}, "2026-12-24T01:00:02Z"),
+             _result("a", "x", "2026-12-24T01:00:03Z"),
+             _text("assistant", "Done.", "2026-12-24T01:00:04Z")]
+    p = _transcript(tmp_path, lines)
+    whole = conversation.read_page(p)
+    assert _kinds(whole) == ["operator", "note", "step", "answer"]
+    at = sum(len(x) + 1 for x in lines[:2])   # where the call line starts: the page ends after the first text
+    cut = conversation.read_page(p, before=at)
+    assert _kinds(cut) == ["operator", "note"]   # a step follows past the page, so it is not the answer
+    alone = conversation.read_page(_transcript(tmp_path / "x", lines[:2]) if (tmp_path / "x").mkdir() is None else p)
+    assert _kinds(alone) == ["operator", "answer"]   # nothing follows: it is the answer
+
+
+def test_a_test_run_and_its_files_are_counted_only_when_the_output_says_so() -> None:
+    assert run_outcome("uv run pytest tests/x.py -q", True, "...\n61 passed, 5 warnings in 26.34s") == {"passed": 61, "failed": 0}
+    assert run_outcome("pytest", False, "FAILED tests/a.py::t\n1 failed, 60 passed in 3.1s") == {"passed": 60, "failed": 1}
+    assert run_outcome("pytest", True, "collected nothing useful") is None      # no summary: no number
+    assert run_outcome("ls -la", True, "3 passed") is None                         # not a test run
+    assert files_of("Write", {"file_path": "/a"}) == ["/a"] and files_of("Bash", {"command": "rm /a"}) == []
+
+
+def test_classify_alone_is_all_a_second_harness_needs() -> None:
+    items = [{"who": "you", "text": "hi", "tool": None}, {"who": "agent", "text": "a", "tool": None},
+             {"who": "tool", "text": "", "tool": {"raw": "Bash"}}, {"who": "agent", "text": "b", "tool": None}]
+    classify(items)
+    assert [i["kind"] for i in items] == ["operator", "note", "step", "answer"]
+    again = [{"who": "agent", "text": "still going", "tool": None}]
+    classify(again, "step")
+    assert again[0]["kind"] == "note"
+
+
+def test_a_bash_step_carries_its_command_so_a_streamed_result_can_say_the_same_as_a_reload(tmp_path: Path) -> None:
+    p = _transcript(tmp_path, [_call("c", "Bash", {"command": "uv run pytest -q"}, "2026-12-24T01:00:00Z")])
+    events, _ = conversation.events_after(p, 0)
+    assert events[0][1]["tool"]["command"] == "uv run pytest -q"
