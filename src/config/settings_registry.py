@@ -91,7 +91,15 @@ class SettingSpec:
 # `settings_with_overlay(self._pool)`, same pattern every worker tick already uses);
 # 'immediate' is honest here for the same reason it is for the daemon kill switches
 # above: read fresh on every lease attempt, never cached at process boot.
+def _list_view_problem(value: Any) -> str | None:
+    return None if isinstance(value, dict) and len(str(value)) <= 20_000 \
+        else "must be an object, under 20 KB"
+
+
 _MANAGER_OVERLAY: tuple[SettingSpec, ...] = (
+    # the agent list on Conversations: pinned projects and agents in the operator's order, plus the
+    # filter and sort last used. One saved value, so every browser on this computer shares it.
+    SettingSpec("console.list", "json", {}, effect="immediate", validate=_list_view_problem),
     SettingSpec("daemon.lease_refuse.enabled", "bool", False, effect="immediate",
                consequence="high", requires_because=True,
                env_field="osiris_lease_refuse"),

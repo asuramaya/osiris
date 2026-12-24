@@ -11,7 +11,7 @@ async def _home(_pool: Any) -> dict[str, Any]:
         {"kind": "session", "label": "Waiting", "id": "j1", "session": "j1",
          "title": "Dustin needs your input",
          "text": "", "project": "monsterhouse", "at": "2026-12-24T01:00:00+00:00", "can": ["send"]},
-        {"kind": "request", "label": "Decide", "id": 5, "from": "agent:ab-xx",
+        {"kind": "request", "label": "Decide", "id": 5, "from": "a sender",
          "title": "Two quick checks", "text": "Two quick checks only you can do",
          "project": "asuramaya", "at": "2026-12-23T20:00:00+00:00", "can": ["answer"]}]}
 
@@ -149,3 +149,15 @@ async def test_since_you_last_looked_is_per_project_and_one_count_is_shared(
     out = await needs.read_needs(actions.pool, home=_real_home(tmp_path))
     assert needs.needs_count(out) == out["made_of"]["live prompts"] + \
         out["made_of"]["open threads waiting on you"] + out["made_of"]["failures and seats"]
+
+
+async def test_a_request_mailed_by_an_agent_flags_that_agents_session(
+        actions: Actions, tmp_path: Path) -> None:
+    await actions.pool.execute(
+        "INSERT INTO agent_mounts (job_dir, agent_id, project, cwd) "
+        "VALUES ('/h/.claude/jobs/jobA', 'agent:12345678-ii', 'here', '/w')")
+    await send_message(actions.pool, from_agent="agent:12345678", from_project="here",
+                       to_project="operator", body="May I push?", desk_kind="decision")
+    out = await needs.read_needs(actions.pool, home=_real_home(tmp_path))
+    req = next(i for i in out["items"] if i["source"] == "request")
+    assert req["session"] == "jobA" and out["flags"] == {"jobA": 1}
