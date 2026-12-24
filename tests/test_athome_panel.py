@@ -55,7 +55,9 @@ def test_a_recovery_code_is_never_stored_and_never_outlives_its_screen() -> None
     assert "localStorage" not in _CODE and "sessionStorage" not in _CODE
     assert "ATHOME_CODE_SHOWN" in _JS and "beforeunload" in _JS
     # leaving the surface clears it, and both buttons clear it
-    assert "athomeClearCode()" in _CONSOLE.split("async function switchSurface")[1][:400]
+    leaving = _CONSOLE.split("async function switchSurface")[1].split("\n}\n")[0]
+    # before anything of the new page is drawn or waited for
+    assert "athomeClearCode()" in leaving.split("ACTIVE_SURFACE = surface")[0].split("await ")[0]
     assert "athomeClearCode()" in _JS.split("function athomeConfirmCode")[1].split("\n}\n")[0]
     assert "athomeClearCode()" in _JS.split("async function athomeCancelCode")[1].split("\n}\n")[0]
     # removing a code is behind a tick box, adding a key too, and the first copy
