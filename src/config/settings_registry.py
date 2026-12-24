@@ -599,6 +599,13 @@ _INGEST_SETTINGS: tuple[SettingSpec, ...] = (
 # at worker-settings class-definition time (same reason the pool sizes above are
 # restart-effect), hence write_name="daemon_unit_literals" so a write re-renders the
 # deployed unit's own environment exactly like a pool-size write does.
+# What the console's status bar shows, in what order, and how big. One small JSON value kept on
+# this computer, so every browser here shares it; the page itself reads and writes it.
+_CONSOLE_SETTINGS: tuple[SettingSpec, ...] = (
+    SettingSpec("console.chin", "json", None, effect="next_tick", authority="operator",
+               requires_because=False, consequence="low"),
+)
+
 _LAYOUT_SETTINGS: tuple[SettingSpec, ...] = (
     SettingSpec("layout.batch_size", "int", 1000, effect="next_tick",
                validate=_validate_positive_int, consequence="low",
@@ -631,7 +638,7 @@ _LAYOUT_SETTINGS: tuple[SettingSpec, ...] = (
 SETTINGS: tuple[SettingSpec, ...] = (
     _MANAGER_OVERLAY + _SECRETS + _DAEMON_KILL_SWITCHES + _MINER_BUDGETS + _BACKUP_SETTINGS
     + _SOUL_KEY_SETTINGS + _WAKE_LADDER + _DIAGNOSTICS + _DAEMON_UNIT_LITERALS + _POOL_SIZES
-    + _INGEST_SETTINGS + _LAYOUT_SETTINGS
+    + _INGEST_SETTINGS + _LAYOUT_SETTINGS + _CONSOLE_SETTINGS
 )
 
 

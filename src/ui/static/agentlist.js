@@ -9,7 +9,7 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
 var LIST_STATES = [['working', 'Working'], ['waiting', 'Waiting for you'], ['idle', 'Idle'], ['stopped', 'Stopped']];
 var LIST_ROLES = [['leader', 'Leaders'], ['worker', 'Workers'], ['alone', 'On their own']];
 var LIST_SORTS = [['activity', 'Activity'], ['name', 'Name'], ['context', 'Context used'], ['mine', 'My order']];
-var LIST = { hold: false, memo: {}, view: { states: [], roles: [], sort: 'activity', pins: { projects: [], agents: [] } }, q: '', loaded: false, menu: null };
+var LIST = { hold: false, memo: {}, view: { states: [], roles: [], sort: 'activity', pins: { projects: [], agents: [] } }, q: '', loaded: false, menu: null, wide: false, drag: null, say: '' };
 
 function listRoleOf(roles, id) { var r = roles && roles[id]; return r && r.role ? r.role : 'alone'; }
 function listStateOf(s) { return s.state === 'finished' ? 'stopped' : s.state; }
@@ -52,6 +52,27 @@ function listMove(pins, key, dir) {
   var out = pins.slice(), i = out.indexOf(key); if (i < 0) return out;
   var j = i + dir; if (j < 0 || j >= out.length) return out;
   out[i] = out[j]; out[j] = key; return out;
+}
+// Puts `key` just above `target` among the pins (at the end when the target is not pinned).
+function listPlace(pins, key, target) {
+  var out = pins.filter(function(k) { return k !== key; }), at = out.indexOf(target);
+  out.splice(at < 0 ? out.length : at, 0, key); return out;
+}
+// The letters a row shows in the narrow strip: the first letter alone, and when two names would
+// read the same, the first letter plus the earliest later letter that tells them apart
+// (two names starting Se get Ss and Sk). Pure; the same names always give the same letters.
+function listInitials(names) {
+  var uniq = names.filter(function(n, i) { return n && names.indexOf(n) === i; });
+  var pairs = function(n) { var o = []; for (var i = 1; i < n.length; i++) if (/\S/.test(n[i])) o.push(n[0].toUpperCase() + n[i].toLowerCase()); return o; };
+  var out = {};
+  uniq.forEach(function(n) {
+    var first = n[0].toUpperCase();
+    if (uniq.every(function(m) { return m === n || m[0].toUpperCase() !== first; })) { out[n] = first; return; }
+    var others = {}; uniq.forEach(function(m) { if (m !== n) pairs(m).forEach(function(p) { others[p] = true; }); });
+    var mine = pairs(n).filter(function(p) { return !others[p]; });
+    out[n] = mine[0] || pairs(n)[0] || first;
+  });
+  return out;
 }
 function listTogglePin(pins, key) {
   return pins.indexOf(key) >= 0 ? pins.filter(function(k) { return k !== key; }) : pins.concat([key]);
@@ -101,23 +122,56 @@ function listSave() {
 }
 async function listLoad() {
   try {
-    var res = await fetch('/console/list'), got = res.ok ? await res.json() : null, v = got && got.list || {};
+    var ctl = new AbortController(), timer = setTimeout(function() { ctl.abort(); }, 4000);
+    var res = await fetch('/console/list', { signal: ctl.signal }); clearTimeout(timer);
+    var got = res.ok ? await res.json() : null, v = got && got.list || {};
     LIST.view = { states: v.states || [], roles: v.roles || [], sort: v.sort || 'activity', pins: { projects: (v.pins && v.pins.projects) || [], agents: (v.pins && v.pins.agents) || [] } };
   } catch (e) { /* the defaults stay */ }
   LIST.loaded = true;
   if (typeof talkPaintFrame === 'function') { if (typeof TALK !== 'undefined') TALK.listed = null; talkPaintFrame(); }
 }
+function listWideShut() {
+  if (!LIST.wide) return;
+  LIST.wide = false; var t = document.querySelector('.talk.crew'); if (t) t.classList.remove('wide');
+}
 function listClick(e) {
+  if (e.target.closest && e.target.closest('.talk-pick, .crew-name') && !e.target.closest('[data-list]')) listWideShut();
   var b = e.target.closest && e.target.closest('[data-list]'); if (!b) return;
   var v = LIST.view, what = b.dataset.list, key = b.dataset.key;
   if (what === 'chip') v[b.dataset.kind] = v[b.dataset.kind].filter(function(k) { return k !== key; });
   else if (what === 'sort') v.sort = key;
   else if (what === 'pin') v.pins[b.dataset.kind] = listTogglePin(v.pins[b.dataset.kind], key);
+  else if (what === 'wide') { LIST.wide = !LIST.wide; LIST.hold = false; talkPaintFrame(); return; }
   else if (what === 'menu') { LIST.menu = LIST.menu === key ? null : key; LIST.hold = false; talkPaintFrame(); return; }
   else if (what === 'map') { LIST.menu = null; var s = (typeof talkSessions === 'function' ? talkSessions() : []).find(function(x) { return x.id === key; }); switchSurface('browse').then(function() { var sp = window.OsirisSpace; if (sp && s && s.object) sp.selectObject(s.object); }); return; }
   else if (what === 'move') v.pins[b.dataset.kind] = listMove(v.pins[b.dataset.kind], key, Number(b.dataset.dir));
   else return;
   LIST.menu = what === 'pin' || what === 'move' ? LIST.menu : null; listSave(); LIST.hold = false; talkPaintFrame();
+}
+// Drag a row onto another to put it there (it is pinned), or press Alt+Up / Alt+Down on a focused
+// row to move it one place: the same move by keyboard. Both say what happened in plain words.
+function listDrag(e) {
+  var row = e.target.closest && e.target.closest('.crew-agent[data-key]'); if (!row) return;
+  var key = row.dataset.key, v = LIST.view;
+  if (e.type === 'dragstart') { LIST.drag = key; if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', key); } return; }
+  if (e.type === 'dragover') { if (LIST.drag && LIST.drag !== key) { e.preventDefault(); row.classList.add('crew-drop'); } return; }
+  if (e.type === 'dragleave') { row.classList.remove('crew-drop'); return; }
+  if (e.type === 'drop' && LIST.drag && LIST.drag !== key) {
+    e.preventDefault(); v.pins.agents = listPlace(v.pins.agents, LIST.drag, key);
+    LIST.say = 'Moved ' + LIST.drag + ' above ' + key + ' and pinned it.'; LIST.drag = null; listSave(); LIST.hold = false; talkPaintFrame();
+  }
+  if (e.type === 'dragend') LIST.drag = null;
+}
+function listKey(e) {
+  if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  var row = e.target.closest && e.target.closest('.crew-agent[data-key]'); if (!row) return;
+  e.preventDefault();
+  var key = row.dataset.key, v = LIST.view, dir = e.key === 'ArrowUp' ? -1 : 1;
+  if (v.pins.agents.indexOf(key) < 0) v.pins.agents = v.pins.agents.concat([key]);
+  v.pins.agents = listMove(v.pins.agents, key, dir);
+  LIST.say = key + ' is pinned, now number ' + (v.pins.agents.indexOf(key) + 1) + ' of ' + v.pins.agents.length + '.';
+  listSave(); LIST.hold = false; talkPaintFrame();
+  var again = document.querySelector('.crew-agent[data-key="' + key + '"] .crew-row'); if (again) again.focus();
 }
 function listChange(e) {
   var t = e.target; if (t.dataset && t.dataset.list === 'check') {
@@ -133,10 +187,13 @@ if (typeof document !== 'undefined') {
   listLoad();
   document.addEventListener('click', listClick);
   document.addEventListener('change', listChange);
+  ['dragstart', 'dragover', 'dragleave', 'drop', 'dragend'].forEach(function(t) { document.addEventListener(t, listDrag); });
+  document.addEventListener('keydown', listKey);
+  document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && LIST.wide) { listWideShut(); talkPaintFrame(); } });
   document.addEventListener('input', listInput);
   // the list holds still while the pointer or focus is in it, and settles when they leave
   var settle = function() { setTimeout(function() { var l = document.getElementById('talk-list'); if (l && LIST.hold && !l.matches(':hover') && !l.contains(document.activeElement)) { LIST.hold = false; if (typeof TALK !== 'undefined') TALK.listed = null; talkPaintFrame(); } }, 250); };
   document.addEventListener('mouseout', function(e) { if (e.target.closest && e.target.closest('#talk-list')) settle(); });
   document.addEventListener('focusout', function(e) { if (e.target.closest && e.target.closest('#talk-list')) settle(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { listStable, listFilter, listAgentOrder, listProjectOrder, listMove, listTogglePin, listBarHtml, listMatches, LIST };
+if (typeof module !== 'undefined' && module.exports) module.exports = { listInitials, listPlace, listStable, listFilter, listAgentOrder, listProjectOrder, listMove, listTogglePin, listBarHtml, listMatches, LIST };

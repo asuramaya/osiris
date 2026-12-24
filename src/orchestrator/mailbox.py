@@ -29,8 +29,10 @@ to the sender as a DM; a reply to a broadcast routes to the thread's project.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+from collections.abc import Awaitable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -1630,6 +1632,25 @@ async def read_desk(pool: asyncpg.Pool, *, limit: int = 100) -> dict[str, Any]:
     see first; within a band: thread-folded (newest per thread, the supersession lane the
     wake prompt teaches), then same-story clustered. Dimmed briefs collapse to one line
     each at the bottom, annotated moot by an agent, still the human's to dismiss."""
+    # the three reads below that do not depend on the briefs start now and are awaited where
+    # they are used, so the desk costs its slowest read, not the sum of all of them
+    from src.orchestrator.proposals import proposals_band
+    from src.orchestrator.vitals import operator_debts
+
+    queue_read = asyncio.ensure_future(_operator_queue(pool))
+    debts_read = asyncio.ensure_future(operator_debts(pool))
+    proposals_read = asyncio.ensure_future(proposals_band(pool))
+    try:
+        return await _read_desk(pool, limit, queue_read, debts_read, proposals_read)
+    finally:
+        for pending in (queue_read, debts_read, proposals_read):
+            pending.cancel()
+
+
+async def _read_desk(
+    pool: asyncpg.Pool, limit: int, queue_read: Awaitable[list[dict[str, Any]]],
+    debts_read: Awaitable[dict[str, Any]], proposals_read: Awaitable[dict[str, Any]],
+) -> dict[str, Any]:
     rows = await pool.fetch(
         "SELECT m.id, m.from_agent, m.from_project, m.body, m.created_at, m.thread_id, "
         " m.desk_kind, m.grade, m.moot_note, m.moot_by "
@@ -1688,7 +1709,7 @@ async def read_desk(pool: asyncpg.Pool, *, limit: int = 100) -> dict[str, Any]:
         bands[c.pop("band")].append(c)
     for k in DESK_KINDS:  # same-story folding never crosses a band
         bands[k] = await _same_story_clusters(pool, bands[k])
-    everything = await _operator_queue(pool)
+    everything = await queue_read
     # THE RED NUMBER IS A PROMISE. A debt is a duty an AGENT deliberately placed on him; a
     # miner's inference is a SUGGESTION and must never wear the same colour. A count he cannot
     # trust is a count he learns to ignore, which is how the desk once reached a scary red 11.
@@ -1696,14 +1717,12 @@ async def read_desk(pool: asyncpg.Pool, *, limit: int = 100) -> dict[str, Any]:
     guessed = [t for t in everything if t["guessed"]]
     # the COUNT comes from the authority, never from len(a-capped-display-fetch): the
     # UI and the statusline must show the same red number
-    from src.orchestrator.vitals import operator_debts
-    owed = (await operator_debts(pool))["owed"]
+    owed = (await debts_read)["owed"]
     # PROPOSALS, READ-ONLY: a miner's
     # guess awaiting judgment is not a duty either, same discipline as `miner_guesses`
     # above. Count and up to three per owner, never counted in `owed`; accept/reject
     # happen through the `proposal` action from the owning seat's own tab, never here.
-    from src.orchestrator.proposals import proposals_band
-    proposals = await proposals_band(pool)
+    proposals = await proposals_read
     return {
         "owed": owed,
         "letters": len(bands["fyi"]),

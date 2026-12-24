@@ -144,6 +144,7 @@ function talkPaint(keepFromBottom) {
 function talkPaintFrame() {
   var now = Date.now(), list = talkEl('talk-list'); if (!list) return;
   var at = { job: TALK.job, sub: TALK.sub && TALK.sub.id, project: CREW.who ? null : TALK.project }, here = [at.job, at.sub, at.project].join('/');
+  var page = list.closest('.talk'); if (page) page.classList.toggle('wide', !!LIST.wide);
   LIST.hold = list.matches(':hover') || list.contains(document.activeElement);
   var html = crewTreeHtml(talkSessions(), typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable, CREW, at);
   if (TALK.listed !== html) {
@@ -166,6 +167,8 @@ function talkPaintBox(focus) {
   var had = document.activeElement && document.activeElement.id === 'talk-text' ? document.activeElement.selectionStart : null;
   box.innerHTML = talkBoxHtml(TALK.about, TALK);
   var t = talkEl('talk-text');
+  // on a touch screen the keyboard would cover half the page unasked
+  if (focus && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) focus = false;
   if (t && (focus || had != null)) { t.focus({ preventScroll: true }); if (had != null) t.setSelectionRange(had, had); }
 }
 // Home is read every few seconds anyway; its rows say who is running and what can be done.
