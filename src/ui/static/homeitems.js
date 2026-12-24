@@ -65,10 +65,50 @@ function homeitemsStartHtml(d, now) {
       return '<li class="hi-agent"><span class="home-name">' + homeText(a.name) + '</span>' +
         '<span class="home-line">' + [a.project && homeText(a.project), worked].filter(Boolean).join(' · ') + '</span>' +
         '<form class="home-form hi-form" data-hi-start="' + homeText(a.id) + '"><label for="' + field + '">First message (optional)</label>' +
-        '<textarea id="' + field + '" class="home-text" rows="2" data-hi-draft="' + homeText(a.id) + '"' + (busy ? ' readonly' : '') + '>' + homeText(HI.drafts[a.id] || '') + '</textarea>' +
+        '<textarea id="' + field + '" class="home-text" rows="2" data-hi-draft="' + homeText(a.id) + '"' + (busy ? ' readonly' : '') + '>' + homeText(HI.drafts[a.id] || (hiFirstGet()[a.id] || {}).text || '') + '</textarea>' +
         '<div class="home-formrow"><button type="submit" class="home-act"' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? 'Starting…' : 'Start ' + homeText(a.name)) + '</button>' +
         '<span class="home-hint">Starting uses your usage.</span></div></form>' + hiSaid(key) + '</li>';
     }).join('') + '</ul></details>';
+}
+
+// ── A first message that waited for the trust answer ─────────────────────────
+// Starting an agent in a folder that is not trusted yet is answered in the agent list, which can
+// start it itself without the message. So the message is remembered here, by agent, and offered again:
+// in the start box while the agent is still not running, and once it runs as a line with Send it.
+const HI_FIRST_KEY = 'osiris.start.first';
+function hiFirstGet() { try { return JSON.parse(sessionStorage.getItem(HI_FIRST_KEY)) || {}; } catch (e) { return {}; } }
+function hiFirstPut(all) { try { sessionStorage.setItem(HI_FIRST_KEY, JSON.stringify(all)); } catch (e) { /* private window */ } }
+function hiFirstKeep(seat, name, text) { var all = hiFirstGet(); all[seat] = { name: name, text: text }; hiFirstPut(all); }
+function hiFirstDrop(seat) { var all = hiFirstGet(); delete all[seat]; hiFirstPut(all); }
+// The agent now running under that name, if it can be written to.
+function homeitemsRunning(d, name) {
+  var low = String(name || '').toLowerCase();
+  return ((d && d.sessions) || []).find(function(s) { return String(s.name).toLowerCase() === low && homeCan(s, 'send'); }) || null;
+}
+function homeitemsFirstHtml(d) {
+  var all = hiFirstGet(), startable = (d && Array.isArray(d.startable)) ? d.startable : [];
+  return Object.keys(all).map(function(seat) {
+    if (startable.some(function(a) { return a.id === seat; })) return '';   // still not running: the start box holds it
+    var run = homeitemsRunning(d, all[seat].name); if (!run) return '';
+    var key = 'first:' + seat;
+    return '<div class="hi-first-msg"><p>' + homeText(all[seat].name) + ' is running. The first message you wrote for it was not sent yet:</p>' +
+      '<blockquote class="hi-quote">' + homeText(all[seat].text) + '</blockquote>' +
+      '<button type="button" class="home-act" data-hi="send-first" data-seat="' + homeText(seat) + '"' + (HI.busy[key] ? ' disabled aria-busy="true"' : '') + '>' + (HI.busy[key] ? 'Sending…' : 'Send it') + '</button> ' +
+      '<button type="button" class="home-act" data-hi="drop-first" data-seat="' + homeText(seat) + '">Drop it</button>' + hiSaid(key) + '</div>';
+  }).join('');
+}
+
+// ── A closed thread found by search ─────────────────────────────────────────
+// Details lists open work only, so a closed thread is read from its own text and says it is closed.
+async function homeitemsOpenClosed(t) {
+  var show = function(body) { if (typeof openPeek === 'function') openPeek(t.title || 'Thread', body); };
+  show('<p class="home-quiet">Loading…</p>');
+  var meta = '<p class="det-meta"><strong class="hi-closed">Closed</strong>' + (t.project ? ' · ' + homeText(t.project) : '') + '</p>';
+  try {
+    var res = await fetch('/needs/item?source=thread&id=' + encodeURIComponent(t.id)), got = await res.json();
+    if (!res.ok || !got || got.ok === false) throw new Error((got && got.detail) || 'It could not be read.');
+    show(meta + '<div class="det-text">' + homeText(got.text) + '</div>');
+  } catch (e) { show(meta + '<p class="home-result bad" role="alert">' + homeText((e && e.message) || 'It could not be read.') + '</p>'); }
 }
 
 // ── The quiet line ──────────────────────────────────────────────────────────
@@ -81,7 +121,7 @@ function homeitemsHtml(st, d, now) {
   if (!st || !st.scope || st.scope.kind !== 'global') return '';
   if (d === undefined) d = typeof HOME_DATA !== 'undefined' ? HOME_DATA : null;
   if (!d) return '';
-  var html = homeitemsDigestHtml(d, now == null ? Date.now() : now) + homeitemsResumeHtml(d) + homeitemsStartHtml(d, now == null ? Date.now() : now);
+  var html = homeitemsDigestHtml(d, now == null ? Date.now() : now) + homeitemsResumeHtml(d) + homeitemsFirstHtml(d) + homeitemsStartHtml(d, now == null ? Date.now() : now);
   return html ? '<div class="hi">' + html + '</div>' : '';
 }
 
@@ -110,6 +150,11 @@ function hiClick(e) {
   var what = t.dataset && t.dataset.hi;
   if (what === 'confirm-all') { HI.confirm = true; hiRepaint(); }
   else if (what === 'cancel-all') { HI.confirm = false; hiRepaint(); }
+  else if (what === 'send-first' || what === 'drop-first') {
+    var seat = t.dataset.seat, all = hiFirstGet(), mine = all[seat], run = mine && homeitemsRunning(typeof HOME_DATA !== 'undefined' ? HOME_DATA : null, mine.name);
+    if (what === 'drop-first' || !mine) { hiFirstDrop(seat); hiRepaint(); }
+    else if (run) hiRun('first:' + seat, '/home/send', { session: run.id, text: mine.text }, {}).then(function(r) { if (r && r.ok) { hiFirstDrop(seat); hiRepaint(); } });
+  }
   else if (what === 'resume-all') {
     var all = homeitemsStopped(typeof HOME_DATA !== 'undefined' ? HOME_DATA : null), names = {};
     all.forEach(function(s) { names[s.id] = s.name; });
@@ -119,9 +164,12 @@ function hiClick(e) {
 function hiStart(seat, text) {
   return hiRun('start:' + seat, '/home/start', { seat: seat, text: text.trim() || null }, {}).then(function(r) {
     if (!r) return;
-    if (r.ok) { delete HI.drafts[seat]; hiRepaint(); return; }
-    // a folder not trusted yet is answered in the agent list, which asks and says what trusting means
+    if (r.ok) { delete HI.drafts[seat]; hiFirstDrop(seat); hiRepaint(); return; }
+    // a folder not trusted yet is answered in the agent list, which asks and says what trusting means;
+    // what was typed is kept in the box and remembered, so it is not lost whichever way it goes on
     if (r.out && r.out.trust && typeof CREW !== 'undefined') {
+      var seatRow = ((typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable) || []).find(function(a) { return a.id === seat; });
+      if (text.trim()) hiFirstKeep(seat, seatRow ? seatRow.name : seat, text.trim());
       CREW.said['start:' + seat] = { ok: false, detail: r.out.detail || '', trust: r.out.trust };
       HI.said['start:' + seat] = { ok: false, lines: ['Its folder is not trusted yet. Trust it in the agent list, then start it again.'] };
       if (typeof talkPaintFrame === 'function') talkPaintFrame();
@@ -143,4 +191,4 @@ if (typeof document !== 'undefined') {
     }
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { homeitemsHtml, homeitemsDigestHtml, homeitemsResumeHtml, homeitemsStartHtml, homeitemsUnsureHtml, homeitemsStopped, HI };
+if (typeof module !== 'undefined' && module.exports) module.exports = { homeitemsFirstHtml, homeitemsOpenClosed, hiFirstGet, homeitemsHtml, homeitemsDigestHtml, homeitemsResumeHtml, homeitemsStartHtml, homeitemsUnsureHtml, homeitemsStopped, HI };

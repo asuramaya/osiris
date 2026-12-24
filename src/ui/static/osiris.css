@@ -3061,3 +3061,6 @@ p.chin-sub { padding-left: 0; }
 .det-pct.amber { color: var(--amber); }
 .det-pct.red { color: var(--danger-text); }
 .talk-chat > .det-ctx { flex: none; }
+
+.hi-quote { margin: 4px 0 8px; padding: 6px 10px; border-left: 3px solid var(--border2); background: var(--panel2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.hi-closed { color: var(--muted); text-transform: uppercase; font-size: 11px; letter-spacing: .5px; }
