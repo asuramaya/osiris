@@ -297,3 +297,27 @@ def test_a_command_whose_first_word_is_a_glob_a_pipe_or_an_id_says_nothing() -> 
                     "/tmp/a/ab12cd.jsonl x"):
         assert _step_of(nothing) == "Running a script", nothing
     assert _step_of("wrangler dev --ip 1.2.3.4") == "wrangler dev"
+
+
+async def test_a_request_from_a_retired_seat_is_not_needs_you_and_one_from_a_living_seat_is(
+        actions: Any) -> None:
+    """A request whose sender's seat is retired asks nobody any more: nobody is left to act on the
+    answer. It leaves Needs you and its count; it stays in Mail, unread as it is."""
+    from src.orchestrator.home import needs_you, retired_senders
+    from src.orchestrator.seats import bind_holder, ensure_seat
+
+    for handle, agent in (("gone", "agent:rrrr1111"), ("here", "agent:llll2222")):
+        seat = (await ensure_seat(actions, house="osiris", handle=handle, source="test"))["seat_id"]
+        await actions.create_or_find_object("Agent", agent, "test")
+        await bind_holder(actions, seat_id=seat, agent_id=agent)
+        if handle == "gone":
+            await actions.pool.execute("UPDATE objects SET status='retired' WHERE canonical=$1", seat)
+    retired = await retired_senders(
+        actions.pool, ["agent:rrrr1111", "agent:llll2222", "agent:nobody0"])
+    assert retired == {"agent:rrrr1111"}      # a living seat, and an agent that never held one, stay
+    when = datetime.now(UTC).isoformat()
+    card = {"id": 1, "body": "please decide", "from_project": "p", "when": when}
+    desk = {"needs_decision": [{**card, "id": 1, "from": "agent:rrrr1111"},
+                               {**card, "id": 2, "from": "agent:llll2222"}]}
+    items, older = needs_you([], desk, [], datetime.now(UTC), retired)
+    assert [i["id"] for i in items] == [2] and older == 0
