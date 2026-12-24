@@ -2983,7 +2983,7 @@ p.chin-sub { padding-left: 0; }
 @keyframes talkPulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .talk-live-dot { animation: none; } }
 .talk-working { margin: 6px 0 10px; padding-left: 10px; border-left: 2px solid var(--border2); color: var(--text); font-size: 13.5px; }
-.talk-auto { margin: 4px 0; opacity: .8; }
+.talk-auto { margin: 4px 0; color: var(--text); }
 .talk-new { display: flex; align-items: center; gap: 8px; margin: 14px 0; color: var(--blue); font-size: 12px; }
 .talk-new::before, .talk-new::after { content: ""; flex: 1; height: 1px; background: var(--blue); opacity: .5; }
 .talk-turn.question { border-left: 3px solid var(--amber); padding-left: 12px; }
