@@ -2644,6 +2644,50 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return denied
         return await start(p, body.seat, body.text)
 
+    @app.post("/home/new/agent/preview", response_model=None)
+    async def home_new_agent_preview_route(
+        request: Request, body: NewAgentBody,
+    ) -> dict[str, Any] | JSONResponse:
+        """What adding this agent would do, in plain words. Writes nothing."""
+        from src.orchestrator.create_forms import plan_agent
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        return plan_agent(body.name, body.folder, body.project)
+
+    @app.post("/home/new/agent", response_model=None)
+    async def home_new_agent_route(
+        request: Request, body: NewAgentBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Add an agent through the same write as `osiris new`. Only this console, this machine."""
+        from src.orchestrator.create_forms import create_agent
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        return await create_agent(p, body.name, body.folder, body.project)
+
+    @app.post("/home/new/project/preview", response_model=None)
+    async def home_new_project_preview_route(
+        request: Request, body: NewProjectBody,
+    ) -> dict[str, Any] | JSONResponse:
+        """What adding this project would do, in plain words. Writes nothing."""
+        from src.orchestrator.create_forms import plan_project
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        return plan_project(body.name, body.because)
+
+    @app.post("/home/new/project", response_model=None)
+    async def home_new_project_route(
+        request: Request, body: NewProjectBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Add a project through the same write as `osiris create-project`. Only this console."""
+        from src.orchestrator.create_forms import create_project_form
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        return await create_project_form(p, body.name, body.because)
+
     @app.post("/home/answer", response_model=None)
     async def home_answer_route(
         request: Request, body: HomeAnswerBody, p: asyncpg.Pool = Depends(get_pool),
@@ -3393,6 +3437,17 @@ class MessageSendBody(BaseModel):
 
 class MessagesDoneBody(BaseModel):
     exchanges: list[int] = Field(max_length=200)
+
+
+class NewAgentBody(BaseModel):
+    name: str
+    folder: str | None = None
+    project: str | None = None
+
+
+class NewProjectBody(BaseModel):
+    name: str
+    because: str
 
 
 class HomeStartBody(BaseModel):
