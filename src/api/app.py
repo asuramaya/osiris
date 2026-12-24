@@ -74,6 +74,7 @@ from src.orchestrator.federation import federated_query, promote, to_preview
 from src.orchestrator.graph_stream import SnapshotCache, snapshot_file_path
 from src.orchestrator.handoff import abandon, open_handoff, post_back
 from src.orchestrator.handoff import tray as handoff_tray
+from src.orchestrator.kinds import run_outcome
 from src.orchestrator.manifests import load_manifests, project_triggers
 from src.orchestrator.monitor import (
     evaluate_watches,
@@ -2590,7 +2591,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 # asked to replay more than a stream should: the page reloads its newest page
                 yield "event: reset\ndata: {}\n\n"
                 return
-            cursor, quiet, waiting = start, 0, {}
+            cursor, quiet, waiting, commands = start, 0, {}, {}
             while (not request.app.state.shutting_down.is_set()
                    and not await request.is_disconnected()):
                 try:
@@ -2606,11 +2607,14 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                     if kind == "item":
                         if body["tool"] is not None:
                             waiting[body["id"]] = body["tool"]["detail"]
+                            commands[body["id"]] = body["tool"].get("command") or ""
                     else:
                         call = body["id"]
+                        # the same facts a reload gives: a test run's own summary, if it has one
+                        ran = run_outcome(commands.pop(call, ""), body["ok"], body["text"])
                         body = {"id": call, "tool": {"ok": body["ok"], "detail": conversation._cut(
                             f"{waiting.pop(call)}\n\n{body['text']}" if call in waiting
-                            else body["text"])}}
+                            else body["text"]), **({"test": ran} if ran else {})}}
                     yield (f"id: {resume}\nevent: {kind}\n"
                            f"data: {_json.dumps(body, ensure_ascii=False)}\n\n")
                 quiet = 0 if events else quiet + 1

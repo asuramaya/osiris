@@ -107,3 +107,9 @@ def test_classify_alone_is_all_a_second_harness_needs() -> None:
     again = [{"who": "agent", "text": "still going", "tool": None}]
     classify(again, "step")
     assert again[0]["kind"] == "note"
+
+
+def test_a_bash_step_carries_its_command_so_a_streamed_result_can_say_the_same_as_a_reload(tmp_path: Path) -> None:
+    p = _transcript(tmp_path, [_call("c", "Bash", {"command": "uv run pytest -q"}, "2026-12-24T01:00:00Z")])
+    events, _ = conversation.events_after(p, 0)
+    assert events[0][1]["tool"]["command"] == "uv run pytest -q"
