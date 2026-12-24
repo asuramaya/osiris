@@ -72,6 +72,7 @@ function chinFacts(data, now) {
     needs: num('needs_you') == null ? null : { n: d.needs_you },
     unread: num('unread') == null ? null : { n: d.unread },
     plan: plan && (typeof plan.five_hour === 'number' || typeof plan.seven_day === 'number') ? plan : null,
+    offload: d.offload && typeof d.offload === 'object' && bad.indexOf('offload') < 0 ? { at: d.offload.last_ok || null, age: chinAge(d.offload.last_ok, now), detail: String(d.offload.detail || '') } : null,
     backup: backup ? { at: backup.last_ok || null, late: !!backup.late, detail: String(backup.detail || ''), age: chinAge(backup.last_ok, now) } : null,
     settings: {},
   };
@@ -122,6 +123,8 @@ function chinProblems(data, now) {
   (Array.isArray(d.problems) ? d.problems : []).forEach(function(p) { if (p && p.words) add(p.key || p.words, p.words); });
   var bad = Array.isArray(d.unreadable) ? d.unreadable : [];
   if (d.backup && bad.indexOf('backup') < 0 && d.backup.late) add('backup:late', d.backup.detail || 'The last backup is late.');
+  // the last copy off this computer, same fields as `backup`
+  if (d.offload && bad.indexOf('offload') < 0 && d.offload.late) add('offload:late', d.offload.detail || 'The last copy off this computer is late.');
   if (d.plan && bad.indexOf('plan') < 0) {
     var a = d.plan.five_hour, b = d.plan.seven_day;
     if (typeof a === 'number' && a >= CHIN_PLAN_WARN) add('plan:five', 'The Claude plan is ' + a + '% used for the last 5 hours.' + (d.plan.five_hour_resets ? ' It resets ' + chinIn(d.plan.five_hour_resets, now) + '.' : ''));
@@ -191,7 +194,12 @@ function chinSheetHtml(m, now, standIn, saveWords) {
       if (pl.seven_day != null) bits.push('7 days: ' + pl.seven_day + '% used' + (pl.seven_day_resets ? ', resets ' + chinClock(pl.seven_day_resets) + ' (' + chinIn(pl.seven_day_resets, now) + ')' : ', reset time not known'));
       say = 'Your Claude plan, all agents together.'; extra = '<ul class="chin-sub">' + bits.map(function(b) { return '<li>' + homeText(b) + '</li>'; }).join('') + '</ul>';
     }
-    if (i.key === 'backup' && m.facts.backup && m.facts.backup.detail) extra = '<p class="chin-sub">' + homeText(m.facts.backup.detail) + '</p>';
+    if (i.key === 'backup') {
+      var o = m.facts.offload, bits2 = [];
+      if (m.facts.backup && m.facts.backup.detail) bits2.push(m.facts.backup.detail);
+      if (o) bits2.push(o.at ? 'The last copy off this computer was ' + o.age + '.' : 'There is no copy off this computer yet.');
+      if (bits2.length) extra = '<p class="chin-sub">' + homeText(bits2.join(' ')) + '</p>';
+    }
     var go = i.go === 'sheet' ? '' : ' <button type="button" class="home-act" data-chin-go="' + i.go + '">Open ' + i.open + '</button>';
     list.push('<li class="chin-row"><span class="chin-glyph" aria-hidden="true">' + (i.key === 'agents' ? '\u25CF' : i.glyph) + '</span><span class="chin-row-main">' + homeText(say) + extra + '</span>' + go + '</li>');
   });

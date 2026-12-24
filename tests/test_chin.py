@@ -208,3 +208,17 @@ def test_ages_and_times_are_said_in_words() -> None:
     assert js("c.chinAge(i,n)", i="not a time", n=now) == ""
     assert js("c.chinIn(i,n)", i=iso(1800), n=now) == "in 30 min"
     assert js("c.chinIn(i,n)", i=iso(-5), n=now) == "now"
+
+
+def test_a_late_copy_off_this_computer_is_a_problem_and_is_said_in_the_sheet() -> None:
+    data = {**GOOD, "offload": {"last_ok": iso(-5 * 86400), "late": True,
+                                "detail": "The last copy off this computer was 5 days ago."}}
+    m = model(data, 1500)
+    assert "The last copy off this computer was 5 days ago." in [p["words"] for p in m["problems"]]
+    sheet = js("c.chinSheetHtml(c.chinModel(d,null,1500,meas,Date.now(),0),Date.now(),false,'')",
+               d={**GOOD, "offload": {"last_ok": iso(-3 * 3600), "late": False}})
+    assert "The last copy off this computer was 3 hours ago." in sheet
+    fine = model({**GOOD, "offload": {"last_ok": iso(-3600), "late": False}}, 1500)
+    assert fine["problems"] == []
+    gone = model({**GOOD, "unreadable": ["offload"], "offload": {"late": True}}, 1500)
+    assert gone["problems"] == []                        # unreadable is said, not guessed
