@@ -280,10 +280,11 @@ function talkBoxHtml(a, talk) {
   var send = homeCan(a, 'send'), resume = homeCan(a, 'resume');
   var said = talk.said ? '<div class="home-result ' + (talk.said.ok ? 'ok' : 'bad') + '" role="' + (talk.said.ok ? 'status' : 'alert') + '">' + homeText(talk.said.detail) + '</div>' : '';
   if (!send && !resume) return said + '<p class="home-quiet">This session is open in a window of its own, so it can only be read here.</p>';
-  return said + '<form class="talk-form"><label for="talk-text">' + (send ? 'Message ' + homeText(a.name) : homeText(a.name) + ' is not running. Sending starts it again.') + '</label>' +
-    '<textarea id="talk-text" class="home-text" rows="2"' + (talk.busy ? ' readonly' : '') + '>' + homeText(talk.drafts[a.id] || '') + '</textarea>' +
-    '<div class="home-formrow"><button type="submit" class="home-act"' + (talk.busy ? ' disabled aria-busy="true"' : '') + '>' + (talk.busy || (send ? 'Send' : 'Start and send')) + '</button>' +
-    '<span class="home-hint">Enter sends, Shift+Enter starts a new line</span></div></form>';
+  // the whole strip is the text: no label, button or hint around it (the name is there for a screen reader)
+  return said + (talk.busy === 'Starting…' ? '<p class="home-quiet" role="status">Starting ' + homeText(a.name) + '…</p>' : '') +
+    '<form class="talk-form"><div id="slash-list" class="slash-list" role="listbox" aria-label="Commands" hidden></div>' + (typeof pasteStripHtml === 'function' ? pasteStripHtml(a.id) : '') +
+    '<textarea id="talk-text" class="talk-input" rows="2" enterkeyhint="send" aria-label="Message ' + homeText(a.name) + '" aria-controls="slash-list" aria-expanded="false" aria-autocomplete="list"' +
+    (send ? '' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(talk.drafts[a.id] || '') + '</textarea></form>';
 }
 function talkBodyGroups(talk, name, now, a) { return talkBodyGroupParts(talk, name, now, a).join(''); }
 // one string for each group, so a long conversation is patched from the first group that changed, not redrawn whole
@@ -299,11 +300,11 @@ function talkBodyGroupParts(talk, name, now, a) {
   });
   return out;
 }
-// The whole body as parts: the "Show earlier" line, each group, then what is waiting. null where the body is not a conversation.
+// The whole body as parts: the line above the first message, each group, then what is waiting. null where the body is not a conversation.
 function talkBodyParts(talk, now) {
   if (talk.project || (talk.sub && talk.sub.kind === 'shell')) return null;
   var a = talk.about, name = a ? a.name : '';
-  return [talk.older ? '<button type="button" class="home-act talk-older" data-talk="older">Show earlier</button>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '']
+  return [talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '']
     .concat(talkBodyGroupParts(talk, name, now, a),
       [(talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">delivered, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
        (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '') + talkWorkingLine(talk, name)]);
@@ -331,6 +332,10 @@ function talkPatch(box, parts, open, drawn) {
     made.forEach(function(n) { box.insertBefore(n, node); if (n.nodeType === 1) { fresh.push(n); } });
   }
   for (var j = parts.length; j < old.parts.length; j++) for (var q = 0; q < old.counts[j]; q++) { var x = node; node = node.nextSibling; box.removeChild(x); }
+  // Out of view a message is not drawn and only has a guessed height, so what came in above would push the text
+  // about. Each new one is drawn once, for two frames: the browser then knows its height and keeps it.
+  fresh.forEach(function(n) { n.style.contentVisibility = 'visible'; });
+  requestAnimationFrame(function() { requestAnimationFrame(function() { fresh.forEach(function(n) { n.style.contentVisibility = ''; }); }); });
   TALK.drawn = { job: TALK.job, sub: TALK.sub && TALK.sub.id, parts: parts, counts: counts, first: box.firstChild, last: box.lastChild };
   fresh.forEach(function(n) {
     (n.tagName === 'DETAILS' ? [n] : []).concat(Array.from(n.querySelectorAll('details'))).forEach(function(e) { e.open = drawn ? open.has(e.dataset.key) : e.hasAttribute('data-open'); });
@@ -340,7 +345,7 @@ function talkBodyHtml(talk, now) {
   if (talk.project) return crewWorkHtml(CREW.work, CREW, now);
   if (talk.sub && talk.sub.kind === 'shell') return crewShellHtml(CREW.shell);
   var a = talk.about, name = a ? a.name : '';
-  return (talk.older ? '<button type="button" class="home-act talk-older" data-talk="older">Show earlier</button>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '') +
+  return (talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '') +
     talkBodyGroups(talk, name, now, a) +
     (talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">delivered, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
     (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '');
@@ -428,27 +433,84 @@ async function openAddress(a) {
 }
 function talkEl(id) { return document.getElementById(id); }
 function talkOpenNow() { return typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'conversations'; }
-function talkClose() { if (TALK.reads) TALK.reads.abort(); TALK.reads = new AbortController(); if (TALK.source) { TALK.source.close(); TALK.source = null; } TALK.turn++; }
+function talkClose() { talkKeepPlace(); if (TALK.reads) TALK.reads.abort(); TALK.reads = new AbortController(); if (TALK.source) { TALK.source.close(); TALK.source = null; } TALK.turn++; }
 function talkSessions() { return (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.sessions) || []; }
 
+// Where the reader is: the first items in view and how far each stands from the top. Several, because the
+// first may be folded away when earlier steps are joined to it.
+function talkPlace(box) {
+  var r0 = box.getBoundingClientRect(), all = box.querySelectorAll('[data-item]'), seen = [];
+  for (var i = 0; i < all.length && seen.length < 12; i++) {
+    var r = all[i].getBoundingClientRect(); if (r.top > r0.bottom) break;
+    if (r.height && r.bottom > r0.top + 1) seen.push({ id: all[i].dataset.item, top: r.top - r0.top });
+  }
+  return seen.length ? seen : null;
+}
+// The first of a place's items that can still be seen: {el, top}.
+function talkStand(box, place) {
+  for (var i = 0; i < place.length; i++) { var el = talkItem(box, place[i].id); if (el && el.getBoundingClientRect().height) return { el: el, top: place[i].top }; }
+  return null;
+}
+function talkItem(box, id) { return Array.from(box.querySelectorAll('[data-item]')).find(function(e) { return e.dataset.item === String(id); }); }
+// Stay there while the page settles. A message that was not drawn yet has a guessed height, so one jump to "the
+// end" landed far above it once the real heights came. `place` null is the end. The reader's own scrolling ends it.
+function talkHold(place) {
+  var box = talkEl('talk-body'), mine = TALK.hold = (TALK.hold || 0) + 1, still = 0, n = 0, last = -1; if (!box) return;
+  TALK.holding = true;
+  var step = function() {
+    if (mine !== TALK.hold) return;
+    if (!box.isConnected) { TALK.holding = false; return; }
+    if (place) { var at = talkStand(box, place); if (at) box.scrollTop += at.el.getBoundingClientRect().top - box.getBoundingClientRect().top - at.top; }
+    else if (TALK.follow) box.scrollTop = box.scrollHeight;
+    still = box.scrollHeight === last ? still + 1 : 0; last = box.scrollHeight;
+    if (still < 4 && ++n < 60) { requestAnimationFrame(step); return; }
+    TALK.holding = false; talkLatestShow(); talkFill();
+  };
+  step();
+}
+function talkLetGo() { if (TALK.holding) { TALK.hold++; TALK.holding = false; talkScrolled(); } }
+function talkScrolled() {
+  var box = talkEl('talk-body'); if (!box || TALK.holding || TALK.project) return;
+  TALK.follow = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  talkLatestShow(); talkFill();
+  clearTimeout(TALK.placeTimer); TALK.placeTimer = setTimeout(talkKeepPlace, 150);
+}
+// Every conversation is found again where it was left; one left at its end opens at its end.
+function talkKeepPlace() {
+  var box = talkEl('talk-body'); if (!box || !TALK.job || TALK.sub || !TALK.drawn || TALK.drawn.job !== TALK.job || !box.clientHeight || TALK.holding) return;
+  (TALK.places = TALK.places || {})[TALK.job] = TALK.follow ? null : talkPlace(box);
+}
+// Earlier messages come by themselves, before the top is reached and while the page is not full.
+function talkFill() {
+  var box = talkEl('talk-body'); if (!box || !TALK.older || TALK.reading || !box.clientHeight || Date.now() < (TALK.olderWait || 0)) return;
+  if (box.scrollTop < Math.max(600, box.clientHeight)) talkOlder();
+}
+// A small arrow at the edge of the text, only while the end is out of sight; it is marked when something new came.
+function talkLatestShow() {
+  var b = talkEl('talk-latest'); if (!b) return;
+  if (TALK.follow) TALK.unseen = false;
+  b.hidden = TALK.follow || !!TALK.project; b.classList.toggle('new', !!TALK.unseen);
+  b.setAttribute('aria-label', TALK.unseen ? 'Something new: go to the newest' : 'Go to the newest');
+}
+function talkToEnd() { TALK.follow = true; talkHold(null); talkLatestShow(); }
+
 // Redraw the words. Whoever is reading further up stays where they are.
-function talkPaint(keepFromBottom) {
+function talkPaint(older) {
   var box = talkEl('talk-body'); if (!box) return;
-  if (TALK.project) { talkEl('talk-latest').hidden = true; return; } // the details fill the whole space
+  if (TALK.project) { talkLatestShow(); return; } // the details fill the whole space
   var sel = window.getSelection();
-  if (String(sel) && box.contains(sel.anchorNode) && !keepFromBottom) { TALK.behind = true; return; } // a selection is not pulled away
+  if (String(sel) && box.contains(sel.anchorNode) && !older) { TALK.behind = true; return; } // a selection is not pulled away
   TALK.behind = false;
   var open = new Set(Array.from(box.querySelectorAll('details[open]')).map(function(e) { return e.dataset.key; }));
   var drawn = !!box.querySelector('details'), was = document.activeElement;
   var typed = was && box.contains(was) && was.tagName === 'TEXTAREA' ? { id: was.id, at: was.selectionStart } : null;
-  var fromBottom = box.scrollHeight - box.scrollTop, top = box.scrollTop;
+  var place = TALK.follow ? null : talkPlace(box), top = box.scrollTop;
   var parts = talkBodyParts(TALK, Date.now());
   if (parts) talkPatch(box, parts, open, drawn);
   else { TALK.drawn = null; box.innerHTML = talkBodyHtml(TALK, Date.now()); box.querySelectorAll('details').forEach(function(e) { e.open = drawn ? open.has(e.dataset.key) : e.hasAttribute('data-open'); }); }
   if (typed) { var back = document.getElementById(typed.id); if (back) { back.focus({ preventScroll: true }); back.setSelectionRange(typed.at, typed.at); } }
-  box.scrollTop = keepFromBottom ? box.scrollHeight - fromBottom : TALK.follow ? box.scrollHeight : top;
-  var mark = TALK.toMark && box.querySelector('.talk-new'); if (mark) { TALK.toMark = false; box.scrollTop = Math.max(0, mark.offsetTop - 60); }
-  talkEl('talk-latest').hidden = TALK.follow || !!TALK.project;
+  if (!TALK.follow) box.scrollTop = top;
+  talkHold(place); talkLatestShow();
 }
 function talkPaintFrame() {
   var now = Date.now(), list = talkEl('talk-list'); if (!list) return;
@@ -480,6 +542,7 @@ function talkPaintBox(focus) {
   var t = talkEl('talk-text');
   // on a touch screen the keyboard would cover half the page unasked
   if (focus && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) focus = false;
+  if (t && typeof slashPaint === 'function') setTimeout(slashPaint, 0);
   if (t && (focus || had != null)) { t.focus({ preventScroll: true }); if (had != null) t.setSelectionRange(had, had); }
 }
 // Home is read every few seconds anyway; its rows say who is running and what can be done.
@@ -525,9 +588,11 @@ async function talkOpen(job, focus, sub) {
     TALK.items = got.items; TALK.older = got.older;
     TALK.looked = null; try { TALK.looked = (await (await talkNet('/sessions/' + encodeURIComponent(job) + '/looked')).json()).at; } catch (e) { /* no mark: open at the end */ }
     if (turn !== TALK.turn) return;
-    TALK.follow = !(TALK.looked && talkNewLine(got.items, TALK.looked) > 0); TALK.toMark = !TALK.follow;
+    var place = !sub && TALK.places && TALK.places[job];
+    TALK.follow = !place; TALK.unseen = false;
     talkPaintFrame(); talkPaintBox(focus); talkPaint();
     talkListen(job, got.latest, turn);
+    if (place && !TALK.want) talkBackTo(place, turn);
     if (TALK.want) { var want = TALK.want; TALK.want = null; talkGoTo(want); }
   } catch (e) {
     if (turn !== TALK.turn || !body) return;
@@ -536,6 +601,13 @@ async function talkOpen(job, focus, sub) {
     body.innerHTML = '<p class="home-quiet" role="status">Could not read this conversation (' + homeText(String(e.message).replace(/Failed to fetch/i, 'the console did not answer')) + '). Trying again in ' + wait + ' s. <button type="button" class="home-act" data-talk="retry">Try now</button></p>';
     clearTimeout(TALK.retryTimer); TALK.retryTimer = setTimeout(function() { if (turn === TALK.turn && talkOpenNow()) talkOpen(job, false, TALK.sub); }, wait * 1000);
   }
+}
+// Back to where this conversation was left, reading back as far as that takes.
+async function talkBackTo(place, turn) {
+  var box = talkEl('talk-body');
+  for (var n = 0; n < 10 && box && !talkStand(box, place) && TALK.older && turn === TALK.turn; n++) { TALK.olderWait = 0; await talkOlder(); }
+  if (turn !== TALK.turn || !box) return;
+  if (talkStand(box, place)) { TALK.follow = false; talkHold(place); } else talkToEnd();
 }
 // A project instead of a session: everything open in it, to act on here.
 // With `who`, an agent's own open work in every project.
@@ -554,6 +626,7 @@ function talkListen(job, after, turn) {
     if (turn !== TALK.turn) return;
     var it; try { it = JSON.parse(ev.data); } catch (e) { return; }
     if (it.who === 'you') TALK.pending = null;
+    if (!TALK.follow && !TALK.items.some(function(i) { return i.id === it.id; })) TALK.unseen = true;
     TALK.items = talkMerge(TALK.items, [it]); talkAnnounce(it, turn);
     // a long conversation is not redrawn for every line that streams in: at most four times a second once it is long
     cancelAnimationFrame(TALK.frame); clearTimeout(TALK.frameTimer);
@@ -598,23 +671,24 @@ async function talkGoTo(id) {
   TALK.at = String(id); TALK.follow = false;
   for (var up = el.parentElement; up && up !== box; up = up.parentElement) if (up.tagName === 'DETAILS') up.open = true;
   if (el.tagName === 'DETAILS') el.open = true;
-  box.scrollTop = Math.max(0, el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - box.clientHeight / 3);
+  talkHold([{ id: id, top: box.clientHeight / 3 }]);
   el.classList.add('talk-at'); setTimeout(function() { el.classList.remove('talk-at'); }, 3000);
-  talkEl('talk-latest').hidden = false; talkAddressPush(true);
+  talkLatestShow(); talkAddressPush(true);
 }
 async function talkOlder() {
-  var turn = TALK.turn, before = TALK.older; if (!before || TALK.reading) return;
+  var turn = TALK.turn, before = TALK.older; if (!before) return;
+  if (TALK.reading) { await new Promise(function(done) { setTimeout(done, 120); }); return; }
   TALK.reading = true;
   try {
     var got = await talkRead(TALK.job, before);
     if (turn !== TALK.turn) return;
     TALK.items = got.items.concat(TALK.items); TALK.older = got.older; talkPaint(true);
-  } catch (e) { if (turn === TALK.turn) { TALK.said = { ok: false, detail: e.message }; talkPaintBox(); } }
+  } catch (e) { TALK.olderWait = Date.now() + 5000; if (turn === TALK.turn) { TALK.said = { ok: false, detail: 'Earlier messages could not be read: ' + e.message }; talkPaintBox(); } }
   finally { TALK.reading = false; }
 }
 async function talkSend() {
-  var a = TALK.about, text = a && (TALK.drafts[a.id] || '').trim(), turn = TALK.turn;
-  if (!text || TALK.busy) return;
+  var a = TALK.about, text = a && (TALK.drafts[a.id] || '').trim(), turn = TALK.turn, pics = a && typeof pasteCount === 'function' ? pasteCount(a.id) : 0;
+  if ((!text && !pics) || TALK.busy) return;
   TALK.said = null;
   var done = function(out) { if (turn !== TALK.turn) return false; TALK.busy = ''; TALK.said = out; talkPaintBox(true); return true; };
   if (!homeCan(a, 'send')) {
@@ -624,9 +698,9 @@ async function talkSend() {
     if (turn === TALK.turn) TALK.about = Object.assign({}, TALK.about, { can: ['send'], state: 'idle' });
   }
   TALK.busy = 'Sending…'; if (turn === TALK.turn) talkPaintBox();
-  var out = await homePost('/home/send', { session: a.id, text: text });
+  var out = pics ? await pasteSend(a.id, text) : await homePost('/home/send', { session: a.id, text: text });
   if (out.ok) delete TALK.drafts[a.id];  // kept on failure, so nothing typed is ever lost
-  if (done(out.ok ? null : { ok: false, detail: out.detail || 'It was not delivered.' }) && out.ok) { TALK.pending = text; TALK.follow = true; talkPaint(); }
+  if (done(out.ok ? null : { ok: false, detail: out.detail || 'It was not delivered.' }) && out.ok) { TALK.pending = text || (pics > 1 ? pics + ' pictures' : 'A picture'); TALK.follow = true; talkPaint(); }
 }
 
 function talkClick(e) {
@@ -646,10 +720,9 @@ function talkClick(e) {
   var pick = e.target.closest('[data-job]'); if (pick) { talkOpen(pick.dataset.job, true); return; }
   var b = e.target.closest('[data-talk]'); if (!b) return;
   var what = b.dataset.talk;
-  if (what === 'older') talkOlder();
-  else if (what === 'retry') talkOpen(TALK.job, false, TALK.sub);
+  if (what === 'retry') talkOpen(TALK.job, false, TALK.sub);
   else if (what === 'list') talkPicking(true);
-  else if (what === 'latest') { TALK.follow = true; talkPaint(); }
+  else if (what === 'latest') { talkToEnd(); talkPaint(); }
   else if (what === 'map' && TALK.about) homeOnMap(TALK.about.object);
 }
 // From anywhere in the console: open this session's conversation.
@@ -696,14 +769,14 @@ async function renderConversations() {
 }
 async function talkRender(turn) {
   $('result').innerHTML = '<div class="talk crew"><h2 class="det-sr">Agents</h2><nav id="talk-list" class="talk-list" aria-label="Projects and agents"></nav><div class="talk-resize" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the agent list" aria-valuemin="64" aria-valuemax="480" aria-valuenow="290" title="Drag, or press Left and Right"></div><section class="talk-main"><div id="talk-head" class="talk-head"></div>' +
-    '<div class="det-tabs" role="tablist" aria-label="Chat or details"><button type="button" role="tab" data-det-tab="chat">Chat</button><button type="button" role="tab" data-det-tab="details">Details</button></div><div class="talk-split"><div class="talk-chat"><p id="talk-live" class="det-sr" role="status" aria-live="polite" aria-atomic="true"></p><div id="talk-ctx" class="det-ctx" role="progressbar" aria-label="How much of its memory this conversation fills" aria-valuemin="0" aria-valuemax="100" hidden></div><div id="talk-body" class="talk-body" tabindex="0" aria-label="Conversation"></div><button type="button" id="talk-latest" class="home-act talk-latest" data-talk="latest" hidden>Newest ↓</button><div id="talk-box" class="talk-box"></div></div>' +
+    '<div class="det-tabs" role="tablist" aria-label="Chat or details"><button type="button" role="tab" data-det-tab="chat">Chat</button><button type="button" role="tab" data-det-tab="details">Details</button></div><div class="talk-split"><div class="talk-chat"><p id="talk-live" class="det-sr" role="status" aria-live="polite" aria-atomic="true"></p><div id="talk-ctx" class="det-ctx" role="progressbar" aria-label="How much of its memory this conversation fills" aria-valuemin="0" aria-valuemax="100" hidden></div><div id="talk-body" class="talk-body" tabindex="0" aria-label="Conversation"></div><div class="talk-edge"><button type="button" id="talk-latest" class="talk-latest" data-talk="latest" aria-label="Go to the newest" title="Newest (End)" hidden><span aria-hidden="true">↓</span></button></div><div id="talk-box" class="talk-box"></div></div>' +
     '<aside id="det-side" class="det-side" aria-label="Details"><div id="det-grip" class="det-grip" role="separator" aria-orientation="vertical" aria-label="Resize the details" tabindex="0"></div><div id="det-host" class="det-hostbox"></div></aside></div></section></div>';
   delete $('result').dataset.home; TALK.listed = null; TALK.headed = null;
   var body = talkEl('talk-body');
-  body.addEventListener('scroll', function() {
-    TALK.follow = body.scrollHeight - body.scrollTop - body.clientHeight < 60;
-    talkEl('talk-latest').hidden = TALK.follow;
-  });
+  body.addEventListener('scroll', talkScrolled, { passive: true });
+  ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function(k) { body.addEventListener(k, talkLetGo, { passive: true }); });
+  body.addEventListener('load', function() { if (TALK.follow) talkHold(null); }, true);   // a picture that came later
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(function() { if (TALK.follow && TALK.job) talkHold(null); }).observe(body);
   var homeReady = null;
   var wait = '<p class="home-quiet" role="status">Loading…</p>'; body.innerHTML = wait;   // never an empty middle
   if (typeof HOME_DATA !== 'undefined' && !HOME_DATA) { talkEl('talk-list').innerHTML = wait; 
@@ -766,6 +839,16 @@ if (typeof document !== 'undefined') {
   document.addEventListener('submit', function(e) { if (e.target.matches('.crew .talk-form')) { e.preventDefault(); talkSend(); } });
   document.addEventListener('input', function(e) { if (e.target.id === 'talk-text' && TALK.about) TALK.drafts[TALK.about.id] = e.target.value; });
   document.addEventListener('keydown', function(e) { if (e.target.id === 'talk-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); talkSend(); } });
+  // a phone's keyboard may send its Enter as text only
+  document.addEventListener('beforeinput', function(e) { if (e.target.id === 'talk-text' && e.inputType === 'insertLineBreak' && window.matchMedia && matchMedia('(pointer: coarse)').matches) { e.preventDefault(); talkSend(); } });
+  document.addEventListener('keydown', function(e) { if (e.key === 'End' && talkOpenNow() && TALK.job && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || '')) { e.preventDefault(); talkToEnd(); } });
+  // a picture is pasted into the box, or dropped anywhere on the conversation
+  document.addEventListener('paste', function(e) { if (e.target.id === 'talk-text' && !TALK.busy) pasteTake(e); });
+  var drops = function(e) { return !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') >= 0 && e.target.closest && e.target.closest('.talk-chat, .talk-main') && document.getElementById('talk-text')); };
+  var mark = function(on) { var box = talkEl('talk-box'); if (box) box.classList.toggle('dropping', on); };
+  document.addEventListener('dragover', function(e) { var on = drops(e); if (on) e.preventDefault(); mark(on); });
+  document.addEventListener('dragleave', function(e) { if (!e.relatedTarget) mark(false); });
+  document.addEventListener('drop', function(e) { mark(false); if (drops(e)) { e.preventDefault(); if (!TALK.busy) pasteTake(e); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
 if (typeof module !== 'undefined' && module.exports) module.exports = { openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };

@@ -2593,6 +2593,22 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                                  "recorded on this machine."}, status_code=404)
         return state, path
 
+    @app.get("/sessions/{job}/commands", response_model=None)
+    async def session_commands_route(
+        job: str, request: Request,
+    ) -> dict[str, Any] | JSONResponse:
+        """The slash commands this session takes, for the message box to offer. Names and one
+        line each, never a file's text. Private: this machine, this console only."""
+        from src.orchestrator import conversation, slash
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        state = await asyncio.to_thread(conversation.find_job, job)
+        if state is None:
+            return JSONResponse({"ok": False, "detail": "There is no such session."},
+                                status_code=404)
+        return await asyncio.to_thread(slash.for_session, state)
+
     @app.get("/sessions/{job}/conversation", response_model=None)
     async def session_conversation_route(
         job: str, request: Request, limit: int = 60, before: str | None = None,
@@ -3529,6 +3545,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     from src.api.looked import router as looked_router
 
     app.include_router(looked_router)
+    from src.api.pictures import router as pictures_router
+
+    app.include_router(pictures_router)
     if _INBOX_STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(_INBOX_STATIC_DIR)), name="inbox-static")
 

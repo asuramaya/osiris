@@ -72,7 +72,7 @@ def test_the_box_says_what_sending_will_do() -> None:
         return str(_js(f"t.talkBoxHtml({json.dumps(about)},{{drafts:{{a:'<kept>'}}}})"))
 
     assert "Message Ada" in box(["send"]) and "&lt;kept&gt;" in box(["send"])
-    assert "not running" in box(["resume"]) and "Start and send" in box(["resume"])
+    assert "is not running. Sending starts it again." in box(["resume"])
     assert "<textarea" not in box([]) and "only be read" in box([])
 
 
@@ -82,3 +82,20 @@ def test_only_a_claude_address_becomes_the_outside_link() -> None:
 
     assert "Open on the web" in head("https://claude.ai/code/session_1")
     assert "href" not in head("javascript:alert(1)") + head("https://claude.ai.example.org/")
+
+
+def test_the_box_is_all_text_with_nothing_around_it() -> None:
+    html = str(_js("t.talkBoxHtml({id:'a',name:'Ada',can:['send']},{drafts:{}})"))
+    for gone in ("<label", "<button", "home-hint", "Enter sends"):
+        assert gone not in html
+    assert 'aria-label="Message Ada"' in html and "enterkeyhint" in html  # still named and sendable
+
+
+def test_earlier_messages_come_by_themselves_and_the_newest_is_a_quiet_arrow() -> None:
+    about = "{id:'a',name:'Ada',can:['send']}"
+    item = "{id:'1.0',who:'you',text:'hi',at:null,tool:null}"
+    body = str(_js(f"t.talkBodyHtml({{about:{about},items:[{item}],older:'5',drafts:{{}}}},0)"))
+    assert "Loading earlier" in body and "<button" not in body
+    page = (Path(__file__).resolve().parents[1] / "src/ui/static/conversation.js").read_text()
+    assert "Newest ↓" not in page and "Show earlier" not in page
+    assert 'aria-label="Go to the newest"' in page

@@ -135,10 +135,11 @@ def test_the_tree_has_every_project_agent_helper_and_who_can_be_started() -> Non
           "counts": {"yard": 7}, "said": {}, "busy": {}}
     page = _js(f"c.crewTreeHtml({json.dumps(sessions)},{json.dumps(seats)},{json.dumps(ui)},"
                "{job:'j1',sub:'h1'})")
-    # one line per agent: symbol with a context ring, name, ONE slot at the right; no "owes", no
-    # "N open", no text after the name, no helper rows and no helper count (a dot under the symbol)
+    # one line per agent: a dot and the name; everything else is said in words in the row's title
     assert "7 open" not in page and "owes" not in page and "crew-what" not in page
-    assert 'class="crew-symw ring red" style="--p:90"' in page and 'class="crew-run"' in page
+    assert "Its memory is 90% full. 1 helper or command running" in page
+    for glyph in ("crew-run", "crew-num", "crew-role", "ring", "\u25c6", "\u25c7", "\u2691"):
+        assert glyph not in page.replace("String", ""), glyph
     assert 'data-crew="helper"' not in page and 'class="crew-count"' not in page
     assert 'class="crew-caret"' in page and 'aria-expanded="true"' in page
     assert 'aria-current="true"' not in page.split("crew-agent", 1)[0]

@@ -74,19 +74,18 @@ function crewChildHtml(job, c, at) {
   return '<button type="button" class="talk-pick crew-child" data-crew="' + c.kind + '" data-of="' + homeText(job) + '" data-id="' + homeText(c.id) + '"' + (on ? ' aria-current="true"' : '') + ' title="' + homeText(c.command || c.name) + '">' +
     '<span class="home-dot ' + (c.running ? 'working' : 'finished') + '"></span><span class="talk-pick-name">' + homeText(c.name) + '</span><span class="talk-when">' + (c.kind === 'shell' ? 'Command' : 'Helper') + '</span></button>';
 }
-// One line per agent. The symbol's SHAPE says the state (not only its colour): working is a solid
-// disc, waiting for you a diamond, idle a ring, stopped a square. A mark says leader (other agents
-// answer to it) or worker (it answers to one); none means it is on its own. On the right only what
-// is unusual: unread mail, and context from 70%. Helpers and commands are not rows: a small count
-// of the running ones opens the agent's details.
+// One line per agent: a dot and the name (operator, 2026-12-24: no glyph may need explaining). Green and full
+// is at work, amber and full needs you (and says so in words at the right), an open ring is idle, no dot is not
+// running. Who leads is the indent. Memory, helpers, unread mail and the turn's length are in the row's title
+// and on the agent's own page.
 const CREW_SYMBOL = {
-  working: '<svg class="crew-sym working" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.5"/></svg>',
-  waiting: '<svg class="crew-sym waiting" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1 11 6 6 11 1 6z"/></svg>',
-  idle: '<svg class="crew-sym idle" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4" fill="none" stroke-width="1.6"/></svg>',
-  stopped: '<svg class="crew-sym stopped" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke-width="1.6"/></svg>',
+  working: '<svg class="crew-sym working" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4"/></svg>',
+  waiting: '<svg class="crew-sym waiting" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4"/></svg>',
+  idle: '<svg class="crew-sym idle" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="3.4" fill="none" stroke-width="1.2"/></svg>',
+  stopped: '<svg class="crew-sym stopped" viewBox="0 0 12 12" aria-hidden="true"></svg>',
 };
 const CREW_STATE_WORDS = { working: 'working', waiting: 'waiting for you', idle: 'idle', finished: 'finished, still open', stopped: 'stopped' };
-const CREW_ROLE = { leader: ['\u25C6', 'Leader: other agents answer to it'], worker: ['\u25C7', 'Worker: it answers to a leader'] };
+const CREW_ROLE = { leader: 'leader', worker: 'worker' };
 // The row's menu: Message, Stop, Restart, Pin, Move, On the map. Stop and Restart ask first, as before.
 function crewMenuHtml(s) {
   var k = s.name.toLowerCase(), pinned = LIST.view.pins.agents.indexOf(k) >= 0, id = homeText(s.id);
@@ -103,37 +102,23 @@ function crewShort(text, n) {
   var t = String(text || '').replace(/\s+/g, ' ').trim();
   return t.length <= n ? t : t.slice(0, n - 1).replace(/\s+\S*$/, '') + '\u2026';
 }
-// What a row (and a folded project) can show at its right: the most important thing only. A flag
-// (it needs the operator), else unread mail as a plain number, else how long the present turn has
-// run, else nothing. `rank` lets a folded project pick the strongest of its agents.
-function crewSlot(s, live) {
-  var mine = (live && live.sessions && live.sessions[s.id]) || {}, st = mine.status || {};
-  if (CREW.needs && CREW.needs.flags && CREW.needs.flags[s.id]) return { rank: 3, html: '<span class="crew-flag" role="img" aria-label="Needs you" title="Needs you: answer it here or in Global">\u2691</span>', n: 0 };
-  if (st.mail) return { rank: 2, html: '<span class="crew-num" title="' + crewCount(st.mail, 'unread message') + '">' + st.mail + '</span>', n: st.mail };
-  var at = Date.parse(s.at || ''), mins = s.state === 'working' && at ? Math.floor((Date.now() - at) / 60000) : 0;
-  if (mins >= 1) return { rank: 1, html: '<span class="crew-num crew-dur" title="This turn has been running ' + crewCount(mins, 'minute') + '">' + (mins >= 60 ? Math.floor(mins / 60) + 'h' : mins + 'm') + '</span>', n: mins };
-  return { rank: 0, html: '', n: 0 };
-}
-function crewSlotOf(list, live) {
-  var best = { rank: 0, html: '', n: 0 };
-  list.forEach(function(s) { var x = crewSlot(s, live); if (x.rank > best.rank || (x.rank === best.rank && x.n > best.n)) best = x; });
-  return best.html;
-}
+// Does this agent need the operator: it waits for an answer, or Global counts something of its.
+function crewNeeds(s) { return s.state === 'waiting' || !!(CREW.needs && CREW.needs.flags && CREW.needs.flags[s.id]); }
+const CREW_NEEDS = '<span class="crew-flag">needs you</span>';
 function crewAgentHtml(s, live, at, roles) {
   var mine = (live && live.sessions && live.sessions[s.id]) || {}, kids = mine.children || [];
   var running = kids.filter(function(c) { return c.running; }).length, st = mine.status || {}, role = roles && roles[s.id];
   var state = s.state === 'finished' ? (s.open ? 'finished' : 'stopped') : s.state, mark = role && CREW_ROLE[role.role];
-  var ctx = st.context != null ? Math.max(0, Math.min(100, st.context)) : null;
-  var lvl = ctx == null ? '' : ctx >= 70 ? 'red' : ctx >= 50 ? 'amber' : 'green';
-  var tip = s.name + (s.generation && s.generation.number ? ', generation ' + s.generation.number : '') + ' (' + CREW_STATE_WORDS[state] + ')' + (s.line ? ': ' + s.line : '') +
-    (ctx != null ? '. Its memory is ' + ctx + '% full' : '') + (running ? '. ' + crewCount(running, 'helper or command') + ' running' : '');
-  var symbol = '<span class="crew-symw' + (ctx != null ? ' ring ' + lvl : '') + '"' + (ctx != null ? ' style="--p:' + ctx + '"' : '') + '>' + (CREW_SYMBOL[state] || CREW_SYMBOL.idle) +
-    (running ? '<span class="crew-run" aria-hidden="true"></span>' : '') + '</span>';
+  var needs = crewNeeds(s), at0 = Date.parse(s.at || ''), mins = s.state === 'working' && at0 ? Math.floor((Date.now() - at0) / 60000) : 0;
+  var tip = s.name + (s.generation && s.generation.number ? ', generation ' + s.generation.number : '') + ' (' + (needs ? 'needs you' : CREW_STATE_WORDS[state]) + (mark ? ', ' + mark : '') + ')' + (s.line ? ': ' + s.line : '') +
+    (mins >= 1 ? '. This turn has been running ' + (mins >= 60 ? crewCount(Math.floor(mins / 60), 'hour') : crewCount(mins, 'minute')) : '') +
+    (st.context != null ? '. Its memory is ' + Math.max(0, Math.min(100, st.context)) + '% full' : '') + (st.mail ? '. ' + crewCount(st.mail, 'unread message') : '') +
+    (running ? '. ' + crewCount(running, 'helper or command') + ' running' : '');
+  var symbol = '<span class="crew-symw">' + (needs ? CREW_SYMBOL.waiting : CREW_SYMBOL[state] || CREW_SYMBOL.idle) + '</span>';
   return '<div class="crew-agent' + (role && role.role === 'worker' && role.leader ? ' crew-worker' : '') + '" draggable="true" data-key="' + homeText(s.name.toLowerCase()) + '" data-state="' + state + '"><button type="button" class="talk-pick crew-row" data-job="' + homeText(s.id) + '"' + (at.job === s.id && !at.sub ? ' aria-current="true"' : '') +
-    ' aria-label="' + homeText(tip + (mark ? ', ' + mark[1].split(':')[0].toLowerCase() : '')) + '" title="' + homeText(tip) + '">' + symbol +
+    ' aria-label="' + homeText(tip) + '" title="' + homeText(tip) + '">' + symbol +
     '<span class="crew-init" aria-hidden="true">' + homeText((CREW.ini && CREW.ini[s.name]) || s.name.charAt(0).toUpperCase()) + '</span><span class="crew-nm">' + homeText(s.name) + '</span>' +
-    (mark ? '<span class="crew-role" title="' + mark[1] + '" aria-hidden="true">' + mark[0] + '</span>' : '') +
-    '<span class="crew-right">' + crewSlot(s, live).html + '</span></button>' +
+    (needs ? '<span class="crew-right" aria-hidden="true">' + CREW_NEEDS + '</span>' : '') + '</button>' +
     '<button type="button" class="crew-more-btn" data-list="menu" data-key="' + homeText(s.id) + '" aria-label="More for ' + homeText(s.name) + '" aria-expanded="' + (LIST.menu === s.id) + '" title="More">\u22EF</button>' +
     (LIST.menu === s.id ? crewMenuHtml(s) : '') + '</div>';
 }
@@ -189,7 +174,7 @@ function crewTreeHtml(sessions, seats, ui, at) {
   var one = function(p) {
     var folded = LIST.view.folded.indexOf(p) >= 0, agents = crewOrder(listStable(listAgentOrder(by[p].live, LIST.view, ui.live), 'agents:' + p, function(s) { return s.id; }), ui.roles);
     return '<section class="crew-project' + (folded ? ' folded' : '') + '"><div class="crew-phead"><button type="button" class="crew-caret" data-list="fold" data-key="' + homeText(p) + '" aria-expanded="' + !folded + '" aria-label="' + (folded ? 'Show' : 'Hide') + ' the agents of ' + homeText(p) + '" title="' + (folded ? 'Show' : 'Hide') + ' the agents"><span aria-hidden="true">' + (folded ? '\u25B8' : '\u25BE') + '</span></button>' +
-      '<button type="button" class="crew-name" data-crew="project" data-id="' + homeText(p) + '"' + (at.project === p ? ' aria-current="true"' : '') + '><span>' + homeText(p) + '</span>' + (folded ? '<span class="crew-right">' + crewSlotOf(by[p].live, ui.live) + '</span>' : '') + '</button></div>' +
+      '<button type="button" class="crew-name" data-crew="project" data-id="' + homeText(p) + '"' + (at.project === p ? ' aria-current="true"' : '') + '><span>' + homeText(p) + '</span>' + (folded ? '<span class="crew-right">' + (by[p].live.some(crewNeeds) ? CREW_NEEDS : '') + '</span>' : '') + '</button></div>' +
       (folded ? '' : agents.map(function(s) { return crewAgentHtml(s, ui.live, at, ui.roles); }).join('') + crewOffHtml(by[p].off, p, ui)) + '</section>';
   };
   var bar = listBarParts(LIST.view);
