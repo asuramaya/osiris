@@ -236,7 +236,7 @@ def test_running_leaves_unnamed_commands_out_of_the_overview_and_counts_honestly
       D.data.needs.forEach(n=>{n.who='cron:at_home'}); D.scope={kind:'project',id:'osiris'}; D.filter='needs'; const needs=d.detHtml(D,c2,Date.now());
       D.scope={kind:'agent',id:'s1',name:'Ra'}; D.filter='happened'; const happened=d.detRowsFor(D,c2).length;
       D.scope={kind:'global'}; D.filter='mail';
-      D.data.mail={items:[{id:1,text:'Same words',people:['Jenny'],at:'2026-12-23T00:00:00Z',count:1},{id:2,text:'Same words',people:['Jenny'],at:'2026-12-20T00:00:00Z',count:13},{id:3,text:'Other',people:['Jenny'],at:'2026-12-22T00:00:00Z',count:1}]};
+      D.data.mail={items:[{id:1,text:'Same words',people:['Jenny'],at:'2026-12-20T00:05:00Z',count:1},{id:2,text:'Same words',people:['Jenny'],at:'2026-12-20T00:00:00Z',count:13},{id:3,text:'Other',people:['Jenny'],at:'2026-12-22T00:00:00Z',count:1}]};
       return {over,alone,needs,happened,mail:d.detRowsFor(D,c2).map(r=>r.raw.id)};""")
     run = got["over"].split('data-group="running"')[1].split("</section>")[0]
     assert '<span class="dg-n">5</span>' in run and "Running a script" not in run and "dr-cmd" not in run and "2 more</button>" in run
@@ -244,3 +244,28 @@ def test_running_leaves_unnamed_commands_out_of_the_overview_and_counts_honestly
     assert got["alone"].count("Running a script") == 2 and "J=/tmp/x; nice -n 10 python3 -m pytest -q" in got["alone"]
     assert "cron:at_home" not in got["needs"] and "Automatic check" in got["needs"]
     assert got["happened"] == 0 and sorted(got["mail"]) == [2, 3]
+
+
+@needs_node
+def test_one_conversation_is_one_row_everywhere_and_the_mail_number_is_the_servers() -> None:
+    got = _run(_DATA + """
+      D.data.mail={waiting:21,items:[{id:1,text:'Same words',people:['Jenny'],at:'2026-12-24T05:59:00Z',count:1,waiting:1,project:null},{id:2,text:'Same words',people:['Jenny'],at:'2026-12-24T05:58:00Z',count:13,waiting:12,project:'monsterhouse'}]};
+      D.scope={kind:'global'}; D.filter='';
+      const rows=d.detRowsFor(Object.assign({},D,{filter:'mail'}),ctx).map(r=>r.raw.id);
+      const html=d.detHtml(D,ctx,Date.now());
+      return {rows, one:d.detOneRowEach(D.data.mail.items).map(m=>m.id), html};""")
+    assert got["rows"] == [2] and got["one"] == [2]                      # the exchange stays, the single letter of the same words goes
+    head = got["html"].split('data-group="mail"')[1].split("</h3>")[0]
+    assert '<span class="dg-n">21</span>' in head                         # the server's number, not the rows' (a deduped row holds many unread)
+
+
+@needs_node
+def test_a_letter_is_folded_only_when_nothing_is_lost() -> None:
+    got = _run(_DATA + """
+      const at='2026-12-24T05:58:00Z', long={id:2,text:'Same words',people:['Jenny'],at,count:13,waiting:12};
+      const one=(o)=>d.detOneRowEach([Object.assign({id:1,text:'Same words',people:['Jenny'],at,count:1,waiting:1},o),long]);
+      return {folded:one({}), asks:one({asks:true}).length, later:one({at:'2026-12-24T09:00:00Z'}).length,
+        other:one({text:'Same words, and more'}).length, thread:one({count:2}).length};""")
+    assert [r["id"] for r in got["folded"]] == [2]
+    assert got["folded"][0]["also"] == [1] and got["folded"][0]["waiting"] == 13
+    assert (got["asks"], got["later"], got["other"], got["thread"]) == (2, 2, 2, 2)

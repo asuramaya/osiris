@@ -34,7 +34,7 @@ function mailInScope(items, scope) {
 }
 function mailListHtml(mail, now) {
   var empty = mail.which === 'mine' ? 'Nobody has written to you.' : 'Nothing here.';
-  var items = mailInScope(mail.items, mail.scope);
+  var items = mailInScope(typeof detOneRowEach === 'function' ? detOneRowEach(mail.items) : mail.items, mail.scope);   // one row for one conversation
   if (mail.loaded === false && !items.length) return '<p class="home-quiet">Loading…</p>';
   return items.map(function(m) { return mailRowHtml(m, mail.open, now); }).join('') +
     (mail.older ? '<button type="button" class="home-act mail-more" data-mail-do="more">Show older</button>' : '') +
@@ -209,7 +209,9 @@ async function mailSend() {
 async function mailDone() {
   var id = MAIL.open, turn = MAIL.turn; if (!id || MAIL.busy) return;
   MAIL.busy = 'Marking…'; mailPaint(true);
-  var out = await homePost('/messages/done', { exchanges: [id] });
+  // a letter folded into this row is settled with it, or its unread would stay for ever
+  var row = (typeof detOneRowEach === 'function' ? detOneRowEach(MAIL.items) : MAIL.items).find(function(m) { return m.id === id; });
+  var out = await homePost('/messages/done', { exchanges: [id].concat((row && row.also) || []) });
   MAIL.quiet = false; mailLoad();
   if (turn !== MAIL.turn) return;
   MAIL.busy = '';
