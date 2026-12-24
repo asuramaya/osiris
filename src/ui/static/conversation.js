@@ -713,6 +713,11 @@ async function talkRender(turn) {
     homeReady.then(function() { if (turn === PANEL_TURN) { TALK.listed = null; talkPaintFrame(); if (!HOME_DATA) { talkPicking(true); talkEl('talk-list').innerHTML = '<p class="home-quiet warn" role="alert">The agents could not be read. This tries again by itself.</p>'; } } });
   }
   if (turn !== PANEL_TURN) return;
+  // laid out at once, before any answer: until then the middle has no height and "Loading…" is not seen
+  // (after a restart the first answer can take seconds). A phone with nothing to open shows its list.
+  var kept = null; try { kept = sessionStorage.getItem(TALK_KEY); } catch (e) { /* none kept */ }
+  if (!talkAddress().open && !TALK.job && !TALK.project && !kept && window.matchMedia && matchMedia('(max-width: 720px)').matches) talkPicking(true);
+  talkPaintFrame();
   crewTick();
   var addr = talkAddress();
   // the page was just drawn empty: nothing in it is open yet, whatever was open before (else going to the
