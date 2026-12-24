@@ -9,7 +9,7 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
 }
 const DET_GROUPS = [['needs', 'Needs you'], ['work', 'Work'], ['mail', 'Mail'], ['running', 'Running'], ['happened', 'Happened'], ['lineage', 'Lineage']];
 const DET_FILTERS = DET_GROUPS;
-const DET_PILES = [['yours', 'Needs you', '●'], ['working', 'Being worked on', '▶'], ['waiting', 'Waiting for someone', '…'], ['finished', 'Check if done', '✓'], ['old', 'Old, nobody owns it', '○']];
+const DET_PILES = [['yours', 'Left for you', '●'], ['working', 'Being worked on', '▶'], ['waiting', 'Waiting for someone', '…'], ['finished', 'Check if done', '✓'], ['old', 'Old, nobody owns it', '○']];
 const DET_SORTS = [['age', 'Oldest first'], ['new', 'Newest first'], ['title', 'By title']];
 const DET_KEY = 'osiris.details';
 // scope: {kind: global|project|agent, id, name}. sel: the open row's key. ticked: rows ticked for one act.
@@ -57,7 +57,7 @@ function detOneRowEach(items) {
   });
   return (items || []).filter(function(m) { return !gone['-' + m.id]; }).map(function(m) {
     var more = gone[m.id]; if (!more) return m;
-    return Object.assign({}, m, { also: more.map(function(x) { return x.id; }), waiting: (m.waiting || 0) + more.reduce(function(n, x) { return n + (x.waiting || 0); }, 0) });
+    return Object.assign({}, m, { also: more.map(function(x) { return x.id; }), alsoNew: more.filter(function(x) { return x.waiting; }).length, waiting: (m.waiting || 0) + more.reduce(function(n, x) { return n + (x.waiting || 0); }, 0) });
   });
 }
 function detMailRows(mail, scope) {
@@ -216,10 +216,10 @@ function detExtra(key, st, now) { return typeof homeitemsGroupExtra === 'functio
 // The Mail number is what has not been read and is addressed to the operator (the same count as the
 // bar's and the For you tab's), or nothing when there is none. Mail between agents has no number.
 function detMailTotal(rows) {
-  // the number the server counts (the same as the bar's and the tab's), not a count of the rows drawn here: a conversation
-  // shown once may hold several unread letters. One number has one meaning everywhere.
+  // asked of the mail page, which the bar and the tab ask too: one number, from one place. Its count is
+  // not read yet: the one that came with these rows.
   var w = DET.data && DET.data.mail && DET.data.mail.waiting, sk = DET.scope && DET.scope.kind;
-  if (typeof w === 'number' && sk !== 'agent') return w ? String(w) : '';
+  if (typeof w === 'number' && sk === 'global' && !(typeof OsirisMail !== 'undefined' && OsirisMail && OsirisMail.state && OsirisMail.state.unread != null)) return w ? String(w) : '';
   var n = typeof OsirisMail !== 'undefined' && OsirisMail && typeof OsirisMail.unreadOf === 'function' ? OsirisMail.unreadOf(rows) : null;
   return n ? String(n) : '';
 }

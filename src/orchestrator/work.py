@@ -36,7 +36,7 @@ OPERATOR = "analyst:operator"
 NOBODY_TOLD = "Noted, but nobody could be told."
 
 PILES = (
-    ("yours", "Needs you"),
+    ("yours", "Left for you"),
     ("working", "Being worked on"),
     ("waiting", "Waiting for someone"),
     ("finished", "Check if done"),

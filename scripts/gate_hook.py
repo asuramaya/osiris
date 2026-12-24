@@ -433,6 +433,10 @@ def resolve_test_files(changed_files: list[str], repo_root: Path = REPO_ROOT) ->
             # python imports were followed.
             if _is_read_by_name(f):
                 out.update(_tests_naming(f, all_test_files, repo_root))
+            # the whole page is walked in a browser by one file; any part can break a path
+            # (the Mail number's two sources went unseen: the test names no file it loads)
+            if f.startswith("src/ui/static/") and f.endswith((".js", ".html", ".css")):
+                out.update({"tests/test_navigation_ui.py"} & set(all_test_files))
             continue
         stem = Path(f).stem
         by_basename = f"tests/test_{stem}.py"

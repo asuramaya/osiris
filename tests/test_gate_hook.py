@@ -1790,3 +1790,5 @@ def test_in_this_repo_the_console_files_bring_the_tests_that_read_them() -> None
     assert {"tests/test_settings_words.py", "tests/test_backups_page.py"} <= by(
         ["src/ui/static/console.js"])
     assert "tests/test_homeitems.py" in by(["src/ui/static/homeitems.js"])
+    for part in ("mail.js", "details.js", "index.html", "osiris.css"):
+        assert "tests/test_navigation_ui.py" in by([f"src/ui/static/{part}"])
