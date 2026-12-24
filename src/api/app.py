@@ -2456,6 +2456,25 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await request.app.state.warm.get(  # type: ignore[no-any-return]
             ("home", since.isoformat() if since else None), lambda: read_home(p, since=since))
 
+    @app.get("/global")
+    async def global_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any]:
+        """The bar at the bottom of every page: agents working and idle, what needs the operator,
+        unread letters, the plan's use, the last backup and the last copy off this computer, and
+        which services are down. Each part on its own (see orchestrator/global_bar.py); one that
+        cannot be read says so. Kept ready for every open tab (see warm_cache.py)."""
+        from src.orchestrator.global_bar import read_global
+        from src.orchestrator.home import read_home
+
+        async def home() -> dict[str, Any]:
+            # the same read, and the same kept answer, as GET /home with no `since`
+            return await request.app.state.warm.get(  # type: ignore[no-any-return]
+                ("home", None), lambda: read_home(p, since=None))
+
+        return await request.app.state.warm.get(  # type: ignore[no-any-return]
+            "global", lambda: read_global(p, home=home))
+
     @app.post("/home/visit")
     async def home_visit_route(body: VisitBody) -> dict[str, bool]:
         """The page the operator just opened, noted in a local file."""
