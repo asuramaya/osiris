@@ -183,21 +183,25 @@ function detMailGroups(rows) {
   return [{ key: 'for-you', title: 'For you', n: you.length, at: (you[0] || {}).at }, { key: 'between', title: 'Between agents', n: rest.length, at: (rest[0] || {}).at }, { key: 'automatic', title: 'Automatic', n: 0, at: null }];
 }
 function detGroupHtml(g, rows, st, now, whole, ctx) {
-  var total = rows.length, name = g[1], left = '', body, count = g[0] === 'running' ? rows.filter(function(r) { return r.running; }).length : total; // what is running, not what has finished
+  var total = rows.length, name = g[1], left = '', body, runs = rows.filter(function(r) { return r.running; }).length;
+  // in the overview the number is what runs; alone, it is all that is listed
+  var count = g[0] === 'running' && !whole ? runs : total;
   if (g[0] === 'mail' && !whole) {
     body = detMailGroups(rows).map(function(m) {
       return '<li class="dr"><button type="button" class="dr-open" data-det-group="mail" data-det-mail="' + homeText(m.key) + '"><span class="dr-mark" aria-hidden="true">○</span><span class="dr-title">' + homeText(m.title) + '</span><span class="dr-who">' + homeText(m.n + '') + '</span><span class="dr-ago">' + homeText(detAgo(m.at, now)) + '</span></button></li>';
     }).join('');
     return '<section class="dg" data-group="mail"><h3 class="dg-h"><button type="button" class="dg-name" data-det-group="mail">Mail</button><span class="dg-n">' + total + '</span></h3><ul class="dr-list" role="listbox" aria-label="Mail">' + body + '</ul></section>';
   }
-  var shown = whole ? rows.slice(st.page * st.size, (st.page + 1) * st.size) : rows.slice(0, 3), prev = '';
+  // the overview of Running lists what runs (the finished ones are in the group alone), so its number and its "more" agree
+  var pool = !whole && g[0] === 'running' && runs ? rows.filter(function(r) { return r.running; }) : rows;
+  var shown = whole ? rows.slice(st.page * st.size, (st.page + 1) * st.size) : pool.slice(0, 3), prev = '';
   body = shown.map(function(r) {
     var sub = '';
     if (whole && g[0] === 'work' && r.pile !== prev) { sub = '<li class="dg-sub" role="presentation">' + homeText((DET_PILES.find(function(p) { return p[0] === r.pile; }) || ['', ''])[1]) + '</li>'; prev = r.pile; }
     else if (whole && g[0] === 'running' && prev !== (r.running ? 'on' : 'done')) { prev = r.running ? 'on' : 'done'; if (prev === 'done') sub = '<li class="dg-sub" role="presentation">Finished</li>'; }
     return sub + detRowHtml(r, st, now);
   }).join('');
-  var more = whole ? '' : total > 3 ? '<button type="button" class="dg-more" data-det-group="' + g[0] + '">' + (total - 3) + ' more</button>' : '';
+  var more = whole ? '' : pool.length > 3 ? '<button type="button" class="dg-more" data-det-group="' + g[0] + '">' + (pool.length - 3) + ' more</button>' : '';
   var pager = whole ? '<div class="dg-pager">' + (st.page > 0 ? '<button type="button" class="dg-more" data-det-page="-1">newer</button>' : '') + ((st.page + 1) * st.size < total ? '<button type="button" class="dg-more" data-det-page="1">older</button>' : '') + '</div>' : '';
   var head = whole ? '<h3 class="dg-h"><button type="button" class="dg-back" data-det-back aria-label="Back to all groups">←</button><span class="dg-name">' + homeText(name) + '</span><span class="dg-n">' + count + '</span></h3>'
     : '<h3 class="dg-h"><button type="button" class="dg-name" data-det-group="' + g[0] + '">' + homeText(name) + '</button><span class="dg-n">' + count + '</span></h3>';
@@ -263,7 +267,7 @@ async function detReadFile(page, paged) {
 function detHtml(st, ctx, now) {
   if (st.file) return detFileHtml(st.file);
   var sc = st.scope || { kind: 'global' }, groups = detGroupsOf(sc);
-  var note = st.error ? '<p class="home-quiet" role="status">' + homeText(st.error) + ' <button type="button" class="home-act" data-det-retry>Try now</button></p>' : !st.loaded ? '<p class="home-quiet" role="status">Loading…</p>' : '';
+  var note = st.error ? '<p class="home-quiet" role="status">' + homeText(st.error) + ' <button type="button" class="home-act" data-det-retry>Try now</button></p>' : !st.loaded ? '<p class="home-quiet" role="status">Loading…</p>' : st.pending > 0 ? '<p class="home-quiet" role="status">Loading more…</p>' : st.old ? '<p class="home-quiet">This is older than a minute: the console did not answer just now.</p>' : '';
   var whole = st.filter && groups.find(function(g) { return g[0] === st.filter; });
   var mailWhole = whole && whole[0] === 'mail';
   if (whole) {
@@ -282,30 +286,43 @@ function detHtml(st, ctx, now) {
 
 // ── Reading ─────────────────────────────────────────────────────────────────
 async function detGet(path) {
+  // one helper reads for the whole console: a dropped network is tried again quietly, and the last good answer stands in
+  if (typeof netJson === 'function') return netJson(path);
   var res = await fetch(path), out = null;
   try { out = await res.json(); } catch (e) { /* not JSON */ }
   if (!res.ok || !out) throw new Error((out && typeof out.detail === 'string' && out.detail) || 'The console answered with error ' + res.status + '.');
   return out;
 }
 function detProjectQuery(sc) { return sc.kind === 'project' ? 'project=' + encodeURIComponent(sc.id) : sc.kind === 'agent' ? 'who=' + encodeURIComponent(sc.name || sc.id) : ''; }
+// Each answer is drawn when it arrives, so a slow one never holds the others back.
 async function detLoad() {
   var turn = ++DET.turn, sc = DET.scope; if (!sc) return;
-  try {
-    var q = detProjectQuery(sc);
-    var got = await Promise.all([detGet('/needs'), detGet('/work?limit=500' + (q ? '&' + q : '')), detGet('/messages?which=mine&limit=100' + (sc.kind === 'project' ? '&project=' + encodeURIComponent(sc.id) : '')),
-      detGet('/needs/since' + (DET.since ? '?since=' + encodeURIComponent(DET.since) : ''))]);
-    if (turn !== DET.turn) return;
-    DET.data = { needs: got[0].items, putOff: got[0].put_off || [], work: got[1], mail: got[2], since: got[3] }; DET.error = ''; DET.loaded = true;
-    DET.data.lineage = await detLineage(sc);
-    if (DET.want) { var w = DET.want; DET.want = null; if (w.f) DET.filter = detGroupOf(w.f); else if (w.i) DET.filter = detGroupOfKey(w.i); if (w.i) { DET.sel = w.i; detPaint(); detOpenRow(w.i); return; } }
-    DET.tries = 0; clearTimeout(DET.retryTimer);
-  } catch (e) {
-    if (turn !== DET.turn) return;
+  var q = detProjectQuery(sc), failed = null, paths = [];
+  var one = function(path, put) {
+    paths.push(path); DET.pending = (DET.pending || 0) + 1;
+    return detGet(path).then(function(got) { if (turn === DET.turn) { put(got); DET.loaded = true; } },
+      function(e) { if (turn === DET.turn) failed = failed || e; }).then(function() { if (turn === DET.turn) { DET.pending--; detPaint(); } });
+  };
+  DET.data = DET.data || {};
+  await Promise.all([
+    one('/needs', function(g) { DET.data.needs = g.items; DET.data.putOff = g.put_off || []; }),
+    one('/work?limit=500' + (q ? '&' + q : ''), function(g) { DET.data.work = g; }),
+    one('/messages?which=mine&limit=100' + (sc.kind === 'project' ? '&project=' + encodeURIComponent(sc.id) : ''), function(g) { DET.data.mail = g; }),
+    one('/needs/since' + (DET.since ? '?since=' + encodeURIComponent(DET.since) : ''), function(g) { DET.data.since = g; }),
+  ]);
+  if (turn !== DET.turn) return;
+  DET.old = typeof netOld === 'function' && paths.some(function(u) { return netOld(u); });
+  if (failed) {
     // it tries again by itself, with a growing pause, and says so in one quiet line
-    var wait = Math.min(60, 2 * Math.pow(2, DET.tries || 0)); DET.tries = (DET.tries || 0) + 1;
-    DET.error = ((e && e.message) || 'It could not be read.').replace(/Failed to fetch/i, 'The console did not answer').replace(/\.?$/, '.') + ' Trying again in ' + wait + ' s.'; DET.loaded = true;
+    var wait = Math.min(10, 2 * Math.pow(2, DET.tries || 0)); DET.tries = (DET.tries || 0) + 1;
+    DET.error = ((failed && failed.message) || 'It could not be read.').replace(/Failed to fetch/i, 'The console did not answer').replace(/\.?$/, '.') + ' Trying again in ' + wait + ' s.'; DET.loaded = true;
     clearTimeout(DET.retryTimer); DET.retryTimer = setTimeout(function() { if (DET.scope) detLoad(); }, wait * 1000);
+    detPaint(); return;
   }
+  DET.error = ''; DET.tries = 0; clearTimeout(DET.retryTimer);
+  DET.data.lineage = await detLineage(sc);
+  if (turn !== DET.turn) return;
+  if (DET.want) { var w = DET.want; DET.want = null; if (w.f) DET.filter = detGroupOf(w.f); else if (w.i) DET.filter = detGroupOfKey(w.i); if (w.i) { DET.sel = w.i; detPaint(); detOpenRow(w.i); return; } }
   detPaint();
 }
 // The generations of the agent's seat (agent scope only), newest first, twenty to a page.
@@ -417,7 +434,7 @@ function detPageSize(host) {
 // an agent on what needs you if there is any, else its work.
 function detScope(kind, id, name) {
   DET.scope = { kind: kind, id: id, name: name || id };
-  Object.assign(DET, { file: null, page: 0, sel: null, ticked: new Set(), said: null, answering: null, giving: null, laterFor: null, showOff: false, error: '', loaded: false, filed: false, filter: '' });
+  Object.assign(DET, { data: {}, pending: 0, old: false, file: null, page: 0, sel: null, ticked: new Set(), said: null, answering: null, giving: null, laterFor: null, showOff: false, error: '', loaded: false, filed: false, filter: '' });
   detPaint(true); detLoad();
 }
 function detClick(e) {
@@ -512,6 +529,7 @@ function detKeys(e) {
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('click', detClick);
+  if (typeof netWake === 'function') netWake(function() { if (DET.scope && detHost()) detLoad(); });
   // on touch, a long press ticks a row (the tick box is not drawn until then)
   var pressed = null;
   document.addEventListener('pointerdown', function(e) {

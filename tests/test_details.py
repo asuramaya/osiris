@@ -156,6 +156,22 @@ def test_a_file_opens_in_place_of_the_groups_text_with_the_line_picture_or_folde
     assert "not there any more" in got["missing"] and "holds a password" in got["refused"] and "Loading" in got["loading"] and "Try again" in got["failed"]
 
 
+@needs_node
+def test_a_head_number_agrees_with_its_rows_and_more_and_a_slow_answer_does_not_hold_the_rest_back() -> None:
+    got = _run(_DATA + """
+      const kids=[]; for(let i=0;i<5;i++) kids.push({id:'h'+i,kind:'helper',name:'Helper '+i,running:i<4});
+      const c2={live:{sessions:{s1:{children:kids}}},sessions:[{id:'s1',name:'Ra',project:'osiris'}]};
+      D.scope={kind:'global'}; D.filter='';
+      const over=d.detHtml(D,c2,Date.now());
+      D.filter='running'; const alone=d.detHtml(D,c2,Date.now());
+      D.filter=''; D.data={work:D.data.work}; D.loaded=true; D.pending=3; const part=d.detHtml(D,c2,Date.now());
+      return {over,alone,part};""")
+    run = got["over"].split('data-group="running"')[1].split("</section>")[0]
+    assert '<span class="dg-n">4</span>' in run and "1 more" in run and "Helper 4" not in run     # 4 run: three shown, one more
+    assert '<span class="dg-n">5</span>' in got["alone"] and "Finished" in got["alone"]            # alone: all that is listed
+    assert 'data-group="work"' in got["part"] and 'data-group="needs"' not in got["part"] and "Loading more" in got["part"]
+
+
 def test_the_address_says_what_is_open_and_the_page_never_names_a_harness() -> None:
     talk = (_STATIC / "conversation.js").read_text()
     for part in ("function talkAddressPush(", "function talkApplyAddress(", "window.addEventListener('popstate'", "?open="[:0] + "q.set('open'"):

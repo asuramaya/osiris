@@ -2690,22 +2690,28 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
-        try:
-            running = {str(r.get("id") or str(r.get("sessionId"))[:8])
-                       for r in await _claude_agents_json_strict()}
-        except HarnessListUnreadable:
-            running = None
-        out = await asyncio.to_thread(agent_status.read_status, running)
-        from src.orchestrator import generations
+        async def read() -> dict[str, Any]:
+            try:
+                running = {str(r.get("id") or str(r.get("sessionId"))[:8])
+                           for r in await _claude_agents_json_strict()}
+            except HarnessListUnreadable:
+                running = None
+            out = await asyncio.to_thread(agent_status.read_status, running)
+            from src.orchestrator import generations
 
-        try:
-            numbers = await generations.for_jobs(p, list(out["sessions"]))
-        except Exception:  # noqa: BLE001 - a number that cannot be read is left out, never a 500
-            numbers = {}
-            _log.exception("generation numbers could not be read")
-        for job, row in out["sessions"].items():
-            row["generation"] = numbers.get(job)
-        return out
+            try:
+                numbers = await generations.for_jobs(p, list(out["sessions"]))
+            except Exception:  # noqa: BLE001 - a number that cannot be read is left out
+                numbers = {}
+                _log.exception("generation numbers could not be read")
+            for job, row in out["sessions"].items():
+                row["generation"] = numbers.get(job)
+            return out
+
+        # the list, the details and the bar ask within the same seconds, each spawning the
+        # process list: done once for all of them (see warm_cache.py)
+        return await request.app.state.warm.cached(  # type: ignore[no-any-return]
+            "agents-status", read, ttl=4.0)
 
     @app.get("/agents/lineage", response_model=None)
     async def agents_lineage_route(
@@ -2904,8 +2910,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
         try:
-            return await messages.list_exchanges(
-                p, _names(), which=which, project=project, q=q, before=before, limit=limit)
+            return await request.app.state.warm.cached(  # type: ignore[no-any-return]
+                ("messages", which, project, q, before, limit),
+                lambda: messages.list_exchanges(
+                    p, _names(), which=which, project=project, q=q, before=before, limit=limit),
+                ttl=5.0)
         except ValueError as exc:
             return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
 
@@ -2967,8 +2976,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         if pile is not None and pile not in {k for k, _ in work.PILES}:
             return JSONResponse({"ok": False, "detail": "That is not one of the piles."},
                                 status_code=400)
-        return await work.read_work(p, project=project, pile=pile, limit=limit, before=before,
-                                    who=who)
+        # the list and the details both ask, every few seconds, for the same piles
+        return await request.app.state.warm.cached(  # type: ignore[no-any-return]
+            ("work", project, pile, limit, before, who),
+            lambda: work.read_work(p, project=project, pile=pile, limit=limit, before=before,
+                                   who=who), ttl=5.0)
 
     @app.get("/console/list", response_model=None)
     async def console_list_read_route(
@@ -2997,6 +3009,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return {"ok": False, "detail": str(out["error"])}
         return {"ok": True}
 
+    async def _roles(p: asyncpg.Pool, read_roles: Any) -> dict[str, Any]:
+        return {"roles": await read_roles(p)}
+
     @app.get("/agents/roles", response_model=None)
     async def agent_roles_route(
         request: Request, p: asyncpg.Pool = Depends(get_pool),
@@ -3006,7 +3021,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
-        return {"roles": await read_roles(p)}
+        return await request.app.state.warm.cached(  # type: ignore[no-any-return]
+            "agents-roles", lambda: _roles(p, read_roles), ttl=4.0)
 
     @app.get("/needs", response_model=None)
     async def needs_route(
@@ -3045,7 +3061,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return denied
         if since is not None and since.tzinfo is None:
             since = since.replace(tzinfo=UTC)
-        return await since_looked(p, since)
+        return await request.app.state.warm.cached(  # type: ignore[no-any-return]
+            ("needs-since", since.isoformat() if since else None),
+            lambda: since_looked(p, since), ttl=5.0)
 
     @app.post("/needs/later", response_model=None)
     async def needs_later_route(
