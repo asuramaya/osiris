@@ -2,7 +2,8 @@
 
 Every open thread lands in exactly one pile, by rules alone (no model call, no write on a read):
 
-  finished  a decision already answers it, or a copy of it is closed; `why` says which
+  finished  it MAY be done: a decision is linked to it, or a copy of it is closed; `why` says
+            which. A check of 67 found 2 that were done, so nothing may present these as finished
   yours     only a person can do or answer it: it is the operator's, or says it waits on them
   working   an agent owns it and has been seen in the last few minutes
   waiting   somebody owns it (or nobody does yet) and nobody is on it
@@ -38,7 +39,7 @@ PILES = (
     ("yours", "Needs you"),
     ("working", "Being worked on"),
     ("waiting", "Waiting for someone"),
-    ("finished", "Looks finished"),
+    ("finished", "Check if done"),
     ("old", "Old, nobody owns it"),
 )
 _PILE_KEYS = {k for k, _ in PILES}
@@ -159,8 +160,9 @@ def pile_of(
     """(pile, why) for one open thread, by rules alone."""
     owner = str(row.get("owner") or "").strip()
     touched = row.get("touched") or row["created_at"]
-    if row.get("answered"):
-        return "finished", "A decision already answers it."
+    operators = owner.lower() in ("operator", "asuramaya")
+    if row.get("answered") and not operators:
+        return "finished", "A decision is linked to it, which may or may not settle it."
     if row.get("twin_closed"):
         return "finished", "A copy of it was already closed."
     if str(row.get("retracted") or "").lower() == "true":
@@ -171,7 +173,6 @@ def pile_of(
     if _SET_ASIDE.search(str(row.get("summary") or "")):
         return "waiting", "It says it was parked or deferred."
     handle = names.get(owner.lower())
-    operators = owner.lower() in ("operator", "asuramaya")
     if (now - touched >= DORMANT_AFTER and str(row.get("kind") or "") not in (
             "question", "obligation") and (operators or (handle and handle not in live))):
         who = "You" if operators else handle.capitalize() if handle else owner

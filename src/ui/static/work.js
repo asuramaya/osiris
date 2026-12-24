@@ -4,13 +4,13 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homePost } = require('./home.js');
 }
-const WORK_PILES = { decide: 'To decide', yours: 'Yours', working: 'Working', waiting: 'Waiting', finished: 'Finished', old: 'Old' };
+const WORK_PILES = { decide: 'To decide', yours: 'Yours', working: 'Working', waiting: 'Waiting', finished: 'Check if done', old: 'Old' };
 const WORK_PILE_HELP = {
   decide: 'Things the system suggests and only you can say yes or no to.',
   yours: 'Waiting for you to decide or do something.',
   working: 'Someone is on it now.',
   waiting: 'Waiting on someone else or on something else.',
-  finished: 'Done, not yet closed.',
+  finished: 'These may be done, but most still have work left. Read one before you close it.',
   old: 'Untouched for a long time.',
 };
 const WORK_KEY = 'osiris.work';

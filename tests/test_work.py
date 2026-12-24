@@ -24,7 +24,8 @@ def _row(**kw: Any) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("row,pile", [
-    (_row(answered=True, owner="operator"), "finished"),
+    (_row(answered=True, owner="ada"), "finished"),
+    (_row(answered=True, owner="operator"), "yours"),  # a linked decision never hides your work
     (_row(twin_closed=True), "finished"),
     (_row(retracted="true"), "finished"),
     (_row(owner="operator"), "yours"),
