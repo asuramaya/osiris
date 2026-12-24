@@ -19,9 +19,17 @@ let TRUE_COUNTS = null; // uncapped per-type census from /objects/counts, null u
 let OBJECTS_LIMIT = 1500, OBJECTS_HAS_MORE = false, OBJECTS_LOADING_MORE = false;
 
 // A short message is said in the status bar (chin.js) for a few seconds.
-function setStatus(s) {
-  // a short message: said above the status bar for a few seconds (chin.js)
-  if (typeof chinSay === 'function') chinSay(s || '');
+function setStatus(s, ms) {
+  // a short message: said above the status bar for a few seconds (chin.js); `ms` shortens it
+  if (typeof chinSay === 'function') chinSay(s || '', ms);
+}
+// The count of entities in the table is said only when it changes, and only for 3 s: it must
+// never sit over the TABLE line at the lower left, nor come back on every redraw.
+var ENTITY_STATUS_LAST = null;
+function entityStatus(text) {
+  if (text === ENTITY_STATUS_LAST) return;
+  ENTITY_STATUS_LAST = text;
+  setStatus(text, 3000);
 }
 function showBoard() { $("stage").classList.remove("panel"); }
 // Every surface that is not the graph shares one panel. A slow answer checks this turn before
@@ -87,6 +95,7 @@ async function switchSurface(surface) {
     showBoard(); // the space canvas (#cy) + browse's own table drawer, never the shared #result panel
     if (window.OsirisSpace) window.OsirisSpace.resume(); // render-on-demand: don't render an invisible canvas
     else if (window.osirisMapStart) window.osirisMapStart(); // its first opening builds it
+    await ensureMapData();
     if (!SET.length) await loadObjectSet();
     // the reader may have gone to another page while the list loaded: that page keeps the screen
     if (ACTIVE_SURFACE !== 'browse') return;
@@ -115,6 +124,7 @@ async function openOverlay(key) {
   if (fresh) OVERLAY.opener = document.activeElement;
   OVERLAY.key = key;
   $('overlay').hidden = false; $('overlay-title').textContent = surfaceLabel(key); host.scrollTop = 0;
+  $('page-title').textContent = surfaceLabel(key); // the top bar says what is open
   document.querySelectorAll('.lens-item').forEach(function(el) { el.classList.toggle('sel', el.dataset.surface === key); }); // the menu says where you are
   if (fresh || !host.firstChild) noteVisit(key);
   $('overlay-close').focus({ preventScroll: true });
@@ -542,7 +552,7 @@ function renderEntityExplorerStage() {
   }
   // while focused, the count is the focus itself, not however many of its rows have loaded
   var focusCount = space && space.pathFocusId ? space.pathReachable.size : null;
-  setStatus(focusCount !== null ? focusCount.toLocaleString() + ' in focus' : filtered.length + ' of ' + SET.length + ' entities');
+  entityStatus(focusCount !== null ? focusCount.toLocaleString() + ' in focus' : filtered.length + ' of ' + SET.length + ' entities');
   const countEl = $('browse-drawer-count'); if (countEl) countEl.textContent = (focusCount !== null ? focusCount : filtered.length).toLocaleString();
   renderTableProjection($('browse-table'), filtered);
 }
@@ -1739,6 +1749,7 @@ function handleOmniSearchInput(val) { const clear = $('search-clear-btn'); if (c
 function clearOmniSearch(e) { if (e) e.stopPropagation(); $('search').value = ''; handleOmniSearchInput(''); }
 let OMNI_SEARCH_TOKEN = 0, OMNI_SEARCH_TIMER = null, OMNI_PENDING = false;
 function runOmniSearch(q) {
+  ensureCompositions(); // the saved compositions are read the first time the search is used
   const dd = $('omni-dropdown'); if (!dd) return;
   if (!q || q.trim().length < 1) { dd.style.display = 'none'; return; }
   dd.style.display = 'flex';
@@ -1867,9 +1878,20 @@ function openPeek(title, bodyHtml) {
 // Boot no longer fetches /console for a room_id to restore (switchRoom, its own
 // loadCompositions() call included, is gone). loadCompositions() runs directly here
 // instead, unscoped.
-Osiris.loadSchema().then(async function() {
-  await Promise.all([loadProjects(), loadObjectSet(), loadCompositions()]);
+// The first screen first. The agents page asks for what it shows at once (the list, the conversation,
+// the details); nothing waits for the map's data. Everything only the map and the search need (the
+// object set, the counts, the edge counts, the compositions, the project list) is read when the map is
+// first shown or the search first used: ensureMapData / ensureCompositions. Measured in the operator's
+// Chrome right after a deploy, these were nine reads of 4 to 8 s each, started before /home.
+var MAP_DATA = null, COMP_DATA = null;
+function ensureCompositions() { return COMP_DATA || (COMP_DATA = loadCompositions()); }
+function ensureMapData() {
+  return MAP_DATA || (MAP_DATA = Promise.all([Osiris.loadSchema(), loadProjects(), loadObjectSet(), ensureCompositions()]));
+}
+// Called by index.html after the last page script: the agents page lives in files read after this one.
+function osirisBoot() {
   if (!ACTIVE_SURFACE) switchSurface(firstSurface()); // Agents is already up, see home.js
   loadPanes(); wireGrips(); watchConsole();
   homeStart();
-});
+  Osiris.loadSchema().catch(function() { /* asked again when the map opens */ }); // the type words, in the background
+}
