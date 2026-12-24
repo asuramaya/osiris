@@ -135,6 +135,15 @@ def apply(items: list[dict[str, Any]], state: dict[str, dict[str, Any]], now: da
                                             "at": rec.get("put_off_at")}})
         else:
             shown.append({**item, "back_again": {"why": why, "was": rec.get("words")}})
+    # a request handed back leaves the desk the moment it is delivered (as an answer does), so
+    # no live item stands for it: its own record keeps it listed until its asker settles it
+    seen = {k for item in items for k in keys_of(item)}
+    for key, rec in state.items():
+        if (rec.get("state") == "handed" and key.startswith("request:") and key not in seen):
+            off.append({"source": "request", "id": key.split(":", 1)[1],
+                        "title": rec.get("title") or "A request", "label": "Handed back",
+                        "put_off": {"until": "report", "at": rec.get("handed_at"),
+                                    "words": rec.get("words")}})
     return shown, off
 
 

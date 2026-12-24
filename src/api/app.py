@@ -3039,9 +3039,22 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         request: Request, body: NeedsBackBody, p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any] | JSONResponse:
         """Bring items that were put off back to the list at once. Only this console."""
-        from src.orchestrator import later
+        from src.orchestrator import decide, later
+        from src.orchestrator.needs import read_needs
 
-        return _home_guard(request) or await later.bring_back(p, body.keys)
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        # an item handed to its agent is taken back by telling the agent; the rest just return
+        off = (await read_needs(p))["put_off"]
+        handed = [e for e in off if (e.get("put_off") or {}).get("until") == "report"
+                  and set(body.keys) & set(later.keys_of(e))]
+        taken = {k for e in handed for k in later.keys_of(e)}
+        got = await later.bring_back(p, [k for k in body.keys if k not in taken])
+        if handed:
+            back = await decide.take_back(p, handed)
+            got = {"done": got["done"] + back["done"], "failed": got["failed"] + back["failed"],
+                   "told": back["told"], "words": back["words"]}
+        return got
 
     @app.post("/work/act", response_model=None)
     async def work_act_route(
