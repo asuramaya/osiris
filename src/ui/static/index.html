@@ -184,6 +184,7 @@
 <div id="chin-scrim" class="chin-scrim" hidden></div>
 <div id="chin-sheet" class="chin-sheet" role="dialog" aria-modal="true" aria-labelledby="chin-sheet-title" hidden></div>
 <script src="/ui/osiris.js"></script>
+<script src="/ui/livestream.js"></script>
 <script src="/ui/console.js"></script>
 <script src="/ui/athome.js"></script>
 <script src="/ui/agentlist.js"></script>
@@ -205,16 +206,19 @@
   // Mounts the three.js renderer into #cy in place of the old cytoscape whole-graph/
   // focus content it replaces. window.__spaceReady lets console.js (a classic script,
   // loaded first, can't import this module) await the instance before wiring it up.
-  import { initSpace } from "/ui/space.js";
-  window.__spaceReady = initSpace({
+  // Built when the map is first opened, not with every page: the whole graph is dozens of large
+  // reads, and they kept a page that only shows agents waiting for its own.
+  window.osirisMapStart = () => window.__spaceReady = window.__spaceReady || import("/ui/space.js").then(({ initSpace }) => initSpace({
     status: document.getElementById("space-status-line"),
     onFocus: (id) => { if (window.onSpaceFocus) window.onSpaceFocus(id); },
-  }).then((api) => { window.OsirisSpace = api; return api; })
+  })).then((api) => { window.OsirisSpace = api; if (window.onSpaceReady) window.onSpaceReady(); return api; })
     .catch((err) => {
       console.error("space init failed", err);
+      window.__spaceReady = null; // the next visit to the map tries again
       var el = document.getElementById("space-status-line");
       if (el) el.textContent = "ERROR: " + err.message;
     });
+  if (ACTIVE_SURFACE === 'browse') window.osirisMapStart();
 </script>
 </body>
 </html>

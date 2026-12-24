@@ -1,5 +1,7 @@
-"""One guard for everything the console serves by GET: only this machine, and only the console's
-own pages, may read it.
+"""One guard for everything the console serves: only this machine, and only the console's own
+pages, may read it, and only they may change anything (every POST, PUT, PATCH and DELETE, whether
+or not the route checks for itself: a name that points at this machine, a page of another site
+and another computer are all refused before any route runs).
 
 The console listens on this computer's own address, but a web page open in the same browser could
 still ask it for things (another site, or a rebinding trick that points a name at this machine).
@@ -17,6 +19,7 @@ from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 from urllib.parse import urlsplit
 
+WRITING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
 # Tests talk to the app through an in-process client with made-up one-word host names; they set
 # this variable (tests/conftest.py) to say so. A real run never does.
@@ -90,14 +93,16 @@ class ReadGuard:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and scope["method"] in ("GET", "HEAD") and not is_open(
-                scope["path"]):
+        method = scope.get("method")
+        reads = method in ("GET", "HEAD") and not is_open(scope.get("path", ""))
+        writes = method in WRITING          # no write route is ever open
+        if scope["type"] == "http" and (reads or writes):
             headers = scope.get("headers") or []
             client = (scope.get("client") or ("", 0))[0]
             if not from_this_machine(
                     client, _header(headers, b"host"), _header(headers, b"origin"),
                     _header(headers, b"sec-fetch-site"), _header(headers, b"sec-fetch-mode"),
-                    _header(headers, b"sec-fetch-dest")):
+                    _header(headers, b"sec-fetch-dest"), page_load_ok=not writes):
                 body = (b'{"ok":false,"error":"This only answers on the machine it runs on, '
                         b'from the console.","detail":"This only answers on the machine it runs '
                         b'on, from the console."}')
