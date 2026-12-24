@@ -3030,3 +3030,4 @@ p.chin-sub { padding-left: 0; }
 .crew-phead { margin-top: 12px; align-items: stretch; }
 .crew-phead .crew-name { margin-top: 0; padding-left: 4px; }
 .crew-caret { display: grid; place-items: center start; width: 18px; height: auto; min-height: 28px; padding: 0; line-height: 1; }
+.crew-agent[data-state="finished"] { opacity: .6; }

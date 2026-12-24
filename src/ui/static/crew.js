@@ -4,7 +4,7 @@
  * /sessions/{job}/shells/{id}. Reading a conversation itself is in conversation.js. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homePost } = require('./home.js');
-  var { listFilter, listAgentOrder, listProjectOrder, listBarHtml, listStable, listInitials, LIST } = require('./agentlist.js');
+  var { listFilter, listAgentOrder, listProjectOrder, listBarHtml, listStable, listInitials, listGone, LIST } = require('./agentlist.js');
 }
 const CREW_STATE = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped' };
 const CREW_TICK_MS = 8000, CREW_WORK_MS = 60000, CREW_SHELL_MS = 3000;
@@ -83,7 +83,7 @@ const CREW_SYMBOL = {
   idle: '<svg class="crew-sym idle" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4" fill="none" stroke-width="1.6"/></svg>',
   stopped: '<svg class="crew-sym stopped" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke-width="1.6"/></svg>',
 };
-const CREW_STATE_WORDS = { working: 'working', waiting: 'waiting for you', idle: 'idle', finished: 'stopped', stopped: 'stopped' };
+const CREW_STATE_WORDS = { working: 'working', waiting: 'waiting for you', idle: 'idle', finished: 'finished, still open', stopped: 'stopped' };
 const CREW_ROLE = { leader: ['\u25C6', 'Leader: other agents answer to it'], worker: ['\u25C7', 'Worker: it answers to a leader'] };
 // The row's menu: Message, Stop, Restart, Pin, Move, On the map. Stop and Restart ask first, as before.
 function crewMenuHtml(s) {
@@ -120,7 +120,7 @@ function crewSlotOf(list, live) {
 function crewAgentHtml(s, live, at, roles) {
   var mine = (live && live.sessions && live.sessions[s.id]) || {}, kids = mine.children || [];
   var running = kids.filter(function(c) { return c.running; }).length, st = mine.status || {}, role = roles && roles[s.id];
-  var state = s.state === 'finished' ? 'stopped' : s.state, mark = role && CREW_ROLE[role.role];
+  var state = s.state === 'finished' ? (s.open ? 'finished' : 'stopped') : s.state, mark = role && CREW_ROLE[role.role];
   var ctx = st.context != null ? Math.max(0, Math.min(100, st.context)) : null;
   var lvl = ctx == null ? '' : ctx >= 70 ? 'red' : ctx >= 50 ? 'amber' : 'green';
   var tip = s.name + (s.generation && s.generation.number ? ', generation ' + s.generation.number : '') + ' (' + CREW_STATE_WORDS[state] + ')' + (s.line ? ': ' + s.line : '') +
@@ -172,12 +172,12 @@ function crewOffHtml(seats, project, ui) {
 function crewTreeHtml(sessions, seats, ui, at) {
   // the saved view is read before the first drawing, so the list never flashes unfiltered
   if (!LIST.loaded) return '';
-  CREW.ini = listInitials(sessions.filter(function(s) { return s.state !== 'finished' && s.state !== 'stopped'; }).map(function(s) { return s.name; }));
+  CREW.ini = listInitials(sessions.filter(function(s) { return !listGone(s); }).map(function(s) { return s.name; }));
   var searching = !!(LIST.q || LIST.view.states.length || LIST.view.roles.length);
   sessions = listFilter(sessions, LIST.view, LIST.q, ui.roles);
   var activity = {}; sessions.forEach(function(s) { if (String(s.at || '') > String(activity[s.project] || '')) activity[s.project] = s.at; });
   var by = {}, get = function(p) { return by[p] || (by[p] = { live: [], off: [] }); }, here = {};
-  sessions.forEach(function(s) { here[s.name.toLowerCase()] = true; if (s.state === 'finished' || s.state === 'stopped') return; get(s.project).live.push(s); });
+  sessions.forEach(function(s) { here[s.name.toLowerCase()] = true; if (listGone(s)) return; get(s.project).live.push(s); });
   (seats || []).forEach(function(a) { if (!here[a.name.toLowerCase()]) get(a.project || 'No project').off.push(a); });
   var names = Object.keys(by), pinnedP = LIST.view.pins.projects;
   var busy = listStable(listProjectOrder(names.filter(function(p) { return by[p].live.length || pinnedP.indexOf(p) >= 0; }), activity, LIST.view), 'projects', function(p) { return p; });
