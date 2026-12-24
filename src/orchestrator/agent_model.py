@@ -73,6 +73,46 @@ async def models_offered(
     return [{"id": k, "why": v} for k, v in sorted(found.items())]
 
 
+# ── Names: what a model is called to a person (the page never parses ids) ───────────────────────
+FAMILIES = ("opus", "fable", "sonnet", "haiku")     # the order a menu shows them in
+_ID = re.compile(r"^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[[0-9a-z]{1,8}\])?$")
+
+
+def describe(model_id: str | None) -> dict[str, Any]:
+    """{id, name, family, version, alias}: 'claude-opus-5-6' is 'Opus 5.6' of the family 'opus',
+    version (5, 6). An alias ('opus') says the same as a model and is flagged `alias`; an id that
+    does not read as a model keeps itself as its name, in the family 'other'."""
+    text = str(model_id or "")
+    if text in ALIASES:
+        return {"id": text, "name": text.capitalize(), "family": text, "version": [0, 0],
+                "alias": True}
+    m = _ID.match(text)
+    if not m:
+        return {"id": text, "name": text, "family": "other", "version": [0, 0], "alias": False}
+    major, minor = int(m[2]), int(m[3]) if m[3] else None
+    name = f"{m[1].capitalize()} {major}" + (f".{minor}" if minor is not None else "")
+    return {"id": text, "name": name,
+            "family": m[1], "version": [major, minor or 0], "alias": False}
+
+
+def menu(offered: list[dict[str, str]], current: str | None = None) -> dict[str, Any]:
+    """The models in the order a person wants them: `in_use` (the one running, if known), then
+    `newest` (one per family, by FAMILIES order, the highest version) and `older` (the rest,
+    family order then newest first). No alias is a row of its own; `id` stays as the tooltip."""
+    rows = [{**describe(m["id"]), "why": m["why"]} for m in offered]
+    named = [r for r in rows if not r["alias"]]
+    best: dict[str, dict[str, Any]] = {}
+    for r in named:
+        if r["family"] not in best or r["version"] > best[r["family"]]["version"]:
+            best[r["family"]] = r
+    order = {f: i for i, f in enumerate(FAMILIES)}
+    newest = sorted(best.values(), key=lambda r: order.get(r["family"], 99))
+    ids = {r["id"] for r in newest}
+    older = sorted((r for r in named if r["id"] not in ids),
+                   key=lambda r: (order.get(r["family"], 99), [-v for v in r["version"]], r["id"]))
+    return {"in_use": describe(current) if current else None, "newest": newest, "older": older}
+
+
 async def _seat_object(pool: asyncpg.Pool, seat: str) -> str | None:
     found = await pool.fetchval(
         "SELECT id::text FROM objects WHERE type='Seat' AND status='active' AND canonical=$1",
