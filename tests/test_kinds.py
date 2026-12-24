@@ -113,3 +113,42 @@ def test_a_bash_step_carries_its_command_so_a_streamed_result_can_say_the_same_a
     p = _transcript(tmp_path, [_call("c", "Bash", {"command": "uv run pytest -q"}, "2026-12-24T01:00:00Z")])
     events, _ = conversation.events_after(p, 0)
     assert events[0][1]["tool"]["command"] == "uv run pytest -q"
+
+
+def test_a_command_without_a_description_is_its_first_word_and_a_short_rest_never_heredoc_marks() -> None:
+    from src.orchestrator.conversation import command_line, tool_summary
+
+    assert command_line("python3 - <<'E'\nimport os\nE") == "python3 script"
+    assert command_line("cat <<EOF > f.txt\nx\nEOF") == "cat"
+    assert command_line("# note\nls -la /tmp") == "ls -la /tmp"
+    assert tool_summary("Bash", {"command": "ls", "description": "List files"}) == ("Command", "List files")
+    assert "<<" not in tool_summary("Bash", {"command": "python3 - <<'E'\nx\nE"})[1]
+
+
+def test_words_another_agent_sent_through_the_console_are_shown_under_its_name_never_as_the_operator() -> None:
+    import asyncio
+    import json
+
+    from src.orchestrator import kinds
+    from src.orchestrator.conversation import parse_line
+    from src.orchestrator.home_actions import peer_words, send
+
+    said: list[str] = []
+
+    async def say(job: object, text: str) -> bool:
+        said.append(text)
+        return True
+
+    async def find(_ids: object) -> str:
+        return "job"
+
+    ok, _ = asyncio.run(send("s", "Please look at this", find_job=find, say=say, sender="Khnum"))
+    assert ok and said == [peer_words("Khnum", "Please look at this")]
+    ok, _ = asyncio.run(send("s", "Typed by the operator", find_job=find, say=say))
+    assert said[-1] == "Typed by the operator"       # no sender: the page itself, as before
+
+    line = json.dumps({"type": "user", "timestamp": "2026-12-24T01:00:00Z", "message": {"role": "user", "content": [{"type": "text", "text": said[0]}]}}).encode()
+    items, _ = parse_line(0, line)
+    assert [(i["who"], i["from"], i["text"]) for i in items] == [("peer", "Khnum", "Please look at this")]
+    kinds.classify(items)
+    assert items[0]["kind"] == "peer" and "peer" in kinds.KINDS

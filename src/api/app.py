@@ -24,6 +24,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 import asyncpg
 from arq import create_pool as create_arq_pool
@@ -31,7 +32,7 @@ from arq.connections import RedisSettings
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.actions.core import Actions
 from src.api import chrome
@@ -2625,6 +2626,44 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store"})
 
+    @app.get("/sessions/{job}/file", response_model=None)
+    async def session_file_route(
+        job: str, request: Request, path: str, page: int | None = None, raw: bool = False,
+        helper: str | None = None,
+    ) -> Any:
+        """One file a session's conversation named, for the chat to show (orchestrator/
+        chat_files.py has the rules and the shape). `raw=1` is the picture itself, only for
+        images. Read only, private: this machine, this console only."""
+        from src.orchestrator import chat_files
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        found = await _conversation_of(job, helper)
+        if isinstance(found, JSONResponse):
+            return found
+        state, transcript = found
+        cwd = Path(str(state["cwd"])) if isinstance(state.get("cwd"), str) else None
+        if raw:
+            got = await asyncio.to_thread(
+                chat_files.read_image_bytes, path, cwd=cwd, transcript=transcript)
+            if got is None:
+                return JSONResponse({"ok": False, "detail": "That is not a picture this page "
+                                     "may show."}, status_code=404,
+                                    headers={"X-Content-Type-Options": "nosniff"})
+            data, mime = got
+            return Response(data, media_type=mime, headers={
+                "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+                "Content-Security-Policy": chat_files.SVG_POLICY,
+                "Cross-Origin-Resource-Policy": "same-origin",
+                "Content-Disposition": "inline"})
+        out = await asyncio.to_thread(
+            chat_files.read_file, path, cwd=cwd, transcript=transcript, page=page)
+        if out.get("kind") == "image":
+            out["image_url"] = (f"/sessions/{job}/file?raw=1&path={quote(path, safe='')}"
+                                + (f"&helper={quote(helper, safe='')}" if helper else ""))
+        return JSONResponse({"ok": True, **out}, headers={"X-Content-Type-Options": "nosniff",
+                                                          "Cache-Control": "private, no-store"})
+
     @app.get("/sessions/{job}/shells/{shell}", response_model=None)
     async def session_shell_route(
         job: str, shell: str, request: Request,
@@ -2702,14 +2741,20 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     @app.post("/home/send", response_model=None)
     async def home_send_route(
-        request: Request, body: HomeSendBody,
+        request: Request, body: HomeSendBody, p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any] | JSONResponse:
-        """Say something to a running session, as if typed in its own window."""
-        from src.orchestrator.home_actions import send
+        """Say something to a running session, as if typed in its own window. With `from` (an
+        agent on the roster) it is that agent's words, shown under its name, never as You."""
+        from src.orchestrator.home_actions import known_agent, send
 
         if (denied := _home_guard(request)) is not None:
             return denied
-        ok, detail = await send(body.session, body.text)
+        sender = None
+        if body.sender is not None:
+            sender = await known_agent(p, body.sender)
+            if sender is None:
+                return {"ok": False, "detail": "That is not an agent on the roster."}
+        ok, detail = await send(body.session, body.text, sender=sender)
         return {"ok": ok, "detail": detail}
 
     @app.post("/agents/trust", response_model=None)
@@ -3737,8 +3782,10 @@ class HomeResumeBody(BaseModel):
 
 
 class HomeSendBody(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
     session: str
     text: str
+    sender: str | None = Field(default=None, alias="from")
 
 
 class MessageSendBody(BaseModel):
