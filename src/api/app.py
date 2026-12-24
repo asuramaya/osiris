@@ -2847,6 +2847,17 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await work.read_work(p, project=project, pile=pile, limit=limit, before=before,
                                     who=who)
 
+    @app.get("/agents/roles", response_model=None)
+    async def agent_roles_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Leader, worker or on its own, per running session (orchestrator/agent_roles.py)."""
+        from src.orchestrator.agent_roles import read_roles
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return {"roles": await read_roles(p)}
+
     @app.get("/needs", response_model=None)
     async def needs_route(
         request: Request, p: asyncpg.Pool = Depends(get_pool),
