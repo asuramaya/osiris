@@ -228,7 +228,7 @@ function detGroupHtml(g, rows, st, now, whole, ctx) {
   var pager = whole && (st.page > 0 || left) ? '<div class="dg-pager">' + (st.page > 0 ? '<button type="button" class="dg-more" data-det-page="-1">newer</button>' : '') + (left ? '<button type="button" class="dg-more" data-det-page="1">' + left + ' more</button>' : '') + '</div>' : '';
   var head = whole ? '<h3 class="dg-h"><button type="button" class="dg-back" data-det-back aria-label="Back to all groups">←</button><span class="dg-name">' + homeText(name) + '</span>' + oldNote + (count ? '<span class="dg-n">' + count + '</span>' : '') + '</h3>'
     : '<h3 class="dg-h"><button type="button" class="dg-name" data-det-group="' + g[0] + '">' + homeText(name) + '</button>' + oldNote + (count ? '<span class="dg-n">' + count + '</span>' : '') + '</h3>';
-  return '<section class="dg" data-group="' + g[0] + '">' + head + (g[0] === 'running' ? '' : detExtra(g[0], st, now)) + '<ul class="dr-list" role="listbox" aria-label="' + homeText(name) + '">' + body + '</ul>' + more + pager + '' + (g[0] === 'lineage' && whole && typeof lineageFoot === 'function' ? lineageFoot(st.data.lineage) : '') + '</section>';
+  return '<section class="dg" data-group="' + g[0] + '">' + head + (g[0] === 'running' ? '' : detExtra(g[0], st, now)) + '<ul class="dr-list" role="listbox" aria-label="' + homeText(name) + '">' + body + '</ul>' + more + pager + (g[0] === 'running' && whole ? detExtra('running', st, now) : '') + (g[0] === 'lineage' && whole && typeof lineageFoot === 'function' ? lineageFoot(st.data.lineage) : '') + '</section>';
 }
 // "N put off", with a way to bring them back
 function detPutOffHtml(st) {

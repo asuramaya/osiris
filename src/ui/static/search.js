@@ -49,7 +49,7 @@ function searchLines(words, cat) {
   }).slice(-5).reverse().map(function(it) {
     var said = it.who === 'tool' ? [it.tool && it.tool.name, it.tool && it.tool.summary].join(' ') : it.text;
     return { cat: cat, label: searchSnippet(said, words, 90), hint: it.who === 'you' ? 'You' : it.who === 'tool' ? 'A step' : searchOpenName(),
-      run: function() { return openAddress({ open: here.open, v: 'chat', at: it.id, sub: TALK.sub && TALK.sub.kind === 'helper' ? TALK.sub.id : null }); } };
+      run: function() { return openAddress({ open: here.open, v: 'chat', at: it.id, sub: TALK.sub ? TALK.sub.kind + ':' + TALK.sub.id : null }); } };
   });
 }
 // its work, needs, running things: the rows Details holds for the open scope (everything, one project, one agent)
@@ -109,7 +109,7 @@ function searchSettingsLoad() {
   if (typeof PREFS !== 'undefined' && PREFS.items) { SEARCH.settings = { items: PREFS.items, groups: PREFS.groups || [] }; return; }
   SEARCH.loading = true;
   var read = typeof netJson === 'function' ? netJson('/settings') : fetch('/settings').then(function(r) { return r.json(); });
-  Promise.resolve(read).then(function(got) { SEARCH.settings = { items: got.settings || [], groups: got.groups || [] }; })
+  Promise.resolve(read).then(function(got) { SEARCH.settings = { items: got.settings || [], groups: got.groups || [] }; if (typeof omniRefresh === 'function') omniRefresh(); })
     .catch(function() { /* tried again the next time the search opens */ }).then(function() { SEARCH.loading = false; });
 }
 function searchSettings(words) {
@@ -118,6 +118,13 @@ function searchSettings(words) {
   var groupName = function(k) { var g = held && held.groups.find(function(x) { return x.key === k; }); return k === 'look' ? 'Settings' : g ? g.name : 'Settings'; };
   return items.filter(function(s) { return searchHas([s.label, s.help].join(' '), words); })
     .slice(0, 6).map(function(s) { return { cat: 'Everything', label: s.label, hint: 'Setting · ' + groupName(s.group), run: function() { return openSettingAt(s); } }; });
+}
+// ── Pages ───────────────────────────────────────────────────────────────────
+// The pages and the two that open over them, found by their names (every word, in any order).
+function searchPages(words) {
+  var pages = typeof SURFACE_PAGES !== 'undefined' ? SURFACE_PAGES.concat(typeof SURFACE_OVERLAYS !== 'undefined' ? SURFACE_OVERLAYS : []) : [];
+  return pages.filter(function(p) { return searchHas(p[1] + ' page', words); })
+    .map(function(p) { return { cat: 'Everything', label: p[1], hint: 'Page', run: function() { return switchSurface(p[0]); } }; });
 }
 // Settings opens over the page at that setting: its section, the row in view and marked for a moment.
 async function openSettingAt(s) {
@@ -151,7 +158,7 @@ function searchInstant(q, found) {
   if (!words.length) return { open: [], mail: [], agents: [], memory: [] };
   var name = searchOpenName(), cat = name ? 'In ' + name : 'In what is open';
   return { open: searchLines(words, cat).concat(searchRows(words, cat)).slice(0, 6), mail: searchMail(words, found),
-    agents: searchAgents(q), memory: searchSettings(words).concat(searchCommands(words)) };
+    agents: searchAgents(q), memory: searchPages(words).concat(searchSettings(words), searchCommands(words)) };
 }
 // What the server added: threads, decisions and messages not already shown as mail.
 function searchEverything(found, shownMail) {
@@ -159,15 +166,31 @@ function searchEverything(found, shownMail) {
   (shownMail || []).forEach(function(m) { if (m.mailId) mine[m.mailId] = 1; });
   var list = (found && found.threads) || [];
   list.filter(function(t) { return t.state === 'open'; }).concat(list.filter(function(t) { return t.state !== 'open'; })).forEach(function(t) {
-    out.push({ cat: 'Everything', label: t.title, hint: (t.state === 'open' ? 'Open thread' : 'Closed thread') + (t.project ? ' · ' + t.project : ''),
+    out.push({ cat: 'Everything', label: t.title, hint: 'Thread · ' + (t.state === 'open' ? 'open' : 'closed') + (searchDate(t.at) ? ' · ' + searchDate(t.at) : ''),
       run: function() { return t.state === 'open' ? openAddress({ open: t.project ? 'project:' + t.project : 'global', v: 'details', f: 'work', i: 'w:' + t.id }) : homeitemsOpenClosed(t); } });
   });
   ((found && found.decisions) || []).forEach(function(d) {
-    out.push({ cat: 'Everything', label: d.title, hint: 'Decision' + (d.project ? ' · ' + d.project : ''), run: function() { switchSurface('browse'); focus(d.id); } });
+    out.push({ cat: 'Everything', label: d.title, hint: 'Decision' + (searchDate(d.at) ? ' · ' + searchDate(d.at) : ''), run: function() { switchSurface('browse'); focus(d.id); } });
   });
   ((found && found.messages) || []).filter(function(m) { return !mine[m.id]; }).forEach(function(m) {
-    out.push({ cat: 'Everything', label: m.text, hint: 'Message · ' + (m.people || []).slice(0, 2).join(', '), run: function() { return openMail(m.id); } });
+    out.push({ cat: 'Everything', label: m.text, hint: 'Message' + (searchDate(m.at) ? ' · ' + searchDate(m.at) : ''), run: function() { return openMail(m.id); } });
   });
   return out;
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { searchWords, searchHas, searchName, searchSnippet, searchMailInScope, searchInstant, searchEverything, searchAgents, searchSettings, SEARCH };
+// ── What a graph hit says ───────────────────────────────────────────────────
+// A hit used to be its raw name ("commit:7cd078d16a85"). Say what it is: a commit's first line, a
+// file's path, a decision's summary; the kind small at the right, in our words, with the date.
+const SEARCH_KINDS = { Commit: 'Commit', File: 'File', Decision: 'Decision', Thread: 'Thread', SoftwareProject: 'Project', Agent: 'Agent', Person: 'Person', Reference: 'Reference', Message: 'Message', Organization: 'Organization' };
+function searchKind(type) { return SEARCH_KINDS[type] || String(type || 'Item').replace(/([a-z])([A-Z])/g, '$1 $2'); }
+function searchFirstLine(text) { var t = String(text || '').split('\n').map(function(l) { return l.trim(); }).filter(Boolean)[0] || ''; return t.length > 160 ? t.slice(0, 159) + '…' : t; }
+function searchDate(iso) {
+  var t = Date.parse(iso || ''); if (isNaN(t)) return '';
+  return new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+}
+function searchGraphHit(h) {
+  var canon = String(h.canonical || ''), plain = canon.replace(/^[a-z]+:/i, '');
+  var label = h.type === 'File' ? plain : searchFirstLine(h.snippet) || (typeof Osiris !== 'undefined' && Osiris.objectDisplayLabel(h)) || h.name || plain || h.id;
+  if (/^[a-z]+:[0-9a-f]{8,}$/i.test(label)) label = searchFirstLine(h.snippet) || label;
+  return { label: label, kind: searchKind(h.type), when: searchDate(h.when || (h.testimony && h.testimony.when) || h.at) };
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { searchPages, searchGraphHit, searchKind, searchDate, searchWords, searchHas, searchName, searchSnippet, searchMailInScope, searchInstant, searchEverything, searchAgents, searchSettings, SEARCH };
