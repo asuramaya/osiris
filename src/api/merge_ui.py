@@ -24,6 +24,14 @@ from src.ontology.labels import fetch_label_props, resolve_label
 router = APIRouter()
 OPERATOR = "analyst:operator"
 FOLDED = {"Agent", "Seat", "SoftwareProject"}  # these go through the fold code, with its refusals
+# PEOPLE ARE NEVER MERGED FROM HERE (constitution 1, and the standing ruling that the console
+# may only say two people are not the same). TO PUT THE PERSON MERGE BACK, only on an operator
+# ruling: empty NOT_FROM_HERE; add to _result() the line "These are people. Nothing merges them
+# unless you do it here, by hand."; and flip
+# tests/test_merge_ui.py::test_people_are_never_merged_from_the_console.
+NOT_FROM_HERE = {"Person"}
+PERSON_WORDS = ("These are people. A person is never merged from here: a possible match "
+                "can only be marked as not the same, and a merge goes through review.")
 
 
 class MergeBody(BaseModel):
@@ -114,8 +122,6 @@ def _result(w: dict[str, Any], lo: dict[str, Any], fold: bool) -> list[str]:
     if lo["type"] == "Thread" and lo["state"] == "open" and w["state"] == "closed":
         lines.append("The one that stays is closed, so the open one leaves your list without "
                      "being done.")
-    if lo["type"] == "Person":
-        lines.append("These are people. Nothing merges them unless you do it here, by hand.")
     return lines
 
 
@@ -141,6 +147,8 @@ async def plan(
                           "the same kind are ever merged.")
     elif "merged" in (w["status"], lo["status"]):
         out["refused"] = "One of them was already merged into something else."
+    elif w["type"] in NOT_FROM_HERE:
+        out["refused"] = PERSON_WORDS
     out["result"] = _result(w, lo, w["type"] in FOLDED)
     out["undo"] = ("Right after, press Undo. Later, “unmerge” puts the folded record back as its "
                    "own. Either way the merge stays in the history.")
@@ -160,6 +168,8 @@ async def do(
     w, lo = await _side(p, w_id), await _side(p, l_id)
     if w is None or lo is None:
         return _refuse("One of them no longer exists.", 404)
+    if w["type"] in NOT_FROM_HERE and w["type"] == lo["type"]:
+        return _refuse(PERSON_WORDS)
     if w_id == l_id or w["type"] != lo["type"] or "merged" in (w["status"], lo["status"]):
         return _refuse("These two cannot be merged (see the plan).")
     because = body.because.strip()
