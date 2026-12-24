@@ -554,7 +554,9 @@ function renderEntityExplorerStage() {
   var focusCount = space && space.pathFocusId ? space.pathReachable.size : null;
   entityStatus(focusCount !== null ? focusCount.toLocaleString() + ' in focus' : filtered.length + ' of ' + SET.length + ' entities');
   const countEl = $('browse-drawer-count'); if (countEl) countEl.textContent = (focusCount !== null ? focusCount : filtered.length).toLocaleString();
-  renderTableProjection($('browse-table'), filtered);
+  // the 1,500 rows are drawn when the drawer is open (opening it draws them, see the toggle above):
+  // drawn shut they cost the first draw of the Map about 0.15 s for nothing anyone could see
+  if (TABLE_DRAWER_OPEN) renderTableProjection($('browse-table'), filtered);
 }
 // Shares the selection between the space canvas and the table drawer. space.js calls
 // this via its onFocus hook (index.html's module script wires window.onSpaceFocus
