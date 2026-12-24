@@ -76,6 +76,10 @@ function markSurface(surface) {
   var inspector = $('inspector-btn'); if (inspector) inspector.hidden = surface !== 'browse';
 }
 async function switchSurface(surface) {
+  // a name that is not a page (a typo, an old link) must never leave the previous page showing
+  // under a new title
+  if (!SURFACES.some(function(s) { return s.key === surface; })) return;
+  closeAllDropdowns(); // an open search list never stays over the page that was switched to
   if (surface !== 'conversations') talkClose();  // a live connection never outlives its page
   if (typeof athomeClearCode === 'function') athomeClearCode();  // a recovery code never outlives its screen
   if (surface !== ACTIVE_SURFACE) noteVisit(surface);
@@ -90,7 +94,10 @@ async function switchSurface(surface) {
     $('entity-taxonomy-bar').style.display = 'flex';
     showBoard(); // the space canvas (#cy) + browse's own table drawer, never the shared #result panel
     if (window.OsirisSpace) window.OsirisSpace.resume(); // render-on-demand: don't render an invisible canvas
-    if (!SET.length) await loadObjectSet(); renderEntityExplorer();
+    if (!SET.length) await loadObjectSet();
+    // the reader may have gone to another page while the list loaded: that page keeps the screen
+    if (ACTIVE_SURFACE !== 'browse') return;
+    renderEntityExplorer();
   } else {
     $('entity-taxonomy-bar').style.display = 'none';
     showPanel();
@@ -354,6 +361,7 @@ function getFilteredEntities() {
   });
 }
 function renderEntityToolbar() {
+  if (ACTIVE_SURFACE !== 'browse') return;
   $('entity-taxonomy-bar').style.display = 'flex';
   // TRUE_COUNTS (#196) is the uncapped census over the same scope; SET-derived counts
   // are a fallback for when it hasn't loaded (or failed), never the primary source,
@@ -435,7 +443,10 @@ function filterEntitySearch(q) {
 function toggleTableSort(col) { TABLE_SORT_DIR = TABLE_SORT_COL === col ? (TABLE_SORT_DIR === 'asc' ? 'desc' : 'asc') : 'asc'; TABLE_SORT_COL = col; renderEntityExplorerStage(); }
 function inspectAndToggleRow(id) { inspectOnly(id); EXPANDED_ROWS.has(id) ? EXPANDED_ROWS.delete(id) : EXPANDED_ROWS.add(id); renderEntityExplorerStage(); }
 function sortIcon(col) { return TABLE_SORT_COL === col ? (TABLE_SORT_DIR === 'asc' ? ' \u25b4' : ' \u25be') : ''; }
-async function renderEntityExplorer() { $('entity-taxonomy-bar').style.display = 'flex'; renderEntityToolbar(); renderEntityExplorerStage(); }
+async function renderEntityExplorer() {
+  if (ACTIVE_SURFACE !== 'browse') return; // the map's bar and table belong to the map alone
+  $('entity-taxonomy-bar').style.display = 'flex'; renderEntityToolbar(); renderEntityExplorerStage();
+}
 // NAVIGABLE SPACE, INTEGRATION: graph and table coexist in the middle by default. The
 // graph canvas fills the section with the table as a collapsible drawer beneath it; the
 // Table/Graph switch becomes "show table". Table/Board/Graph's old three-way view-tab
@@ -1259,6 +1270,11 @@ function thinningEffectText(plan) {
   if (forgets != null) parts.push('forgets ' + forgets + ' of the ' + (plan.snapshots != null ? plan.snapshots : plan.total != null ? plan.total : 'stored') + ' old copies');
   return parts.length ? 'Approving this ' + parts.join(' and ') + '.' : 'Approving this removes old copies by the keep rule.';
 }
+// The plan's own text ends by telling you to press Apply or run a command; the button is right
+// below, so that sentence is dropped.
+function thinningPlanText(text) {
+  return String(text || '').replace(/\s*To approve,[\s\S]*?(?=The plan is good|$)/, ' ').trim();
+}
 function thinningApprovalHtml(d, nowMs) {
   var plan = d && d.plan;
   // a plan the last run already applied is done, not waiting (the record keeps it until a new one)
@@ -1274,7 +1290,7 @@ function thinningApprovalHtml(d, nowMs) {
   var blocked = old || problems.length > 0;
   var why = old ? 'This plan is more than a day old. Make a fresh one.'
     : (problems.length ? 'It cannot be applied yet: ' + problems.map(esc).join(' ') : '');
-  return '<div style="overflow-wrap:anywhere"><strong>Waiting for your approval:</strong> ' + esc(plan.text) + '</div>' +
+  return '<div style="overflow-wrap:anywhere"><strong>Waiting for your approval:</strong> ' + esc(thinningPlanText(plan.text)) + '</div>' +
     '<div>' + esc(thinningEffectText(plan)) + '</div>' +
     '<div class="o-faint">Made ' + esc(fmtWhen(plan.at)) + ', good for 24 hours. It only runs at home, and stops if anything changed.</div>' +
     (why ? '<div style="overflow-wrap:anywhere">' + esc(why) + '</div>' : '') +
