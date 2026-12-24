@@ -3237,3 +3237,20 @@ button.dg-name:hover { color: var(--text-strong); }
   .det-phone { display: block; }
   .det-menu-note.det-phone { display: block; }
 }
+
+/* Code and tables in an answer scroll inside their own box, never the page; code has a quiet copy button. */
+.talk-code { position: relative; max-width: 100%; }
+.talk-body .talk-code pre { white-space: pre; overflow-wrap: normal; overflow-x: auto; max-width: 100%; }
+.talk-copy { position: absolute; top: 6px; right: 8px; z-index: 1; font: inherit; font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--border2); border-radius: 5px; padding: 1px 8px; cursor: pointer; opacity: 0; transition: opacity .12s; }
+.talk-code:hover .talk-copy, .talk-code:focus-within .talk-copy, .talk-copy:focus-visible { opacity: 1; }
+.talk-copy:hover { color: var(--text-strong); }
+@media (hover: none) { .talk-copy { opacity: .65; } }
+.talk-scroll { max-width: 100%; overflow-x: auto; margin: 6px 0 10px; }
+.talk-scroll:focus-visible, .talk-code pre:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.talk-scroll table { border-collapse: collapse; font-size: 13px; }
+.talk-scroll th, .talk-scroll td { border: 1px solid var(--border); padding: 4px 10px; text-align: left; vertical-align: top; }
+.talk-scroll th { background: var(--panel2); color: var(--text-strong); }
+/* The details have a reading width on a wide page, centred like the chat; the age stays beside its row. */
+.det > * { max-width: 900px; margin-left: auto; margin-right: auto; }
+.det > .dg, .det > .home-quiet { box-sizing: border-box; width: 100%; }
+.talk-scroll table { display: table; }
