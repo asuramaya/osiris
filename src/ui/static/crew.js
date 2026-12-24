@@ -117,7 +117,7 @@ function crewAgentHtml(s, live, at, roles) {
     running ? '<span class="crew-count" role="button" tabindex="0" data-job="' + homeText(s.id) + '" title="' + crewCount(running, 'helper or command') + ' running. Open the agent\'s details.">' + running + '</span>' : ''].join('');
   return '<div class="crew-agent' + (role && role.role === 'worker' && role.leader ? ' crew-worker' : '') + '" data-state="' + state + '"><button type="button" class="talk-pick crew-row" data-job="' + homeText(s.id) + '"' + (at.job === s.id && !at.sub ? ' aria-current="true"' : '') +
     ' aria-label="' + homeText(s.name) + ', ' + CREW_STATE_WORDS[state] + (mark ? ', ' + mark[1].split(':')[0].toLowerCase() : '') + '" title="' + homeText(s.line) + '">' +
-    (CREW_SYMBOL[state] || CREW_SYMBOL.idle) + '<span class="crew-nm">' + homeText(s.name) + '</span>' +
+    (CREW_SYMBOL[state] || CREW_SYMBOL.idle) + '<span class="crew-init" aria-hidden="true">' + homeText(s.name.charAt(0).toUpperCase()) + '</span><span class="crew-nm">' + homeText(s.name) + '</span>' +
     (mark ? '<span class="crew-role" title="' + mark[1] + '" aria-hidden="true">' + mark[0] + '</span>' : '') +
     '<span class="crew-what">' + homeText(crewShort(s.line, 60)) + '</span><span class="crew-right">' + right + '</span></button>' +
     '<button type="button" class="crew-more-btn" data-list="menu" data-key="' + homeText(s.id) + '" aria-label="More for ' + homeText(s.name) + '" aria-expanded="' + (LIST.menu === s.id) + '" title="More">\u22EF</button>' +
