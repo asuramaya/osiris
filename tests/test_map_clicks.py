@@ -122,7 +122,8 @@ def test_the_toolbar_is_fit_back_legend_and_the_panel_and_badges_speak_plainly()
     assert "downstreamBtn" not in _JS and "includeDownstream" not in _JS
     assert "Click anything on the map to see what it is." in _JS
     badges = _JS.split("function buildHighDegreeBadges", 1)[1][:1500]
-    assert "wrote ${n}" in badges and "${t}`" not in badges
+    # the words come from spacewords.js (tests/test_map_words.py), never from the edge's own name
+    assert "hubCaption(t, who, lm.count)" in badges and "${t}`" not in badges
 
 
 def test_a_running_agent_ring_is_the_agent() -> None:
@@ -191,6 +192,8 @@ def test_the_timeline_dates_fit_say_it_in_words_and_the_wheel_zooms_along_time()
 
 def test_captions_of_a_kind_step_down_instead_of_overlapping() -> None:
     body = _body("function positionHighDegreeBadges() {")
-    assert "taken.push(" in body and "clash[3]" in body  # a caption under the one it would cover
+    # where each one goes is captionY's work, run for real in tests/test_map_words.py
+    assert "captionY(x, y, w, h, taken, barBox)" in body
+    assert body.index("captionY(") < body.index("taken.push(")
     reserve = _body("function reserveCounts() {")
     assert "dy: b.shift" in reserve  # and names keep off it where it ended up
