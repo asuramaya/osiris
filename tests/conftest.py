@@ -375,6 +375,8 @@ def _install_product_voice_baseline_merge_driver() -> None:
 # same box, another worktree's own run, never share, or race over, one directory.
 _TEST_OFFICE_ROOT = Path(tempfile.mkdtemp(prefix=f"osiris-test-seats-{os.getpid()}-"))
 os.environ["OSIRIS_OFFICE_ROOT"] = str(_TEST_OFFICE_ROOT)
+# in-process test clients use made-up one-word host names; see src/api/read_guard.py
+os.environ["OSIRIS_TEST_ANY_HOST"] = "1"
 
 # SOUL-STORE ENCRYPTION TEST KEY, FIXED: every soul_store write/read now goes through
 # src.ingest.soul_crypto.get_soul_key(), whose real fallback ladder (OS keyring, then
