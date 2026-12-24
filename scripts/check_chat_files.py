@@ -17,7 +17,7 @@ async def main():
             async def view(route):
                 seen.append(route.request.url.split("8865")[1])
                 await route.fulfill(json={"kind": "text", "path": "/home/me/code/src/ui/static/details.js", "from": 30, "lines": [f"line {n} of the file <b>" for n in range(30, 90)], "total": 400, "truncated": "Lines after 89 are not shown."})
-            await page.route("**/files/view**", view)
+            await page.route("****/sessions/*/file?path=*", view)
             await page.route("**/files/raw**", lambda r: r.fulfill(body=PNG, content_type="image/png"))
             await page.goto(BASE + "/ui/index.html?open=global&v=chat"); 
             await page.wait_for_function("typeof DET!=='undefined'&&typeof TALK!=='undefined'", timeout=150000)

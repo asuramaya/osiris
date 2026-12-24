@@ -144,14 +144,16 @@ def test_an_item_opened_from_the_overview_is_found_again_so_its_acts_work() -> N
 def test_a_file_opens_in_place_of_the_groups_text_with_the_line_picture_or_folder() -> None:
     got = _run(_DATA + """
       const f=(data,extra)=>d.detHtml(Object.assign({},D,{file:Object.assign({path:'/home/a/b/x.py',line:42,data},extra||{})}),ctx,Date.now());
-      return {text:f({kind:'text',path:'/home/a/b/x.py',from:40,lines:['a','b','<c>'],total:3}), image:f({kind:'image',image:'/files/raw?path=1'}),
-        folder:f({kind:'folder',path:'/home/a/b',parent:'/home/a',entries:[{name:'x.py',path:'/home/a/b/x.py',dir:false,size:'2 KB'},{name:'sub',path:'/home/a/b/sub',dir:true}]}),
-        missing:f({kind:'missing'}), loading:f(null), failed:f(null,{error:'The console did not answer'})};""")
-    assert 'data-n="42"' in got["text"] and "df-line hit" in got["text"] and "&lt;c&gt;" in got["text"] and "Lines before 40" in got["text"]
-    assert "Copy path" in got["text"] and "Open in the editor" in got["text"] and "data-det-fileback" in got["text"]
-    assert 'data-talk-img="/files/raw?path=1"' in got["image"] and "Open in the editor" not in got["image"]
-    assert got["folder"].count("data-det-file=") == 3 and "sub/" in got["folder"] and "Up one folder" in got["folder"]
-    assert "not there any more" in got["missing"] and "Loading" in got["loading"] and "Try again" in got["failed"]
+      return {text:f({kind:'text',name:'x.py',path:'/home/a/b/x.py',size:2048,text:'a\\nb\\n<c>\\n',page:2,pages:3,first_line:40,line:42}), p1:f({kind:'text',name:'x.py',path:'/p/x.py',text:'one\\ntwo',page:1,pages:1}),
+        late:f({kind:'text',name:'x.py',path:'/p/x.py',text:'one',page:2,pages:2}), image:f({kind:'image',name:'a.png',path:'/p/a.png',image_url:'/sessions/j/file?raw=1&path=1'}),
+        folder:f({kind:'folder',name:'b',path:'/home/a/b',hidden:2,entries:[{name:'x.py',kind:'file',size:2048},{name:'sub',kind:'folder'},{name:'l',kind:'broken'}]}),
+        missing:f({kind:'missing',name:'x'}), refused:f({kind:'not_shown',name:'.env',why:'It holds a password.'}), loading:f(null), failed:f(null,{error:'The console did not answer'})};""")
+    assert 'data-n="42"' in got["text"] and "df-line hit" in got["text"] and "&lt;c&gt;" in got["text"] and "Part 2 of 3" in got["text"] and "Earlier part" in got["text"] and "Later part" in got["text"]
+    assert "Copy path" in got["text"] and "2 KB" in got["text"] and "data-det-fileback" in got["text"] and "Open in the editor" not in got["text"]
+    assert 'data-n="1"' in got["p1"] and "Part" not in got["p1"] and 'data-n=' not in got["late"] and "plain" in got["late"]
+    assert 'data-talk-img="/sessions/j/file?raw=1&amp;path=1"' in got["image"]
+    assert got["folder"].count("data-det-file=") == 3 and 'data-det-file="/home/a/b/sub"' in got["folder"] and "sub/" in got["folder"] and "Up one folder" in got["folder"] and "2 left out on purpose" in got["folder"]
+    assert "not there any more" in got["missing"] and "holds a password" in got["refused"] and "Loading" in got["loading"] and "Try again" in got["failed"]
 
 
 def test_the_address_says_what_is_open_and_the_page_never_names_a_harness() -> None:

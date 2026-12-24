@@ -3078,3 +3078,7 @@ button.dg-name:hover { color: var(--text-strong); }
 .df-line::before { content: attr(data-n); position: absolute; left: 0; width: 40px; text-align: right; color: var(--muted); }
 .df-line.hit { background: var(--chip); box-shadow: inset 2px 0 0 var(--amber); }
 .df-img { margin: 0 12px; }
+.dr-mark { font-size: 11px; }
+@media (max-width: 720px) { .talk-head [data-det-toggle] { display: none; } }
+.talk-agentmark { color: var(--muted); font-size: 11px; }
+.talk-turn.peer { border-left: 2px solid var(--border2); padding-left: 10px; }

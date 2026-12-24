@@ -66,7 +66,7 @@ function talkLinkPaths(html) {
   }).join('');
 }
 function talkFilesHere() { return typeof TALK !== 'undefined' && !!TALK.job && typeof detOpenFile === 'function' && typeof document !== 'undefined' && !!document.getElementById('det-host'); }
-function talkRawUrl(path) { return '/files/raw?job=' + encodeURIComponent((typeof TALK !== 'undefined' && TALK.job) || '') + '&path=' + encodeURIComponent(path); }
+function talkRawUrl(path) { return '/sessions/' + encodeURIComponent((typeof TALK !== 'undefined' && TALK.job) || '') + '/file?raw=1&path=' + encodeURIComponent(path); }
 // a picture opened large, in the page; Escape or a click closes it and focus goes back
 function talkLightbox(url, alt, from) {
   talkLightboxClose();
@@ -95,7 +95,7 @@ function talkGroups(items) {
 // ── The calmer chat ─────────────────────────────────────────────────────────
 // The server says what each item is (kind). Everything between two real messages is one quiet line;
 // what the operator wrote, the answer, a question to the operator and a failure are never folded.
-const TALK_SAYS = { operator: 1, answer: 1, question: 1, failure: 1 };
+const TALK_SAYS = { operator: 1, peer: 1, answer: 1, question: 1, failure: 1 };
 function talkClock(iso) {
   var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
@@ -121,7 +121,8 @@ function talkFacts(items) {
 }
 function talkStretchLine(f, live, last) {
   var bits = [];
-  if (live) bits.push('<span class="talk-live-dot" aria-hidden="true"></span>Now: ' + homeText(((last && last.tool) || {}).name || 'working') + (last && last.tool && last.tool.summary ? ' ' + homeText(last.tool.summary) : ''));
+  if (live) bits.push('<span class="talk-live-dot" aria-hidden="true"></span>Now: ' + (function() { var t = (last && last.tool) || {}; // a command is its own words; the others say what they touch
+      return t.name === 'Command' && t.summary ? homeText(t.summary) : homeText(t.name || 'working') + (t.summary ? ' ' + homeText(t.summary) : ''); })());
   else if (f.from && f.to && f.from !== f.to) bits.push('Worked ' + talkSpan(f.from, f.to));
   else bits.push('Worked');
   if (f.steps) bits.push(f.steps + (f.steps === 1 ? ' step' : ' steps'));
@@ -157,16 +158,16 @@ function talkStretchHtml(g, now) {
   return '<details class="talk-stretch' + (g.live ? ' live' : '') + '" data-key="t' + homeText(g.id) + '"><summary>' + line + '</summary>' + g.items.map(talkPartHtml).join('') + '</details>' + notes;
 }
 function talkSayHtml(g, name, now, you) {
-  var it = g.items[0], mine = it.kind === 'operator';
+  var it = g.items[0], mine = it.kind === 'operator', peer = it.kind === 'peer';
   var when = '<span class="talk-when" title="' + homeText(new Date(it.at).toLocaleString()) + '">' + homeText(talkClock(it.at)) + ' · ' + homeText(homeAgo(it.at, now)) + '</span>';
   var tag = it.kind === 'question' ? ' question' : it.kind === 'failure' ? ' failure' : '';
-  var head = mine ? homeText(you || 'You') : it.kind === 'question' ? 'Question for you from ' + homeText(name) : it.kind === 'failure' ? 'It stopped' : homeText(name);
+  var head = mine ? homeText(you || 'You') : peer ? homeText(it.from || 'An agent') + ' <span class="talk-agentmark" title="An agent, not you" aria-label="an agent">◆</span>' : it.kind === 'question' ? 'Question for you from ' + homeText(name) : it.kind === 'failure' ? 'It stopped' : homeText(name);
   if (it.kind === 'question') {
     var t = it.tool || {};
     return '<article class="talk-turn agent' + tag + '"><header>' + head + ' ' + when + '</header><div class="talk-plain">' + homeText(t.summary || t.detail || '') + '</div></article>';
   }
-  return '<article class="talk-turn ' + (mine ? 'you' : 'agent') + tag + '"' + (it.kind === 'failure' ? ' role="alert"' : '') + '><header>' + head + ' ' + when + '</header>' +
-    (mine ? '<div class="talk-plain">' + homeText(it.text) + '</div>' : talkMarkdown(it.text)) + '</article>';
+  return '<article class="talk-turn ' + (mine ? 'you' : peer ? 'agent peer' : 'agent') + tag + '"' + (it.kind === 'failure' ? ' role="alert"' : '') + '><header>' + head + ' ' + when + '</header>' +
+    (mine || peer ? '<div class="talk-plain">' + homeText(it.text) + '</div>' : talkMarkdown(it.text)) + '</article>';
 }
 // Where the operator last looked: a thin line, and the chat opens there.
 function talkNewLine(items, looked) {
@@ -214,7 +215,7 @@ function talkMerge(items, fresh) {
   // A text that was the last word of the turn so far stops being the answer when a step follows it.
   var step = false;
   for (var n = out.length - 1; n >= 0; n--) {
-    if (out[n].kind === 'operator') break;
+    if (out[n].kind === 'operator' || out[n].kind === 'peer') break;
     if (out[n].kind === 'step' || out[n].kind === 'question') step = true;
     else if (step && out[n].kind === 'answer') out[n] = Object.assign({}, out[n], { kind: 'note' });
   }

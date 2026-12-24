@@ -183,7 +183,7 @@ function detMailGroups(rows) {
   return [{ key: 'for-you', title: 'For you', n: you.length, at: (you[0] || {}).at }, { key: 'between', title: 'Between agents', n: rest.length, at: (rest[0] || {}).at }, { key: 'automatic', title: 'Automatic', n: 0, at: null }];
 }
 function detGroupHtml(g, rows, st, now, whole, ctx) {
-  var total = rows.length, name = g[1], left = '', body;
+  var total = rows.length, name = g[1], left = '', body, count = g[0] === 'running' ? rows.filter(function(r) { return r.running; }).length : total; // what is running, not what has finished
   if (g[0] === 'mail' && !whole) {
     body = detMailGroups(rows).map(function(m) {
       return '<li class="dr"><button type="button" class="dr-open" data-det-group="mail" data-det-mail="' + homeText(m.key) + '"><span class="dr-mark" aria-hidden="true">○</span><span class="dr-title">' + homeText(m.title) + '</span><span class="dr-who">' + homeText(m.n + '') + '</span><span class="dr-ago">' + homeText(detAgo(m.at, now)) + '</span></button></li>';
@@ -194,12 +194,13 @@ function detGroupHtml(g, rows, st, now, whole, ctx) {
   body = shown.map(function(r) {
     var sub = '';
     if (whole && g[0] === 'work' && r.pile !== prev) { sub = '<li class="dg-sub" role="presentation">' + homeText((DET_PILES.find(function(p) { return p[0] === r.pile; }) || ['', ''])[1]) + '</li>'; prev = r.pile; }
+    else if (whole && g[0] === 'running' && prev !== (r.running ? 'on' : 'done')) { prev = r.running ? 'on' : 'done'; if (prev === 'done') sub = '<li class="dg-sub" role="presentation">Finished</li>'; }
     return sub + detRowHtml(r, st, now);
   }).join('');
   var more = whole ? '' : total > 3 ? '<button type="button" class="dg-more" data-det-group="' + g[0] + '">' + (total - 3) + ' more</button>' : '';
   var pager = whole ? '<div class="dg-pager">' + (st.page > 0 ? '<button type="button" class="dg-more" data-det-page="-1">newer</button>' : '') + ((st.page + 1) * st.size < total ? '<button type="button" class="dg-more" data-det-page="1">older</button>' : '') + '</div>' : '';
-  var head = whole ? '<h3 class="dg-h"><button type="button" class="dg-back" data-det-back aria-label="Back to all groups">←</button><span class="dg-name">' + homeText(name) + '</span><span class="dg-n">' + total + '</span></h3>'
-    : '<h3 class="dg-h"><button type="button" class="dg-name" data-det-group="' + g[0] + '">' + homeText(name) + '</button><span class="dg-n">' + total + '</span></h3>';
+  var head = whole ? '<h3 class="dg-h"><button type="button" class="dg-back" data-det-back aria-label="Back to all groups">←</button><span class="dg-name">' + homeText(name) + '</span><span class="dg-n">' + count + '</span></h3>'
+    : '<h3 class="dg-h"><button type="button" class="dg-name" data-det-group="' + g[0] + '">' + homeText(name) + '</button><span class="dg-n">' + count + '</span></h3>';
   return '<section class="dg" data-group="' + g[0] + '">' + head + '<ul class="dr-list" role="listbox" aria-label="' + homeText(name) + '">' + body + '</ul>' + more + pager + (g[0] === 'lineage' && whole && typeof lineageFoot === 'function' ? lineageFoot(st.data.lineage) : '') + '</section>';
 }
 // "N put off", with a way to bring them back
@@ -214,27 +215,31 @@ function detPutOffHtml(st) {
 // ── A file, in place of the groups ──────────────────────────────────────────
 // A path named in the chat opens here: text with line numbers (the named line in view), a picture, or the
 // folder's list. It reads GET /files/view?job&path&line, and pictures from /files/raw.
+function detSize(n) { n = Number(n); if (!isFinite(n) || n < 0) return ''; return n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
 function detFileHtml(f) {
-  var name = String(f.path).replace(/\/+$/, '').split('/').pop() || f.path, d = f.data, body = '';
+  var d = f.data, name = (d && d.name) || String(f.path).replace(/\/+$/, '').split('/').pop() || f.path, body = '', where = (d && d.path) || f.path;
   var head = '<h3 class="dg-h"><button type="button" class="dg-back" data-det-fileback aria-label="Back to the details">←</button><span class="dg-name" title="' + homeText(f.path) + '">' + homeText(name) + '</span></h3>' +
-    '<div class="df-path"><span class="df-where">' + homeText(d && d.path || f.path) + '</span> <button type="button" class="dg-more" data-det-copy="' + homeText(d && d.path || f.path) + '">Copy path</button>' +
-    (d && d.kind === 'text' && /^\//.test(d.path || '') ? ' <a class="dg-more" href="vscode://file' + homeText(d.path) + (f.line ? ':' + f.line : '') + '">Open in the editor</a>' : '') + '</div>';
+    '<div class="df-path"><span class="df-where">' + homeText(where) + (d && d.size != null && d.kind !== 'folder' ? ' · ' + homeText(detSize(d.size)) : '') + '</span> <button type="button" class="dg-more" data-det-copy="' + homeText(where) + '">Copy path</button></div>';
   if (f.error) body = '<p class="home-result bad" role="alert">' + homeText(f.error) + ' <button type="button" class="home-act" data-det-fileretry>Try again</button></p>';
   else if (!d) body = '<p class="home-quiet" role="status">Loading…</p>';
   else if (d.kind === 'missing') body = '<p class="home-quiet">That is not there any more.</p>';
-  else if (d.kind === 'refused') body = '<p class="home-quiet">' + homeText(d.why || 'It cannot be shown here.') + '</p>';
-  else if (d.kind === 'binary') body = '<p class="home-quiet">' + homeText(d.why || 'It is not text, so it is not shown.') + '</p>';
-  else if (d.kind === 'image') body = '<button type="button" class="talk-img df-img" data-talk-img="' + homeText(d.image) + '" aria-label="Enlarge"><img src="' + homeText(d.image) + '" alt="' + homeText(name) + '"></button>';
+  else if (d.kind === 'not_shown') body = '<p class="home-quiet">' + homeText(d.why || 'It is not shown here.') + '</p>';
+  else if (d.kind === 'image') body = '<button type="button" class="talk-img df-img" data-talk-img="' + homeText(d.image_url) + '" aria-label="Enlarge"><img src="' + homeText(d.image_url) + '" alt="' + homeText(name) + '"></button>';
   else if (d.kind === 'folder') {
-    var up = d.parent ? '<li class="dr"><button type="button" class="dr-open" data-det-file="' + homeText(d.parent) + '"><span class="dr-mark" aria-hidden="true">↑</span><span class="dr-title">Up one folder</span></button></li>' : '';
-    body = '<ul class="dr-list">' + up + (d.entries || []).map(function(e) {
-      return '<li class="dr"><button type="button" class="dr-open" data-det-file="' + homeText(e.path) + '"><span class="dr-mark" aria-hidden="true">' + (e.dir ? '▸' : '·') + '</span><span class="dr-title">' + homeText(e.name + (e.dir ? '/' : '')) + '</span><span class="dr-ago">' + homeText(e.size || '') + '</span></button></li>';
-    }).join('') + '</ul>' + (d.more ? '<p class="home-quiet">' + homeText(d.more) + '</p>' : '') + ((d.entries || []).length ? '' : '<p class="home-quiet">The folder is empty.</p>');
+    var base = String(d.path || f.path).replace(/\/+$/, ''), up = base.lastIndexOf('/') > 0 ? base.slice(0, base.lastIndexOf('/')) : '';
+    var mark = { folder: '▸', file: '·', other: '?', broken: '!' };
+    body = '<ul class="dr-list">' + (up ? '<li class="dr"><button type="button" class="dr-open" data-det-file="' + homeText(up) + '"><span class="dr-mark" aria-hidden="true">↑</span><span class="dr-title">Up one folder</span></button></li>' : '') + (d.entries || []).map(function(e) {
+      var open = e.kind === 'folder' || e.kind === 'file';
+      return '<li class="dr"><button type="button" class="dr-open"' + (open ? ' data-det-file="' + homeText(base + '/' + e.name) + '"' : ' disabled') + '><span class="dr-mark" aria-hidden="true">' + (mark[e.kind] || '·') + '</span><span class="dr-title">' + homeText(e.name + (e.kind === 'folder' ? '/' : '')) + '</span><span class="dr-ago">' + homeText(e.kind === 'file' ? detSize(e.size) : '') + '</span></button></li>';
+    }).join('') + '</ul>' + ((d.entries || []).length ? '' : '<p class="home-quiet">The folder is empty.</p>') +
+      (d.hidden ? '<p class="home-quiet">' + homeText(d.hidden) + ' left out on purpose (keys and passwords).</p>' : '') + (d.more ? '<p class="home-quiet">' + homeText(d.more) + ' more are not shown.</p>' : '');
   } else if (d.kind === 'text') {
-    var from = d.from || 1;
-    body = (from > 1 ? '<p class="home-quiet">Lines before ' + from + ' are not shown.</p>' : '') + '<div class="df-code" tabindex="0" role="group" aria-label="File text">' + (d.lines || []).map(function(t, i) {
-      var n = from + i; return '<div class="df-line' + (n === f.line ? ' hit' : '') + '" data-n="' + n + '">' + homeText(t) + '</div>';
-    }).join('') + '</div>' + (d.truncated ? '<p class="home-quiet">' + homeText(d.truncated) + '</p>' : '');
+    // the pages are byte pages: line numbers are drawn where the page says where it starts
+    var from = d.first_line || (Number(d.page || 1) === 1 ? 1 : 0), lines = String(d.text || '').replace(/\n$/, '').split('\n');
+    var pager = Number(d.pages) > 1 ? '<div class="dg-pager">' + (Number(d.page) > 1 ? '<button type="button" class="dg-more" data-det-filepage="' + (Number(d.page) - 1) + '">Earlier part</button>' : '') + '<span class="home-quiet">Part ' + homeText(d.page) + ' of ' + homeText(d.pages) + '</span>' + (Number(d.page) < Number(d.pages) ? '<button type="button" class="dg-more" data-det-filepage="' + (Number(d.page) + 1) + '">Later part</button>' : '') + '</div>' : '';
+    body = pager + '<div class="df-code' + (from ? '' : ' plain') + '" tabindex="0" role="group" aria-label="File text">' + lines.map(function(t, i) {
+      var n = from ? from + i : 0; return '<div class="df-line' + (n && n === Number(d.line) ? ' hit' : '') + '"' + (n ? ' data-n="' + n + '"' : '') + '>' + homeText(t) + '</div>';
+    }).join('') + '</div>' + pager;
   }
   return '<div class="det df">' + head + body + '</div>';
 }
@@ -245,10 +250,12 @@ function detOpenFile(path, line) {
   if (typeof DET !== 'undefined' && !DET.shown) { DET.userOpen = true; if (typeof detLayout === 'function') detLayout(); }
   detPaint(true); detReadFile();
 }
-async function detReadFile() {
+async function detReadFile(page) {
   var f = DET.file; if (!f) return;
-  try { var d = await detGet('/files/view?job=' + encodeURIComponent(f.job) + '&path=' + encodeURIComponent(f.path) + (f.line ? '&line=' + f.line : '')); if (DET.file !== f) return; f.data = d; f.error = ''; }
-  catch (e) { if (DET.file !== f) return; f.error = ((e && e.message) || 'It could not be read.').replace(/Failed to fetch/i, 'The console did not answer'); }
+  try {
+    var d = await detGet('/sessions/' + encodeURIComponent(f.job) + '/file?path=' + encodeURIComponent(f.path + (f.line && !/:\d+$/.test(f.path) ? ':' + f.line : '')) + (page ? '&page=' + page : ''));
+    if (DET.file !== f) return; f.data = d; f.error = '';
+  } catch (e) { if (DET.file !== f) return; f.error = ((e && e.message) || 'It could not be read.').replace(/Failed to fetch/i, 'The console did not answer'); }
   detPaint(true);
   var hit = typeof document !== 'undefined' && document.querySelector('#det-host .df-line.hit'); if (hit && hit.scrollIntoView) hit.scrollIntoView({ block: 'center' });
 }
@@ -415,11 +422,12 @@ function detScope(kind, id, name) {
 function detClick(e) {
   if (DET.pressedAt && Date.now() - DET.pressedAt < 700) { DET.pressedAt = 0; return; } // the press that ticked it is not a click
   var more = e.target.closest && e.target.closest('#det-host [data-lineage-more]'); if (more) { detLineageMore(more.dataset.lineageMore); return; }
-  var t = e.target.closest && e.target.closest('#det-host [data-det-open], #det-host [data-det-file], #det-host [data-det-fileback], #det-host [data-det-fileretry], #det-host [data-det-group], #det-host [data-det-back], #det-host [data-det-off], #det-host [data-det-bring], #det-host [data-det-later], #det-host [data-det-page], #det-host [data-det-act], #det-host [data-det-bulk], #det-host [data-det-retry], #det-host [data-det-undo], #det-host [data-det-copy]');
+  var t = e.target.closest && e.target.closest('#det-host [data-det-open], #det-host [data-det-file], #det-host [data-det-filepage], #det-host [data-det-fileback], #det-host [data-det-fileretry], #det-host [data-det-group], #det-host [data-det-back], #det-host [data-det-off], #det-host [data-det-bring], #det-host [data-det-later], #det-host [data-det-page], #det-host [data-det-act], #det-host [data-det-bulk], #det-host [data-det-retry], #det-host [data-det-undo], #det-host [data-det-copy]');
   if (!t) return;
   var d = t.dataset;
   if (d.detOpen != null) detOpenRow(d.detOpen);
   else if (d.detFile) { detOpenFile(d.detFile, 0); }
+  else if (d.detFilepage) { DET.file.data = null; detPaint(true); detReadFile(Number(d.detFilepage)); }
   else if (t.hasAttribute('data-det-fileback')) { DET.file = null; detPaint(true); }
   else if (t.hasAttribute('data-det-fileretry')) { DET.file.error = ''; detPaint(true); detReadFile(); }
   else if (d.detGroup) { DET.filter = d.detGroup; DET.page = 0; DET.sel = null; DET.laterFor = null; detPaint(true); detMountMail(d.detMail); if (typeof talkAddressPush === 'function') talkAddressPush(); }
