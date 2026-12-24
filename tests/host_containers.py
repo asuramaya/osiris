@@ -1,0 +1,114 @@
+"""The test run's containers on this computer's own network, without one of their own.
+
+Each container on Docker's bridge adds a network interface to the computer and takes it away
+again. A browser watches the interfaces and drops every request it has open when one changes
+(ERR_NETWORK_CHANGED), so while a few test runs were going the console "did not answer" in a
+real browser, though it was well (2026-12-24: 18 containers in two minutes). Here the three
+containers of a run (Postgres, Redis and the library's cleaner) use the host's network on a free
+port instead, Postgres and Redis on 127.0.0.1 only. Linux only: elsewhere Docker runs in a
+machine of its own and the ordinary containers are used."""
+
+from __future__ import annotations
+
+import random
+import socket
+import sys
+from typing import Any
+
+from testcontainers.core import container as _core
+from testcontainers.core.container import DockerContainer, Reaper
+from testcontainers.postgres import PostgresContainer
+from testcontainers.redis import RedisContainer
+
+# below Linux's range for outgoing connections, so nothing takes a port between here and start
+_PORTS = range(20000, 30000)
+
+
+def free_port() -> int:
+    for port in random.sample(_PORTS, 200):
+        with socket.socket() as s:
+            s.settimeout(1)
+            try:
+                s.bind(("0.0.0.0", port))
+            except OSError:
+                continue
+            return port
+    raise RuntimeError("no free port for a test container")
+
+
+class _OnHost(DockerContainer):
+    host_port: int
+
+    def _use_host(self) -> None:
+        self.host_port = free_port()
+        self.ports = {}
+        self.with_kwargs(**self._kwargs, network_mode="host")
+
+    def _get_exposed_port(self, port: int) -> int:
+        return self.host_port
+
+
+class HostPostgres(_OnHost, PostgresContainer):
+    def __init__(self, image: str, **kw: Any) -> None:
+        PostgresContainer.__init__(self, image, **kw)
+        self._use_host()
+        self.with_env("PGPORT", str(self.host_port))  # the server and its own psql read it
+        self.with_command("postgres -c listen_addresses=127.0.0.1")
+
+
+class HostRedis(_OnHost, RedisContainer):
+    def __init__(self, image: str, databases: int) -> None:
+        RedisContainer.__init__(self, image)
+        self._use_host()
+        self.with_command(f"redis-server --databases {databases} "
+                          f"--bind 127.0.0.1 --port {self.host_port}")
+
+
+class _HostCleaner(_OnHost):
+    """The library's own cleaner (it removes the containers of a run that died)."""
+
+    def with_kwargs(self, **kw: Any) -> _HostCleaner:
+        super().with_kwargs(**{**kw, "network_mode": "host"})
+        return self
+
+    def start(self) -> _HostCleaner:
+        self.host_port = free_port()
+        self.ports = {}
+        self.with_env("RYUK_PORT", str(self.host_port))
+        super().start()
+        return self
+
+
+def start_cleaner() -> None:
+    """Start the cleaner on the host's network, before the first container would start it on
+    the bridge."""
+    if _core.c.ryuk_disabled:
+        return
+    ordinary = _core.DockerContainer
+    _core.DockerContainer = _HostCleaner  # type: ignore[misc]
+    try:
+        Reaper.get_instance()
+    finally:
+        _core.DockerContainer = ordinary  # type: ignore[misc]
+
+
+def start_postgres() -> PostgresContainer:
+    kw = {"username": "test", "password": "test", "dbname": "test"}
+    if sys.platform != "linux":
+        pg = PostgresContainer("postgres:16", **kw)
+    else:
+        start_cleaner()
+        pg = HostPostgres("postgres:16", **kw)
+    pg.start()
+    return pg
+
+
+def start_redis(databases: int) -> RedisContainer:
+    if sys.platform != "linux":
+        redis = RedisContainer("redis:7")
+        redis.with_command(f"redis-server --databases {databases}")
+    else:
+        start_cleaner()
+        redis = HostRedis("redis:7", databases)
+    redis.start()
+    return redis

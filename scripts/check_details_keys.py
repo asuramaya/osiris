@@ -16,15 +16,15 @@ async def main():
         await page.goto(BASE + "/ui/index.html"); await page.wait_for_timeout(2500)
         await page.evaluate("async()=>{await switchSurface('conversations')}"); await page.wait_for_timeout(1500)
         await page.evaluate("talkOpenProject('*', false)"); await page.wait_for_timeout(5000)
-        rows = page.locator(".det-open")
+        rows = page.locator(".dr-open[data-det-open]")
         out["rows"] = await rows.count()
         # keys: focus the first row, ArrowDown twice, ArrowUp once
         await rows.first.focus()
         await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowUp")
-        out["focus_index_after_keys"] = await page.evaluate("Array.from(document.querySelectorAll('.det-open')).indexOf(document.activeElement)")
+        out["focus_index_after_keys"] = await page.evaluate("Array.from(document.querySelectorAll('.dr-open[data-det-open]')).indexOf(document.activeElement)")
         await page.keyboard.press("Enter"); await page.wait_for_timeout(1500)
         out["opened_row"] = await page.evaluate("DET.sel")
-        out["lower_has_title"] = await page.evaluate("!!document.querySelector('.det-lower .det-h')")
+        out["lower_has_title"] = await page.evaluate("!!document.querySelector('.dr-in .det-meta')")
         # answer with the key a, type, wait for two refreshes, check text and focus are kept
         await page.keyboard.press("a"); await page.wait_for_timeout(300)
         has_box = await page.evaluate("!!document.getElementById('det-answer')")
@@ -37,8 +37,8 @@ async def main():
             await page.keyboard.press("Escape"); await page.wait_for_timeout(300)
             out["after_escape_box"] = await page.evaluate("!!document.getElementById('det-answer')")
         # focus on a row survives a refresh
-        await page.locator(".det-open").nth(1).focus(); await page.wait_for_timeout(10000)
-        out["row_focus_after_refresh"] = await page.evaluate("Array.from(document.querySelectorAll('.det-open')).indexOf(document.activeElement)")
+        await page.locator(".dr-open[data-det-open]").nth(1).focus(); await page.wait_for_timeout(10000)
+        out["row_focus_after_refresh"] = await page.evaluate("Array.from(document.querySelectorAll('.dr-open[data-det-open]')).indexOf(document.activeElement)")
         out["errors"] = errs[:3]
         await b.close()
     print(json.dumps(out, indent=1))
