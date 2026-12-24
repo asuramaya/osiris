@@ -481,6 +481,30 @@ async def test_spawn_claude_authorizes_the_graph_hands(monkeypatch: Any) -> None
     assert "--allowedTools" not in captured["args"]
 
 
+async def test_every_claude_start_keeps_the_prompt_out_of_the_tools(monkeypatch: Any) -> None:
+    """--allowedTools takes every value after it, so Claude Code 2.1.357 refused the start: "was
+    read as a value of --allowedTools, not as a prompt". `--` ends the list."""
+    from src.orchestrator import trigger
+
+    seen: list[tuple[Any, ...]] = []
+
+    class _Proc:
+        pid, returncode = 4242, 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return b"backgrounded", b""
+
+    async def _fake_exec(*args: Any, **kwargs: Any) -> _Proc:
+        seen.append(args)
+        return _Proc()
+
+    monkeypatch.setattr(trigger.asyncio, "create_subprocess_exec", _fake_exec)
+    monkeypatch.setattr(trigger, "_tree_exists", lambda p: True)
+    await trigger._spawn_claude("/repo/demo", "wake up", allowed_tools="mcp__osiris")
+    await trigger._spawn_claude_bg("/repo/demo", prompt="wake up", allowed_tools="mcp__osiris")
+    assert len(seen) == 2 and all(a[-2:] == ("--", "wake up") for a in seen)
+
+
 def _pairs(args: tuple[Any, ...]) -> list[tuple[Any, Any]]:
     return [(args[i], args[i + 1]) for i in range(len(args) - 1)]
 

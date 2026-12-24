@@ -5,6 +5,7 @@ seat, the same refusals), as the operator's own hand: a click on this machine. N
 session of its own accord."""
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -74,6 +75,15 @@ async def _resume_bg(repo: str, prompt: str, **kw: Any) -> str | None:
     return await _spawn_claude_bg(repo, prompt=prompt, **kw)
 
 
+def _refusal(said: str) -> str:
+    """Claude Code's own no, in plain words where it is a known one."""
+    if "Workspace not trusted" in said:
+        where = re.search(r"exited \d+ in ([^:]+):", said)
+        return (f"Claude Code does not trust {where[1] if where else 'its folder'} yet. Open a "
+                "terminal there, run claude once and accept its question. Then start it again.")
+    return said
+
+
 async def start(
     pool: asyncpg.Pool, seat: str, text: str | None = None, *, launch: Any = None,
     resume: Any = None,
@@ -84,6 +94,7 @@ async def start(
     started a second time. Says plainly what happened: {ok, detail, status, how}, where `how` is
     "resumed" or "new" when something was started."""
     from src.actions.core import Actions
+    from src.orchestrator.trigger import SpawnRefused
 
     text = (text or "").strip()
     if len(text) > TEXT_LIMIT:
@@ -95,8 +106,11 @@ async def start(
         from src.orchestrator.trigger import launch_seat, resume_seat
         launch, resume = launch or launch_seat, resume or resume_seat
     acts = Actions(pool)
-    back = await resume(acts, caller="operator", target=target, message=text,
-                        operator_authorized=True, resume_spawn=_resume_bg)
+    try:
+        back = await resume(acts, caller="operator", target=target, message=text,
+                            operator_authorized=True, resume_spawn=_resume_bg)
+    except SpawnRefused as exc:  # Claude Code said no, so nothing was started
+        return {"ok": False, "status": "refused-spawn", "detail": _refusal(str(exc))}
     if back.get("status") == "launched":
         said = ("Continued its earlier session." if not text else
                 "Continued its earlier session, and your message is its next one.")
@@ -114,8 +128,8 @@ async def start(
                      if isinstance(sent, dict) and sent.get("delivered") is False
                      else " Its first message is on its way.")
         return {"ok": True, "status": status, "how": "new", "detail": said}
-    detail = _SAYS.get(status) or str(out.get("detail") or out.get("error") or
-                                       "It could not be started.")
+    detail = _SAYS.get(status) or _refusal(str(out.get("detail") or out.get("error") or
+                                                "It could not be started."))
     if status == "already-live" and text:
         sent = out.get("brief_delivery")
         detail = ("That agent is already running; your message was sent to it."

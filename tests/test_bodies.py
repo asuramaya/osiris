@@ -458,7 +458,7 @@ async def test_spawn_in_body_injects_claude_job_dir_and_the_anchor() -> None:
     assert call["env"]["CLAUDE_JOB_DIR"] == "/tmp/x/jobs/wake-7"
     assert "PATH" in call["env"]                    # inherited the parent env, not a bare dict
     assert call["command"][:2] == ["claude", "-p"]
-    assert call["command"][-1] == "wake up"                  # the prompt trails the flags
+    assert call["command"][-2:] == ["--", "wake up"]  # after the flags
 
 
 async def test_spawn_in_body_seats_the_anchor_on_resume_when_there_is_no_job_dir() -> None:

@@ -5955,7 +5955,7 @@ async def _spawn_claude(
     if spawn_parent and not resume_session:
         env["OSIRIS_SPAWNED_BY"] = spawn_parent
         env["OSIRIS_SPAWN_TYPE"] = "wake-triage"
-    cmd.append(prompt)
+    cmd += ["--", prompt]  # `--`: --allowedTools takes every value up to it
 
     # The receipt. This used to be `stdout=DEVNULL`, so this system's single most
     # expensive act, an entire Claude session, with tools, in a repo, on the
@@ -6086,7 +6086,7 @@ async def _spawn_in_body(
         cmd += ["--resume", resume_session]
     if job_dir:
         env["CLAUDE_JOB_DIR"] = job_dir
-    cmd.append(prompt)
+    cmd += ["--", prompt]  # `--`: --allowedTools takes every value up to it
 
     # The seat's durable anchor ("identity at birth"): job_dir when minting, the
     # resumed session's own id otherwise. Never the bare repo path: path-as-identity
@@ -6203,7 +6203,7 @@ async def _spawn_claude_bg(
     if allowed_tools:
         cmd += ["--allowedTools", allowed_tools]
     if prompt:
-        cmd.append(prompt)
+        cmd += ["--", prompt]  # `--`: --allowedTools takes every value up to it
     proc = await asyncio.create_subprocess_exec(
         *outside_our_service(), *cmd, cwd=repo, env=env, start_new_session=True,
         stdin=asyncio.subprocess.DEVNULL,

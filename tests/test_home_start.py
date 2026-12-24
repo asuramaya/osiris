@@ -178,3 +178,18 @@ def test_home_shows_the_plain_line() -> None:
     assert _line_of("working", job) == "Running tests"
     assert _line_of("working", {"detail": "committing the fix", "state": "working"}) == (
         "committing the fix")
+
+
+async def test_a_refusal_by_claude_code_is_said_plainly_and_not_an_error(actions: Actions) -> None:
+    from src.orchestrator.trigger import SpawnRefused
+
+    seat = await _seat(actions, "Idle", "agent:aaaa1111", running=False)
+
+    async def refuse(*a: Any, **kw: Any) -> dict[str, Any]:
+        raise SpawnRefused("claude --bg exited 1 in /code/yard: Workspace not trusted.")
+
+    async def never(*a: Any, **kw: Any) -> dict[str, Any]:
+        raise AssertionError("nothing else is started after a refusal")
+
+    out = await start(actions.pool, seat, resume=refuse, launch=never)
+    assert out["ok"] is False and "does not trust /code/yard yet" in out["detail"]
