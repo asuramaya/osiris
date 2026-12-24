@@ -34,61 +34,55 @@ function showPanel() { PANEL_TURN++; $('stage').classList.add('panel'); }
 function noteVisit(page) {
   fetch('/home/visit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ page: page }) }).catch(function() {});
 }
-// Where to start: a reload stays put, a link into the graph opens the graph, anything else is Home.
-// The left menu: one list, in the order a reader reaches for the pages (what needs me, talk and
-// mail, the map), then the rarely used ones after a rule. A page adds one line here. `key` is
-// the surface name the code uses; `label` is what the reader sees.
-var SURFACES = [
-  { key: 'home', label: 'Home', icon: '\u2302' },
-  { key: 'work', label: 'Work', icon: '\u2630' },
-  { key: 'conversations', label: 'Conversations', icon: '\u25B6' },
-  { key: 'messages', label: 'Messages', icon: '\u2709' },
-  { key: 'browse', label: 'Map', icon: '\u25A4' },
-  { key: 'backups', label: 'Backups', icon: '\u26C1', after: true },
-  { key: 'settings', label: 'Settings', icon: '\u2699' },
-];
-function surfaceLabel(key) {
-  var s = SURFACES.filter(function(x) { return x.key === key; })[0];
-  return s ? s.label : key.charAt(0).toUpperCase() + key.slice(1);
-}
+// The left menu: a slim rail of symbols, the name on hover (and for a screen reader), opened wide with
+// its button to show symbol and word. Agents and Map, then after a rule Backups and Settings, which open
+// over the page and close again. The places and their old names are in surfaces.js.
 function renderNav() {
-  $('nav-items').innerHTML = SURFACES.map(function(s) {
-    return (s.after ? '<div class="nav-rule"></div>' : '') +
-      '<div class="lens-item" data-surface="' + s.key + '" id="nav-' + s.key + '" onclick="switchSurface(\'' + s.key + '\')" onkeydown="if(event.key===\'Enter\')this.click()" role="link" tabindex="0">' +
-      '<span class="lens-icon">' + s.icon + '</span><span>' + s.label + '</span>' +
-      (s.key === 'home' || s.key === 'work' ? '<span class="home-count" id="' + s.key + '-count" hidden></span>' : '') + '</div>';
+  var one = function(s) {
+    return '<div class="lens-item" data-surface="' + s[0] + '" id="nav-' + s[0] + '" onclick="switchSurface(\'' + s[0] + '\')" onkeydown="if(event.key===\'Enter\')this.click()" role="link" tabindex="0" aria-label="' + s[1] + '" title="' + s[1] + '">' +
+      '<span class="lens-icon" aria-hidden="true">' + s[2] + '</span><span class="lens-label">' + s[1] + '</span></div>';
+  };
+  $('nav-items').innerHTML = SURFACE_PAGES.map(one).join('') + '<div class="nav-rule"></div>' + SURFACE_OVERLAYS.map(one).join('');
+  // on a phone the same two pages are the tabs in the bottom bar
+  var tabs = $('chin-tabs');
+  if (tabs) tabs.innerHTML = SURFACE_PAGES.map(function(s) {
+    return '<button type="button" class="chin-tab" data-tab="' + s[0] + '" onclick="switchSurface(\'' + s[0] + '\')">' + s[1] + '</button>';
   }).join('');
 }
 if (typeof document !== 'undefined' && document.getElementById('nav-items')) renderNav();
 function firstSurface() {
-  if (new URLSearchParams(location.search).get('open')) return 'conversations'; // an address that names what is open
   var last = null;
   try { last = sessionStorage.getItem('osiris.surface'); } catch (e) { /* private window */ }
-  if (SURFACES.some(function(s) { return s.key === last; })) return last;
-  return location.hash.length > 1 ? 'browse' : 'home';
+  return surfaceFirst(last, location.search, location.hash);
 }
 function markSurface(surface) {
-  document.querySelectorAll('.lens-item').forEach(el => el.classList.toggle('sel', el.dataset.surface === surface));
+  document.querySelectorAll('.lens-item[data-surface], .chin-tab').forEach(function(el) {
+    var on = (el.dataset.surface || el.dataset.tab) === surface;
+    el.classList.toggle('sel', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current');
+  });
   $('page-title').textContent = surfaceLabel(surface);
   // the detail panel belongs to the map; no other page has one
   var inspector = $('inspector-btn'); if (inspector) inspector.hidden = surface !== 'browse';
 }
 async function switchSurface(surface) {
-  // a name that is not a page (a typo, an old link) must never leave the previous page showing
-  // under a new title
-  if (!SURFACES.some(function(s) { return s.key === surface; })) return;
+  // a name that is not a place (a typo, an old link) must never leave the previous page showing
+  // under a new title; an old name (Home, Work, Messages) leads to where its things live now
+  var target = surfaceTarget(surface);
+  if (!target) return;
   closeAllDropdowns(); // an open search list never stays over the page that was switched to
-  if (surface !== 'conversations') talkClose();  // a live connection never outlives its page
+  if (target.overlay) return openOverlay(target.overlay);
+  closeOverlay();
+  var page = target.page, was = ACTIVE_SURFACE;
+  if (page !== 'conversations') talkClose();  // a live connection never outlives its page
   if (typeof athomeClearCode === 'function') athomeClearCode();  // a recovery code never outlives its screen
-  if (surface !== ACTIVE_SURFACE) noteVisit(surface);
-  try { sessionStorage.setItem('osiris.surface', surface); } catch (e) { /* a reload then starts at Home */ }
-  ACTIVE_SURFACE = surface; postConsole({ surface });
-  var wide = surface !== 'browse'; // only the map has a detail panel and a project to pick
+  if (page !== ACTIVE_SURFACE) noteVisit(page);
+  try { sessionStorage.setItem('osiris.surface', page); } catch (e) { /* a reload then starts at Agents */ }
+  ACTIVE_SURFACE = page;
+  var wide = page !== 'browse'; // only the map has a detail panel and a project to pick
   $('main').classList.toggle('on-home', wide);
   $('repo-pill').style.visibility = wide ? 'hidden' : '';
-  if (surface === 'home') setStatus('');
-  markSurface(surface);
-  if (surface === 'browse') {
+  markSurface(page);
+  if (page === 'browse') {
     $('entity-taxonomy-bar').style.display = 'flex';
     showBoard(); // the space canvas (#cy) + browse's own table drawer, never the shared #result panel
     if (window.OsirisSpace) window.OsirisSpace.resume(); // render-on-demand: don't render an invisible canvas
@@ -101,13 +95,48 @@ async function switchSurface(surface) {
     $('entity-taxonomy-bar').style.display = 'none';
     showPanel();
     if (window.OsirisSpace) window.OsirisSpace.pause();
-    if (surface === 'home') renderHome();
-    if (surface === 'work') renderWork();
-    if (surface === 'messages') renderMessages();
-    if (surface === 'conversations') renderConversations();
-    if (surface === 'backups') renderBackups();
-    if (surface === 'settings') renderSettings();
+    if (typeof homeLook === 'function') homeLook(); // the last look, for "since you last looked"
+    // Agents already drawn is kept as it is (its place, its half-written words)
+    if (was !== 'conversations' || !document.getElementById('talk-list')) await renderConversations();
+    if (target.details === 'mail' && typeof openMail === 'function') openMail();
+    else if (target.details && typeof openNeeds === 'function') openNeeds();
   }
+}
+
+// ── A page that opens over the page in view and closes again ────────────────
+// Backups and Settings. The page underneath is not drawn again, so closing returns to exactly where
+// the reader was: the same page, the same selection and scroll, and any half-written message.
+var OVERLAY = { key: null, opener: null };
+function overlayIs(key) { return OVERLAY.key === key; }
+async function openOverlay(key) {
+  var host = $('overlay-body'); if (!host) return;
+  var fresh = !OVERLAY.key;
+  if (OVERLAY.key && OVERLAY.key !== key) closeOverlay(true);
+  if (fresh) OVERLAY.opener = document.activeElement;
+  OVERLAY.key = key;
+  $('overlay').hidden = false; $('overlay-title').textContent = surfaceLabel(key); host.scrollTop = 0;
+  document.querySelectorAll('.lens-item').forEach(function(el) { el.classList.toggle('sel', el.dataset.surface === key); }); // the menu says where you are
+  if (fresh || !host.firstChild) noteVisit(key);
+  $('overlay-close').focus({ preventScroll: true });
+  if (key === 'backups') await renderBackups(host); else await renderSettings(host);
+}
+function closeOverlay(keepFocus) {
+  if (!OVERLAY.key) return;
+  OVERLAY.key = null;
+  $('overlay').hidden = true; $('overlay-body').innerHTML = '';
+  if (typeof athomeClearCode === 'function') athomeClearCode();  // a recovery code never outlives its screen
+  if (typeof markSurface === 'function' && ACTIVE_SURFACE) markSurface(ACTIVE_SURFACE);
+  var back = OVERLAY.opener; OVERLAY.opener = null;
+  if (!keepFocus && back && back.focus && document.contains(back)) back.focus({ preventScroll: true });
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('keydown', function(e) {
+    if (e.key !== 'Escape' || !OVERLAY.key || e.defaultPrevented) return;
+    // a list, the peek, or the status sheet that is open answers Escape first
+    var omni = $('omni-dropdown'), peek = $('peek');
+    if ((omni && omni.style.display === 'flex') || (peek && peek.className.indexOf('on') >= 0) || (typeof CHIN !== 'undefined' && CHIN.sheet)) return;
+    e.preventDefault(); closeOverlay();
+  });
 }
 
 // The workspace pill, its dropdown, and the switchRoom/newRoom/loadRooms/selectWorkspace/
@@ -1554,12 +1583,21 @@ function _afterResize() {}
   function closeRailsOnPhone() {
     var m = $('main');
     if (m && window.matchMedia && window.matchMedia('(max-width: 720px)').matches) {
-      m.classList.add('lefthidden', 'righthidden');
+      m.classList.add('righthidden');
     }
   }
   if ($('main')) closeRailsOnPhone(); else window.addEventListener('DOMContentLoaded', closeRailsOnPhone);
 })();
-function toggleLeft() { $('main').classList.toggle('lefthidden'); _afterResize(); }
+// The menu rail: slim by default (symbols), wide when opened (symbol and word). The choice is kept.
+var RAIL_KEY = 'osiris.rail';
+function railSet(open) {
+  var m = $('main'); if (!m) return;
+  m.classList.toggle('railopen', !!open);
+  var b = $('rail-btn'); if (b) { b.setAttribute('aria-expanded', String(!!open)); b.title = open ? 'Show symbols only ( [ )' : 'Show names in the menu ( [ )'; }
+  try { localStorage.setItem(RAIL_KEY, open ? 'open' : 'slim'); } catch (e) { /* private window */ }
+}
+function toggleLeft() { railSet(!$('main').classList.contains('railopen')); _afterResize(); }
+(function() { var o = false; try { o = localStorage.getItem(RAIL_KEY) === 'open'; } catch (e) { /* slim */ } if ($('main')) railSet(o); else window.addEventListener('DOMContentLoaded', function() { railSet(o); }); })();
 function toggleRight() { $('main').classList.toggle('righthidden'); _afterResize(); }
 
 // ── Omnisearch (Ctrl+K palette) ──────────────────────────────────────────────
@@ -1579,15 +1617,16 @@ const POWER_TOOLS = [
   { label: 'Echoes', hint: 'Open questions', run: () => runTool('echoes') },
   { label: 'The Wall', hint: 'Obligations wall', run: () => runTool('the-wall') },
   { label: 'Backlog', hint: 'Open obligations by project and by seat', run: () => runTool('backlog') },
+  { label: 'Go to Agents', hint: 'Talk to the agents', cat: 'Navigation', run: () => switchSurface('conversations') },
   { label: 'Go to Map', hint: 'The whole graph', cat: 'Navigation', run: () => switchSurface('browse') },
-  { label: 'Go to Messages', hint: 'Mail to and from the agents', cat: 'Navigation', run: () => switchSurface('messages') },
+  { label: 'Go to Messages', hint: 'Mail to and from the agents', cat: 'Navigation', run: () => openMail() },
   { label: 'Author composition…', hint: 'Save a new lens', cat: 'Compositions', run: () => authorComposition() },
   { label: 'Repairs…', hint: 'Look for known kinds of damage and mend them', cat: 'Admin', run: () => { PREFS.more.repairs = true; openSettings('box'); } },
   { label: 'Settings', hint: 'Colours, this computer, and every setting', cat: 'Admin', run: () => openSettings() },
   { label: 'Vault keys…', hint: 'Backups: the keys that open the vault, a recovery code, a second key', cat: 'Admin', run: () => switchSurface('backups') },
   { label: 'Backups…', hint: 'Last backup, where the copies are, the restore test', cat: 'Admin', run: () => switchSurface('backups') },
   { label: 'Browse a past moment…', hint: 'Backups: open an earlier state of the database and bring one item back', cat: 'Admin', run: () => switchSurface('backups') },
-  { label: 'To decide…', hint: 'Work: filing suggestions and possible duplicates', cat: 'Admin', run: () => switchSurface('work').then(() => workPick('decide')) },
+  { label: 'To decide…', hint: 'What needs you: filing suggestions, possible duplicates and open questions', cat: 'Admin', run: () => openNeeds() },
   { label: 'At home…', hint: 'What waits on you: vault keys, a recovery code, the first offload, the restore test', cat: 'Admin', run: () => switchSurface('backups') },
 ];
 
@@ -1778,19 +1817,19 @@ function runOmniSearch(q) {
   }, 200);
 }
 // Threads (open and closed), mail and conversations, as plain headings of the search list. Each
-// hit opens on its own page; a conversation is found among the sessions Home already holds.
+// hit opens where it lives (Details, or Mail inside it); an agent is found among the sessions already held.
 function omniFound(found, ql) {
   const out = [];
   const thread = t => ({ label: t.title, hint: t.project || '', cat: t.state === 'open' ? 'Open threads' : 'Closed threads',
-    run: () => { switchSurface('work').then(() => workOpen(t.id)); } });
+    run: () => { if (t.state === 'open') openDetails(t.project ? 'project:' + t.project : 'global', 'work', 'w:' + t.id); else homeitemsOpenClosed(t); } });
   const list = (found && found.threads) || [];
   list.filter(t => t.state === 'open').forEach(t => out.push(thread(t)));
   list.filter(t => t.state !== 'open').forEach(t => out.push(thread(t)));
   ((found && found.messages) || []).forEach(m => out.push({ label: m.text, hint: (m.people || []).slice(0, 2).join(', '),
-    cat: 'Messages', run: () => { switchSurface('messages').then(() => openMessage(m.id)); } }));
+    cat: 'Messages', run: () => { openMail(m.id); } }));
   const sessions = (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.sessions) || [];
   sessions.filter(s => [s.name, s.project, s.line].some(x => String(x || '').toLowerCase().includes(ql))).slice(0, 6)
-    .forEach(s => out.push({ label: s.name, hint: s.project || '', cat: 'Conversations', run: () => openConversation(s.id) }));
+    .forEach(s => out.push({ label: s.name, hint: s.project || '', cat: 'Agents', run: () => openConversation(s.id) }));
   return out;
 }
 function renderOmniList(q) { const list = $('omni-list'); if (!list) return; if (!OMNI_ITEMS.length) { list.innerHTML = OMNI_PENDING ? '<div class="dd-empty">Searching…</div>' : '<div class="dd-empty">No matches for "' + esc(q) + '".</div>'; return; } let html = '', lastCat = null; OMNI_ITEMS.forEach((c, i) => { const cat = c.cat || 'Tools'; if (cat !== lastCat) { html += '<div class="omni-cat">' + esc(cat) + '</div>'; lastCat = cat; } html += '<div class="omni-row' + (i === OMNI_SEL ? ' sel' : '') + '" data-i="' + i + '" onclick="execOmniItem(' + i + ')"><span class="omni-label">' + esc(c.label) + '</span>' + (c.hint ? '<span class="omni-hint">' + esc(c.hint) + '</span>' : '') + '</div>'; }); list.innerHTML = html; list.querySelectorAll('[data-i]').forEach(el => el.onmouseenter = () => { OMNI_SEL = +el.dataset.i; paintOmniSel(); }); paintOmniSel(); }
@@ -1830,7 +1869,7 @@ function openPeek(title, bodyHtml) {
 // instead, unscoped.
 Osiris.loadSchema().then(async function() {
   await Promise.all([loadProjects(), loadObjectSet(), loadCompositions()]);
-  if (!ACTIVE_SURFACE) switchSurface(firstSurface()); // Home is already up, see home.js
+  if (!ACTIVE_SURFACE) switchSurface(firstSurface()); // Agents is already up, see home.js
   loadPanes(); wireGrips(); watchConsole();
   homeStart();
 });

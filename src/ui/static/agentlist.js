@@ -124,9 +124,7 @@ function listSave() {
 }
 async function listLoad() {
   try {
-    var ctl = new AbortController(), timer = setTimeout(function() { ctl.abort(); }, 4000);
-    var res = await fetch('/console/list', { signal: ctl.signal }); clearTimeout(timer);
-    var got = res.ok ? await res.json() : null, v = got && got.list || {};
+    var got = await netJson('/console/list'), v = got && got.list || {};
     LIST.view = { states: v.states || [], roles: v.roles || [], sort: v.sort || 'activity', pins: { projects: (v.pins && v.pins.projects) || [], agents: (v.pins && v.pins.agents) || [] }, folded: v.folded || [], width: Number(v.width) || 0 };
   } catch (e) { /* the defaults stay */ }
   LIST.loaded = true;

@@ -109,7 +109,7 @@ def test_the_first_draw_waits_for_its_parts_a_failed_read_retries_and_a_phone_op
     assert "Trying again in ' + wait + ' s." in talk.split("async function talkOpen(", 1)[1].split("async function talkOlder", 1)[0] or "Trying again in" in talk
     assert "a phone opens on the list" in talk
     details = (_STATIC / "details.js").read_text()
-    assert "Trying again in ' + wait + ' s." in details and "Math.min(60, 2 * Math.pow(2" in details
+    assert "Trying again in ' + wait + ' s." in details and "Math.min(10, 2 * Math.pow(2" in details
 
 
 def test_the_context_bar_spans_only_the_chat_and_the_percent_stands_in_the_header() -> None:

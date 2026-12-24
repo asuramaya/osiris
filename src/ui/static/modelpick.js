@@ -41,7 +41,7 @@ function modelRepaint() { if (typeof TALK !== 'undefined') TALK.headed = null; i
 async function modelLoad() {
   if (MODEL.models || MODEL.loading) return;
   MODEL.loading = true;
-  try { var res = await fetch('/agents/models'); MODEL.models = res.ok ? ((await res.json()).models || []) : []; }
+  try { MODEL.models = (await netJson('/agents/models')).models || []; }
   catch (e) { MODEL.models = []; }
   MODEL.loading = false; modelRepaint();
 }
