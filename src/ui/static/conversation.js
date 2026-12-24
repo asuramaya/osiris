@@ -282,7 +282,7 @@ function talkMerge(items, fresh) {
 }
 
 // ── Page ────────────────────────────────────────────────────────────────────
-// One row: state, name, project (opens the project), then on the right the model, Details and one menu.
+// One row: state, name, project (opens the project), then on the right the model and how full its memory is, Details and one menu.
 function talkHeadHtml(a, line, now, ui) {
   if (!a) return '';
   var wide = !!TALK.project, id = homeText(a.id || '');
@@ -291,9 +291,9 @@ function talkHeadHtml(a, line, now, ui) {
     var can = a.can || [], runs = can.indexOf('send') >= 0, ended = can.indexOf('resume') >= 0, item = function(what, words, cls) {
       return '<button type="button" class="det-menu-item' + (cls || '') + '" role="menuitem" data-crew="ask" data-act="' + what + '" data-id="' + id + '">' + words + '</button>';
     };
-    // on a phone the project, the generation and the model live in this menu, so the header is one row
+    // the generation is here (and in Details, with the ones before it); on a phone the project and the model too, so the header is one row
     var phone = (a.project ? '<button type="button" class="det-menu-item det-phone" role="menuitem" data-crew="project" data-id="' + homeText(a.project) + '">Project: ' + homeText(a.project) + '</button>' : '') +
-      (line && line.generation && line.generation.number && typeof lineageNumber === 'function' ? '<div class="det-menu-note det-phone">' + homeText(lineageNumber(line.generation)) + '</div>' : '') +
+      (line && line.generation && line.generation.number && typeof lineageNumber === 'function' ? '<div class="det-menu-note">' + homeText(lineageNumber(line.generation)) + '</div>' : '') +
       (line && line.model ? '<div class="det-menu-note det-phone">Model: ' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</div>' : '');
     menu = '<details class="det-more"><summary class="home-act" aria-label="More">More</summary><div class="det-menu" role="menu">' + phone +
       (a.object ? '<button type="button" class="det-menu-item" role="menuitem" data-talk="map">On the map</button>' : '') +
@@ -301,9 +301,8 @@ function talkHeadHtml(a, line, now, ui) {
       (runs ? item('restart', 'Restart') + item('stop', 'Stop', ' danger') : ended ? item('remove', 'Remove', ' danger') : '') + '</div></details>';
   }
   var asking = !wide && ui && ui.acting && ui.acting.job === a.id ? crewActsHtml(a, ui) : '';
-  return '<button type="button" class="home-act talk-all" data-talk="list" aria-label="All agents"><span class="talk-all-long">All agents</span><span class="talk-all-short" aria-hidden="true">←</span></button><h2 class="det-name' + (TALK.project === '*' ? ' det-sr' : '') + '">' + (a.state ? '<span class="home-dot ' + a.state + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name) + '</h2>' +
+  return '<button type="button" class="home-act talk-all" data-talk="list" aria-label="All agents"><span class="talk-all-long">All agents</span><span class="talk-all-short" aria-hidden="true">←</span></button><h2 class="det-name' + (TALK.project === '*' ? ' det-sr' : '') + '">' + (a.state ? '<span class="home-dot ' + (a.state === 'finished' && a.open ? 'idle' : a.state) + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name) + '</h2>' +
     '<span class="talk-when det-role">' + (a.project && !wide ? '<button type="button" class="crew-link" data-crew="project" data-id="' + homeText(a.project) + '" title="Open the project">' + homeText(a.project) + '</button>' : '') + '</span><span class="talk-space"></span>' +
-    (line && line.generation && line.generation.number && !wide && typeof lineageNumber === 'function' ? '<span class="det-model det-gen" title="' + homeText(lineageNumber(line.generation)) + '">Generation ' + line.generation.number + '</span>' : '') +
     (line && line.model && !wide ? '<span class="det-model"><span class="det-modelname">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</span>' + (line.context != null ? '<span class="det-modelname">, </span>' + pctHtml(line.context, 'det-pct', 'How much of its memory this conversation fills') : '') + '</span>' : '') +
     (wide ? '' : '<button type="button" class="home-act" data-det-toggle aria-pressed="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side">Details</button>') + menu + asking;
 }
@@ -554,11 +553,11 @@ function talkPaintFrame() {
   var html = (typeof homeitemsUnsureHtml === 'function' ? homeitemsUnsureHtml(typeof HOME_DATA !== 'undefined' ? HOME_DATA : null) : '') + crewTreeHtml(typeof HOME_DATA !== 'undefined' && HOME_DATA ? talkSessions() : null, typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable, CREW, at);
   if (TALK.listed !== html) {
     var open = new Set(Array.from(list.querySelectorAll('details[open]')).map(function(e) { return e.dataset.key; })), top = list.scrollTop;
-    var had = list.contains(document.activeElement) && document.activeElement.dataset, key = had && [had.crew, had.of, had.id, had.job].join('/');
+    var had = list.contains(document.activeElement) && document.activeElement.dataset, key = had && [had.crew, had.of, had.id, had.job, had.list, had.kind, had.key].join('/');
     list.innerHTML = html; TALK.listed = html;
     list.querySelectorAll('details').forEach(function(e) { e.open = open.has(e.dataset.key); });
     list.scrollTop = top;
-    if (had) list.querySelectorAll('button').forEach(function(e) { var d = e.dataset; if ([d.crew, d.of, d.id, d.job].join('/') === key) e.focus({ preventScroll: true }); });
+    if (had && key.replace(/\//g, '')) list.querySelectorAll('button, input').forEach(function(e) { var d = e.dataset; if ([d.crew, d.of, d.id, d.job, d.list, d.kind, d.key].join('/') === key) e.focus({ preventScroll: true }); });
   }
   if (list.dataset.here !== here) { // show which one is open, once, and never fight the reader's scrolling
     var mark = list.querySelector('[aria-current]');

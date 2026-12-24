@@ -309,6 +309,10 @@ function crewClick(e) {
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('click', crewClick);
+  // a menu (View, +, More) closes at a click anywhere else, when another opens, and at Escape
+  var shut = function(but) { var n = 0; document.querySelectorAll('.crew-pop[open], .det-more[open]').forEach(function(d) { if (!but || !d.contains(but)) { d.open = false; n++; if (!but) d.querySelector('summary').focus({ preventScroll: true }); } }); return n; };
+  document.addEventListener('pointerdown', function(e) { shut(e.target); }, true);
+  document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && shut(null)) e.stopPropagation(); }, true);
   document.addEventListener('change', function(e) { var id = e.target.dataset && e.target.dataset.crewMw; if (id) (CREW.mw = CREW.mw || {})[id] = e.target.value; });
   setInterval(function() { if (!document.hidden && talkOpenNow()) crewTick(); }, CREW_TICK_MS);
   netWake(function() { if (talkOpenNow()) crewTick(); }); // focus or back online: read at once
