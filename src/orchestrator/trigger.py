@@ -143,16 +143,8 @@ def _pool_of_actions(*a: Any, **k: Any) -> asyncpg.Pool:
     return cast(asyncpg.Pool, (a[0] if a else k["actions"]).pool)
 
 
-def _pool_of_pool(*a: Any, **k: Any) -> asyncpg.Pool:
-    return cast(asyncpg.Pool, a[0] if a else k["pool"])
-
-
 def _target_kw(*a: Any, **k: Any) -> str:
     return str(k["target"])
-
-
-def _addressee_kw(*a: Any, **k: Any) -> str:
-    return str(k["addressee"])
 
 
 def _stop_target_kw(*a: Any, **k: Any) -> str:

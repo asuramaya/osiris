@@ -142,7 +142,7 @@ claude mcp add --scope user --transport http osiris http://127.0.0.1:8790/mcp \
 `enabledMcpjsonServers` in `~/.claude/settings.json`, keeping every other setting), so Claude
 Code stops asking you to approve it again for each new git worktree or repo. Re-running is a
 no-op, and a settings file it cannot safely merge is left untouched and reported.
-`osiris onboard` writes no per-repo `.mcp.json` once the user-scope registration above exists
+`python -m src.orchestrator.onboard` writes no per-repo `.mcp.json` once the user-scope registration above exists
 (pass `--repo-pinned` to write one anyway).
 
 Or add to project-specific `.mcp.json` (without the user-scope registration above):

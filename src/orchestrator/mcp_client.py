@@ -12,16 +12,19 @@ from typing import Any
 
 
 async def call_mcp_tool(
-    url: str, name: str, arguments: dict[str, Any] | None = None,
+    url: str, name: str, arguments: dict[str, Any] | None = None, *, job_dir: str | None = None,
 ) -> dict[str, Any] | str:
     """One tool call round-tripped over streamable-http. Returns the tool's own structured
     result, or a plain error STRING if the round-trip itself failed (server down, refused,
-    timed out): that string IS the finding, never a silent gap the caller has to detect."""
+    timed out): that string IS the finding, never a silent gap the caller has to detect.
+    `job_dir`: the calling session's own CLAUDE_JOB_DIR, sent as the header its MCP connection
+    sends, for a tool that has to know who is speaking."""
     try:
         from mcp import ClientSession
         from mcp.client.streamable_http import streamablehttp_client
 
-        async with streamablehttp_client(url) as (read, write, _):
+        headers = {"X-Osiris-Job": job_dir} if job_dir else None
+        async with streamablehttp_client(url, headers=headers) as (read, write, _):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 result = await session.call_tool(name, arguments or {})

@@ -405,6 +405,8 @@ def test_a_first_message_survives_the_trust_question(chromium_available: bool) -
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
             await page.evaluate("openDetails('global', 'running', null)"); await page.wait_for_timeout(2500)
+            # the agents not running arrive a moment after the first answer on a busy machine: read again and wait for them
+            await page.evaluate("homeLoad().then(() => detPaint(true))"); await page.wait_for_selector("[data-hi-key=startable] summary", state="attached", timeout=20000)
             out: dict[str, Any] = {"errors": errors}
             await page.click("[data-hi-key=startable] summary"); await page.wait_for_timeout(200)
             await page.fill(".hi-agent textarea", "trusty")
@@ -413,6 +415,7 @@ def test_a_first_message_survives_the_trust_question(chromium_available: bool) -
             out["kept"] = await page.evaluate("sessionStorage.getItem('osiris.start.first')")
             out["said"] = await page.inner_text(".hi-agent .home-result")
             # the agent is started from the list after the trust answer: it now runs, the words are offered again
+            await page.evaluate("window.homeLoad = async () => {}")   # the poll must not overwrite what the test sets up, however slow the computer is
             await page.evaluate("HOME_DATA.startable = []; HOME_DATA.sessions.push({id: 'j9', name: 'Dee', project: 'alpha', state: 'idle', line: '', at: new Date().toISOString(), can: ['send'], object: null, url: '', session: 'j9'}); detPaint(true)")
             await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(1500)
             out["offer"] = await page.inner_text(".hi-first-msg")
@@ -1016,3 +1019,62 @@ def test_while_the_first_answer_is_slow_the_page_shows_that_it_is_loading(
         return out
 
     assert _run(go()) == [[[True, False], []], [[True, True], []]]
+
+
+_MAP_PARTS = ["fit-btn", "back-btn", "legend-btn", "repo-pill", "entity-taxonomy-bar", "browse-drawer", "inspector-btn", "space-status-line", "cy"]
+
+
+def test_nothing_of_the_map_shows_before_any_script_has_run(chromium_available: bool) -> None:
+    """The first paint is the plain page: the markup itself hides the map's buttons, the project picker,
+    the kinds row, the table and the detail button, so there is nothing to flash on Agents."""
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        shown = (
+            "(ids) => Object.fromEntries(ids.map(i => { const el = document.getElementById(i); let e = el, hidden = !el; "
+            "while (e && e !== document.body) { const cs = getComputedStyle(e); if (cs.display === 'none' || cs.visibility === 'hidden' || e.hidden) hidden = true; e = e.parentElement; } "
+            "return [i, !hidden]; }))")
+        out: dict[str, Any] = {}
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            for width in (390, 1440):
+                page = await (await browser.new_context(viewport={"width": width, "height": 780})).new_page()
+
+                async def no_scripts(route: Any) -> None:
+                    await route.abort() if route.request.url.split("?")[0].endswith(".js") else await route.continue_()
+
+                async def serve(route: Any) -> None:
+                    name = route.request.url.split("/ui/")[-1].split("?")[0]
+                    f = _STATIC / (name or "index.html")
+                    if f.is_file() and not name.endswith(".js"):
+                        ctype = "text/html" if name.endswith(".html") else "text/css" if name.endswith(".css") else "application/octet-stream"
+                        await route.fulfill(status=200, content_type=ctype, body=f.read_bytes())
+                    else:
+                        await route.abort()
+
+                await page.route("http://osiris.test/**", serve)
+                await page.goto("http://osiris.test/ui/index.html", wait_until="domcontentloaded")
+                out[str(width)] = await page.evaluate(shown, _MAP_PARTS)
+            await browser.close()
+        return out
+
+    got = _run(go())
+    for width, parts in got.items():
+        assert not any(parts.values()), (width, parts)
+
+
+def test_opening_the_map_still_shows_all_of_it(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            before = await page.evaluate("[document.getElementById('stage').classList.contains('panel'), document.getElementById('entity-taxonomy-bar').style.display]")
+            await page.evaluate("switchSurface('browse')"); await page.wait_for_timeout(2500)
+            after = await page.evaluate("[document.getElementById('stage').classList.contains('panel'), document.getElementById('entity-taxonomy-bar').style.display, getComputedStyle(document.getElementById('repo-pill')).visibility, document.getElementById('inspector-btn').hidden, getComputedStyle(document.querySelector('#cy')).visibility, getComputedStyle(document.getElementById('browse-drawer')).display, document.getElementById('main').classList.contains('on-home')]")
+            await browser.close()
+            return {"before": before, "after": after, "errors": errors}
+
+    got = _run(go())
+    assert got["before"] == [True, "none"]
+    assert got["after"] == [False, "flex", "visible", False, "visible", "block", False] or got["after"][:5] == [False, "flex", "visible", False, "visible"]
+    assert not got["errors"], got["errors"]

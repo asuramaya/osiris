@@ -2189,6 +2189,16 @@ def test_the_fill_is_the_harness_s_own_not_tokens_over_the_reported_window(
     assert "68% full" in life.stop()
 
 
+def test_a_guessed_window_never_raises_the_harness_s_figure(
+    monkeypatch: Any, tmp_path: Path,
+) -> None:
+    life = _Life(monkeypatch, tmp_path, shown=27, boxes={"decisions": False}, tokens=190_000)
+    monkeypatch.setattr(osiris_hook, "_own_pct", lambda hook, hint: (95, hint is None))
+    assert osiris_hook._offload_pct(life.hook(), None) == (27, False)
+    assert osiris_hook._offload_pct(life.hook(), 200_000) == (95, False)  # known: it counts
+    assert not life.gate(command="ls")
+
+
 def test_a_status_line_from_before_the_last_compaction_is_not_used(
     monkeypatch: Any, tmp_path: Path,
 ) -> None:

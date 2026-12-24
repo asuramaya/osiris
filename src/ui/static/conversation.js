@@ -179,7 +179,7 @@ function talkSayHtml(g, name, now, you) {
   var it = g.items[0], mine = it.kind === 'operator', peer = it.kind === 'peer';
   var when = '<span class="talk-when" title="' + homeText(new Date(it.at).toLocaleString()) + '">' + homeText(talkClock(it.at)) + ' · ' + homeText(homeAgo(it.at, now)) + '</span>';
   var tag = it.kind === 'question' ? ' question' : it.kind === 'failure' ? ' failure' : '';
-  var head = mine ? homeText(you || 'You') : peer ? homeText(it.from || 'An agent') + ' <span class="talk-agentmark" title="An agent, not you" aria-label="an agent">◆</span>' : it.kind === 'question' ? 'Question for you from ' + homeText(name) : it.kind === 'failure' ? 'It stopped' : homeText(name);
+  var head = mine ? homeText(you || 'You') : peer ? homeText(it.from || 'An agent') + ' <span class="talk-agentmark">agent</span>' : it.kind === 'question' ? 'Question for you from ' + homeText(name) : it.kind === 'failure' ? 'It stopped' : homeText(name);
   if (it.kind === 'question') {
     var t = it.tool || {};
     return '<article class="talk-turn agent' + tag + '"><header>' + head + ' ' + when + '</header><div class="talk-plain">' + homeText(t.summary || t.detail || '') + '</div></article>';

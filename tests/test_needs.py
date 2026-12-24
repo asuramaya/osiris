@@ -171,8 +171,17 @@ async def test_the_needs_route_shares_the_reading_the_bar_keeps_ready(
     (72 reads, 0.8 s each). Both now ask the one kept-ready answer."""
     import httpx
     from src.api.app import create_app, get_pool
+    from src.orchestrator import needs as needs_mod
 
     monkeypatch.delenv("OSIRIS_TEST_ANY_HOST", raising=False)
+    readings = {"needs": 0}
+    real = needs_mod.read_needs
+
+    async def counted(*a: Any, **k: Any) -> dict[str, Any]:
+        readings["needs"] += 1
+        return await real(*a, **k)
+
+    monkeypatch.setattr(needs_mod, "read_needs", counted)
     app = create_app()
     app.dependency_overrides[get_pool] = lambda: actions.pool
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
@@ -182,5 +191,7 @@ async def test_the_needs_route_shares_the_reading_the_bar_keeps_ready(
         await c.get("/needs")
         assert first.status_code == 200 and "needs_you" in first.json()
         # one reading of "needs" served the list twice and the bar once
-        assert app.state.warm.computed <= 2, app.state.warm.computed   # needs + global
+        assert readings["needs"] == 1, readings
+        # kept ready: needs, global, and the two readings of Home they share
+        assert app.state.warm.computed <= 4, app.state.warm.computed
     await app.state.warm.close()

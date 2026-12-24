@@ -1559,14 +1559,6 @@ function inspectOnly(id) {
   if (space) space.focusObject(id);
   else inspect(id);
 }
-async function openAsSet(oid, type, dir, label) {
-  const g = await fetch('/objects/' + oid + '/graph?hops=1').then(r => r.json());
-  const lab = {}; g.nodes.forEach(n => lab[n.id] = n);
-  const items = g.edges.filter(e => e.type === type && ((dir === 'out' && e.source === oid) || (dir === 'in' && e.target === oid))).map(e => ({ id: e.source === oid ? e.target : e.source, type: lab[e.source === oid ? e.target : e.source]?.type || '?', label: lab[e.source === oid ? e.target : e.source]?.label || '' }));
-  SET = items; SELECTED_ENTITY_TYPES.clear(); ENTITY_VIEW_MODE = 'table'; ACTIVE_SURFACE = 'browse';
-  document.querySelectorAll('.lens-item').forEach(el => el.classList.toggle('sel', el.dataset.surface === 'browse'));
-  $('entity-taxonomy-bar').style.display = 'flex'; renderEntityExplorer();
-}
 
 // ── Actions ──────────────────────────────────────────────────────────────────
 const _CONTENT_TYPES = new Set(['Commit','Reference','SoftwareProject']);

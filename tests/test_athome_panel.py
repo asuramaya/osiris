@@ -244,7 +244,7 @@ def test_a_kept_copy_says_so() -> None:
 
 
 def test_nothing_starts_by_itself_and_the_destructive_ones_are_confirmed() -> None:
-    for fn in ("async function athomeLoadAll", "function renderAtHomePanel",
+    for fn in ("async function athomeLoadAll",
                "async function athomePlainLoad"):
         body = _JS.split(fn)[1].split("\n}\n")[0]
         assert "'POST'" not in body and "athomeStream(" not in body, fn

@@ -245,35 +245,6 @@ def latest_model(lines: list[str]) -> str | None:
     return models[-1] if models else None
 
 
-def latest_model_at(lines: list[str]) -> tuple[str | None, datetime | None]:
-    """(model, timestamp) of the most recent assistant turn: the model and the moment the
-    record that witnessed it was written. The transcript tail lags a /model command (no
-    assistant turn has run on the new model yet), so a tail read is evidence about a past
-    moment, not about now. The swap-timing check compares this clock against the graph's last
-    anchored stamp: an observation older than the stamp it disagrees with is a stale tail
-    arguing with fresher testimony, never a real swap. A swap must be dated by the
-    evidence that witnessed it."""
-    model: str | None = None
-    at: datetime | None = None
-    for raw in lines:
-        try:
-            d = json.loads(raw)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            continue
-        if not isinstance(d, dict):
-            continue
-        m = _model_of(d)
-        if not m:
-            continue
-        model = m
-        at = None
-        ts = d.get("timestamp")
-        if isinstance(ts, str):
-            with contextlib.suppress(ValueError):
-                at = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-    return model, at
-
-
 # the harness records a /model invocation verbatim in a user entry: the human's own hand,
 # on the record. This is what separates a deliberate swap from a rug-pull, since a rug-pull
 # and a direct /model swap chosen by the user are meaningfully different events.

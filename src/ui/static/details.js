@@ -17,8 +17,6 @@ const DET_KEY = 'osiris.details';
 const DET = { scope: null, filter: '', pile: '', q: '', sort: 'age', page: 0, size: 12, sel: null, ticked: new Set(), data: {}, said: null, busy: false,
   drafts: {}, text: {}, turn: 0, error: '', filed: false, last: null };
 
-// ── Rows ────────────────────────────────────────────────────────────────────
-function detIso(v) { return v ? String(v) : ''; }
 // Who is blocked comes first, then questions, then failures, then the rest.
 function detRank(n) {
   if (n.source === 'session' || n.label === 'Stopped') return 0;
@@ -149,7 +147,6 @@ function detRowHtml(r, st, now) {
     (canTick ? '<input type="checkbox" class="dr-tick" data-det-tick="' + homeText(r.key) + '"' + (tick ? ' checked' : '') + ' aria-label="Select this one">' : '') +
     (on ? '<div class="dr-in">' + detLowerHtml(r, st) + '</div>' : '') + '</li>';
 }
-function detGroupName(key) { var g = DET_GROUPS.find(function(x) { return x[0] === key; }); return g ? g[1] : ''; }
 function detGroupsOf(scope) { return DET_GROUPS.filter(function(g) { return g[0] !== 'lineage' || scope.kind === 'agent'; }); }
 // the group an old address names
 function detGroupOf(f) { return f === 'helpers' || f === 'commands' ? 'running' : DET_GROUPS.some(function(g) { return g[0] === f; }) ? f : ''; }

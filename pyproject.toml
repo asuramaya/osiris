@@ -13,7 +13,6 @@ dependencies = [
     "httpx>=0.28",            # async HTTP for connectors
     "pydantic>=2.10",
     "pydantic-settings>=2.6",
-    "structlog>=24.4",        # structured JSON logs (case_id/helper_id in context)
     "pyyaml>=6.0",            # helper manifests
     "alembic>=1.14",          # migrations
     "psycopg[binary]>=3.2",   # sync driver — MIGRATIONS ONLY, never app runtime

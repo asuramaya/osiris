@@ -6367,7 +6367,9 @@ async def cmd_settle(
         "because": because,
     }
     url = await _mcp_url()
-    result = await call_mcp_tool(url, "settle", params)
+    # settle writes as somebody: this session, by the handle its own connection would send. An
+    # agent whose osiris tools are gone settles this way, and the settle gate points it here.
+    result = await call_mcp_tool(url, "settle", params, job_dir=os.environ.get("CLAUDE_JOB_DIR"))
     if isinstance(result, str):
         print(f"osiris settle: {result}. Is osiris-mcp running? "
               "(check with: systemctl --user status osiris-mcp)", file=sys.stderr)

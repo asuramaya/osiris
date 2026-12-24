@@ -238,12 +238,6 @@ def plaintext_files(deps: Deps, host: str) -> dict[str, tuple[int, float]] | Non
     return out
 
 
-def plaintext_listing(deps: Deps, host: str) -> dict[str, int] | None:
-    """The same, as {relative path: size}."""
-    files = plaintext_files(deps, host)
-    return None if files is None else {p: sz for p, (sz, _t) in files.items()}
-
-
 def snapshot_listing(deps: Deps, host: str, repo: str, password: bytes,
                      snapshots: str | list[str]) -> dict[str, int] | None:
     """The files the named snapshots hold under the two directories, as {relative path: size}

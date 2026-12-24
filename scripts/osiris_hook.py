@@ -1046,7 +1046,10 @@ def _offload_pct(hook: dict[str, Any], window_hint: int | None) -> tuple[int | N
     to."""
     shown = _harness_pct(hook)
     if shown is not None:
-        return max(shown, _own_pct(hook, window_hint)[0] or 0), False
+        # our own count only adds to it when it knows the window: over a guessed one it read 54%
+        # at a true 27%, and the settle gate (which has no window to go by) would refuse too soon
+        own, guessed = _own_pct(hook, window_hint)
+        return max(shown, 0 if guessed else own or 0), False
     return _own_pct(hook, window_hint)
 
 

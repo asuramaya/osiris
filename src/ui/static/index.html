@@ -105,7 +105,7 @@
       </div>
       <div class="bar-divider"></div>
       <div class="scope-pill-wrap" id="repo-pill-wrap">
-        <div class="scope-pill" id="repo-pill" onclick="toggleRepoDropdown(event)" title="Show one project or several">
+        <div class="scope-pill" id="repo-pill" style="visibility:hidden" onclick="toggleRepoDropdown(event)" title="Show one project or several">
           <svg class="pill-icon" width="11" height="11" viewBox="0 0 16 16" fill="currentColor"><path d="M1.75 2.5A.75.75 0 0 0 1 3.25v9.5c0 .414.336.75.75.75h12.5a.75.75 0 0 0 .75-.75v-7.5a.75.75 0 0 0-.75-.75H7.375L5.85 2.85A.75.75 0 0 0 5.3 2.5H1.75Z"/></svg>
           <span class="pill-value" id="repo-pill-label">All projects</span>
           <svg class="pill-chevron" width="8" height="8" viewBox="0 0 16 16" fill="currentColor"><path d="m4.427 6.427 3.396 3.396a.25.25 0 0 0 .354 0l3.396-3.396A.25.25 0 0 0 11.396 6H4.604a.25.25 0 0 0-.177.427Z"/></svg>
@@ -133,16 +133,16 @@
     </div>
     <div class="bar-right">
       <span id="syncbadge" class="sync-indicator"></span>
-      <button class="nav-btn" id="inspector-btn" onclick="toggleRight()" title="Show or hide the detail panel ( ] )">
+      <button class="nav-btn" id="inspector-btn" hidden onclick="toggleRight()" title="Show or hide the detail panel ( ] )">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 2.5A1.5 1.5 0 0 1 3.5 1h9A1.5 1.5 0 0 1 14 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 13.5v-11ZM3.5 2.5a.5.5 0 0 0-.5.5V13a.5.5 0 0 0 .5.5H10V2.5H3.5ZM11 2.5V13.5h1.5a.5.5 0 0 0 .5-.5V3a.5.5 0 0 0-.5-.5H11Z"/></svg>
       </button>
     </div>
   </header>
-  <div id="entity-taxonomy-bar" class="entity-taxonomy-bar">
+  <div id="entity-taxonomy-bar" class="entity-taxonomy-bar" style="display:none">
     <div class="taxonomy-total"><strong class="total-num" id="entity-total-num">0</strong> <span class="total-lbl">listed</span> <span class="total-lbl" id="entity-map-total" title="Agents are drawn on the map but are not in this list"></span></div>
     <div class="taxonomy-nav" id="entity-type-pills"></div>
   </div>
-  <div id="main">
+  <div id="main" class="on-home righthidden">
     <aside id="left" class="rail">
       <div id="left-body" class="rail-body">
         <div class="pad core-lenses" id="nav-items" role="navigation" aria-label="Pages"></div>
@@ -151,7 +151,7 @@
       </div>
     </aside>
     <div class="grip l" data-grip="l" title="drag to resize · double-click to reset"></div>
-    <div id="stage">
+    <div id="stage" class="panel">
       <div id="cy">
         <div id="canvas-wrap"></div>
         <div id="labels"></div>

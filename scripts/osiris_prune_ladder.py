@@ -580,10 +580,6 @@ def _report_sessions_text(plan: list[SessionRow]) -> str:
     return "\n".join(lines)
 
 
-def _report_sessions(plan: list[SessionRow]) -> None:
-    print(_report_sessions_text(plan))
-
-
 def _seat_handles(office_root: Path) -> list[str]:
     """Every seat with a real office directory on disk right now: one subdir per handle
     (offices.py's own `_default_office_root`/`seat_office_target` convention: `<office_root>/
@@ -652,10 +648,6 @@ def _report_seat_transcripts_text(groups: dict[str, list[SessionRow]]) -> str:
         touched = f", last touched {newest.isoformat()}" if newest else ""
         lines.append(f"  {handle}: {len(rows)} file(s), {size / (1024**2):.1f} MB{touched}")
     return "\n".join(lines)
-
-
-def _report_seat_transcripts(groups: dict[str, list[SessionRow]]) -> None:
-    print(_report_seat_transcripts_text(groups))
 
 
 def build_manifest_body(
