@@ -9,7 +9,7 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
 var LIST_STATES = [['working', 'Working'], ['waiting', 'Waiting for you'], ['idle', 'Idle'], ['stopped', 'Stopped']];
 var LIST_ROLES = [['leader', 'Leaders'], ['worker', 'Workers'], ['alone', 'On their own']];
 var LIST_SORTS = [['activity', 'Activity'], ['name', 'Name'], ['context', 'Context used'], ['mine', 'My order']];
-var LIST = { view: { states: [], roles: [], sort: 'activity', pins: { projects: [], agents: [] } }, q: '', loaded: false, menu: null, frozen: null };
+var LIST = { hold: false, memo: {}, view: { states: [], roles: [], sort: 'activity', pins: { projects: [], agents: [] } }, q: '', loaded: false, menu: null };
 
 function listRoleOf(roles, id) { var r = roles && roles[id]; return r && r.role ? r.role : 'alone'; }
 function listStateOf(s) { return s.state === 'finished' ? 'stopped' : s.state; }
@@ -61,6 +61,17 @@ function listChips(view) {
   return view.states.map(function(k) { return ['states', k, words[k]]; }).concat(view.roles.map(function(k) { return ['roles', k, words[k]]; }));
 }
 
+// An activity change never moves a row while the pointer or the keyboard focus is in the list:
+// while `LIST.hold` is on, rows keep the order they last had (new ones go last); when the pointer
+// and focus leave, the list settles into its real order.
+function listStable(items, key, id) {
+  var ids = items.map(id), memo = LIST.memo[key];
+  if (!LIST.hold || !memo) { LIST.memo[key] = ids; return items; }
+  var at = function(x) { var i = memo.indexOf(id(x)); return i < 0 ? 1e9 : i; };
+  var out = items.map(function(x, n) { return [x, n]; }).sort(function(a, b) { return (at(a[0]) - at(b[0])) || (a[1] - b[1]); }).map(function(p) { return p[0]; });
+  LIST.memo[key] = out.map(id);
+  return out;
+}
 function listBarHtml(view, q) {
   var chips = listChips(view).map(function(c) {
     return '<button type="button" class="crew-chip" data-list="chip" data-kind="' + c[0] + '" data-key="' + c[1] + '" title="Clear this filter" aria-label="Clear the filter ' + homeText(c[2]) + '">' + homeText(c[2]) + ' \u00D7</button>';
@@ -102,26 +113,30 @@ function listClick(e) {
   if (what === 'chip') v[b.dataset.kind] = v[b.dataset.kind].filter(function(k) { return k !== key; });
   else if (what === 'sort') v.sort = key;
   else if (what === 'pin') v.pins[b.dataset.kind] = listTogglePin(v.pins[b.dataset.kind], key);
-  else if (what === 'menu') { LIST.menu = LIST.menu === key ? null : key; LIST.frozen = null; talkPaintFrame(); return; }
+  else if (what === 'menu') { LIST.menu = LIST.menu === key ? null : key; LIST.hold = false; talkPaintFrame(); return; }
   else if (what === 'map') { LIST.menu = null; var s = (typeof talkSessions === 'function' ? talkSessions() : []).find(function(x) { return x.id === key; }); switchSurface('browse').then(function() { var sp = window.OsirisSpace; if (sp && s && s.object) sp.selectObject(s.object); }); return; }
   else if (what === 'move') v.pins[b.dataset.kind] = listMove(v.pins[b.dataset.kind], key, Number(b.dataset.dir));
   else return;
-  LIST.menu = what === 'pin' || what === 'move' ? LIST.menu : null; listSave(); LIST.frozen = null; talkPaintFrame();
+  LIST.menu = what === 'pin' || what === 'move' ? LIST.menu : null; listSave(); LIST.hold = false; talkPaintFrame();
 }
 function listChange(e) {
   var t = e.target; if (t.dataset && t.dataset.list === 'check') {
     var arr = LIST.view[t.dataset.kind], k = t.dataset.key;
     LIST.view[t.dataset.kind] = t.checked ? arr.concat([k]) : arr.filter(function(x) { return x !== k; });
-    listSave(); LIST.frozen = null; talkPaintFrame();
+    listSave(); LIST.hold = false; talkPaintFrame();
   }
 }
 function listInput(e) {
-  if (e.target.dataset && e.target.dataset.list === 'find') { LIST.q = e.target.value; LIST.frozen = null; talkPaintFrame(); var f = document.querySelector('.crew-find'); if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); } }
+  if (e.target.dataset && e.target.dataset.list === 'find') { LIST.q = e.target.value; LIST.hold = false; talkPaintFrame(); var f = document.querySelector('.crew-find'); if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); } }
 }
 if (typeof document !== 'undefined') {
   listLoad();
   document.addEventListener('click', listClick);
   document.addEventListener('change', listChange);
   document.addEventListener('input', listInput);
+  // the list holds still while the pointer or focus is in it, and settles when they leave
+  var settle = function() { setTimeout(function() { var l = document.getElementById('talk-list'); if (l && LIST.hold && !l.matches(':hover') && !l.contains(document.activeElement)) { LIST.hold = false; if (typeof TALK !== 'undefined') TALK.listed = null; talkPaintFrame(); } }, 250); };
+  document.addEventListener('mouseout', function(e) { if (e.target.closest && e.target.closest('#talk-list')) settle(); });
+  document.addEventListener('focusout', function(e) { if (e.target.closest && e.target.closest('#talk-list')) settle(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { listFilter, listAgentOrder, listProjectOrder, listMove, listTogglePin, listBarHtml, listMatches, LIST };
+if (typeof module !== 'undefined' && module.exports) module.exports = { listStable, listFilter, listAgentOrder, listProjectOrder, listMove, listTogglePin, listBarHtml, listMatches, LIST };
