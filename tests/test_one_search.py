@@ -66,7 +66,7 @@ def test_the_server_group_leaves_out_mail_already_shown_and_orders_threads_open_
     got = _js(f"s.searchEverything({json.dumps(found)}, [{{mailId: 1}}]).map(i => [i.cat, i.label, i.hint])")
     assert [g[1] for g in got] == ["Live", "Old", "Keep logs", "new here"]
     assert {g[0] for g in got} == {"Everything"}
-    assert got[0][2].startswith("Open thread") and got[1][2].startswith("Closed thread") and got[2][2].startswith("Decision")
+    assert got[0][2].startswith("Thread · open") and got[1][2].startswith("Thread · closed") and got[2][2].startswith("Decision")
 
 
 def test_the_search_opens_no_stream_and_the_old_boxes_are_gone_from_the_source() -> None:
@@ -91,3 +91,23 @@ def test_a_hit_in_a_helpers_lines_names_the_helper_as_the_page_reads_it() -> Non
     assert [(c["open"], c["v"], c["at"], c["sub"]) for c in got] == [
         ("agent:j1", "chat", "4.1", "helper:h9"), ("agent:j1", "chat", "4.1", "shell:c2"),
         ("agent:j1", "chat", "4.1", None)]
+
+
+@needs_node
+def test_a_graph_hit_says_what_it_is_in_our_words() -> None:
+    hits = [{"type": "Commit", "canonical": "commit:7cd078d16a85", "snippet": "Fix the fence\n\nbody"},
+            {"type": "File", "canonical": "file:src/a/b.py", "snippet": "x"},
+            {"type": "Decision", "canonical": "decision:ab12cd34", "snippet": "We keep logs"},
+            {"type": "SoftwareProject", "canonical": "repo:osiris", "snippet": ""}]
+    got = _js(f"{json.dumps(hits)}.map(h => s.searchGraphHit(h)).map(g => [g.label, g.kind])")
+    assert got == [["Fix the fence", "Commit"], ["src/a/b.py", "File"], ["We keep logs", "Decision"],
+                   ["osiris", "Project"]]
+    assert _js("s.searchDate('2026-12-20T10:00:00Z')") != "" and _js("s.searchDate('nope')") == ""
+
+
+@needs_node
+def test_a_query_matches_on_every_word_in_any_order() -> None:
+    text = "Keep weekly backups for"
+    assert _js(f"s.searchHas({json.dumps(text)}, s.searchWords('weekly backups'))") is True
+    assert _js(f"s.searchHas({json.dumps(text)}, s.searchWords('BACKUPS weekly'))") is True
+    assert _js(f"s.searchHas({json.dumps(text)}, s.searchWords('weekly zzqq'))") is False

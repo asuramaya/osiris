@@ -148,7 +148,8 @@ def test_leaving_conversations_closes_its_live_connection() -> None:
 
 
 def test_palette_search_includes_saved_compositions_in_both_search_paths() -> None:
-    assert "SAVED_COMPOSITIONS.filter(c => c.name.toLowerCase().includes(ql))" in _JS
+    # every word of the query, in any order
+    assert "SAVED_COMPOSITIONS.filter(c => every(c.name))" in _JS
     # the one search: what the page holds answers at once (search.js), the server's groups and the
     # graph's own hits (with the client-side agent scan) follow in the debounced assignment
     assert "OMNI_ITEMS = compose(null);" in _JS

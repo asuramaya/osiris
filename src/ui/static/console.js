@@ -1747,7 +1747,11 @@ function expandSearchInput() { $('search-container').classList.add('expanded'); 
 // On a phone the search is a whole screen: the box across the top, the answers under it, one Close.
 function closeSearchPhone() { $('search').value = ''; handleOmniSearchInput(''); $('search').blur(); $('search-container').classList.remove('expanded'); }
 function collapseSearchIfUnfocused() { if (document.activeElement !== $('search')) $('search-container').classList.remove('expanded'); }
-function handleOmniSearchInput(val) { const clear = $('search-clear-btn'); if (clear) clear.style.display = val ? 'block' : 'none'; filterEntitySearch(val); runOmniSearch(val); }
+// Typing in the search never filters the map: only the entry "Show on the map" does that, on purpose.
+// Emptying the box takes off any map filter the search put there.
+function handleOmniSearchInput(val) { const clear = $('search-clear-btn'); if (clear) clear.style.display = val ? 'block' : 'none'; if (!val && ENTITY_SEARCH_QUERY) filterEntitySearch(''); runOmniSearch(val); }
+// Run the search again for what is in the box (when something it waited for has arrived).
+function omniRefresh() { const i = $('search'); if (i && i.value && document.activeElement === i) runOmniSearch(i.value); }
 function clearOmniSearch(e) { if (e) e.stopPropagation(); $('search').value = ''; handleOmniSearchInput(''); }
 let OMNI_SEARCH_TOKEN = 0, OMNI_SEARCH_TIMER = null, OMNI_PENDING = false;
 function runOmniSearch(q) {
@@ -1760,14 +1764,17 @@ function runOmniSearch(q) {
   const ql = q.toLowerCase().trim();
   // The one search: what the page holds answers at once, the server's groups follow and never block
   // them (see search.js). Order: In <what is open>, In mail, Agents, then Everything.
-  const toolHits = POWER_TOOLS.filter(t => t.label.toLowerCase().includes(ql) || (t.hint || '').toLowerCase().includes(ql)).slice(0, 6)
+  const qwords = ql.split(/\s+/).filter(Boolean), every = text => qwords.every(w => String(text || '').toLowerCase().includes(w));
+  const toolHits = POWER_TOOLS.filter(t => every(t.label + ' ' + (t.hint || ''))).slice(0, 6)
     .map(t => Object.assign({}, t, { cat: 'Everything', hint: 'Command' + (t.hint ? ' · ' + t.hint : '') }));
-  const compHits = SAVED_COMPOSITIONS.filter(c => c.name.toLowerCase().includes(ql)).slice(0, 6)
+  const compHits = SAVED_COMPOSITIONS.filter(c => every(c.name)).slice(0, 6)
     .map(c => ({ label: c.name, hint: 'Command · ' + (c.description || c.kind || ''), cat: 'Everything', run: () => runTool(c.name) }));
   const compose = (found, graph) => {
     const quick = typeof searchInstant === 'function' ? searchInstant(q, found) : { open: [], mail: [], agents: [], memory: [] };
     const more = typeof searchEverything === 'function' ? searchEverything(found, quick.mail) : [];
-    return quick.open.concat(quick.mail, quick.agents, quick.memory, more, toolHits, compHits, graph || []).slice(0, 40);
+    // pages, settings and commands stand above what the server and the graph found; "Show on the map" is last
+    const onMap = { cat: 'Everything', label: 'Show \u201c' + q.trim() + '\u201d on the map', hint: 'Map', run: () => { switchSurface('browse').then(() => filterEntitySearch(q.trim())); } };
+    return quick.open.concat(quick.mail, quick.agents, quick.memory, toolHits, compHits, more, graph || [], [onMap]).slice(0, 44);
   };
   OMNI_ITEMS = compose(null);
   OMNI_SEL = Math.min(OMNI_SEL, OMNI_ITEMS.length - 1);
@@ -1788,11 +1795,10 @@ function runOmniSearch(q) {
       : [];
     const seenIds = new Set(hits.filter(h => h && h.id).map(h => h.id));
     // THE NAME, NEVER THE SLUG: Osiris.objectDisplayLabel strips the repo: scheme as every other list does.
-    const graphHits = hits.filter(h => h && h.id).map(h => ({
-      label: Osiris.objectDisplayLabel(h) || h.name || h.canonical || h.id,
-      hint: 'Graph · ' + (h.type || ''), cat: 'Everything',
+    const graphHits = hits.filter(h => h && h.id).map(h => { const g = searchGraphHit(h); return {
+      label: g.label, hint: g.kind + (g.when ? ' \u00b7 ' + g.when : ''), cat: 'Everything',
       run: () => { switchSurface('browse'); focus(h.id); },
-    }));
+    }; });
     let agentHits = [];
     if (space && space.idToNode) {
       agentHits = space.idToNode
@@ -1800,7 +1806,7 @@ function runOmniSearch(q) {
         .map(n => ({ n, text: n.label || `${n.type} ${n.id.slice(0, 8)}` }))
         .filter(({ text }) => text.toLowerCase().includes(ql))
         .slice(0, 4)
-        .map(({ n, text }) => ({ label: text, hint: 'Graph · Agent', cat: 'Everything', run: () => { switchSurface('browse'); focus(n.id); } }));
+        .map(({ n, text }) => ({ label: text, hint: 'Agent', cat: 'Everything', run: () => { switchSurface('browse'); focus(n.id); } }));
     }
     OMNI_ITEMS = compose(found, graphHits.concat(agentHits));
     OMNI_SEL = Math.min(OMNI_SEL, OMNI_ITEMS.length - 1);
@@ -1809,7 +1815,7 @@ function runOmniSearch(q) {
 }
 function renderOmniList(q) { const list = $('omni-list'); if (!list) return; if (!OMNI_ITEMS.length) { list.innerHTML = OMNI_PENDING ? '<div class="dd-empty">Searching…</div>' : '<div class="dd-empty">No matches for "' + esc(q) + '".</div>'; return; } let html = '', lastCat = null; OMNI_ITEMS.forEach((c, i) => { const cat = c.cat || 'Tools'; if (cat !== lastCat) { html += '<div class="omni-cat">' + esc(cat) + '</div>'; lastCat = cat; } html += '<div class="omni-row' + (i === OMNI_SEL ? ' sel' : '') + '" data-i="' + i + '" onclick="execOmniItem(' + i + ')"><span class="omni-label">' + esc(c.label) + '</span>' + (c.hint ? '<span class="omni-hint">' + esc(c.hint) + '</span>' : '') + '</div>'; }); list.innerHTML = html; list.querySelectorAll('[data-i]').forEach(el => el.onmouseenter = () => { OMNI_SEL = +el.dataset.i; paintOmniSel(); }); paintOmniSel(); }
 function paintOmniSel() { document.querySelectorAll('#omni-list .omni-row').forEach(el => el.classList.toggle('sel', +el.dataset.i === OMNI_SEL)); const sel = document.querySelector('#omni-list .sel'); if (sel) sel.scrollIntoView({ block: 'nearest' }); }
-function omniKey(e) { const dd = $('omni-dropdown'), isOpen = dd && dd.style.display === 'flex'; if (e.key === 'ArrowDown') { e.preventDefault(); if (!isOpen) { runOmniSearch(e.target.value); return; } OMNI_SEL = Math.min(OMNI_SEL + 1, OMNI_ITEMS.length - 1); paintOmniSel(); } else if (e.key === 'ArrowUp') { e.preventDefault(); if (!isOpen) return; OMNI_SEL = Math.max(OMNI_SEL - 1, 0); paintOmniSel(); } else if (e.key === 'Enter') { if (isOpen && OMNI_ITEMS[OMNI_SEL]) { e.preventDefault(); execOmniItem(OMNI_SEL); } } else if (e.key === 'Escape') { e.preventDefault(); closeAllDropdowns(); } }
+function omniKey(e) { const dd = $('omni-dropdown'), isOpen = dd && dd.style.display === 'flex'; if (e.key === 'ArrowDown') { e.preventDefault(); if (!isOpen) { runOmniSearch(e.target.value); return; } OMNI_SEL = Math.min(OMNI_SEL + 1, OMNI_ITEMS.length - 1); paintOmniSel(); } else if (e.key === 'ArrowUp') { e.preventDefault(); if (!isOpen) return; OMNI_SEL = Math.max(OMNI_SEL - 1, 0); paintOmniSel(); } else if (e.key === 'Enter') { if (isOpen && OMNI_ITEMS[OMNI_SEL]) { e.preventDefault(); execOmniItem(OMNI_SEL); } } else if (e.key === 'Escape') { e.preventDefault(); if (e.target.value) clearOmniSearch(); else { closeAllDropdowns(); e.target.blur(); collapseSearchIfUnfocused(); } } }
 function execOmniItem(idx) {
   const item = OMNI_ITEMS[idx]; if (!item) return;
   closeAllDropdowns(); $('search').blur(); collapseSearchIfUnfocused(); // the answer is opened: the list gives way
