@@ -1,0 +1,172 @@
+"""Filing suggestions and possible duplicates as two folded rows of Needs you: one each, counted
+once, children opening in place, Later per child, and nothing ever judged by reading."""
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+import httpx
+import pytest
+from src.actions.core import Actions
+from src.api.app import create_app, get_pool
+from src.orchestrator import later, needs, suggestions
+
+from tests.test_proposal_queue import _mint, _propose
+
+
+async def _none(_pool: Any, **_: Any) -> dict[str, Any]:
+    return {"items": [], "needs_you": []}
+
+
+def test_a_note_says_what_is_filed_where_and_why_in_one_plain_sentence() -> None:
+    base = {"type": "Practice", "title": "Always run the tests", "target": "osiris",
+            "link": "in_repo", "signal": "It was written in nine osiris threads"}
+    assert suggestions.note_sentence(base) == (
+        "File practice “Always run the tests” under the project osiris, because it was written "
+        "in nine osiris threads.")
+    assert suggestions.note_sentence({**base, "signal": ""}).endswith("osiris.")
+    new = suggestions.note_sentence({**base, "target": "(new)", "link": "create"})
+    assert new.startswith("Add practice “Always run the tests” as a new record")
+    other = suggestions.note_sentence({**base, "link": "part_of_thing"})
+    assert "part of thing osiris" in other and "in_repo" not in suggestions.note_sentence(base)
+    assert suggestions.stands_words(0) == "It stands until the end of today."
+    assert suggestions.stands_words(1) == "It stands for 1 more day."
+    assert suggestions.stands_words(6) == "It stands for 6 more days."
+
+
+def test_one_folded_row_per_kind_and_none_when_nothing_waits() -> None:
+    assert suggestions.folded("note", []) is None
+    one = suggestions.folded("note", [{"id": "a"}])
+    assert one and one["title"] == "1 note to file" and one["source"] == "notes"
+    many = suggestions.folded("duplicate", [{"id": "a"}, {"id": "b"}, {"id": "c"}])
+    assert many and many["title"] == "3 possible duplicates" and many["folded"] is True
+    assert many["default_owner"] is False and len(many["children"]) == 3
+
+
+async def _seed(actions: Actions) -> tuple[int, int]:
+    await _propose(actions, "Always run the tests", "osiris")
+    await _propose(actions, "Keep the commit small", "monsterhouse")
+    a = await _mint(actions, "Practice", "practice:twin-a", "Run tests")
+    b = await _mint(actions, "Practice", "practice:twin-b", "Run the tests")
+    pa = await _mint(actions, "Person", "person:ada-one", "Ada Lovelace")
+    pb = await _mint(actions, "Person", "person:ada-two", "A. Lovelace")
+    ids = []
+    for x, y in ((a, b), (pa, pb)):
+        x, y = sorted((x, y), key=str)                # the table wants the smaller id first
+        ids.append(await actions.pool.fetchval(
+            "INSERT INTO merge_candidates (a_id, b_id, score, reasons) "
+            "VALUES ($1,$2,0.9,'{}'::jsonb) RETURNING id", x, y))
+    return int(ids[0]), int(ids[1])
+
+
+async def test_the_two_rows_count_once_each_open_into_children_and_judge_nothing(
+        actions: Actions) -> None:
+    await _seed(actions)
+    out = await needs.read_needs(actions.pool, home=_none, work=_none)
+    rows = {e["source"]: e for e in out["items"] if e.get("folded")}
+    assert rows["notes"]["title"] == "2 notes to file"
+    assert rows["duplicates"]["title"] == "2 possible duplicates"
+    assert out["made_of"]["notes to file"] == 1 and out["made_of"]["possible duplicates"] == 1
+    assert out["needs_you"] == 2                 # each folded row counts once, not its children
+    assert out["count"] == 2
+    assert [e["source"] for e in out["items"]][-2:] == ["notes", "duplicates"]
+    n0 = rows["notes"]["children"][0]
+    assert n0["title"].startswith("File practice") and n0["stands"].startswith("It stands")
+    assert {c["a"]["kind"] for c in rows["duplicates"]["children"]} == {"practice", "person"}
+    person = next(c for c in rows["duplicates"]["children"] if c["person"])
+    assert person["a"]["type"] == "Person"
+    # reading judged nothing: every note is still proposed, every pair still unresolved
+    assert await actions.pool.fetchval(
+        "SELECT count(*) FROM merge_candidates WHERE resolved IS NOT NULL") == 0
+    assert len(suggestions_pending := await suggestions.read_notes(actions.pool)) == 2
+    assert suggestions_pending[0]["id"].startswith("proposal:")
+    assert len(needs.flat(out)) == 2 + 2 + 2
+
+
+async def test_a_child_put_off_leaves_its_row_and_comes_back_and_the_last_one_takes_the_row(
+        actions: Actions) -> None:
+    await _seed(actions)
+    first = await needs.read_needs(actions.pool, home=_none, work=_none)
+    kids = next(e for e in first["items"] if e.get("source") == "notes")["children"]
+    got = await later.put_off(actions.pool, [kids[0]], kind="change", tz_name="UTC")
+    assert got["done"] == [f"note:{kids[0]['id']}"]
+    one = await needs.read_needs(actions.pool, home=_none, work=_none)
+    row = next(e for e in one["items"] if e.get("source") == "notes")
+    assert row["title"] == "1 note to file" and one["needs_you"] == 2
+    assert one["put_off_count"] == 1 and one["put_off"][0]["source"] == "note"
+    await later.put_off(actions.pool, [row["children"][0]], kind="change", tz_name="UTC")
+    none = await needs.read_needs(actions.pool, home=_none, work=_none)
+    assert all(e.get("source") != "notes" for e in none["items"])
+    assert none["needs_you"] == 1 and none["put_off_count"] == 2          # the duplicates remain
+    await later.bring_back(actions.pool, [f"note:{k['id']}" for k in kids])
+    back = await needs.read_needs(actions.pool, home=_none, work=_none)
+    again = next(e for e in back["items"] if e.get("source") == "notes")
+    assert again["title"] == "2 notes to file"
+    assert back["needs_you"] == 2
+
+
+async def test_the_later_route_finds_a_note_among_the_children(actions: Actions) -> None:
+    await _seed(actions)
+    kid = next(c for e in (await needs.read_needs(actions.pool, home=_none, work=_none))["items"]
+               if e.get("source") == "notes" for c in e["children"])
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
+                                 base_url="http://127.0.0.1:8011", timeout=60) as c:
+        body = {"items": [{"source": "note", "id": kid["id"]}], "when": "tomorrow", "tz": "UTC"}
+        ok = await c.post("/needs/later", json=body, headers={"host": "127.0.0.1:8011"})
+        gone = await c.post("/needs/later", json={**body, "items": [
+            {"source": "note", "id": "proposal:nope"}]}, headers={"host": "127.0.0.1:8011"})
+    assert ok.json()["done"] == [f"note:{kid['id']}"]
+    assert ok.json()["words"] == "until tomorrow 9:00"
+    assert gone.json()["failed"][0]["why"] == "That is not on the list any more."
+
+
+async def test_one_kind_that_cannot_be_read_leaves_the_other_and_the_rest(
+        actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
+    await _seed(actions)
+
+    async def broken(_pool: Any) -> list[dict[str, Any]]:
+        raise RuntimeError("the queue is unreadable")
+
+    monkeypatch.setattr(suggestions, "read_notes", broken)
+    out = await needs.read_needs(actions.pool, home=_none, work=_none)
+    assert [e["source"] for e in out["items"]] == ["duplicates"] and out["needs_you"] == 1
+
+
+async def test_folded_rows_offer_no_you_decide_and_stand_after_the_questions(
+        actions: Actions) -> None:
+    await _seed(actions)
+
+    async def home(_pool: Any, **_: Any) -> dict[str, Any]:
+        return {"older_requests": 0, "needs_you": [
+            {"kind": "request", "label": "Decide", "id": 5, "from": "a sender", "title": "Which?",
+             "text": "Blue or green", "project": "p", "at": datetime.now(UTC).isoformat(),
+             "can": ["answer"]}]}
+
+    out = await needs.read_needs(actions.pool, home=home, work=_none)
+    assert [e["source"] for e in out["items"]] == ["request", "notes", "duplicates"]
+    assert out["needs_you"] == 3
+    assert all(e["decide"]["ok"] is False for e in out["items"] if e.get("folded"))
+
+
+async def test_a_request_handed_back_is_listed_once_however_many_rows_are_folded(
+        actions: Actions) -> None:
+    await _seed(actions)
+    oid = await actions.create_or_find_object("Postponement", "postponement:request:99", "k")
+    for name, value in (("act", "you_decide"), ("state", "handed"), ("title", "Which colour?"),
+                        ("handed_at", datetime.now(UTC).isoformat())):
+        await actions.assert_property(oid, name, value, "analyst:operator", datetime.now(UTC),
+                                      1.0, evidence_class="self_declared")
+    out = await needs.read_needs(actions.pool, home=_none, work=_none)
+    assert [e["id"] for e in out["put_off"] if e["source"] == "request"] == ["99"]
+    assert out["put_off_count"] == 1
+
+
+def test_the_reason_is_said_in_words_never_as_the_miners_code() -> None:
+    base = {"title": "Keep it small", "type": "Decision", "target": "osiris", "link": "in_repo"}
+    said = suggestions.note_sentence({**base, "signal": "dominance"})
+    assert said.endswith("osiris, because it names that project far more often than any other.")
+    by_author = suggestions.note_sentence({**base, "signal": "author_tiebreak"})
+    assert "works on that project" in by_author
+    assert suggestions.note_sentence({**base, "signal": "some_code"}).endswith("osiris.")
