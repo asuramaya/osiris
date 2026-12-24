@@ -44,16 +44,20 @@ function detWorkRows(work) {
     return { key: 'w:' + i.id, kind: 'work', title: i.title, who: i.who, project: i.project, at: i.touched || i.opened, opened: i.opened, touched: i.touched, pile: i.pile, mark: mark[i.pile] || '●', raw: i };
   });
 }
-function detMailRows(mail, scope) {
-  // one row for one conversation: the same words between the same people stand once (the longest exchange, the newest of those)
+// One row for one conversation: the same words between the same people stand once (the longest exchange, the
+// newest of those). Used by every list of mail on the page, this one and the mail page's own.
+function detOneRowEach(items) {
   var best = {};
-  ((mail && mail.items) || []).forEach(function(m) {
+  (items || []).forEach(function(m) {
     var k = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 160) + '|' + (m.people || []).slice().sort().join(',');
     var b = best[k];
     if (!b || (m.count || 1) > (b.count || 1) || ((m.count || 1) === (b.count || 1) && String(m.at || '') > String(b.at || ''))) best[k] = m;
   });
   var kept = {}; Object.keys(best).forEach(function(k) { kept[best[k].id] = true; });
-  return ((mail && mail.items) || []).filter(function(m) { return kept[m.id]; }).filter(function(m) {
+  return (items || []).filter(function(m) { return kept[m.id]; });
+}
+function detMailRows(mail, scope) {
+  return detOneRowEach((mail && mail.items) || []).filter(function(m) {
     if (scope.kind === 'project') return m.project === scope.id;
     if (scope.kind === 'agent') return (m.people || []).some(function(p) { return String(p).toLowerCase() === String(scope.name || '').toLowerCase(); });
     return true;
@@ -208,6 +212,10 @@ function detExtra(key, st, now) { return typeof homeitemsGroupExtra === 'functio
 // The Mail number is what has not been read and is addressed to the operator (the same count as the
 // bar's and the For you tab's), or nothing when there is none. Mail between agents has no number.
 function detMailTotal(rows) {
+  // the number the server counts (the same as the bar's and the tab's), not a count of the rows drawn here: a conversation
+  // shown once may hold several unread letters. One number has one meaning everywhere.
+  var w = DET.data && DET.data.mail && DET.data.mail.waiting, sk = DET.scope && DET.scope.kind;
+  if (typeof w === 'number' && sk !== 'agent') return w ? String(w) : '';
   var n = typeof OsirisMail !== 'undefined' && OsirisMail && typeof OsirisMail.unreadOf === 'function' ? OsirisMail.unreadOf(rows) : null;
   return n ? String(n) : '';
 }
@@ -605,4 +613,4 @@ if (typeof document !== 'undefined') {
   });
   setInterval(function() { if (!document.hidden && DET.scope && detHost()) detLoad(); }, 8000);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { openMail, openNeeds, detLoad, detRowsFor, detCounts, detHtml, detRank, DET, DET_FILTERS, DET_GROUPS, detGroupOf, detGroupOfKey, detCurrent, detFileHtml, detShortAgo };
+if (typeof module !== 'undefined' && module.exports) module.exports = { openMail, openNeeds, detLoad, detRowsFor, detCounts, detHtml, detRank, DET, DET_FILTERS, DET_GROUPS, detGroupOf, detGroupOfKey, detCurrent, detFileHtml, detOneRowEach, detShortAgo };
