@@ -12,6 +12,15 @@ Two ways, both found by trial on throwaway sessions:
         or continued from here it runs on it. Nothing running is touched. A start caused by
         incoming mail uses the computer's default wake model instead; that is said in the answer.
 
+NEVER SEND A SLASH COMMAND INTO A SESSION FROM ANY CODE, here or anywhere. `/model` typed into a
+running background session asks a question only a person at its terminal can answer, and then saves
+the choice as the default model for every new session on the computer. A test fails if this module
+ever uses the daemon's reply channel.
+
+Two things are refused rather than risked: a session that has a working folder of its own (a
+worktree), because Claude Code's `rm`, which clearing a stopped session needs, deletes that folder;
+and a session that is mid-turn, unless told to interrupt.
+
 Each answer is plain words {ok, detail}; each try is kept in the audit log."""
 from __future__ import annotations
 
@@ -136,6 +145,12 @@ async def _now(
         return {"ok": False, "running": True, "detail": (
             f"{who} is in the middle of a turn. Changing its model stops it and would cut that "
             "turn off. Wait for it to finish, or change it anyway on purpose.")}
+    folder = _own_folder(sid_of(row))
+    if folder:
+        return {"ok": False, "own_folder": True, "detail": (
+            f"{who} works in a folder of its own ({folder}). Changing its model has to clear the "
+            "stopped session first, and clearing it deletes that folder. Nothing was changed. "
+            "Choose next time it starts, or finish and remove it from Home first.")}
     sid = str(row.get("id"))
     ok, said = await agent_acts._stop_one(pool, sid, row, list_sessions, run, attached, None, wait)
     if not ok:
@@ -144,9 +159,10 @@ async def _now(
         return await _continue_seat(pool, seat, who, model, resume)
     code, said = await run(["rm", sid])
     if code != 0:
-        return {"ok": False, "detail": (
-            f"{who} was stopped, but Claude Code would not clear it to continue: "
-            f"{said or 'it gave no reason'}. Start it again from Home; its conversation is kept.")}
+        return {"ok": False, "stopped": True, "detail": (
+            f"{who} is now STOPPED: Claude Code would not clear it to continue "
+            f"({said or 'it gave no reason'}). Its conversation is kept. Start it again from "
+            "Home (Start); it will carry on from where it stopped.")}
     from src.orchestrator.trigger import _spawn_claude_bg
 
     try:
@@ -154,9 +170,23 @@ async def _now(
             str(row.get("cwd") or ""), name=str(row.get("name") or "") or None, model=model,
             resume_session=str(row.get("sessionId") or ""), prompt=_CARRY_ON)
     except Exception as exc:  # noqa: BLE001 - say it plainly, the conversation is kept
-        return {"ok": False, "detail": f"{who} was stopped but could not be continued: {exc}. "
-                                       "Start it again from Home."}
+        return {"ok": False, "stopped": True, "detail": (
+            f"{who} is now STOPPED: it could not be continued ({exc}). Its conversation is "
+            "kept. Start it again from Home (Start); it will carry on from where it stopped.")}
     return {"ok": True, "detail": f"{who} now runs on {model}, with its conversation carried on."}
+
+
+def sid_of(row: dict[str, Any]) -> str:
+    return str(row.get("id") or "")
+
+
+def _own_folder(sid: str) -> str | None:
+    """The working folder of its own (a worktree) the session has, from its job's state file,
+    or None. Read from Claude Code's own record of the session."""
+    from src.orchestrator import conversation
+
+    state = conversation.find_job(sid) or {}
+    return str(state.get("worktreePath") or "") or None
 
 
 _CARRY_ON = ("Your model was changed by the operator. Carry on from where you stopped; "
@@ -172,15 +202,18 @@ async def _continue_seat(
 
     handle = await _handle_of(pool, seat)
     if handle is None:
-        return {"ok": False, "detail": f"{who} was stopped, but its seat could not be found. "
-                                       "Start it again from Home."}
+        return {"ok": False, "stopped": True, "detail": (
+            f"{who} is now STOPPED and its seat could not be found. Its conversation is kept. "
+            "Start it again from Home (Start).")}
     out = await (resume or resume_seat)(
         Actions(pool), caller=OPERATOR, target=handle, model=model, operator_authorized=True,
         resume_spawn=_resume_bg)
     if out.get("status") == "launched":
         return {"ok": True, "detail": f"{who} now runs on {model}, in the same seat, with its "
                                       "conversation carried on."}
-    return {"ok": False, "detail": f"{who} was stopped, but it could not be continued "
-                                   f"({out.get('detail') or out.get('status')}). Start it again "
-                                   "from Home; its conversation is kept."}
+    return {"ok": False, "stopped": True, "detail": (
+        f"{who} is now STOPPED: it could not be continued "
+        f"({out.get('detail') or out.get('status')}). "
+        "Its conversation is kept. Start it again from Home (Start); it will carry on from "
+        "where it stopped.")}
 

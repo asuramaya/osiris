@@ -4,6 +4,7 @@ Everything that touches Claude Code is a fake here."""
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -191,3 +192,115 @@ async def test_only_this_console_may_change_a_model(
     assert (await call("GET", "/agents/models")).status_code == 200
     assert (await call("GET", "/agents/models", host="10.0.0.9")).status_code == 403
     assert seen == ["haiku"]
+
+
+def test_no_code_in_the_module_ever_sends_a_slash_command_into_a_session() -> None:
+    import inspect
+
+    source = inspect.getsource(agent_model)
+    code = source.split('"""', 2)[2]          # past the docstring that explains why
+    for banned in ("claude_daemon", ".reply(", "import reply"):
+        assert banned not in code, banned
+    assert "NEVER SEND A SLASH COMMAND" in source
+
+
+async def test_a_session_with_a_folder_of_its_own_is_refused_because_removing_deletes_it(
+    actions: Actions, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(agent_model, "_own_folder", lambda sid: "/home/x/wt/feature")
+    c = Claude()
+    out = await agent_model.change(
+        actions.pool, model="haiku", when="now", session=SID, settings_file=_settings(tmp_path),
+        list_sessions=c.list, run=c.run, attached=c.attached, spawn=c.spawn, wait=0)
+    assert not out["ok"] and out["own_folder"] and "deletes that folder" in out["detail"]
+    assert c.ran == [] and c.spawned == []        # nothing was stopped, cleared or started
+
+
+def test_the_folder_of_its_own_is_read_from_the_sessions_job_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("src.orchestrator.home.JOBS", tmp_path)
+    (tmp_path / "wt00001").mkdir()
+    (tmp_path / "wt00001" / "state.json").write_text(json.dumps({"worktreePath": "/x/wt/a"}))
+    (tmp_path / "plain01").mkdir()
+    (tmp_path / "plain01" / "state.json").write_text(json.dumps({"cwd": "/x"}))
+    assert agent_model._own_folder("wt00001") == "/x/wt/a"
+    assert agent_model._own_folder("plain01") is None
+    assert agent_model._own_folder("no-such-session") is None
+
+
+async def test_when_the_stop_worked_and_the_continue_failed_the_answer_says_it_is_stopped(
+    actions: Actions, tmp_path: Path,
+) -> None:
+    f, c = _settings(tmp_path), Claude()
+
+    async def boom(repo: str, **kw: Any) -> str:
+        raise RuntimeError("the daemon would not take it")
+
+    out = await agent_model.change(
+        actions.pool, model="haiku", when="now", session=SID, settings_file=f,
+        list_sessions=c.list, run=c.run, attached=c.attached, spawn=boom, wait=1)
+    assert not out["ok"] and out["stopped"] is True
+    assert "STOPPED" in out["detail"] and "Start it again from Home" in out["detail"]
+    assert "conversation is kept" in out["detail"]
+    # the same when Claude Code will not clear the stopped record
+    c2 = Claude()
+
+    async def refusing(argv: list[str]) -> tuple[int, str]:
+        c2.ran.append(argv)
+        if argv[0] == "stop":
+            c2.row["state"] = "done"
+            return 0, "ok"
+        return 1, "unpushed work"
+
+    again = await agent_model.change(
+        actions.pool, model="haiku", when="now", session=SID, settings_file=f,
+        list_sessions=c2.list, run=refusing, attached=c2.attached, spawn=c2.spawn, wait=1)
+    assert again["stopped"] is True and "STOPPED" in again["detail"] and c2.spawned == []
+
+
+async def test_start_still_finds_the_conversation_after_a_failed_change(
+    actions: Actions, tmp_path: Path,
+) -> None:
+    from src.orchestrator.home_start import start
+
+    seat = (await ensure_seat(actions, house="osiris", handle="Ada", source="test"))["seat_id"]
+    calls: list[dict[str, Any]] = []
+
+    async def resume(acts: Actions, **kw: Any) -> dict[str, Any]:
+        calls.append(kw)
+        return {"status": "launched", "mode": "resumed"}
+
+    async def never(acts: Actions, **kw: Any) -> dict[str, Any]:
+        raise AssertionError("a conversation that can be continued is not started over")
+
+    out = await start(actions.pool, seat, launch=never, resume=resume)
+    assert out["ok"] and out["how"] == "resumed" and calls[0]["target"] == "Ada"
+
+
+async def test_a_mail_wake_reads_the_seats_intended_model_then_the_default(
+    actions: Actions,
+) -> None:
+    from src.config.settings import get_settings
+    from src.orchestrator.trigger import _wake_model
+
+    st = get_settings().model_copy(update={"osiris_wake_model": "claude-economy"})
+    seat = (await ensure_seat(actions, house="osiris", handle="Ada", source="test"))["seat_id"]
+    other = (await ensure_seat(actions, house="osiris", handle="Bo", source="test"))["seat_id"]
+    assert await _wake_model(actions.pool, st, seat_id=seat) == "claude-economy"
+    await agent_model.change(actions.pool, model="haiku", when="next", seat=seat,
+                             settings_file=Path("/nonexistent"))
+    await actions.assert_property(
+        uuid.UUID(str(await actions.pool.fetchval(
+            "SELECT id FROM objects WHERE canonical=$1", seat))),
+        "intended_model", "claude-opus-5-6", "test", __import__("datetime").datetime.now(
+            __import__("datetime").UTC), 0.9, evidence_class="SELF_DECLARED")
+    assert await _wake_model(actions.pool, st, seat_id=seat) == "claude-opus-5-6"
+    assert await _wake_model(actions.pool, st, seat_id=other) == "claude-economy"
+    # no seat known: the default, never a guess
+    assert await _wake_model(actions.pool, st) == "claude-economy"
+    # the seat of a session, found from its mount
+    await actions.pool.execute(
+        "INSERT INTO agent_mounts (job_dir, agent_id, project, cwd, seat_id, last_seen) "
+        "VALUES ('/j/mail1','agent:eeee1111','osiris','/x',$1, now())", seat)
+    assert await _wake_model(actions.pool, st, job_dir="/j/mail1") == "claude-opus-5-6"
