@@ -182,3 +182,18 @@ def test_the_address_says_what_is_open_and_the_page_never_names_a_harness() -> N
         assert "Claude Code" not in src and "claude" not in src.lower(), name
     head = talk.split("function talkHeadHtml(", 1)[1].split("function talkBoxHtml(", 1)[0]
     assert "Claude Code" not in head and "Open on the web" in head
+
+
+@needs_node
+def test_an_overtaken_reading_is_not_waited_for_and_a_refresh_says_nothing() -> None:
+    """'Loading more' once stayed for ever: a refresh overtook the first reading, whose requests
+    were counted and never counted back."""
+    got = _run("""
+const waiting=[];globalThis.document={querySelector:()=>null,getElementById:()=>null};
+globalThis.netJson=()=>new Promise(ok=>waiting.push(ok));
+Object.assign(D,{scope:{kind:'global'},data:{},pending:0,whole:false,loaded:false});
+const a=d.detLoad(),b=d.detLoad();const both=D.pending;
+waiting.slice(0,4).forEach(ok=>ok({items:[]}));await a;const overtaken=D.pending;
+waiting.slice(4).forEach(ok=>ok({items:[]}));await b;const done=D.pending;
+d.detLoad();return {both,overtaken,done,refresh:D.pending,whole:D.whole};""")
+    assert got == {"both": 4, "overtaken": 4, "done": 0, "refresh": 0, "whole": True}
