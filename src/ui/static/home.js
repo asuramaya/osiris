@@ -191,14 +191,18 @@ function homeLook() {
   HOME_SINCE = look.since;
 }
 async function homeLoad() {
-  var res = await fetch('/home?since=' + encodeURIComponent(new Date(HOME_SINCE || Date.now() - 864e5).toISOString()));
+  // both reads at once, through the helper that survives a dropped network (netget.js): the second
+  // used to wait for the first, and the first screen waited for both
+  var get = typeof netFetch === 'function' ? netFetch : fetch, prevStartable = (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable) || null;
+  var startable = get('/home/startable').then(function(st) { return st.ok ? st.json() : null; }).catch(function() { return null; });
+  var res = await get('/home?since=' + encodeURIComponent(new Date(HOME_SINCE || Date.now() - 864e5).toISOString()));
   if (!res.ok) throw new Error('error ' + res.status);
   HOME_DATA = await res.json();
   // agents that are not running: a failure here never takes Home down with it
-  try {
-    var st = await fetch('/home/startable');
-    HOME_DATA.startable = st.ok ? (await st.json()).seats || [] : null;
-  } catch (e) { HOME_DATA.startable = null; }
+  // the first screen never waits for it longer than a moment: it fills in, and the next read shows it
+  var data = HOME_DATA; data.startable = prevStartable;
+  var late = startable.then(function(st) { if (st && st.seats) data.startable = st.seats; else if (!st) data.startable = prevStartable; });
+  await Promise.race([late, new Promise(function(done) { setTimeout(done, 400); })]);
   var badge = document.getElementById('home-count'), n = HOME_DATA.needs_you.length;
   HOME_READ = Date.now();
   if (badge) { badge.hidden = !n; badge.textContent = n; badge.title = homeCount(n, 'item needs you', 'items need you'); }
