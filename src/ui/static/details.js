@@ -234,9 +234,10 @@ function detFileHtml(f) {
     }).join('') + '</ul>' + ((d.entries || []).length ? '' : '<p class="home-quiet">The folder is empty.</p>') +
       (d.hidden ? '<p class="home-quiet">' + homeText(d.hidden) + ' left out on purpose (keys and passwords).</p>' : '') + (d.more ? '<p class="home-quiet">' + homeText(d.more) + ' more are not shown.</p>' : '');
   } else if (d.kind === 'text') {
-    // the pages are byte pages: line numbers are drawn where the page says where it starts
-    var from = d.first_line || (Number(d.page || 1) === 1 ? 1 : 0), lines = String(d.text || '').replace(/\n$/, '').split('\n');
-    var pager = Number(d.pages) > 1 ? '<div class="dg-pager">' + (Number(d.page) > 1 ? '<button type="button" class="dg-more" data-det-filepage="' + (Number(d.page) - 1) + '">Earlier part</button>' : '') + '<span class="home-quiet">Part ' + homeText(d.page) + ' of ' + homeText(d.pages) + '</span>' + (Number(d.page) < Number(d.pages) ? '<button type="button" class="dg-more" data-det-filepage="' + (Number(d.page) + 1) + '">Later part</button>' : '') + '</div>' : '';
+    // the pages are byte pages, counted from 0: line numbers are drawn where the page says where it starts (null: a file too big to count)
+    var pg = Number(d.page) || 0, pages = Number(d.pages) || 1;
+    var from = d.first_line != null ? d.first_line : d.first_line === null ? 0 : (pg === 0 ? 1 : 0), lines = String(d.text || '').replace(/\n$/, '').split('\n');
+    var pager = pages > 1 ? '<div class="dg-pager">' + (pg > 0 ? '<button type="button" class="dg-more" data-det-filepage="' + (pg - 1) + '">Earlier part</button>' : '') + '<span class="home-quiet">Part ' + (pg + 1) + ' of ' + pages + '</span>' + (pg + 1 < pages ? '<button type="button" class="dg-more" data-det-filepage="' + (pg + 1) + '">Later part</button>' : '') + '</div>' : '';
     body = pager + '<div class="df-code' + (from ? '' : ' plain') + '" tabindex="0" role="group" aria-label="File text">' + lines.map(function(t, i) {
       var n = from ? from + i : 0; return '<div class="df-line' + (n && n === Number(d.line) ? ' hit' : '') + '"' + (n ? ' data-n="' + n + '"' : '') + '>' + homeText(t) + '</div>';
     }).join('') + '</div>' + pager;
@@ -250,10 +251,10 @@ function detOpenFile(path, line) {
   if (typeof DET !== 'undefined' && !DET.shown) { DET.userOpen = true; if (typeof detLayout === 'function') detLayout(); }
   detPaint(true); detReadFile();
 }
-async function detReadFile(page) {
+async function detReadFile(page, paged) {
   var f = DET.file; if (!f) return;
   try {
-    var d = await detGet('/sessions/' + encodeURIComponent(f.job) + '/file?path=' + encodeURIComponent(f.path + (f.line && !/:\d+$/.test(f.path) ? ':' + f.line : '')) + (page ? '&page=' + page : ''));
+    var d = await detGet('/sessions/' + encodeURIComponent(f.job) + '/file?path=' + encodeURIComponent(f.path + (f.line && !/:\d+$/.test(f.path) ? ':' + f.line : '')) + (paged ? '&page=' + page : ''));
     if (DET.file !== f) return; f.data = d; f.error = '';
   } catch (e) { if (DET.file !== f) return; f.error = ((e && e.message) || 'It could not be read.').replace(/Failed to fetch/i, 'The console did not answer'); }
   detPaint(true);
@@ -427,7 +428,7 @@ function detClick(e) {
   var d = t.dataset;
   if (d.detOpen != null) detOpenRow(d.detOpen);
   else if (d.detFile) { detOpenFile(d.detFile, 0); }
-  else if (d.detFilepage) { DET.file.data = null; detPaint(true); detReadFile(Number(d.detFilepage)); }
+  else if (d.detFilepage != null) { DET.file.data = null; detPaint(true); detReadFile(Number(d.detFilepage), true); }
   else if (t.hasAttribute('data-det-fileback')) { DET.file = null; detPaint(true); }
   else if (t.hasAttribute('data-det-fileretry')) { DET.file.error = ''; detPaint(true); detReadFile(); }
   else if (d.detGroup) { DET.filter = d.detGroup; DET.page = 0; DET.sel = null; DET.laterFor = null; detPaint(true); detMountMail(d.detMail); if (typeof talkAddressPush === 'function') talkAddressPush(); }
