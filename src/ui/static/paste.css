@@ -1,0 +1,8 @@
+/* The strip of pictures waiting to be sent, above the message box (paste.js) */
+.paste-strip { margin: 6px 0; }
+.paste-said { margin: 0 0 6px; font-size: 13px; color: var(--danger-text); }
+.paste-pics { display: flex; flex-wrap: wrap; gap: 8px; }
+.paste-pic { position: relative; display: inline-block; }
+.paste-pic img { display: block; height: 72px; width: auto; max-width: 160px; object-fit: cover; border: 1px solid var(--border); border-radius: 6px; }
+.paste-pic button { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; padding: 0; line-height: 1; font-size: 14px; color: var(--text-strong); background: var(--panel); border: 1px solid var(--border2); border-radius: 50%; cursor: pointer; }
+.paste-pic button:hover, .paste-pic button:focus-visible { border-color: var(--border-focus); background: var(--chip); }

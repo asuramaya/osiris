@@ -207,6 +207,18 @@ def command_line(command: Any) -> str:
 PEER_MARK = re.compile(r"^\(from ([^,()\n]{1,60}), an agent, not the operator\) ")
 
 
+_COMMAND_SAID = re.compile(
+    r"\s*<local-command-std(?:out|err)>(.*?)</local-command-std(?:out|err)>\s*", re.S)
+_TERMINAL = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def command_answer(text: str) -> str | None:
+    """What a slash command of the harness itself printed, without its tags and terminal colours;
+    None when `text` is anything else."""
+    m = _COMMAND_SAID.fullmatch(text)
+    return _TERMINAL.sub("", m.group(1)).strip() if m else None
+
+
 def command_words(text: str) -> str:
     """A slash command as the operator typed it: "/mail" and its arguments, not its tags."""
     m = _COMMAND.search(text)
@@ -381,9 +393,13 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
         return [{"id": f"{offset}.0", "at": obj.get("timestamp"), "who": "condense", "text": "",
                  "tool": None, "condensed": {"before": meta.get("preTokens"),
                                              "after": meta.get("postTokens"), "by": by}}], {}
+    msg = obj.get("message")
+    if kind == "system" and obj.get("subtype") == "local_command":
+        # a command the harness answers by itself (/model, /context): never a turn of the agent's,
+        # so it and its answer stand on lines of their own
+        kind, msg = "user", {"content": obj.get("content")}
     if kind not in ("user", "assistant"):
         return [], {}
-    msg = obj.get("message")
     if not isinstance(msg, dict):
         return [], {}
     at = obj.get("timestamp")
@@ -428,6 +444,13 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
                 if peer:    # an agent spoke through the console: never shown as the operator
                     items.append({"id": f"{offset}.{i}", "at": at, "who": "peer",
                                   "from": peer.group(1), "text": text[peer.end():], "tool": None})
+                    continue
+                said = command_answer(text)
+                if said is not None:
+                    # the condensing itself has its own line already (compact_boundary)
+                    if said and not said.startswith("Compacted"):
+                        items.append({"id": f"{offset}.{i}", "at": at, "who": "agent",
+                                      "text": said, "tool": None})
                     continue
                 typed = command_words(text)
                 items.append({"id": f"{offset}.{i}", "at": at,

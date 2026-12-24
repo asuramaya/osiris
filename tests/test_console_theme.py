@@ -96,7 +96,7 @@ def test_console_inline_styles_use_tokens() -> None:
 def test_every_var_in_use_is_defined() -> None:
     used = set(re.findall(r"var\((--[a-z0-9-]+)", _CSS + "".join(_PAGES.values()) + _CONSOLE))
     # tokens set per-element by script rather than by the theme
-    per_element = {"--rw", "--lw", "--orange", "--det-w", "--ctx", "--list-w", "--rc", "--p",
+    per_element = {"--rw", "--lw", "--orange", "--det-w", "--ctx", "--list-w", "--talk-gap",
                    "--link"}
     missing = {t for t in used if t not in _DARK and t not in per_element}
     assert missing == set(), missing

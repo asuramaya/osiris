@@ -10,10 +10,10 @@ _APP = (Path(__file__).parent.parent / "src" / "api" / "app.py").read_text()
 
 
 def test_a_project_or_every_project_is_drawn_by_the_details_view_not_by_the_chat() -> None:
-    paint = _TALK.split("function talkPaint(keepFromBottom) {", 1)[1][:900]
+    paint = _TALK.split("function talkPaint(older) {", 1)[1][:900]
     # replaced: a project (or every project) is drawn by the details view (details.js),
     # whose Work filter is the same list; the chat no longer draws the Work page's list
-    assert "if (TALK.project) { talkEl('talk-latest').hidden = true; return; }" in paint
+    assert "if (TALK.project) { talkLatestShow(); return; }" in paint
     assert "detScope(name === '*' ? 'global' : who ? 'agent' : 'project'" in _TALK
     assert 'data-crew="project" data-id="*"' in _CREW and "<span>Global</span>" in _CREW
 

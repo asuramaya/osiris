@@ -1,0 +1,42 @@
+# ruff: noqa: E501
+"""paste.js, the whole of the pictures in the message box, in the three calls the box makes."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+_STATIC = Path(__file__).parent.parent / "src" / "ui" / "static"
+_NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(_NODE is None, reason="node not available in this environment")
+
+
+def _run(script: str) -> Any:
+    assert _NODE is not None
+    pre = ("global.homeText=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/\"/g,'&quot;');global.URL.createObjectURL=f=>'blob:'+f.name;global.URL.revokeObjectURL=()=>{};"
+           "const sent=[];global.homePost=async(path,body)=>{sent.push([path,body]);return {ok:true,detail:'Delivered.'}};global.FileReader=class{readAsDataURL(f){this.result='data:image/png;base64,'+f.name;setTimeout(()=>this.onload(),0)}};"
+           f"const p=require({json.dumps(str(_STATIC / 'paste.js'))});")
+    done = subprocess.run([_NODE, "-e", f"{pre}(async()=>{{{script}}})().then(r=>process.stdout.write(JSON.stringify(r)))"], capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(done.stdout)
+
+
+@needs_node
+def test_pictures_are_taken_shown_removed_and_sent_with_the_words() -> None:
+    got = _run("""
+      const f=(name,type,size)=>({name,type,size:size||10});
+      p.pasteAdd([f('a.png','image/png'),f('b.html','text/html'),f('c.jpg','image/jpeg')],'j1');
+      const strip=p.pasteStripHtml('j1'), n1=p.pasteCount('j1');
+      const none=p.pasteStripHtml('other');
+      p.pasteAdd([f('big.png','image/png',9*1024*1024)],'j1'); const said=p.pasteStripHtml('j1');
+      const taken=p.pasteTake({clipboardData:{files:[f('d.png','image/png')]},preventDefault(){}},'j1'), notTaken=p.pasteTake({clipboardData:{files:[]}},'j1');
+      const out=await p.pasteSend('j1','look'); const after=p.pasteCount('j1');
+      return {strip,n1,none,said,taken,notTaken,out,after,sent};""")
+    assert got["n1"] == 2 and got["strip"].count("<img") == 2 and "Only png, jpeg, gif and webp" in got["strip"]   # the html file was refused in words
+    assert got["none"] == "" and "A picture is over 8 MB." in got["said"] and 'data-paste-job="j1"' in got["strip"]
+    assert got["taken"] is True and got["notTaken"] is False
+    assert got["out"]["ok"] is True and got["after"] == 0
+    assert got["sent"][0][0] == "/sessions/j1/picture" and got["sent"][0][1]["text"] == "look" and len(got["sent"][0][1]["pictures"]) == 3
