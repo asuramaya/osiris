@@ -121,10 +121,13 @@ async def read_needs(
     joined.sort(key=lambda e: str(e.get("since") or ""), reverse=True)
     duplicates = len(entries) - len(joined)
     # what the operator put off leaves the list and every count; it returns by itself
-    from src.orchestrator import later
+    from src.orchestrator import decide, later
 
     joined, put_off = later.apply(
         joined, await later.read_state(pool) if pool is not None else {}, datetime.now(UTC))
+    for e in joined:                      # the page offers You decide only where it may
+        why = decide.refusal(e)
+        e["decide"] = {"ok": why is None, "why": why}
     sources = Counter(e["source"] for e in joined)
     flags = Counter(str(e["session"]) for e in joined
                     if e.get("session") and not e.get("default_owner"))
