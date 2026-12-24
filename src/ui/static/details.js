@@ -66,6 +66,7 @@ function detChildRows(live, sessions, scope, kind) {
 }
 function detHappenedRows(since, scope) {
   var rows = [];
+  if (scope.kind === 'global') return rows;   // Global says it in one line and a fold (the digest); the rows are for a project
   ((since && since.projects) || []).forEach(function(p) {
     if (scope.kind === 'project' && p.project !== scope.id) return;
     [['commits', 'commit'], ['decisions', 'decision'], ['closed', 'thread closed']].forEach(function(k) {
@@ -198,6 +199,9 @@ function detMailTotal(rows) {
 }
 function detGroupHtml(g, rows, st, now, whole, ctx) {
   var total = rows.length, name = g[1], left = '', body, runs = rows.filter(function(r) { return r.running; }).length;
+  // the folded rows of Needs you (filing suggestions, possible duplicates) are always on show, on every page and in the overview
+  var folded = g[0] === 'needs' ? rows.filter(function(r) { return r.raw && r.raw.folded; }) : [];
+  if (folded.length) rows = rows.filter(function(r) { return !(r.raw && r.raw.folded); });
   // in the overview the number is what runs; alone, it is all that is listed
   var count = g[0] === 'running' && !whole ? runs : total;
   // Work says how many of its items have been quiet for over 30 days
@@ -212,7 +216,7 @@ function detGroupHtml(g, rows, st, now, whole, ctx) {
   }
   // the overview of Running lists what runs (the finished ones are in the group alone), so its number and its "more" agree
   var pool = !whole && g[0] === 'running' && runs ? rows.filter(function(r) { return r.running; }) : rows;
-  var shown = whole ? rows.slice(st.page * st.size, (st.page + 1) * st.size) : pool.slice(0, 3), prev = '';
+  var shown = (whole ? rows.slice(st.page * st.size, (st.page + 1) * st.size) : pool.slice(0, 3)).concat(folded), prev = '';
   body = shown.map(function(r) {
     var sub = '';
     if (whole && g[0] === 'work' && r.pile !== prev) { sub = '<li class="dg-sub" role="presentation">' + homeText((DET_PILES.find(function(p) { return p[0] === r.pile; }) || ['', ''])[1]) + '</li>'; prev = r.pile; }
@@ -220,10 +224,11 @@ function detGroupHtml(g, rows, st, now, whole, ctx) {
     return sub + detRowHtml(r, st, now);
   }).join('');
   var more = whole ? '' : pool.length > 3 ? '<button type="button" class="dg-more" data-det-group="' + g[0] + '">' + (pool.length - 3) + ' more</button>' : '';
-  var pager = whole ? '<div class="dg-pager">' + (st.page > 0 ? '<button type="button" class="dg-more" data-det-page="-1">newer</button>' : '') + ((st.page + 1) * st.size < total ? '<button type="button" class="dg-more" data-det-page="1">older</button>' : '') + '</div>' : '';
-  var head = whole ? '<h3 class="dg-h"><button type="button" class="dg-back" data-det-back aria-label="Back to all groups">←</button><span class="dg-name">' + homeText(name) + '</span>' + oldNote + '<span class="dg-n">' + count + '</span></h3>'
-    : '<h3 class="dg-h"><button type="button" class="dg-name" data-det-group="' + g[0] + '">' + homeText(name) + '</button>' + oldNote + '<span class="dg-n">' + count + '</span></h3>';
-  return '<section class="dg" data-group="' + g[0] + '">' + head + (g[0] === 'running' ? '' : detExtra(g[0], st, now)) + '<ul class="dr-list" role="listbox" aria-label="' + homeText(name) + '">' + body + '</ul>' + more + pager + (g[0] === 'running' ? detExtra(g[0], st, now) : '') + (g[0] === 'lineage' && whole && typeof lineageFoot === 'function' ? lineageFoot(st.data.lineage) : '') + '</section>';
+  var left = Math.max(0, rows.length - (st.page + 1) * st.size);   // what is still to come after this page
+  var pager = whole && (st.page > 0 || left) ? '<div class="dg-pager">' + (st.page > 0 ? '<button type="button" class="dg-more" data-det-page="-1">newer</button>' : '') + (left ? '<button type="button" class="dg-more" data-det-page="1">' + left + ' more</button>' : '') + '</div>' : '';
+  var head = whole ? '<h3 class="dg-h"><button type="button" class="dg-back" data-det-back aria-label="Back to all groups">←</button><span class="dg-name">' + homeText(name) + '</span>' + oldNote + (count ? '<span class="dg-n">' + count + '</span>' : '') + '</h3>'
+    : '<h3 class="dg-h"><button type="button" class="dg-name" data-det-group="' + g[0] + '">' + homeText(name) + '</button>' + oldNote + (count ? '<span class="dg-n">' + count + '</span>' : '') + '</h3>';
+  return '<section class="dg" data-group="' + g[0] + '">' + head + (g[0] === 'running' ? '' : detExtra(g[0], st, now)) + '<ul class="dr-list" role="listbox" aria-label="' + homeText(name) + '">' + body + '</ul>' + more + pager + '' + (g[0] === 'lineage' && whole && typeof lineageFoot === 'function' ? lineageFoot(st.data.lineage) : '') + '</section>';
 }
 // "N put off", with a way to bring them back
 function detPutOffHtml(st) {
@@ -454,7 +459,8 @@ function detPaint(force) {
 function detPageSize(host) {
   var h = host.clientHeight; if (!h) return DET.size;
   // a group alone has a heading, a pager and room for one open row
-  return Math.max(4, Math.min(40, Math.floor((h - 60 - 40 - 220) / 30)));
+  // fill the height there is: the heading, a pager line and the rows of about 31 px
+  return Math.max(5, Math.min(60, Math.floor((h - 96) / 31)));
 }
 // Open a scope: global, a project or an agent. Global opens on what needs you, a project on its work,
 // an agent on what needs you if there is any, else its work.

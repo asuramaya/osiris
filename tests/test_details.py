@@ -57,7 +57,7 @@ def test_the_same_rows_in_every_scope_narrowed_by_project_or_agent() -> None:
         helpers:d.detRowsFor(Object.assign({},D,{filter:'helpers'}),ctx).length, commands:d.detRowsFor(Object.assign({},D,{filter:'commands'}),ctx).length,
         happened:d.detRowsFor(Object.assign({},D,{filter:'happened'}),ctx).map(r=>r.title)}};
       return {global:at({kind:'global'}), project:at({kind:'project',id:'monsterhouse'}), agent:at({kind:'agent',id:'s1',name:'Ra'})};""")
-    assert got["global"]["helpers"] == 1 and got["global"]["commands"] == 1 and len(got["global"]["happened"]) == 4
+    assert got["global"]["helpers"] == 1 and got["global"]["commands"] == 1 and got["global"]["happened"] == []
     assert got["project"]["needs"] == ["5"] and got["project"]["helpers"] == 0 and got["project"]["happened"] == []
     assert got["agent"]["needs"] == ["s1"] and got["agent"]["helpers"] == 1
 
@@ -82,8 +82,8 @@ def test_a_group_alone_has_the_pages_that_fit_the_height_and_the_piles_as_subhea
       const p1=d.detHtml(D,ctx,Date.now()); D.page=1; const p2=d.detHtml(D,ctx,Date.now());
       D.page=0; D.size=12; const all=d.detHtml(D,ctx,Date.now());
       return {p1,p2,all};""")
-    assert got["p1"].count('<li class="dr') == 1 and "older" in got["p1"] and "newer" not in got["p1"]
-    assert "newer" in got["p2"] and "older" not in got["p2"] and "data-det-back" in got["p1"]
+    assert got["p1"].count('<li class="dr') == 1 and "1 more" in got["p1"] and "newer" not in got["p1"]
+    assert "newer" in got["p2"] and " more</button>" not in got["p2"] and "data-det-back" in got["p1"]
     assert "Waiting for someone" in got["all"] and "Old, nobody owns it" in got["all"] and "dg-sub" in got["all"]
     assert "data-det-filter" not in got["all"] and "data-det-find" not in got["all"] and "data-det-sort" not in got["all"]
 
@@ -97,7 +97,7 @@ def test_the_overview_is_groups_with_three_rows_a_number_and_n_more_and_an_empty
       D.data.needs=[]; D.data.work={items:[]}; D.data.mail={items:[]}; D.data.since={projects:[]}; ctx.live={sessions:{}};
       D.scope={kind:'global'}; const none=d.detHtml(D,ctx,Date.now());
       return {page,agent,none};""")
-    order = [got["page"].index(f'data-group="{g}"') for g in ("needs", "work", "mail", "running", "happened")]
+    order = [got["page"].index(f'data-group="{g}"') for g in ("needs", "work", "mail", "running")]
     assert order == sorted(order) and 'data-group="lineage"' not in got["page"]
     assert "1 more" in got["page"] and got["page"].count('data-det-open="n:') == 3   # four need you: three shown, one more
     assert "Lineage" not in got["page"].split("dg-n")[0] and "For you" in got["page"] and "Between agents" in got["page"] and "Automatic" in got["page"]
@@ -213,3 +213,14 @@ def test_work_stands_newest_activity_first_and_its_head_counts_the_quiet_ones() 
     assert work.index("Recent working") < work.index("Middle waiting") < work.index("Quiet yours")   # newest activity first
     assert "1 quiet for over 30 days" in work and '<span class="dg-n">3</span>' in work
     assert "dg-sub" in got["alone"] and got["alone"].index("Quiet yours") < got["alone"].index("Recent working")   # alone, the piles stay: yours first
+
+
+@needs_node
+def test_the_folded_rows_of_needs_you_are_on_every_page_and_the_pager_counts_what_is_left() -> None:
+    got = _run(_DATA + """
+      D.data.needs=D.data.needs.concat([{source:'note',id:'n1',title:'Filing suggestions',project:'osiris',since:'2026-12-01T00:00:00Z',folded:true,acts:[]}]);
+      D.scope={kind:'global'}; D.filter='needs'; D.size=2; D.page=0; const p0=d.detHtml(D,ctx,Date.now()); D.page=1; const p1=d.detHtml(D,ctx,Date.now());
+      D.filter=''; const over=d.detHtml(D,ctx,Date.now());
+      return {p0,p1,over};""")
+    assert "Filing suggestions" in got["p0"] and "Filing suggestions" in got["p1"] and "Filing suggestions" in got["over"]
+    assert "2 more</button>" in got["p0"] and "newer" in got["p1"]       # four need you, folded one apart: two shown, two to come
