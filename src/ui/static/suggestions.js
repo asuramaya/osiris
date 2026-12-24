@@ -12,7 +12,7 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
 }
 const SUG_LATER = [['evening', 'This evening'], ['tomorrow', 'Tomorrow morning'], ['week', 'Next week'], ['change', 'When it changes']];
 // ticked: ids ticked in the open list. said: what the last act answered. laterFor: ids waiting for a time.
-var SUG = { ticked: new Set(), said: null, laterFor: null, busy: false, undo: [], shown: null };
+var SUG = { ticked: new Set(), said: null, laterFor: null, busy: false, undo: [], shown: null, open: new Set() };
 
 function sugFoldedTitle(source, n) {
   return source === 'notes' ? n + (n === 1 ? ' note' : ' notes') + ' to file' : n + ' possible ' + (n === 1 ? 'duplicate' : 'duplicates');
@@ -42,15 +42,38 @@ function sugNoteHtml(c) {
     '<button type="button" class="home-act" data-sug-one="later:' + homeText(c.id) + '"' + (later ? ' aria-expanded="true"' : '') + '>Later</button></div></li>';
 }
 function sugSide(x) {
-  return '<div class="sug-card"><span class="sug-kind">' + homeText(x.kind) + '</span><span class="sug-name">' + homeText(x.label) + '</span></div>';
+  var lines = x.lines || [x.label];
+  return '<div class="sug-card"><span class="sug-kind">' + homeText(x.kind) + '</span><span class="sug-name">' + homeText(lines[0] || x.label) + '</span>' +
+    lines.slice(1).map(function(l) { return '<span class="sug-line">' + homeText(l) + '</span>'; }).join('') + '</div>';
 }
 function sugDupHtml(c) {
   var can = !c.person, host = c.a && c.b;
-  return '<li class="sug-row sug-dup"><div class="sug-main"><div class="sug-pair">' + (host ? sugSide(c.a) + '<span class="sug-vs" aria-hidden="true">and</span>' + sugSide(c.b) : '') + '</div>' +
+  return '<li class="sug-row sug-dup">' + sugCheck(c.id) + '<div class="sug-main"><div class="sug-pair">' + (host ? sugSide(c.a) + '<span class="sug-vs" aria-hidden="true">and</span>' + sugSide(c.b) : '') + '</div>' +
+    (c.differs ? '<p class="home-quiet">' + homeText(c.differs) + '</p>' : '') +
     '<p class="home-quiet">' + homeText(c.plain || '') + '</p>' +
+    (c.check ? '<p class="sug-check"><strong>To check:</strong> ' + homeText(c.check) + '</p>' : '') +
     (c.person ? '<p class="home-quiet">These are people. A person is never merged from here.</p>' : '') + '</div>' +
     '<div class="sug-acts"><button type="button" class="home-act" data-sug-same="' + homeText(c.candidate) + '">Not the same</button>' +
     (can ? ' <button type="button" class="home-act" data-sug-merge="' + homeText(c.a.id) + ':' + homeText(c.b.id) + ':' + homeText(c.candidate) + '">Compare and merge</button>' : '') + '</div></li>';
+}
+// What each group is called on its line; the count comes first.
+const SUG_GROUPS = { view: function(n) { return n + (n === 1 ? ' looks' : ' look') + ' like another view of the same session'; },
+  check: function(n) { return n + ' where several agents work: check by hand'; },
+  probably: function(n) { return n + (n === 1 ? ' is' : ' are') + ' probably that one'; } };
+function sugGroups(kids) {
+  var order = ['view', 'check', 'probably'], out = [];
+  order.forEach(function(k) { var m = kids.filter(function(c) { return c.group === k; }); if (m.length) out.push({ key: k, kids: m }); });
+  var rest = kids.filter(function(c) { return !SUG_GROUPS[c.group]; });
+  return { groups: out, rest: rest };
+}
+function sugGroupHtml(g) {
+  var open = SUG.open.has(g.key), ids = g.kids.map(function(c) { return c.id; });
+  var n = ids.filter(function(i) { return SUG.ticked.has(i); }).length;
+  var head = '<button type="button" class="sug-gh" data-sug-group="' + g.key + '" aria-expanded="' + open + '"><span aria-hidden="true">' + (open ? '\u25BE' : '\u25B8') + '</span> ' + homeText(SUG_GROUPS[g.key](g.kids.length)) + '</button>';
+  if (!open) return '<section class="sug-group">' + head + '</section>';
+  var bar = '<div class="sug-bar" role="group" aria-label="For the ones ticked in this group"><label><input type="checkbox" data-sug-allgroup="' + g.key + '"' + (n === ids.length ? ' checked' : '') + '> Select all ' + ids.length + '</label> ' +
+    '<button type="button" class="home-act" data-sug-samebulk="' + g.key + '"' + (n ? '' : ' disabled') + '>Not the same</button> <span class="home-quiet">' + (n ? n + ' ticked' : 'Tick the ones that are not the same') + '</span></div>';
+  return '<section class="sug-group">' + head + bar + '<ul class="sug-list">' + g.kids.map(sugDupHtml).join('') + '</ul></section>';
 }
 function sugBarHtml(kids) {
   var n = SUG.ticked.size;
@@ -77,7 +100,9 @@ function sugLowerHtml(r) {
   var head = '<h3 class="det-h">' + homeText(raw.title) + '</h3>' +
     '<p class="home-quiet">' + (notes ? 'These notes belong to no project yet; this is where they seem to belong. Yes files it, No leaves it out, Later asks again.' :
       'These records may be the same one. Nothing is merged from this list.') + '</p>';
-  var list = '<ul class="sug-list">' + kids.map(notes ? sugNoteHtml : sugDupHtml).join('') + '</ul>';
+  var list;
+  if (notes) list = '<ul class="sug-list">' + kids.map(sugNoteHtml).join('') + '</ul>';
+  else { var g = sugGroups(kids); list = g.groups.map(sugGroupHtml).join('') + (g.rest.length ? (g.groups.length ? '<h4 class="det-h">The others</h4>' : '') + '<ul class="sug-list">' + g.rest.map(sugDupHtml).join('') + '</ul>' : ''); }
   return head + (notes ? sugBarHtml(kids) : '') + sugLaterHtml() + list + sugSaidHtml() +
     '<div id="det-merge">' + (typeof mergeHtmlFor === 'function' ? mergeHtmlFor('det-merge') : '') + '</div>';
 }
@@ -129,8 +154,18 @@ async function sugNotSame(candidate) {
   SUG.said = { ok: !!ok, text: ok ? 'Marked as not the same.' : ((out && out.detail) || 'That could not be done.') };
   sugRefresh();
 }
+async function sugNotSameMany(kids) {
+  if (!kids.length || SUG.busy) return; SUG.busy = true; var done = 0;
+  for (var i = 0; i < kids.length; i++) {
+    var out = await homePost('/merge-candidates/' + encodeURIComponent(kids[i].candidate) + '/resolve', { decision: 'rejected' });
+    if (out && out.resolved === 'rejected') { done++; SUG.ticked.delete(kids[i].id); }
+  }
+  SUG.busy = false; SUG.undo = [];
+  SUG.said = { ok: done === kids.length, text: done === kids.length ? 'Marked ' + done + ' as not the same.' : 'Marked ' + done + ' of ' + kids.length + '; the rest could not be.' };
+  sugRefresh();
+}
 function sugClick(e) {
-  var t = e.target && e.target.closest ? e.target.closest('[data-sug-one],[data-sug-bulk],[data-sug-when],[data-sug-undo],[data-sug-same],[data-sug-merge],[data-sug-tick],[data-sug-all]') : null;
+  var t = e.target && e.target.closest ? e.target.closest('[data-sug-one],[data-sug-bulk],[data-sug-when],[data-sug-undo],[data-sug-same],[data-sug-merge],[data-sug-tick],[data-sug-all],[data-sug-group],[data-sug-allgroup],[data-sug-samebulk]') : null;
   if (!t) return;
   var d = t.dataset;
   if (d.sugTick != null) { if (t.checked) SUG.ticked.add(d.sugTick); else SUG.ticked.delete(d.sugTick); if (typeof detPaint === 'function') detPaint(true); return; }
@@ -138,7 +173,17 @@ function sugClick(e) {
     var cur = typeof detCurrent === 'function' ? detCurrent() : null, kids = cur && cur.raw && cur.raw.children || [];
     SUG.ticked = t.checked ? new Set(kids.map(function(k) { return k.id; })) : new Set(); if (typeof detPaint === 'function') detPaint(true); return;
   }
+  if (d.sugAllgroup != null) {
+    var cur2 = typeof detCurrent === 'function' ? detCurrent() : null, kids2 = ((cur2 && cur2.raw && cur2.raw.children) || []).filter(function(k) { return k.group === d.sugAllgroup; });
+    kids2.forEach(function(k) { if (t.checked) SUG.ticked.add(k.id); else SUG.ticked.delete(k.id); }); if (typeof detPaint === 'function') detPaint(true); return;
+  }
   e.preventDefault();
+  if (d.sugGroup) { if (SUG.open.has(d.sugGroup)) SUG.open.delete(d.sugGroup); else SUG.open.add(d.sugGroup); if (typeof detPaint === 'function') detPaint(true); return; }
+  if (d.sugSamebulk) {
+    var cur3 = typeof detCurrent === 'function' ? detCurrent() : null;
+    var inGroup = ((cur3 && cur3.raw && cur3.raw.children) || []).filter(function(k) { return k.group === d.sugSamebulk && SUG.ticked.has(k.id); });
+    sugNotSameMany(inGroup); return;
+  }
   if (d.sugOne) {
     var p = d.sugOne.indexOf(':'), act = d.sugOne.slice(0, p), id = d.sugOne.slice(p + 1);
     if (act === 'later') { SUG.laterFor = [id]; if (typeof detPaint === 'function') detPaint(true); } else sugJudge(act, [id]);
@@ -155,4 +200,4 @@ function sugClick(e) {
   }
 }
 if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', sugClick);
-if (typeof module !== 'undefined' && module.exports) module.exports = { SUG, SUG_LATER, sugFoldedTitle, sugScoped, sugNoteHtml, sugDupHtml, sugBarHtml, sugLowerHtml, sugSaidHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { SUG, SUG_LATER, SUG_GROUPS, sugGroups, sugGroupHtml, sugFoldedTitle, sugScoped, sugNoteHtml, sugDupHtml, sugBarHtml, sugLowerHtml, sugSaidHtml };

@@ -4,6 +4,7 @@ The page only draws these kinds; it never judges them. A reader of any harness's
 has to produce items ({who, text, tool, at}) and this gives each a kind:
 
   operator   what the operator wrote (never folded)
+  condensed  the agent's memory was condensed here (what it held before and after; never folded)
   peer       what another agent sent through the console, under its own name (never folded)
   answer     the last words of a turn, after its last step (never folded)
   note       what an agent wrote while it worked, before its answer
@@ -20,7 +21,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-KINDS = ("operator", "peer", "answer", "note", "step", "automatic", "question", "failure")
+KINDS = ("operator", "peer", "condensed", "answer", "note", "step", "automatic", "question",
+         "failure")
 # a call that puts a question to the operator and waits for the answer
 QUESTION_CALLS = {"AskUserQuestion", "ExitPlanMode"}
 # calls that write a file: the one thing a stretch may truthfully say "changed"
@@ -75,6 +77,8 @@ def classify(items: list[dict[str, Any]], continues: str | None = None) -> None:
             close(None)
             turn = []
             item["kind"] = "operator"
+        elif who == "condense":
+            item["kind"] = "condensed"
         elif who == "peer":
             close(None)
             turn = []
@@ -87,6 +91,6 @@ def classify(items: list[dict[str, Any]], continues: str | None = None) -> None:
             item["kind"] = "question" if tool.get("raw") in QUESTION_CALLS else "step"
         else:
             item["kind"] = "text"
-        if item["kind"] not in ("operator", "peer"):
+        if item["kind"] not in ("operator", "peer", "condensed"):
             turn.append(item)
     close(continues)
