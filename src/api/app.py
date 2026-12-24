@@ -2995,6 +2995,34 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             since = since.replace(tzinfo=UTC)
         return await since_looked(p, since)
 
+    @app.post("/needs/later", response_model=None)
+    async def needs_later_route(
+        request: Request, body: NeedsLaterBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Put items on the Needs you list off until a time or until they change. Only this
+        console on this machine, by the operator's own click (orchestrator/later.py)."""
+        from src.orchestrator import later
+        from src.orchestrator.needs import read_needs
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        live = (await read_needs(p))["items"]
+        wanted = {f"{i.source}:{i.id}" for i in body.items}
+        picked = [e for e in live if wanted & set(later.keys_of(e))]
+        missing = sorted(wanted - {k for e in picked for k in later.keys_of(e)})
+        got = await later.put_off(p, picked, kind=body.when, tz_name=body.tz, day=body.date)
+        got["failed"] += [{"id": k, "why": "That is not on the list any more."} for k in missing]
+        return got
+
+    @app.post("/needs/later/undo", response_model=None)
+    async def needs_back_route(
+        request: Request, body: NeedsBackBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Bring items that were put off back to the list at once. Only this console."""
+        from src.orchestrator import later
+
+        return _home_guard(request) or await later.bring_back(p, body.keys)
+
     @app.post("/work/act", response_model=None)
     async def work_act_route(
         request: Request, body: WorkActBody, p: asyncpg.Pool = Depends(get_pool),
@@ -3705,6 +3733,22 @@ class WorkActBody(BaseModel):
     act: str
     to: str | None = None
     text: str | None = None
+
+
+class NeedsLaterItem(BaseModel):
+    source: str
+    id: str
+
+
+class NeedsLaterBody(BaseModel):
+    items: list[NeedsLaterItem]
+    when: str
+    tz: str
+    date: str | None = None
+
+
+class NeedsBackBody(BaseModel):
+    keys: list[str]
 
 
 class HomeAnswerBody(BaseModel):
