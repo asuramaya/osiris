@@ -133,9 +133,27 @@ class EndStreamsOnShutdown:
                 app_task.cancel()
 
 
+def activated_fd() -> int | None:
+    """The listening socket systemd hands over (socket activation), or None when this process was
+    started by hand. systemd sets LISTEN_PID to the process it means and LISTEN_FDS to how many
+    sockets there are; the first is always file descriptor 3."""
+    import os
+
+    if os.environ.get("LISTEN_PID") == str(os.getpid()) and os.environ.get("LISTEN_FDS") == "1":
+        return 3
+    return None
+
+
 def _make_server(app: Any, *, host: str, port: int, log_level: str, graceful_s: int) -> Any:
     import uvicorn
 
+    # Under a systemd .socket unit the socket outlives this process: a restart leaves it listening,
+    # so a client that connects while the server is down waits in the queue and is answered when it
+    # is back, instead of being refused. A client refused once (Claude Code) gives the server up.
+    fd = activated_fd()
+    if fd is not None:
+        return uvicorn.Server(uvicorn.Config(
+            app, fd=fd, log_level=log_level.lower(), timeout_graceful_shutdown=graceful_s))
     return uvicorn.Server(uvicorn.Config(
         app, host=host, port=port, log_level=log_level.lower(),
         timeout_graceful_shutdown=graceful_s))
