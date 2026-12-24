@@ -242,16 +242,20 @@ function talkHeadHtml(a, line, now, ui) {
     var can = a.can || [], runs = can.indexOf('send') >= 0, ended = can.indexOf('resume') >= 0, item = function(what, words, cls) {
       return '<button type="button" class="det-menu-item' + (cls || '') + '" role="menuitem" data-crew="ask" data-act="' + what + '" data-id="' + id + '">' + words + '</button>';
     };
-    menu = '<details class="det-more"><summary class="home-act" aria-label="More">More</summary><div class="det-menu" role="menu">' +
+    // on a phone the project, the generation and the model live in this menu, so the header is one row
+    var phone = (a.project ? '<button type="button" class="det-menu-item det-phone" role="menuitem" data-crew="project" data-id="' + homeText(a.project) + '">Project: ' + homeText(a.project) + '</button>' : '') +
+      (line && line.generation && line.generation.number && typeof lineageNumber === 'function' ? '<div class="det-menu-note det-phone">' + homeText(lineageNumber(line.generation)) + '</div>' : '') +
+      (line && line.model ? '<div class="det-menu-note det-phone">Model: ' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</div>' : '');
+    menu = '<details class="det-more"><summary class="home-act" aria-label="More">More</summary><div class="det-menu" role="menu">' + phone +
       (a.object ? '<button type="button" class="det-menu-item" role="menuitem" data-talk="map">On the map</button>' : '') +
       (/^https:\/\/claude\.ai\//.test(a.url || '') ? '<a class="det-menu-item" role="menuitem" href="' + homeText(a.url) + '" target="_blank" rel="noopener">Open on the web</a>' : '') +
       (runs ? item('restart', 'Restart') + item('stop', 'Stop', ' danger') : ended ? item('remove', 'Remove', ' danger') : '') + '</div></details>';
   }
   var asking = !wide && ui && ui.acting && ui.acting.job === a.id ? crewActsHtml(a, ui) : '';
-  return '<button type="button" class="home-act talk-all" data-talk="list">All agents</button><h2 class="det-name">' + (a.state ? '<span class="home-dot ' + a.state + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name) + '</h2>' +
+  return '<button type="button" class="home-act talk-all" data-talk="list" aria-label="All agents"><span class="talk-all-long">All agents</span><span class="talk-all-short" aria-hidden="true">←</span></button><h2 class="det-name">' + (a.state ? '<span class="home-dot ' + a.state + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name) + '</h2>' +
     '<span class="talk-when det-role">' + (a.project && !wide ? '<button type="button" class="crew-link" data-crew="project" data-id="' + homeText(a.project) + '" title="Open the project">' + homeText(a.project) + '</button>' : '') + '</span><span class="talk-space"></span>' +
-    (line && line.generation && line.generation.number && !wide && typeof lineageNumber === 'function' ? '<span class="det-model" title="' + homeText(lineageNumber(line.generation)) + '">Generation ' + line.generation.number + '</span>' : '') +
-    (line && line.model && !wide ? '<span class="det-model">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + (line.context != null ? ', <span class="det-pct ' + (line.context >= 70 ? 'red' : line.context >= 50 ? 'amber' : 'green') + '" title="How much of its memory this conversation fills">' + line.context + '%</span>' : '') + '</span>' : '') +
+    (line && line.generation && line.generation.number && !wide && typeof lineageNumber === 'function' ? '<span class="det-model det-gen" title="' + homeText(lineageNumber(line.generation)) + '">Generation ' + line.generation.number + '</span>' : '') +
+    (line && line.model && !wide ? '<span class="det-model"><span class="det-modelname">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</span>' + (line.context != null ? '<span class="det-modelname">, </span><span class="det-pct ' + (line.context >= 70 ? 'red' : line.context >= 50 ? 'amber' : 'green') + '" title="How much of its memory this conversation fills">' + line.context + '%</span>' : '') + '</span>' : '') +
     (wide ? '' : '<button type="button" class="home-act" data-det-toggle aria-pressed="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side">Details</button>') + menu + asking;
 }
 function talkBoxHtml(a, talk) {
@@ -487,7 +491,7 @@ function talkListen(job, after, turn) {
     if (turn !== TALK.turn) return;
     var it; try { it = JSON.parse(ev.data); } catch (e) { return; }
     if (it.who === 'you') TALK.pending = null;
-    TALK.items = talkMerge(TALK.items, [it]);
+    TALK.items = talkMerge(TALK.items, [it]); talkAnnounce(it, turn);
     cancelAnimationFrame(TALK.frame); TALK.frame = requestAnimationFrame(function() { talkPaint(); });
   };
   var helper = talkHelper('&');
@@ -503,6 +507,20 @@ function talkListen(job, after, turn) {
       TALK.said = { ok: false, detail: 'New words no longer arrive here. Open the conversation again to carry on.' }; talkPaintBox();
     }
   });
+}
+// What a screen reader hears for something new: one short polite line, never the text itself. A line that may still turn out
+// to be a note (a step follows it) is said only once it has settled.
+function talkAnnounce(it, turn) {
+  if (!it || !it.id || (it.kind !== 'answer' && it.kind !== 'question' && it.kind !== 'failure' && it.kind !== 'peer')) return;
+  setTimeout(function() {
+    if (turn !== TALK.turn || document.hidden) return;
+    var now = TALK.items.find(function(i) { return i.id === it.id; }); if (!now || TALK.said_ids && TALK.said_ids[it.id]) return;
+    var kind = now.kind, name = (TALK.about && TALK.about.name) || 'The agent';
+    var say = kind === 'answer' ? name + ' answered.' : kind === 'question' ? name + ' has a question for you.' : kind === 'failure' ? name + ' stopped.' : kind === 'peer' ? (now.from || 'An agent') + ' sent a message.' : '';
+    if (!say) return;
+    (TALK.said_ids = TALK.said_ids || {})[it.id] = 1;
+    var live = talkEl('talk-live'); if (live) { live.textContent = ''; setTimeout(function() { live.textContent = say; }, 50); }
+  }, 3000);
 }
 // A place inside the open conversation: read back as far as it takes, open every fold around it, bring it into view.
 async function talkGoTo(id) {
@@ -601,7 +619,7 @@ async function renderConversations() {
 }
 async function talkRender(turn) {
   $('result').innerHTML = '<div class="talk crew"><nav id="talk-list" class="talk-list" aria-label="Projects and agents"></nav><div class="talk-resize" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the agent list" aria-valuemin="64" aria-valuemax="480" aria-valuenow="290" title="Drag, or press Left and Right"></div><section class="talk-main"><div id="talk-head" class="talk-head"></div>' +
-    '<div class="det-tabs" role="tablist" aria-label="Chat or details"><button type="button" role="tab" data-det-tab="chat">Chat</button><button type="button" role="tab" data-det-tab="details">Details</button></div><div class="talk-split"><div class="talk-chat"><div id="talk-ctx" class="det-ctx" role="progressbar" aria-label="How much of its memory this conversation fills" aria-valuemin="0" aria-valuemax="100" hidden></div><div id="talk-body" class="talk-body" tabindex="0" aria-label="Conversation"></div><button type="button" id="talk-latest" class="home-act talk-latest" data-talk="latest" hidden>Newest ↓</button><div id="talk-box" class="talk-box"></div></div>' +
+    '<div class="det-tabs" role="tablist" aria-label="Chat or details"><button type="button" role="tab" data-det-tab="chat">Chat</button><button type="button" role="tab" data-det-tab="details">Details</button></div><div class="talk-split"><div class="talk-chat"><p id="talk-live" class="det-sr" role="status" aria-live="polite" aria-atomic="true"></p><div id="talk-ctx" class="det-ctx" role="progressbar" aria-label="How much of its memory this conversation fills" aria-valuemin="0" aria-valuemax="100" hidden></div><div id="talk-body" class="talk-body" tabindex="0" aria-label="Conversation"></div><button type="button" id="talk-latest" class="home-act talk-latest" data-talk="latest" hidden>Newest ↓</button><div id="talk-box" class="talk-box"></div></div>' +
     '<aside id="det-side" class="det-side" aria-label="Details"><div id="det-grip" class="det-grip" role="separator" aria-orientation="vertical" aria-label="Resize the details" tabindex="0"></div><div id="det-host" class="det-hostbox"></div></aside></div></section></div>';
   delete $('result').dataset.home; TALK.listed = null; TALK.headed = null;
   var body = talkEl('talk-body');

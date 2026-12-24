@@ -66,3 +66,15 @@ def test_a_place_in_a_conversation_has_an_address_and_every_kind_of_line_can_be_
     for part in ("at: q.get('at')", "q.set('at', here.at)", "async function talkGoTo(", "TALK.want = a.at", "querySelectorAll('[data-item]')", "up.open = true"):
         assert part in talk, part
     assert talk.count('data-item="') >= 5     # says, steps, notes, automatic messages
+
+
+def test_the_phone_header_is_one_row_and_a_new_answer_is_one_polite_line_for_a_screen_reader() -> None:
+    talk = (_STATIC / "conversation.js").read_text()
+    css = (_STATIC / "osiris.css").read_text()
+    for part in ("talk-all-short", "det-phone", "Project: ", "det-modelname", "aria-live=\"polite\" aria-atomic=\"true\"", "function talkAnnounce(", " answered.", "has a question for you."):
+        assert part in talk, part
+    block = css.split("An agent's header on a phone is one row", 1)[1]
+    assert ".talk-head .det-gen" in block and ".talk-head .det-role" in block and "flex-wrap: nowrap" in block
+    assert ".talk-body:focus-visible { outline: 2px solid" in css
+    # the announcement carries no part of the text
+    assert "now.text" not in talk.split("function talkAnnounce(", 1)[1].split("async function talkGoTo", 1)[0]
