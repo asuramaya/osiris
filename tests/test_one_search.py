@@ -1,0 +1,79 @@
+# ruff: noqa: E501
+"""The one search (src/ui/static/search.js): how names and words match, and how the groups are put
+together. The page itself (keys, opening each hit, the phone screen) is tried in test_navigation_ui.py."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+_STATIC = Path(__file__).resolve().parents[1] / "src" / "ui" / "static"
+_NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(_NODE is None, reason="node not available in this environment")
+
+
+def _js(expression: str) -> Any:
+    assert _NODE is not None
+    script = (f"const s=require({json.dumps(str(_STATIC / 'search.js'))});"
+              f"process.stdout.write(JSON.stringify({expression}))")
+    done = subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(done.stdout)
+
+
+@needs_node
+def test_an_agent_is_found_by_a_few_letters_and_a_plain_piece_ranks_first() -> None:
+    assert _js("s.searchName('Nebbercracker', 'neb')") == 0
+    assert _js("s.searchName('Nebbercracker', 'crack')") == 1
+    assert _js("s.searchName('Nebbercracker', 'nbc')") == 2
+    assert _js("s.searchName('Nebbercracker', 'z')") == -1
+    assert _js("s.searchName('Ada', 'x a')") == -1        # a stray letter never matches by luck
+    assert _js("s.searchName('Ada', '')") == -1
+
+
+@needs_node
+def test_every_word_of_the_query_has_to_be_there() -> None:
+    assert _js("s.searchHas('Backups at night, when idle', s.searchWords('backups NIGHT'))") is True
+    assert _js("s.searchHas('Backups at night', s.searchWords('backups morning'))") is False
+    assert _js("s.searchHas('anything', s.searchWords('   '))") is False
+
+
+@needs_node
+def test_a_hit_inside_a_line_shows_the_place_it_matched() -> None:
+    long_line = "x" * 80 + " the zebra fence " + "y" * 80
+    snip = _js(f"s.searchSnippet({json.dumps(long_line)}, ['zebra'], 60)")
+    assert "zebra" in snip and snip.startswith("…") and snip.endswith("…") and len(snip) < 70
+
+
+@needs_node
+def test_mail_is_narrowed_to_the_open_scope() -> None:
+    rows = [{"id": 1, "project": "a", "people": ["Ada"]}, {"id": 2, "project": "b", "people": ["Bo"]}]
+    r = json.dumps(rows)
+    assert len(_js(f"s.searchMailInScope({r}, {{kind: 'global'}})")) == 2
+    assert [m["id"] for m in _js(f"s.searchMailInScope({r}, {{kind: 'project', id: 'b'}})")] == [2]
+    assert [m["id"] for m in _js(f"s.searchMailInScope({r}, {{kind: 'agent', id: 'j', name: 'ada'}})")] == [1]
+
+
+@needs_node
+def test_the_server_group_leaves_out_mail_already_shown_and_orders_threads_open_first() -> None:
+    found = {"threads": [{"id": "t1", "title": "Old", "state": "closed", "project": "p"},
+                         {"id": "t2", "title": "Live", "state": "open", "project": "p"}],
+             "decisions": [{"id": "d1", "title": "Keep logs", "project": "p"}],
+             "messages": [{"id": 1, "text": "shown above", "people": []}, {"id": 2, "text": "new here", "people": []}]}
+    got = _js(f"s.searchEverything({json.dumps(found)}, [{{mailId: 1}}]).map(i => [i.cat, i.label, i.hint])")
+    assert [g[1] for g in got] == ["Live", "Old", "Keep logs", "new here"]
+    assert {g[0] for g in got} == {"Everything"}
+    assert got[0][2].startswith("Open thread") and got[1][2].startswith("Closed thread") and got[2][2].startswith("Decision")
+
+
+def test_the_search_opens_no_stream_and_the_old_boxes_are_gone_from_the_source() -> None:
+    assert "EventSource" not in (_STATIC / "search.js").read_text()
+    assert 'id="mail-find"' not in (_STATIC / "mail.js").read_text() and "Find in messages" not in (_STATIC / "mail.js").read_text()
+    assert "Find a setting" not in (_STATIC / "settings.js").read_text()
+    for name in ("agentlist.js", "crew.js", "details.js"):
+        assert "Find an agent" not in (_STATIC / name).read_text(), name
+    page = (_STATIC / "index.html").read_text()
+    assert page.count('<script src="/ui/search.js">') == 1 and "Search agents, work, mail, settings, commands" in page
