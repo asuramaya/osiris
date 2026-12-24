@@ -147,10 +147,12 @@ import math
 import os
 import re
 import struct
+import sys
 import time
 import uuid
+from array import array
 from collections import defaultdict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -280,12 +282,24 @@ _ARRAY_ORDER: tuple[tuple[str, str], ...] = (
 )
 
 
+def _pack_column(code: str, col: Sequence[Any]) -> bytes:
+    """One column as little-endian bytes, straight from its numbers (`struct.pack(*col)` would
+    first build a tuple of every value). A value the type cannot hold is an error, as before."""
+    try:
+        packed = array(code, col)
+    except OverflowError as exc:
+        raise struct.error(str(exc)) from exc
+    if sys.byteorder == "big":
+        packed.byteswap()
+    return packed.tobytes()
+
+
 def encode_snapshot(
     *,
     object_ids: list[str], x: list[float], y: list[float],
-    type_code: list[int], project_code: list[int], weight: list[float],
-    status_flag: list[int], edge_src: list[int], edge_dst: list[int],
-    edge_type_code: list[int], edge_weight: list[float], types: list[str],
+    type_code: Sequence[int], project_code: Sequence[int], weight: Sequence[float],
+    status_flag: Sequence[int], edge_src: Sequence[int], edge_dst: Sequence[int],
+    edge_type_code: Sequence[int], edge_weight: Sequence[float], types: list[str],
     projects: list[str], edge_types: list[str], link_type_class: list[str],
     labels: list[str], created_at: list[float],
     watermark: int = 0,
@@ -301,7 +315,7 @@ def encode_snapshot(
     needs a live pool, so this half is fully unit-testable on its own."""
     count = len(object_ids)
     edge_count = len(edge_src)
-    arrays: dict[str, list[Any]] = {
+    arrays: dict[str, Sequence[Any]] = {
         "x": x, "y": y, "type_code": type_code, "project_code": project_code,
         "weight": weight, "status_flag": status_flag, "created_at": created_at,
         "edge_src": edge_src, "edge_dst": edge_dst, "edge_type_code": edge_type_code,
@@ -331,7 +345,7 @@ def encode_snapshot(
     offsets: dict[str, dict[str, int | str]] = {}
     for name, code in _ARRAY_ORDER:
         col = arrays[name]
-        packed = struct.pack(f"<{len(col)}{code}", *col)
+        packed = _pack_column(code, col)
         offsets[name] = {"offset": len(body), "length": len(col), "dtype": code}
         body.extend(packed)
 
@@ -704,110 +718,179 @@ async def fetch_snapshot(pool: asyncpg.Pool) -> bytes:
     main query (its row is simply included) rather than falling into the gap between
     "already in the snapshot" and "cursor starts after it." The one-sided risk this
     ordering accepts is a rare harmless replay (the client re-applies a delta whose
-    effect the snapshot already carried), never a silent drop."""
+    effect the snapshot already carried), never a silent drop.
+
+    MEMORY: this runs every few minutes inside a console held to a fixed memory limit, over
+    tens of thousands of objects and hundreds of thousands of links. Nothing here holds the
+    database's rows: each is read through a cursor in small batches and folded straight into
+    compact columns (numbers in arrays, one string per label), and links are numbered by the
+    database (an object's place in the list) so no id is ever held per link. Peak memory is a
+    fraction of what holding every row cost, and it is the same snapshot."""
     watermark, _ = await safe_outbox_ceiling(pool)
-    rows = await pool.fetch(_OBJECT_ROWS_SQL + "ORDER BY o.created_at ASC, o.id ASC")
-    project_names = await _project_names(pool, [r["id"] for r in rows])
-    weight_rows = await pool.fetch(
-        "SELECT node, count(*) AS n FROM ("
-        "  SELECT from_id AS node FROM links "
-        "    WHERE valid_until IS NULL OR valid_until > now() "
-        "  UNION ALL "
-        "  SELECT to_id AS node FROM links "
-        "    WHERE valid_until IS NULL OR valid_until > now()"
-        ") x GROUP BY node")
-    weight_by_id: dict[uuid.UUID, int] = {r["node"]: int(r["n"]) for r in weight_rows}
-    agent_fallback_by_id = await _agent_identity_labels(pool, rows)
-    edge_rows = await pool.fetch(
-        _EDGES_CTE + "SELECT from_id, to_id, type FROM edges "
-        "WHERE from_id = ANY($1::uuid[]) AND to_id = ANY($1::uuid[])",
-        list({r["id"] for r in rows})) if rows else []
+    ids: list[uuid.UUID] = []
+    xs: list[float] = []
+    ys: list[float] = []
+    type_codes: array[int] = array("i")
+    type_index: dict[str, int] = {}
+    statuses: array[int] = array("b")
+    labels: list[str] = []
+    created_ats: list[float] = []
+    agents: list[dict[str, Any]] = []   # only Agents need a second look for their label
+    async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read",
+                                                        readonly=True):
+        async for r in conn.cursor(
+                _OBJECT_ROWS_SQL + "ORDER BY o.created_at ASC, o.id ASC", prefetch=2000):
+            oid, kind = r["id"], r["type"]
+            ids.append(oid)
+            xs.append(float(r["x"] or 0.0))
+            ys.append(float(r["y"] or 0.0))
+            type_codes.append(type_index.setdefault(kind, len(type_index)))
+            statuses.append(STATUS_CONTESTED if r["contested"] else 0)
+            created_ats.append(r["created_at"].timestamp() if r["created_at"] else 0.0)
+            if kind == "Agent":
+                agents.append({"i": len(ids) - 1, "id": oid, "type": kind,
+                               "canonical": r["canonical"], "handle": r["handle"],
+                               "name": r["name"], "title": r["title"]})
+                labels.append("")
+            else:
+                labels.append(_short_label(kind, r["canonical"], r["handle"], r["name"],
+                                           r["title"], agent_fallback=None))
+        project_names = await _project_names(pool, ids)
+        weights = [0.0] * len(ids)
+        async for r in conn.cursor(
+                "SELECT m.ord, count(*) AS n FROM ("
+                "  SELECT from_id AS node FROM links "
+                "    WHERE valid_until IS NULL OR valid_until > now() "
+                "  UNION ALL "
+                "  SELECT to_id AS node FROM links "
+                "    WHERE valid_until IS NULL OR valid_until > now()"
+                ") x JOIN unnest($1::uuid[]) WITH ORDINALITY m(id, ord) ON m.id = x.node "
+                "GROUP BY m.ord", ids, prefetch=5000):
+            weights[r["ord"] - 1] = float(r["n"])
+        agent_fallback = await _agent_identity_labels(pool, agents)
+        for a in agents:
+            labels[a["i"]] = _short_label(
+                a["type"], a["canonical"], a["handle"], a["name"], a["title"],
+                agent_fallback=agent_fallback.get(a["id"]))
+        edge_src: array[int] = array("i")
+        edge_dst: array[int] = array("i")
+        edge_type_codes: array[int] = array("i")
+        edge_type_index: dict[str, int] = {}
+        if ids:
+            async for r in conn.cursor(
+                    _EDGES_CTE + ", m AS (SELECT id, ord FROM unnest($1::uuid[]) "
+                    "WITH ORDINALITY t(id, ord)) "
+                    "SELECT a.ord AS f, b.ord AS t, e.type FROM edges e "
+                    "JOIN m a ON a.id = e.from_id JOIN m b ON b.id = e.to_id "
+                    "ORDER BY a.ord, b.ord, e.type",
+                    ids, prefetch=10000):
+                edge_src.append(r["f"] - 1)
+                edge_dst.append(r["t"] - 1)
+                edge_type_codes.append(
+                    edge_type_index.setdefault(r["type"], len(edge_type_index)))
     # Seconds of calculation over every object and link: in a thread, because the same loop
     # answers every click in the console, and it is rebuilt every few minutes.
     return await asyncio.to_thread(
-        _assemble_snapshot, watermark, rows, project_names, weight_by_id, agent_fallback_by_id,
-        edge_rows)
+        _assemble_snapshot, watermark, ids, xs, ys, type_codes, type_index, statuses, labels,
+        created_ats, weights, project_names, edge_src, edge_dst, edge_type_codes,
+        edge_type_index)
+
+
+_EDGE_PIECE = 50_000
+
+
+def _communities_by_place(
+    project_of: list[uuid.UUID | None], edge_src: array[int], edge_dst: array[int],
+    edge_types: list[str],
+) -> dict[int, tuple[uuid.UUID, int]]:
+    """`graph_physics._detect_communities` over places in the list rather than ids: the same
+    Leiden run per project over its own internal, non-structural links, in the same order, so the
+    same partition; one pass over the links instead of one per project."""
+    import random
+
+    import igraph as ig
+
+    from src.ontology.link_classes import STRUCTURAL_LINK_TYPES
+    from src.orchestrator.graph_physics import _COMMUNITY_MIN_MEMBERS, _COMMUNITY_MIN_SIZE
+
+    by_project: dict[uuid.UUID, list[int]] = defaultdict(list)
+    for i, pid in enumerate(project_of):
+        if pid is not None:
+            by_project[pid].append(i)
+    big = {pid for pid, members in by_project.items() if len(members) > _COMMUNITY_MIN_MEMBERS}
+    if not big:
+        return {}
+    local = {pid: {i: n for n, i in enumerate(members)}
+             for pid, members in by_project.items() if pid in big}
+    # each project's links as one flat run of numbers (a tuple per link would cost ten times
+    # as much), handed to igraph in pieces
+    edges: dict[uuid.UUID, array[int]] = {pid: array("i") for pid in big}
+    structural = [t in STRUCTURAL_LINK_TYPES for t in edge_types]
+    for k in range(len(edge_src)):
+        f, t = edge_src[k], edge_dst[k]
+        pid = project_of[f]
+        if pid is None or pid not in big or project_of[t] != pid or structural[k]:
+            continue
+        idx = local[pid]
+        edges[pid].append(idx[f])
+        edges[pid].append(idx[t])
+    out: dict[int, tuple[uuid.UUID, int]] = {}
+    for pid, members in by_project.items():
+        if pid not in big:
+            continue
+        sub = ig.Graph()
+        sub.add_vertices(len(members))
+        flat = edges[pid]
+        for start in range(0, len(flat), 2 * _EDGE_PIECE):
+            piece = flat[start:start + 2 * _EDGE_PIECE]
+            sub.add_edges(list(zip(piece[0::2], piece[1::2], strict=True)))
+        del edges[pid], flat
+        random.seed(pid.int)
+        clustering = sub.community_leiden(objective_function="modularity", n_iterations=2)
+        sizes = clustering.sizes()
+        for n, i in enumerate(members):
+            comm = clustering.membership[n]
+            if sizes[comm] >= _COMMUNITY_MIN_SIZE:
+                out[i] = (pid, comm)
+    return out
 
 
 def _assemble_snapshot(
-    watermark: int, rows: list[asyncpg.Record],
+    watermark: int, ids: list[uuid.UUID], xs: list[float], ys: list[float],
+    type_codes: array[int], type_index: dict[str, int], statuses: array[int],
+    labels: list[str], created_ats: list[float], weights: list[float],
     project_names: dict[uuid.UUID, tuple[uuid.UUID | None, str]],
-    weight_by_id: dict[uuid.UUID, int], agent_fallback_by_id: dict[uuid.UUID, str],
-    edge_rows: list[asyncpg.Record],
+    edge_src: array[int], edge_dst: array[int], edge_type_codes: array[int],
+    edge_type_index: dict[str, int],
 ) -> bytes:
-    """The snapshot from rows already read. No database, no loop: safe in a thread."""
-    type_index: dict[str, int] = {}
+    """The snapshot from columns already read. No database, no loop: safe in a thread."""
+    object_ids = [str(oid) for oid in ids]
     project_index: dict[str, int] = {}
-    id_index: dict[uuid.UUID, int] = {}
-    object_ids: list[str] = []
-    xs: list[float] = []
-    ys: list[float] = []
-    type_codes: list[int] = []
     project_codes: list[int] = []
-    weights: list[float] = []
-    statuses: list[int] = []
-    labels: list[str] = []
-    created_ats: list[float] = []
-    project_membership: dict[uuid.UUID, uuid.UUID] = {}
+    project_of: list[uuid.UUID | None] = []
     project_uuid_to_code: dict[uuid.UUID, int] = {}
-
-    for r in rows:
-        oid = r["id"]
-        if oid in id_index:
-            continue
-        id_index[oid] = len(object_ids)
-        object_ids.append(str(oid))
-        xs.append(float(r["x"] or 0.0))
-        ys.append(float(r["y"] or 0.0))
-        type_codes.append(type_index.setdefault(r["type"], len(type_index)))
+    for oid in ids:
         resolved_id, project_key = project_names.get(oid, (None, "unfiled"))
         pcode = project_index.setdefault(project_key, len(project_index))
         project_codes.append(pcode)
-        weights.append(float(weight_by_id.get(oid, 0)))
-        statuses.append(STATUS_CONTESTED if r["contested"] else 0)
-        labels.append(_short_label(
-            r["type"], r["canonical"], r["handle"], r["name"], r["title"],
-            agent_fallback=agent_fallback_by_id.get(oid)))
-        created_ats.append(r["created_at"].timestamp() if r["created_at"] else 0.0)
+        project_of.append(resolved_id)
         if resolved_id is not None:
-            project_membership[oid] = resolved_id
             project_uuid_to_code.setdefault(resolved_id, pcode)
 
-    edge_src: list[int] = []
-    edge_dst: list[int] = []
-    edge_type_codes: list[int] = []
-    edge_type_index: dict[str, int] = {}
-    for r in edge_rows:
-        f, t = r["from_id"], r["to_id"]
-        if f not in id_index or t not in id_index:
-            continue
-        edge_src.append(id_index[f])
-        edge_dst.append(id_index[t])
-        edge_type_codes.append(edge_type_index.setdefault(r["type"], len(edge_type_index)))
+    # COMMUNITY CODE: the same Leiden partition the physics migration computes (see
+    # `_communities_by_place`), scoped to projects over `_COMMUNITY_MIN_MEMBERS`. `community_code`
+    # is index-aligned to `object_ids`/`project_code` exactly like the frozen arrays; 0 is the
+    # sentinel for "no real community" (a small project, or a genuinely noise-sized Leiden
+    # cluster). `communities` (the header table, not a new DB table) never carries an entry for
+    # it, same convention `project_aggregates`/`type_aggregates` already use for their own code
+    # spaces.
+    edge_type_names = [name for name, _ in sorted(edge_type_index.items(), key=lambda kv: kv[1])]
+    community_membership = _communities_by_place(
+        project_of, edge_src, edge_dst, [edge_type_names[c] for c in edge_type_codes])
 
-    # COMMUNITY CODE: reuses graph_physics._detect_communities
-    # unchanged, the same Leiden partition the physics
-    # migration computes, never a second, independently-drifting copy. Scoped
-    # to projects already over `_COMMUNITY_MIN_MEMBERS` (today, effectively just
-    # osiris), so the added cost is one Leiden run over a population this size,
-    # not the whole 51k-object snapshot, paid on every /graph/stream connect
-    # (this endpoint has no cache layer, matching every other field it computes
-    # from the same in-memory query result). `community_code` is index-aligned
-    # to `object_ids`/`project_code` exactly like the frozen arrays; 0 is the
-    # sentinel for "no real community" (a small project, or a genuinely
-    # noise-sized Leiden cluster). `communities` (the header table, not a new
-    # DB table) never carries an entry for it, same convention `project_
-    # aggregates`/`type_aggregates` already use for their own code spaces.
-    from src.orchestrator.graph_physics import _detect_communities
-
-    community_membership = _detect_communities(
-        edge_rows, project_membership, set(id_index.keys()))
     community_index: dict[tuple[uuid.UUID, int], int] = {}
     community_codes: list[int] = [0] * len(object_ids)
-    for oid, (pid, local_id) in community_membership.items():
-        obj_idx = id_index.get(oid)
-        if obj_idx is None:
-            continue
+    for obj_idx, (pid, local_id) in community_membership.items():
         key = (pid, local_id)
         code = community_index.setdefault(key, len(community_index) + 1)
         community_codes[obj_idx] = code
@@ -1109,6 +1192,18 @@ def _read_snapshot_file(path: Path, max_age: float) -> tuple[bytes, float] | Non
     return data, max(age, 0.0)
 
 
+def give_memory_back() -> None:
+    """After a build the working lists are gone, but the allocator keeps their pages. Hand them
+    back to the system, so a console held to a memory limit holds only what it uses (a no-op
+    where the C library has no `malloc_trim`)."""
+    import ctypes
+    import gc
+
+    gc.collect()
+    with contextlib.suppress(OSError, AttributeError):
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+
+
 class SnapshotCache:
     def __init__(
         self, *, fresh_secs: float = FRESH_SECONDS, max_stale_secs: float = MAX_STALE_SECONDS,
@@ -1158,6 +1253,7 @@ class SnapshotCache:
         data = await self._build(pool)
         self._data, self._built_at = data, self._clock()
         self.builds += 1
+        await asyncio.to_thread(give_memory_back)
         if self.persist_path is not None:
             try:
                 await asyncio.to_thread(_write_snapshot_file, self.persist_path, data)
