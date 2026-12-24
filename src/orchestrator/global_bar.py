@@ -19,6 +19,7 @@ from typing import Any
 import asyncpg
 
 PART_LIMIT = 4.0              # seconds one part may take before it says it is slow
+NEEDS_LIMIT = 12.0           # the needs part reads all open work: a cold start needs longer
 DUMP_LATE_AFTER = timedelta(hours=36)    # the dump is daily; later than this is late
 OFFLOAD_LATE_AFTER = timedelta(days=2)   # the copy off this computer runs every 15 minutes at home
 LIMITS_FRESH = 3 * 3600.0                # a plan-use reading older than this is not shown as now
@@ -212,9 +213,10 @@ async def read_global(
     async def sync(fn: Callable[[], Any]) -> Any:
         return await asyncio.to_thread(fn)
 
-    async def run(part: Callable[[], Awaitable[Any]]) -> Any:
+    async def run(part: Callable[[], Awaitable[Any]], limit: float | None = None) -> Any:
         try:
-            return await asyncio.wait_for(part(), timeout=PART_LIMIT)
+            wait = PART_LIMIT if limit is None else limit
+            return await asyncio.wait_for(part(), timeout=wait)
         except (Unreadable, TimeoutError):
             return _UNREAD
         except Exception:  # noqa: BLE001 - one part failing must never hide the others
@@ -222,7 +224,8 @@ async def read_global(
 
     names = ("agents", "needs_you", "unread", "plan", "backup", "offload", "services")
     results = await asyncio.gather(
-        run(agents_part), run(lambda: needs_you_part(needs)), run(lambda: unread_part(pool)),
+        run(agents_part), run(lambda: needs_you_part(needs), NEEDS_LIMIT),
+        run(lambda: unread_part(pool)),
         run(lambda: sync(plan_part)), run(lambda: sync(lambda: backup_part(now=now))),
         run(lambda: offload_part(pool, now)), run(services_part))
     got = dict(zip(names, results, strict=True))
