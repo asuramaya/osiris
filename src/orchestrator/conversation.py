@@ -183,6 +183,25 @@ _COMMAND = re.compile(r"<command-name>\s*(/?[^<\s]+)\s*</command-name>")
 _COMMAND_ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
 
 
+_INTERPRETERS = {"python", "python3", "node", "bash", "sh", "ruby", "perl", "uv"}
+_HEREDOC = re.compile(r"\s*<<-?\s*['\"]?\w+['\"]?.*$")
+
+
+def command_line(command: Any) -> str:
+    """A shell command in a few plain words when it has no description of its own: its first line
+    without the marks of a here-document or a trailing "-", the first word and a short rest."""
+    for raw in str(command or "").splitlines():
+        line = _HEREDOC.sub("", raw).strip()
+        line = re.sub(r"\s+-$", "", line)
+        if line and not line.startswith("#"):
+            words = line.split()
+            rest = [w for w in words[1:] if w != "-"]
+            if not rest and words[0].rsplit("/", 1)[-1] in _INTERPRETERS:
+                rest = ["script"]          # python3 - <<'E' ... : a script typed in, not a file
+            return _short(" ".join(words[:1] + rest), 60)
+    return ""
+
+
 def command_words(text: str) -> str:
     """A slash command as the operator typed it: "/mail" and its arguments, not its tags."""
     m = _COMMAND.search(text)
@@ -235,8 +254,7 @@ def tool_summary(name: str, args: Any) -> tuple[str, str]:
     if shown is None:
         shown = re.sub(r"[_\s]+", " ", name.split("__")[-1]).strip().capitalize() or "Tool"
     if name == "Bash":
-        line = args.get("description") or str(args.get("command") or "").splitlines()[0:1] or ""
-        return shown, _short(line[0] if isinstance(line, list) and line else line)
+        return shown, _short(args.get("description") or command_line(args.get("command")), 80)
     for key in ("file_path", "path", "notebook_path"):
         if args.get(key):
             return shown, _short(args[key])

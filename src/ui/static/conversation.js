@@ -21,13 +21,63 @@ function talkMarkdown(text, lib) {
   if (!talkMarkdown.reader) {
     var r = new lib.Renderer();
     r.html = function(html) { return homeText(html); };
-    r.image = function(href, title, alt) { return homeText(alt || 'picture'); };
+    // a picture on this machine (an agent's file) is drawn small and opens large; one on the web is only
+    // its description, because loading it would call out
+    r.image = function(href, title, alt) {
+      var p = talkLocalPath(href); if (!p || !talkFilesHere()) return homeText(alt || 'picture');
+      var u = talkRawUrl(p.path);
+      return '<button type="button" class="talk-img" data-talk-img="' + homeText(u) + '" aria-label="' + homeText('Enlarge: ' + (alt || 'picture')) + '"><img src="' + homeText(u) + '" alt="' + homeText(alt || 'picture') + '" loading="lazy"></button>';
+    };
     r.link = function(href, title, words) {
       return /^https?:\/\//i.test(href || '') ? '<a href="' + homeText(href) + '" target="_blank" rel="noopener noreferrer">' + words + '</a>' : words;
     };
     talkMarkdown.reader = new lib.Marked({ renderer: r, gfm: true, breaks: true });
   }
-  return talkMarkdown.reader.parse(String(text || ''));
+  var html = talkMarkdown.reader.parse(String(text || ''));
+  return talkFilesHere() ? talkLinkPaths(html) : html;
+}
+// ── Paths and pictures ──────────────────────────────────────────────────────
+// A path an agent names is a link that opens the file in the details, in place of the list. Only what
+// plainly is a path is linked: it starts at the home or a known folder, or it ends in a file extension.
+const TALK_ROOTS = /^(home|tmp|usr|etc|var|opt|mnt|srv|root|Users|data)$/;
+const TALK_PATH = /(^|[\s(\[{"'`>])((?:~\/|\.{1,2}\/|\/)?[\w.@+-]+(?:\/[\w.@+-]+)+\/?)(?::(\d+)(?::\d+)?)?(?=$|[\s)\]}"'`,;:!?<]|\.(?:\s|$|<))/g;
+function talkLocalPath(href) {
+  href = String(href || ''); if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.indexOf('//') === 0) return null;
+  var m = /^(.*?)(?::(\d+))?$/.exec(href.replace(/^file:\/\//, '')); return { path: m[1], line: m[2] ? Number(m[2]) : 0 };
+}
+function talkIsPath(p) {
+  if (/\d+\/\d+$/.test(p) && !/[a-z]/i.test(p)) return false;                       // 3/4, 12/24
+  if (p.indexOf('~/') === 0 || /^\.{1,2}\//.test(p)) return true;
+  if (p.charAt(0) === '/') return TALK_ROOTS.test(p.split('/')[1] || '');                // a route is not a file
+  return /\.[A-Za-z][A-Za-z0-9]{0,7}\/?$/.test(p) && !/^\d/.test(p);                   // ends in an extension
+}
+function talkLinkPaths(html) {
+  var skip = 0;
+  return String(html).split(/(<[^>]*>)/).map(function(part) {
+    if (part.charAt(0) === '<') {
+      var t = /^<(\/?)(a|pre|button)\b/i.exec(part); if (t) skip += t[1] ? -1 : 1; if (skip < 0) skip = 0;
+      return part;
+    }
+    if (skip) return part;
+    return part.replace(TALK_PATH, function(all, lead, path, line) {
+      if (!talkIsPath(path)) return all;
+      return lead + '<a href="#" class="talk-path" data-talk-path="' + path + '"' + (line ? ' data-line="' + line + '"' : '') + '>' + path + (line ? ':' + line : '') + '</a>';
+    });
+  }).join('');
+}
+function talkFilesHere() { return typeof TALK !== 'undefined' && !!TALK.job && typeof detOpenFile === 'function' && typeof document !== 'undefined' && !!document.getElementById('det-host'); }
+function talkRawUrl(path) { return '/files/raw?job=' + encodeURIComponent((typeof TALK !== 'undefined' && TALK.job) || '') + '&path=' + encodeURIComponent(path); }
+// a picture opened large, in the page; Escape or a click closes it and focus goes back
+function talkLightbox(url, alt, from) {
+  talkLightboxClose();
+  var box = document.createElement('div'); box.id = 'talk-lightbox'; box.className = 'talk-lightbox'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', alt || 'Picture');
+  box.innerHTML = '<button type="button" class="home-act talk-lightbox-x" data-talk-lightbox-close>Close</button><img src="' + homeText(url) + '" alt="' + homeText(alt || 'picture') + '">';
+  box.addEventListener('click', function(e) { if (e.target.tagName !== 'IMG') talkLightboxClose(); });
+  talkLightbox.from = from || null; document.body.appendChild(box); box.querySelector('button').focus();
+}
+function talkLightboxClose() {
+  var box = typeof document !== 'undefined' && document.getElementById('talk-lightbox'); if (!box) return false;
+  box.remove(); if (talkLightbox.from && document.contains(talkLightbox.from)) talkLightbox.from.focus(); talkLightbox.from = null; return true;
 }
 
 // Steps an agent took one after another are one quiet line that opens; words are what you read.
@@ -400,7 +450,7 @@ async function talkOpen(job, focus, sub) {
 // With `who`, an agent's own open work in every project.
 function talkOpenProject(name, who) {
   talkClose();
-  Object.assign(TALK, { job: null, sub: null, project: name, about: { name: who ? 'Open work of ' + name : name === '*' ? 'Needs you, everywhere' : name, project: '' }, items: [], older: null, pending: null, busy: '', said: null, follow: false });
+  Object.assign(TALK, { job: null, sub: null, project: name, about: { name: who ? 'Open work of ' + name : name === '*' ? 'Global' : name, project: '' }, items: [], older: null, pending: null, busy: '', said: null, follow: false });
   CREW.work = null; CREW.undo = null; CREW.who = !!who;
   detScope(name === '*' ? 'global' : who ? 'agent' : 'project', name === '*' ? null : name, name === '*' ? 'Everything' : name);
   var body = talkEl('talk-body'); if (body) { body.innerHTML = ''; body.scrollTop = 0; }
@@ -454,6 +504,9 @@ async function talkSend() {
 }
 
 function talkClick(e) {
+  if (e.target.closest && e.target.closest('#talk-lightbox')) return;
+  var pth = e.target.closest && e.target.closest('[data-talk-path]'); if (pth) { e.preventDefault(); detOpenFile(pth.dataset.talkPath, Number(pth.dataset.line) || 0); return; }
+  var img = e.target.closest && e.target.closest('[data-talk-img]'); if (img) { talkLightbox(img.dataset.talkImg, (img.querySelector('img') || {}).alt, img); return; }
   if (!e.target.closest || !e.target.closest('.talk')) return;
   var tab = e.target.closest('[data-det-tab]'); if (tab) { DET.userOpen = tab.dataset.detTab === 'details'; detLayout(); talkAddressPush(); return; }
   if (e.target.closest('[data-det-toggle]')) { DET.userOpen = !DET.shown; try { sessionStorage.setItem(DET_OPEN_KEY, DET.userOpen ? 'yes' : 'no'); } catch (x) { /* private window */ } detLayout(); talkAddressPush(); return; }
@@ -552,9 +605,10 @@ if (typeof document !== 'undefined') {
     talkApplyAddress(a);
   });
   document.addEventListener('click', talkClick);
+  document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && talkLightboxClose()) { e.preventDefault(); e.stopPropagation(); } }, true);
   document.addEventListener('submit', function(e) { if (e.target.matches('.crew .talk-form')) { e.preventDefault(); talkSend(); } });
   document.addEventListener('input', function(e) { if (e.target.id === 'talk-text' && TALK.about) TALK.drafts[TALK.about.id] = e.target.value; });
   document.addEventListener('keydown', function(e) { if (e.target.id === 'talk-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); talkSend(); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath };
