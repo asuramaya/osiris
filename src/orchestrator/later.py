@@ -105,6 +105,7 @@ async def read_state(pool: asyncpg.Pool) -> dict[str, dict[str, Any]]:
 
 
 def apply(items: list[dict[str, Any]], state: dict[str, dict[str, Any]], now: datetime,
+          *, handed_requests: bool = True,
           ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(what stays on the list, what is put off now). An item that has come back stays on the
     list with `back_again` saying why. Pure: it reads nothing."""
@@ -139,7 +140,8 @@ def apply(items: list[dict[str, Any]], state: dict[str, dict[str, Any]], now: da
     # no live item stands for it: its own record keeps it listed until its asker settles it
     seen = {k for item in items for k in keys_of(item)}
     for key, rec in state.items():
-        if (rec.get("state") == "handed" and key.startswith("request:") and key not in seen):
+        if (handed_requests and rec.get("state") == "handed" and key.startswith("request:")
+                and key not in seen):
             off.append({"source": "request", "id": key.split(":", 1)[1],
                         "title": rec.get("title") or "A request", "label": "Handed back",
                         "put_off": {"until": "report", "at": rec.get("handed_at"),
