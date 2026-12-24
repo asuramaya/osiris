@@ -137,7 +137,7 @@ function listWidth() { return LIST.view.width || (typeof innerWidth !== 'undefin
 function listApplyWidth() {
   var page = typeof document !== 'undefined' && document.querySelector('.talk.crew'); if (!page) return;
   var w = Math.max(LIST_MIN, Math.min(LIST_MAX, listWidth()));
-  page.style.setProperty('--list-w', w + 'px'); page.classList.toggle('strip', w < LIST_STRIP_BELOW);
+  page.style.setProperty('--list-w', w + 'px'); page.classList.toggle('strip', w < LIST_STRIP_BELOW && innerWidth > 820); // the phone page has no strip
   var h = page.querySelector('.talk-resize'); if (h) { h.setAttribute('aria-valuenow', Math.round(w)); }
 }
 function listSetWidth(px, save) {
