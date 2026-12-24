@@ -3014,6 +3014,26 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         got["failed"] += [{"id": k, "why": "That is not on the list any more."} for k in missing]
         return got
 
+    @app.post("/needs/decide", response_model=None)
+    async def needs_decide_route(
+        request: Request, body: NeedsBackBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Hand the choice back to the agent that asked ("You decide"). Only this console on
+        this machine, by the operator's own click; refused where the item's words suggest
+        deleting, money, publishing, permissions or merging people (orchestrator/decide.py)."""
+        from src.orchestrator import decide, later
+        from src.orchestrator.needs import read_needs
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        live = (await read_needs(p))["items"]
+        wanted = set(body.keys)
+        picked = [e for e in live if wanted & set(later.keys_of(e))]
+        got = await decide.decide(p, picked)
+        got["left"] += [{"key": k, "why": "That is not on the list any more."}
+                        for k in sorted(wanted - {k for e in picked for k in later.keys_of(e)})]
+        return got
+
     @app.post("/needs/later/undo", response_model=None)
     async def needs_back_route(
         request: Request, body: NeedsBackBody, p: asyncpg.Pool = Depends(get_pool),

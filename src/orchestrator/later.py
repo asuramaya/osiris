@@ -112,9 +112,17 @@ def apply(items: list[dict[str, Any]], state: dict[str, dict[str, Any]], now: da
     off: list[dict[str, Any]] = []
     for item in items:
         rec = next((state[k] for k in keys_of(item) if state.get(k, {}).get("state") in
-                    ("put_off", "returned")), None)
-        if rec is None or rec.get("act") != "later":
+                    ("put_off", "handed")), None)
+        if rec is None:
             shown.append(item)
+            continue
+        if rec.get("act") == "you_decide":              # handed back: off until it reports
+            if rec.get("fingerprint") == fingerprint(item):
+                off.append({**item, "put_off": {"until": "report", "at": rec.get("handed_at"),
+                                                "words": rec.get("words")}})
+            else:
+                shown.append({**item, "back_again": {"why": "the agent reported back",
+                                                     "was": rec.get("words")}})
             continue
         until = rec.get("until")
         due = until not in (None, "", "change") and datetime.fromisoformat(str(until)) <= now
@@ -176,7 +184,7 @@ async def bring_back(pool: asyncpg.Pool, keys: list[str], now: datetime | None =
     done: list[str] = []
     failed: list[dict[str, str]] = []
     for k in list(dict.fromkeys(keys))[:ACT_LIMIT]:
-        if state.get(k, {}).get("state") not in ("put_off", "returned"):
+        if state.get(k, {}).get("state") not in ("put_off", "handed"):
             failed.append({"id": k, "why": "That was not put off."})
             continue
         oid = await acts.create_or_find_object("Postponement", _canonical(k), k)
