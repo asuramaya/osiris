@@ -83,13 +83,25 @@ function talkMerge(items, fresh) {
 }
 
 // ── Page ────────────────────────────────────────────────────────────────────
+// One row: state, name, project (opens the project), then on the right the model, Details and one menu.
 function talkHeadHtml(a, line, now, ui) {
   if (!a) return '';
-  return '<button type="button" class="home-act talk-all" data-talk="list">All agents</button><h2>' + homeText(a.name) + '</h2>' + (a.state ? '<span class="home-dot ' + a.state + '"></span>' : '') +
-    '<span class="talk-when">' + [TALK_STATE[a.state], a.project && homeText(a.project)].filter(Boolean).join(' · ') + '</span><span class="talk-space"></span>' +
-    (a.object ? '<button type="button" class="home-act" data-talk="map">On the map</button>' : '') +
-    (/^https:\/\/claude\.ai\//.test(a.url || '') ? '<a class="home-act" href="' + homeText(a.url) + '" target="_blank" rel="noopener">Open in claude.ai</a>' : '') + crewActsHtml(a, ui || {}) +
-    crewStatusHtml(line, a.name, now);
+  var wide = !!TALK.project, id = homeText(a.id || '');
+  var menu = '';
+  if (!wide) {
+    var can = a.can || [], runs = can.indexOf('send') >= 0, ended = can.indexOf('resume') >= 0, item = function(what, words, cls) {
+      return '<button type="button" class="det-menu-item' + (cls || '') + '" role="menuitem" data-crew="ask" data-act="' + what + '" data-id="' + id + '">' + words + '</button>';
+    };
+    menu = '<details class="det-more"><summary class="home-act" aria-label="More">More</summary><div class="det-menu" role="menu">' +
+      (a.object ? '<button type="button" class="det-menu-item" role="menuitem" data-talk="map">On the map</button>' : '') +
+      (/^https:\/\/claude\.ai\//.test(a.url || '') ? '<a class="det-menu-item" role="menuitem" href="' + homeText(a.url) + '" target="_blank" rel="noopener">Open in claude.ai</a>' : '') +
+      (runs ? item('restart', 'Restart') + item('stop', 'Stop', ' danger') : ended ? item('remove', 'Remove', ' danger') : '') + '</div></details>';
+  }
+  var asking = !wide && ui && ui.acting && ui.acting.job === a.id ? crewActsHtml(a, ui) : '';
+  return '<button type="button" class="home-act talk-all" data-talk="list">All agents</button><h2 class="det-name">' + (a.state ? '<span class="home-dot ' + a.state + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name) + '</h2>' +
+    '<span class="talk-when det-role">' + (a.project && !wide ? '<button type="button" class="crew-link" data-crew="project" data-id="' + homeText(a.project) + '" title="Open the project">' + homeText(a.project) + '</button>' : '') + '</span><span class="talk-space"></span>' +
+    (line && line.model && !wide ? '<span class="det-model">' + homeText(crewModel(line.model)) + '</span>' : '') +
+    (wide ? '' : '<button type="button" class="home-act" data-det-toggle aria-expanded="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side">Details</button>') + menu + asking;
 }
 function talkBoxHtml(a, talk) {
   if (!a || talk.project) return '';
@@ -112,6 +124,28 @@ function talkBodyHtml(talk, now) {
     (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '');
 }
 
+// The context bar under the header, and the side panel: open or shut, its width, and who it covers.
+const DET_WIDTH_KEY = 'osiris.details.width', DET_OPEN_KEY = 'osiris.details.open', DET_CHAT_MIN = 480;
+function detLayout(status) {
+  var main = document.querySelector('.talk-main'); if (!main) return;
+  var wide = !!TALK.project;
+  DET.shown = wide || (DET.userOpen == null ? (function() { try { return sessionStorage.getItem(DET_OPEN_KEY) !== 'no'; } catch (e) { return true; } })() : DET.userOpen);
+  main.classList.toggle('det-wide', wide); main.classList.toggle('det-shut', !DET.shown);
+  var w = DET.width || (function() { try { return Number(sessionStorage.getItem(DET_WIDTH_KEY)) || 420; } catch (e) { return 420; } })();
+  var avail = main.clientWidth || 1200, over = !wide && DET.shown && avail - w < DET_CHAT_MIN;
+  main.classList.toggle('det-over', over);
+  main.style.setProperty('--det-w', Math.max(300, Math.min(w, Math.max(300, avail - 80))) + 'px');
+  var bar = talkEl('talk-ctx'), pct = status && status.context != null && !wide ? status.context : null;
+  if (bar) {
+    bar.hidden = pct == null;
+    if (pct != null) {
+      bar.style.setProperty('--ctx', pct + '%'); bar.setAttribute('aria-valuenow', pct); bar.setAttribute('aria-valuetext', pct + ' percent'); bar.dataset.level = pct >= 70 ? 'red' : pct >= 50 ? 'amber' : 'green';
+      bar.innerHTML = '<span class="det-ctx-label">' + pct + '%</span>';
+    }
+  }
+  document.querySelectorAll('[data-det-tab]').forEach(function(b) { var on = (b.dataset.detTab === 'details') === !!DET.shown; b.setAttribute('aria-selected', String(on)); b.classList.toggle('on', on); });
+  var tog = document.querySelector('[data-det-toggle]'); if (tog) tog.setAttribute('aria-expanded', String(!!DET.shown));
+}
 function talkEl(id) { return document.getElementById(id); }
 function talkOpenNow() { return typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'conversations'; }
 function talkClose() { if (TALK.reads) TALK.reads.abort(); TALK.reads = new AbortController(); if (TALK.source) { TALK.source.close(); TALK.source = null; } TALK.turn++; }
@@ -120,13 +154,7 @@ function talkSessions() { return (typeof HOME_DATA !== 'undefined' && HOME_DATA 
 // Redraw the words. Whoever is reading further up stays where they are.
 function talkPaint(keepFromBottom) {
   var box = talkEl('talk-body'); if (!box) return;
-  if (TALK.project && !CREW.who && typeof workEmbed === 'function') { // the project's work is the Work list, drawn here
-    var host = box.querySelector('#work-embed');
-    if (!host) { box.innerHTML = '<div id="work-embed" class="work-embed"></div>'; host = box.firstChild; }
-    workEmbed(host, TALK.project);
-    talkEl('talk-latest').hidden = true;
-    return;
-  }
+  if (TALK.project) { talkEl('talk-latest').hidden = true; return; } // the details fill the whole space
   if (typeof WORK !== 'undefined') WORK.host = null;
   var sel = window.getSelection();
   if (String(sel) && box.contains(sel.anchorNode) && !keepFromBottom) { TALK.behind = true; return; } // a selection is not pulled away
@@ -158,6 +186,7 @@ function talkPaintFrame() {
     if (mark) { var fold = mark.closest('details'); if (fold) fold.open = true; mark.scrollIntoView({ block: 'nearest' }); list.dataset.here = here; }
   }
   var live = !TALK.sub && CREW.live && CREW.live.sessions[TALK.job], head = talkHeadHtml(TALK.about, live && live.status, now, CREW);
+  detLayout(live && live.status);
   if (TALK.headed !== head) { talkEl('talk-head').innerHTML = head; TALK.headed = head; }
 }
 function talkPaintBox(focus) {
@@ -197,6 +226,7 @@ async function talkOpen(job, focus, sub) {
     var kids = CREW.live && CREW.live.sessions[job] ? CREW.live.sessions[job].children : [], kid = kids.find(function(c) { return c.id === sub.id; }) || {}, owner = row ? row.name : 'the agent';
     row = { id: job, name: kid.name || (sub.kind === 'shell' ? 'Command' : 'Helper'), state: kid.running ? 'working' : 'finished', project: (sub.kind === 'shell' ? 'Command of ' : 'Helper of ') + owner, of: owner, can: [], url: '', object: null };
   }
+  detScope(sub ? 'agent' : 'agent', job, row ? row.name : job);
   Object.assign(TALK, { job: job, sub: sub || null, project: null, about: row || null, items: [], older: null, pending: null, busy: '', said: null, follow: true });
   try { sessionStorage.setItem(TALK_KEY, job); } catch (e) { /* a reload then asks again */ }
   talkPicking(false); talkPaintFrame(); talkPaintBox();
@@ -220,6 +250,7 @@ function talkOpenProject(name, who) {
   talkClose();
   Object.assign(TALK, { job: null, sub: null, project: name, about: { name: who ? 'Open work of ' + name : name === '*' ? 'Needs you, everywhere' : name, project: '' }, items: [], older: null, pending: null, busy: '', said: null, follow: false });
   CREW.work = null; CREW.undo = null; CREW.who = !!who;
+  detScope(name === '*' ? 'global' : who ? 'agent' : 'project', name === '*' ? null : name, name === '*' ? 'Everything' : name);
   var body = talkEl('talk-body'); if (body) { body.innerHTML = ''; body.scrollTop = 0; }
   talkPicking(false); talkPaintFrame(); talkPaintBox(); talkPaint(); crewWork(name);
 }
@@ -272,6 +303,8 @@ async function talkSend() {
 
 function talkClick(e) {
   if (!e.target.closest || !e.target.closest('.talk')) return;
+  var tab = e.target.closest('[data-det-tab]'); if (tab) { DET.userOpen = tab.dataset.detTab === 'details'; detLayout(); return; }
+  if (e.target.closest('[data-det-toggle]')) { DET.userOpen = !DET.shown; try { sessionStorage.setItem(DET_OPEN_KEY, DET.userOpen ? 'yes' : 'no'); } catch (x) { /* private window */ } detLayout(); return; }
   var pick = e.target.closest('[data-job]'); if (pick) { talkOpen(pick.dataset.job, true); return; }
   var b = e.target.closest('[data-talk]'); if (!b) return;
   var what = b.dataset.talk;
@@ -298,8 +331,9 @@ function talkLatest(sessions) {
 async function renderConversations() {
   showPanel();
   var turn = PANEL_TURN;
-  $('result').innerHTML = '<div class="talk crew"><nav id="talk-list" class="talk-list" aria-label="Projects and agents"></nav><section class="talk-main"><div id="talk-head" class="talk-head"></div>' +
-    '<div id="talk-body" class="talk-body" tabindex="0" aria-label="Conversation"></div><button type="button" id="talk-latest" class="home-act talk-latest" data-talk="latest" hidden>Newest ↓</button><div id="talk-box" class="talk-box"></div></section></div>';
+  $('result').innerHTML = '<div class="talk crew"><nav id="talk-list" class="talk-list" aria-label="Projects and agents"></nav><section class="talk-main"><div id="talk-head" class="talk-head"></div><div id="talk-ctx" class="det-ctx" role="progressbar" aria-label="How much of its memory this conversation fills" aria-valuemin="0" aria-valuemax="100" hidden></div>' +
+    '<div class="det-tabs" role="tablist" aria-label="Chat or details"><button type="button" role="tab" data-det-tab="chat">Chat</button><button type="button" role="tab" data-det-tab="details">Details</button></div><div class="talk-split"><div class="talk-chat"><div id="talk-body" class="talk-body" tabindex="0" aria-label="Conversation"></div><button type="button" id="talk-latest" class="home-act talk-latest" data-talk="latest" hidden>Newest ↓</button><div id="talk-box" class="talk-box"></div></div>' +
+    '<aside id="det-side" class="det-side" aria-label="Details"><div id="det-grip" class="det-grip" role="separator" aria-orientation="vertical" aria-label="Resize the details" tabindex="0"></div><div id="det-host" class="det-hostbox"></div></aside></div></section></div>';
   delete $('result').dataset.home; TALK.listed = null; TALK.headed = null;
   var body = talkEl('talk-body');
   body.addEventListener('scroll', function() {
@@ -318,10 +352,22 @@ async function renderConversations() {
   else { talkPaintFrame(); body.innerHTML = '<p class="home-quiet">Pick a session to read it and talk to it.</p>'; }
 }
 if (typeof document !== 'undefined') {
+  // the side panel is resized with the mouse or the arrow keys, and remembers its width
+  var detSetWidth = function(w) { DET.width = Math.max(300, Math.min(900, Math.round(w))); try { sessionStorage.setItem(DET_WIDTH_KEY, String(DET.width)); } catch (x) { /* private window */ } detLayout(); };
+  document.addEventListener('pointerdown', function(e) {
+    var g = e.target.closest && e.target.closest('#det-grip'); if (!g) return;
+    e.preventDefault(); var main = document.querySelector('.talk-main'), move = function(m) { detSetWidth(main.getBoundingClientRect().right - m.clientX); },
+      up = function() { document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); };
+    document.addEventListener('pointermove', move); document.addEventListener('pointerup', up);
+  });
+  document.addEventListener('keydown', function(e) {
+    if (e.target.id !== 'det-grip' || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+    e.preventDefault(); detSetWidth((DET.width || 420) + (e.key === 'ArrowLeft' ? 24 : -24));
+  });
   document.addEventListener('click', talkClick);
   document.addEventListener('submit', function(e) { if (e.target.matches('.crew .talk-form')) { e.preventDefault(); talkSend(); } });
   document.addEventListener('input', function(e) { if (e.target.id === 'talk-text' && TALK.about) TALK.drafts[TALK.about.id] = e.target.value; });
   document.addEventListener('keydown', function(e) { if (e.target.id === 'talk-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); talkSend(); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml };
