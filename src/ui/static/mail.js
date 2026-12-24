@@ -13,7 +13,7 @@ const MAIL_LISTS = [['mine', 'For you'], ['agents', 'Between agents'], ['auto', 
 // current, so a slow answer to an earlier one is dropped. drafts: kept until they are sent, and kept
 // when Details is closed or the filter changes, so a half-written message is still there.
 const MAIL = { host: null, scope: { kind: 'global' }, which: 'mine', q: '', items: [], older: null, waiting: 0, open: null, about: null, writing: false,
-  people: null, to: '', drafts: {}, busy: '', said: null, turn: 0, listTurn: 0, listed: null, flash: '', loaded: false, scroll: {}, focus: null, lastAsked: null, counts: {}, countedAt: 0, quiet: false, onOpen: null, timer: 0, typing: 0 };
+  people: null, to: '', drafts: {}, busy: '', said: null, turn: 0, listTurn: 0, listed: null, flash: '', loaded: false, unread: null, scroll: {}, focus: null, lastAsked: null, counts: {}, countedAt: 0, quiet: false, onOpen: null, timer: 0, typing: 0 };
 
 // ── Text ────────────────────────────────────────────────────────────────────
 function mailNames(names, most) {
@@ -81,13 +81,11 @@ function mailFrameHtml(mail) {
 
 // ── In the page ─────────────────────────────────────────────────────────────
 function mailEl(id) { return MAIL.host ? MAIL.host.querySelector('#' + id) : null; }
-// The one place mail reads (GET). The shared read helper takes over when the page has it (it retries
-// quietly and keeps the last good answer). Until then: a read that gets no answer at all (the network
-// changed under it) gives the last good answer for that path, if there is one, and only then fails.
+// The one place mail reads (GET): netget.js. Where that is not loaded, a read that gets no answer at
+// all (the network changed under it) gives the last good answer for that path, if there is one.
 const MAIL_GOOD = {};
 async function mailGet(path) {
-  var shared = typeof homeRead === 'function' ? homeRead : typeof readJson === 'function' ? readJson : null;
-  if (shared) return shared(path);
+  if (typeof netJson === 'function') return netJson(path);   // netget.js: retries quietly, keeps the last good answer
   var res;
   try { res = await fetch(path); } catch (e) { if (path in MAIL_GOOD) return MAIL_GOOD[path]; throw e; }
   var out = null;
@@ -103,7 +101,8 @@ function mailPaintList() {
   if (MAIL.listed !== html) { var top = list.scrollTop; list.innerHTML = html; list.scrollTop = top; MAIL.listed = html; }
   if (had) { var b = list.querySelector('[data-mail="' + had + '"]'); if (b) b.focus({ preventScroll: true }); }
   MAIL.host.querySelectorAll('[data-mail-list]').forEach(function(b) { b.setAttribute('aria-pressed', b.dataset.mailList === MAIL.which); });
-  var n = mailEl('mail-waiting'); if (n) { n.textContent = MAIL.waiting || ''; n.hidden = !MAIL.waiting; }
+  var n = mailEl('mail-waiting'), unread = mailUnreadOf(mailInScope(MAIL.items, MAIL.scope));
+  if (n) { n.textContent = unread || ''; n.hidden = !unread; n.title = unread ? unread + ' not read yet' : ''; }
   var f = mailEl('mail-flash'); if (f) { f.textContent = MAIL.flash || ''; f.hidden = !MAIL.flash; }
 }
 function mailPaint(keep) {
@@ -136,7 +135,7 @@ async function mailLoad(more) {
     if (more) { MAIL.items = MAIL.items.filter(function(m) { return !ids.has(m.id); }).concat(got.items); MAIL.older = got.older; }
     else if (MAIL.quiet && MAIL.items.length > got.items.length) MAIL.items = got.items.concat(rest);
     else { MAIL.items = got.items; MAIL.older = got.older; }
-    MAIL.waiting = got.waiting; MAIL.loaded = true; mailPaintList();
+    MAIL.waiting = got.waiting; if (MAIL.which === 'mine' && !MAIL.q) MAIL.unread = got.waiting; MAIL.loaded = true; mailPaintList();
     // one agent's mail is read through a list of everyone's: older pages are read until something shows
     if (MAIL.scope.kind === 'agent' && MAIL.older && !mailInScope(MAIL.items, MAIL.scope).length && !more) mailLoad(true);
   } catch (e) {
@@ -262,6 +261,7 @@ function mailMount(host, opts) {
     MAIL.host = host; MAIL.scope = scope; MAIL.listed = null; MAIL.quiet = true;
     host.innerHTML = mailFrameHtml(MAIL);
     clearInterval(MAIL.timer);
+    if (!MAIL.woken && typeof netWake === 'function') { MAIL.woken = true; netWake(function() { if (MAIL.host && mailMounted()) { MAIL.quiet = true; mailLoad(); } }); }
     MAIL.timer = setInterval(function() {
       if (MAIL.host && !mailMounted()) { mailUnmount(); return; } // its page was drawn again: nothing to refresh
       if (MAIL.host && !document.hidden) { MAIL.quiet = true; mailLoad(); }
@@ -285,27 +285,36 @@ function mailRestore() {
   var f = MAIL.focus, t = f && mailEl(f.id);
   if (t) { t.focus({ preventScroll: true }); try { t.setSelectionRange(f.at, f.at); } catch (e) { /* not a text field */ } }
 }
-// What Details' overview shows for Mail: three rows, with the number in each. `rows` are the mail
-// rows it holds (the list "For you"); the other two lists are counted here in the background and
-// fill in a moment later (n is null until they are known).
+// One meaning of "unread" everywhere: not read by the operator, and addressed to the operator (mail
+// between agents and automatic reports never count). `items` are exchange rows. Under everyone's mail
+// it is the server's own count (the same one the status bar gives); under one agent or project, the
+// rows of that scope that wait.
+function mailUnreadOf(items, scope) {
+  var sc = scope || (typeof DET !== 'undefined' && DET.scope) || MAIL.scope || { kind: 'global' };
+  if (sc.kind === 'global' && MAIL.unread != null) return MAIL.unread;
+  return (items || []).filter(function(r) { var m = r.raw || r; return m.waiting; }).length;
+}
+// What Details' overview shows for Mail: three rows. "For you" says how many are new, in words;
+// mail between agents and automatic reports carry no number at all.
 function mailGroupRows(rows) {
   mailCountsRead();
   var newest = function(list) { return list.reduce(function(m, r) { return String(r.at || '') > String(m || '') ? r.at : m; }, null); };
-  var known = function(k) { return MAIL.counts[k] || { n: null, at: null }; };
-  // the list Details holds stops at 100: a full list says "100+", it is not the whole number
-  var mine = (rows || []).length >= 100 ? '100+' : (rows || []).length;
-  return [{ key: 'for-you', title: 'For you', n: mine, at: newest(rows || []) },
-    { key: 'between', title: 'Between agents', n: known('agents').n, at: known('agents').at },
-    { key: 'automatic', title: 'Automatic', n: known('auto').n, at: known('auto').at }];
+  var known = function(k) { return MAIL.counts[k] || { at: null }; };
+  var fresh = mailUnreadOf(rows);
+  return [{ key: 'for-you', title: fresh ? 'For you, ' + fresh + ' new' : 'For you', n: null, at: newest(rows || []) },
+    { key: 'between', title: 'Between agents', n: null, at: known('agents').at },
+    { key: 'automatic', title: 'Automatic', n: null, at: known('auto').at }];
 }
 async function mailCountsRead() {
   if (typeof fetch !== 'function' || typeof document === 'undefined' || Date.now() - MAIL.countedAt < 60000) return;
   MAIL.countedAt = Date.now();
   var sc = MAIL.scope || {}, project = sc.kind === 'project' && sc.id ? '&project=' + encodeURIComponent(sc.id) : '';
   try {
-    await Promise.all(['agents', 'auto'].map(async function(k) {
+    // the newest time of each list, and what is unread (the one count, which the server gives with any list)
+    await Promise.all(['agents', 'auto', 'mine'].map(async function(k) {
       var got = await mailGet('/messages?which=' + k + '&limit=40' + project), items = mailInScope(got.items, sc);
-      MAIL.counts[k] = { n: items.length + (got.older ? '+' : ''), at: items.length ? items[0].at : null };
+      if (k === 'mine') { MAIL.unread = got.waiting; return; }
+      MAIL.counts[k] = { at: items.length ? items[0].at : null };
     }));
     if (typeof detPaint === 'function') detPaint(); // not forced: whatever is being typed stays
   } catch (e) { /* the counts stay unknown */ }
@@ -316,7 +325,7 @@ function mailUnmount() {
   MAIL.host = null; MAIL.onOpen = null; MAIL.lastAsked = null; MAIL.focus = null;
 }
 function mailMounted() { return !!(MAIL.host && document.body.contains(MAIL.host)); }
-const OsirisMail = { mount: mailMount, unmount: mailUnmount, mounted: mailMounted, open: mailOpen, groupRows: mailGroupRows, state: MAIL };
+const OsirisMail = { mount: mailMount, unmount: mailUnmount, mounted: mailMounted, open: mailOpen, groupRows: mailGroupRows, unreadOf: mailUnreadOf, state: MAIL };
 // From anywhere in the console: open the mail of everyone (or of one scope), with one exchange read.
 // openMail(id) in details.js does it for everyone's mail; this is the same for one scope.
 function mailOpen(id, scope) {
@@ -345,4 +354,4 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('keydown', function(e) { if (mailInside(e) && e.target.id === 'mail-text' && e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); mailSend(); } });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { mailGroupRows, mailAsk, mailNames, mailRowHtml, mailListHtml, mailBodyHtml, mailHeadHtml, mailBoxHtml, mailInScope, mailFrameHtml, mailListPath, OsirisMail, MAIL, mailMount, mailUnmount };
+if (typeof module !== 'undefined' && module.exports) module.exports = { mailUnreadOf, mailGroupRows, mailAsk, mailNames, mailRowHtml, mailListHtml, mailBodyHtml, mailHeadHtml, mailBoxHtml, mailInScope, mailFrameHtml, mailListPath, OsirisMail, MAIL, mailMount, mailUnmount };

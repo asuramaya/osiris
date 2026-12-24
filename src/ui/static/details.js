@@ -185,12 +185,11 @@ function detMailGroups(rows) {
 }
 // What homeitems.js adds under a group (Resume all under Needs you, the digest under Happened, the start box under Running).
 function detExtra(key, st, now) { return typeof homeitemsGroupExtra === 'function' ? homeitemsGroupExtra(key, st, now) : ''; }
-// The Mail number is the sum of its three rows, or nothing until all three are known: never a made-up 0.
+// The Mail number is what has not been read and is addressed to the operator (the same count as the
+// bar's and the For you tab's), or nothing when there is none. Mail between agents has no number.
 function detMailTotal(rows) {
-  var ns = detMailGroups(rows).map(function(m) { return m.n; });
-  if (!ns.length || ns.some(function(n) { return n == null; })) return '';
-  var more = ns.some(function(n) { return String(n).slice(-1) === '+'; });
-  return ns.reduce(function(a, n) { return a + (parseInt(n, 10) || 0); }, 0) + (more ? '+' : '');
+  var n = typeof OsirisMail !== 'undefined' && OsirisMail && typeof OsirisMail.unreadOf === 'function' ? OsirisMail.unreadOf(rows) : null;
+  return n ? String(n) : '';
 }
 function detGroupHtml(g, rows, st, now, whole, ctx) {
   var total = rows.length, name = g[1], left = '', body, runs = rows.filter(function(r) { return r.running; }).length;
@@ -216,7 +215,7 @@ function detGroupHtml(g, rows, st, now, whole, ctx) {
   var pager = whole ? '<div class="dg-pager">' + (st.page > 0 ? '<button type="button" class="dg-more" data-det-page="-1">newer</button>' : '') + ((st.page + 1) * st.size < total ? '<button type="button" class="dg-more" data-det-page="1">older</button>' : '') + '</div>' : '';
   var head = whole ? '<h3 class="dg-h"><button type="button" class="dg-back" data-det-back aria-label="Back to all groups">←</button><span class="dg-name">' + homeText(name) + '</span><span class="dg-n">' + count + '</span></h3>'
     : '<h3 class="dg-h"><button type="button" class="dg-name" data-det-group="' + g[0] + '">' + homeText(name) + '</button><span class="dg-n">' + count + '</span></h3>';
-  return '<section class="dg" data-group="' + g[0] + '">' + head + detExtra(g[0], st, now) + '<ul class="dr-list" role="listbox" aria-label="' + homeText(name) + '">' + body + '</ul>' + more + pager + (g[0] === 'lineage' && whole && typeof lineageFoot === 'function' ? lineageFoot(st.data.lineage) : '') + '</section>';
+  return '<section class="dg" data-group="' + g[0] + '">' + head + (g[0] === 'running' ? '' : detExtra(g[0], st, now)) + '<ul class="dr-list" role="listbox" aria-label="' + homeText(name) + '">' + body + '</ul>' + more + pager + (g[0] === 'running' ? detExtra(g[0], st, now) : '') + (g[0] === 'lineage' && whole && typeof lineageFoot === 'function' ? lineageFoot(st.data.lineage) : '') + '</section>';
 }
 // "N put off", with a way to bring them back
 function detPutOffHtml(st) {
