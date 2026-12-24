@@ -94,7 +94,7 @@ function talkHeadHtml(a, line, now, ui) {
     };
     menu = '<details class="det-more"><summary class="home-act" aria-label="More">More</summary><div class="det-menu" role="menu">' +
       (a.object ? '<button type="button" class="det-menu-item" role="menuitem" data-talk="map">On the map</button>' : '') +
-      (/^https:\/\/claude\.ai\//.test(a.url || '') ? '<a class="det-menu-item" role="menuitem" href="' + homeText(a.url) + '" target="_blank" rel="noopener">Open in claude.ai</a>' : '') +
+      (/^https:\/\/claude\.ai\//.test(a.url || '') ? '<a class="det-menu-item" role="menuitem" href="' + homeText(a.url) + '" target="_blank" rel="noopener">Open on the web</a>' : '') +
       (runs ? item('restart', 'Restart') + item('stop', 'Stop', ' danger') : ended ? item('remove', 'Remove', ' danger') : '') + '</div></details>';
   }
   var asking = !wide && ui && ui.acting && ui.acting.job === a.id ? crewActsHtml(a, ui) : '';
@@ -129,7 +129,7 @@ const DET_WIDTH_KEY = 'osiris.details.width', DET_OPEN_KEY = 'osiris.details.ope
 function detLayout(status) {
   var main = document.querySelector('.talk-main'); if (!main) return;
   var wide = !!TALK.project;
-  DET.shown = wide || (DET.userOpen == null ? (function() { try { return sessionStorage.getItem(DET_OPEN_KEY) !== 'no'; } catch (e) { return true; } })() : DET.userOpen);
+  DET.shown = wide || (DET.userOpen == null ? (function() { if (window.matchMedia && matchMedia('(max-width: 720px)').matches) return false; /* a phone opens on the chat */ try { return sessionStorage.getItem(DET_OPEN_KEY) !== 'no'; } catch (e) { return true; } })() : DET.userOpen);
   main.classList.toggle('det-wide', wide); main.classList.toggle('det-shut', !DET.shown);
   var w = DET.width || (function() { try { return Number(sessionStorage.getItem(DET_WIDTH_KEY)) || 420; } catch (e) { return 420; } })();
   var avail = main.clientWidth || 1200, over = !wide && DET.shown && avail - w < DET_CHAT_MIN;
@@ -145,6 +145,47 @@ function detLayout(status) {
   }
   document.querySelectorAll('[data-det-tab]').forEach(function(b) { var on = (b.dataset.detTab === 'details') === !!DET.shown; b.setAttribute('aria-selected', String(on)); b.classList.toggle('on', on); });
   var tog = document.querySelector('[data-det-toggle]'); if (tog) tog.setAttribute('aria-expanded', String(!!DET.shown));
+}
+// ── The address says what is open: back, forward and reload work ────────────
+// ?open=global | project:NAME | who:NAME | agent:JOB, v=list|chat|details, f=filter, i=open row
+const ADDR = { busy: false, last: null, applied: false };
+function talkAddress() {
+  var q = new URLSearchParams(location.search);
+  return { open: q.get('open'), v: q.get('v'), f: q.get('f'), i: q.get('i') };
+}
+function talkAddressHere() {
+  var open = TALK.project ? (TALK.project === '*' ? 'global' : (CREW.who ? 'who:' : 'project:') + TALK.project) : TALK.job ? 'agent:' + TALK.job : '';
+  var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk');
+  var v = page && page.classList.contains('picking') ? 'list' : (TALK.project || DET.shown) ? 'details' : 'chat';
+  return { open: open, v: v, f: DET.filter, i: DET.sel };
+}
+// A new entry for each place the reader goes; the same place twice is one.
+function talkAddressPush(replace) {
+  if (ADDR.busy || typeof history === 'undefined') return;
+  var here = talkAddressHere(); if (!here.open) return;
+  var q = new URLSearchParams(); q.set('open', here.open); q.set('v', here.v); if (here.f) q.set('f', here.f); if (here.i) q.set('i', here.i);
+  var next = '?' + q.toString(); if (next === ADDR.last) return;
+  var first = ADDR.last === null; ADDR.last = next;
+  try { history[replace || first ? 'replaceState' : 'pushState']({ osiris: 'conversations' }, '', next + location.hash); } catch (e) { /* a page that cannot change its address */ }
+}
+// Open what an address says, without adding to the history.
+function talkApplyAddress(a) {
+  ADDR.busy = true;
+  try {
+    var o = a.open || '', here = talkAddressHere();
+    DET.want = { f: a.f, i: a.i };
+    if (a.v === 'list') { if (!here.open) talkOpenProject('*', false); talkPicking(true); }
+    else {
+      talkPicking(false);
+      if (o !== here.open) {
+        if (o === 'global') talkOpenProject('*', false);
+        else if (o.indexOf('project:') === 0) talkOpenProject(o.slice(8), false);
+        else if (o.indexOf('who:') === 0) talkOpenProject(o.slice(4), true);
+        else if (o.indexOf('agent:') === 0) talkOpen(o.slice(6), false);
+      } else if (a.f) { DET.filter = a.f; DET.sel = a.i || null; detPaint(true); if (a.i) detOpenRow(a.i); }
+      if (o.indexOf('agent:') === 0) { DET.userOpen = a.v === 'details'; detLayout(); }
+    }
+  } finally { ADDR.busy = false; ADDR.last = location.search; }
 }
 function talkEl(id) { return document.getElementById(id); }
 function talkOpenNow() { return typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'conversations'; }
@@ -230,7 +271,7 @@ async function talkOpen(job, focus, sub) {
   detScope(sub ? 'agent' : 'agent', job, row ? row.name : job);
   Object.assign(TALK, { job: job, sub: sub || null, project: null, about: row || null, items: [], older: null, pending: null, busy: '', said: null, follow: true });
   try { sessionStorage.setItem(TALK_KEY, job); } catch (e) { /* a reload then asks again */ }
-  talkPicking(false); talkPaintFrame(); talkPaintBox();
+  talkPicking(false); talkPaintFrame(); talkPaintBox(); talkAddressPush();
   var body = talkEl('talk-body'); if (body) body.innerHTML = '<p class="home-quiet">Loading…</p>';
   if (sub && sub.kind === 'shell') { CREW.shell = null; crewShell(job, sub.id, turn); return; }
   try {
@@ -253,10 +294,10 @@ function talkOpenProject(name, who) {
   CREW.work = null; CREW.undo = null; CREW.who = !!who;
   detScope(name === '*' ? 'global' : who ? 'agent' : 'project', name === '*' ? null : name, name === '*' ? 'Everything' : name);
   var body = talkEl('talk-body'); if (body) { body.innerHTML = ''; body.scrollTop = 0; }
-  talkPicking(false); talkPaintFrame(); talkPaintBox(); talkPaint(); crewWork(name);
+  talkPicking(false); talkPaintFrame(); talkPaintBox(); talkPaint(); crewWork(name); talkAddressPush();
 }
 // On a phone the tree and the conversation take turns.
-function talkPicking(on) { var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk'); if (page) page.classList.toggle('picking', on); }
+function talkPicking(on) { var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk'); if (page) page.classList.toggle('picking', on); if (on) talkAddressPush(); }
 function talkListen(job, after, turn) {
   var source = TALK.source = new EventSource('/sessions/' + encodeURIComponent(job) + '/conversation/stream' + '?after=' + encodeURIComponent(after || '0') + talkHelper('&'));
   var take = function(ev) {
@@ -304,8 +345,8 @@ async function talkSend() {
 
 function talkClick(e) {
   if (!e.target.closest || !e.target.closest('.talk')) return;
-  var tab = e.target.closest('[data-det-tab]'); if (tab) { DET.userOpen = tab.dataset.detTab === 'details'; detLayout(); return; }
-  if (e.target.closest('[data-det-toggle]')) { DET.userOpen = !DET.shown; try { sessionStorage.setItem(DET_OPEN_KEY, DET.userOpen ? 'yes' : 'no'); } catch (x) { /* private window */ } detLayout(); return; }
+  var tab = e.target.closest('[data-det-tab]'); if (tab) { DET.userOpen = tab.dataset.detTab === 'details'; detLayout(); talkAddressPush(); return; }
+  if (e.target.closest('[data-det-toggle]')) { DET.userOpen = !DET.shown; try { sessionStorage.setItem(DET_OPEN_KEY, DET.userOpen ? 'yes' : 'no'); } catch (x) { /* private window */ } detLayout(); talkAddressPush(); return; }
   var pick = e.target.closest('[data-job]'); if (pick) { talkOpen(pick.dataset.job, true); return; }
   var b = e.target.closest('[data-talk]'); if (!b) return;
   var what = b.dataset.talk;
@@ -344,6 +385,8 @@ async function renderConversations() {
   if (typeof HOME_DATA !== 'undefined' && !HOME_DATA) { try { await homeLoad(); } catch (e) { /* the list stays empty until the next read */ } }
   if (turn !== PANEL_TURN) return;
   crewTick();
+  var addr = talkAddress();
+  if (addr.open && !ADDR.applied) { ADDR.applied = true; talkApplyAddress(addr); return; }
   if (TALK.project) { talkOpenProject(TALK.project, CREW.who); return; }
   if (TALK.job && TALK.sub) { talkOpen(TALK.job, false, TALK.sub); return; }
   var job = TALK.job; if (!job) try { job = sessionStorage.getItem(TALK_KEY); } catch (e) { /* none kept */ }
@@ -364,6 +407,11 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', function(e) {
     if (e.target.id !== 'det-grip' || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
     e.preventDefault(); detSetWidth((DET.width || 420) + (e.key === 'ArrowLeft' ? 24 : -24));
+  });
+  window.addEventListener('popstate', function() {
+    var a = talkAddress(); if (!a.open) return;
+    if (!talkOpenNow()) { ADDR.applied = true; switchSurface('conversations').then(function() { talkApplyAddress(a); }); return; }
+    talkApplyAddress(a);
   });
   document.addEventListener('click', talkClick);
   document.addEventListener('submit', function(e) { if (e.target.matches('.crew .talk-form')) { e.preventDefault(); talkSend(); } });
