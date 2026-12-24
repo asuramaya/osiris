@@ -2859,6 +2859,30 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return denied
         return await read_needs(p)
 
+    @app.get("/needs/item", response_model=None)
+    async def needs_item_route(
+        request: Request, source: str, id: str, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The whole text of one entry of /needs in one read. Read only, private."""
+        from src.orchestrator.needs import item_text
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return await item_text(p, source, id)
+
+    @app.get("/needs/since", response_model=None)
+    async def needs_since_route(
+        request: Request, since: datetime | None = None, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Per project: commits, decisions and threads closed since `since`. Read only, private."""
+        from src.orchestrator.needs import since_looked
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        if since is not None and since.tzinfo is None:
+            since = since.replace(tzinfo=UTC)
+        return await since_looked(p, since)
+
     @app.post("/work/act", response_model=None)
     async def work_act_route(
         request: Request, body: WorkActBody, p: asyncpg.Pool = Depends(get_pool),
