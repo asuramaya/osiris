@@ -3,7 +3,7 @@
  * (src/orchestrator/conversation.py); words go out through POST /home/send, as on Home. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homeCan, homePost } = require('./home.js');
-  var { crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml } = require('./crew.js');
+  var { crewActsHtml, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml } = require('./crew.js');
 }
 const TALK_KEY = 'osiris.conversation';
 const TALK_STATE = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped' };
@@ -83,12 +83,12 @@ function talkMerge(items, fresh) {
 }
 
 // ── Page ────────────────────────────────────────────────────────────────────
-function talkHeadHtml(a, line, now) {
+function talkHeadHtml(a, line, now, ui) {
   if (!a) return '';
   return '<button type="button" class="home-act talk-all" data-talk="list">All agents</button><h2>' + homeText(a.name) + '</h2>' + (a.state ? '<span class="home-dot ' + a.state + '"></span>' : '') +
     '<span class="talk-when">' + [TALK_STATE[a.state], a.project && homeText(a.project)].filter(Boolean).join(' · ') + '</span><span class="talk-space"></span>' +
     (a.object ? '<button type="button" class="home-act" data-talk="map">On the map</button>' : '') +
-    (/^https:\/\/claude\.ai\//.test(a.url || '') ? '<a class="home-act" href="' + homeText(a.url) + '" target="_blank" rel="noopener">Open in claude.ai</a>' : '') +
+    (/^https:\/\/claude\.ai\//.test(a.url || '') ? '<a class="home-act" href="' + homeText(a.url) + '" target="_blank" rel="noopener">Open in claude.ai</a>' : '') + crewActsHtml(a, ui || {}) +
     crewStatusHtml(line, a.name, now);
 }
 function talkBoxHtml(a, talk) {
@@ -149,7 +149,7 @@ function talkPaintFrame() {
     var mark = list.querySelector('[aria-current]');
     if (mark) { var fold = mark.closest('details'); if (fold) fold.open = true; mark.scrollIntoView({ block: 'nearest' }); list.dataset.here = here; }
   }
-  var live = !TALK.sub && CREW.live && CREW.live.sessions[TALK.job], head = talkHeadHtml(TALK.about, live && live.status, now);
+  var live = !TALK.sub && CREW.live && CREW.live.sessions[TALK.job], head = talkHeadHtml(TALK.about, live && live.status, now, CREW);
   if (TALK.headed !== head) { talkEl('talk-head').innerHTML = head; TALK.headed = head; }
 }
 function talkPaintBox(focus) {

@@ -9,8 +9,9 @@ const CREW_STATE = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle'
 const CREW_TICK_MS = 8000, CREW_WORK_MS = 60000, CREW_SHELL_MS = 3000;
 // live: what /agents/status said. counts: open work by project. work: the threads shown,
 // a project's, or with `who` one agent's own.
-// said: what an act answered, by key. undo: the last act, and the thread it can be taken back for.
-const CREW = { live: null, counts: {}, countedAt: 0, work: null, who: false, shell: null, said: {}, busy: {}, drafts: {}, undo: null };
+// said: what an act answered, by key. acting: the stop, restart or remove being
+// asked about, or what it answered. undo: the last act, and the thread it can be taken back for.
+const CREW = { live: null, counts: {}, countedAt: 0, work: null, who: false, shell: null, said: {}, busy: {}, drafts: {}, undo: null, acting: null };
 
 // ── Words ───────────────────────────────────────────────────────────────────
 function crewModel(id) {
@@ -35,6 +36,33 @@ function crewStatusHtml(line, name, now) {
   if (line.model) parts.push('<span>' + homeText(crewModel(line.model)) + '</span>');
   var old = line.at && now / 1000 - line.at > 900 ? '<span class="talk-when">as of ' + homeAgo(new Date(line.at * 1000).toISOString(), now) + ' ago</span>' : '';
   return '<div class="crew-status">' + parts.join('') + old + '</div>';
+}
+// Stop, restart and remove: a press asks first, in the page, and says what will be lost.
+const CREW_ASK = {
+  stop: { words: 'Stop', ask: function(n) { return 'Stop ' + n + '? What it is doing now is cut off. Its conversation is kept, and you can start it again.'; } },
+  restart: { words: 'Restart', ask: function(n) { return 'Restart ' + n + '? It carries on with the newest Claude Code installed here.'; } },
+  interrupt: { words: 'Restart anyway', ask: function(n) { return n + ' is in the middle of something. Restarting now cuts that off.'; } },
+  remove: { words: 'Remove', ask: function(n) { return 'Remove ' + n + ' from the list? Its own working folder is deleted with it and cannot be brought back. It is refused if work in there was never pushed.'; } },
+};
+function crewActsHtml(a, ui) {
+  if (!a || !a.can) return '';
+  var of = ui.acting && ui.acting.job === a.id ? ui.acting : null, id = homeText(a.id);
+  if (of && of.ask) {
+    return '<div class="crew-ask" role="group" aria-label="Confirm"><p>' + homeText(CREW_ASK[of.ask].ask(a.name)) + '</p><button type="button" class="home-act" data-crew="sure" data-id="' + id + '"' + (of.busy ? ' disabled aria-busy="true"' : '') + '>' + (of.busy ? 'Working…' : CREW_ASK[of.ask].words) + '</button> ' +
+      (of.busy ? '' : '<button type="button" class="home-act" data-crew="unsure">Cancel</button>') + '</div>';
+  }
+  var runs = a.can.indexOf('send') >= 0, ended = a.can.indexOf('resume') >= 0;
+  return (runs ? ['stop', 'restart'] : ended ? ['remove'] : []).map(function(k) {
+    return '<button type="button" class="home-act" data-crew="ask" data-act="' + k + '" data-id="' + id + '">' + CREW_ASK[k].words + '</button>';
+  }).join('') + (of && of.said ? '<div class="crew-ask home-result ' + (of.ok ? 'ok' : 'bad') + '" role="' + (of.ok ? 'status' : 'alert') + '">' + homeText(of.said) + '</div>' : '');
+}
+async function crewSure(job) {
+  var of = CREW.acting; if (!of || of.job !== job || of.busy) return;
+  var act = of.ask; of.busy = true; talkPaintFrame();
+  var out = await homePost('/agents/' + (act === 'interrupt' ? 'restart' : act), { session: job, interrupt: act === 'interrupt' });
+  CREW.acting = act === 'restart' && !out.ok && out.running ? { job: job, ask: 'interrupt' } : { job: job, ok: !!out.ok, said: out.detail || 'It was refused.' };
+  talkPaintFrame();
+  if (out.ok) { try { await homeLoad(); } catch (e) { /* the next poll shows it */ } talkFromHome(); }
 }
 function crewUsageHtml(u) {
   if (!u) return '';
@@ -173,6 +201,9 @@ function crewClick(e) {
   var what = b.dataset.crew, id = b.dataset.id;
   if (what === 'project' || what === 'owes') talkOpenProject(id, what === 'owes');
   else if (what === 'helper' || what === 'shell') talkOpen(b.dataset.of, false, { kind: what, id: id });
+  else if (what === 'ask') { CREW.acting = { job: id, ask: b.dataset.act }; talkPaintFrame(); }
+  else if (what === 'unsure') { CREW.acting = null; talkPaintFrame(); }
+  else if (what === 'sure') crewSure(id);
   else if (what === 'mail') switchSurface('messages');
   else if (what === 'start') crewStart(id);
   else if (what === 'act') crewAct(id, b.dataset.act);
@@ -189,4 +220,4 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('input', function(e) { var id = e.target.dataset && e.target.dataset.crewDraft; if (id) CREW.drafts[id] = e.target.value; });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { crewModel, crewLine, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { crewModel, crewActsHtml, crewLine, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml };

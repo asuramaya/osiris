@@ -154,3 +154,17 @@ def test_a_projects_work_can_be_acted_on_only_as_the_server_allows() -> None:
     assert "Old" not in page
     names = ["claude-opus-5-6", "claude-haiku-4-5-20251001", "claude-opus-5-6[1m]"]
     assert _js(f"{json.dumps(names)}.map(c.crewModel)") == ["Opus 5.6", "Haiku 4.5", "Opus 5.6"]
+
+
+@needs_node
+def test_stopping_asks_first_and_a_helper_or_an_own_window_has_no_such_button() -> None:
+    def acts(can: list[str], acting: Any = None) -> str:
+        row = {"id": "j1", "name": "Ada", "can": can}
+        return str(_js(f"c.crewActsHtml({json.dumps(row)},{json.dumps({'acting': acting})})"))
+
+    assert 'data-act="stop"' in acts(["send"]) and 'data-act="restart"' in acts(["send"])
+    assert 'data-act="remove"' in acts(["resume"]) and 'data-act="stop"' not in acts(["resume"])
+    assert acts([]) == ""
+    asked = acts(["resume"], {"job": "j1", "ask": "remove"})
+    assert "cannot be brought back" in asked and 'data-crew="sure"' in asked and "Cancel" in asked
+    assert 'data-crew="sure"' not in acts(["send"], {"job": "other", "ask": "stop"})

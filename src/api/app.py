@@ -2620,6 +2620,37 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         ok, detail = await send(body.session, body.text)
         return {"ok": ok, "detail": detail}
 
+    @app.post("/agents/stop", response_model=None)
+    async def agents_stop_route(
+        request: Request, body: AgentActBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Stop a session; its conversation stays. Only this console on this machine."""
+        from src.orchestrator import agent_acts
+
+        return _home_guard(request) or await agent_acts.stop(p, body.session)
+
+    @app.post("/agents/restart", response_model=None)
+    async def agents_restart_route(
+        request: Request, body: AgentActBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Restart a session onto the newest Claude Code. Refused while a turn is running
+        unless `interrupt` is true. Only this console on this machine."""
+        from src.orchestrator import agent_acts
+
+        return _home_guard(request) or await agent_acts.restart(
+            p, body.session, interrupt=body.interrupt)
+
+    @app.post("/agents/remove", response_model=None)
+    async def agents_remove_route(
+        request: Request, body: AgentActBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Remove a session that is not running, and its working folder; the conversation
+        stays. Claude Code refuses when the folder holds unpushed work, and that is said
+        plainly. Only this console on this machine."""
+        from src.orchestrator import agent_acts
+
+        return _home_guard(request) or await agent_acts.remove(p, body.session)
+
     @app.get("/home/startable", response_model=None)
     async def home_startable_route(
         request: Request, p: asyncpg.Pool = Depends(get_pool),
@@ -3393,6 +3424,11 @@ class MessageSendBody(BaseModel):
 
 class MessagesDoneBody(BaseModel):
     exchanges: list[int] = Field(max_length=200)
+
+
+class AgentActBody(BaseModel):
+    session: str
+    interrupt: bool = False
 
 
 class HomeStartBody(BaseModel):
