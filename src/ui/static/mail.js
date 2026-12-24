@@ -81,13 +81,11 @@ function mailFrameHtml(mail) {
 
 // ── In the page ─────────────────────────────────────────────────────────────
 function mailEl(id) { return MAIL.host ? MAIL.host.querySelector('#' + id) : null; }
-// The one place mail reads (GET). The shared read helper takes over when the page has it (it retries
-// quietly and keeps the last good answer). Until then: a read that gets no answer at all (the network
-// changed under it) gives the last good answer for that path, if there is one, and only then fails.
+// The one place mail reads (GET): netget.js. Where that is not loaded, a read that gets no answer at
+// all (the network changed under it) gives the last good answer for that path, if there is one.
 const MAIL_GOOD = {};
 async function mailGet(path) {
-  var shared = typeof homeRead === 'function' ? homeRead : typeof readJson === 'function' ? readJson : null;
-  if (shared) return shared(path);
+  if (typeof netJson === 'function') return netJson(path);   // netget.js: retries quietly, keeps the last good answer
   var res;
   try { res = await fetch(path); } catch (e) { if (path in MAIL_GOOD) return MAIL_GOOD[path]; throw e; }
   var out = null;
@@ -262,6 +260,7 @@ function mailMount(host, opts) {
     MAIL.host = host; MAIL.scope = scope; MAIL.listed = null; MAIL.quiet = true;
     host.innerHTML = mailFrameHtml(MAIL);
     clearInterval(MAIL.timer);
+    if (!MAIL.woken && typeof netWake === 'function') { MAIL.woken = true; netWake(function() { if (MAIL.host && mailMounted()) { MAIL.quiet = true; mailLoad(); } }); }
     MAIL.timer = setInterval(function() {
       if (MAIL.host && !mailMounted()) { mailUnmount(); return; } // its page was drawn again: nothing to refresh
       if (MAIL.host && !document.hidden) { MAIL.quiet = true; mailLoad(); }

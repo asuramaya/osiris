@@ -169,12 +169,13 @@ function chinModel(data, prefs, avail, measure, now, minTarget, hide) {
 }
 
 // ── Html ────────────────────────────────────────────────────────────────────
-function chinBarHtml(m) {
+// `old`: what the bar shows is the last answer, more than a minute old, because new reads fail.
+function chinBarHtml(m, old) {
   var out = '<div class="chin-problems' + (m.stack ? ' chin-stack' : '') + '">' + m.problems.map(function(x) {
     return '<button type="button" class="chin-problem" data-chin="problem" title="' + homeText(x.words) + '" aria-label="Problem: ' + homeText(x.words) + ' Open the details.">' +
       '<span class="chin-glyph" aria-hidden="true">\u26A0</span><span class="chin-text">' + homeText(x.words) + '</span></button>';
   }).join('') + '</div>';
-  out += '<div class="chin-items">' + m.shown.map(function(k) {
+  out += '<div class="chin-items">' + (old ? '<span class="chin-old" role="status" title="The numbers are the last ones read, more than a minute ago">old</span>' : '') + m.shown.map(function(k) {
     var it = chinItem(k), f = m.forms[k], text = f[m.mode];
     return '<button type="button" class="chin-item chin-' + k + (f.words.indexOf('could not be read') >= 0 ? ' chin-unknown' : '') + '" data-chin="' + k + '" aria-label="' + homeText(f.say + ' Open ' + it.open + '.') + '" title="' + homeText(it.label) + '">' +
       '<span class="chin-glyph" aria-hidden="true">' + (k === 'agents' ? '\u25CF' : it.glyph) + '</span>' + (text ? '<span class="chin-text">' + homeText(text) + '</span>' : '') + '</button>';
@@ -225,7 +226,10 @@ function chinSheetHtml(m, now, standIn, saveWords) {
 
 // ── In the page ─────────────────────────────────────────────────────────────
 function chinEl(id) { return document.getElementById(id); }
+// Every read goes through netget.js: a read that is dropped is tried again quietly, and the last good
+// answer is given back when they all fail (the bar then calls it old, see chinRead).
 async function chinGet(path) {
+  if (typeof netJson === 'function') return netJson(path);
   var res = await fetch(path); if (!res.ok) { var e = new Error('status ' + res.status); e.status = res.status; throw e; }
   return res.json();
 }
@@ -250,7 +254,7 @@ async function chinStandIn() {
 async function chinRead() {
   if (CHIN.reading) return; CHIN.reading = true;
   try {
-    try { CHIN.data = await chinGet('/global'); CHIN.standIn = false; }
+    try { CHIN.data = await chinGet('/global'); CHIN.standIn = false; CHIN.old = typeof netOld === 'function' && netOld('/global'); }
     catch (e) { CHIN.data = await chinStandIn(); CHIN.standIn = true; }
   } catch (e) { /* keep the last answer on the bar */ }
   CHIN.reading = false; chinPaint();
@@ -278,7 +282,7 @@ function chinPaint() {
   // Settings is in the menu rail on a wide screen; on a phone Backups and Settings sit behind "More" and the two pages take the bar
   var phone = !!window.matchMedia && window.matchMedia('(max-width: 720px)').matches;
   CHIN.plan = chinModel(CHIN.data, prefs, avail, measure, Date.now(), touch ? 60 : 0, phone ? ['backup', 'settings'] : ['settings']);
-  var html = chinBarHtml(CHIN.plan);
+  var html = chinBarHtml(CHIN.plan, !!CHIN.old);
   if (bar.dataset.html !== html) { var had = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.chin; bar.innerHTML = html; bar.dataset.html = html;
     if (had) { var again = bar.querySelector('[data-chin="' + had + '"]'); if (again && bar.contains(document.activeElement) === false) again.focus({ preventScroll: true }); } }
   if (CHIN.sheet) chinPaintSheet();
@@ -365,6 +369,7 @@ if (typeof document !== 'undefined') {
   var chinStart = function() {
     var bar = chinEl('chin'); if (!bar) return;
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(function() { var w = bar.clientWidth; if (w !== CHIN.width) { CHIN.width = w; chinPaint(); } }).observe(bar);
+    if (typeof netWake === 'function') netWake(chinRead); // focus and "online": read at once
     chinLoadPrefs(); chinRead(); setInterval(function() { if (!document.hidden) chinRead(); }, CHIN_POLL_MS);
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', chinStart); else chinStart();
