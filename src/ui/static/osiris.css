@@ -2829,3 +2829,16 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 @media (max-width: 720px) {
   .omni-dropdown { position: fixed; left: 8px; right: 8px; top: 48px; width: auto; min-width: 0; max-width: none; }
 }
+
+/* New agent / New project forms, opened from the Conversations list. */
+.crew-new { display: flex; gap: 6px; flex-wrap: wrap; padding: 4px 8px 8px; }
+.newform-dialog { max-width: min(520px, calc(100vw - 24px)); width: 100%; padding: 16px; color: var(--text); background: var(--panel); border: 1px solid var(--border2); border-radius: 10px; }
+.newform-dialog::backdrop { background: rgb(var(--shadow-rgb) / 0.55); }
+.newform h2 { margin: 0 0 12px; font-size: 16px; color: var(--text-strong); }
+.newform-field { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; }
+.newform-field > span:first-child { font-size: 12px; color: var(--muted); }
+.newform-field input { font: inherit; padding: 6px 8px; color: var(--text); background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; }
+.newform-plan { margin: 12px 0; padding: 8px 10px; border: 1px dashed var(--border2); border-radius: 6px; overflow-wrap: anywhere; }
+.newform-folder code { overflow-wrap: anywhere; }
+.newform-actions { display: flex; gap: 8px; }
+.newform-actions button:disabled { opacity: 0.45; cursor: default; }
