@@ -10,8 +10,10 @@ Read only."""
 from __future__ import annotations
 
 import re
+import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import asyncpg
@@ -32,13 +34,25 @@ def plain_title(title: str) -> str:
     return t if len(t) <= 140 else t[:139].rsplit(" ", 1)[0] + "\u2026"
 
 
+def _home_acts(item: dict[str, Any]) -> list[str]:
+    """What can be done about a Home item. A failed job or a seat problem has no reply box: the
+    command to read the log, or the session to open, is the thing to do."""
+    acts = list(item.get("can") or [])
+    if item["kind"] == "failure" and item.get("command"):
+        acts.append("copy_command")
+    if item["kind"] == "seat" and (item.get("session") or item.get("command")):
+        acts.append("open_conversation")
+    return acts
+
+
 def from_home(item: dict[str, Any]) -> dict[str, Any]:
     kind = {"session": "session", "request": "request"}.get(item["kind"], item["kind"])
     return {"source": kind, "id": str(item.get("id") or ""), "title": plain_title(item["title"]),
             "text": item.get("text") or "", "project": item.get("project"),
             "who": item.get("from") or item.get("name"), "since": item.get("at"),
-            "label": item.get("label"), "acts": list(item.get("can") or []),
-            "via": VIA.get(kind), "session": item.get("session")}
+            "label": item.get("label"), "acts": _home_acts(item),
+            "via": VIA.get(kind), "session": item.get("session"),
+            "command": item.get("command")}
 
 
 def from_work(item: dict[str, Any]) -> dict[str, Any]:
@@ -91,3 +105,50 @@ async def read_needs(
                         "open threads yours by default": default,
                         "joined as duplicates": len(entries) - len(joined)},
             "older_requests": got_home.get("older_requests", 0)}
+
+
+def needs_count(out: dict[str, Any]) -> int:
+    """The one figure every place shows for "needs you": the live prompts, the failures and seat
+    problems, and the open threads that say they are waiting on the operator. Threads that are the
+    operator's only by default are not counted (they sit behind a fold)."""
+    made = out["made_of"]
+    return int(made["live prompts"] + made["failures and seats"]
+               + made["open threads waiting on you"])
+
+
+async def item_text(pool: asyncpg.Pool, source: str, ident: str) -> dict[str, Any]:
+    """The whole text of one entry, in one read: a thread's own words, a request's mail body."""
+    if source == "thread":
+        try:
+            oid = uuid.UUID(ident)
+        except ValueError:
+            return {"ok": False, "detail": "There is no such thread."}
+        rows = await pool.fetch(
+            "SELECT a.name, a.value #>> '{}' AS v FROM current_assertions a "
+            "WHERE a.object_id=$1 AND a.name IN ('summary','title','text','notes') "
+            "ORDER BY a.confidence DESC NULLS LAST, a.observed_at DESC", oid)
+        said = {r["name"]: r["v"] for r in reversed(rows)}
+        text = said.get("summary") or said.get("text") or said.get("title")
+        if not text:
+            return {"ok": False, "detail": "There is no such thread."}
+        return {"ok": True, "source": source, "id": ident, "text": text}
+    if source == "request":
+        try:
+            mid = int(ident)
+        except ValueError:
+            return {"ok": False, "detail": "There is no such request."}
+        body = await pool.fetchval("SELECT body FROM fleet_messages WHERE id=$1", mid)
+        if body is None:
+            return {"ok": False, "detail": "There is no such request."}
+        return {"ok": True, "source": source, "id": ident, "text": str(body)}
+    return {"ok": False, "detail": "Only a thread or a request has more text to read."}
+
+
+async def since_looked(pool: asyncpg.Pool, since: datetime | None = None) -> dict[str, Any]:
+    """What happened since `since` (a day ago by default, a week at most), per project: commits,
+    decisions and threads closed. The same read Home's "since you last looked" uses."""
+    from src.orchestrator.home import LOOK_BACK, happened
+
+    now = datetime.now(UTC)
+    start = max(since or now - timedelta(days=1), now - LOOK_BACK)
+    return {"since": start.isoformat(), "projects": await happened(pool, start)}
