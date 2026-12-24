@@ -488,7 +488,7 @@ _DAEMON_UNIT_LITERALS: tuple[SettingSpec, ...] = (
                validate=_validate_memory_max, authority="operator_or_ruling",
                requires_because=True, consequence="high",
                write_name="daemon_unit_literals"),
-    SettingSpec("daemon.osiris_console.memory_max", "str", "512M", effect="next_deploy",
+    SettingSpec("daemon.osiris_console.memory_max", "str", "768M", effect="next_deploy",
                validate=_validate_memory_max, authority="operator_or_ruling",
                requires_because=True, consequence="high",
                write_name="daemon_unit_literals"),

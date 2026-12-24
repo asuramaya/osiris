@@ -117,7 +117,7 @@ def test_the_other_three_memory_max_defaults_match_the_shipped_unit_files() -> N
         "daemon.osiris_console.memory_max"))
     assert mcp is not None and mcp.default == "3G"
     assert worker is not None and worker.default == "3G"
-    assert console is not None and console.default == "512M"
+    assert console is not None and console.default == "768M"
 
 
 def test_pulse_watch_interval_is_a_positive_int_defaulting_to_the_shipped_value() -> None:

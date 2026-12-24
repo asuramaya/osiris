@@ -1,0 +1,109 @@
+"""Answers the console asks for again and again, kept ready.
+
+Home is read every few seconds by every open tab, and each read repeats the same work: a process
+list, a pile of state files, several database reads. A `WarmCache` does that work once for them
+all: the first caller waits, then a background loop keeps the answer fresh for as long as anyone
+keeps asking (and stops a minute after the last asker). A later read is a lookup. Nothing is
+invented: the answer is at most a few seconds old, and anything that changes it (a button on the
+page) clears the cache so the next read is a fresh one."""
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Awaitable, Callable, Hashable
+from typing import Any
+
+_NONE: Any = object()
+
+
+class _Entry:
+    def __init__(self) -> None:
+        self.value: Any = _NONE
+        self.at = 0.0
+        self.error: BaseException | None = None
+        self.last_used = time.monotonic()
+        self.cleared = False
+        self.ready = asyncio.Event()
+        self.task: asyncio.Task[None] | None = None
+
+
+class WarmCache:
+    def __init__(self, *, fresh: float = 4.0, idle: float = 60.0, give_up: float = 120.0) -> None:
+        self.fresh, self.idle, self.give_up = fresh, idle, give_up
+        self._entries: dict[Hashable, _Entry] = {}
+        self.computed = 0
+
+    async def get(self, key: Hashable, compute: Callable[[], Awaitable[Any]]) -> Any:
+        entry = self._entries.get(key)
+        if entry is None:
+            entry = self._entries[key] = _Entry()
+        entry.last_used = time.monotonic()
+        if entry.task is None or entry.task.done():
+            entry.task = asyncio.create_task(self._keep(key, entry, compute))
+        await entry.ready.wait()
+        if entry.cleared:
+            return await self.get(key, compute)   # a change landed while waiting: ask afresh
+        if entry.value is _NONE:
+            raise entry.error or RuntimeError("no answer")
+        if time.monotonic() - entry.at > self.give_up and entry.error is not None:
+            raise entry.error   # the keeper has been failing for a long time: say so
+        return entry.value
+
+    async def _keep(
+        self, key: Hashable, entry: _Entry, compute: Callable[[], Awaitable[Any]],
+    ) -> None:
+        try:
+            while True:
+                try:
+                    entry.value, entry.at, entry.error = await compute(), time.monotonic(), None
+                    self.computed += 1
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - keep the last good answer
+                    entry.error = exc
+                finally:
+                    entry.ready.set()
+                if time.monotonic() - entry.last_used > self.idle:
+                    return
+                await asyncio.sleep(self.fresh)
+        finally:
+            if self._entries.get(key) is entry:
+                del self._entries[key]
+
+    def clear(self) -> None:
+        """Something changed the answers: forget them, so the next read is a fresh one."""
+        entries, self._entries = list(self._entries.values()), {}
+        for entry in entries:
+            entry.cleared = True
+            entry.ready.set()
+            if entry.task is not None:
+                entry.task.cancel()
+
+    async def close(self) -> None:
+        tasks = [e.task for e in self._entries.values() if e.task is not None]
+        self.clear()
+        for task in tasks:
+            await asyncio.gather(task, return_exceptions=True)
+
+
+class ClearOnWrite:
+    """ASGI middleware: any request that is not a read and was accepted clears the warm cache,
+    so a button on a page is never followed by a read of how things were before it."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS"):
+            await self.app(scope, receive, send)
+            return
+
+        async def watch(message: Any) -> None:
+            # before the answer goes out: the page may read again the moment it has it
+            if message["type"] == "http.response.start":
+                cache = getattr(getattr(scope.get("app"), "state", None), "warm", None)
+                if cache is not None:
+                    cache.clear()
+            await send(message)
+
+        await self.app(scope, receive, watch)

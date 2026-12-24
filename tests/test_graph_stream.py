@@ -1152,15 +1152,18 @@ async def test_the_refresher_warms_the_cache_and_stops_when_told() -> None:
 
     clock = _Clock()
     built: list[int] = []
+    twice = asyncio.Event()
 
     async def _build(pool: Any) -> bytes:
         built.append(1)
+        if len(built) >= 2:
+            twice.set()
         return b"warm"
 
     cache = _cache(_build, clock, refresh_secs=0.01)
     stop = asyncio.Event()
     task = asyncio.create_task(cache.run_refresher(object(), stop))
-    await asyncio.sleep(0.1)
+    await asyncio.wait_for(twice.wait(), timeout=10)  # a busy machine is slow, not wrong
     stop.set()
     await asyncio.wait_for(task, timeout=2)
 

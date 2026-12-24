@@ -190,6 +190,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             graph_refresher.cancel()
             with suppress(asyncio.CancelledError):
                 await graph_refresher
+            await app.state.warm.close()
             await app.state.arq.aclose()
             await app.state.redis.aclose()
             if own:
@@ -210,6 +211,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     # instant `create_app()` returns, never an AttributeError the first time an SSE
     # route's loop condition is evaluated.
     app.state.shutting_down = asyncio.Event()
+    from src.api.warm_cache import ClearOnWrite, WarmCache
+
+    app.state.warm = WarmCache()
+    app.add_middleware(ClearOnWrite)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -1533,11 +1538,16 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     # `analyst:operator` for the identical reason /backup-settings's own comment gives:
     # the console has no other identity to offer today.
     @app.get("/settings")
-    async def list_settings_route(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
+    async def list_settings_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any]:
         from src.config.settings_words import for_page
         from src.orchestrator.settings_service import list_settings
 
-        return for_page(await list_settings(p))
+        async def build() -> dict[str, Any]:
+            return for_page(await list_settings(p))
+
+        return await request.app.state.warm.get("settings", build)  # type: ignore[no-any-return]
 
     @app.post("/settings")
     async def write_setting_route(
@@ -2212,9 +2222,16 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     # lives here instead). readiness.compute_readiness_steps does the actual
     # ordering/flag logic, unit-tested with synthetic inputs, no DB, no systemctl.
     @app.get("/readiness")
-    async def readiness_route(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
+    async def readiness_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any]:
         """Return the first-run stepper's ordered step list: what's done, what's
-        missing, what needs attention, and which step to act on next."""
+        missing, what needs attention, and which step to act on next. Several seconds of
+        process and file reads, so done once and kept ready (see warm_cache.py)."""
+        return await request.app.state.warm.get(  # type: ignore[no-any-return]
+            "readiness", lambda: _readiness_steps(p))
+
+    async def _readiness_steps(p: asyncpg.Pool) -> dict[str, Any]:
         from src.orchestrator.backup_settings import get_backup_settings
         from src.orchestrator.offload_runner import offload_receipts
         from src.orchestrator.readiness import compute_readiness_steps
@@ -2435,7 +2452,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return denied
         if since is not None and since.tzinfo is None:
             since = since.replace(tzinfo=UTC)
-        return await read_home(p, since=since)
+        # read every few seconds by every open tab: done once for all of them (see warm_cache.py)
+        return await request.app.state.warm.get(  # type: ignore[no-any-return]
+            ("home", since.isoformat() if since else None), lambda: read_home(p, since=since))
 
     @app.post("/home/visit")
     async def home_visit_route(body: VisitBody) -> dict[str, bool]:

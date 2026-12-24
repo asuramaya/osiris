@@ -45,7 +45,9 @@ ExecStart=%h/code/osiris/.venv/bin/uvicorn --factory src.api.app:create_app --ho
 Restart=always
 RestartSec=2
 # A read surface holds no truth; a modest cap contains a runaway render without starving the box.
-MemoryMax=512M
+# Measured peak about 510 MB (a map load plus a rebuild), so 512M sat at the peak and swapped.
+MemoryHigh=640M
+MemoryMax=768M
 
 [Install]
 WantedBy=default.target
