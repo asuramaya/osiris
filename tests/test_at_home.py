@@ -201,8 +201,9 @@ def _pending() -> dict[str, Any]:
 async def test_something_waiting_is_told_to_the_desk_once_with_the_first_step(actions: Any) -> None:
     told = await at_home.surface(actions.pool, _pending(), now=NOW)
 
-    assert told is not None and "at home: 1 thing(s) wait on you" in told
-    assert "osiris nas-first-offload --name nas" in told and "`osiris at-home`" in told
+    assert told is not None and "at home: 1 thing waits on you" in told
+    # a step with a button in the console names the page, not a shell command
+    assert "open Backups" in told and "osiris nas-first-offload" not in told
     for _ in range(3):
         assert await at_home.surface(actions.pool, _pending(), now=NOW) is None
     assert len(await _desk(actions)) == 1

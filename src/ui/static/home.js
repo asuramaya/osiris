@@ -107,7 +107,10 @@ function homeNeedHtml(item, now, ui) {
   var where = [item.project, homeAgo(item.at, now)].filter(Boolean).join(' · ');
   var act = item.kind === 'request' && !item.url
     && !item.session
-    ? '<button class="home-act" onclick="openMessage(' + Number(item.id) + ')">Open message</button>' : homeOpen(item, 'Open conversation');
+    ? (item.from === 'cron:at_home'
+        ? '<button class="home-act" onclick="openBackupsAt(\'bk-sec-waiting\')">Open Backups</button>'
+        : '<button class="home-act" onclick="openMessage(' + Number(item.id) + ')">Open message</button>')
+    : homeOpen(item, 'Open conversation');
   var title = '<span class="home-title">' + homeText(item.title) + '</span>';
   var body = item.kind === 'request' && item.text.length > item.title.length
     ? '<details data-key="' + homeText(item.id) + '"><summary>' + title + '</summary><div class="home-body">' + homeText(item.text) + '</div></details>'

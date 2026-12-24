@@ -69,6 +69,19 @@ function bkTargets(status) {
   var o = status && status.offbox;
   return ((o && o.offload_targets) || []).filter(function (t) { return t && t.enabled !== false; });
 }
+// "Not copied to nas since 23 Dec, 02:15: this computer is not on the home network." when a copy was
+// skipped and the last good one is more than six hours old; empty otherwise.
+function bkSkipped(targets, nowMs) {
+  var out = [];
+  targets.forEach(function (t) {
+    var last = bkMs(t.last_successful_offload);
+    if (!t.skipped_since || (last != null && nowMs - last < 6 * 3600 * 1000)) return;
+    var why = String(t.last_skip_reason || '');
+    why = /^not on the local network/.test(why) ? 'this computer is not on the home network' : (why || 'it was skipped');
+    out.push('Not copied to ' + t.name + ' since ' + (last ? bkDay(t.last_successful_offload) : 'ever') + ': ' + why + '.');
+  });
+  return out.join(' ');
+}
 function bkTargetKind(t) { return t.kind === 'local' ? 'a drive' : 'a remote repository'; }
 
 // The five answers and the list of what is wrong. `status` is the server's backup status,
@@ -90,6 +103,10 @@ function backupsAnswers(status, restoreTest, nowMs) {
     backed = age < 36 * 3600 * 1000
       ? { ok: true, text: 'Yes. Your work has been copied in the last day and a half.' }
       : { ok: false, text: 'Not recently. The newest copy is ' + bkAgo(rp.last_backup, nowMs).replace(' ago', '') + ' old.' };
+    // a copy to the home storage that was skipped is said here, in one line, not left to a section
+    var skipped = bkSkipped(targets, nowMs);
+    if (skipped && backed.ok === true) backed = { ok: 'warn', text: 'Yes, on this computer. ' + skipped };
+    else if (skipped) backed.text += ' ' + skipped;
   }
 
   // 2. when last
@@ -159,7 +176,7 @@ function backupsAnswers(status, restoreTest, nowMs) {
 }
 
 function bkAnswerHtml(label, a) {
-  var dot = a.ok === true ? 'ok' : a.ok === false ? 'bad' : 'unknown';
+  var dot = a.ok === true ? 'ok' : a.ok === false ? 'bad' : a.ok === 'warn' ? 'warn' : 'unknown';
   return '<div class="bk-answer"><span class="bk-dot ' + dot + '" aria-hidden="true"></span>' +
     '<div class="bk-answer-body"><div class="bk-q">' + bkText(label) + '</div><div class="bk-a">' + bkText(a.text) + '</div></div></div>';
 }
@@ -324,35 +341,67 @@ async function renderBackups() {
       '<div id="bk-tidy" class="o-faint">Loading…</div><div id="settings-thinning" style="margin-top:8px"></div>') +
     bkSection('keys', 'Keys and recovery codes', 'Nothing secret is shown here.',
       (typeof athomeKeysBlockHtml === 'function' ? athomeKeysBlockHtml() : '')) +
-    bkSection('waiting', 'What waits on you at home', '',
+    bkSection('waiting', 'What waits on you at home',
+      'Every step here has its button on this page except two, which need a terminal: checking a recovery key by touch, because it asks for your PIN and a touch of the key, and the rebuild probe, because it makes a model call.',
       (typeof athomeWaitingHtml === 'function' ? athomeWaitingHtml() : '')) +
     '</div>';
-  var got = await Promise.all([bkReadStatus(), bkReadRestoreTest()]);
-  if (turn !== BACKUPS_TURN || ACTIVE_SURFACE !== 'backups') return;
-  var status = got[0], restoreTest = got[1], now = BACKUPS_NOW();
+  // Every part loads at once and paints when it arrives. The last good status is kept in this
+  // browser and shown straight away (marked as old) while a fresh one is read.
+  var STATE = { status: null, restore: null, fresh: false };
   var top = $('bk-top');
-  if (status.error) {
+  function paint() {
+    if (turn !== BACKUPS_TURN || ACTIVE_SURFACE !== 'backups' || !STATE.status) return;
+    var status = STATE.status, now = BACKUPS_NOW();
     top.className = 'bk-top';
-    top.innerHTML = bkAnswerHtml('Is my work backed up?', { ok: null, text: 'I cannot tell. ' + status.error });
-  } else {
-    top.className = 'bk-top';
-    top.innerHTML = backupsTopHtml(backupsAnswers(status, restoreTest, now));
+    if (status.error) {
+      top.innerHTML = bkAnswerHtml('Is my work backed up?', { ok: null, text: 'I cannot tell. ' + status.error });
+      return;
+    }
+    top.innerHTML = (STATE.fresh ? '' : '<div class="o-faint bk-hint">Showing what was read ' + bkText(bkAgo(STATE.at, now)) + '. Reading it again…</div>') +
+      backupsTopHtml(backupsAnswers(status, STATE.restore, now));
     $('bk-computer').innerHTML = bkComputerHtml(status, now);
     $('bk-elsewhere').innerHTML = bkElsewhereHtml(status, now);
     $('bk-schedule').innerHTML = bkScheduleHtml(status, now);
     $('bk-points').innerHTML = bkRestorePointsHtml(status, now);
     $('bk-tidy').innerHTML = bkTidyHtml(status, now);
   }
+  var cached = bkCacheGet();
+  if (cached) { STATE.status = cached.status; STATE.restore = cached.restore; STATE.at = cached.at; paint(); }
+  bkReadRestoreTest().then(function (r) { STATE.restore = r; paint(); });
+  var statusDone = bkReadStatus().then(function (st) {
+    STATE.status = st; STATE.fresh = true; STATE.at = new Date().toISOString(); paint();
+    if (!st.error) bkCachePut(st, STATE.restore);
+  });
   // the existing widgets, unchanged: each reads and acts through its own route
   if (typeof renderResticCredentialWidget === 'function') renderResticCredentialWidget();
   if (typeof renderOffloadInto === 'function') renderOffloadInto('settings-offload-targets');
   if (typeof renderThinningApproval === 'function') renderThinningApproval();
   if (typeof tmInit === 'function') tmInit();
   if (typeof athomeLoadAll === 'function') await athomeLoadAll();
+  if (BACKUPS_FOCUS) { // a link from Home lands on the step, not the top of the page
+    await statusDone; // the page stops growing once every part is in, so scroll last
+    var target = BACKUPS_FOCUS; BACKUPS_FOCUS = null;
+    var el = $(target);
+    if (el && turn === BACKUPS_TURN) { el.scrollIntoView({ block: 'start' }); el.classList.add('bk-flash'); setTimeout(function () { el.classList.remove('bk-flash'); }, 1800); }
+  }
+}
+var BACKUPS_FOCUS = null;
+// Opens the Backups page and scrolls to one of its parts once it has loaded.
+function openBackupsAt(anchor) { BACKUPS_FOCUS = anchor; return switchSurface('backups'); }
+var BK_CACHE_KEY = 'osiris.backups.status';
+function bkCacheGet() {
+  try {
+    var c = JSON.parse(localStorage.getItem(BK_CACHE_KEY) || 'null');
+    return c && c.status && c.at && Date.now() - Date.parse(c.at) < 7 * 24 * 3600 * 1000 ? c : null;
+  } catch (e) { return null; }
+}
+function bkCachePut(status, restore) {
+  try { localStorage.setItem(BK_CACHE_KEY, JSON.stringify({ status: status, restore: restore, at: new Date().toISOString() })); }
+  catch (e) { /* a full or locked store: the page just reads fresh every time */ }
 }
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { backupsAnswers: backupsAnswers, backupsTopHtml: backupsTopHtml, bkAgo: bkAgo, bkDay: bkDay,
     bkComputerHtml: bkComputerHtml, bkElsewhereHtml: bkElsewhereHtml, bkRestorePointsHtml: bkRestorePointsHtml,
-    bkTidyHtml: bkTidyHtml, bkScheduleHtml: bkScheduleHtml };
+    bkTidyHtml: bkTidyHtml, bkScheduleHtml: bkScheduleHtml, bkSkipped: bkSkipped };
 }

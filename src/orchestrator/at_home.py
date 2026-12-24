@@ -69,6 +69,12 @@ class Sources:
     time_machine_drill: Callable[[], dict[str, Any]] = lambda: {}
 
 
+# the steps that have their own button on the console's Backups page; every other step needs a
+# terminal (a recovery key that asks for a PIN and a touch, a model call)
+CONSOLE_STEPS = frozenset({"envelope_drill", "envelope_code", "envelope_key", "nas_offload",
+                           "plaintext_copy"})
+
+
 def _item(key: str, order: int, title: str, status: str, why: str,
           command: str | None = None, then: str | None = None) -> dict[str, Any]:
     return {"key": key, "order": order, "title": title, "status": status, "why": why,
@@ -431,9 +437,16 @@ async def surface(pool: Any, result: dict[str, Any], *, now: datetime | None = N
         if state.get("told") == key and told_at and (now - told_at).days < RETELL_DAYS:
             return None
         first = waiting[0]
-        line = (f"at home: {len(waiting)} thing(s) wait on you; first, {first['title']}: "
-                f"{first['why']} Run: {first['command'] or 'see `osiris at-home`'}. "
-                "The whole list: `osiris at-home`.")
+        n = len(waiting)
+        waits = "thing waits" if n == 1 else "things wait"
+        head = f"at home: {n} {waits} on you. First: {first['title']}: {first['why']}"
+        if first["key"] in CONSOLE_STEPS or not first["command"]:
+            # it has its button in the console: name the page, not a shell command
+            line = (f"{head} Do it in the console: open Backups, under \"What waits on you at "
+                    "home\". The whole list is on that page.")
+        else:
+            line = (f"{head} This one needs a terminal. Run: {first['command']}. "
+                    "The whole list is on the Backups page.")
         await send_message(pool, from_agent="cron:at_home", from_project="osiris",
                            to_project="operator", body=line, desk_kind="hands",
                            dedup_window_secs=3600)

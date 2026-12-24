@@ -2743,6 +2743,8 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .bk-dot { flex: 0 0 10px; height: 10px; margin-top: 5px; border-radius: 50%; background: var(--faint); }
 .bk-dot.ok { background: var(--green); }
 .bk-dot.bad { background: var(--err); }
+.bk-dot.warn { background: var(--amber); }
+.bk-flash { outline: 2px solid var(--blue); outline-offset: 4px; }
 .bk-answer-body { min-width: 0; overflow-wrap: anywhere; }
 .bk-q { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); }
 .bk-a { font-size: 14px; color: var(--text-strong); }

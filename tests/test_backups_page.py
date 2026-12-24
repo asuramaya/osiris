@@ -126,3 +126,49 @@ def test_the_shell_menu_names_pages_for_what_they_are_and_drops_the_gear_and_raw
     assert "Console</span>" not in _INDEX
     conv = (_STATIC / "conversation.js").read_text()
     assert "talkLatest(" in conv.split("async function renderConversations() {", 1)[1][:2400]
+
+
+@needs_node
+def test_a_skipped_home_storage_copy_turns_the_top_answer_amber_and_says_why() -> None:
+    skipped = json.loads(json.dumps(_STATUS))
+    t = skipped["offbox"]["offload_targets"][0]
+    t["last_successful_offload"] = "2026-12-23T08:00:00Z"
+    t["skipped_since"] = "2026-12-23T08:30:00Z"
+    t["last_skip_reason"] = "not on the local network (the route to 192.168.4.198 goes via x)"
+    out = _answers(skipped, {"ok": True, "when": "2026-12-23T03:00:00Z"})
+    assert out["backedUp"]["ok"] == "warn"
+    assert "Not copied to nas since" in out["backedUp"]["text"]
+    assert "not on the home network" in out["backedUp"]["text"]
+    assert "192.168" not in out["backedUp"]["text"]  # the plain reason, not the network detail
+    # a skip that is recent (a good copy within six hours) says nothing
+    recent = json.loads(json.dumps(skipped))
+    recent["offbox"]["offload_targets"][0]["last_successful_offload"] = "2026-12-23T20:00:00Z"
+    assert _answers(recent, None)["backedUp"]["ok"] is True
+
+
+def test_the_page_paints_each_part_as_it_arrives_and_keeps_the_last_status() -> None:
+    body = _JS.split("async function renderBackups() {", 1)[1]
+    assert "await Promise.all([bkReadStatus()" not in body  # nothing waits for the slowest read
+    assert body.index("athomeLoadAll()") > body.index("bkReadStatus().then(")  # started together
+    assert "bkCacheGet()" in body and "bkCachePut(st, STATE.restore)" in body
+    assert "Reading it again" in body and "BACKUPS_FOCUS" in body
+
+
+def test_wording_names_the_two_terminal_steps_and_the_notices_name_the_page() -> None:
+    assert "except two, which need a terminal" in _JS and "model call" in _JS
+    assert "thinningPlanText(plan.text)" in _CONSOLE
+    home = (_STATIC / "home.js").read_text()
+    assert "openBackupsAt(\\'bk-sec-waiting\\')" in home and "item.from === 'cron:at_home'" in home
+    notice = (Path(__file__).parent.parent / "src" / "orchestrator" / "at_home.py").read_text()
+    assert "CONSOLE_STEPS" in notice and "open Backups" in notice and "thing(s)" not in notice
+
+
+def test_a_page_switch_can_never_leave_another_page_or_the_maps_bar_behind() -> None:
+    body = _CONSOLE.split("async function switchSurface(surface) {", 1)[1][:3200]
+    # an unknown page name returns before anything changes
+    assert body.index("SURFACES.some(") < body.index("ACTIVE_SURFACE = surface")
+    assert "closeAllDropdowns();" in body.split("ACTIVE_SURFACE = surface", 1)[0]
+    # the map's slow list load may not draw once another page has the screen
+    assert "if (ACTIVE_SURFACE !== 'browse') return;" in body
+    for fn in ("async function renderEntityExplorer() {", "function renderEntityToolbar() {"):
+        assert "if (ACTIVE_SURFACE !== 'browse') return;" in _CONSOLE.split(fn, 1)[1][:260]
