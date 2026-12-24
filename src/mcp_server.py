@@ -12966,14 +12966,27 @@ def main() -> None:
         from src.ingest.soul_crypto import get_soul_fernet
 
         get_soul_fernet()
-        asyncio.run(_boot_check())
         # Our own uvicorn run, not mcp.run(): the SDK's hides its Server, so its long-lived
         # SSE/streamable responses outlasted every restart (src/shutdown_signal.py).
         from src.shutdown_signal import serve_http
 
         asgi_app = mcp.streamable_http_app() if transport == "streamable-http" else mcp.sse_app()
-        asyncio.run(serve_http(asgi_app, host=s.osiris_mcp_host, port=s.osiris_mcp_port,
-                               log_level=mcp.settings.log_level))
+
+        async def _serve() -> None:
+            # The deploy-ordering guard runs ALONGSIDE serving, not before it: it is "a loud
+            # alarm, never a refusal" and its own docstring says nothing here may delay serving,
+            # yet it ran first and held every client in the queue for its three database checks
+            # (0.15 s idle, more under load). Its throwaway pools open and close inside the task.
+            guard = asyncio.create_task(_boot_check())
+            try:
+                await serve_http(asgi_app, host=s.osiris_mcp_host, port=s.osiris_mcp_port,
+                                 log_level=mcp.settings.log_level)
+            finally:
+                guard.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await guard
+
+        asyncio.run(_serve())
     else:
         mcp.run()
 
