@@ -46,6 +46,7 @@ import asyncpg
 
 from src.actions.core import Actions
 from src.config.settings import Settings, get_settings
+from src.orchestrator.settings_service import settings_with_overlay
 
 N_GRACE_DAYS = 7  # operator 2026-09-09: "make it 7 days, flip it on" (was 21)
 
@@ -210,7 +211,7 @@ async def no_regrow_scheduled_tick(
     uses. OFF unless `osiris_no_regrow_enabled` (dark-by-default, no explicit "ship it
     ON" instruction accompanied this dispatch, unlike obligation_hygiene_enabled/
     retention_heartbeat_enabled's own named exceptions)."""
-    st = settings or get_settings()
+    st = settings or await settings_with_overlay(actions.pool, get_settings())
     if not st.osiris_no_regrow_enabled:
         return {"enabled": False, "reclassified": [],
                 "note": "the sweep's scheduled leg is dark (osiris_no_regrow_enabled=0)"}

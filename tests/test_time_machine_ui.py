@@ -22,12 +22,13 @@ def _node(expr: str) -> object:
     return json.loads(out.stdout)
 
 
-def test_it_is_loaded_after_athome_and_lives_in_the_backups_section() -> None:
+def test_it_is_loaded_after_athome_and_lives_on_the_backups_page() -> None:
     assert _INDEX.index("/ui/athome.js") < _INDEX.index("/ui/timemachine.js")
-    body = _CONSOLE.split("async function renderSettingsSectionOffload() {", 1)[1][:2400]
-    assert "tmSlotHtml()" in body and "tmInit()" in body
+    backups = (_STATIC / "backups.js").read_text()  # the Backups page holds the slot now
+    assert "tmSlotHtml()" in backups and "tmInit()" in backups
     assert "label: 'Browse a past moment…'" in _CONSOLE
-    assert "openSettings('backups')" in _CONSOLE.split("label: 'Browse a past moment…'", 1)[1][:300]
+    entry = _CONSOLE.split("label: 'Browse a past moment…'", 1)[1][:300]
+    assert "switchSurface('backups')" in entry
 
 
 def test_it_talks_to_the_time_machine_routes() -> None:

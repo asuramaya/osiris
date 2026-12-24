@@ -1088,15 +1088,29 @@ export async function initSpace(container) {
       highDegreeBadgeEntries.push({ id: lm.id, type: t, div });
     }
   }
+  // Captions of this kind never sit on one another: each is set where its object is, and one
+  // that would land on an earlier caption steps down below it.
   function positionHighDegreeBadges() {
+    const taken = [];
     for (const e of highDegreeBadgeEntries) {
       const nd = idById.get(e.id);
       if (!nd) continue;
       e.div.hidden = !nodeVisible(nd); // a total belongs to its object: neither shows alone
       if (e.div.hidden) continue;
       _screenV.set(nd.x || 0, nd.y || 0, 0).project(camera);
-      e.div.style.left = `${(_screenV.x * 0.5 + 0.5) * wrap.clientWidth}px`;
-      e.div.style.top = `${(-_screenV.y * 0.5 + 0.5) * wrap.clientHeight}px`;
+      const x = (_screenV.x * 0.5 + 0.5) * wrap.clientWidth;
+      let y = (-_screenV.y * 0.5 + 0.5) * wrap.clientHeight;
+      const w = e.div.offsetWidth || 160, h = e.div.offsetHeight || 22;
+      const hit = (yy) => taken.find((b) => x - w / 2 < b[2] && b[0] < x + w / 2 && yy - 7 < b[3] && b[1] < yy - 7 + h);
+      for (let guard = 0; guard < 8; guard++) {
+        const clash = hit(y);
+        if (!clash) break;
+        y = clash[3] + 7 + 2; // just under the one it would cover
+      }
+      taken.push([x - w / 2, y - 7, x + w / 2, y - 7 + h]);
+      e.shift = y - (-_screenV.y * 0.5 + 0.5) * wrap.clientHeight; // reserveCounts keeps names off it
+      e.div.style.left = `${x}px`;
+      e.div.style.top = `${y}px`;
     }
   }
 
@@ -3271,12 +3285,12 @@ export async function initSpace(container) {
   function reserveCounts() {
     for (const box of controlBoxes) _placed.push(box);
     for (const e of [...highDegreeBadgeEntries.filter((b) => idById.has(b.id)).map((b) =>
-      ({ div: b.div, x: idById.get(b.id).x, y: idById.get(b.id).y })), ]) {
-      if (!e.div) continue;
+      ({ div: b.div, x: idById.get(b.id).x, y: idById.get(b.id).y, dy: b.shift || 0 })), ]) {
+      if (!e.div || e.div.hidden) continue;
       e.w = e.w || e.div.offsetWidth;
       _screenV.set(e.x, e.y, 0).project(camera);
       const x = (_screenV.x * 0.5 + 0.5) * wrap.clientWidth;
-      const y = (-_screenV.y * 0.5 + 0.5) * wrap.clientHeight;
+      const y = (-_screenV.y * 0.5 + 0.5) * wrap.clientHeight + (e.dy || 0);
       _placed.push([x - e.w / 2, y - 7, x + e.w / 2, y + 17]);
     }
   }

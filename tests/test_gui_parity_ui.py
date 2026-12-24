@@ -16,13 +16,6 @@ _CONSOLE_JS = (Path(__file__).parent.parent / "src" / "ui" / "static" / "console
 
 # --- item 1: restic-key init, in Backup & Offload ---------------------------------------
 
-def test_offload_section_loads_the_restic_credential_widget() -> None:
-    body = _CONSOLE_JS.split(
-        "async function renderSettingsSectionOffload() {", 1)[1][:2600]
-    assert "renderResticCredentialWidget()" in body
-    assert "'settings-restic-credential'" in body
-
-
 def test_restic_credential_widget_offers_init_only_when_absent() -> None:
     body = _CONSOLE_JS.split("function renderResticCredentialHtml(s) {", 1)[1][:900]
     assert "s.present ? ''" in body
@@ -48,12 +41,6 @@ def test_restic_credential_never_shows_the_password_itself() -> None:
 
 # --- item 2: on-demand offload tick ----------------------------------------------------
 
-def test_offload_section_has_a_run_offload_now_button() -> None:
-    body = _CONSOLE_JS.split(
-        "async function renderSettingsSectionOffload() {", 1)[1][:2600]
-    assert "onclick=\"runOffloadTick()\">Run offload now</button>" in body
-
-
 def test_run_offload_tick_posts_the_new_route_and_refreshes_receipts() -> None:
     body = _CONSOLE_JS.split("async function runOffloadTick() {", 1)[1][:900]
     assert "'/offload-runner/tick'" in body
@@ -63,15 +50,6 @@ def test_run_offload_tick_posts_the_new_route_and_refreshes_receipts() -> None:
 def test_run_offload_tick_reports_how_many_targets_succeeded() -> None:
     body = _CONSOLE_JS.split("async function runOffloadTick() {", 1)[1][:900]
     assert "(res.targets || []).filter(function(t) { return t.ok; }).length" in body
-
-
-def test_backup_status_fetch_is_its_own_reusable_function() -> None:
-    # both the section's own initial load and runOffloadTick's own refresh call the
-    # SAME fetch+render, never a duplicated copy that could drift.
-    assert "async function renderBackupStatusSection() {" in _CONSOLE_JS
-    body = _CONSOLE_JS.split(
-        "async function renderSettingsSectionOffload() {", 1)[1][:2600]
-    assert "renderBackupStatusSection()" in body
 
 
 # --- item 3: soul-key init restarts the daemons ----------------------------------------

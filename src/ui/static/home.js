@@ -45,16 +45,17 @@ function homeButton(kind, id, words, ui, extra) {
 }
 // A text box for work to send to a session, or an answer to a request. The typed text is kept
 // across redraws and across a failed send; it is cleared only when the server says it worked.
-function homeCompose(kind, id, summary, label, button, ui, scope) {
+function homeCompose(kind, id, summary, label, button, ui, scope, opts) {
+  opts = opts || {};
   var key = homeKey(kind, id), busy = ui && ui.busy[key], draft = (ui && ui.drafts[key]) || '';
   var field = 'home-t-' + scope + '-' + key.replace(/[^\w-]/g, '_');
   return '<details class="home-compose" data-key="' + scope + homeText(key) + '"' + (ui && ui.said[key] && !ui.said[key].ok ? ' open' : '') + '>' +
     '<summary>' + summary + '</summary>' +
     '<form class="home-form" data-do="' + kind + '" data-id="' + homeText(id) + '">' +
     '<label for="' + field + '">' + homeText(label) + '</label>' +
-    '<textarea id="' + field + '" class="home-text" name="text" rows="3" required' + (busy ? ' readonly' : '') + '>' + homeText(draft) + '</textarea>' +
+    '<textarea id="' + field + '" class="home-text" name="text" rows="3"' + (opts.optional ? '' : ' required') + (busy ? ' readonly' : '') + '>' + homeText(draft) + '</textarea>' +
     '<div class="home-formrow"><button type="submit" class="home-act"' + (busy ? ' disabled aria-busy="true"' : '') + '>' +
-    (busy ? 'Sending…' : button) + '</button><span class="home-hint">Ctrl+Enter sends</span></div></form>' + homeSaid(key, ui) + '</details>';
+    (busy ? (opts.busy || 'Sending…') : button) + '</button><span class="home-hint">' + homeText(opts.hint || 'Ctrl+Enter sends') + '</span></div></form></details>' + homeSaid(key, ui);
 }
 function homeButtons(item, ui) {
   var out = '';
@@ -105,7 +106,7 @@ function homeNeedHtml(item, now, ui) {
   var where = [item.project, homeAgo(item.at, now)].filter(Boolean).join(' · ');
   var act = item.kind === 'request' && !item.url
     && !item.session
-    ? '<button class="home-act" onclick="switchSurface(\'mailbox\')">Open mailbox</button>' : homeOpen(item, 'Open conversation');
+    ? '<button class="home-act" onclick="openMessage(' + Number(item.id) + ')">Open message</button>' : homeOpen(item, 'Open conversation');
   var title = '<span class="home-title">' + homeText(item.title) + '</span>';
   var body = item.kind === 'request' && item.text.length > item.title.length
     ? '<details data-key="' + homeText(item.id) + '"><summary>' + title + '</summary><div class="home-body">' + homeText(item.text) + '</div></details>'
@@ -135,6 +136,22 @@ function homeHappenedHtml(rows) {
     return '<li class="home-did"><span class="home-name">' + homeText(r.project) + '</span><span class="home-line">' + parts.join(', ') + '</span></li>';
   }).join('') + '</ul>';
 }
+// Agents with nobody running them, folded under the running ones. Starting costs usage, said once by the button.
+function homeStartableHtml(d, now, ui) {
+  if (d.startable === undefined) return '';
+  if (d.startable === null) return '<p class="home-quiet warn">The agents that are not running could not be listed.</p>';
+  if (!d.startable.length) return '';
+  return '<details data-key="startable"><summary>' + homeCount(d.startable.length, 'agent') + ' not running</summary><ul class="home-list">' +
+    d.startable.map(function(a) {
+      var worked = a.last_worked ? 'Last worked <span title="' + homeText(new Date(a.last_worked).toLocaleString()) + '">' + homeText(homeAgo(a.last_worked, now)) + ' ago</span>' : 'Has not worked yet';
+      var key = homeKey('start', a.id), started = ui && ui.said[key] && ui.said[key].ok; // good news is dropped after a minute, by then it shows as running
+      return '<li class="home-session"><span class="home-name">' + homeText(a.name) + '</span>' +
+        '<span class="home-line">' + [a.project && homeText(a.project), worked].filter(Boolean).join(' · ') + '</span>' +
+        (started ? '' : homeCompose('start', a.id, 'Start', 'First message (optional)', 'Start ' + a.name, ui, 'g',
+          { optional: true, hint: 'Starting uses your usage.', busy: 'Starting…' })) +
+        (started ? homeSaid(key, ui) : '') + '</li>';
+    }).join('') + '</ul></details>';
+}
 function homeHtml(d, now, ui) {
   var live = d.sessions.filter(homeLive), ended = d.sessions.filter(function(s) { return !homeLive(s); });
   var n = d.needs_you.length, groups = homeByProject(live);
@@ -142,12 +159,13 @@ function homeHtml(d, now, ui) {
   return '<div class="home">' +
     '<section><h2>' + (n ? homeCount(n, 'thing needs you', 'things need you') : 'Nothing needs you') + '</h2>' + homeGone(d, ui) +
       (n ? '<ul class="home-list">' + d.needs_you.map(function(i) { return homeNeedHtml(i, now, ui); }).join('') + '</ul>' : '') +
-      (d.older_requests ? '<p class="home-quiet">' + homeCount(d.older_requests, 'request') + ' older than three days in the <a href="#" onclick="switchSurface(\'mailbox\');return false">mailbox</a>.</p>' : '') +
+      (d.older_requests ? '<p class="home-quiet">' + homeCount(d.older_requests, 'request') + ' older than three days in <a href="#" onclick="switchSurface(\'messages\');return false">Messages</a>.</p>' : '') +
     '</section>' +
     '<section><h2>' + homeCount(live.length, 'session') + ' running' + (groups.length > 1 ? ' in ' + groups.length + ' projects' : '') + '</h2>' +
       (d.unsure ? '<p class="home-quiet warn">Claude Code did not list its sessions, so these states are from their last saved status and may be out of date.</p>' : '') +
       homeResumeAll(d, ui) +
       groups.map(function(g) { return '<h3>' + homeText(g[0]) + '</h3>' + list(g[1]); }).join('') +
+      homeStartableHtml(d, now, ui) +
       (ended.length ? '<details data-key="ended"><summary>' + homeCount(ended.length, 'session') + ' ended in the last day</summary>' + list(ended) + '</details>' : '') +
     '</section>' +
     '<section><h2>Since ' + homeSince(d.since, now) + '</h2>' + homeHappenedHtml(d.happened) +
@@ -172,11 +190,13 @@ async function homeLoad() {
   var res = await fetch('/home?since=' + encodeURIComponent(new Date(HOME_SINCE || Date.now() - 864e5).toISOString()));
   if (!res.ok) throw new Error('error ' + res.status);
   HOME_DATA = await res.json();
+  // agents that are not running: a failure here never takes Home down with it
+  try {
+    var st = await fetch('/home/startable');
+    HOME_DATA.startable = st.ok ? (await st.json()).seats || [] : null;
+  } catch (e) { HOME_DATA.startable = null; }
   var badge = document.getElementById('home-count'), n = HOME_DATA.needs_you.length;
   HOME_READ = Date.now();
-  // the footer says the same thing Home does, from the same answer, so the two cannot disagree
-  var foot = document.getElementById('fleet-pulse'), live = HOME_DATA.sessions.filter(homeLive).length;
-  if (foot) foot.textContent = homeCount(live, 'session') + ' running' + (n ? ' · ' + homeCount(n, 'thing needs you', 'things need you') : '');
   if (badge) { badge.hidden = !n; badge.textContent = n; badge.title = homeCount(n, 'thing needs you', 'things need you'); }
 }
 // Typed text is kept as it is typed, so a redraw (or a failed send) never loses it.
@@ -257,8 +277,8 @@ function homeSubmit(e) {
   e.preventDefault();
   var kind = f.dataset.do, id = f.dataset.id, key = homeKey(kind, id), text = f.elements.text.value;
   HOME_UI.drafts[key] = text;
-  if (!text.trim()) { HOME_UI.said[key] = { ok: false, lines: ['Write something first.'] }; homePaint(true); return; }
-  homeDo(key, '/home/' + kind, kind === 'answer' ? { request: id, text: text } : { session: id, text: text }, {},
+  if (kind !== 'start' && !text.trim()) { HOME_UI.said[key] = { ok: false, lines: ['Write something first.'] }; homePaint(true); return; }
+  homeDo(key, '/home/' + kind, kind === 'answer' ? { request: id, text: text } : kind === 'start' ? { seat: id, text: text.trim() || null } : { session: id, text: text }, {},
     function() { delete HOME_UI.drafts[key]; });
 }
 function homeKeys(e) {

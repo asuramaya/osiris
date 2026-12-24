@@ -235,13 +235,6 @@ def test_pages_load_the_theme_before_the_stylesheet(name: str, src: str) -> None
     assert 'name="color-scheme"' in html
 
 
-def test_settings_offers_the_three_choices() -> None:
-    assert "settingsSectionShell('appearance', 'Appearance', 'appearance')" in _CONSOLE
-    assert "THEME_CHOICES = [['system', 'Match this device']," in _CONSOLE
-    assert "['light', 'Light'], ['dark', 'Dark']]" in _CONSOLE
-    assert "OsirisTheme.set(mode)" in _CONSOLE
-
-
 def test_the_graph_follows_the_theme() -> None:
     space = (_STATIC / "space.js").read_text()
     assert 'addEventListener("osiris-theme"' in space

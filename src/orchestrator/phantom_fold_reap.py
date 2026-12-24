@@ -68,6 +68,7 @@ import asyncpg
 
 from src.actions.core import Actions
 from src.config.settings import Settings, get_settings
+from src.orchestrator.settings_service import settings_with_overlay
 
 # The same liveness window used by every liveness check in the fleet (mounts.py's own
 # _DOOR_WINDOW_SECS, fleet()'s "live" cutoff, fleet_reconcile.py's own _LIVE_WINDOW_SECS).
@@ -477,7 +478,7 @@ async def phantom_fold_scheduled_tick(
     `severity='alarm'` obligation Thread, idempotent on the summary text. The next
     non-blind tick resolves it. Both are try/excepted: a graph hiccup must never fail
     the tick's own verdict."""
-    st = settings or get_settings()
+    st = settings or await settings_with_overlay(actions.pool, get_settings())
     if not st.osiris_phantom_fold_reap_enabled:
         return {"enabled": False, "state": "DARK", "reinstated": [], "invalidated": [],
                 "note": "the sweep's scheduled leg is dark "

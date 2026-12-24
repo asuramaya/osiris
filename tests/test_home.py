@@ -1,4 +1,5 @@
 """Home: how sessions read, what is put in front of the operator, and what is left out."""
+# ruff: noqa: E501
 from __future__ import annotations
 
 import json
@@ -284,3 +285,32 @@ process.stdout.write(JSON.stringify(ringsFor(JSON.parse(readFileSync(0, 'utf8'))
                           timeout=30, check=True)
     assert [(r["job"], r["state"]) for r in json.loads(done.stdout)] == [
         ("a", "working"), ("b", "waiting"), ("c", "idle")]
+
+
+@needs_node
+def test_agents_not_running_fold_under_the_running_ones_with_one_usage_note_and_no_double_start() -> None:
+    seats = [{"id": "seat:a", "name": "Ada", "project": "osiris", "last_worked": NOW.isoformat()},
+             {"id": "seat:b", "name": "Bo", "project": None, "last_worked": None}]
+    d = {"needs_you": [], "older_requests": 0, "unsure": False, "happened": [], "since": NOW.isoformat(),
+         "sessions": [], "startable": seats}
+    page = str(_js(f"h.homeHtml({json.dumps(d)}, Date.now(), {{drafts:{{}},busy:{{}},said:{{}}}})"))
+    assert "2 agents not running" in page and "Start Ada" in page and "First message (optional)" in page
+    assert "Starting uses your usage." in page and "Has not worked yet" in page and "required" not in page.split("Start Ada")[0].split("<textarea")[-1]
+    busy = str(_js(f"h.homeHtml({json.dumps(d)}, Date.now(), {{drafts:{{}},busy:{{'start:seat:a':true}},said:{{}}}})"))
+    assert "Starting…" in busy and "disabled" in busy
+    started = str(_js(f"h.homeHtml({json.dumps(d)}, Date.now(), {{drafts:{{}},busy:{{}},said:{{'start:seat:a':{{ok:true,lines:['Started Ada.']}}}}}})"))
+    assert "Started Ada." in started and "Start Ada" not in started   # nothing left to press twice
+    down = str(_js(f"h.homeHtml({json.dumps({**d, 'startable': None})}, Date.now(), {{drafts:{{}},busy:{{}},said:{{}}}})"))
+    assert "could not be listed" in down
+    assert "startable" not in str(_js(f"h.homeHtml({json.dumps({k: v for k, v in d.items() if k != 'startable'})}, Date.now(), {{drafts:{{}},busy:{{}},said:{{}}}})"))
+
+
+def test_every_page_in_the_menu_can_be_noted_as_visited() -> None:
+    import re
+    from typing import get_args
+
+    from src.api.app import VisitBody
+
+    js = (Path(__file__).parent.parent / "src" / "ui" / "static" / "console.js").read_text()
+    menu = re.findall(r"\{ key: '(\w+)'", js.split("var SURFACES = [", 1)[1].split("];", 1)[0])
+    assert menu and set(menu) == set(get_args(VisitBody.model_fields["page"].annotation))

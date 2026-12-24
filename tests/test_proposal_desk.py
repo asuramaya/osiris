@@ -41,16 +41,13 @@ async def test_the_desk_routes_list_and_judge_by_ref(actions: Actions) -> None:
 
 # --- the console ----------------------------------------------------------------------------
 
-def test_the_console_draws_the_list_with_buttons_that_act_by_ref() -> None:
+def test_the_work_page_judges_proposals_by_ref_and_can_undo_a_no() -> None:
     from pathlib import Path
-    js = (Path(__file__).resolve().parent.parent / "src/ui/static/console.js").read_text()
-    assert "function renderProposalsHtml(data)" in js
-    assert "Proposals to judge (" in js and "Accept all" in js
-    assert "fetch('/proposals')" in js and "fetch('/proposals/judge'" in js
-    # buttons carry the proposal's own ref, not its position in the list
-    assert "data-ref=" in js and "getAttribute('data-ref')" in js
-    # a rejection can be undone from the page that made it
-    assert "function undoProposal(btn)" in js and "fetch('/proposals/reopen'" in js
-    assert "'Undo</button>'" in js or "Undo</button>" in js
-    desk = js.split("async function renderSettingsSectionDesk()", 1)[1][:1200]
-    assert "renderProposalsHtml(proposals) + renderDeskHtml(desk)" in desk
+    js = (Path(__file__).resolve().parent.parent / "src/ui/static/work.js").read_text()
+    assert "fetch('/proposals')" in js
+    assert "'/proposals/judge'" in js and "'/proposals/reopen'" in js
+    # acts carry the proposal's own ref (stripped of the row prefix), never a list position
+    assert "refs: ids.map(strip)" in js
+    assert "'p:' + it.ref" in js
+    assert "File this note under" in js
+    assert "unno" in js

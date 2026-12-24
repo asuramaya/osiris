@@ -73,6 +73,7 @@ from src.actions.core import Actions
 from src.config.settings import get_settings
 from src.orchestrator.capture import open_or_update_thread
 from src.orchestrator.owner_normalization import resolve_owner_seat
+from src.orchestrator.settings_service import settings_with_overlay
 from src.parsers.base import EvidenceClass
 from src.parsers.evidence import confidence_for
 
@@ -183,7 +184,7 @@ async def _throttle_status(
     bad one's zero. Overrides that entirely to budget=0, `throttled` True, when the
     trailing 7-day window holds at least one rejection and zero acceptances, so a pair
     producing nothing but rejections right now doesn't coast on an old good rate."""
-    st = get_settings()
+    st = await settings_with_overlay(pool, get_settings())
     now = datetime.now(UTC)
     window_30 = now - timedelta(days=_TRAILING_WINDOW_DAYS)
     window_7 = now - timedelta(days=st.osiris_miner_zero_acceptance_window_days)
@@ -237,7 +238,8 @@ async def propose(
     throttle = await _throttle_status(actions.pool, miner, resolved_owner)
     if throttle["throttled"]:
         today = now.date().isoformat()
-        window_days = get_settings().osiris_miner_zero_acceptance_window_days
+        window_days = (await settings_with_overlay(
+            actions.pool, get_settings())).osiris_miner_zero_acceptance_window_days
         await open_or_update_thread(
             actions,
             f"Miner {miner} throttled to zero proposals for {resolved_owner}: "

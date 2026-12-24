@@ -98,11 +98,6 @@ def test_no_banned_coinage_in_console_js_string_content() -> None:
         assert not pat.search(line), f"a coinage leaked into a string: {line.strip()[:120]!r}"
 
 
-def test_the_box_was_renamed_readiness() -> None:
-    assert "settingsSectionShell('setup', 'Setting up this computer', 'box')" in _CONSOLE_JS
-    assert "'The Box'" not in _CONSOLE_JS
-
-
 # --- item 2: the Settings pane never opens a browser dialog ---------------------------
 
 def test_settings_pane_never_calls_prompt_or_confirm() -> None:
@@ -124,21 +119,4 @@ def test_offload_save_uses_an_inline_reason_field_disabled_until_filled() -> Non
     assert 'id="offload-save-btn" disabled' in body
 
 
-def test_registry_high_consequence_save_uses_an_inline_confirm_checkbox() -> None:
-    body = _CONSOLE_JS.split("function settingsActionCell(it)", 1)[1][:900]
-    assert "needsConfirm" in body
-    assert 'id="setting-confirm-' in body
-
-
-def test_registry_secret_replace_uses_an_inline_password_field() -> None:
-    body = _CONSOLE_JS.split("function settingsFieldInput(item) {", 1)[1][:700]
-    assert "type=\"password\"" in body
-
-
 # --- item 3: layout order -- Readiness moved up near the top --------------------------
-
-def test_section_order_is_waiting_setup_vault_backups_desk() -> None:
-    body = _CONSOLE_JS.split("async function renderSettingsPane(section) {", 1)[1][:2400]
-    at = [body.index("settingsSectionShell('" + k + "'") for k in
-          ("waiting", "setup", "vault", "backups", "desk", "appearance", "advanced")]
-    assert at == sorted(at)

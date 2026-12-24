@@ -24,7 +24,6 @@ from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 import asyncpg
 from arq import create_pool as create_arq_pool
@@ -37,6 +36,7 @@ from pydantic import BaseModel, Field, model_validator
 from src.actions.core import Actions
 from src.api import chrome
 from src.api.deps import get_pool
+from src.api.merge_words import plain_reason
 from src.config.settings import get_settings
 from src.connectors.leases import LeaseStore
 from src.connectors.osint4all import suggest_manifests
@@ -56,6 +56,7 @@ from src.ontology.resolution import (
     review_tray,
 )
 from src.ontology.schema import catalog as ontology_catalog
+from src.orchestrator import messages
 from src.orchestrator.cobrowse import cobrowse_open
 from src.orchestrator.compositions import (
     _project_filter_arrays,
@@ -1245,6 +1246,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             a, b = await _label(p, c["a_id"]), await _label(p, c["b_id"])
             out.append({
                 "id": c["id"], "score": float(c["score"]), "reasons": _coerce_json(c["reasons"]),
+                "plain": plain_reason(_coerce_json(c["reasons"]), float(c["score"])),
                 "a_id": str(c["a_id"]), "a_label": a["label"], "a_type": a["type"],
                 "b_id": str(c["b_id"]), "b_label": b["label"], "b_type": b["type"],
             })
@@ -1532,9 +1534,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     # the console has no other identity to offer today.
     @app.get("/settings")
     async def list_settings_route(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
+        from src.config.settings_words import for_page
         from src.orchestrator.settings_service import list_settings
 
-        return {"settings": await list_settings(p)}
+        return for_page(await list_settings(p))
 
     @app.post("/settings")
     async def write_setting_route(
@@ -2029,8 +2032,13 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return JSONResponse(payload, status_code=status, headers={"Cache-Control": "no-store"})
 
     def _envelope_guard(request: Request) -> JSONResponse | None:
-        host = request.client.host if request.client else ""
-        if host in ("127.0.0.1", "::1", "localhost", "testclient"):
+        from src.api.read_guard import from_this_machine
+
+        h = request.headers
+        if from_this_machine(
+                request.client.host if request.client else "", h.get("host"), h.get("origin"),
+                h.get("sec-fetch-site"), h.get("sec-fetch-mode"), h.get("sec-fetch-dest"),
+                page_load_ok=request.method in ("GET", "HEAD")):
             return None
         return _envelope_reply(
             {"error": "the key panel only answers on the machine it runs on"}, 403)
@@ -2414,14 +2422,17 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await verb(p, body.args)
 
     # ---- the shared console cursor (real-time Claude/front sync) -------------
-    @app.get("/home")
+    @app.get("/home", response_model=None)
     async def home_route(
-        since: datetime | None = None, p: asyncpg.Pool = Depends(get_pool)
-    ) -> dict[str, Any]:
+        request: Request, since: datetime | None = None, p: asyncpg.Pool = Depends(get_pool)
+    ) -> dict[str, Any] | JSONResponse:
         """Running sessions, what is stopped until the operator acts, and what happened since
-        `since` (see orchestrator/home.py). Read-only."""
+        `since` (see orchestrator/home.py). Read-only, and private: this console on this
+        machine only, since it carries what agents say and what is waiting on the operator."""
         from src.orchestrator.home import read_home
 
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
         if since is not None and since.tzinfo is None:
             since = since.replace(tzinfo=UTC)
         return await read_home(p, since=since)
@@ -2435,19 +2446,18 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return {"noted": True}
 
     def _home_guard(request: Request, *, reading: bool = False) -> JSONResponse | None:
-        """These speak to agents as the operator, so only a page of this console on this machine
-        may call them: another site open in the same browser could otherwise post here. A
-        `reading` call (a GET of private text) has no body to type-check, so it is refused
-        instead when the browser says the page that asked is from another site."""
-        host = request.client.host if request.client else ""
-        served = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
-        origin = request.headers.get("origin")
-        ours = {"127.0.0.1", "::1", "localhost"}
-        typed = reading and request.headers.get("sec-fetch-site", "same-origin") in (
-            "same-origin", "none") or request.headers.get(
-            "content-type", "").startswith("application/json")
-        if host in ours and served in ours and (
-                origin is None or urlsplit(origin).netloc == request.headers.get("host")) and typed:
+        """These speak to agents as the operator, so only a page of this console on this
+        machine may call them: another site open in the same browser could otherwise post here.
+        A `reading` call (a GET of private text, which the ReadGuard middleware already covers)
+        has no body to type-check; a post must also say it is JSON."""
+        from src.api.read_guard import from_this_machine
+
+        h = request.headers
+        ok = from_this_machine(
+            request.client.host if request.client else "", h.get("host"), h.get("origin"),
+            h.get("sec-fetch-site"), h.get("sec-fetch-mode"), h.get("sec-fetch-dest"),
+            page_load_ok=reading)
+        if ok and (reading or h.get("content-type", "").startswith("application/json")):
             return None
         return JSONResponse({"ok": False, "detail": "This only works from the console, on the "
                              "machine it runs on."}, status_code=403)
@@ -2573,6 +2583,30 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         ok, detail = await send(body.session, body.text)
         return {"ok": ok, "detail": detail}
 
+    @app.get("/home/startable", response_model=None)
+    async def home_startable_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Every seat with nobody running it, most recently worked first. Read only, and
+        private: this console on this machine only."""
+        from src.orchestrator.home_start import startable
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return {"seats": await startable(p)}
+
+    @app.post("/home/start", response_model=None)
+    async def home_start_route(
+        request: Request, body: HomeStartBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Start an agent, with an optional first message, through the same launch path as
+        `osiris launch`. Only this console on this machine."""
+        from src.orchestrator.home_start import start
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        return await start(p, body.seat, body.text)
+
     @app.post("/home/answer", response_model=None)
     async def home_answer_route(
         request: Request, body: HomeAnswerBody, p: asyncpg.Pool = Depends(get_pool),
@@ -2584,6 +2618,92 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return denied
         ok, detail = await answer(p, body.request, body.text)
         return {"ok": ok, "detail": detail}
+
+    @app.get("/messages", response_model=None)
+    async def messages_route(
+        request: Request, which: str = "mine", project: str | None = None, q: str | None = None,
+        before: int | None = None, limit: int = 40, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The operator's and the agents' mail as exchanges (orchestrator/messages.py)."""
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        try:
+            return await messages.list_exchanges(
+                p, _names(), which=which, project=project, q=q, before=before, limit=limit)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
+
+    def _names() -> messages.Names:
+        names: messages.Names | None = getattr(app.state, "message_names", None)
+        if names is None:
+            names = app.state.message_names = messages.Names()
+        return names
+
+    @app.get("/messages/people", response_model=None)
+    async def messages_people_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Everyone the operator can write to."""
+        return _home_guard(request, reading=True) or {"people": await messages.people(p)}
+
+    @app.get("/messages/{exchange}", response_model=None)
+    async def messages_read_route(
+        exchange: int, request: Request, before: int | None = None, limit: int = 40,
+        p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """One exchange, oldest message first. Reading it settles nothing."""
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        found = await messages.read_exchange(p, _names(), exchange, before=before, limit=limit)
+        return found or JSONResponse({"ok": False, "detail": "There is no such exchange."},
+                                     status_code=404)
+
+    @app.post("/messages/send", response_model=None)
+    async def messages_send_route(
+        request: Request, body: MessageSendBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Write to an agent, or into an exchange."""
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        ok, detail = await messages.write(p, body.text, to=body.to, exchange=body.exchange)
+        return {"ok": ok, "detail": detail}
+
+    @app.post("/messages/done", response_model=None)
+    async def messages_done_route(
+        request: Request, body: MessagesDoneBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The operator has dealt with these exchanges."""
+        return _home_guard(request) or {"ok": True, "settled": await messages.done(
+            p, body.exchanges)}
+
+    @app.get("/work", response_model=None)
+    async def work_route(
+        request: Request, project: str | None = None, pile: str | None = None, limit: int = 50,
+        before: str | None = None, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Everything still open, sorted into what needs the operator and what can go (see
+        orchestrator/work.py). Read only, and private: this console on this machine only."""
+        from src.orchestrator import work
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+
+        if pile is not None and pile not in {k for k, _ in work.PILES}:
+            return JSONResponse({"ok": False, "detail": "That is not one of the piles."},
+                                status_code=400)
+        return await work.read_work(p, project=project, pile=pile, limit=limit, before=before)
+
+    @app.post("/work/act", response_model=None)
+    async def work_act_route(
+        request: Request, body: WorkActBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Close, give, answer, keep or reopen threads, as the operator. Only this console on this
+        machine."""
+        from src.orchestrator import work
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        return await work.act(p, body.ids, body.act, to=body.to, text=body.text)
 
     @app.get("/console")
     async def console_get(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
@@ -2828,6 +2948,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         inner = chrome.render_overhead(data, telemetry)
         return Response(inner if partial else chrome.page("overhead", "overhead", inner),
                         media_type="text/html")
+
+    # every GET is private to this machine's console unless read_guard.OPEN_ROUTES says otherwise
+    from src.api.read_guard import ReadGuard
+
+    app.add_middleware(ReadGuard)
 
     if _UI_DIR.is_dir():
         app.mount("/ui", _RevalidatingStaticFiles(directory=str(_UI_DIR), html=True), name="ui")
@@ -3219,6 +3344,28 @@ class HomeSendBody(BaseModel):
     text: str
 
 
+class MessageSendBody(BaseModel):
+    text: str
+    to: str | None = None
+    exchange: int | None = None
+
+
+class MessagesDoneBody(BaseModel):
+    exchanges: list[int] = Field(max_length=200)
+
+
+class HomeStartBody(BaseModel):
+    seat: str
+    text: str | None = None
+
+
+class WorkActBody(BaseModel):
+    ids: list[str]
+    act: str
+    to: str | None = None
+    text: str | None = None
+
+
 class HomeAnswerBody(BaseModel):
     request: int
     text: str
@@ -3304,7 +3451,8 @@ class ActBody(BaseModel):
 
 
 class VisitBody(BaseModel):
-    page: Literal["home", "browse", "mailbox", "conversations", "settings"]
+    # the pages in SURFACES (console.js); tests/test_home.py holds the two together
+    page: Literal["home", "work", "conversations", "messages", "browse", "backups", "settings"]
 
 
 class ConsoleBody(BaseModel):

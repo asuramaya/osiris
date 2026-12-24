@@ -2228,6 +2228,9 @@ async def cmd_launch(
             print(f"osiris launch: could not reach postgres at {settings.database_url}: "
                   f"{exc}.", file=sys.stderr)
             return 1
+        from src.orchestrator.settings_service import settings_with_overlay
+        settings = await settings_with_overlay(pool, settings)
+        wake_default = settings.osiris_wake_model
     try:
         if debug:
             return await _cmd_launch_pty(handle, model=model, pool=pool, manager=manager,
@@ -2465,6 +2468,9 @@ async def cmd_resume(
             print(f"osiris resume: could not reach postgres at {settings.database_url}: "
                   f"{exc}.", file=sys.stderr)
             return 1
+        from src.orchestrator.settings_service import settings_with_overlay
+        settings = await settings_with_overlay(pool, settings)
+        wake_default = settings.osiris_wake_model
     try:
         from src.orchestrator.trigger import SpawnInProgress, seat_spawn_lock, spawn_lock_key
         try:
@@ -6087,28 +6093,12 @@ async def cmd_send(
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
-        # THE TRIGGER-DARK FALSE NEGATIVE: dispatch_dm/dispatch_broadcast both default to
-        # `get_settings()`, a bare env read, when no `settings=` is given. The worker's
-        # own systemd unit carries an environment drop-in setting OSIRIS_TRIGGER_ENABLED;
-        # a bare `osiris send` run from an interactive shell has no such drop-in, so this
-        # call reported "trigger-dark" during a past MCP outage even though the
-        # operator's actual stored toggle (settings table, key wake.trigger.enabled) was
-        # on. `wake.trigger.enabled` is registered effect='next_tick' (settings_registry.
-        # py), so `settings_with_overlay`, which opts in to 'immediate' fields ONLY as a
-        # deliberate risk boundary documented in that module, never surfaces it; widening
-        # that shared filter would touch every one of its other callers for a fix this one
-        # call needs. `current_stored_value` is the narrow escape hatch instead: read this
-        # ONE key's current stored value directly, bypass `effect` filtering entirely, and
-        # build the Settings object this call's own dispatch calls pass in explicitly.
+        # This shell lacks the environment the worker is started with, so what was saved in the
+        # settings is read here; otherwise a switch that is on would be reported as off.
         from src.config.settings import get_settings as _get_settings
-        from src.orchestrator.settings_service import current_stored_value
+        from src.orchestrator.settings_service import settings_with_overlay
 
-        base_settings = _get_settings()
-        stored_trigger = await current_stored_value(pool, "wake.trigger.enabled")
-        dispatch_settings = (
-            base_settings if stored_trigger is None
-            else base_settings.model_copy(
-                update={"osiris_trigger_enabled": bool(stored_trigger)}))
+        dispatch_settings = await settings_with_overlay(pool, _get_settings())
 
         prior: list[dict[str, Any]] = []
         if want_prior_art and (grade == "ask" or to_agent):
@@ -6179,7 +6169,7 @@ async def cmd_send(
             from src.config.settings import get_settings
             from src.orchestrator.mailbox import project_deliverable_count
             out["backlog"] = await project_deliverable_count(
-                pool, dest, lease_secs=get_settings().osiris_mail_lease_secs)
+                pool, dest, lease_secs=dispatch_settings.osiris_mail_lease_secs)
     finally:
         if owns_pool:
             await pool.close()

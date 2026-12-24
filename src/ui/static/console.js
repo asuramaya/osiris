@@ -1,5 +1,5 @@
 /* Osiris Console: three-surface operator interface.
- * Surfaces: Browse (entity explorer), Mailbox (fleet messages), Fleet (live agents).
+ * Surfaces: Browse (entity explorer), Messages, Fleet (live agents).
  * Power tools via Ctrl+K palette. Depends on: osiris.js (Osiris namespace).
  */
 
@@ -18,7 +18,14 @@ let SYNCING = false, CONSOLE_REV = 0, SHOW_AGENTS = false, SCOPE_FILTER = '';
 let TRUE_COUNTS = null; // uncapped per-type census from /objects/counts, null until loaded
 let OBJECTS_LIMIT = 1500, OBJECTS_HAS_MORE = false, OBJECTS_LOADING_MORE = false;
 
-function setStatus(s) { $("status").textContent = s; }
+// A message in the footer fades after a few seconds; with nothing to say the footer is hidden.
+var STATUS_TIMER = null;
+function setStatus(s) {
+  $("status").textContent = s;
+  $("statusbar").hidden = !s;
+  clearTimeout(STATUS_TIMER);
+  if (s) STATUS_TIMER = setTimeout(function() { $("status").textContent = ''; $("statusbar").hidden = true; }, 9000);
+}
 function showBoard() { $("stage").classList.remove("panel"); }
 // Every surface that is not the graph shares one panel. A slow answer checks this turn before
 // drawing, so it can never land under the title of a surface opened after it.
@@ -31,15 +38,42 @@ function noteVisit(page) {
   fetch('/home/visit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ page: page }) }).catch(function() {});
 }
 // Where to start: a reload stays put, a link into the graph opens the graph, anything else is Home.
+// The left menu: one list, in the order a reader reaches for the pages (what needs me, talk and
+// mail, the map), then the rarely used ones after a rule. A page adds one line here. `key` is
+// the surface name the code uses; `label` is what the reader sees.
+var SURFACES = [
+  { key: 'home', label: 'Home', icon: '\u2302' },
+  { key: 'work', label: 'Work', icon: '\u2630' },
+  { key: 'conversations', label: 'Conversations', icon: '\u25B6' },
+  { key: 'messages', label: 'Messages', icon: '\u2709' },
+  { key: 'browse', label: 'Map', icon: '\u25A4' },
+  { key: 'backups', label: 'Backups', icon: '\u26C1', after: true },
+  { key: 'settings', label: 'Settings', icon: '\u2699' },
+];
+function surfaceLabel(key) {
+  var s = SURFACES.filter(function(x) { return x.key === key; })[0];
+  return s ? s.label : key.charAt(0).toUpperCase() + key.slice(1);
+}
+function renderNav() {
+  $('nav-items').innerHTML = SURFACES.map(function(s) {
+    return (s.after ? '<div class="nav-rule"></div>' : '') +
+      '<div class="lens-item" data-surface="' + s.key + '" id="nav-' + s.key + '" onclick="switchSurface(\'' + s.key + '\')" onkeydown="if(event.key===\'Enter\')this.click()" role="link" tabindex="0">' +
+      '<span class="lens-icon">' + s.icon + '</span><span>' + s.label + '</span>' +
+      (s.key === 'home' || s.key === 'work' ? '<span class="home-count" id="' + s.key + '-count" hidden></span>' : '') + '</div>';
+  }).join('');
+}
+if (typeof document !== 'undefined' && document.getElementById('nav-items')) renderNav();
 function firstSurface() {
   var last = null;
   try { last = sessionStorage.getItem('osiris.surface'); } catch (e) { /* private window */ }
-  if (['home', 'browse', 'mailbox', 'conversations'].indexOf(last) >= 0) return last;
+  if (SURFACES.some(function(s) { return s.key === last; })) return last;
   return location.hash.length > 1 ? 'browse' : 'home';
 }
 function markSurface(surface) {
   document.querySelectorAll('.lens-item').forEach(el => el.classList.toggle('sel', el.dataset.surface === surface));
-  $('page-title').textContent = surface.charAt(0).toUpperCase() + surface.slice(1);
+  $('page-title').textContent = surfaceLabel(surface);
+  // the detail panel belongs to the map; no other page has one
+  var inspector = $('inspector-btn'); if (inspector) inspector.hidden = surface !== 'browse';
 }
 async function switchSurface(surface) {
   if (surface !== 'conversations') talkClose();  // a live connection never outlives its page
@@ -47,9 +81,10 @@ async function switchSurface(surface) {
   if (surface !== ACTIVE_SURFACE) noteVisit(surface);
   try { sessionStorage.setItem('osiris.surface', surface); } catch (e) { /* a reload then starts at Home */ }
   ACTIVE_SURFACE = surface; postConsole({ surface });
-  $('main').classList.toggle('on-home', surface === 'home' || surface === 'conversations'); // no detail panel beside these
-  $('repo-pill').style.visibility = surface === 'home' || surface === 'conversations' ? 'hidden' : ''; // these cover every project
-  if (surface === 'home') $('status').textContent = '';
+  var wide = surface !== 'browse'; // only the map has a detail panel and a project to pick
+  $('main').classList.toggle('on-home', wide);
+  $('repo-pill').style.visibility = wide ? 'hidden' : '';
+  if (surface === 'home') setStatus('');
   markSurface(surface);
   if (surface === 'browse') {
     $('entity-taxonomy-bar').style.display = 'flex';
@@ -61,8 +96,11 @@ async function switchSurface(surface) {
     showPanel();
     if (window.OsirisSpace) window.OsirisSpace.pause();
     if (surface === 'home') renderHome();
-    if (surface === 'mailbox') renderMailbox();
+    if (surface === 'work') renderWork();
+    if (surface === 'messages') renderMessages();
     if (surface === 'conversations') renderConversations();
+    if (surface === 'backups') renderBackups();
+    if (surface === 'settings') renderSettings();
   }
 }
 
@@ -552,93 +590,6 @@ function renderTableRow(o) {
     (isExp ? '<tr class="ee-tray-row"><td colspan="5"><div class="ee-inline-tray"><div class="ee-tray-head"><span class="ee-tray-title">STATEMENT / RATIONALE</span><div class="ee-tray-badges">' + (grade ? '<span class="card-tag grade-' + esc(grade) + '">' + esc(grade.replace(/_/g, ' ')) + '</span>' : '') + (source ? '<span class="card-tag">source: ' + esc(source) + '</span>' : '') + '<button class="iconbtn" style="padding:1px 6px;font-size:10px" onclick="event.stopPropagation();focus(\'' + o.id + '\')">Open in Graph &#9658;</button></div></div><div class="ee-tray-body">' + esc(summary || o.name || '') + '</div>' + (Object.keys(p).length ? '<div class="ee-tray-props">' + Object.entries(p).filter(function(e){return ['summary','rationale','statement','title','description'].indexOf(e[0]) === -1;}).slice(0, 8).map(function(e){return '<div class="ee-prop-item"><span class="ee-prop-k">' + esc(e[0]) + ':</span> <span class="ee-prop-v">' + esc(String(e[1])) + '</span></div>';}).join('') + '</div>' : '') + '</div></td></tr>' : '');
 }
 
-// ── Mailbox ──────────────────────────────────────────────────────────────────
-// Ported off /pulse (which never carried a `messages` array; src/api/app.py's pulse_route
-// only ever returned {line, live, owed, briefs, wakes, spend}, and the old code silently
-// rendered "No messages" even when mail was waiting) onto the REAL mail read: the "mail"
-// saved composition (MAIL_OVERVIEW, compositions.py) wraps chrome.mail_overview, the same
-// fold-aware room/soul read /mail's own HTML view uses. #92's own drill-in (task #90):
-// each row's `row_action` is "run:mail_threads"; the click delegate in osiris.js
-// dispatches an `osiris:run` DOM event rather than POSTing, and this is the page shell
-// that event was always meant to be caught by (never wired to any listener until now).
-async function renderMailbox() { await runMailboxComposition('mail', {}); }
-
-async function runMailboxComposition(name, args) {
-  var container = $('result'); showPanel();
-  var turn = PANEL_TURN;
-  container.innerHTML = '<div class="o-empty" style="padding:40px">Loading…</div>';
-  try {
-    var isFunctionDrill = args && Object.keys(args).length > 0;
-    var res = isFunctionDrill
-      ? await fetch('/compositions/run-spec', {
-          method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ spec: { op: 'function', name: name, args: args }, name: name }),
-        }).then(function(r){ return r.json(); })
-      : await fetch('/compositions/' + encodeURIComponent(name) + '/run', {
-          method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ subject: null }),
-        }).then(function(r){ return r.json(); });
-    if (turn !== PANEL_TURN) return;
-    if (res.error) {
-      container.innerHTML = '<div class="o-empty" style="padding:40px">' + esc(res.error) + '</div>';
-      return;
-    }
-    if (!isFunctionDrill && res.count === 0) {
-      container.innerHTML = '<div class="o-empty" style="padding:40px">Nothing here yet. Mail shows up once an ' +
-        'agent working in a project sends or receives a message. Run <code>osiris launch &lt;name&gt;</code> to ' +
-        'start one.</div>';
-      return;
-    }
-    var panel = document.createElement('div');
-    panel.style.padding = '16px';
-    await Osiris.renderResult(res, { panel: panel }, Osiris.defaultView(res), null, null, null);
-    if (turn !== PANEL_TURN) return;
-    container.innerHTML = '';
-    if (isFunctionDrill) {
-      var back = document.createElement('div');
-      back.style.padding = '0 0 8px';
-      back.innerHTML = '<button class="iconbtn" onclick="renderMailbox()">' + String.fromCharCode(8592) + ' Back to Mailbox</button>';
-      container.appendChild(back);
-    }
-    container.appendChild(panel);
-    setStatus(res.count + (res.count === 1 ? ' item' : ' items'));
-  } catch(e) {
-    console.error('runMailboxComposition failed', name, args, e);
-    if (turn !== PANEL_TURN) return;
-    container.innerHTML = '<div class="o-empty" style="padding:40px">Could not load mailbox.</div>';
-  }
-}
-
-// osiris.js's click delegate dispatches this for any `"run:<function>"` row action (built
-// for exactly this case, see its own comment). Scoped to the mailbox surface so a future
-// consumer of the same event elsewhere in the shell (the composer) isn't shadowed by this one.
-document.addEventListener('osiris:run', function(e) {
-  if (ACTIVE_SURFACE !== 'mailbox') return;
-  runMailboxComposition(e.detail.name, e.detail.args || {});
-});
-
-// ── Settings Menu ──────────────────────────────────────────────────────────
-// One generic view over src/config/settings_registry.py's own SETTINGS tuple, rendered
-// from settings(action='list'). A new knob needs a new registry entry, never a new
-// renderer, unless it introduces a genuinely new `type` this switch doesn't yet cover.
-// This section folded the old dedicated "Backup settings…" panel's own 3 fields
-// (backup.vault_path, one backup.timer_schedule.<unit> per timer, backup.offbox_
-// repositories) into this same tuple; they render here, grouped under one "backup"
-// section (key-prefix grouping, see renderSettingsPanelHtml below), no separate panel or
-// CMD-K entry anymore.
-// `live` (not yet built) is read defensively here: when a future list_settings response
-// carries a non-null `live` per item, it just appears beside `value`; no UI change needed
-// when it arrives. Reached via CMD-K ("Settings…"); no standing-lens case for a tab.
-function settingsEffectProse(effect) {
-  if (effect === 'immediate') return 'Takes effect immediately';
-  if (effect === 'next_tick') return 'Takes effect within a few seconds';
-  if (effect === 'next_deploy') return 'Takes effect on the next update';
-  if (effect && effect.indexOf('restart:') === 0) {
-    return 'Takes effect when ' + effect.slice(8) + ' next restarts';
-  }
-  return effect || '';
-}
-var SETTINGS_LIST = null, SETTINGS_CONTAINER_ID = 'result';
 // THE SETTINGS PANE embeds this section (Registry) too: same containerId-tracking
 // pattern renderKeyInto/renderOffloadInto above already use.
 // The Settings pane wraps each panel in its own titled section, so a panel embedded there
@@ -654,276 +605,7 @@ function fmtWhen(iso) {
   if (!iso || isNaN(d.getTime())) return iso || '';
   return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
-async function renderSettingsInto(containerId) {
-  SETTINGS_CONTAINER_ID = containerId;
-  var container = $(containerId);
-  if (!container) return;
-  container.innerHTML = '<div class="o-empty" style="padding:40px">Loading settings…</div>';
-  try {
-    SETTINGS_LIST = (await fetch('/settings').then(r => r.json())).settings || [];
-  } catch(e) {
-    container.innerHTML = '<div class="o-empty" style="padding:40px">Could not load settings.</div>';
-    return;
-  }
-  container.innerHTML = renderSettingsPanelHtml(SETTINGS_LIST);
-}
-async function renderSettingsPanel() {
-  const container = $('result'); showPanel();
-  $('entity-taxonomy-bar').style.display = 'none';
-  await renderSettingsInto('result');
-}
-function settingsFieldInput(item) {
-  var id = 'setting-val-' + item.key;
-  var v = item.value;
-  if (item.type === 'secret_ref') {
-    return '<span class="o-faint">' + (v && v.set ? 'Already set' : 'Not set') + '</span> ' +
-      '<input type="password" id="' + id + '" placeholder="New value" style="width:160px" ' +
-      'oninput="settingsUpdateButtonState(\'' + esc(item.key) + '\')" />';
-  }
-  if (item.type === 'bool') {
-    return '<input type="checkbox" id="' + id + '"' + (v ? ' checked' : '') + ' />';
-  }
-  if (item.type === 'enum') {
-    var opts = (item.choices || []).map(function(c) {
-      return '<option value="' + esc(c) + '"' + (c === v ? ' selected' : '') + '>' + esc(c) + '</option>';
-    }).join('');
-    return '<select id="' + id + '">' + opts + '</select>';
-  }
-  if (item.type === 'int' || item.type === 'float') {
-    return '<input type="number" id="' + id + '" value="' + esc(v) + '"' +
-      (item.type === 'float' ? ' step="any"' : '') + ' style="width:120px" />';
-  }
-  if (item.type === 'json' || item.type === 'records') {
-    return '<textarea id="' + id + '" rows="3" style="width:360px;font-family:monospace">' +
-      esc(JSON.stringify(v, null, 2)) + '</textarea>';
-  }
-  // str / path / schedule: plain text; path/schedule may be null (no override, uses
-  // the shipped default). An empty box round-trips to null on save (settingsFieldValue).
-  var ph = (item.type === 'path' || item.type === 'schedule')
-    ? ' placeholder="(not set, uses the default)"' : '';
-  return '<input type="text" id="' + id + '" value="' + esc(v == null ? '' : v) + '"' +
-    ph + ' style="width:280px" />';
-}
-function settingsActionCell(it) {
-  var isSecret = it.type === 'secret_ref';
-  var needsConfirm = it.consequence === 'high' || isSecret;
-  var reasonInput = it.requires_because
-    ? '<input id="setting-because-' + esc(it.key) + '" class="filter" style="width:150px;margin:0" ' +
-      'placeholder="Reason for this change" oninput="settingsUpdateButtonState(\'' + esc(it.key) + '\')" /> '
-    : '';
-  var confirmBox = needsConfirm
-    ? '<label style="font-size:11px;white-space:nowrap"><input type="checkbox" id="setting-confirm-' + esc(it.key) +
-      '" onchange="settingsUpdateButtonState(\'' + esc(it.key) + '\')" /> Confirm</label> '
-    : '';
-  var startsDisabled = it.requires_because || needsConfirm || isSecret;
-  var btn = isSecret
-    ? '<button class="iconbtn" id="setting-btn-' + esc(it.key) + '"' + (startsDisabled ? ' disabled' : '') +
-      ' onclick="rotateSecret(\'' + esc(it.key) + '\')">Replace</button>'
-    : '<button class="iconbtn" id="setting-btn-' + esc(it.key) + '"' + (startsDisabled ? ' disabled' : '') +
-      ' onclick="saveSetting(\'' + esc(it.key) + '\')">Save</button>';
-  return '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' + reasonInput + confirmBox + btn + '</div>';
-}
-function settingsUpdateButtonState(key) {
-  var item = (SETTINGS_LIST || []).filter(function(it) { return it.key === key; })[0];
-  var btn = $('setting-btn-' + key);
-  if (!item || !btn) return;
-  var ok = true;
-  if (item.requires_because) {
-    var r = $('setting-because-' + key);
-    ok = ok && !!(r && r.value.trim());
-  }
-  if (item.consequence === 'high' || item.type === 'secret_ref') {
-    var c = $('setting-confirm-' + key);
-    ok = ok && !!(c && c.checked);
-  }
-  if (item.type === 'secret_ref') {
-    var v = $('setting-val-' + key);
-    ok = ok && !!(v && v.value);
-  }
-  btn.disabled = !ok;
-}
-function renderSettingsPanelHtml(items) {
-  var groups = {}, order = [];
-  items.forEach(function(it) {
-    var g = it.key.split('.')[0];
-    if (!groups[g]) { groups[g] = []; order.push(g); }
-    groups[g].push(it);
-  });
-  var sections = order.map(function(g) {
-    var rows = groups[g].map(function(it) {
-      var live = (it.live !== undefined && it.live !== null)
-        ? ' <span class="o-faint" title="The value actually running right now">running: ' +
-          esc(JSON.stringify(it.live)) + '</span>' : '';
-      return '<tr><td style="vertical-align:top"><code>' + esc(it.key) + '</code>' +
-        (it.consequence === 'high' ? ' <span title="Significant change" style="color:var(--err)">▲</span>' : '') +
-        '</td><td style="vertical-align:top">' + settingsFieldInput(it) + live +
-        '<div id="setting-err-' + esc(it.key) + '" class="o-faint" style="color:var(--err)"></div></td>' +
-        '<td class="o-faint" style="vertical-align:top">' + esc(settingsEffectProse(it.effect)) + '</td>' +
-        '<td style="vertical-align:top">' + settingsActionCell(it) + '</td></tr>';
-    }).join('');
-    return '<h3 style="font-size:12px;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin:20px 0 8px">' +
-      esc(g) + '</h3><div class="ee-form-scroll"><table class="ee-table ee-form"><thead><tr><th>Setting</th><th>Value</th><th>Effect</th><th></th></tr></thead>' +
-      '<tbody>' + rows + '</tbody></table></div>';
-  }).join('');
-  return '<div style="padding:' + (panelEmbedded(SETTINGS_CONTAINER_ID) ? '0' : '16px 0') + '">' +
-    panelTitleHtml(SETTINGS_CONTAINER_ID, 'Registry') +
-    '<div class="o-faint" style="margin-bottom:8px" title="Change a value and save it, with a short reason where one is required.">Every configuration setting.</div>' +
-    sections + '</div>';
-}
-function settingsFieldValue(item) {
-  var id = 'setting-val-' + item.key;
-  var el = $(id);
-  if (item.type === 'bool') return el.checked;
-  if (item.type === 'int') return parseInt(el.value, 10);
-  if (item.type === 'float') return parseFloat(el.value);
-  if (item.type === 'json' || item.type === 'records') return JSON.parse(el.value);
-  if (item.type === 'path' || item.type === 'schedule') {
-    return el.value.trim() === '' ? null : el.value.trim();
-  }
-  return el.value;
-}
-async function saveSetting(key) {
-  var item = (SETTINGS_LIST || []).filter(function(it) { return it.key === key; })[0];
-  if (!item) return;
-  var errEl = $('setting-err-' + key); if (errEl) errEl.textContent = '';
-  var value;
-  try { value = settingsFieldValue(item); }
-  catch(e) { if (errEl) errEl.textContent = 'This value is not valid: ' + e; return; }
-  if (item.consequence === 'high') {
-    var confirmEl = $('setting-confirm-' + key);
-    if (!confirmEl || !confirmEl.checked) return;
-  }
-  var because = '';
-  if (item.requires_because) {
-    var becauseEl = $('setting-because-' + key);
-    because = becauseEl ? becauseEl.value.trim() : '';
-    if (!because) return;
-  }
-  var res = await fetch('/settings', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ key: key, value: value, because: because }),
-  }).then(function(r){ return r.json(); });
-  if (res.error) {
-    if (errEl) errEl.textContent = res.error;
-    setStatus('Save failed: ' + res.error);
-    return;
-  }
-  setStatus(key + ' saved.' + (res.note ? ' ' + res.note : ''));
-  renderSettingsInto(SETTINGS_CONTAINER_ID);
-}
-// THE SECRETS REPLACE ACT (a product form: an inline password field plus a required
-// confirm checkbox, never a browser dialog). The confirm is UNCONDITIONAL (never gated on
-// item.consequence: replacing a secret always replaces the live credential, no low-stakes
-// case the way an ordinary knob has one). The write endpoint is the SAME /settings POST
-// saveSetting already uses (settings_service.write_setting's own secret_ref branch IS the
-// replace, no second endpoint to learn); res.note (which service must restart) surfaces
-// the same way.
-async function rotateSecret(key) {
-  var item = (SETTINGS_LIST || []).filter(function(it) { return it.key === key; })[0];
-  if (!item) return;
-  var errEl = $('setting-err-' + key); if (errEl) errEl.textContent = '';
-  var confirmEl = $('setting-confirm-' + key);
-  if (!confirmEl || !confirmEl.checked) return;
-  var valueEl = $('setting-val-' + key);
-  var value = valueEl ? valueEl.value : '';
-  if (!value) return;
-  var because = '';
-  if (item.requires_because) {
-    var becauseEl = $('setting-because-' + key);
-    because = becauseEl ? becauseEl.value.trim() : '';
-    if (!because) return;
-  }
-  var res = await fetch('/settings', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ key: key, value: value, because: because }),
-  }).then(function(r){ return r.json(); });
-  if (res.error) {
-    if (errEl) errEl.textContent = res.error;
-    setStatus('Replace failed: ' + res.error);
-    return;
-  }
-  setStatus(key + ' replaced.' + (res.note ? ' ' + res.note : ''));
-  renderSettingsInto(SETTINGS_CONTAINER_ID);
-}
 
-// ── Repairs Panel ──────────────────────────────────────────────────────────
-// The eleven backfill repair targets, one dry-run/apply endpoint each, all through POST
-// /backfill, which itself calls orchestrator.backfill.run_backfill, the SAME function
-// the MCP tool and the CLI's `osiris backfill` command call. operator_charter's own apply
-// control is DELIBERATELY OMITTED here: its blast radius (fleet-wide operator authority)
-// needs a deliberate terminal act, not a browser click; /backfill itself refuses
-// dry_run=False for this target regardless, so this is belt-and-suspenders, never the
-// only guard. Reached via CMD-K ("Repairs…").
-var REPAIRS_TARGETS = [
-  { key: 'bootstrap_orphan_references', hint: 'Link an orphaned ref:osiris Reference to the SoftwareProject its own canonical names.' },
-  { key: 'boot_alarm_commit_links', hint: 'Link a zero-link boot-alarm Thread to the Commit its summary cites.' },
-  { key: 'task_sync_citation_links', hint: 'Link a zero-link task_sync Thread to the Thread it names.' },
-  { key: 'lineage_repo_links', hint: 'Link a zero-link Decision/Thread to its author’s lineage project.' },
-  { key: 'agent_project_links', hint: 'Move works_in/governs off an off-head Agent onto its living head.' },
-  { key: 'closed_by_real_sources', hint: 'Re-point closed_by edges off placeholder Agents onto the real Person/SystemSource, then retire the placeholder.' },
-  { key: 'operator_charter', hint: 'Mint governs from person:operator to every active SoftwareProject it doesn’t already cover. Fleet-wide authority scope. Apply is CLI-only: osiris backfill operator_charter --apply --because "..."', cliOnly: true },
-  { key: 'desk_triage', hint: 'Settle old agent-written operator mail by four named rules (noise, informational, answered by the sender, old asks and unclassified briefs). Counts by rule first.' },
-  { key: 'repack_cleanup', hint: 'Remove what a killed pg_repack left behind: its trigger on the table and its log and copy tables. Dry run lists them; refuses while a repack is running.' },
-  { key: 'abstention_churn_collapse', hint: 'Fold repeated in-repo abstentions: each distinct verdict keeps its first and latest row and the copies between go, with every pointer to a copy repointed (history delete; dry run shows rows, bytes and values lost).' },
-  { key: 'automated_desk_backlog', hint: 'Settle the operator desk’s unread automated notices (cron and system senders) older than a day; asks and decisions are kept.' },
-  { key: 'stale_in_repo_abstentions', hint: 'Retire in_repo abstentions on objects that already have a live in_repo link.' },
-  { key: 'provenance_possible_upstream', hint: 'Backfill possible_upstream provenance edges onto historical Decision/Thread writes made before the live upstream detector existed.' },
-];
-function renderRepairsPanel() {
-  // standalone (kept for direct calls): the same blocks, in the centred panel
-  const container = $('result'); showPanel();
-  $('entity-taxonomy-bar').style.display = 'none';
-  container.innerHTML = '<div style="padding:16px;max-width:900px;margin:0 auto">' +
-    '<h2 style="font-size:13px;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin-bottom:4px">Repairs</h2>' +
-    repairsHtml() + '</div>';
-}
-// The repairs as wrapping blocks (one per target), so they fit the 430 px Settings column:
-// the Settings pane shows these under Advanced.
-function repairsHtml() {
-  var rows = REPAIRS_TARGETS.map(function(t) {
-    var applyCell = t.cliOnly
-      ? '<span class="o-faint" title="' + esc(t.hint) + '">CLI-only</span>'
-      : '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px">' +
-        '<input id="repair-because-' + esc(t.key) + '" class="filter" style="flex:1 1 140px;min-width:0;margin:0" ' +
-        'placeholder="Reason for this change" oninput="repairUpdateButtonState(\'' + esc(t.key) + '\')" /> ' +
-        '<label style="font-size:11px;white-space:nowrap"><input type="checkbox" id="repair-confirm-' + esc(t.key) +
-        '" onchange="repairUpdateButtonState(\'' + esc(t.key) + '\')" /> Confirm</label> ' +
-        '<button class="iconbtn" id="repair-btn-' + esc(t.key) + '" disabled onclick="applyRepair(\'' + esc(t.key) + '\')">Apply</button></div>';
-    return '<div style="padding:8px 0;border-top:1px solid var(--border);overflow-wrap:anywhere">' +
-      '<div><code>' + esc(t.key) + '</code></div>' +
-      '<div class="o-faint" style="margin:2px 0 4px">' + esc(t.hint) + '</div>' +
-      '<div><button class="iconbtn" onclick="dryRunRepair(\'' + esc(t.key) + '\')">Dry run</button></div>' +
-      applyCell +
-      '<pre id="repair-out-' + esc(t.key) + '" class="o-faint" style="white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 0"></pre></div>';
-  }).join('');
-  return '<div class="o-faint" style="margin-bottom:8px" title="Dry run always writes nothing.">Backfill repairs.</div>' + rows;
-}
-function repairUpdateButtonState(target) {
-  var because = $('repair-because-' + target); var confirmBox = $('repair-confirm-' + target);
-  var btn = $('repair-btn-' + target);
-  if (btn) btn.disabled = !(because && because.value.trim() && confirmBox && confirmBox.checked);
-}
-async function dryRunRepair(target) {
-  var out = $('repair-out-' + target);
-  if (out) out.textContent = 'running…';
-  var res = await fetch('/backfill', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ target: target, dry_run: true }),
-  }).then(function(r){ return r.json(); });
-  if (out) out.textContent = JSON.stringify(res, null, 2);
-}
-async function applyRepair(target) {
-  var because = $('repair-because-' + target).value.trim(); if (!because) return;
-  var out = $('repair-out-' + target);
-  if (out) out.textContent = 'applying…';
-  var res = await fetch('/backfill', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ target: target, dry_run: false, because: because }),
-  }).then(function(r){ return r.json(); });
-  if (out) out.textContent = JSON.stringify(res, null, 2);
-  if (res.error) { setStatus('Apply failed: ' + res.error); return; }
-  setStatus(target + ' applied.');
-}
 
 // ── The Key Panel (over the soul-key encryption-key lifecycle) ───────────────────────
 // Status card + init/rotate/restore-drill over GET/POST /soul-key/*, plus browser
@@ -1444,160 +1126,14 @@ async function saveOffloadTargets() {
   refreshReadinessIfShown();
 }
 
-// ── THE SETTINGS PANE ──────────────────────────────────────────────────────────────
-// ONE console pane, five embedded sections, replacing the three formerly-separate
-// palette panels (see POWER_TOOLS' own comment above). Every section reads through an
-// EXISTING REST endpoint except four genuinely new thin ones: GET /restic-key/status,
-// GET /deploy-status, GET /operator/desk (JSON; the pre-existing /desk route only ever
-// served server-rendered HTML), POST /operator/desk/reply. No read endpoint existed for
-// these facts at all before now. Every section degrades independently: one endpoint's
-// own failure/404 never blanks the rest of the pane, same "unavailable, not silent" law
-// compositions.py's own _fn_backup_status already holds per-section. Reached via CMD-K
-// ("Settings") and the header's own gear-icon link.
-async function renderSettingsPane(section) {
-  const container = $('result'); showPanel();
-  $('entity-taxonomy-bar').style.display = 'none';
-  // the header and the left nav still said "Browse" over the Settings pane
-  $('page-title').textContent = 'Settings';
-  document.querySelectorAll('.lens-item').forEach(function(el) { el.classList.remove('sel'); });
-  if (typeof athomeClearCode === 'function') athomeClearCode();
-  container.innerHTML =
-    '<div class="settings-pane" style="padding:16px;max-width:1100px;margin:0 auto">' +
-    '<h2 style="font-size:13px;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin-bottom:12px">Settings</h2>' +
-    settingsSectionShell('waiting', 'Waiting on you', 'waiting', true) +
-    settingsSectionShell('setup', 'Setting up this computer', 'box') +
-    settingsSectionShell('vault', 'Vault keys', 'key', false, typeof athomeKeysBlockHtml === 'function' ? athomeKeysBlockHtml() : '') +
-    settingsSectionShell('backups', 'Backups', 'offload') +
-    settingsSectionShell('desk', 'Operator desk', 'desk') +
-    settingsSectionShell('appearance', 'Appearance', 'appearance') +
-    settingsSectionShell('advanced', 'Advanced', 'advanced') +
-    '</div>';
-  settingsGroupsWire();
-  renderSettingsSectionAppearance();
-  settingsRevealSection(section);
-  await Promise.all([
-    renderSettingsSectionWaiting(), renderSettingsSectionKey(), renderSettingsSectionOffload(),
-    renderSettingsSectionAdvanced(), renderSettingsSectionDesk(), renderSettingsSectionBox(),
-  ]);
-  settingsRevealSection(section);
-}
-// Deep links: the palette entries and the readiness jumps land on one section of this pane.
+// What left Settings for a page of its own still opens from the old names.
 function openSettings(section) {
-  if ($('settings-group-waiting') && $('page-title').textContent === 'Settings') {
-    settingsRevealSection(section);
-    return Promise.resolve();
-  }
-  return renderSettingsPane(section);
-}
-function settingsRevealSection(section) {
-  var el = section ? $('settings-group-' + section) : null;
-  if (!el) return;
-  if (el.tagName === 'DETAILS') el.open = true;
-  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-// Sections open and close, and the pane remembers which in this browser. "Waiting on you" is
-// not one of them: it stays in view. Advanced starts closed.
-var SETTINGS_CLOSED_BY_DEFAULT = { advanced: true };
-function settingsOpenState() {
-  try { return JSON.parse(localStorage.getItem('osiris.settings.open') || '{}') || {}; }
-  catch (e) { return {}; }
-}
-function settingsGroupsWire() {
-  document.querySelectorAll('.settings-pane details[data-group]').forEach(function(d) {
-    d.addEventListener('toggle', function() {
-      try {
-        var st = settingsOpenState();
-        st[d.getAttribute('data-group')] = d.open;
-        localStorage.setItem('osiris.settings.open', JSON.stringify(st));
-      } catch (e) { /* remembering is a convenience only */ }
-    });
-  });
-}
-function settingsSectionShell(group, title, id, fixed, after) {
-  id = id || group;
-  var head = 'font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted)';
-  var body = '<div id="settings-sec-' + id + '" class="o-faint">Loading…</div>' + (after || '');
-  if (fixed) {
-    return '<section id="settings-group-' + group + '" style="margin-bottom:28px;border-top:1px solid var(--border);padding-top:16px">' +
-      '<h3 style="' + head + ';margin-bottom:8px">' + title + '</h3>' + body + '</section>';
-  }
-  var st = settingsOpenState();
-  var open = group in st ? !!st[group] : !SETTINGS_CLOSED_BY_DEFAULT[group];
-  return '<details id="settings-group-' + group + '" data-group="' + group + '"' + (open ? ' open' : '') +
-    ' style="margin-bottom:28px;border-top:1px solid var(--border);padding-top:16px">' +
-    '<summary style="cursor:pointer;' + head + ';margin-bottom:8px">' + title + '</summary>' + body + '</details>';
-}
-// Waiting on you: a backup that is overdue, then the At home checklist (athome.js).
-async function renderSettingsSectionWaiting() {
-  var el = $('settings-sec-waiting');
-  if (!el) return;
-  el.className = '';
-  el.innerHTML = '<div id="settings-waiting-backup"></div>' +
-    (typeof athomeWaitingHtml === 'function' ? athomeWaitingHtml() : '');
-  if (typeof athomeLoadAll === 'function') await athomeLoadAll();
-}
-// Advanced: the settings registry and the repairs, closed until opened.
-async function renderSettingsSectionAdvanced() {
-  var el = $('settings-sec-advanced');
-  if (!el) return;
-  el.className = '';
-  el.innerHTML = '<h4 class="o-faint" style="margin:0 0 6px">Registry</h4><div id="settings-sec-registry"></div>' +
-    '<h4 class="o-faint" style="margin:18px 0 6px">Repairs</h4><div id="settings-sec-repairs">' + repairsHtml() + '</div>';
-  await renderSettingsSectionRegistry();
+  var moved = { vault: 'backups', backups: 'backups', waiting: 'backups', desk: 'work' }[section];
+  if (moved) return switchSurface(moved);
+  if (section) try { sessionStorage.setItem(SET_KEY, section); } catch (e) { /* private window */ }
+  return switchSurface('settings');
 }
 
-// --- APPEARANCE: light, dark, or follow the device. theme.js owns the choice (it applies it
-// before first paint and remembers it in this browser); this is only the control. ----------
-var THEME_CHOICES = [['system', 'Match this device'], ['light', 'Light'], ['dark', 'Dark']];
-function renderSettingsSectionAppearance() {
-  var el = $('settings-sec-appearance');
-  if (!el) return;
-  var cur = window.OsirisTheme ? window.OsirisTheme.get() : 'system';
-  el.className = '';
-  el.innerHTML =
-    '<div class="theme-choice" role="group" aria-label="Colour theme">' +
-    THEME_CHOICES.map(function(c) {
-      return '<button class="iconbtn' + (c[0] === cur ? ' sel' : '') + '" data-theme-choice="' + c[0] +
-        '" aria-pressed="' + (c[0] === cur) + '" onclick="setThemeChoice(\'' + c[0] + '\')">' + c[1] + '</button>';
-    }).join('') + '</div>' +
-    '<div class="o-faint" style="margin-top:6px">Match this device follows your system setting. ' +
-    'Your choice is remembered in this browser.</div>';
-}
-function setThemeChoice(mode) {
-  if (window.OsirisTheme) window.OsirisTheme.set(mode);
-  renderSettingsSectionAppearance();
-}
-
-// --- section 1: KEY, the existing Key panel, embedded not re-implemented ---------------
-async function renderSettingsSectionKey() {
-  await renderKeyInto('settings-sec-key');
-}
-
-// --- section 2: BACKUP & OFFLOAD, the existing Offload panel + a read-only backup-
-// status view (timers set-vs-took-effect, per-target last offload) off the existing
-// backup_status Function (POST /compositions/run-spec, no new route needed) -----------
-async function renderSettingsSectionOffload() {
-  var container = $('settings-sec-offload');
-  if (!container) return;
-  container.className = '';
-  container.innerHTML =
-    '<div id="settings-backup-line" class="o-faint" style="margin-bottom:4px;overflow-wrap:anywhere">Loading backup history…</div>' +
-    '<div id="settings-thinning-line" class="o-faint" style="margin-bottom:6px;overflow-wrap:anywhere"></div>' +
-    '<div id="settings-thinning" style="margin-bottom:10px"></div>' +
-    '<div id="settings-restic-credential" class="o-faint">Loading remote backup password…</div>' +
-    '<div id="settings-offload-targets" style="margin-top:12px"></div>' +
-    (typeof athomeRestoreBlockHtml === 'function' ? athomeRestoreBlockHtml() : '') +
-    (typeof tmSlotHtml === 'function' ? tmSlotHtml() : '<div id="settings-past-moment"></div>') +
-    '<details class="adv-section"><summary>Advanced</summary><div style="margin-top:8px">' +
-    '<button class="iconbtn" onclick="runOffloadTick()">Run offload now</button></div></details>' +
-    '<div id="settings-backup-status" class="o-faint" style="margin-top:12px">Loading backup status…</div>';
-  await Promise.all([
-    renderResticCredentialWidget(), renderOffloadInto('settings-offload-targets'),
-    renderBackupStatusSection(),
-  ]);
-  if (typeof tmInit === 'function') tmInit();  // reads only whether a past moment is already open
-  renderThinningApproval();
-}
 // Setting up the remote backup password used to have no route or button.
 async function renderResticCredentialWidget() {
   var el = $('settings-restic-credential');
@@ -1714,6 +1250,15 @@ function thinningText(h, now) {
 }
 // The weekly tidy-up of old backups: the plan the Sunday run made (plan only), approved here with
 // one click. The routes answer on the console's own computer; before they exist the block says nothing.
+// What approving does, in numbers, before the button: the space it frees and the copies it forgets.
+function thinningEffectText(plan) {
+  var freed = plan.freed_bytes == null ? null : (plan.freed_bytes / 1e9).toFixed(plan.freed_bytes >= 1e11 ? 0 : 1) + ' GB';
+  var forgets = plan.to_forget == null ? null : (Array.isArray(plan.to_forget) ? plan.to_forget.length : plan.to_forget);
+  var parts = [];
+  if (freed) parts.push('frees ' + freed);
+  if (forgets != null) parts.push('forgets ' + forgets + ' of the ' + (plan.snapshots != null ? plan.snapshots : plan.total != null ? plan.total : 'stored') + ' old copies');
+  return parts.length ? 'Approving this ' + parts.join(' and ') + '.' : 'Approving this removes old copies by the keep rule.';
+}
 function thinningApprovalHtml(d, nowMs) {
   var plan = d && d.plan;
   // a plan the last run already applied is done, not waiting (the record keeps it until a new one)
@@ -1730,6 +1275,7 @@ function thinningApprovalHtml(d, nowMs) {
   var why = old ? 'This plan is more than a day old. Make a fresh one.'
     : (problems.length ? 'It cannot be applied yet: ' + problems.map(esc).join(' ') : '');
   return '<div style="overflow-wrap:anywhere"><strong>Waiting for your approval:</strong> ' + esc(plan.text) + '</div>' +
+    '<div>' + esc(thinningEffectText(plan)) + '</div>' +
     '<div class="o-faint">Made ' + esc(fmtWhen(plan.at)) + ', good for 24 hours. It only runs at home, and stops if anything changed.</div>' +
     (why ? '<div style="overflow-wrap:anywhere">' + esc(why) + '</div>' : '') +
     '<div style="margin:6px 0"><button class="iconbtn" id="thinning-apply" data-plan="' + esc(plan.id) + '"' +
@@ -1764,7 +1310,7 @@ function renderBackupHistory(h) {
   if (wait) {
     wait.innerHTML = h && h.overdue
       ? '<div style="margin:0 0 12px;overflow-wrap:anywhere"><strong>A backup is overdue.</strong> ' +
-        esc(backupHistoryText(h)) + ' <button class="iconbtn" onclick="openSettings(\'backups\')">Open backups</button></div>'
+        esc(backupHistoryText(h)) + ' <button class="iconbtn" onclick="switchSurface(\'backups\')">Open backups</button></div>'
       : '';
   }
 }
@@ -1801,294 +1347,7 @@ function renderBackupStatusHtml(status) {
     (targetRows ? '<h4 class="o-faint" style="margin:12px 0 2px">Targets</h4>' + targetRows : '');
 }
 
-// --- section 3: REGISTRY, the existing Settings-registry panel, embedded --------------
-async function renderSettingsSectionRegistry() {
-  await renderSettingsInto('settings-sec-registry');
-}
 
-// --- section 4: OPERATOR DESK, inbox(project='operator') in bands, settle-able in
-// place (GET/POST /operator/desk, /desk/settle) plus a fold sub-band over the EXISTING
-// merge-candidates tray (GET/POST /merge-candidates): a copy-pasteable /merge line,
-// never an auto-executed merge (constitution #1: identity merges are review-gated,
-// always; "reject" is the only in-place write this sub-band offers). -----------------
-async function renderSettingsSectionDesk() {
-  var container = $('settings-sec-desk');
-  if (!container) return;
-  container.innerHTML = 'Loading…';
-  var desk, merges;
-  try { desk = await fetch('/operator/desk').then(function(r){ return r.json(); }); }
-  catch (e) { container.innerHTML = '<div class="o-empty">Could not load the operator desk.</div>'; return; }
-  try { merges = await fetch('/merge-candidates').then(function(r){ return r.json(); }); }
-  catch (e) { merges = []; }
-  var proposals;
-  try { proposals = await fetch('/proposals').then(function(r){ return r.json(); }); }
-  catch (e) { proposals = { items: [] }; }
-  container.innerHTML = renderProposalsHtml(proposals) + renderDeskHtml(desk) +
-    renderMergeCandidatesHtml(merges);
-}
-// The miner's pending proposals: one line each with Accept and Reject, plus Accept all. Every
-// click goes to /proposals/judge by the proposal's own ref (never its position in the list),
-// which runs the existing accept/reject action as the operator.
-var JUST_JUDGED = [];  // this page's own recent rejections, so a slip can be undone
-function justJudgedHtml() {
-  if (!JUST_JUDGED.length) return '';
-  return '<div style="margin-top:8px">' + JUST_JUDGED.map(function(j) {
-    return '<div class="o-faint" style="display:flex;gap:8px;align-items:baseline;padding:2px 0">' +
-      '<span style="flex:1">Rejected: ' + esc(j.title) + '</span>' +
-      '<button class="iconbtn" data-ref="' + esc(j.ref) + '" onclick="undoProposal(this)">' +
-      'Undo</button></div>';
-  }).join('') + '</div>';
-}
-async function undoProposal(btn) {
-  var ref = btn.getAttribute('data-ref');
-  var res = await fetch('/proposals/reopen', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ref: ref }),
-  }).then(function(r){ return r.json(); });
-  if (!res.ok) { setStatus('Could not undo: ' + (res.error || 'refused')); return; }
-  JUST_JUDGED = JUST_JUDGED.filter(function(j) { return j.ref !== ref; });
-  setStatus('Back in the list.');
-  renderSettingsSectionDesk();
-}
-function renderProposalsHtml(data) {
-  var items = (data && data.items) || [];
-  if (!items.length) return justJudgedHtml();
-  items.forEach(function(it) { titlesByRef[it.ref] = it.title; });
-  var rows = items.map(function(it) {
-    return '<div class="proposal-row" style="display:flex;gap:8px;align-items:baseline;' +
-      'padding:6px 0;border-bottom:1px solid var(--border)">' +
-      '<span class="o-faint" style="min-width:3.5em;font-family:var(--font-mono)">' + esc(it.handle) + '</span>' +
-      '<span style="flex:1" title="' + esc(it.title) + '">' + esc(it.title) +
-      ' <span class="o-faint">&rarr; ' + esc(it.target) +
-      (it.signal ? ' (' + esc(it.signal) + ')' : '') + '</span></span>' +
-      '<button class="iconbtn" data-ref="' + esc(it.ref) + '" onclick="judgeProposal(this, \'accept\')">' +
-      'Accept</button>' +
-      '<button class="iconbtn" data-ref="' + esc(it.ref) + '" onclick="judgeProposal(this, \'reject\')">' +
-      'Reject</button></div>';
-  }).join('');
-  var first = items[0].days_left;
-  return '<h4 style="font-size:11px;text-transform:uppercase;color:var(--muted);margin:12px 0 4px">' +
-    'Proposals to judge (' + items.length + ')</h4>' +
-    '<div class="o-faint" style="margin-bottom:4px">The first lapses ' +
-    (first === 0 ? 'today' : 'in ' + first + (first === 1 ? ' day' : ' days')) + '.</div>' +
-    rows +
-    '<div style="margin-top:8px"><button class="iconbtn" onclick="judgeAllProposals()">' +
-    'Accept all</button></div>' + justJudgedHtml();
-}
-var titlesByRef = {};
-async function postProposalJudgement(decision, refs) {
-  var res = await fetch('/proposals/judge', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ decision: decision, refs: refs }),
-  }).then(function(r){ return r.json(); });
-  if (res.error) { setStatus('Could not ' + decision + ': ' + res.error); return; }
-  if (decision === 'reject') {
-    (res.results || []).forEach(function(r) {
-      if (r.ok && titlesByRef[r.ref]) JUST_JUDGED.push({ ref: r.ref, title: titlesByRef[r.ref] });
-    });
-  }
-  var verb = decision === 'accept' ? 'Accepted' : 'Rejected';
-  setStatus(verb + ' ' + res.done + (res.done < res.asked ? ' of ' + res.asked : '') + '.');
-  renderSettingsSectionDesk();
-}
-function judgeProposal(btn, decision) {
-  return postProposalJudgement(decision, [btn.getAttribute('data-ref')]);
-}
-function judgeAllProposals() {
-  var refs = Array.prototype.map.call(
-    document.querySelectorAll('.proposal-row [data-ref]'),
-    function(b) { return b.getAttribute('data-ref'); });
-  var unique = refs.filter(function(r, i) { return refs.indexOf(r) === i; });
-  return postProposalJudgement('accept', unique);
-}
-function deskCardHtml(c, band) {
-  var foldNote = c.thread_folded
-    ? '<div class="o-faint">+' + c.thread_folded.count + ' earlier in this thread (settles with this card)</div>'
-    : '';
-  var replyBox = band === 'decision'
-    ? '<div style="margin-top:6px"><input id="desk-reply-' + c.id + '" class="filter" ' +
-      'placeholder="Reply…" style="width:60%" /> <button class="iconbtn" ' +
-      'onclick="replyDeskCard(' + c.id + ')">Reply</button></div>'
-    : '';
-  var foldedIdsAttr = c.thread_folded ? ' data-folded="' + esc(JSON.stringify(c.thread_folded.ids)) + '"' : '';
-  return '<div style="border-bottom:1px solid var(--border);padding:8px 0">' +
-    '<div><strong>' + esc(c.from || '') + '</strong> <span class="o-faint">' + esc(fmtWhen(c.when)) + '</span></div>' +
-    '<div class="desk-body" title="' + esc((c.body || '').slice(0, 400)) + '" onclick="this.classList.toggle(\'open\')">' +
-    esc((c.body || '').slice(0, 400)) + '</div>' + foldNote + replyBox +
-    '<button class="iconbtn" style="margin-top:6px" data-id="' + c.id + '"' + foldedIdsAttr +
-    ' onclick="ackDeskCard(this)">Ack</button></div>';
-}
-function deskBandHtml(title, cards, band) {
-  if (!cards || !cards.length) return '';
-  return '<h4 style="font-size:11px;text-transform:uppercase;color:var(--muted);margin:12px 0 4px">' +
-    title + ' (' + cards.length + ')</h4>' +
-    cards.map(function(c) { return deskCardHtml(c, band); }).join('');
-}
-function renderDeskHtml(desk) {
-  if (desk.error) return '<div class="o-empty">' + esc(desk.error) + '</div>';
-  var dimmed = (desk.dimmed || []).map(function(d) {
-    return '<div class="o-faint">' + esc(d.headline) + '. No longer relevant: ' + esc(d.moot) + '</div>';
-  }).join('');
-  var queue = desk.your_queue ? (desk.your_queue.threads || []).map(function(t) {
-    return '<div>' + esc(t.summary || t.id) + '</div>';
-  }).join('') : '';
-  return '<div class="o-faint" style="margin-bottom:8px">Needs your input: ' + (desk.owed || 0) +
-    ', Notices: ' + (desk.letters || 0) + '</div>' +
-    deskBandHtml('Needs a decision', desk.needs_decision, 'decision') +
-    deskBandHtml('Needs someone to act', desk.needs_hands, 'hands') +
-    deskBandHtml('Notices', desk.fyi, 'fyi') +
-    (queue ? '<h4 style="font-size:11px;text-transform:uppercase;color:var(--muted);margin:12px 0 4px">' +
-     'Your queue</h4>' + queue : '') +
-    (dimmed ? '<h4 style="font-size:11px;text-transform:uppercase;color:var(--muted);margin:12px 0 4px">' +
-     'Dimmed</h4>' + dimmed : '');
-}
-async function ackDeskCard(btn) {
-  var id = parseInt(btn.getAttribute('data-id'), 10);
-  var folded = btn.getAttribute('data-folded');
-  var ids = [id].concat(folded ? JSON.parse(folded) : []);
-  var res = await fetch('/desk/settle', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ids: ids }),
-  }).then(function(r){ return r.json(); });
-  if (res.error) { setStatus('Ack failed: ' + res.error); return; }
-  setStatus('Settled ' + res.settled + '.');
-  renderSettingsSectionDesk();
-}
-async function replyDeskCard(id) {
-  var input = $('desk-reply-' + id);
-  if (!input) return;
-  var body = input.value.trim();
-  if (!body) return;
-  var res = await fetch('/operator/desk/reply', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ id: id, body: body }),
-  }).then(function(r){ return r.json(); });
-  if (res.error) { setStatus('Reply failed: ' + res.error); return; }
-  setStatus('Reply sent.');
-  renderSettingsSectionDesk();
-}
-function mergeLine(c) {
-  return '/merge ' + c.a_id + ' ' + c.b_id + ' because: ' + c.a_label + ' / ' + c.b_label +
-    ' look like the same ' + c.a_type;
-}
-function renderMergeCandidatesHtml(list) {
-  if (!list || !list.length) return '';
-  var rows = list.map(function(c) {
-    var line = mergeLine(c);
-    return '<div style="border-bottom:1px solid var(--border);padding:8px 0">' +
-      '<div>' + esc(c.a_label) + ' <span class="o-faint">(' + esc(c.a_type) + ')</span> ↔ ' +
-      esc(c.b_label) + ' <span class="o-faint">(' + esc(c.b_type) + ')</span>, match score ' +
-      c.score.toFixed(2) + '</div>' +
-      '<input readonly value="' + esc(line) + '" style="width:80%;font-family:monospace;font-size:11px" ' +
-      'onclick="this.select()" /> <button class="iconbtn" onclick="copyMergeLine(this)" ' +
-      'data-line="' + esc(line) + '">Copy</button> ' +
-      '<button class="iconbtn" data-id="' + c.id + '" onclick="rejectMergeCandidate(this)">Reject</button></div>';
-  }).join('');
-  return '<h4 style="font-size:11px;text-transform:uppercase;color:var(--muted);margin:16px 0 4px">' +
-    'Possible duplicates</h4>' +
-    '<div class="o-faint" style="margin-bottom:8px" title="' + esc('Merging is a deliberate step you run yourself; ' +
-      'copy the command below into a terminal.') + '">Records that may be the same thing.</div>' + rows;
-}
-function copyMergeLine(btn) {
-  var line = btn.getAttribute('data-line');
-  try { navigator.clipboard.writeText(line); setStatus('Copied.'); }
-  catch (e) { setStatus('Could not copy automatically. Select the text and copy it by hand.'); }
-}
-async function rejectMergeCandidate(btn) {
-  var id = btn.getAttribute('data-id');
-  var res = await fetch('/merge-candidates/' + id + '/resolve', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ decision: 'rejected' }),
-  }).then(function(r){ return r.json(); });
-  setStatus('Candidate ' + (res.resolved || 'updated') + '.');
-  renderSettingsSectionDesk();
-}
-
-// --- section 5: READINESS, THE FIRST-RUN STEPPER (operator ruling: no paragraphs
-// in the console, a guided step-by-step with flags when something is missing).
-// GET /readiness does the aggregation (src.orchestrator.readiness.compute_readiness_
-// steps); this is display only, one line per step, the current step highlighted,
-// one action per step that either jumps to where the real control already lives
-// (the Key or Backup & Offload section above, both still on this same pane) or
-// performs the one-shot action directly (encrypt existing data, run an offload,
-// test a restore) with its own result line underneath. ---------------------------
-// Setup is automatic: only the hands-steps -- security-key
-// enrollment, the backup destination, the optional TPM upgrade -- carry an action, each a
-// jump to where the real control already lives. Every automatic step shows state and
-// live progress, never a button. Help lives only in the tooltips below.
-var READINESS_STEP_ACTIONS = {
-  enroll_recovery: { kind: 'jump', target: 'settings-sec-key', label: 'Enroll' },
-  configure_offload: { kind: 'jump', target: 'settings-sec-offload', label: 'Set destination' },
-  // needs a physical touch, so it runs from a terminal: a button that copies the command
-  verify_recovery: { kind: 'copy', label: 'Copy command', command: 'osiris soul-key verify-recovery' },
-  // needs sudo, so it can never be automatic: a button that copies the command
-  tpm_setup: { kind: 'copy', label: 'Copy command' },
-};
-var READINESS_STEP_TIPS = {
-  recovery_enrolled: 'Touch your security key when it blinks. Or run osiris soul-key enroll-recovery in a terminal.',
-  recovery_verified: 'Run osiris soul-key verify-recovery in a terminal, then enter your PIN and touch your security key. Nothing is changed.',
-  key_tpm_sealed: 'Run sudo usermod -aG tss $USER, then log out and back in. Osiris seals the key to the TPM by itself afterwards, or run osiris soul-key reseal.',
-  offload_target_present: 'Plug in a drive, or name a network location, under Backup & Offload.',
-};
-async function renderSettingsSectionBox() {
-  var container = $('settings-sec-box');
-  if (!container) return;
-  if (!container.innerHTML.trim()) container.innerHTML = 'Loading…';
-  var readiness, deployStatus;
-  try { readiness = await fetch('/readiness').then(function(r){ return r.json(); }); }
-  catch (e) { readiness = { error: 'Could not check.' }; }
-  try { deployStatus = await fetch('/deploy-status').then(function(r){ return r.json(); }); }
-  catch (e) { deployStatus = { error: 'Could not check.' }; }
-  container.innerHTML = renderReadinessStepperHtml(readiness, deployStatus);
-  // Live progress: while an automatic step is still working, re-read (every 10s with live progress, else every minute); the
-  // timer dies on its own once the stepper leaves the DOM or nothing is in flight.
-  clearTimeout(window._readinessTimer);
-  var steps = (readiness && readiness.steps) || [];
-  var working = steps.some(function(s) { return s.mode === 'auto' && s.status !== 'done'; });
-  var live = steps.some(function(s) { return s.progress && s.status !== 'done'; });
-  if (working) window._readinessTimer = setTimeout(refreshReadinessIfShown, live ? 10000 : 60000);
-}
-function readinessStepDot(status) {
-  if (status === 'done') return '<span style="color:var(--accent)">●</span>';
-  if (status === 'needs_attention') return '<span style="color:var(--err)">!</span>';
-  return '<span class="o-faint">○</span>';
-}
-function readinessStepRow(s) {
-  var act = s.action ? READINESS_STEP_ACTIONS[s.action.kind] : null;
-  var btn = act && act.kind === 'jump'
-    ? '<button class="iconbtn" onclick="readinessJump(' + JSON.stringify(act.target) + ')">' + esc(act.label) + '</button>'
-    : (act && act.kind === 'copy' && (act.command || (s.action.commands && s.action.commands[0]))
-      ? '<button class="iconbtn" data-cmd="' + esc(act.command || s.action.commands[0]) + '" onclick="readinessCopy(this)">' + esc(act.label) + '</button>'
-      : '');
-  var p = s.progress;
-  var pct = p && p.total ? Math.max(0, Math.min(100, Math.round(100 * p.done / p.total))) : null;
-  var pctText = pct === null ? '' : ' (' + (p.estimate ? 'about ' : '') + pct + '%)';
-  var bar = pct === null ? '' :
-    '<div style="height:3px;margin-top:3px;background:var(--panel2)"><div style="height:3px;width:' +
-    pct + '%;background:var(--border-focus)"></div></div>';
-  var reason = s.reason ? esc(s.reason) + (s.progress && s.status !== 'done' ? esc(pctText) : '') : '';
-  var tip = READINESS_STEP_TIPS[s.key] ? ' title="' + esc(READINESS_STEP_TIPS[s.key]) + '"' : '';
-  return '<tr class="' + (s.current ? 'readiness-current' : '') + '"' + tip + '>' +
-    '<td class="readiness-label">' + readinessStepDot(s.status) + ' ' + esc(s.label) + '</td>' +
-    '<td class="o-faint">' + reason + bar + '</td>' +
-    '<td>' + btn + '</td>' +
-    '</tr>';
-}
-function renderReadinessStepperHtml(readiness, deployStatus) {
-  if (readiness && readiness.error) {
-    return '<div class="o-empty" style="padding:16px">' + esc(readiness.error) + '</div>';
-  }
-  var steps = (readiness && readiness.steps) || [];
-  var rows = steps.map(readinessStepRow).join('');
-  var inSync = deployStatus && deployStatus.in_sync;
-  var version = deployStatus && deployStatus.running_sha
-    ? ('Running ' + deployStatus.running_sha.slice(0, 8) +
-       (inSync ? ', up to date' : ', update available (' +
-        (deployStatus.deploy_snapshot_sha || '').slice(0, 8) + ')'))
-    : '';
-  return '<div class="ee-form-scroll"><table class="ee-table ee-form"><tbody>' + rows + '</tbody></table></div>' +
-    (version ? '<div class="o-faint" style="margin-top:6px">' + esc(version) + '</div>' : '');
-}
 // Chrome-walk finding: the Key panel's own init/rotate/enroll/recover buttons, and the
 // Backup & Offload panel's own restic-init/save-targets/run-offload buttons, all live
 // on the SAME pane as the stepper and can each change a step's own state -- but only
@@ -2098,22 +1357,7 @@ function renderReadinessStepperHtml(readiness, deployStatus) {
 // (renderKeyPanel()/renderOffloadPanel() opened standalone, no settings-sec-box in the
 // DOM at all).
 function refreshReadinessIfShown() {
-  if ($('settings-sec-box')) renderSettingsSectionBox();
-}
-function readinessCopy(btn) {
-  var cmd = btn.getAttribute('data-cmd');
-  try { navigator.clipboard.writeText(cmd); setStatus('Copied: ' + cmd); }
-  catch (e) { setStatus('Copy failed. Run: ' + cmd); }
-}
-function readinessJump(targetId) {
-  var el = $(targetId);
-  if (!el) return;
-  var group = el.closest ? el.closest('details') : null;
-  if (group) group.open = true;
-  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  el.style.transition = 'background-color 0.3s';
-  el.style.backgroundColor = 'var(--chip)';
-  setTimeout(function() { el.style.backgroundColor = ''; }, 900);
+  if (setBoxOpen()) setLoadBox();
 }
 
 // ── Projects ────────────────────────────────────────────────────────────────
@@ -2220,11 +1464,6 @@ function bindUpstreamExpansions(scope) {
 }
 function inspectOnly(id) {
   FOCUS = id;
-  var badge = document.getElementById("focused-badge");
-  if (badge && id) {
-    badge.style.display = "inline";
-    badge.textContent = "Inspect: " + id.slice(0, 8) + "";
-  }
   // A table-drawer row click "shares the selection" with the space canvas: focusObject
   // also opens the inspector, so this replaces the plain inspect(id) call whenever the
   // canvas is actually mounted and visible (browse). Select-vs-focus is retired: a row
@@ -2308,29 +1547,22 @@ const POWER_TOOLS = [
   { label: 'Echoes', hint: 'Open questions', run: () => runTool('echoes') },
   { label: 'The Wall', hint: 'Obligations wall', run: () => runTool('the-wall') },
   { label: 'Backlog', hint: 'Open obligations by project and by seat', run: () => runTool('backlog') },
-  { label: 'Go to Browse', hint: 'Entity explorer', cat: 'Navigation', run: () => switchSurface('browse') },
-  { label: 'Go to Mailbox', hint: 'Messages', cat: 'Navigation', run: () => switchSurface('mailbox') },
+  { label: 'Go to Map', hint: 'The whole graph', cat: 'Navigation', run: () => switchSurface('browse') },
+  { label: 'Go to Messages', hint: 'Mail to and from the agents', cat: 'Navigation', run: () => switchSurface('messages') },
   { label: 'Author composition…', hint: 'Save a new lens', cat: 'Compositions', run: () => authorComposition() },
-  { label: 'Repairs…', hint: 'The backfill repair verbs, under Settings, Advanced', cat: 'Admin', run: () => openSettings('advanced') },
-  // THE SETTINGS PANE consolidates the three formerly-separate "Key…"/"Offload
-  // Targets…"/"Settings…" palette entries into ONE destination: Ctrl+K used to reach
-  // Key…, Offload Targets… and Settings… as separate panels, now built as one console
-  // pane. Each old panel's own renderer (renderKeyPanel/renderOffloadPanel/
-  // renderSettingsPanel) still exists and is still reachable directly (nothing deleted),
-  // just no longer surfaced as its own separate palette row; the pane below embeds each
-  // one's shared fetch+render (renderKeyInto/renderOffloadInto/renderSettingsInto) instead.
-  { label: 'Settings', hint: 'What waits on you, setup, vault keys, backups, the operator desk, appearance, advanced', cat: 'Admin', run: () => renderSettingsPane() },
-  { label: 'Vault keys…', hint: 'Settings: the keys that open the vault, a recovery code, a second key', cat: 'Admin', run: () => openSettings('vault') },
-  { label: 'Backups…', hint: 'Settings: last backup, offload targets, the restore test', cat: 'Admin', run: () => openSettings('backups') },
-  { label: 'Browse a past moment…', hint: 'Settings, Backups: open an earlier state of the database and bring one item back', cat: 'Admin', run: () => openSettings('backups') },
-  { label: 'Operator desk…', hint: 'Settings: proposals, the desk and merge candidates', cat: 'Admin', run: () => openSettings('desk') },
-  { label: 'At home…', hint: 'What waits on you: vault keys, a recovery code, the first offload, the restore test', cat: 'Admin', run: () => openSettings('waiting') },
+  { label: 'Repairs…', hint: 'Look for known kinds of damage and mend them', cat: 'Admin', run: () => { PREFS.more.repairs = true; openSettings('box'); } },
+  { label: 'Settings', hint: 'Colours, this computer, and every setting', cat: 'Admin', run: () => openSettings() },
+  { label: 'Vault keys…', hint: 'Backups: the keys that open the vault, a recovery code, a second key', cat: 'Admin', run: () => switchSurface('backups') },
+  { label: 'Backups…', hint: 'Last backup, where the copies are, the restore test', cat: 'Admin', run: () => switchSurface('backups') },
+  { label: 'Browse a past moment…', hint: 'Backups: open an earlier state of the database and bring one item back', cat: 'Admin', run: () => switchSurface('backups') },
+  { label: 'To decide…', hint: 'Work: filing suggestions and possible duplicates', cat: 'Admin', run: () => switchSurface('work').then(() => workPick('decide')) },
+  { label: 'At home…', hint: 'What waits on you: vault keys, a recovery code, the first offload, the restore test', cat: 'Admin', run: () => switchSurface('backups') },
 ];
 
 // THE COMPOSER SHELL: "run" used to mean "POST /compositions/{name}/run and dump the raw
 // JSON in a <pre>", every saved composition paid for osiris.js's generic renderer (P4,
 // commit 9c5e923) without ever reaching it. Now it runs through Osiris.renderResult
-// exactly like the mailbox did, so a table composition gets a real table, an objects
+// so a table composition gets a real table, an objects
 // composition gets the board, row_action buttons work, and "run:<function>" drill-ins
 // dispatch through the same scoped listener pattern.
 let LAST_COMPOSITION_RUN = null; // {name, spec} of whatever's on screen, Fork's own source
@@ -2350,7 +1582,7 @@ async function runComposition(name, args, subject) {
     const panel = document.createElement('div'); panel.style.padding = '16px';
     await Osiris.renderResult(res, { panel: panel }, Osiris.defaultView(res), null, null, null);
     container.innerHTML = '<div style="padding:8px 16px;display:flex;gap:8px">' +
-      '<button class="iconbtn" onclick="switchSurface(\'browse\')">\u2190 Back to Browse</button>' +
+      '<button class="iconbtn" onclick="switchSurface(\'browse\')">\u2190 Back to the map</button>' +
       (LAST_COMPOSITION_RUN ? '<button class="iconbtn" onclick="forkComposition()">\u2942 Fork (save as)\u2026</button>' : '') +
       '</div>';
     container.appendChild(panel);
@@ -2360,11 +1592,8 @@ async function runComposition(name, args, subject) {
 
 // osiris.js's click delegate dispatches this for any row's "run:<function>" action (built for
 // exactly this navigation, task #90/#91; see osiris.js's own comment on the click delegate).
-// The mailbox surface has its own narrower-scoped listener (piece 1); this one is the general
-// composer-shell catch-all for every OTHER surface, so a "run:" button on any saved
-// composition's row (not just mail's) has somewhere to land.
+// A "run:" button on any saved composition's row lands here.
 document.addEventListener('osiris:run', function(e) {
-  if (ACTIVE_SURFACE === 'mailbox') return; // owned by renderMailbox's own listener
   // e.detail.subject: a `bind_subject` row_action's own target, THIS row's object, not
   // whatever the shell was last focused on. Falls back to FOCUS for every other "run:"
   // button (args-drill or no subject at all).

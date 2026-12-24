@@ -151,15 +151,3 @@ def test_offload_panel_shows_vault_path_read_only_not_a_second_write_path() -> N
 
 
 # --- both panels reachable from CMD-K -------------------------------------------------
-
-def test_both_panels_are_reachable_from_the_command_palette() -> None:
-    # THE SETTINGS PANE consolidated the three formerly-separate
-    # palette rows (Key…/Offload Targets…/Settings…) into ONE "Settings" entry, both
-    # panels below are still reachable, now embedded as that pane's own sections
-    # (see tests/test_settings_pane_ui.py for the full consolidation proof) rather
-    # than each carrying its own standalone palette row.
-    body = _CONSOLE_JS.split("const POWER_TOOLS = [", 1)[1][:2600]
-    assert "label: 'Settings'," in body
-    assert "run: () => renderSettingsPane()" in body
-    assert "async function renderKeyPanel() {" in _CONSOLE_JS
-    assert "async function renderOffloadPanel() {" in _CONSOLE_JS

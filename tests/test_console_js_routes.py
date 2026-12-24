@@ -19,40 +19,11 @@ def test_tag_it_posts_to_the_real_tags_route() -> None:
     assert "/objects/' + id + '/tag'" not in _JS
 
 
-# #92's tail: the Mailbox surface used to fetch /pulse, which
-# never carried a `messages` array (src/api/app.py's pulse_route returns
-# {line, live, owed, briefs, wakes, spend} only), so renderMailbox() always rendered a false
-# "no JSON mail-list route exists yet" wall. Ported onto the REAL mail read: the "mail" saved
-# composition (MAIL_OVERVIEW, compositions.py, chrome.mail_overview's own fold-aware room/soul
-# read), run through the same generic Osiris.renderResult() pipeline every other composition
-# surface uses, with each row's "run:mail_threads" drill-in (test_row_action_ui.py's own
-# documented gap: "the page shell, index.html, owns actually running the Function... untested
-# here") finally caught by a scoped `osiris:run` listener.
-
-
-def test_mailbox_no_longer_reads_the_messageless_pulse_route() -> None:
-    assert "fetch('/pulse')" not in _JS.split("// ── Mailbox")[1].split("// ── ")[0]
-    assert "no JSON mail-list route exists yet" not in _JS
-
-
-def test_render_mailbox_runs_the_mail_composition() -> None:
-    assert "async function renderMailbox() { await runMailboxComposition('mail', {}); }" in _JS
-
-
-def test_mailbox_composition_runner_hits_the_saved_composition_route_with_no_args() -> None:
-    assert "'/compositions/' + encodeURIComponent(name) + '/run'" in _JS
-
-
-def test_mailbox_composition_runner_hits_run_spec_for_a_function_drill_in() -> None:
-    assert "'/compositions/run-spec'" in _JS
-    assert "op: 'function', name: name, args: args" in _JS
-
-
-def test_mailbox_listens_for_the_osiris_run_navigation_event_scoped_to_its_own_surface() -> None:
-    assert "document.addEventListener('osiris:run'" in _JS
-    listener = _JS.split("document.addEventListener('osiris:run'", 1)[1][:300]
-    assert "if (ACTIVE_SURFACE !== 'mailbox') return;" in listener
-    assert "runMailboxComposition(e.detail.name, e.detail.args || {});" in listener
+def test_the_old_mailbox_of_message_counts_is_gone_everywhere() -> None:
+    home = (Path(__file__).parent.parent / "src" / "ui" / "static" / "home.js").read_text()
+    for source in (_JS, _INDEX_HTML, home):
+        assert "mailbox" not in source.lower()
+    assert "if (surface === 'messages') renderMessages();" in _JS
 
 
 # THE COMPOSER SHELL: pick a room, run/author/
@@ -80,12 +51,11 @@ def test_composer_runner_hits_run_spec_for_a_function_drill_in() -> None:
     assert "op: 'function', name: name, args: args" in body
 
 
-def test_shell_listens_for_osiris_run_scoped_away_from_the_mailbox_surface() -> None:
+def test_shell_listens_for_osiris_run_once() -> None:
     needle = "document.addEventListener('osiris:run'"
     hits = [i for i in range(len(_JS)) if _JS.startswith(needle, i)]
-    assert len(hits) == 2  # renderMailbox's own listener (piece 1) + this general one
-    shell_listener = _JS[hits[1]:hits[1] + 700]
-    assert "if (ACTIVE_SURFACE === 'mailbox') return;" in shell_listener
+    assert len(hits) == 1
+    shell_listener = _JS[hits[0]:hits[0] + 700]
     # `bind_subject`: a row_action whose target
     # is an op-tree, not a Function (browse), carries the row's own object as an `_action.
     # subject`, the listener must prefer it over the currently-focused node (FOCUS is
@@ -321,172 +291,7 @@ def test_backup_panel_is_fully_retired_from_console_js() -> None:
 # built form per knob. Reached via CMD-K.
 
 
-def test_settings_panel_reads_the_settings_list_route() -> None:
-    # THE SETTINGS PANE moved the shared fetch into
-    # renderSettingsInto(containerId); renderSettingsPanel is now a one-line
-    # standalone-container wrapper around it (still reachable, no longer its own
-    # palette row, see test_settings_panel_has_a_palette_entry_not_a_nav_tab below).
-    body = _JS.split("async function renderSettingsInto(containerId)", 1)[1].split(
-        "\nasync function ", 1)[0]
-    assert "fetch('/settings')" in body
-
-
-def test_settings_panel_has_a_palette_entry_not_a_nav_tab() -> None:
-    # the three old standalone rows (Key…/Offload Targets…/Settings…) consolidated
-    # into ONE "Settings" entry over THE SETTINGS PANE.
-    assert "'Settings…'" not in _JS
-    assert "label: 'Settings'," in _JS
-    assert "run: () => renderSettingsPane()" in _JS
-    assert 'data-surface="settings"' not in _JS
-
-
-def test_settings_panel_covers_every_registry_field_type() -> None:
-    body = _JS.split("function settingsFieldInput(item)", 1)[1].split(
-        "\nfunction ", 1)[0]
-    for t in ("secret_ref", "bool", "enum", "int", "float", "json", "records",
-             "path", "schedule"):
-        assert "'" + t + "'" in body or '"' + t + '"' in body
-
-
-def test_settings_panel_path_and_schedule_round_trip_an_empty_box_to_null() -> None:
-    """THE SETTINGS MENU piece 3: clearing a path/schedule input and
-    saving must send null, the only way to un-set a real infra path or timer override
-    back to the shipped default, same UX the retired backup panel had."""
-    body = _JS.split("function settingsFieldValue(item)", 1)[1].split(
-        "\nasync function ", 1)[0]
-    assert "item.type === 'path' || item.type === 'schedule'" in body
-    assert "=== '' ? null :" in body
-
-
-def test_settings_panel_secret_ref_never_gets_a_save_button() -> None:
-    body = _JS.split("function settingsActionCell(it)", 1)[1][:900]
-    assert "it.type === 'secret_ref'" in body
-
-
-def test_settings_panel_secret_ref_gets_a_replace_button_instead() -> None:
-    """PRODUCT VOICE: the secret_ref cell's own action is a Replace
-    button, gated on an inline confirm checkbox (settingsUpdateButtonState) plus its
-    own inline password <input> (settingsFieldInput's own secret_ref branch):
-    never a browser confirm()/prompt() dialog, never saveSetting's own value-reading
-    path."""
-    body = _JS.split("function settingsActionCell(it)", 1)[1][:900]
-    assert "rotateSecret(" in body
-    assert '>Replace</button>' in body
-
-
-def test_rotate_secret_function_exists_and_never_reads_settingsfieldvalue() -> None:
-    assert "async function rotateSecret(key)" in _JS
-    body = _JS.split("async function rotateSecret(key)", 1)[1].split(
-        "\nasync function ", 1)[0]
-    assert "settingsFieldValue" not in body  # reads the inline <input> directly instead
-    assert "fetch('/settings'" in body
-    # PRODUCT VOICE: no browser dialog, gated on the inline confirm checkbox instead,
-    # unconditional (never keyed off item.consequence, same rule the old confirm() held).
-    assert "confirm(" not in body
-    assert "$('setting-confirm-' + key)" in body
-    assert "!confirmEl || !confirmEl.checked" in body
-
-
-def test_settings_panel_shows_a_live_value_only_when_the_backend_sends_one() -> None:
-    """A planned follow-up, not yet built: a future non-null
-    `live` field just appears beside `value`, no UI change needed when it arrives."""
-    body = _JS.split("function renderSettingsPanelHtml(items)", 1)[1].split(
-        "\nfunction ", 1)[0]
-    assert "it.live !== undefined && it.live !== null" in body
-
-
-def test_settings_panel_confirms_before_a_high_consequence_save() -> None:
-    # PRODUCT VOICE: an inline checkbox gates the button (settingsActionCell), never a
-    # browser confirm() dialog; saveSetting itself re-checks the checkbox's own state.
-    action_body = _JS.split("function settingsActionCell(it)", 1)[1][:900]
-    assert "it.consequence === 'high'" in action_body
-    save_body = _JS.split("async function saveSetting(key)", 1)[1].split(
-        "\n// ── ", 1)[0]
-    assert "item.consequence === 'high'" in save_body
-    assert "confirm(" not in save_body
-    assert "$('setting-confirm-' + key)" in save_body
-
-
-def test_settings_panel_because_is_only_prompted_when_the_spec_requires_it() -> None:
-    body = _JS.split("async function saveSetting(key)", 1)[1].split(
-        "\n// ── ", 1)[0]
-    assert "if (item.requires_because)" in body
-
-
-def test_settings_panel_saves_post_to_the_settings_route() -> None:
-    body = _JS.split("async function saveSetting(key)", 1)[1].split(
-        "\n// ── ", 1)[0]
-    assert "fetch('/settings'" in body
-
-
 # ── Repairs panel ──────────────────────────
-
-def test_repairs_panel_has_a_palette_entry() -> None:
-    assert "'Repairs…'" in _JS
-    assert "run: () => openSettings('advanced')" in _JS
-
-
-def test_repairs_panel_lists_all_eleven_targets() -> None:
-    body = _JS.split("var REPAIRS_TARGETS", 1)[1].split(
-        "\nfunction renderRepairsPanel", 1)[0]
-    for target in (
-        "bootstrap_orphan_references", "boot_alarm_commit_links",
-        "task_sync_citation_links", "lineage_repo_links", "agent_project_links",
-        "closed_by_real_sources", "operator_charter", "provenance_possible_upstream",
-        "stale_in_repo_abstentions", "automated_desk_backlog", "desk_triage",
-        "abstention_churn_collapse", "repack_cleanup",
-    ):
-        assert "'" + target + "'" in body
-
-
-def test_repairs_panel_target_list_matches_backfill_targets() -> None:
-    from src.orchestrator.backfill import BACKFILL_TARGETS
-
-    body = _JS.split("var REPAIRS_TARGETS", 1)[1].split(
-        "\nfunction renderRepairsPanel", 1)[0]
-    for target in BACKFILL_TARGETS:
-        assert "'" + target + "'" in body, f"{target} missing from the Repairs panel"
-
-
-def test_repairs_panel_operator_charter_has_no_apply_control() -> None:
-    """The one target excluded from UI apply, by design:
-    structurally no button, not merely hidden behind a confirm."""
-    body = _JS.split("function renderRepairsPanel()", 1)[1].split(
-        "\nasync function dryRunRepair", 1)[0]
-    assert "cliOnly" in body
-    assert ">CLI-only<" in body
-
-
-def test_repairs_panel_dry_run_posts_to_the_backfill_route() -> None:
-    body = _JS.split("async function dryRunRepair(target)", 1)[1].split(
-        "\nasync function applyRepair", 1)[0]
-    assert "fetch('/backfill'" in body
-    assert "dry_run: true" in body
-
-
-def test_repairs_panel_apply_requires_an_inline_reason_never_a_browser_dialog() -> None:
-    body = _JS.split("async function applyRepair(target)", 1)[1].split(
-        "\n// ── Projects", 1)[0]
-    assert "confirm(" not in body
-    assert "prompt(" not in body
-    assert "repair-because-" in body
-    assert "dry_run: false" in body
-
-
-def test_repairs_panel_apply_button_disabled_until_reason_and_confirm_are_set() -> None:
-    body = _JS.split("function repairUpdateButtonState(target)", 1)[1].split(
-        "\nasync function dryRunRepair", 1)[0]
-    assert "confirmBox.checked" in body
-    row_body = _JS.split("function renderRepairsPanel()", 1)[1].split(
-        "\nfunction repairUpdateButtonState", 1)[0]
-    assert "id=\"repair-btn-' + esc(t.key) + '\" disabled" in row_body
-
-
-def test_settings_panel_shows_structured_per_field_errors_inline() -> None:
-    body = _JS.split("async function saveSetting(key)", 1)[1].split(
-        "\n// ── ", 1)[0]
-    assert "errEl.textContent = res.error" in body
-
 
 # THE MAP-VIEW REMOVAL: the map view was redundant with browse in graph mode, and worse to use,
 # so it was cut. The sigma.js/graphology full-graph surface is gone; its useful backend

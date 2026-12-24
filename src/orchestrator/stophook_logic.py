@@ -232,6 +232,7 @@ async def compute_stop_deliverable(
     from src.orchestrator.mailbox import deliverable_bands
     from src.orchestrator.mounts import find_session_row
     from src.orchestrator.seats import resolve_project
+    from src.orchestrator.settings_service import settings_with_overlay
 
     row = await find_session_row(conn, session_id or "")
     if row is None or not row["agent_id"]:
@@ -240,7 +241,7 @@ async def compute_stop_deliverable(
     project = await resolve_project(conn, str(row["agent_id"]), cwd)
     found = await deliverable_bands(
         conn, project or "", reader_agent=str(row["agent_id"]),
-        lease_secs=get_settings().osiris_mail_lease_secs)
+        lease_secs=(await settings_with_overlay(conn, get_settings())).osiris_mail_lease_secs)
     n = found["n"]
     senders = found["senders"]
     bands = {"ask": found["ask"], "fyi": found["fyi"]}

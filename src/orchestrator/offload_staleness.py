@@ -91,7 +91,7 @@ def annotate_target(target: dict[str, Any], *, now: datetime,
         out["days_since_last_success"] = days
         out["offload_verdict"] = (
             f"stale: no successful offload for {days} days (limit {stale_days})"
-            if days >= stale_days else f"current: last success {days} days ago")
+            if 0 < stale_days <= days else f"current: last success {days} days ago")
     else:
         out["days_since_last_success"] = None
         out["offload_verdict"] = "no successful offload yet"

@@ -13,8 +13,10 @@ and is never consulted on paths that run before a DB exists (migrations, soul-ke
 deploy's own preflight, those keep calling bare `get_settings()`, unchanged)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import time
+from pathlib import Path
 from typing import Any
 
 import asyncpg
@@ -23,6 +25,9 @@ from src.config.settings import Settings
 from src.config.settings_registry import SETTINGS, SettingSpec, spec_by_key
 
 _OVERLAY_TTL_SECS = 30.0
+# What a saved value reaches without a restart. 'next_tick' was once left out, so every wake
+# limit and suggestion budget could be saved and was never read.
+_READ_AFRESH = ("immediate", "next_tick")
 _overlay_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
@@ -35,26 +40,25 @@ def _row_value(raw: Any) -> Any:
 async def _overlay_map(pool: asyncpg.Pool) -> dict[str, Any]:
     """Every box-scope `settings` row, cached for `_OVERLAY_TTL_SECS`: ONE query no
     matter how many registered keys have `effect='immediate'`, not one query per key.
-    Fails open (empty map, meaning "nothing overridden") on any read error."""
+    On a read error the last map read is used, or an empty one."""
     now = time.monotonic()
     cached = _overlay_cache.get("box")
     if cached is not None and now - cached[0] < _OVERLAY_TTL_SECS:
         return cached[1]
     try:
         rows = await pool.fetch("SELECT key, value FROM settings WHERE scope='box' AND scope_id=''")
-    except Exception:  # noqa: BLE001, fails open, never blocks a caller on a DB hiccup
-        return {}
+    except Exception:  # noqa: BLE001, never blocks a caller on a DB hiccup
+        # the last values read still stand: a switch saved as off must not come back on
+        return cached[1] if cached is not None else {}
     m = {r["key"]: _row_value(r["value"]) for r in rows}
     _overlay_cache["box"] = (now, m)
     return m
 
 
-async def settings_with_overlay(pool: asyncpg.Pool) -> Settings:
-    """`get_settings()`, with every REGISTERED `effect='immediate'` key's own current
-    `settings` value substituted in when one has been written, env/pydantic default
-    otherwise. Callers that want a registered daemon switch to be genuinely live (no
-    restart) call this instead of bare `get_settings()`; every other call site is
-    unaffected, by construction (opt-in per field).
+async def settings_with_overlay(pool: Any, base: Settings | None = None) -> Settings:
+    """`get_settings()` (or `base`) with every saved value of a registered key that is read
+    afresh each time put in: 'immediate' and 'next_tick'. Code that wants a saved setting to
+    count without a restart calls this instead of bare `get_settings()`.
 
     CALL-TIME IMPORT, DELIBERATE (this codebase's own established convention, see any
     arq_worker.py heartbeat): a module-level `from ... import get_settings` binds the
@@ -64,7 +68,8 @@ async def settings_with_overlay(pool: asyncpg.Pool) -> Settings:
     every call instead."""
     from src.config.settings import get_settings
 
-    base = get_settings()
+    if base is None:
+        base = get_settings()
     overlay = await _overlay_map(pool)
     if not overlay:
         return base
@@ -76,33 +81,16 @@ async def settings_with_overlay(pool: asyncpg.Pool) -> Settings:
         # writes the real value to spec.backing_file instead); substituting that marker
         # onto a str-typed Settings field would silently corrupt it, so this filter is
         # load-bearing, not defensive dead code.
-        if spec.effect == "immediate" and spec.env_field and spec.key in overlay
+        if spec.effect in _READ_AFRESH and spec.env_field and spec.key in overlay
         and spec.type != "secret_ref"
     }
     return base.model_copy(update=overrides) if overrides else base
 
 
 async def current_stored_value(pool: asyncpg.Pool, key: str) -> Any | None:
-    """THE CURRENT `settings` TABLE VALUE for ONE registered key, regardless of its own
-    `effect` classification (reboot survival's fleet half): deliberately NOT routed
-    through `settings_with_overlay`'s own opt-in-per-field 'immediate' filter, which
-    this module's own docstring names as A DELIBERATE RISK BOUNDARY ("the overlay is
-    the risk"), not an oversight to widen.
-
-    The live specimen this exists for: `wake.trigger.enabled` is registered `effect=
-    'next_tick'` (settings_registry.py), so `settings_with_overlay` never substitutes
-    it. That is correct for that filter's own stated purpose, but it leaves NO caller
-    any way to read the operator's actual CURRENT stored toggle across a process
-    boundary that lacks the worker's own environment drop-in (a bare CLI invocation
-    run from an interactive shell, during an MCP outage: exactly the trigger-dark
-    false-negative this function was built to fix). This function is that narrow
-    escape hatch: ONE named key, read straight from the stored overlay map, no
-    `effect` filtering at all. Never call it in a loop over many keys (use
-    `settings_with_overlay` for that; this pays the same `_overlay_map` cache, just
-    skips its own field-selection step for callers that already know exactly which
-    one key they need). Returns None when nothing has been written for `key` (the
-    caller's own job to fall back to the env/pydantic default), or when `key` is not
-    a registered spec at all."""
+    """The saved value of one registered key, or None when nothing was saved or the key is not
+    registered. For a key with no field on `Settings` to put it in; any other caller wants
+    `settings_with_overlay`."""
     if spec_by_key(key) is None:
         return None
     overlay = await _overlay_map(pool)
@@ -123,44 +111,54 @@ def _current_value(spec: SettingSpec, stored: Any) -> Any:
     return stored if stored is not None else spec.default
 
 
-async def _restart_unit_env_value(unit: str, env_field: str, spec_type: str) -> Any:
-    """Best-effort LIVE value off the RUNNING unit's own environment (`systemctl --user
-    show ... -p Environment`): 'unavailable, not fabricated' the moment this isn't
-    running on a box with that unit installed (CI, a dev worktree, systemd absent
-    entirely), the same law compositions.py's own `_backup_timer_live_state` holds.
-    Bounded subprocess timeout; any error at all degrades to None, never raises."""
-    import asyncio
+# Which program acts on a setting, where that is not the background worker.
+_READ_BY = {"daemon.lease_refuse.enabled": "osiris-manager", "diag.memory_enabled": "osiris-mcp"}
+_unit_env_cache: dict[str, tuple[float, dict[str, str] | None]] = {}
 
+
+async def _unit_env(unit: str) -> dict[str, str] | None:
+    """The registered settings a RUNNING service was started with, secrets left out. A service
+    may be given values in its own start-up files, which no other process can see, so the
+    registry's default is not what it runs with. None when it is not running here."""
+    now = time.monotonic()
+    cached = _unit_env_cache.get(unit)
+    if cached is not None and now - cached[0] < _OVERLAY_TTL_SECS:
+        return cached[1]
+    found: dict[str, str] | None = None
     try:
         proc = await asyncio.create_subprocess_exec(
-            "systemctl", "--user", "show", f"{unit}.service", "-p", "Environment",
+            "systemctl", "--user", "show", f"{unit}.service", "-p", "MainPID", "--value",
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
-    except (OSError, TimeoutError):
+        pid = int(out.decode().strip() or 0)
+        if pid > 0:
+            raw = await asyncio.to_thread(Path(f"/proc/{pid}/environ").read_bytes)
+            wanted = {s.env_field.upper() for s in SETTINGS
+                      if s.env_field and s.type != "secret_ref"}
+            pairs = (p.partition("=") for p in raw.decode(errors="replace").split("\0"))
+            found = {k.upper(): v for k, _, v in pairs if k.upper() in wanted}
+    except (OSError, ValueError, TimeoutError):
+        found = None
+    _unit_env_cache[unit] = (now, found)
+    return found
+
+
+def _from_env(raw: str, spec_type: str) -> Any:
+    if spec_type == "bool":
+        return raw.strip().lower() in ("1", "true", "yes", "on")
+    try:
+        return {"int": int, "float": float}.get(spec_type, str)(raw)
+    except ValueError:
         return None
-    prefix = f"{env_field.upper()}="
-    for line in out.decode(errors="replace").splitlines():
-        if not line.startswith("Environment="):
-            continue
-        for token in line.removeprefix("Environment=").split():
-            if not token.startswith(prefix):
-                continue
-            raw = token.removeprefix(prefix)
-            if spec_type == "bool":
-                return raw.strip().lower() in ("1", "true", "yes", "on")
-            if spec_type == "int":
-                try:
-                    return int(raw)
-                except ValueError:
-                    return None
-            if spec_type == "float":
-                try:
-                    return float(raw)
-                except ValueError:
-                    return None
-            return raw
-    return None
+
+
+async def _restart_unit_env_value(unit: str, env_field: str, spec_type: str) -> Any:
+    """The value the running service started with, or None when it was not given one or is
+    not running here."""
+    env = await _unit_env(unit)
+    raw = (env or {}).get(env_field.upper())
+    return None if raw is None else _from_env(raw, spec_type)
 
 
 def _rendered_backup_timer_value(key: str) -> Any:
@@ -180,14 +178,20 @@ def _rendered_backup_timer_value(key: str) -> Any:
 async def live_value(pool: asyncpg.Pool, spec: SettingSpec) -> Any:
     """THE RUNNING/SHIPPED value beside the STORED one: null whenever a cheap read
     doesn't exist, never fabricated. The full per-effect rationale:
-    'immediate' reads the same cached overlay list/get already pays for; 'restart:<unit>'
+    a saved 'immediate' or 'next_tick' value is what counts, and without one the environment
+    of the service that acts on it; 'restart:<unit>'
     polls the running unit's own environment; 'next_deploy' reads the shipped file;
-    anything else (a secret, or 'next_tick') has no cheap live source and stays null."""
+    anything else (a secret) has no cheap live source and stays null."""
     if spec.type == "secret_ref":
         return None
-    if spec.effect == "immediate":
+    if spec.effect in _READ_AFRESH:
         if not spec.env_field:
             return None
+        if spec.key not in await _overlay_map(pool):
+            env = await _unit_env(_READ_BY.get(spec.key, "osiris-worker"))
+            if env is not None:
+                raw = env.get(spec.env_field.upper())
+                return spec.default if raw is None else _from_env(raw, spec.type)
         try:
             base = await settings_with_overlay(pool)
         except Exception:  # noqa: BLE001, a live extra is a nice-to-have, never a crash
@@ -214,6 +218,7 @@ async def list_settings(pool: asyncpg.Pool) -> list[dict[str, Any]]:
         stored = {r["key"]: _row_value(r["value"]) for r in rows}
     except Exception:  # noqa: BLE001, a list read degrades to defaults, never crashes
         stored = {}
+    live = await asyncio.gather(*(live_value(pool, spec) for spec in SETTINGS))
     return [
         {
             "key": spec.key, "type": spec.type, "default": spec.default, "scope": spec.scope,
@@ -221,9 +226,10 @@ async def list_settings(pool: asyncpg.Pool) -> list[dict[str, Any]]:
             "item_shape": spec.item_shape, "authority": spec.authority,
             "requires_because": spec.requires_because, "consequence": spec.consequence,
             "value": _current_value(spec, stored.get(spec.key)),
-            "live": await live_value(pool, spec),
+            "live": running,
+            "saved": stored.get(spec.key) is not None,
         }
-        for spec in SETTINGS
+        for spec, running in zip(SETTINGS, live, strict=True)
     ]
 
 
@@ -315,7 +321,6 @@ def _write_env_file_line(path: str, key: str, value: str) -> None:
     Creates the file (and its parent directory) with 0600 perms if it doesn't exist yet,
     a secret, never world- or group-readable."""
     import os
-    from pathlib import Path
 
     p = Path(path)
     lines = p.read_text().splitlines() if p.exists() else []

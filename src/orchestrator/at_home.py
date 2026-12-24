@@ -493,7 +493,7 @@ async def real_sources(pool: Any, *, now: datetime | None = None) -> Sources:
                 if isinstance(t, dict) and t.get("enabled") and t.get("kind") == "restic"
                 and sftp_host(str(t.get("path_or_url") or ""))), None)
     try:
-        stale_days = int((await settings_with_overlay(pool)).osiris_offload_stale_days) or 7
+        stale_days = int((await settings_with_overlay(pool)).osiris_offload_stale_days)
     except Exception:  # noqa: BLE001 - the limit is display only
         stale_days = 7
     status = await thread_status(pool, PLAINTEXT_COPY_THREAD.split(":", 1)[1])

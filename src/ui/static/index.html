@@ -115,10 +115,10 @@
     </div>
     <div class="bar-center">
       <div class="global-search-container" id="search-container">
-        <button class="search-compact-btn" id="search-compact-btn" onclick="expandSearchInput()" title="Search &amp; Commands (Ctrl+K)">🔍</button>
+        <button class="search-compact-btn" id="search-compact-btn" onclick="expandSearchInput()" title="Search the graph and commands (Ctrl+K)">🔍</button>
         <div class="global-search-box" id="global-search-box">
           <svg class="search-icon" width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001c.03.04.062.078.098.115l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85a1.007 1.007 0 0 0-.115-.1zM12 6.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0z"/></svg>
-          <input id="search" placeholder="Search entities, commands, tools... (Ctrl+K)" oninput="handleOmniSearchInput(this.value)" onfocus="openOmniSearch(this.value)" onkeydown="omniKey(event)" autocomplete="off" />
+          <input id="search" placeholder="Search the graph and commands (Ctrl+K)" oninput="handleOmniSearchInput(this.value)" onfocus="openOmniSearch(this.value)" onkeydown="omniKey(event)" autocomplete="off" />
           <button class="search-clear-btn" id="search-clear-btn" onclick="clearOmniSearch(event)" style="display:none">×</button>
         </div>
         <div class="omni-dropdown" id="omni-dropdown" style="display:none" onclick="event.stopPropagation()">
@@ -129,12 +129,7 @@
     </div>
     <div class="bar-right">
       <span id="syncbadge" class="sync-indicator"></span>
-      <!-- The header half of the top-level Settings entry (palette + a header link);
-           POWER_TOOLS carries the palette entry (console.js). -->
-      <button class="nav-btn" onclick="renderSettingsPane()" title="Settings">
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 4.754a3.246 3.246 0 1 0 0 6.492 3.246 3.246 0 0 0 0-6.492ZM5.754 8a2.246 2.246 0 1 1 4.492 0 2.246 2.246 0 0 1-4.492 0Z"/><path d="M9.796 1.343c-.527-1.79-3.065-1.79-3.592 0l-.094.319a.873.873 0 0 1-1.255.52l-.292-.16c-1.64-.892-3.433.902-2.54 2.541l.159.292a.873.873 0 0 1-.52 1.255l-.319.094c-1.79.527-1.79 3.065 0 3.592l.319.094a.873.873 0 0 1 .52 1.255l-.16.292c-.892 1.64.901 3.434 2.541 2.54l.292-.159a.873.873 0 0 1 1.255.52l.094.319c.527 1.79 3.065 1.79 3.592 0l.094-.319a.873.873 0 0 1 1.255-.52l.292.16c1.64.893 3.434-.902 2.54-2.541l-.159-.292a.873.873 0 0 1 .52-1.255l.319-.094c1.79-.527 1.79-3.065 0-3.592l-.319-.094a.873.873 0 0 1-.52-1.255l.16-.292c.893-1.64-.902-3.433-2.541-2.54l-.292.159a.873.873 0 0 1-1.255-.52l-.094-.319Z"/></svg>
-      </button>
-      <button class="nav-btn" onclick="toggleRight()" title="Toggle inspector ( ] )">
+      <button class="nav-btn" id="inspector-btn" onclick="toggleRight()" title="Show or hide the detail panel ( ] )">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 2.5A1.5 1.5 0 0 1 3.5 1h9A1.5 1.5 0 0 1 14 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 13.5v-11ZM3.5 2.5a.5.5 0 0 0-.5.5V13a.5.5 0 0 0 .5.5H10V2.5H3.5ZM11 2.5V13.5h1.5a.5.5 0 0 0 .5-.5V3a.5.5 0 0 0-.5-.5H11Z"/></svg>
       </button>
     </div>
@@ -146,13 +141,7 @@
   <div id="main">
     <aside id="left" class="rail">
       <div id="left-body" class="rail-body">
-        <div class="railhead"><span>Console</span></div>
-        <div class="pad core-lenses" id="nav-items">
-          <div class="lens-item sel" data-surface="home" id="nav-home" onclick="switchSurface('home')"><span class="lens-icon">⌂</span><span>Home</span><span class="home-count" id="home-count" hidden></span></div>
-          <div class="lens-item" data-surface="browse" id="nav-browse" onclick="switchSurface('browse')"><span class="lens-icon">▤</span><span>Browse</span></div>
-          <div class="lens-item" data-surface="mailbox" id="nav-mailbox" onclick="switchSurface('mailbox')"><span class="lens-icon">✉</span><span>Mailbox</span></div>
-          <div class="lens-item" data-surface="conversations" id="nav-conversations" onclick="switchSurface('conversations')"><span class="lens-icon">▶</span><span>Conversations</span></div>
-        </div>
+        <div class="pad core-lenses" id="nav-items" role="navigation" aria-label="Pages"></div>
         <div class="railhead collect-only" style="display:none">Add to Analysis</div>
         <div class="pad collect-only" style="display:none"><input id="seed" class="filter" placeholder="Paste identifier or name…" /><button class="iconbtn" style="width:100%" onclick="addSeed()">Add &amp; Classify</button><div id="seedmsg" class="o-faint" style="margin-top:6px;font-size:11px"></div></div>
       </div>
@@ -185,12 +174,8 @@
     <div class="grip r" data-grip="r" title="drag to resize · double-click to reset"></div>
     <aside id="right" class="rail"><div class="insp-empty" id="insp">Click anything on the map to see what it is.</div></aside>
   </div>
-  <footer id="statusbar">
+  <footer id="statusbar" hidden>
   <span class="status-label" id="status"></span>
-  <span class="spacer"></span>
-  <span class="fleet-pulse" id="fleet-pulse" onclick="switchSurface('home')" title="Open Home"></span>
-  <span class="bar-divider-vert"></span>
-  <span class="focused-badge" id="focused-badge" style="display:none" onclick="inspectOnly(FOCUS)"></span>
 </footer>
 </div>
 <div id="peek" class="peek-overlay"></div>
@@ -198,7 +183,11 @@
 <script src="/ui/console.js"></script>
 <script src="/ui/athome.js"></script>
 <script src="/ui/conversation.js"></script>
+<script src="/ui/backups.js"></script>
+<script src="/ui/messages.js"></script>
+<script src="/ui/settings.js"></script>
 <script src="/ui/home.js"></script>
+<script src="/ui/work.js"></script>
 <script src="/ui/timemachine.js"></script>
 <script type="module">
   // Mounts the three.js renderer into #cy in place of the old cytoscape whole-graph/
