@@ -705,11 +705,12 @@ async function talkRender(turn) {
     talkEl('talk-latest').hidden = TALK.follow;
   });
   var homeReady = null;
-  if (typeof HOME_DATA !== 'undefined' && !HOME_DATA) { var wait = '<p class="home-quiet" role="status">Loading…</p>'; talkEl('talk-list').innerHTML = wait; body.innerHTML = wait; 
+  var wait = '<p class="home-quiet" role="status">Loading…</p>'; body.innerHTML = wait;   // never an empty middle
+  if (typeof HOME_DATA !== 'undefined' && !HOME_DATA) { talkEl('talk-list').innerHTML = wait; 
     // Home's read is NOT waited for: the list draws when it arrives, and the conversation, the details and
     // the list's own reads start at once. Only the choices that need the session list wait for it, below.
     homeReady = homeLoad().catch(function() { /* the list stays empty until the next read */ });
-    homeReady.then(function() { if (turn === PANEL_TURN) { TALK.listed = null; talkPaintFrame(); } });
+    homeReady.then(function() { if (turn === PANEL_TURN) { TALK.listed = null; talkPaintFrame(); if (!HOME_DATA) { talkPicking(true); talkEl('talk-list').innerHTML = '<p class="home-quiet warn" role="alert">The agents could not be read. This tries again by itself.</p>'; } } });
   }
   if (turn !== PANEL_TURN) return;
   crewTick();
