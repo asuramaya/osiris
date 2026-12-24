@@ -1,4 +1,7 @@
-/* Work: everything that is open, in five piles, with the means to close, give away or keep many at once.
+/* DEAD since the two tabs, kept for now and removed in the last commit of this change: Work is no page
+ * any more and nothing calls workEmbed (Details draws the open work itself), so this whole file has no
+ * remaining user. It is kept, with workEmbed's list code, until that last commit.
+ * Work: everything that is open, in five piles, with the means to close, give away or keep many at once.
  * Reads GET /work and acts through POST /work/act. A click on an item
  * opens it in the right-hand panel, the same one the map uses (Osiris.showObject, via inspect()). */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
@@ -243,6 +246,7 @@ function workBadge(body) {
   el.hidden = !n; el.textContent = n; el.title = workCount(n, 'item') + ' in Needs you, across all projects';
 }
 async function workBadgeTick() {
+  if (!document.getElementById('work-count')) return; // the menu no longer has a Work count
   if (document.hidden || (ACTIVE_SURFACE === 'work' && WORK.data && !WORK.project)) return;
   try {
     var res = await fetch('/work?pile=yours&limit=1');
@@ -405,16 +409,6 @@ function workRefreshBar() {
   if (bar) bar.innerHTML = workBarHtml(WORK, Date.now());
   if (said) said.innerHTML = workSaidHtml(WORK);
   document.querySelectorAll('.work-item').forEach(function(li) { li.classList.toggle('picked', WORK.picked.has(li.dataset.id)); });
-}
-async function renderWork() {
-  showPanel();
-  WORK.host = null;
-  WORK.project = ''; // a project filter never carries over from an earlier visit
-  try { var k = JSON.parse(sessionStorage.getItem(WORK_KEY)); if (k && WORK_PILES[k.pile] && k.pile !== 'decide' && !WORK.data) { WORK.pile = k.pile; } } catch (e) { /* first visit */ }
-  var right = document.getElementById('right');
-  if (right && !right.querySelector('.dp')) right.innerHTML = '<div class="insp-empty">Click an item to read it here.</div>';
-  workPaint(true);
-  await Promise.all([workLoad(false), workDecideCount().then(function() { if (workShowing()) workRefreshPiles(); })]);
 }
 // Draw the list inside `host` (the Conversations page): one project, or '*' for everything that
 // needs you. The same list, the same buttons and the same messages as the Work page.

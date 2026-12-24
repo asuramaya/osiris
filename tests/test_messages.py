@@ -153,7 +153,7 @@ def test_what_is_in_a_message_is_shown_and_never_run() -> None:
     words = {"id": 7, "from": bad, "to": bad, "you": False, "at": row["at"], "text": bad,
              "asks": True, "waiting": True}
     about = {"people": [bad], "waiting": 1, "can": ["reply"], "items": [words], "older": None}
-    script = (f"const m=require({json.dumps(str(_STATIC / 'messages.js'))});"
+    script = (f"const m=require({json.dumps(str(_STATIC / 'mail.js'))});"
               f"globalThis.marked=require({json.dumps(str(_STATIC / 'vendor/marked.min.js'))});"
               f"const mail={{items:[{json.dumps(row)}],open:7,about:{json.dumps(about)},"
               f"drafts:{{7:{json.dumps('</textarea>' + bad)}}},writing:false}};"

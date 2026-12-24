@@ -1,0 +1,469 @@
+# ruff: noqa: E501, E702
+"""The two pages and the menu: where every old name leads, the slim menu rail, the phone's bottom tabs,
+Details' two ways in (openNeeds, openMail), and Backups and Settings as pages that close again.
+
+The page logic runs under node; the console itself runs in a real browser whose requests are answered
+by the test (page.route), so there is no backend and no database."""
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+_STATIC = Path(__file__).resolve().parents[1] / "src" / "ui" / "static"
+_NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(_NODE is None, reason="node not available in this environment")
+
+
+def _node(expression: str) -> Any:
+    assert _NODE is not None
+    done = subprocess.run(
+        [_NODE, "-e", f"const s=require({json.dumps(str(_STATIC / 'surfaces.js'))});"
+                      f"process.stdout.write(JSON.stringify({expression}))"],
+        capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(done.stdout)
+
+
+@needs_node
+def test_every_old_name_leads_to_the_right_place() -> None:
+    assert _node("s.surfaceTarget('conversations')") == {"page": "conversations", "details": None}
+    assert _node("s.surfaceTarget('browse')") == {"page": "browse", "details": None}
+    for old in ("home", "work"):
+        assert _node(f"s.surfaceTarget('{old}')") == {"page": "conversations", "details": "needs"}
+    assert _node("s.surfaceTarget('messages')") == {"page": "conversations", "details": "mail"}
+    for over in ("backups", "settings"):
+        assert _node(f"s.surfaceTarget('{over}')") == {"overlay": over}
+    assert _node("s.surfaceTarget('projects')") is None and _node("s.surfaceTarget('')") is None
+
+
+@needs_node
+def test_the_bare_address_opens_agents_with_what_was_open_last() -> None:
+    first = "s.surfaceFirst"
+    assert _node(f"{first}(null, '', '')") == "conversations"
+    assert _node(f"{first}('browse', '', '')") == "browse"
+    assert _node(f"{first}('conversations', '', '')") == "conversations"
+    assert _node(f"{first}(null, '', '#lens=x')") == "browse"           # a hash still means the map
+    assert _node(f"{first}('home', '', '')") == "home"                  # an old stored page is mapped when opened
+    assert _node(f"{first}('backups', '', '')") == "conversations"      # a page that opens over another is not a place to start
+    assert _node(f"{first}('browse', '?open=global&v=details', '')") == "conversations"
+
+
+@needs_node
+def test_the_pages_are_named_agents_and_map() -> None:
+    assert _node("[s.surfaceLabel('conversations'), s.surfaceLabel('browse'), s.surfaceLabel('backups'), s.surfaceLabel('settings')]") == ["Agents", "Map", "Backups", "Settings"]
+    assert [p[0] for p in _node("s.SURFACE_PAGES")] == ["conversations", "browse"]
+
+
+_ISO = "2026-12-23T12:00:00+00:00"
+_HOME: dict[str, Any] = {
+    "since": _ISO, "unsure": False, "needs_you": [], "older_requests": 0,
+    "happened": [{"project": "alpha", "commits": 2, "decisions": 1, "closed": 0}],
+    "sessions": [
+        {"id": "j1", "name": "Ada", "project": "alpha", "state": "working", "line": "busy", "at": _ISO, "can": ["send"], "object": None, "url": "", "session": "j1"},
+        {"id": "j2", "name": "Bo", "project": "alpha", "state": "stopped", "line": "", "at": _ISO, "can": ["resume"], "object": None, "url": "", "session": "j2"},
+        {"id": "j3", "name": "Cy", "project": "alpha", "state": "stopped", "line": "", "at": _ISO, "can": ["resume"], "object": None, "url": "", "session": "j3"}],
+}
+_ROW = {"id": 1, "people": ["Ada"], "last_from": "Ada", "text": "Can I delete the old logs?", "project": "alpha",
+        "at": _ISO, "count": 1, "waiting": 1, "asks": True}
+
+
+async def _probe() -> bool:
+    from playwright.async_api import async_playwright
+    async with async_playwright() as p:
+        b = await p.chromium.launch(headless=True)
+        await b.close()
+    return True
+
+
+@pytest.fixture(scope="session")
+def chromium_available() -> bool:
+    try:
+        return asyncio.run(_probe())  # unbounded-wait-ok: the browser start-up has its own timeout
+    except Exception as exc:  # pragma: no cover
+        pytest.skip(f"chromium is not available: {exc}")
+
+
+async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search: str = "") -> tuple[Any, Any, list[str]]:
+    browser = await p.chromium.launch(headless=True)
+    ctx = await browser.new_context(viewport={"width": width, "height": 800}, has_touch=width < 500, is_mobile=width < 500)
+    page = await ctx.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+
+    def json_body(data: Any) -> dict[str, Any]:
+        return {"status": 200, "content_type": "application/json", "body": json.dumps(data)}
+
+    async def route(r: Any) -> None:
+        req = r.request
+        path = req.url.replace("http://osiris.test", "")
+        bare = path.split("?")[0]
+        body = json.loads(req.post_data) if req.post_data else None
+        if req.method != "GET" or bare.startswith("/home/visit"):
+            calls.append((req.method, path, body))
+        if bare.startswith("/ui/"):
+            name = bare[4:]
+            if name == "space.js":
+                await r.fulfill(status=200, content_type="text/javascript", body="export async function initSpace(){return {pause(){},resume(){},showAgent(){}}}")
+                return
+            f = _STATIC / name
+            if f.is_file():
+                ctype = "text/html" if name.endswith(".html") else "text/css" if name.endswith(".css") else "text/javascript"
+                await r.fulfill(status=200, content_type=ctype, body=f.read_text())
+                return
+            await r.fulfill(status=404, body="")
+        elif req.method == "POST" and bare == "/home/start" and (body or {}).get("text") == "trusty":
+            await r.fulfill(**json_body({"ok": False, "detail": "Not trusted yet.", "trust": {"folder": "/x/dee", "brings": []}}))
+        elif req.method == "POST":
+            await r.fulfill(**json_body({"ok": True, "rev": 1, "detail": ""}))
+        elif bare == "/home":
+            await r.fulfill(**json_body(_HOME))
+        elif bare == "/home/startable":
+            await r.fulfill(**json_body({"seats": [{"id": "seat:x", "name": "Dee", "project": "alpha", "last_worked": _ISO}]}))
+        elif bare in ("/agents/status",):
+            await r.fulfill(**json_body({"sessions": {}, "usage": None}))
+        elif bare == "/agents/roles":
+            await r.fulfill(**json_body({"roles": {}}))
+        elif bare == "/needs":
+            await r.fulfill(**json_body({"items": [], "needs_you": 0, "flags": {}}))
+        elif bare == "/needs/item":
+            await r.fulfill(**json_body({"ok": True, "source": "thread", "id": "x", "text": "The whole text of the old thread."}))
+        elif bare == "/needs/since":
+            await r.fulfill(**json_body({"since": _ISO, "projects": []}))
+        elif bare == "/work":
+            await r.fulfill(**json_body({"items": [], "piles": [], "projects": []}))
+        elif bare == "/messages":
+            await r.fulfill(**json_body({"items": [_ROW], "older": None, "waiting": 1}))
+        elif bare == "/messages/people":
+            await r.fulfill(**json_body({"people": [{"id": "agent:ada", "name": "Ada", "project": "alpha"}]}))
+        elif bare.startswith("/messages/"):
+            await r.fulfill(**json_body({"id": 1, "people": ["Ada"], "waiting": 1, "can": ["reply"], "older": None, "items": [
+                {"id": 9, "from": "Ada", "to": "You", "you": False, "at": _ISO, "text": "Can I delete the old logs?", "asks": True, "waiting": True}]}))
+        elif bare == "/settings":
+            await r.fulfill(**json_body({"settings": [], "groups": [], "repairs": []}))
+        elif bare.endswith("/conversation"):
+            await r.fulfill(**json_body({"items": [], "older": None, "latest": "0", "name": "Ada"}))
+        elif bare == "/objects/counts":
+            await r.fulfill(**json_body({"total": 0, "by_type": {}}))
+        elif bare == "/schema":
+            await r.fulfill(**json_body({"object_types": [], "link_types": []}))
+        elif bare.startswith("/objects") or bare.startswith("/compositions") or bare == "/schema":
+            await r.fulfill(**json_body([] if bare == "/objects" or bare == "/compositions" else {}))
+        else:
+            await r.fulfill(status=404, content_type="application/json", body="{}")
+
+    await page.route("http://osiris.test/**", route)
+    await page.goto("http://osiris.test/ui/index.html" + search)
+    await page.wait_for_function("typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE", timeout=15000)
+    await page.wait_for_timeout(1500)
+    return browser, page, errors
+
+
+def _run(coro: Any) -> Any:
+    return asyncio.run(coro)  # unbounded-wait-ok: every wait inside has a timeout of its own
+
+
+def test_the_menu_is_a_slim_rail_that_opens_and_is_remembered(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            out: dict[str, Any] = {"errors": errors}
+            out["items"] = await page.eval_on_selector_all("#nav-items .lens-item", "els => els.map(e => [e.dataset.surface, e.getAttribute('aria-label'), e.title])")
+            out["slim"] = await page.evaluate("document.getElementById('left').getBoundingClientRect().width")
+            out["title"] = await page.inner_text("#page-title")
+            out["current"] = await page.eval_on_selector_all("#nav-items [aria-current]", "els => els.map(e => e.dataset.surface)")
+            out["top_tabs"] = await page.evaluate("!!document.querySelector('#bar .chin-tab')")
+            await page.click("#rail-btn"); await page.wait_for_timeout(500)
+            out["open"] = await page.evaluate("document.getElementById('left').getBoundingClientRect().width")
+            out["expanded"] = await page.get_attribute("#rail-btn", "aria-expanded")
+            await page.reload(); await page.wait_for_function("typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE"); await page.wait_for_timeout(800)
+            out["kept"] = await page.evaluate("document.getElementById('main').classList.contains('railopen')")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["items"] == [["conversations", "Agents", "Agents"], ["browse", "Map", "Map"], ["backups", "Backups", "Backups"], ["settings", "Settings", "Settings"]]
+    assert got["slim"] == 48 and got["open"] > 150 and got["expanded"] == "true" and got["kept"] is True
+    assert got["title"] == "Agents" and got["current"] == ["conversations"] and got["top_tabs"] is False
+    assert not got["errors"], got["errors"]
+
+
+def test_old_names_open_global_details_on_the_right_filter(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            out: dict[str, Any] = {"errors": errors}
+            state = "[location.search, DET.scope && DET.scope.kind, DET.filter, ACTIVE_SURFACE, document.getElementById('page-title').textContent]"
+            for old in ("home", "work", "messages"):
+                await page.evaluate(f"switchSurface('{old}')"); await page.wait_for_timeout(1800)
+                out[old] = await page.evaluate(state)
+            out["mail_drawn"] = await page.evaluate("!!document.querySelector('#det-mail .mailpane')")
+            await page.evaluate("openNeeds()"); await page.wait_for_timeout(800)
+            out["needs"] = await page.evaluate(state)
+            await page.evaluate("openMail(1)"); await page.wait_for_timeout(1800)
+            out["mail1"] = await page.evaluate(state)
+            out["read"] = await page.evaluate("!!document.querySelector('#det-mail .talk-turn')")
+            await page.evaluate("switchSurface('browse')"); await page.wait_for_timeout(1200)
+            out["map"] = await page.evaluate("[ACTIVE_SURFACE, document.getElementById('page-title').textContent]")
+            await page.evaluate("switchSurface('nonsense')"); await page.wait_for_timeout(200)
+            out["typo"] = await page.evaluate("ACTIVE_SURFACE")
+            out["visits"] = [b["page"] for m, pth, b in calls if pth.startswith("/home/visit")]
+            out["console_posts"] = [b for m, pth, b in calls if pth == "/console"]
+            await browser.close()
+            return out
+
+    got = _run(go())
+    for old in ("home", "work"):
+        assert got[old][0].startswith("?open=global") and got[old][1:4] == ["global", "needs", "conversations"] and got[old][4] == "Agents"
+    assert got["messages"][2] == "mail" and "f=mail" in got["messages"][0] and got["mail_drawn"] is True
+    assert got["needs"][2] == "needs" and "f=needs" in got["needs"][0]
+    assert got["mail1"][2] == "mail" and "i=m%3A1" in got["mail1"][0] and got["read"] is True
+    assert got["map"] == ["browse", "Map"] and got["typo"] == "browse"
+    assert "conversations" in got["visits"] and "browse" in got["visits"]      # the visit note is still sent
+    assert all("surface" not in (b or {}) for b in got["console_posts"])       # and the page name no longer is
+    assert not got["errors"], got["errors"]
+
+
+def test_an_old_stored_page_and_the_bare_address(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            await page.evaluate("sessionStorage.setItem('osiris.surface', 'messages')")
+            await page.goto("http://osiris.test/ui/index.html"); await page.wait_for_timeout(3500)
+            out = await page.evaluate("[ACTIVE_SURFACE, DET.filter, DET.scope && DET.scope.kind]")
+            await page.evaluate("sessionStorage.setItem('osiris.surface', 'work')")
+            await page.goto("http://osiris.test/ui/index.html"); await page.wait_for_timeout(3500)
+            out2 = await page.evaluate("[ACTIVE_SURFACE, DET.filter, DET.scope && DET.scope.kind]")
+            await page.evaluate("sessionStorage.clear()")
+            await page.goto("http://osiris.test/ui/index.html"); await page.wait_for_timeout(3500)
+            out3 = await page.evaluate("[ACTIVE_SURFACE, location.search]")
+            await browser.close()
+            return {"messages": out, "work": out2, "bare": out3, "errors": errors}
+
+    got = _run(go())
+    assert got["messages"] == ["conversations", "mail", "global"]
+    assert got["work"] == ["conversations", "needs", "global"]
+    assert got["bare"][0] == "conversations"
+    assert not got["errors"], got["errors"]
+
+
+def test_backups_and_settings_close_with_the_button_and_escape_and_give_the_place_back(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            await page.evaluate("openMail()"); await page.wait_for_timeout(1800)
+            await page.click("[data-mail='1']"); await page.wait_for_selector("#mail-text")
+            await page.fill("#mail-text", "half a thought")
+            await page.evaluate("document.querySelector('#det-mail').dataset.mark = 'same node'")
+            before = await page.evaluate("location.search")
+            out: dict[str, Any] = {"errors": errors}
+            await page.click("#nav-backups"); await page.wait_for_timeout(800)
+            out["backups_open"] = await page.evaluate("[!document.getElementById('overlay').hidden, document.getElementById('overlay-title').textContent, ACTIVE_SURFACE, document.querySelector('.bk-page') !== null]")
+            out["closebtn"] = await page.is_visible("#overlay-close")
+            await page.keyboard.press("Escape"); await page.wait_for_timeout(300)
+            out["after_escape"] = await page.evaluate("[document.getElementById('overlay').hidden, document.getElementById('overlay-body').innerHTML === '']")
+            out["draft"] = await page.eval_on_selector("#mail-text", "e => e.value")
+            out["node"] = await page.evaluate("document.querySelector('#det-mail').dataset.mark")
+            out["same_place"] = (await page.evaluate("location.search")) == before
+            await page.click("#nav-settings"); await page.wait_for_timeout(800)
+            out["settings_open"] = await page.evaluate("[!document.getElementById('overlay').hidden, document.getElementById('overlay-title').textContent, !!document.querySelector('.settings')]")
+            await page.click("#overlay-close"); await page.wait_for_timeout(300)
+            out["after_button"] = await page.evaluate("document.getElementById('overlay').hidden")
+            out["draft2"] = await page.eval_on_selector("#mail-text", "e => e.value")
+            # the at-home link lands on its anchor inside Backups
+            await page.evaluate("openBackupsAt('bk-sec-waiting')"); await page.wait_for_timeout(1500)
+            out["anchor"] = await page.evaluate("[document.getElementById('overlay-title').textContent, !!document.getElementById('bk-sec-waiting')]")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["backups_open"] == [True, "Backups", "conversations", True] and got["closebtn"] is True
+    assert got["after_escape"] == [True, True]
+    assert got["draft"] == "half a thought" and got["node"] == "same node" and got["same_place"] is True
+    assert got["settings_open"] == [True, "Settings", True] and got["after_button"] is True and got["draft2"] == "half a thought"
+    assert got["anchor"] == ["Backups", True]
+    assert not got["errors"], got["errors"]
+
+
+def test_on_a_phone_agents_and_map_are_tabs_in_the_bottom_bar(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, calls)
+            out: dict[str, Any] = {"errors": errors}
+            out["tabs"] = await page.eval_on_selector_all(".chin-tab", "els => els.map(e => [e.textContent, e.getBoundingClientRect().width > 0, e.getAttribute('aria-current')])")
+            out["rail"] = await page.is_visible("#left")
+            out["items"] = await page.eval_on_selector_all("#chin-bar .chin-item", "els => els.map(e => e.dataset.chin)")
+            await page.click(".chin-tab[data-tab=browse]"); await page.wait_for_timeout(1200)
+            out["map"] = await page.evaluate("ACTIVE_SURFACE")
+            await page.click(".chin-tab[data-tab=conversations]"); await page.wait_for_timeout(1200)
+            out["back"] = await page.evaluate("ACTIVE_SURFACE")
+            await page.click("[data-chin=more]"); await page.wait_for_timeout(400)
+            out["sheet"] = await page.eval_on_selector_all("#chin-sheet [data-chin-go]", "els => els.map(e => e.dataset.chinGo + ':' + e.textContent.trim())")
+            await page.click("#chin-sheet [data-chin-go=needs]"); await page.wait_for_timeout(1500)
+            out["needs"] = await page.evaluate("[location.search, DET.filter]")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert [t[0] for t in got["tabs"]] == ["Agents", "Map"] and all(t[1] for t in got["tabs"]) and got["tabs"][0][2] == "page"
+    assert got["rail"] is False
+    assert "backup" not in got["items"] and "settings" not in got["items"]       # those two are behind More
+    assert got["map"] == "browse" and got["back"] == "conversations"
+    assert "needs:Open what needs you" in got["sheet"] and "mail:Open Mail" in got["sheet"] and "backups:Open Backups" in got["sheet"] and "settings:Open Settings" in got["sheet"]
+    assert got["needs"][1] == "needs" and "open=global" in got["needs"][0]
+    assert not got["errors"], got["errors"]
+
+
+def test_the_chin_has_no_settings_item_on_a_wide_screen_and_centres_its_items(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            out: dict[str, Any] = {"errors": errors}
+            out["items"] = await page.eval_on_selector_all("#chin-bar .chin-item", "els => els.map(e => e.dataset.chin)")
+            out["centre"] = await page.evaluate("(() => { const b = document.getElementById('chin').getBoundingClientRect(), i = document.querySelector('.chin-items').getBoundingClientRect(); return Math.abs((i.left + i.right) / 2 - (b.left + b.right) / 2) })()")
+            out["more_right"] = await page.evaluate("document.querySelector('.chin-more').getBoundingClientRect().right > document.getElementById('chin').getBoundingClientRect().right - 40")
+            out["tabs_shown"] = await page.is_visible(".chin-tabs")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert "settings" not in got["items"] and "needs" in got["items"]
+    assert got["centre"] < 60 and got["more_right"] is True and got["tabs_shown"] is False
+    assert not got["errors"], got["errors"]
+
+
+def test_resume_all_start_box_digest_and_the_quiet_line_in_the_page(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(2500)
+            out: dict[str, Any] = {"errors": errors}
+            out["groups"] = await page.eval_on_selector_all("#det-host [data-group]", "els => els.map(e => [e.dataset.group, !!e.querySelector('.hi')])")
+            out["digest"] = await page.inner_text(".hi-first")
+            out["resume"] = await page.inner_text("[data-hi=confirm-all]")
+            await page.click("[data-hi=confirm-all]")
+            out["ask"] = await page.inner_text(".home-confirm")
+            await page.click("[data-hi=resume-all]"); await page.wait_for_timeout(800)
+            await page.click("[data-hi-key=startable] summary"); await page.wait_for_timeout(200)
+            out["last_worked"] = await page.inner_text(".hi-agent")
+            await page.fill(".hi-agent textarea", "Please carry on")
+            await page.click(".hi-agent button[type=submit]"); await page.wait_for_timeout(800)
+            out["posts"] = [(pth, b) for m, pth, b in calls if m == "POST" and pth.startswith("/home/")]
+            await page.evaluate("HOME_DATA.unsure = true; talkPaintFrame()")
+            out["unsure"] = await page.inner_text(".hi-unsure")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert ["needs", True] in got["groups"] and ["happened", True] in got["groups"] and ["running", True] in got["groups"]
+    assert got["digest"].startswith("Since ") and "2 commits, 1 decision" in got["digest"]
+    assert got["resume"] == "Resume all 2 stopped sessions…" and "costs money" in got["ask"]
+    assert ("/home/resume", {"sessions": ["j2", "j3"]}) in got["posts"]
+    assert "Last worked" in got["last_worked"] and "First message (optional)" in got["last_worked"]
+    assert ("/home/start", {"seat": "seat:x", "text": "Please carry on"}) in got["posts"]
+    assert got["unsure"] == "These states are from the last saved report and may be out of date."
+    assert not got["errors"], got["errors"]
+
+
+@needs_node
+def test_openmail_and_opennedes_exist_and_set_the_right_filter() -> None:
+    assert _NODE is not None
+    script = (f"const d=require({json.dumps(str(_STATIC / 'details.js'))});"
+              "const calls=[]; global.openDetails=(...a)=>{calls.push(a)};"
+              "d.openMail(); d.openMail(5); d.openNeeds();"
+              "process.stdout.write(JSON.stringify(calls))")
+    done = subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True)
+    assert json.loads(done.stdout) == [["global", "mail", None], ["global", "mail", "m:5"], ["global", "needs", None]]
+
+
+def test_a_first_message_survives_the_trust_question(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(2500)
+            out: dict[str, Any] = {"errors": errors}
+            await page.click("[data-hi-key=startable] summary"); await page.wait_for_timeout(200)
+            await page.fill(".hi-agent textarea", "trusty")
+            await page.click(".hi-agent button[type=submit]"); await page.wait_for_timeout(900)
+            out["box"] = await page.eval_on_selector(".hi-agent textarea", "e => e.value")
+            out["kept"] = await page.evaluate("sessionStorage.getItem('osiris.start.first')")
+            out["said"] = await page.inner_text(".hi-agent .home-result")
+            # the agent is started from the list after the trust answer: it now runs, the words are offered again
+            await page.evaluate("HOME_DATA.startable = []; HOME_DATA.sessions.push({id: 'j9', name: 'Dee', project: 'alpha', state: 'idle', line: '', at: new Date().toISOString(), can: ['send'], object: null, url: '', session: 'j9'}); detPaint(true)")
+            out["offer"] = await page.inner_text(".hi-first-msg")
+            await page.click("[data-hi=send-first]"); await page.wait_for_timeout(700)
+            out["posts"] = [(pth, b) for m, pth, b in calls if m == "POST" and pth in ("/home/send", "/home/start")]
+            out["after"] = await page.evaluate("sessionStorage.getItem('osiris.start.first')")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["box"] == "trusty" and "trusty" in got["kept"] and "Dee" in got["kept"]
+    assert "not trusted" in got["said"].lower()
+    assert "was not sent yet" in got["offer"] and "trusty" in got["offer"]
+    assert ("/home/send", {"session": "j9", "text": "trusty"}) in got["posts"]
+    assert got["after"] in (None, "{}")
+    assert not got["errors"], got["errors"]
+
+
+def test_a_search_hit_for_a_closed_thread_opens_with_its_text_and_says_closed(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            hits = "omniFound({threads: [{id: '0a1b2c3d-0000-4000-8000-000000000001', title: 'Old thing', project: 'alpha', state: 'closed'}, {id: '0a1b2c3d-0000-4000-8000-000000000002', title: 'Live thing', project: 'alpha', state: 'open'}], messages: []}, 'zzz')"
+            await page.evaluate(f"{hits}[1].run()"); await page.wait_for_timeout(800)   # open hits come first
+            out: dict[str, Any] = {"errors": errors}
+            out["peek"] = await page.text_content("#peek") or ""
+            await page.evaluate("closePeek()")
+            await page.evaluate(f"{hits}[0].run()"); await page.wait_for_timeout(1500)
+            out["open_hit"] = await page.evaluate("[location.search, DET.scope && DET.scope.kind + ':' + DET.scope.id, DET.filter]")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert "Closed" in got["peek"] and "The whole text of the old thread." in got["peek"] and "Old thing" in got["peek"]
+    assert "open=project%3Aalpha" in got["open_hit"][0] and "f=work" in got["open_hit"][0]
+    assert not got["errors"], got["errors"]
+
+
+def test_the_mail_number_is_true_or_left_out(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(2500)
+            out: dict[str, Any] = {"errors": errors}
+            await page.evaluate("OsirisMail.state.counts = {}; OsirisMail.state.countedAt = Date.now() + 1e9; detPaint(true)")
+            out["unknown"] = await page.evaluate("[document.querySelector('[data-group=mail] .dg-n').textContent, document.querySelector('[data-group=mail]').textContent.includes('null')]")
+            await page.evaluate("OsirisMail.state.countedAt = 0; detPaint(true)"); await page.wait_for_timeout(1500)
+            out["known"] = await page.evaluate("[document.querySelector('[data-group=mail] .dg-n').textContent, [...document.querySelectorAll('[data-group=mail] .dr-who')].map(e => e.textContent)]")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["unknown"] == ["", False]                     # not counted yet: no number, never a 0
+    assert got["known"] == ["3", ["1", "1", "1"]]            # counted: the number is the three rows added up
+    assert not got["errors"], got["errors"]

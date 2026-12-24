@@ -1,11 +1,17 @@
-/* Home: who is running, what is stopped until you act, and what happened since you last looked.
+/* Home, as a page, is gone: Agents and Details hold what it showed (see homeitems.js). What stays here
+ * is what other things use: the poll that keeps HOME_DATA fresh (homeLoad, homeTick, homeStart), the
+ * last-look mark (homeLook), the small helpers (homeText, homeAgo, homePost, homeCan, homeOnMap, ...).
+ * DEAD since the two tabs, kept for now and removed in the last commit of this change: homeHtml and
+ * everything only it draws (homeNeedHtml, homeSessionHtml, homeResumeAll, homeStartableHtml,
+ * homeHappenedHtml, homeByProject, homeGone, homeOpen, homeButtons, homeExtras, homeCompose,
+ * homeSaid, homeButton, homePaint, homeDo, homeClick, homeSubmit, homeKeys, homeTyped, homeShowRow).
  * The buttons (resume, send work, answer) show only where the server's `can` list names them; the
  * server side is src/orchestrator/home.py and POST /home/resume, /home/send, /home/answer. */
 const HOME_STATE = {
   working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped',
 };
 const HOME_LOOK_KEY = 'osiris.home.look';
-const HOME_POLL_MS = 8000, HOME_POLL_AWAY_MS = 32000; // on Home, and on any other page
+const HOME_POLL_MS = 8000, HOME_POLL_AWAY_MS = 32000; // on Agents, and on any other page
 let HOME_TIMER = null, HOME_READ = 0, HOME_DATA = null, HOME_SINCE = null;
 // What the page itself holds between redraws: typed text, requests in flight, what the server said back.
 const HOME_UI = { drafts: {}, busy: {}, said: {}, confirmAll: false };
@@ -317,12 +323,6 @@ function homeStart() {
   document.addEventListener('input', homeTyped);
   if (ACTIVE_SURFACE !== 'home') homeTick();
 }
-async function renderHome() {
-  showPanel(); homeLook();
-  document.getElementById('result').innerHTML = HOME_DATA ? '' : '<div class="home"><p class="home-quiet">Loading…</p></div>';
-  if (HOME_DATA) homePaint();
-  await homeTick();
-}
 // A row's link to its agent on the map, and (from space.js) the ring's link back to the row.
 async function homeOnMap(object) {
   await switchSurface('browse');
@@ -339,10 +339,15 @@ async function homeCopy(b) {
   try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied'; } catch (e) { b.textContent = b.dataset.copy; }
 }
 
-// Home needs none of the lists the graph loads first, so it does not wait for them.
+// Agents needs none of the lists the graph loads first, so it does not wait for them.
+// Once every script of the page has run (it uses all of them), not before the graph's lists.
 if (typeof document !== 'undefined') {
-  if (firstSurface() === 'home') switchSurface('home');
-  else markSurface(firstSurface()); // still loading, but say which page is coming
+  var homeFirstPage = function() {
+    var first = firstSurface(), place = surfaceTarget(first);
+    if (place && place.page === 'conversations') switchSurface(first);
+    else markSurface(place ? place.page : first); // still loading, but say which page is coming
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', homeFirstPage); else homeFirstPage();
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { homeText, homeCan, homeHtml, homePeriod, homeAgo, homeDo, homePost, HOME_UI };
+if (typeof module !== 'undefined' && module.exports) module.exports = { homeLook, homeText, homeCan, homeCount, homeSince, homeHtml, homePeriod, homeAgo, homeDo, homePost, HOME_UI };

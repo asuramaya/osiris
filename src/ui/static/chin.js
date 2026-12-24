@@ -12,9 +12,9 @@ const CHIN_SETTING = 'console.chin';
 const CHIN_POLL_MS = 15000, CHIN_SAY_MS = 9000, CHIN_PLAN_WARN = 90;
 // rank: 1 is kept longest when the bar is too narrow. go: the page it opens, or 'sheet'.
 const CHIN_ITEMS = [
-  { key: 'agents', label: 'Agents working and idle', glyph: '\u25B6', rank: 2, go: 'conversations', open: 'Conversations' },
-  { key: 'needs', label: 'What needs you', glyph: '\u2691', rank: 1, go: 'home', open: 'Home' },
-  { key: 'unread', label: 'Unread messages', glyph: '\u2709', rank: 3, go: 'messages', open: 'Messages' },
+  { key: 'agents', label: 'Agents working and idle', glyph: '\u25B6', rank: 2, go: 'conversations', open: 'Agents' },
+  { key: 'needs', label: 'What needs you', glyph: '\u2691', rank: 1, go: 'needs', open: 'what needs you' },
+  { key: 'unread', label: 'Unread messages', glyph: '\u2709', rank: 3, go: 'mail', open: 'Mail' },
   { key: 'plan', label: 'Claude plan used', glyph: '\u25D0', rank: 4, go: 'sheet', open: 'the details' },
   { key: 'backup', label: 'Last backup', glyph: '\u26C1', rank: 5, go: 'backups', open: 'Backups' },
   { key: 'settings', label: 'Settings', glyph: '\u2699', rank: 6, go: 'settings', open: 'Settings' },
@@ -153,11 +153,13 @@ function chinFit(keys, forms, size, avail, measure, minTarget) {
 }
 
 // The whole picture for one answer at one width.
-function chinModel(data, prefs, avail, measure, now, minTarget) {
+// `hide`: items the bar leaves out at this size whatever was chosen (they stay in the "more" sheet).
+function chinModel(data, prefs, avail, measure, now, minTarget, hide) {
   var p = chinPrefs(prefs), f = chinFacts(data, now), forms = {}, keys = [];
+  hide = hide || [];
   CHIN_ITEMS.forEach(function(i) { forms[i.key] = chinForms(i.key, f); });
   var problems = chinProblems(data, now);
-  p.order.forEach(function(k) { if (p.off.indexOf(k) < 0) keys.push(k); });
+  p.order.forEach(function(k) { if (p.off.indexOf(k) < 0 && hide.indexOf(k) < 0) keys.push(k); });
   // Problems keep every word. Side by side when they fit with room to spare; otherwise each gets
   // its own line above the items, so the words never shrink and the items keep their room.
   var need = problems.reduce(function(s, x) { return s + measure(x.words) + 44; }, 0);
@@ -172,11 +174,11 @@ function chinBarHtml(m) {
     return '<button type="button" class="chin-problem" data-chin="problem" title="' + homeText(x.words) + '" aria-label="Problem: ' + homeText(x.words) + ' Open the details.">' +
       '<span class="chin-glyph" aria-hidden="true">\u26A0</span><span class="chin-text">' + homeText(x.words) + '</span></button>';
   }).join('') + '</div>';
-  out += m.shown.map(function(k) {
+  out += '<div class="chin-items">' + m.shown.map(function(k) {
     var it = chinItem(k), f = m.forms[k], text = f[m.mode];
     return '<button type="button" class="chin-item chin-' + k + (f.words.indexOf('could not be read') >= 0 ? ' chin-unknown' : '') + '" data-chin="' + k + '" aria-label="' + homeText(f.say + ' Open ' + it.open + '.') + '" title="' + homeText(it.label) + '">' +
       '<span class="chin-glyph" aria-hidden="true">' + (k === 'agents' ? '\u25CF' : it.glyph) + '</span>' + (text ? '<span class="chin-text">' + homeText(text) + '</span>' : '') + '</button>';
-  }).join('');
+  }).join('') + '</div>';
   out += '<button type="button" class="chin-more" data-chin="more" aria-haspopup="dialog" aria-label="More: everything in full words, and choose what this bar shows"' +
     (m.more.length ? ' title="' + m.more.length + ' more"' : '') + '><span class="chin-glyph" aria-hidden="true">\u22EF</span><span class="chin-text">' + (m.more.length ? 'More' : '') + '</span></button>';
   return out;
@@ -273,7 +275,9 @@ function chinPaint() {
   var prefs = CHIN.prefs || chinPrefs(null), measure = chinMeasure();
   var avail = width - 16 - 70;           // the padding and the More button
   var touch = !!window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-  CHIN.plan = chinModel(CHIN.data, prefs, avail, measure, Date.now(), touch ? 60 : 0);
+  // Settings is in the menu rail on a wide screen; on a phone Backups and Settings sit behind "More" and the two pages take the bar
+  var phone = !!window.matchMedia && window.matchMedia('(max-width: 720px)').matches;
+  CHIN.plan = chinModel(CHIN.data, prefs, avail, measure, Date.now(), touch ? 60 : 0, phone ? ['backup', 'settings'] : ['settings']);
   var html = chinBarHtml(CHIN.plan);
   if (bar.dataset.html !== html) { var had = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.chin; bar.innerHTML = html; bar.dataset.html = html;
     if (had) { var again = bar.querySelector('[data-chin="' + had + '"]'); if (again && bar.contains(document.activeElement) === false) again.focus({ preventScroll: true }); } }
@@ -311,9 +315,15 @@ async function chinSave(prefs) {
     chinSay('Saved. The bar looks like this on every browser here.');
   } catch (e) { CHIN.saveWords = 'The choice could not be saved, so it will be forgotten when the page is closed.'; chinPaintSheet(); }
 }
+// Where an item leads: what needs you and the mail open Global's Details; the rest are pages.
+function chinGo(go) {
+  if (go === 'needs' && typeof openNeeds === 'function') return openNeeds();
+  if (go === 'mail' && typeof openMail === 'function') return openMail();
+  if (typeof switchSurface === 'function') return switchSurface(go === 'needs' ? 'home' : go === 'mail' ? 'messages' : go);
+}
 function chinClick(e) {
   var b = e.target.closest && e.target.closest('[data-chin], [data-chin-go], [data-chin-move]'); if (!b || b.disabled) return;
-  if (b.dataset.chinGo) { chinCloseSheet(); if (typeof switchSurface === 'function') switchSurface(b.dataset.chinGo); return; }
+  if (b.dataset.chinGo) { chinCloseSheet(); chinGo(b.dataset.chinGo); return; }
   if (b.dataset.chinMove) {
     var bits = b.dataset.chinMove.split(':'), p = chinPrefs(CHIN.prefs), at = p.order.indexOf(bits[0]), to = at + (bits[1] === 'up' ? -1 : 1);
     if (at < 0 || to < 0 || to >= p.order.length) return;
@@ -322,7 +332,7 @@ function chinClick(e) {
   var what = b.dataset.chin;
   if (what === 'more' || what === 'problem' || what === 'plan') chinOpenSheet();
   else if (what === 'close') chinCloseSheet();
-  else { var it = chinItem(what); if (it && it.go !== 'sheet' && typeof switchSurface === 'function') switchSurface(it.go); }
+  else { var it = chinItem(what); if (it && it.go !== 'sheet') chinGo(it.go); }
 }
 function chinChange(e) {
   var t = e.target;

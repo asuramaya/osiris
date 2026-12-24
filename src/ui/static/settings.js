@@ -175,7 +175,7 @@ async function setLoadBox() {
   clearTimeout(PREFS.again);
   if (left.length) PREFS.again = setTimeout(function() { if (setBoxOpen()) setLoadBox(); }, left.some(function(s) { return s.progress; }) ? 10000 : 60000);
 }
-function setBoxOpen() { return typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'settings' && PREFS.at === 'box' && !PREFS.q; }
+function setBoxOpen() { return typeof overlayIs === 'function' && overlayIs('settings') && PREFS.at === 'box' && !PREFS.q; }
 function setGo(at) {
   PREFS.at = at; PREFS.q = ''; PREFS.said = {};
   var find = setEl('set-find'); if (find) find.value = '';
@@ -245,11 +245,13 @@ function setClick(e) {
     case 'retry': PREFS.failed = null; setPaint(); setLoad().then(function() { setPaint(); });
   }
 }
-async function renderSettings() {
-  showPanel();
-  $('result').innerHTML = '<div class="talk settings"><nav id="set-menu" class="talk-list" aria-label="Settings"></nav><section class="talk-main"><div class="talk-head"><h2 id="set-title"></h2><span class="talk-space"></span>' +
+// `host` is the page that opens over the one in view (console.js, openOverlay).
+async function renderSettings(host) {
+  var box = host || $('result');
+  if (!host) showPanel();
+  box.innerHTML = '<div class="talk settings"><nav id="set-menu" class="talk-list" aria-label="Settings"></nav><section class="talk-main"><div class="talk-head"><h2 id="set-title"></h2><span class="talk-space"></span>' +
     '<input id="set-find" type="search" class="set-find" placeholder="Find a setting" aria-label="Find a setting" value="' + homeText(PREFS.q) + '"></div><div id="set-body" class="talk-body" tabindex="0" aria-labelledby="set-title"></div></section></div>';
-  delete $('result').dataset.home;
+  delete box.dataset.home;
   try { PREFS.at = sessionStorage.getItem(SET_KEY) || PREFS.at; } catch (e) { /* private window */ }
   setPaint(); if (PREFS.at === 'box') setLoadBox();
   await setLoad();

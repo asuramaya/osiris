@@ -94,12 +94,12 @@
 <div id="app">
   <header id="bar">
     <div class="bar-left">
-      <button class="nav-btn" onclick="toggleLeft()" title="Toggle sidebar ( [ )">
+      <button class="nav-btn" id="rail-btn" onclick="toggleLeft()" title="Show names in the menu ( [ )" aria-label="Show names in the menu" aria-controls="left" aria-expanded="false">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M1 2.75A.75.75 0 0 1 1.75 2h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 2.75Zm0 5A.75.75 0 0 1 1.75 7h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 7.75ZM1.75 12h12.5a.75.75 0 0 1 0 1.5H1.75a.75.75 0 0 1 0-1.5Z"/></svg>
       </button>
       <div class="app-identity">
         <span class="app-brand">OSIRIS</span>
-        <span class="app-title" id="page-title">Home</span>
+        <span class="app-title" id="page-title">Agents</span>
       </div>
       <div class="bar-divider"></div>
       <div class="scope-pill-wrap" id="repo-pill-wrap">
@@ -171,12 +171,17 @@
         <div id="browse-table"></div>
       </div>
       <div id="result"></div>
+      <div id="overlay" class="overlay" role="dialog" aria-labelledby="overlay-title" hidden>
+        <div class="overlay-head"><h2 id="overlay-title"></h2><span class="overlay-space"></span><button type="button" id="overlay-close" class="home-act" onclick="closeOverlay()" aria-label="Close and go back to where you were">Close</button></div>
+        <div id="overlay-body" class="overlay-body"></div>
+      </div>
     </div>
     <div class="grip r" data-grip="r" title="drag to resize · double-click to reset"></div>
     <aside id="right" class="rail"><div class="insp-empty" id="insp">Click anything on the map to see what it is.</div></aside>
   </div>
   <footer id="chin" class="chin" aria-label="Status">
     <div id="chin-say" class="chin-say" role="status" aria-live="polite"></div>
+    <nav id="chin-tabs" class="chin-tabs" aria-label="Pages"></nav>
     <div id="chin-bar" class="chin-bar"></div>
   </footer>
 </div>
@@ -184,6 +189,7 @@
 <div id="chin-scrim" class="chin-scrim" hidden></div>
 <div id="chin-sheet" class="chin-sheet" role="dialog" aria-modal="true" aria-labelledby="chin-sheet-title" hidden></div>
 <script src="/ui/osiris.js"></script>
+<script src="/ui/surfaces.js"></script>
 <script src="/ui/livestream.js"></script>
 <script src="/ui/console.js"></script>
 <script src="/ui/athome.js"></script>
@@ -193,7 +199,8 @@
 <script src="/ui/conversation.js"></script>
 <script src="/ui/newforms.js"></script>
 <script src="/ui/backups.js"></script>
-<script src="/ui/messages.js"></script>
+<script src="/ui/mail.js"></script>
+<script src="/ui/homeitems.js"></script>
 <script src="/ui/settings.js"></script>
 <script src="/ui/home.js"></script>
 <script src="/ui/chin.js"></script>
