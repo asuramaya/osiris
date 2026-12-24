@@ -45,7 +45,15 @@ function detWorkRows(work) {
   });
 }
 function detMailRows(mail, scope) {
-  return ((mail && mail.items) || []).filter(function(m) {
+  // one row for one conversation: the same words between the same people stand once (the longest exchange, the newest of those)
+  var best = {};
+  ((mail && mail.items) || []).forEach(function(m) {
+    var k = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 160) + '|' + (m.people || []).slice().sort().join(',');
+    var b = best[k];
+    if (!b || (m.count || 1) > (b.count || 1) || ((m.count || 1) === (b.count || 1) && String(m.at || '') > String(b.at || ''))) best[k] = m;
+  });
+  var kept = {}; Object.keys(best).forEach(function(k) { kept[best[k].id] = true; });
+  return ((mail && mail.items) || []).filter(function(m) { return kept[m.id]; }).filter(function(m) {
     if (scope.kind === 'project') return m.project === scope.id;
     if (scope.kind === 'agent') return (m.people || []).some(function(p) { return String(p).toLowerCase() === String(scope.name || '').toLowerCase(); });
     return true;
@@ -59,7 +67,7 @@ function detChildRows(live, sessions, scope, kind) {
     if (scope.kind === 'project' && s.project !== scope.id) return;
     ((live.sessions[job] || {}).children || []).forEach(function(c) {
       if ((kind === 'shell') !== (c.kind === 'shell')) return;
-      rows.push({ key: 'c:' + job + ':' + c.id, kind: kind === 'shell' ? 'command' : 'helper', title: c.name, who: s.name, project: s.project, at: c.at || null, mark: c.running ? '▶' : '✓', running: !!c.running, raw: Object.assign({ job: job }, c) });
+      rows.push({ key: 'c:' + job + ':' + c.id, kind: kind === 'shell' ? 'command' : 'helper', title: c.name, who: s.name, project: s.project, at: c.at || null, mark: c.running ? '▶' : '✓', running: !!c.running, generic: !!c.generic, command: c.command || '', raw: Object.assign({ job: job }, c) });
     });
   });
   return rows.sort(function(a, b) { return (b.running ? 1 : 0) - (a.running ? 1 : 0); });
@@ -67,6 +75,7 @@ function detChildRows(live, sessions, scope, kind) {
 function detHappenedRows(since, scope) {
   var rows = [];
   if (scope.kind === 'global') return rows;   // Global says it in one line and a fold (the digest); the rows are for a project
+  if (scope.kind === 'agent') return rows;    // the counts are a whole project's: what one agent did is not known, so nothing is said
   ((since && since.projects) || []).forEach(function(p) {
     if (scope.kind === 'project' && p.project !== scope.id) return;
     [['commits', 'commit'], ['decisions', 'decision'], ['closed', 'thread closed']].forEach(function(k) {
@@ -77,7 +86,7 @@ function detHappenedRows(since, scope) {
 }
 function detRowsFor(st, ctx) {
   var f = st.filter, sc = st.scope || { kind: 'global' };
-  var rows = f === 'running' ? detChildRows(ctx.live, ctx.sessions, sc, 'helper').concat(detChildRows(ctx.live, ctx.sessions, sc, 'shell')).sort(function(a, b) { return (b.running ? 1 : 0) - (a.running ? 1 : 0); })
+  var rows = f === 'running' ? detChildRows(ctx.live, ctx.sessions, sc, 'helper').concat(detChildRows(ctx.live, ctx.sessions, sc, 'shell')).sort(function(a, b) { return (b.running ? 1 : 0) - (a.running ? 1 : 0) || (a.generic ? 1 : 0) - (b.generic ? 1 : 0); })
     : f === 'needs' ? detNeedsRows(st.data.needs, sc, st.filed) : f === 'work' ? detWorkRows(st.data.work) : f === 'mail' ? detMailRows(st.data.mail, sc)
     : f === 'lineage' ? (typeof lineageRows === 'function' ? lineageRows(st.data.lineage) : [])
     : f === 'helpers' ? detChildRows(ctx.live, ctx.sessions, sc, 'helper') : f === 'commands' ? detChildRows(ctx.live, ctx.sessions, sc, 'shell') : detHappenedRows(st.data.since, sc);
@@ -113,6 +122,11 @@ function detShortAgo(iso, now) {
   if (s < 86400 * 365) return Math.floor(s / 86400) + 'd';
   return Math.floor(s / 86400 / 365) + 'y';
 }
+// A name at the right of a row is never raw: the writers that are not agents (a scheduled check, a hook) are one plain name
+function detWho(w) {
+  var s = String(w == null ? '' : w);
+  return /^(cron|hook|miner|daemon|system|schedule|timer):/i.test(s) ? 'Automatic check' : s;
+}
 function detRowHtml(r, st, now) {
   var on = st.sel === r.key, tick = st.ticked.has(r.key), canTick = r.kind === 'work' || (r.kind === 'needs' && r.raw.source === 'thread');
   var sk = st.scope && st.scope.kind, run = r.kind === 'helper' || r.kind === 'command', who = r.kind === 'needs' || r.kind === 'work' || run ? r.who : '';
@@ -121,8 +135,8 @@ function detRowHtml(r, st, now) {
   var back = r.kind === 'needs' && r.raw.back_again ? ' <span class="dr-back" title="' + homeText('Back again: ' + r.raw.back_again.why) + '">back again</span>' : '';
   return '<li class="dr' + (on ? ' on' : '') + (tick ? ' ticked' : '') + '" role="option" aria-selected="' + on + '" data-key="' + homeText(r.key) + '">' +
     '<button type="button" class="dr-open" data-det-open="' + homeText(r.key) + '" aria-expanded="' + on + '"><span class="dr-mark" aria-hidden="true">' + r.mark + '</span>' +
-    '<span class="dr-title">' + homeText(r.title) + back + '</span>' +
-    '<span class="dr-who">' + homeText(where.filter(function(x, i, a) { return x && a.indexOf(x) === i; }).join(' · ')) + '</span>' +
+    '<span class="dr-title">' + homeText(r.title) + back + (r.generic && r.command ? '<small class="dr-cmd">' + homeText(r.command.replace(/\s+/g, ' ').slice(0, 140)) + '</small>' : '') + '</span>' +
+    '<span class="dr-who">' + homeText(where.map(detWho).filter(function(x, i, a) { return x && a.indexOf(x) === i; }).join(' · ')) + '</span>' +
     '<span class="dr-ago">' + homeText(detAgo(r.at, now)) + '</span></button>' +
     (canTick ? '<input type="checkbox" class="dr-tick" data-det-tick="' + homeText(r.key) + '"' + (tick ? ' checked' : '') + ' aria-label="Select this one">' : '') +
     (on ? '<div class="dr-in">' + detLowerHtml(r, st) + '</div>' : '') + '</li>';
@@ -178,7 +192,7 @@ function detLowerHtml(r, st) {
   var give = st.giving === r.key ? '<label class="det-give">Give to <input type="text" data-det-giveto value="' + homeText(st.giveTo || '') + '" autocomplete="off"></label> <button type="button" class="home-act" data-det-act="give-go">Give</button> ' : '';
   var ans = st.answering === r.key ? '<form class="det-form" data-det-form><label for="det-answer">Your answer</label><textarea id="det-answer" class="home-text" rows="3" data-det-draft="' + homeText(r.key) + '"' + (st.busy ? ' readonly' : '') + '>' + homeText(st.drafts[r.key] || '') + '</textarea><div class="home-formrow"><button type="submit" class="home-act"' + (st.busy ? ' disabled aria-busy="true"' : '') + '>Send answer</button></div></form>' : '';
   var back = r.kind === 'needs' && r.raw.back_again ? '<p class="home-quiet">Back again: ' + homeText(r.raw.back_again.why) + (r.raw.back_again.was ? ' (it was put off ' + homeText(r.raw.back_again.was) + ')' : '') + '.</p>' : '';
-  return '<div class="det-meta">' + homeText([r.project, r.who, r.at ? detShortAgo(r.at, Date.now()) : ''].filter(Boolean).join(' · ')) + '</div>' + back +
+  return '<div class="det-meta">' + homeText([r.project, detWho(r.who), r.at ? detShortAgo(r.at, Date.now()) : ''].filter(Boolean).join(' · ')) + '</div>' + back +
     '<div class="det-text">' + homeText(body) + '</div><div class="det-acts">' + detActsHtml(r, st) + '</div>' + detLaterHtml(r, st) + give + ans +
     (st.said ? '<div class="home-result ' + (st.said.ok ? 'ok' : 'bad') + '" role="' + (st.said.ok ? 'status' : 'alert') + '">' + homeText(st.said.text) + ((st.said.undo || st.said.later) ? ' <button type="button" class="home-act" data-det-undo>Undo</button>' : '') + '</div>' : '') +
     '<div id="det-merge">' + (typeof mergeHtmlFor === 'function' ? mergeHtmlFor('det-merge') : '') + '</div>';
@@ -215,7 +229,8 @@ function detGroupHtml(g, rows, st, now, whole, ctx) {
     return '<section class="dg" data-group="mail"><h3 class="dg-h"><button type="button" class="dg-name" data-det-group="mail">Mail</button><span class="dg-n">' + total + '</span></h3><ul class="dr-list" role="listbox" aria-label="Mail">' + body + '</ul></section>';
   }
   // the overview of Running lists what runs (the finished ones are in the group alone), so its number and its "more" agree
-  var pool = !whole && g[0] === 'running' && runs ? rows.filter(function(r) { return r.running; }) : rows;
+  // the overview of Running lists what runs and has a name (the finished and the unnamed are in the group alone); its number stays the real one
+  var pool = !whole && g[0] === 'running' ? rows.filter(function(r) { return (runs ? r.running : true) && !r.generic; }) : rows;
   var shown = (whole ? rows.slice(st.page * st.size, (st.page + 1) * st.size) : pool.slice(0, 3)).concat(folded), prev = '';
   body = shown.map(function(r) {
     var sub = '';
@@ -223,7 +238,8 @@ function detGroupHtml(g, rows, st, now, whole, ctx) {
     else if (whole && g[0] === 'running' && prev !== (r.running ? 'on' : 'done')) { prev = r.running ? 'on' : 'done'; if (prev === 'done') sub = '<li class="dg-sub" role="presentation">Finished</li>'; }
     return sub + detRowHtml(r, st, now);
   }).join('');
-  var more = whole ? '' : pool.length > 3 ? '<button type="button" class="dg-more" data-det-group="' + g[0] + '">' + (pool.length - 3) + ' more</button>' : '';
+  var rest = g[0] === 'running' && !whole ? Math.max(0, (runs || total) - Math.min(3, pool.length)) : Math.max(0, pool.length - 3);
+  var more = whole ? '' : rest > 0 ? '<button type="button" class="dg-more" data-det-group="' + g[0] + '">' + rest + ' more</button>' : '';
   var left = Math.max(0, rows.length - (st.page + 1) * st.size);   // what is still to come after this page
   var pager = whole && (st.page > 0 || left) ? '<div class="dg-pager">' + (st.page > 0 ? '<button type="button" class="dg-more" data-det-page="-1">newer</button>' : '') + (left ? '<button type="button" class="dg-more" data-det-page="1">' + left + ' more</button>' : '') + '</div>' : '';
   var head = whole ? '<h3 class="dg-h"><button type="button" class="dg-back" data-det-back aria-label="Back to all groups">←</button><span class="dg-name">' + homeText(name) + '</span>' + oldNote + (count ? '<span class="dg-n">' + count + '</span>' : '') + '</h3>'
