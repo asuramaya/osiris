@@ -144,6 +144,7 @@ function talkPaint(keepFromBottom) {
 function talkPaintFrame() {
   var now = Date.now(), list = talkEl('talk-list'); if (!list) return;
   var at = { job: TALK.job, sub: TALK.sub && TALK.sub.id, project: CREW.who ? null : TALK.project }, here = [at.job, at.sub, at.project].join('/');
+  LIST.hold = list.matches(':hover') || list.contains(document.activeElement);
   var html = crewTreeHtml(talkSessions(), typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable, CREW, at);
   if (TALK.listed !== html) {
     var open = new Set(Array.from(list.querySelectorAll('details[open]')).map(function(e) { return e.dataset.key; })), top = list.scrollTop;

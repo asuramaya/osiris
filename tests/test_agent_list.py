@@ -64,3 +64,23 @@ process.stdout.write(JSON.stringify({hide,onlyStopped,find,workers,act,pa,pp,mv,
     assert out["pa"] == ["b", "c", "a"]  # the pinned agent first, then the rest by activity
     assert out["pp"] == ["q", "p"] and out["mv"] == ["x", "z", "y"] and out["tg"] == []
     assert out["chip"] and out["plus"]
+
+
+def test_rows_hold_still_while_the_pointer_is_in_the_list_and_settle_after() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not available")
+    script = """
+const L=require('./agentlist.js'); const id=(x)=>x;
+const first=L.listStable(['a','b','c'],'k',id);
+L.LIST.hold=true;
+const held=L.listStable(['c','a','b','d'],'k',id);   // activity reordered them, and d is new
+L.LIST.hold=false;
+const settled=L.listStable(['c','a','b','d'],'k',id);
+process.stdout.write(JSON.stringify({first,held,settled}));
+"""
+    out = json.loads(subprocess.run([node, "-e", script], cwd=_STATIC, capture_output=True,
+                                    text=True, timeout=30, check=True).stdout)
+    assert out["first"] == ["a", "b", "c"]
+    assert out["held"] == ["a", "b", "c", "d"]  # the old order kept, the new one last
+    assert out["settled"] == ["c", "a", "b", "d"]  # the real order once nothing is held
