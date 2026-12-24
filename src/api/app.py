@@ -2520,8 +2520,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return await request.app.state.warm.get(  # type: ignore[no-any-return]
                 "needs", lambda: read_needs(p))
 
-        return await request.app.state.warm.get(  # type: ignore[no-any-return]
-            "global", lambda: read_global(p, needs=needs))
+        got = await request.app.state.warm.get("global", lambda: read_global(p, needs=needs))
+        # which build is running now, from memory: an open tab older than this offers to reload
+        return {**got, "build": request.app.state.build}
 
     @app.post("/home/visit")
     async def home_visit_route(body: VisitBody) -> dict[str, bool]:
@@ -3405,9 +3406,26 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                         media_type="text/html")
 
     # every GET is private to this machine's console unless read_guard.OPEN_ROUTES says otherwise
+    from src.api.body_limit import BodyLimit
     from src.api.read_guard import ReadGuard
 
+    app.add_middleware(BodyLimit)       # added first, so the guard below answers before it reads
     app.add_middleware(ReadGuard)
+
+    from src.api.build import compute_build, render_index
+
+    app.state.build = compute_build(_UI_DIR)        # from memory: worked out once, at start
+
+    @app.get("/ui/", include_in_schema=False)
+    @app.get("/ui/index.html", include_in_schema=False)
+    async def console_page() -> Response:
+        """The console's page with its build in it, so an open tab can tell it is older than the
+        server (src/api/build.py). Never from a cache."""
+        html = render_index(_UI_DIR, app.state.build)
+        if html is None:
+            return Response("The console's page is not here.", status_code=404)
+        return Response(html, media_type="text/html; charset=utf-8", headers={
+            "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
     if _UI_DIR.is_dir():
         app.mount("/ui", _RevalidatingStaticFiles(directory=str(_UI_DIR), html=True), name="ui")

@@ -3089,6 +3089,8 @@ p.chin-sub { padding-left: 0; }
 .crew-phead .crew-name { margin-top: 0; padding-left: 4px; }
 .crew-caret { display: grid; place-items: center start; width: 18px; height: auto; min-height: 28px; padding: 0; line-height: 1; }
 .crew-agent[data-state="finished"] { opacity: .6; }
+.hi-quote { margin: 4px 0 8px; padding: 6px 10px; border-left: 3px solid var(--border2); background: var(--panel2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.hi-closed { color: var(--muted); text-transform: uppercase; font-size: 11px; letter-spacing: .5px; }
 
 /* The model in the agent's header: a quiet button with a small menu (modelpick.js) */
 .model-pick { position: relative; display: inline-block; }
@@ -3207,3 +3209,4 @@ button.dg-name:hover { color: var(--text-strong); }
 .crew-skel span { display: block; height: 14px; border-radius: 6px; background: var(--panel2); }
 .crew-skel span:nth-child(odd) { width: 70%; }
 .crew-skel span:nth-child(even) { width: 85%; margin-left: 14px; }
+.home-act[aria-pressed="true"] { border-color: var(--border-focus); background: var(--chip); }
