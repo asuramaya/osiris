@@ -305,10 +305,11 @@ function chinCloseSheet() {
   if (CHIN.opener && CHIN.opener.focus) CHIN.opener.focus({ preventScroll: true });
 }
 // A short message from the page, said above the bar for a few seconds and read out politely.
-function chinSay(text) {
+// `ms` is how long it stays (9 s for a thing the person did; a quiet count passes 3000).
+function chinSay(text, ms) {
   var el = chinEl('chin-say'); if (!el) return;
   clearTimeout(CHIN.sayTimer); el.textContent = text || ''; el.classList.toggle('on', !!text);
-  if (text) CHIN.sayTimer = setTimeout(function() { el.textContent = ''; el.classList.remove('on'); }, CHIN_SAY_MS);
+  if (text) CHIN.sayTimer = setTimeout(function() { el.textContent = ''; el.classList.remove('on'); }, ms || CHIN_SAY_MS);
 }
 async function chinSave(prefs) {
   CHIN.prefs = chinPrefs(prefs); CHIN.saveWords = ''; chinPaint();
@@ -374,4 +375,4 @@ if (typeof document !== 'undefined') {
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', chinStart); else chinStart();
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { CHIN_ITEMS, chinPrefs, chinAge, chinIn, chinFacts, chinForms, chinProblems, chinFit, chinModel, chinBarHtml, chinSheetHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { chinSay, CHIN, CHIN_ITEMS, chinPrefs, chinAge, chinIn, chinFacts, chinForms, chinProblems, chinFit, chinModel, chinBarHtml, chinSheetHtml };

@@ -308,10 +308,13 @@ function detProjectQuery(sc) { return sc.kind === 'project' ? 'project=' + encod
 async function detLoad() {
   var turn = ++DET.turn, sc = DET.scope; if (!sc) return;
   var q = detProjectQuery(sc), failed = null, paths = [];
+  // counted from nought each time (a reading that was overtaken never reports back), and only until
+  // everything was read once: a quiet refresh says nothing
+  var first = !DET.whole; DET.pending = 0;
   var one = function(path, put) {
-    paths.push(path); DET.pending = (DET.pending || 0) + 1;
+    paths.push(path); if (first) DET.pending++;
     return detGet(path).then(function(got) { if (turn === DET.turn) { put(got); DET.loaded = true; } },
-      function(e) { if (turn === DET.turn) failed = failed || e; }).then(function() { if (turn === DET.turn) { DET.pending--; detPaint(); } });
+      function(e) { if (turn === DET.turn) failed = failed || e; }).then(function() { if (turn === DET.turn) { if (first) DET.pending--; detPaint(); } });
   };
   DET.data = DET.data || {};
   await Promise.all([
@@ -329,7 +332,7 @@ async function detLoad() {
     clearTimeout(DET.retryTimer); DET.retryTimer = setTimeout(function() { if (DET.scope) detLoad(); }, wait * 1000);
     detPaint(); return;
   }
-  DET.error = ''; DET.tries = 0; clearTimeout(DET.retryTimer);
+  DET.error = ''; DET.tries = 0; DET.whole = true; clearTimeout(DET.retryTimer);
   DET.data.lineage = await detLineage(sc);
   if (turn !== DET.turn) return;
   if (DET.want) { var w = DET.want; DET.want = null; if (w.f) DET.filter = detGroupOf(w.f); else if (w.i) DET.filter = detGroupOfKey(w.i); if (w.i) { DET.sel = w.i; detPaint(); detOpenRow(w.i); return; } }
@@ -449,7 +452,7 @@ function detPageSize(host) {
 // an agent on what needs you if there is any, else its work.
 function detScope(kind, id, name) {
   DET.scope = { kind: kind, id: id, name: name || id };
-  Object.assign(DET, { data: {}, pending: 0, old: false, file: null, page: 0, sel: null, ticked: new Set(), said: null, answering: null, giving: null, laterFor: null, showOff: false, error: '', loaded: false, filed: false, filter: '' });
+  Object.assign(DET, { data: {}, pending: 0, whole: false, old: false, file: null, page: 0, sel: null, ticked: new Set(), said: null, answering: null, giving: null, laterFor: null, showOff: false, error: '', loaded: false, filed: false, filter: '' });
   detPaint(true); detLoad();
 }
 function detClick(e) {
@@ -572,4 +575,4 @@ if (typeof document !== 'undefined') {
   });
   setInterval(function() { if (!document.hidden && DET.scope && detHost()) detLoad(); }, 8000);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { openMail, openNeeds, detRowsFor, detCounts, detHtml, detRank, DET, DET_FILTERS, DET_GROUPS, detGroupOf, detGroupOfKey, detCurrent, detFileHtml, detShortAgo };
+if (typeof module !== 'undefined' && module.exports) module.exports = { openMail, openNeeds, detLoad, detRowsFor, detCounts, detHtml, detRank, DET, DET_FILTERS, DET_GROUPS, detGroupOf, detGroupOfKey, detCurrent, detFileHtml, detShortAgo };

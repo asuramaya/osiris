@@ -18,6 +18,7 @@ import json as _json
 import logging
 import os
 import re
+import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -136,6 +137,25 @@ async def compute_stats(pool: asyncpg.Pool, redis: Any, case_id: uuid.UUID) -> d
 
 
 def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
+    async def _prime(app: FastAPI) -> None:
+        import httpx
+
+        try:
+            await asyncio.sleep(0.5)    # the server is answering first
+            transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 1))
+            async with httpx.AsyncClient(
+                    transport=transport, base_url="http://127.0.0.1:8011", timeout=90,
+                    headers={"origin": "http://127.0.0.1:8011"}) as c:
+                for path in ("/global", "/home", "/agents/status", "/agents/roles",
+                             "/console/list"):
+                    started = time.monotonic()
+                    await c.get(path)
+                    _log.info("primed %s in %.2f s", path, time.monotonic() - started)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - priming is a courtesy, never a reason not to serve
+            _log.exception("priming the first reads failed")
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings = get_settings()
@@ -184,9 +204,18 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         from src.shutdown_signal import chain_shutdown_signal
 
         restore_signals = chain_shutdown_signal(app.state.shutting_down.set)
+        # The first page after a start asks for the bar, Home, the sessions' status and the roles:
+        # each cost seconds cold (python imports, a cold database cache, nine other reads at once).
+        # They are asked once here, in turn, by the console itself, so the first browser finds them
+        # kept.
+        prime = asyncio.create_task(_prime(app)) if own else None
         try:
             yield
         finally:
+            if prime is not None:
+                prime.cancel()
+                with suppress(asyncio.CancelledError):
+                    await prime
             restore_signals()
             app.state.shutting_down.set()
             graph_refresher.cancel()
@@ -2668,6 +2697,28 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                                 + (f"&helper={quote(helper, safe='')}" if helper else ""))
         return JSONResponse({"ok": True, **out}, headers={"X-Content-Type-Options": "nosniff",
                                                           "Cache-Control": "private, no-store"})
+
+    @app.get("/sessions/{job}/image", response_model=None)
+    async def session_image_route(
+        job: str, request: Request, ref: str, helper: str | None = None,
+    ) -> Any:
+        """One picture a conversation carries inside itself, by the `ref` its item names. Only
+        a picture block of that line; read only, this console only."""
+        from src.orchestrator import conversation
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        found = await _conversation_of(job, helper)
+        if isinstance(found, JSONResponse):
+            return found
+        got = await asyncio.to_thread(conversation.read_image_ref, found[1], ref)
+        if got is None:
+            return JSONResponse({"ok": False, "detail": "That is not a picture in this "
+                                 "conversation."}, status_code=404,
+                                headers={"X-Content-Type-Options": "nosniff"})
+        return Response(got[0], media_type=got[1], headers={
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+            "Cross-Origin-Resource-Policy": "same-origin", "Content-Disposition": "inline"})
 
     @app.get("/sessions/{job}/shells/{shell}", response_model=None)
     async def session_shell_route(
