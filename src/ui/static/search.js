@@ -195,4 +195,9 @@ function searchGraphHit(h) {
   if (/^[a-z]+:[0-9a-f]{8,}$/i.test(label)) label = searchFirstLine(h.snippet) || label;
   return { label: label, kind: searchKind(h.type), when: searchDate(h.when || (h.testimony && h.testimony.when) || h.at) };
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { searchPages, searchGraphHit, searchKind, searchDate, searchWords, searchHas, searchName, searchSnippet, searchMailInScope, searchInstant, searchEverything, searchAgents, searchSettings, SEARCH };
+// a commit that was moved to another branch is in the graph twice, word for word: one row is enough
+function searchOnce() {
+  var seen = {};
+  return function(row) { var k = row.hint + '|' + row.label; if (seen[k]) return false; seen[k] = true; return true; };
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { searchOnce, searchPages, searchGraphHit, searchKind, searchDate, searchWords, searchHas, searchName, searchSnippet, searchMailInScope, searchInstant, searchEverything, searchAgents, searchSettings, SEARCH };
