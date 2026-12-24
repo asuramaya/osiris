@@ -3461,8 +3461,8 @@ export async function initSpace(container) {
   // own watermark: the snapshot may come from the server's cache, so "now" would silently skip
   // whatever changed between it and this connection.
   try {
-    window.liveStream((last) => "/graph/stream/deltas"
-      + (last || watermark != null ? `?since=${encodeURIComponent(last || watermark)}` : ""), {
+    window.liveStream((last) => "/graph/stream/deltas?v=2"
+      + (last || watermark != null ? `&since=${encodeURIComponent(last || watermark)}` : ""), {
       message: (ev) => {
       const change = changedIdsOf(ev.data);
       if (!change) return;

@@ -2362,6 +2362,7 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
 .home-ago { flex: 0 0 104px; text-align: right; white-space: nowrap; }
 .home-act { flex: none; font: inherit; font-size: 13px; color: var(--blue); background: none; border: 1px solid var(--border2); border-radius: 6px; padding: 3px 10px; cursor: pointer; text-decoration: none; }
 .home-act:hover, .home-act:focus-visible { border-color: var(--border-focus); background: var(--chip); }
+.home-act[data-det-toggle]:not([aria-pressed="true"]):not(:hover):not(:focus-visible) { border-color: var(--border2); background: none; }
 button.home-act:disabled { opacity: .55; cursor: default; }
 .home-extra { flex-basis: 100%; margin-top: -8px; }
 @media (min-width: 721px) { .home-need .home-extra { padding-left: 74px; box-sizing: border-box; } }
@@ -3184,3 +3185,4 @@ button.dg-name:hover { color: var(--text-strong); }
 .model-confirm p { margin: 0 0 6px; }
 .model-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .chin-old { align-self: center; margin-right: 6px; padding: 0 6px; border: 1px solid var(--amber); border-radius: 8px; color: var(--amber); font-size: 11px; text-transform: uppercase; letter-spacing: .4px; }
+.home-act[aria-pressed="true"] { border-color: var(--border-focus); background: var(--chip); }
