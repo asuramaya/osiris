@@ -328,7 +328,13 @@ def tool_summary(name: str, args: Any) -> tuple[str, str]:
     if shown is None:
         shown = re.sub(r"[_\s]+", " ", name.split("__")[-1]).strip().capitalize() or "Tool"
     if name == "Bash":
-        return shown, _short(args.get("description") or command_line(args.get("command")), 80)
+        # the command's own description, else the one shared wording of what a command is for
+        # (home._step_of, the same the Running rows use), else its first words
+        from src.orchestrator.home import _step_of
+
+        command = str(args.get("command") or "")
+        said = args.get("description") or _step_of(command) or command_line(command)
+        return shown, _short(said, 80)
     for key in ("file_path", "path", "notebook_path"):
         if args.get(key):
             return shown, _short(args[key])
@@ -367,6 +373,14 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
     if not isinstance(obj, dict) or (obj.get("isSidechain") and not helper):
         return [], {}
     kind = obj.get("type")
+    if kind == "system" and obj.get("subtype") == "compact_boundary":
+        # the agent's memory was condensed here: its own line, with what it held before and after
+        raw_meta = obj.get("compactMetadata")
+        meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+        by = "you" if meta.get("trigger") == "manual" else "itself"
+        return [{"id": f"{offset}.0", "at": obj.get("timestamp"), "who": "condense", "text": "",
+                 "tool": None, "condensed": {"before": meta.get("preTokens"),
+                                             "after": meta.get("postTokens"), "by": by}}], {}
     if kind not in ("user", "assistant"):
         return [], {}
     msg = obj.get("message")

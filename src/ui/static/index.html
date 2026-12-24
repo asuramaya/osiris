@@ -117,11 +117,12 @@
     </div>
     <div class="bar-center">
       <div class="global-search-container" id="search-container">
-        <button class="search-compact-btn" id="search-compact-btn" onclick="expandSearchInput()" title="Search the graph and commands (Ctrl+K)">🔍</button>
+        <button class="search-compact-btn" id="search-compact-btn" onclick="expandSearchInput()" title="Search agents, work, mail, settings, commands (Ctrl+K)" aria-label="Search">🔍</button>
         <div class="global-search-box" id="global-search-box">
           <svg class="search-icon" width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M11.742 10.344a6.5 6.5 0 1 0-1.397 1.398h-.001c.03.04.062.078.098.115l3.85 3.85a1 1 0 0 0 1.415-1.414l-3.85-3.85a1.007 1.007 0 0 0-.115-.1zM12 6.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0z"/></svg>
-          <input id="search" placeholder="Search the graph and commands (Ctrl+K)" oninput="handleOmniSearchInput(this.value)" onfocus="openOmniSearch(this.value)" onkeydown="omniKey(event)" autocomplete="off" />
-          <button class="search-clear-btn" id="search-clear-btn" onclick="clearOmniSearch(event)" style="display:none">×</button>
+           <input id="search" placeholder="Search agents, work, mail, settings, commands (Ctrl+K)" aria-label="Search" oninput="handleOmniSearchInput(this.value)" onfocus="openOmniSearch(this.value)" onkeydown="omniKey(event)" autocomplete="off" />
+          <button class="search-clear-btn" id="search-clear-btn" onclick="clearOmniSearch(event)" style="display:none" aria-label="Clear the search">×</button>
+          <button type="button" class="search-close" onclick="closeSearchPhone()" aria-label="Close the search">Close</button>
         </div>
         <div class="omni-dropdown" id="omni-dropdown" style="display:none" onclick="event.stopPropagation()">
           <div class="omni-list" id="omni-list"></div>
@@ -202,6 +203,7 @@
 <script src="/ui/backups.js"></script>
 <script src="/ui/mail.js"></script>
 <script src="/ui/homeitems.js"></script>
+<script src="/ui/search.js"></script>
 <script src="/ui/settings.js"></script>
 <script src="/ui/home.js"></script>
 <script src="/ui/stale.js"></script>
