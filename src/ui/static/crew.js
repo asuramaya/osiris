@@ -34,7 +34,7 @@ function crewStatusHtml(line, name, now) {
   if (line.mail != null) parts.push('<button type="button" class="crew-link" data-crew="mail" title="Open Messages">' + line.mail + ' unread</button>');
   if (line.team) parts.push('<span title="Agents of its team that are running">Team ' + line.team[0] + ' of ' + line.team[1] + '</span>');
   if (line.model) parts.push('<span>' + homeText(crewModel(line.model)) + '</span>');
-  var old = line.at && now / 1000 - line.at > 900 ? '<span class="talk-when">as of ' + homeAgo(new Date(line.at * 1000).toISOString(), now) + ' ago</span>' : '';
+  var old = line.at && now / 1000 - line.at > 900 ? '<span class="talk-when">as of ' + homeAgo(new Date(line.at * 1000).toISOString(), now) + '</span>' : '';
   return '<div class="crew-status">' + parts.join('') + old + '</div>';
 }
 // Stop, restart and remove: a press asks first, in the page, and says what will be lost.
@@ -131,7 +131,7 @@ const CREW_PILES = ['yours', 'working', 'waiting', 'finished', 'old'];
 function crewItemHtml(it, ui, now) {
   var id = homeText(it.id), busy = ui.busy[it.id], can = it.can || [], off = busy ? ' disabled' : '', said = ui.said[it.id];
   var act = function(what, words, tip) { return can.indexOf(what) < 0 ? '' : '<button type="button" class="home-act" data-crew="act" data-act="' + what + '" data-id="' + id + '" title="' + tip + '"' + off + '>' + words + '</button>'; };
-  return '<li class="crew-item"><div class="crew-title">' + homeText(it.title) + '</div><div class="talk-when">' + (ui.who ? homeText(it.project) + ' · ' : '') + homeText(it.why || '') + (it.touched ? ' Last touched ' + homeAgo(it.touched, now) + ' ago.' : '') + '</div>' +
+  return '<li class="crew-item"><div class="crew-title">' + homeText(it.title) + '</div><div class="talk-when">' + (ui.who ? homeText(it.project) + ' · ' : '') + homeText(it.why || '') + (it.touched ? ' Last touched ' + homeAgo(it.touched, now) + '.' : '') + '</div>' +
     (can.indexOf('answer') >= 0 ? '<details class="crew-answer" data-key="w:' + id + '"><summary>Answer</summary><form class="crew-form" data-id="' + id + '"><label for="crew-a-' + id + '">Your answer</label><textarea id="crew-a-' + id + '" class="home-text" rows="2" data-crew-draft="' + id + '"' + (busy ? ' readonly' : '') + '>' + homeText(ui.drafts[it.id] || '') + '</textarea><div class="home-formrow"><button type="submit" class="home-act"' + off + '>Send answer</button></div></form></details>' : '') +
     '<div class="home-formrow">' + act('close', 'Close', 'Mark this as done') + act('keep', 'Keep open', 'It still matters: count it as touched today') + '</div>' +
     (said ? '<div class="home-result bad" role="alert">' + homeText(said) + '</div>' : '') + '</li>';
