@@ -1800,7 +1800,7 @@ function runOmniSearch(q) {
     const graphHits = hits.filter(h => h && h.id).map(h => { const g = searchGraphHit(h); return {
       label: g.label, hint: g.kind + (g.when ? ' \u00b7 ' + g.when : ''), cat: 'Everything',
       run: () => { switchSurface('browse'); focus(h.id); },
-    }; });
+    }; }).filter(searchOnce());
     let agentHits = [];
     if (space && space.idToNode) {
       agentHits = space.idToNode

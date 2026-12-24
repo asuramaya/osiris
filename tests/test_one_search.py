@@ -130,6 +130,8 @@ def test_a_hit_shows_its_title_and_never_the_search_markup() -> None:
             {"type": "Commit", "canonical": "commit:7cd078d16a85", "label": "commit:7cd078d16a85",
              "label_source": "canonical", "snippet": "The <b>weekly</b> run"}]
     code = (f"const m = require({json.dumps(str(js))});"
-            f"console.log(JSON.stringify({json.dumps(hits)}.map(h => m.searchGraphHit(h).label)))")
+            f"const rows = {json.dumps(hits + hits[1:])}.map(h => {{"
+            "const g = m.searchGraphHit(h); return {label: g.label, hint: g.kind}; });"
+            "console.log(JSON.stringify(rows.filter(m.searchOnce()).map(r => r.label)))")
     got = subprocess.run([node, "-e", code], capture_output=True, text=True, timeout=20, check=True)
     assert json.loads(got.stdout) == ["Keep all history", "The weekly run"]
