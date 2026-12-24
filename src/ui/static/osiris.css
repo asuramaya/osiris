@@ -3042,3 +3042,42 @@ p.chin-sub { padding-left: 0; }
 .model-row .crew-opt[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
 .model-confirm p { margin: 0 0 6px; }
 .model-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* Details as one calm column of groups: same tokens as the agent list and the chat. */
+.det { display: block; flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 12px; }
+.det-hostbox { overflow: hidden; }
+#det-host { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.dg { padding: 6px 0 2px; }
+.dg-h { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 4px 12px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.dg-name { flex: 1; text-align: left; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; background: none; border: 0; padding: 0; }
+button.dg-name { cursor: pointer; }
+button.dg-name:hover { color: var(--text-strong); }
+.dg-n { flex: none; font-variant-numeric: tabular-nums; }
+.dg-back { flex: none; font: inherit; font-size: 14px; color: var(--muted); background: none; border: 0; padding: 0 6px 0 0; cursor: pointer; }
+.dg-back:hover { color: var(--text-strong); }
+.dg-more { font: inherit; font-size: 12.5px; color: var(--muted); background: none; border: 0; padding: 4px 12px 4px 38px; cursor: pointer; text-align: left; }
+.dg-more:hover { color: var(--text-strong); }
+.dg-pager { display: flex; gap: 4px; }
+.dg-sub { padding: 8px 12px 2px 38px; font-size: 11.5px; color: var(--muted); list-style: none; }
+.dr-list { list-style: none; margin: 0; padding: 0; }
+.dr { position: relative; list-style: none; }
+.dr-open { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; font: inherit; font-size: 13px; color: var(--text); background: none; border: 0; padding: 6px 12px; cursor: pointer; min-height: 30px; box-sizing: border-box; }
+.dr:hover > .dr-open, .dr.on > .dr-open { background: var(--panel2); }
+.dr-open:focus-visible, .dr-tick:focus-visible, .dg-name:focus-visible, .dg-more:focus-visible, .dg-back:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.dr-mark { flex: none; width: 16px; text-align: center; color: var(--muted); }
+.dr-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-strong); }
+.dr-back { color: var(--amber); font-size: 11.5px; margin-left: 6px; }
+.dr-who, .dr-ago { flex: none; color: var(--muted); font-size: 12px; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dr-ago { flex: none; width: 30px; text-align: right; }
+.dr-tick { position: absolute; left: 12px; top: 7px; width: 16px; height: 16px; margin: 0; opacity: 0; }
+.dr:hover > .dr-tick, .dr.on > .dr-tick, .dr-tick:focus, .dr-tick:checked { opacity: 1; background: var(--bg); }
+.dr:hover > .dr-open > .dr-mark, .dr-tick:focus + .dr-in, .dr.ticked > .dr-open > .dr-mark { visibility: hidden; }
+.dr-in { padding: 4px 12px 10px 38px; overflow-wrap: anywhere; }
+.dr-in .det-text { max-height: 40vh; }
+.det-later { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; font-size: 13px; color: var(--muted); }
+.det-later input { font: inherit; font-size: 13px; }
+.home-act[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+.det-mailhost { padding: 0 12px; }
+.dg-off { padding-bottom: 8px; }
+.dg-off .dr-open { cursor: default; }
+@media (max-width: 720px) { .dr-who { display: none; } .dr.ticked > .dr-tick { opacity: 1; } }
+.det > .home-quiet { padding: 4px 12px; margin: 0; }

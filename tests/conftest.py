@@ -26,6 +26,8 @@ from src.db.redis import create_redis
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
+from tests.host_containers import start_postgres, start_redis
+
 # rooms/cases/objects/assertions are DELIBERATELY ABSENT: the `actions` fixture below
 # resets everything in THIS tuple first, then handles those four separately (scoped
 # deletes for objects/assertions, plain DELETEs for cases/rooms), sparing the
@@ -479,8 +481,7 @@ def pytest_configure(config: pytest.Config) -> None:
                      daemon=True).start()
     _install_tool_contract_ceiling_merge_driver()
     _install_product_voice_baseline_merge_driver()
-    pg = PostgresContainer("postgres:16", username="test", password="test", dbname="test")
-    pg.start()
+    pg = start_postgres()  # on the host's network: see tests/host_containers.py
     _CONTAINER["pg"] = pg
     _install_live_db_guard(pg.get_container_host_ip(), str(pg.get_exposed_port(5432)))
     # SAME PATTERN AS pg: one container, not one per xdist worker; redis_url used to
@@ -492,9 +493,7 @@ def pytest_configure(config: pytest.Config) -> None:
     # any plausible `-n auto` worker count on this box, the same headroom reasoning
     # pg_dsn's per-worker CREATE DATABASE never had to make (postgres has no such
     # fixed ceiling).
-    redis = RedisContainer("redis:7")
-    redis.with_command("redis-server --databases 64")
-    redis.start()
+    redis = start_redis(databases=64)
     _CONTAINER["redis"] = redis
 
 

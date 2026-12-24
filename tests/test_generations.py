@@ -165,7 +165,8 @@ async def test_running_sessions_get_their_number_by_job_folder(actions: Actions)
             "VALUES ($1,$2,$3,$4,$4,$5)", f"{job}{agent}", agent,
             f"/h/.claude/jobs/{job}", at, "/h")
     got = await for_jobs(actions.pool, ["jobone", "jobtwo", "jobthree"])
-    assert got == {"jobone": {"number": 11, "rests_on_offset": True, "seat": "seat:g9"}}
+    assert got == {"jobone": {"number": 11, "rests_on_offset": True, "seat": "seat:g9",
+                               "agent": "agent:s1"}}
     assert await for_jobs(actions.pool, []) == {}
 
 
