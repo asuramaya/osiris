@@ -129,7 +129,7 @@ const DET_WIDTH_KEY = 'osiris.details.width', DET_OPEN_KEY = 'osiris.details.ope
 function detLayout(status) {
   var main = document.querySelector('.talk-main'); if (!main) return;
   var wide = !!TALK.project;
-  DET.shown = wide || (DET.userOpen == null ? (function() { try { return sessionStorage.getItem(DET_OPEN_KEY) !== 'no'; } catch (e) { return true; } })() : DET.userOpen);
+  DET.shown = wide || (DET.userOpen == null ? (function() { if (window.matchMedia && matchMedia('(max-width: 720px)').matches) return false; /* a phone opens on the chat */ try { return sessionStorage.getItem(DET_OPEN_KEY) !== 'no'; } catch (e) { return true; } })() : DET.userOpen);
   main.classList.toggle('det-wide', wide); main.classList.toggle('det-shut', !DET.shown);
   var w = DET.width || (function() { try { return Number(sessionStorage.getItem(DET_WIDTH_KEY)) || 420; } catch (e) { return 420; } })();
   var avail = main.clientWidth || 1200, over = !wide && DET.shown && avail - w < DET_CHAT_MIN;
