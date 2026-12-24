@@ -75,6 +75,9 @@ async def test_the_page_counts_piles_projects_and_pages(actions: Actions) -> Non
     assert keys[done]["pile"] == "old"
     only = await work.read_work(actions.pool, project="p2", pile="waiting", limit=1)
     assert [i["project"] for i in only["items"]] == ["p2"] and only["older"] is None
+    yours = await work.read_work(actions.pool, who="you")
+    assert [i["id"] for i in yours["items"]] == [mine]
+    assert sum(p["count"] for p in yours["piles"]) == 1
     two = await work.read_work(actions.pool, limit=1)
     assert len(two["items"]) == 1 and two["older"] == "1"
     assert (await work.read_work(actions.pool, limit=1, before=two["older"]))["items"] != two[

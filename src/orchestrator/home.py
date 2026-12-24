@@ -208,7 +208,7 @@ def needs_you(
                           "url": s["url"], "command": s["command"],
                           "id": s["id"], "session": s["id"], "can": s["can"]})
     older = 0
-    for band, label in (("needs_decision", "Decide"), ("needs_hands", "Hands")):
+    for band, label in (("needs_decision", "Decide"), ("needs_hands", "To do")):
         for card in desk.get(band, []):
             # a scheduled job may ask for hands (keys, drives), but its reports are not requests
             sender = str(card["from"])

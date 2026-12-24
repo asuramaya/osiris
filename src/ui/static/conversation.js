@@ -89,7 +89,7 @@ function talkHeadHtml(a, line, now) {
     '<span class="talk-when">' + [TALK_STATE[a.state], a.project && homeText(a.project)].filter(Boolean).join(' · ') + '</span><span class="talk-space"></span>' +
     (a.object ? '<button type="button" class="home-act" data-talk="map">On the map</button>' : '') +
     (/^https:\/\/claude\.ai\//.test(a.url || '') ? '<a class="home-act" href="' + homeText(a.url) + '" target="_blank" rel="noopener">Open in claude.ai</a>' : '') +
-    crewStatusHtml(line, a.project, now);
+    crewStatusHtml(line, a.name, now);
 }
 function talkBoxHtml(a, talk) {
   if (!a || talk.project) return '';
@@ -135,7 +135,7 @@ function talkPaint(keepFromBottom) {
 }
 function talkPaintFrame() {
   var now = Date.now(), list = talkEl('talk-list'); if (!list) return;
-  var at = { job: TALK.job, sub: TALK.sub && TALK.sub.id, project: TALK.project }, here = [at.job, at.sub, at.project].join('/');
+  var at = { job: TALK.job, sub: TALK.sub && TALK.sub.id, project: CREW.who ? null : TALK.project }, here = [at.job, at.sub, at.project].join('/');
   var html = crewTreeHtml(talkSessions(), typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable, CREW, at);
   if (TALK.listed !== html) {
     var open = new Set(Array.from(list.querySelectorAll('details[open]')).map(function(e) { return e.dataset.key; })), top = list.scrollTop;
@@ -205,10 +205,11 @@ async function talkOpen(job, focus, sub) {
   }
 }
 // A project instead of a session: everything open in it, to act on here.
-function talkOpenProject(name) {
+// With `who`, an agent's own open work in every project.
+function talkOpenProject(name, who) {
   talkClose();
-  Object.assign(TALK, { job: null, sub: null, project: name, about: { name: name, project: '' }, items: [], older: null, pending: null, busy: '', said: null, follow: false });
-  CREW.work = null; CREW.undo = null;
+  Object.assign(TALK, { job: null, sub: null, project: name, about: { name: who ? 'Open work of ' + name : name, project: '' }, items: [], older: null, pending: null, busy: '', said: null, follow: false });
+  CREW.work = null; CREW.undo = null; CREW.who = !!who;
   var body = talkEl('talk-body'); if (body) { body.innerHTML = ''; body.scrollTop = 0; }
   talkPicking(false); talkPaintFrame(); talkPaintBox(); talkPaint(); crewWork(name);
 }
@@ -298,7 +299,7 @@ async function renderConversations() {
   if (typeof HOME_DATA !== 'undefined' && !HOME_DATA) { try { await homeLoad(); } catch (e) { /* the list stays empty until the next read */ } }
   if (turn !== PANEL_TURN) return;
   crewTick();
-  if (TALK.project) { talkOpenProject(TALK.project); return; }
+  if (TALK.project) { talkOpenProject(TALK.project, CREW.who); return; }
   if (TALK.job && TALK.sub) { talkOpen(TALK.job, false, TALK.sub); return; }
   var job = TALK.job; if (!job) try { job = sessionStorage.getItem(TALK_KEY); } catch (e) { /* none kept */ }
   // nothing picked yet: open the most recently active session, so the page never opens empty

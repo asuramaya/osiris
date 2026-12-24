@@ -210,10 +210,11 @@ def _can(pile: str, kind: str | None) -> list[str]:
 async def read_work(
     pool: asyncpg.Pool, *, project: str | None = None, pile: str | None = None,
     limit: int = DEFAULT_LIMIT, before: str | None = None, now: datetime | None = None,
+    who: str | None = None,
 ) -> dict[str, Any]:
     """The Work page: pile counts, project counts, one page of items, and `older`. Read only.
     Counts of piles respect the project filter and counts of projects respect the pile filter, so
-    each list shows what picking it would give."""
+    each list shows what picking it would give. `who` keeps one owner's, by the name shown."""
     now = now or datetime.now(UTC)
     names_live = await _live(pool, now)
     rows = [dict(r) for r in await pool.fetch(_ROWS, list(_HOUSEKEEPING))]
@@ -229,6 +230,8 @@ async def read_work(
             "opened": row["created_at"].isoformat(),
             "touched": (row.get("touched") or row["created_at"]).isoformat(),
             "can": _can(which, kind)})
+    if who is not None:
+        items = [i for i in items if i["who"].lower() == who.lower()]
     in_project = [i for i in items if project is None or i["project"] == project]
     in_pile = [i for i in items if pile is None or i["pile"] == pile]
     piles = [{"key": k, "name": n, "count": sum(1 for i in in_project if i["pile"] == k)}

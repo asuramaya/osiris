@@ -4,7 +4,9 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homePost } = require('./home.js');
 }
-const WORK_PILES = { decide: 'To decide', yours: 'Yours', working: 'Working', waiting: 'Waiting', finished: 'Check if done', old: 'Old' };
+// the names the server gives the piles, so the page says the same before the answer arrives and after
+const WORK_PILES = { decide: 'To decide', yours: 'Needs you', working: 'Being worked on', waiting: 'Waiting for someone',
+  finished: 'Check if done', old: 'Old, nobody owns it' };
 const WORK_PILE_HELP = {
   decide: 'Things the system suggests and only you can say yes or no to.',
   yours: 'Waiting for you to decide or do something.',
@@ -29,13 +31,21 @@ function workIso(v) {
 function workWhen(v, now) {
   var iso = workIso(v);
   if (!iso || isNaN(Date.parse(iso))) return '';
-  var ago = homeAgo(iso, now);
-  return '<span title="' + homeText(new Date(iso).toLocaleString()) + '">' + homeText(ago === 'now' ? 'just now' : ago + ' ago') + '</span>';
+  return '<span title="' + homeText(new Date(iso).toLocaleString()) + '">' + homeText(homeAgo(iso, now)) + '</span>';
 }
 // a name without its internal form: "agent:ab12" and git's "123+name" read as a plain name
 function workWho(s) {
   var w = String(s == null ? '' : s).replace(/^\d+\+/, '');
   return /^[a-z_]+:/.test(w) ? w.replace(/^[a-z_]+:/, '') : w;
+}
+const WORK_KIND = { obligation: 'Something owed', task: 'Task', question: 'Question' };
+// A title as a person reads it: an agent or seat id becomes the word, and a bare ruling or thread id is dropped.
+function workPlainTitle(s) {
+  return String(s == null ? '' : s)
+    .replace(/\s*\((?:decision|ruling|thread|msg|mail|message)s?\s+#?[0-9a-f]{6,}\)/gi, '')
+    .replace(/\bagent:[0-9a-z][0-9a-z-]*/gi, 'an agent').replace(/\bseat:[0-9a-f]{6,}/gi, 'a seat')
+    .replace(/\b(decision|ruling|thread|msg|message)\s+#?[0-9a-f]{7,8}\b/gi, 'a $1')
+    .replace(/\s{2,}/g, ' ').trim();
 }
 function workCount(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
 
@@ -140,13 +150,13 @@ function workDecideRowHtml(it, st) {
 function workRowHtml(it, st, now) {
   if (it.kind === 'proposal' || it.kind === 'duplicate') return workDecideRowHtml(it, st);
   var on = st.picked.has(it.id), key = homeText(it.id);
-  var meta = [it.project && homeText(it.project), it.kind && homeText(it.kind), it.who && ('by ' + homeText(workWho(it.who))),
+  var meta = [it.project && homeText(it.project), it.kind && homeText(WORK_KIND[it.kind] || it.kind), it.who && ('by ' + homeText(workWho(it.who))),
     it.opened && ('opened ' + workWhen(it.opened, now)), it.touched && ('last touched ' + workWhen(it.touched, now))].filter(Boolean).join(' · ');
   var canAnswer = Array.isArray(it.can) && it.can.indexOf('answer') >= 0;
   var draft = st.drafts[it.id] || '';
   return '<li class="work-item' + (on ? ' picked' : '') + (st.open === it.id ? ' current' : '') + '" data-id="' + key + '">' +
-    '<input type="checkbox" class="work-tick" data-tick="' + key + '"' + (on ? ' checked' : '') + ' aria-label="Select: ' + homeText(it.title) + '">' +
-    '<div class="work-main"><button type="button" class="work-title" data-open="' + key + '">' + homeText(it.title) + '</button>' +
+    '<input type="checkbox" class="work-tick" data-tick="' + key + '"' + (on ? ' checked' : '') + ' aria-label="Select: ' + homeText(workPlainTitle(it.title)) + '">' +
+    '<div class="work-main"><button type="button" class="work-title" data-open="' + key + '" title="' + homeText(it.title) + '">' + homeText(workPlainTitle(it.title)) + '</button>' +
     (it.why ? '<div class="work-why">' + homeText(it.why) + '</div>' : '') +
     (meta ? '<div class="work-meta">' + meta + '</div>' : '') +
     (canAnswer ? '<details class="work-answer" data-key="a:' + key + '"' + (draft ? ' open' : '') + '><summary>Answer</summary>' +
@@ -179,6 +189,7 @@ function workSaidHtml(st) {
   }
   if (s) {
     out += '<div class="work-said ' + (s.ok ? 'ok' : 'bad') + '" role="' + (s.ok ? 'status' : 'alert') + '"><span>' + homeText(s.text) + '</span>' +
+      (s.go ? ' <button type="button" class="home-act" data-pile="' + homeText(s.go) + '">Go to ' + homeText(workPileName(st.data, s.go)) + '</button>' : '') +
       (s.undo ? ' <button type="button" class="home-act" data-undo' + (st.busy ? ' disabled' : '') + '>Undo</button>' : '') +
       (s.notes && s.notes.length ? '<ul>' + s.notes.map(function(n) { return '<li>' + homeText(n.title ? n.title + ': ' : '') + homeText(n.note) + '</li>'; }).join('') + '</ul>' : '') +
       (s.failed && s.failed.length ? '<ul>' + s.failed.map(function(f) { return '<li>' + homeText(f.title ? f.title + ': ' : '') + homeText(f.why) + '</li>'; }).join('') + '</ul>' : '') +
@@ -199,6 +210,7 @@ function workListHtml(st, now) {
 }
 function workHtml(st, now) {
   return '<div class="work"><h2>Work</h2>' +
+    (st.project ? '<p class="work-filter" role="status">Showing only the project ' + homeText(st.project) + ', so the counts below are for it alone. <button type="button" class="home-act" data-allprojects>Show all projects</button></p>' : '') +
     '<div class="work-top">' + workPilesHtml(st.data, st.pile, st.decideN) + (st.pile === 'decide' ? '' : workProjectHtml(st.data, st.project)) + '</div>' +
     '<p class="work-help home-quiet">' + homeText(WORK_PILE_HELP[st.pile] || '') + '</p>' +
     '<div id="work-bar" class="work-bar">' + workBarHtml(st, now) + '</div>' +
@@ -207,15 +219,28 @@ function workHtml(st, now) {
 }
 
 // ── The count beside Work in the menu: only the pile that is yours, hidden at zero ──
+// Which pile each of these items is in now: one read of everything, newest first.
+async function workWhere(ids) {
+  try {
+    var res = await fetch('/work?limit=500');
+    if (!res.ok) return null;
+    var body = await res.json(), want = new Set(ids), piles = {};
+    (body.items || []).forEach(function(i) { if (want.has(i.id) && i.pile !== WORK.pile) piles[i.pile] = (piles[i.pile] || 0) + 1; });
+    var keys = Object.keys(piles);
+    if (!keys.length) return null;
+    var first = keys[0];
+    return { pile: first, text: ' ' + keys.map(function(k) { return workCount(piles[k], 'item') + ' now ' + (piles[k] === 1 ? 'is' : 'are') + ' under ' + workPileName(body, k); }).join(', ') + ', because opening it again counts as touching it.' };
+  } catch (e) { return null; }
+}
 function workBadge(body) {
   var el = typeof document !== 'undefined' && document.getElementById('work-count');
   if (!el) return;
   var p = body && (body.piles || []).find(function(x) { return x.key === 'yours'; });
   var n = p ? Number(p.count) || 0 : 0;
-  el.hidden = !n; el.textContent = n; el.title = workCount(n, 'item') + ' waiting for you';
+  el.hidden = !n; el.textContent = n; el.title = workCount(n, 'item') + ' in Needs you, across all projects';
 }
 async function workBadgeTick() {
-  if (document.hidden || (ACTIVE_SURFACE === 'work' && WORK.data)) return;
+  if (document.hidden || (ACTIVE_SURFACE === 'work' && WORK.data && !WORK.project)) return;
   try {
     var res = await fetch('/work?pile=yours&limit=1');
     if (res.ok) workBadge(await res.json());
@@ -260,7 +285,7 @@ async function workLoad(more) {
     var got = await workFetch(WORK, more ? WORK.older : null);
     if (turn !== WORK.turn) return;
     var b = got.body;
-    WORK.data = b; workBadge(b); workDecideCount().then(function() { if (typeof document !== 'undefined' && ACTIVE_SURFACE === 'work') workRefreshPiles(); });
+    WORK.data = b; if (!WORK.project) workBadge(b); // a filtered count is not the menu's count; workDecideCount().then(function() { if (typeof document !== 'undefined' && ACTIVE_SURFACE === 'work') workRefreshPiles(); });
     WORK.items = more ? WORK.items.concat(b.items || []) : (b.items || []);
     WORK.older = b.older == null ? null : b.older;
     var ids = new Set(WORK.items.map(function(i) { return i.id; }));
@@ -373,7 +398,8 @@ function workRefreshBar() {
 }
 async function renderWork() {
   showPanel();
-  try { var k = JSON.parse(sessionStorage.getItem(WORK_KEY)); if (k && WORK_PILES[k.pile] && k.pile !== 'decide' && !WORK.data) { WORK.pile = k.pile; WORK.project = k.project || ''; } } catch (e) { /* first visit */ }
+  WORK.project = ''; // a project filter never carries over from an earlier visit
+  try { var k = JSON.parse(sessionStorage.getItem(WORK_KEY)); if (k && WORK_PILES[k.pile] && k.pile !== 'decide' && !WORK.data) { WORK.pile = k.pile; } } catch (e) { /* first visit */ }
   var right = document.getElementById('right');
   if (right && !right.querySelector('.dp')) right.innerHTML = '<div class="insp-empty">Click an item to read it here.</div>';
   workPaint(true);
@@ -397,7 +423,7 @@ function workClick(e) {
   if (rowAct) { WORK.picked = new Set([rowAct.dataset.id]); workAsk(rowAct.dataset.row); return; }
   var copy = e.target.closest && e.target.closest('.work [data-copy]');
   if (copy) { try { navigator.clipboard.writeText(copy.dataset.copy); copy.textContent = 'Copied'; } catch (x) { copy.textContent = 'Select and copy by hand'; } return; }
-  var t = e.target.closest && e.target.closest('.work [data-pile], .work [data-act], .work [data-go], .work [data-cancel], .work [data-undo], .work [data-dismiss], .work [data-older], .work [data-retry], .work [data-open]');
+  var t = e.target.closest && e.target.closest('.work [data-pile], .work [data-act], .work [data-go], .work [data-cancel], .work [data-undo], .work [data-dismiss], .work [data-older], .work [data-retry], .work [data-open], .work [data-allprojects]');
   if (!t) return;
   var d = t.dataset;
   if (d.pile) { WORK.pile = d.pile; WORK.picked.clear(); WORK.confirm = null; WORK.said = null; WORK.items = []; WORK.older = null; WORK.loading = true; workSaveView(); workPaint(true); workLoad(false); }
@@ -414,8 +440,17 @@ function workClick(e) {
   else if (t.hasAttribute('data-undo')) {
     var ids = WORK.said && WORK.said.undo; if (!ids || WORK.busy) return;
     var back = WORK.said.undoAct || 'reopen';
-    workAfter(back, ids).then(function() { if (WORK.said && WORK.said.ok) { WORK.said.text = 'Put back ' + workCount(ids.length, back === 'unno' ? 'note' : 'item') + '.'; WORK.said.undo = null; } workPaint(true); });
+    workAfter(back, ids).then(async function() {
+      if (WORK.said && WORK.said.ok) {
+        WORK.said.text = 'Put back ' + workCount(ids.length, back === 'unno' ? 'note' : 'item') + '.'; WORK.said.undo = null;
+        // A thread that is opened again counts as touched now, so it leaves the pile it was closed from.
+        // Say where it went instead of leaving it to be hunted for.
+        if (back === 'reopen') { var at = await workWhere(ids); if (at) { WORK.said.text += at.text; WORK.said.go = at.pile; } }
+      }
+      workPaint(true);
+    });
   }
+  else if (t.hasAttribute('data-allprojects')) { WORK.project = ''; WORK.picked.clear(); WORK.confirm = null; WORK.loading = true; workSaveView(); workPaint(true); workLoad(false); }
   else if (t.hasAttribute('data-older')) workLoad(true);
   else if (t.hasAttribute('data-retry')) { workPaint(true); workLoad(false); }
   else if (d.open) workOpen(d.open);
@@ -462,4 +497,4 @@ if (typeof document !== 'undefined') {
     if (!document.hidden && ACTIVE_SURFACE === 'work' && !WORK.picked.size && !WORK.confirm && !WORK.busy) workLoad(false);
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { workDecideRows, workHtml, workBarHtml, workSentence, workAllowed, workRun, WORK, workWho };
+if (typeof module !== 'undefined' && module.exports) module.exports = { workDecideRows, workPlainTitle, workWhere, WORK_PILES, workHtml, workBarHtml, workSentence, workAllowed, workRun, WORK, workWho };

@@ -2716,7 +2716,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     @app.get("/work", response_model=None)
     async def work_route(
         request: Request, project: str | None = None, pile: str | None = None, limit: int = 50,
-        before: str | None = None, p: asyncpg.Pool = Depends(get_pool),
+        before: str | None = None, who: str | None = None, p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any] | JSONResponse:
         """Everything still open, sorted into what needs the operator and what can go (see
         orchestrator/work.py). Read only, and private: this console on this machine only."""
@@ -2728,7 +2728,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         if pile is not None and pile not in {k for k, _ in work.PILES}:
             return JSONResponse({"ok": False, "detail": "That is not one of the piles."},
                                 status_code=400)
-        return await work.read_work(p, project=project, pile=pile, limit=limit, before=before)
+        return await work.read_work(p, project=project, pile=pile, limit=limit, before=before,
+                                    who=who)
 
     @app.post("/work/act", response_model=None)
     async def work_act_route(
@@ -3003,6 +3004,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     from src.api.object_links import router as object_links_router
 
     app.include_router(object_links_router)
+    from src.api.find import router as find_router
+
+    app.include_router(find_router)
     if _INBOX_STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(_INBOX_STATIC_DIR)), name="inbox-static")
 

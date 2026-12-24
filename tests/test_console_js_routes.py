@@ -150,7 +150,8 @@ def test_palette_search_includes_saved_compositions_in_both_search_paths() -> No
     assert "OMNI_ITEMS = toolHits.concat(compHits);" in _JS
     # TIP 1b review flaw #7 added a third source (a client-side agent-handle scan) to the
     # debounced graph search's own final assignment.
-    assert "OMNI_ITEMS = toolHits.concat(compHits, graphHits, agentHits).slice(0, 16);" in _JS
+    assert ("OMNI_ITEMS = toolHits.concat(compHits, omniFound(found, ql), graphHits, "
+            "agentHits).slice(0, 30);") in _JS
 
 
 # THE CONSOLE CHROME CLEANUP: the left-nav "Projects" surface, redundant with the header's own

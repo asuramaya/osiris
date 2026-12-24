@@ -7,9 +7,10 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
 }
 const CREW_STATE = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped' };
 const CREW_TICK_MS = 8000, CREW_WORK_MS = 60000, CREW_SHELL_MS = 3000;
-// live: what /agents/status said. counts: open work by project. work: the open project's threads.
+// live: what /agents/status said. counts: open work by project. work: the threads shown,
+// a project's, or with `who` one agent's own.
 // said: what an act answered, by key. undo: the last act, and the thread it can be taken back for.
-const CREW = { live: null, counts: {}, countedAt: 0, work: null, shell: null, said: {}, busy: {}, drafts: {}, undo: null };
+const CREW = { live: null, counts: {}, countedAt: 0, work: null, who: false, shell: null, said: {}, busy: {}, drafts: {}, undo: null };
 
 // ── Words ───────────────────────────────────────────────────────────────────
 function crewModel(id) {
@@ -24,11 +25,11 @@ function crewLine(line) {
   return [line.context != null && '<span class="crew-pct ' + crewLevel(line.context) + '">' + 'context ' + line.context + '%</span>',
     line.owes ? 'owes ' + line.owes : '', line.mail ? line.mail + ' unread' : ''].filter(Boolean).join(' · ');
 }
-function crewStatusHtml(line, project, now) {
+function crewStatusHtml(line, name, now) {
   if (!line) return '';
   var parts = [];
   if (line.context != null) parts.push('<span title="How much of its memory this conversation fills. A full one is summed up and carries on."><meter class="crew-meter" min="0" max="100" value="' + line.context + '" aria-hidden="true"></meter> <span class="crew-pct ' + crewLevel(line.context) + '">' + 'context ' + line.context + '%</span></span>');
-  if (line.owes != null) parts.push('<button type="button" class="crew-link" data-crew="project" data-id="' + homeText(project) + '" title="Open the work of ' + homeText(project) + '">Owes ' + line.owes + '</button>');
+  if (line.owes != null) parts.push('<button type="button" class="crew-link" data-crew="owes" data-id="' + homeText(name) + '" title="Open the work ' + homeText(name) + ' owns, in every project">Owes ' + line.owes + '</button>');
   if (line.mail != null) parts.push('<button type="button" class="crew-link" data-crew="mail" title="Open Messages">' + line.mail + ' unread</button>');
   if (line.team) parts.push('<span title="Agents of its team that are running">Team ' + line.team[0] + ' of ' + line.team[1] + '</span>');
   if (line.model) parts.push('<span>' + homeText(crewModel(line.model)) + '</span>');
@@ -83,7 +84,7 @@ const CREW_PILES = ['yours', 'working', 'waiting', 'finished', 'old'];
 function crewItemHtml(it, ui, now) {
   var id = homeText(it.id), busy = ui.busy[it.id], can = it.can || [], off = busy ? ' disabled' : '', said = ui.said[it.id];
   var act = function(what, words, tip) { return can.indexOf(what) < 0 ? '' : '<button type="button" class="home-act" data-crew="act" data-act="' + what + '" data-id="' + id + '" title="' + tip + '"' + off + '>' + words + '</button>'; };
-  return '<li class="crew-item"><div class="crew-title">' + homeText(it.title) + '</div><div class="talk-when">' + homeText(it.why || '') + (it.touched ? ' Last touched ' + homeAgo(it.touched, now) + ' ago.' : '') + '</div>' +
+  return '<li class="crew-item"><div class="crew-title">' + homeText(it.title) + '</div><div class="talk-when">' + (ui.who ? homeText(it.project) + ' · ' : '') + homeText(it.why || '') + (it.touched ? ' Last touched ' + homeAgo(it.touched, now) + ' ago.' : '') + '</div>' +
     (can.indexOf('answer') >= 0 ? '<details class="crew-answer" data-key="w:' + id + '"><summary>Answer</summary><form class="crew-form" data-id="' + id + '"><label for="crew-a-' + id + '">Your answer</label><textarea id="crew-a-' + id + '" class="home-text" rows="2" data-crew-draft="' + id + '"' + (busy ? ' readonly' : '') + '>' + homeText(ui.drafts[it.id] || '') + '</textarea><div class="home-formrow"><button type="submit" class="home-act"' + off + '>Send answer</button></div></form></details>' : '') +
     '<div class="home-formrow">' + act('close', 'Close', 'Mark this as done') + act('keep', 'Keep open', 'It still matters: count it as touched today') + '</div>' +
     (said ? '<div class="home-result bad" role="alert">' + homeText(said) + '</div>' : '') + '</li>';
@@ -131,7 +132,7 @@ async function crewTick() {
   if (talkOpenNow()) talkPaintFrame();
 }
 async function crewWork(project) {
-  try { var got = await crewGet('/work?limit=200&project=' + encodeURIComponent(project)); if (TALK.project === project) CREW.work = got; }
+  try { var got = await crewGet('/work?limit=200&' + (CREW.who ? 'who=' : 'project=') + encodeURIComponent(project)); if (TALK.project === project) CREW.work = got; }
   catch (e) { if (TALK.project === project) CREW.work = { error: e.message }; }
   if (TALK.project === project) talkPaint();
 }
@@ -170,7 +171,7 @@ async function crewStart(seat) {
 function crewClick(e) {
   var b = e.target.closest && e.target.closest('.crew [data-crew]'); if (!b) return;
   var what = b.dataset.crew, id = b.dataset.id;
-  if (what === 'project') talkOpenProject(id);
+  if (what === 'project' || what === 'owes') talkOpenProject(id, what === 'owes');
   else if (what === 'helper' || what === 'shell') talkOpen(b.dataset.of, false, { kind: what, id: id });
   else if (what === 'mail') switchSurface('messages');
   else if (what === 'start') crewStart(id);
