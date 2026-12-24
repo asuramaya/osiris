@@ -328,7 +328,13 @@ def tool_summary(name: str, args: Any) -> tuple[str, str]:
     if shown is None:
         shown = re.sub(r"[_\s]+", " ", name.split("__")[-1]).strip().capitalize() or "Tool"
     if name == "Bash":
-        return shown, _short(args.get("description") or command_line(args.get("command")), 80)
+        # the command's own description, else the one shared wording of what a command is for
+        # (home._step_of, the same the Running rows use), else its first words
+        from src.orchestrator.home import _step_of
+
+        command = str(args.get("command") or "")
+        said = args.get("description") or _step_of(command) or command_line(command)
+        return shown, _short(said, 80)
     for key in ("file_path", "path", "notebook_path"):
         if args.get(key):
             return shown, _short(args[key])
