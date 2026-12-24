@@ -80,6 +80,22 @@ def join(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+async def _job_of_agents(pool: asyncpg.Pool, senders: list[str]) -> dict[str, str]:
+    """{agent id as mailed: session (job) id}, matching the sender's lineage: a request is mailed
+    by `agent:f84d55be-xxiii` and the session mounted as another generation of the same agent."""
+    from src.orchestrator.agents import _generation
+
+    if not senders:
+        return {}
+    jobs: dict[str, str] = {}
+    for r in await pool.fetch(
+            "SELECT job_dir, agent_id FROM agent_mounts WHERE job_dir LIKE '%/.claude/jobs/%' "
+            "ORDER BY last_seen"):
+        if r["agent_id"]:
+            jobs[_generation(r["agent_id"])[0]] = str(r["job_dir"]).rsplit("/", 1)[-1]
+    return {x: jobs[_generation(x)[0]] for x in senders if _generation(x)[0] in jobs}
+
+
 async def read_needs(
     pool: asyncpg.Pool, *,
     home: Callable[..., Awaitable[dict[str, Any]]] | None = None,
@@ -95,6 +111,13 @@ async def read_needs(
     entries = [from_home(i) for i in got_home.get("needs_you", [])] + \
         [from_work(i) for i in got_work.get("items", [])]
     joined = join(entries)
+    # a request mailed by an agent is a flag on that agent's row too
+    senders = [str(e["who"]) for e in joined if e["source"] == "request" and
+               str(e.get("who") or "").startswith("agent:")]
+    jobs = await _job_of_agents(pool, senders)
+    for e in joined:
+        if e["source"] == "request" and not e.get("session") and str(e.get("who")) in jobs:
+            e["session"] = jobs[str(e["who"])]
     joined.sort(key=lambda e: str(e.get("since") or ""), reverse=True)
     sources = Counter(e["source"] for e in joined)
     flags = Counter(str(e["session"]) for e in joined
