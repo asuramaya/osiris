@@ -135,6 +135,37 @@ async def read_duplicates(pool: asyncpg.Pool) -> list[dict[str, Any]]:
     return out
 
 
+async def count_waiting(
+    pool: asyncpg.Pool, kind: str, state: dict[str, dict[str, Any]],
+) -> int | None:
+    """How many of a kind wait, WITHOUT reading their words: the exact number the full read would
+    leave on the list, or None when it cannot be known without reading them (a child put off or
+    handed back has to be compared with its own words). The first answer of Needs you gives this
+    count; the words are read when the row is opened."""
+    if kind == NOTE:
+        from src.orchestrator.proposal_queue import pending
+
+        ids = [str(p["ref"]) for p in await pending(pool)]
+    else:
+        from src.ontology.resolution import review_tray
+
+        ids = [str(c["id"]) for c in await review_tray(pool)]
+    if any(f"{kind}:{i}" in state for i in ids):
+        return None
+    return len(ids)
+
+
+def folded_count(kind: str, n: int) -> dict[str, Any] | None:
+    """The row with its count only: `children_pending` says the words are read when it opens."""
+    row = folded(kind, [{}] * n)
+    if row is None:
+        return None
+    row["children"] = []
+    row["children_pending"] = True
+    row["count"] = n
+    return row
+
+
 def folded(kind: str, children: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The one row for a kind, or None when nothing waits. It counts once."""
     n = len(children)
