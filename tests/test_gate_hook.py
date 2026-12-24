@@ -1792,3 +1792,6 @@ def test_in_this_repo_the_console_files_bring_the_tests_that_read_them() -> None
     assert "tests/test_homeitems.py" in by(["src/ui/static/homeitems.js"])
     for part in ("mail.js", "details.js", "index.html", "osiris.css"):
         assert "tests/test_navigation_ui.py" in by([f"src/ui/static/{part}"])
+        # and it is really run: the split into direct and fixture-only files keeps it
+        assert "tests/test_navigation_ui.py" in gate_hook.classify_test_files(
+            [f"src/ui/static/{part}"])[0]

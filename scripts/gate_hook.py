@@ -493,6 +493,9 @@ def classify_test_files(
             continue
         mod = _module_path(f)
         if mod is None:
+            # a page, a style sheet, a script: its readers are found by name and all are direct
+            # (they were found above and then dropped here, so none of them ever ran)
+            direct |= resolve_test_files([f], repo_root)
             continue
         candidates = resolve_test_files([f], repo_root)
         if not candidates:
