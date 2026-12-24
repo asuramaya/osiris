@@ -95,3 +95,15 @@ def test_filters_carry_counts_and_the_lower_part_shows_the_whole_text_with_its_a
         assert name in page
     assert "The whole of it, all the words." in page and page.count('data-det-act="close"') == 1
     assert "Merge with yours" in page and "Filed under you" in page and "Team" not in page
+
+
+def test_the_address_says_what_is_open_and_the_page_never_names_a_harness() -> None:
+    talk = (_STATIC / "conversation.js").read_text()
+    for part in ("function talkAddressPush(", "function talkApplyAddress(", "window.addEventListener('popstate'", "?open="[:0] + "q.set('open'"):
+        assert part in talk, part
+    assert "new URLSearchParams(location.search).get('open')" in (_STATIC / "console.js").read_text()
+    for name in ("details.js", "merge.js"):
+        src = (_STATIC / name).read_text()
+        assert "Claude Code" not in src and "claude" not in src.lower(), name
+    head = talk.split("function talkHeadHtml(", 1)[1].split("function talkBoxHtml(", 1)[0]
+    assert "Claude Code" not in head and "Open on the web" in head
