@@ -3021,3 +3021,12 @@ p.chin-sub { padding-left: 0; }
 .det-pct.amber { color: var(--amber); }
 .det-pct.red { color: var(--danger-text); }
 .talk-chat > .det-ctx { flex: none; }
+
+/* The list's left edge: Global, the bar's buttons and the carets start at one line; a project's name
+   follows its caret on the same middle line; no empty strip above Global. */
+.talk.crew .talk-list { padding-top: 6px; }
+.crew-everywhere { margin-top: 0; padding-left: 0; }
+.crew-bar { padding: 6px 0; }
+.crew-phead { margin-top: 12px; align-items: stretch; }
+.crew-phead .crew-name { margin-top: 0; padding-left: 4px; }
+.crew-caret { display: grid; place-items: center start; width: 18px; height: auto; min-height: 28px; padding: 0; line-height: 1; }

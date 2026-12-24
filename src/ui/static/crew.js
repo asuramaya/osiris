@@ -264,7 +264,9 @@ async function crewTick() {
     }
   } catch (e) { /* next time */ }
   CREW.reading = false;
-  if (talkOpenNow()) talkPaintFrame();
+  // the list is drawn again whenever it is on the page, also when the page was opened straight on
+  // Global (?open=global) and the surface name is not set yet: the roles arrive after the first draw
+  if (talkOpenNow() || document.getElementById('talk-list')) talkPaintFrame();
 }
 async function crewWork(project) {
   if (!CREW.who) { talkPaint(); return; } // a project's work is the Work list itself (work.js), drawn in the page
