@@ -369,3 +369,28 @@ async def test_the_pages_files_carry_their_build_and_a_versioned_file_is_kept_fo
     assert f"max-age={365 * 24 * 3600}" in kept.headers["cache-control"]
     assert plain.headers["cache-control"] == "no-cache"     # an address without a build revalidates
     await app.state.warm.close()
+
+
+async def test_a_post_that_only_reads_keeps_the_kept_answers_and_a_write_clears_them(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Opening Backups (POST /compositions/run-spec) or visiting a page (POST /home/visit) used to
+    throw every kept answer away, so the next /home, /global and /needs were cold again."""
+    from src.api.app import create_app, get_pool
+
+    monkeypatch.delenv("OSIRIS_TEST_ANY_HOST", raising=False)
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
+                                 base_url="http://127.0.0.1:8011", timeout=60) as c:
+        await c.get("/needs")
+        kept = app.state.warm.computed
+        spec = {"spec": {"op": "function", "name": "backup_status", "args": {}}, "name": "x"}
+        await c.post("/compositions/run-spec", json=spec, headers={"origin": "http://127.0.0.1:8011"})
+        await c.post("/home/visit", json={"page": "agents"})
+        await c.get("/needs")
+        assert app.state.warm.computed == kept               # the second read was the kept one
+        await c.post("/console/list", json={"list": {}}, headers={"origin": "http://127.0.0.1:8011"})
+        await c.get("/needs")
+        assert app.state.warm.computed > kept                # a write: read afresh
+    await app.state.warm.close()
