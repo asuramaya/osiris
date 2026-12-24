@@ -44,3 +44,19 @@ def test_the_old_internal_words_are_gone_and_the_period_bar_is_avoided() -> None
     assert "hubCaption(t, who, lm.count)" in src
     assert "never under the period bar" in src and "periodBar.getBoundingClientRect" not in src
     assert "bar.getBoundingClientRect()" in src
+
+
+def test_two_captions_above_the_period_bar_never_push_each_other_under_it() -> None:
+    script = (f"import {{ captionY }} from {json.dumps((_STATIC / 'spacewords.js').as_uri())};"
+              "const bar=[10,670,350,712],taken=[],out=[];"
+              "for (const y of [655,660,700]) { const at=captionY(330,y,200,22,taken,bar);"
+              " taken.push([230,at-7,430,at+15]); out.push(at); }"
+              "out.push(captionY(900,700,200,22,[],bar));"
+              "process.stdout.write(JSON.stringify(out));")
+    done = subprocess.run([str(_NODE), "--input-type=module", "-e", script], capture_output=True,
+                          text=True, timeout=30, check=True)
+    first, second, third, far = json.loads(done.stdout)
+    boxes = sorted((y - 7, y + 15) for y in (first, second, third))
+    assert all(bottom <= 670 for _, bottom in boxes)            # none under the bar
+    assert all(a[1] <= b[0] for a, b in zip(boxes, boxes[1:], strict=False))  # none on another
+    assert far == 700                                           # away from the bar nothing moves

@@ -328,3 +328,36 @@ def test_backup_settings_registers_every_field_in_the_registry() -> None:
                                  "enabled": "bool"}
     timer_keys = {s.key for s in SETTINGS if s.key.startswith("backup.timer_schedule.")}
     assert timer_keys == {f"backup.timer_schedule.{u}" for u in BACKUP_TIMER_UNITS}
+
+
+async def test_the_panels_settings_are_read_with_one_query_and_say_the_same(
+        actions: Any) -> None:
+    """get_backup_settings asked for each of its eleven keys on its own (eleven round trips, and the
+    backup page asks three times). get_settings_many is the same answers from one read."""
+    from src.orchestrator.backup_settings import get_backup_settings
+    from src.orchestrator.settings_service import get_setting, get_settings_many
+
+    keys = ["backup.vault_path", "backup.offload_targets", "backup.no_such_key"]
+    many = await get_settings_many(actions.pool, keys)
+    for k in keys:
+        assert many[k] == await get_setting(actions.pool, k)
+    real = actions.pool.fetchrow
+    asked = 0
+    orig_fetch = actions.pool.fetch
+
+    async def counted(*a: Any, **kw: Any) -> Any:
+        nonlocal asked
+        asked += 1
+        return await orig_fetch(*a, **kw)
+
+    async def no_row(*a: Any, **kw: Any) -> Any:
+        raise AssertionError("one key at a time")
+
+    actions.pool.fetch = counted  # type: ignore[method-assign]
+    actions.pool.fetchrow = no_row  # type: ignore[method-assign]
+    try:
+        got = await get_backup_settings(actions.pool)
+    finally:
+        actions.pool.fetch = orig_fetch  # type: ignore[method-assign]
+        actions.pool.fetchrow = real  # type: ignore[method-assign]
+    assert asked == 1 and {"vault_path", "timer_schedules", "offload_targets"} <= set(got)

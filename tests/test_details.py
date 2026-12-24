@@ -197,3 +197,19 @@ waiting.slice(0,4).forEach(ok=>ok({items:[]}));await a;const overtaken=D.pending
 waiting.slice(4).forEach(ok=>ok({items:[]}));await b;const done=D.pending;
 d.detLoad();return {both,overtaken,done,refresh:D.pending,whole:D.whole};""")
     assert got == {"both": 4, "overtaken": 4, "done": 0, "refresh": 0, "whole": True}
+
+
+@needs_node
+def test_work_stands_newest_activity_first_and_its_head_counts_the_quiet_ones() -> None:
+    got = _run(_DATA + """
+      const iso=(d)=>new Date(Date.now()-d*86400000).toISOString();
+      D.data.work={items:[{id:'a',title:'Quiet yours',pile:'yours',project:'p',who:'A',opened:iso(160),touched:iso(100),can:['close']},
+        {id:'b',title:'Recent working',pile:'working',project:'p',who:'B',opened:iso(50),touched:iso(1),can:['close']},
+        {id:'c',title:'Middle waiting',pile:'waiting',project:'p',who:'C',opened:iso(60),touched:iso(5),can:['close']}]};
+      D.scope={kind:'global'}; D.filter='';
+      const over=d.detHtml(D,ctx,Date.now()); D.filter='work'; const alone=d.detHtml(D,ctx,Date.now());
+      return {over,alone};""")
+    work = got["over"].split('data-group="work"')[1].split("</section>")[0]
+    assert work.index("Recent working") < work.index("Middle waiting") < work.index("Quiet yours")   # newest activity first
+    assert "1 quiet for over 30 days" in work and '<span class="dg-n">3</span>' in work
+    assert "dg-sub" in got["alone"] and got["alone"].index("Quiet yours") < got["alone"].index("Recent working")   # alone, the piles stay: yours first

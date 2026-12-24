@@ -104,7 +104,8 @@ def test_load_compositions_is_never_room_scoped() -> None:
     assert "const ROOM" not in _JS
     assert "await fetch('/compositions').then(r => r.json());" in _JS
     assert "function switchRoom(" not in _JS
-    assert "loadCompositions()" in _JS.split("Osiris.loadSchema().then", 1)[1][:300]
+    # read once, when the map or the search first needs them, no longer at the start of the page
+    assert "COMP_DATA || (COMP_DATA = loadCompositions())" in _JS
 
 
 # ROOM RETIREMENT: room-based scoping had died and become obsolete, so it was removed too. The
@@ -148,11 +149,10 @@ def test_leaving_conversations_closes_its_live_connection() -> None:
 
 def test_palette_search_includes_saved_compositions_in_both_search_paths() -> None:
     assert "SAVED_COMPOSITIONS.filter(c => c.name.toLowerCase().includes(ql))" in _JS
-    assert "OMNI_ITEMS = toolHits.concat(compHits);" in _JS
-    # TIP 1b review flaw #7 added a third source (a client-side agent-handle scan) to the
-    # debounced graph search's own final assignment.
-    assert ("OMNI_ITEMS = toolHits.concat(compHits, omniFound(found, ql), graphHits, "
-            "agentHits).slice(0, 30);") in _JS
+    # the one search: what the page holds answers at once (search.js), the server's groups and the
+    # graph's own hits (with the client-side agent scan) follow in the debounced assignment
+    assert "OMNI_ITEMS = compose(null);" in _JS
+    assert "OMNI_ITEMS = compose(found, graphHits.concat(agentHits));" in _JS
 
 
 # THE CONSOLE CHROME CLEANUP: the left-nav "Projects" surface, redundant with the header's own

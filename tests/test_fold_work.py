@@ -12,7 +12,6 @@ _APP = (Path(__file__).parent.parent / "src" / "api" / "app.py").read_text()
 
 def test_the_work_list_can_be_drawn_inside_conversations_for_one_project_or_all() -> None:
     assert "async function workEmbed(host, project) {" in _WORK
-    assert "function workShowing() {" in _WORK and "WORK.host = null;" in _WORK
     assert "WORK.project = project === '*' ? '' : project;" in _WORK
     paint = _TALK.split("function talkPaint(keepFromBottom) {", 1)[1][:900]
     # replaced: a project (or every project) is drawn by the details view (details.js),

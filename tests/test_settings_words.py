@@ -188,11 +188,12 @@ def test_set_up_folds_away_when_done_and_says_what_is_left() -> None:
     assert "osiris soul-key verify-recovery" in part and "PIN" in part
 
 
-def test_settings_is_a_page_of_the_console() -> None:
+def test_settings_opens_over_the_page_of_the_console() -> None:
     js = (_STATIC / "console.js").read_text()
-    assert "key: 'settings'" in js
-    assert "if (surface === 'settings') renderSettings();" in js
-    assert "s.key === last" in js  # a reload stays on it
+    surfaces = (_STATIC / "surfaces.js").read_text()
+    assert "['settings', 'Settings'" in surfaces.split("SURFACE_OVERLAYS", 1)[1].split(";", 1)[0]
+    assert "else await renderSettings(host);" in js
+    assert "surfaceFirst(last, location.search" in js  # a reload returns to the page underneath
     ours = (_STATIC / "settings.js").read_text()
     assert "confirm(" not in ours and "prompt(" not in ours and "alert(" not in ours
 

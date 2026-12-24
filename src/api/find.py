@@ -1,4 +1,4 @@
-"""One search over what the graph search does not cover: threads (open and closed) and mail.
+"""One search over what the graph search does not cover: threads, decisions and mail.
 
 Read only, bounded (a few of each, a short query), and private like the other pages of the
 console: only a page of this console on this machine may read it. Conversations are listed by
@@ -43,6 +43,23 @@ FROM objects o JOIN hit ON hit.object_id = o.id ORDER BY o.created_at DESC
 """
 
 
+_DECISIONS = """
+WITH hit AS (
+  SELECT a.object_id, max(o.created_at) AS at FROM current_assertions a
+  JOIN objects o ON o.id = a.object_id
+  WHERE o.type = 'Decision' AND a.name = 'summary'
+    AND (a.value #>> '{}') ILIKE $1 ESCAPE '\\'
+  GROUP BY a.object_id ORDER BY max(o.created_at) DESC LIMIT $2)
+SELECT o.id,
+  (SELECT value #>> '{}' FROM current_assertions WHERE object_id = o.id AND name = 'summary'
+    ORDER BY confidence DESC NULLS LAST, observed_at DESC, id DESC LIMIT 1) AS summary,
+  (SELECT p.canonical FROM links l JOIN objects p ON p.id = l.to_id
+    WHERE l.from_id = o.id AND l.type = 'in_repo' LIMIT 1) AS repo,
+  o.created_at
+FROM objects o JOIN hit ON hit.object_id = o.id ORDER BY o.created_at DESC
+"""
+
+
 def _guard(request: Request) -> JSONResponse | None:
     h = request.headers
     if from_this_machine(request.client.host if request.client else "", h.get("host"),
@@ -62,17 +79,18 @@ def _title(text: str) -> str:
 async def find(
     request: Request, q: str = "", p: asyncpg.Pool = Depends(get_pool),
 ) -> dict[str, Any] | JSONResponse:
-    """`threads`: [{id, title, state: open|closed, project, at}]; `messages`: [{id, text, people,
-    at}] (the exchange id opens it on the Messages page). Newest first."""
+    """`threads`: [{id, title, state: open|closed, project, at}]; `decisions`: [{id, title, project,
+    at}] (opened from the graph); `messages`: [{id, text, people, project, at}] (the exchange id
+    opens it in Mail). Newest first."""
     if (denied := _guard(request)) is not None:
         return denied
     q = " ".join(q.split())[:LONGEST]
     if len(q) < 2:
-        return {"threads": [], "messages": []}
+        return {"threads": [], "decisions": [], "messages": []}
     like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     # the four reads do not wait on one another
-    rows, *lists = await asyncio.gather(
-        p.fetch(_THREADS, like, SHOWN),
+    rows, decided, *lists = await asyncio.gather(
+        p.fetch(_THREADS, like, SHOWN), p.fetch(_DECISIONS, like, SHOWN),
         *(messages.list_exchanges(p, _NAMES, which=w, q=q, limit=SHOWN) for w in messages.LISTS))
     threads = [{
         "id": str(r["id"]), "title": _title(r["corrected"] or r["summary"] or ""),
@@ -84,6 +102,11 @@ async def find(
     for got in lists:
         for m in got["items"]:
             seen.setdefault(m["id"], {"id": m["id"], "text": m["text"], "people": m["people"],
-                                      "at": m["at"]})
+                                      "project": m["project"], "at": m["at"]})
     hits = sorted(seen.values(), key=lambda m: m["at"], reverse=True)[:SHOWN]
-    return {"threads": threads, "messages": hits}
+    decisions = [{
+        "id": str(r["id"]), "title": _title(r["summary"] or ""),
+        "project": str(r["repo"] or "").removeprefix("repo:") or None,
+        "at": r["created_at"].isoformat(),
+    } for r in decided]
+    return {"threads": threads, "decisions": decisions, "messages": hits}
