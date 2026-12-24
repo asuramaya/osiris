@@ -19,6 +19,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from src.orchestrator.kinds import classify, files_of, run_outcome
+
 PROJECTS = Path.home() / ".claude" / "projects"
 CHUNK = 256 * 1024
 # A single line this large is a pasted image or a dump: left out, and said so, never parsed.
@@ -29,6 +31,8 @@ RESULT_REACH = 4 * 1024 * 1024
 # How far behind the end of the file a stream may start: further than this, the page reloads.
 AFTER_REACH = 4 * 1024 * 1024
 DEFAULT_LIMIT = 60
+# How far past a page to look for what the last turn on it goes on to do.
+TURN_REACH = 1024 * 1024
 MAX_LIMIT = 200
 
 _SESSION_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -175,6 +179,20 @@ _PLAIN_MACHINE = re.compile(
 _GENERATED = re.compile(r"\s*You are \S+ \S*,? ?agent:\S+, working ")
 
 
+_COMMAND = re.compile(r"<command-name>\s*(/?[^<\s]+)\s*</command-name>")
+_COMMAND_ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
+
+
+def command_words(text: str) -> str:
+    """A slash command as the operator typed it: "/mail" and its arguments, not its tags."""
+    m = _COMMAND.search(text)
+    if not m:
+        return ""
+    name = m.group(1) if m.group(1).startswith("/") else "/" + m.group(1)
+    args = _COMMAND_ARGS.search(text)
+    return (name + " " + args.group(1).strip()).strip() if args else name
+
+
 def _who_typed(text: str, intent: str, obj: dict[str, Any]) -> str:
     """"you" only for words the operator typed. Claude Code itself says where a user line came from
     (`origin`: a human, a task notification, a peer; `isMeta`; the entry point), and that is used
@@ -269,25 +287,34 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
     for i, block in enumerate(_blocks(msg.get("content"))):
         btype = block.get("type")
         if kind == "assistant":
-            if btype == "text" and not synthetic and str(block.get("text") or "").strip():
+            if btype == "text" and str(block.get("text") or "").strip() and (
+                    not synthetic or obj.get("isApiErrorMessage") or obj.get("error")):
                 items.append({"id": f"{offset}.{i}", "at": at, "who": "agent",
-                              "text": str(block["text"]), "tool": None})
+                              "text": str(block["text"]), "tool": None,
+                              **({"failure": True} if synthetic else {})})
             elif btype == "tool_use":
                 name, summary = tool_summary(str(block.get("name") or ""), block.get("input"))
                 detail = _cut(_call_detail(str(block.get("name") or ""), block.get("input")))
+                raw_name = str(block.get("name") or "")
                 items.append({"id": str(block.get("id") or f"{offset}.{i}"), "at": at,
                               "who": "tool", "text": "",
-                              "tool": {"name": name, "summary": summary, "detail": detail,
-                                       "ok": None}})
+                              "tool": {"name": name, "raw": raw_name, "summary": summary,
+                                       "detail": detail, "ok": None,
+                                       "files": files_of(raw_name, block.get("input")),
+                                       "command": str((block.get("input") or {}).get("command")
+                                                      or "") if raw_name == "Bash" else ""}})
         else:
             if btype == "tool_result":
                 results[str(block.get("tool_use_id") or "")] = {
                     "ok": not block.get("is_error"),
                     "text": _result_text(block.get("content"))}
             elif btype == "text" and str(block.get("text") or "").strip():
+                text = str(block["text"])
+                typed = command_words(text)
                 items.append({"id": f"{offset}.{i}", "at": at,
-                              "who": _who_typed(str(block["text"]), intent, obj),
-                              "text": str(block["text"]), "tool": None})
+                              "who": "you" if typed and _who_typed(typed, intent, obj) == "you"
+                              else _who_typed(text, intent, obj),
+                              "text": typed or text, "tool": None})
     return items, results
 
 
@@ -297,6 +324,9 @@ def _fold(item: dict[str, Any], result: dict[str, Any]) -> None:
     tool["ok"] = result["ok"]
     text = result["text"]
     tool["detail"] = _cut(f"{tool['detail']}\n\n{text}" if text else tool["detail"])
+    ran = run_outcome(tool.get("command") or "", result["ok"], text)
+    if ran is not None:
+        tool["test"] = ran
 
 
 def _results_ahead(
@@ -311,6 +341,22 @@ def _results_ahead(
         found.update({k: v for k, v in res.items() if k in wanted})
         if wanted <= found.keys():
             break
+    return found
+
+
+def _turn_goes_on(path: Path, end: int, intent: str = "", helper: bool = False) -> str | None:
+    """What the turn that was cut by `end` goes on to do: "step", "text", or None when the turn (or
+    the transcript) ends there. Looked for within TURN_REACH, never further."""
+    found: str | None = None
+    for off, raw, _next in lines_forward(path, end, end + TURN_REACH):
+        its, _ = parse_line(off, raw, intent, helper)
+        for it in its:
+            if it["who"] == "you":
+                return found
+            if it["who"] == "tool":
+                return "step"
+            if it["who"] == "agent":
+                found = "text"
     return found
 
 
@@ -350,6 +396,7 @@ def read_page(
     for it in items:
         if it["who"] == "tool" and it["id"] in results:
             _fold(it, results[it["id"]])
+    classify(items, _turn_goes_on(path, end, intent, helper))
     return {"items": items, "older": str(oldest) if oldest > 0 and count >= limit else None,
             "latest": str(latest)}
 
@@ -374,6 +421,7 @@ def events_after(path: Path, after: int, intent: str = "", helper: bool = False)
     cursor = after
     for off, raw, nxt in lines_forward(path, after):
         its, res = parse_line(off, raw, intent, helper)
+        classify(its)
         for n, item in enumerate(its):
             events.append(("item", item, nxt if n == len(its) - 1 else off))
         for call, result in res.items():
