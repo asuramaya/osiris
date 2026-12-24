@@ -315,6 +315,7 @@ async function homeTick() {
 }
 function homeStart() {
   if (HOME_TIMER) return;
+  if (typeof netWake === 'function') netWake(function() { homeTick(); }); // focus and "online": read at once
   HOME_TIMER = setInterval(homeTick, HOME_POLL_MS);
   document.addEventListener('visibilitychange', homeTick);
   document.addEventListener('click', homeClick);
