@@ -18,6 +18,21 @@ function hiSaid(key) {
     (m.lines.length === 1 ? homeText(m.lines[0]) : '<ul>' + m.lines.map(function(l) { return '<li>' + homeText(l) + '</li>'; }).join('') + '</ul>') + '</div>';
 }
 
+// The one place this file reads (GET). Same rule as mail.js: the shared read helper when the page has
+// it; until then a read with no answer at all gives the last good answer for that path.
+const HI_GOOD = {};
+async function hiGet(path) {
+  var shared = typeof homeRead === 'function' ? homeRead : typeof readJson === 'function' ? readJson : null;
+  if (shared) return shared(path);
+  var res;
+  try { res = await fetch(path); } catch (e) { if (path in HI_GOOD) return HI_GOOD[path]; throw e; }
+  var got = null;
+  try { got = await res.json(); } catch (e) { /* not JSON */ }
+  if (!res.ok || !got) throw new Error((got && typeof got.detail === 'string' && got.detail) || 'The console answered with error ' + res.status + '.');
+  HI_GOOD[path] = got;
+  return got;
+}
+
 // ── The digest ──────────────────────────────────────────────────────────────
 // "Since 14:05: 3 commits, 2 decisions, 1 thread closed". The time is the last look this browser
 // kept (home.js, homeLook), the same one the graph's own "since you last looked" uses.
@@ -105,8 +120,8 @@ async function homeitemsOpenClosed(t) {
   show('<p class="home-quiet">Loading…</p>');
   var meta = '<p class="det-meta"><strong class="hi-closed">Closed</strong>' + (t.project ? ' · ' + homeText(t.project) : '') + '</p>';
   try {
-    var res = await fetch('/needs/item?source=thread&id=' + encodeURIComponent(t.id)), got = await res.json();
-    if (!res.ok || !got || got.ok === false) throw new Error((got && got.detail) || 'It could not be read.');
+    var got = await hiGet('/needs/item?source=thread&id=' + encodeURIComponent(t.id));
+    if (got.ok === false) throw new Error(got.detail || 'It could not be read.');
     show(meta + '<div class="det-text">' + homeText(got.text) + '</div>');
   } catch (e) { show(meta + '<p class="home-result bad" role="alert">' + homeText((e && e.message) || 'It could not be read.') + '</p>'); }
 }
@@ -122,6 +137,16 @@ function homeitemsHtml(st, d, now) {
   if (d === undefined) d = typeof HOME_DATA !== 'undefined' ? HOME_DATA : null;
   if (!d) return '';
   var html = homeitemsDigestHtml(d, now == null ? Date.now() : now) + homeitemsResumeHtml(d) + homeitemsFirstHtml(d) + homeitemsStartHtml(d, now == null ? Date.now() : now);
+  return html ? '<div class="hi">' + html + '</div>' : '';
+}
+
+// What each group of Details' column holds from here, in global scope only: Needs you carries "Resume
+// all" (and a first message still waiting), Happened starts with the digest, Running holds the agents
+// that are not running, where one is started.
+function homeitemsGroupExtra(key, st, now) {
+  if (!st || !st.scope || st.scope.kind !== 'global' || typeof HOME_DATA === 'undefined' || !HOME_DATA) return '';
+  var d = HOME_DATA, at = now == null ? Date.now() : now;
+  var html = key === 'needs' ? homeitemsResumeHtml(d) + homeitemsFirstHtml(d) : key === 'happened' ? homeitemsDigestHtml(d, at) : key === 'running' ? homeitemsStartHtml(d, at) : '';
   return html ? '<div class="hi">' + html + '</div>' : '';
 }
 
@@ -191,4 +216,4 @@ if (typeof document !== 'undefined') {
     }
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { homeitemsFirstHtml, homeitemsOpenClosed, hiFirstGet, homeitemsHtml, homeitemsDigestHtml, homeitemsResumeHtml, homeitemsStartHtml, homeitemsUnsureHtml, homeitemsStopped, HI };
+if (typeof module !== 'undefined' && module.exports) module.exports = { homeitemsGroupExtra, homeitemsFirstHtml, homeitemsOpenClosed, hiFirstGet, homeitemsHtml, homeitemsDigestHtml, homeitemsResumeHtml, homeitemsStartHtml, homeitemsUnsureHtml, homeitemsStopped, HI };

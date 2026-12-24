@@ -81,10 +81,19 @@ function mailFrameHtml(mail) {
 
 // ── In the page ─────────────────────────────────────────────────────────────
 function mailEl(id) { return MAIL.host ? MAIL.host.querySelector('#' + id) : null; }
+// The one place mail reads (GET). The shared read helper takes over when the page has it (it retries
+// quietly and keeps the last good answer). Until then: a read that gets no answer at all (the network
+// changed under it) gives the last good answer for that path, if there is one, and only then fails.
+const MAIL_GOOD = {};
 async function mailGet(path) {
-  var res = await fetch(path), out = null;
+  var shared = typeof homeRead === 'function' ? homeRead : typeof readJson === 'function' ? readJson : null;
+  if (shared) return shared(path);
+  var res;
+  try { res = await fetch(path); } catch (e) { if (path in MAIL_GOOD) return MAIL_GOOD[path]; throw e; }
+  var out = null;
   try { out = await res.json(); } catch (e) { /* not JSON */ }
   if (!res.ok || !out) throw new Error((out && typeof out.detail === 'string' && out.detail) || 'The console answered with error ' + res.status + '.');
+  MAIL_GOOD[path] = out;
   return out;
 }
 function mailPaintList() {
@@ -283,7 +292,9 @@ function mailGroupRows(rows) {
   mailCountsRead();
   var newest = function(list) { return list.reduce(function(m, r) { return String(r.at || '') > String(m || '') ? r.at : m; }, null); };
   var known = function(k) { return MAIL.counts[k] || { n: null, at: null }; };
-  return [{ key: 'for-you', title: 'For you', n: (rows || []).length, at: newest(rows || []) },
+  // the list Details holds stops at 100: a full list says "100+", it is not the whole number
+  var mine = (rows || []).length >= 100 ? '100+' : (rows || []).length;
+  return [{ key: 'for-you', title: 'For you', n: mine, at: newest(rows || []) },
     { key: 'between', title: 'Between agents', n: known('agents').n, at: known('agents').at },
     { key: 'automatic', title: 'Automatic', n: known('auto').n, at: known('auto').at }];
 }
@@ -294,7 +305,7 @@ async function mailCountsRead() {
   try {
     await Promise.all(['agents', 'auto'].map(async function(k) {
       var got = await mailGet('/messages?which=' + k + '&limit=40' + project), items = mailInScope(got.items, sc);
-      MAIL.counts[k] = { n: items.length, at: items.length ? items[0].at : null };
+      MAIL.counts[k] = { n: items.length + (got.older ? '+' : ''), at: items.length ? items[0].at : null };
     }));
     if (typeof detPaint === 'function') detPaint(); // not forced: whatever is being typed stays
   } catch (e) { /* the counts stay unknown */ }
@@ -305,22 +316,7 @@ function mailUnmount() {
   MAIL.host = null; MAIL.onOpen = null; MAIL.lastAsked = null; MAIL.focus = null;
 }
 function mailMounted() { return !!(MAIL.host && document.body.contains(MAIL.host)); }
-// For Details: `st` is its state (scope, filter, sel). The exchange being read rides in sel as "m:<id>".
-function mailSelId(st) { var m = /^m:(\d+)$/.exec(st.sel || ''); return m ? Number(m[1]) : null; }
-// True when what is drawn already shows what Details asks for, so nothing is drawn again.
-function mailKeep(st, force) {
-  if (force || !mailMounted()) return false;
-  var want = mailSelId(st);
-  return want == null || want === MAIL.open;
-}
-function mailDraw(host, st) {
-  var at = host.querySelector('#det-mail'); if (!at) return;
-  mailMount(at, { scope: st.scope, open: mailSelId(st), onOpen: function(id) {
-    st.sel = id ? 'm:' + id : null;
-    if (typeof talkAddressPush === 'function') talkAddressPush();
-  } });
-}
-const OsirisMail = { mount: mailMount, unmount: mailUnmount, mounted: mailMounted, keep: mailKeep, draw: mailDraw, open: mailOpen, groupRows: mailGroupRows, state: MAIL };
+const OsirisMail = { mount: mailMount, unmount: mailUnmount, mounted: mailMounted, open: mailOpen, groupRows: mailGroupRows, state: MAIL };
 // From anywhere in the console: open the mail of everyone (or of one scope), with one exchange read.
 // openMail(id) in details.js does it for everyone's mail; this is the same for one scope.
 function mailOpen(id, scope) {

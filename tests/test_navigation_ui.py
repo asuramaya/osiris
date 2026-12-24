@@ -354,14 +354,15 @@ def test_resume_all_start_box_digest_and_the_quiet_line_in_the_page(chromium_ava
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("openNeeds()"); await page.wait_for_timeout(2500)
+            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(2500)
             out: dict[str, Any] = {"errors": errors}
+            out["groups"] = await page.eval_on_selector_all("#det-host [data-group]", "els => els.map(e => [e.dataset.group, !!e.querySelector('.hi')])")
             out["digest"] = await page.inner_text(".hi-first")
             out["resume"] = await page.inner_text("[data-hi=confirm-all]")
             await page.click("[data-hi=confirm-all]")
             out["ask"] = await page.inner_text(".home-confirm")
             await page.click("[data-hi=resume-all]"); await page.wait_for_timeout(800)
-            await page.click(".hi-more summary >> nth=-1"); await page.wait_for_timeout(200)
+            await page.click("[data-hi-key=startable] summary"); await page.wait_for_timeout(200)
             out["last_worked"] = await page.inner_text(".hi-agent")
             await page.fill(".hi-agent textarea", "Please carry on")
             await page.click(".hi-agent button[type=submit]"); await page.wait_for_timeout(800)
@@ -372,6 +373,7 @@ def test_resume_all_start_box_digest_and_the_quiet_line_in_the_page(chromium_ava
             return out
 
     got = _run(go())
+    assert ["needs", True] in got["groups"] and ["happened", True] in got["groups"] and ["running", True] in got["groups"]
     assert got["digest"].startswith("Since ") and "2 commits, 1 decision" in got["digest"]
     assert got["resume"] == "Resume all 2 stopped sessions…" and "costs money" in got["ask"]
     assert ("/home/resume", {"sessions": ["j2", "j3"]}) in got["posts"]
@@ -398,9 +400,9 @@ def test_a_first_message_survives_the_trust_question(chromium_available: bool) -
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("openNeeds()"); await page.wait_for_timeout(2500)
+            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(2500)
             out: dict[str, Any] = {"errors": errors}
-            await page.click(".hi-more summary >> nth=-1"); await page.wait_for_timeout(200)
+            await page.click("[data-hi-key=startable] summary"); await page.wait_for_timeout(200)
             await page.fill(".hi-agent textarea", "trusty")
             await page.click(".hi-agent button[type=submit]"); await page.wait_for_timeout(900)
             out["box"] = await page.eval_on_selector(".hi-agent textarea", "e => e.value")
@@ -443,4 +445,25 @@ def test_a_search_hit_for_a_closed_thread_opens_with_its_text_and_says_closed(ch
     got = _run(go())
     assert "Closed" in got["peek"] and "The whole text of the old thread." in got["peek"] and "Old thing" in got["peek"]
     assert "open=project%3Aalpha" in got["open_hit"][0] and "f=work" in got["open_hit"][0]
+    assert not got["errors"], got["errors"]
+
+
+def test_the_mail_number_is_true_or_left_out(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(2500)
+            out: dict[str, Any] = {"errors": errors}
+            await page.evaluate("OsirisMail.state.counts = {}; OsirisMail.state.countedAt = Date.now() + 1e9; detPaint(true)")
+            out["unknown"] = await page.evaluate("[document.querySelector('[data-group=mail] .dg-n').textContent, document.querySelector('[data-group=mail]').textContent.includes('null')]")
+            await page.evaluate("OsirisMail.state.countedAt = 0; detPaint(true)"); await page.wait_for_timeout(1500)
+            out["known"] = await page.evaluate("[document.querySelector('[data-group=mail] .dg-n').textContent, [...document.querySelectorAll('[data-group=mail] .dr-who')].map(e => e.textContent)]")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["unknown"] == ["", False]                     # not counted yet: no number, never a 0
+    assert got["known"] == ["3", ["1", "1", "1"]]            # counted: the number is the three rows added up
     assert not got["errors"], got["errors"]
