@@ -2847,6 +2847,18 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await work.read_work(p, project=project, pile=pile, limit=limit, before=before,
                                     who=who)
 
+    @app.get("/needs", response_model=None)
+    async def needs_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Everything that needs the operator across all projects, once each: Home's live
+        prompts and Work's open threads in one list (orchestrator/needs.py). Read only, private."""
+        from src.orchestrator.needs import read_needs
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return await read_needs(p)
+
     @app.post("/work/act", response_model=None)
     async def work_act_route(
         request: Request, body: WorkActBody, p: asyncpg.Pool = Depends(get_pool),
