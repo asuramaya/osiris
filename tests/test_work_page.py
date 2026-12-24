@@ -124,8 +124,8 @@ def test_to_decide_is_first_in_the_row_hidden_at_zero_and_says_things_plainly() 
     assert "File this note under ramstein?" in page and "Lapses today" in page and "2 days left" in page
     assert "Most of what it mentions belongs to this project." in page and "dominance" not in page
     assert "Its author works in this project." in page
-    assert "Are these two the same person?" in page and "ada and ada" in page  # the copied command keeps the raw names
-    assert "Copy merge command" in page and "Not the same" in page
+    assert "Are these two the same person?" in page and "ada and ada" in page  # the names read plainly
+    assert "Merge them…" in page and "Not the same" in page and "Copy merge command" not in page
     none = _run(_DECIDE + "W.pile='yours'; W.decideN=0; return w.workHtml(W, Date.now());")
     assert "To decide" not in none
 

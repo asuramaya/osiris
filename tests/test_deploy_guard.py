@@ -2054,3 +2054,65 @@ async def test_landing_audit_stays_idempotent_as_the_branch_ages(
     second = await landing_audit(actions, main_repo)
     assert first["obligations"] == second["obligations"]
     assert len(second["obligations"]) == 1
+
+
+# --- origin_visibility on a slow GitHub: an honest line, never a traceback -----------------
+
+def _slow_git(monkeypatch: pytest.MonkeyPatch, slow: str) -> None:
+    """Make one of the two git reads (`config` or `ls-remote`) time out, as a slow GitHub does."""
+    import src.orchestrator.deploy_guard as guard
+
+    real_run = subprocess.run
+
+    def _fake_run(argv: list[str], **kwargs: Any) -> Any:
+        if argv[:2] == ["git", slow]:
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout") or 1)
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(guard.subprocess, "run", _fake_run)
+
+
+async def test_origin_visibility_says_so_when_ls_remote_times_out(
+    small_repo: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _git(small_repo, "remote", "add", "origin", "https://github.com/testowner/testrepo.git")
+    _slow_git(monkeypatch, "ls-remote")
+    note = await origin_visibility(small_repo)         # used to raise TimeoutExpired
+    assert note == ("origin: ls-remote did not answer (gave no answer within 15 seconds), "
+                    "branches/visibility UNKNOWN, not assumed clean")
+
+
+async def test_origin_visibility_says_so_when_reading_the_remote_address_times_out(
+    small_repo: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _slow_git(monkeypatch, "config")
+    note = await origin_visibility(small_repo)
+    assert "could not read the remote's address" in note and "UNKNOWN" in note
+    assert "gave no answer within 5 seconds" in note
+
+
+async def test_origin_visibility_says_so_when_git_cannot_run_at_all(
+    small_repo: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import src.orchestrator.deploy_guard as guard
+
+    def _gone(argv: list[str], **kwargs: Any) -> Any:
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(guard.subprocess, "run", _gone)
+    assert "UNKNOWN" in await origin_visibility(small_repo)
+
+
+async def test_origin_visibility_names_a_slow_github_api_in_the_visibility_slot(
+    small_repo: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+    import src.orchestrator.deploy_guard as guard
+
+    _git(small_repo, "remote", "add", "origin", "https://github.com/testowner/testrepo.git")
+    _stub_ls_remote_clean(monkeypatch)
+    monkeypatch.setattr(guard.httpx, "AsyncClient",
+                        lambda **kw: _FakeAsyncClient(httpx.ReadTimeout("")))
+    note = await origin_visibility(small_repo)
+    assert note.startswith("origin: unknown (gave no answer in time)")
+    assert "0 branch(es) reachable" in note

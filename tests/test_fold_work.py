@@ -15,8 +15,11 @@ def test_the_work_list_can_be_drawn_inside_conversations_for_one_project_or_all(
     assert "function workShowing() {" in _WORK and "WORK.host = null;" in _WORK
     assert "WORK.project = project === '*' ? '' : project;" in _WORK
     paint = _TALK.split("function talkPaint(keepFromBottom) {", 1)[1][:900]
-    assert "workEmbed(host, TALK.project)" in paint and "id=\"work-embed\"" in paint
-    assert 'data-crew="project" data-id="*"' in _CREW and "Needs you, every project" in _CREW
+    # replaced: a project (or every project) is drawn by the details view (details.js),
+    # whose Work filter is the same list; the chat no longer draws the Work page's list
+    assert "if (TALK.project) { talkEl('talk-latest').hidden = true; return; }" in paint
+    assert "detScope(name === '*' ? 'global' : who ? 'agent' : 'project'" in _TALK
+    assert 'data-crew="project" data-id="*"' in _CREW and "<span>Global</span>" in _CREW
 
 
 def test_inside_conversations_there_is_no_second_title_filter_note_or_detail_panel() -> None:
