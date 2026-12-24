@@ -131,7 +131,7 @@ def test_object_scope_params_no_longer_reads_a_room_subject() -> None:
 
 
 def test_watch_console_no_longer_syncs_room_id_but_keeps_focused_object_id() -> None:
-    body = _JS.split("function watchConsole()", 1)[1]
+    body = _JS.split("async function consoleRead()", 1)[1]
     assert "s.room_id" not in body
     assert "s.focused_object_id" in body
 

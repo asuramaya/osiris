@@ -460,22 +460,26 @@ function talkOpenProject(name, who) {
 // On a phone the tree and the conversation take turns.
 function talkPicking(on) { var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk'); if (page) page.classList.toggle('picking', on); if (on) talkAddressPush(); }
 function talkListen(job, after, turn) {
-  var source = TALK.source = new EventSource('/sessions/' + encodeURIComponent(job) + '/conversation/stream' + '?after=' + encodeURIComponent(after || '0') + talkHelper('&'));
   var take = function(ev) {
-    if (turn !== TALK.turn) { source.close(); return; }
+    if (turn !== TALK.turn) return;
     var it; try { it = JSON.parse(ev.data); } catch (e) { return; }
     if (it.who === 'you') TALK.pending = null;
     TALK.items = talkMerge(TALK.items, [it]);
     cancelAnimationFrame(TALK.frame); TALK.frame = requestAnimationFrame(function() { talkPaint(); });
   };
-  source.addEventListener('item', take);
-  source.addEventListener('update', take);
-  source.addEventListener('reset', function() { if (turn === TALK.turn) talkOpen(job, false, TALK.sub); });
-  // The browser reconnects by itself and says where it was; only a refusal ends it for good.
-  source.onerror = function() {
-    if (turn !== TALK.turn || source.readyState !== EventSource.CLOSED) return;
-    TALK.said = { ok: false, detail: 'New words no longer arrive here. Open the conversation again to carry on.' }; talkPaintBox();
-  };
+  var helper = talkHelper('&');
+  TALK.source = liveStream(function(last) {
+    return '/sessions/' + encodeURIComponent(job) + '/conversation/stream?after=' + encodeURIComponent(last || after || '0') + helper;
+  }, {
+    item: take, update: take,
+    reset: function() { if (turn === TALK.turn) talkOpen(job, false, TALK.sub); }
+  }, {
+    wanted: function() { return turn === TALK.turn && talkOpenNow(); },
+    refused: function() {
+      if (turn !== TALK.turn) return;
+      TALK.said = { ok: false, detail: 'New words no longer arrive here. Open the conversation again to carry on.' }; talkPaintBox();
+    }
+  });
 }
 async function talkOlder() {
   var turn = TALK.turn, before = TALK.older; if (!before || TALK.reading) return;
