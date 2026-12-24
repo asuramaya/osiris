@@ -18,12 +18,11 @@ function hiSaid(key) {
     (m.lines.length === 1 ? homeText(m.lines[0]) : '<ul>' + m.lines.map(function(l) { return '<li>' + homeText(l) + '</li>'; }).join('') + '</ul>') + '</div>';
 }
 
-// The one place this file reads (GET). Same rule as mail.js: the shared read helper when the page has
-// it; until then a read with no answer at all gives the last good answer for that path.
+// The one place this file reads (GET). Same rule as mail.js: netget.js; where it is not loaded, a read
+// with no answer at all gives the last good answer for that path.
 const HI_GOOD = {};
 async function hiGet(path) {
-  var shared = typeof homeRead === 'function' ? homeRead : typeof readJson === 'function' ? readJson : null;
-  if (shared) return shared(path);
+  if (typeof netJson === 'function') return netJson(path);   // netget.js: retries quietly, keeps the last good answer
   var res;
   try { res = await fetch(path); } catch (e) { if (path in HI_GOOD) return HI_GOOD[path]; throw e; }
   var got = null;

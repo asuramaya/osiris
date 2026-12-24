@@ -243,7 +243,7 @@ def test_mount_is_safe_to_call_again_and_a_box_drawn_again_gets_its_place_back(c
             await page.wait_for_selector("#mail-text")
             again = await page.eval_on_selector("#mail-text", "e => e.value")
             title = await page.inner_text("#mail-head h2")
-            rows = await page.evaluate("OsirisMail.groupRows([{key: 'm:1', at: '2026-12-23T12:00:00Z'}, {key: 'm:2', at: '2026-12-23T13:00:00Z'}])")
+            rows = await page.evaluate("OsirisMail.groupRows([{key: 'm:1', at: '2026-12-23T12:00:00Z', raw: {waiting: 1}}, {key: 'm:2', at: '2026-12-23T13:00:00Z', raw: {waiting: 2}}, {key: 'm:3', at: '2026-12-23T14:00:00Z', raw: {waiting: 0}}])")
             await browser.close()
             return {"between": which, "node": node, "same_reads": same_reads, "kept": kept, "again": again, "title": title, "rows": rows}
 
@@ -252,7 +252,9 @@ def test_mount_is_safe_to_call_again_and_a_box_drawn_again_gets_its_place_back(c
     assert got["kept"] == ["not yet sent", "yes"]
     assert got["again"] == "not yet sent" and got["title"] == "Alice"
     assert [r["key"] for r in got["rows"]] == ["for-you", "between", "automatic"]
-    assert got["rows"][0]["n"] == 2 and got["rows"][0]["at"] == "2026-12-23T13:00:00Z" and got["rows"][0]["title"] == "For you"
+    # the word goes with the count, the other two rows carry no number at all
+    assert got["rows"][0]["title"] == "For you, 2 new" and got["rows"][0]["at"] == "2026-12-23T14:00:00Z"
+    assert [r["n"] for r in got["rows"]] == [None, None, None] and got["rows"][1]["title"] == "Between agents"
 
 
 def test_a_read_that_gets_no_answer_keeps_the_last_good_list_and_says_nothing(chromium_available: bool) -> None:
