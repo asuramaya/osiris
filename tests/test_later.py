@@ -163,7 +163,7 @@ async def test_only_the_operators_own_click_may_put_off_or_bring_back(
     app.dependency_overrides[get_pool] = lambda: actions.pool
 
     async def fake_read(_pool: Any, **_: Any) -> dict[str, Any]:
-        return {"items": [_item()]}
+        return {"items": [_item()], "put_off": []}
 
     monkeypatch.setattr(needs, "read_needs", fake_read)
     here, json_type = "http://127.0.0.1:8011", {"content-type": "application/json"}

@@ -188,4 +188,7 @@ async def since_looked(pool: asyncpg.Pool, since: datetime | None = None) -> dic
 
     now = datetime.now(UTC)
     start = max(since or now - timedelta(days=1), now - LOOK_BACK)
-    return {"since": start.isoformat(), "projects": await happened(pool, start)}
+    from src.orchestrator.decide import decided_lines
+
+    return {"since": start.isoformat(), "projects": await happened(pool, start),
+            "decided": await decided_lines(pool, start)}

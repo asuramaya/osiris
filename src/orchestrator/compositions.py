@@ -430,7 +430,7 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
             " a.source_id, a.evidence_class, a.observed_at "
             "FROM objects o LEFT JOIN current_assertions a ON a.object_id = o.id "
             " AND a.name IN ('summary','name') "
-            "WHERE o.status = 'active' AND EXISTS ("
+            "WHERE o.status = 'active' AND o.type <> 'Postponement' AND EXISTS ("
             "  SELECT 1 FROM unnest($1::text[]) AS frag "
             "  WHERE o.id::text LIKE frag || '%' "
             "     OR regexp_replace(o.canonical, '^[^:]+:', '') LIKE frag || '%') "

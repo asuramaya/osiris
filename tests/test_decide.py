@@ -58,7 +58,9 @@ async def test_handed_back_by_the_route_answer_uses_then_off_the_list_until_it_r
     gone = item(source="session", id="j9", session="j9")
     got = await decide.decide(actions.pool, [ok, risky, gone])
     assert got["done"] == ["request:5"]
-    assert told == [("request:5", decide.DECIDE_TEXT), ("session:j9", decide.DECIDE_TEXT)]
+    assert told == [
+        ("request:5", 'About your request #5, "Which colour for the bar". ' + decide.DECIDE_TEXT),
+        ("session:j9", decide.DECIDE_TEXT)]
     assert {x["key"] for x in got["left"]} == {"request:6", "session:j9"}
     assert "deleting for good" in next(x["why"] for x in got["left"] if x["key"] == "request:6")
     assert "not running" in next(x["why"] for x in got["left"] if x["key"] == "session:j9")
@@ -99,7 +101,7 @@ async def test_only_the_operators_own_click_may_hand_a_choice_back(
     from src.api.app import create_app, get_pool
 
     async def fake_read(_pool: Any, **_: Any) -> dict[str, Any]:
-        return {"items": [item()]}
+        return {"items": [item()], "put_off": []}
 
     async def fake_answer(_pool: Any, request: int, text: str) -> tuple[bool, str]:
         return True, "Answered."
@@ -122,3 +124,81 @@ async def test_only_the_operators_own_click_may_hand_a_choice_back(
     assert ok.json()["left"] == [{"key": "request:77", "why": "That is not on the list any more."}]
     assert (await post(host="10.0.0.9")).status_code == 403
     assert (await post(origin="https://evil.example")).status_code == 403
+
+
+def test_more_ways_of_saying_remove_are_refused() -> None:
+    for words in ("Retire the seat khnumtrial", "Archive the old repo", "Shut down the box",
+                  "rm the build folder", "Prune the branches", "Take it offline",
+                  "Clean up the old worktrees", "Decommission the old server"):
+        assert "deleting for good" in (decide.refusal(item(text=words)) or ""), words
+    assert "dismiss_brief" in decide.DECIDE_TEXT and "resolve the thread" in decide.DECIDE_TEXT
+
+
+async def test_the_asker_closes_its_own_request_and_happened_says_what_was_decided(
+        actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.orchestrator.mailbox import OPERATOR_ADDR, send_message
+
+    sent = await send_message(actions.pool, from_agent="agent:asker1", from_project="p",
+                              to_project=OPERATOR_ADDR, body="Blue or green for the bar?",
+                              desk_kind="decision")
+    rid = int(sent["id"])
+
+    async def fake_answer(_pool: Any, request: int, text: str) -> tuple[bool, str]:
+        return True, "Answered."
+
+    monkeypatch.setattr(home_actions, "answer", fake_answer)
+    start = datetime.now(UTC) - timedelta(minutes=1)
+    with pytest.raises(ValueError, match="did not hand"):
+        await decide.settle_request(actions.pool, rid, "green", "agent:asker1")
+    await decide.decide(actions.pool, [item(id=str(rid))])
+    with pytest.raises(ValueError, match="Only the agent that asked"):
+        await decide.settle_request(actions.pool, rid, "green", "agent:stranger")
+    with pytest.raises(ValueError, match="Say what you chose"):
+        await decide.settle_request(actions.pool, rid, " ", "agent:asker1")
+    done = await decide.settle_request(actions.pool, rid, "Green: it reads better in dark.",
+                                       "agent:asker1-ii")          # a later generation may
+    assert done["settled"] == rid
+    lines = await decide.decided_lines(actions.pool, start)
+    assert [x["choice"] for x in lines] == ["Green: it reads better in dark."]
+    assert lines[0]["source"] == "request"
+    assert await decide.decided_lines(actions.pool, datetime.now(UTC) + timedelta(hours=1)) == []
+    out = await needs.since_looked(actions.pool, start)
+    assert out["decided"][0]["title"] == "Which colour for the bar"
+
+
+async def test_taking_back_a_handed_item_tells_the_agent_and_never_claims_to_unsend(
+        actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
+    told: list[str] = []
+
+    async def fake_answer(_pool: Any, request: int, text: str) -> tuple[bool, str]:
+        told.append(text)
+        return True, "Answered."
+
+    monkeypatch.setattr(home_actions, "answer", fake_answer)
+    await decide.decide(actions.pool, [item()])
+    got = await decide.take_back(actions.pool, [item()])
+    assert got["done"] == ["request:5"] and got["told"] == {"request:5": True}
+    assert told[-1].endswith(decide.TAKE_BACK_TEXT) and told[-1].startswith("About your request #5")
+    assert "stop if you have not acted" in told[-1].lower()
+    assert (await later.read_state(actions.pool))["request:5"]["state"] == "undone"
+
+    async def refuse(_pool: Any, request: int, text: str) -> tuple[bool, str]:
+        return False, "There is no such request."
+
+    monkeypatch.setattr(home_actions, "answer", refuse)
+    await decide.decide(actions.pool, [item()])        # handed again, then taken back unheard
+    again = await decide.take_back(actions.pool, [item()])
+    assert again["done"] == ["request:5"] and "could not be told" in again["failed"][0]["why"]
+
+
+async def test_the_bookkeeping_never_appears_in_search(actions: Actions) -> None:
+    from src.orchestrator.time_machine_browse import search_objects
+
+    await later.put_off(actions.pool, [item(source="thread", id="t9")], kind="change",
+                        tz_name="UTC")
+    async with actions.pool.acquire() as conn:
+        for q in ("postponement", "Which colour"):
+            rows = (await search_objects(conn, q))["rows"]
+            assert not [r for r in rows if r["type"] == "Postponement"], q
