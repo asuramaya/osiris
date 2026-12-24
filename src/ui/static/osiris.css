@@ -922,8 +922,6 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
 }
 /* A desk card shows its message as one line; clicking the line opens the rest, and the full
    text is also the tooltip. */
-.desk-body { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-.desk-body.open { white-space: pre-wrap; overflow: visible; }
 /* the advanced doors (replace the key, run an offload, test a restore) stay out of the setup
    path: one collapsed section per panel, closed until someone opens it. */
 .adv-section { margin-top: 14px; }
@@ -2731,3 +2729,53 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .nav-rule { height: 1px; margin: 8px 12px; background: var(--border); }
 #statusbar[hidden] { display: none; }
 #inspector-btn[hidden] { display: none; }
+/* ---- Work ---- */
+.work { max-width: 1000px; margin: 0 auto; font-size: 14px; line-height: 1.45; }
+.work h2 { font-size: 20px; font-weight: 600; margin: 0 0 12px; color: var(--text-strong); }
+.work-top { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.work-piles { display: flex; flex-wrap: wrap; gap: 6px; }
+.work-pile, .work-x { font: inherit; font-size: 13px; color: var(--text); background: none; border: 1px solid var(--border2); border-radius: 16px; padding: 4px 12px; cursor: pointer; min-height: 32px; }
+.work-pile.on { background: var(--chip); border-color: var(--border-focus); color: var(--text-strong); font-weight: 600; }
+.work-n { color: var(--muted); font-weight: 500; }
+.work-project { color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.work-project select, .work-confirm input[type=text] { font: inherit; font-size: 13px; color: var(--text); background: var(--panel2); border: 1px solid var(--border2); border-radius: 6px; padding: 4px 8px; min-height: 32px; }
+.work-help { margin: 8px 0 4px; }
+.work-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 0; border-bottom: 1px solid var(--border); min-height: 24px; }
+.work-bar:empty { display: none; }
+.work-all { display: flex; align-items: center; gap: 6px; color: var(--text); cursor: pointer; }
+.work-sel, .work-quiet { color: var(--muted); font-size: 13px; }
+.work-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.work-confirm, .work-said { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--border2); border-radius: 6px; background: var(--panel2); }
+.work-confirm p { margin: 0 0 8px; color: var(--text-strong); }
+.work-confirm label { color: var(--muted); font-size: 13px; }
+.work-said.ok { border-color: var(--green); }
+.work-said.bad { border-color: var(--danger-text); color: var(--danger-text); }
+.work-said ul { margin: 6px 0 0; padding-left: 18px; }
+.work-x { border: none; color: var(--muted); font-size: 12.5px; text-decoration: underline; padding: 2px 6px; min-height: 0; }
+.work-fail { color: var(--danger-text); }
+.work-list { list-style: none; margin: 0; padding: 0; }
+.work-item { display: flex; align-items: flex-start; gap: 12px; padding: 10px 6px; border-bottom: 1px solid var(--border); }
+.work-item.picked { background: var(--chip); }
+.work-item.current { box-shadow: inset 3px 0 0 var(--blue); }
+.work-tick { flex: none; width: 18px; height: 18px; margin-top: 3px; }
+.work-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.work-title { font: inherit; text-align: left; color: var(--text-strong); background: none; border: 0; padding: 0; cursor: pointer; }
+.work-title:hover { text-decoration: underline; }
+.work-why { color: var(--text); font-size: 13px; margin-top: 2px; }
+.work-meta { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+.work-answer { margin-top: 6px; }
+.work-answer > summary { color: var(--blue); font-size: 13px; cursor: pointer; }
+.work-form { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; max-width: 560px; }
+.work-form label { color: var(--muted); font-size: 13px; }
+.work-form textarea { font: inherit; font-size: 13px; color: var(--text); background: var(--panel2); border: 1px solid var(--border2); border-radius: 6px; padding: 8px 10px; resize: vertical; width: 100%; box-sizing: border-box; }
+.work-pile:focus-visible, .work-title:focus-visible, .work-x:focus-visible, .work-tick:focus-visible, .work-all input:focus-visible, .work-answer > summary:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+@media (max-width: 720px) {
+  .work-pile, .work-project select { min-height: 40px; }
+  .work-tick { width: 24px; height: 24px; }
+  .work-item { gap: 10px; }
+  .work-bar .home-act, .work-confirm .home-act, .work-said .home-act { min-height: 40px; }
+}
+.work-ask { color: var(--text-strong); font-weight: 600; }
+.work-title-plain { color: var(--text); margin-top: 2px; }
+.work-rowacts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.home-session > .home-compose { flex-basis: 100%; }

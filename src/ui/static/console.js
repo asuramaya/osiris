@@ -43,6 +43,7 @@ function noteVisit(page) {
 // the surface name the code uses; `label` is what the reader sees.
 var SURFACES = [
   { key: 'home', label: 'Home', icon: '\u2302' },
+  { key: 'work', label: 'Work', icon: '\u2630' },
   { key: 'conversations', label: 'Conversations', icon: '\u25B6' },
   { key: 'messages', label: 'Messages', icon: '\u2709' },
   { key: 'browse', label: 'Map', icon: '\u25A4' },
@@ -58,7 +59,7 @@ function renderNav() {
     return (s.after ? '<div class="nav-rule"></div>' : '') +
       '<div class="lens-item" data-surface="' + s.key + '" id="nav-' + s.key + '" onclick="switchSurface(\'' + s.key + '\')" onkeydown="if(event.key===\'Enter\')this.click()" role="link" tabindex="0">' +
       '<span class="lens-icon">' + s.icon + '</span><span>' + s.label + '</span>' +
-      (s.key === 'home' ? '<span class="home-count" id="home-count" hidden></span>' : '') + '</div>';
+      (s.key === 'home' || s.key === 'work' ? '<span class="home-count" id="' + s.key + '-count" hidden></span>' : '') + '</div>';
   }).join('');
 }
 if (typeof document !== 'undefined' && document.getElementById('nav-items')) renderNav();
@@ -95,6 +96,7 @@ async function switchSurface(surface) {
     showPanel();
     if (window.OsirisSpace) window.OsirisSpace.pause();
     if (surface === 'home') renderHome();
+    if (surface === 'work') renderWork();
     if (surface === 'messages') renderMessages();
     if (surface === 'conversations') renderConversations();
     if (surface === 'backups') renderBackups();
@@ -1132,8 +1134,6 @@ function openSettings(section) {
   return switchSurface('settings');
 }
 
-
-
 // Setting up the remote backup password used to have no route or button.
 async function renderResticCredentialWidget() {
   var el = $('settings-restic-credential');
@@ -1348,204 +1348,6 @@ function renderBackupStatusHtml(status) {
 }
 
 
-// --- section 4: OPERATOR DESK, inbox(project='operator') in bands, settle-able in
-// place (GET/POST /operator/desk, /desk/settle) plus a fold sub-band over the EXISTING
-// merge-candidates tray (GET/POST /merge-candidates): a copy-pasteable /merge line,
-// never an auto-executed merge (constitution #1: identity merges are review-gated,
-// always; "reject" is the only in-place write this sub-band offers). -----------------
-async function renderSettingsSectionDesk() {
-  var container = $('settings-sec-desk');
-  if (!container) return;
-  container.innerHTML = 'Loading…';
-  var desk, merges;
-  try { desk = await fetch('/operator/desk').then(function(r){ return r.json(); }); }
-  catch (e) { container.innerHTML = '<div class="o-empty">Could not load the operator desk.</div>'; return; }
-  try { merges = await fetch('/merge-candidates').then(function(r){ return r.json(); }); }
-  catch (e) { merges = []; }
-  var proposals;
-  try { proposals = await fetch('/proposals').then(function(r){ return r.json(); }); }
-  catch (e) { proposals = { items: [] }; }
-  container.innerHTML = renderProposalsHtml(proposals) + renderDeskHtml(desk) +
-    renderMergeCandidatesHtml(merges);
-}
-// The miner's pending proposals: one line each with Accept and Reject, plus Accept all. Every
-// click goes to /proposals/judge by the proposal's own ref (never its position in the list),
-// which runs the existing accept/reject action as the operator.
-var JUST_JUDGED = [];  // this page's own recent rejections, so a slip can be undone
-function justJudgedHtml() {
-  if (!JUST_JUDGED.length) return '';
-  return '<div style="margin-top:8px">' + JUST_JUDGED.map(function(j) {
-    return '<div class="o-faint" style="display:flex;gap:8px;align-items:baseline;padding:2px 0">' +
-      '<span style="flex:1">Rejected: ' + esc(j.title) + '</span>' +
-      '<button class="iconbtn" data-ref="' + esc(j.ref) + '" onclick="undoProposal(this)">' +
-      'Undo</button></div>';
-  }).join('') + '</div>';
-}
-async function undoProposal(btn) {
-  var ref = btn.getAttribute('data-ref');
-  var res = await fetch('/proposals/reopen', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ref: ref }),
-  }).then(function(r){ return r.json(); });
-  if (!res.ok) { setStatus('Could not undo: ' + (res.error || 'refused')); return; }
-  JUST_JUDGED = JUST_JUDGED.filter(function(j) { return j.ref !== ref; });
-  setStatus('Back in the list.');
-  renderSettingsSectionDesk();
-}
-function renderProposalsHtml(data) {
-  var items = (data && data.items) || [];
-  if (!items.length) return justJudgedHtml();
-  items.forEach(function(it) { titlesByRef[it.ref] = it.title; });
-  var rows = items.map(function(it) {
-    return '<div class="proposal-row" style="display:flex;gap:8px;align-items:baseline;' +
-      'padding:6px 0;border-bottom:1px solid var(--border)">' +
-      '<span class="o-faint" style="min-width:3.5em;font-family:var(--font-mono)">' + esc(it.handle) + '</span>' +
-      '<span style="flex:1" title="' + esc(it.title) + '">' + esc(it.title) +
-      ' <span class="o-faint">&rarr; ' + esc(it.target) +
-      (it.signal ? ' (' + esc(it.signal) + ')' : '') + '</span></span>' +
-      '<button class="iconbtn" data-ref="' + esc(it.ref) + '" onclick="judgeProposal(this, \'accept\')">' +
-      'Accept</button>' +
-      '<button class="iconbtn" data-ref="' + esc(it.ref) + '" onclick="judgeProposal(this, \'reject\')">' +
-      'Reject</button></div>';
-  }).join('');
-  var first = items[0].days_left;
-  return '<h4 style="font-size:11px;text-transform:uppercase;color:var(--muted);margin:12px 0 4px">' +
-    'Proposals to judge (' + items.length + ')</h4>' +
-    '<div class="o-faint" style="margin-bottom:4px">The first lapses ' +
-    (first === 0 ? 'today' : 'in ' + first + (first === 1 ? ' day' : ' days')) + '.</div>' +
-    rows +
-    '<div style="margin-top:8px"><button class="iconbtn" onclick="judgeAllProposals()">' +
-    'Accept all</button></div>' + justJudgedHtml();
-}
-var titlesByRef = {};
-async function postProposalJudgement(decision, refs) {
-  var res = await fetch('/proposals/judge', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ decision: decision, refs: refs }),
-  }).then(function(r){ return r.json(); });
-  if (res.error) { setStatus('Could not ' + decision + ': ' + res.error); return; }
-  if (decision === 'reject') {
-    (res.results || []).forEach(function(r) {
-      if (r.ok && titlesByRef[r.ref]) JUST_JUDGED.push({ ref: r.ref, title: titlesByRef[r.ref] });
-    });
-  }
-  var verb = decision === 'accept' ? 'Accepted' : 'Rejected';
-  setStatus(verb + ' ' + res.done + (res.done < res.asked ? ' of ' + res.asked : '') + '.');
-  renderSettingsSectionDesk();
-}
-function judgeProposal(btn, decision) {
-  return postProposalJudgement(decision, [btn.getAttribute('data-ref')]);
-}
-function judgeAllProposals() {
-  var refs = Array.prototype.map.call(
-    document.querySelectorAll('.proposal-row [data-ref]'),
-    function(b) { return b.getAttribute('data-ref'); });
-  var unique = refs.filter(function(r, i) { return refs.indexOf(r) === i; });
-  return postProposalJudgement('accept', unique);
-}
-function deskCardHtml(c, band) {
-  var foldNote = c.thread_folded
-    ? '<div class="o-faint">+' + c.thread_folded.count + ' earlier in this thread (settles with this card)</div>'
-    : '';
-  var replyBox = band === 'decision'
-    ? '<div style="margin-top:6px"><input id="desk-reply-' + c.id + '" class="filter" ' +
-      'placeholder="Reply…" style="width:60%" /> <button class="iconbtn" ' +
-      'onclick="replyDeskCard(' + c.id + ')">Reply</button></div>'
-    : '';
-  var foldedIdsAttr = c.thread_folded ? ' data-folded="' + esc(JSON.stringify(c.thread_folded.ids)) + '"' : '';
-  return '<div style="border-bottom:1px solid var(--border);padding:8px 0">' +
-    '<div><strong>' + esc(c.from || '') + '</strong> <span class="o-faint">' + esc(fmtWhen(c.when)) + '</span></div>' +
-    '<div class="desk-body" title="' + esc((c.body || '').slice(0, 400)) + '" onclick="this.classList.toggle(\'open\')">' +
-    esc((c.body || '').slice(0, 400)) + '</div>' + foldNote + replyBox +
-    '<button class="iconbtn" style="margin-top:6px" data-id="' + c.id + '"' + foldedIdsAttr +
-    ' onclick="ackDeskCard(this)">Ack</button></div>';
-}
-function deskBandHtml(title, cards, band) {
-  if (!cards || !cards.length) return '';
-  return '<h4 style="font-size:11px;text-transform:uppercase;color:var(--muted);margin:12px 0 4px">' +
-    title + ' (' + cards.length + ')</h4>' +
-    cards.map(function(c) { return deskCardHtml(c, band); }).join('');
-}
-function renderDeskHtml(desk) {
-  if (desk.error) return '<div class="o-empty">' + esc(desk.error) + '</div>';
-  var dimmed = (desk.dimmed || []).map(function(d) {
-    return '<div class="o-faint">' + esc(d.headline) + '. No longer relevant: ' + esc(d.moot) + '</div>';
-  }).join('');
-  var queue = desk.your_queue ? (desk.your_queue.threads || []).map(function(t) {
-    return '<div>' + esc(t.summary || t.id) + '</div>';
-  }).join('') : '';
-  return '<div class="o-faint" style="margin-bottom:8px">Needs your input: ' + (desk.owed || 0) +
-    ', Notices: ' + (desk.letters || 0) + '</div>' +
-    deskBandHtml('Needs a decision', desk.needs_decision, 'decision') +
-    deskBandHtml('Needs someone to act', desk.needs_hands, 'hands') +
-    deskBandHtml('Notices', desk.fyi, 'fyi') +
-    (queue ? '<h4 style="font-size:11px;text-transform:uppercase;color:var(--muted);margin:12px 0 4px">' +
-     'Your queue</h4>' + queue : '') +
-    (dimmed ? '<h4 style="font-size:11px;text-transform:uppercase;color:var(--muted);margin:12px 0 4px">' +
-     'Dimmed</h4>' + dimmed : '');
-}
-async function ackDeskCard(btn) {
-  var id = parseInt(btn.getAttribute('data-id'), 10);
-  var folded = btn.getAttribute('data-folded');
-  var ids = [id].concat(folded ? JSON.parse(folded) : []);
-  var res = await fetch('/desk/settle', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ ids: ids }),
-  }).then(function(r){ return r.json(); });
-  if (res.error) { setStatus('Ack failed: ' + res.error); return; }
-  setStatus('Settled ' + res.settled + '.');
-  renderSettingsSectionDesk();
-}
-async function replyDeskCard(id) {
-  var input = $('desk-reply-' + id);
-  if (!input) return;
-  var body = input.value.trim();
-  if (!body) return;
-  var res = await fetch('/operator/desk/reply', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ id: id, body: body }),
-  }).then(function(r){ return r.json(); });
-  if (res.error) { setStatus('Reply failed: ' + res.error); return; }
-  setStatus('Reply sent.');
-  renderSettingsSectionDesk();
-}
-function mergeLine(c) {
-  return '/merge ' + c.a_id + ' ' + c.b_id + ' because: ' + c.a_label + ' / ' + c.b_label +
-    ' look like the same ' + c.a_type;
-}
-function renderMergeCandidatesHtml(list) {
-  if (!list || !list.length) return '';
-  var rows = list.map(function(c) {
-    var line = mergeLine(c);
-    return '<div style="border-bottom:1px solid var(--border);padding:8px 0">' +
-      '<div>' + esc(c.a_label) + ' <span class="o-faint">(' + esc(c.a_type) + ')</span> ↔ ' +
-      esc(c.b_label) + ' <span class="o-faint">(' + esc(c.b_type) + ')</span>, match score ' +
-      c.score.toFixed(2) + '</div>' +
-      '<input readonly value="' + esc(line) + '" style="width:80%;font-family:monospace;font-size:11px" ' +
-      'onclick="this.select()" /> <button class="iconbtn" onclick="copyMergeLine(this)" ' +
-      'data-line="' + esc(line) + '">Copy</button> ' +
-      '<button class="iconbtn" data-id="' + c.id + '" onclick="rejectMergeCandidate(this)">Reject</button></div>';
-  }).join('');
-  return '<h4 style="font-size:11px;text-transform:uppercase;color:var(--muted);margin:16px 0 4px">' +
-    'Possible duplicates</h4>' +
-    '<div class="o-faint" style="margin-bottom:8px" title="' + esc('Merging is a deliberate step you run yourself; ' +
-      'copy the command below into a terminal.') + '">Records that may be the same thing.</div>' + rows;
-}
-function copyMergeLine(btn) {
-  var line = btn.getAttribute('data-line');
-  try { navigator.clipboard.writeText(line); setStatus('Copied.'); }
-  catch (e) { setStatus('Could not copy automatically. Select the text and copy it by hand.'); }
-}
-async function rejectMergeCandidate(btn) {
-  var id = btn.getAttribute('data-id');
-  var res = await fetch('/merge-candidates/' + id + '/resolve', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ decision: 'rejected' }),
-  }).then(function(r){ return r.json(); });
-  setStatus('Candidate ' + (res.resolved || 'updated') + '.');
-  renderSettingsSectionDesk();
-}
-
 // Chrome-walk finding: the Key panel's own init/rotate/enroll/recover buttons, and the
 // Backup & Offload panel's own restic-init/save-targets/run-offload buttons, all live
 // on the SAME pane as the stepper and can each change a step's own state -- but only
@@ -1753,7 +1555,7 @@ const POWER_TOOLS = [
   { label: 'Vault keys…', hint: 'Backups: the keys that open the vault, a recovery code, a second key', cat: 'Admin', run: () => switchSurface('backups') },
   { label: 'Backups…', hint: 'Last backup, where the copies are, the restore test', cat: 'Admin', run: () => switchSurface('backups') },
   { label: 'Browse a past moment…', hint: 'Backups: open an earlier state of the database and bring one item back', cat: 'Admin', run: () => switchSurface('backups') },
-  { label: 'Operator desk…', hint: 'Settings: proposals, the desk and merge candidates', cat: 'Admin', run: () => openSettings('desk') },
+  { label: 'To decide…', hint: 'Work: filing suggestions and possible duplicates', cat: 'Admin', run: () => switchSurface('work').then(() => workPick('decide')) },
   { label: 'At home…', hint: 'What waits on you: vault keys, a recovery code, the first offload, the restore test', cat: 'Admin', run: () => switchSurface('backups') },
 ];
 

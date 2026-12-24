@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field, model_validator
 from src.actions.core import Actions
 from src.api import chrome
 from src.api.deps import get_pool
+from src.api.merge_words import plain_reason
 from src.config.settings import get_settings
 from src.connectors.leases import LeaseStore
 from src.connectors.osint4all import suggest_manifests
@@ -1246,6 +1247,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             a, b = await _label(p, c["a_id"]), await _label(p, c["b_id"])
             out.append({
                 "id": c["id"], "score": float(c["score"]), "reasons": _coerce_json(c["reasons"]),
+                "plain": plain_reason(_coerce_json(c["reasons"]), float(c["score"])),
                 "a_id": str(c["a_id"]), "a_label": a["label"], "a_type": a["type"],
                 "b_id": str(c["b_id"]), "b_label": b["label"], "b_type": b["type"],
             })
