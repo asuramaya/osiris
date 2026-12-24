@@ -246,6 +246,26 @@ async def get_setting(pool: asyncpg.Pool, key: str) -> dict[str, Any]:
     return {"key": key, "value": _current_value(spec, stored), "live": await live_value(pool, spec)}
 
 
+async def get_settings_many(pool: asyncpg.Pool, keys: list[str]) -> dict[str, dict[str, Any]]:
+    """`{key: await get_setting(pool, key)}` for each key, read with ONE query instead of one each
+    (every read used to take and give back a connection: a page that asked for a dozen paid a dozen
+    round trips twice over). The same answers, the same `{"error": ...}` for an unregistered key."""
+    out: dict[str, dict[str, Any]] = {}
+    known = [k for k in dict.fromkeys(keys) if spec_by_key(k) is not None]
+    rows = {r["key"]: r["value"] for r in await pool.fetch(
+        "SELECT key, value FROM settings WHERE key = ANY($1::text[]) AND scope='box' "
+        "AND scope_id=''", known)} if known else {}
+    for key in dict.fromkeys(keys):
+        spec = spec_by_key(key)
+        if spec is None:
+            out[key] = {"error": f"unknown setting key: {key!r}, not in the registry"}
+            continue
+        stored = _row_value(rows[key]) if key in rows else None
+        out[key] = {"key": key, "value": _current_value(spec, stored),
+                    "live": await live_value(pool, spec)}
+    return out
+
+
 def _validate_value(spec: SettingSpec, value: Any) -> dict[str, str] | None:
     """Generic, type-driven validation: one function for every knob's own shape,
     never a bespoke per-key check (backup_settings.py's own `_validate` is exactly the
