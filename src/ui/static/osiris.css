@@ -17,7 +17,7 @@
   --text: #f0f6fc;
   --text-strong: #ffffff;
   --muted: #8b949e;
-  --faint: #7a828e;
+  --faint: #566069;
   --accent: #2ea043;
   --accent-glow: rgba(46, 160, 67, 0.25);
   --blue: #58a6ff;
@@ -73,7 +73,7 @@
     --accent-glow: rgba(26, 127, 55, 0.18);
     --blue: #0860ca;
     --blue-glow: rgba(9, 105, 218, 0.16);
-    --amber: #8a5d00;
+    --amber: #9a6700;
     --purple: #8250df;
     --green: #1a7f37;
     --chip: #eaeef2;
@@ -122,7 +122,7 @@
   --accent-glow: rgba(26, 127, 55, 0.18);
   --blue: #0860ca;
   --blue-glow: rgba(9, 105, 218, 0.16);
-  --amber: #8a5d00;
+  --amber: #9a6700;
   --purple: #8250df;
   --green: #1a7f37;
   --chip: #eaeef2;
@@ -1065,7 +1065,7 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
 }
 .lens-item:hover { background: var(--panel2); color: var(--text-strong); }
 .lens-item.sel { background: var(--panel2); border-color: var(--border2); color: var(--blue); font-weight: 600; }
-.lens-icon { font-size: 14px; width: 18px; text-align: center; }
+.lens-icon { font-size: 14px; opacity: 0.9; width: 18px; text-align: center; }
 /* the slim menu rail: the symbol alone, centred; the name is the tooltip and the accessible name, and
    stays in the page for a screen reader */
 #main:not(.railopen) .lens-item { justify-content: center; padding: 10px 0; gap: 0; }
@@ -2742,44 +2742,11 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .crew-everywhere { font-weight: 600; }
 
 /* The agent list: one line per agent. The state is a shape, not only a colour. */
-.crew-row { gap: 6px; padding: 5px 8px; }
-.crew-sym { flex: 0 0 12px; width: 12px; height: 12px; }
-.crew-sym.working { fill: var(--green); }
-.crew-sym.waiting { fill: var(--amber); }
-.crew-sym.idle { stroke: var(--muted); }
-.crew-sym.stopped { stroke: var(--faint); }
-.crew-nm { font-weight: 600; white-space: nowrap; }
-.crew-role { flex: none; font-size: 10px; color: var(--muted); }
-.crew-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
-.crew-right { flex: none; display: flex; gap: 6px; align-items: center; font-size: 11px; }
-.crew-unread { padding: 0 6px; border-radius: 8px; background: var(--blue); color: var(--panel); font-weight: 600; }
-.crew-count { padding: 0 6px; border: 1px solid var(--border2); border-radius: 8px; color: var(--muted); cursor: pointer; }
-.crew-worker { margin-left: 14px; }
-.crew-agent { position: relative; display: flex; flex-wrap: wrap; align-items: center; }
-.crew-agent .crew-row { flex: 1; min-width: 0; }
-.crew-more-btn { flex: none; width: 28px; height: 28px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 16px; cursor: pointer; opacity: 0; }
-.crew-agent:hover .crew-more-btn, .crew-more-btn:focus-visible, .crew-more-btn[aria-expanded=true] { opacity: 1; }
-.crew-menu { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px 8px 26px; }
-.crew-bar { position: sticky; top: 0; z-index: 2; display: flex; gap: 4px; align-items: center; padding: 6px 4px; background: var(--panel); }
-.crew-find { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 5px 8px; color: var(--text); background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; }
-.crew-pop { position: relative; }
-.crew-pop > summary { list-style: none; display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; color: var(--muted); }
-.crew-pop > summary::-webkit-details-marker { display: none; }
-.crew-popbody { position: absolute; right: 0; top: 34px; z-index: 5; min-width: 180px; padding: 6px; background: var(--panel); border: 1px solid var(--border2); border-radius: 8px; display: flex; flex-direction: column; }
-.crew-poph { margin: 6px 6px 2px; font-size: 11px; text-transform: uppercase; color: var(--muted); }
-.crew-opt { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-.crew-opt:hover, .crew-opt:focus-visible { background: var(--panel2); }
-.crew-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 4px 6px; }
-.crew-chip { padding: 2px 8px; border: 1px solid var(--border2); border-radius: 10px; background: var(--chip); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
-@media (max-width: 640px) { .crew-more-btn { opacity: 1; width: 40px; height: 40px; } .crew-opt { min-height: 40px; } }
-.crew-flag { color: var(--amber); font-size: 12px; }
-.crew-global .crew-unread, .crew-everywhere .crew-unread { margin-left: auto; }
 
 /* The list is one handle wide: drag its edge (or Left and Right keys) and it is remembered. Narrow enough
    (under 150 px) it is the strip: a symbol, two letters where names clash, flags. The button at the top of
    the strip lays the full list over the chat (Escape or a pick closes it). Below 820 px the crew page
    is the phone page and none of this applies. */
-.crew-init { display: none; font-size: 11px; font-weight: 700; color: var(--muted); }
 .crew-expand { display: none; }
 .crew-say { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .crew-agent[draggable="true"] { cursor: grab; }
@@ -2794,7 +2761,7 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), var(--text) calc(100% - 1px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2px), var(--text) calc(100% - 1px)); }
 .crew-symw.green { --rc: var(--green); } .crew-symw.amber { --rc: var(--amber); } .crew-symw.red { --rc: var(--err); }
 .crew-run { position: absolute; bottom: -3px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--muted); }
-.crew-off { display: flex; align-items: center; gap: 6px; padding: 4px 8px; }
+.crew-off { opacity: .55; display: flex; align-items: center; gap: 6px; padding: 4px 8px; }
 .crew-off .home-act { margin-left: auto; }
 .talk-resize { position: absolute; z-index: 15; top: 0; bottom: 0; left: calc(var(--list-w, 290px) - 3px); width: 6px; cursor: col-resize; touch-action: none; }
 .talk-resize:hover, .talk-resize:focus-visible { background: var(--accent); opacity: .5; outline: none; }
@@ -3090,8 +3057,7 @@ p.chin-sub { padding-left: 0; }
 .crew-phead { margin-top: 12px; align-items: stretch; }
 .crew-phead .crew-name { margin-top: 0; padding-left: 4px; }
 .crew-caret { display: grid; place-items: center start; width: 18px; height: auto; min-height: 28px; padding: 0; line-height: 1; }
-.hi-quote { margin: 4px 0 8px; padding: 6px 10px; border-left: 3px solid var(--border2); background: var(--panel2); white-space: pre-wrap; overflow-wrap: anywhere; }
-.hi-closed { color: var(--muted); text-transform: uppercase; font-size: 11px; letter-spacing: .5px; }
+.crew-agent[data-state="finished"] { opacity: .6; }
 
 
 /* The model in the agent's header: a quiet button with a small menu (modelpick.js) */
@@ -3110,8 +3076,6 @@ p.chin-sub { padding-left: 0; }
 .model-ask { margin: 4px 10px 6px; font-weight: 600; }
 .model-refused { margin: 4px 10px; color: var(--err); font-size: 12px; }
 .model-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.hi-quote { margin: 4px 0 8px; padding: 6px 10px; border-left: 3px solid var(--border2); background: var(--panel2); white-space: pre-wrap; overflow-wrap: anywhere; }
-.hi-closed { color: var(--muted); text-transform: uppercase; font-size: 11px; letter-spacing: .5px; }
 /* Details as one calm column of groups: same tokens as the agent list and the chat. */
 .det { display: block; flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 12px; }
 .det-hostbox { overflow: hidden; }
@@ -3174,25 +3138,6 @@ button.dg-name:hover { color: var(--text-strong); }
 @media (max-width: 720px) { .talk-head [data-det-toggle] { display: none; } }
 .talk-agentmark { color: var(--muted); font-size: 11px; }
 .talk-turn.peer { border-left: 2px solid var(--border2); padding-left: 10px; }
-/* The list's left edge: Global, the bar's buttons and the carets start at one line; a project's name
-   follows its caret on the same middle line; no empty strip above Global. */
-.talk.crew .talk-list { padding-top: 6px; }
-.crew-everywhere { margin-top: 0; padding-left: 0; }
-.crew-bar { padding: 6px 0; }
-.crew-phead { margin-top: 12px; align-items: stretch; }
-.crew-phead .crew-name { margin-top: 0; padding-left: 4px; }
-.crew-caret { display: grid; place-items: center start; width: 18px; height: auto; min-height: 28px; padding: 0; line-height: 1; }
-
-/* The model in the agent's header: a quiet button with a menu (modelpick.js) */
-.model-pick { position: relative; display: inline-block; }
-.model-btn { padding: 0 2px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer; }
-.model-btn:hover, .model-btn:focus-visible { background: var(--panel2); text-decoration: underline; }
-.model-menu { position: absolute; z-index: 40; top: 100%; right: 0; min-width: 260px; max-width: 90vw; margin-top: 4px; padding: 6px; background: var(--panel); border: 1px solid var(--border2); border-radius: 8px; box-shadow: 0 6px 20px rgb(var(--shadow-rgb) / .3); text-align: left; font-size: 13px; }
-.model-row { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
-.model-id { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.model-row .crew-opt[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
-.model-confirm p { margin: 0 0 6px; }
-.model-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .chin-old { align-self: center; margin-right: 6px; padding: 0 6px; border: 1px solid var(--amber); border-radius: 8px; color: var(--amber); font-size: 11px; text-transform: uppercase; letter-spacing: .4px; }
 .home-act[aria-pressed="true"] { border-color: var(--border-focus); background: var(--chip); }
 .talk-imgs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
@@ -3216,7 +3161,6 @@ button.dg-name:hover { color: var(--text-strong); }
 .crew-skel span { display: block; height: 14px; border-radius: 6px; background: var(--panel2); }
 .crew-skel span:nth-child(odd) { width: 70%; }
 .crew-skel span:nth-child(even) { width: 85%; margin-left: 14px; }
-.home-act[aria-pressed="true"] { border-color: var(--border-focus); background: var(--chip); }
 
 .talk-at { animation: talk-at 3s ease-out; }
 @keyframes talk-at { from { background: var(--chip); box-shadow: -4px 0 0 var(--amber); } to { background: transparent; box-shadow: -4px 0 0 transparent; } }
@@ -3253,7 +3197,16 @@ button.dg-name:hover { color: var(--text-strong); }
 .det > .dg, .det > .home-quiet { box-sizing: border-box; width: 100%; }
 .talk-scroll table { display: table; }
 
-/* A finished agent still open, and one not running, are dimmed by colour and a paler symbol, never by
-   opacity: faded text fell under 4.5 to 1 (scripts/check_console.py). */
-.crew-off .crew-nm, .crew-agent[data-state="finished"] .crew-nm { color: var(--muted); font-weight: 400; }
-.crew-off .crew-symw, .crew-agent[data-state="finished"] .crew-symw { opacity: .6; }
+/* Needs you: the folded rows of filing suggestions and possible duplicates (suggestions.js) */
+.sug-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.sug-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.sug-main { flex: 1; min-width: 0; }
+.sug-say { margin: 0 0 2px; overflow-wrap: anywhere; }
+.sug-acts { display: flex; flex-wrap: wrap; gap: 6px; flex: 0 0 auto; }
+.sug-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+.sug-pair { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+.sug-card { display: grid; gap: 2px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; min-width: 0; max-width: 100%; }
+.sug-kind { color: var(--muted); font-size: 12px; }
+.sug-name { overflow-wrap: anywhere; }
+.sug-vs { align-self: center; color: var(--muted); }
+@media (max-width: 600px) { .sug-row { flex-direction: column; } }

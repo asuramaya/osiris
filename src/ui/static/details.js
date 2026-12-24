@@ -28,13 +28,14 @@ function detRank(n) {
 }
 const DET_MARK = { 0: '■', 1: '?', 2: '!', 3: '●' };
 function detNeedsRows(needs, scope, filed) {
+  if (typeof sugScoped === 'function') needs = sugScoped(needs, scope);   // the folded rows, for this scope (suggestions.js)
   return (needs || []).filter(function(n) {
     if (!!n.default_owner !== !!filed) return false;
     if (scope.kind === 'project') return n.project === scope.id;
     if (scope.kind === 'agent') return n.session === scope.id || n.id === scope.id || String(n.who || '').toLowerCase() === String(scope.name || '').toLowerCase();
     return true;
   }).map(function(n) {
-    return { key: 'n:' + n.source + ':' + n.id, kind: 'needs', title: n.title, who: n.who, project: n.project, at: n.since, mark: DET_MARK[detRank(n)], rank: detRank(n), raw: n };
+    return { key: 'n:' + n.source + ':' + n.id, kind: 'needs', title: n.title, who: n.who, project: n.project, at: n.since, mark: DET_MARK[detRank(n)], rank: n.folded ? 4 : detRank(n), raw: n };
   });
 }
 function detWorkRows(work) {
@@ -164,6 +165,7 @@ function detLaterHtml(r, st) {
 function detLowerHtml(r, st) {
   if (r && r.kind === 'lineage' && typeof lineageLower === 'function') return lineageLower(r, st.data.lineage, Date.now());
   if (!r) return '';
+  if (r.kind === 'needs' && r.raw && r.raw.folded && typeof sugLowerHtml === 'function') return sugLowerHtml(r);   // notes to file, possible duplicates (suggestions.js)
   if (r.kind === 'helper' || r.kind === 'command') {
     var o = st.text[r.key]; return (o == null ? '<p class="home-quiet" role="status">Loading…</p>' : o.error ? '<p class="home-result bad" role="alert">' + homeText(o.error) + '</p>' : '<pre class="det-out" tabindex="0">' + homeText(o.text || 'Nothing printed yet.') + '</pre>');
   }
