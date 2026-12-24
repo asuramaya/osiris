@@ -312,6 +312,13 @@ _OBJECT_TYPES: tuple[ObjectType, ...] = (
                "PROPERTIES on this SAME object, per the operator's own ruling over the "
                "original draft design's separate-node proposal, there is no Metric "
                "ObjectType.", ("evaluation:",)),
+    ObjectType("Postponement", "Software", "#d29922", "diamond",
+               "One thing the operator put off, or handed back to the agent that asked, from "
+               "the Needs you list: `item_source` and `item_id` name it, `act` is `later` or "
+               "`you_decide`, `until` is an instant or `change`, `state` is `put_off`, "
+               "`undone` or `read`. Every change is a new assertion on this object, so the "
+               "list of what was put off and what was undone is its own history, never a "
+               "deletion.", ("postponement:",)),
     # Observables
     ObjectType("IPv4", "Observable", "#2dd4bf", "ellipse", "An IPv4 address observable."),
     ObjectType("TelegramChannel", "Observable", "#56a3ff", "ellipse",

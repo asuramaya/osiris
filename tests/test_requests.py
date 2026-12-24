@@ -130,3 +130,26 @@ def test_opening_a_session_shows_the_person_and_the_agent(
     del out["requests"]
     osiris_hook._cmd_whisper({"session_id": "s", "cwd": "/x"})
     assert capsys.readouterr().out.startswith("◈ OSIRIS")
+
+
+async def test_an_agent_reads_that_its_request_was_put_off_and_is_told_not_to_ask_again(
+        actions: Actions) -> None:
+    from src.orchestrator import later
+
+    a = await _ask(actions, ME, "Pick the colour for the bar")
+    b = await _ask(actions, ME, "Rename the page")
+    await later.put_off(actions.pool, [{"source": "request", "id": str(a), "title": "x",
+                                        "label": "Decide"}], kind="tomorrow",
+                        tz_name="Europe/Berlin")
+    got = {r["id"]: r for r in await waiting_requests(actions.pool, ME)}
+    assert got[a]["put_off"].startswith("until tomorrow 9:00 (")
+    assert "the operator's time)" in got[a]["put_off"] and got[b]["put_off"] is None
+    text = for_the_agent(list(got.values()))
+    assert f"#{a} from you" in text and ", put off until tomorrow 9:00" in text
+    assert "do not ask it again" in text and "no wake" in text
+    await later.put_off(actions.pool, [{"source": "request", "id": str(b), "title": "y",
+                                        "label": "Decide"}], kind="change", tz_name="UTC")
+    again = {r["id"]: r for r in await waiting_requests(actions.pool, ME)}
+    assert again[b]["put_off"] == "until it changes"
+    await later.bring_back(actions.pool, [f"request:{a}"])
+    assert {r["id"]: r for r in await waiting_requests(actions.pool, ME)}[a]["put_off"] is None

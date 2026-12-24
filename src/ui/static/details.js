@@ -7,13 +7,14 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homePost } = require('./home.js');
 }
-const DET_FILTERS = [['needs', 'Needs you'], ['work', 'Work'], ['mail', 'Mail'], ['helpers', 'Helpers'], ['commands', 'Commands'], ['happened', 'Happened']];
+const DET_GROUPS = [['needs', 'Needs you'], ['work', 'Work'], ['mail', 'Mail'], ['running', 'Running'], ['happened', 'Happened'], ['lineage', 'Lineage']];
+const DET_FILTERS = DET_GROUPS;
 const DET_PILES = [['yours', 'Needs you', '●'], ['working', 'Being worked on', '▶'], ['waiting', 'Waiting for someone', '…'], ['finished', 'Check if done', '✓'], ['old', 'Old, nobody owns it', '○']];
 const DET_SORTS = [['age', 'Oldest first'], ['new', 'Newest first'], ['title', 'By title']];
 const DET_KEY = 'osiris.details';
 // scope: {kind: global|project|agent, id, name}. sel: the open row's key. ticked: rows ticked for one act.
 // data: what was read, by filter. said: what the last act answered. text: full text of a row, by key.
-const DET = { scope: null, filter: 'needs', pile: '', q: '', sort: 'age', page: 0, size: 12, sel: null, ticked: new Set(), data: {}, said: null, busy: false,
+const DET = { scope: null, filter: '', pile: '', q: '', sort: 'age', page: 0, size: 12, sel: null, ticked: new Set(), data: {}, said: null, busy: false,
   drafts: {}, text: {}, turn: 0, error: '', filed: false, last: null };
 
 // ── Rows ────────────────────────────────────────────────────────────────────
@@ -74,69 +75,74 @@ function detHappenedRows(since, scope) {
 }
 function detRowsFor(st, ctx) {
   var f = st.filter, sc = st.scope || { kind: 'global' };
-  var rows = f === 'needs' ? detNeedsRows(st.data.needs, sc, st.filed) : f === 'work' ? detWorkRows(st.data.work) : f === 'mail' ? detMailRows(st.data.mail, sc)
+  var rows = f === 'running' ? detChildRows(ctx.live, ctx.sessions, sc, 'helper').concat(detChildRows(ctx.live, ctx.sessions, sc, 'shell')).sort(function(a, b) { return (b.running ? 1 : 0) - (a.running ? 1 : 0); })
+    : f === 'needs' ? detNeedsRows(st.data.needs, sc, st.filed) : f === 'work' ? detWorkRows(st.data.work) : f === 'mail' ? detMailRows(st.data.mail, sc)
     : f === 'lineage' ? (typeof lineageRows === 'function' ? lineageRows(st.data.lineage) : [])
     : f === 'helpers' ? detChildRows(ctx.live, ctx.sessions, sc, 'helper') : f === 'commands' ? detChildRows(ctx.live, ctx.sessions, sc, 'shell') : detHappenedRows(st.data.since, sc);
-  if (f === 'work' && st.pile) rows = rows.filter(function(r) { return r.pile === st.pile; });
-  var q = st.q.trim().toLowerCase();
-  if (q) rows = rows.filter(function(r) { return [r.title, r.who, r.project].join(' ').toLowerCase().indexOf(q) >= 0; });
-  if (f === 'lineage') return rows;
+  if (f === 'lineage' || f === 'running') return rows;
   var by = function(a, b) { return String(a.at || '') < String(b.at || '') ? -1 : 1; };
-  if (st.sort === 'new') rows.sort(function(a, b) { return -by(a, b); });
-  else if (st.sort === 'title') rows.sort(function(a, b) { return a.title < b.title ? -1 : 1; });
-  else rows.sort(function(a, b) { return (f === 'needs' ? a.rank - b.rank : 0) || by(a, b); });
+  var pile = function(r) { var i = DET_PILES.findIndex(function(p) { return p[0] === r.pile; }); return i < 0 ? 9 : i; };
+  // the most important first: who is blocked, then the oldest
+  rows.sort(function(a, b) { return (f === 'needs' ? a.rank - b.rank : f === 'work' ? pile(a) - pile(b) : 0) || by(a, b); });
   return rows;
 }
 // the filters of this scope: Lineage stands beside the others in the agent scope only
-function detFiltersOf(scope) {
-  var extra = typeof lineageFilterFor === 'function' ? lineageFilterFor(scope) : null;
-  return extra ? DET_FILTERS.concat([extra]) : DET_FILTERS;
-}
+function detFiltersOf(scope) { return detGroupsOf(scope || { kind: 'global' }); }
 function detCounts(st, ctx) {
-  var sc = st.scope || { kind: 'global' }, own = function(f) { return detRowsFor(Object.assign({}, st, { filter: f, pile: '', q: '', filed: false }), ctx).length; };
+  var sc = st.scope || { kind: 'global' }, own = function(f) { return detRowsFor(Object.assign({}, st, { filter: f, filed: false }), ctx).length; };
   var out = {}; detFiltersOf(sc).forEach(function(f) { out[f[0]] = own(f[0]); });
   return out;
 }
 
 // ── Drawing ─────────────────────────────────────────────────────────────────
-function detAgo(iso, now) { return iso ? homeAgo(iso, now) : ''; }
+// One calm column of groups. The overview shows each group's three most important rows; a heading
+// gives that group the whole panel, with the rows that fit the height and "older" for the rest.
+function detAgo(iso, now) { return iso ? detShortAgo(iso, now) : ''; }
+// 38d, 4m: the shortest age that is still true
+function detShortAgo(iso, now) {
+  var t = Date.parse(iso); if (isNaN(t)) return '';
+  var s = Math.max(0, Math.round(((now || Date.now()) - t) / 1000));
+  if (s < 60) return 'now';
+  if (s < 3600) return Math.floor(s / 60) + 'm';
+  if (s < 86400) return Math.floor(s / 3600) + 'h';
+  if (s < 86400 * 365) return Math.floor(s / 86400) + 'd';
+  return Math.floor(s / 86400 / 365) + 'y';
+}
 function detRowHtml(r, st, now) {
   var on = st.sel === r.key, tick = st.ticked.has(r.key), canTick = r.kind === 'work' || (r.kind === 'needs' && r.raw.source === 'thread');
   var sk = st.scope && st.scope.kind, who = r.kind === 'needs' || r.kind === 'work' ? r.who : '';
-  // global names the project and the agent, a project its agent, an agent neither
-  var where = sk === 'global' ? [r.project, who] : sk === 'project' ? [who] : [];
-  return '<li class="det-row' + (on ? ' on' : '') + '" role="option" aria-selected="' + on + '" data-key="' + homeText(r.key) + '">' +
-    (canTick ? '<input type="checkbox" class="det-tick" data-det-tick="' + homeText(r.key) + '"' + (tick ? ' checked' : '') + ' aria-label="Select this one">' : '<span class="det-tick-gap"></span>') +
-    '<button type="button" class="det-open" data-det-open="' + homeText(r.key) + '"><span class="det-mark" aria-hidden="true">' + r.mark + '</span>' +
-    '<span class="det-title">' + homeText(r.title) + '</span>' +
-    '<span class="det-who">' + homeText(where.filter(function(x, i, a) { return x && a.indexOf(x) === i; }).join(' · ')) + '</span>' +
-    '<span class="det-ago">' + homeText(detAgo(r.at, now)) + '</span></button></li>';
+  // global names the project, a project names its agent, an agent neither
+  var where = sk === 'global' ? [r.project] : sk === 'project' ? [who] : [];
+  var back = r.kind === 'needs' && r.raw.back_again ? ' <span class="dr-back" title="' + homeText('Back again: ' + r.raw.back_again.why) + '">back again</span>' : '';
+  return '<li class="dr' + (on ? ' on' : '') + (tick ? ' ticked' : '') + '" role="option" aria-selected="' + on + '" data-key="' + homeText(r.key) + '">' +
+    '<button type="button" class="dr-open" data-det-open="' + homeText(r.key) + '" aria-expanded="' + on + '"><span class="dr-mark" aria-hidden="true">' + r.mark + '</span>' +
+    '<span class="dr-title">' + homeText(r.title) + back + '</span>' +
+    '<span class="dr-who">' + homeText(where.filter(function(x, i, a) { return x && a.indexOf(x) === i; }).join(' · ')) + '</span>' +
+    '<span class="dr-ago">' + homeText(detAgo(r.at, now)) + '</span></button>' +
+    (canTick ? '<input type="checkbox" class="dr-tick" data-det-tick="' + homeText(r.key) + '"' + (tick ? ' checked' : '') + ' aria-label="Select this one">' : '') +
+    (on ? '<div class="dr-in">' + detLowerHtml(r, st) + '</div>' : '') + '</li>';
 }
-function detFiltersHtml(st, counts) {
-  return '<div class="det-filters" role="tablist" aria-label="What to list">' + detFiltersOf(st.scope).map(function(f) {
-    var on = st.filter === f[0];
-    return '<button type="button" role="tab" class="det-filter' + (on ? ' on' : '') + '" aria-selected="' + on + '" data-det-filter="' + f[0] + '">' + f[1] + ' <span class="det-n">' + (counts[f[0]] == null ? '' : counts[f[0]]) + '</span></button>';
-  }).join('') + '</div>' +
-    (st.filter === 'needs' ? '<label class="det-filed"><input type="checkbox" data-det-filed' + (st.filed ? ' checked' : '') + '> Filed under you</label>' : '') +
-    (st.filter === 'work' ? '<div class="det-piles" role="group" aria-label="Piles"><button type="button" class="det-pile' + (st.pile ? '' : ' on') + '" data-det-pile="" aria-pressed="' + !st.pile + '">All</button>' + DET_PILES.map(function(p) {
-      return '<button type="button" class="det-pile' + (st.pile === p[0] ? ' on' : '') + '" data-det-pile="' + p[0] + '" aria-pressed="' + (st.pile === p[0]) + '"><span aria-hidden="true">' + p[2] + '</span> ' + p[1] + '</button>';
-    }).join('') + '</div>' : '');
+function detGroupName(key) { var g = DET_GROUPS.find(function(x) { return x[0] === key; }); return g ? g[1] : ''; }
+function detGroupsOf(scope) { return DET_GROUPS.filter(function(g) { return g[0] !== 'lineage' || scope.kind === 'agent'; }); }
+// the group an old address names
+function detGroupOf(f) { return f === 'helpers' || f === 'commands' ? 'running' : DET_GROUPS.some(function(g) { return g[0] === f; }) ? f : ''; }
+function detTickBarHtml(st) {
+  var n = st.ticked.size; if (!n) return '';
+  return '<div class="det-tickbar"><span aria-live="polite">' + n + ' ticked</span>' +
+    ['close', 'keep'].map(function(a) { return '<button type="button" class="home-act" data-det-bulk="' + a + '">' + (a === 'close' ? 'Close' : 'Keep open') + ' ' + n + '</button>'; }).join('') +
+    '<button type="button" class="home-act" data-det-bulk="none">Clear</button></div>';
 }
-function detBarHtml(st) {
-  return '<div class="det-bar"><label class="det-find"><span class="det-sr">Find in this list</span><input type="search" data-det-find placeholder="Find" value="' + homeText(st.q) + '" autocomplete="off"></label>' +
-    '<button type="button" class="home-act" data-det-sort title="Change the order">' + homeText((DET_SORTS.find(function(s) { return s[0] === st.sort; }) || DET_SORTS[0])[1]) + '</button></div>';
-}
-function detPageHtml(total, st) {
-  var from = total ? st.page * st.size + 1 : 0, to = Math.min(total, (st.page + 1) * st.size);
-  return '<div class="det-pages"><span aria-live="polite">' + from + ' to ' + to + ' of ' + total + '</span>' +
-    '<button type="button" class="home-act" data-det-page="-1"' + (st.page <= 0 ? ' disabled' : '') + '>Previous</button><button type="button" class="home-act" data-det-page="1"' + (to >= total ? ' disabled' : '') + '>Next</button></div>';
-}
-// the open row: its whole text, and its acts once
+// the open row, in place under its row: its whole text and its acts
 function detActsHtml(r, st) {
   var can = r.kind === 'needs' ? (r.raw.acts || []) : r.kind === 'work' ? (r.raw.can || []) : [], off = st.busy ? ' disabled' : '', out = [];
-  var b = function(act, words, tip) { return '<button type="button" class="home-act" data-det-act="' + act + '" title="' + homeText(tip) + '"' + off + '>' + words + '</button>'; };
+  var b = function(act, words, tip, extra) { return '<button type="button" class="home-act" data-det-act="' + act + '" title="' + homeText(tip) + '"' + (extra || '') + off + '>' + words + '</button>'; };
   var thread = (r.kind === 'work') || (r.kind === 'needs' && r.raw.source === 'thread');
   if (can.indexOf('answer') >= 0 || (r.kind === 'needs' && (r.raw.source === 'session' || r.raw.source === 'request'))) out.push(b('answer', 'Answer', 'Write your answer below'));
+  if (r.kind === 'needs') {
+    var d = r.raw.decide, no = d && d.ok === false;
+    out.push(b('decide', 'You decide', no ? d.why : 'Hand the choice back to the one who asked', no ? ' aria-disabled="true" data-refused="1"' : ''));
+    out.push(b('later', 'Later', 'Put it off until a time, or until it changes'));
+  }
   if (thread && can.indexOf('close') >= 0) out.push(b('close', 'Close', 'Mark this as done'));
   if (thread && can.indexOf('keep') >= 0) out.push(b('keep', 'Keep open', 'It still matters: count it as touched today'));
   if (thread && can.indexOf('give') >= 0) out.push(b('give', 'Give to…', 'Hand it to someone else'));
@@ -145,37 +151,83 @@ function detActsHtml(r, st) {
   if (r.kind === 'needs' && r.raw.session) out.push('<button type="button" class="home-act" data-det-act="conversation">Open conversation</button>');
   if (r.kind === 'mail') out.push('<button type="button" class="home-act" data-det-act="mail">Open in Messages</button>');
   if (r.kind === 'needs' && r.raw.command && r.raw.source === 'failure') out.push('<button type="button" class="home-act" data-det-copy="' + homeText(r.raw.command) + '">Copy command</button>');
+  if (thread) out.push(b('select', st.ticked.has(r.key) ? 'Unselect' : 'Select', 'Tick it to close or keep several at once'));
   return out.join(' ');
+}
+var DET_LATER = [['evening', 'This evening'], ['tomorrow', 'Tomorrow morning'], ['week', 'Next week'], ['change', 'When it changes']];
+function detLaterHtml(r, st) {
+  if (st.laterFor !== r.key) return '';
+  return '<div class="det-later" role="group" aria-label="Put it off until">' + DET_LATER.map(function(w) { return '<button type="button" class="home-act" data-det-later="' + w[0] + '">' + w[1] + '</button>'; }).join(' ') +
+    ' <label class="det-day">or a day <input type="date" data-det-day></label> <button type="button" class="home-act" data-det-later="date">Put off</button></div>';
 }
 function detLowerHtml(r, st) {
   if (r && r.kind === 'lineage' && typeof lineageLower === 'function') return lineageLower(r, st.data.lineage, Date.now());
-  if (!r) return '<p class="home-quiet">Pick one to read all of it.</p>';
+  if (!r) return '';
   if (r.kind === 'helper' || r.kind === 'command') {
-    var o = st.text[r.key]; return '<h3 class="det-h">' + homeText(r.title) + '</h3>' + (o == null ? '<p class="home-quiet" role="status">Loading…</p>' : o.error ? '<p class="home-result bad" role="alert">' + homeText(o.error) + '</p>' : '<pre class="det-out" tabindex="0">' + homeText(o.text || 'Nothing printed yet.') + '</pre>');
+    var o = st.text[r.key]; return (o == null ? '<p class="home-quiet" role="status">Loading…</p>' : o.error ? '<p class="home-result bad" role="alert">' + homeText(o.error) + '</p>' : '<pre class="det-out" tabindex="0">' + homeText(o.text || 'Nothing printed yet.') + '</pre>');
   }
+  if (r.kind === 'happened') return '<p class="home-quiet">' + homeText(r.title) + ' in ' + homeText(r.project) + ' since you last looked.</p>';
   var t = st.text[r.key], body = t == null ? (r.raw.text || r.title) : t.error ? t.error : t.text;
   var give = st.giving === r.key ? '<label class="det-give">Give to <input type="text" data-det-giveto value="' + homeText(st.giveTo || '') + '" autocomplete="off"></label> <button type="button" class="home-act" data-det-act="give-go">Give</button> ' : '';
   var ans = st.answering === r.key ? '<form class="det-form" data-det-form><label for="det-answer">Your answer</label><textarea id="det-answer" class="home-text" rows="3" data-det-draft="' + homeText(r.key) + '"' + (st.busy ? ' readonly' : '') + '>' + homeText(st.drafts[r.key] || '') + '</textarea><div class="home-formrow"><button type="submit" class="home-act"' + (st.busy ? ' disabled aria-busy="true"' : '') + '>Send answer</button></div></form>' : '';
-  return '<h3 class="det-h">' + homeText(r.title) + '</h3><div class="det-meta">' + homeText([r.project, r.who, r.at ? detAgo(r.at, Date.now()) : ''].filter(Boolean).join(' · ')) + '</div>' +
-    '<div class="det-text">' + homeText(body) + '</div><div class="det-acts">' + detActsHtml(r, st) + '</div>' + give + ans +
-    (st.said ? '<div class="home-result ' + (st.said.ok ? 'ok' : 'bad') + '" role="' + (st.said.ok ? 'status' : 'alert') + '">' + homeText(st.said.text) + (st.said.undo ? ' <button type="button" class="home-act" data-det-undo>Undo</button>' : '') + '</div>' : '') +
+  var back = r.kind === 'needs' && r.raw.back_again ? '<p class="home-quiet">Back again: ' + homeText(r.raw.back_again.why) + (r.raw.back_again.was ? ' (it was put off ' + homeText(r.raw.back_again.was) + ')' : '') + '.</p>' : '';
+  return '<div class="det-meta">' + homeText([r.project, r.who, r.at ? detShortAgo(r.at, Date.now()) : ''].filter(Boolean).join(' · ')) + '</div>' + back +
+    '<div class="det-text">' + homeText(body) + '</div><div class="det-acts">' + detActsHtml(r, st) + '</div>' + detLaterHtml(r, st) + give + ans +
+    (st.said ? '<div class="home-result ' + (st.said.ok ? 'ok' : 'bad') + '" role="' + (st.said.ok ? 'status' : 'alert') + '">' + homeText(st.said.text) + ((st.said.undo || st.said.later) ? ' <button type="button" class="home-act" data-det-undo>Undo</button>' : '') + '</div>' : '') +
     '<div id="det-merge">' + (typeof mergeHtmlFor === 'function' ? mergeHtmlFor('det-merge') : '') + '</div>';
 }
-function detTickBarHtml(st) {
-  var n = st.ticked.size; if (!n) return '';
-  return '<div class="det-tickbar"><span aria-live="polite">' + n + (n === 1 ? ' ticked' : ' ticked') + '</span>' +
-    ['close', 'keep'].map(function(a) { return '<button type="button" class="home-act" data-det-bulk="' + a + '">' + (a === 'close' ? 'Close' : 'Keep open') + ' ' + n + '</button>'; }).join('') +
-    '<button type="button" class="home-act" data-det-bulk="none">Clear</button></div>';
+// Mail has three rows of its own. The mail page (mail.js) says what they are; without it, a plain count.
+function detMailGroups(rows) {
+  if (typeof OsirisMail !== 'undefined' && OsirisMail && typeof OsirisMail.groupRows === 'function') { try { return OsirisMail.groupRows(rows) || []; } catch (e) { /* fall back */ } }
+  var you = rows.filter(function(r) { return r.raw.asks || r.raw.waiting; }), rest = rows.filter(function(r) { return !(r.raw.asks || r.raw.waiting); });
+  return [{ key: 'for-you', title: 'For you', n: you.length, at: (you[0] || {}).at }, { key: 'between', title: 'Between agents', n: rest.length, at: (rest[0] || {}).at }, { key: 'automatic', title: 'Automatic', n: 0, at: null }];
+}
+function detGroupHtml(g, rows, st, now, whole, ctx) {
+  var total = rows.length, name = g[1], left = '', body;
+  if (g[0] === 'mail' && !whole) {
+    body = detMailGroups(rows).map(function(m) {
+      return '<li class="dr"><button type="button" class="dr-open" data-det-group="mail" data-det-mail="' + homeText(m.key) + '"><span class="dr-mark" aria-hidden="true">○</span><span class="dr-title">' + homeText(m.title) + '</span><span class="dr-who">' + homeText(m.n + '') + '</span><span class="dr-ago">' + homeText(detAgo(m.at, now)) + '</span></button></li>';
+    }).join('');
+    return '<section class="dg" data-group="mail"><h3 class="dg-h"><button type="button" class="dg-name" data-det-group="mail">Mail</button><span class="dg-n">' + total + '</span></h3><ul class="dr-list" role="listbox" aria-label="Mail">' + body + '</ul></section>';
+  }
+  var shown = whole ? rows.slice(st.page * st.size, (st.page + 1) * st.size) : rows.slice(0, 3), prev = '';
+  body = shown.map(function(r) {
+    var sub = '';
+    if (whole && g[0] === 'work' && r.pile !== prev) { sub = '<li class="dg-sub" role="presentation">' + homeText((DET_PILES.find(function(p) { return p[0] === r.pile; }) || ['', ''])[1]) + '</li>'; prev = r.pile; }
+    return sub + detRowHtml(r, st, now);
+  }).join('');
+  var more = whole ? '' : total > 3 ? '<button type="button" class="dg-more" data-det-group="' + g[0] + '">' + (total - 3) + ' more</button>' : '';
+  var pager = whole ? '<div class="dg-pager">' + (st.page > 0 ? '<button type="button" class="dg-more" data-det-page="-1">newer</button>' : '') + ((st.page + 1) * st.size < total ? '<button type="button" class="dg-more" data-det-page="1">older</button>' : '') + '</div>' : '';
+  var head = whole ? '<h3 class="dg-h"><button type="button" class="dg-back" data-det-back aria-label="Back to all groups">←</button><span class="dg-name">' + homeText(name) + '</span><span class="dg-n">' + total + '</span></h3>'
+    : '<h3 class="dg-h"><button type="button" class="dg-name" data-det-group="' + g[0] + '">' + homeText(name) + '</button><span class="dg-n">' + total + '</span></h3>';
+  return '<section class="dg" data-group="' + g[0] + '">' + head + '<ul class="dr-list" role="listbox" aria-label="' + homeText(name) + '">' + body + '</ul>' + more + pager + (g[0] === 'lineage' && whole && typeof lineageFoot === 'function' ? lineageFoot(st.data.lineage) : '') + '</section>';
+}
+// "N put off", with a way to bring them back
+function detPutOffHtml(st) {
+  var off = (st.data && st.data.putOff) || []; if (!off.length) return '';
+  var open = st.showOff;
+  return '<section class="dg dg-off"><button type="button" class="dg-more" data-det-off aria-expanded="' + !!open + '">' + off.length + ' put off</button>' +
+    (open ? '<ul class="dr-list">' + off.map(function(i) {
+      return '<li class="dr"><span class="dr-open"><span class="dr-mark" aria-hidden="true">·</span><span class="dr-title">' + homeText(i.title) + '</span><span class="dr-who">' + homeText((i.put_off && i.put_off.words) || '') + '</span></span><button type="button" class="dg-more" data-det-bring="' + homeText(i.source + ':' + i.id) + '">Bring back</button></li>';
+    }).join('') + '</ul>' : '') + '</section>';
 }
 function detHtml(st, ctx, now) {
-  var counts = detCounts(st, ctx), rows = detRowsFor(st, ctx), total = rows.length;
-  var page = Math.min(st.page, Math.max(0, Math.ceil(total / st.size) - 1)), shown = rows.slice(page * st.size, (page + 1) * st.size);
-  var cur = rows.find(function(r) { return r.key === st.sel; });
-  var empty = st.error ? '<p class="home-quiet" role="status">' + homeText(st.error) + ' <button type="button" class="home-act" data-det-retry>Try now</button></p>' :
-    !st.loaded ? '<p class="home-quiet" role="status">Loading…</p>' : !shown.length ? '<p class="home-quiet">' + (st.q ? 'Nothing here has those words.' : st.filter === 'needs' ? 'Nothing needs you here.' : 'Nothing here.') + '</p>' : '';
-  return '<div class="det">' + detFiltersHtml(st, counts) + detBarHtml(st) + detTickBarHtml(st) +
-    '<ul class="det-list" role="listbox" aria-label="List" tabindex="0">' + shown.map(function(r) { return detRowHtml(r, st, now); }).join('') + '</ul>' + empty +
-    detPageHtml(total, Object.assign({}, st, { page: page })) + (st.filter === 'lineage' && typeof lineageFoot === 'function' ? lineageFoot(st.data.lineage) : '') + '<div class="det-lower" aria-live="off">' + detLowerHtml(cur, st) + '</div></div>';
+  var sc = st.scope || { kind: 'global' }, groups = detGroupsOf(sc);
+  var note = st.error ? '<p class="home-quiet" role="status">' + homeText(st.error) + ' <button type="button" class="home-act" data-det-retry>Try now</button></p>' : !st.loaded ? '<p class="home-quiet" role="status">Loading…</p>' : '';
+  var whole = st.filter && groups.find(function(g) { return g[0] === st.filter; });
+  var mailWhole = whole && whole[0] === 'mail';
+  if (whole) {
+    var rows = detRowsFor(st, ctx);
+    if (mailWhole) return '<div class="det"><h3 class="dg-h"><button type="button" class="dg-back" data-det-back aria-label="Back to all groups">←</button><span class="dg-name">Mail</span><span class="dg-n">' + rows.length + '</span></h3><div id="det-mail" class="det-mailhost"></div>' + note + '</div>';
+    var pages = Math.max(1, Math.ceil(rows.length / st.size)), pg = Math.min(st.page, pages - 1);
+    return '<div class="det">' + detTickBarHtml(st) + detGroupHtml(whole, rows, Object.assign({}, st, { page: pg }), now, true, ctx) + (rows.length || !st.loaded ? '' : '<p class="home-quiet">Nothing here.</p>') + note + '</div>';
+  }
+  var parts = [], any = false;
+  groups.forEach(function(g) {
+    var rows = detRowsFor(Object.assign({}, st, { filter: g[0] }), ctx);
+    if (!rows.length) return; any = true; parts.push(detGroupHtml(g, rows, st, now, false, ctx));
+  });
+  return '<div class="det">' + detTickBarHtml(st) + parts.join('') + (any || !st.loaded ? '' : '<p class="home-quiet">Nothing needs you here, and nothing else is going on.</p>') + detPutOffHtml(st) + note + '</div>';
 }
 
 // ── Reading ─────────────────────────────────────────────────────────────────
@@ -193,15 +245,15 @@ async function detLoad() {
     var got = await Promise.all([detGet('/needs'), detGet('/work?limit=500' + (q ? '&' + q : '')), detGet('/messages?which=mine&limit=100' + (sc.kind === 'project' ? '&project=' + encodeURIComponent(sc.id) : '')),
       detGet('/needs/since' + (DET.since ? '?since=' + encodeURIComponent(DET.since) : ''))]);
     if (turn !== DET.turn) return;
-    DET.data = { needs: got[0].items, work: got[1], mail: got[2], since: got[3] }; DET.error = ''; DET.loaded = true;
+    DET.data = { needs: got[0].items, putOff: got[0].put_off || [], work: got[1], mail: got[2], since: got[3] }; DET.error = ''; DET.loaded = true;
     DET.data.lineage = await detLineage(sc);
-    if (DET.want) { var w = DET.want; DET.want = null; if (w.f) DET.filter = w.f; if (w.i) { DET.sel = w.i; detPaint(); detOpenRow(w.i); return; } }
+    if (DET.want) { var w = DET.want; DET.want = null; if (w.f) DET.filter = detGroupOf(w.f); else if (w.i) DET.filter = detGroupOfKey(w.i); if (w.i) { DET.sel = w.i; detPaint(); detOpenRow(w.i); return; } }
     DET.tries = 0; clearTimeout(DET.retryTimer);
   } catch (e) {
     if (turn !== DET.turn) return;
     // it tries again by itself, with a growing pause, and says so in one quiet line
     var wait = Math.min(60, 2 * Math.pow(2, DET.tries || 0)); DET.tries = (DET.tries || 0) + 1;
-    DET.error = ((e && e.message) || 'It could not be read.').replace(/Failed to fetch/i, 'The console did not answer') + ' Trying again in ' + wait + ' s.'; DET.loaded = true;
+    DET.error = ((e && e.message) || 'It could not be read.').replace(/Failed to fetch/i, 'The console did not answer').replace(/\.?$/, '.') + ' Trying again in ' + wait + ' s.'; DET.loaded = true;
     clearTimeout(DET.retryTimer); DET.retryTimer = setTimeout(function() { if (DET.scope) detLoad(); }, wait * 1000);
   }
   detPaint();
@@ -241,7 +293,10 @@ async function detOpenRow(key) {
   if (turn === DET.turn && DET.sel === key) detPaint();
 }
 function detCtx() { return { live: typeof CREW !== 'undefined' ? CREW.live : null, sessions: typeof HOME_DATA !== 'undefined' && HOME_DATA ? HOME_DATA.sessions : [] }; }
-function detCurrent() { return detRowsFor(DET, detCtx()).find(function(r) { return r.key === DET.sel; }) || null; }
+// the group a row belongs to, from its key; the overview has no filter of its own
+function detGroupOfKey(key) { return { n: 'needs', w: 'work', m: 'mail', c: 'running', h: 'happened', l: 'lineage' }[String(key || '').charAt(0)] || ''; }
+function detRowsHere() { return detRowsFor(Object.assign({}, DET, { filter: DET.filter || detGroupOfKey(DET.sel) }), detCtx()); }
+function detCurrent() { return detRowsHere().find(function(r) { return r.key === DET.sel; }) || null; }
 
 // ── Acting ──────────────────────────────────────────────────────────────────
 // One request at a time. Whatever the server says is shown; the typed answer stays on a failure.
@@ -259,10 +314,10 @@ async function detAct(act, extra) {
   DET.said = ok ? { ok: true, text: { close: 'Closed.', keep: 'Kept open.', give: 'Given.', answer: 'Answered.', reopen: 'Open again.' }[act] || 'Done.', undo: act === 'close' ? id : null } : { ok: false, text: why };
   if (ok) {
     delete DET.drafts[r.key]; DET.answering = null; DET.giving = null;
-    var rows = detRowsFor(DET, detCtx()), at = rows.findIndex(function(x) { return x.key === r.key; });
+    var rows = detRowsHere(), at = rows.findIndex(function(x) { return x.key === r.key; });
     await detLoad();
     // after an answer the next item is the open one, so a queue can be walked with the keyboard
-    if (act !== 'reopen') { var after = detRowsFor(DET, detCtx()); var next = after[Math.min(at, after.length - 1)]; DET.sel = next ? next.key : null; if (DET.sel) detOpenRow(DET.sel); }
+    if (act !== 'reopen') { var after = detRowsHere(); var next = after[Math.min(at, after.length - 1)]; DET.sel = next ? next.key : null; if (DET.sel) detOpenRow(DET.sel); }
     if (typeof crewTick === 'function') { CREW.countedAt = 0; crewTick(); }
   }
   detPaint();
@@ -284,53 +339,59 @@ function detPaint(force) {
   var host = detHost(); if (!host || !DET.scope) return;
   var was = document.activeElement, typing = was && host.contains(was) && (was.tagName === 'TEXTAREA' || was.tagName === 'INPUT') && was.type !== 'checkbox';
   if (typing && !force && !DET.busy) return; // a half-written answer is never repainted away
-  var at = typing ? { id: was.id || null, sel: was.dataset.detFind != null ? 'find' : was.dataset.detGiveto != null ? 'give' : 'answer', from: was.selectionStart } : null;
-  var focusKey = was && host.contains(was) && was.dataset ? (was.dataset.detOpen || was.dataset.detTick || was.dataset.detFilter || was.dataset.detPage || was.dataset.detPile) : null;
-  var listTop = host.querySelector('.det-list') ? host.querySelector('.det-list').scrollTop : 0;
+  var mail = DET.filter === 'mail' && host.querySelector('#det-mail');
+  if (mail && mail.firstChild && !force) return; // mail draws and refreshes itself; a repaint would take what is being typed
+  var at = typing ? { id: was.id || null, sel: was.dataset.detGiveto != null ? 'give' : 'answer', from: was.selectionStart } : null;
+  var focusKey = was && host.contains(was) && was.dataset ? (was.dataset.detOpen || was.dataset.detTick || was.dataset.detGroup || was.dataset.detPage) : null;
+  var listTop = host.scrollTop;
   var size = detPageSize(host); if (size && size !== DET.size) { DET.size = size; }
   host.innerHTML = detHtml(DET, detCtx(), Date.now());
-  var list = host.querySelector('.det-list'); if (list) list.scrollTop = listTop;
+  host.scrollTop = listTop;
+  if (DET.filter === 'mail') detMountMail();
   if (at) {
-    var back = at.sel === 'find' ? host.querySelector('[data-det-find]') : at.sel === 'give' ? host.querySelector('[data-det-giveto]') : host.querySelector('#det-answer');
+    var back = at.sel === 'give' ? host.querySelector('[data-det-giveto]') : host.querySelector('#det-answer');
     if (back) { back.focus({ preventScroll: true }); try { back.setSelectionRange(at.from, at.from); } catch (e) { /* not text */ } }
   } else if (focusKey) {
-    var sel = host.querySelector('[data-det-open="' + CSS.escape(focusKey) + '"], [data-det-tick="' + CSS.escape(focusKey) + '"], [data-det-filter="' + CSS.escape(focusKey) + '"], [data-det-page="' + CSS.escape(focusKey) + '"]');
+    var sel = host.querySelector('[data-det-open="' + CSS.escape(focusKey) + '"], [data-det-tick="' + CSS.escape(focusKey) + '"], [data-det-group="' + CSS.escape(focusKey) + '"], [data-det-page="' + CSS.escape(focusKey) + '"]');
     if (sel) sel.focus({ preventScroll: true });
   }
 }
 // The list fits the height it has: the page size follows it.
 function detPageSize(host) {
   var h = host.clientHeight; if (!h) return DET.size;
-  var rest = 40 + 46 + 36 + 290; // filters, find bar, pager, and room for the lower part
-  return Math.max(4, Math.min(30, Math.floor((h - rest) / 38)));
+  // a group alone has a heading, a pager and room for one open row
+  return Math.max(4, Math.min(40, Math.floor((h - 60 - 40 - 220) / 30)));
 }
 // Open a scope: global, a project or an agent. Global opens on what needs you, a project on its work,
 // an agent on what needs you if there is any, else its work.
 function detScope(kind, id, name) {
   DET.scope = { kind: kind, id: id, name: name || id };
-  Object.assign(DET, { pile: '', q: '', page: 0, sel: null, ticked: new Set(), said: null, answering: null, giving: null, error: '', loaded: false, filed: false });
-  DET.filter = kind === 'project' ? 'work' : 'needs';
-  detPaint(true); detLoad().then(function() {
-    if (kind === 'agent' && !detRowsFor(Object.assign({}, DET, { filter: 'needs' }), detCtx()).length) { DET.filter = 'work'; detPaint(true); }
-  });
+  Object.assign(DET, { page: 0, sel: null, ticked: new Set(), said: null, answering: null, giving: null, laterFor: null, showOff: false, error: '', loaded: false, filed: false, filter: '' });
+  detPaint(true); detLoad();
 }
 function detClick(e) {
+  if (DET.pressedAt && Date.now() - DET.pressedAt < 700) { DET.pressedAt = 0; return; } // the press that ticked it is not a click
   var more = e.target.closest && e.target.closest('#det-host [data-lineage-more]'); if (more) { detLineageMore(more.dataset.lineageMore); return; }
-  var t = e.target.closest && e.target.closest('#det-host [data-det-open], #det-host [data-det-filter], #det-host [data-det-pile], #det-host [data-det-sort], #det-host [data-det-page], #det-host [data-det-act], #det-host [data-det-bulk], #det-host [data-det-retry], #det-host [data-det-undo], #det-host [data-det-copy]');
+  var t = e.target.closest && e.target.closest('#det-host [data-det-open], #det-host [data-det-group], #det-host [data-det-back], #det-host [data-det-off], #det-host [data-det-bring], #det-host [data-det-later], #det-host [data-det-page], #det-host [data-det-act], #det-host [data-det-bulk], #det-host [data-det-retry], #det-host [data-det-undo], #det-host [data-det-copy]');
   if (!t) return;
   var d = t.dataset;
   if (d.detOpen != null) detOpenRow(d.detOpen);
-  else if (d.detFilter) { DET.filter = d.detFilter; DET.page = 0; DET.sel = null; DET.pile = ''; detPaint(true); if (typeof talkAddressPush === 'function') talkAddressPush(); }
-  else if (d.detPile != null && t.hasAttribute('data-det-pile')) { DET.pile = d.detPile; DET.page = 0; DET.sel = null; detPaint(true); }
-  else if (t.hasAttribute('data-det-sort')) { var i = DET_SORTS.findIndex(function(s) { return s[0] === DET.sort; }); DET.sort = DET_SORTS[(i + 1) % DET_SORTS.length][0]; DET.page = 0; detPaint(true); }
+  else if (d.detGroup) { DET.filter = d.detGroup; DET.page = 0; DET.sel = null; DET.laterFor = null; detPaint(true); detMountMail(d.detMail); if (typeof talkAddressPush === 'function') talkAddressPush(); }
+  else if (t.hasAttribute('data-det-back')) { DET.filter = ''; DET.page = 0; DET.sel = null; DET.laterFor = null; detPaint(true); if (typeof talkAddressPush === 'function') talkAddressPush(); }
+  else if (t.hasAttribute('data-det-off')) { DET.showOff = !DET.showOff; detPaint(true); }
+  else if (d.detBring) { homePost('/needs/later/undo', { keys: [d.detBring] }).then(function(o) { DET.said = { ok: !!(o && o.done && o.done.length), text: o && o.done && o.done.length ? 'It is back on the list.' : ((o && o.failed || [])[0] || {}).why || (o && o.detail) || 'It could not be brought back.' }; detLoad(); }); }
+  else if (d.detLater) { detLater(d.detLater); }
   else if (d.detPage) { DET.page = Math.max(0, DET.page + Number(d.detPage)); detPaint(true); }
   else if (d.detBulk) detBulk(d.detBulk);
   else if (t.hasAttribute('data-det-retry')) { DET.loaded = false; detPaint(true); detLoad(); }
-  else if (t.hasAttribute('data-det-undo')) { var id = DET.said && DET.said.undo; if (id) { DET.busy = true; homePost('/work/act', { ids: [id], act: 'reopen' }).then(function() { DET.busy = false; DET.said = { ok: true, text: 'Open again.' }; detLoad(); }); } }
+  else if (t.hasAttribute('data-det-undo')) { var later = DET.said && DET.said.later; if (later) { homePost('/needs/later/undo', { keys: [later] }).then(function() { DET.said = { ok: true, text: 'It is back on the list.' }; detLoad(); }); return; } var id = DET.said && DET.said.undo; if (id) { DET.busy = true; homePost('/work/act', { ids: [id], act: 'reopen' }).then(function() { DET.busy = false; DET.said = { ok: true, text: 'Open again.' }; detLoad(); }); } }
   else if (d.detCopy) { try { navigator.clipboard.writeText(d.detCopy); t.textContent = 'Copied'; } catch (x) { t.textContent = d.detCopy; } }
   else if (d.detAct) {
     var a = d.detAct, r = detCurrent();
     if (a === 'answer') { DET.answering = DET.sel; detPaint(true); var ta = document.getElementById('det-answer'); if (ta) ta.focus(); }
+    else if (a === 'later') { DET.laterFor = DET.laterFor === DET.sel ? null : DET.sel; detPaint(true); }
+    else if (a === 'decide') { if (t.dataset.refused) return; detDecide(); }
+    else if (a === 'select') { if (DET.ticked.has(DET.sel)) DET.ticked.delete(DET.sel); else DET.ticked.add(DET.sel); detPaint(true); }
     else if (a === 'give') { DET.giving = DET.sel; detPaint(true); var gi = document.querySelector('[data-det-giveto]'); if (gi) gi.focus(); }
     else if (a === 'give-go') { if ((DET.giveTo || '').trim()) detAct('give', { to: DET.giveTo.trim() }); }
     else if (a === 'merge' && r) detMergeWith(r);
@@ -347,11 +408,43 @@ function detMergeWith(r) {
   pool.sort(function(a, b) { return words(b.title).filter(function(w) { return mine.has(w); }).length - words(a.title).filter(function(w) { return mine.has(w); }).length; });
   mergeOpen('det-merge', r.raw.id, pool[0].raw.id, { after: function() { detLoad(); } });
 }
+// Later: put the open item off. The time words are the reader's own; the zone is the browser's.
+async function detLater(when) {
+  var r = detCurrent(); if (!r || r.kind !== 'needs' || DET.busy) return;
+  var day = when === 'date' ? ((document.querySelector('#det-host [data-det-day]') || {}).value || '') : '';
+  if (when === 'date' && !day) { DET.said = { ok: false, text: 'Choose a day first.' }; detPaint(true); return; }
+  var tz = 'UTC'; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (x) { /* keep UTC */ }
+  DET.busy = true; detPaint(true);
+  var out = await homePost('/needs/later', { items: [{ source: r.raw.source, id: String(r.raw.id) }], when: when, tz: tz, date: day || null });
+  DET.busy = false;
+  var ok = out && Array.isArray(out.done) && out.done.length > 0, key = ok ? out.done[0] : null;
+  DET.said = ok ? { ok: true, text: 'Put off ' + (out.words || 'until it changes') + '. It leaves the list and comes back by itself.', later: key } : { ok: false, text: ((out && out.failed || [])[0] || {}).why || (out && out.detail) || 'It could not be put off.' };
+  DET.laterFor = null; if (ok) DET.sel = null;
+  await detLoad(); detPaint(true);
+}
+// You decide: the choice goes back to the one who asked. The server refuses where only the reader may decide.
+async function detDecide() {
+  var r = detCurrent(); if (!r || r.kind !== 'needs' || DET.busy) return;
+  DET.busy = true; detPaint(true);
+  var out = await homePost('/needs/decide', { keys: [r.raw.source + ':' + r.raw.id] });
+  DET.busy = false;
+  var ok = out && Array.isArray(out.done) && out.done.length > 0;
+  DET.said = ok ? { ok: true, text: 'Handed back. It leaves the list until the agent reports.', later: out.done[0] } : { ok: false, text: ((out && out.left || [])[0] || {}).why || (out && out.detail) || 'It could not be handed back.' };
+  if (ok) DET.sel = null;
+  await detLoad(); detPaint(true);
+}
+// Mail takes the whole panel; its own page draws the three lists.
+function detMountMail(open) {
+  var host = document.getElementById('det-mail'); if (!host) return;
+  if (typeof OsirisMail !== 'undefined' && OsirisMail && typeof OsirisMail.mount === 'function') { OsirisMail.mount(host, { scope: DET.scope, open: open || DET.mailOpen || null }); return; }
+  var rows = detRowsFor(Object.assign({}, DET, { filter: 'mail' }), detCtx());
+  host.innerHTML = '<ul class="dr-list">' + rows.slice(0, 30).map(function(r) { return detRowHtml(r, DET, Date.now()); }).join('') + '</ul>';
+}
 function detKeys(e) {
   var host = detHost(); if (!host || !host.contains(e.target)) return;
-  var list = host.querySelector('.det-list'), rows = Array.from(host.querySelectorAll('.det-open'));
+  var rows = Array.from(host.querySelectorAll('.dr-open[data-det-open]'));
   if (e.target.matches('textarea, input[type=text], input[type=search]')) {
-    if (e.key === 'Escape') { DET.answering = null; DET.giving = null; detPaint(true); host.querySelector('.det-list').focus(); }
+    if (e.key === 'Escape') { DET.answering = null; DET.giving = null; detPaint(true); var op = host.querySelector('.dr.on .dr-open'); if (op) op.focus(); }
     return;
   }
   var at = rows.indexOf(document.activeElement) >= 0 ? rows.indexOf(document.activeElement) : rows.findIndex(function(b) { return b.parentNode.classList.contains('on'); });
@@ -359,20 +452,26 @@ function detKeys(e) {
   else if (e.key === 'ArrowUp' && rows.length) { e.preventDefault(); rows[Math.max(0, at - 1)].focus(); }
   else if (e.key === 'Enter' && document.activeElement && document.activeElement.dataset.detOpen != null) { /* the button's own click opens it */ }
   else if (e.key === 'a' && DET.sel && !e.ctrlKey && !e.metaKey) { e.preventDefault(); DET.answering = DET.sel; detPaint(true); var ta = document.getElementById('det-answer'); if (ta) ta.focus(); }
-  else if (e.key === 'Escape') { if (DET.sel) { DET.sel = null; detPaint(true); } }
+  else if (e.key === 'Escape') { if (DET.sel) { DET.sel = null; detPaint(true); } else if (DET.filter) { DET.filter = ''; DET.page = 0; detPaint(true); } }
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('click', detClick);
+  // on touch, a long press ticks a row (the tick box is not drawn until then)
+  var pressed = null;
+  document.addEventListener('pointerdown', function(e) {
+    var b = e.pointerType === 'touch' && e.target.closest && e.target.closest('#det-host .dr-open[data-det-open]'); if (!b) return;
+    clearTimeout(pressed); pressed = setTimeout(function() { var k = b.dataset.detOpen, r = detRowsFor(Object.assign({}, DET, { filter: DET.filter || detGroupOfKey(k) }), detCtx()).find(function(x) { return x.key === k; });
+      if (r && (r.kind === 'work' || (r.kind === 'needs' && r.raw.source === 'thread'))) { if (DET.ticked.has(k)) DET.ticked.delete(k); else DET.ticked.add(k); DET.pressedAt = Date.now(); detPaint(true); } }, 550);
+  });
+  ['pointerup', 'pointercancel', 'pointermove'].forEach(function(t) { document.addEventListener(t, function() { clearTimeout(pressed); }); });
   document.addEventListener('keydown', detKeys);
   document.addEventListener('change', function(e) {
     var t = e.target; if (!t.closest || !t.closest('#det-host')) return;
     if (t.dataset.detTick != null) { if (t.checked) DET.ticked.add(t.dataset.detTick); else DET.ticked.delete(t.dataset.detTick); detPaint(true); }
-    else if (t.hasAttribute('data-det-filed')) { DET.filed = t.checked; DET.page = 0; DET.sel = null; detPaint(true); }
   });
   document.addEventListener('input', function(e) {
     var t = e.target; if (!t.closest || !t.closest('#det-host')) return;
-    if (t.hasAttribute('data-det-find')) { DET.q = t.value; DET.page = 0; detPaint(true); }
-    else if (t.dataset.detDraft) DET.drafts[t.dataset.detDraft] = t.value;
+    if (t.dataset.detDraft) DET.drafts[t.dataset.detDraft] = t.value;
     else if (t.hasAttribute('data-det-giveto')) DET.giveTo = t.value;
   });
   document.addEventListener('submit', function(e) {
@@ -382,4 +481,4 @@ if (typeof document !== 'undefined') {
   });
   setInterval(function() { if (!document.hidden && DET.scope && detHost()) detLoad(); }, 8000);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { detRowsFor, detCounts, detHtml, detRank, DET, DET_FILTERS };
+if (typeof module !== 'undefined' && module.exports) module.exports = { detRowsFor, detCounts, detHtml, detRank, DET, DET_FILTERS, DET_GROUPS, detGroupOf, detGroupOfKey, detCurrent, detShortAgo };

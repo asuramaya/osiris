@@ -2644,7 +2644,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         request: Request, p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any] | JSONResponse:
         """Each session's context, usage, helpers and shells (orchestrator/agent_status.py),
-        and its generation on its seat: {number, rests_on_offset, seat}, or null when the
+        and its generation on its seat: {number, rests_on_offset, seat, agent}, or null when the
         session never mounted or its agent never held a seat."""
         from src.orchestrator import agent_status
         from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
@@ -2998,6 +2998,67 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         if since is not None and since.tzinfo is None:
             since = since.replace(tzinfo=UTC)
         return await since_looked(p, since)
+
+    @app.post("/needs/later", response_model=None)
+    async def needs_later_route(
+        request: Request, body: NeedsLaterBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Put items on the Needs you list off until a time or until they change. Only this
+        console on this machine, by the operator's own click (orchestrator/later.py)."""
+        from src.orchestrator import later
+        from src.orchestrator.needs import read_needs
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        live = (await read_needs(p))["items"]
+        wanted = {f"{i.source}:{i.id}" for i in body.items}
+        picked = [e for e in live if wanted & set(later.keys_of(e))]
+        missing = sorted(wanted - {k for e in picked for k in later.keys_of(e)})
+        got = await later.put_off(p, picked, kind=body.when, tz_name=body.tz, day=body.date)
+        got["failed"] += [{"id": k, "why": "That is not on the list any more."} for k in missing]
+        return got
+
+    @app.post("/needs/decide", response_model=None)
+    async def needs_decide_route(
+        request: Request, body: NeedsBackBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Hand the choice back to the agent that asked ("You decide"). Only this console on
+        this machine, by the operator's own click; refused where the item's words suggest
+        deleting, money, publishing, permissions or merging people (orchestrator/decide.py)."""
+        from src.orchestrator import decide, later
+        from src.orchestrator.needs import read_needs
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        live = (await read_needs(p))["items"]
+        wanted = set(body.keys)
+        picked = [e for e in live if wanted & set(later.keys_of(e))]
+        got = await decide.decide(p, picked)
+        got["left"] += [{"key": k, "why": "That is not on the list any more."}
+                        for k in sorted(wanted - {k for e in picked for k in later.keys_of(e)})]
+        return got
+
+    @app.post("/needs/later/undo", response_model=None)
+    async def needs_back_route(
+        request: Request, body: NeedsBackBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Bring items that were put off back to the list at once. Only this console."""
+        from src.orchestrator import decide, later
+        from src.orchestrator.needs import read_needs
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        # an item handed to its agent is taken back by telling the agent; the rest just return
+        off = (await read_needs(p))["put_off"]
+        handed = [e for e in off if (e.get("put_off") or {}).get("until") == "report"
+                  and set(body.keys) & set(later.keys_of(e))]
+        taken = {k for e in handed for k in later.keys_of(e)}
+        got = await later.bring_back(p, [k for k in body.keys if k not in taken])
+        if handed:
+            back = await decide.take_back(p, handed)
+            got = {"done": got["done"] + back["done"], "failed": got["failed"] + back["failed"],
+                   "told": back["told"], "words": back["words"]}
+        return got
 
     @app.post("/work/act", response_model=None)
     async def work_act_route(
@@ -3712,6 +3773,22 @@ class WorkActBody(BaseModel):
     act: str
     to: str | None = None
     text: str | None = None
+
+
+class NeedsLaterItem(BaseModel):
+    source: str
+    id: str
+
+
+class NeedsLaterBody(BaseModel):
+    items: list[NeedsLaterItem]
+    when: str
+    tz: str
+    date: str | None = None
+
+
+class NeedsBackBody(BaseModel):
+    keys: list[str]
 
 
 class HomeAnswerBody(BaseModel):
