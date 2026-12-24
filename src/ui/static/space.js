@@ -2716,6 +2716,8 @@ export async function initSpace(container) {
   }
   const ringAsked = new Set();
   // where each ring is on screen, for a click on it to select its agent
+  // declared before the rings are drawn: drawing can run before the toolbar is measured
+  let controlBoxes = [];
   let ringSpots = [];
   const overlaps = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
   function positionRunningRings() {
@@ -3191,7 +3193,6 @@ export async function initSpace(container) {
   }
   // the controls drawn over the canvas, in its own pixels: a name under a button can be neither
   // read nor clicked. Measured when labels are picked, not on every frame.
-  let controlBoxes = [];
   function measureControls() {
     const base = wrap.getBoundingClientRect();
     const over = [periodBar, levelBadge.parentElement, document.getElementById("graph-breadcrumbs"),

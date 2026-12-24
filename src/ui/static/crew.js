@@ -4,7 +4,7 @@
  * /sessions/{job}/shells/{id}. Reading a conversation itself is in conversation.js. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homePost } = require('./home.js');
-  var { listFilter, listAgentOrder, listProjectOrder, listBarHtml, listStable, LIST } = require('./agentlist.js');
+  var { listFilter, listAgentOrder, listProjectOrder, listBarHtml, listStable, listInitials, LIST } = require('./agentlist.js');
 }
 const CREW_STATE = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped' };
 const CREW_TICK_MS = 8000, CREW_WORK_MS = 60000, CREW_SHELL_MS = 3000;
@@ -12,7 +12,7 @@ const CREW_TICK_MS = 8000, CREW_WORK_MS = 60000, CREW_SHELL_MS = 3000;
 // a project's, or with `who` one agent's own.
 // said: what an act answered, by key. acting: the stop, restart or remove being
 // asked about, or what it answered. undo: the last act, and the thread it can be taken back for.
-const CREW = { mw: {}, needs: { count: null, flags: {} }, roles: {}, live: null, counts: {}, countedAt: 0, work: null, who: false, shell: null, said: {}, busy: {}, drafts: {}, undo: null, acting: null };
+const CREW = { ini: {}, mw: {}, needs: { count: null, flags: {} }, roles: {}, live: null, counts: {}, countedAt: 0, work: null, who: false, shell: null, said: {}, busy: {}, drafts: {}, undo: null, acting: null };
 
 // ── Words ───────────────────────────────────────────────────────────────────
 function crewModel(id) {
@@ -32,7 +32,7 @@ function crewStatusHtml(line, name, now) {
   var parts = [];
   if (line.context != null) parts.push('<span title="How much of its memory this conversation fills. A full one is summed up and carries on."><meter class="crew-meter" min="0" max="100" value="' + line.context + '" aria-hidden="true"></meter> <span class="crew-pct ' + crewLevel(line.context) + '">' + 'context ' + line.context + '%</span></span>');
   if (line.owes != null) parts.push('<button type="button" class="crew-link" data-crew="owes" data-id="' + homeText(name) + '" title="Open the work ' + homeText(name) + ' owns, in every project">Owes ' + line.owes + '</button>');
-  if (line.mail != null) parts.push('<button type="button" class="crew-link" data-crew="mail" title="Open Messages">' + line.mail + ' unread</button>');
+  if (line.mail != null) parts.push('<button type="button" class="crew-link" data-crew="mail" title="Open your mail">' + line.mail + ' unread</button>');
   if (line.team) parts.push('<span title="Agents of its team that are running">Team ' + line.team[0] + ' of ' + line.team[1] + '</span>');
   if (line.model) parts.push('<span>' + homeText(crewModel(line.model)) + '</span>');
   var old = line.at && now / 1000 - line.at > 900 ? '<span class="talk-when">as of ' + homeAgo(new Date(line.at * 1000).toISOString(), now) + '</span>' : '';
@@ -101,19 +101,37 @@ function crewShort(text, n) {
   var t = String(text || '').replace(/\s+/g, ' ').trim();
   return t.length <= n ? t : t.slice(0, n - 1).replace(/\s+\S*$/, '') + '\u2026';
 }
+// What a row (and a folded project) can show at its right: the most important thing only. A flag
+// (it needs the operator), else unread mail as a plain number, else how long the present turn has
+// run, else nothing. `rank` lets a folded project pick the strongest of its agents.
+function crewSlot(s, live) {
+  var mine = (live && live.sessions && live.sessions[s.id]) || {}, st = mine.status || {};
+  if (CREW.needs && CREW.needs.flags && CREW.needs.flags[s.id]) return { rank: 3, html: '<span class="crew-flag" role="img" aria-label="Needs you" title="Needs you: answer it here or in Global">\u2691</span>', n: 0 };
+  if (st.mail) return { rank: 2, html: '<span class="crew-num" title="' + crewCount(st.mail, 'unread message') + '">' + st.mail + '</span>', n: st.mail };
+  var at = Date.parse(s.at || ''), mins = s.state === 'working' && at ? Math.floor((Date.now() - at) / 60000) : 0;
+  if (mins >= 1) return { rank: 1, html: '<span class="crew-num crew-dur" title="This turn has been running ' + crewCount(mins, 'minute') + '">' + (mins >= 60 ? Math.floor(mins / 60) + 'h' : mins + 'm') + '</span>', n: mins };
+  return { rank: 0, html: '', n: 0 };
+}
+function crewSlotOf(list, live) {
+  var best = { rank: 0, html: '', n: 0 };
+  list.forEach(function(s) { var x = crewSlot(s, live); if (x.rank > best.rank || (x.rank === best.rank && x.n > best.n)) best = x; });
+  return best.html;
+}
 function crewAgentHtml(s, live, at, roles) {
   var mine = (live && live.sessions && live.sessions[s.id]) || {}, kids = mine.children || [];
   var running = kids.filter(function(c) { return c.running; }).length, st = mine.status || {}, role = roles && roles[s.id];
   var state = s.state === 'finished' ? 'stopped' : s.state, mark = role && CREW_ROLE[role.role];
-  var flagged = CREW.needs && CREW.needs.flags && CREW.needs.flags[s.id];
-  var right = [flagged ? '<span class="crew-flag" role="img" aria-label="Needs you" title="Needs you: answer it here or in Global">\u2691</span>' : '', st.mail ? '<span class="crew-unread" title="Unread mail">' + st.mail + '</span>' : '',
-    st.context != null && st.context >= 70 ? '<span class="crew-pct ' + crewLevel(st.context) + '" title="How much of its memory this conversation fills">' + st.context + '%</span>' : '',
-    running ? '<span class="crew-count" role="button" tabindex="0" data-job="' + homeText(s.id) + '" title="' + crewCount(running, 'helper or command') + ' running. Open the agent\'s details.">' + running + '</span>' : ''].join('');
-  return '<div class="crew-agent' + (role && role.role === 'worker' && role.leader ? ' crew-worker' : '') + '" data-state="' + state + '"><button type="button" class="talk-pick crew-row" data-job="' + homeText(s.id) + '"' + (at.job === s.id && !at.sub ? ' aria-current="true"' : '') +
-    ' aria-label="' + homeText(s.name) + ', ' + CREW_STATE_WORDS[state] + (mark ? ', ' + mark[1].split(':')[0].toLowerCase() : '') + '" title="' + homeText(s.line) + '">' +
-    (CREW_SYMBOL[state] || CREW_SYMBOL.idle) + '<span class="crew-init" aria-hidden="true">' + homeText(s.name.charAt(0).toUpperCase()) + '</span><span class="crew-nm">' + homeText(s.name) + '</span>' +
+  var ctx = st.context != null ? Math.max(0, Math.min(100, st.context)) : null;
+  var lvl = ctx == null ? '' : ctx >= 70 ? 'red' : ctx >= 50 ? 'amber' : 'green';
+  var tip = s.name + (s.generation && s.generation.number ? ', generation ' + s.generation.number : '') + ' (' + CREW_STATE_WORDS[state] + ')' + (s.line ? ': ' + s.line : '') +
+    (ctx != null ? '. Its memory is ' + ctx + '% full' : '') + (running ? '. ' + crewCount(running, 'helper or command') + ' running' : '');
+  var symbol = '<span class="crew-symw' + (ctx != null ? ' ring ' + lvl : '') + '"' + (ctx != null ? ' style="--p:' + ctx + '"' : '') + '>' + (CREW_SYMBOL[state] || CREW_SYMBOL.idle) +
+    (running ? '<span class="crew-run" aria-hidden="true"></span>' : '') + '</span>';
+  return '<div class="crew-agent' + (role && role.role === 'worker' && role.leader ? ' crew-worker' : '') + '" draggable="true" data-key="' + homeText(s.name.toLowerCase()) + '" data-state="' + state + '"><button type="button" class="talk-pick crew-row" data-job="' + homeText(s.id) + '"' + (at.job === s.id && !at.sub ? ' aria-current="true"' : '') +
+    ' aria-label="' + homeText(tip + (mark ? ', ' + mark[1].split(':')[0].toLowerCase() : '')) + '" title="' + homeText(tip) + '">' + symbol +
+    '<span class="crew-init" aria-hidden="true">' + homeText((CREW.ini && CREW.ini[s.name]) || s.name.charAt(0).toUpperCase()) + '</span><span class="crew-nm">' + homeText(s.name) + '</span>' +
     (mark ? '<span class="crew-role" title="' + mark[1] + '" aria-hidden="true">' + mark[0] + '</span>' : '') +
-    '<span class="crew-what">' + homeText(crewShort(s.line, 60)) + '</span><span class="crew-right">' + right + '</span></button>' +
+    '<span class="crew-right">' + crewSlot(s, live).html + '</span></button>' +
     '<button type="button" class="crew-more-btn" data-list="menu" data-key="' + homeText(s.id) + '" aria-label="More for ' + homeText(s.name) + '" aria-expanded="' + (LIST.menu === s.id) + '" title="More">\u22EF</button>' +
     (LIST.menu === s.id ? crewMenuHtml(s) : '') + '</div>';
 }
@@ -145,14 +163,16 @@ async function crewTrust(seat) {
   CREW.said[key] = { ok: false, detail: out.detail || 'It could not be saved.' }; talkPaintFrame();
 }
 function crewOffHtml(seats, project, ui) {
-  if (!seats.length) return '';
-  return '<details class="crew-more" data-key="off:' + homeText(project) + '"><summary>' + seats.length + ' not running</summary>' + seats.map(function(a) {
+  return seats.map(function(a) {
     var said = ui.said['start:' + a.id], busy = ui.busy['start:' + a.id];
-    return '<div class="crew-off"><span class="talk-pick-name">' + homeText(a.name) + '</span><button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '" title="Continues its last session, or starts a new one. Uses your usage."' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? 'Starting…' : 'Start') + '</button></div>' +
+    return '<div class="crew-off" title="' + homeText(a.name) + ' is not running"><span class="crew-symw">' + CREW_SYMBOL.stopped + '</span><span class="crew-init" aria-hidden="true">' + homeText(a.name.charAt(0).toUpperCase()) + '</span><span class="talk-pick-name crew-nm">' + homeText(a.name) + '</span><button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '" title="Continues its last session, or starts a new one. Uses your usage."' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? 'Starting\u2026' : 'Start') + '</button></div>' +
       (said && said.trust ? crewTrustHtml(a, said.trust, busy) : said ? '<div class="home-result ' + (said.ok ? 'ok' : 'bad') + '" role="' + (said.ok ? 'status' : 'alert') + '">' + homeText(said.detail) + '</div>' : '');
-  }).join('') + '</details>';
+  }).join('');
 }
 function crewTreeHtml(sessions, seats, ui, at) {
+  // the saved view is read before the first drawing, so the list never flashes unfiltered
+  if (!LIST.loaded) return '';
+  CREW.ini = listInitials(sessions.filter(function(s) { return s.state !== 'finished' && s.state !== 'stopped'; }).map(function(s) { return s.name; }));
   var searching = !!(LIST.q || LIST.view.states.length || LIST.view.roles.length);
   sessions = listFilter(sessions, LIST.view, LIST.q, ui.roles);
   var activity = {}; sessions.forEach(function(s) { if (String(s.at || '') > String(activity[s.project] || '')) activity[s.project] = s.at; });
@@ -163,12 +183,14 @@ function crewTreeHtml(sessions, seats, ui, at) {
   var busy = listStable(listProjectOrder(names.filter(function(p) { return by[p].live.length || pinnedP.indexOf(p) >= 0; }), activity, LIST.view), 'projects', function(p) { return p; });
   var quiet = listProjectOrder(names.filter(function(p) { return !by[p].live.length && pinnedP.indexOf(p) < 0; }), activity, LIST.view);
   var one = function(p) {
-    var n = ui.counts[p];
-    return '<section class="crew-project"><button type="button" class="crew-name" data-crew="project" data-id="' + homeText(p) + '"' + (at.project === p ? ' aria-current="true"' : '') + '><span>' + homeText(p) + '</span>' +
-      (n ? '<span class="talk-when">' + n + ' open</span>' : '') + '</button>' + crewOrder(listStable(listAgentOrder(by[p].live, LIST.view, ui.live), 'agents:' + p, function(s) { return s.id; }), ui.roles).map(function(s) { return crewAgentHtml(s, ui.live, at, ui.roles); }).join('') + crewOffHtml(by[p].off, p, ui) + '</section>';
+    var folded = LIST.view.folded.indexOf(p) >= 0, agents = crewOrder(listStable(listAgentOrder(by[p].live, LIST.view, ui.live), 'agents:' + p, function(s) { return s.id; }), ui.roles);
+    return '<section class="crew-project' + (folded ? ' folded' : '') + '"><div class="crew-phead"><button type="button" class="crew-caret" data-list="fold" data-key="' + homeText(p) + '" aria-expanded="' + !folded + '" aria-label="' + (folded ? 'Show' : 'Hide') + ' the agents of ' + homeText(p) + '" title="' + (folded ? 'Show' : 'Hide') + ' the agents"><span aria-hidden="true">' + (folded ? '\u25B8' : '\u25BE') + '</span></button>' +
+      '<button type="button" class="crew-name" data-crew="project" data-id="' + homeText(p) + '"' + (at.project === p ? ' aria-current="true"' : '') + '><span>' + homeText(p) + '</span>' + (folded ? '<span class="crew-right">' + crewSlotOf(by[p].live, ui.live) + '</span>' : '') + '</button></div>' +
+      (folded ? '' : agents.map(function(s) { return crewAgentHtml(s, ui.live, at, ui.roles); }).join('') + crewOffHtml(by[p].off, p, ui)) + '</section>';
   };
-  return '<button type="button" class="crew-name crew-everywhere" data-crew="project" data-id="*"' + (at.project === '*' ? ' aria-current="true"' : '') + '><span>Global</span>' + (ui.needs && ui.needs.count ? '<span class="crew-unread" title="What needs you, in every project">' + ui.needs.count + '</span>' : '') + '</button>' +
-    listBarHtml(LIST.view, LIST.q) +
+  return '<button type="button" class="crew-expand" data-list="wide" aria-expanded="' + !!LIST.wide + '" aria-label="' + (LIST.wide ? 'Close the full list' : 'Open the full list') + '" title="' + (LIST.wide ? 'Close the full list' : 'Open the full list') + '"><span aria-hidden="true">' + (LIST.wide ? '\u2715' : '\u2630') + '</span></button>' +
+    '<button type="button" class="crew-name crew-everywhere" data-crew="project" data-id="*"' + (at.project === '*' ? ' aria-current="true"' : '') + '><span>Global</span>' + (ui.needs && ui.needs.count ? '<span class="crew-unread" title="What needs you, in every project">' + ui.needs.count + '</span>' : '') + '</button>' +
+    listBarHtml(LIST.view, LIST.q) + '<p class="crew-say" role="status" aria-live="polite">' + homeText(LIST.say) + '</p>' +
     (busy.map(one).join('') || '<p class="home-quiet">No agent is running.</p>') +
     (quiet.length ? '<details class="crew-more crew-quiet" data-key="quiet"' + (searching ? ' open' : '') + '><summary>' + crewCount(quiet.length, 'quiet project') + ', ' + crewCount(quiet.reduce(function(n, p) { return n + by[p].off.length; }, 0), 'agent') + '</summary>' + quiet.map(one).join('') + '</details>' : '');
 }
@@ -208,7 +230,7 @@ function crewWorkHtml(work, ui, now) {
     var p = work.piles.find(function(x) { return x.key === k; }), rows = work.items.filter(function(i) { return i.pile === k; });
     if (!p || !p.count) return '';
     return '<details class="crew-pile" data-key="pile:' + k + '"' + (k === 'yours' ? ' data-open' : '') + '><summary>' + homeText(p.name) + ' <span class="talk-when">' + p.count + '</span></summary><ul class="crew-items">' +
-      rows.map(function(i) { return crewItemHtml(i, ui, now, work.items); }).join('') + '</ul>' + (rows.length < p.count ? '<p class="home-quiet">' + (p.count - rows.length) + ' more are on the Work page.</p>' : '') + '</details>';
+      rows.map(function(i) { return crewItemHtml(i, ui, now, work.items); }).join('') + '</ul>' + (rows.length < p.count ? '<p class="home-quiet">' + (p.count - rows.length) + ' more are <button type="button" class="crew-link" data-crew="needs">under Needs you in Details</button>.</p>' : '') + '</details>';
   }).join('');
   return '<div id="crew-merge">' + (typeof mergeHtmlFor === 'function' ? mergeHtmlFor('crew-merge') : '') + '</div>' + undo + (piles || '<p class="home-quiet">Nothing is open here.</p>');
 }
@@ -290,7 +312,9 @@ function crewClick(e) {
   else if (what === 'ask') { CREW.acting = { job: id, ask: b.dataset.act }; talkPaintFrame(); }
   else if (what === 'unsure') { CREW.acting = null; talkPaintFrame(); }
   else if (what === 'sure') crewSure(id);
-  else if (what === 'mail') switchSurface('messages');
+  // Global's Details on the Mail filter (details.js provides openMail); until then the conversations page
+  else if (what === 'mail') { if (typeof openMail === 'function') openMail(); else switchSurface('conversations'); }
+  else if (what === 'needs') { if (typeof openNeeds === 'function') openNeeds(); else switchSurface('conversations'); }
   else if (what === 'start') crewStart(id);
   else if (what === 'trust') crewTrust(id);
   else if (what === 'distrust') { delete CREW.said['start:' + id]; talkPaintFrame(); }
@@ -313,4 +337,4 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('input', function(e) { var id = e.target.dataset && e.target.dataset.crewDraft; if (id) CREW.drafts[id] = e.target.value; });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { crewModel, crewActsHtml, crewLine, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { crewModel, crewActsHtml, crewLine, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml, LIST };
