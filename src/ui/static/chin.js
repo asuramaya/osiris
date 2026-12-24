@@ -241,7 +241,9 @@ async function chinStandIn() {
     var s = home.sessions || [];
     out.working = s.filter(function(x) { return x.state === 'working'; }).length;
     out.idle = s.filter(function(x) { return x.state === 'idle' || x.state === 'waiting'; }).length;
-    out.needs_you = (home.needs_you || []).length;
+    // NOT the number of live prompts: Home knows only those (5 where the truth was 14), and a smaller number
+    // that looks true is worse than none. "Needs you" says it could not be read yet, and the next /global gives it.
+    out.unreadable.push('needs_you');
   } catch (e) { out.unreadable.push('working', 'idle', 'needs_you'); }
   try { out.unread = (await chinGet('/messages')).waiting; if (typeof out.unread !== 'number') throw new Error('no'); } catch (e) { delete out.unread; out.unreadable.push('unread'); }
   try {
@@ -255,7 +257,10 @@ async function chinRead() {
   if (CHIN.reading) return; CHIN.reading = true;
   try {
     try { CHIN.data = await chinGet('/global'); CHIN.standIn = false; CHIN.old = typeof netOld === 'function' && netOld('/global'); if (typeof staleSeen === 'function') staleSeen(CHIN.data.build); }
-    catch (e) { CHIN.data = await chinStandIn(); CHIN.standIn = true; }
+    catch (e) {
+      // a good answer already on the bar stays, marked old; the stand-in is only for a bar that has none
+      if (CHIN.data && !CHIN.standIn) CHIN.old = true; else { CHIN.data = await chinStandIn(); CHIN.standIn = true; }
+    }
   } catch (e) { /* keep the last answer on the bar */ }
   CHIN.reading = false; chinPaint();
 }
