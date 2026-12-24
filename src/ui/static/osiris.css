@@ -2959,3 +2959,14 @@ p.chin-sub { padding-left: 0; }
 .mailpane.writing .talk-body { display: none; }
 .mailpane.writing .talk-box { border-top: 0; }
 .mailpane .mail-row { padding: 8px 4px; }
+
+/* ---- What Home showed, now in Details (global) and above the agent list ---- */
+.hi { display: flex; flex-direction: column; gap: 4px; font-size: 13px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.hi p { margin: 0; }
+.hi-first { color: var(--text-strong); }
+.hi-more > summary { cursor: pointer; color: var(--muted); }
+.hi-more ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.hi-agent { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; border-top: 1px solid var(--border); }
+.hi-agent .home-name { font-weight: 600; color: var(--text-strong); }
+.hi-start { max-height: 36vh; overflow-y: auto; }
+.hi-unsure { margin: 6px 8px; font-size: 12px; }
