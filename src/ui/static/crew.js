@@ -7,7 +7,9 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { listFilter, listAgentOrder, listProjectOrder, listBarHtml, listStable, listInitials, listGone, LIST } = require('./agentlist.js');
 }
 const CREW_STATE = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped' };
-const CREW_TICK_MS = 8000, CREW_WORK_MS = 60000, CREW_SHELL_MS = 3000;
+// CREW_WORK_MS: the list no longer shows open counts; /work is read only for the project names
+// (the New agent form), so every ten minutes is plenty (it was a heavy read every minute).
+const CREW_TICK_MS = 8000, CREW_WORK_MS = 600000, CREW_SHELL_MS = 3000;
 // live: what /agents/status said. counts: open work by project. work: the threads shown,
 // a project's, or with `who` one agent's own.
 // said: what an act answered, by key. acting: the stop, restart or remove being
