@@ -138,6 +138,21 @@ def apply(items: list[dict[str, Any]], state: dict[str, dict[str, Any]], now: da
     return shown, off
 
 
+def put_off_words(rec: dict[str, Any] | None, now: datetime) -> str | None:
+    """What an agent reading its own open asks is told about one put off, or None."""
+    if not rec or rec.get("state") != "put_off" or rec.get("act") != "later":
+        return None
+    until = rec.get("until")
+    if until not in (None, "", "change") and datetime.fromisoformat(str(until)) <= now:
+        return None
+    words = str(rec.get("words") or "until it changes")
+    tz = zone(rec.get("tz"))
+    if tz is not None and until not in (None, "", "change"):   # a day, so it stays true tomorrow
+        words += f" ({datetime.fromisoformat(str(until)).astimezone(tz):%a %Y-%m-%d %H:%M}, " \
+                 "the operator's time)"
+    return words
+
+
 async def put_off(pool: asyncpg.Pool, items: list[dict[str, Any]], *, kind: str,
                   tz_name: str | None, day: str | None = None,
                   now: datetime | None = None) -> dict[str, Any]:
