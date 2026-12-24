@@ -6733,20 +6733,22 @@ async def inbox(project: str | None = None, peek: bool = False,
 
 
 @mcp.tool()
-async def dismiss_brief(message_id: int, because: str,
+async def dismiss_brief(message_id: int, because: str, decided: bool = False,
                         ctx: Context | None = None) -> dict[str, Any]:
-    """Marks an operator-desk brief as moot: annotates it moot-with-a-reason ('true when
-    sent; root cause fixed in <commit>') so the desk renders it collapsed under your
-    note instead of showing a stale alert. Never a settle: dismissing stays exclusively
-    the human's own decision; marking something moot just saves them the digging,
-    stamped with your name. Only works on briefs addressed to the operator's desk.
-    Requires mount."""
+    """Marks an operator-desk brief moot with a reason, so the desk shows it collapsed under
+    your note, stamped with your name. Never a settle: dismissing stays the human's own
+    decision. `decided=True`: the operator handed your own request back ("You decide"), so
+    this settles it and `because` is what you chose and why. Requires mount."""
     ident = await _ident_for(ctx)
     if ident is None:
         return {"why": _anchorless(ctx),
                 "error": "mount(cwd, job_dir=<your anchor>) first: an annotation must say "
                          "whose testimony it is"}
     try:
+        if decided:   # the operator handed this request back ("You decide"): settle it
+            from src.orchestrator.decide import settle_request
+
+            return await settle_request(await _pool_get(), message_id, because, ident.agent_id)
         return await mailbox_dim(await _pool_get(), message_id,
                                  because=because, by=ident.agent_id)
     except ValueError as e:
