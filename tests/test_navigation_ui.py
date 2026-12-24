@@ -416,7 +416,12 @@ def test_a_first_message_survives_the_trust_question(chromium_available: bool) -
             await page.evaluate("HOME_DATA.startable = []; HOME_DATA.sessions.push({id: 'j9', name: 'Dee', project: 'alpha', state: 'idle', line: '', at: new Date().toISOString(), can: ['send'], object: null, url: '', session: 'j9'}); detPaint(true)")
             await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(1500)
             out["offer"] = await page.inner_text(".hi-first-msg")
-            await page.click("[data-hi=send-first]"); await page.wait_for_timeout(700)
+            await page.click("[data-hi=send-first]")
+            for _ in range(40):   # until it is sent: a busy computer needs longer than a fixed wait
+                if any(pth == "/home/send" for _m, pth, _b in calls):
+                    break
+                await page.wait_for_timeout(200)
+            await page.wait_for_timeout(300)
             out["posts"] = [(pth, b) for m, pth, b in calls if m == "POST" and pth in ("/home/send", "/home/start")]
             out["after"] = await page.evaluate("sessionStorage.getItem('osiris.start.first')")
             await browser.close()
@@ -937,3 +942,28 @@ def test_the_map_has_an_address_of_its_own_and_the_two_ways_of_leaving_it_are_wi
     talk = (Path(__file__).parent.parent / "src" / "ui" / "static" / "conversation.js").read_text()
     assert "'?page=map'" in console and "talkAddressPush();   // coming back from the Map" in console
     assert "TALK.ready" in console and "get('page') === 'map'" in talk and "TALK.ready = false" in talk
+
+
+def test_from_the_map_to_the_list_on_a_phone_the_address_is_the_lists(
+        chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, [])
+            where = "ACTIVE_SURFACE + ' ' + (new URLSearchParams(location.search).get('page') || '')"
+            await page.evaluate("talkPicking(true); TALK.job = null; TALK.project = null")
+            await page.evaluate("switchSurface('browse')")
+            await page.wait_for_timeout(400)
+            out: dict[str, Any] = {"map": await page.evaluate(where)}
+            await page.evaluate("switchSurface('conversations')")
+            await page.wait_for_timeout(600)
+            out["list"] = await page.evaluate(where)
+            await page.go_back()
+            await page.wait_for_timeout(800)
+            out["back"] = await page.evaluate(where)
+            await browser.close()
+            return out | {"errors": errors}
+
+    got = _run(go())
+    assert got == {"map": "browse map", "list": "conversations ", "back": "browse map",
+                   "errors": []}

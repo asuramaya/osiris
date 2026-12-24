@@ -116,6 +116,11 @@ async function switchSurface(surface) {
     // Agents already drawn is kept as it is (its place, its half-written words)
     if (was !== 'conversations' || !document.getElementById('talk-list') || (typeof TALK !== 'undefined' && !TALK.ready)) await renderConversations();
     if (was === 'browse' && !stepping && typeof talkAddressPush === 'function') talkAddressPush();   // coming back from the Map: the address says what is open again
+    // nothing open (the list on a phone): the plain address, or a reload would go to the Map again
+    if (was === 'browse' && !stepping && new URLSearchParams(location.search).get('page') === 'map') {
+      try { history.pushState({ osiris: 'list' }, '', location.pathname + location.hash); } catch (e) { /* a page that cannot change its address */ }
+      if (typeof ADDR !== 'undefined') ADDR.last = '';
+    }
     if (target.details === 'mail' && typeof openMail === 'function') openMail();
     else if (target.details && typeof openNeeds === 'function') openNeeds();
   }
