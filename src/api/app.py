@@ -149,7 +149,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         import httpx
 
         try:
-            await asyncio.sleep(0.5)    # the server is answering first
+            await asyncio.sleep(0.1)    # the server is answering first
             transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 1))
             async with httpx.AsyncClient(
                     transport=transport, base_url="http://127.0.0.1:8011", timeout=90,
@@ -254,6 +254,26 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     app.state.warm = WarmCache()
     app.add_middleware(ClearOnWrite)
+
+    async def _warm_home(pool: asyncpg.Pool, since: datetime | None = None) -> dict[str, Any]:
+        """Home's answer, from the one reading everybody shares: the part that is the same for every
+        reader is kept ready (see warm_cache.py), `happened` is the reader's own. The /home route
+        and the "needs you" list both read Home through this, so a cold start does the work once,
+        not once for each of them."""
+        from src.orchestrator.home import happened, join_home, look_since, read_home_core
+
+        warm = app.state.warm
+        start = look_since(since, datetime.now(UTC))
+        if since is None:   # no reader's own time: one minute for everyone, so they share a reading
+            start = start.replace(second=0, microsecond=0)
+        key = ("happened", start.isoformat())
+        # the two readings do not wait on one another (cold, each takes most of a second)
+        core, done = await asyncio.gather(
+            warm.get("home-core", lambda: read_home_core(pool)),
+            warm.cached(key, lambda: happened(pool, start), 5.0))
+        return join_home(core, start, done)
+
+    app.state.read_home = _warm_home
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -2512,8 +2532,6 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         """Running sessions, what is stopped until the operator acts, and what happened since
         `since` (see orchestrator/home.py). Read-only, and private: this console on this
         machine only, since it carries what agents say and what is waiting on the operator."""
-        from src.orchestrator.home import happened, join_home, look_since, read_home_core
-
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
         if since is not None and since.tzinfo is None:
@@ -2521,11 +2539,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         # read every few seconds by every open tab: the part that is the same for every reader is
         # kept ready once for all of them (see warm_cache.py), so a reader with a 'since' of their
         # own (what they have not seen yet) does not make it cold; only `happened` is theirs
-        warm = request.app.state.warm
-        core = await warm.get("home-core", lambda: read_home_core(p))
-        start = look_since(since, datetime.now(UTC))
-        done = await warm.cached(("happened", start.isoformat()), lambda: happened(p, start), 5.0)
-        return join_home(core, start, done)
+        return await _warm_home(p, since)
 
     @app.get("/global")
     async def global_route(
@@ -2541,7 +2555,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         async def needs() -> dict[str, Any]:
             # the one "needs you" figure, kept ready for every reader (see needs.py)
             return await request.app.state.warm.get(  # type: ignore[no-any-return]
-                "needs", lambda: read_needs(p, children=False))
+                "needs", lambda: read_needs(p, children=False, home=_warm_home))
 
         got = await request.app.state.warm.get("global", lambda: read_global(p, needs=needs))
         # which build is running now, from memory: an open tab older than this offers to reload
@@ -3135,7 +3149,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         # one reading for the list, the bar and the details; the notes and the possible duplicates
         # come as their counts (children_pending) and are read when a row is opened: /needs/children
         return await request.app.state.warm.get(  # type: ignore[no-any-return]
-            "needs", lambda: read_needs(p, children=False))
+            "needs", lambda: read_needs(p, children=False, home=_warm_home))
 
     @app.get("/needs/children", response_model=None)
     async def needs_children_route(

@@ -230,14 +230,6 @@ function athomeRestoreHtml(r) {
     (steps ? '<ul style="margin:6px 0 0 18px">' + steps + '</ul>' : '');
 }
 
-function athomeSection(title, hint, innerId, bodyHtml) {
-  return '<section style="margin:0 0 22px">' +
-    '<h3 style="font-size:12px;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin:0 0 2px">' +
-    athomeText(title) + '</h3>' +
-    '<div class="o-faint" style="margin-bottom:8px">' + athomeText(hint) + '</div>' +
-    '<div id="' + innerId + '">' + (bodyHtml || '') + '</div></section>';
-}
-
 // At home lives inside the Settings pane now: the checklist under "Waiting on you", the keys
 // under "Vault keys", the restore test under "Backups". These return those pieces of markup
 // (the ids are the ones the loaders and the actions below look for).
@@ -261,10 +253,6 @@ function athomeRestoreBlockHtml() {
     '<div id="athome-restore"><div class="o-empty">Loading…</div></div>' +
     '<div style="margin:6px 0 0"><button class="iconbtn" onclick="athomeRestoreRun()">Run the restore test now</button>' +
     '<ol id="athome-restore-steps" style="margin:8px 0 0 18px"></ol></div>';
-}
-// "At home…" in the palette opens Settings at its Waiting on you section.
-function renderAtHomePanel() {
-  return typeof switchSurface === 'function' ? switchSurface('backups') : Promise.resolve();
 }
 
 // Nothing pending: say so in one calm line and keep the checklist one click away.

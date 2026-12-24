@@ -103,7 +103,6 @@ _SUBPROCESS_BASELINE: dict[str, int] = {
     "tests/test_compose_drift.py": 3,
     "tests/test_deploy_guard.py": 4,
     "tests/test_dsh_adapter.py": 1,
-    "tests/test_dsh_reconcile.py": 1,
     "tests/test_files.py": 1,
     "tests/test_gate_hook.py": 3,
     "tests/test_gate_hook_git_env_isolation.py": 8,

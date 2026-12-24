@@ -68,12 +68,6 @@ async function crewSure(job) {
   if (out.ok) { try { await homeLoad(); } catch (e) { /* the next poll shows it */ } talkFromHome(); }
 }
 // ── Tree ────────────────────────────────────────────────────────────────────
-// at: what is open now, {job, sub, project}.
-function crewChildHtml(job, c, at) {
-  var on = at.job === job && at.sub === c.id;
-  return '<button type="button" class="talk-pick crew-child" data-crew="' + c.kind + '" data-of="' + homeText(job) + '" data-id="' + homeText(c.id) + '"' + (on ? ' aria-current="true"' : '') + ' title="' + homeText(c.command || c.name) + '">' +
-    '<span class="home-dot ' + (c.running ? 'working' : 'finished') + '"></span><span class="talk-pick-name">' + homeText(c.name) + '</span><span class="talk-when">' + (c.kind === 'shell' ? 'Command' : 'Helper') + '</span></button>';
-}
 // One line per agent: a dot and the name (operator, 2026-12-24: no glyph may need explaining). Green and full
 // is at work, amber and full needs you (and says so in words at the right), an open ring is idle, no dot is not
 // running. Who leads is the indent. Memory, helpers, unread mail and the turn's length are in the row's title
@@ -97,10 +91,6 @@ function crewMenuHtml(s) {
     (pinned ? item('data-list="move" data-kind="agents" data-dir="-1" data-key="' + homeText(k) + '"', 'Move up') +
       item('data-list="move" data-kind="agents" data-dir="1" data-key="' + homeText(k) + '"', 'Move down') : '') +
     item('data-list="map" data-key="' + id + '"', 'On the map') + '</div>';
-}
-function crewShort(text, n) {
-  var t = String(text || '').replace(/\s+/g, ' ').trim();
-  return t.length <= n ? t : t.slice(0, n - 1).replace(/\s+\S*$/, '') + '\u2026';
 }
 // Does this agent need the operator: it waits for an answer, or Global counts something of its.
 function crewNeeds(s) { return s.state === 'waiting' || !!(CREW.needs && CREW.needs.flags && CREW.needs.flags[s.id]); }
