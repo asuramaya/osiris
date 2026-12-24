@@ -245,12 +245,8 @@ function crewShellHtml(sh) {
 }
 
 // ── Reading and acting ──────────────────────────────────────────────────────
-async function crewGet(path) {
-  var res = await fetch(path), out = null;
-  try { out = await res.json(); } catch (e) { /* not JSON */ }
-  if (!res.ok || !out) throw new Error((out && typeof out.detail === 'string' && out.detail) || 'The console answered with error ' + res.status + '.');
-  return out;
-}
+// Every read goes through netget.js: a dropped read is tried again quietly and the last good answer stays.
+async function crewGet(path) { return netJson(path); }
 // Runs while the page is open. A failed read keeps the last answer on screen.
 async function crewTick() {
   if (CREW.reading) return;
@@ -334,6 +330,7 @@ if (typeof document !== 'undefined') {
   document.addEventListener('click', crewClick);
   document.addEventListener('change', function(e) { var id = e.target.dataset && e.target.dataset.crewMw; if (id) (CREW.mw = CREW.mw || {})[id] = e.target.value; });
   setInterval(function() { if (!document.hidden && talkOpenNow()) crewTick(); }, CREW_TICK_MS);
+  netWake(function() { if (talkOpenNow()) crewTick(); }); // focus or back online: read at once
   document.addEventListener('submit', function(e) {
     if (!e.target.matches('.crew-form')) return;
     e.preventDefault(); var id = e.target.dataset.id, text = (CREW.drafts[id] || '').trim();

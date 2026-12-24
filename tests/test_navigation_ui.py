@@ -467,3 +467,33 @@ def test_the_mail_number_is_true_or_left_out(chromium_available: bool) -> None:
     assert got["unknown"] == ["", False]                     # not counted yet: no number, never a 0
     assert got["known"] == ["3", ["1", "1", "1"]]            # counted: the number is the three rows added up
     assert not got["errors"], got["errors"]
+
+
+def test_reads_go_through_netget_and_an_old_number_is_called_old(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            out: dict[str, Any] = {"errors": errors}
+            out["order"] = await page.evaluate("[...document.scripts].map(s => s.src.split('/').pop()).filter(Boolean).slice(0, 3)")
+            out["wakers"] = await page.evaluate("NET.wakers.length")
+            out["fresh"] = await page.evaluate("!!document.querySelector('.chin-old')")
+            await page.evaluate("CHIN.old = true; chinPaint()")
+            out["old"] = await page.evaluate("document.querySelector('.chin-old') && document.querySelector('.chin-old').textContent")
+            # a read that drops keeps the last good home data and does not blank it
+            await page.evaluate("window.__fetch = window.fetch; window.fetch = (u, i) => String(u).startsWith('/home') ? Promise.reject(new TypeError('net::ERR_NETWORK_CHANGED')) : window.__fetch(u, i)")
+            await page.evaluate("NET.retry = [10, 10, 10]")
+            out["kept"] = await page.evaluate("homeLoad().then(() => HOME_DATA.sessions.length)")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["order"][:2] == ["theme.js", "netget.js"]
+    assert got["wakers"] >= 3 and got["fresh"] is False and got["old"] == "old" and got["kept"] == 3
+    assert not got["errors"], got["errors"]
+
+
+def test_none_of_my_files_opens_an_event_source_itself() -> None:
+    for name in ("mail.js", "homeitems.js", "surfaces.js", "chin.js", "home.js", "details.js"):
+        assert "new EventSource" not in (_STATIC / name).read_text(), name

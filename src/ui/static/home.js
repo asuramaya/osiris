@@ -197,14 +197,15 @@ function homeLook() {
   HOME_SINCE = look.since;
 }
 async function homeLoad() {
-  var res = await fetch('/home?since=' + encodeURIComponent(new Date(HOME_SINCE || Date.now() - 864e5).toISOString()));
-  if (!res.ok) throw new Error('error ' + res.status);
-  HOME_DATA = await res.json();
-  // agents that are not running: a failure here never takes Home down with it
-  try {
-    var st = await fetch('/home/startable');
-    HOME_DATA.startable = st.ok ? (await st.json()).seats || [] : null;
-  } catch (e) { HOME_DATA.startable = null; }
+  // every read goes through netget.js (retries a dropped read quietly, keeps the last good answer)
+  var read = async function(url) {
+    if (typeof netJson === 'function') return netJson(url);
+    var res = await fetch(url); if (!res.ok) throw new Error('error ' + res.status);
+    return res.json();
+  };
+  HOME_DATA = Object.assign({}, await read('/home?since=' + encodeURIComponent(new Date(HOME_SINCE || Date.now() - 864e5).toISOString())));
+  // agents that are not running: a failure here never takes the rest down with it
+  try { HOME_DATA.startable = (await read('/home/startable')).seats || []; } catch (e) { HOME_DATA.startable = null; }
   var badge = document.getElementById('home-count'), n = HOME_DATA.needs_you.length;
   HOME_READ = Date.now();
   if (badge) { badge.hidden = !n; badge.textContent = n; badge.title = homeCount(n, 'item needs you', 'items need you'); }
@@ -311,6 +312,7 @@ async function homeTick() {
 }
 function homeStart() {
   if (HOME_TIMER) return;
+  if (typeof netWake === 'function') netWake(function() { homeTick(); }); // focus and "online": read at once
   HOME_TIMER = setInterval(homeTick, HOME_POLL_MS);
   document.addEventListener('visibilitychange', homeTick);
   document.addEventListener('click', homeClick);
