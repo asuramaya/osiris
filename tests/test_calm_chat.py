@@ -56,7 +56,7 @@ def test_nothing_is_guessed_no_tests_means_no_test_words_and_no_writes_means_no_
 @needs_node
 def test_working_words_show_only_while_the_turn_runs_and_the_line_says_what_it_does_now() -> None:
     got = _js(_ITEMS + "const g=t.talkStretches(items.slice(7),true); return t.talkStretchHtml(g[1],Date.now());")
-    assert "Now: Command run it" in got and "note text" in got   # the note is shown while it works
+    assert "Now: run it" in got and "note text" in got   # the note is shown while it works
     done = _js(_ITEMS + "const g=t.talkStretches(items.slice(7).concat([it('11','answer','11')]),false); return g.map(x=>x.kind)+'|'+t.talkStretchHtml(g[1],Date.now());")
     assert done.startswith("say,stretch,say|") and "talk-working" in done.split("</summary>")[1] and "Now:" not in done
 

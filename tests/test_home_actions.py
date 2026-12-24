@@ -174,7 +174,7 @@ async def test_only_this_console_on_this_machine_may_press(
     app.dependency_overrides[get_pool] = lambda: actions.pool
     pressed: list[str] = []
 
-    async def fake(session: str, text: str) -> tuple[bool, str]:
+    async def fake(session: str, text: str, sender: str | None = None) -> tuple[bool, str]:
         pressed.append(text)
         return True, "Delivered."
 

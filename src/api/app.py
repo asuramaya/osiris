@@ -31,7 +31,7 @@ from arq.connections import RedisSettings
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.actions.core import Actions
 from src.api import chrome
@@ -2696,14 +2696,20 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     @app.post("/home/send", response_model=None)
     async def home_send_route(
-        request: Request, body: HomeSendBody,
+        request: Request, body: HomeSendBody, p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any] | JSONResponse:
-        """Say something to a running session, as if typed in its own window."""
-        from src.orchestrator.home_actions import send
+        """Say something to a running session, as if typed in its own window. With `from` (an
+        agent on the roster) it is that agent's words, shown under its name, never as You."""
+        from src.orchestrator.home_actions import known_agent, send
 
         if (denied := _home_guard(request)) is not None:
             return denied
-        ok, detail = await send(body.session, body.text)
+        sender = None
+        if body.sender is not None:
+            sender = await known_agent(p, body.sender)
+            if sender is None:
+                return {"ok": False, "detail": "That is not an agent on the roster."}
+        ok, detail = await send(body.session, body.text, sender=sender)
         return {"ok": ok, "detail": detail}
 
     @app.post("/agents/trust", response_model=None)
@@ -3655,8 +3661,10 @@ class HomeResumeBody(BaseModel):
 
 
 class HomeSendBody(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
     session: str
     text: str
+    sender: str | None = Field(default=None, alias="from")
 
 
 class MessageSendBody(BaseModel):

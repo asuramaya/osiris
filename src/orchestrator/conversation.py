@@ -202,6 +202,11 @@ def command_line(command: Any) -> str:
     return ""
 
 
+# What the console puts in front of words another agent sent a session; the reader sees the
+# agent's name instead (home_actions.peer_words writes it, this reads it back)
+PEER_MARK = re.compile(r"^\(from ([^,()\n]{1,60}), an agent, not the operator\) ")
+
+
 def command_words(text: str) -> str:
     """A slash command as the operator typed it: "/mail" and its arguments, not its tags."""
     m = _COMMAND.search(text)
@@ -328,6 +333,11 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
                     "text": _result_text(block.get("content"))}
             elif btype == "text" and str(block.get("text") or "").strip():
                 text = str(block["text"])
+                peer = PEER_MARK.match(text)
+                if peer:    # an agent spoke through the console: never shown as the operator
+                    items.append({"id": f"{offset}.{i}", "at": at, "who": "peer",
+                                  "from": peer.group(1), "text": text[peer.end():], "tool": None})
+                    continue
                 typed = command_words(text)
                 items.append({"id": f"{offset}.{i}", "at": at,
                               "who": "you" if typed and _who_typed(typed, intent, obj) == "you"
@@ -369,7 +379,7 @@ def _turn_goes_on(path: Path, end: int, intent: str = "", helper: bool = False) 
     for off, raw, _next in lines_forward(path, end, end + TURN_REACH):
         its, _ = parse_line(off, raw, intent, helper)
         for it in its:
-            if it["who"] == "you":
+            if it["who"] in ("you", "peer"):
                 return found
             if it["who"] == "tool":
                 return "step"

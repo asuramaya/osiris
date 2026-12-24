@@ -43,8 +43,8 @@ def test_a_local_picture_name_is_found_and_a_web_one_is_not() -> None:
 
 def test_the_chat_opens_pictures_large_and_closes_them_with_escape_and_files_in_the_details() -> None:
     talk = (_STATIC / "conversation.js").read_text()
-    for part in ("data-talk-img", "role', 'dialog'", "talkLightboxClose()", "e.key === 'Escape' && talkLightboxClose()", "detOpenFile(pth.dataset.talkPath", "loading=\"lazy\"", "/files/raw?job="):
+    for part in ("data-talk-img", "role', 'dialog'", "talkLightboxClose()", "e.key === 'Escape' && talkLightboxClose()", "detOpenFile(pth.dataset.talkPath", "loading=\"lazy\"", "/file?raw=1&path="):
         assert part in talk, part
     assert "max-height: 240px" in (_STATIC / "osiris.css").read_text()
     det = (_STATIC / "details.js").read_text()
-    assert "/files/view?job=" in det and "Copy path" in det and "Open in the editor" in det
+    assert "/file?path=" in det and "Copy path" in det and "Open in the editor" not in det
