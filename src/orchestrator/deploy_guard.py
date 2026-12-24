@@ -797,6 +797,18 @@ async def resolve_schema_drift_alarms_on_clean_check(
     return {"dry_run": dry_run, "resolved": resolved, "failed": failed}
 
 
+_LS_REMOTE_SECS = 15
+
+
+def _why(exc: BaseException) -> str:
+    """A failed read in a few plain words: a timeout says how long it waited."""
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return f"gave no answer within {exc.timeout:g} seconds"
+    if any(c.__name__ == "TimeoutException" for c in type(exc).__mro__):
+        return "gave no answer in time"
+    return str(exc)[:200] or type(exc).__name__
+
+
 async def origin_visibility(repo_root: Path) -> str:
     """THE READ-SIDE ALARM (2026-08-15 incident): "NO SEAT PUSHES" was
     restated in every deploy report for over a day while origin sat PUBLIC with four
@@ -821,15 +833,23 @@ async def origin_visibility(repo_root: Path) -> str:
     it succeeds identically whether the repo is public or merely one we hold credentials
     for. READ-ONLY BY CONSTRUCTION: no fetch, no clone, no write, a bare listing of what
     the network already advertises."""
-    url = (await asyncio.to_thread(
-        subprocess.run, ["git", "config", "--get", "remote.origin.url"], cwd=repo_root,
-        capture_output=True, text=True, timeout=5, check=False)).stdout.strip()
+    try:
+        url = (await asyncio.to_thread(
+            subprocess.run, ["git", "config", "--get", "remote.origin.url"], cwd=repo_root,
+            capture_output=True, text=True, timeout=5, check=False)).stdout.strip()
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        return (f"origin: could not read the remote's address ({_why(exc)}), "
+                "branches/visibility UNKNOWN, not assumed clean")
     if not url:
         return "origin: no remote configured"
 
-    ls = await asyncio.to_thread(
-        subprocess.run, ["git", "ls-remote", "--heads", "origin"], cwd=repo_root,
-        capture_output=True, text=True, timeout=15, check=False)
+    try:
+        ls = await asyncio.to_thread(
+            subprocess.run, ["git", "ls-remote", "--heads", "origin"], cwd=repo_root,
+            capture_output=True, text=True, timeout=_LS_REMOTE_SECS, check=False)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        return (f"origin: ls-remote did not answer ({_why(exc)}), "
+                "branches/visibility UNKNOWN, not assumed clean")
     if ls.returncode != 0:
         return (f"origin: ls-remote failed ({ls.stderr.strip()[:200]!r}), "
                 "branches/visibility UNKNOWN, not assumed clean")
@@ -851,7 +871,7 @@ async def origin_visibility(repo_root: Path) -> str:
             else:
                 visibility = f"unknown (GitHub API returned {resp.status_code})"
         except Exception as exc:  # noqa: BLE001, an unreachable check is UNKNOWN, never a silent PRIVATE
-            visibility = f"unknown ({exc})"
+            visibility = f"unknown ({_why(exc)})"
 
     names = f": {', '.join(branches)}" if branches else ""
     return f"origin: {visibility}, {len(branches)} branch(es) reachable{names}"
