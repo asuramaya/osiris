@@ -48,3 +48,33 @@ def test_the_chat_opens_pictures_large_and_closes_them_with_escape_and_files_in_
     assert "max-height: 240px" in (_STATIC / "osiris.css").read_text()
     det = (_STATIC / "details.js").read_text()
     assert "/file?path=" in det and "Copy path" in det and "Open in the editor" not in det
+
+
+@needs_node
+def test_an_absolute_path_needs_a_known_root_and_a_file_ending_and_a_route_after_a_method_is_not_a_path() -> None:
+    got = _run("""
+      const L=(h)=>c.talkLinkPaths(h), n=(h)=>(L(h).match(/class="talk-path"/g)||[]).length;
+      return {send:n('<p>POST /home/send and /home/send</p>'), after:n('<p>GET /home/me/x.py</p>'), file:n('<p>see /home/me/x.py</p>'), folder:n('<p>in /home/me/code</p>'),
+        tmp:n('<p>/tmp/shot.png</p>'), rel:n('<p>src/a.js</p>'), imgs:c.talkImagesHtml([{ref:'0.1',mime:'image/png',bytes:3}])};""")
+    assert got["send"] == 0 and got["after"] == 0 and got["folder"] == 0
+    assert got["file"] == 1 and got["tmp"] == 1 and got["rel"] == 1
+    assert got["imgs"] == ""     # no conversation open in this check: no pictures drawn
+
+
+def test_a_place_in_a_conversation_has_an_address_and_every_kind_of_line_can_be_found_by_it() -> None:
+    talk = (_STATIC / "conversation.js").read_text()
+    for part in ("at: q.get('at')", "q.set('at', here.at)", "async function talkGoTo(", "TALK.want = a.at", "querySelectorAll('[data-item]')", "up.open = true"):
+        assert part in talk, part
+    assert talk.count('data-item="') >= 5     # says, steps, notes, automatic messages
+
+
+def test_the_phone_header_is_one_row_and_a_new_answer_is_one_polite_line_for_a_screen_reader() -> None:
+    talk = (_STATIC / "conversation.js").read_text()
+    css = (_STATIC / "osiris.css").read_text()
+    for part in ("talk-all-short", "det-phone", "Project: ", "det-modelname", "aria-live=\"polite\" aria-atomic=\"true\"", "function talkAnnounce(", " answered.", "has a question for you."):
+        assert part in talk, part
+    block = css.split("An agent's header on a phone is one row", 1)[1]
+    assert ".talk-head .det-gen" in block and ".talk-head .det-role" in block and "flex-wrap: nowrap" in block
+    assert ".talk-body:focus-visible { outline: 2px solid" in css
+    # the announcement carries no part of the text
+    assert "now.text" not in talk.split("function talkAnnounce(", 1)[1].split("async function talkGoTo", 1)[0]

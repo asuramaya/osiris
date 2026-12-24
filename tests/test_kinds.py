@@ -152,3 +152,34 @@ def test_words_another_agent_sent_through_the_console_are_shown_under_its_name_n
     assert [(i["who"], i["from"], i["text"]) for i in items] == [("peer", "Khnum", "Please look at this")]
     kinds.classify(items)
     assert items[0]["kind"] == "peer" and "peer" in kinds.KINDS
+
+
+def test_a_picture_inside_a_transcript_is_listed_small_and_read_back_from_its_own_line(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import base64
+    import json
+
+    from src.orchestrator import conversation
+
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"x" * 20).decode()
+    fake = base64.b64encode(b"<html>not a picture</html>").decode()
+    user = {"type": "user", "timestamp": "2026-12-24T01:00:00Z", "message": {"role": "user", "content": [
+        {"type": "text", "text": "look at this"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": png}},
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": fake}}]}}
+    result = {"type": "user", "timestamp": "2026-12-24T01:00:01Z", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "shot"}, {"type": "image", "source": {"type": "base64", "data": png}}]}]}}
+    call = {"type": "assistant", "timestamp": "2026-12-24T01:00:00Z", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]}}
+    path = tmp_path / "t.jsonl"
+    lines = [json.dumps(x).encode() for x in (user, call, result)]
+    path.write_bytes(b"\n".join(lines) + b"\n")
+    items, _ = conversation.parse_line(0, lines[0])
+    shown = [i for i in items if i.get("images")]
+    assert len(shown) == 1 and shown[0]["images"] == [{"ref": "0.1", "mime": "image/png", "bytes": len(png) * 3 // 4}]   # the fake is not listed
+    assert "data" not in json.dumps(items)                                    # no bytes in the list
+    assert conversation.read_image_ref(path, "0.1") == (b"\x89PNG\r\n\x1a\n" + b"x" * 20, "image/png")
+    assert conversation.read_image_ref(path, "0.2") is None and conversation.read_image_ref(path, "0.0") is None   # not a picture; text
+    assert conversation.read_image_ref(path, "../x") is None and conversation.read_image_ref(path, "5.1") is None
+    start = len(lines[0]) + len(lines[1]) + 2
+    _, res = conversation.parse_line(start, lines[2])
+    assert res["t1"]["images"][0]["ref"] == f"{start}.0.1"
+    assert conversation.read_image_ref(path, f"{start}.0.1") is not None

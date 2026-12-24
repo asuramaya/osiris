@@ -83,14 +83,11 @@ async def needs_you_part(needs: Callable[[], Awaitable[dict[str, Any]]]) -> int:
 
 
 async def unread_part(pool: asyncpg.Pool) -> int:
-    """Letters waiting for the operator, counted as the desk counts them."""
-    from src.orchestrator.mailbox import OPERATOR_ADDR
+    """Exchanges waiting for the operator, counted as Mail counts them (messages.unread_count): one
+    meaning of "unread" for the bar, the For you tab and the Mail heading."""
+    from src.orchestrator import messages
 
-    n = await pool.fetchval(
-        "SELECT count(*) FROM fleet_messages m WHERE m.to_project=$1 AND m.read_at IS NULL "
-        "AND NOT EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id=m.id "
-        "  AND r.agent_id=$1 AND r.read_at IS NOT NULL)", OPERATOR_ADDR)
-    return int(n or 0)
+    return await messages.unread_count(pool)
 
 
 def plan_part(renders: Path | None = None, now: float | None = None) -> dict[str, Any]:
@@ -159,7 +156,8 @@ async def offload_part(pool: asyncpg.Pool, now: datetime | None = None) -> dict[
     if target is None:
         return {"last_ok": None, "late": True, "detail": f"There is nowhere to copy to: {why}"}
     receipt = offload_receipts().get(str(target.get("name"))) or {}
-    last = _when(receipt.get("last_successful_offload"))
+    # the same moment the Backups page calls its newest copy
+    last = _when(receipt.get("last_backup_end") or receipt.get("last_successful_offload"))
     late = last is None or now - last > OFFLOAD_LATE_AFTER
     away = bool(receipt.get("last_skip_reason") and receipt.get("skipped_since"))
     detail = ""
@@ -169,6 +167,17 @@ async def offload_part(pool: asyncpg.Pool, now: datetime | None = None) -> dict[
         if away:
             detail += " This computer is away from home."
     return {"last_ok": last.isoformat() if last else None, "late": late, "detail": detail}
+
+
+def newest_copy(dump: dict[str, Any], offload: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """The newest copy of either kind; late only if even that is older than a daily dump may be."""
+    times = [t for t in (_when(dump.get("last_ok")), _when(offload.get("last_ok"))) if t]
+    if not times:
+        return dump
+    at = max(times)
+    late = now - at > DUMP_LATE_AFTER
+    return {"last_ok": at.isoformat(), "late": late,
+            "detail": f"The newest backup is {_hours(_age(at, now))} old." if late else ""}
 
 
 async def services_part() -> list[dict[str, str]]:
@@ -236,6 +245,11 @@ async def read_global(
     for key in ("needs_you", "unread", "plan", "backup", "offload"):
         if got[key] is not _UNREAD:
             out[key] = got[key]
+    # One "backup" for the bar: the newest copy that counts, the same one the Backups page calls its
+    # newest copy. That is the later of the last full copy of the database in the vault and the last
+    # copy sent off this computer (which runs every 15 minutes).
+    if got["backup"] is not _UNREAD and got["offload"] is not _UNREAD:
+        got["backup"] = out["backup"] = newest_copy(got["backup"], got["offload"], now)
     problems: list[dict[str, str]] = [] if got["services"] is _UNREAD else list(got["services"])
     for key, part in (("backup", got["backup"]), ("offload", got["offload"])):
         if part is not _UNREAD and part["late"]:
