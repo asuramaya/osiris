@@ -2940,7 +2940,7 @@ button.dg-name:hover { color: var(--text-strong); }
 .crew .talk-box:focus-within { border-top-color: var(--border-focus); }
 .crew .talk-box > p, .crew .talk-box > .home-result { margin: 0; padding: 8px var(--talk-gap); }
 .crew .talk-form { position: relative; display: block; }
-.talk-input { display: block; box-sizing: border-box; width: 100%; min-height: 64px; max-height: 40vh; field-sizing: content; resize: none; border: 0; border-radius: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px; line-height: 1.5; padding: 12px var(--talk-gap); }
+.talk-input { display: block; box-sizing: border-box; width: 100%; max-height: 40vh; field-sizing: content; resize: none; border: 0; border-radius: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px; line-height: 1.5; padding: 12px var(--talk-gap); }
 .talk-input:focus, .talk-input:focus-visible { outline: none; }
 .talk-input::placeholder { color: var(--muted); opacity: 1; }
 .talk-input[aria-busy="true"] { opacity: .6; }

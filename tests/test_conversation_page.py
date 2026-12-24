@@ -88,6 +88,7 @@ def test_the_box_is_all_text_with_nothing_around_it() -> None:
     html = str(_js("t.talkBoxHtml({id:'a',name:'Ada',can:['send']},{drafts:{}})"))
     for gone in ("<label", "<button", "home-hint", "Enter sends"):
         assert gone not in html
+    assert 'rows="1"' in html  # one line, taller only as more is typed
     assert 'aria-label="Message Ada"' in html and "enterkeyhint" in html  # still named and sendable
 
 
