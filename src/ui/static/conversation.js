@@ -378,7 +378,7 @@ async function talkOpen(job, focus, sub) {
   try {
     var got = await talkRead(job);
     if (turn !== TALK.turn) return;
-    TALK.about = Object.assign({}, got, { items: null }, row || {});
+    TALK.tries = 0; TALK.about = Object.assign({}, got, { items: null }, row || {});
     TALK.items = got.items; TALK.older = got.older;
     TALK.looked = null; try { TALK.looked = (await (await fetch('/sessions/' + encodeURIComponent(job) + '/looked')).json()).at; } catch (e) { /* no mark: open at the end */ }
     if (turn !== TALK.turn) return;
@@ -387,7 +387,10 @@ async function talkOpen(job, focus, sub) {
     talkListen(job, got.latest, turn);
   } catch (e) {
     if (turn !== TALK.turn || !body) return;
-    body.innerHTML = '<p class="home-result bad" role="alert">Could not read this conversation. ' + homeText(e.message) + '</p><button type="button" class="home-act" data-talk="retry">Try again</button>';
+    // it tries again by itself, with a growing pause, and says so in one quiet line
+    TALK.tries = (TALK.tries || 0) + 1; var wait = Math.min(60, 2 * Math.pow(2, TALK.tries - 1));
+    body.innerHTML = '<p class="home-quiet" role="status">Could not read this conversation (' + homeText(String(e.message).replace(/Failed to fetch/i, 'the console did not answer')) + '). Trying again in ' + wait + ' s. <button type="button" class="home-act" data-talk="retry">Try now</button></p>';
+    clearTimeout(TALK.retryTimer); TALK.retryTimer = setTimeout(function() { if (turn === TALK.turn && talkOpenNow()) talkOpen(job, false, TALK.sub); }, wait * 1000);
   }
 }
 // A project instead of a session: everything open in it, to act on here.
@@ -474,9 +477,31 @@ function talkLatest(sessions) {
   pool.forEach(function(s) { if (!best || String(s.at || '') > String(best.at || '')) best = s; });
   return best ? best.id : null;
 }
+// The first draw can come before every script has arrived (a slow connection, or an address that
+// opens this page at once). It waits for what it needs, for up to half a minute, and says so.
+function talkParts() {
+  return typeof DET !== 'undefined' && typeof detScope === 'function' && typeof detPaint === 'function' && typeof crewTreeHtml === 'function' && typeof homeLoad === 'function';
+}
+function talkWhenReady() {
+  return new Promise(function(resolve) {
+    var tries = 0, t = setInterval(function() { if (talkParts() || ++tries > 300) { clearInterval(t); resolve(talkParts()); } }, 100);
+    if (talkParts()) { clearInterval(t); resolve(true); }
+  });
+}
 async function renderConversations() {
   showPanel();
   var turn = PANEL_TURN;
+  if (!talkParts()) {
+    $('result').innerHTML = '<p class="home-quiet" role="status">Loading the page…</p>';
+    if (!(await talkWhenReady())) { $('result').innerHTML = '<p class="home-result bad" role="alert">Part of this page did not arrive. <button type="button" class="home-act" onclick="location.reload()">Reload</button></p>'; return; }
+    if (turn !== PANEL_TURN) return;
+  }
+  try { await talkRender(turn); }
+  catch (e) { // one broken part never leaves the page empty
+    if (turn === PANEL_TURN) $('result').innerHTML = '<p class="home-result bad" role="alert">This page could not be drawn: ' + homeText((e && e.message) || e) + ' <button type="button" class="home-act" onclick="renderConversations()">Try again</button></p>';
+  }
+}
+async function talkRender(turn) {
   $('result').innerHTML = '<div class="talk crew"><nav id="talk-list" class="talk-list" aria-label="Projects and agents"></nav><section class="talk-main"><div id="talk-head" class="talk-head"></div><div id="talk-ctx" class="det-ctx" role="progressbar" aria-label="How much of its memory this conversation fills" aria-valuemin="0" aria-valuemax="100" hidden></div>' +
     '<div class="det-tabs" role="tablist" aria-label="Chat or details"><button type="button" role="tab" data-det-tab="chat">Chat</button><button type="button" role="tab" data-det-tab="details">Details</button></div><div class="talk-split"><div class="talk-chat"><div id="talk-body" class="talk-body" tabindex="0" aria-label="Conversation"></div><button type="button" id="talk-latest" class="home-act talk-latest" data-talk="latest" hidden>Newest ↓</button><div id="talk-box" class="talk-box"></div></div>' +
     '<aside id="det-side" class="det-side" aria-label="Details"><div id="det-grip" class="det-grip" role="separator" aria-orientation="vertical" aria-label="Resize the details" tabindex="0"></div><div id="det-host" class="det-hostbox"></div></aside></div></section></div>';
@@ -494,7 +519,8 @@ async function renderConversations() {
   if (TALK.project) { talkOpenProject(TALK.project, CREW.who); return; }
   if (TALK.job && TALK.sub) { talkOpen(TALK.job, false, TALK.sub); return; }
   var job = TALK.job; if (!job) try { job = sessionStorage.getItem(TALK_KEY); } catch (e) { /* none kept */ }
-  // nothing picked yet: open the most recently active session, so the page never opens empty
+  // nothing picked yet: a phone opens on the list; a wider screen on the most recently active session
+  if (!job && window.matchMedia && matchMedia('(max-width: 720px)').matches) { talkPicking(true); talkPaintFrame(); body.innerHTML = '<p class="home-quiet">Pick a session to read it and talk to it.</p>'; return; }
   if (!job) job = talkLatest(typeof HOME_DATA !== 'undefined' && HOME_DATA ? HOME_DATA.sessions : []);
   if (job) talkOpen(job, true);
   else { talkPaintFrame(); body.innerHTML = '<p class="home-quiet">Pick a session to read it and talk to it.</p>'; }

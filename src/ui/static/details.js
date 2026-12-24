@@ -163,7 +163,7 @@ function detHtml(st, ctx, now) {
   var counts = detCounts(st, ctx), rows = detRowsFor(st, ctx), total = rows.length;
   var page = Math.min(st.page, Math.max(0, Math.ceil(total / st.size) - 1)), shown = rows.slice(page * st.size, (page + 1) * st.size);
   var cur = rows.find(function(r) { return r.key === st.sel; });
-  var empty = st.error ? '<p class="home-result bad" role="alert">' + homeText(st.error) + ' <button type="button" class="home-act" data-det-retry>Try again</button></p>' :
+  var empty = st.error ? '<p class="home-quiet" role="status">' + homeText(st.error) + ' <button type="button" class="home-act" data-det-retry>Try now</button></p>' :
     !st.loaded ? '<p class="home-quiet" role="status">Loading…</p>' : !shown.length ? '<p class="home-quiet">' + (st.q ? 'Nothing here has those words.' : st.filter === 'needs' ? 'Nothing needs you here.' : 'Nothing here.') + '</p>' : '';
   return '<div class="det">' + detFiltersHtml(st, counts) + detBarHtml(st) + detTickBarHtml(st) +
     '<ul class="det-list" role="listbox" aria-label="List" tabindex="0">' + shown.map(function(r) { return detRowHtml(r, st, now); }).join('') + '</ul>' + empty +
@@ -187,7 +187,14 @@ async function detLoad() {
     if (turn !== DET.turn) return;
     DET.data = { needs: got[0].items, work: got[1], mail: got[2], since: got[3] }; DET.error = ''; DET.loaded = true;
     if (DET.want) { var w = DET.want; DET.want = null; if (w.f) DET.filter = w.f; if (w.i) { DET.sel = w.i; detPaint(); detOpenRow(w.i); return; } }
-  } catch (e) { if (turn !== DET.turn) return; DET.error = (e && e.message) || 'It could not be read.'; DET.loaded = true; }
+    DET.tries = 0; clearTimeout(DET.retryTimer);
+  } catch (e) {
+    if (turn !== DET.turn) return;
+    // it tries again by itself, with a growing pause, and says so in one quiet line
+    var wait = Math.min(60, 2 * Math.pow(2, DET.tries || 0)); DET.tries = (DET.tries || 0) + 1;
+    DET.error = ((e && e.message) || 'It could not be read.').replace(/Failed to fetch/i, 'The console did not answer') + ' Trying again in ' + wait + ' s.'; DET.loaded = true;
+    clearTimeout(DET.retryTimer); DET.retryTimer = setTimeout(function() { if (DET.scope) detLoad(); }, wait * 1000);
+  }
   detPaint();
 }
 // The open row's whole text; a helper's or command's output.
