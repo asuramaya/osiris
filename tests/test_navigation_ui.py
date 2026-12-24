@@ -992,3 +992,27 @@ def test_agents_that_cannot_be_read_are_said_and_come_by_themselves(
     assert "could not be read" in got["down"]
     assert "could not be read" not in got["up"] and len(got["up"]) > 10, got
     assert not got["errors"], got["errors"]
+
+
+def test_while_the_first_answer_is_slow_the_page_shows_that_it_is_loading(
+        chromium_available: bool) -> None:
+    async def go() -> list[Any]:
+        from playwright.async_api import async_playwright
+        out: list[Any] = []
+        async with async_playwright() as p:
+            for width in (390, 1440):
+                browser, page, errors = await _console(p, width, [])
+                seen = await page.evaluate("""() => {
+                  HOME_DATA = null; TALK.job = null; TALK.project = null; ADDR.applied = true;
+                  sessionStorage.clear(); history.replaceState({}, '', location.pathname);
+                  homeLoad = () => new Promise(() => {}); crewTick = () => {};
+                  renderConversations();
+                  const high = q => { const e = document.querySelector(q);
+                    return e ? e.getBoundingClientRect().height : 0; };
+                  return new Promise(r => setTimeout(() => r([high('#talk-list .crew-skel') > 20,
+                    high('#talk-body .home-quiet') > 0]), 50)); }""")
+                out.append([seen, errors])
+                await browser.close()
+        return out
+
+    assert _run(go()) == [[[True, False], []], [[True, True], []]]
