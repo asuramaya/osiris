@@ -242,10 +242,11 @@ def _call_detail(name: str, args: Any) -> str:
     return str(args or "")
 
 
-def parse_line(offset: int, raw: bytes | None, intent: str = "") -> tuple[
+def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = False) -> tuple[
         list[dict[str, Any]], dict[str, dict[str, Any]]]:
     """(items, results) from one transcript line. `results` maps a call id to
-    {ok, text}. Thinking, sub-agent chatter and Claude Code's own bookkeeping give nothing."""
+    {ok, text}. Thinking, sub-agent chatter and Claude Code's own bookkeeping give nothing.
+    `helper`: this IS a sub-agent's own transcript, where every line is marked as sub-agent's."""
     if raw is None:
         return [{"id": f"{offset}.0", "at": None, "who": "note", "tool": None,
                  "text": "A very large entry was left out here."}], {}
@@ -253,7 +254,7 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "") -> tuple[
         obj = json.loads(raw)
     except ValueError:
         return [], {}
-    if not isinstance(obj, dict) or obj.get("isSidechain"):
+    if not isinstance(obj, dict) or (obj.get("isSidechain") and not helper):
         return [], {}
     kind = obj.get("type")
     if kind not in ("user", "assistant"):
@@ -298,13 +299,15 @@ def _fold(item: dict[str, Any], result: dict[str, Any]) -> None:
     tool["detail"] = _cut(f"{tool['detail']}\n\n{text}" if text else tool["detail"])
 
 
-def _results_ahead(path: Path, start: int, wanted: set[str]) -> dict[str, dict[str, Any]]:
+def _results_ahead(
+    path: Path, start: int, wanted: set[str], helper: bool = False,
+) -> dict[str, dict[str, Any]]:
     """Results for calls whose result line is past the page, looked for within RESULT_REACH."""
     found: dict[str, dict[str, Any]] = {}
     for off, raw, _next in lines_forward(path, start, start + RESULT_REACH):
         if raw is None or b'"tool_result"' not in raw:
             continue
-        _, res = parse_line(off, raw)
+        _, res = parse_line(off, raw, helper=helper)
         found.update({k: v for k, v in res.items() if k in wanted})
         if wanted <= found.keys():
             break
@@ -313,6 +316,7 @@ def _results_ahead(path: Path, start: int, wanted: set[str]) -> dict[str, dict[s
 
 def read_page(
     path: Path, *, before: int | None = None, limit: int = DEFAULT_LIMIT, intent: str = "",
+    helper: bool = False,
 ) -> dict[str, Any]:
     """One page, newest first by page and oldest first inside it: `items`, `older` (cursor or
     None) and `latest`. Reads only the bytes the page needs."""
@@ -331,7 +335,7 @@ def read_page(
     count = 0
     oldest = end
     for off, raw in newest_first(path, end):
-        its, res = parse_line(off, raw, intent)
+        its, res = parse_line(off, raw, intent, helper)
         results.update({k: v for k, v in res.items() if k not in results})
         oldest = off
         if its:
@@ -342,7 +346,7 @@ def read_page(
     items = [it for _, its in reversed(collected) for it in its]
     unresolved = {it["id"] for it in items if it["who"] == "tool" and it["id"] not in results}
     if unresolved:
-        results.update(_results_ahead(path, end, unresolved))
+        results.update(_results_ahead(path, end, unresolved, helper))
     for it in items:
         if it["who"] == "tool" and it["id"] in results:
             _fold(it, results[it["id"]])
@@ -360,7 +364,7 @@ def _last_newline_end(path: Path, end: int) -> int:
     return start + cut + 1 if cut >= 0 else 0
 
 
-def events_after(path: Path, after: int, intent: str = "") -> tuple[
+def events_after(path: Path, after: int, intent: str = "", helper: bool = False) -> tuple[
         list[tuple[str, dict[str, Any], int]], int]:
     """What happened in whole lines at or past `after`, in line order: ("item", item, cursor) and
     ("update", {id, ok, text}, cursor). Each carries the cursor to resume from after IT: the end of
@@ -369,7 +373,7 @@ def events_after(path: Path, after: int, intent: str = "") -> tuple[
     events: list[tuple[str, dict[str, Any], int]] = []
     cursor = after
     for off, raw, nxt in lines_forward(path, after):
-        its, res = parse_line(off, raw, intent)
+        its, res = parse_line(off, raw, intent, helper)
         for n, item in enumerate(its):
             events.append(("item", item, nxt if n == len(its) - 1 else off))
         for call, result in res.items():

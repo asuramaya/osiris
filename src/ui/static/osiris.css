@@ -2552,6 +2552,43 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 }
 
 /* Messages: the same two panes as Conversations; a narrow screen shows one at a time. */
+/* The tree of projects and agents, and the status line, on the Conversations page. */
+.talk.crew { grid-template-columns: 290px minmax(0, 1fr); }
+.crew-usage { display: flex; gap: 14px; padding: 2px 8px 8px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); }
+.crew-name { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; margin-top: 12px; padding: 5px 8px; border: 0; border-radius: 6px; background: none; color: var(--text-strong); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
+.crew-name:hover, .crew-name[aria-current] { background: var(--panel2); }
+.crew-line { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+.crew-pct.high { color: var(--amber); }
+.crew-pct.full { color: var(--danger-text); }
+.crew-child { padding: 4px 8px 4px 26px; font-size: 13px; }
+.crew-more { margin-left: 18px; font-size: 13px; }
+.crew-more summary { padding: 4px 8px; color: var(--muted); cursor: pointer; }
+.crew-quiet { margin: 16px 0 0; }
+.crew-off { display: flex; align-items: center; gap: 8px; padding: 3px 8px; }
+.crew-status { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 13px; color: var(--muted); }
+.crew-meter { width: 60px; height: 10px; vertical-align: middle; }
+.crew-link { padding: 0; border: 0; background: none; color: var(--blue); font: inherit; cursor: pointer; }
+.crew-link:hover { text-decoration: underline; }
+.crew-pile > summary { padding: 8px 0; font-size: 15px; font-weight: 600; color: var(--text-strong); cursor: pointer; }
+.crew-items { list-style: none; margin: 0 0 12px; padding: 0; }
+.crew-item { padding: 12px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.crew-title { color: var(--text-strong); }
+.crew-answer { margin: 6px 0; }
+.crew-answer summary { color: var(--blue); cursor: pointer; }
+.crew-item > .home-formrow { margin-top: 8px; }
+.talk-body pre.crew-out { max-height: none; margin-left: auto; margin-right: auto; }
+.crew .talk-box:empty { display: none; }
+.talk-all { display: none; }
+@media (max-width: 820px) {
+  .talk.crew { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .talk.crew .talk-list { display: block; overflow-x: hidden; border-bottom: 0; }
+  .talk.crew .talk-pick { width: 100%; }
+  .talk.crew .talk-pick .talk-when { display: inline; }
+  .talk.crew:not(.picking) .talk-list, .talk.crew.picking .talk-main { display: none; }
+  .talk.crew .talk-all { display: inline-block; }
+  .crew-child, .crew-more summary, .crew-name { min-height: 40px; }
+}
+
 .talk.mail { grid-template-columns: 340px minmax(0, 1fr); }
 .mail-side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
 .mail-tools { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border); }

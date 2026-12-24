@@ -3,12 +3,14 @@
  * (src/orchestrator/conversation.py); words go out through POST /home/send, as on Home. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homeCan, homePost } = require('./home.js');
+  var { crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml } = require('./crew.js');
 }
 const TALK_KEY = 'osiris.conversation';
 const TALK_STATE = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped' };
 // job: whose conversation is open. items: what is drawn, oldest first. turn: which opening of a
 // conversation is current, so a slow answer to an earlier one is dropped.
-const TALK = { job: null, about: null, items: [], older: null, source: null, turn: 0, drafts: {}, pending: null, busy: '', said: null, follow: true };
+// sub: the helper or command of that session that is open instead. project: a project's work is open.
+const TALK = { job: null, sub: null, project: null, about: null, items: [], older: null, source: null, turn: 0, drafts: {}, pending: null, busy: '', said: null, follow: true };
 
 // ── Text ────────────────────────────────────────────────────────────────────
 // What an agent wrote is Markdown, and may quote anything: HTML in it is shown, never run, a
@@ -46,7 +48,7 @@ function talkStepHtml(it) {
     (state ? ' <span class="talk-step-state ' + state + '">' + (state === 'failed' ? 'failed' : 'running…') + '</span>' : '');
   return t.detail ? '<details data-key="s' + homeText(it.id) + '"><summary>' + line + '</summary><pre>' + homeText(t.detail) + '</pre></details>' : '<div class="talk-step">' + line + '</div>';
 }
-function talkGroupHtml(g, name, now) {
+function talkGroupHtml(g, name, now, you) {
   var first = g.items[0], when = '<span class="talk-when">' + homeAgo(first.at, now) + '</span>';
   if (g.kind === 'tool') {
     var failed = g.items.filter(function(i) { return i.tool && i.tool.ok === false; }).length;
@@ -60,7 +62,7 @@ function talkGroupHtml(g, name, now) {
     return '<details class="talk-note" data-key="n' + homeText(g.id) + '"><summary>' + (g.items.length === 1 ? 'Automatic message' : g.items.length + ' automatic messages') + '</summary>' +
       g.items.map(function(i) { return '<pre>' + homeText(i.text) + '</pre>'; }).join('') + '</details>';
   }
-  return '<article class="talk-turn ' + (g.kind === 'you' ? 'you' : 'agent') + '"><header>' + (g.kind === 'you' ? 'You' : homeText(name)) + ' ' + when + '</header>' +
+  return '<article class="talk-turn ' + (g.kind === 'you' ? 'you' : 'agent') + '"><header>' + (g.kind === 'you' ? homeText(you || 'You') : homeText(name)) + ' ' + when + '</header>' +
     (g.kind === 'you' ? '<div class="talk-plain">' + homeText(first.text) + '</div>' : talkMarkdown(first.text)) + '</article>';
 }
 // A new id goes at the end. A known id is the same item further along: a step's result brings
@@ -81,24 +83,17 @@ function talkMerge(items, fresh) {
 }
 
 // ── Page ────────────────────────────────────────────────────────────────────
-function talkListHtml(sessions, job, now) {
-  var by = {};
-  sessions.forEach(function(s) { (by[s.project] = by[s.project] || []).push(s); });
-  return Object.keys(by).sort().map(function(p) {
-    return '<h3>' + homeText(p) + '</h3>' + by[p].map(function(s) {
-      return '<button type="button" class="talk-pick" data-job="' + homeText(s.id) + '"' + (s.id === job ? ' aria-current="true"' : '') + ' title="' + homeText(s.line) + '">' +
-        '<span class="home-dot ' + s.state + '"></span><span class="talk-pick-name">' + homeText(s.name) + '</span><span class="talk-when">' + (TALK_STATE[s.state] || '') + '</span></button>';
-    }).join('');
-  }).join('') || '<p class="home-quiet">No sessions in the last day.</p>';
-}
-function talkHeadHtml(a) {
+function talkHeadHtml(a, line, now) {
   if (!a) return '';
-  return '<h2>' + homeText(a.name) + '</h2><span class="home-dot ' + a.state + '"></span><span class="talk-when">' + (TALK_STATE[a.state] || '') + ' · ' + homeText(a.project) + '</span><span class="talk-space"></span>' +
+  return '<button type="button" class="home-act talk-all" data-talk="list">All agents</button><h2>' + homeText(a.name) + '</h2>' + (a.state ? '<span class="home-dot ' + a.state + '"></span>' : '') +
+    '<span class="talk-when">' + [TALK_STATE[a.state], a.project && homeText(a.project)].filter(Boolean).join(' · ') + '</span><span class="talk-space"></span>' +
     (a.object ? '<button type="button" class="home-act" data-talk="map">On the map</button>' : '') +
-    (/^https:\/\/claude\.ai\//.test(a.url || '') ? '<a class="home-act" href="' + homeText(a.url) + '" target="_blank" rel="noopener">Open in claude.ai</a>' : '');
+    (/^https:\/\/claude\.ai\//.test(a.url || '') ? '<a class="home-act" href="' + homeText(a.url) + '" target="_blank" rel="noopener">Open in claude.ai</a>' : '') +
+    crewStatusHtml(line, a.project, now);
 }
 function talkBoxHtml(a, talk) {
-  if (!a) return '';
+  if (!a || talk.project) return '';
+  if (talk.sub) return '<p class="home-quiet">' + (talk.sub.kind === 'shell' ? 'This is what a command printed. ' : 'A helper answers only to the agent that started it. ') + '<button type="button" class="crew-link" data-job="' + homeText(talk.job) + '">Go to ' + homeText(a.of) + '</button></p>';
   var send = homeCan(a, 'send'), resume = homeCan(a, 'resume');
   var said = talk.said ? '<div class="home-result ' + (talk.said.ok ? 'ok' : 'bad') + '" role="' + (talk.said.ok ? 'status' : 'alert') + '">' + homeText(talk.said.detail) + '</div>' : '';
   if (!send && !resume) return said + '<p class="home-quiet">This session is open in a window of its own, so it can only be read here.</p>';
@@ -108,9 +103,11 @@ function talkBoxHtml(a, talk) {
     '<span class="home-hint">Enter sends, Shift+Enter starts a new line</span></div></form>';
 }
 function talkBodyHtml(talk, now) {
+  if (talk.project) return crewWorkHtml(CREW.work, CREW, now);
+  if (talk.sub && talk.sub.kind === 'shell') return crewShellHtml(CREW.shell);
   var a = talk.about, name = a ? a.name : '';
   return (talk.older ? '<button type="button" class="home-act talk-older" data-talk="older">Show earlier</button>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '') +
-    talkGroups(talk.items).map(function(g) { return talkGroupHtml(g, name, now); }).join('') +
+    talkGroups(talk.items).map(function(g) { return talkGroupHtml(g, name, now, a && a.of); }).join('') +
     (talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">delivered, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
     (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '');
 }
@@ -127,21 +124,33 @@ function talkPaint(keepFromBottom) {
   if (String(sel) && box.contains(sel.anchorNode) && !keepFromBottom) { TALK.behind = true; return; } // a selection is not pulled away
   TALK.behind = false;
   var open = new Set(Array.from(box.querySelectorAll('details[open]')).map(function(e) { return e.dataset.key; }));
+  var drawn = !!box.querySelector('details'), was = document.activeElement;
+  var typed = was && box.contains(was) && was.tagName === 'TEXTAREA' ? { id: was.id, at: was.selectionStart } : null;
   var fromBottom = box.scrollHeight - box.scrollTop, top = box.scrollTop;
   box.innerHTML = talkBodyHtml(TALK, Date.now());
-  box.querySelectorAll('details').forEach(function(e) { e.open = open.has(e.dataset.key); });
+  box.querySelectorAll('details').forEach(function(e) { e.open = drawn ? open.has(e.dataset.key) : e.hasAttribute('data-open'); });
+  if (typed) { var back = document.getElementById(typed.id); if (back) { back.focus({ preventScroll: true }); back.setSelectionRange(typed.at, typed.at); } }
   box.scrollTop = keepFromBottom ? box.scrollHeight - fromBottom : TALK.follow ? box.scrollHeight : top;
-  talkEl('talk-latest').hidden = TALK.follow;
+  talkEl('talk-latest').hidden = TALK.follow || !!TALK.project;
 }
 function talkPaintFrame() {
   var now = Date.now(), list = talkEl('talk-list'); if (!list) return;
-  var html = talkListHtml(talkSessions(), TALK.job, now);
-  if (TALK.listed !== html) { list.innerHTML = html; TALK.listed = html; }
-  if (list.dataset.job !== TALK.job) { // show which one is open, once, and never fight the reader's scrolling
-    var here = list.querySelector('[aria-current]');
-    if (here) { here.scrollIntoView({ block: 'nearest', inline: 'nearest' }); list.dataset.job = TALK.job; }
+  var at = { job: TALK.job, sub: TALK.sub && TALK.sub.id, project: TALK.project }, here = [at.job, at.sub, at.project].join('/');
+  var html = crewTreeHtml(talkSessions(), typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable, CREW, at);
+  if (TALK.listed !== html) {
+    var open = new Set(Array.from(list.querySelectorAll('details[open]')).map(function(e) { return e.dataset.key; })), top = list.scrollTop;
+    var had = list.contains(document.activeElement) && document.activeElement.dataset, key = had && [had.crew, had.of, had.id, had.job].join('/');
+    list.innerHTML = html; TALK.listed = html;
+    list.querySelectorAll('details').forEach(function(e) { e.open = open.has(e.dataset.key); });
+    list.scrollTop = top;
+    if (had) list.querySelectorAll('button').forEach(function(e) { var d = e.dataset; if ([d.crew, d.of, d.id, d.job].join('/') === key) e.focus({ preventScroll: true }); });
   }
-  talkEl('talk-head').innerHTML = talkHeadHtml(TALK.about);
+  if (list.dataset.here !== here) { // show which one is open, once, and never fight the reader's scrolling
+    var mark = list.querySelector('[aria-current]');
+    if (mark) { var fold = mark.closest('details'); if (fold) fold.open = true; mark.scrollIntoView({ block: 'nearest' }); list.dataset.here = here; }
+  }
+  var live = !TALK.sub && CREW.live && CREW.live.sessions[TALK.job], head = talkHeadHtml(TALK.about, live && live.status, now);
+  if (TALK.headed !== head) { talkEl('talk-head').innerHTML = head; TALK.headed = head; }
 }
 function talkPaintBox(focus) {
   var box = talkEl('talk-box'); if (!box) return;
@@ -153,7 +162,8 @@ function talkPaintBox(focus) {
 // Home is read every few seconds anyway; its rows say who is running and what can be done.
 function talkFromHome() {
   if (!talkOpenNow()) return;
-  var row = talkSessions().find(function(s) { return s.id === TALK.job; });
+  crewTick();
+  var row = !TALK.sub && talkSessions().find(function(s) { return s.id === TALK.job; });
   if (row && TALK.about) {
     var could = JSON.stringify(TALK.about.can);
     TALK.about = Object.assign({}, TALK.about, row);
@@ -162,20 +172,26 @@ function talkFromHome() {
   talkPaintFrame();
 }
 
+function talkHelper(mark) { return TALK.sub && TALK.sub.kind === 'helper' ? mark + 'helper=' + encodeURIComponent(TALK.sub.id) : ''; }
 async function talkRead(job, before) {
-  var res = await fetch('/sessions/' + encodeURIComponent(job) + '/conversation?limit=60' + (before ? '&before=' + encodeURIComponent(before) : ''), { signal: TALK.reads.signal });
+  var res = await fetch('/sessions/' + encodeURIComponent(job) + '/conversation?limit=60' + (before ? '&before=' + encodeURIComponent(before) : '') + talkHelper('&'), { signal: TALK.reads.signal });
   var out = null; try { out = await res.json(); } catch (e) { /* not JSON */ }
   if (!res.ok || !out || !Array.isArray(out.items)) throw new Error((out && typeof out.detail === 'string' && out.detail) || 'The console answered with error ' + res.status + '.');
   return out;
 }
-async function talkOpen(job, focus) {
+async function talkOpen(job, focus, sub) {
   talkClose();
   var turn = TALK.turn;
   var row = talkSessions().find(function(s) { return s.id === job; });
-  Object.assign(TALK, { job: job, about: row || null, items: [], older: null, pending: null, busy: '', said: null, follow: true });
+  if (sub) { // a helper or a command of this session: its name comes from the tree
+    var kids = CREW.live && CREW.live.sessions[job] ? CREW.live.sessions[job].children : [], kid = kids.find(function(c) { return c.id === sub.id; }) || {}, owner = row ? row.name : 'the agent';
+    row = { id: job, name: kid.name || (sub.kind === 'shell' ? 'Command' : 'Helper'), state: kid.running ? 'working' : 'finished', project: (sub.kind === 'shell' ? 'Command of ' : 'Helper of ') + owner, of: owner, can: [], url: '', object: null };
+  }
+  Object.assign(TALK, { job: job, sub: sub || null, project: null, about: row || null, items: [], older: null, pending: null, busy: '', said: null, follow: true });
   try { sessionStorage.setItem(TALK_KEY, job); } catch (e) { /* a reload then asks again */ }
-  talkPaintFrame(); talkPaintBox();
+  talkPicking(false); talkPaintFrame(); talkPaintBox();
   var body = talkEl('talk-body'); if (body) body.innerHTML = '<p class="home-quiet">Loading…</p>';
+  if (sub && sub.kind === 'shell') { CREW.shell = null; crewShell(job, sub.id, turn); return; }
   try {
     var got = await talkRead(job);
     if (turn !== TALK.turn) return;
@@ -188,8 +204,18 @@ async function talkOpen(job, focus) {
     body.innerHTML = '<p class="home-result bad" role="alert">Could not read this conversation. ' + homeText(e.message) + '</p><button type="button" class="home-act" data-talk="retry">Try again</button>';
   }
 }
+// A project instead of a session: everything open in it, to act on here.
+function talkOpenProject(name) {
+  talkClose();
+  Object.assign(TALK, { job: null, sub: null, project: name, about: { name: name, project: '' }, items: [], older: null, pending: null, busy: '', said: null, follow: false });
+  CREW.work = null; CREW.undo = null;
+  var body = talkEl('talk-body'); if (body) { body.innerHTML = ''; body.scrollTop = 0; }
+  talkPicking(false); talkPaintFrame(); talkPaintBox(); talkPaint(); crewWork(name);
+}
+// On a phone the tree and the conversation take turns.
+function talkPicking(on) { var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk'); if (page) page.classList.toggle('picking', on); }
 function talkListen(job, after, turn) {
-  var source = TALK.source = new EventSource('/sessions/' + encodeURIComponent(job) + '/conversation/stream' + (after ? '?after=' + encodeURIComponent(after) : ''));
+  var source = TALK.source = new EventSource('/sessions/' + encodeURIComponent(job) + '/conversation/stream' + '?after=' + encodeURIComponent(after || '0') + talkHelper('&'));
   var take = function(ev) {
     if (turn !== TALK.turn) { source.close(); return; }
     var it; try { it = JSON.parse(ev.data); } catch (e) { return; }
@@ -199,7 +225,7 @@ function talkListen(job, after, turn) {
   };
   source.addEventListener('item', take);
   source.addEventListener('update', take);
-  source.addEventListener('reset', function() { if (turn === TALK.turn) talkOpen(job); });
+  source.addEventListener('reset', function() { if (turn === TALK.turn) talkOpen(job, false, TALK.sub); });
   // The browser reconnects by itself and says where it was; only a refusal ends it for good.
   source.onerror = function() {
     if (turn !== TALK.turn || source.readyState !== EventSource.CLOSED) return;
@@ -239,14 +265,15 @@ function talkClick(e) {
   var b = e.target.closest('[data-talk]'); if (!b) return;
   var what = b.dataset.talk;
   if (what === 'older') talkOlder();
-  else if (what === 'retry') talkOpen(TALK.job);
+  else if (what === 'retry') talkOpen(TALK.job, false, TALK.sub);
+  else if (what === 'list') talkPicking(true);
   else if (what === 'latest') { TALK.follow = true; talkPaint(); }
   else if (what === 'map' && TALK.about) homeOnMap(TALK.about.object);
 }
 // From anywhere in the console: open this session's conversation.
 async function openConversation(job) {
   try { sessionStorage.setItem(TALK_KEY, job); } catch (e) { /* private window */ }
-  TALK.job = job;
+  TALK.job = job; TALK.sub = null; TALK.project = null;
   await switchSurface('conversations');
 }
 // The session that was active most recently, running ones before ended ones.
@@ -260,9 +287,9 @@ function talkLatest(sessions) {
 async function renderConversations() {
   showPanel();
   var turn = PANEL_TURN;
-  $('result').innerHTML = '<div class="talk"><nav id="talk-list" class="talk-list" aria-label="Sessions"></nav><section class="talk-main"><div id="talk-head" class="talk-head"></div>' +
+  $('result').innerHTML = '<div class="talk crew"><nav id="talk-list" class="talk-list" aria-label="Projects and agents"></nav><section class="talk-main"><div id="talk-head" class="talk-head"></div>' +
     '<div id="talk-body" class="talk-body" tabindex="0" aria-label="Conversation"></div><button type="button" id="talk-latest" class="home-act talk-latest" data-talk="latest" hidden>Newest ↓</button><div id="talk-box" class="talk-box"></div></section></div>';
-  delete $('result').dataset.home; TALK.listed = null;
+  delete $('result').dataset.home; TALK.listed = null; TALK.headed = null;
   var body = talkEl('talk-body');
   body.addEventListener('scroll', function() {
     TALK.follow = body.scrollHeight - body.scrollTop - body.clientHeight < 60;
@@ -270,6 +297,9 @@ async function renderConversations() {
   });
   if (typeof HOME_DATA !== 'undefined' && !HOME_DATA) { try { await homeLoad(); } catch (e) { /* the list stays empty until the next read */ } }
   if (turn !== PANEL_TURN) return;
+  crewTick();
+  if (TALK.project) { talkOpenProject(TALK.project); return; }
+  if (TALK.job && TALK.sub) { talkOpen(TALK.job, false, TALK.sub); return; }
   var job = TALK.job; if (!job) try { job = sessionStorage.getItem(TALK_KEY); } catch (e) { /* none kept */ }
   // nothing picked yet: open the most recently active session, so the page never opens empty
   if (!job) job = talkLatest(typeof HOME_DATA !== 'undefined' && HOME_DATA ? HOME_DATA.sessions : []);
@@ -278,9 +308,9 @@ async function renderConversations() {
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('click', talkClick);
-  document.addEventListener('submit', function(e) { if (e.target.matches('.talk-form')) { e.preventDefault(); talkSend(); } });
+  document.addEventListener('submit', function(e) { if (e.target.matches('.crew .talk-form')) { e.preventDefault(); talkSend(); } });
   document.addEventListener('input', function(e) { if (e.target.id === 'talk-text' && TALK.about) TALK.drafts[TALK.about.id] = e.target.value; });
   document.addEventListener('keydown', function(e) { if (e.target.id === 'talk-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); talkSend(); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkListHtml, talkHeadHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml };

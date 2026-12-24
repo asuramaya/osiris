@@ -1,0 +1,191 @@
+/* Conversations: the tree of projects, their agents, and each agent's helpers and running commands;
+ * the numbers the terminal's status line shows; a project's open work; and what a command printed.
+ * Sessions come from Home's own poll, the rest from GET /agents/status, /work and
+ * /sessions/{job}/shells/{id}. Reading a conversation itself is in conversation.js. */
+if (typeof require !== 'undefined' && typeof module !== 'undefined') {
+  var { homeText, homeAgo, homePost } = require('./home.js');
+}
+const CREW_STATE = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped' };
+const CREW_TICK_MS = 8000, CREW_WORK_MS = 60000, CREW_SHELL_MS = 3000;
+// live: what /agents/status said. counts: open work by project. work: the open project's threads.
+// said: what an act answered, by key. undo: the last act, and the thread it can be taken back for.
+const CREW = { live: null, counts: {}, countedAt: 0, work: null, shell: null, said: {}, busy: {}, drafts: {}, undo: null };
+
+// ── Words ───────────────────────────────────────────────────────────────────
+function crewModel(id) {
+  var m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-|\[|$)/.exec(String(id || ''));
+  return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) + ' ' + m[2] + (m[3] ? '.' + m[3] : '') : String(id || '');
+}
+function crewCount(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
+function crewLevel(pct) { return pct >= 85 ? 'full' : pct >= 65 ? 'high' : ''; }
+// Under an agent's name in the tree: only what may need a look.
+function crewLine(line) {
+  if (!line) return '';
+  return [line.context != null && '<span class="crew-pct ' + crewLevel(line.context) + '">' + 'context ' + line.context + '%</span>',
+    line.owes ? 'owes ' + line.owes : '', line.mail ? line.mail + ' unread' : ''].filter(Boolean).join(' · ');
+}
+function crewStatusHtml(line, project, now) {
+  if (!line) return '';
+  var parts = [];
+  if (line.context != null) parts.push('<span title="How much of its memory this conversation fills. A full one is summed up and carries on."><meter class="crew-meter" min="0" max="100" value="' + line.context + '" aria-hidden="true"></meter> <span class="crew-pct ' + crewLevel(line.context) + '">' + 'context ' + line.context + '%</span></span>');
+  if (line.owes != null) parts.push('<button type="button" class="crew-link" data-crew="project" data-id="' + homeText(project) + '" title="Open the work of ' + homeText(project) + '">Owes ' + line.owes + '</button>');
+  if (line.mail != null) parts.push('<button type="button" class="crew-link" data-crew="mail" title="Open Messages">' + line.mail + ' unread</button>');
+  if (line.team) parts.push('<span title="Agents of its team that are running">Team ' + line.team[0] + ' of ' + line.team[1] + '</span>');
+  if (line.model) parts.push('<span>' + homeText(crewModel(line.model)) + '</span>');
+  var old = line.at && now / 1000 - line.at > 900 ? '<span class="talk-when">as of ' + homeAgo(new Date(line.at * 1000).toISOString(), now) + ' ago</span>' : '';
+  return '<div class="crew-status">' + parts.join('') + old + '</div>';
+}
+function crewUsageHtml(u) {
+  if (!u) return '';
+  var one = function(words, n) { return n == null ? '' : '<span>' + words + ' <span class="crew-pct ' + crewLevel(n) + '">' + n + '%</span></span>'; };
+  return '<div class="crew-usage" title="How much of your Claude plan is used, for all agents together"><span>Plan used</span>' + one('5 hours', u.five_hour) + one('7 days', u.seven_day) + '</div>';
+}
+
+// ── Tree ────────────────────────────────────────────────────────────────────
+// at: what is open now, {job, sub, project}.
+function crewChildHtml(job, c, at) {
+  var on = at.job === job && at.sub === c.id;
+  return '<button type="button" class="talk-pick crew-child" data-crew="' + c.kind + '" data-of="' + homeText(job) + '" data-id="' + homeText(c.id) + '"' + (on ? ' aria-current="true"' : '') + ' title="' + homeText(c.command || c.name) + '">' +
+    '<span class="home-dot ' + (c.running ? 'working' : 'finished') + '"></span><span class="talk-pick-name">' + homeText(c.name) + '</span><span class="talk-when">' + (c.kind === 'shell' ? 'Command' : 'Helper') + '</span></button>';
+}
+function crewAgentHtml(s, live, at) {
+  var mine = (live && live.sessions && live.sessions[s.id]) || {}, kids = mine.children || [];
+  var now = kids.filter(function(c) { return c.running; }), done = kids.filter(function(c) { return !c.running; }), line = crewLine(mine.status);
+  return '<div class="crew-agent"><button type="button" class="talk-pick" data-job="' + homeText(s.id) + '"' + (at.job === s.id && !at.sub ? ' aria-current="true"' : '') + ' title="' + homeText(s.line) + '">' +
+    '<span class="home-dot ' + s.state + '"></span><span class="talk-pick-name">' + homeText(s.name) + (line ? '<span class="crew-line">' + line + '</span>' : '') + '</span><span class="talk-when">' + (CREW_STATE[s.state] || '') + '</span></button>' +
+    now.map(function(c) { return crewChildHtml(s.id, c, at); }).join('') +
+    (done.length ? '<details class="crew-more" data-key="done:' + homeText(s.id) + '"><summary>' + crewCount(done.length, 'finished helper') + '</summary>' + done.map(function(c) { return crewChildHtml(s.id, c, at); }).join('') + '</details>' : '') + '</div>';
+}
+function crewOffHtml(seats, project, ui) {
+  if (!seats.length) return '';
+  return '<details class="crew-more" data-key="off:' + homeText(project) + '"><summary>' + seats.length + ' not running</summary>' + seats.map(function(a) {
+    var said = ui.said['start:' + a.id], busy = ui.busy['start:' + a.id];
+    return '<div class="crew-off"><span class="talk-pick-name">' + homeText(a.name) + '</span><button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '" title="Continues its last session, or starts a new one. Uses your usage."' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? 'Starting…' : 'Start') + '</button></div>' +
+      (said ? '<div class="home-result ' + (said.ok ? 'ok' : 'bad') + '" role="' + (said.ok ? 'status' : 'alert') + '">' + homeText(said.detail) + '</div>' : '');
+  }).join('') + '</details>';
+}
+function crewTreeHtml(sessions, seats, ui, at) {
+  var by = {}, get = function(p) { return by[p] || (by[p] = { live: [], off: [] }); }, here = {};
+  sessions.forEach(function(s) { get(s.project).live.push(s); here[s.name.toLowerCase()] = true; });
+  (seats || []).forEach(function(a) { if (!here[a.name.toLowerCase()]) get(a.project || 'No project').off.push(a); });
+  var names = Object.keys(by).sort(), busy = names.filter(function(p) { return by[p].live.length; }), quiet = names.filter(function(p) { return !by[p].live.length; });
+  var one = function(p) {
+    var n = ui.counts[p];
+    return '<section class="crew-project"><button type="button" class="crew-name" data-crew="project" data-id="' + homeText(p) + '"' + (at.project === p ? ' aria-current="true"' : '') + '><span>' + homeText(p) + '</span>' +
+      (n ? '<span class="talk-when">' + n + ' open</span>' : '') + '</button>' + by[p].live.map(function(s) { return crewAgentHtml(s, ui.live, at); }).join('') + crewOffHtml(by[p].off, p, ui) + '</section>';
+  };
+  return crewUsageHtml(ui.live && ui.live.usage) + (busy.map(one).join('') || '<p class="home-quiet">No agent is running.</p>') +
+    (quiet.length ? '<details class="crew-more crew-quiet" data-key="quiet"><summary>' + crewCount(quiet.length, 'project') + ' with nobody running</summary>' + quiet.map(one).join('') + '</details>' : '');
+}
+
+// ── A project's open work ───────────────────────────────────────────────────
+const CREW_PILES = ['yours', 'working', 'waiting', 'finished', 'old'];
+function crewItemHtml(it, ui, now) {
+  var id = homeText(it.id), busy = ui.busy[it.id], can = it.can || [], off = busy ? ' disabled' : '', said = ui.said[it.id];
+  var act = function(what, words, tip) { return can.indexOf(what) < 0 ? '' : '<button type="button" class="home-act" data-crew="act" data-act="' + what + '" data-id="' + id + '" title="' + tip + '"' + off + '>' + words + '</button>'; };
+  return '<li class="crew-item"><div class="crew-title">' + homeText(it.title) + '</div><div class="talk-when">' + homeText(it.why || '') + (it.touched ? ' Last touched ' + homeAgo(it.touched, now) + ' ago.' : '') + '</div>' +
+    (can.indexOf('answer') >= 0 ? '<details class="crew-answer" data-key="w:' + id + '"><summary>Answer</summary><form class="crew-form" data-id="' + id + '"><label for="crew-a-' + id + '">Your answer</label><textarea id="crew-a-' + id + '" class="home-text" rows="2" data-crew-draft="' + id + '"' + (busy ? ' readonly' : '') + '>' + homeText(ui.drafts[it.id] || '') + '</textarea><div class="home-formrow"><button type="submit" class="home-act"' + off + '>Send answer</button></div></form></details>' : '') +
+    '<div class="home-formrow">' + act('close', 'Close', 'Mark this as done') + act('keep', 'Keep open', 'It still matters: count it as touched today') + '</div>' +
+    (said ? '<div class="home-result bad" role="alert">' + homeText(said) + '</div>' : '') + '</li>';
+}
+function crewWorkHtml(work, ui, now) {
+  if (!work) return '<p class="home-quiet">Loading…</p>';
+  if (work.error) return '<p class="home-result bad" role="alert">' + homeText(work.error) + '</p><button type="button" class="home-act" data-crew="again">Try again</button>';
+  var undo = ui.undo ? '<div class="home-result ok" role="status">' + homeText(ui.undo.text) + (ui.undo.id ? ' <button type="button" class="home-act" data-crew="undo">Undo</button>' : '') + '</div>' : '';
+  var piles = CREW_PILES.map(function(k) {
+    var p = work.piles.find(function(x) { return x.key === k; }), rows = work.items.filter(function(i) { return i.pile === k; });
+    if (!p || !p.count) return '';
+    return '<details class="crew-pile" data-key="pile:' + k + '"' + (k === 'yours' ? ' data-open' : '') + '><summary>' + homeText(p.name) + ' <span class="talk-when">' + p.count + '</span></summary><ul class="crew-items">' +
+      rows.map(function(i) { return crewItemHtml(i, ui, now); }).join('') + '</ul>' + (rows.length < p.count ? '<p class="home-quiet">' + (p.count - rows.length) + ' more are on the Work page.</p>' : '') + '</details>';
+  }).join('');
+  return undo + (piles || '<p class="home-quiet">Nothing is open here.</p>');
+}
+function crewShellHtml(sh) {
+  if (!sh) return '<p class="home-quiet">Loading…</p>';
+  if (sh.error) return '<p class="home-result bad" role="alert">' + homeText(sh.error) + '</p>';
+  return (sh.command ? '<details class="talk-steps" data-key="cmd"><summary>The command</summary><pre>' + homeText(sh.command) + '</pre></details>' : '') +
+    (sh.cut ? '<p class="home-quiet">Only the end is shown.</p>' : '') +
+    (sh.text.trim() ? '<pre class="crew-out">' + homeText(sh.text) + '</pre>' : '<p class="home-quiet">' + (sh.running ? 'It has not printed anything yet.' : 'It printed nothing.') + '</p>');
+}
+
+// ── Reading and acting ──────────────────────────────────────────────────────
+async function crewGet(path) {
+  var res = await fetch(path), out = null;
+  try { out = await res.json(); } catch (e) { /* not JSON */ }
+  if (!res.ok || !out) throw new Error((out && typeof out.detail === 'string' && out.detail) || 'The console answered with error ' + res.status + '.');
+  return out;
+}
+// Runs while the page is open. A failed read keeps the last answer on screen.
+async function crewTick() {
+  if (CREW.reading) return;
+  CREW.reading = true;
+  try {
+    CREW.live = await crewGet('/agents/status');
+    if (Date.now() - CREW.countedAt > CREW_WORK_MS) {
+      CREW.countedAt = Date.now();
+      var counts = {}; (await crewGet('/work?limit=1')).projects.forEach(function(p) { counts[p.name] = p.count; });
+      CREW.counts = counts;
+    }
+  } catch (e) { /* next time */ }
+  CREW.reading = false;
+  if (talkOpenNow()) talkPaintFrame();
+}
+async function crewWork(project) {
+  try { var got = await crewGet('/work?limit=200&project=' + encodeURIComponent(project)); if (TALK.project === project) CREW.work = got; }
+  catch (e) { if (TALK.project === project) CREW.work = { error: e.message }; }
+  if (TALK.project === project) talkPaint();
+}
+async function crewShell(job, id, turn) {
+  try { CREW.shell = await crewGet('/sessions/' + encodeURIComponent(job) + '/shells/' + encodeURIComponent(id)); }
+  catch (e) { CREW.shell = { error: e.message }; }
+  if (turn !== TALK.turn) return;
+  TALK.about = Object.assign({}, TALK.about, { state: CREW.shell.running ? 'working' : 'finished' });
+  talkPaintFrame(); talkPaint();
+  if (CREW.shell.running) setTimeout(function() { if (turn === TALK.turn && talkOpenNow()) crewShell(job, id, turn); }, CREW_SHELL_MS);
+}
+async function crewAct(id, act, text) {
+  if (CREW.busy[id]) return;
+  var project = TALK.project, item = (CREW.work && CREW.work.items || []).find(function(i) { return i.id === id; });
+  CREW.busy[id] = true; delete CREW.said[id]; CREW.undo = null; talkPaint();
+  var out = await homePost('/work/act', { ids: [id], act: act, text: text || null });
+  delete CREW.busy[id];
+  if ((out.done || []).indexOf(id) < 0) {
+    CREW.said[id] = ((out.failed || [])[0] || {}).why || out.detail || 'It was refused.';
+    talkPaint(); return;
+  }
+  delete CREW.drafts[id];
+  var title = item ? item.title : '';
+  CREW.undo = act === 'close' ? { id: id, text: 'Closed: ' + title } : { text: { keep: 'Kept open: ', answer: 'Answered: ', reopen: 'Open again: ' }[act] + title };
+  CREW.countedAt = 0; crewTick();
+  if (project === TALK.project) crewWork(project);
+}
+async function crewStart(seat) {
+  var key = 'start:' + seat; if (CREW.busy[key]) return;
+  CREW.busy[key] = true; delete CREW.said[key]; talkPaintFrame();
+  var out = await homePost('/home/start', { seat: seat });
+  delete CREW.busy[key]; CREW.said[key] = { ok: !!out.ok, detail: out.detail || 'It could not be started.' };
+  talkPaintFrame();
+  if (out.ok) { try { await homeLoad(); } catch (e) { /* the next poll shows it */ } crewTick(); }
+}
+function crewClick(e) {
+  var b = e.target.closest && e.target.closest('.crew [data-crew]'); if (!b) return;
+  var what = b.dataset.crew, id = b.dataset.id;
+  if (what === 'project') talkOpenProject(id);
+  else if (what === 'helper' || what === 'shell') talkOpen(b.dataset.of, false, { kind: what, id: id });
+  else if (what === 'mail') switchSurface('messages');
+  else if (what === 'start') crewStart(id);
+  else if (what === 'act') crewAct(id, b.dataset.act);
+  else if (what === 'undo' && CREW.undo) crewAct(CREW.undo.id, 'reopen');
+  else if (what === 'again') { CREW.work = null; talkPaint(); crewWork(TALK.project); }
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', crewClick);
+  setInterval(function() { if (!document.hidden && talkOpenNow()) crewTick(); }, CREW_TICK_MS);
+  document.addEventListener('submit', function(e) {
+    if (!e.target.matches('.crew-form')) return;
+    e.preventDefault(); var id = e.target.dataset.id, text = (CREW.drafts[id] || '').trim();
+    if (text) crewAct(id, 'answer', text);
+  });
+  document.addEventListener('input', function(e) { var id = e.target.dataset && e.target.dataset.crewDraft; if (id) CREW.drafts[id] = e.target.value; });
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { crewModel, crewLine, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml };

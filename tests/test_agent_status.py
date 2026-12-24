@@ -1,0 +1,156 @@
+"""What each session has going on (agent_status.py) and the page that shows it: numbers come from
+the files Claude Code and the status line keep, nothing is claimed that they do not say, and only
+a session's own helpers and commands can be read."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+from src.orchestrator import agent_status as st
+
+_STATIC = Path(__file__).resolve().parents[1] / "src" / "ui" / "static"
+_NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(_NODE is None, reason="node is not installed")
+SID = "0a1b2c3d-0000-4000-8000-00000000abcd"
+NOW = time.time()
+
+
+def _render(root: Path, out: str, *, at: float = NOW, limits: Any = (46, 55)) -> None:
+    sig = json.dumps(["/code/yard", "claude-opus-5-6", 52, 1000000, limits, "/t.jsonl"])
+    (root / f"{SID}.json").write_text(json.dumps({"sig": sig, "ts": at, "out": out}))
+
+
+def test_the_status_line_is_read_back_as_numbers(tmp_path: Path) -> None:
+    _render(tmp_path, "\x1b]8;;http://x\x1b\\◈ ada·yard\x1b]8;;\x1b\\ \x1b[2m│\x1b[0m \x1b[2mowe 3"
+                      "\x1b[0m │ \x1b[31m✉︎ 5\x1b[0m │ team 4/4\nctx 52%")
+    got = st.status_line(SID, tmp_path)
+    assert got == {"context": 52, "model": "claude-opus-5-6", "owes": 3, "mail": 5, "team": [4, 4],
+                   "five_hour": 46, "seven_day": 55, "at": NOW}
+    # a line drawn without an answer says nothing about what is owed: not zero
+    _render(tmp_path, "◈ yard │ graph: no answer", limits=None)
+    got = st.status_line(SID, tmp_path)
+    assert got and got["owes"] is None and got["mail"] is None and got["five_hour"] is None
+    assert st.status_line("../../etc/passwd", tmp_path) is None
+
+
+def _session(tmp_path: Path, fan: list[dict[str, Any]], state: str = "working") -> dict[str, Any]:
+    helpers = tmp_path / "projects" / "yard" / SID / "subagents"
+    helpers.mkdir(parents=True)
+    (tmp_path / "projects" / "yard" / f"{SID}.jsonl").write_text("{}\n")
+    for name, days in (("aa11", 0), ("bb22", 3)):
+        (helpers / f"agent-{name}.meta.json").write_text(
+            json.dumps({"description": f"Read {name}"}))
+        log = helpers / f"agent-{name}.jsonl"
+        log.write_text(json.dumps({"type": "assistant", "isSidechain": True, "message": {
+            "role": "assistant", "content": [{"type": "text", "text": "Found it"}]}}) + "\n")
+        os.utime(log, (NOW - days * 86400,) * 2)
+    job = {"sessionId": SID, "state": state, "fan": fan, "updatedAt": "2026-12-23T12:00:00Z"}
+    (tmp_path / "jobs" / "0a1b2c3d").mkdir(parents=True)
+    (tmp_path / "jobs" / "0a1b2c3d" / "state.json").write_text(json.dumps(job))
+    return job
+
+
+FAN = [{"id": "sh1", "kind": "shell", "label": "pytest -q", "startedAt": 5000},
+       {"id": "sh2", "kind": "shell", "label": "ls", "startedAt": 5000, "doneAt": 6000},
+       {"id": "todo:1", "kind": "todo", "label": "x"}, {"id": "../x", "kind": "shell"}]
+
+
+def test_running_commands_and_recent_helpers_hang_under_their_session(tmp_path: Path) -> None:
+    job = _session(tmp_path, FAN)
+    got = st.children(job, running=True, projects=tmp_path / "projects", now=NOW)
+    assert [(c["id"], c["kind"], c["name"], c["running"]) for c in got] == [
+        ("sh1", "shell", "Running tests", True), ("aa11", "helper", "Read aa11", False)]
+    # a session that is not running has nothing running, whatever its file still says
+    got = st.children(job, running=False, projects=tmp_path / "projects", now=NOW)
+    assert [c["id"] for c in got] == ["aa11"]
+
+
+def test_usage_is_the_newest_reading_and_an_old_one_is_not_shown(tmp_path: Path) -> None:
+    _session(tmp_path, [])
+    renders = tmp_path / "renders"
+    renders.mkdir()
+    where = {"jobs_root": tmp_path / "jobs", "projects": tmp_path / "projects",
+             "renders": renders, "now": NOW}
+    _render(renders, "✉︎ 0")
+    got = st.read_status({"0a1b2c3d"}, **where)
+    assert got["usage"] == {"five_hour": 46, "seven_day": 55, "at": NOW}
+    assert got["sessions"]["0a1b2c3d"]["status"]["owes"] == 0
+    _render(renders, "✉︎ 0", at=NOW - 7200)
+    assert st.read_status({"0a1b2c3d"}, **where)["usage"] is None
+
+
+def test_a_helpers_own_words_are_readable_and_stay_out_of_the_main_conversation(
+        tmp_path: Path) -> None:
+    from src.orchestrator import conversation
+
+    job = _session(tmp_path, [])
+    found = st.helper_transcript(job, "aa11", tmp_path / "projects")
+    assert found is not None and found[1] == "Read aa11"
+    page = conversation.read_page(found[0], helper=True)
+    assert [i["text"] for i in page["items"]] == ["Found it"]
+    assert conversation.read_page(found[0])["items"] == []
+    assert conversation.events_after(found[0], 0, helper=True)[0][0][1]["text"] == "Found it"
+    for bad in ("nope", "../../../jobs/x", ""):
+        assert st.helper_transcript(job, bad, tmp_path / "projects") is None
+
+
+def test_only_the_end_of_this_sessions_own_command_is_read(tmp_path: Path) -> None:
+    job = _session(tmp_path, FAN)
+    tasks = tmp_path / "tmp" / "yard" / SID / "tasks"
+    tasks.mkdir(parents=True)
+    (tasks / "sh1.output").write_text("x" * st.OUTPUT_LIMIT + "\x1b[31mthe end\x1b[0m")
+    got = st.shell_output(job, "sh1", tmp_path / "tmp")
+    assert got and got["cut"] and got["running"] and got["text"].endswith("the end")
+    (tmp_path / "secret").write_text("private")
+    (tasks / "sh3.output").symlink_to(tmp_path / "secret")
+    for bad in ("sh3", "sh9", "../sh1"):
+        assert st.shell_output(job, bad, tmp_path / "tmp") is None
+
+
+def _js(expression: str) -> Any:
+    assert _NODE is not None
+    script = (f"const c=require({json.dumps(str(_STATIC / 'crew.js'))});"
+              f"process.stdout.write(JSON.stringify({expression}))")
+    done = subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30,
+                          check=True)
+    return json.loads(done.stdout)
+
+
+@needs_node
+def test_the_tree_has_every_project_agent_helper_and_who_can_be_started() -> None:
+    sessions = [{"id": "j1", "name": "Ada", "project": "yard", "state": "working", "line": "<b>"}]
+    seats = [{"id": "seat:1", "name": "Ada", "project": "yard"},
+             {"id": "seat:2", "name": "Bo", "project": "yard"},
+             {"id": "seat:3", "name": "Cy", "project": "dock"}]
+    ui = {"live": {"sessions": {"j1": {"status": {"context": 90, "owes": 2, "mail": 0},
+                   "children": [{"id": "h1", "kind": "helper", "name": "Look", "running": True}]}},
+                   "usage": {"five_hour": 40, "seven_day": None}},
+          "counts": {"yard": 7}, "said": {}, "busy": {}}
+    page = _js(f"c.crewTreeHtml({json.dumps(sessions)},{json.dumps(seats)},{json.dumps(ui)},"
+               "{job:'j1',sub:'h1'})")
+    assert "7 open" in page and "context 90%" in page and "owes 2" in page and "unread" not in page
+    assert 'data-crew="helper" data-of="j1" data-id="h1" aria-current="true"' in page
+    assert page.count('data-crew="start"') == 2 and 'data-id="seat:1"' not in page
+    assert "1 project with nobody running" in page and "<b>" not in page and "7 days" not in page
+
+
+@needs_node
+def test_a_projects_work_can_be_acted_on_only_as_the_server_allows() -> None:
+    work = {"piles": [{"key": "yours", "name": "Needs you", "count": 3},
+                      {"key": "old", "name": "Old", "count": 0}],
+            "items": [{"id": "t1", "title": "<i>Pick a name</i>", "pile": "yours", "why": "Yours.",
+                       "can": ["answer", "close"]}]}
+    ui = {"said": {"t1": "Closed by someone else"}, "busy": {}, "drafts": {"t1": "Mari"}}
+    page = _js(f"c.crewWorkHtml({json.dumps(work)},{json.dumps(ui)},0)")
+    assert 'data-act="close"' in page and 'data-act="keep"' not in page
+    assert ">Mari</textarea>" in page
+    assert "Closed by someone else" in page and "<i>" not in page and "2 more" in page
+    assert "Old" not in page
+    names = ["claude-opus-5-6", "claude-haiku-4-5-20251001", "claude-opus-5-6[1m]"]
+    assert _js(f"{json.dumps(names)}.map(c.crewModel)") == ["Opus 5.6", "Haiku 4.5", "Opus 5.6"]

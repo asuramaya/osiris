@@ -2462,13 +2462,21 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return JSONResponse({"ok": False, "detail": "This only works from the console, on the "
                              "machine it runs on."}, status_code=403)
 
-    async def _conversation_of(job: str) -> tuple[dict[str, Any], Path] | JSONResponse:
-        from src.orchestrator import conversation
+    async def _conversation_of(
+        job: str, helper: str | None = None,
+    ) -> tuple[dict[str, Any], Path] | JSONResponse:
+        from src.orchestrator import agent_status, conversation
 
         state = await asyncio.to_thread(conversation.find_job, job)
         if state is None:
             return JSONResponse({"ok": False, "detail": "There is no such session."},
                                 status_code=404)
+        if helper is not None:
+            found = await asyncio.to_thread(agent_status.helper_transcript, state, helper)
+            if found is None:
+                return JSONResponse({"ok": False, "detail": "There is no such helper."},
+                                    status_code=404)
+            return state, found[0]
         path = await asyncio.to_thread(conversation.find_transcript, state)
         if path is None:
             return JSONResponse({"ok": False, "detail": "This session has no conversation "
@@ -2478,7 +2486,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     @app.get("/sessions/{job}/conversation", response_model=None)
     async def session_conversation_route(
         job: str, request: Request, limit: int = 60, before: str | None = None,
-        p: asyncpg.Pool = Depends(get_pool),
+        helper: str | None = None, p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any] | JSONResponse:
         """One page of a session's conversation, newest page first (orchestrator/conversation.py
         has the shape). Private: this machine, this console only."""
@@ -2486,7 +2494,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
-        found = await _conversation_of(job)
+        found = await _conversation_of(job, helper)
         if isinstance(found, JSONResponse):
             return found
         state, path = found
@@ -2496,20 +2504,20 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
         page = await asyncio.to_thread(
             conversation.read_page, path, before=cursor, limit=limit,
-            intent=str(state.get("intent") or ""))
+            intent=str(state.get("intent") or ""), helper=helper is not None)
         head = await conversation.header(p, job, state)
         return {**head, **page}
 
     @app.get("/sessions/{job}/conversation/stream", response_model=None)
     async def session_conversation_stream(
-        job: str, request: Request, after: str | None = None,
+        job: str, request: Request, after: str | None = None, helper: str | None = None,
     ) -> StreamingResponse | JSONResponse:
         """The same items as they happen, from the cursor a page gave as `latest`."""
         from src.orchestrator import conversation
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
-        found = await _conversation_of(job)
+        found = await _conversation_of(job, helper)
         if isinstance(found, JSONResponse):
             return found
         state, path = found
@@ -2542,7 +2550,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                     yield "event: reset\ndata: {}\n\n"
                     return
                 events, cursor = await asyncio.to_thread(
-                    conversation.events_after, path, cursor, intent)
+                    conversation.events_after, path, cursor, intent, helper is not None)
                 for kind, body, resume in events:
                     if kind == "item":
                         if body["tool"] is not None:
@@ -2561,6 +2569,35 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store"})
+
+    @app.get("/sessions/{job}/shells/{shell}", response_model=None)
+    async def session_shell_route(
+        job: str, shell: str, request: Request,
+    ) -> dict[str, Any] | JSONResponse:
+        """The end of what one background command of this session printed."""
+        from src.orchestrator import agent_status, conversation
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        state = await asyncio.to_thread(conversation.find_job, job)
+        out = state and await asyncio.to_thread(agent_status.shell_output, state, shell)
+        return out or JSONResponse({"ok": False, "detail": "That output is no longer there."},
+                                   status_code=404)
+
+    @app.get("/agents/status", response_model=None)
+    async def agents_status_route(request: Request) -> dict[str, Any] | JSONResponse:
+        """Each session's context, usage, helpers and shells (orchestrator/agent_status.py)."""
+        from src.orchestrator import agent_status
+        from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        try:
+            running = {str(r.get("id") or str(r.get("sessionId"))[:8])
+                       for r in await _claude_agents_json_strict()}
+        except HarnessListUnreadable:
+            running = None
+        return await asyncio.to_thread(agent_status.read_status, running)
 
     @app.post("/home/resume", response_model=None)
     async def home_resume_route(
