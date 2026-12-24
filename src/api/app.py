@@ -2700,6 +2700,30 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return _home_guard(request) or await agent_acts.restart(
             p, body.session, interrupt=body.interrupt)
 
+    @app.get("/agents/models", response_model=None)
+    async def agents_models_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any]:
+        """The models that can be offered, from what this computer has really used (see
+        orchestrator/agent_model.py). Read only; the read guard covers it."""
+        from src.orchestrator import agent_model
+
+        return {"models": await agent_model.models_offered(p)}
+
+    @app.post("/agents/model", response_model=None)
+    async def agents_model_route(
+        request: Request, body: AgentModelBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Change the model of a session or a seat, now or at its next start. Refused while a
+        turn is running unless `interrupt` is true. Only this console on this machine."""
+        from src.orchestrator import agent_model
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        return await agent_model.change(
+            p, model=body.model, when=body.when, session=body.session, seat=body.seat,
+            interrupt=body.interrupt)
+
     @app.post("/agents/remove", response_model=None)
     async def agents_remove_route(
         request: Request, body: AgentActBody, p: asyncpg.Pool = Depends(get_pool),
@@ -3573,6 +3597,14 @@ class AgentTrustBody(BaseModel):
 
 class AgentActBody(BaseModel):
     session: str
+    interrupt: bool = False
+
+
+class AgentModelBody(BaseModel):
+    model: str
+    when: str = "now"
+    session: str | None = None
+    seat: str | None = None
     interrupt: bool = False
 
 
