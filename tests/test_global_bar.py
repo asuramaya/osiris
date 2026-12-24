@@ -111,6 +111,34 @@ async def test_an_unreadable_part_is_named_and_left_out_never_zero(
     assert (again["working"], again["idle"]) == (2, 1) and "agents" not in again["unreadable"]
 
 
+async def test_the_needs_part_has_more_time_than_the_others(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def slow_needs() -> dict[str, Any]:
+        await asyncio.sleep(0.6)
+        return {"made_of": {"live prompts": 3, "failures and seats": 0,
+                            "open threads waiting on you": 0,
+                            "open threads yours by default": 0}}
+
+    async def quick() -> list[dict[str, str]]:
+        return []
+
+    monkeypatch.setattr(gb, "services_part", quick)
+    monkeypatch.setattr(gb, "PART_LIMIT", 0.2)
+    monkeypatch.setattr(gb, "NEEDS_LIMIT", 3.0)
+    got = await gb.read_global(actions.pool, needs=slow_needs, now=NOW)
+    # a cold start is not "could not be read"
+    assert got["needs_you"] == 3 and "needs_you" not in got["unreadable"]
+    monkeypatch.setattr(gb, "NEEDS_LIMIT", 0.2)
+    late = await gb.read_global(actions.pool, needs=slow_needs, now=NOW)
+    # still never a made-up zero
+    assert "needs_you" in late["unreadable"] and "needs_you" not in late
+
+
+def test_the_needs_part_limit_is_longer_than_the_rest() -> None:
+    assert gb.NEEDS_LIMIT >= 12 > gb.PART_LIMIT
+
+
 async def test_what_must_always_be_seen_is_in_problems(
     actions: Actions, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:

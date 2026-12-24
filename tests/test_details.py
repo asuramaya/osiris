@@ -144,23 +144,39 @@ def test_an_item_opened_from_the_overview_is_found_again_so_its_acts_work() -> N
 def test_a_file_opens_in_place_of_the_groups_text_with_the_line_picture_or_folder() -> None:
     got = _run(_DATA + """
       const f=(data,extra)=>d.detHtml(Object.assign({},D,{file:Object.assign({path:'/home/a/b/x.py',line:42,data},extra||{})}),ctx,Date.now());
-      return {text:f({kind:'text',name:'x.py',path:'/home/a/b/x.py',size:2048,text:'a\\nb\\n<c>\\n',page:2,pages:3,first_line:40,line:42}), p1:f({kind:'text',name:'x.py',path:'/p/x.py',text:'one\\ntwo',page:1,pages:1}),
-        late:f({kind:'text',name:'x.py',path:'/p/x.py',text:'one',page:2,pages:2}), image:f({kind:'image',name:'a.png',path:'/p/a.png',image_url:'/sessions/j/file?raw=1&path=1'}),
+      return {text:f({kind:'text',name:'x.py',path:'/home/a/b/x.py',size:2048,text:'a\\nb\\n<c>\\n',page:1,pages:3,first_line:40,line:42}), p1:f({kind:'text',name:'x.py',path:'/p/x.py',text:'one\\ntwo',page:0,pages:1,first_line:1}),
+        late:f({kind:'text',name:'x.py',path:'/p/x.py',text:'one',page:1,pages:2}), big:f({kind:'text',name:'x.py',path:'/p/x.py',text:'one',page:0,pages:9,first_line:null}), image:f({kind:'image',name:'a.png',path:'/p/a.png',image_url:'/sessions/j/file?raw=1&path=1'}),
         folder:f({kind:'folder',name:'b',path:'/home/a/b',hidden:2,entries:[{name:'x.py',kind:'file',size:2048},{name:'sub',kind:'folder'},{name:'l',kind:'broken'}]}),
         missing:f({kind:'missing',name:'x'}), refused:f({kind:'not_shown',name:'.env',why:'It holds a password.'}), loading:f(null), failed:f(null,{error:'The console did not answer'})};""")
     assert 'data-n="42"' in got["text"] and "df-line hit" in got["text"] and "&lt;c&gt;" in got["text"] and "Part 2 of 3" in got["text"] and "Earlier part" in got["text"] and "Later part" in got["text"]
     assert "Copy path" in got["text"] and "2 KB" in got["text"] and "data-det-fileback" in got["text"] and "Open in the editor" not in got["text"]
-    assert 'data-n="1"' in got["p1"] and "Part" not in got["p1"] and 'data-n=' not in got["late"] and "plain" in got["late"]
+    assert 'data-n="1"' in got["p1"] and "Part" not in got["p1"] and 'data-n=' not in got["late"] and "plain" in got["late"] and 'data-n=' not in got["big"]
     assert 'data-talk-img="/sessions/j/file?raw=1&amp;path=1"' in got["image"]
     assert got["folder"].count("data-det-file=") == 3 and 'data-det-file="/home/a/b/sub"' in got["folder"] and "sub/" in got["folder"] and "Up one folder" in got["folder"] and "2 left out on purpose" in got["folder"]
     assert "not there any more" in got["missing"] and "holds a password" in got["refused"] and "Loading" in got["loading"] and "Try again" in got["failed"]
+
+
+@needs_node
+def test_a_head_number_agrees_with_its_rows_and_more_and_a_slow_answer_does_not_hold_the_rest_back() -> None:
+    got = _run(_DATA + """
+      const kids=[]; for(let i=0;i<5;i++) kids.push({id:'h'+i,kind:'helper',name:'Helper '+i,running:i<4});
+      const c2={live:{sessions:{s1:{children:kids}}},sessions:[{id:'s1',name:'Ra',project:'osiris'}]};
+      D.scope={kind:'global'}; D.filter='';
+      const over=d.detHtml(D,c2,Date.now());
+      D.filter='running'; const alone=d.detHtml(D,c2,Date.now());
+      D.filter=''; D.data={work:D.data.work}; D.loaded=true; D.pending=3; const part=d.detHtml(D,c2,Date.now());
+      return {over,alone,part};""")
+    run = got["over"].split('data-group="running"')[1].split("</section>")[0]
+    assert '<span class="dg-n">4</span>' in run and "1 more" in run and "Helper 4" not in run     # 4 run: three shown, one more
+    assert '<span class="dg-n">5</span>' in got["alone"] and "Finished" in got["alone"]            # alone: all that is listed
+    assert 'data-group="work"' in got["part"] and 'data-group="needs"' not in got["part"] and "Loading more" in got["part"]
 
 
 def test_the_address_says_what_is_open_and_the_page_never_names_a_harness() -> None:
     talk = (_STATIC / "conversation.js").read_text()
     for part in ("function talkAddressPush(", "function talkApplyAddress(", "window.addEventListener('popstate'", "?open="[:0] + "q.set('open'"):
         assert part in talk, part
-    assert "new URLSearchParams(location.search).get('open')" in (_STATIC / "console.js").read_text()
+    assert "new URLSearchParams(search || '').get('open')" in (_STATIC / "surfaces.js").read_text()  # the bare address starts at Agents
     for name in ("details.js", "merge.js"):
         src = (_STATIC / name).read_text()
         assert "Claude Code" not in src and "claude" not in src.lower(), name
