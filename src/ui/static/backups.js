@@ -315,10 +315,11 @@ async function bkReadRestoreTest() {
   } catch (e) { return null; }
 }
 
-async function renderBackups() {
+// `host` is the page that opens over the one in view (console.js, openOverlay).
+async function renderBackups(host) {
   var turn = ++BACKUPS_TURN;
-  var box = $('result');
-  showPanel();
+  var box = host || $('result');
+  if (!host) showPanel();
   if (typeof athomeClearCode === 'function') athomeClearCode();
   box.innerHTML =
     '<div class="bk-page">' +
@@ -350,7 +351,7 @@ async function renderBackups() {
   var STATE = { status: null, restore: null, fresh: false };
   var top = $('bk-top');
   function paint() {
-    if (turn !== BACKUPS_TURN || ACTIVE_SURFACE !== 'backups' || !STATE.status) return;
+    if (turn !== BACKUPS_TURN || !overlayIs('backups') || !STATE.status) return;
     var status = STATE.status, now = BACKUPS_NOW();
     top.className = 'bk-top';
     if (status.error) {
@@ -378,7 +379,7 @@ async function renderBackups() {
   if (typeof renderThinningApproval === 'function') renderThinningApproval();
   if (typeof tmInit === 'function') tmInit();
   if (typeof athomeLoadAll === 'function') await athomeLoadAll();
-  if (BACKUPS_FOCUS) { // a link from Home lands on the step, not the top of the page
+  if (BACKUPS_FOCUS) { // a link (an at-home request, say) lands on the step, not the top of the page
     await statusDone; // the page stops growing once every part is in, so scroll last
     var target = BACKUPS_FOCUS; BACKUPS_FOCUS = null;
     var el = $(target);

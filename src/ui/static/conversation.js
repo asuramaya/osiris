@@ -242,7 +242,7 @@ function talkHeadHtml(a, line, now, ui) {
     '<span class="talk-when det-role">' + (a.project && !wide ? '<button type="button" class="crew-link" data-crew="project" data-id="' + homeText(a.project) + '" title="Open the project">' + homeText(a.project) + '</button>' : '') + '</span><span class="talk-space"></span>' +
     (line && line.generation && line.generation.number && !wide && typeof lineageNumber === 'function' ? '<span class="det-model" title="' + homeText(lineageNumber(line.generation)) + '">Generation ' + line.generation.number + '</span>' : '') +
     (line && line.model && !wide ? '<span class="det-model">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model)) : homeText(crewModel(line.model))) + (line.context != null ? ', <span class="det-pct ' + (line.context >= 70 ? 'red' : line.context >= 50 ? 'amber' : 'green') + '" title="How much of its memory this conversation fills">' + line.context + '%</span>' : '') + '</span>' : '') +
-    (wide ? '' : '<button type="button" class="home-act" data-det-toggle aria-expanded="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side">Details</button>') + menu + asking;
+    (wide ? '' : '<button type="button" class="home-act" data-det-toggle aria-pressed="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side">Details</button>') + menu + asking;
 }
 function talkBoxHtml(a, talk) {
   if (!a || talk.project) return '';
@@ -296,7 +296,7 @@ function detLayout(status) {
     }
   }
   document.querySelectorAll('[data-det-tab]').forEach(function(b) { var on = (b.dataset.detTab === 'details') === !!DET.shown; b.setAttribute('aria-selected', String(on)); b.classList.toggle('on', on); });
-  var tog = document.querySelector('[data-det-toggle]'); if (tog) tog.setAttribute('aria-expanded', String(!!DET.shown));
+  var tog = document.querySelector('[data-det-toggle]'); if (tog) tog.setAttribute('aria-pressed', String(!!DET.shown));
 }
 // ── The address says what is open: back, forward and reload work ────────────
 // ?open=global | project:NAME | who:NAME | agent:JOB, v=list|chat|details, f=filter, i=open row
@@ -339,6 +339,15 @@ function talkApplyAddress(a) {
     }
   } finally { ADDR.busy = false; ADDR.last = location.search; }
 }
+// From anywhere in the console: open Details on one scope, filter and row, by its own address.
+// `open` is global, project:NAME, who:NAME or agent:JOB; f the filter; i the row (m:<exchange> for mail).
+async function openDetails(open, f, i) {
+  var q = new URLSearchParams(); q.set('open', open); q.set('v', 'details'); if (f) q.set('f', f); if (i) q.set('i', i);
+  try { history.pushState({ osiris: 'conversations' }, '', '?' + q.toString() + location.hash); } catch (e) { /* a page that cannot change its address */ }
+  if (talkOpenNow() && talkEl('talk-list')) { ADDR.applied = true; talkApplyAddress({ open: open, v: 'details', f: f || null, i: i || null }); return; }
+  ADDR.applied = false; // Agents is drawn next, and reads the address
+  await switchSurface('conversations');
+}
 function talkEl(id) { return document.getElementById(id); }
 function talkOpenNow() { return typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'conversations'; }
 function talkClose() { if (TALK.reads) TALK.reads.abort(); TALK.reads = new AbortController(); if (TALK.source) { TALK.source.close(); TALK.source = null; } TALK.turn++; }
@@ -369,7 +378,7 @@ function talkPaintFrame() {
   var page = list.closest('.talk'); if (page) page.classList.toggle('wide', !!LIST.wide);
   listApplyWidth();
   LIST.hold = list.matches(':hover') || list.contains(document.activeElement);
-  var html = crewTreeHtml(talkSessions(), typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable, CREW, at);
+  var html = (typeof homeitemsUnsureHtml === 'function' ? homeitemsUnsureHtml(typeof HOME_DATA !== 'undefined' ? HOME_DATA : null) : '') + crewTreeHtml(talkSessions(), typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable, CREW, at);
   if (TALK.listed !== html) {
     var open = new Set(Array.from(list.querySelectorAll('details[open]')).map(function(e) { return e.dataset.key; })), top = list.scrollTop;
     var had = list.contains(document.activeElement) && document.activeElement.dataset, key = had && [had.crew, had.of, had.id, had.job].join('/');
@@ -409,8 +418,10 @@ function talkFromHome() {
 }
 
 function talkHelper(mark) { return TALK.sub && TALK.sub.kind === 'helper' ? mark + 'helper=' + encodeURIComponent(TALK.sub.id) : ''; }
+// every read of a conversation goes through the one helper that survives a dropped network
+function talkNet(url, init) { return typeof netFetch === 'function' ? netFetch(url, init) : fetch(url, init); }
 async function talkRead(job, before) {
-  var res = await fetch('/sessions/' + encodeURIComponent(job) + '/conversation?limit=60' + (before ? '&before=' + encodeURIComponent(before) : '') + talkHelper('&'), { signal: TALK.reads.signal });
+  var res = await talkNet('/sessions/' + encodeURIComponent(job) + '/conversation?limit=60' + (before ? '&before=' + encodeURIComponent(before) : '') + talkHelper('&'), { signal: TALK.reads.signal });
   var out = null; try { out = await res.json(); } catch (e) { /* not JSON */ }
   if (!res.ok || !out || !Array.isArray(out.items)) throw new Error((out && typeof out.detail === 'string' && out.detail) || 'The console answered with error ' + res.status + '.');
   return out;
@@ -434,7 +445,7 @@ async function talkOpen(job, focus, sub) {
     if (turn !== TALK.turn) return;
     TALK.tries = 0; TALK.about = Object.assign({}, got, { items: null }, row || {});
     TALK.items = got.items; TALK.older = got.older;
-    TALK.looked = null; try { TALK.looked = (await (await fetch('/sessions/' + encodeURIComponent(job) + '/looked')).json()).at; } catch (e) { /* no mark: open at the end */ }
+    TALK.looked = null; try { TALK.looked = (await (await talkNet('/sessions/' + encodeURIComponent(job) + '/looked')).json()).at; } catch (e) { /* no mark: open at the end */ }
     if (turn !== TALK.turn) return;
     TALK.follow = !(TALK.looked && talkNewLine(got.items, TALK.looked) > 0); TALK.toMark = !TALK.follow;
     talkPaintFrame(); talkPaintBox(focus); talkPaint();
@@ -616,4 +627,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', function(e) { if (e.target.id === 'talk-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); talkSend(); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath };
+if (typeof module !== 'undefined' && module.exports) module.exports = { openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath };
