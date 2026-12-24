@@ -2636,8 +2636,12 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                                    status_code=404)
 
     @app.get("/agents/status", response_model=None)
-    async def agents_status_route(request: Request) -> dict[str, Any] | JSONResponse:
-        """Each session's context, usage, helpers and shells (orchestrator/agent_status.py)."""
+    async def agents_status_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Each session's context, usage, helpers and shells (orchestrator/agent_status.py),
+        and its generation on its seat: {number, rests_on_offset, seat}, or null when the
+        session never mounted or its agent never held a seat."""
         from src.orchestrator import agent_status
         from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
 
@@ -2648,7 +2652,34 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                        for r in await _claude_agents_json_strict()}
         except HarnessListUnreadable:
             running = None
-        return await asyncio.to_thread(agent_status.read_status, running)
+        out = await asyncio.to_thread(agent_status.read_status, running)
+        from src.orchestrator import generations
+
+        try:
+            numbers = await generations.for_jobs(p, list(out["sessions"]))
+        except Exception:  # noqa: BLE001 - a number that cannot be read is left out, never a 500
+            numbers = {}
+            _log.exception("generation numbers could not be read")
+        for job, row in out["sessions"].items():
+            row["generation"] = numbers.get(job)
+        return out
+
+    @app.get("/agents/lineage", response_model=None)
+    async def agents_lineage_route(
+        request: Request, ref: str, limit: int = 20, before: int | None = None,
+        p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The line of holders a seat has had, newest first, one page (orchestrator/
+        generations.py). `ref` is an agent or a seat; `before` is a generation number."""
+        from src.orchestrator import generations
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        got = await generations.lineage(p, ref, limit=limit, before=before)
+        if got is None:
+            return JSONResponse({"error": "That is not an agent or a seat that held one."},
+                                status_code=404)
+        return got
 
     @app.post("/home/resume", response_model=None)
     async def home_resume_route(
@@ -2699,6 +2730,30 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         return _home_guard(request) or await agent_acts.restart(
             p, body.session, interrupt=body.interrupt)
+
+    @app.get("/agents/models", response_model=None)
+    async def agents_models_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any]:
+        """The models that can be offered, from what this computer has really used (see
+        orchestrator/agent_model.py). Read only; the read guard covers it."""
+        from src.orchestrator import agent_model
+
+        return {"models": await agent_model.models_offered(p)}
+
+    @app.post("/agents/model", response_model=None)
+    async def agents_model_route(
+        request: Request, body: AgentModelBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Change the model of a session or a seat, now or at its next start. Refused while a
+        turn is running unless `interrupt` is true. Only this console on this machine."""
+        from src.orchestrator import agent_model
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        return await agent_model.change(
+            p, model=body.model, when=body.when, session=body.session, seat=body.seat,
+            interrupt=body.interrupt)
 
     @app.post("/agents/remove", response_model=None)
     async def agents_remove_route(
@@ -2865,6 +2920,44 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                                 status_code=400)
         return await work.read_work(p, project=project, pile=pile, limit=limit, before=before,
                                     who=who)
+
+    @app.get("/console/list", response_model=None)
+    async def console_list_read_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The saved agent list view (pins, order, filter, sort), shared by every browser here."""
+        from src.orchestrator.settings_service import get_setting
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        got = await get_setting(p, "console.list")
+        return {"list": got.get("value") or {}}
+
+    @app.post("/console/list", response_model=None)
+    async def console_list_write_route(
+        request: Request, body: ConsoleListBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Save the agent list view. Only this console on this machine."""
+        from src.orchestrator.settings_service import write_setting
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        out = await write_setting(p, "console.list", body.list, actor="analyst:operator",
+                                  because="the agent list view, saved from the console")
+        if "error" in out:
+            return {"ok": False, "detail": str(out["error"])}
+        return {"ok": True}
+
+    @app.get("/agents/roles", response_model=None)
+    async def agent_roles_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Leader, worker or on its own, per running session (orchestrator/agent_roles.py)."""
+        from src.orchestrator.agent_roles import read_roles
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return {"roles": await read_roles(p)}
 
     @app.get("/needs", response_model=None)
     async def needs_route(
@@ -3579,6 +3672,18 @@ class AgentTrustBody(BaseModel):
 
 class AgentActBody(BaseModel):
     session: str
+    interrupt: bool = False
+
+
+class ConsoleListBody(BaseModel):
+    list: dict[str, Any]
+
+
+class AgentModelBody(BaseModel):
+    model: str
+    when: str = "now"
+    session: str | None = None
+    seat: str | None = None
     interrupt: bool = False
 
 

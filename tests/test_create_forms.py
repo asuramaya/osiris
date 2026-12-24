@@ -155,9 +155,10 @@ process.stdout.write(JSON.stringify({
 
 
 def test_the_list_offers_both_forms_and_the_page_loads_the_script() -> None:
-    crew = (_STATIC / "crew.js").read_text()
-    assert 'data-newform-open="agent">New agent' in crew
-    assert 'data-newform-open="project">New project' in crew
+    # the "+" menu of the agent list (agentlist.js) opens both
+    bar = (_STATIC / "agentlist.js").read_text()
+    assert 'data-newform-open="agent">New agent' in bar
+    assert 'data-newform-open="project">New project' in bar
     assert '<script src="/ui/newforms.js"></script>' in (_STATIC / "index.html").read_text()
 
 

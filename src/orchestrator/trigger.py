@@ -2873,7 +2873,7 @@ async def _dispatch_dm_body(
                 window = await _window_name(
                     pool, house, handle, await _governed_project_name(pool, seat_id))
                 spawned = await fresh_spawn(launch_cwd, name=window,
-                                            model=st.osiris_wake_model or None,
+                                            model=await _wake_model(pool, st, seat_id=seat_id),
                                             prompt=boot_prompt)
                 if spawned:
                     await seat_ticket(Actions(pool), bound["ticket"], spawned,
@@ -3814,6 +3814,37 @@ async def _resolve_launch_model(
         return str(last), "last_holder"
     default = settings.osiris_wake_model or None
     return default, "wake_default"
+
+
+async def _wake_model(
+    pool: asyncpg.Pool, st: Settings, *, seat_id: str | None = None,
+    job_dir: str | None = None, project: str | None = None,
+) -> str | None:
+    """The model a start caused by incoming MAIL runs on: the seat's own stamped
+    `intended_model` when the seat is known, else the computer's economy `osiris_wake_model`.
+    The seat comes from the caller, or from the session's mount (`job_dir`), or is the one seat
+    that governs `project` when there is exactly one. Deliberately the first and last legs of
+    `_resolve_launch_model` only: its middle leg (the last holder's own model) would silently
+    move every mail wake of a seat with no stamp from the cheap model to an expensive one."""
+    from src.orchestrator.seats import seat_facts
+
+    default = st.osiris_wake_model or None
+    if seat_id is None and job_dir:
+        seat_id = await pool.fetchval(
+            "SELECT seat_id FROM agent_mounts WHERE job_dir=$1 AND seat_id IS NOT NULL "
+            "ORDER BY last_seen DESC NULLS LAST LIMIT 1", job_dir)
+    if seat_id is None and project:
+        governing = await pool.fetch(
+            "SELECT s.canonical FROM links l JOIN objects s ON s.id=l.from_id "
+            "JOIN objects p ON p.id=l.to_id WHERE l.type='governs' AND s.type='Seat' "
+            "AND s.status='active' AND p.canonical IN ($1, 'repo:' || $1) "
+            "AND (l.valid_until IS NULL OR l.valid_until > now())", project)
+        if len(governing) == 1:
+            seat_id = str(governing[0]["canonical"])
+    if seat_id is None:
+        return default
+    stamped = (await seat_facts(pool, seat_id)).get("intended_model")
+    return str(stamped) if stamped else default
 
 
 async def _seat_lineage_ancestor(pool: asyncpg.Pool, seat_id: str) -> str | None:
@@ -6485,7 +6516,7 @@ async def dispatch_broadcast(
     if resume is not None:
         session_id, repo = resume[0], resume[1]
         await spawn(repo, _RESUME_PROMPT, resume_session=session_id,
-                    model=st.osiris_wake_model or None,
+                    model=await _wake_model(pool, st, job_dir=resume[3], project=project),
                     allowed_tools=st.osiris_wake_allowed_tools or None)
         return {"mode": "resumed", "session_id": session_id,
                 "detail": f"continued the owner's own session ({session_id[:8]})"}
@@ -6493,7 +6524,7 @@ async def dispatch_broadcast(
     repo_path = mint_repo_path
     wake_anchor = _wake_job_dir(project)
     await spawn(repo_path, _WAKE_PROMPT.format(repo=repo_path, job_dir=wake_anchor),
-                job_dir=wake_anchor, model=st.osiris_wake_model or None,
+                job_dir=wake_anchor, model=await _wake_model(pool, st, project=project),
                 allowed_tools=st.osiris_wake_allowed_tools or None,
                 spawn_parent=await _room_parent(pool, project))
     return {"mode": "woke", "detail": f"minted a fresh session in {repo_path}"}

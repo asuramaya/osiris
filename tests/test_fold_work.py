@@ -19,7 +19,7 @@ def test_the_work_list_can_be_drawn_inside_conversations_for_one_project_or_all(
     # whose Work filter is the same list; the chat no longer draws the Work page's list
     assert "if (TALK.project) { talkEl('talk-latest').hidden = true; return; }" in paint
     assert "detScope(name === '*' ? 'global' : who ? 'agent' : 'project'" in _TALK
-    assert 'data-crew="project" data-id="*"' in _CREW and "Needs you, every project" in _CREW
+    assert 'data-crew="project" data-id="*"' in _CREW and "<span>Global</span>" in _CREW
 
 
 def test_inside_conversations_there_is_no_second_title_filter_note_or_detail_panel() -> None:
