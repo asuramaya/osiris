@@ -926,3 +926,14 @@ def test_the_map_and_back_never_leaves_the_conversation_blank(chromium_available
 
     got = _run(go())
     assert got["back"]["head"].strip() and got["back"]["box"] and got["back"]["body"] > 0, got
+
+
+@needs_node
+def test_the_map_has_an_address_of_its_own_and_the_two_ways_of_leaving_it_are_wired() -> None:
+    first = "s.surfaceFirst"
+    assert _node(f"{first}('conversations', '?page=map', '')") == "browse"          # a reload on the Map stays on the Map
+    assert _node(f"{first}('browse', '?page=map&open=global', '')") == "browse"
+    console = (Path(__file__).parent.parent / "src" / "ui" / "static" / "console.js").read_text()
+    talk = (Path(__file__).parent.parent / "src" / "ui" / "static" / "conversation.js").read_text()
+    assert "'?page=map'" in console and "talkAddressPush();   // coming back from the Map" in console
+    assert "TALK.ready" in console and "get('page') === 'map'" in talk and "TALK.ready = false" in talk

@@ -86,6 +86,12 @@ async function switchSurface(surface) {
   if (page !== ACTIVE_SURFACE) noteVisit(page);
   try { sessionStorage.setItem('osiris.surface', page); } catch (e) { /* a reload then starts at Agents */ }
   ACTIVE_SURFACE = page;
+  // The Map has no conversation open, so its address says none: Back and a reload then land on the Map, and a way back to Agents is its own entry
+  var stepping = typeof ADDR !== 'undefined' && ADDR.busy;
+  if (page === 'browse' && !stepping && new URLSearchParams(location.search).get('page') !== 'map') {
+    try { history.pushState({ osiris: 'map' }, '', location.pathname + '?page=map' + location.hash); } catch (e) { /* a page that cannot change its address */ }
+    if (typeof ADDR !== 'undefined') ADDR.last = '';
+  }
   var wide = page !== 'browse'; // only the map has a detail panel and a project to pick
   $('main').classList.toggle('on-home', wide);
   $('repo-pill').style.visibility = wide ? 'hidden' : '';
@@ -108,7 +114,8 @@ async function switchSurface(surface) {
     if (window.OsirisSpace) window.OsirisSpace.pause();
     if (typeof homeLook === 'function') homeLook(); // the last look, for "since you last looked"
     // Agents already drawn is kept as it is (its place, its half-written words)
-    if (was !== 'conversations' || !document.getElementById('talk-list')) await renderConversations();
+    if (was !== 'conversations' || !document.getElementById('talk-list') || (typeof TALK !== 'undefined' && !TALK.ready)) await renderConversations();
+    if (was === 'browse' && !stepping && typeof talkAddressPush === 'function') talkAddressPush();   // coming back from the Map: the address says what is open again
     if (target.details === 'mail' && typeof openMail === 'function') openMail();
     else if (target.details && typeof openNeeds === 'function') openNeeds();
   }

@@ -24,7 +24,9 @@ function surfaceLabel(key) {
 // Where to start: an address that names what is open goes to Agents; a reload stays put (a page
 // that opened over another is not remembered); a link into the graph opens the Map; else Agents.
 function surfaceFirst(stored, search, hash) {
-  if (new URLSearchParams(search || '').get('open')) return 'conversations';
+  var q = new URLSearchParams(search || '');
+  if (q.get('page') === 'map') return 'browse';   // the Map's own address
+  if (q.get('open')) return 'conversations';
   var t = surfaceTarget(stored);
   if (t && t.page) return stored;
   return hash && hash.length > 1 ? 'browse' : 'conversations';

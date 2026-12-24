@@ -385,6 +385,7 @@ function talkAddressHere() {
 // A new entry for each place the reader goes; the same place twice is one.
 function talkAddressPush(replace) {
   if (ADDR.busy || typeof history === 'undefined') return;
+  if (typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE !== 'conversations') return;   // the Map's address is the Map's, whatever is opened behind it
   var here = talkAddressHere(); if (!here.open) return;
   var q = new URLSearchParams(); q.set('open', here.open); q.set('v', here.v); if (here.f) q.set('f', here.f); if (here.i) q.set('i', here.i); if (here.at) q.set('at', here.at); if (here.sub) q.set('sub', here.sub);
   var next = '?' + q.toString(); if (next === ADDR.last) return;
@@ -687,13 +688,14 @@ async function renderConversations() {
     if (!(await talkWhenReady())) { $('result').innerHTML = '<p class="home-result bad" role="alert">Part of this page did not arrive. <button type="button" class="home-act" onclick="location.reload()">Reload</button></p>'; return; }
     if (turn !== PANEL_TURN) return;
   }
-  try { await talkRender(turn); }
+  TALK.ready = false;   // a second visit while this one is still being drawn must draw it again, not trust a half-built page
+  try { await talkRender(turn); if (turn === PANEL_TURN) TALK.ready = true; }
   catch (e) { // one broken part never leaves the page empty
     if (turn === PANEL_TURN) $('result').innerHTML = '<p class="home-result bad" role="alert">This page could not be drawn: ' + homeText((e && e.message) || e) + ' <button type="button" class="home-act" onclick="renderConversations()">Try again</button></p>';
   }
 }
 async function talkRender(turn) {
-  $('result').innerHTML = '<div class="talk crew"><nav id="talk-list" class="talk-list" aria-label="Projects and agents"></nav><div class="talk-resize" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the agent list" aria-valuemin="64" aria-valuemax="480" aria-valuenow="290" title="Drag, or press Left and Right"></div><section class="talk-main"><div id="talk-head" class="talk-head"></div>' +
+  $('result').innerHTML = '<div class="talk crew"><h2 class="det-sr">Agents</h2><nav id="talk-list" class="talk-list" aria-label="Projects and agents"></nav><div class="talk-resize" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the agent list" aria-valuemin="64" aria-valuemax="480" aria-valuenow="290" title="Drag, or press Left and Right"></div><section class="talk-main"><div id="talk-head" class="talk-head"></div>' +
     '<div class="det-tabs" role="tablist" aria-label="Chat or details"><button type="button" role="tab" data-det-tab="chat">Chat</button><button type="button" role="tab" data-det-tab="details">Details</button></div><div class="talk-split"><div class="talk-chat"><p id="talk-live" class="det-sr" role="status" aria-live="polite" aria-atomic="true"></p><div id="talk-ctx" class="det-ctx" role="progressbar" aria-label="How much of its memory this conversation fills" aria-valuemin="0" aria-valuemax="100" hidden></div><div id="talk-body" class="talk-body" tabindex="0" aria-label="Conversation"></div><button type="button" id="talk-latest" class="home-act talk-latest" data-talk="latest" hidden>Newest ↓</button><div id="talk-box" class="talk-box"></div></div>' +
     '<aside id="det-side" class="det-side" aria-label="Details"><div id="det-grip" class="det-grip" role="separator" aria-orientation="vertical" aria-label="Resize the details" tabindex="0"></div><div id="det-host" class="det-hostbox"></div></aside></div></section></div>';
   delete $('result').dataset.home; TALK.listed = null; TALK.headed = null;
@@ -744,8 +746,13 @@ if (typeof document !== 'undefined') {
     e.preventDefault(); detSetWidth((DET.width || 420) + (e.key === 'ArrowLeft' ? 24 : -24));
   });
   window.addEventListener('popstate', function() {
-    var a = talkAddress(); if (!a.open) return;
-    if (!talkOpenNow()) { ADDR.applied = true; switchSurface('conversations').then(function() { talkApplyAddress(a); }); return; }
+    var a = talkAddress();
+    if (!a.open) {   // an entry with no conversation: the Map's (or the very first); go where it says
+      var toMap = new URLSearchParams(location.search).get('page') === 'map';
+      if (toMap !== (typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'browse')) { ADDR.busy = true; Promise.resolve(switchSurface(toMap ? 'browse' : 'conversations')).finally(function() { ADDR.busy = false; ADDR.last = location.search; }); }
+      return;
+    }
+    if (!talkOpenNow()) { ADDR.applied = true; ADDR.busy = true; switchSurface('conversations').then(function() { talkApplyAddress(a); }, function() { ADDR.busy = false; }); return; }
     talkApplyAddress(a);
   });
   document.addEventListener('click', talkClick);
