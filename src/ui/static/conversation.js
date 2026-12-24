@@ -149,14 +149,14 @@ function talkStretches(items, running) {
 }
 function talkPartHtml(it) {
   if (it.kind === 'step') return talkStepHtml(it);
-  if (it.kind === 'automatic') return '<pre class="talk-auto">' + homeText(it.text) + '</pre>';
-  return '<div class="talk-working">' + talkMarkdown(it.text) + '</div>';
+  if (it.kind === 'automatic') return '<pre class="talk-auto" data-item="' + homeText(it.id) + '">' + homeText(it.text) + '</pre>';
+  return '<div class="talk-working" data-item="' + homeText(it.id) + '">' + talkMarkdown(it.text) + '</div>';
 }
 function talkStretchHtml(g, now) {
   var f = talkFacts(g.items), last = g.items.slice().reverse().find(function(i) { return i.kind === 'step'; });
   var line = '<span class="talk-clock">' + homeText(talkClock(g.items[0].at)) + '</span> ' + talkStretchLine(f, g.live, last);
   // notes written while it works are shown only while this turn is running
-  var notes = g.live ? g.items.filter(function(i) { return i.kind === 'note'; }).map(function(i) { return '<div class="talk-working">' + talkMarkdown(i.text) + '</div>'; }).join('') : '';
+  var notes = g.live ? g.items.filter(function(i) { return i.kind === 'note'; }).map(function(i) { return '<div class="talk-working" data-item="' + homeText(i.id) + '">' + talkMarkdown(i.text) + '</div>'; }).join('') : '';
   return '<details class="talk-stretch' + (g.live ? ' live' : '') + '" data-key="t' + homeText(g.id) + '"><summary>' + line + '</summary>' + g.items.map(talkPartHtml).join('') + '</details>' + notes;
 }
 function talkSayHtml(g, name, now, you) {
@@ -168,7 +168,7 @@ function talkSayHtml(g, name, now, you) {
     var t = it.tool || {};
     return '<article class="talk-turn agent' + tag + '"><header>' + head + ' ' + when + '</header><div class="talk-plain">' + homeText(t.summary || t.detail || '') + '</div></article>';
   }
-  return '<article class="talk-turn ' + (mine ? 'you' : peer ? 'agent peer' : 'agent') + tag + '"' + (it.kind === 'failure' ? ' role="alert"' : '') + '><header>' + head + ' ' + when + '</header>' +
+  return '<article class="talk-turn ' + (mine ? 'you' : peer ? 'agent peer' : 'agent') + tag + '" data-item="' + homeText(it.id) + '"' + (it.kind === 'failure' ? ' role="alert"' : '') + '><header>' + head + ' ' + when + '</header>' +
     (mine || peer ? (it.text ? '<div class="talk-plain">' + homeText(it.text) + '</div>' : '') : talkMarkdown(it.text)) + talkImagesHtml(it.images) + '</article>';
 }
 // Where the operator last looked: a thin line, and the chat opens there.
@@ -189,7 +189,7 @@ function talkStepHtml(it) {
   var t = it.tool || {}, state = t.ok === false ? 'failed' : t.ok == null ? 'running' : '';
   var line = '<span class="talk-step-name">' + homeText(t.name) + '</span> ' + homeText(t.summary) +
     (state ? ' <span class="talk-step-state ' + state + '">' + (state === 'failed' ? 'failed' : 'running…') + '</span>' : '');
-  return t.detail ? '<details data-key="s' + homeText(it.id) + '"><summary>' + line + '</summary><pre>' + homeText(t.detail) + '</pre>' + talkImagesHtml(t.images) + '</details>' : '<div class="talk-step">' + line + talkImagesHtml(t.images) + '</div>';
+  return t.detail ? '<details data-key="s' + homeText(it.id) + '" data-item="' + homeText(it.id) + '"><summary>' + line + '</summary><pre>' + homeText(t.detail) + '</pre>' + talkImagesHtml(t.images) + '</details>' : '<div class="talk-step" data-item="' + homeText(it.id) + '">' + line + talkImagesHtml(t.images) + '</div>';
 }
 function talkGroupHtml(g, name, now, you) {
   var first = g.items[0], when = '<span class="talk-when">' + homeAgo(first.at, now) + '</span>';
@@ -314,19 +314,19 @@ function detLayout(status) {
 const ADDR = { busy: false, last: null, applied: false };
 function talkAddress() {
   var q = new URLSearchParams(location.search);
-  return { open: q.get('open'), v: q.get('v'), f: q.get('f'), i: q.get('i') };
+  return { open: q.get('open'), v: q.get('v'), f: q.get('f'), i: q.get('i'), at: q.get('at') };
 }
 function talkAddressHere() {
   var open = TALK.project ? (TALK.project === '*' ? 'global' : (CREW.who ? 'who:' : 'project:') + TALK.project) : TALK.job ? 'agent:' + TALK.job : '';
   var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk');
   var v = page && page.classList.contains('picking') ? 'list' : (TALK.project || DET.shown) ? 'details' : 'chat';
-  return { open: open, v: v, f: DET.filter, i: DET.sel };
+  return { open: open, v: v, f: DET.filter, i: DET.sel, at: TALK.job && !TALK.project ? TALK.at : null };
 }
 // A new entry for each place the reader goes; the same place twice is one.
 function talkAddressPush(replace) {
   if (ADDR.busy || typeof history === 'undefined') return;
   var here = talkAddressHere(); if (!here.open) return;
-  var q = new URLSearchParams(); q.set('open', here.open); q.set('v', here.v); if (here.f) q.set('f', here.f); if (here.i) q.set('i', here.i);
+  var q = new URLSearchParams(); q.set('open', here.open); q.set('v', here.v); if (here.f) q.set('f', here.f); if (here.i) q.set('i', here.i); if (here.at) q.set('at', here.at);
   var next = '?' + q.toString(); if (next === ADDR.last) return;
   var first = ADDR.last === null; ADDR.last = next;
   try { history[replace || first ? 'replaceState' : 'pushState']({ osiris: 'conversations' }, '', next + location.hash); } catch (e) { /* a page that cannot change its address */ }
@@ -336,7 +336,7 @@ function talkApplyAddress(a) {
   ADDR.busy = true;
   try {
     var o = a.open || '', here = talkAddressHere();
-    DET.want = { f: a.f, i: a.i };
+    DET.want = { f: a.f, i: a.i }; TALK.want = a.at || null;
     if (a.v === 'list') { if (!here.open) talkOpenProject('*', false); talkPicking(true); }
     else {
       talkPicking(false);
@@ -345,7 +345,7 @@ function talkApplyAddress(a) {
         else if (o.indexOf('project:') === 0) talkOpenProject(o.slice(8), false);
         else if (o.indexOf('who:') === 0) talkOpenProject(o.slice(4), true);
         else if (o.indexOf('agent:') === 0) talkOpen(o.slice(6), false);
-      } else { DET.filter = detGroupOf(a.f); DET.sel = a.i || null; DET.file = null; detPaint(true); if (a.i) detOpenRow(a.i); }
+      } else if (a.at && o.indexOf('agent:') === 0) { talkGoTo(a.at); } else { DET.filter = detGroupOf(a.f); DET.sel = a.i || null; DET.file = null; detPaint(true); if (a.i) detOpenRow(a.i); }
       if (o.indexOf('agent:') === 0) { DET.userOpen = a.v === 'details'; detLayout(); }
     }
   } finally { ADDR.busy = false; ADDR.last = location.search; }
@@ -446,7 +446,7 @@ async function talkOpen(job, focus, sub) {
     row = { id: job, name: kid.name || (sub.kind === 'shell' ? 'Command' : 'Helper'), state: kid.running ? 'working' : 'finished', project: (sub.kind === 'shell' ? 'Command of ' : 'Helper of ') + owner, of: owner, can: [], url: '', object: null };
   }
   detScope(sub ? 'agent' : 'agent', job, row ? row.name : job);
-  Object.assign(TALK, { job: job, sub: sub || null, project: null, about: row || null, items: [], older: null, pending: null, busy: '', said: null, follow: true });
+  Object.assign(TALK, { at: TALK.job === job ? TALK.at : null, job: job, sub: sub || null, project: null, about: row || null, items: [], older: null, pending: null, busy: '', said: null, follow: true });
   try { sessionStorage.setItem(TALK_KEY, job); } catch (e) { /* a reload then asks again */ }
   talkPicking(false); talkPaintFrame(); talkPaintBox(); talkAddressPush();
   var body = talkEl('talk-body'); if (body) body.innerHTML = '<p class="home-quiet">Loading…</p>';
@@ -461,6 +461,7 @@ async function talkOpen(job, focus, sub) {
     TALK.follow = !(TALK.looked && talkNewLine(got.items, TALK.looked) > 0); TALK.toMark = !TALK.follow;
     talkPaintFrame(); talkPaintBox(focus); talkPaint();
     talkListen(job, got.latest, turn);
+    if (TALK.want) { var want = TALK.want; TALK.want = null; talkGoTo(want); }
   } catch (e) {
     if (turn !== TALK.turn || !body) return;
     // it tries again by itself, with a growing pause, and says so in one quiet line
@@ -502,6 +503,20 @@ function talkListen(job, after, turn) {
       TALK.said = { ok: false, detail: 'New words no longer arrive here. Open the conversation again to carry on.' }; talkPaintBox();
     }
   });
+}
+// A place inside the open conversation: read back as far as it takes, open every fold around it, bring it into view.
+async function talkGoTo(id) {
+  var turn = TALK.turn, box = talkEl('talk-body'), find = function() { return box && Array.from(box.querySelectorAll('[data-item]')).find(function(e) { return e.dataset.item === String(id); }); };
+  for (var n = 0; n < 40 && !find() && TALK.older && turn === TALK.turn; n++) await talkOlder();
+  if (turn !== TALK.turn) return;
+  var el = find();
+  if (!el) { TALK.said = { ok: false, detail: 'That place could not be found in this conversation.' }; talkPaintBox(); return; }
+  TALK.at = String(id); TALK.follow = false;
+  for (var up = el.parentElement; up && up !== box; up = up.parentElement) if (up.tagName === 'DETAILS') up.open = true;
+  if (el.tagName === 'DETAILS') el.open = true;
+  box.scrollTop = Math.max(0, el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - box.clientHeight / 3);
+  el.classList.add('talk-at'); setTimeout(function() { el.classList.remove('talk-at'); }, 3000);
+  talkEl('talk-latest').hidden = false; talkAddressPush(true);
 }
 async function talkOlder() {
   var turn = TALK.turn, before = TALK.older; if (!before || TALK.reading) return;
