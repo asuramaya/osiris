@@ -101,7 +101,7 @@ def test_space_decodes_the_graph_stream_binary_header() -> None:
 
 def test_space_consumes_the_deltas_sse_stream() -> None:
     # resumed from the snapshot's own watermark (the snapshot may come from the server's cache)
-    assert 'liveStream((last) => "/graph/stream/deltas"' in _SPACE_JS
-    assert "`?since=${encodeURIComponent(last || watermark)}`" in _SPACE_JS
+    assert 'liveStream((last) => "/graph/stream/deltas?v=2"' in _SPACE_JS
+    assert "`&since=${encodeURIComponent(last || watermark)}`" in _SPACE_JS
     # what happens to a message is proven by running it: tests/test_graph_live_updates.py
     assert "changedIdsOf(ev.data)" in _SPACE_JS

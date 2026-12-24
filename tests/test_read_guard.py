@@ -100,11 +100,13 @@ async def test_a_page_opened_from_outside_works_but_cannot_read_private_data(
 async def test_a_stream_keeps_working_for_the_console(actions: Actions) -> None:
     app = _app(actions)
     app.state.shutting_down.set()
-    assert await _status(app, "/console/stream") == 200
+    # a tab from before livestream.js is told to stop for good, so it frees its connections
+    assert await _status(app, "/console/stream") == 204
+    assert await _status(app, "/graph/stream/deltas") == 204
     sse = {"sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty",
            "accept": "text/event-stream"}
     assert await _status(app, "/sessions/nope/conversation/stream", **sse) == 404
-    assert await _status(app, "/graph/stream/deltas", **sse) != 403
+    assert await _status(app, "/graph/stream/deltas?v=2", **sse) != 403
 
 
 @pytest.mark.parametrize("args,ok", [

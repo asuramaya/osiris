@@ -1290,7 +1290,8 @@ def test_the_console_resumes_its_delta_stream_from_the_snapshots_own_watermark()
     """The snapshot comes from a cache, so connecting to the delta stream at "now" would skip
     whatever changed between the snapshot and the connection."""
     js = (Path(__file__).parent.parent / "src" / "ui" / "static" / "space.js").read_text()
-    assert 'new EventSource(\n      "/graph/stream/deltas" + (watermark != null' in js
+    assert 'liveStream((last) => "/graph/stream/deltas?v=2"' in js
+    assert "(last || watermark != null ? `&since=" in js
     assert "watermark: snap.watermark" in js
     # the empty-graph poll must not be answered from the cache
     assert js.count("fetchStreamSnapshot(true)") == 1

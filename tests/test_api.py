@@ -971,7 +971,7 @@ async def test_lifespan_sets_shutting_down_on_the_way_out(
 def test_every_sse_route_checks_shutting_down_before_is_disconnected() -> None:
     """Reads the real source (not a synthetic reproduction), the same discipline
     test_shipped_osiris_mcp_unit_declares_a_transcripts_root holds for a unit file:
-    a future edit to one of the four SSE loops that drops the check without meaning
+    a future edit to one of the three SSE loops that drops the check without meaning
     to fails here, loudly, rather than silently reintroducing the incident's own
     shape for whichever route it happened to."""
     import inspect
@@ -980,8 +980,8 @@ def test_every_sse_route_checks_shutting_down_before_is_disconnected() -> None:
 
     src = inspect.getsource(app_module)
     occurrences = src.count("not request.app.state.shutting_down.is_set()")
-    assert occurrences == 4, (
-        f"expected all 4 SSE routes to check shutting_down before is_disconnected, "
+    assert occurrences == 3, (
+        f"expected all 3 SSE routes to check shutting_down before is_disconnected, "
         f"found {occurrences}")
 
 
