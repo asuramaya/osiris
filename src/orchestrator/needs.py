@@ -153,7 +153,7 @@ async def item_text(pool: asyncpg.Pool, source: str, ident: str) -> dict[str, An
         rows = await pool.fetch(
             "SELECT a.name, a.value #>> '{}' AS v FROM current_assertions a "
             "WHERE a.object_id=$1 AND a.name IN ('summary','title','text','notes') "
-            "ORDER BY a.confidence DESC NULLS LAST, a.observed_at DESC", oid)
+            "ORDER BY a.confidence DESC NULLS LAST, a.observed_at DESC, a.id DESC", oid)
         said = {r["name"]: r["v"] for r in reversed(rows)}
         text = said.get("summary") or said.get("text") or said.get("title")
         if not text:

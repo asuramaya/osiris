@@ -160,3 +160,17 @@ def test_the_cache_outlives_the_refresh_interval_so_a_timer_refresh_can_hit() ->
 
     assert osiris_hook._RENDER_TTL > REFRESH_SECONDS
     assert osiris_hook._RENDER_TTL == 45.0
+
+
+def test_the_plans_reset_times_are_kept_beside_the_drawn_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OSIRIS_STATUSLINE_RENDER_DIR", str(tmp_path))
+    hook = {"session_id": "sess-limits-0001", "model": {"id": "m"},
+            "rate_limits": {"five_hour": {"used_percentage": 40, "resets_at": 1800000000},
+                            "seven_day": {"used_percentage": 12}}}
+    osiris_hook._render_cache_write(hook, "ctx 1%")
+    kept = json.loads((tmp_path / "sess-limits-0001.json").read_text())
+    assert kept["limits"] == {"five_hour": {"resets_at": 1800000000.0}}
+    assert osiris_hook._limit_resets({"rate_limits": "nonsense"}) == {}
+    assert osiris_hook._limit_resets({}) == {}

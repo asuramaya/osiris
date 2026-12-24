@@ -225,6 +225,9 @@ WORDS: dict[str, Words] = {
     "soul_key.rp_id": Words("services", "Site name for security keys",
         "Must match the name in the address bar. Keys added under another name stop opening.",
         seldom=True),
+    # The status bar's own choices, edited from the bar itself
+    "console.chin": Words("map", "Status bar", "Which items the bar along the bottom shows, in "
+        "what order, and how big. Changed from the bar itself.", hidden=True),
     # Troubleshooting
     "diag.memory_enabled": Words("trouble", "Allow memory measurements of the console",
         "Lets a short measurement be started by hand."),
