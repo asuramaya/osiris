@@ -494,7 +494,7 @@ function detClick(e) {
     else if (a === 'give-go') { if ((DET.giveTo || '').trim()) detAct('give', { to: DET.giveTo.trim() }); }
     else if (a === 'merge' && r) detMergeWith(r);
     else if (a === 'conversation' && r && typeof openConversation === 'function') openConversation(r.raw.session);
-    else if (a === 'mail' && r && typeof switchSurface === 'function') switchSurface('messages').then(function() { if (typeof openMessage === 'function') openMessage(r.raw.id); });
+    else if (a === 'mail' && r) openMail(r.raw.id);
     else detAct(a, {});
   }
 }
