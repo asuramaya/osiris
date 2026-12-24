@@ -244,3 +244,16 @@ def test_running_leaves_unnamed_commands_out_of_the_overview_and_counts_honestly
     assert got["alone"].count("Running a script") == 2 and "J=/tmp/x; nice -n 10 python3 -m pytest -q" in got["alone"]
     assert "cron:at_home" not in got["needs"] and "Automatic check" in got["needs"]
     assert got["happened"] == 0 and sorted(got["mail"]) == [2, 3]
+
+
+@needs_node
+def test_one_conversation_is_one_row_everywhere_and_the_mail_number_is_the_servers() -> None:
+    got = _run(_DATA + """
+      D.data.mail={waiting:21,items:[{id:1,text:'Same words',people:['Jenny'],at:'2026-12-24T05:59:00Z',count:1,waiting:1,project:null},{id:2,text:'Same words',people:['Jenny'],at:'2026-12-24T05:58:00Z',count:13,waiting:12,project:'monsterhouse'}]};
+      D.scope={kind:'global'}; D.filter='';
+      const rows=d.detRowsFor(Object.assign({},D,{filter:'mail'}),ctx).map(r=>r.raw.id);
+      const html=d.detHtml(D,ctx,Date.now());
+      return {rows, one:d.detOneRowEach(D.data.mail.items).map(m=>m.id), html};""")
+    assert got["rows"] == [2] and got["one"] == [2]                      # the exchange stays, the single letter of the same words goes
+    head = got["html"].split('data-group="mail"')[1].split("</h3>")[0]
+    assert '<span class="dg-n">21</span>' in head                         # the server's number, not the rows' (a deduped row holds many unread)
