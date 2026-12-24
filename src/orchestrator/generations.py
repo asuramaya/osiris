@@ -143,7 +143,8 @@ async def _handoffs(pool: asyncpg.Pool, agents: list[str]) -> dict[str, str]:
         "   AND s.name='summary' ORDER BY s.confidence DESC, s.observed_at DESC, "
         "s.id DESC LIMIT 1) AS note "
         "FROM assertions x WHERE x.name='is_handoff' AND x.value #>> '{}'='true' "
-        " AND x.source_id = ANY($1::text[]) ORDER BY x.source_id, x.observed_at DESC", agents)
+        " AND x.source_id = ANY($1::text[]) "
+        "ORDER BY x.source_id, x.observed_at DESC, x.id DESC", agents)
     return {r["agent"]: r["note"] for r in rows if r["note"]}
 
 

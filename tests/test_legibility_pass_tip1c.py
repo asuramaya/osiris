@@ -79,7 +79,7 @@ def test_header_count_follows_the_focus_lens() -> None:
 
 
 def test_on_space_focus_repaints_the_toolbar_too() -> None:
-    body = _CONSOLE_JS.split("function onSpaceFocus(id)", 1)[1][:250]
+    body = _CONSOLE_JS.split("function onSpaceFocus(id)", 1)[1][:450]
     assert "renderEntityToolbar();" in body
 
 

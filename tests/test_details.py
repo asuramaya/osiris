@@ -224,3 +224,23 @@ def test_the_folded_rows_of_needs_you_are_on_every_page_and_the_pager_counts_wha
       return {p0,p1,over};""")
     assert "Filing suggestions" in got["p0"] and "Filing suggestions" in got["p1"] and "Filing suggestions" in got["over"]
     assert "2 more</button>" in got["p0"] and "newer" in got["p1"]       # four need you, folded one apart: two shown, two to come
+
+
+@needs_node
+def test_running_leaves_unnamed_commands_out_of_the_overview_and_counts_honestly_and_other_cuts() -> None:
+    got = _run(_DATA + """
+      const kids=[{id:'a',kind:'shell',name:'Running tests',running:true,command:'pytest -q'},{id:'b',kind:'shell',name:'Running a script',running:true,generic:true,command:'J=/tmp/x; nice -n 10 python3 -m pytest   -q'},
+        {id:'c',kind:'helper',name:'Reviewer',running:true},{id:'d',kind:'shell',name:'Running a script',running:true,generic:true,command:'bash wait.sh 1'},{id:'e',kind:'shell',name:'Waiting a moment',running:true}];
+      const c2={live:{sessions:{s1:{children:kids}}},sessions:[{id:'s1',name:'Ra',project:'osiris'}]};
+      D.scope={kind:'global'}; D.filter=''; const over=d.detHtml(D,c2,Date.now()); D.filter='running'; const alone=d.detHtml(D,c2,Date.now());
+      D.data.needs.forEach(n=>{n.who='cron:at_home'}); D.scope={kind:'project',id:'osiris'}; D.filter='needs'; const needs=d.detHtml(D,c2,Date.now());
+      D.scope={kind:'agent',id:'s1',name:'Ra'}; D.filter='happened'; const happened=d.detRowsFor(D,c2).length;
+      D.scope={kind:'global'}; D.filter='mail';
+      D.data.mail={items:[{id:1,text:'Same words',people:['Jenny'],at:'2026-12-23T00:00:00Z',count:1},{id:2,text:'Same words',people:['Jenny'],at:'2026-12-20T00:00:00Z',count:13},{id:3,text:'Other',people:['Jenny'],at:'2026-12-22T00:00:00Z',count:1}]};
+      return {over,alone,needs,happened,mail:d.detRowsFor(D,c2).map(r=>r.raw.id)};""")
+    run = got["over"].split('data-group="running"')[1].split("</section>")[0]
+    assert '<span class="dg-n">5</span>' in run and "Running a script" not in run and "dr-cmd" not in run and "2 more</button>" in run
+    assert "Running tests" in run and "Reviewer" in run and "Waiting a moment" in run
+    assert got["alone"].count("Running a script") == 2 and "J=/tmp/x; nice -n 10 python3 -m pytest -q" in got["alone"]
+    assert "cron:at_home" not in got["needs"] and "Automatic check" in got["needs"]
+    assert got["happened"] == 0 and sorted(got["mail"]) == [2, 3]

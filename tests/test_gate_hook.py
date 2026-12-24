@@ -1789,4 +1789,4 @@ def test_in_this_repo_the_console_files_bring_the_tests_that_read_them() -> None
         ["src/ui/static/space.js"])
     assert {"tests/test_settings_words.py", "tests/test_backups_page.py"} <= by(
         ["src/ui/static/console.js"])
-    assert "tests/test_fold_work.py" in by(["src/ui/static/work.js"])
+    assert "tests/test_homeitems.py" in by(["src/ui/static/homeitems.js"])
