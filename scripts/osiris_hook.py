@@ -101,6 +101,20 @@ def _render_cache_read(hook: dict[str, Any]) -> str | None:
         return None
 
 
+def _limit_resets(hook: dict[str, Any]) -> dict[str, Any]:
+    """When each of the plan's windows starts over, as the status line was given it (None for a
+    window or a time the line did not carry). Kept beside the drawn line for the bar at the
+    bottom of the console."""
+    rl = hook.get("rate_limits")
+    out: dict[str, Any] = {}
+    for key in ("five_hour", "seven_day"):
+        window = rl.get(key) if isinstance(rl, dict) else None
+        reset = window.get("resets_at") if isinstance(window, dict) else None
+        if isinstance(reset, (int, float)) and not isinstance(reset, bool):
+            out[key] = {"resets_at": float(reset)}
+    return out
+
+
 def _render_cache_write(hook: dict[str, Any], out: str) -> None:
     key = _render_key(hook)
     if key is None or not out:
@@ -110,7 +124,8 @@ def _render_cache_write(hook: dict[str, Any], out: str) -> None:
         os.makedirs(directory, exist_ok=True)
         tmp = os.path.join(directory, f"{key[0]}.{os.getpid()}.tmp")
         with open(tmp, "w") as handle:
-            handle.write(json.dumps({"ts": time.time(), "sig": key[1], "out": out}))
+            handle.write(json.dumps({"ts": time.time(), "sig": key[1], "out": out,
+                                     "limits": _limit_resets(hook)}))
         os.replace(tmp, os.path.join(directory, key[0]))
     except OSError:
         pass  # the bar never breaks on a cache write

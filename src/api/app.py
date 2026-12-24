@@ -1243,11 +1243,24 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await handoff_tray(Actions(p), case_id=case_id)
 
     @app.get("/merge-candidates")
-    async def merge_candidates(p: asyncpg.Pool = Depends(get_pool)) -> list[dict[str, Any]]:
+    async def merge_candidates(
+        project: str | None = None, p: asyncpg.Pool = Depends(get_pool),
+    ) -> list[dict[str, Any]]:
         """The merge-review tray, each pair annotated with both sides' label + type so
-        the analyst can resolve in place (no raw uuids)."""
+        the analyst can resolve in place (no raw uuids). `project` keeps only the pairs where
+        either record is filed under that project."""
         out: list[dict[str, Any]] = []
-        for c in await review_tray(p):
+        tray = await review_tray(p)
+        if project:
+            from src.orchestrator.filing import projects_of
+
+            pid = await p.fetchval(
+                "SELECT id FROM objects WHERE type='SoftwareProject' AND status='active' "
+                "AND lower(canonical) IN (lower($1), lower('repo:' || $1)) LIMIT 1", project)
+            filed = await projects_of(p, [x for c in tray for x in (c["a_id"], c["b_id"])]) \
+                if pid else {}
+            tray = [c for c in tray if pid and pid in (filed.get(c["a_id"]), filed.get(c["b_id"]))]
+        for c in tray:
             a, b = await _label(p, c["a_id"]), await _label(p, c["b_id"])
             out.append({
                 "id": c["id"], "score": float(c["score"]), "reasons": _coerce_json(c["reasons"]),
@@ -2456,6 +2469,25 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await request.app.state.warm.get(  # type: ignore[no-any-return]
             ("home", since.isoformat() if since else None), lambda: read_home(p, since=since))
 
+    @app.get("/global")
+    async def global_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any]:
+        """The bar at the bottom of every page: agents working and idle, what needs the operator,
+        unread letters, the plan's use, the last backup and the last copy off this computer, and
+        which services are down. Each part on its own (see orchestrator/global_bar.py); one that
+        cannot be read says so. Kept ready for every open tab (see warm_cache.py)."""
+        from src.orchestrator.global_bar import read_global
+        from src.orchestrator.needs import read_needs
+
+        async def needs() -> dict[str, Any]:
+            # the one "needs you" figure, kept ready for every reader (see needs.py)
+            return await request.app.state.warm.get(  # type: ignore[no-any-return]
+                "needs", lambda: read_needs(p))
+
+        return await request.app.state.warm.get(  # type: ignore[no-any-return]
+            "global", lambda: read_global(p, needs=needs))
+
     @app.post("/home/visit")
     async def home_visit_route(body: VisitBody) -> dict[str, bool]:
         """The page the operator just opened, noted in a local file."""
@@ -2833,6 +2865,42 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                                 status_code=400)
         return await work.read_work(p, project=project, pile=pile, limit=limit, before=before,
                                     who=who)
+
+    @app.get("/needs", response_model=None)
+    async def needs_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Everything that needs the operator across all projects, once each: Home's live
+        prompts and Work's open threads in one list (orchestrator/needs.py). Read only, private."""
+        from src.orchestrator.needs import read_needs
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return await read_needs(p)
+
+    @app.get("/needs/item", response_model=None)
+    async def needs_item_route(
+        request: Request, source: str, id: str, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The whole text of one entry of /needs in one read. Read only, private."""
+        from src.orchestrator.needs import item_text
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return await item_text(p, source, id)
+
+    @app.get("/needs/since", response_model=None)
+    async def needs_since_route(
+        request: Request, since: datetime | None = None, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Per project: commits, decisions and threads closed since `since`. Read only, private."""
+        from src.orchestrator.needs import since_looked
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        if since is not None and since.tzinfo is None:
+            since = since.replace(tzinfo=UTC)
+        return await since_looked(p, since)
 
     @app.post("/work/act", response_model=None)
     async def work_act_route(
