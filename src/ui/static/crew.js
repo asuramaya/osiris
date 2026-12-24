@@ -11,7 +11,7 @@ const CREW_TICK_MS = 8000, CREW_WORK_MS = 60000, CREW_SHELL_MS = 3000;
 // a project's, or with `who` one agent's own.
 // said: what an act answered, by key. acting: the stop, restart or remove being
 // asked about, or what it answered. undo: the last act, and the thread it can be taken back for.
-const CREW = { live: null, counts: {}, countedAt: 0, work: null, who: false, shell: null, said: {}, busy: {}, drafts: {}, undo: null, acting: null };
+const CREW = { roles: {}, live: null, counts: {}, countedAt: 0, work: null, who: false, shell: null, said: {}, busy: {}, drafts: {}, undo: null, acting: null };
 
 // ── Words ───────────────────────────────────────────────────────────────────
 function crewModel(id) {
@@ -77,13 +77,47 @@ function crewChildHtml(job, c, at) {
   return '<button type="button" class="talk-pick crew-child" data-crew="' + c.kind + '" data-of="' + homeText(job) + '" data-id="' + homeText(c.id) + '"' + (on ? ' aria-current="true"' : '') + ' title="' + homeText(c.command || c.name) + '">' +
     '<span class="home-dot ' + (c.running ? 'working' : 'finished') + '"></span><span class="talk-pick-name">' + homeText(c.name) + '</span><span class="talk-when">' + (c.kind === 'shell' ? 'Command' : 'Helper') + '</span></button>';
 }
-function crewAgentHtml(s, live, at) {
+// One line per agent. The symbol's SHAPE says the state (not only its colour): working is a solid
+// disc, waiting for you a diamond, idle a ring, stopped a square. A mark says leader (other agents
+// answer to it) or worker (it answers to one); none means it is on its own. On the right only what
+// is unusual: unread mail, and context from 70%. Helpers and commands are not rows: a small count
+// of the running ones opens the agent's details.
+const CREW_SYMBOL = {
+  working: '<svg class="crew-sym working" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.5"/></svg>',
+  waiting: '<svg class="crew-sym waiting" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1 11 6 6 11 1 6z"/></svg>',
+  idle: '<svg class="crew-sym idle" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4" fill="none" stroke-width="1.6"/></svg>',
+  stopped: '<svg class="crew-sym stopped" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7" fill="none" stroke-width="1.6"/></svg>',
+};
+const CREW_STATE_WORDS = { working: 'working', waiting: 'waiting for you', idle: 'idle', finished: 'stopped', stopped: 'stopped' };
+const CREW_ROLE = { leader: ['\u25C6', 'Leader: other agents answer to it'], worker: ['\u25C7', 'Worker: it answers to a leader'] };
+function crewShort(text, n) {
+  var t = String(text || '').replace(/\s+/g, ' ').trim();
+  return t.length <= n ? t : t.slice(0, n - 1).replace(/\s+\S*$/, '') + '\u2026';
+}
+function crewAgentHtml(s, live, at, roles) {
   var mine = (live && live.sessions && live.sessions[s.id]) || {}, kids = mine.children || [];
-  var now = kids.filter(function(c) { return c.running; }), done = kids.filter(function(c) { return !c.running; }), line = crewLine(mine.status);
-  return '<div class="crew-agent"><button type="button" class="talk-pick" data-job="' + homeText(s.id) + '"' + (at.job === s.id && !at.sub ? ' aria-current="true"' : '') + ' title="' + homeText(s.line) + '">' +
-    '<span class="home-dot ' + s.state + '"></span><span class="talk-pick-name">' + homeText(s.name) + (line ? '<span class="crew-line">' + line + '</span>' : '') + '</span><span class="talk-when">' + (CREW_STATE[s.state] || '') + '</span></button>' +
-    now.map(function(c) { return crewChildHtml(s.id, c, at); }).join('') +
-    (done.length ? '<details class="crew-more" data-key="done:' + homeText(s.id) + '"><summary>' + crewCount(done.length, 'finished helper') + '</summary>' + done.map(function(c) { return crewChildHtml(s.id, c, at); }).join('') + '</details>' : '') + '</div>';
+  var running = kids.filter(function(c) { return c.running; }).length, st = mine.status || {}, role = roles && roles[s.id];
+  var state = s.state === 'finished' ? 'stopped' : s.state, mark = role && CREW_ROLE[role.role];
+  var right = [st.mail ? '<span class="crew-unread" title="Unread mail">' + st.mail + '</span>' : '',
+    st.context != null && st.context >= 70 ? '<span class="crew-pct ' + crewLevel(st.context) + '" title="How much of its memory this conversation fills">' + st.context + '%</span>' : '',
+    running ? '<span class="crew-count" role="button" tabindex="0" data-job="' + homeText(s.id) + '" title="' + crewCount(running, 'helper or command') + ' running. Open the agent\'s details.">' + running + '</span>' : ''].join('');
+  return '<div class="crew-agent' + (role && role.role === 'worker' && role.leader ? ' crew-worker' : '') + '" data-state="' + state + '"><button type="button" class="talk-pick crew-row" data-job="' + homeText(s.id) + '"' + (at.job === s.id && !at.sub ? ' aria-current="true"' : '') +
+    ' aria-label="' + homeText(s.name) + ', ' + CREW_STATE_WORDS[state] + (mark ? ', ' + mark[1].split(':')[0].toLowerCase() : '') + '" title="' + homeText(s.line) + '">' +
+    (CREW_SYMBOL[state] || CREW_SYMBOL.idle) + '<span class="crew-nm">' + homeText(s.name) + '</span>' +
+    (mark ? '<span class="crew-role" title="' + mark[1] + '" aria-hidden="true">' + mark[0] + '</span>' : '') +
+    '<span class="crew-what">' + homeText(crewShort(s.line, 60)) + '</span><span class="crew-right">' + right + '</span></button></div>';
+}
+// Workers stand under their leader; the rest keep their order.
+function crewOrder(live, roles) {
+  var ids = {}; live.forEach(function(s) { ids[s.id] = s; });
+  var out = [], under = {};
+  live.forEach(function(s) { var r = roles && roles[s.id]; if (r && r.role === 'worker' && r.leader && ids[r.leader]) (under[r.leader] = under[r.leader] || []).push(s); });
+  live.forEach(function(s) {
+    var r = roles && roles[s.id];
+    if (r && r.role === 'worker' && r.leader && ids[r.leader]) return;
+    out.push(s); (under[s.id] || []).forEach(function(w) { out.push(w); });
+  });
+  return out;
 }
 // The folder is not trusted yet: what that means, for this one folder, and your yes.
 function crewTrustHtml(a, t, busy) {
@@ -110,20 +144,20 @@ function crewOffHtml(seats, project, ui) {
 }
 function crewTreeHtml(sessions, seats, ui, at) {
   var by = {}, get = function(p) { return by[p] || (by[p] = { live: [], off: [] }); }, here = {};
-  sessions.forEach(function(s) { get(s.project).live.push(s); here[s.name.toLowerCase()] = true; });
+  sessions.forEach(function(s) { here[s.name.toLowerCase()] = true; if (s.state === 'finished' || s.state === 'stopped') return; get(s.project).live.push(s); });
   (seats || []).forEach(function(a) { if (!here[a.name.toLowerCase()]) get(a.project || 'No project').off.push(a); });
   var names = Object.keys(by).sort(), busy = names.filter(function(p) { return by[p].live.length; }), quiet = names.filter(function(p) { return !by[p].live.length; });
   var one = function(p) {
     var n = ui.counts[p];
     return '<section class="crew-project"><button type="button" class="crew-name" data-crew="project" data-id="' + homeText(p) + '"' + (at.project === p ? ' aria-current="true"' : '') + '><span>' + homeText(p) + '</span>' +
-      (n ? '<span class="talk-when">' + n + ' open</span>' : '') + '</button>' + by[p].live.map(function(s) { return crewAgentHtml(s, ui.live, at); }).join('') + crewOffHtml(by[p].off, p, ui) + '</section>';
+      (n ? '<span class="talk-when">' + n + ' open</span>' : '') + '</button>' + crewOrder(by[p].live, ui.roles).map(function(s) { return crewAgentHtml(s, ui.live, at, ui.roles); }).join('') + crewOffHtml(by[p].off, p, ui) + '</section>';
   };
   return crewUsageHtml(ui.live && ui.live.usage) +
     '<button type="button" class="crew-name crew-everywhere" data-crew="project" data-id="*"' + (at.project === '*' ? ' aria-current="true"' : '') + '><span>Needs you, every project</span></button>' +
     '<div class="crew-new"><button type="button" class="home-act" data-newform-open="agent">New agent</button>' +
     '<button type="button" class="home-act" data-newform-open="project">New project</button></div>' +
     (busy.map(one).join('') || '<p class="home-quiet">No agent is running.</p>') +
-    (quiet.length ? '<details class="crew-more crew-quiet" data-key="quiet"><summary>' + crewCount(quiet.length, 'project') + ' with nobody running</summary>' + quiet.map(one).join('') + '</details>' : '');
+    (quiet.length ? '<details class="crew-more crew-quiet" data-key="quiet"><summary>' + crewCount(quiet.length, 'quiet project') + ', ' + crewCount(quiet.reduce(function(n, p) { return n + by[p].off.length; }, 0), 'agent') + '</summary>' + quiet.map(one).join('') + '</details>' : '');
 }
 
 // ── A project's open work ───────────────────────────────────────────────────
@@ -169,6 +203,7 @@ async function crewTick() {
   CREW.reading = true;
   try {
     CREW.live = await crewGet('/agents/status');
+    try { CREW.roles = (await crewGet('/agents/roles')).roles || {}; } catch (e) { /* roles are a nicety: the list still shows */ }
     if (Date.now() - CREW.countedAt > CREW_WORK_MS) {
       CREW.countedAt = Date.now();
       var counts = {}; (await crewGet('/work?limit=1')).projects.forEach(function(p) { counts[p.name] = p.count; });
