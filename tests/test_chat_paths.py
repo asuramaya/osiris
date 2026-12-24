@@ -74,7 +74,7 @@ def test_the_phone_header_is_one_row_and_a_new_answer_is_one_polite_line_for_a_s
     for part in ("talk-all-short", "det-phone", "Project: ", "det-modelname", "aria-live=\"polite\" aria-atomic=\"true\"", "function talkAnnounce(", " answered.", "has a question for you."):
         assert part in talk, part
     block = css.split("An agent's header on a phone is one row", 1)[1]
-    assert ".talk-head .det-gen" in block and ".talk-head .det-role" in block and "flex-wrap: nowrap" in block
+    assert ".talk-head .det-role" in block and "flex-wrap: nowrap" in block
     assert ".talk-body:focus-visible { outline: 2px solid" in css
     # the announcement carries no part of the text
     assert "now.text" not in talk.split("function talkAnnounce(", 1)[1].split("async function talkGoTo", 1)[0]

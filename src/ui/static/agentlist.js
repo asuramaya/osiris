@@ -102,14 +102,14 @@ function listStable(items, key, id) {
   LIST.memo[key] = out.map(id);
   return out;
 }
-// The three buttons (filter, sort, add) and the chips of what is on, separately: the buttons stand on
-// Global's own line (crew.js), the chips under it. `listBarHtml` is both in one bar.
+// The two buttons (View: what is shown and in which order; +: something new) and the chips of what is on, separately:
+// the buttons stand on Global's own line (crew.js), the chips under it. `listBarHtml` is both in one bar.
 function listBarParts(view) {
   var chips = listChips(view).map(function(c) {
     return '<button type="button" class="crew-chip" data-list="chip" data-kind="' + c[0] + '" data-key="' + c[1] + '" title="Clear this filter" aria-label="Clear the filter ' + homeText(c[2]) + '">' + homeText(c[2]) + ' \u00D7</button>';
   }).join('');
-  var menu = function(name, label, icon, body) {
-    return '<details class="crew-pop" data-key="pop:' + name + '"><summary title="' + label + '" aria-label="' + label + '"><span aria-hidden="true">' + icon + '</span></summary><div class="crew-popbody" role="menu">' + body + '</div></details>';
+  var menu = function(name, label, face, body, on) {
+    return '<details class="crew-pop' + (on ? ' on' : '') + '" data-key="pop:' + name + '"><summary title="' + label + '" aria-label="' + label + '"><span aria-hidden="true">' + face + '</span></summary><div class="crew-popbody" role="menu">' + body + '</div></details>';
   };
   var filt = '<div class="crew-poph">State</div>' + LIST_STATES.map(function(p) { return listCheck('states', p, view.states); }).join('') +
     '<div class="crew-poph">Role</div>' + LIST_ROLES.map(function(p) { return listCheck('roles', p, view.roles); }).join('');
@@ -117,7 +117,8 @@ function listBarParts(view) {
     return '<button type="button" role="menuitemradio" aria-checked="' + (view.sort === p[0]) + '" class="crew-opt" data-list="sort" data-key="' + p[0] + '">' + (view.sort === p[0] ? '\u2713 ' : '') + p[1] + '</button>';
   }).join('');
   var plus = '<button type="button" role="menuitem" class="crew-opt" data-newform-open="agent">New agent</button><button type="button" role="menuitem" class="crew-opt" data-newform-open="project">New project</button>';
-  return { tools: menu('filter', 'Filter', '\u25BD', filt) + menu('sort', 'Sort', '\u2195', sort) + menu('plus', 'Add', '+', plus),
+  var all = '<button type="button" role="menuitem" class="crew-opt" data-list="foldall" data-key="open">Open every project</button><button type="button" role="menuitem" class="crew-opt" data-list="foldall" data-key="fold">Fold every project</button>';
+  return { tools: menu('view', 'What the list shows, and in which order', 'View', filt + '<div class="crew-poph">Order</div>' + sort + '<div class="crew-poph">Projects</div>' + all, !!chips) + menu('plus', 'New agent or project', '+', plus),
     chips: chips ? '<div class="crew-chips">' + chips + '</div>' : '' };
 }
 function listBarHtml(view) { var p = listBarParts(view); return '<div class="crew-bar">' + p.tools + '</div>' + p.chips; }
@@ -175,6 +176,7 @@ function listClick(e) {
   else if (what === 'sort') v.sort = key;
   else if (what === 'pin') v.pins[b.dataset.kind] = listTogglePin(v.pins[b.dataset.kind], key);
   else if (what === 'fold') { v.folded = listTogglePin(v.folded, key); }
+  else if (what === 'foldall') v.folded = key === 'open' ? [] : Array.from(document.querySelectorAll('.crew-caret')).map(function(c) { return c.dataset.key; });
   else if (what === 'wide') { LIST.wide = !LIST.wide; LIST.hold = false; talkPaintFrame(); return; }
   else if (what === 'menu') { LIST.menu = LIST.menu === key ? null : key; LIST.hold = false; talkPaintFrame(); return; }
   else if (what === 'map') { LIST.menu = null; var s = (typeof talkSessions === 'function' ? talkSessions() : []).find(function(x) { return x.id === key; }); switchSurface('browse').then(function() { var sp = window.OsirisSpace; if (sp && s && s.object) sp.selectObject(s.object); }); return; }

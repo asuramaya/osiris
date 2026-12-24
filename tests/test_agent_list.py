@@ -55,7 +55,8 @@ const pp=L.listProjectOrder(['p','q'],{p:'2',q:'1'},pinned);
 const mv=L.listMove(['x','y','z'],'z',-1), tg=L.listTogglePin(['x'],'x');
 const bar=L.listBarHtml(Object.assign(v(),{states:['working']}),'');
 process.stdout.write(JSON.stringify({hide,onlyStopped,find,workers,act,pa,pp,mv,tg,
-  chip:bar.includes('Clear the filter Working'),plus:bar.includes('New project')}));
+  chip:bar.includes('Clear the filter Working'),plus:bar.includes('New project'),
+  pops:bar.split('<details').length-1}));
 """
     out = json.loads(subprocess.run([node, "-e", script], cwd=_STATIC, capture_output=True,
                                     text=True, timeout=30, check=True).stdout)
@@ -64,7 +65,7 @@ process.stdout.write(JSON.stringify({hide,onlyStopped,find,workers,act,pa,pp,mv,
     assert out["act"] == ["c", "b", "a"]  # waiting for you first, then working, then idle
     assert out["pa"] == ["b", "c", "a"]  # the pinned agent first, then the rest by activity
     assert out["pp"] == ["q", "p"] and out["mv"] == ["x", "z", "y"] and out["tg"] == []
-    assert out["chip"] and out["plus"]
+    assert out["chip"] and out["plus"] and out["pops"] == 2      # View and +
 
 
 def test_rows_hold_still_while_the_pointer_is_in_the_list_and_settle_after() -> None:
