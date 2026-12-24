@@ -1,0 +1,146 @@
+/* What the old Home page showed that has no row of its own in Details or in the agent list:
+ * - a digest of what happened since you last looked (commits, decisions, threads closed),
+ * - "Resume all N stopped sessions", with what it costs, when some stopped by themselves,
+ * - the agents that are not running, each with an optional first message and when it last worked,
+ * - one quiet line when the states of the sessions could not be read just now.
+ * Details (global scope) draws the first three through homeitemsHtml; the agent list draws the last
+ * through homeitemsUnsureHtml. The data is what home.js already reads every few seconds (HOME_DATA),
+ * and the acts are POST /home/resume and POST /home/start. */
+if (typeof require !== 'undefined' && typeof module !== 'undefined') {
+  var { homeText, homeAgo, homeCan, homeCount, homeSince, homePost } = require('./home.js');
+}
+// confirm: the "Resume all" question is open. busy / said: by key. drafts: first messages, kept until sent.
+const HI = { confirm: false, busy: {}, said: {}, drafts: {}, open: {} };
+
+function hiSaid(key) {
+  var m = HI.said[key]; if (!m) return '';
+  return '<div class="home-result ' + (m.ok ? 'ok' : 'bad') + '" role="' + (m.ok ? 'status' : 'alert') + '">' +
+    (m.lines.length === 1 ? homeText(m.lines[0]) : '<ul>' + m.lines.map(function(l) { return '<li>' + homeText(l) + '</li>'; }).join('') + '</ul>') + '</div>';
+}
+
+// ── The digest ──────────────────────────────────────────────────────────────
+// "Since 14:05: 3 commits, 2 decisions, 1 thread closed". The time is the last look this browser
+// kept (home.js, homeLook), the same one the graph's own "since you last looked" uses.
+function homeitemsDigestHtml(d, now) {
+  if (!d || !d.since || !Array.isArray(d.happened)) return '';
+  var sum = { commits: 0, decisions: 0, closed: 0 };
+  d.happened.forEach(function(r) { sum.commits += r.commits || 0; sum.decisions += r.decisions || 0; sum.closed += r.closed || 0; });
+  var parts = [sum.commits && homeCount(sum.commits, 'commit'), sum.decisions && homeCount(sum.decisions, 'decision'),
+    sum.closed && homeCount(sum.closed, 'thread closed', 'threads closed')].filter(Boolean);
+  var first = 'Since ' + homeSince(d.since, now) + ': ' + (parts.length ? parts.join(', ') : 'nothing was committed, decided or closed') + '.';
+  var each = d.happened.map(function(r) {
+    var bits = [r.commits && homeCount(r.commits, 'commit'), r.decisions && homeCount(r.decisions, 'decision'), r.closed && homeCount(r.closed, 'thread closed', 'threads closed')].filter(Boolean);
+    return bits.length ? '<li><span class="home-name">' + homeText(r.project) + '</span> ' + bits.join(', ') + '</li>' : '';
+  }).join('');
+  return '<div class="hi-digest"><p class="hi-first">' + homeText(first) + '</p>' +
+    (parts.length && each ? '<details class="hi-more" data-hi-key="digest"' + (HI.open.digest ? ' open' : '') + '><summary>By project</summary><ul class="home-list">' + each + '</ul></details>' : '') + '</div>';
+}
+
+// ── Resume all ──────────────────────────────────────────────────────────────
+function homeitemsStopped(d) {
+  return ((d && d.sessions) || []).filter(function(s) { return s.state === 'stopped' && homeCan(s, 'resume'); });
+}
+function homeitemsResumeHtml(d) {
+  var stopped = homeitemsStopped(d), busy = HI.busy.all, said = hiSaid('all');
+  if (!stopped.length) return said; // what became of them outlives the button
+  if (!HI.confirm && !busy) {
+    return '<p class="hi-resume"><button type="button" class="home-act" data-hi="confirm-all">' +
+      (stopped.length === 1 ? 'Resume the stopped session…' : 'Resume all ' + stopped.length + ' stopped sessions…') + '</button></p>' + said;
+  }
+  return '<div class="home-confirm" role="group" aria-label="Resume the stopped sessions"><p>Resume ' + homeCount(stopped.length, 'stopped session') + ': ' +
+    stopped.map(function(s) { return homeText(s.name); }).join(', ') + '. Any that were cut off carry on working, which costs money; the rest wait for you.</p>' +
+    '<button type="button" class="home-act" data-hi="resume-all"' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? 'Working…' : 'Resume ' + stopped.length) + '</button> ' +
+    '<button type="button" class="home-act" data-hi="cancel-all"' + (busy ? ' disabled' : '') + '>Cancel</button></div>' + said;
+}
+
+// ── Agents that are not running ─────────────────────────────────────────────
+function homeitemsStartHtml(d, now) {
+  if (!d || d.startable === undefined) return '';
+  if (d.startable === null) return '<p class="home-quiet warn">The agents that are not running could not be listed.</p>';
+  if (!d.startable.length) return '';
+  return '<details class="hi-more" data-hi-key="startable"' + (HI.open.startable ? ' open' : '') + '><summary>' + homeCount(d.startable.length, 'agent') + ' not running</summary><ul class="home-list hi-start">' +
+    d.startable.map(function(a) {
+      var worked = a.last_worked ? 'Last worked <span title="' + homeText(new Date(a.last_worked).toLocaleString()) + '">' + homeText(homeAgo(a.last_worked, now)) + '</span>' : 'Has not worked yet';
+      var key = 'start:' + a.id, busy = HI.busy[key], field = 'hi-t-' + String(a.id).replace(/[^\w-]/g, '_');
+      return '<li class="hi-agent"><span class="home-name">' + homeText(a.name) + '</span>' +
+        '<span class="home-line">' + [a.project && homeText(a.project), worked].filter(Boolean).join(' · ') + '</span>' +
+        '<form class="home-form hi-form" data-hi-start="' + homeText(a.id) + '"><label for="' + field + '">First message (optional)</label>' +
+        '<textarea id="' + field + '" class="home-text" rows="2" data-hi-draft="' + homeText(a.id) + '"' + (busy ? ' readonly' : '') + '>' + homeText(HI.drafts[a.id] || '') + '</textarea>' +
+        '<div class="home-formrow"><button type="submit" class="home-act"' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? 'Starting…' : 'Start ' + homeText(a.name)) + '</button>' +
+        '<span class="home-hint">Starting uses your usage.</span></div></form>' + hiSaid(key) + '</li>';
+    }).join('') + '</ul></details>';
+}
+
+// ── The quiet line ──────────────────────────────────────────────────────────
+function homeitemsUnsureHtml(d) {
+  return d && d.unsure ? '<p class="home-quiet warn hi-unsure">These states are from the last saved report and may be out of date.</p>' : '';
+}
+
+// ── Details, global scope ───────────────────────────────────────────────────
+function homeitemsHtml(st, d, now) {
+  if (!st || !st.scope || st.scope.kind !== 'global') return '';
+  if (d === undefined) d = typeof HOME_DATA !== 'undefined' ? HOME_DATA : null;
+  if (!d) return '';
+  var html = homeitemsDigestHtml(d, now == null ? Date.now() : now) + homeitemsResumeHtml(d) + homeitemsStartHtml(d, now == null ? Date.now() : now);
+  return html ? '<div class="hi">' + html + '</div>' : '';
+}
+
+// ── Acting ──────────────────────────────────────────────────────────────────
+function hiRepaint() { if (typeof detPaint === 'function') detPaint(true); }
+async function hiRun(key, path, body, names) {
+  if (HI.busy[key]) return null;
+  HI.busy[key] = true; delete HI.said[key]; hiRepaint();
+  var out = await homePost(path, body), lines, ok;
+  if (Array.isArray(out.results)) {
+    lines = out.results.map(function(r) { return (names[r.id] ? names[r.id] + ': ' : '') + (typeof r.detail === 'string' && r.detail ? r.detail : (r.ok ? 'Done.' : 'Failed.')); });
+    ok = out.results.length > 0 && out.results.every(function(r) { return r.ok; });
+    if (!lines.length) { lines = [out.detail || 'The console returned nothing.']; ok = false; }
+  } else { ok = out.ok === true; lines = [typeof out.detail === 'string' && out.detail ? out.detail : (ok ? 'Done.' : 'Failed.')]; }
+  delete HI.busy[key];
+  var said = HI.said[key] = { ok: ok, lines: lines, trust: out.trust };
+  // good news is dropped after a minute; a failure stays until the next try
+  if (ok) setTimeout(function() { if (HI.said[key] === said) { delete HI.said[key]; hiRepaint(); } }, 60000);
+  if (typeof homeLoad === 'function') { try { await homeLoad(); } catch (e) { /* the next poll says */ } }
+  hiRepaint();
+  return { out: out, ok: ok };
+}
+function hiClick(e) {
+  if (e.target.closest && e.target.closest('[data-hi-backups]')) { if (typeof openBackupsAt === 'function') openBackupsAt('bk-sec-waiting'); return; }
+  var t = e.target.closest && e.target.closest('#det-host [data-hi]'); if (!t) return;
+  var what = t.dataset && t.dataset.hi;
+  if (what === 'confirm-all') { HI.confirm = true; hiRepaint(); }
+  else if (what === 'cancel-all') { HI.confirm = false; hiRepaint(); }
+  else if (what === 'resume-all') {
+    var all = homeitemsStopped(typeof HOME_DATA !== 'undefined' ? HOME_DATA : null), names = {};
+    all.forEach(function(s) { names[s.id] = s.name; });
+    hiRun('all', '/home/resume', { sessions: all.map(function(s) { return s.id; }) }, names).then(function(r) { if (r && r.ok) { HI.confirm = false; hiRepaint(); } });
+  }
+}
+function hiStart(seat, text) {
+  return hiRun('start:' + seat, '/home/start', { seat: seat, text: text.trim() || null }, {}).then(function(r) {
+    if (!r) return;
+    if (r.ok) { delete HI.drafts[seat]; hiRepaint(); return; }
+    // a folder not trusted yet is answered in the agent list, which asks and says what trusting means
+    if (r.out && r.out.trust && typeof CREW !== 'undefined') {
+      CREW.said['start:' + seat] = { ok: false, detail: r.out.detail || '', trust: r.out.trust };
+      HI.said['start:' + seat] = { ok: false, lines: ['Its folder is not trusted yet. Trust it in the agent list, then start it again.'] };
+      if (typeof talkPaintFrame === 'function') talkPaintFrame();
+      hiRepaint();
+    }
+  });
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', hiClick);
+  document.addEventListener('submit', function(e) {
+    var f = e.target.closest && e.target.closest('form[data-hi-start]'); if (!f) return;
+    e.preventDefault(); hiStart(f.dataset.hiStart, f.elements[0].value);
+  });
+  document.addEventListener('input', function(e) { var id = e.target.dataset && e.target.dataset.hiDraft; if (id) HI.drafts[id] = e.target.value; });
+  document.addEventListener('toggle', function(e) { var k = e.target.dataset && e.target.dataset.hiKey; if (k) HI.open[k] = e.target.open; }, true);
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.matches && e.target.matches('textarea[data-hi-draft]')) {
+      e.preventDefault(); hiStart(e.target.dataset.hiDraft, e.target.value);
+    }
+  });
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { homeitemsHtml, homeitemsDigestHtml, homeitemsResumeHtml, homeitemsStartHtml, homeitemsUnsureHtml, homeitemsStopped, HI };

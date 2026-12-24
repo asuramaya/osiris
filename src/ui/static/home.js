@@ -341,4 +341,4 @@ if (typeof document !== 'undefined') {
   else markSurface(firstSurface()); // still loading, but say which page is coming
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { homeText, homeCan, homeHtml, homePeriod, homeAgo, homeDo, homePost, HOME_UI };
+if (typeof module !== 'undefined' && module.exports) module.exports = { homeText, homeCan, homeCount, homeSince, homeHtml, homePeriod, homeAgo, homeDo, homePost, HOME_UI };

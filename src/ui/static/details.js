@@ -137,6 +137,7 @@ function detActsHtml(r, st) {
   if (thread && can.indexOf('reopen') >= 0 && can.indexOf('close') < 0) out.push(b('reopen', 'Reopen', 'Open it again'));
   if (r.kind === 'needs' && r.raw.session) out.push('<button type="button" class="home-act" data-det-act="conversation">Open conversation</button>');
   if (r.kind === 'mail') out.push('<button type="button" class="home-act" data-det-act="mail">Open in Messages</button>');
+  if (r.kind === 'needs' && r.raw.source === 'request' && r.raw.who === 'cron:at_home') out.push('<button type="button" class="home-act" data-hi-backups>Open Backups</button>'); // the request from the at-home steps; homeitems.js opens Backups at them
   if (r.kind === 'needs' && r.raw.command && r.raw.source === 'failure') out.push('<button type="button" class="home-act" data-det-copy="' + homeText(r.raw.command) + '">Copy command</button>');
   return out.join(' ');
 }
@@ -165,9 +166,10 @@ function detHtml(st, ctx, now) {
   var cur = rows.find(function(r) { return r.key === st.sel; });
   var empty = st.error ? '<p class="home-result bad" role="alert">' + homeText(st.error) + ' <button type="button" class="home-act" data-det-retry>Try again</button></p>' :
     !st.loaded ? '<p class="home-quiet" role="status">Loading…</p>' : !shown.length ? '<p class="home-quiet">' + (st.q ? 'Nothing here has those words.' : st.filter === 'needs' ? 'Nothing needs you here.' : 'Nothing here.') + '</p>' : '';
+  var hi = typeof homeitemsHtml === 'function' ? homeitemsHtml(st, undefined, now) : ''; // homeitems.js: the digest, resume all, the agents not running (global scope)
   // Mail is drawn by mail.js (OsirisMail.draw, in detPaint) where the list would be.
-  if (st.filter === 'mail') return '<div class="det">' + detFiltersHtml(st, counts) + '<div id="det-mail" class="det-mailhost"></div></div>';
-  return '<div class="det">' + detFiltersHtml(st, counts) + detBarHtml(st) + detTickBarHtml(st) +
+  if (st.filter === 'mail') return '<div class="det">' + hi + detFiltersHtml(st, counts) + '<div id="det-mail" class="det-mailhost"></div></div>';
+  return '<div class="det">' + hi + detFiltersHtml(st, counts) + detBarHtml(st) + detTickBarHtml(st) +
     '<ul class="det-list" role="listbox" aria-label="List" tabindex="0">' + shown.map(function(r) { return detRowHtml(r, st, now); }).join('') + '</ul>' + empty +
     detPageHtml(total, Object.assign({}, st, { page: page })) + '<div class="det-lower" aria-live="off">' + detLowerHtml(cur, st) + '</div></div>';
 }
