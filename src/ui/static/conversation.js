@@ -120,6 +120,14 @@ function talkSessions() { return (typeof HOME_DATA !== 'undefined' && HOME_DATA 
 // Redraw the words. Whoever is reading further up stays where they are.
 function talkPaint(keepFromBottom) {
   var box = talkEl('talk-body'); if (!box) return;
+  if (TALK.project && !CREW.who && typeof workEmbed === 'function') { // the project's work is the Work list, drawn here
+    var host = box.querySelector('#work-embed');
+    if (!host) { box.innerHTML = '<div id="work-embed" class="work-embed"></div>'; host = box.firstChild; }
+    workEmbed(host, TALK.project);
+    talkEl('talk-latest').hidden = true;
+    return;
+  }
+  if (typeof WORK !== 'undefined') WORK.host = null;
   var sel = window.getSelection();
   if (String(sel) && box.contains(sel.anchorNode) && !keepFromBottom) { TALK.behind = true; return; } // a selection is not pulled away
   TALK.behind = false;
@@ -208,7 +216,7 @@ async function talkOpen(job, focus, sub) {
 // With `who`, an agent's own open work in every project.
 function talkOpenProject(name, who) {
   talkClose();
-  Object.assign(TALK, { job: null, sub: null, project: name, about: { name: who ? 'Open work of ' + name : name, project: '' }, items: [], older: null, pending: null, busy: '', said: null, follow: false });
+  Object.assign(TALK, { job: null, sub: null, project: name, about: { name: who ? 'Open work of ' + name : name === '*' ? 'Needs you, everywhere' : name, project: '' }, items: [], older: null, pending: null, busy: '', said: null, follow: false });
   CREW.work = null; CREW.undo = null; CREW.who = !!who;
   var body = talkEl('talk-body'); if (body) { body.innerHTML = ''; body.scrollTop = 0; }
   talkPicking(false); talkPaintFrame(); talkPaintBox(); talkPaint(); crewWork(name);

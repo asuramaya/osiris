@@ -20,7 +20,7 @@ const WORK_LIMIT = 100;
 // pile and project: what is shown. picked: ticked item ids. confirm: an action waiting for a yes on the page.
 // said: what the last action did (with its Undo). turn: which load is current, so a slow answer is dropped.
 const WORK = { pile: 'yours', project: '', data: null, items: [], older: null, picked: new Set(), confirm: null,
-  said: null, busy: false, drafts: {}, turn: 0, error: '', open: null, loading: false, decideN: 0 };
+  said: null, busy: false, drafts: {}, turn: 0, error: '', open: null, loading: false, decideN: 0, host: null, embedFor: null };
 
 // ── Words ───────────────────────────────────────────────────────────────────
 function workIso(v) {
@@ -209,9 +209,10 @@ function workListHtml(st, now) {
     (st.older != null ? '<p><button type="button" class="home-act" data-older>Show older items</button></p>' : '');
 }
 function workHtml(st, now) {
-  return '<div class="work"><h2>Work</h2>' +
-    (st.project ? '<p class="work-filter" role="status">Showing only the project ' + homeText(st.project) + ', so the counts below are for it alone. <button type="button" class="home-act" data-allprojects>Show all projects</button></p>' : '') +
-    '<div class="work-top">' + workPilesHtml(st.data, st.pile, st.decideN) + (st.pile === 'decide' ? '' : workProjectHtml(st.data, st.project)) + '</div>' +
+  var here = st.host && document.body.contains(st.host); // inside Conversations: the project is already chosen
+  return '<div class="work"' + (here ? ' data-embedded' : '') + '>' + (here ? '' : '<h2>Work</h2>') +
+    (st.project && !here ? '<p class="work-filter" role="status">Showing only the project ' + homeText(st.project) + ', so the counts below are for it alone. <button type="button" class="home-act" data-allprojects>Show all projects</button></p>' : '') +
+    '<div class="work-top">' + workPilesHtml(st.data, st.pile, st.decideN) + (st.pile === 'decide' || (here && st.embedFor !== '*') ? '' : workProjectHtml(st.data, st.project)) + '</div>' +
     '<p class="work-help home-quiet">' + homeText(WORK_PILE_HELP[st.pile] || '') + '</p>' +
     '<div id="work-bar" class="work-bar">' + workBarHtml(st, now) + '</div>' +
     '<div id="work-said">' + workSaidHtml(st) + '</div>' +
@@ -249,11 +250,13 @@ async function workBadgeTick() {
 // ── Loading ─────────────────────────────────────────────────────────────────
 // What waits on you to decide: filing suggestions and possible duplicates, read from their own routes.
 async function workDecideRead() {
-  var got = await Promise.all([fetch('/proposals'), fetch('/merge-candidates')]);
+  var only = WORK.host && WORK.project ? '?project=' + encodeURIComponent(WORK.project) : '';
+  var got = await Promise.all([fetch('/proposals'), fetch('/merge-candidates' + only)]);
   if (!got[0].ok) throw new Error('The filing suggestions could not be read (error ' + got[0].status + ').');
   if (!got[1].ok) throw new Error('The possible duplicates could not be read (error ' + got[1].status + ').');
   var p = await got[0].json(), m = await got[1].json();
-  return workDecideRows((p && p.items) || [], Array.isArray(m) ? m : []);
+  var props = ((p && p.items) || []).filter(function(i) { return !only || String(i.target || '').toLowerCase() === WORK.project.toLowerCase(); });
+  return workDecideRows(props, Array.isArray(m) ? m : []);
 }
 // the count beside "To decide"; a failure leaves it as it was
 async function workDecideCount() {
@@ -279,7 +282,7 @@ async function workLoad(more) {
       WORK.picked.forEach(function(id) { if (!live.has(id)) WORK.picked.delete(id); });
       if (!rows.length && !WORK.said) { WORK.pile = 'yours'; WORK.items = []; workSaveView(); WORK.loading = true; var again = await workFetch(WORK, null); if (turn !== WORK.turn) return; WORK.data = again.body; WORK.items = again.body.items || []; WORK.older = again.body.older == null ? null : again.body.older; }
       WORK.loading = false;
-      if (typeof document !== 'undefined' && ACTIVE_SURFACE === 'work') workPaint(true);
+      if (workShowing()) workPaint(true);
       return;
     }
     var got = await workFetch(WORK, more ? WORK.older : null);
@@ -295,7 +298,7 @@ async function workLoad(more) {
     WORK.error = (e && e.message) || 'The list could not be read.';
   }
   WORK.loading = false;
-  if (typeof document !== 'undefined' && ACTIVE_SURFACE === 'work') workPaint(true);
+  if (workShowing()) workPaint(true);
 }
 
 // ── Acting ───
@@ -371,7 +374,12 @@ function workAsk(act) {
 }
 
 // ── Page ────────────────────────────────────────────────────────────────────
-function workBox() { return document.getElementById('result'); }
+// The Work list can be drawn on its own page or inside the Conversations page (WORK.host), for one
+// project or for everything that needs you. These two say where, and whether it is on screen.
+function workShowing() {
+  return typeof document !== 'undefined' && (ACTIVE_SURFACE === 'work' || !!(WORK.host && document.body.contains(WORK.host)));
+}
+function workBox() { return WORK.host && document.body.contains(WORK.host) ? WORK.host : document.getElementById('result'); }
 function workPaint(force) {
   var box = workBox(), root = box && box.querySelector('.work');
   var typing = document.activeElement && document.activeElement.matches && document.activeElement.matches('.work textarea, .work input[type=text]');
@@ -398,12 +406,24 @@ function workRefreshBar() {
 }
 async function renderWork() {
   showPanel();
+  WORK.host = null;
   WORK.project = ''; // a project filter never carries over from an earlier visit
   try { var k = JSON.parse(sessionStorage.getItem(WORK_KEY)); if (k && WORK_PILES[k.pile] && k.pile !== 'decide' && !WORK.data) { WORK.pile = k.pile; } } catch (e) { /* first visit */ }
   var right = document.getElementById('right');
   if (right && !right.querySelector('.dp')) right.innerHTML = '<div class="insp-empty">Click an item to read it here.</div>';
   workPaint(true);
-  await Promise.all([workLoad(false), workDecideCount().then(function() { if (ACTIVE_SURFACE === 'work') workRefreshPiles(); })]);
+  await Promise.all([workLoad(false), workDecideCount().then(function() { if (workShowing()) workRefreshPiles(); })]);
+}
+// Draw the list inside `host` (the Conversations page): one project, or '*' for everything that
+// needs you. The same list, the same buttons and the same messages as the Work page.
+async function workEmbed(host, project) {
+  var key = host === WORK.host && project === WORK.embedFor;
+  WORK.host = host; WORK.embedFor = project;
+  if (key) return;
+  WORK.project = project === '*' ? '' : project; WORK.pile = 'yours';
+  WORK.picked.clear(); WORK.confirm = null; WORK.said = null; WORK.items = []; WORK.older = null; WORK.loading = true;
+  workPaint(true);
+  await Promise.all([workLoad(false), workDecideCount().then(function() { if (workShowing()) workRefreshPiles(); })]);
 }
 // jump to one pile (from the command menu)
 function workPick(pile) {
@@ -412,6 +432,7 @@ function workPick(pile) {
 }
 function workSaveView() { try { sessionStorage.setItem(WORK_KEY, JSON.stringify({ pile: WORK.pile, project: WORK.project })); } catch (e) { /* private window */ } }
 function workOpen(id) {
+  if (WORK.host && document.body.contains(WORK.host)) return; // inside Conversations there is no detail panel
   WORK.open = id;
   document.querySelectorAll('.work-item').forEach(function(li) { li.classList.toggle('current', li.dataset.id === id); });
   var main = document.getElementById('main');
@@ -494,7 +515,7 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', workKeys);
   setInterval(workBadgeTick, 32000); setTimeout(workBadgeTick, 1500);
   document.addEventListener('visibilitychange', function() {
-    if (!document.hidden && ACTIVE_SURFACE === 'work' && !WORK.picked.size && !WORK.confirm && !WORK.busy) workLoad(false);
+    if (!document.hidden && workShowing() && !WORK.picked.size && !WORK.confirm && !WORK.busy) workLoad(false);
   });
 }
 if (typeof module !== 'undefined' && module.exports) module.exports = { workDecideRows, workPlainTitle, workWhere, WORK_PILES, workHtml, workBarHtml, workSentence, workAllowed, workRun, WORK, workWho };

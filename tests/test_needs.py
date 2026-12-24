@@ -1,0 +1,151 @@
+"""One list of everything that needs the operator, once each, and what it is made of."""
+from __future__ import annotations
+
+from typing import Any
+
+from src.orchestrator import needs
+
+
+async def _home(_pool: Any) -> dict[str, Any]:
+    return {"older_requests": 1, "needs_you": [
+        {"kind": "session", "label": "Waiting", "id": "j1", "session": "j1",
+         "title": "Dustin needs your input",
+         "text": "", "project": "monsterhouse", "at": "2026-12-24T01:00:00+00:00", "can": ["send"]},
+        {"kind": "request", "label": "Decide", "id": 5, "from": "agent:ab-xx",
+         "title": "Two quick checks", "text": "Two quick checks only you can do",
+         "project": "asuramaya", "at": "2026-12-23T20:00:00+00:00", "can": ["answer"]}]}
+
+
+async def _work(_pool: Any, **kw: Any) -> dict[str, Any]:
+    assert kw["pile"] == "yours"
+    return {"items": [
+        {"id": "t1", "title": "OPERATOR DECISION: two quick checks", "project": "asuramaya",
+         "who": "Atlas", "opened": "2026-12-20T00:00:00+00:00", "touched": "x",
+         "why": "It says it is waiting on you.", "can": ["answer", "close", "give", "keep"]},
+        {"id": "t2", "title": "Old thing nobody owns", "project": None, "who": "You",
+         "opened": "2026-10-01T00:00:00+00:00", "touched": "x", "why": "It is yours.",
+         "can": ["close", "keep"]}]}
+
+
+async def test_one_list_once_each_with_duplicates_joined_and_the_count_explained() -> None:
+    out = await needs.read_needs(None, home=_home, work=_work)  # type: ignore[arg-type]
+    assert out["count"] == 3
+    titles = [i["title"] for i in out["items"]]
+    assert titles[0] == "Dustin needs your input"  # newest first
+    joined = next(i for i in out["items"] if i["title"] == "Two quick checks")
+    assert joined["source"] == "request" and joined["also"][0]["source"] == "thread"
+    assert set(joined["acts"]) == {"answer", "close", "give", "keep"}
+    assert joined["via"] == "/home/answer" and joined["also"][0]["id"] == "t1"
+    assert out["made_of"] == {
+        "live prompts": 2, "failures and seats": 0, "open threads waiting on you": 0,
+        "open threads yours by default": 1, "joined as duplicates": 1}
+
+
+def test_a_title_loses_its_shouting_prefix_and_is_cut_short() -> None:
+    assert needs.plain_title("OPERATOR DECISION: do we want GPU promotion?") == \
+        "do we want GPU promotion?"
+    assert len(needs.plain_title("word " * 80)) <= 141
+
+
+# ── against the real test database: the list follows the routes' own acts ─────────────
+
+import functools  # noqa: E402
+from datetime import UTC, datetime  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from src.actions.core import Actions  # noqa: E402
+from src.orchestrator import home as home_mod  # noqa: E402
+from src.orchestrator import work as work_mod  # noqa: E402
+from src.orchestrator.capture import open_thread  # noqa: E402
+from src.orchestrator.home_actions import answer as home_answer  # noqa: E402
+from src.orchestrator.mailbox import send_message  # noqa: E402
+
+
+async def _no_sessions() -> list[dict[str, Any]]:
+    return []
+
+
+async def _no_failures() -> list[dict[str, str]]:
+    return []
+
+
+def _real_home(tmp: Path) -> Any:
+    return functools.partial(home_mod.read_home, list_sessions=_no_sessions,
+                             failures=_no_failures, jobs_root=tmp)
+
+
+async def _thread(actions: Actions, text: str, owner: str = "operator") -> str:
+    return str(await open_thread(actions, text, repo="p1", kind="task", owner=owner,
+                                 source="agent:test"))
+
+
+async def _ids(actions: Actions, tmp: Path) -> set[str]:
+    out = await needs.read_needs(actions.pool, home=_real_home(tmp))
+    return {i["id"] for i in out["items"]}
+
+
+async def test_the_list_follows_close_keep_give_and_answer(
+        actions: Actions, tmp_path: Path) -> None:
+    close = await _thread(actions, "Water the tomatoes before the heatwave")
+    keep = await _thread(actions, "Choose a colour for the shed door")
+    give = await _thread(actions, "Pick the sprinkler schedule for the lawn")
+    reply = await _thread(actions, "Choose a name for the new boat")
+    assert {close, keep, give, reply} <= await _ids(actions, tmp_path)
+    assert (await work_mod.act(actions.pool, [close], "close", text="Done"))["done"] == [close]
+    assert (await work_mod.act(actions.pool, [keep], "keep"))["done"] == [keep]
+    assert (await work_mod.act(actions.pool, [give], "give", to="p1"))["done"] == [give]
+    assert (await work_mod.act(actions.pool, [reply], "answer", text="Marigold"))["done"] == [reply]
+    now = await _ids(actions, tmp_path)
+    assert keep in now and not ({close, give, reply} & now)  # only keeping leaves it there
+    assert (await work_mod.act(actions.pool, [close], "reopen"))["done"] == [close]
+    assert close in await _ids(actions, tmp_path)
+
+
+async def test_a_mailed_request_is_in_the_list_with_its_text_and_leaves_when_answered(
+        actions: Actions, tmp_path: Path) -> None:
+    sent = await send_message(actions.pool, from_agent="agent:12345678", from_project="here",
+                              to_project="operator", body="May I push the commits?",
+                              desk_kind="decision")
+    out = await needs.read_needs(actions.pool, home=_real_home(tmp_path))
+    req = next(i for i in out["items"] if i["source"] == "request")
+    assert req["acts"] == ["answer"] and req["via"] == "/home/answer"
+    read = await needs.item_text(actions.pool, "request", req["id"])
+    assert read["ok"] and read["text"] == "May I push the commits?"
+    ok, _ = await home_answer(actions.pool, int(req["id"]), "Yes, push")
+    left = await needs.read_needs(actions.pool, home=_real_home(tmp_path))
+    assert ok and not any(i["source"] == "request" for i in left["items"])
+    assert sent is not None
+
+
+async def test_the_whole_text_of_a_thread_and_a_failure_with_what_can_be_done(
+        actions: Actions) -> None:
+    long = "Decide whether the migration runs tonight. " * 12
+    tid = await _thread(actions, long)
+    got = await needs.item_text(actions.pool, "thread", tid)
+    assert got["ok"] and got["text"].startswith("Decide whether the migration")
+    assert len(got["text"]) > 200
+    assert (await needs.item_text(actions.pool, "thread", "nope"))["ok"] is False
+    assert (await needs.item_text(actions.pool, "session", "x"))["ok"] is False
+    failure = needs.from_home({
+        "kind": "failure", "label": "Failed", "title": "Nightly job: last run failed",
+        "text": "", "command": "journalctl --user -u x -n 50", "project": None, "at": None,
+        "can": []})
+    assert failure["acts"] == ["copy_command"] and failure["command"].startswith("journalctl")
+    seat = needs.from_home({
+        "kind": "seat", "label": "No seat", "title": "An agent is running without its seat",
+        "text": "", "session": "j9", "command": "claude attach j9", "project": "osiris",
+        "at": None, "can": []})
+    assert seat["acts"] == ["open_conversation"] and seat["session"] == "j9"
+
+
+async def test_since_you_last_looked_is_per_project_and_one_count_is_shared(
+        actions: Actions, tmp_path: Path) -> None:
+    proj = await actions.create_or_find_object("SoftwareProject", "repo:here", "test")
+    commit = await actions.create_or_find_object("Commit", "commit:n1", "git")
+    await actions.create_link(commit, proj, "in_repo", "git", datetime.now(UTC), 0.9)
+    since = await needs.since_looked(actions.pool)
+    assert since["projects"] == [{"project": "here", "commits": 1, "decisions": 0, "closed": 0}]
+    await _thread(actions, "Something waiting on the operator, said plainly")
+    out = await needs.read_needs(actions.pool, home=_real_home(tmp_path))
+    assert needs.needs_count(out) == out["made_of"]["live prompts"] + \
+        out["made_of"]["open threads waiting on you"] + out["made_of"]["failures and seats"]
