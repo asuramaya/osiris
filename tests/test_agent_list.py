@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -84,3 +85,30 @@ process.stdout.write(JSON.stringify({first,held,settled}));
     assert out["first"] == ["a", "b", "c"]
     assert out["held"] == ["a", "b", "c", "d"]  # the old order kept, the new one last
     assert out["settled"] == ["c", "a", "b", "d"]  # the real order once nothing is held
+
+
+async def test_roles_say_leader_worker_or_on_its_own_from_the_managed_by_links(
+        actions: Any) -> None:
+    from datetime import UTC, datetime
+
+    from src.orchestrator.agent_roles import read_roles
+    from src.orchestrator.seats import bind_holder, ensure_seat
+
+    seats: dict[str, str] = {}
+    people = (("lead", "agent:aaaa1111", "jobL"), ("work", "agent:bbbb2222", "jobW"),
+              ("solo", "agent:cccc3333", "jobS"))
+    for handle, agent, job in people:
+        seats[handle] = (await ensure_seat(actions, house="osiris", handle=handle,
+                                           source="test"))["seat_id"]
+        await actions.create_or_find_object("Agent", agent, "test")
+        await bind_holder(actions, seat_id=seats[handle], agent_id=agent)
+        await actions.pool.execute(
+            "INSERT INTO agent_mounts (job_dir, agent_id, project, cwd) "
+            "VALUES ($1, $2, 'osiris', '/w')", f"/h/.claude/jobs/{job}", agent)
+    worker = await actions.create_or_find_object("Seat", seats["work"], "test")
+    leader = await actions.create_or_find_object("Seat", seats["lead"], "test")
+    await actions.create_link(worker, leader, "managed_by", "test", datetime.now(UTC), 0.9)
+    roles = await read_roles(actions.pool)
+    assert roles["jobL"]["role"] == "leader"
+    assert roles["jobW"] == {"role": "worker", "leader": "jobL"}
+    assert "jobS" not in roles  # on its own: no mark
