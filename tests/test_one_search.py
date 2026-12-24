@@ -77,3 +77,17 @@ def test_the_search_opens_no_stream_and_the_old_boxes_are_gone_from_the_source()
         assert "Find an agent" not in (_STATIC / name).read_text(), name
     page = (_STATIC / "index.html").read_text()
     assert page.count('<script src="/ui/search.js">') == 1 and "Search agents, work, mail, settings, commands" in page
+
+
+@needs_node
+def test_a_hit_in_a_helpers_lines_names_the_helper_as_the_page_reads_it() -> None:
+    setup = ("global.TALK={job:'j1',project:null,about:{name:'Ada'},sub:{kind:'helper',id:'h9'},"
+             "items:[{id:'4.1',who:'agent',text:'the zebra fence moved'}]};"
+             "global.talkAddressHere=()=>({open:'agent:j1'});"
+             "const calls=[]; global.openAddress=(a)=>{calls.push(a)};")
+    got = _js(f"(()=>{{{setup}const r=s.searchInstant('zebra',null).open; r[0].run(); "
+              "global.TALK.sub={kind:'shell',id:'c2'}; s.searchInstant('zebra',null).open[0].run(); "
+              "global.TALK.sub=null; s.searchInstant('zebra',null).open[0].run(); return calls})()")
+    assert [(c["open"], c["v"], c["at"], c["sub"]) for c in got] == [
+        ("agent:j1", "chat", "4.1", "helper:h9"), ("agent:j1", "chat", "4.1", "shell:c2"),
+        ("agent:j1", "chat", "4.1", None)]

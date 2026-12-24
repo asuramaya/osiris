@@ -49,7 +49,7 @@ function searchLines(words, cat) {
   }).slice(-5).reverse().map(function(it) {
     var said = it.who === 'tool' ? [it.tool && it.tool.name, it.tool && it.tool.summary].join(' ') : it.text;
     return { cat: cat, label: searchSnippet(said, words, 90), hint: it.who === 'you' ? 'You' : it.who === 'tool' ? 'A step' : searchOpenName(),
-      run: function() { return openAddress({ open: here.open, v: 'chat', at: it.id, sub: TALK.sub && TALK.sub.kind === 'helper' ? TALK.sub.id : null }); } };
+      run: function() { return openAddress({ open: here.open, v: 'chat', at: it.id, sub: TALK.sub ? TALK.sub.kind + ':' + TALK.sub.id : null }); } };
   });
 }
 // its work, needs, running things: the rows Details holds for the open scope (everything, one project, one agent)
