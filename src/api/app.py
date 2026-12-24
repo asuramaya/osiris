@@ -34,6 +34,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from starlette.middleware.gzip import GZipMiddleware
 
 from src.actions.core import Actions
 from src.api import chrome
@@ -105,7 +106,13 @@ class _RevalidatingStaticFiles(StaticFiles):
 
     def file_response(self, *args: object, **kwargs: object) -> Response:
         response = super().file_response(*args, **kwargs)  # type: ignore[arg-type]
-        response.headers["Cache-Control"] = "no-cache"
+        # an address that carries its build (?v=..., put there by the page itself) names exactly
+        # one version of the file: kept by the browser for good. Any other address revalidates.
+        scope = args[2] if len(args) > 2 else kwargs.get("scope") or {}
+        query: bytes = scope.get("query_string", b"") if isinstance(scope, dict) else b""
+        versioned = re.search(rb"(^|&)v=[0-9a-z]+", query) is not None
+        response.headers["Cache-Control"] = (
+            f"public, max-age={365 * 24 * 3600}, immutable" if versioned else "no-cache")
         return response
 
 
@@ -2494,15 +2501,20 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         """Running sessions, what is stopped until the operator acts, and what happened since
         `since` (see orchestrator/home.py). Read-only, and private: this console on this
         machine only, since it carries what agents say and what is waiting on the operator."""
-        from src.orchestrator.home import read_home
+        from src.orchestrator.home import happened, join_home, look_since, read_home_core
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
         if since is not None and since.tzinfo is None:
             since = since.replace(tzinfo=UTC)
-        # read every few seconds by every open tab: done once for all of them (see warm_cache.py)
-        return await request.app.state.warm.get(  # type: ignore[no-any-return]
-            ("home", since.isoformat() if since else None), lambda: read_home(p, since=since))
+        # read every few seconds by every open tab: the part that is the same for every reader is
+        # kept ready once for all of them (see warm_cache.py), so a reader with a 'since' of their
+        # own (what they have not seen yet) does not make it cold; only `happened` is theirs
+        warm = request.app.state.warm
+        core = await warm.get("home-core", lambda: read_home_core(p))
+        start = look_since(since, datetime.now(UTC))
+        done = await warm.cached(("happened", start.isoformat()), lambda: happened(p, start), 5.0)
+        return join_home(core, start, done)
 
     @app.get("/global")
     async def global_route(
@@ -3433,8 +3445,23 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     app.add_middleware(BodyLimit)       # added first, so the guard below answers before it reads
     app.add_middleware(ReadGuard)
+    # Text over the wire is compressed: the page's scripts and styles are about 970 kB raw and went
+    # out uncompressed (JSON answers too). Event streams are left alone by the middleware itself.
+    # Level 5, not the default 9: the cost is the server's, on every request.
+    app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 
-    from src.api.build import compute_build, render_index
+    from src.api.build import compute_build, render_index, version_assets
+
+    asset_build: dict[str, Any] = {"at": 0.0, "value": ""}
+
+    def _fresh_build() -> str:
+        """The files' own build for the addresses in the page, looked at again at most every 5 s.
+        (The build in the page's meta tag stays the one the server started with: that is how an open
+        tab knows it is old.)"""
+        now = time.monotonic()
+        if now - asset_build["at"] > 5.0:
+            asset_build.update(at=now, value=compute_build(_UI_DIR))
+        return str(asset_build["value"])
 
     app.state.build = compute_build(_UI_DIR)        # from memory: worked out once, at start
 
@@ -3444,6 +3471,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         """The console's page with its build in it, so an open tab can tell it is older than the
         server (src/api/build.py). Never from a cache."""
         html = render_index(_UI_DIR, app.state.build)
+        if html is not None:
+            html = version_assets(html, _fresh_build())
         if html is None:
             return Response("The console's page is not here.", status_code=404)
         return Response(html, media_type="text/html; charset=utf-8", headers={

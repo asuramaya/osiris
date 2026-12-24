@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -293,3 +294,78 @@ async def test_the_kept_answers_do_not_pile_up_when_many_different_reads_are_ask
     await cache.cached(("work", "new"), one, ttl=5)
     assert len(cache._ttl) == 1
     await cache.close()
+
+
+async def test_home_is_the_same_answer_whether_read_whole_or_in_its_two_parts(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """/home keeps the part that is the same for every reader ready, and reads `happened` per
+    reader's own 'since': the answer, its keys and their order, are what read_home gives."""
+    from datetime import UTC, datetime, timedelta
+
+    from src.api.app import create_app, get_pool
+    from src.orchestrator.home import read_home
+
+    monkeypatch.delenv("OSIRIS_TEST_ANY_HOST", raising=False)
+    since = datetime.now(UTC) - timedelta(hours=3)
+    whole = await read_home(actions.pool, since=since)
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
+                                 base_url="http://127.0.0.1:8011", timeout=60) as c:
+        got = (await c.get("/home", params={"since": since.isoformat()})).json()
+        other = (await c.get("/home", params={"since": (since - timedelta(hours=1)).isoformat()}))
+    assert list(got) == list(whole)                    # the same keys, in the same order
+    assert got["since"] == whole["since"] and got["happened"] == whole["happened"]
+    assert len(got["sessions"]) == len(whole["sessions"])   # live sessions move between two reads
+    assert other.json()["since"] != got["since"]       # a reader's own 'since' is theirs
+    assert app.state.warm.computed <= 3                # one kept 'home-core' served both readers
+    await app.state.warm.close()
+
+
+async def test_text_answers_are_compressed_and_event_streams_are_left_alone(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The page's scripts and styles (about 970 kB) went out raw; now they are gzip when the browser
+    accepts it, and an event stream is never held back by the compression."""
+    from src.api.app import create_app, get_pool
+
+    monkeypatch.delenv("OSIRIS_TEST_ANY_HOST", raising=False)
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
+                                 base_url="http://127.0.0.1:8011", timeout=60) as c:
+        css = await c.get("/ui/osiris.css", headers={"accept-encoding": "gzip"})
+        raw = await c.get("/ui/osiris.css", headers={"accept-encoding": "identity"})
+    assert css.headers.get("content-encoding") == "gzip" and "content-encoding" not in raw.headers
+    assert css.text == raw.text   # the same text
+    assert css.num_bytes_downloaded * 3 < raw.num_bytes_downloaded
+    from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
+    assert "text/event-stream" in DEFAULT_EXCLUDED_CONTENT_TYPES
+    await app.state.warm.close()
+
+
+async def test_the_pages_files_carry_their_build_and_a_versioned_file_is_kept_for_good(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.api.app import create_app, get_pool
+    from src.api.build import version_assets
+
+    assert version_assets('<script src="/ui/a.js"></script><link href="/ui/b.css">', "abc123") == (
+        '<script src="/ui/a.js?v=abc123"></script><link href="/ui/b.css?v=abc123">')
+    bare = '<script src="/ui/a.js"></script>'
+    assert version_assets(bare, "") == bare
+    monkeypatch.delenv("OSIRIS_TEST_ANY_HOST", raising=False)
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
+                                 base_url="http://127.0.0.1:8011", timeout=60) as c:
+        page = (await c.get("/ui/")).text
+        named = re.search(r'src="(/ui/crew\.js\?v=[0-9a-z]+)"', page)
+        assert named, "the page names its scripts with their build"
+        kept = await c.get(named[1])
+        plain = await c.get("/ui/crew.js")
+    assert "immutable" in kept.headers["cache-control"]
+    assert f"max-age={365 * 24 * 3600}" in kept.headers["cache-control"]
+    assert plain.headers["cache-control"] == "no-cache"     # an address without a build revalidates
+    await app.state.warm.close()
