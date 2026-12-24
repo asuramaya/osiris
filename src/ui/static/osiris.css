@@ -3050,3 +3050,7 @@ button.dg-name:hover { color: var(--text-strong); }
   .talk-head > .det-name.det-sr { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
 }
 @media (max-width: 720px) { .omni-label { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } }
+
+/* The one-time hint on the map (shown once per browser, gone after the first click) */
+.map-hint { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); z-index: 6; padding: 4px 12px; border-radius: 12px; background: rgb(var(--panel-rgb) / 0.85); color: var(--muted); font-size: 12px; pointer-events: none; white-space: nowrap; }
+.map-hint[hidden] { display: none; }
