@@ -54,6 +54,21 @@ def test_a_file_in_the_project_folder_is_text_a_page_at_a_time_and_lines_find_th
     assert "line 25000\n" in w.read(f"{w.proj}/notes.txt:25000:7")["text"]
 
 
+def test_every_page_says_the_number_of_its_first_line(w: World) -> None:
+    (w.proj / "n.txt").write_text("".join(f"line {i}\n" for i in range(1, 30001)))
+    pages = w.read("n.txt")["pages"]
+    assert w.read("n.txt")["first_line"] == 1
+    for page in range(pages):
+        got = w.read("n.txt", page=page)
+        n, text = got["first_line"], got["text"]
+        # the page's first line is line n, whole or (mid-line) its tail; the next one is n + 1
+        whole = f"line {n}"
+        top, _, rest = text.partition("\n")
+        assert whole.endswith(top) and rest.startswith(f"line {n + 1}\n"), (page, n, top)
+    (w.proj / "huge.txt").write_bytes(b"x\n" * (cf.LINE_SCAN_MAX // 2 + 10))
+    assert w.read("huge.txt", page=1)["first_line"] is None
+
+
 def test_a_huge_file_is_never_read_whole(w: World) -> None:
     big = w.proj / "big.log"
     with big.open("wb") as fh:

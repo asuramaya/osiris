@@ -10,7 +10,8 @@ are never run: HTML is text, SVG is an image served under a policy that allows n
 
 The answer: {kind, ...}. `kind` is one of image, text, folder, missing, not_shown.
   image:     name, size, mime, image_url (the same route with raw=1)
-  text:      name, size, text, page, pages, page_bytes, line (when `file:line` was given)
+  text:      name, size, text, page, pages, page_bytes, first_line (number of the first
+             line on the page, None for a file too big to count), line (given with file:line)
   folder:    name, entries [{name, kind, size}], hidden (count left out), more
   missing:   name
   not_shown: name, why (plain words)
@@ -208,6 +209,26 @@ def _line_page(fd: int, size: int, line: int) -> int:
     return 0
 
 
+def _first_line(fd: int, size: int, page: int) -> int | None:
+    """The number of the first line shown on `page` (1 on the first page), or None when the file
+    is too big to count the lines before it. A page that starts in the middle of a line begins
+    with the rest of that line, and that line's number is the one given."""
+    if page == 0:
+        return 1
+    start = page * PAGE_BYTES
+    if size > LINE_SCAN_MAX:
+        return None
+    os.lseek(fd, 0, os.SEEK_SET)
+    seen, left = 0, start
+    while left > 0:
+        block = os.read(fd, min(SCAN_CHUNK, left))
+        if not block:
+            break
+        seen += block.count(b"\n")
+        left -= len(block)
+    return seen + 1
+
+
 def _kind_of_image(name: str, head: bytes) -> str | None:
     mime = _IMAGE_TYPES.get(Path(name).suffix.lower())
     if mime is None:
@@ -323,13 +344,15 @@ def read_file(text: str, *, cwd: Path | None, transcript: Path | None, page: int
             pages = max(1, -(-st.st_size // PAGE_BYTES))
             want = page if page is not None else (_line_page(fd, st.st_size, line) if line else 0)
             want = max(0, min(int(want), pages - 1))
+            first = _first_line(fd, st.st_size, want)
             os.lseek(fd, want * PAGE_BYTES, os.SEEK_SET)
             chunk = os.read(fd, PAGE_BYTES)
         finally:
             os.close(fd)
         return {"kind": "text", "name": name, "path": str(real), "size": st.st_size,
                 "text": chunk.decode("utf-8", errors="replace"), "page": want, "pages": pages,
-                "page_bytes": PAGE_BYTES, **({"line": line} if line else {})}
+                "page_bytes": PAGE_BYTES, "first_line": first,
+                **({"line": line} if line else {})}
     # nothing that exists or is named: a path that really is not there says so only when the
     # words themselves were allowed (the conversation named them, or they point into the folder)
     for written, norm, real in reals:
