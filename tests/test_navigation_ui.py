@@ -903,3 +903,26 @@ def test_the_right_panel_stays_closed_until_something_is_clicked_and_the_hint_sh
     assert got["closed_again"] is True                  # closing it again works
     assert got["second_open"] is True                   # shown once per browser
     assert not got["errors"], got["errors"]
+
+
+def test_the_map_and_back_never_leaves_the_conversation_blank(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        look = ("({head: document.getElementById('talk-head').innerText, box: !!document.getElementById('talk-text'),"
+                " body: document.getElementById('talk-body').innerText.length})")
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            out: dict[str, Any] = {"errors": errors}
+            # opened with no address at all: the page itself picks the conversation
+            await page.evaluate("ADDR.applied = false; TALK.project = null; switchSurface('browse')")
+            await page.wait_for_timeout(700)
+            await page.evaluate("history.replaceState({}, '', '?open=agent:j1&v=chat'); TALK.job = 'j1';"
+                                " switchSurface('conversations')")
+            await page.wait_for_timeout(1500)
+            out["back"] = await page.evaluate(look)
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["back"]["head"].strip() and got["back"]["box"] and got["back"]["body"] > 0, got
