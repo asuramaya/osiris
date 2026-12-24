@@ -2,6 +2,7 @@
 once with the real file locks (one of them let go by a process that is killed)."""
 from __future__ import annotations
 
+import inspect
 import subprocess
 import sys
 import time
@@ -291,7 +292,7 @@ def test_without_the_queue_file_the_gate_still_runs_and_says_it_does_not_take_tu
 def test_the_copy_beside_the_script_is_the_one_loaded() -> None:
     """The hook runs the calling tree's gate_hook.py with the main checkout's interpreter, where
     `scripts` can be another folder: the queue must come from beside this very file."""
-    mod = sys.modules["_gate_gate_queue"]
-    assert Path(mod.__file__).resolve() == Path(gate_hook.__file__).resolve().with_name(
-        "gate_queue.py")
-    assert gate_hook.Turn is mod.Turn
+    # asked of the class itself: another test file loads a second copy of the hook, and
+    # sys.modules then holds that one's queue, not this one's
+    assert Path(inspect.getfile(gate_hook.Turn.__init__)).resolve() == Path(
+        gate_hook.__file__).resolve().with_name("gate_queue.py")

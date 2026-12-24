@@ -211,7 +211,8 @@ async def decided_lines(pool: asyncpg.Pool, since: datetime) -> list[dict[str, A
                 " s.observed_at AS at FROM objects o "
                 "JOIN current_assertions s ON s.object_id=o.id AND s.name='status' "
                 "LEFT JOIN current_assertions b ON b.object_id=o.id AND b.name='resolved_because' "
-                "WHERE o.id=$1::uuid ORDER BY s.observed_at DESC LIMIT 1", key[len("thread:"):])
+                "WHERE o.id=$1::uuid ORDER BY s.observed_at DESC, s.id DESC LIMIT 1",
+                key[len("thread:"):])
             if got and got["status"] == "resolved" and got["at"] >= since and \
                     got["at"] >= datetime.fromisoformat(str(rec.get("handed_at"))):
                 out.append({"title": rec.get("title"), "choice": got["because"] or "",

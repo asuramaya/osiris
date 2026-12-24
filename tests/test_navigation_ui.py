@@ -108,7 +108,7 @@ async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search
         if bare.startswith("/ui/"):
             name = bare[4:]
             if name == "space.js":
-                await r.fulfill(status=200, content_type="text/javascript", body="export async function initSpace(){return {pause(){},resume(){},showAgent(){},clearFocus(){}}}")
+                await r.fulfill(status=200, content_type="text/javascript", body="export async function initSpace(){return {pause(){},resume(){},showAgent(){},clearFocus(){},idToNode:Array.from({length:82},()=>({type:'File',id:'x'})),pathFocusId:null,trail:[],setHiddenTypes(){}}}")
                 return
             f = _STATIC / name
             if f.is_file():
@@ -150,7 +150,7 @@ async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search
         elif bare.endswith("/conversation"):
             await r.fulfill(**json_body({"items": [], "older": None, "latest": "0", "name": "Ada"}))
         elif bare == "/objects/counts":
-            await r.fulfill(**json_body({"total": 0, "by_type": {}}))
+            await r.fulfill(**json_body({"total": 50, "by_type": {"Decision": 10, "File": 8, "Seat": 5, "Person": 2, "Message": 12, "Type": 7, "Proposal": 3, "Thread": 3}}))
         elif bare == "/schema":
             await r.fulfill(**json_body({"object_types": [], "link_types": []}))
         elif bare.startswith("/objects") or bare.startswith("/compositions") or bare == "/schema":
@@ -853,3 +853,53 @@ def test_the_menu_keeps_its_place_on_the_map(chromium_available: bool) -> None:
 
     without, with_types = _run(go())
     assert without and without == with_types
+
+
+def test_the_map_says_its_two_totals_in_words_and_plural_kinds_in_our_words(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            await page.evaluate("switchSurface('browse')"); await page.wait_for_timeout(2500)
+            out: dict[str, Any] = {"errors": errors}
+            out["total"] = await page.evaluate("document.querySelector('.taxonomy-total').textContent.replace(/\\s+/g, ' ').trim()")
+            out["pills"] = await page.eval_on_selector_all("#entity-type-pills .tax-title", "els => els.map(e => e.textContent)")
+            out["pill"] = await page.evaluate("[document.getElementById('repo-pill-label').textContent, document.getElementById('repo-pill').title, document.querySelector('#repo-dropdown .dd-action').textContent]")
+            out["status"] = await page.evaluate("(() => { try { return document.getElementById('space-status-line').textContent } catch (e) { return '' } })()")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["total"] == "50 listed \u00b7 82 on the map"
+    assert got["pills"] == ["ALL", "Decisions", "Threads", "Files", "Seats", "People", "Messages"] or got["pills"] == ["All", "Decisions", "Threads", "Files", "Seats", "People", "Messages"]
+    assert got["pill"][0] == "All projects" and got["pill"][2] == "All projects" and "project" in got["pill"][1] and "repo" not in got["pill"][1].lower()
+    assert not got["errors"], got["errors"]
+
+
+def test_the_right_panel_stays_closed_until_something_is_clicked_and_the_hint_shows_once(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            out: dict[str, Any] = {"errors": errors}
+            main = "document.getElementById('main').classList.contains('righthidden')"
+            await page.evaluate("switchSurface('browse')"); await page.wait_for_timeout(1500)
+            out["first"] = await page.evaluate(f"[{main}, !document.getElementById('map-hint').hidden, localStorage.getItem('osiris.maphint')]")
+            await page.evaluate("onSpaceFocus('abc')"); await page.wait_for_timeout(300)
+            out["clicked"] = await page.evaluate(f"[{main}, document.getElementById('map-hint').hidden]")
+            await page.evaluate("toggleRight()")
+            out["closed_again"] = await page.evaluate(main)
+            await page.evaluate("switchSurface('conversations')"); await page.wait_for_timeout(500)
+            await page.evaluate("switchSurface('browse')"); await page.wait_for_timeout(800)
+            out["second_open"] = await page.evaluate("document.getElementById('map-hint').hidden")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["first"] == [True, True, "1"]            # closed, hint on the map, remembered at once
+    assert got["clicked"] == [False, True]              # a click opens the panel and takes the hint away
+    assert got["closed_again"] is True                  # closing it again works
+    assert got["second_open"] is True                   # shown once per browser
+    assert not got["errors"], got["errors"]
