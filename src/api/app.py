@@ -2650,6 +2650,23 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             running = None
         return await asyncio.to_thread(agent_status.read_status, running)
 
+    @app.get("/agents/lineage", response_model=None)
+    async def agents_lineage_route(
+        request: Request, ref: str, limit: int = 20, before: int | None = None,
+        p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The line of holders a seat has had, newest first, one page (orchestrator/
+        generations.py). `ref` is an agent or a seat; `before` is a generation number."""
+        from src.orchestrator import generations
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        got = await generations.lineage(p, ref, limit=limit, before=before)
+        if got is None:
+            return JSONResponse({"error": "That is not an agent or a seat that held one."},
+                                status_code=404)
+        return got
+
     @app.post("/home/resume", response_model=None)
     async def home_resume_route(
         request: Request, body: HomeResumeBody, p: asyncpg.Pool = Depends(get_pool),
