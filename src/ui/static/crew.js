@@ -11,7 +11,7 @@ const CREW_TICK_MS = 8000, CREW_WORK_MS = 60000, CREW_SHELL_MS = 3000;
 // a project's, or with `who` one agent's own.
 // said: what an act answered, by key. acting: the stop, restart or remove being
 // asked about, or what it answered. undo: the last act, and the thread it can be taken back for.
-const CREW = { live: null, counts: {}, countedAt: 0, work: null, who: false, shell: null, said: {}, busy: {}, drafts: {}, undo: null, acting: null };
+const CREW = { mw: {}, live: null, counts: {}, countedAt: 0, work: null, who: false, shell: null, said: {}, busy: {}, drafts: {}, undo: null, acting: null };
 
 // ── Words ───────────────────────────────────────────────────────────────────
 function crewModel(id) {
@@ -127,13 +127,30 @@ function crewTreeHtml(sessions, seats, ui, at) {
 
 // ── A project's open work ───────────────────────────────────────────────────
 const CREW_PILES = ['yours', 'working', 'waiting', 'finished', 'old'];
-function crewItemHtml(it, ui, now) {
+function crewItemHtml(it, ui, now, all) {
   var id = homeText(it.id), busy = ui.busy[it.id], can = it.can || [], off = busy ? ' disabled' : '', said = ui.said[it.id];
   var act = function(what, words, tip) { return can.indexOf(what) < 0 ? '' : '<button type="button" class="home-act" data-crew="act" data-act="' + what + '" data-id="' + id + '" title="' + tip + '"' + off + '>' + words + '</button>'; };
   return '<li class="crew-item"><div class="crew-title">' + homeText(it.title) + '</div><div class="talk-when">' + (ui.who ? homeText(it.project) + ' · ' : '') + homeText(it.why || '') + (it.touched ? ' Last touched ' + homeAgo(it.touched, now) + ' ago.' : '') + '</div>' +
     (can.indexOf('answer') >= 0 ? '<details class="crew-answer" data-key="w:' + id + '"><summary>Answer</summary><form class="crew-form" data-id="' + id + '"><label for="crew-a-' + id + '">Your answer</label><textarea id="crew-a-' + id + '" class="home-text" rows="2" data-crew-draft="' + id + '"' + (busy ? ' readonly' : '') + '>' + homeText(ui.drafts[it.id] || '') + '</textarea><div class="home-formrow"><button type="submit" class="home-act"' + off + '>Send answer</button></div></form></details>' : '') +
     '<div class="home-formrow">' + act('close', 'Close', 'Mark this as done') + act('keep', 'Keep open', 'It still matters: count it as touched today') + '</div>' +
+    crewMergeHtml(it, ui, all) +
     (said ? '<div class="home-result bad" role="alert">' + homeText(said) + '</div>' : '') + '</li>';
+}
+// Two copies of one thing: pick the other one and read the plan before anything happens.
+function crewMergeHtml(it, ui, all) {
+  // the twelve most alike by their words: duplicates are the ones that read alike, and a list of
+  // every item would make a project with hundreds of them heavy to draw
+  var words = function(t) { return String(t).toLowerCase().match(/[a-z0-9]{4,}/g) || []; }, mine = new Set(words(it.title));
+  var others = (all || []).filter(function(o) { return o.id !== it.id && o.pile !== 'decide'; })
+    .map(function(o) { return { o: o, n: words(o.title).filter(function(w) { return mine.has(w); }).length }; })
+    .sort(function(a, b) { return b.n - a.n; }).slice(0, 12).map(function(x) { return x.o; });
+  if (!others.length || (it.can || []).indexOf('close') < 0) return '';
+  var id = homeText(it.id), chosen = (CREW.mw || {})[it.id];
+  return '<details class="crew-merge" data-key="m:' + id + '"><summary>Merge with another</summary><div class="home-formrow"><label for="crew-mw-' + id + '">With</label>' +
+    '<select id="crew-mw-' + id + '" data-crew-mw="' + id + '">' + others.map(function(o) {
+      var t = homeText(String(o.title).length > 80 ? String(o.title).slice(0, 79) + '…' : o.title);
+      return '<option value="' + homeText(o.id) + '"' + (o.id === chosen ? ' selected' : '') + '>' + t + '</option>';
+    }).join('') + '</select><button type="button" class="home-act" data-crew="mergeplan" data-id="' + id + '">See the plan…</button></div></details>';
 }
 function crewWorkHtml(work, ui, now) {
   if (!work) return '<p class="home-quiet">Loading…</p>';
@@ -143,9 +160,9 @@ function crewWorkHtml(work, ui, now) {
     var p = work.piles.find(function(x) { return x.key === k; }), rows = work.items.filter(function(i) { return i.pile === k; });
     if (!p || !p.count) return '';
     return '<details class="crew-pile" data-key="pile:' + k + '"' + (k === 'yours' ? ' data-open' : '') + '><summary>' + homeText(p.name) + ' <span class="talk-when">' + p.count + '</span></summary><ul class="crew-items">' +
-      rows.map(function(i) { return crewItemHtml(i, ui, now); }).join('') + '</ul>' + (rows.length < p.count ? '<p class="home-quiet">' + (p.count - rows.length) + ' more are on the Work page.</p>' : '') + '</details>';
+      rows.map(function(i) { return crewItemHtml(i, ui, now, work.items); }).join('') + '</ul>' + (rows.length < p.count ? '<p class="home-quiet">' + (p.count - rows.length) + ' more are on the Work page.</p>' : '') + '</details>';
   }).join('');
-  return undo + (piles || '<p class="home-quiet">Nothing is open here.</p>');
+  return '<div id="crew-merge">' + (typeof mergeHtmlFor === 'function' ? mergeHtmlFor('crew-merge') : '') + '</div>' + undo + (piles || '<p class="home-quiet">Nothing is open here.</p>');
 }
 function crewShellHtml(sh) {
   if (!sh) return '<p class="home-quiet">Loading…</p>';
@@ -228,10 +245,15 @@ function crewClick(e) {
   else if (what === 'distrust') { delete CREW.said['start:' + id]; talkPaintFrame(); }
   else if (what === 'act') crewAct(id, b.dataset.act);
   else if (what === 'undo' && CREW.undo) crewAct(CREW.undo.id, 'reopen');
+  else if (what === 'mergeplan') {
+    var pick = (CREW.mw || {})[id] || (document.getElementById('crew-mw-' + id) || {}).value;
+    if (pick) mergeOpen('crew-merge', id, pick, { after: function() { CREW.countedAt = 0; crewTick(); crewWork(TALK.project); } });
+  }
   else if (what === 'again') { CREW.work = null; talkPaint(); crewWork(TALK.project); }
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('click', crewClick);
+  document.addEventListener('change', function(e) { var id = e.target.dataset && e.target.dataset.crewMw; if (id) (CREW.mw = CREW.mw || {})[id] = e.target.value; });
   setInterval(function() { if (!document.hidden && talkOpenNow()) crewTick(); }, CREW_TICK_MS);
   document.addEventListener('submit', function(e) {
     if (!e.target.matches('.crew-form')) return;

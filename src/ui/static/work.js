@@ -132,14 +132,14 @@ function workDecideRows(proposals, merges) {
     // the server says it plainly; older answers fall back to the first signals
     var signals = c.plain || (c.reasons && c.reasons.signals && c.reasons.signals.length ? c.reasons.signals.slice(0, 2).join('. ') : '');
     return { id: 'm:' + c.id, kind: 'duplicate', title: workWho(c.a_label) + ' and ' + workWho(c.b_label), ask: 'Are these two the same ' + type + '?',
-      why: signals, line: workMergeLine(c), can: ['notsame'] };
+      why: signals, line: workMergeLine(c), can: ['notsame'], a: c.a_id, b: c.b_id, cid: c.id };
   }));
 }
 function workDecideRowHtml(it, st) {
   var on = st.picked.has(it.id), key = homeText(it.id);
   var buttons = it.kind === 'proposal'
     ? '<button type="button" class="home-act" data-row="yes" data-id="' + key + '">Yes</button> <button type="button" class="home-act" data-row="no" data-id="' + key + '">No</button>'
-    : '<button type="button" class="home-act" data-row="notsame" data-id="' + key + '">Not the same</button> <button type="button" class="home-act" data-copy="' + homeText(it.line) + '" title="Merging is a step you run yourself in a terminal. This copies the command.">Copy merge command</button>';
+    : '<button type="button" class="home-act" data-row="notsame" data-id="' + key + '">Not the same</button> <button type="button" class="home-act" data-mergecand="' + key + '" title="See what merging them would do before anything happens">Merge them…</button>';
   return '<li class="work-item' + (on ? ' picked' : '') + '" data-id="' + key + '">' +
     '<input type="checkbox" class="work-tick" data-tick="' + key + '"' + (on ? ' checked' : '') + ' aria-label="Select: ' + homeText(it.ask) + '">' +
     '<div class="work-main"><div class="work-ask">' + homeText(it.ask) + '</div><div class="work-title-plain">' + homeText(it.title) + '</div>' +
@@ -174,7 +174,8 @@ function workBarHtml(st, now) {
     '<span class="work-sel" aria-live="polite">' + (n ? workCount(n, 'item') + ' selected' : 'Nothing selected') + '</span>' +
     (n ? '<span class="work-acts">' + acts.map(function(a) {
       return '<button type="button" class="home-act" data-act="' + a[0] + '" title="' + homeText(a[2]) + '">' + a[1] + '</button>';
-    }).join('') + (acts.length ? '' : '<span class="work-quiet">Nothing can be done to all of these at once.</span>') + '</span>' : '');
+    }).join('') + (st.pile !== 'decide' && n === 2 ? '<button type="button" class="home-act" data-mergepair title="See what merging these two would do before anything happens">Merge these two…</button>' : '') +
+    (acts.length || n === 2 ? '' : '<span class="work-quiet">Nothing can be done to all of these at once.</span>') + '</span>' : '');
 }
 function workSaidHtml(st) {
   var c = st.confirm, s = st.said, out = '';
@@ -215,6 +216,7 @@ function workHtml(st, now) {
     '<p class="work-help home-quiet">' + homeText(WORK_PILE_HELP[st.pile] || '') + '</p>' +
     '<div id="work-bar" class="work-bar">' + workBarHtml(st, now) + '</div>' +
     '<div id="work-said">' + workSaidHtml(st) + '</div>' +
+    '<div id="work-merge">' + (typeof mergeHtmlFor === 'function' ? mergeHtmlFor('work-merge') : '') + '</div>' +
     '<div id="work-body">' + workListHtml(st, now) + '</div></div>';
 }
 
@@ -419,6 +421,13 @@ function workOpen(id) {
   if (typeof inspect === 'function') inspect(id);
 }
 function workClick(e) {
+  var pair = e.target.closest && e.target.closest('.work [data-mergepair], .work [data-mergecand]');
+  if (pair) {
+    var after = function() { WORK.picked.clear(); workLoad(false); workDecideCount().then(function() { workRefreshPiles(); }); };
+    if (pair.hasAttribute('data-mergepair')) { var two = Array.from(WORK.picked); if (two.length === 2) mergeOpen('work-merge', two[0], two[1], { after: after }); }
+    else { var row = WORK.items.find(function(i) { return i.id === pair.dataset.mergecand; }); if (row) mergeOpen('work-merge', row.a, row.b, { candidate: row.cid, after: after }); }
+    return;
+  }
   var rowAct = e.target.closest && e.target.closest('.work [data-row]');
   if (rowAct) { WORK.picked = new Set([rowAct.dataset.id]); workAsk(rowAct.dataset.row); return; }
   var copy = e.target.closest && e.target.closest('.work [data-copy]');
