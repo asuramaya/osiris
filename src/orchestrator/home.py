@@ -96,30 +96,65 @@ _STEPS = (
     (r"ssh|scp|rsync", "Talking to another machine"),
 )
 _WRAPPERS = {"sudo", "time", "nohup", "env", "command", "exec", "nice", "uv", "xargs", "timeout"}
+_SECRETISH = re.compile(r"[=?@:]|^\$|^['\"]")
 _FILEISH = re.compile(r"[/\\]|\.[A-Za-z0-9]{1,6}(?:\W|$)")
 
 
+_LOOP_OPENERS = {"for", "case", "function", "select"}     # a whole segment that names nothing
+_LOOP_WORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "(", ")"}
+_LOOP_ENDS = {"done", "fi", "esac"}
+_NOTHING = {"true", "false", ":", "[", "[[", "test"}      # a loop's condition, not a program
+
+
 def _step_of(command: str) -> str:
-    """What a shell command is for, in a few words, never the command itself."""
+    """What a shell command is for, in a few words, never the command itself. A shell loop, a cd, a
+    sleep, a variable or a comment at the start says nothing: the first real program names it. A
+    lone sleep is 'Waiting a moment'; nothing sensible left is 'Running a script'."""
+    waited = False
+    seen = False
     for part in re.split(r"&&|\|\||;|\n", command):
         words = part.strip().split()
-        while words and (words[0] in ("cd", "export", "set") or "=" in words[0]
-                         or words[0] in _WRAPPERS or re.fullmatch(r"-\S*|\d+[smhd]?", words[0])):
+        while words and (words[0] in _LOOP_WORDS or words[0] in ("cd", "export", "set")
+                         or "=" in words[0] or words[0] in _WRAPPERS
+                         or re.fullmatch(r"-\S*|\d+[smhd]?", words[0])):
             if words[0] == "cd":
                 words = words[2:]
             elif words[0] == "uv" and words[1:2] == ["run"]:
                 words = words[2:]
             else:
                 words = words[1:]
-        if not words:
+        if not words or words[0].startswith("#") or words[0] in _LOOP_OPENERS \
+                or words[0] in _LOOP_ENDS or words[0] in _NOTHING:
             continue
+        seen = True
         head = " ".join(words[:2]) if len(words) > 1 else words[0]
         base = words[0].rsplit("/", 1)[-1]
+        if base in ("sleep", "wait"):
+            waited = True
+            continue
         for pattern, label in _STEPS:
             if re.fullmatch(pattern, base) or re.fullmatch(pattern, head):
                 return label
-        break
-    return "Running a command"
+        return _first_words(words) or "Running a script"
+    if waited:
+        return "Waiting a moment"
+    return "Running a script" if seen or command.strip() else "Running a command"
+
+
+def _first_words(words: list[str]) -> str:
+    """A command nothing above names: its first words, as a person reads them. Up to the first flag,
+    nothing with =, ?, @ or : in it (it may be a key), and a path is only its last name."""
+    out: list[str] = []
+    for w in words:
+        if w.startswith("-"):
+            break           # what follows a flag is its value, never the words of the command
+        if _SECRETISH.search(w):
+            continue
+        out.append(w.rsplit("/", 1)[-1] or w)
+        if len(out) == 3:
+            break
+    text = " ".join(out)
+    return text if len(text) <= 40 else text[:39].rstrip() + "…"
 
 
 def plain_status(detail: str) -> str:
@@ -337,18 +372,47 @@ async def seatless(
     return out
 
 
+def look_since(since: datetime | None, now: datetime) -> datetime:
+    """The start of what 'happened' covers: the reader's own, at most LOOK_BACK ago."""
+    return max(since or now - timedelta(days=1), now - LOOK_BACK)
+
+
 async def read_home(
     pool: asyncpg.Pool, *, since: datetime | None = None, now: datetime | None = None,
     list_sessions: ListSessions | None = None,
     failures: Callable[[], Awaitable[list[dict[str, str]]]] = failed_units,
     jobs_root: Path = JOBS,
 ) -> dict[str, Any]:
+    now = now or datetime.now(UTC)
+    since = look_since(since, now)
+    core, done = await asyncio.gather(
+        read_home_core(pool, now=now, list_sessions=list_sessions, failures=failures,
+                       jobs_root=jobs_root),
+        happened(pool, since))
+    return join_home(core, since, done)
+
+
+def join_home(core: dict[str, Any], since: datetime, done: Any) -> dict[str, Any]:
+    """Home's answer: the part that does not depend on the reader (read_home_core) and the part
+    that does (what happened since `since`), in the order the page has always had them."""
+    return {"sessions": core["sessions"], "unsure": core["unsure"], "needs_you": core["needs_you"],
+            "older_requests": core["older_requests"], "owed": core["owed"],
+            "since": since.isoformat(), "happened": done, "now": core["now"]}
+
+
+async def read_home_core(
+    pool: asyncpg.Pool, *, now: datetime | None = None,
+    list_sessions: ListSessions | None = None,
+    failures: Callable[[], Awaitable[list[dict[str, str]]]] = failed_units,
+    jobs_root: Path = JOBS,
+) -> dict[str, Any]:
+    """The same for every reader: the sessions, what needs the operator, what is owed. Kept ready
+    once for all of them (see the /home route), where `happened` is read per reader."""
     from src.orchestrator.agents import _generation
     from src.orchestrator.mailbox import read_desk
     from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
 
     now = now or datetime.now(UTC)
-    since = max(since or now - timedelta(days=1), now - LOOK_BACK)
 
     async def listing() -> list[dict[str, Any]] | None:
         try:
@@ -357,9 +421,9 @@ async def read_home(
             return None
 
     agents_read = asyncio.ensure_future(_agent_objects(pool))
-    listed, jobs, (projects, lines), desk, failed, done = await asyncio.gather(
+    listed, jobs, (projects, lines), desk, failed = await asyncio.gather(
         listing(), asyncio.to_thread(read_jobs, jobs_root), _mounted_jobs(pool),
-        read_desk(pool), failures(), happened(pool, since))
+        read_desk(pool), failures())
     agents = await agents_read
     rows = sessions(listed, jobs, projects, now, agents)
     items, older = needs_you(rows, desk, failed, now)
@@ -372,8 +436,7 @@ async def read_home(
             item["command"] = f"claude attach {job}"
             item["session"] = job
     return {"sessions": rows, "unsure": listed is None, "needs_you": items,
-            "older_requests": older, "owed": desk.get("owed"),
-            "since": since.isoformat(), "happened": done, "now": now.isoformat()}
+            "older_requests": older, "owed": desk.get("owed"), "now": now.isoformat()}
 
 
 def record_visit(surface: str, path: Path = VISITS, now: datetime | None = None) -> None:
