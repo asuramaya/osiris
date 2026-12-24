@@ -87,6 +87,7 @@ async function switchSurface(surface) {
     showBoard(); // the space canvas (#cy) + browse's own table drawer, never the shared #result panel
     if (window.OsirisSpace) window.OsirisSpace.resume(); // render-on-demand: don't render an invisible canvas
     else if (window.osirisMapStart) window.osirisMapStart(); // its first opening builds it
+    await ensureMapData();
     if (!SET.length) await loadObjectSet();
     // the reader may have gone to another page while the list loaded: that page keeps the screen
     if (ACTIVE_SURFACE !== 'browse') return;
@@ -1739,6 +1740,7 @@ function handleOmniSearchInput(val) { const clear = $('search-clear-btn'); if (c
 function clearOmniSearch(e) { if (e) e.stopPropagation(); $('search').value = ''; handleOmniSearchInput(''); }
 let OMNI_SEARCH_TOKEN = 0, OMNI_SEARCH_TIMER = null, OMNI_PENDING = false;
 function runOmniSearch(q) {
+  ensureCompositions(); // the saved compositions are read the first time the search is used
   const dd = $('omni-dropdown'); if (!dd) return;
   if (!q || q.trim().length < 1) { dd.style.display = 'none'; return; }
   dd.style.display = 'flex';
@@ -1867,9 +1869,17 @@ function openPeek(title, bodyHtml) {
 // Boot no longer fetches /console for a room_id to restore (switchRoom, its own
 // loadCompositions() call included, is gone). loadCompositions() runs directly here
 // instead, unscoped.
-Osiris.loadSchema().then(async function() {
-  await Promise.all([loadProjects(), loadObjectSet(), loadCompositions()]);
-  if (!ACTIVE_SURFACE) switchSurface(firstSurface()); // Agents is already up, see home.js
-  loadPanes(); wireGrips(); watchConsole();
-  homeStart();
-});
+// The first screen first. The agents page asks for what it shows at once (the list, the conversation,
+// the details); nothing waits for the map's data. Everything only the map and the search need (the
+// object set, the counts, the edge counts, the compositions, the project list) is read when the map is
+// first shown or the search first used: ensureMapData / ensureCompositions. Measured in the operator's
+// Chrome right after a deploy, these were nine reads of 4 to 8 s each, started before /home.
+var MAP_DATA = null, COMP_DATA = null;
+function ensureCompositions() { return COMP_DATA || (COMP_DATA = loadCompositions()); }
+function ensureMapData() {
+  return MAP_DATA || (MAP_DATA = Promise.all([Osiris.loadSchema(), loadProjects(), loadObjectSet(), ensureCompositions()]));
+}
+if (!ACTIVE_SURFACE) switchSurface(firstSurface()); // Agents is already up, see home.js
+loadPanes(); wireGrips(); watchConsole();
+homeStart();
+Osiris.loadSchema().catch(function() { /* asked again when the map opens */ }); // the type words, in the background

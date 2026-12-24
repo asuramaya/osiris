@@ -3191,3 +3191,19 @@ button.dg-name:hover { color: var(--text-strong); }
 .model-confirm p { margin: 0 0 6px; }
 .model-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .home-act[aria-pressed="true"] { border-color: var(--border-focus); background: var(--chip); }
+
+/* Global's own line: the name, the three quiet buttons (24 px, no border), then its number */
+.crew-ghead { display: flex; align-items: center; gap: 2px; }
+.crew-ghead .crew-name { flex: 0 1 auto; width: auto; margin-top: 0; }
+.crew-tools { display: inline-flex; align-items: center; gap: 0; }
+.crew-tools .crew-pop > summary { width: 24px; height: 24px; border: 0; background: none; color: var(--muted); }
+.crew-tools .crew-pop > summary:hover, .crew-tools .crew-pop[open] > summary { background: var(--panel2); color: var(--text); }
+.crew-tools .crew-popbody { top: 26px; right: auto; left: 0; }
+.crew-gcount { margin-left: auto; border: 0; cursor: pointer; }
+.talk.crew.strip:not(.wide) .crew-tools { display: none; }
+
+/* before the first answer about the agents: quiet bars, no words that could be wrong */
+.crew-skel { display: grid; gap: 10px; padding: 14px 8px; }
+.crew-skel span { display: block; height: 14px; border-radius: 6px; background: var(--panel2); }
+.crew-skel span:nth-child(odd) { width: 70%; }
+.crew-skel span:nth-child(even) { width: 85%; margin-left: 14px; }
