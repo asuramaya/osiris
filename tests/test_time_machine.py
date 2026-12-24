@@ -539,3 +539,69 @@ def test_a_runner_that_clears_up_after_itself_never_stops_itself(tmp_path: Path)
     tm._runner_pid_path(p).write_text(str(_os.getpid()))        # this very process
     assert tm.stop_runner(p) is False
     assert not tm._runner_pid_path(p).exists()                   # and the file is cleared
+
+
+class KilledDocker(FakeDocker):
+    """pg_restore ends with no output: the first `kills` times, then it works."""
+
+    def __init__(self, kills: int, state: str = "true|exited|137|", **kw: Any) -> None:
+        super().__init__(**kw)
+        self.kills, self.state = kills, state
+
+    def __call__(self, cmd: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        if cmd[:2] == ["docker", "exec"] and "pg_restore" in cmd and self.kills > 0:
+            self.kills -= 1
+            self.calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 137, "", "")
+        if cmd[:2] == ["docker", "inspect"] and "OOMKilled" in " ".join(cmd):
+            self.calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, self.state + "\n", "")
+        return super().__call__(cmd, timeout)
+
+
+def _restore_jobs_used(d: FakeDocker) -> list[str]:
+    return [c[c.index("-j") + 1] for c in d.calls if "pg_restore" in c]
+
+
+def test_a_restore_that_dies_silently_is_retried_once_with_one_worker(
+        dump: tm.Moment, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tm, "_restore_jobs", lambda *a, **k: 4)
+    d = KilledDocker(kills=1)
+    rec = go(dump, d, tmp_path)
+    assert rec.state == "ready"
+    assert _restore_jobs_used(d) == ["4", "1"]
+    removed = [c for c in d.calls if c[:3] == ["docker", "rm", "-f"]]
+    assert removed and any(c[:3] == ["docker", "volume", "rm"] for c in d.calls)
+
+
+def test_when_it_dies_again_the_reason_is_in_words_never_empty(
+        dump: tm.Moment, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tm, "_restore_jobs", lambda *a, **k: 2)
+    with pytest.raises(tm.TimeMachineError) as why:
+        go(dump, KilledDocker(kills=9), tmp_path)
+    assert "memory limit" in str(why.value) and not str(why.value).endswith("failed: ")
+    for state, words in (("false|exited|137|", "stopped from outside"),
+                         ("false|running|0|", "something outside ended it")):
+        with pytest.raises(tm.TimeMachineError) as other:
+            go(dump, KilledDocker(kills=9, state=state), tmp_path)
+        assert words in str(other.value), str(other.value)
+
+
+def test_a_silent_exit_that_is_not_a_kill_still_says_its_code(
+        dump: tm.Moment, tmp_path: Path) -> None:
+    class Quiet(FakeDocker):
+        def __call__(self, cmd: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+            if cmd[:2] == ["docker", "exec"] and "pg_restore" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, "", "")
+            if cmd[:2] == ["docker", "inspect"] and "OOMKilled" in " ".join(cmd):
+                return subprocess.CompletedProcess(cmd, 0, "false|running|0|\n", "")
+            return super().__call__(cmd, timeout)
+
+    with pytest.raises(tm.TimeMachineError, match="exit code 1 and printed nothing"):
+        go(dump, Quiet(), tmp_path)
+
+
+def test_a_busy_machine_gets_fewer_restore_workers() -> None:
+    assert tm._restore_jobs(load=0.2, cpus=8) == 4
+    assert tm._restore_jobs(load=6.0, cpus=8) == 2
+    assert tm._restore_jobs(load=50.0, cpus=20) == 1
