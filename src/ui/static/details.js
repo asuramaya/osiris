@@ -165,6 +165,8 @@ function detHtml(st, ctx, now) {
   var cur = rows.find(function(r) { return r.key === st.sel; });
   var empty = st.error ? '<p class="home-result bad" role="alert">' + homeText(st.error) + ' <button type="button" class="home-act" data-det-retry>Try again</button></p>' :
     !st.loaded ? '<p class="home-quiet" role="status">Loading…</p>' : !shown.length ? '<p class="home-quiet">' + (st.q ? 'Nothing here has those words.' : st.filter === 'needs' ? 'Nothing needs you here.' : 'Nothing here.') + '</p>' : '';
+  // Mail is drawn by mail.js (OsirisMail.draw, in detPaint) where the list would be.
+  if (st.filter === 'mail') return '<div class="det">' + detFiltersHtml(st, counts) + '<div id="det-mail" class="det-mailhost"></div></div>';
   return '<div class="det">' + detFiltersHtml(st, counts) + detBarHtml(st) + detTickBarHtml(st) +
     '<ul class="det-list" role="listbox" aria-label="List" tabindex="0">' + shown.map(function(r) { return detRowHtml(r, st, now); }).join('') + '</ul>' + empty +
     detPageHtml(total, Object.assign({}, st, { page: page })) + '<div class="det-lower" aria-live="off">' + detLowerHtml(cur, st) + '</div></div>';
@@ -247,6 +249,7 @@ async function detBulk(act) {
 function detHost() { return typeof document !== 'undefined' ? document.getElementById('det-host') : null; }
 function detPaint(force) {
   var host = detHost(); if (!host || !DET.scope) return;
+  if (DET.filter === 'mail' && typeof OsirisMail !== 'undefined' && OsirisMail.keep(DET, force)) return; // mail.js keeps its own drawing
   var was = document.activeElement, typing = was && host.contains(was) && (was.tagName === 'TEXTAREA' || was.tagName === 'INPUT') && was.type !== 'checkbox';
   if (typing && !force && !DET.busy) return; // a half-written answer is never repainted away
   var at = typing ? { id: was.id || null, sel: was.dataset.detFind != null ? 'find' : was.dataset.detGiveto != null ? 'give' : 'answer', from: was.selectionStart } : null;
@@ -254,6 +257,7 @@ function detPaint(force) {
   var listTop = host.querySelector('.det-list') ? host.querySelector('.det-list').scrollTop : 0;
   var size = detPageSize(host); if (size && size !== DET.size) { DET.size = size; }
   host.innerHTML = detHtml(DET, detCtx(), Date.now());
+  if (DET.filter === 'mail' && typeof OsirisMail !== 'undefined') OsirisMail.draw(host, DET);
   var list = host.querySelector('.det-list'); if (list) list.scrollTop = listTop;
   if (at) {
     var back = at.sel === 'find' ? host.querySelector('[data-det-find]') : at.sel === 'give' ? host.querySelector('[data-det-giveto]') : host.querySelector('#det-answer');
@@ -273,6 +277,7 @@ function detPageSize(host) {
 // an agent on what needs you if there is any, else its work.
 function detScope(kind, id, name) {
   DET.scope = { kind: kind, id: id, name: name || id };
+  if (typeof OsirisMail !== 'undefined') OsirisMail.unmount(); // another scope is another mailbox
   Object.assign(DET, { pile: '', q: '', page: 0, sel: null, ticked: new Set(), said: null, answering: null, giving: null, error: '', loaded: false, filed: false });
   DET.filter = kind === 'project' ? 'work' : 'needs';
   detPaint(true); detLoad().then(function() {
@@ -284,7 +289,7 @@ function detClick(e) {
   if (!t) return;
   var d = t.dataset;
   if (d.detOpen != null) detOpenRow(d.detOpen);
-  else if (d.detFilter) { DET.filter = d.detFilter; DET.page = 0; DET.sel = null; DET.pile = ''; detPaint(true); if (typeof talkAddressPush === 'function') talkAddressPush(); }
+  else if (d.detFilter) { if (typeof OsirisMail !== 'undefined') OsirisMail.unmount(); DET.filter = d.detFilter; DET.page = 0; DET.sel = null; DET.pile = ''; detPaint(true); if (typeof talkAddressPush === 'function') talkAddressPush(); }
   else if (d.detPile != null && t.hasAttribute('data-det-pile')) { DET.pile = d.detPile; DET.page = 0; DET.sel = null; detPaint(true); }
   else if (t.hasAttribute('data-det-sort')) { var i = DET_SORTS.findIndex(function(s) { return s[0] === DET.sort; }); DET.sort = DET_SORTS[(i + 1) % DET_SORTS.length][0]; DET.page = 0; detPaint(true); }
   else if (d.detPage) { DET.page = Math.max(0, DET.page + Number(d.detPage)); detPaint(true); }

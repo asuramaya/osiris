@@ -2941,3 +2941,21 @@ p.chin-sub { padding-left: 0; }
   .crew-everywhere::before { content: "Global"; }
   .crew-worker { margin-left: 0; }
 }
+
+/* ---- Mail inside Details: one pane at a time, the list or what is read ---- */
+.mailpane { flex: 1; min-height: 0; min-width: 0; display: flex; font-size: 13px; }
+.mailpane .mail-side { flex: 1; min-width: 0; border-right: 0; }
+.mailpane .mail-main { flex: 1; min-width: 0; min-height: 0; display: none; flex-direction: column; }
+.mailpane.reading .mail-side { display: none; }
+.mailpane.reading .mail-main { display: flex; }
+.mailpane .mail-tools { padding: 4px 0 8px; }
+.mailpane .mail-toolrow { display: flex; gap: 8px; align-items: center; }
+.mailpane .mail-toolrow input { flex: 1; min-width: 0; }
+.mailpane .mail-back { display: inline-block; }
+.mailpane .talk-head { padding: 6px 0 8px; }
+.mailpane .talk-head:empty, .mailpane .talk-box[hidden] { display: none; }
+.mailpane .talk-body { padding: 8px 0; }
+.mailpane .talk-box { padding: 8px 0 4px; }
+.mailpane.writing .talk-body { display: none; }
+.mailpane.writing .talk-box { border-top: 0; }
+.mailpane .mail-row { padding: 8px 4px; }
