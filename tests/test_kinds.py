@@ -183,3 +183,25 @@ def test_a_picture_inside_a_transcript_is_listed_small_and_read_back_from_its_ow
     _, res = conversation.parse_line(start, lines[2])
     assert res["t1"]["images"][0]["ref"] == f"{start}.0.1"
     assert conversation.read_image_ref(path, f"{start}.0.1") is not None
+
+
+def test_the_chat_names_a_command_the_way_the_running_rows_do() -> None:
+    from src.orchestrator.conversation import tool_summary
+
+    assert tool_summary("Bash", {"command": "cd /a && uv run pytest tests/x.py -q"})[1] == "Running tests"
+    assert tool_summary("Bash", {"command": "sleep 30"})[1] == "Waiting a moment"
+    assert tool_summary("Bash", {"command": "ls", "description": "List the files"})[1] == "List the files"
+
+
+def test_a_condensed_memory_is_a_line_of_its_own_with_what_it_held_before_and_after() -> None:
+    import json
+
+    from src.orchestrator import kinds
+    from src.orchestrator.conversation import parse_line
+
+    line = json.dumps({"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted", "timestamp": "2026-12-24T05:35:00Z",
+                       "compactMetadata": {"trigger": "manual", "preTokens": 753379, "postTokens": 18664}}).encode()
+    items, _ = parse_line(0, line)
+    assert items[0]["who"] == "condense" and items[0]["condensed"] == {"before": 753379, "after": 18664, "by": "you"}
+    kinds.classify(items)
+    assert items[0]["kind"] == "condensed" and "condensed" in kinds.KINDS
