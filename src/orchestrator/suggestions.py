@@ -68,26 +68,57 @@ async def read_notes(pool: asyncpg.Pool) -> list[dict[str, Any]]:
 
 
 async def read_duplicates(pool: asyncpg.Pool) -> list[dict[str, Any]]:
+    """Each pair with both sides in words a person recognises (see duplicate_words.py), the
+    reason in plain words, its group, and for the check-by-hand ones what there is to check."""
+    import json
+
     from src.api.merge_words import plain_reason
     from src.ontology.resolution import review_tray
+    from src.orchestrator import duplicate_words as dw
 
     def coerce(v: Any) -> Any:
-        import json
         return json.loads(v) if isinstance(v, str) else v
 
+    tray = await review_tray(pool)
+    ids = [x for c in tray for x in (c["a_id"], c["b_id"])]
+    info = {r["id"]: r for r in await pool.fetch(
+        "SELECT id, type, canonical, created_at FROM objects WHERE id = ANY($1::uuid[])", ids)}
+    agent_names = [info[i]["canonical"] for i in ids if i in info and info[i]["type"] == "Agent"]
+    facts = await dw.agents(pool, agent_names)
     out = []
-    for c in await review_tray(pool):
-        a, b = await _label(pool, c["a_id"]), await _label(pool, c["b_id"])
+    for c in tray:
         reasons = coerce(c["reasons"]) or {}
+        sides = []
+        for oid in (c["a_id"], c["b_id"]):
+            o = info.get(oid)
+            if o is None:
+                sides.append(dw.plain_side(str(oid), "record", "", "?", None))
+            elif o["type"] == "Agent":
+                sides.append(dw.agent_side(str(oid), o["canonical"], facts.get(o["canonical"])))
+            else:
+                lab = await _label(pool, oid)
+                sides.append(dw.plain_side(str(oid), kind_words(lab["type"]), lab["label"],
+                                           lab["type"], o["created_at"]))
+        a, b = sides
+        reason = plain_reason(reasons, float(c["score"]))
+        if dw.is_internal(reason):
+            reason = "They look like records of one thing."
+        group = dw.group_of(reasons, float(c["score"]))
+        check = ""
+        if group == "check":
+            dupe = reasons.get("dupe") or ""
+            f = facts.get(dupe) or {}
+            names = await dw.souls_named(pool, reasons.get("signals") or [],
+                                         {str(reasons.get("dupe")), str(reasons.get("into"))})
+            check = dw.check_sentence(f.get("project"), f.get("cwd"), names)
         out.append({
             "source": DUPLICATE, "id": str(c["id"]), "candidate": int(c["id"]),
-            "title": f"{a['label']} and {b['label']}",
-            "plain": plain_reason(reasons, float(c["score"])),
-            "a": {"id": str(c["a_id"]), "label": a["label"], "kind": kind_words(a["type"]),
-                  "type": a["type"]},
-            "b": {"id": str(c["b_id"]), "label": b["label"], "kind": kind_words(b["type"]),
-                  "type": b["type"]},
-            "person": "Person" in (a["type"], b["type"]), "project": None})
+            "title": f"{a['label']} and {b['label']}", "plain": reason,
+            "group": group, "group_words": dw.GROUPS.get(group or ""), "check": check,
+            "differs": dw.differs(a, b), "a": a, "b": b,
+            "person": "Person" in (a.get("type"), b.get("type")), "project": None})
+    out.sort(key=lambda d: (list(dw.GROUPS).index(str(d["group"])) if d["group"] else 99,
+                            d["candidate"]))
     return out
 
 
