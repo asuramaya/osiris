@@ -238,6 +238,75 @@ def _who_typed(text: str, intent: str, obj: dict[str, Any]) -> str:
     return "you"
 
 
+# A picture a transcript carries inside itself (a screenshot an agent was shown, one the operator
+# pasted). The list only says it is there ({ref, mime, bytes}); the bytes are read from the one line
+# that holds them when the picture is asked for (read_image_ref), never held in a page of items.
+IMAGE_TYPES = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"),
+               (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif"))
+IMAGE_MAX = 8 * 1024 * 1024
+_IMAGE_REF = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?$")
+
+
+def _image_mime(head: bytes) -> str | None:
+    for magic, mime in IMAGE_TYPES:
+        if head.startswith(magic):
+            return mime
+    return "image/webp" if head[:4] == b"RIFF" and head[8:12] == b"WEBP" else None
+
+
+def _image_refs(blocks: list[dict[str, Any]], ref: str, nested: bool) -> list[dict[str, Any]]:
+    """The pictures among `blocks` as {ref, mime, bytes}; `ref` is where each can be found again."""
+    import base64
+    import binascii
+
+    out: list[dict[str, Any]] = []
+    for j, block in enumerate(blocks):
+        src = block.get("source")
+        if block.get("type") != "image" or not isinstance(src, dict) or src.get("type") != "base64":
+            continue
+        data = str(src.get("data") or "")
+        size = len(data) * 3 // 4
+        if not data or size > IMAGE_MAX:
+            continue
+        try:
+            mime = _image_mime(base64.b64decode(data[:64] + "=" * (-len(data[:64]) % 4)))
+        except (binascii.Error, ValueError):
+            mime = None
+        if mime:
+            out.append({"ref": f"{ref}.{j}" if nested else ref, "mime": mime, "bytes": size})
+    return out
+
+
+def read_image_ref(path: Path, ref: str) -> tuple[bytes, str] | None:
+    """The bytes and type of one picture inside a transcript, or None. Only a picture block of
+    the line `ref` names; its type is judged by its first bytes, never by what it says it is."""
+    import base64
+    import binascii
+
+    m = _IMAGE_REF.match(ref)
+    if m is None:
+        return None
+    offset, i, j = int(m.group(1)), int(m.group(2)), m.group(3)
+    for _start, raw, _next in lines_forward(path, offset, offset + 1):
+        if raw is None:
+            return None
+        try:
+            obj = json.loads(raw)
+            blocks = _blocks(obj["message"]["content"])
+            block = blocks[i]
+            if j is not None:
+                block = _blocks(block.get("content"))[int(j)]
+            src = block["source"]
+            if block.get("type") != "image" or src.get("type") != "base64":
+                return None
+            data = base64.b64decode(str(src["data"]), validate=False)
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, binascii.Error):
+            return None
+        mime = _image_mime(data[:16])
+        return (data, mime) if mime and len(data) <= IMAGE_MAX else None
+    return None
+
+
 def _result_text(content: Any) -> str:
     if isinstance(content, str):
         return content
@@ -327,10 +396,18 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
                                        "command": str((block.get("input") or {}).get("command")
                                                       or "") if raw_name == "Bash" else ""}})
         else:
-            if btype == "tool_result":
+            if btype == "image":
+                found = _image_refs([block], f"{offset}.{i}", False)
+                if found:
+                    who = _who_typed("", intent, obj)
+                    items.append({"id": f"{offset}.{i}", "at": at, "who": who,
+                                  "text": "", "tool": None, "images": found})
+            elif btype == "tool_result":
+                shown = _image_refs(_blocks(block.get("content")), f"{offset}.{i}", True)
                 results[str(block.get("tool_use_id") or "")] = {
                     "ok": not block.get("is_error"),
-                    "text": _result_text(block.get("content"))}
+                    "text": _result_text(block.get("content")),
+                    **({"images": shown} if shown else {})}
             elif btype == "text" and str(block.get("text") or "").strip():
                 text = str(block["text"])
                 peer = PEER_MARK.match(text)
@@ -352,6 +429,8 @@ def _fold(item: dict[str, Any], result: dict[str, Any]) -> None:
     tool["ok"] = result["ok"]
     text = result["text"]
     tool["detail"] = _cut(f"{tool['detail']}\n\n{text}" if text else tool["detail"])
+    if result.get("images"):
+        tool["images"] = result["images"]
     ran = run_outcome(tool.get("command") or "", result["ok"], text)
     if ran is not None:
         tool["test"] = ran

@@ -19,9 +19,17 @@ let TRUE_COUNTS = null; // uncapped per-type census from /objects/counts, null u
 let OBJECTS_LIMIT = 1500, OBJECTS_HAS_MORE = false, OBJECTS_LOADING_MORE = false;
 
 // A short message is said in the status bar (chin.js) for a few seconds.
-function setStatus(s) {
-  // a short message: said above the status bar for a few seconds (chin.js)
-  if (typeof chinSay === 'function') chinSay(s || '');
+function setStatus(s, ms) {
+  // a short message: said above the status bar for a few seconds (chin.js); `ms` shortens it
+  if (typeof chinSay === 'function') chinSay(s || '', ms);
+}
+// The count of entities in the table is said only when it changes, and only for 3 s: it must
+// never sit over the TABLE line at the lower left, nor come back on every redraw.
+var ENTITY_STATUS_LAST = null;
+function entityStatus(text) {
+  if (text === ENTITY_STATUS_LAST) return;
+  ENTITY_STATUS_LAST = text;
+  setStatus(text, 3000);
 }
 function showBoard() { $("stage").classList.remove("panel"); }
 // Every surface that is not the graph shares one panel. A slow answer checks this turn before
@@ -116,6 +124,7 @@ async function openOverlay(key) {
   if (fresh) OVERLAY.opener = document.activeElement;
   OVERLAY.key = key;
   $('overlay').hidden = false; $('overlay-title').textContent = surfaceLabel(key); host.scrollTop = 0;
+  $('page-title').textContent = surfaceLabel(key); // the top bar says what is open
   document.querySelectorAll('.lens-item').forEach(function(el) { el.classList.toggle('sel', el.dataset.surface === key); }); // the menu says where you are
   if (fresh || !host.firstChild) noteVisit(key);
   $('overlay-close').focus({ preventScroll: true });
@@ -543,7 +552,7 @@ function renderEntityExplorerStage() {
   }
   // while focused, the count is the focus itself, not however many of its rows have loaded
   var focusCount = space && space.pathFocusId ? space.pathReachable.size : null;
-  setStatus(focusCount !== null ? focusCount.toLocaleString() + ' in focus' : filtered.length + ' of ' + SET.length + ' entities');
+  entityStatus(focusCount !== null ? focusCount.toLocaleString() + ' in focus' : filtered.length + ' of ' + SET.length + ' entities');
   const countEl = $('browse-drawer-count'); if (countEl) countEl.textContent = (focusCount !== null ? focusCount : filtered.length).toLocaleString();
   renderTableProjection($('browse-table'), filtered);
 }
@@ -1879,7 +1888,10 @@ function ensureCompositions() { return COMP_DATA || (COMP_DATA = loadComposition
 function ensureMapData() {
   return MAP_DATA || (MAP_DATA = Promise.all([Osiris.loadSchema(), loadProjects(), loadObjectSet(), ensureCompositions()]));
 }
-if (!ACTIVE_SURFACE) switchSurface(firstSurface()); // Agents is already up, see home.js
-loadPanes(); wireGrips(); watchConsole();
-homeStart();
-Osiris.loadSchema().catch(function() { /* asked again when the map opens */ }); // the type words, in the background
+// Called by index.html after the last page script: the agents page lives in files read after this one.
+function osirisBoot() {
+  if (!ACTIVE_SURFACE) switchSurface(firstSurface()); // Agents is already up, see home.js
+  loadPanes(); wireGrips(); watchConsole();
+  homeStart();
+  Osiris.loadSchema().catch(function() { /* asked again when the map opens */ }); // the type words, in the background
+}
