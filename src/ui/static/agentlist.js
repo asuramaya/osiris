@@ -12,7 +12,9 @@ var LIST_SORTS = [['activity', 'Activity'], ['name', 'Name'], ['context', 'Conte
 var LIST = { hold: false, memo: {}, view: { states: [], roles: [], sort: 'activity', pins: { projects: [], agents: [] }, folded: [], width: 0 }, q: '', loaded: false, menu: null, wide: false, drag: null, say: '' };
 
 function listRoleOf(roles, id) { var r = roles && roles[id]; return r && r.role ? r.role : 'alone'; }
-function listStateOf(s) { return s.state === 'finished' ? 'stopped' : s.state; }
+// A finished agent whose session still runs stands in the list as idle (dimmed); a closed one is stopped.
+function listStateOf(s) { return s.state === 'finished' ? (s.open ? 'idle' : 'stopped') : s.state; }
+function listGone(s) { return (s.state === 'finished' || s.state === 'stopped') && !s.open; }
 function listMatches(s, view, q, roles) {
   var st = listStateOf(s);
   if (view.states.length && view.states.indexOf(st) < 0) return false;
@@ -23,7 +25,7 @@ function listMatches(s, view, q, roles) {
 // Which sessions the list shows: finished ones only when the Stopped filter asks for them.
 function listFilter(sessions, view, q, roles) {
   return sessions.filter(function(s) {
-    var gone = s.state === 'finished' || s.state === 'stopped';
+    var gone = listGone(s);
     if (gone && view.states.indexOf('stopped') < 0) return false;
     return listMatches(s, view, q, roles);
   });
@@ -223,4 +225,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('mouseout', function(e) { if (e.target.closest && e.target.closest('#talk-list')) settle(); });
   document.addEventListener('focusout', function(e) { if (e.target.closest && e.target.closest('#talk-list')) settle(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { listWidth, listInitials, listPlace, listStable, listFilter, listAgentOrder, listProjectOrder, listMove, listTogglePin, listBarHtml, listMatches, LIST };
+if (typeof module !== 'undefined' && module.exports) module.exports = { listGone, listWidth, listInitials, listPlace, listStable, listFilter, listAgentOrder, listProjectOrder, listMove, listTogglePin, listBarHtml, listMatches, LIST };

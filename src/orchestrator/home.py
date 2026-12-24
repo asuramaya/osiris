@@ -187,6 +187,8 @@ def sessions(
             "project": projects.get(job_id) or Path(cwd).name or "elsewhere",
             "line": _line_of(state, job), "needs": bool(job.get("needs")),
             "at": at.isoformat() if at else None,
+            # the session still runs (a finished turn, not a closed session): the list keeps it
+            "open": row is not None,
             "url": session_url(job), "command": f"claude attach {job_id}",
             "can": _can(row, job, listed is not None)})
     return sorted(out, key=lambda s: (_ORDER[s["state"]], s["project"], s["name"]))

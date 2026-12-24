@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from src.orchestrator import needs
 
 
@@ -161,3 +162,24 @@ async def test_a_request_mailed_by_an_agent_flags_that_agents_session(
     out = await needs.read_needs(actions.pool, home=_real_home(tmp_path))
     req = next(i for i in out["items"] if i["source"] == "request")
     assert req["session"] == "jobA" and out["flags"] == {"jobA": 1}
+
+
+async def test_the_needs_route_shares_the_reading_the_bar_keeps_ready(
+        actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The list asked /needs every 8 s and the bar asked /global for the same figure: two readings
+    (72 reads, 0.8 s each). Both now ask the one kept-ready answer."""
+    import httpx
+    from src.api.app import create_app, get_pool
+
+    monkeypatch.delenv("OSIRIS_TEST_ANY_HOST", raising=False)
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
+                                 base_url="http://127.0.0.1:8011", timeout=60) as c:
+        first = await c.get("/needs")
+        await c.get("/global")
+        await c.get("/needs")
+        assert first.status_code == 200 and "needs_you" in first.json()
+        # one reading of "needs" served the list twice and the bar once
+        assert app.state.warm.computed <= 2, app.state.warm.computed   # needs + global
+    await app.state.warm.close()

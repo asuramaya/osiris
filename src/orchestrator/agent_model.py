@@ -25,6 +25,7 @@ Each answer is plain words {ok, detail}; each try is kept in the audit log."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,9 @@ from src.orchestrator.home import ListSessions
 
 SETTINGS = Path.home() / ".claude" / "settings.json"
 ALIASES = ("opus", "sonnet", "haiku")
+# A model name is words and digits, never a place for spaces, quotes, newlines or flags: some
+# names come from what agents say they run on, and the list must not offer what they typed.
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\-]{0,79}(\[[0-9a-z]{1,8}\])?$")
 OPERATOR = agent_acts.OPERATOR
 WHEN = ("now", "next")
 
@@ -53,14 +57,16 @@ async def models_offered(
     try:
         recorded = json.loads((settings_file or SETTINGS).read_text()).get("modelSettings") or {}
         for key in recorded if isinstance(recorded, dict) else []:
-            found.setdefault(str(key), "recorded by Claude Code on this computer")
+            if _NAME.match(str(key)):
+                found.setdefault(str(key), "recorded by Claude Code on this computer")
     except (OSError, ValueError):
         pass
     try:
         for r in await pool.fetch(
                 "SELECT DISTINCT a.value #>> '{}' AS model FROM current_assertions a "
                 "WHERE a.name='source_model' AND a.observed_at > now() - interval '60 days'"):
-            if r["model"] and str(r["model"]).startswith("claude-"):
+            if r["model"] and str(r["model"]).startswith("claude-") and _NAME.match(
+                    str(r["model"])):
                 found.setdefault(str(r["model"]), "an agent here ran on it in the last 60 days")
     except Exception:  # noqa: BLE001 - the list is still useful without the graph's part
         pass

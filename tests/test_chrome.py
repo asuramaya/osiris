@@ -3,6 +3,7 @@ these feed them fixtures. The data functions get one live-graph test each via `a
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 from src.actions.core import Actions
 from src.api.chrome import (
@@ -461,3 +462,37 @@ def test_page_shell_has_no_dead_nav_links() -> None:
     assert 'href="/canon"' not in html
     # the survivors are still wired
     assert 'href="/overhead"' in html
+
+
+async def test_mail_overview_folds_generations_with_a_fixed_number_of_reads(
+        actions: Actions) -> None:
+    """The /mail page took 4.7 s: every lane walked its soul's whole lineage, about 60 reads a
+    lane. The lanes of one soul (each generation's address) still fold to ONE row under the
+    living head, and the reads no longer grow with the lanes."""
+    from src.api.chrome import mail_overview
+    from src.orchestrator.mailbox import send_message
+
+    p = actions.pool
+    for gen, agent in enumerate(("agent:abc12345", "agent:abc12345-ii", "agent:abc12345-iii")):
+        await save_mount(p, job_dir=f"/jobs/soul{gen}", agent_id=agent, project="osiris",
+                         cwd="/w", model=None, session_key=None, alive=gen == 2)
+        await send_message(p, from_agent="agent:other", from_project="osiris",
+                           to_agent=agent, body=f"hello {gen}")
+
+    class Counting:
+        def __init__(self, pool: Any) -> None:
+            self.pool, self.reads = pool, 0
+
+        def __getattr__(self, name: str) -> Any:
+            real = getattr(self.pool, name)
+
+            async def counted(*a: Any, **k: Any) -> Any:
+                self.reads += 1
+                return await real(*a, **k)
+            return counted
+
+    counted = Counting(p)
+    boxes = await mail_overview(counted)  # type: ignore[arg-type]
+    souls = [s for g in boxes for s in g["souls"] if s["box"].startswith("@agent:abc12345")]
+    assert len(souls) == 1 and souls[0]["msgs"] == 3 and souls[0]["box"] == "@agent:abc12345-iii"
+    assert counted.reads <= 15, counted.reads

@@ -398,7 +398,7 @@ async def mail_overview(pool: asyncpg.Pool) -> list[dict[str, Any]]:
     sweep waiting to happen, never something to hide. Rooms (project boxes) render exactly
     as before."""
     from src.orchestrator.agents import seat_label
-    from src.orchestrator.folds import living_head
+    from src.orchestrator.folds import living_heads
 
     rows = await pool.fetch(
         "SELECT COALESCE(m.to_project, '@' || m.to_agent) AS box, count(*) AS msgs, "
@@ -417,21 +417,30 @@ async def mail_overview(pool: asyncpg.Pool) -> list[dict[str, Any]]:
         return g
 
     souls: dict[str, dict[str, Any]] = {}
+    # Every lane's soul is resolved in ONE bulk pass (`living_heads` is the same answer as the
+    # per-lane walk, from five reads): the walk cost about 60 queries a lane, 2 s for the page.
+    holders: dict[str, str | None] = {}
     for r in rows:
-        d = dict(r)
-        box = str(d["box"])
-        head: str | None = None
+        box = str(r["box"])
         if box.startswith("@seat:"):
-            holder = await pool.fetchval(
+            holders[box] = await pool.fetchval(
                 "SELECT hf.canonical FROM links l "
                 "JOIN objects hf ON hf.id=l.from_id JOIN objects ht ON ht.id=l.to_id "
                 "WHERE l.type='holds' AND ht.canonical=$1 "
                 "AND (l.valid_until IS NULL OR l.valid_until > now()) "
                 "ORDER BY l.first_seen DESC NULLS LAST LIMIT 1", box[1:])
-            if holder:
-                head = await living_head(pool, str(holder))
+    wanted = [str(h) for h in holders.values() if h] + [
+        str(r["box"])[1:] for r in rows if str(r["box"]).startswith("@agent:")]
+    heads = await living_heads(pool, list(dict.fromkeys(wanted)))
+    for r in rows:
+        d = dict(r)
+        box = str(d["box"])
+        head: str | None = None
+        if box.startswith("@seat:"):
+            holder = holders.get(box)
+            head = heads.get(str(holder)) if holder else None
         elif box.startswith("@agent:"):
-            head = await living_head(pool, box[1:])
+            head = heads.get(box[1:])
         if head is None:
             if box.startswith("@"):
                 group("unhoused")["souls"].append(d)   # an address nobody claims

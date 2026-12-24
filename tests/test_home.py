@@ -328,3 +328,11 @@ def test_times_read_in_words_and_the_footer_counts_items() -> None:
          "older_requests": 0, "unsure": False, "happened": [], "since": NOW.isoformat(), "sessions": []}
     page = str(_js(f"h.homeHtml({json.dumps(d)}, Date.now())"))
     assert "1 item needs you" in page and "things" not in page
+
+
+def test_a_finished_turn_in_a_session_that_still_runs_is_open_and_a_closed_one_is_not() -> None:
+    jobs = {"still": _job("done", 2), "gone": _job("done", 2)}
+    got = {s["id"]: s for s in sessions([{"id": "still", "status": "idle", "state": "done"}],
+                                        jobs, {}, NOW)}
+    assert got["still"]["state"] == "finished" and got["still"]["open"] is True
+    assert got["gone"]["state"] == "finished" and got["gone"]["open"] is False

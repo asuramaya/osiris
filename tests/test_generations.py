@@ -168,3 +168,33 @@ async def test_running_sessions_get_their_number_by_job_folder(actions: Actions)
     assert got == {"jobone": {"number": 11, "rests_on_offset": True, "seat": "seat:g9",
                                "agent": "agent:s1"}}
     assert await for_jobs(actions.pool, []) == {}
+
+
+async def test_every_agents_seat_is_read_at_once_and_is_the_same_seat_as_one_by_one(
+        actions: Actions) -> None:
+    """/agents/status read one seat per running agent in turn (86 reads, 0.4 s every 8 s). One
+    read now answers for all of them, and picks the same seat `_seat_of_agent` picks."""
+    from src.orchestrator.generations import _seat_of_agent
+
+    await _line(actions, "seat:g7", [{"id": "agent:p1"}, {"id": "agent:p2"}])
+    await _line(actions, "seat:g8", [{"id": "agent:p3"}])
+    agents = ["agent:p1", "agent:p2", "agent:p3", "agent:nobody"]
+    got = await running_generations(actions.pool, agents)
+    for a in agents:
+        seat = await _seat_of_agent(actions.pool, a)
+        assert (got[a]["seat"] if a in got else None) == seat
+
+    reads = 0
+    real = actions.pool.fetch
+
+    async def counted(*a: object, **k: object) -> object:
+        nonlocal reads
+        reads += 1
+        return await real(*a, **k)  # type: ignore[arg-type]
+
+    actions.pool.fetch = counted  # type: ignore[method-assign]
+    try:
+        await running_generations(actions.pool, agents)
+    finally:
+        actions.pool.fetch = real  # type: ignore[method-assign]
+    assert reads <= 5, reads    # one for the seats, then two per seat (not 1 + 3 per agent)

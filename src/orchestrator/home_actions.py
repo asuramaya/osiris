@@ -161,10 +161,30 @@ async def _same_agent_running(pool: asyncpg.Pool, agent: str, up: set[str]) -> s
     return None
 
 
+def peer_words(sender: str, text: str) -> str:
+    """Words an agent sends through the console, marked so the page never shows them as the
+    operator's (conversation.PEER_MARK reads the mark back)."""
+    return f"(from {sender.strip()}, an agent, not the operator) {text.strip()}"
+
+
+async def known_agent(pool: asyncpg.Pool, name: str) -> str | None:
+    """The roster's own spelling of an agent's or seat's name, or None when nobody has it."""
+    name = name.strip()
+    if not name or len(name) > 60 or any(c in name for c in "(),\n"):
+        return None
+    row = await pool.fetchrow(
+        "SELECT a.value #>> '{}' AS n FROM current_assertions a JOIN objects o ON o.id=a.object_id "
+        "WHERE o.type IN ('Seat','Agent') AND o.status='active' AND a.name IN ('name','handle') "
+        "AND lower(a.value #>> '{}') = lower($1) LIMIT 1", name)
+    return str(row["n"]) if row else None
+
+
 async def send(
     session: str, text: str, *, find_job: FindJob | None = None, say: Say | None = None,
+    sender: str | None = None,
 ) -> tuple[bool, str]:
-    """Say `text` to a running session, as the operator typing in its window would."""
+    """Say `text` to a running session, as the operator typing in its window would, or, when
+    `sender` names an agent (already checked against the roster), as that agent."""
     from src.ingest.harness import claude_daemon
 
     if (wrong := _bad(text)) is not None:
@@ -172,7 +192,8 @@ async def send(
     job = await (find_job or claude_daemon.job_for)({session}) if session else None
     if job is None:
         return False, "That session is not running. Resume it first."
-    if not await (say or claude_daemon.reply)(job, text.strip()):
+    words = peer_words(sender, text) if sender else text.strip()
+    if not await (say or claude_daemon.reply)(job, words):
         return False, "Claude Code did not take the message. It was not delivered."
     return True, "Delivered. A busy session reads it after its current step."
 
