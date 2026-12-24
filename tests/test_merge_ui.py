@@ -63,28 +63,38 @@ async def test_the_refusals_two_kinds_the_same_record_and_a_foreign_page(
 ) -> None:
     t = await open_thread(actions, "A thread about mowing", repo="p1")
     person = await actions.create_or_find_object("Person", "person:ada-test", "t")
-    other = await actions.create_or_find_object("Person", "person:ada-test-2", "t")
     plan = (await client.get("/merge/plan", params={"winner": str(t), "loser": str(person)})).json()
     assert "Only two of the same kind" in plan["refused"]
     assert (await client.post("/merge/do", json={"winner": str(t), "loser": str(person)})
             ).status_code == 400
     assert (await client.post("/merge/do", json={"winner": str(t), "loser": str(t)})
             ).status_code == 400
-    # people are merged only by a click that carries the plan's words, never by themselves
-    pp = (await client.get("/merge/plan", params={"winner": str(person), "loser": str(other)})).json()
-    assert any("by hand" in line for line in pp["result"])
-    foreign = await client.post("/merge/do", json={"winner": str(person), "loser": str(other)},
+    foreign = await client.post("/merge/do", json={"winner": str(t), "loser": str(t)},
                                 headers={"origin": "http://evil.example",
                                          "sec-fetch-site": "cross-site"})
-    assert foreign.status_code == 403 and await _status(actions, other) == "active"
+    assert foreign.status_code == 403
     assert (await client.get("/merge/plan", params={"winner": "x", "loser": "y"})).status_code == 400
+
+
+async def test_people_are_never_merged_from_the_console(
+    actions: Actions, client: httpx.AsyncClient,
+) -> None:
+    """The standing ruling: the console may only say two people are not the same. To allow a person
+    merge again, see NOT_FROM_HERE in src/api/merge_ui.py."""
+    a = await actions.create_or_find_object("Person", "person:ada-test", "t")
+    b = await actions.create_or_find_object("Person", "person:ada-test-2", "t")
+    plan = (await client.get("/merge/plan", params={"winner": str(a), "loser": str(b)})).json()
+    assert "never merged from here" in plan["refused"]
+    done = await client.post("/merge/do", json={"winner": str(a), "loser": str(b), "because": "same"})
+    assert done.status_code == 400 and await _status(actions, b) == "active"
+    assert await _status(actions, a) == "active"
 
 
 async def test_a_confirmed_duplicate_pair_is_marked_resolved(
     actions: Actions, client: httpx.AsyncClient,
 ) -> None:
-    a = await actions.create_or_find_object("Person", "person:bo-test", "t")
-    b = await actions.create_or_find_object("Person", "person:bo-test-2", "t")
+    a = await open_thread(actions, "Order new brake pads for the van", repo="p1")
+    b = await open_thread(actions, "Van needs new brake pads, order them", repo="p1")
     lo, hi = sorted((a, b), key=str)
     cid = await actions.pool.fetchval(
         "INSERT INTO merge_candidates (a_id, b_id, score, reasons) VALUES ($1,$2,0.9,'{}'::jsonb) "
