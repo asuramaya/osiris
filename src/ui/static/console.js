@@ -92,6 +92,7 @@ async function switchSurface(surface) {
     $('entity-taxonomy-bar').style.display = 'flex';
     showBoard(); // the space canvas (#cy) + browse's own table drawer, never the shared #result panel
     if (window.OsirisSpace) window.OsirisSpace.resume(); // render-on-demand: don't render an invisible canvas
+    else if (window.osirisMapStart) window.osirisMapStart(); // its first opening builds it
     if (!SET.length) await loadObjectSet();
     // the reader may have gone to another page while the list loaded: that page keeps the screen
     if (ACTIVE_SURFACE !== 'browse') return;
@@ -529,6 +530,12 @@ function onSpaceFocus(id) {
   }
 }
 window.onSpaceFocus = onSpaceFocus;
+// The map is built when it is first opened: what was chosen before that is applied now.
+window.onSpaceReady = function() {
+  syncSpaceTypeFilter(); syncSpaceProjectFilter();
+  if (ACTIVE_SURFACE !== 'browse') window.OsirisSpace.pause();
+  else renderEntityExplorerStage();
+};
 
 // ── Key/ID rendering ─────────────────────────────────────────────────────────
 // A key is either a NAME (repo:osiris -> "osiris", a handle, a slug) or an OPAQUE
@@ -1416,7 +1423,7 @@ function jumpToBreadcrumb(i) { if (window.OsirisSpace) window.OsirisSpace.openTr
 async function focus(id) {
   FOCUS = id; postConsole({ focused_object_id: id });
   if (ACTIVE_SURFACE !== 'browse') await switchSurface('browse');
-  const space = window.OsirisSpace || (window.__spaceReady && await window.__spaceReady);
+  const space = window.OsirisSpace || (window.osirisMapStart && await window.osirisMapStart());
   if (space) await space.focusObject(id); else await inspect(id);
 }
 // Select-vs-focus is retired: select, inspector, hide, fit, one gesture. The old
@@ -1520,7 +1527,18 @@ function setSyncBadge(by) { $('syncbadge').textContent = by === 'claude' ? '\u25
 // The room_id leg of cross-client sync is gone (switchRoom no longer exists); every
 // OTHER field (focused_object_id, and surface via the caller's own postConsole({surface})
 // elsewhere) keeps syncing unchanged.
-function watchConsole() { const es = new EventSource('/console/stream'); es.onmessage = async ev => { const s = JSON.parse(ev.data); if (s.rev == null || s.rev <= CONSOLE_REV) return; CONSOLE_REV = s.rev; if (s.updated_by !== 'human') { SYNCING = true; try { setSyncBadge(s.updated_by); if (s.focused_object_id && s.focused_object_id !== FOCUS) inspectOnly(s.focused_object_id); } finally { SYNCING = false; } } }; }
+// Read every few seconds while the page is on screen, not held open as a stream: a stream here
+// cost every tab one of the browser's six connections (see livestream.js).
+async function consoleRead() {
+  if (document.hidden) return;
+  var s; try { s = await (await fetch('/console')).json(); } catch (e) { return; }
+  if (s.rev == null || s.rev <= CONSOLE_REV) return;
+  CONSOLE_REV = s.rev;
+  if (s.updated_by === 'human') return;
+  SYNCING = true;
+  try { setSyncBadge(s.updated_by); if (s.focused_object_id && s.focused_object_id !== FOCUS) inspectOnly(s.focused_object_id); } finally { SYNCING = false; }
+}
+function watchConsole() { consoleRead(); setInterval(consoleRead, 4000); document.addEventListener('visibilitychange', consoleRead); }
 
 // ── Pulse ────────────────────────────────────────────────────────────────────
 // ── Panes ────────────────────────────────────────────────────────────────────

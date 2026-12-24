@@ -322,7 +322,7 @@ async function renderHome() {
 // A row's link to its agent on the map, and (from space.js) the ring's link back to the row.
 async function homeOnMap(object) {
   await switchSurface('browse');
-  var space = window.OsirisSpace || (window.__spaceReady && await window.__spaceReady);
+  var space = window.OsirisSpace || (window.osirisMapStart && await window.osirisMapStart());
   if (space) space.showAgent(object);
 }
 function homeShowRow(job) {
