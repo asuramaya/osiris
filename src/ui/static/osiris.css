@@ -2846,3 +2846,21 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 /* A project's work inside Conversations is the Work list; one entry above the tree for everything that needs you. */
 .work-embed { padding: 4px 6px 24px; }
 .crew-everywhere { font-weight: 600; }
+/* ---- merge two duplicates ---- */
+.merge { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--border-focus); border-radius: 8px; background: var(--panel2); max-width: 760px; }
+.merge h3 { margin: 0 0 10px; font-size: 15px; color: var(--text-strong); }
+.merge-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.merge-card { padding: 8px 10px; border: 1px solid var(--border2); border-radius: 6px; min-width: 0; overflow-wrap: anywhere; }
+.merge-role { font-size: 12px; font-weight: 600; color: var(--blue); }
+.merge-label { color: var(--text-strong); font-weight: 600; margin: 2px 0; }
+.merge-meta, .merge-undo { color: var(--muted); font-size: 12.5px; }
+.merge-text { font-size: 13px; margin-top: 4px; }
+.merge-result { margin: 10px 0 4px; padding-left: 18px; }
+.merge-why { display: block; margin: 8px 0; color: var(--muted); font-size: 13px; }
+.merge-why input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border2); border-radius: 6px; padding: 6px 8px; min-height: 32px; }
+.merge-bad { color: var(--danger-text); }
+.merge-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.crew-merge { margin-top: 6px; }
+.crew-merge > summary { color: var(--blue); font-size: 13px; cursor: pointer; }
+.crew-merge select { font: inherit; font-size: 13px; max-width: 100%; color: var(--text); background: var(--panel2); border: 1px solid var(--border2); border-radius: 6px; padding: 4px 8px; }
+@media (max-width: 720px) { .merge-pair { grid-template-columns: 1fr; } .merge-acts .home-act, .merge .home-act { min-height: 40px; } }
