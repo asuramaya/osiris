@@ -3082,6 +3082,23 @@ p.chin-sub { padding-left: 0; }
 
 .hi-quote { margin: 4px 0 8px; padding: 6px 10px; border-left: 3px solid var(--border2); background: var(--panel2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .hi-closed { color: var(--muted); text-transform: uppercase; font-size: 11px; letter-spacing: .5px; }
+
+/* The model in the agent's header: a quiet button with a small menu (modelpick.js) */
+.model-pick { position: relative; display: inline-block; }
+.model-btn { padding: 0 2px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.model-btn:hover, .model-btn:focus-visible { background: var(--panel2); text-decoration: underline; }
+.model-menu { position: absolute; z-index: 40; top: 100%; right: 0; width: max-content; min-width: 180px; max-width: min(360px, 90vw); max-height: min(60vh, 420px); overflow-y: auto; margin-top: 4px; padding: 4px; background: var(--panel); border: 1px solid var(--border2); border-radius: 8px; box-shadow: 0 6px 20px rgb(var(--shadow-rgb) / .3); text-align: left; font-size: 13px; }
+.model-row { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.model-row:hover, .model-row:focus-visible { background: var(--panel2); outline: none; }
+.model-row[disabled], .model-row[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.model-using { cursor: default; flex-direction: row; align-items: center; gap: 6px; font-weight: 600; }
+.model-using:hover { background: none; }
+.model-tag { margin-left: auto; padding-left: 12px; color: var(--muted); font-weight: 400; font-size: 12px; }
+.model-more { flex-direction: row; justify-content: space-between; color: var(--muted); }
+.model-hint { color: var(--muted); font-size: 12px; font-weight: 400; }
+.model-ask { margin: 4px 10px 6px; font-weight: 600; }
+.model-refused { margin: 4px 10px; color: var(--err); font-size: 12px; }
+.model-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* Details as one calm column of groups: same tokens as the agent list and the chat. */
 .det { display: block; flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 12px; }
 .det-hostbox { overflow: hidden; }
@@ -3130,7 +3147,7 @@ button.dg-name:hover { color: var(--text-strong); }
 .talk-img:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 .talk-path { color: var(--link, var(--text-strong)); text-decoration: underline dotted; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .talk-path:hover { text-decoration: underline; }
-.talk-lightbox { position: fixed; inset: 0; z-index: 100; background: rgb(0 0 0 / .78); display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; cursor: zoom-out; }
+.talk-lightbox { position: fixed; inset: 0; z-index: 100; background: rgb(var(--shadow-rgb) / .78); display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; cursor: zoom-out; }
 .talk-lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; cursor: default; background: var(--bg); }
 .talk-lightbox-x { position: absolute; top: 12px; right: 12px; }
 .df-path { padding: 2px 12px 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
@@ -3154,14 +3171,4 @@ button.dg-name:hover { color: var(--text-strong); }
 .crew-caret { display: grid; place-items: center start; width: 18px; height: auto; min-height: 28px; padding: 0; line-height: 1; }
 .crew-agent[data-state="finished"] { opacity: .6; }
 
-/* The model in the agent's header: a quiet button with a menu (modelpick.js) */
-.model-pick { position: relative; display: inline-block; }
-.model-btn { padding: 0 2px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer; }
-.model-btn:hover, .model-btn:focus-visible { background: var(--panel2); text-decoration: underline; }
-.model-menu { position: absolute; z-index: 40; top: 100%; right: 0; min-width: 260px; max-width: 90vw; margin-top: 4px; padding: 6px; background: var(--panel); border: 1px solid var(--border2); border-radius: 8px; box-shadow: 0 6px 20px rgb(var(--shadow-rgb) / .3); text-align: left; font-size: 13px; }
-.model-row { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
-.model-id { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.model-row .crew-opt[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
-.model-confirm p { margin: 0 0 6px; }
-.model-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .home-act[aria-pressed="true"] { border-color: var(--border-focus); background: var(--chip); }
