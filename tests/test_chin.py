@@ -4,6 +4,7 @@ the sheet offers. The page's own code runs in node; a real browser covers the la
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import time
@@ -172,6 +173,8 @@ def test_words_from_the_server_are_shown_as_text_never_run() -> None:
 def test_the_sheet_says_everything_in_full_words_with_the_reset_times() -> None:
     sheet = js("c.chinSheetHtml(c.chinModel(d,null,300,meas,Date.now(),0),Date.now(),false,'')",
                d=GOOD)
+    assert '<span class="pct amber">52%</span>' in sheet      # coloured by the one scale
+    sheet = re.sub(r"</?span[^>]*>", "", sheet)
     for words in ("6 agents are working and 5 are idle.", "5 things need you.",
                   "3 messages are unread.", "The last good backup was 2 hours ago.",
                   "5 hours: 52% used, resets", "7 days: 56% used, resets", "(in 2 hours)"):

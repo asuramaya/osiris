@@ -2,7 +2,7 @@
  * same one Home shows; the text comes from GET /sessions/{job}/conversation and its stream
  * (src/orchestrator/conversation.py); words go out through POST /home/send, as on Home. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
-  var { homeText, homeAgo, homeCan, homePost } = require('./home.js');
+  var { homeText, homeAgo, homeCan, homePost, pctLevel, pctHtml } = require('./home.js');
   var { crewActsHtml, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml } = require('./crew.js');
 }
 const TALK_KEY = 'osiris.conversation';
@@ -72,8 +72,41 @@ function talkLinkPaths(html) {
       if (!talkIsPath(path)) return all;
       if (/\b(GET|POST|PUT|PATCH|DELETE|HEAD)\s*$/.test(whole.slice(Math.max(0, at - 8), at + lead.length))) return all;   // a route after a method
       return lead + '<a href="#" class="talk-path" data-talk-path="' + path + '"' + (line ? ' data-line="' + line + '"' : '') + '>' + path + (line ? ':' + line : '') + '</a>';
-    });
+    }).replace(/\{image (\d+)\}/g, function(all, n) { return talkPicHtml(n, true) || all; });
   }).join('');
+}
+// ── Pictures by number ──────────────────────────────────────────────────────
+// A pasted picture is {image 3} in the words, where it was put, and its file is named at the end of the message
+// (src/api/pictures.py). The console shows it at that place, and wherever the agent writes {image 3} it opens it.
+const TALK_PASTED = /\/\.osiris-pasted\/p-[0-9a-f]{24}\.(?:png|jpg|gif|webp)$/;
+function talkPasted(text) {
+  var m = /\n*(?:A picture the operator pasted: (.+)|Pictures the operator pasted:((?:\n- .+)+))\s*$/.exec(String(text || ''));
+  if (!m) return { text: String(text || ''), pics: [] };
+  var pics = (m[1] ? [m[1]] : m[2].trim().split('\n').map(function(l) { return l.slice(2); })).map(function(l) {
+    var p = /^(?:\{image (\d+)\}: )?(.+)$/.exec(l.trim()); return { n: p[1] || null, path: p[2] };
+  });
+  if (pics.some(function(p) { return !TALK_PASTED.test(p.path); })) return { text: String(text), pics: [] };
+  return { text: String(text).slice(0, m.index), pics: pics };
+}
+// number: path, from what the operator sent in the messages that are loaded
+function talkPicsKnown(items) {
+  var known = {};
+  (items || []).forEach(function(i) { if ((i.kind === 'operator' || i.who === 'you') && i.text) talkPasted(i.text).pics.forEach(function(p) { if (p.n) known[p.n] = p.path; }); });
+  return known;
+}
+function talkPicHtml(n, small, path) {
+  path = path || (typeof TALK !== 'undefined' && TALK.pics && TALK.pics[n]); if (!path || !talkFilesHere()) return '';
+  var u = homeText(talkRawUrl(path)), name = n ? 'image ' + n : 'picture';
+  return '<button type="button" class="' + (small ? 'talk-picref' : 'talk-img talk-pic') + '" data-talk-img="' + u + '" aria-label="Enlarge ' + name + '">' + (small ? name : '<img src="' + u + '" alt="' + name + '" loading="lazy">' + (n ? '<span>' + name + '</span>' : '')) + '</button>';
+}
+// What the operator wrote: each picture stands where its {image n} is; one that is not named in the words comes after them.
+function talkMineHtml(text) {
+  var got = talkPasted(text); if (!got.pics.length || !talkFilesHere()) return homeText(text);
+  var left = got.pics.slice(), html = homeText(got.text).replace(/\{image (\d+)\}/g, function(all, n) {
+    var at = left.findIndex(function(p) { return p.n === n; }); if (at < 0) return talkPicHtml(n, true) || all;
+    return talkPicHtml(n, false, left.splice(at, 1)[0].path);
+  });
+  return html + (left.length ? '<div class="talk-imgs">' + left.map(function(p) { return talkPicHtml(p.n, false, p.path); }).join('') + '</div>' : '');
 }
 function talkFilesHere() { return typeof TALK !== 'undefined' && !!TALK.job && typeof detOpenFile === 'function' && typeof document !== 'undefined' && !!document.getElementById('det-host'); }
 function talkRawUrl(path) { return '/sessions/' + encodeURIComponent((typeof TALK !== 'undefined' && TALK.job) || '') + '/file?raw=1&path=' + encodeURIComponent(path); }
@@ -185,7 +218,7 @@ function talkSayHtml(g, name, now, you) {
     return '<article class="talk-turn agent' + tag + '"><header>' + head + ' ' + when + '</header><div class="talk-plain">' + homeText(t.summary || t.detail || '') + '</div></article>';
   }
   return '<article class="talk-turn ' + (mine ? 'you' : peer ? 'agent peer' : 'agent') + tag + '" data-item="' + homeText(it.id) + '"' + (it.kind === 'failure' ? ' role="alert"' : '') + '><header>' + head + ' ' + when + '</header>' +
-    (mine || peer ? (it.text ? '<div class="talk-plain">' + homeText(it.text) + '</div>' : '') : talkMarkdown(it.text)) + talkImagesHtml(it.images) + '</article>';
+    (mine || peer ? (it.text ? '<div class="talk-plain">' + (mine ? talkMineHtml(it.text) : homeText(it.text)) + '</div>' : '') : talkMarkdown(it.text)) + talkImagesHtml(it.images) + '</article>';
 }
 // Where the operator last looked: a thin line, and the chat opens there.
 function talkNewLine(items, looked) {
@@ -222,7 +255,7 @@ function talkGroupHtml(g, name, now, you) {
       g.items.map(function(i) { return '<pre>' + homeText(i.text) + '</pre>'; }).join('') + '</details>';
   }
   return '<article class="talk-turn ' + (g.kind === 'you' ? 'you' : 'agent') + '"><header>' + (g.kind === 'you' ? homeText(you || 'You') : homeText(name)) + ' ' + when + '</header>' +
-    (g.kind === 'you' ? '<div class="talk-plain">' + homeText(first.text) + '</div>' : talkMarkdown(first.text)) + '</article>';
+    (g.kind === 'you' ? '<div class="talk-plain">' + talkMineHtml(first.text) + '</div>' : talkMarkdown(first.text)) + '</article>';
 }
 // A new id goes at the end. A known id is the same item further along: a step's result brings
 // only what changed, so it is laid over what is there.
@@ -271,7 +304,7 @@ function talkHeadHtml(a, line, now, ui) {
   return '<button type="button" class="home-act talk-all" data-talk="list" aria-label="All agents"><span class="talk-all-long">All agents</span><span class="talk-all-short" aria-hidden="true">←</span></button><h2 class="det-name' + (TALK.project === '*' ? ' det-sr' : '') + '">' + (a.state ? '<span class="home-dot ' + a.state + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name) + '</h2>' +
     '<span class="talk-when det-role">' + (a.project && !wide ? '<button type="button" class="crew-link" data-crew="project" data-id="' + homeText(a.project) + '" title="Open the project">' + homeText(a.project) + '</button>' : '') + '</span><span class="talk-space"></span>' +
     (line && line.generation && line.generation.number && !wide && typeof lineageNumber === 'function' ? '<span class="det-model det-gen" title="' + homeText(lineageNumber(line.generation)) + '">Generation ' + line.generation.number + '</span>' : '') +
-    (line && line.model && !wide ? '<span class="det-model"><span class="det-modelname">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</span>' + (line.context != null ? '<span class="det-modelname">, </span><span class="det-pct ' + (line.context >= 70 ? 'red' : line.context >= 50 ? 'amber' : 'green') + '" title="How much of its memory this conversation fills">' + line.context + '%</span>' : '') + '</span>' : '') +
+    (line && line.model && !wide ? '<span class="det-model"><span class="det-modelname">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</span>' + (line.context != null ? '<span class="det-modelname">, </span>' + pctHtml(line.context, 'det-pct', 'How much of its memory this conversation fills') : '') + '</span>' : '') +
     (wide ? '' : '<button type="button" class="home-act" data-det-toggle aria-pressed="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side">Details</button>') + menu + asking;
 }
 function talkBoxHtml(a, talk) {
@@ -282,7 +315,7 @@ function talkBoxHtml(a, talk) {
   if (!send && !resume) return said + '<p class="home-quiet">This session is open in a window of its own, so it can only be read here.</p>';
   // the whole strip is the text: no label, button or hint around it (the name is there for a screen reader)
   return said + (talk.busy === 'Starting…' ? '<p class="home-quiet" role="status">Starting ' + homeText(a.name) + '…</p>' : '') +
-    '<form class="talk-form"><div id="slash-list" class="slash-list" role="listbox" aria-label="Commands" hidden></div>' + (typeof pasteStripHtml === 'function' ? pasteStripHtml(a.id) : '') +
+    '<form class="talk-form"><div id="slash-list" class="slash-list" role="listbox" aria-label="Commands" hidden></div>' + '<div id="paste-host">' + (typeof pasteStripHtml === 'function' ? pasteStripHtml(a.id) : '') + '</div>' +
     '<textarea id="talk-text" class="talk-input" rows="1" enterkeyhint="send" aria-label="Message ' + homeText(a.name) + '" aria-controls="slash-list" aria-expanded="false" aria-autocomplete="list"' +
     (send ? '' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(talk.drafts[a.id] || '') + '</textarea></form>';
 }
@@ -303,7 +336,7 @@ function talkBodyGroupParts(talk, name, now, a) {
 // The whole body as parts: the line above the first message, each group, then what is waiting. null where the body is not a conversation.
 function talkBodyParts(talk, now) {
   if (talk.project || (talk.sub && talk.sub.kind === 'shell')) return null;
-  var a = talk.about, name = a ? a.name : '';
+  var a = talk.about, name = a ? a.name : ''; talk.pics = talkPicsKnown(talk.items);
   return [talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '']
     .concat(talkBodyGroupParts(talk, name, now, a),
       [(talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">delivered, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
@@ -367,7 +400,7 @@ function detLayout(status) {
   if (bar) {
     bar.hidden = pct == null;
     if (pct != null) {
-      bar.style.setProperty('--ctx', pct + '%'); bar.setAttribute('aria-valuenow', pct); bar.setAttribute('aria-valuetext', pct + ' percent'); bar.dataset.level = pct >= 70 ? 'red' : pct >= 50 ? 'amber' : 'green';
+      bar.style.setProperty('--ctx', pct + '%'); bar.setAttribute('aria-valuenow', pct); bar.setAttribute('aria-valuetext', pct + ' percent'); bar.dataset.level = pctLevel(pct);
       bar.textContent = '';
     }
   }
@@ -534,6 +567,12 @@ function talkPaintFrame() {
   var live = !TALK.sub && CREW.live && CREW.live.sessions[TALK.job], head = talkHeadHtml(TALK.about, live && Object.assign({}, live.status, { generation: live.generation }), now, CREW);
   detLayout(live && live.status);
   if (TALK.headed !== head) { talkEl('talk-head').innerHTML = head; TALK.headed = head; }
+}
+// Puts words where the caret stands, as if they were typed, so Ctrl+Z takes them back.
+function talkType(t, words) {
+  t.focus({ preventScroll: true });
+  if (!(document.execCommand && document.execCommand('insertText', false, words))) { t.setRangeText(words, t.selectionStart, t.selectionEnd, 'end'); t.dispatchEvent(new Event('input', { bubbles: true })); }
+  if (t.selectionEnd === t.value.length) t.scrollTop = t.scrollHeight;
 }
 // One line, taller as more is typed. The style does it (field-sizing) where the browser knows how.
 function talkGrow(t) {
@@ -844,7 +883,12 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && talkLightboxClose()) { e.preventDefault(); e.stopPropagation(); } }, true);
   document.addEventListener('submit', function(e) { if (e.target.matches('.crew .talk-form')) { e.preventDefault(); talkSend(); } });
   document.addEventListener('input', function(e) { if (e.target.id === 'talk-text') talkGrow(e.target); if (e.target.id === 'talk-text' && TALK.about) TALK.drafts[TALK.about.id] = e.target.value; });
-  document.addEventListener('keydown', function(e) { if (e.target.id === 'talk-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); talkSend(); } });
+  // Enter sends; with Shift, Ctrl, Alt or Command it starts a new line and the box grows
+  document.addEventListener('keydown', function(e) {
+    if (e.target.id !== 'talk-text' || e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey || e.altKey) { if (!TALK.busy) talkType(e.target, '\n'); } else talkSend();
+  });
   // a phone's keyboard may send its Enter as text only
   document.addEventListener('beforeinput', function(e) { if (e.target.id === 'talk-text' && e.inputType === 'insertLineBreak' && window.matchMedia && matchMedia('(pointer: coarse)').matches) { e.preventDefault(); talkSend(); } });
   document.addEventListener('keydown', function(e) { if (e.key === 'End' && talkOpenNow() && TALK.job && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || '')) { e.preventDefault(); talkToEnd(); } });
@@ -857,4 +901,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('drop', function(e) { mark(false); if (drops(e)) { e.preventDefault(); if (!TALK.busy) pasteTake(e); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { TALK, talkPasted, talkPicsKnown, talkMineHtml, openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };

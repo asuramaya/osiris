@@ -6,7 +6,7 @@
  * Data: GET /global, or a stand-in built from /home, /agents/status and /messages until it exists.
  * Short messages (setStatus in console.js) show above the bar for a few seconds. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
-  var { homeText } = require('./home.js');
+  var { homeText, pctWords, pctLevel } = require('./home.js');
 }
 const CHIN_SETTING = 'console.chin';
 const CHIN_POLL_MS = 15000, CHIN_SAY_MS = 9000, CHIN_PLAN_WARN = 90;
@@ -176,9 +176,12 @@ function chinBarHtml(m, old) {
       '<span class="chin-glyph" aria-hidden="true">\u26A0</span><span class="chin-text">' + homeText(x.words) + '</span></button>';
   }).join('') + '</div>';
   out += '<div class="chin-items">' + (old ? '<span class="chin-old" role="status" title="The numbers are the last ones read, more than a minute ago">old</span>' : '') + m.shown.map(function(k) {
-    var it = chinItem(k), f = m.forms[k], text = f[m.mode];
-    return '<button type="button" class="chin-item chin-' + k + (f.words.indexOf('could not be read') >= 0 ? ' chin-unknown' : '') + '" data-chin="' + k + '" aria-label="' + homeText(f.say + ' Open ' + it.open + '.') + '" title="' + homeText(it.label) + '">' +
-      '<span class="chin-glyph" aria-hidden="true">' + (k === 'agents' ? '\u25CF' : it.glyph) + '</span>' + (text ? '<span class="chin-text">' + homeText(text) + '</span>' : '') + '</button>';
+    var it = chinItem(k), f = m.forms[k], text = f[m.mode], words = homeText(text);
+    // colour only where it says something: the plan's percentages by the console's one scale, and a count that is not nothing
+    var pl = k === 'plan' && m.facts.plan, some = pl ? 'pct-' + pctLevel(Math.max(pl.five_hour || 0, pl.seven_day || 0)) : m.facts[k] && m.facts[k].n ? 'chin-some' : '';
+    if (pl) words = pctWords(words);
+    return '<button type="button" class="chin-item chin-' + k + (some ? ' ' + some : '') + (f.words.indexOf('could not be read') >= 0 ? ' chin-unknown' : '') + '" data-chin="' + k + '" aria-label="' + homeText(f.say + ' Open ' + it.open + '.') + '" title="' + homeText(it.label) + '">' +
+      '<span class="chin-glyph" aria-hidden="true">' + (k === 'agents' ? '\u25CF' : it.glyph) + '</span>' + (text ? '<span class="chin-text">' + words + '</span>' : '') + '</button>';
   }).join('') + '</div>';
   out += '<button type="button" class="chin-more" data-chin="more" aria-haspopup="dialog" aria-label="More: everything in full words, and choose what this bar shows"' +
     (m.more.length ? ' title="' + m.more.length + ' more"' : '') + '><span class="chin-glyph" aria-hidden="true">\u22EF</span><span class="chin-text">' + (m.more.length ? 'More' : '') + '</span></button>';
@@ -195,7 +198,7 @@ function chinSheetHtml(m, now, standIn, saveWords) {
       var pl = m.facts.plan, bits = [];
       if (pl.five_hour != null) bits.push('5 hours: ' + pl.five_hour + '% used' + (pl.five_hour_resets ? ', resets ' + chinClock(pl.five_hour_resets) + ' (' + chinIn(pl.five_hour_resets, now) + ')' : ', reset time not known'));
       if (pl.seven_day != null) bits.push('7 days: ' + pl.seven_day + '% used' + (pl.seven_day_resets ? ', resets ' + chinClock(pl.seven_day_resets) + ' (' + chinIn(pl.seven_day_resets, now) + ')' : ', reset time not known'));
-      say = 'Your Claude plan, all agents together.'; extra = '<ul class="chin-sub">' + bits.map(function(b) { return '<li>' + homeText(b) + '</li>'; }).join('') + '</ul>';
+      say = 'Your Claude plan, all agents together.'; extra = '<ul class="chin-sub">' + bits.map(function(b) { return '<li>' + pctWords(homeText(b)) + '</li>'; }).join('') + '</ul>';
     }
     if (i.key === 'backup') {
       var o = m.facts.offload, bits2 = [];

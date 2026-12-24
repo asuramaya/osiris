@@ -2321,12 +2321,13 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .crew-name { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; margin-top: 12px; padding: 5px 8px; border: 0; border-radius: 6px; background: none; color: var(--text-strong); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
 .crew-name:hover, .crew-name[aria-current] { background: var(--panel2); }
 .crew-line { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
-.crew-pct.high { color: var(--amber); }
-.crew-pct.full { color: var(--danger-text); }
+/* every percentage: one scale (pctLevel in home.js), the same three colours as the bar over a conversation */
+.pct { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pct.green, .pct-green .chin-glyph { color: var(--green); }
+.pct.amber, .pct-amber .chin-glyph { color: var(--amber); }
+.pct.red, .pct-red .chin-glyph { color: var(--danger-text); }
+.crew-ctx { flex: none; font-size: 11.5px; }
 .crew-child { padding: 4px 8px 4px 26px; font-size: 13px; }
-.crew-more { margin-left: 18px; font-size: 13px; }
-.crew-more summary { padding: 4px 8px; color: var(--muted); cursor: pointer; }
-.crew-quiet { margin: 16px 0 0; }
 .crew-off { display: flex; align-items: center; gap: 8px; padding: 3px 8px; }
 .crew-status { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 13px; color: var(--muted); }
 .crew-trust { margin: 4px 8px 10px; padding: 8px 10px; border: 1px solid var(--border2); border-radius: 6px; font-size: 13px; }
@@ -2355,7 +2356,7 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
   .talk.crew .talk-pick .talk-when { display: inline; }
   .talk.crew:not(.picking) .talk-list, .talk.crew.picking .talk-main { display: none; }
   .talk.crew .talk-all { display: inline-block; }
-  .crew-child, .crew-more summary, .crew-name { min-height: 40px; }
+  .crew-child, .crew-name { min-height: 40px; }
 }
 
 .mail-side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
@@ -2571,7 +2572,7 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
   .talk.crew { grid-template-columns: var(--list-w, 290px) minmax(0, 1fr); position: relative; }
   .talk.crew.strip .crew-expand { display: flex; align-items: center; justify-content: center; width: 100%; height: 32px; margin: 0 0 6px; border: 1px solid var(--border); border-radius: 6px; background: none; color: var(--text); cursor: pointer; }
   .talk.crew.strip:not(.wide) .talk-list { padding: 8px 4px; overflow-x: hidden; }
-  .talk.crew.strip:not(.wide) :is(.crew-nm, .crew-more-btn, .crew-menu, .crew-bar, .crew-chips, .crew-caret, .crew-name > span, .crew-more > summary, .crew-off .home-act, .home-quiet, .crew-right) { display: none; }
+  .talk.crew.strip:not(.wide) :is(.crew-nm, .crew-more-btn, .crew-menu, .crew-bar, .crew-chips, .crew-caret, .crew-name > span, .crew-ctx, .crew-off .home-act, .home-quiet, .crew-right) { display: none; }
   .talk.crew.strip:not(.wide) .crew-init { display: inline; }
   .talk.crew.strip:not(.wide) .crew-row { justify-content: center; gap: 3px; padding: 6px 0; }
   .talk.crew.strip:not(.wide) .crew-name { justify-content: center; margin-top: 8px; padding: 4px 0; font-size: 11px; }
@@ -2600,6 +2601,8 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .chin-item + .chin-item { box-shadow: -3px 0 0 -2px var(--border); }
 .chin-glyph { font-size: 12px; line-height: 1; }
 .chin-agents .chin-glyph { color: var(--green); }
+.chin-needs.chin-some .chin-glyph { color: var(--amber); }
+.chin-unread.chin-some .chin-glyph { color: var(--blue); }
 .chin-unknown .chin-text { font-style: italic; }
 .chin-problem { color: var(--danger-text); background: var(--danger-bg); border: 1px solid var(--danger-border); font-weight: 600; flex: 0 1 auto; margin: 2px 0; }
 .chin-problem .chin-text { overflow: hidden; text-overflow: ellipsis; }
@@ -2829,9 +2832,6 @@ p.chin-sub { padding-left: 0; }
 .overlay-body { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px 64px 20px; }
 .overlay-body:has(> .talk) { padding: 0; overflow: hidden; }
 @media (max-width: 720px) { .overlay-head { padding: 6px 12px; } .overlay-body { padding: 12px 12px 48px; } .overlay-head .home-act { min-height: 40px; } }
-.det-pct.green { color: var(--green); }
-.det-pct.amber { color: var(--amber); }
-.det-pct.red { color: var(--danger-text); }
 .talk-chat > .det-ctx { flex: none; }
 
 .hi-quote { margin: 4px 0 8px; padding: 6px 10px; border-left: 3px solid var(--border2); background: var(--panel2); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -2842,7 +2842,10 @@ p.chin-sub { padding-left: 0; }
 .crew-everywhere { margin-top: 0; padding-left: 0; }
 .crew-bar { padding: 6px 0; }
 .crew-phead { margin-top: 12px; align-items: stretch; }
-.crew-phead .crew-name { margin-top: 0; padding: 3px 8px; font-size: 12px; font-weight: 500; color: var(--muted); }
+/* a folded project is one line in a list, not a group: no gap between two of them. Its colour is the Map's for a project */
+.crew-project.folded .crew-phead { margin-top: 0; }
+.crew-project:not(.folded) + .crew-project.folded .crew-phead { margin-top: 8px; }
+.crew-phead .crew-name { margin-top: 0; padding: 3px 8px; font-size: 12px; font-weight: 500; color: var(--label-project); }
 .crew-phead .crew-name:is(:hover, [aria-current]) { color: var(--text-strong); }
 /* the fold arrow stands after the name, and only where it says something: on a folded project, or under the pointer */
 .crew-caret { order: 2; display: grid; place-items: center; width: 24px; height: auto; min-height: 26px; padding: 0; line-height: 1; }
@@ -2912,6 +2915,11 @@ button.dg-name:hover { color: var(--text-strong); }
 /* Pictures in the chat, paths as links, and a file in the details. */
 .talk-img { display: inline-block; padding: 0; margin: 4px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel2); cursor: zoom-in; overflow: hidden; max-width: 100%; }
 .talk-img img { display: block; max-height: 240px; max-width: 100%; width: auto; height: auto; }
+/* a pasted picture at its place in the words, and its number where an agent names it */
+.talk-pic { margin: 4px 4px 4px 0; vertical-align: middle; color: var(--muted); font: inherit; font-size: 11px; line-height: 18px; text-align: center; }
+.talk-pic img { max-height: 160px; min-width: 56px; }
+.talk-pic > span { display: block; }
+.talk-picref { padding: 0 6px; border: 1px solid var(--border2); border-radius: 6px; background: var(--chip); color: var(--blue); font: inherit; font-size: .92em; cursor: zoom-in; }
 .talk-img:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 .talk-path { color: var(--link, var(--text-strong)); text-decoration: underline dotted; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .talk-path:hover { text-decoration: underline; }
@@ -2931,7 +2939,7 @@ button.dg-name:hover { color: var(--text-strong); }
 .talk-turn.peer { border-left: 2px solid var(--border2); padding-left: 10px; }
 .chin-old { align-self: center; margin-right: 6px; padding: 0 6px; border: 1px solid var(--amber); border-radius: 8px; color: var(--amber); font-size: 11px; text-transform: uppercase; letter-spacing: .4px; }
 .home-act[aria-pressed="true"] { border-color: var(--border-focus); background: var(--chip); }
-.talk-imgs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.talk-imgs { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin: 4px 0; }
 /* the text and the box under it use the whole width; the margins grow with it (operator, 2026-12-24) */
 .crew .talk-chat { container-type: inline-size; --talk-gap: clamp(12px, 2.5cqw, 80px); }
 .crew .talk-body { padding: 16px var(--talk-gap); }

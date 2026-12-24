@@ -1,6 +1,9 @@
 /* Pictures in the message box: a picture is pasted, dropped or picked, shown small with a way to take it out, and goes with
  * the message to a running session. The console saves it in the session's own folder and puts its path in the message
  * (POST /sessions/<job>/picture; the rules are in orchestrator/pasted.py).
+ * Each picture has a number and stands in the words as {image 3}, where the caret was: it goes with the message as long as
+ * those words are in it, so deleting them takes it out and Ctrl+Z brings it back. Numbers go on through a conversation, so
+ * "image 3" is one picture for you and the agent alike.
  *
  * This file is the whole of it, so the message box only has to call it in three places:
  *   pasteStripHtml(jobId)        html for the strip above the text field: a refusal in words, and the pictures with a button each
@@ -9,24 +12,54 @@
  *   pasteSend(jobId, text)       sends the words and the pictures together: resolves {ok, detail}; the pictures are cleared on ok
  *   pasteCount(jobId)            how many wait (so a message of pictures alone can be sent)
  *   pasteChoose(jobId)           opens the file picker
- * The strip repaints through talkPaintBox() when that exists. */
+ * The strip is drawn again in its own place (#paste-host), never the box, so typing and undo are left alone. */
 const PASTE = { by: {}, said: {}, kinds: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], max: 8 * 1024 * 1024, most: 10, n: 0 };
 
 function pasteJob(jobId) { return jobId || (typeof TALK !== 'undefined' && TALK.about && TALK.about.id) || ''; }
-function pasteCount(jobId) { return (PASTE.by[pasteJob(jobId)] || []).length; }
-function pasteRepaint() { if (typeof talkPaintBox === 'function') talkPaintBox(true); }
+// the words being written to this agent, or null where there is no message box
+function pasteBox(key) { return typeof document !== 'undefined' && document.getElementById && key === pasteJob() ? document.getElementById('talk-text') : null; }
+function pasteWords(key) {
+  var t = pasteBox(key); if (t) return t.value;
+  return typeof TALK !== 'undefined' ? TALK.drafts[key] || '' : null;
+}
+function pasteMark(n) { return '{image ' + n + '}'; }
+// the pictures the words still name, in the order they are named
+function pasteLive(key) {
+  var list = PASTE.by[key] || [], words = pasteWords(key); if (words === null) return list;
+  return list.filter(function(p) { return words.indexOf(pasteMark(p.n)) >= 0; }).sort(function(a, b) { return words.indexOf(pasteMark(a.n)) - words.indexOf(pasteMark(b.n)); });
+}
+function pasteCount(jobId) { return pasteLive(pasteJob(jobId)).length; }
+function pasteRepaint() { var host = typeof document !== 'undefined' && document.getElementById && document.getElementById('paste-host'); if (host) { var html = pasteStripHtml(); if (host.innerHTML !== html && host.dataset.html !== html) { host.innerHTML = html; host.dataset.html = html; } } }
+const PASTE_KEY = 'osiris.pictures';
+function pasteTop(key, n) {   // the highest number sent in this conversation, kept in this browser
+  var kept = {}; try { kept = JSON.parse(localStorage.getItem(PASTE_KEY)) || {}; } catch (e) { /* none kept */ }
+  if (n) { kept[key] = Math.max(n, kept[key] || 0); try { localStorage.setItem(PASTE_KEY, JSON.stringify(kept)); } catch (e) { /* private window */ } }
+  return kept[key] || 0;
+}
+function pasteNext(key) {
+  var seen = typeof talkPicsKnown === 'function' && typeof TALK !== 'undefined' && TALK.job === key ? Object.keys(talkPicsKnown(TALK.items)).map(Number) : [];
+  return Math.max.apply(null, [0, pasteTop(key)].concat(seen, (PASTE.by[key] || []).map(function(p) { return p.n; }))) + 1;
+}
+// Puts the numbers into the words where the caret is, with a space on each side where there is none.
+function pasteInsert(key, marks) {
+  var t = pasteBox(key), words = marks.join(' ');
+  if (!t) { if (typeof TALK !== 'undefined') TALK.drafts[key] = ((TALK.drafts[key] || '').replace(/(\S)$/, '$1 ')) + words + ' '; return; }
+  var before = t.value.slice(0, t.selectionStart), after = t.value.slice(t.selectionEnd);
+  talkType(t, (/\S$/.test(before) ? ' ' : '') + words + (/^\s/.test(after) ? '' : ' '));
+}
 function pasteAdd(files, jobId) {
   var id = pasteJob(jobId); if (!id) return false;
-  var list = PASTE.by[id] = PASTE.by[id] || [], why = '', took = 0;
+  var list = PASTE.by[id] = PASTE.by[id] || [], why = '', took = [], have = pasteLive(id).length;
   Array.from(files || []).forEach(function(f) {
     if (PASTE.kinds.indexOf(f.type) < 0) why = 'Only png, jpeg, gif and webp pictures can be sent.';
     else if (f.size > PASTE.max) why = 'A picture is over 8 MB.';
-    else if (list.length >= PASTE.most) why = 'At most ' + PASTE.most + ' pictures go in one message.';
-    else { list.push({ id: 'pic' + (++PASTE.n), file: f, url: URL.createObjectURL(f) }); took++; }
+    else if (have + took.length >= PASTE.most) why = 'At most ' + PASTE.most + ' pictures go in one message.';
+    else { var n = pasteNext(id); list.push({ id: 'pic' + (++PASTE.n), n: n, file: f, url: URL.createObjectURL(f) }); took.push(pasteMark(n)); }
   });
   if (why) PASTE.said[id] = why; else delete PASTE.said[id];
+  if (took.length) pasteInsert(id, took);
   pasteRepaint();
-  return took > 0;
+  return took.length > 0;
 }
 function pasteTake(e, jobId) {
   var files = [];
@@ -50,7 +83,12 @@ function pasteChoose(jobId) {
 }
 function pasteRemove(id, jobId) {
   var key = pasteJob(jobId), list = PASTE.by[key] || [], at = list.findIndex(function(p) { return p.id === id; });
-  if (at >= 0) { try { URL.revokeObjectURL(list[at].url); } catch (e) { /* gone already */ } list.splice(at, 1); }
+  if (at >= 0) {
+    var p = list.splice(at, 1)[0], t = pasteBox(key), out = function(w) { return w.split(pasteMark(p.n) + ' ').join('').split(pasteMark(p.n)).join(''); };
+    try { URL.revokeObjectURL(p.url); } catch (e) { /* gone already */ }
+    if (t) { t.value = out(t.value); t.dispatchEvent(new Event('input', { bubbles: true })); t.focus({ preventScroll: true }); }
+    else if (typeof TALK !== 'undefined' && TALK.drafts[key]) TALK.drafts[key] = out(TALK.drafts[key]);
+  }
   delete PASTE.said[key]; pasteRepaint();
 }
 function pasteClear(jobId) {
@@ -58,10 +96,10 @@ function pasteClear(jobId) {
   delete PASTE.by[key]; delete PASTE.said[key];
 }
 function pasteStripHtml(jobId) {
-  var key = pasteJob(jobId), list = PASTE.by[key] || [], said = PASTE.said[key];
+  var key = pasteJob(jobId), list = pasteLive(key), said = PASTE.said[key];
   if (!list.length && !said) return '';
   return '<div class="paste-strip">' + (said ? '<p class="paste-said" role="alert">' + homeText(said) + '</p>' : '') + (list.length ? '<div class="paste-pics" role="group" aria-label="Pictures to send">' + list.map(function(p) {
-    return '<span class="paste-pic"><img src="' + homeText(p.url) + '" alt="A picture to send"><button type="button" data-paste-remove="' + homeText(p.id) + '" data-paste-job="' + homeText(key) + '" aria-label="Take this picture out">×</button></span>';
+    return '<span class="paste-pic"><button type="button" class="paste-open" data-talk-img="' + homeText(p.url) + '" aria-label="Enlarge image ' + p.n + '"><img src="' + homeText(p.url) + '" alt="image ' + p.n + '"><span>image ' + p.n + '</span></button><button type="button" class="paste-x" data-paste-remove="' + homeText(p.id) + '" data-paste-job="' + homeText(key) + '" aria-label="Take image ' + p.n + ' out">×</button></span>';
   }).join('') + '</div>' : '') + '</div>';
 }
 function pasteReadOne(file) {
@@ -71,17 +109,24 @@ function pasteReadOne(file) {
 }
 // The words and the pictures go together. A failure keeps everything (the words are the caller's, the pictures stay here).
 async function pasteSend(jobId, text) {
-  var key = pasteJob(jobId), list = PASTE.by[key] || [];
+  var key = pasteJob(jobId), list = pasteLive(key);
   if (!list.length) return { ok: false, detail: 'There is no picture here.' };
   var out;
-  try { out = await homePost('/sessions/' + encodeURIComponent(key) + '/picture', { text: text || '', pictures: await Promise.all(list.map(function(p) { return pasteReadOne(p.file); })) }); }
+  try { out = await homePost('/sessions/' + encodeURIComponent(key) + '/picture', { text: text || '', numbers: list.map(function(p) { return p.n; }), pictures: await Promise.all(list.map(function(p) { return pasteReadOne(p.file); })) }); }
   catch (e) { out = { ok: false, detail: (e && e.message) || 'A picture could not be read.' }; }
-  if (out && out.ok) pasteClear(key);
+  if (out && out.ok) { pasteTop(key, Math.max.apply(null, list.map(function(p) { return p.n; }))); pasteClear(key); }
   return out || { ok: false, detail: 'It was not delivered.' };
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('click', function(e) {
     var b = e.target.closest && e.target.closest('[data-paste-remove]'); if (b) pasteRemove(b.dataset.pasteRemove, b.dataset.pasteJob);
+  });
+  document.addEventListener('input', function(e) { if (e.target.id === 'talk-text' && (PASTE.by[pasteJob()] || []).length) pasteRepaint(); });
+  // {image 3} goes in one press of Backspace or Delete, like one letter
+  document.addEventListener('keydown', function(e) {
+    var t = e.target; if (t.id !== 'talk-text' || (e.key !== 'Backspace' && e.key !== 'Delete') || t.readOnly || t.selectionStart !== t.selectionEnd) return;
+    var at = t.selectionStart, m = e.key === 'Backspace' ? /\{image \d+\}$/.exec(t.value.slice(0, at)) : /^\{image \d+\}/.exec(t.value.slice(at));
+    if (m) { if (e.key === 'Backspace') t.setSelectionRange(at - m[0].length, at); else t.setSelectionRange(at, at + m[0].length); }
   });
 }
 if (typeof module !== 'undefined' && module.exports) module.exports = { PASTE, pasteStripHtml, pasteTake, pasteSend, pasteCount, pasteChoose, pasteAdd, pasteClear };

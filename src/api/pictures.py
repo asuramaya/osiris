@@ -30,12 +30,20 @@ def _guard(request: Request) -> JSONResponse | None:
                          "machine it runs on."}, status_code=403)
 
 
-def _words(text: str, paths: list[Path]) -> str:
+def _numbers(given: object, count: int) -> list[int]:
+    """The page's own numbers for the pictures, one each; plain 1, 2, 3 where they make no sense."""
+    if isinstance(given, list) and len(given) == count == len({str(n) for n in given}) \
+            and all(type(n) is int and 0 < n < 100_000 for n in given):
+        return given
+    return list(range(1, count + 1))
+
+
+def _words(text: str, paths: list[Path], numbers: list[int]) -> str:
+    """The words as written, `{image 3}` where each picture was put, then which file each one is.
+    The page reads this ending back to show the pictures in their places (talkPasted)."""
     said = text.strip()
-    if len(paths) == 1:
-        tail = f"A picture the operator pasted: {paths[0]}"
-    else:
-        tail = "Pictures the operator pasted:\n" + "\n".join(f"- {p}" for p in paths)
+    tail = "Pictures the operator pasted:\n" + "\n".join(
+        f"- {{image {n}}}: {p}" for n, p in zip(numbers, paths, strict=True))
     return (said + "\n\n" if said else "") + tail
 
 
@@ -62,7 +70,8 @@ async def send_picture(job: str, request: Request) -> dict[str, Any] | JSONRespo
     except pasted.Refused as why:
         return {"ok": False, "detail": str(why)}
     await asyncio.to_thread(pasted.sweep_known)      # old pictures go, once an hour
-    ok, detail = await home_actions.send(job, _words(text, paths))
+    ok, detail = await home_actions.send(job, _words(
+        text, paths, _numbers(body.get("numbers"), len(paths))))
     if not ok:
         pasted.remove(paths)      # nothing was delivered: nothing stays on disk
     return {"ok": ok, "detail": detail, "pictures": len(paths) if ok else 0}

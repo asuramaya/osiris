@@ -3,8 +3,8 @@
  * Sessions come from Home's own poll, the rest from GET /agents/status, /work and
  * /sessions/{job}/shells/{id}. Reading a conversation itself is in conversation.js. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
-  var { homeText, homeAgo, homePost } = require('./home.js');
-  var { listFilter, listAgentOrder, listProjectOrder, listBarParts, listStable, listInitials, listGone, LIST } = require('./agentlist.js');
+  var { homeText, homeAgo, homePost, pctHtml } = require('./home.js');
+  var { listFilter, listAgentOrder, listProjectOrder, listBarParts, listStable, listInitials, listGone, listOff, LIST } = require('./agentlist.js');
 }
 const CREW_STATE = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped' };
 // CREW_WORK_MS: the list no longer shows open counts; /work is read only for the project names
@@ -22,17 +22,16 @@ function crewModel(id) {
   return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) + ' ' + m[2] + (m[3] ? '.' + m[3] : '') : String(id || '');
 }
 function crewCount(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
-function crewLevel(pct) { return pct >= 85 ? 'full' : pct >= 65 ? 'high' : ''; }
 // Under an agent's name in the tree: only what may need a look.
 function crewLine(line) {
   if (!line) return '';
-  return [line.context != null && '<span class="crew-pct ' + crewLevel(line.context) + '">' + 'context ' + line.context + '%</span>',
+  return [line.context != null && 'context ' + pctHtml(line.context),
     line.owes ? 'owes ' + line.owes : '', line.mail ? line.mail + ' unread' : ''].filter(Boolean).join(' · ');
 }
 function crewStatusHtml(line, name, now) {
   if (!line) return '';
   var parts = [];
-  if (line.context != null) parts.push('<span title="How much of its memory this conversation fills. A full one is summed up and carries on."><meter class="crew-meter" min="0" max="100" value="' + line.context + '" aria-hidden="true"></meter> <span class="crew-pct ' + crewLevel(line.context) + '">' + 'context ' + line.context + '%</span></span>');
+  if (line.context != null) parts.push('<span title="How much of its memory this conversation fills. A full one is summed up and carries on."><meter class="crew-meter" min="0" max="100" value="' + line.context + '" aria-hidden="true"></meter> context ' + pctHtml(line.context) + '</span>');
   if (line.owes != null) parts.push('<button type="button" class="crew-link" data-crew="owes" data-id="' + homeText(name) + '" title="Open the work ' + homeText(name) + ' owns, in every project">Owes ' + line.owes + '</button>');
   if (line.mail != null) parts.push('<button type="button" class="crew-link" data-crew="mail" title="Open your mail">' + line.mail + ' unread</button>');
   if (line.team) parts.push('<span title="Agents of its team that are running">Team ' + line.team[0] + ' of ' + line.team[1] + '</span>');
@@ -70,7 +69,7 @@ async function crewSure(job) {
 // ── Tree ────────────────────────────────────────────────────────────────────
 // One line per agent: a dot and the name (operator, 2026-12-24: no glyph may need explaining). Green and full
 // is at work, amber and full needs you (and says so in words at the right), an open ring is idle, no dot is not
-// running. Who leads is the indent. Memory, helpers, unread mail and the turn's length are in the row's title
+// running. Who leads is the indent. After the name, how full its memory is, in the one colour scale (pctLevel). Helpers, unread mail and the turn's length are in the row's title
 // and on the agent's own page.
 const CREW_SYMBOL = {
   working: '<svg class="crew-sym working" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4"/></svg>',
@@ -107,7 +106,7 @@ function crewAgentHtml(s, live, at, roles) {
   var symbol = '<span class="crew-symw">' + (needs ? CREW_SYMBOL.waiting : CREW_SYMBOL[state] || CREW_SYMBOL.idle) + '</span>';
   return '<div class="crew-agent' + (role && role.role === 'worker' && role.leader ? ' crew-worker' : '') + '" draggable="true" data-key="' + homeText(s.name.toLowerCase()) + '" data-state="' + state + '"><button type="button" class="talk-pick crew-row" data-job="' + homeText(s.id) + '"' + (at.job === s.id && !at.sub ? ' aria-current="true"' : '') +
     ' aria-label="' + homeText(tip) + '" title="' + homeText(tip) + '">' + symbol +
-    '<span class="crew-init" aria-hidden="true">' + homeText((CREW.ini && CREW.ini[s.name]) || s.name.charAt(0).toUpperCase()) + '</span><span class="crew-nm">' + homeText(s.name) + '</span>' +
+    '<span class="crew-init" aria-hidden="true">' + homeText((CREW.ini && CREW.ini[s.name]) || s.name.charAt(0).toUpperCase()) + '</span><span class="crew-nm">' + homeText(s.name) + '</span>' + (st.context != null ? pctHtml(Math.max(0, Math.min(100, st.context)), 'crew-ctx') : '') +
     (needs ? '<span class="crew-right" aria-hidden="true">' + CREW_NEEDS + '</span>' : '') + '</button>' +
     '<button type="button" class="crew-more-btn" data-list="menu" data-key="' + homeText(s.id) + '" aria-label="More for ' + homeText(s.name) + '" aria-expanded="' + (LIST.menu === s.id) + '" title="More">\u22EF</button>' +
     (LIST.menu === s.id ? crewMenuHtml(s) : '') + '</div>';
@@ -152,15 +151,17 @@ function crewTreeHtml(sessions, seats, ui, at) {
   // before the first answer about the agents the list says nothing: quiet placeholder rows, never "No agent is running."
   if (sessions === null) return '<div class="crew-skel" role="status" aria-label="Reading the agents"><span></span><span></span><span></span><span></span><span></span></div>';
   CREW.ini = listInitials(sessions.filter(function(s) { return !listGone(s); }).map(function(s) { return s.name; }));
-  var searching = !!(LIST.q || LIST.view.states.length || LIST.view.roles.length);
   sessions = listFilter(sessions, LIST.view, LIST.q, ui.roles);
   var activity = {}; sessions.forEach(function(s) { if (String(s.at || '') > String(activity[s.project] || '')) activity[s.project] = s.at; });
   var by = {}, get = function(p) { return by[p] || (by[p] = { live: [], off: [] }); }, here = {};
   sessions.forEach(function(s) { here[s.name.toLowerCase()] = true; if (listGone(s)) return; get(s.project).live.push(s); });
-  (seats || []).forEach(function(a) { if (!here[a.name.toLowerCase()]) get(a.project || 'No project').off.push(a); });
+  (seats || []).forEach(function(a) { if (!here[a.name.toLowerCase()] && listOff(a, LIST.view, LIST.q)) get(a.project || 'No project').off.push(a); });
   var names = Object.keys(by), pinnedP = LIST.view.pins.projects;
-  var busy = listStable(listProjectOrder(names.filter(function(p) { return by[p].live.length || pinnedP.indexOf(p) >= 0; }), activity, LIST.view), 'projects', function(p) { return p; });
-  var quiet = listProjectOrder(names.filter(function(p) { return !by[p].live.length && pinnedP.indexOf(p) < 0; }), activity, LIST.view);
+  // every project stands open in one list (operator, 2026-12-24): what is seen is the filter's business. By activity
+  // the ones with nobody running come last.
+  var up = function(p) { return by[p].live.length || pinnedP.indexOf(p) >= 0 || LIST.view.sort === 'name'; };
+  var ordered = listProjectOrder(names, activity, LIST.view);
+  var shown = listStable(ordered.filter(up).concat(ordered.filter(function(p) { return !up(p); })), 'projects', function(p) { return p; });
   var one = function(p) {
     var folded = LIST.view.folded.indexOf(p) >= 0, agents = crewOrder(listStable(listAgentOrder(by[p].live, LIST.view, ui.live), 'agents:' + p, function(s) { return s.id; }), ui.roles);
     return '<section class="crew-project' + (folded ? ' folded' : '') + '"><div class="crew-phead"><button type="button" class="crew-caret" data-list="fold" data-key="' + homeText(p) + '" aria-expanded="' + !folded + '" aria-label="' + (folded ? 'Show' : 'Hide') + ' the agents of ' + homeText(p) + '" title="' + (folded ? 'Show' : 'Hide') + ' the agents"><span aria-hidden="true">' + (folded ? '\u25B8' : '\u25BE') + '</span></button>' +
@@ -174,8 +175,7 @@ function crewTreeHtml(sessions, seats, ui, at) {
     '<span class="crew-tools">' + bar.tools + '</span>' +
     (ui.needs && ui.needs.count ? '<button type="button" class="crew-unread crew-gcount" data-crew="project" data-id="*" title="What needs you, in every project" aria-label="' + ui.needs.count + ' need you, in every project">' + ui.needs.count + '</button>' : '') + '</div>' +
     bar.chips + '<p class="crew-say" role="status" aria-live="polite">' + homeText(LIST.say) + '</p>' +
-    (busy.map(one).join('') || '<p class="home-quiet">No agent is running.</p>') +
-    (quiet.length ? '<details class="crew-more crew-quiet" data-key="quiet"' + (searching ? ' open' : '') + '><summary>' + crewCount(quiet.length, 'quiet project') + ', ' + crewCount(quiet.reduce(function(n, p) { return n + by[p].off.length; }, 0), 'agent') + '</summary>' + quiet.map(one).join('') + '</details>' : '');
+    (shown.map(one).join('') || '<p class="home-quiet">' + (LIST.view.states.length || LIST.view.roles.length ? 'No agent fits the filter.' : 'No agent is running.') + '</p>');
 }
 
 // ── A project's open work ───────────────────────────────────────────────────
