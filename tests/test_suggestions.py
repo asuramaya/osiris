@@ -281,3 +281,72 @@ def test_an_internal_name_is_never_taken_for_a_plain_one() -> None:
     assert side["label"] == "someone@example.com"
     assert dw.plain_side("x", "agent", "agent:667ed448-ii", "Agent", None)["label"] == \
         "an unnamed agent"
+
+
+async def test_the_first_answer_has_the_two_rows_as_counts_and_the_words_come_when_opened(
+        actions: Actions) -> None:
+    """Cold, Needs you read 14 notes and 97 pairs with everybody's words (11.6 s in the operator's
+    Chrome). The first answer carries the questions and the two rows with their COUNT only; the
+    number is the same one the full read gives, and the words are read when a row opens."""
+    await _seed(actions)
+    full = await needs.read_needs(actions.pool, home=_none, work=_none)
+    quick = await needs.read_needs(actions.pool, home=_none, work=_none, children=False)
+    rows = {e["source"]: e for e in quick["items"] if e.get("folded")}
+    assert rows["notes"]["children"] == [] and rows["notes"]["children_pending"] is True
+    assert rows["notes"]["count"] == 2 and rows["notes"]["title"] == "2 notes to file"
+    assert rows["duplicates"]["count"] == 2 and rows["duplicates"]["title"] == (
+        "2 possible duplicates")
+    for key in ("needs_you", "count", "made_of"):
+        assert quick[key] == full[key]                       # the same numbers, only sooner
+    opened = await needs.read_folded(actions.pool, "duplicates")
+    kids = opened["row"]["children"]
+    assert len(kids) == 2 and {c["a"]["kind"] for c in kids} == {"practice", "person"}
+    notes = (await needs.read_folded(actions.pool, "notes"))["row"]["children"]
+    assert notes[0]["title"].startswith("File practice")
+
+
+async def test_a_count_is_never_guessed_when_a_child_has_been_put_off(actions: Actions) -> None:
+    """A child put off or handed back must be compared with its own words, so the count cannot be
+    known without reading: the first answer then reads them (a smaller number that looks true is
+    worse than a slower exact one)."""
+    from src.orchestrator import suggestions as sug
+
+    await _seed(actions)
+    ref = (await sug.read_notes(actions.pool))[0]["ref"]
+    assert await sug.count_waiting(actions.pool, "note", {}) == 2
+    off = {f"note:{ref}": {"state": "put_off"}}
+    assert await sug.count_waiting(actions.pool, "note", off) is None
+
+
+def test_the_page_reads_a_rows_words_when_it_opens_and_keeps_them_a_minute() -> None:
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if node is None:
+        return
+    static = Path(__file__).resolve().parents[1] / "src" / "ui" / "static"
+    script = """
+global.homeText=(s)=>String(s); const s=require('./suggestions.js');
+const row={source:'notes',folded:true,title:'2 notes to file',children:[],
+  children_pending:true,count:2};
+const before=s.sugFill(row);
+s.SUGKIDS.notes={at:Date.now(), row:{title:'2 notes to file',
+  children:[{id:'a',project:'osiris'},{id:'b',project:null}]}};
+const after=s.sugFill(row);
+const project=s.sugScoped([row],{kind:'project',id:'osiris'});
+const agent=s.sugScoped([row],{kind:'agent',id:'x'});
+s.SUGKIDS.notes.at=Date.now()-61000; const stale=s.sugFill(row);
+process.stdout.write(JSON.stringify({before:before.children_pending,
+  after:after.children.length, afterPending:after.children_pending,
+  project:project.map(n=>n.children.length), agent:agent.length,
+  stale:stale.children_pending}));
+"""
+    done = subprocess.run([node, "-e", script], cwd=static, capture_output=True, text=True,
+                          timeout=30)
+    assert done.returncode == 0, done.stderr[-400:]
+    out = json.loads(done.stdout)
+    assert out == {"before": True, "after": 2, "afterPending": False, "project": [1], "agent": 0,
+                   "stale": True}
