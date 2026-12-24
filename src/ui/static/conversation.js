@@ -21,6 +21,14 @@ function talkMarkdown(text, lib) {
   if (!talkMarkdown.reader) {
     var r = new lib.Renderer();
     r.html = function(html) { return homeText(html); };
+    // code and tables scroll inside their own box, never the page; code has a quiet copy button
+    r.code = function(code) {
+      var t = String(code).replace(/\n$/, '');
+      return '<div class="talk-code"><button type="button" class="talk-copy" data-talk-copy aria-label="Copy this code">Copy</button><pre tabindex="0"><code>' + homeText(t) + '\n</code></pre></div>';
+    };
+    r.table = function(header, body) {
+      return '<div class="talk-scroll" tabindex="0" role="group" aria-label="Table, scrolls sideways"><table><thead>' + header + '</thead>' + (body ? '<tbody>' + body + '</tbody>' : '') + '</table></div>';
+    };
     // a picture on this machine (an agent's file) is drawn small and opens large; one on the web is only
     // its description, because loading it would call out
     r.image = function(href, title, alt) {
@@ -318,19 +326,19 @@ function detLayout(status) {
 const ADDR = { busy: false, last: null, applied: false };
 function talkAddress() {
   var q = new URLSearchParams(location.search);
-  return { open: q.get('open'), v: q.get('v'), f: q.get('f'), i: q.get('i'), at: q.get('at') };
+  return { open: q.get('open'), v: q.get('v'), f: q.get('f'), i: q.get('i'), at: q.get('at'), sub: q.get('sub') };
 }
 function talkAddressHere() {
   var open = TALK.project ? (TALK.project === '*' ? 'global' : (CREW.who ? 'who:' : 'project:') + TALK.project) : TALK.job ? 'agent:' + TALK.job : '';
   var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk');
   var v = page && page.classList.contains('picking') ? 'list' : (TALK.project || DET.shown) ? 'details' : 'chat';
-  return { open: open, v: v, f: DET.filter, i: DET.sel, at: TALK.job && !TALK.project ? TALK.at : null };
+  return { open: open, v: v, f: DET.filter, i: DET.sel, at: TALK.job && !TALK.project ? TALK.at : null, sub: TALK.job && TALK.sub ? TALK.sub.kind + ':' + TALK.sub.id : null };
 }
 // A new entry for each place the reader goes; the same place twice is one.
 function talkAddressPush(replace) {
   if (ADDR.busy || typeof history === 'undefined') return;
   var here = talkAddressHere(); if (!here.open) return;
-  var q = new URLSearchParams(); q.set('open', here.open); q.set('v', here.v); if (here.f) q.set('f', here.f); if (here.i) q.set('i', here.i); if (here.at) q.set('at', here.at);
+  var q = new URLSearchParams(); q.set('open', here.open); q.set('v', here.v); if (here.f) q.set('f', here.f); if (here.i) q.set('i', here.i); if (here.at) q.set('at', here.at); if (here.sub) q.set('sub', here.sub);
   var next = '?' + q.toString(); if (next === ADDR.last) return;
   var first = ADDR.last === null; ADDR.last = next;
   try { history[replace || first ? 'replaceState' : 'pushState']({ osiris: 'conversations' }, '', next + location.hash); } catch (e) { /* a page that cannot change its address */ }
@@ -340,7 +348,7 @@ function talkApplyAddress(a) {
   ADDR.busy = true;
   try {
     var o = a.open || '', here = talkAddressHere();
-    DET.want = { f: a.f, i: a.i }; TALK.want = a.at || null;
+    DET.want = { f: a.f, i: a.i }; TALK.want = a.at || null; var sp = /^(helper|shell):(.+)$/.exec(a.sub || ''); TALK.wantSub = sp ? { kind: sp[1], id: sp[2] } : null;
     if (a.v === 'list') { if (!here.open) talkOpenProject('*', false); talkPicking(true); }
     else {
       talkPicking(false);
@@ -348,7 +356,7 @@ function talkApplyAddress(a) {
         if (o === 'global') talkOpenProject('*', false);
         else if (o.indexOf('project:') === 0) talkOpenProject(o.slice(8), false);
         else if (o.indexOf('who:') === 0) talkOpenProject(o.slice(4), true);
-        else if (o.indexOf('agent:') === 0) talkOpen(o.slice(6), false);
+        else if (o.indexOf('agent:') === 0) talkOpen(o.slice(6), false, TALK.wantSub || undefined);
       } else if (a.at && o.indexOf('agent:') === 0) { talkGoTo(a.at); } else { DET.filter = detGroupOf(a.f); DET.sel = a.i || null; DET.file = null; detPaint(true); if (a.i) detOpenRow(a.i); }
       if (o.indexOf('agent:') === 0) { DET.userOpen = a.v === 'details'; detLayout(); }
     }
@@ -565,6 +573,13 @@ async function talkSend() {
 
 function talkClick(e) {
   if (e.target.closest && e.target.closest('#talk-lightbox')) return;
+  var cp = e.target.closest && e.target.closest('[data-talk-copy]');
+  if (cp) {
+    var code = cp.parentNode.querySelector('code'), text = code ? code.textContent.replace(/\n$/, '') : '';
+    var said = function(w) { cp.textContent = w; setTimeout(function() { cp.textContent = 'Copy'; }, 1600); };
+    try { navigator.clipboard.writeText(text).then(function() { said('Copied'); }, function() { said('Not copied'); }); } catch (x) { said('Not copied'); }
+    return;
+  }
   var pth = e.target.closest && e.target.closest('[data-talk-path]'); if (pth) { e.preventDefault(); detOpenFile(pth.dataset.talkPath, Number(pth.dataset.line) || 0); return; }
   var img = e.target.closest && e.target.closest('[data-talk-img]'); if (img) { talkLightbox(img.dataset.talkImg, (img.querySelector('img') || {}).alt, img); return; }
   if (!e.target.closest || !e.target.closest('.talk')) return;
