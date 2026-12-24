@@ -46,6 +46,15 @@ function colorForEdgeType(type) {
   _edgeColorCache.set(key, c);
   return c;
 }
+// the same colour as a three.js Color, parsed once per type: `ec.set("hsl(...)")` for every edge parsed the
+// CSS string again each time (about 0.35 s of the map's first draw)
+const _edgeColorObj = new Map();
+function edgeColorFor(type) {
+  const key = String(type);
+  let c = _edgeColorObj.get(key);
+  if (!c) { c = new THREE.Color(colorForEdgeType(type)); _edgeColorObj.set(key, c); }
+  return c;
+}
 
 // THE READING LAYER, part A: EDGE CLASSES. Structural edges are pure containment/membership
 // (an object belongs to a repo, an agent operates in a project, a seat holds a mind): real,
@@ -1020,7 +1029,7 @@ export async function initSpace(container) {
       // falloff elsewhere in this file -- baked into vertex color
       // since LineBasicMaterial has no per-vertex width/alpha attribute.
       const bright = Math.max(RIBBON_ALPHA_FLOOR, Math.log1p(r.count) / Math.log1p(maxCount));
-      ec.set(colorForEdgeType(r.type)).multiplyScalar(bright);
+      ec.copy(edgeColorFor(r.type)).multiplyScalar(bright);
       positions[vi] = da.cx; positions[vi + 1] = da.cy; positions[vi + 2] = -0.2;
       otherPositions[vi] = db.cx; otherPositions[vi + 1] = db.cy; otherPositions[vi + 2] = -0.2;
       vi += 3;
@@ -1230,7 +1239,7 @@ export async function initSpace(container) {
       const ca = communityByCode.get(r.a), cb = communityByCode.get(r.b);
       if (!ca || !cb) continue;
       const bright = Math.max(RIBBON_ALPHA_FLOOR, Math.log1p(r.count) / Math.log1p(maxCount));
-      ec.set(colorForEdgeType(r.type)).multiplyScalar(bright);
+      ec.copy(edgeColorFor(r.type)).multiplyScalar(bright);
       positions[vi] = ca.cx; positions[vi + 1] = ca.cy; positions[vi + 2] = -0.15;
       otherPositions[vi] = cb.cx; otherPositions[vi + 1] = cb.cy; otherPositions[vi + 2] = -0.15;
       vi += 3;
@@ -1345,7 +1354,7 @@ export async function initSpace(container) {
       // colour-coded by relationship type: no link-type palette exists server-side, so a
       // stable hash-to-hue keeps a given edge type the same colour across reloads without
       // inventing new server state.
-      ec.set(colorForEdgeType(e.type));
+      ec.copy(edgeColorFor(e.type));
       if (outsidePeriod(na) && outsidePeriod(nb)) ec.multiplyScalar(PERIOD_DIM);
       const ax = na.x || 0, ay = na.y || 0, bx = nb.x || 0, by = nb.y || 0;
       positions[vi] = ax; positions[vi + 1] = ay; positions[vi + 2] = -0.1;

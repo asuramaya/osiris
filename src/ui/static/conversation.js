@@ -434,7 +434,6 @@ function talkSessions() { return (typeof HOME_DATA !== 'undefined' && HOME_DATA 
 function talkPaint(keepFromBottom) {
   var box = talkEl('talk-body'); if (!box) return;
   if (TALK.project) { talkEl('talk-latest').hidden = true; return; } // the details fill the whole space
-  if (typeof WORK !== 'undefined') WORK.host = null;
   var sel = window.getSelection();
   if (String(sel) && box.contains(sel.anchorNode) && !keepFromBottom) { TALK.behind = true; return; } // a selection is not pulled away
   TALK.behind = false;

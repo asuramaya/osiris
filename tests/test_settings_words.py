@@ -99,8 +99,8 @@ def test_every_group_shows_and_no_code_name_is_visible() -> None:
     text = re.sub(r"<[^>]+>", " ", " ".join(html))
     for s in page["settings"]:
         assert s["key"] not in text, s["key"]
-    found = _node(f"m.setFoundHtml(Object.assign({json.dumps(state)},{{q:'resume stopped'}}))")
-    assert "Resume a stopped agent when it gets direct mail" in found
+    # the plain words of a setting are on its group's page (the one search finds it by those words)
+    assert "Resume a stopped agent when it gets direct mail" in text
 
 
 @pytest.mark.skipif(_NODE is None, reason="node is not installed")

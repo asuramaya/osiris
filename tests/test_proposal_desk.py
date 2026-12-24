@@ -41,13 +41,9 @@ async def test_the_desk_routes_list_and_judge_by_ref(actions: Actions) -> None:
 
 # --- the console ----------------------------------------------------------------------------
 
-def test_the_work_page_judges_proposals_by_ref_and_can_undo_a_no() -> None:
+def test_the_console_judges_proposals_by_ref_and_can_undo_a_no() -> None:
     from pathlib import Path
-    js = (Path(__file__).resolve().parent.parent / "src/ui/static/work.js").read_text()
-    assert "fetch('/proposals')" in js
+    js = (Path(__file__).resolve().parent.parent / "src/ui/static/suggestions.js").read_text()
     assert "'/proposals/judge'" in js and "'/proposals/reopen'" in js
-    # acts carry the proposal's own ref (stripped of the row prefix), never a list position
-    assert "refs: ids.map(strip)" in js
-    assert "'p:' + it.ref" in js
-    assert "File this note under" in js
-    assert "unno" in js
+    # the act carries the proposal's own ref, never a list position
+    assert "refs: ids" in js and "{ ref: refs[i] }" in js

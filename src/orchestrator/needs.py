@@ -100,6 +100,7 @@ async def read_needs(
     pool: asyncpg.Pool, *,
     home: Callable[..., Awaitable[dict[str, Any]]] | None = None,
     work: Callable[..., Awaitable[dict[str, Any]]] | None = None,
+    children: bool = True,
 ) -> dict[str, Any]:
     """`items` (newest first), and `made_of`: how many came from each source, so a count can be
     explained (Home's few live prompts, Work's many open threads)."""
@@ -129,7 +130,8 @@ async def read_needs(
     for e in joined:                      # the page offers You decide only where it may
         why = decide.refusal(e)
         e["decide"] = {"ok": why is None, "why": why}
-    folded_rows = await _suggestion_rows(pool, state, now, put_off) if pool is not None else []
+    folded_rows = await _suggestion_rows(
+        pool, state, now, put_off, children) if pool is not None else []
     for e in folded_rows:                 # one row each, last, so they never drown the questions
         e["decide"] = {"ok": False, "why": "These are the miner's and the matcher's, not an "
                                            "agent's question."}
@@ -151,13 +153,30 @@ async def read_needs(
 
 
 
+async def read_folded(pool: asyncpg.Pool, kind: str) -> dict[str, Any]:
+    """One folded row WITH its children ('notes' or 'duplicates'), read when it is opened: the same
+    row, children and put-off rule the full answer has, without reading anything else."""
+    from src.orchestrator import later
+
+    state = await later.read_state(pool)
+    off: list[dict[str, Any]] = []
+    rows = await _suggestion_rows(pool, state, datetime.now(UTC), off, True)
+    row = next((r for r in rows if r["source"] == kind), None)
+    if row is not None:
+        row["decide"] = {"ok": False, "why": "These are the miner's and the matcher's, not an "
+                                             "agent's question."}
+    return {"kind": kind, "row": row}
+
+
 async def _suggestion_rows(
     pool: asyncpg.Pool, state: dict[str, dict[str, Any]], now: datetime,
-    put_off: list[dict[str, Any]],
+    put_off: list[dict[str, Any]], children: bool = True,
 ) -> list[dict[str, Any]]:
     """The two folded rows (notes to file, possible duplicates), each only when something is
     left to judge. A child put off leaves its row and is listed with the others put off. A
-    failure to read either leaves its row out, never the whole list."""
+    failure to read either leaves its row out, never the whole list. Without `children` a row
+    carries its COUNT only (children_pending), when that count can be known exactly without
+    reading everybody's words; the words are read when the row is opened (GET /needs/children)."""
     import logging
 
     from src.orchestrator import later, suggestions
@@ -165,6 +184,16 @@ async def _suggestion_rows(
     rows: list[dict[str, Any]] = []
     for kind, read in ((suggestions.NOTE, suggestions.read_notes),
                        (suggestions.DUPLICATE, suggestions.read_duplicates)):
+        if not children:
+            try:
+                n = await suggestions.count_waiting(pool, kind, state)
+            except Exception:  # noqa: BLE001 - then the full read below says what it can
+                n = None
+            if n is not None:
+                row = suggestions.folded_count(kind, n)
+                if row is not None:
+                    rows.append(row)
+                continue
         try:
             kids = await read(pool)
         except Exception:  # noqa: BLE001 - one kind unreadable must not empty Needs you

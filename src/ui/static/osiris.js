@@ -1093,7 +1093,6 @@ const Osiris = (() => {
         const out = await fetch("/work/act", { method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ ids: [o.id], act: "reopen" }) }).then((r) => r.json());
         if (Array.isArray(out.done) && out.done.indexOf(o.id) >= 0) {
-          if (typeof workLoad === "function" && typeof ACTIVE_SURFACE !== "undefined" && ACTIVE_SURFACE === "work") workLoad(false);
           return again(o.id);
         }
         said = ((out.failed || [])[0] || {}).why || out.detail || "It could not be reopened.";
