@@ -5192,6 +5192,10 @@ async def cmd_deploy(
             print("landing audit: clean. Every branch is either merged or held-work-claimed, "
                   "no graph text disagrees with git")
 
+        if audit["closed"]:
+            print(f"landing audit: closed {len(audit['closed'])} of its own notes that no longer "
+                  "hold")
+
         print(_run_install_script("scripts/install_push_guard_hook.sh", root))
         from scripts.push_guard import hook_status
         print(hook_status(root))
@@ -6168,7 +6172,7 @@ async def cmd_amend_decision(
 async def cmd_send(
     body: str, *, to: str | None = None, to_agent: str | None = None,
     reply_to: int | None = None, desk: str | None = None, grade: str | None = None,
-    require_seat: bool = False, threads: list[str] | None = None,
+    require_seat: bool = False, threads: list[str] | None = None, headline: str | None = None,
     want_prior_art: bool = False, want_listener: bool = False,
     from_project: str | None = None, actor: str = _CONSOLE_ACTOR,
     as_json: bool = False, pool: asyncpg.Pool | None = None,
@@ -6221,7 +6225,7 @@ async def cmd_send(
             res = await send_message(
                 pool, from_agent=actor, from_project=from_project, to_project=to,
                 to_agent=to_agent, body=body, reply_to=reply_to, desk_kind=desk,
-                grade=grade, require_seat=require_seat, threads=threads)
+                grade=grade, require_seat=require_seat, threads=threads, headline=headline)
         except ValueError as e:
             print(f"osiris send: refused: {e}", file=sys.stderr)
             return 1
@@ -6261,6 +6265,11 @@ async def cmd_send(
             from src.orchestrator import mounts
             dest = res["to"]
             out["to"] = dest
+            from src.orchestrator import headline as headlines
+            from src.orchestrator.mailbox import OPERATOR_ADDR, classify_brief
+            if (dest == OPERATOR_ADDR and headline is None
+                    and classify_brief(body, desk, grade, actor) != "fyi"):
+                out["headline_note"] = headlines.MISSING
             if want_listener:
                 from datetime import UTC, datetime, timedelta
 
@@ -6313,7 +6322,7 @@ async def cmd_decide(
     bears_on: list[str] | None = None, narrows: list[str] | None = None,
     cites: list[str] | None = None, ack_prior_art: bool = False,
     unlinked_because: str | None = None, operator_authorized: bool = False,
-    actor: str = _CONSOLE_ACTOR,
+    headline: str | None = None, actor: str = _CONSOLE_ACTOR,
     as_json: bool = False, pool: asyncpg.Pool | None = None,
 ) -> int:
     """osiris decide <summary> [--kind K] [--rationale R] ... - the console-script entry point
@@ -6346,7 +6355,14 @@ async def cmd_decide(
     import uuid as uuid_mod
 
     from src.actions.core import Actions
+    from src.orchestrator import headline as headlines
     from src.orchestrator.capture import record_decision
+
+    try:
+        headline = headlines.checked(headline)
+    except ValueError as e:
+        print(f"osiris decide: refused: {e}", file=sys.stderr)
+        return 1
 
     def _uuids(vals: list[str] | None, flag: str) -> list[uuid_mod.UUID] | None:
         if not vals:
@@ -6397,6 +6413,7 @@ async def cmd_decide(
                 refute_id=_uuid1(refutes, "--refutes"),
                 unlinked_because=unlinked_because,
                 operator_authorized=operator_authorized)
+            await headlines.put(Actions(pool), did, headline, actor)
         except ValueError as e:
             print(f"osiris decide: refused: {e}", file=sys.stderr)
             return 1
@@ -10107,6 +10124,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_send.add_argument("--threads", nargs="*", default=None,
                         help="existing thread ref(s) to transfer ownership of to a "
                              "direct message's addressee")
+    p_send.add_argument("--headline", default=None,
+                        help="a question to the operator in one plain sentence, at most 110 "
+                             "letters, no ids or file names")
     p_send.add_argument("--want-prior-art", action="store_true",
                         help="run the same prior-art search record_decision does")
     p_send.add_argument("--want-listener", action="store_true",
@@ -10157,6 +10177,9 @@ def _build_parser() -> argparse.ArgumentParser:
                           help="scope-bound an earlier decision")
     p_decide.add_argument("--cites", nargs="*", default=None,
                           help="add a facet to an earlier decision")
+    p_decide.add_argument("--headline", default=None,
+                          help="the same in one plain sentence for the operator, at most 110 "
+                               "letters, no ids or file names")
     p_decide.add_argument("--ack-prior-art", action="store_true",
                           help="record a dismissed prior-art match instead of a silent shrug")
     p_decide.add_argument("--unlinked-because", default=None,
@@ -11241,7 +11264,7 @@ def _main(argv: list[str] | None = None) -> int:
         return asyncio.run(cmd_send(
             args.body, to=args.to, to_agent=args.to_agent, reply_to=args.reply_to,
             desk=args.desk, grade=args.grade, require_seat=args.require_seat,
-            threads=args.threads, want_prior_art=args.want_prior_art,
+            threads=args.threads, headline=args.headline, want_prior_art=args.want_prior_art,
             want_listener=args.want_listener, from_project=args.from_project,
             actor=args.actor, as_json=args.as_json))
     if args.command == "decide":
@@ -11254,7 +11277,8 @@ def _main(argv: list[str] | None = None) -> int:
             rediscovers=args.rediscovers, bears_on=args.bears_on, narrows=args.narrows,
             cites=args.cites, ack_prior_art=args.ack_prior_art,
             unlinked_because=args.unlinked_because,
-            operator_authorized=args.operator_authorized, actor=args.actor,
+            operator_authorized=args.operator_authorized, headline=args.headline,
+            actor=args.actor,
             as_json=args.as_json))
     if args.command == "settle":
         return asyncio.run(cmd_settle(

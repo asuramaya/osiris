@@ -76,6 +76,7 @@ from src.orchestrator import (
 )
 from src.orchestrator import compositions as comp
 from src.orchestrator import dispose as dispose_seam
+from src.orchestrator import headline as headlines
 from src.orchestrator import succession as comp_succession
 from src.orchestrator.agents import (
     AgentIdentity,
@@ -6569,7 +6570,7 @@ async def tree_ledger(limit: int | None = None, offset: int = 0) -> dict[str, An
 async def send(body: str, to: str | None = None, to_agent: str | None = None,
                reply_to: int | None = None, desk: str | None = None,
                grade: str | None = None, require_seat: bool = False,
-               threads: list[str] | None = None,
+               threads: list[str] | None = None, headline: str | None = None,
                subagent_id: str | None = None, subagent_type: str | None = None,
                session_anchor: str | None = None,
                want_prior_art: bool = False, want_listener: bool = False,
@@ -6579,8 +6580,7 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
     orient()/fleet). `to` refuses a project nobody has mounted under rather than filing
     mail nobody will read; it also refuses when `body` opens with a real seat's name
     (e.g. 'name - ...') or @handle whose holder sits in a different project than `to`,
-    so you name the right `to_agent` instead of silently delivering to the wrong room.
-    `addressee_resolved` in the result names what it found, agreeing or not.
+    so nothing lands in the wrong room. `addressee_resolved` names what it found.
     `reply_to=<id>` answers a message (routes by channel, joins the thread) and settles it.
     At-least-once, deduped. For durable knowledge use record_decision/open_thread instead.
 
@@ -6595,6 +6595,8 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
     `threads_stamped` names what moved. A direct message or graded 'ask' runs the same
     prior-art search record_decision does, surfaced on both your result and the
     delivered message.
+
+    `headline`: a question to the operator in one plain sentence, max 110 letters, no ids.
 
     `want_prior_art`/`want_listener` return the full prior_art list and listener block;
     default is a one-line `prior_art_flag` only."""
@@ -6628,7 +6630,7 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
         res = await send_message(pool, from_agent=actor, from_project=ident.project,
                                  to_project=to, to_agent=to_agent, body=body, reply_to=reply_to,
                                  desk_kind=desk, grade=grade, require_seat=require_seat,
-                                 threads=threads)
+                                 threads=threads, headline=headline)
     except ValueError as e:
         return {"error": str(e)}
     out: dict[str, Any] = {
@@ -6694,6 +6696,9 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
                               "the parent seat instead (see the spawn's spawned_by link)")
     else:  # a broadcast: the project channel, who's live, is anyone actually being woken
         dest = res["to"]
+        if (dest == mailbox.OPERATOR_ADDR and headline is None
+                and mailbox.classify_brief(body, desk, grade, actor) != "fyi"):
+            out["headline_note"] = headlines.MISSING
         last_seen = await mounts.project_last_seen(pool, dest)
         out["to"] = dest
         if want_listener:
@@ -9790,7 +9795,7 @@ async def record_decision(
     cites: list[str] | None = None,
     ack_prior_art: bool = False,
     unlinked_because: str | None = None,
-    operator_authorized: bool = False,
+    operator_authorized: bool = False, headline: str | None = None,
     subagent_id: str | None = None,
     subagent_type: str | None = None, session_anchor: str | None = None,
     ctx: Context | None = None,
@@ -9816,9 +9821,9 @@ async def record_decision(
     `unlinked_because` supplies a real reason for a decision with no other link.
     `operator_authorized=True`: this decision carries the operator's own authority, not
     just this caller's own scoped judgment, and creates a `ruled_by` edge to the
-    operator's Person object. This is an explicit, self-declared act, never inferred
-    from who's calling; set it only when this decision really is the operator's ruling.
+    operator's Person object. Set it only when this really is the operator's ruling.
     consult_canon('record_decision') for more.
+    `headline`: for a handoff, one plain sentence, max 110 letters, no ids.
 
     `content_landed`: present when `rationale`/`protocol` was passed. It is a read-back
     confirming your text is the current value (a later write can silently win the
@@ -9829,6 +9834,10 @@ async def record_decision(
     rewrite, or with `repo` given a near-duplicate reword, reuses the same decision
     (`reused_existing_decision` in the result names when that happened). Retrying
     never creates a duplicate."""
+    try:
+        headline = headlines.checked(headline)
+    except ValueError as e:
+        return {"error": str(e)}
     pool = await _pool_get()
     gids: list[uuid.UUID] = []
     grounded: list[dict[str, str]] = []
@@ -10085,6 +10094,7 @@ async def record_decision(
         )
     except ValueError as e:  # e.g. a path-shaped repo: refuse clean, no traceback
         return {"error": str(e)}
+    await headlines.put(Actions(pool), d, headline, actor)
     await provenance.stamp_possible_upstream(Actions(pool), written_object_id=d, source_id=actor)
     if _handoff_marked(kind, False):
         await Actions(pool).assert_property(d, "is_handoff", "true", actor, datetime.now(UTC), 0.9,
@@ -10095,6 +10105,8 @@ async def record_decision(
     # the one place a valid id naming the wrong target is only catchable by the caller
     # reading it: a mis-citation risk, not a duplication.
     out: dict[str, Any] = {"id": str(d), "kind": kind}
+    if headline is None and kind == "handoff":
+        out["headline_note"] = headlines.MISSING
     if repo_defaulted:
         out["repo_defaulted"] = {
             "to": repo,
@@ -10920,7 +10932,7 @@ async def open_thread(
     resolves: str | list[str] | None = None,
     branch: str | None = None, files_touched: list[str] | None = None,
     unlinked_because: str | None = None,
-    stale_after_days: int | None = None,
+    stale_after_days: int | None = None, headline: str | None = None,
     session_anchor: str | None = None,
     subagent_id: str | None = None, subagent_type: str | None = None,
     ctx: Context | None = None,
@@ -10943,9 +10955,7 @@ async def open_thread(
     the caller's own seat; unowned general threads stay legitimately unowned.
     `kind='obligation'` additionally refuses from an unmounted caller (no live
     agent/operator identity behind this call): a duty is an agent's testimony,
-    never an anonymous write's. This rule is scoped to this tool alone, never to
-    capture.open_thread itself; internal callers (settle(), fleet_reconcile.py,
-    the miner's own _emit_thread) keep their own, already-correct conventions.
+    never an anonymous write's.
     `assignee` leases a single-assignee obligation to one build; a near-duplicate
     then surfaces `leased_to` instead of deduping silently. `arc` sorts into the
     roadmap taxonomy (osiris-scoped only). `resolves` closes a predecessor thread
@@ -10954,9 +10964,13 @@ async def open_thread(
     `colliding_work` names any open collision. `unlinked_because` mirrors
     record_decision's own escape hatch for an unlinked write. `stale_after_days`
     applies to `kind='obligation'` only: the window (default 14 days) past which
-    it surfaces on its owner's own next stop as a named follow-up; unrelated to
-    the separate idle-since-touched cron. See `consult_canon('open_thread')` for
-    more."""
+    it surfaces on its owner's own next stop as a named follow-up.
+    See `consult_canon('open_thread')` for more. `headline`: the same in
+    one plain sentence, max 110 letters, no ids."""
+    try:
+        headline = headlines.checked(headline)
+    except ValueError as e:
+        return {"error": str(e)}
     pool = await _pool_get()
     actor = await _actor_for(ctx, subagent_id, subagent_type)
     # Write-time classification rules: a census before this change found 242 open
@@ -11036,7 +11050,8 @@ async def open_thread(
         # as a motivating case but never actually passed into `supplied` below, so a bare
         # owner= on a dedup hit read as a clean result while nothing landed, the same
         # failure `assignee` already gets its own bespoke lease note for.
-        supplied = {k: v for k, v in {"kind": kind, "arc": arc, "owner": owner}.items()
+        supplied = {k: v for k, v in {"kind": kind, "arc": arc, "owner": owner,
+                                      "headline": headline}.items()
                    if v is not None}
         if supplied:
             existing_vals = await capture._thread_named_properties(pool, dup, tuple(supplied))
@@ -11048,6 +11063,8 @@ async def open_thread(
                     "passed here were NOT applied (open_thread never updates an existing "
                     "thread on a dedup hit). Use reclassify_thread to change arc after "
                     "the fact."
+                    + (" thread(action='correct_summary', headline=...) gives it a headline."
+                       if "headline" in discarded else "")
                 )
         if assignee:
             holder = await capture._current_owner(pool, dup)
@@ -11098,6 +11115,7 @@ async def open_thread(
         )
     except ValueError as e:
         return {"error": str(e)}
+    await headlines.put(Actions(pool), t, headline, actor)
     await provenance.stamp_possible_upstream(Actions(pool), written_object_id=t, source_id=actor)
     if arc and not await capture.arc_in_scope(pool, repo):
         arc_receipt = capture._arc_out_of_scope_note(f"repo:{repo}" if repo else "(no project)")
@@ -11108,6 +11126,8 @@ async def open_thread(
                          "twin (find_near_duplicate_open_thread), not standing Decisions, "
                          "Practices, or resolved Threads; see prior_art below for those",
           "arc": arc_receipt}
+    if headline is None:
+        out["headline_note"] = headlines.MISSING
     # Prior-art surfacing: open_thread was the one write action of the three
     # (record_decision, send, open_thread) with no semantic prior-art check at all. An
     # earlier change ported open_thread's own near-duplicate check over to
@@ -11220,8 +11240,9 @@ THREAD_INPUT_SCHEMA: dict[str, Any] = {
         }, ["action", "ref", "note"]),
         _dispatcher_action_schema({
             "action": _action_const("correct_summary"), "ref": _s(),
-            "corrected_summary": _s(), "because": _opt_s(), **_SUBAGENT_TRIO,
-        }, ["action", "ref", "corrected_summary"]),
+            "corrected_summary": _opt_s(), "headline": _opt_s(), "because": _opt_s(),
+            **_SUBAGENT_TRIO,
+        }, ["action", "ref"]),
         _dispatcher_action_schema({
             "action": _action_const("reclassify"), "ref": _s(), "kind": _s(),
             "because": _opt_s(), "owner": _opt_s(), "arc": _opt_s(), **_SUBAGENT_TRIO,
@@ -11237,7 +11258,7 @@ _HAND_BUILT_SCHEMAS["thread"] = THREAD_INPUT_SCHEMA
 _THREAD_ACTION_PARAMS: dict[str, tuple[list[str], list[str]]] = {
     "resolve": (["ref", "because", "artifact", "dry_run"], ["ref"]),
     "annotate": (["ref", "note", "corrected_summary", "because"], ["ref", "note"]),
-    "correct_summary": (["ref", "corrected_summary", "because"], ["ref", "corrected_summary"]),
+    "correct_summary": (["ref", "corrected_summary", "headline", "because"], ["ref"]),
     "reclassify": (["ref", "kind", "because", "owner", "arc"], ["ref", "kind"]),
     "file": (["ref", "repo", "because"], ["ref", "repo"]),
 }
@@ -11248,6 +11269,7 @@ async def _thread_action_impl(
     dry_run: bool, note: str | None, corrected_summary: str | None, kind: str | None,
     owner: str | None, arc: str | None, ctx: Context | None,
     subagent_id: str | None, subagent_type: str | None, repo: str | None = None,
+    headline: str | None = None,
 ) -> dict[str, Any]:
     """Shared body behind `thread`, `thread_action`, and four hidden single-purpose
     aliases (resolve_thread/annotate_thread/correct_thread_summary/reclassify_thread):
@@ -11265,9 +11287,17 @@ async def _thread_action_impl(
     accepted, required = _THREAD_ACTION_PARAMS[action]
     local = dict(locals())
     missing = [p for p in required if local.get(p) in (None, "")]
+    if action == "correct_summary" and not corrected_summary and not headline:
+        missing.append("corrected_summary")
     if missing:
         return {"error": f"action {action!r} is missing required param(s) {missing}",
                 "action_accepts": accepted, "action_requires": required}
+    if headline and action != "correct_summary":
+        return {"error": "headline goes with action='correct_summary', so nothing was written"}
+    try:
+        headline = headlines.checked(headline)
+    except ValueError as e:
+        return {"error": str(e)}
     pool = await _pool_get()
     actor = await _actor_for(ctx, subagent_id, subagent_type)
     if isinstance(ref, str):  # once, here: words mean a promise of the caller's own project
@@ -11331,16 +11361,22 @@ async def _thread_action_impl(
         return out
     if action == "correct_summary":
         assert isinstance(ref, str)
-        assert corrected_summary is not None
-        try:
-            tid = await capture.correct_thread_summary(
-                Actions(pool), ref, corrected_summary, because=because, source=actor)
-        except ValueError as e:
-            return {"error": str(e)}
-        if tid is None:
-            return {"error": f"no thread matches {ref!r}"}
-        out = {"id": str(tid), "corrected_summary": corrected_summary.strip(),
-               "status": "corrected"}
+        tid = uuid.UUID(ref)  # found above
+        out = {"id": str(tid), "status": "corrected"}
+        if corrected_summary:
+            try:
+                await capture.correct_thread_summary(
+                    Actions(pool), ref, corrected_summary, because=because, source=actor)
+            except ValueError as e:
+                return {"error": str(e)}
+            out["corrected_summary"] = corrected_summary.strip()
+        await headlines.put(Actions(pool), tid, headline, actor)
+        if headline:
+            out["headline"] = headline
+        else:  # closed work is on no list, so only open work is reminded
+            state = await capture._thread_named_properties(pool, tid, ("status",))
+            if state.get("status", "open") == "open":
+                out["headline_note"] = headlines.MISSING
         if because:
             out["because"] = because.strip()
         return out
@@ -11433,7 +11469,7 @@ async def thread(
     artifact: str | None = None, dry_run: bool = True, note: str | None = None,
     corrected_summary: str | None = None, kind: str | None = None,
     owner: str | None = None, arc: str | None = None, repo: str | None = None,
-    subagent_id: str | None = None,
+    headline: str | None = None, subagent_id: str | None = None,
     subagent_type: str | None = None, session_anchor: str | None = None,
     ctx: Context | None = None
 ) -> dict[str, Any]:
@@ -11455,9 +11491,9 @@ async def thread(
       annotate: add `note` without closing it or touching `summary`/`status` (ref,
         note); each call appends. Optional `corrected_summary`/`because` fix the
         headline in the same call.
-      correct_summary: replace the headline in place via `corrected_summary` (ref,
-        corrected_summary; `summary`, the dedup key, is never touched); re-calling
-        supersedes the prior correction. `because` optional.
+      correct_summary: replace the words via `corrected_summary` (`summary`, the dedup
+        key, is never touched) and/or give a `headline`: one plain sentence, max 110
+        letters, no ids. Re-calling supersedes. `because` optional.
       reclassify: set `kind` ('obligation'/'question'/'task') without changing
         status (ref, kind). `because` records your reasoning, `owner` claims it in
         the same act, `arc` backfills open_thread's closed taxonomy onto an open
@@ -11470,7 +11506,7 @@ async def thread(
     return await _thread_action_impl(
         ref, action, because=because, artifact=artifact, dry_run=dry_run, note=note,
         corrected_summary=corrected_summary, kind=kind, owner=owner, arc=arc, ctx=ctx,
-        subagent_id=subagent_id, subagent_type=subagent_type, repo=repo)
+        subagent_id=subagent_id, subagent_type=subagent_type, repo=repo, headline=headline)
 
 
 @mcp.tool(meta={
@@ -12259,6 +12295,8 @@ async def settle(
     `is_handoff: true` on an item mints a structured marker your successor's orient()
     finds directly; it is retired by their ack_handoff(ref=...), not by your next write.
 
+    Give a handoff and each open thread a `headline`: one plain sentence for the operator.
+
     `repo_path` names your code repo for the git-status box (`uncommitted_git_files`).
     Your mounted working directory is checked only as a fallback, and is usually wrong
     for a seat-office agent. A decision's `resolves=` and a same-call `threads_resolve`
@@ -12267,11 +12305,9 @@ async def settle(
     `standing_orders='unchanged'` (requires `because`) closes the "standing orders
     touched this session" box honestly for a seat whose charter.md/CLAUDE.md genuinely
     did not change this session; without it, a seat-office session otherwise reads
-    complete:false forever on this box alone, which blocks compaction from ever
-    treating the session as fully deposited. Recorded as a real property
-    (`standing_orders_unchanged`), never a silent pass; the box also now closes on its
-    own from a `charter()`/`charter_for` or `practice(record|amend)` call this session,
-    with no extra argument needed. See consult_canon('settle') for more detail."""
+    complete:false on this box alone. The box also closes on its own from a
+    `charter()`/`charter_for` or `practice(record|amend)` call this session.
+    See consult_canon('settle') for more detail."""
     ident = await _ident_for(ctx)
     if ident is None:
         return {"error": "mount first: settle records against a known identity, and the "
@@ -12317,7 +12353,7 @@ async def settle(
     # already establishes. thread_id -> decision_id, first match wins (never a guess, a
     # real match, just possibly not the only one).
     answered_in_batch: dict[uuid.UUID, uuid.UUID] = {}
-    unlinked = left_out = 0
+    unlinked = left_out = no_headline = 0
     who = {"subagent_id": subagent_id, "subagent_type": subagent_type, "ctx": ctx}
     for given in decisions or []:
         item, why = _settle_item(given, record_decision)
@@ -12363,6 +12399,7 @@ async def settle(
         if is_handoff:
             await Actions(pool).assert_property(did, "is_handoff", "true", actor, now, 0.9,
                                                 evidence_class="self_declared")
+        no_headline += is_handoff and not item.get("headline")
         decision_entry: dict[str, Any] = {"id": str(did)[:8], "is_handoff": is_handoff}
         if repo_defaulted:
             decision_entry["repo_defaulted"] = {
@@ -12472,6 +12509,7 @@ async def settle(
                             because="superseded by a newer is_handoff marker "
                                     f"({str(tid)[:8]}) this same settle() call",
                             artifact=str(tid)[:8], source=actor)
+        no_headline += opened.get("deduped") != "true" and not item.get("headline")
         thread_entry: dict[str, Any] = {"id": str(tid)[:8], "is_handoff": is_handoff}
         if lost := _not_linked(opened):
             thread_entry["not_linked"] = lost
@@ -12703,6 +12741,7 @@ async def settle(
         "git_checked_path": git_dir,
         "accepted": accepted,
         "rejected": rejected,
+        **({"headline_note": headlines.MISSING} if no_headline else {}),
         "closure_edges_wired": cross_wired,
         "note": ((f"compaction-safe by construction{carried_note}" if complete else
                  f"still unsettled ({', '.join(reasons)}), settle again once they're "
