@@ -3178,8 +3178,8 @@ code.firstday-line { white-space: nowrap; word-break: normal; overflow-wrap: nor
 .talk-head:has(.hd-left) { flex-wrap: nowrap; }
 .talk-head .hd-left { display: flex; flex-direction: column; justify-content: center; gap: 0; flex: 1 1 0; min-width: 0; height: 38px; }
 .talk-head .hd-left + .talk-space { display: none; }
-.talk-head .hd-l1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.talk-head .hd-l2 { color: var(--muted); font-size: 12.5px; line-height: 18px; padding-left: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.talk-head .hd-l1 { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 0 auto; line-height: 20px; }
+.talk-head .hd-l2 { flex: 0 0 auto; color: var(--muted); font-size: 12.5px; line-height: 18px; padding-left: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .talk-head .hd-right { display: flex; align-items: center; gap: 8px; height: 38px; flex: 0 0 auto; }
 .hd-caps { display: flex; align-items: stretch; height: 30px; border: 1px solid var(--border2); border-radius: 8px; background: var(--panel); }
 .hd-seg { display: inline-flex; align-items: center; gap: 7px; height: 100%; padding: 0 11px; box-sizing: border-box; font: inherit; font-size: 13px; line-height: 1; font-weight: 400; color: var(--text); background: none; border: 0; border-radius: 0; white-space: nowrap; cursor: pointer; }

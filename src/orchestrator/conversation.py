@@ -308,11 +308,17 @@ def command_words(text: str) -> str:
     return (name + " " + args.group(1).strip()).strip() if args else name
 
 
+# What Osiris itself sends when a memory is nearly full; it arrives like typed words but is not
+_SELF_COMPACT = re.compile(r"/compact osiris self-compaction at \d+%")
+
+
 def _who_typed(text: str, intent: str, obj: dict[str, Any]) -> str:
     """"you" only for words the operator typed. Claude Code itself says where a user line came from
     (`origin`: a human, a task notification, a peer; `isMeta`; the entry point), and that is used
     when it is there. Only a line with no such record, as in older transcripts, is judged by what
     it looks like: mail, hooks, reminders, the launch brief and other machine text are notes."""
+    if _SELF_COMPACT.match(text):
+        return "note"
     origin = obj.get("origin")
     if isinstance(origin, dict) and origin.get("kind"):
         # a human origin still covers text the console put in front of them: a mail box a slash
@@ -541,7 +547,7 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
                 typed = command_words(text)
                 items.append({"id": f"{offset}.{i}", "at": at,
                               "who": "you" if typed and _who_typed(typed, intent, obj) == "you"
-                              else _who_typed(text, intent, obj),
+                              else _who_typed(typed or text, intent, obj),
                               "text": typed or text, "tool": None})
     return items, results
 

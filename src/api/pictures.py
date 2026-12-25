@@ -59,20 +59,35 @@ def _words(text: str, paths: list[Path], numbers: list[int], kinds: list[str]) -
     return (said + "\n\n" if said else "") + "\n\n".join(parts)
 
 
+def _label(kind: str, n: int, name: str) -> str:
+    """"Document 3 (notes.txt)": which file is meant, in the words of the page."""
+    return f"{'Image' if kind == 'image' else 'Document'} {n}" + (f" ({name})" if name else "")
+
+
+def _refusal(why: object, label: str) -> str:
+    """A refusal that says which file: "Document 3 (a.txt) was not sent: it holds ..."."""
+    said = str(why)
+    if len(said) > 1 and said[1].islower():
+        said = said[0].lower() + said[1:]
+    return f"{label} was not sent: {said}"
+
+
 def _ask_about_keys(names: list[str], blobs: list[bytes], kinds: list[str],
                     numbers: list[int]) -> str:
     """One sentence for the files that look like they hold a key, or ''. Pictures are not read."""
     from src.orchestrator import pasted
 
-    found = [(f"Document {n}", why) for blob, name, k, n in
+    found = [(_label("document", n, name), why) for blob, name, k, n in
              zip(blobs, names, kinds, numbers, strict=True)
              if k == "document" and (why := pasted.key_reason(blob, name))]
     if not found:
         return ""
-    who = " and ".join(f"{label} ({why})" for label, why in found)
+    who = " and ".join(label for label, _ in found)
     if len(found) == 1:
-        return f"{who} looks like it holds a key. Send it anyway, or take it out and send the rest?"
-    return f"{who} look like they hold keys. Send them anyway, or take them out first?"
+        return (f"{who} looks like it holds a key ({found[0][1]}). "
+                "Send it anyway, or take it out and send the rest?")
+    return (f"{who} look like they hold keys ({'; '.join(f'{lab}: {why}' for lab, why in found)}). "
+            "Send them anyway, or take them out first?")
 
 
 @router.post("/sessions/{job}/picture", response_model=None)
@@ -99,9 +114,12 @@ async def send_picture(job: str, request: Request) -> dict[str, Any] | JSONRespo
     if state is None or not isinstance(state.get("cwd"), str):
         return JSONResponse({"ok": False, "detail": "There is no such session."}, status_code=404)
     numbers = _numbers(body.get("numbers"), kinds)
-    try:
-        for blob, name, want in zip(blobs, names, kinds, strict=True):
+    for blob, name, want, n in zip(blobs, names, kinds, numbers, strict=True):
+        try:
             pasted.check(blob, name, want)         # a refusal comes before any question
+        except pasted.Refused as why:
+            return {"ok": False, "detail": _refusal(why, _label(want, n, name))}
+    try:
         if body.get("allow_keys") is not True and (
                 ask := _ask_about_keys(names, blobs, kinds, numbers)):
             return {"ok": False, "ask": "keys", "detail": ask}

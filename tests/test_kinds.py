@@ -75,6 +75,16 @@ def test_a_slash_command_reads_as_words_with_its_arguments(tmp_path: Path) -> No
     assert item["text"] == "/mail peek" and item["kind"] == "operator"
 
 
+def test_the_command_osiris_puts_in_to_condense_a_memory_is_not_shown_as_the_operators(tmp_path: Path) -> None:
+    said = {"theirs": "keep the plan", "ours": "osiris self-compaction at 71% (>= 70%, per the settle-first ruling): done"}
+    for who, args in said.items():
+        raw = f"<command-name>/compact</command-name>\n<command-args>{args}</command-args>"
+        for extra in ({"origin": {"kind": "human"}}, {}):
+            p = _transcript(tmp_path, [_text("user", raw, "2026-12-24T01:00:00Z", **extra)])
+            kind = conversation.read_page(p)["items"][0]["kind"]
+            assert kind == ("operator" if who == "theirs" else "automatic")
+
+
 def test_a_turn_cut_by_the_page_looks_ahead_before_calling_a_text_the_answer(tmp_path: Path) -> None:
     lines = [_text("user", "go", "2026-12-24T01:00:00Z", origin={"kind": "human"}),
              _text("assistant", "First I will look.", "2026-12-24T01:00:01Z"),

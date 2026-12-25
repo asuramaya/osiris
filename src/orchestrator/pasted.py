@@ -114,7 +114,7 @@ def classify(blob: bytes, name: str = "") -> tuple[str, str]:
     """(`image` or `document`, extension) from what is IN the file; the name is a hint for the
     extension of a text file and for refusing a web page, never what decides. Raises Refused."""
     if len(blob) > IMAGE_MAX:
-        raise Refused("A file is over 8 MB.")
+        raise Refused("it is over 8 MB.")
     mime = _image_mime(blob[:16])
     if mime is not None:
         return "image", EXT[mime]
@@ -125,13 +125,13 @@ def classify(blob: bytes, name: str = "") -> tuple[str, str]:
     if blob[:1024].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-"):
         return "document", "pdf"
     if not blob.strip():
-        raise Refused("A file is empty.")
+        raise Refused("it is empty.")
     if not _is_text(blob):
         raise Refused("Only pictures (png, jpeg, gif, webp), PDF and plain text files "
                       "(text, Markdown, CSV, JSON, source code) can be sent.")
     if _MARKUP_START.match(blob.lstrip(b"\xef\xbb\xbf \t\r\n")[:64]):
-        raise Refused("A file that holds a web page or a drawing is not sent, "
-                      "whatever its name says: it can run code.")
+        raise Refused("it holds a web page or a drawing, which can run code, "
+                      "whatever its name says.")
     return "document", suffix if suffix in TEXT_EXT else "txt"
 
 
@@ -163,11 +163,11 @@ def key_reason(blob: bytes, name: str = "") -> str:
 def check(blob: bytes, name: str, want: str) -> None:
     """Refuse one file in words unless its content is what the page took it for."""
     if want == "image" and (len(blob) > IMAGE_MAX or _image_mime(blob[:16]) is None):
-        raise Refused("A picture is over 8 MB." if len(blob) > IMAGE_MAX
-                      else "Only png, jpeg, gif and webp pictures can be sent as pictures.")
+        raise Refused("it is over 8 MB." if len(blob) > IMAGE_MAX
+                      else "only png, jpeg, gif and webp pictures can be sent as pictures.")
     kind, _ext = classify(blob, name)
     if kind != want:
-        raise Refused("A file holds " + ("a picture" if kind == "image" else "text or a PDF")
+        raise Refused("It holds " + ("a picture" if kind == "image" else "text or a PDF")
                       + f", not {'a picture' if want == 'image' else 'a document'}, "
                       "whatever its name says: take it out and add it again.")
 

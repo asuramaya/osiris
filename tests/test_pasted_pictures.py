@@ -79,7 +79,7 @@ async def test_only_real_pictures_of_the_four_kinds_within_the_limits(client: ht
         r = await client.post("/sessions/sess1/picture", json={"pictures": [b64(bad)]})
         assert r.json()["ok"] is False
     monkeypatch.setattr(pasted, "IMAGE_MAX", 30)
-    assert (await client.post("/sessions/sess1/picture", json={"pictures": [b64(PNG)]})).json()["detail"] == "A picture is over 8 MB."
+    assert (await client.post("/sessions/sess1/picture", json={"pictures": [b64(PNG)]})).json()["detail"] == "Image 1 was not sent: it is over 8 MB."
     monkeypatch.setattr(pasted, "IMAGE_MAX", 8 * 1024 * 1024)
     r = await client.post("/sessions/sess1/picture", json={"pictures": [b64(PNG)] * 11})
     assert r.json()["ok"] is False and "At most 10" in r.json()["detail"]
@@ -219,7 +219,7 @@ async def test_what_a_file_is_comes_from_its_content_not_its_name(client: httpx.
     assert said[-1][1].splitlines()[-1].endswith(".txt")
     assert (await _send(client, [(b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 40, "readme.md", "document")]))["ok"] is False
     bad = await _send(client, [(PNG, "notes.txt", "document")])
-    assert bad["ok"] is False and "holds a picture" in str(bad["detail"])
+    assert bad["ok"] is False and str(bad["detail"]).startswith("Document 1 (notes.txt) was not sent: it holds a picture")
     bad = await _send(client, [(b"hello\n", "x.txt", "image")])
     assert bad["ok"] is False and "pictures" in str(bad["detail"])
     assert len(said) == 2
@@ -239,7 +239,7 @@ async def test_a_web_page_or_a_drawing_is_never_taken_whatever_it_is_called(clie
 async def test_a_file_that_looks_like_a_key_is_asked_about_first_and_sent_only_when_allowed(client: httpx.AsyncClient, tmp_path: Path, said: list[tuple[str, str]]) -> None:
     shaped = ("-----BEGIN " + "RSA PRIVATE" + " KEY-----\nabc\n-----END " + "RSA PRIVATE" + " KEY-----\n").encode()
     asked = await _send(client, [(b"plain words\n", "a.txt", "document"), (shaped, "notes.txt", "document")])
-    assert asked["ok"] is False and asked["ask"] == "keys" and "Document 2" in str(asked["detail"]) and "Document 1" not in str(asked["detail"])
+    assert asked["ok"] is False and asked["ask"] == "keys" and "Document 2 (notes.txt) looks like it holds a key (something inside it is shaped like one)" in str(asked["detail"]) and "Document 1" not in str(asked["detail"])
     assert said == [] and not list((tmp_path / ".osiris-pasted").glob("d-*"))       # nothing is written or sent while the question stands
     by_name = await _send(client, [(b"x=1\n", "id_rsa", "document")])
     assert by_name["ask"] == "keys" and "name" in str(by_name["detail"])
@@ -254,7 +254,7 @@ async def test_the_same_limits_hold_for_files_and_the_sweeper_knows_documents(cl
     out = await _send(client, [(b"x\n", "a.txt", "document")] * 11)
     assert out["ok"] is False and "At most 10 files" in str(out["detail"])
     out = await _send(client, [(b"", "a.txt", "document")])
-    assert out["ok"] is False and "empty" in str(out["detail"])
+    assert out["ok"] is False and out["detail"] == "Document 1 (a.txt) was not sent: it is empty."
     assert (await _send(client, [(b"x\n", "a.txt", "document")]))["ok"] is True
     folder = tmp_path / ".osiris-pasted"
     doc = next(folder.glob("d-*"))
