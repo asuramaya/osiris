@@ -65,6 +65,9 @@ export DATABASE_URL="postgresql://osiris:osiris@127.0.0.1:5432/osiris"
 uv run alembic upgrade head
 uv run python -m src.init   # seed catalog types and design canon
 
+# Create the encryption key once (the memory server will not start without it)
+uv run osiris soul-key init --backend file
+
 # Start the three services
 OSIRIS_MCP_TRANSPORT=streamable-http uv run python -m src.mcp_server   # MCP, :8790
 uv run arq src.workers.arq_worker.WorkerSettings                       # background worker

@@ -39,6 +39,19 @@ def _scratch_report(root: Path, *, apply: bool, cwds: list[Path] | None = None,
 
 # --- scratch -------------------------------------------------------------------------------
 
+def test_when_time_is_up_the_rest_waits_for_the_next_run_and_is_said(tmp_path: Path) -> None:
+    root = _scratch(tmp_path)
+    for n in ("pt-1", "pt-2", "pt-3"):
+        (root / n).mkdir()
+        _age(root / n, 5)
+    ticks = iter([0.0, 10.0])
+    report = c.Report(apply=True)
+    c.plan_scratch([(root, True)], now=time.time(), max_age_days=2.0, apply=True, cwds=[],
+                   report=report, stop_at=5.0, clock=lambda: next(ticks))
+    assert sorted(p.name for p in root.iterdir()) == ["pt-2", "pt-3"]
+    assert "time is up, 2 item(s) wait for the next run" in c.render(report)
+
+
 def test_an_old_scratch_entry_is_removed_and_a_recent_one_stays(tmp_path: Path) -> None:
     root = _scratch(tmp_path)
     old, new = root / "pt-111", root / "pt-222"
@@ -136,7 +149,7 @@ def test_a_busy_tree_costs_a_few_stats_not_a_full_walk(tmp_path: Path, monkeypat
         return real(path)
 
     monkeypatch.setattr(os, "scandir", counting)
-    assert c.has_recent_file(d, time.time() - DAY) is True
+    assert c.old_tree_bytes(d, time.time() - DAY) is None
     assert seen["n"] == 0  # the directory's own fresh mtime answered it
 
 
@@ -468,6 +481,6 @@ def test_a_single_old_file_goes_and_a_future_date_does_not_keep_a_folder_for_eve
     os.utime(folder / "f", (time.time() + 900 * c.DAY,) * 2)
     os.utime(folder, (time.time() - 9 * c.DAY,) * 2)
     now = time.time()
-    assert not c.has_recent_file(log, now - 2 * c.DAY)
-    assert c.has_recent_file(folder, now - 2 * c.DAY)      # really written just now
-    assert not c.has_recent_file(folder, now + 2 * c.DAY)  # two days on, no longer
+    assert c.old_tree_bytes(log, now - 2 * c.DAY) is not None
+    assert c.old_tree_bytes(folder, now - 2 * c.DAY) is None  # really written just now
+    assert c.old_tree_bytes(folder, now + 2 * c.DAY) is not None  # two days on, no longer

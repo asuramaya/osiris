@@ -3985,3 +3985,16 @@ async def test_lint_project_identity_never_flags_redundant_agreement(
 
     result = await _fn_lint(actions.pool, None, {})
     assert result["counts"]["project-identity"] == 0
+
+
+async def test_first_run_seed_does_not_warn_about_the_retired_room(
+    actions: Actions, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A fresh install has no 'engineer' room (rooms are retired). Saving a composition
+    without a room is then the normal state, so it must not print a warning per
+    composition on every first run."""
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="src.orchestrator.compositions"):
+        await save_composition(actions.pool, "fresh-lens", {"op": "select", "type": "Decision"})
+    assert not [r for r in caplog.records if "room" in r.getMessage()]

@@ -6763,7 +6763,10 @@ async def save_composition(
                     "defaulting to the 'engineer' room (%s)", name, fallback_room)
                 room_id = fallback_room
             else:
-                logger.warning(
+                # Rooms are retired: a fresh install has no 'engineer' room, so an
+                # unassigned room is the normal state and not worth a line per saved
+                # composition on first run.
+                logger.debug(
                     "save_composition(%r): no room_id given, none on record, and no "
                     "'engineer' room exists here, leaving room_id unassigned", name)
     return await pool.fetchval(  # type: ignore[no-any-return]

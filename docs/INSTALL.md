@@ -43,7 +43,10 @@ docker run -d --name osiris-pg \
   -e POSTGRES_PASSWORD=osiris \
   -e POSTGRES_DB=osiris \
   -p 127.0.0.1:5432:5432 \
-  osiris-pg:16-repack   # postgres:16 plus pg_repack; build it first: docker build -t osiris-pg:16-repack deploy/pg
+  postgres:16
+# Optional, for a long-lived box only: deploy/pg builds postgres:16 plus pg_repack
+# (`docker build -t osiris-pg:16-repack deploy/pg`, it downloads packages). Osiris runs
+# without it on the stock image above.
 
 docker run -d --name osiris-redis \
   -p 127.0.0.1:6379:6379 \
@@ -65,6 +68,12 @@ export REDIS_URL="redis://127.0.0.1:<port>/0"
 
 ## 4. Database Migrations & Initial Seeding
 
+Every command below reads `DATABASE_URL` (and `REDIS_URL`) from your shell. The `osiris`
+command is not on your PATH after `uv sync`: run it as `uv run osiris ...` from the clone,
+or activate the environment with `source .venv/bin/activate`. If you start the memory
+server on a port other than 8790, export `OSIRIS_MCP_PORT=<port>` in the same shell before
+you run any `osiris` command, or the command talks to port 8790.
+
 Run database schema migrations and seed default ontology catalog types and design canon:
 
 ```bash
@@ -78,6 +87,14 @@ uv run python -m src.init
 ---
 
 ## 5. Starting the Core Services
+
+The memory server refuses to start without its encryption key (it protects stored session
+transcripts). With systemd, `osiris deploy` (step 7) creates it. Running by hand, create it
+once first, as the user that runs the services:
+
+```bash
+uv run osiris soul-key init --backend file   # writes ~/.config/osiris/soul.key, mode 600
+```
 
 Run these services directly or manage them via systemd (see [Step 7](#7-systemd-service-management)):
 
@@ -93,6 +110,7 @@ uv run uvicorn --factory src.api.app:create_app --host 127.0.0.1 --port 8011
 ```
 
 ### Verifying Service Health
+- **First record**: `uv run osiris decide "Use plain files" --rationale "my first decision" --repo demo --actor agent:me`, then `uv run osiris search "plain files"` finds it again.
 - **Console**: `curl -s http://127.0.0.1:8011/health` → `{"status":"ok"}`
 - **MCP Server**: `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8790/mcp` → `406` (406 indicates the streamable HTTP endpoint is active and awaiting client handshake).
 
@@ -233,3 +251,33 @@ osiris soul-key restore-drill
 `osiris backup-status` and the console's Settings pane, opened from the command palette or
 the header's gear icon, are your ongoing dashboard after this. See
 [`BACKUP.md`](BACKUP.md) and [`REFERENCE.md`](REFERENCE.md#the-consoles-settings-pane).
+
+---
+
+## 9. Uninstall (your data stays)
+
+Osiris puts files in these places only: the clone, the two containers (or your own
+database and Redis), `~/.config/osiris/` (the encryption key), two small folders
+`~/.osiris/` and `~/.local/state/osiris/`, your agent tool's own settings (the connection),
+and, if you used systemd, the unit files. Take the program away and keep what you wrote:
+
+```bash
+# 1. Stop what you started (by hand, or with systemd)
+systemctl --user disable --now osiris-mcp.socket osiris-mcp osiris-worker osiris-pulse osiris-console osiris-manager
+rm ~/.config/systemd/user/osiris-*.service ~/.config/systemd/user/osiris-*.socket
+systemctl --user daemon-reload
+
+# 2. Forget the connection in your agent tools
+claude mcp remove osiris --scope user
+
+# 3. Stop the containers, but do not remove them: the decisions live in the database volume
+docker stop osiris-pg osiris-redis
+
+# 4. Delete the clone
+rm -rf ./osiris
+```
+
+Starting the same containers again brings every decision back. **Keep
+`~/.config/osiris/soul.key`**: stored session transcripts are encrypted with it, and
+without it they cannot be read. Only when you want everything gone: `docker rm -v
+osiris-pg osiris-redis` deletes the data, then delete `~/.config/osiris/`.

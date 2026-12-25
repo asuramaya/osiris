@@ -56,6 +56,8 @@ DEFAULT_BUILD_CACHE_DAYS = 7.0
 # Untracked names a worktree grows by itself and that hold no work: the virtualenv uv makes
 # for it and the tool caches. Any OTHER untracked or modified file counts as real work.
 _GENERATED = frozenset({".venv", ".mypy_cache", ".pytest_cache", ".ruff_cache", "__pycache__"})
+# The timer allows 60 minutes (deploy/osiris-cleanup.service); stop well before it, by choice.
+DEFAULT_MAX_MINUTES = 40.0
 _PT_NAME = re.compile(r"^pt-\d+$")
 _ANON_VOLUME = re.compile(r"^[0-9a-f]{64}$")
 
@@ -87,18 +89,19 @@ def _stamp(st: os.stat_result) -> float:
     return min(st.st_mtime, st.st_ctime)
 
 
-def has_recent_file(path: Path, cutoff: float) -> bool:
-    """True as soon as anything under `path` (or `path` itself) is newer than `cutoff`. Stops
-    at the first hit, so a busy directory costs a handful of stats and only a fully old one is
-    walked to the end. Symlinks are never followed."""
+def old_tree_bytes(path: Path, cutoff: float) -> int | None:
+    """The file bytes under `path` when everything in it is older than `cutoff`; None as soon
+    as anything (or `path` itself) is newer or cannot be read. One walk answers both questions:
+    a cold test database holds tens of thousands of files. Symlinks are never followed."""
     try:
         own = path.lstat()
         if _stamp(own) >= cutoff:
-            return True
+            return None
         if not stat.S_ISDIR(own.st_mode):
-            return False  # a single file: nothing inside to look at
+            return own.st_size  # a single file: nothing inside to look at
     except OSError:
-        return True  # cannot tell: treat as recent, never delete on a guess
+        return None  # cannot tell: treat as recent, never delete on a guess
+    total = 0
     stack = [path]
     while stack:
         cur = stack.pop()
@@ -110,12 +113,14 @@ def has_recent_file(path: Path, cutoff: float) -> bool:
                     except OSError:
                         continue
                     if _stamp(st) >= cutoff:
-                        return True
+                        return None
                     if e.is_dir(follow_symlinks=False):
                         stack.append(Path(e.path))
+                    else:
+                        total += st.st_size
         except OSError:
-            return True
-    return False
+            return None
+    return total
 
 
 def tree_bytes(path: Path) -> int:
@@ -176,27 +181,33 @@ def _safe_remove(path: Path, root: Path) -> None:
 
 def plan_scratch(
     roots: list[tuple[Path, bool]], *, now: float, max_age_days: float, apply: bool,
-    cwds: list[Path], report: Report,
+    cwds: list[Path], report: Report, stop_at: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> None:
-    """`roots`: (directory, only_pt_names). For the scratch root every entry is a candidate; for
-    /var/tmp and /tmp only `pt-<pid>` test directories are (those parents hold other people's
-    files too)."""
+    """Past `stop_at` (on `clock`) no further entry is begun: what is left waits for the next
+    run, and the report says how much. `roots`: (directory, only_pt_names). For the scratch
+    root every entry is a candidate; for /var/tmp and /tmp only `pt-<pid>` test
+    directories are (those parents hold other people's files too)."""
     limit = max_age_days * DAY
     for root, only_pt in roots:
         try:
             entries = sorted(root.iterdir())
         except OSError:
             continue
-        for entry in entries:
+        for at, entry in enumerate(entries):
             if only_pt and not _PT_NAME.match(entry.name):
                 continue
+            if stop_at is not None and clock() >= stop_at:
+                report.skipped.append(
+                    f"{root}: time is up, {len(entries) - at} item(s) wait for the next run")
+                break
             try:
                 if entry.is_symlink():
                     continue
-                if has_recent_file(entry, now - limit):
-                    continue
-                size = tree_bytes(entry) if entry.is_dir() else entry.lstat().st_size
+                size = old_tree_bytes(entry, now - limit)
             except OSError:
+                continue
+            if size is None:
                 continue
             if _inside(entry, cwds):
                 report.skipped.append(f"{entry}: a running process is working inside it")
@@ -467,14 +478,12 @@ def build_report(
     test_tmp_parents: tuple[Path, ...] = TEST_TMP_PARENTS, repo: Path = REPO,
     worktrees_dir: Path = WORKTREES_DIR, cwds: list[Path] | None = None,
     runner: Runner = run, bound: Bound | None = (),
-    read_bound: bool = False,
+    read_bound: bool = False, stop_at: float | None = None,
 ) -> Report:
     report = Report(apply=apply)
     now = time.time() if now is None else now
     cwds = live_working_dirs() if cwds is None else cwds
     roots = [(scratch_root, False)] + [(p, True) for p in test_tmp_parents]
-    plan_scratch(roots, now=now, max_age_days=scratch_days, apply=apply, cwds=cwds,
-                 report=report)
     if repo.is_dir():
         if read_bound:
             bound = load_bound()
@@ -484,6 +493,9 @@ def build_report(
     if not skip_docker:
         plan_docker(apply=apply, build_cache_days=build_cache_days, runner=runner,
                     report=report)
+    # last: by far the longest part, and the only one that can stop anywhere and go on next time
+    plan_scratch(roots, now=now, max_age_days=scratch_days, apply=apply, cwds=cwds,
+                 report=report, stop_at=stop_at)
     return report
 
 
@@ -508,6 +520,7 @@ def render(report: Report) -> str:
     failed = [a for a in report.actions if report.apply and not a.done]
     for a in failed:
         lines.append(f"  could not remove {a.kind} {a.target}: {a.note or 'unknown'}")
+    lines += [f"  {x}" for x in report.skipped if "time is up" in x]
     lines.append(f"  {verb}: {_human(report.freed())}; left alone: {len(report.skipped)}")
     return "\n".join(lines)
 
@@ -520,12 +533,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scratch-days", type=float, default=DEFAULT_SCRATCH_DAYS)
     ap.add_argument("--worktree-days", type=float, default=DEFAULT_WORKTREE_DAYS)
     ap.add_argument("--build-cache-days", type=float, default=DEFAULT_BUILD_CACHE_DAYS)
+    ap.add_argument("--max-minutes", type=float, default=DEFAULT_MAX_MINUTES,
+                    help="begin no further scratch removal after this many minutes")
     ap.add_argument("--skip-docker", action="store_true")
     args = ap.parse_args(argv)
     report = build_report(
         apply=args.apply, scratch_days=args.scratch_days, worktree_days=args.worktree_days,
         build_cache_days=args.build_cache_days, skip_docker=args.skip_docker,
-        read_bound=True)
+        read_bound=True, stop_at=time.monotonic() + args.max_minutes * 60)
     if args.json:
         print(json.dumps({"apply": report.apply, "freed_bytes": report.freed(),
                           "actions": [asdict(a) for a in report.actions],
