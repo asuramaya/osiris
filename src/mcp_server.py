@@ -356,7 +356,9 @@ class BoundedMCP(FastMCP):
         old = asked.matches(found, project, already=shown, room=len(
             json.dumps(result, default=str, ensure_ascii=False)))
         first = {k: result[k] for k in ("handoff", "to_take_it_on") if k in result}
-        return {**first, **({"the_person_said": said} if said else {}),
+        carried = {"came_from_a_file": result["came_from_a_file"]} if (
+            "came_from_a_file" in result) else {}
+        return {**first, **({"the_person_said": said} if said else {}), **carried,
                 **({"about_your_request": old} if old else {}), **result}
 
     async def _keep_words(self, name: str, result: Any, ctx: Any) -> None:
@@ -4809,6 +4811,10 @@ async def _project_briefing(
     n_imported = await count_imported(pool)
     if n_imported:  # never listed, never a ruling or an open item: one line
         out["imported_from_files"] = f"{n_imported} records imported from files; search finds them"
+        from src.orchestrator.from_file import came_from_a_file
+
+        if (carried := await came_from_a_file(pool, proj)) is not None:
+            out["came_from_a_file"] = carried
     blind_spots = [dict(r) for r in (items.get("blind_spots") or []) if r.get("surface")]
     if blind_spots:  # what this project can't verify from here; absent stays silent
         # The full list used to ride every scoped orient() call regardless of whether the
@@ -12076,6 +12082,26 @@ async def ack_handoff(
         return {"error": str(exc)}
     if oid is None:
         return {"error": f"no handoff matches {ref!r}"}
+    if await pool.fetchval(
+            "SELECT 1 FROM current_assertions WHERE object_id=$1 AND name='claimed_is_handoff' "
+            "AND value #>> '{}'='true'", oid):
+        # a handoff read in from a file carries no marker of its own to retire: taking it on
+        # records who did, which is what hides it from orient's part for what came from a file
+        ident_here = await _ident_for(ctx)
+        if await pool.fetchval(
+                "SELECT 1 FROM current_assertions WHERE object_id=$1 AND name=$2", oid,
+                handoffs.PICKED_UP):
+            return {"error": f"{str(oid)[:8]} is already acknowledged or is not a handoff"}
+        if not ident_here or not await pool.fetchval(
+                "SELECT 1 FROM links l JOIN objects p ON p.id=l.to_id WHERE l.from_id=$1 "
+                "AND l.type='in_repo' AND (l.valid_until IS NULL OR l.valid_until > now()) "
+                "AND p.canonical = ANY($2::text[])", oid,
+                [ident_here.project, f"repo:{ident_here.project}"]):
+            return {"error": f"{str(oid)[:8]} belongs to another project than the one you "
+                             "are mounted in"}
+        await handoffs.record_pick_up(Actions(pool), oid, actor=actor, when=datetime.now(UTC))
+        return {"id": str(oid)[:8], "acknowledged": True, "resolved": False,
+                "from_a_file": "it was read in from a file; only who took it on was recorded"}
     row = await pool.fetchrow(
         "SELECT "
         "(SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=o.id "

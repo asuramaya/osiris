@@ -22,6 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from src import installer as I  # noqa: N812  (the module this one extends)
+from src import installer_restore
 
 SERVICES = ("mcp", "worker", "console")  # all there can be; an install runs processes_of(env)
 
@@ -206,6 +207,13 @@ def enable_autostart(env: I.Env, say: Callable[[str], None] = print, *, offline:
             return 2
     want_linger = (not mac) and os.environ.get("OSIRIS_NO_LINGER") != "1"
     linger_was_on = _linger_on(env) if want_linger else True
+    before_linger_set = False
+    if isinstance(ours, dict):
+        # run again: what the first run found and did stays true, or --no-autostart would leave
+        # lingering on although setup was the one that switched it on
+        before_linger_set = bool(ours.get("linger_set"))
+        if "linger_was_on" in ours:
+            linger_was_on = bool(ours["linger_was_on"])
     say("Autostart would write these files:")
     for path, text in plan.items():
         say(f"\n  {path}")
@@ -218,7 +226,12 @@ def enable_autostart(env: I.Env, say: Callable[[str], None] = print, *, offline:
             "on.")
     elif want_linger:
         say("\nLingering is already on for your user; setup leaves it as it is.")
-    say("No password is in these files, and nothing else is written.")
+    if env.passwords == "random":
+        say("No password is in these files, and nothing else is written.")
+    else:
+        say("These files hold the fixed database password of an install made before random "
+            "ones (it is the same one on every such install), so they are readable only by "
+            "you. Nothing else is written.")
     if not yes and ask("\nType yes to go ahead: ").strip().lower() != "yes":
         say("Nothing was changed.")
         return 1
@@ -226,10 +239,10 @@ def enable_autostart(env: I.Env, say: Callable[[str], None] = print, *, offline:
     # the record FIRST: whatever happens next, `--no-autostart` knows what to take away
     rec["autostart"] = {"kind": "launchagent" if mac else "systemd", "files": list(plan),
                         "units": [] if mac else names, "linger_was_on": linger_was_on,
-                        "linger_set": False}
+                        "linger_set": before_linger_set}
     I._save(env, rec)
     for path, text in plan.items():
-        I._atomic_write(Path(path), text, 0o644)
+        I._atomic_write(Path(path), text, 0o600)
     if mac:
         say("Written. This is UNTRIED on a Mac. To use them: "
             + "; ".join(f"launchctl load {p}" for p in plan))
@@ -241,7 +254,7 @@ def enable_autostart(env: I.Env, say: Callable[[str], None] = print, *, offline:
             say(f"  FAILED: {' '.join(cmd)}. The files are written and recorded; undo with "
                 "`./osiris setup --no-autostart`.")
             return 1
-    if want_linger and not linger_was_on:
+    if want_linger and not linger_was_on and not before_linger_set:
         user = os.environ.get("USER", "")
         if env.execute(["loginctl", "enable-linger", user], e) == 0:
             boot = rec["autostart"]
@@ -283,7 +296,7 @@ def sync_units(env: I.Env, rec: dict[str, object], say: Callable[[str], None],
     boot["units"] = sorted({*(str(u) for u in boot.get("units", [])), *names})
     I._save(env, rec)
     for path, text in new.items():
-        I._atomic_write(Path(path), text, 0o644)
+        I._atomic_write(Path(path), text, 0o600)
     for cmd in (ctl("daemon-reload"), ctl("enable", *names)):
         if env.execute(cmd, dict(os.environ)) != 0:
             say(f"  FAILED: {' '.join(cmd)}. The file is written and recorded; undo with "
@@ -300,17 +313,28 @@ def disable_autostart(env: I.Env, say: Callable[[str], None] = print) -> int:
     e = dict(os.environ)
     units = [str(u) for u in boot.get("units", [])]
     if boot.get("kind") == "systemd" and units:
-        env.execute(ctl("disable", "--now", *units), e)
+        if env.execute(ctl("disable", "--now", *units), e) != 0:
+            say(f"  FAILED: `systemctl --user disable --now {' '.join(units)}`. Nothing was "
+                "removed: the files and the record are still here, so running the same "
+                "command again tries again.")
+            return 1
     for path in boot.get("files", []):
         Path(str(path)).unlink(missing_ok=True)
     if boot.get("kind") == "systemd":
-        env.execute(ctl("daemon-reload"), e)
+        if env.execute(ctl("daemon-reload"), e) != 0:
+            say("  The files are removed, but `systemctl --user daemon-reload` failed; run it "
+                "yourself so systemd forgets them.")
     if boot.get("linger_set"):
-        env.execute(["loginctl", "disable-linger", os.environ.get("USER", "")], e)
-        say("Lingering is switched off again (setup had switched it on).")
+        if env.execute(["loginctl", "disable-linger", os.environ.get("USER", "")], e) == 0:
+            say("Lingering is switched off again (setup had switched it on).")
+        else:
+            say("  Could not switch lingering off again; `loginctl disable-linger "
+                f"{os.environ.get('USER', '$USER')}` does it.")
     rec.pop("autostart", None)
     I._save(env, rec)
-    say("Autostart is off and its files are removed.")
+    say("Autostart is off and its files are removed."
+        + (" The servers it was running are stopped too; `./osiris setup --yes` starts them "
+           "again." if units else ""))
     return 0
 
 
@@ -355,12 +379,19 @@ def _restore_tool_file(env: I.Env, tool: str, meta: dict[str, object],
     path = Path(str(meta["path"]))
     if sha(path) == meta.get("after"):  # still exactly what setup wrote: put the old bytes back
         if meta.get("existed") and meta.get("orig"):
-            I._atomic_write(path, Path(str(meta["orig"])).read_bytes().decode(), None)
-            say(f"  {tool}: {path} put back byte for byte")
+            try:
+                old = Path(str(meta["orig"])).read_bytes().decode()
+            except (OSError, ValueError):
+                say(f"  {tool}: the copy of {path} that setup kept is gone, so the file cannot "
+                    "be put back byte for byte; taking back only setup's entry instead")
+            else:
+                I._atomic_write(path, old, None)
+                say(f"  {tool}: {path} put back byte for byte")
+                return
         else:
             path.unlink(missing_ok=True)
             say(f"  {tool}: {path} did not exist before; removed")
-        return
+            return
     if not path.exists():
         say(f"  {tool}: {path} is gone already")
         return
@@ -383,11 +414,25 @@ def _restore_tool_file(env: I.Env, tool: str, meta: dict[str, object],
         '"mcp" -> "osiris") by hand.')
 
 
-def _undo_claude(env: I.Env, say: Callable[[str], None]) -> None:
+def _claude_entry_url(home: Path) -> str | None:
+    try:
+        data = json.loads((home / ".claude.json").read_text())
+        return str(data["mcpServers"]["osiris"]["url"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _undo_claude(env: I.Env, say: Callable[[str], None], url: str) -> None:
     """Claude Code's settings file holds sign-in data and is rewritten all the time: setup keeps
-    no copy of it and always asks Claude Code itself to take its entry back."""
+    no copy of it and always asks Claude Code itself to take its entry back, but only an entry
+    that still points where setup pointed it."""
     if not I._claude_user_has_osiris(env.home):
         say("  claude: no osiris entry to take back")
+        return
+    now = _claude_entry_url(env.home)
+    if now != url:
+        say(f"  claude: its osiris entry points at {now or 'somewhere else'}, not at the server "
+            "setup made; it is yours now and was left alone")
         return
     rc = env.execute(["claude", "mcp", "remove", "osiris", "--scope", "user"],
                      dict(os.environ))
@@ -463,6 +508,7 @@ def uninstall(env: I.Env, say: Callable[[str], None] = print, *, check: bool = F
                 "(Is the database container running? `./osiris setup --yes` starts it.)")
             return 1
         say(f"  copy of your records: {copy}")
+        installer_restore.drop_set_aside(env, say)
     if isinstance(boot, dict):
         disable_autostart(env, say)
         rec = I.read_record(env)
@@ -470,7 +516,7 @@ def uninstall(env: I.Env, say: Callable[[str], None] = print, *, check: bool = F
     for tool in registered:
         meta = edited.get(tool) if isinstance(edited, dict) else None
         if tool == "claude":
-            _undo_claude(env, say)
+            _undo_claude(env, say, url)
         elif isinstance(meta, dict):
             _restore_tool_file(env, tool, meta, say, url)
         else:
@@ -495,6 +541,16 @@ def uninstall(env: I.Env, say: Callable[[str], None] = print, *, check: bool = F
         if "key" in made:
             env.key.unlink(missing_ok=True)
             Path(str(env.key) + ".fingerprint.json").unlink(missing_ok=True)
+        stayed = [p for p in (I._secrets_dir(env), env.state_dir / "copies",
+                              env.state_dir / "last_copy.json",
+                              *([env.key] if "key" in made else []))
+                  if p.exists()]
+        if stayed:
+            # the record stays, so that running the same command again knows what is left
+            say("NOT everything was deleted. Still here: " + ", ".join(str(p) for p in stayed)
+                + ". Remove them by hand (check who owns them and whether the folder is "
+                "read-only) and run the same command again; setup's record is kept for that.")
+            return 1
         env.record.unlink(missing_ok=True)
         say("Everything of this install, including your records, is deleted.")
     else:

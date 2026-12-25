@@ -225,6 +225,8 @@ def test_the_page_rows_say_where_it_is_and_hide_what_is_hidden() -> None:
       keeps: rows.map(r => !!r.keep), hint: rows[0].hint, opens: rows[1].run()}};
     T.done = true; T.hits = [];
     out.none = s.talkFindRows().map(r => r.label);
+    T.ended = true;
+    out.ended = s.talkFindRows().map(r => r.label);
     process.stdout.write(JSON.stringify(out));
     """
     done = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30,
@@ -237,6 +239,8 @@ def test_the_page_rows_say_where_it_is_and_hide_what_is_hidden() -> None:
     assert "Ada" in out["hint"] and out["hint"].endswith("you")
     assert out["opens"] == {"open": "agent:j2", "v": "chat", "at": "9.1"}
     assert out["none"] == ["Nothing said in a conversation matches."]
+    # a search another tab ended does not say that nothing matches
+    assert out["ended"] == ["This search stopped, another one began. Search again"]
 
 
 def test_the_words_never_travel_in_an_address_or_reach_the_search_log() -> None:
@@ -246,3 +250,33 @@ def test_the_words_never_travel_in_an_address_or_reach_the_search_log() -> None:
     assert "/find/conversations?" not in (root / "ui" / "static" / "console.js").read_text()
     code = (root / "orchestrator" / "talk_search.py").read_text()
     assert "search_log" not in code and "logging" not in code and "print(" not in code
+
+
+def test_a_file_written_to_during_the_search_is_not_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import time
+
+    monkeypatch.setattr(ts, "THREADS", 1)
+    monkeypatch.setattr(ts, "MAX_HITS", 1)
+    sids = [f"{n}{n}{n}{n}{n}{n}{n}{n}-1111-4111-8111-111111111111" for n in (3, 4, 5)]
+    world = _world(tmp_path, {f"job{n}": (sid, [_turn("user", f"cherry from job{n}")])
+                              for n, sid in zip((3, 4, 5), sids, strict=True)})
+    now = time.time()
+    for n, sid in zip((3, 4, 5), sids, strict=True):
+        os.utime(world[1] / "-x" / f"{sid}.jsonl", (now - 100 * n, now - 100 * n))
+    seen: list[str] = []
+    first = _piece(world, "cherry")
+    seen += [h["job"] for h in first["hits"]]
+    assert seen == ["job3"] and first["next"] is not None
+    # a file that was never started is written to now: newer than where the search has got to
+    os.utime(world[1] / "-x" / f"{sids[2]}.jsonl", (now + 50, now + 50))
+    cur = first["next"]
+    for _ in range(10):
+        piece = _piece(world, "cherry", cursor=cur)
+        seen += [h["job"] for h in piece["hits"]]
+        cur = piece["next"]
+        if cur is None:
+            break
+    assert sorted(seen) == ["job3", "job4", "job5"]

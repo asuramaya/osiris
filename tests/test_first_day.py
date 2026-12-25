@@ -73,6 +73,8 @@ def test_the_backup_line_shows_only_on_an_install_made_by_setup_that_has_no_copy
     (folder / "setup.json").write_text("{}")
     assert backup_state(tmp_path)["show"] is True                        # set up, nothing copied yet
     (folder / "last_copy.json").write_text('{"at": "2026-12-25T07:00:00+00:00"}')
+    (folder / "copies").mkdir()
+    (folder / "copies" / "osiris-20261225-070000.dump").write_text("x")
     got = backup_state(tmp_path)
     assert got["show"] is False and got["exists"] is True and got["at"].startswith("2026-12-25")
 
@@ -260,3 +262,15 @@ async def test_a_record_read_in_from_a_file_says_so_and_is_not_a_program_that_wo
     assert got["programs"] == []                                   # not a program that worked here
     item = await read_item(actions.pool, row["uuid"])
     assert item["from_file"]["claimed_by"] == "agent:somebody-else" and item["from_file"]["at"]
+
+
+def test_the_page_does_not_believe_a_note_about_a_copy_that_is_gone(tmp_path: Any) -> None:
+    from src.orchestrator.first_day import backup_state
+
+    folder = tmp_path / ".local" / "state" / "osiris"
+    (folder / "copies").mkdir(parents=True)
+    (folder / "setup.json").write_text("{}")
+    (folder / "last_copy.json").write_text('{"at": "2026-12-25T01:00:00+00:00"}')
+    assert backup_state(tmp_path)["exists"] is False      # the note is there, the copy is not
+    (folder / "copies" / "osiris-20261225-010000.dump").write_text("x")
+    assert backup_state(tmp_path)["exists"] is True

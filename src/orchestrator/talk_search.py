@@ -307,12 +307,21 @@ def search_piece(
     rows = searchable(jobs_root, projects)
     cursor = cursor or {}
     upto = cursor.get("upto")                       # [mtime_ns, job] of the last file started
+    # when the search began: a file never started that was written to after that has a newer date
+    # than the cursor knows and is still to do, not skipped
+    since = int(cursor.get("since") or time.time_ns())
+    seen = {str(j) for j in cursor.get("seen") or []}
     partial = {str(j): int(e) for j, e in (cursor.get("partial") or [])}
     by_job = {r["job"]: r for r in rows}
     queue: list[tuple[dict[str, Any], int | None]] = [
         (by_job[j], e) for j, e in partial.items() if j in by_job]
     for r in rows:
-        if upto is not None and (-r["mtime_ns"], r["job"]) <= (-int(upto[0]), str(upto[1])):
+        if r["job"] in partial:
+            continue
+        behind = upto is not None and (-r["mtime_ns"], r["job"]) <= (-int(upto[0]), str(upto[1]))
+        if behind and not (r["mtime_ns"] > since and r["job"] not in seen):
+            continue
+        if r["job"] in seen and r["mtime_ns"] > since:
             continue
         queue.append((r, None))
     deadline = time.monotonic() + budget
@@ -364,11 +373,13 @@ def search_piece(
     last = started[-1] if started else None
     nxt = None
     if more:
-        key = upto
-        if started:
-            oldest = min(started, key=lambda r: (r["mtime_ns"], r["job"]))
-            key = [oldest["mtime_ns"], oldest["job"]]
-        nxt = {"upto": key, "partial": [[j, e] for j, e in unfinished.items()]}
+        # how far the search has got only moves back: a file written to since can be newer
+        marks = [(r["mtime_ns"], r["job"]) for r in started]
+        if upto is not None:
+            marks.append((int(upto[0]), str(upto[1])))
+        key = list(min(marks)) if marks else None
+        nxt = {"upto": key, "partial": [[j, e] for j, e in unfinished.items()], "since": since,
+               "seen": sorted(seen | {r["job"] for r in started} | set(partial))}
     at = None
     if last is not None:
         oldest = min(started, key=lambda r: r["mtime_ns"])

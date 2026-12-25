@@ -2,7 +2,7 @@
 """A seat's handoff waits for the seat; a project's handoff may be taken on by anyone there."""
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -155,3 +155,37 @@ async def test_open_handoffs_leave_out_one_left_from_a_seat_even_through_its_anc
     await actions.create_link(first, seat, "holds", "test", NOW, 0.9, evidence_class="self_declared")
     rows, total = await handoffs.open_in(actions.pool, await _project(actions))
     assert [r["id"] for r in rows] == [anyone] and total == 1 and seated not in [r["id"] for r in rows]
+
+
+async def test_a_handoff_read_in_from_a_file_shows_in_orient_marked_and_is_taken_on_once(
+    actions: Actions,
+) -> None:
+    await seed_default_compositions(actions.pool)
+    await _leave("agent:aa000001")                       # the project exists here
+    proj = await actions.pool.fetchval(
+        "SELECT id FROM objects WHERE type='SoftwareProject' AND canonical LIKE '%widget'")
+    d = await actions.create_or_find_object("Decision", "decision:fromafile01", "import:open-format")
+    src = "imported(0123456789ab)/agent:far#self_declared@0.9"
+    read_in = datetime.now(UTC) + timedelta(seconds=30)    # read in after the own handoff above
+    for name, value in (("summary", "State of the board: the readme is left"),
+                        ("rationale", "Start with the readme, then the tests"),
+                        ("claimed_is_handoff", "true"), ("imported_from", "0123456789ab")):
+        await actions.assert_property(d, name, value, src if name != "imported_from"
+                                      else "import:open-format", read_in, 0.5,
+                                      evidence_class="imported")
+    await actions.create_link(d, proj, "in_repo", "import:open-format", NOW, 0.5)
+    ledger = await actions.create_or_find_object(
+        "Reference", "file-import:0123456789ab", "import:open-format")
+    await actions.assert_property(ledger, "records_imported", "1", "import:open-format", NOW,
+                                  0.5, evidence_class="imported")
+    seen = await srv.orient(ctx=_as("agent:cc000001"))
+    part = seen["came_from_a_file"]
+    assert part["handoff"]["written_by_according_to_the_file"] == "agent:far"
+    assert "readme, then the tests" in part["handoff"]["reason"]
+    assert "handoff" not in seen or all(h["id"] != part["handoff"]["id"] for h in seen["handoff"])
+    out = await srv.ack_handoff(part["handoff"]["id"], ctx=_as("agent:bb000001"))
+    assert out["acknowledged"] is True and out["resolved"] is False
+    after = await srv.orient(ctx=_as("agent:cc000001"))
+    assert "came_from_a_file" not in after
+    again = await srv.ack_handoff(part["handoff"]["id"], ctx=_as("agent:cc000001"))
+    assert "already acknowledged" in again["error"]

@@ -252,7 +252,8 @@ def cmd_setup(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_p
               db_port: int | None = None, redis_port: int | None = None,
               backup_db: bool = False, backup_check: bool = False, autostart: bool = False,
               no_autostart: bool = False, uninstall: bool = False,
-              delete_data: str | None = None, with_worker: bool = False) -> int:
+              delete_data: str | None = None, with_worker: bool = False,
+              restore: str | None = None) -> int:
     """osiris setup: the first-time install, checks first (see src/installer.py)."""
     from src import installer
 
@@ -262,7 +263,7 @@ def cmd_setup(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_p
                           db_port=db_port, redis_port=redis_port, backup_db=backup_db,
                           backup_check=backup_check, autostart=autostart,
                           no_autostart=no_autostart, uninstall=uninstall,
-                          delete_data=delete_data, with_worker=with_worker)
+                          delete_data=delete_data, with_worker=with_worker, restore=restore)
 
 
 # --- attach ----------------------------------------------------------------------------------
@@ -8903,6 +8904,7 @@ are the commands that work from a terminal. Each has its own options: ./osiris <
                    ./osiris import-records out.jsonl
 
 Is there a copy of your records, and how old: ./osiris setup --backup-status
+Put a copy back: ./osiris setup --restore FILE
 This is the short list for a small install. ./osiris --help --all shows every command
 ({count} in all); some of them need the full install.
 """
@@ -9756,6 +9758,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_setup.add_argument("--backup", action="store_true",
                          help="copy the database into setup's own folder (the newest three "
                               "are kept) and print how to put a copy back")
+    p_setup.add_argument("--restore", default=None, metavar="FILE",
+                         help="put a copy back in place of the records here now: checked first, "
+                              "restored beside them, and swapped in only when it is whole. Only "
+                              "for copies you made yourself: a file made by somebody else can run "
+                              "its own code (use import-records for those)")
     p_setup.add_argument("--backup-status", action="store_true",
                          help="say whether a copy of the records exists and how old it is "
                               "(exit 0 yes, 1 none)")
@@ -11138,7 +11145,7 @@ def _main(argv: list[str] | None = None) -> int:
             backup_db=args.backup, backup_check=args.backup_status,
             autostart=args.autostart, no_autostart=args.no_autostart,
             uninstall=args.uninstall, delete_data=args.delete_data,
-            with_worker=args.with_worker,
+            with_worker=args.with_worker, restore=args.restore,
             register=[t for t in ("claude", "crush", "codex", "opencode") if getattr(args, t)])
     if args.command == "deploy":
         from src.orchestrator.archive_script import bring_up_to_date

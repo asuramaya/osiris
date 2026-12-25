@@ -14,6 +14,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -74,6 +75,10 @@ class Env:
         field(default=lambda cmd, env: _migration_state(cmd, env)))
     # write a custom-format dump of the database to a file; True when it worked
     dump: Callable[[str, Path], bool] = field(default=lambda project, path: _dump(project, path))
+    # run a PostgreSQL program inside the install's container, a file as its input:
+    # (exit code, output, errors)
+    pg: Callable[[str, Sequence[str], Path | None], tuple[int, str, str]] = field(
+        default=lambda project, cmd, given: _pg(project, cmd, given))
     # is this migration known to the checked-out code (a file under alembic/versions)?
     known_revision: Callable[[str], bool] = field(default=lambda rev: True)
     # is lingering already on for this user (the user's services run without a login)?
@@ -228,6 +233,16 @@ def _dump(project: str, path: Path) -> bool:
         path.unlink(missing_ok=True)
         return False
     return True
+
+
+def _pg(project: str, cmd: Sequence[str], given: Path | None) -> tuple[int, str, str]:
+    try:
+        with open(given or os.devnull, "rb") as f:
+            got = subprocess.run(["docker", "exec", "-i", f"{project}-postgres-1", *cmd], stdin=f,
+                                 capture_output=True, text=True, errors="replace", timeout=7200)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, "", str(e)
+    return got.returncode, got.stdout, got.stderr
 
 
 def _linger_on_now() -> bool:
@@ -670,35 +685,58 @@ PROCESSES = ("mcp", "worker", "console")  # a small install starts all of these 
 def processes_of(env: Env) -> tuple[str, ...]:
     return PROCESSES if env.worker else tuple(p for p in PROCESSES if p != "worker")
 UNKNOWN = "?"  # alembic could not be asked: never the same thing as an empty database
-KEEP_COPIES = 3
+KEEP_COPIES = 3        # of the copies a person asked for (and the one an uninstall makes)
+KEEP_BEFORE = 2        # of those made before an upgrade, and of those made before a restore
 
 
-def backup_database(env: Env, say: Callable[[str], None] = print, tag: str = "") -> Path | None:
-    """A copy of the database in setup's own data folder; keeps the newest three. None when it
-    could not be made (nothing half-written is left)."""
+def _prune_copies(folder: Path, spare: Path | None) -> None:
+    """Keep the newest few of each kind, and always `spare` (the copy being put back)."""
+    copies = sorted(folder.glob("osiris-*.dump"))
+    restores = [p for p in copies if "-before-restore" in p.name]
+    upgrades = [p for p in copies if "-before-" in p.name and p not in restores]
+    asked = [p for p in copies if "-before-" not in p.name]
+    for stale in (restores[:-KEEP_BEFORE] + upgrades[:-KEEP_BEFORE] + asked[:-KEEP_COPIES]):
+        if spare is None or stale.resolve() != spare:
+            stale.unlink(missing_ok=True)
+            stale.with_name(stale.name + ".json").unlink(missing_ok=True)
+
+
+def backup_database(env: Env, say: Callable[[str], None] = print, tag: str = "",
+                    spare: Path | None = None, prune: bool = True) -> Path | None:
+    """A copy of the database in setup's own data folder, with its size, checksum and what it
+    holds in a note beside it. None when it could not be made (nothing half-written is left)."""
     import datetime as dt
+
+    from src import installer_restore
 
     stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%d-%H%M%S")
     path = env.state_dir / "copies" / f"osiris-{stamp}{('-' + tag) if tag else ''}.dump"
     _private_dir(env.state_dir)
     _private_dir(path.parent)
     say(f"  ... copying the database to {path}")
+    held = installer_restore.look(env, installer_restore.LIVE)
     if not env.dump(env.project, path):
         return None
+    installer_restore.write_note(path, held)
     # one small file anything can read to know a copy exists and when it was made
     _atomic_write(env.state_dir / "last_copy.json", json.dumps({
         "at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), "path": str(path),
-        "bytes": path.stat().st_size if path.exists() else 0,
+        "bytes": path.stat().st_size,
         "kind": f"before-{tag.removeprefix('before-')}" if tag else "manual"}, indent=1), 0o600)
-    old = sorted(path.parent.glob("osiris-*.dump"))[:-KEEP_COPIES]
-    for stale in old:
-        stale.unlink(missing_ok=True)
+    if prune:
+        _prune_copies(path.parent, spare)
     return path
 
 
-def restore_hint(env: Env, path: Path) -> str:
-    return (f"docker exec -i {env.project}-postgres-1 pg_restore -U osiris -d osiris "
-            f"--clean --if-exists --no-owner < {path}")
+def restore_hint(path: Path) -> str:
+    return f"./osiris setup --restore {shlex.quote(str(path))}"
+
+
+def seed_command(profile: str) -> list[str]:
+    """The design papers (a Reference each, in the project "osiris") are ours, not a newcomer's
+    records: the short list of tools cannot consult them and search would hand them over as the
+    person's own, so only a full install seeds them."""
+    return ["python", "-m", "src.init"] + (["--compositions-only"] if profile == "core" else [])
 
 
 def backup(env: Env, say: Callable[[str], None] = print) -> int:
@@ -713,10 +751,8 @@ def backup(env: Env, say: Callable[[str], None] = print) -> int:
             "`./osiris setup --yes` starts it).")
         return 1
     say(f"Copy written: {path}  (the newest {KEEP_COPIES} are kept)")
-    say("To put a copy back, which replaces what is in the database now: stop the servers "
-        "first (`./osiris setup --stop`), run")
-    say(f"  {restore_hint(env, path)}")
-    say("then start them again with `./osiris setup --yes`.")
+    say("To put it back in place of what is in the database then:")
+    say(f"  {restore_hint(path)}")
     say(f"The copy does not hold the encryption key. Keep {env.key} somewhere else too: "
         "without it the stored session transcripts in a restored copy cannot be read.")
     return 0
@@ -858,20 +894,16 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     if not step("applying migrations", uv + ["alembic", "upgrade", "head"]):
         say("  The database changes of one upgrade run in one transaction, so a failed run "
             f"leaves the database at the revision it had before ({before}). "
-            "The servers are stopped" + (f" and your copy from before is {copy}" if copy else "")
-            + ". Fix the cause and run setup again" + (
-                f"; to go back to the copy: {restore_hint(env, copy)} (then "
-                "`./osiris setup --yes`)" if copy else "") + ".")
+            "The servers are stopped. Fix the cause and run setup again; until then the code you "
+            "had before runs on the database as it is" + (
+                f", and with that code the copy from before can be put back: {restore_hint(copy)}"
+                if copy else "") + ".")
         return 1
     if pending and current not in (None, UNKNOWN):
         say(f"  ... migrated {current} -> {head}")
     mark("migrations")
     if "seed" not in made or pending or code_changed:
-        # the design papers (a Reference each, in the project "osiris") are ours, not a newcomer's
-        # records: the short list of tools cannot consult them and search would hand them over as
-        # the person's own, so only a full install seeds them
-        seed = ["python", "-m", "src.init"] + (["--compositions-only"] if profile == "core" else [])
-        if not step("seeding the catalog", uv + seed):
+        if not step("seeding the catalog", uv + seed_command(profile)):
             return 1
         mark("seed")
     _private_dir(env.run_dir)
@@ -949,9 +981,13 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
         say(f"  export OSIRIS_MCP_PORT={mcp_port}")
     say(f"Console: http://127.0.0.1:{console_port}/ui/")
     say("")
-    say("After a restart of the computer nothing starts by itself: run "
-        "`./osiris setup --yes` again. It only starts what stopped, about twenty "
-        "seconds.")
+    if isinstance(rec.get("autostart"), dict):
+        say("Autostart is on: after a restart of the computer the servers start by themselves. "
+            "Turn it off with `./osiris setup --no-autostart`.")
+    else:
+        say("After a restart of the computer nothing starts by itself: run "
+            "`./osiris setup --yes` again. It only starts what stopped, about twenty "
+            "seconds.")
     say("To stop the servers: `./osiris setup --stop`.")
     say("To keep a copy of your records: `./osiris setup --backup` (it also says how to "
         f"put one back; keep {env.key} somewhere else too, the copy does not hold it).")
@@ -965,6 +1001,18 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     return 0
 
 
+def adopt_record(env: Env, rec: dict[str, object]) -> None:
+    """Take the install's own names from its record: the Docker project, the ports, the kind of
+    passwords and whether it has a worker. Every command that acts on an existing install starts
+    here, so none can name or touch another one by the defaults of the command line."""
+    for key, attr in (("project", "project"), ("db_port", "db_port"),
+                      ("redis_port", "redis_port")):
+        if rec.get(key):
+            setattr(env, attr, rec[key])
+    env.passwords = str(rec.get("passwords", "default"))
+    env.worker = _has_worker(rec, False)
+
+
 def stop(env: Env, say: Callable[[str], None] = print) -> int:
     """Stop the processes setup started, each only if it is still the process setup started
     (same number, start time and command line). Containers and data are left alone."""
@@ -972,10 +1020,14 @@ def stop(env: Env, say: Callable[[str], None] = print) -> int:
     if not rec or not (isinstance(rec.get("processes"), dict) or rec.get("autostart")):
         say("Setup has not started anything here; nothing to stop.")
         return 0
+    adopt_record(env, rec)
     boot = rec.get("autostart")
     if isinstance(boot, dict) and boot.get("kind") == "systemd":
-        env.execute(["systemctl", "--user", "stop", *[str(u) for u in boot.get("units", [])]],
-                    dict(os.environ))
+        units = [str(u) for u in boot.get("units", [])]
+        if env.execute(["systemctl", "--user", "stop", *units], dict(os.environ)) != 0:
+            say(f"  FAILED: `systemctl --user stop {' '.join(units)}`. The services may still "
+                "be running; look with `systemctl --user status`.")
+            return 1
         say("  stopped the services (they start again at the next login or boot while "
             "autostart is on; `./osiris setup --no-autostart` turns that off)")
     elif not _stop_all(env, rec, say):
@@ -985,7 +1037,8 @@ def stop(env: Env, say: Callable[[str], None] = print) -> int:
              if env.passwords == "random" else "")
     say(f"The database{' and Redis keep' if env.worker else ' keeps'} running and "
         f"{'keep' if env.worker else 'keeps'} your data: "
-        f"`docker compose -p {env.project} -f {_compose_file(env)} stop` stops them{needs}.")
+        f"`docker compose -p {env.project} -f {env.repo / _compose_file(env)} stop` "
+        f"stops them{needs}.")
     return 0
 
 
@@ -1042,7 +1095,7 @@ def connect_lines(url: str, home: Path | None = None) -> list[dict[str, str]]:
              f"'{a}'" if " " in a or "$" in a else a for a in claude_add_command(url))},
         {"program": "Crush", "where": f"Add to {home / '.config' / 'crush' / 'crush.json'}:",
          "text": json.dumps({"mcp": {"osiris": crush_entry(url)}}, indent=2)},
-        {"program": "OpenCode", "where": f"Add under \"mcp\" in {opencode_path(home)}:",
+        {"program": "OpenCode", "where": f"Add to {opencode_path(home)}:",
          "text": json.dumps({"mcp": {"osiris": opencode_entry(url)}}, indent=2)},
         {"program": "Codex", "where": f"Add to {codex_path(home)}:",
          "text": codex_entry_text(url).rstrip("\n")},
@@ -1106,7 +1159,7 @@ def _register_opencode(env: Env, url: str, say: Callable[[str], None]) -> bool:
     hand = (f'  ... could not safely edit {path}; left untouched. Add under "mcp" by hand: '
             f'"osiris": {json.dumps(entry)}')
     try:
-        cfg = json.loads(path.read_text()) if path.exists() else {
+        cfg = load_json_strict(path.read_text()) if path.exists() else {
             "$schema": "https://opencode.ai/config.json"}
         if not isinstance(cfg, dict):
             raise ValueError("not an object")
@@ -1128,6 +1181,21 @@ def _register_opencode(env: Env, url: str, say: Callable[[str], None]) -> bool:
     except (OSError, ValueError):  # a file with comments is not plain JSON: never rewrite it
         say(hand)
         return False
+
+
+def _no_double_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    out: dict[str, object] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"the key {key!r} stands twice")
+        out[key] = value
+    return out
+
+
+def load_json_strict(text: str) -> object:
+    """json.loads that refuses a key standing twice: reading keeps only the last, and a file
+    written back from that would silently lose the first."""
+    return json.loads(text, object_pairs_hook=_no_double_keys)
 
 
 def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
@@ -1155,7 +1223,9 @@ def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
     if "crush" in picked and "crush" not in made:
         path = env.home / ".config" / "crush" / "crush.json"
         try:
-            cfg = json.loads(path.read_text()) if path.exists() else {}
+            cfg = load_json_strict(path.read_text()) if path.exists() else {}
+            if not isinstance(cfg, dict):
+                raise ValueError("not an object")
             servers = cfg.setdefault("mcp", {})
             if "osiris" in servers:
                 say("  ... Crush already has an 'osiris' entry that setup did not make; "
@@ -1184,7 +1254,8 @@ def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
 def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: int,
          register: Sequence[str], profile: str | None = None, stop_servers: bool = False,
          project: str | None = None, db_port: int | None = None, redis_port: int | None = None,
-         backup_db: bool = False, backup_check: bool = False, with_worker: bool = False,
+         backup_db: bool = False, backup_check: bool = False, restore: str | None = None,
+         with_worker: bool = False,
          autostart: bool = False,
          no_autostart: bool = False, uninstall: bool = False,
          delete_data: str | None = None, interactive: bool | None = None, env: Env | None = None,
@@ -1199,6 +1270,8 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
     # a new install gets its own passwords; one made before keeps working as it is
     env.passwords = str(rec.get("passwords", "default")) if rec else "random"
     env.worker = _has_worker(rec, with_worker)
+    if rec and (autostart or no_autostart or uninstall or backup_check):
+        adopt_record(env, rec)
     if autostart or no_autostart or uninstall:
         from src import installer_boot
 
@@ -1248,7 +1321,7 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
     connected = [str(t) for t in already] if isinstance(already, list) else []
     found = [t for t in AGENT_PROGRAMS if env.which(t) and t not in connected]
     suggest: list[str] = []
-    if not register and found and not check:
+    if not register and found and not check and restore is None:
         if keyboard:
             say("Found on this computer: " + ", ".join(found) + ". Connecting a program adds "
                 "one entry for the memory server to its own settings:")
@@ -1259,6 +1332,17 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
                 register = list(found)
         else:
             suggest = list(found)       # --yes or no keyboard: connect nothing, say how
+    if restore is not None:
+        from src import installer_restore
+
+        def start(tell: Callable[[str], None]) -> int:
+            again = inspect(env, mcp_port=mcp_port, console_port=console_port, offline=offline,
+                            profile=profile)
+            return apply(env, again, mcp_port=mcp_port, console_port=console_port,
+                         offline=offline, register=[], profile=profile, say=tell)
+
+        return installer_restore.restore(env, restore, start, say, profile=profile,
+                                         offline=offline, check=check, yes=yes, ask=ask)
     rep = inspect(env, mcp_port=mcp_port, console_port=console_port, offline=offline,
                   profile=profile, register=register)
     say(render(rep))

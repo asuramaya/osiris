@@ -97,7 +97,14 @@ promise, checked in the database and not in the program's own words.
 ```bash
 ./osiris setup --backup          # a copy of your records, and how to put it back
 ./osiris setup --backup-status   # is there a copy, and how old
+./osiris setup --restore FILE    # put a copy back
 ```
+
+`--restore` checks the copy, copies what is there now, and restores into a second database; only
+when that one is whole and brought up to the present version do the two change places. If anything
+goes wrong before, your records stay as they were. Only put back copies you made yourself: a copy is
+restored with full rights over the database, so a file made by somebody else can run its own code.
+For records from other people there is `./osiris import-records FILE`.
 
 The copy does not hold the encryption key (`~/.config/osiris/soul.key`): keep that somewhere
 else too, or the stored session text in a restored copy cannot be read.

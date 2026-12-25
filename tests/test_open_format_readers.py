@@ -87,7 +87,17 @@ async def test_no_reader_shows_an_imported_record_as_ours(
     saved = srv._pool
     srv._pool = actions.pool
     try:
-        check("orient", await srv.orient(project="readersproj"))
+        # orient shows what came along in ONE part of its own, marked as from a file; nowhere
+        # else in it (not among the open threads, the decisions, the handoffs of this project)
+        seen_orient = await srv.orient(project="readersproj")
+        part = seen_orient.pop("came_from_a_file", None)
+        if into:       # filed under the project: shown in the part of its own
+            assert part is not None and MARK in json.dumps(part, default=str)
+            assert "not written in this project" in part["from"]
+            seen["orient (the part from a file)"] = "labelled"
+        else:          # in no project: nowhere in this project's orient
+            assert part is None
+        check("orient", seen_orient)
         check("get_status", await srv.get_status())
         check("handoff_briefing", await srv.handoff_briefing(repo="readersproj"))
         check("get_object_list decisions",

@@ -205,9 +205,9 @@ function searchOnce() {
 // pieces of about a second. The box asks for the next piece by itself while it is open; a new word, or
 // the box closing, ends the search (here by aborting the read, which the server notices and stops on).
 // The words go in the body of a POST, never in an address.
-const TALKFIND = { run: '', q: '', hits: [], next: null, done: true, started: false, note: '', cap: 20, ctl: null, failed: false };
+const TALKFIND = { run: '', q: '', hits: [], next: null, done: true, started: false, note: '', cap: 20, ctl: null, failed: false, ended: false };
 function talkFindStop() { if (TALKFIND.ctl) { try { TALKFIND.ctl.abort(); } catch (e) { /* already over */ } } TALKFIND.ctl = null; TALKFIND.run = ''; }
-function talkFindReset() { talkFindStop(); Object.assign(TALKFIND, { q: '', hits: [], next: null, done: true, started: false, note: '', cap: 20, failed: false }); }
+function talkFindReset() { talkFindStop(); Object.assign(TALKFIND, { q: '', hits: [], next: null, done: true, started: false, note: '', cap: 20, failed: false, ended: false }); }
 function talkFindDay(iso) {
   var t = Date.parse(iso || ''); if (isNaN(t)) return '';
   var days = (Date.now() - t) / (24 * 3600 * 1000);
@@ -236,7 +236,7 @@ async function talkFindMore(run, repaint) {
       out = res.ok ? await res.json() : null;
     } catch (e) { out = null; }
     if (T.run !== run) return;
-    if (!out || out.ended) { T.failed = !out; T.done = true; T.note = ''; break; }
+    if (!out || out.ended) { T.failed = !out; T.ended = !!(out && out.ended); T.done = true; T.note = ''; break; }
     var seen = {}; T.hits.forEach(function(h) { seen[h.job + ':' + h.at_item] = 1; });
     (out.hits || []).forEach(function(h) { if (!seen[h.job + ':' + h.at_item]) T.hits.push(h); });
     T.hits.sort(function(a, b) { return String(b.at || '') < String(a.at || '') ? -1 : 1; });
@@ -260,6 +260,10 @@ function talkFindRows(repaint) {
       run: function() { T.cap += 20; talkFindMore(T.run, repaint); } });
   } else if (!T.done) {
     rows.push({ cat: cat, label: (T.note || 'Looking in conversations') + '\u2026', hint: '', keep: true, run: function() {} });
+  } else if (T.ended) {
+    // another tab began a search and ended this one: not "nothing matches"
+    rows.push({ cat: cat, label: 'This search stopped, another one began. Search again', hint: '', keep: true,
+      run: function() { var q = T.q; talkFindReset(); talkFindRun(q, repaint); } });
   } else if (!T.hits.length) {
     rows.push({ cat: cat, label: T.failed ? 'Conversations could not be searched just now.' : 'Nothing said in a conversation matches.', hint: '', keep: true, run: function() {} });
   }

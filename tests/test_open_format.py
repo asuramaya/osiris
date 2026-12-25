@@ -630,3 +630,83 @@ async def test_the_notes_every_install_ships_with_are_not_exported(
     for rec in recs:
         if rec.get("t") == "link":
             assert rec["from"] in ids and rec["to"] in ids   # no link to a left-out note
+
+
+async def _a_handoff_and_a_promise(a: Actions) -> None:
+    p = await a.create_or_find_object("SoftwareProject", "demo", "test")
+    ag = await a.create_or_find_object("Agent", "agent:one", "test")
+    d = await a.create_or_find_object("Decision", "dec-h", "test")
+    await a.assert_property(d, "summary", "State of the board: naming decided", "agent:one",
+                            T0, 0.9, evidence_class="self_declared")
+    await a.assert_property(d, "rationale", "The naming rule is in, the retry job is next",
+                            "agent:one", T0, 0.9, evidence_class="self_declared")
+    await a.assert_property(d, "is_handoff", "true", "agent:one", T0, 0.9,
+                            evidence_class="self_declared")
+    t = await a.create_or_find_object("Thread", "thr-p", "test")
+    await a.assert_property(t, "summary", "Add a retry to the nightly export", "agent:one", T0,
+                            0.9, evidence_class="self_declared")
+    await a.assert_property(t, "status", "open", "agent:one", T0, 0.9,
+                            evidence_class="self_declared")
+    for o in (d, t):
+        await a.create_link(o, p, "in_repo", "agent:one", T0, 0.9)
+        await a.create_link(o, ag, "authored_by", "agent:one", T0, 0.9)
+
+
+async def test_orient_shows_what_came_from_a_file_marked_and_it_goes_away(
+        actions: Actions, second: Actions, tmp_path: Path) -> None:
+    from src.orchestrator import handoffs
+    from src.orchestrator.from_file import came_from_a_file
+
+    await _a_handoff_and_a_promise(actions)
+    out = tmp_path / "x.jsonl"
+    await of.export_records(actions.pool, out)
+    await of.import_records(second.pool, out)
+    await of.import_records(second.pool, out)             # twice: still one of each
+    proj = await second.pool.fetchval(
+        "SELECT id FROM objects WHERE type='SoftwareProject' AND canonical LIKE '%demo'")
+    got = await came_from_a_file(second.pool, proj)
+    assert got is not None
+    assert got["handoff"]["summary"].startswith("State of the board")
+    assert "retry job is next" in got["handoff"]["reason"]
+    assert got["handoff"]["written_by_according_to_the_file"] == "agent:one"
+    assert got["handoff"]["at"].startswith("2026-01-01")
+    assert got["open_promises"]["count"] == 1
+    assert "Add a retry" in got["open_promises"]["first"][0]["summary"]
+    assert "not written in this project" in got["from"]
+    assert not any(w in str(got).lower() for w in ("must", "should", "permission", "ordered"))
+    # taken on by a session here: the handoff goes, the promise stays
+    hid = await second.pool.fetchval(
+        "SELECT o.id FROM objects o WHERE o.type='Decision' AND EXISTS (SELECT 1 FROM "
+        "current_assertions a WHERE a.object_id=o.id AND a.name='claimed_is_handoff')")
+    await handoffs.record_pick_up(second, hid, actor="agent:here", when=T0 + timedelta(days=9))
+    after = await came_from_a_file(second.pool, proj)
+    assert after is not None and "handoff" not in after and after["open_promises"]["count"] == 1
+
+
+async def test_a_handoff_left_here_after_the_file_was_read_hides_the_one_from_the_file(
+        actions: Actions, second: Actions, tmp_path: Path) -> None:
+    from src.orchestrator.from_file import came_from_a_file
+
+    await _a_handoff_and_a_promise(actions)
+    out = tmp_path / "x.jsonl"
+    await of.export_records(actions.pool, out)
+    await of.import_records(second.pool, out)
+    proj = await second.pool.fetchval(
+        "SELECT id FROM objects WHERE type='SoftwareProject' AND canonical LIKE '%demo'")
+    mine = await second.create_or_find_object("Decision", "dec-own", "agent:here")
+    await second.assert_property(mine, "summary", "My own handoff", "agent:here",
+                                 datetime.now(UTC), 0.9, evidence_class="self_declared")
+    await second.assert_property(mine, "is_handoff", "true", "agent:here", datetime.now(UTC),
+                                 0.9, evidence_class="self_declared")
+    await second.create_link(mine, proj, "in_repo", "agent:here", datetime.now(UTC), 0.9)
+    got = await came_from_a_file(second.pool, proj)
+    assert got is not None and "handoff" not in got      # only the promise count remains
+
+
+async def test_nothing_came_along_means_no_part(actions: Actions) -> None:
+    from src.orchestrator.from_file import came_from_a_file
+
+    await _seed(actions)
+    proj = await actions.pool.fetchval(
+        "SELECT id FROM objects WHERE type='SoftwareProject' AND canonical LIKE '%demo'")
+    assert await came_from_a_file(actions.pool, proj) is None

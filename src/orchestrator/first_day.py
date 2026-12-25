@@ -102,6 +102,8 @@ def backup_state(home: Path | None = None) -> dict[str, Any]:
         at = json.loads((folder / "last_copy.json").read_text()).get("at")
     except (OSError, ValueError, AttributeError):
         pass
+    if at and not any((folder / "copies").glob("osiris-*.dump")):
+        at = None        # the note says a copy was made, but no copy is there any more
     return {"show": made and not at, "exists": bool(at), "at": at, "command": BACKUP_COMMAND}
 
 

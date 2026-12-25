@@ -27,7 +27,8 @@ def _env(tmp_path: Path, *, busy: set[int] | None = None, docker: bool = True,
     return Env(home=home, repo=repo, which=lambda n: f"/bin/{n}" if n in have else None,
                port_busy=lambda p: p in (busy or set()), docker_up=lambda: docker,
                image_present=lambda i: False, python312=lambda: False, execute=run,
-               project_exists=lambda p: False, db_ready=lambda u, t: True)
+               project_exists=lambda p: False, db_ready=lambda u, t: True,
+               pg=lambda project, cmd, given: (0, "3|3|0099\n", ""))
 
 
 def test_checks_change_nothing_and_name_downloads(tmp_path: Path) -> None:
@@ -454,7 +455,7 @@ def test_a_failed_migration_says_what_it_left_and_the_next_run_repairs(tmp_path:
     fake.fail_on = "alembic upgrade"
     assert fake.run() == 1
     text = "\n".join(fake.out)
-    assert "one transaction" in text and "0098" in text and "pg_restore" in text
+    assert "one transaction" in text and "0098" in text and "setup --restore" in text
     assert len(fake.killed) == 2                              # the servers are stopped
     assert len(_copies(fake)) == 1
     fake.fail_on = None
@@ -478,7 +479,7 @@ def test_backup_says_how_to_put_it_back_and_that_the_key_is_not_in_it(tmp_path: 
     assert fake.run() == 0
     assert fake.run(backup_db=True) == 0
     text = "\n".join(fake.out)
-    assert "pg_restore" in text and "--clean" in text and "does not hold the encryption key" in text
+    assert "setup --restore" in text and "does not hold the encryption key" in text
     assert len(_copies(fake)) == 1
 
 
@@ -779,12 +780,12 @@ def test_the_stop_hint_names_the_secrets_folder_only_for_an_install_that_has_one
     assert "OSIRIS_SECRETS_DIR" not in "\n".join(out)
 
 
-def test_the_restore_steps_say_stop_first_and_start_after(tmp_path: Path) -> None:
+def test_a_copy_names_the_one_command_that_puts_it_back(tmp_path: Path) -> None:
     fake = Fake(tmp_path)
     assert fake.run() == 0
     assert fake.run(backup_db=True) == 0
     text = "\n".join(fake.out)
-    assert "setup --stop" in text and "setup --yes" in text.split("pg_restore")[1]
+    assert text.count("./osiris setup --restore ") == 1 and "pg_restore" not in text
 
 
 # --- autostart and the way out ------------------------------------------------------------------
@@ -1009,7 +1010,7 @@ def test_claudes_settings_file_is_never_copied_and_its_entry_goes_through_claude
     def execute(cmd, env):  # type: ignore[no-untyped-def]
         if cmd[:3] == ["claude", "mcp", "add"]:
             claude_json.write_text(json.dumps(
-                {"oauthAccount": "secret", "mcpServers": {"osiris": {}}}))
+                {"oauthAccount": "secret", "mcpServers": {"osiris": {"url": "http://127.0.0.1:28790/mcp"}}}))
         return real(cmd, env)
 
     fake.env.execute = execute
@@ -1290,3 +1291,166 @@ def test_an_older_small_install_that_gains_a_worker_syncs_the_whole_set(tmp_path
     assert fake.run(with_worker=True) == 0
     syncs = [c for c in _uv_cmds(fake) if c[:2] == ["uv", "sync"]]
     assert syncs and "--no-default-groups" not in syncs[0]
+
+
+# --- what a throwaway install showed was wrong (each of these failed before) -------------------
+
+def test_stop_names_the_installs_own_project_and_a_whole_path(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run(project="mine-not-default", db_port=25999) == 0
+    out: list[str] = []
+    assert installer.main(check=False, yes=True, offline=False, mcp_port=28790,
+                          console_port=28011, register=[], stop_servers=True, env=fake.env,
+                          say=out.append) == 0
+    text = "\n".join(out)
+    assert "-p mine-not-default " in text and "osiris-install" not in text
+    assert f"-f {fake.env.repo}" in text            # a whole path, whatever folder it is typed in
+
+
+def test_a_failed_stop_of_the_services_is_not_reported_as_stopped(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run(with_worker=True) == 0
+    assert fake.run(autostart=True) == 0
+    fake.fail_on = "systemctl --user stop"
+    out: list[str] = []
+    code = installer.main(check=False, yes=True, offline=False, mcp_port=28790,
+                          console_port=28011, register=[], stop_servers=True, env=fake.env,
+                          say=out.append)
+    assert code == 1 and "FAILED" in "\n".join(out) and "stopped the services" not in "\n".join(out)
+
+
+def _linger_fake(tmp_path: Path) -> tuple[Fake, dict[str, bool]]:
+    state = {"on": False}
+    fake = Fake(tmp_path)
+    original = fake.execute
+
+    def execute(cmd, env):  # type: ignore[no-untyped-def]
+        if cmd[:2] == ["loginctl", "enable-linger"]:
+            state["on"] = True
+        if cmd[:2] == ["loginctl", "disable-linger"]:
+            state["on"] = False
+        return original(cmd, env)
+
+    fake.env.execute = execute
+    fake.env.linger_on = lambda: state["on"]
+    return fake, state
+
+
+def test_autostart_twice_then_off_switches_lingering_off_again(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OSIRIS_NO_LINGER", raising=False)
+    monkeypatch.setenv("USER", "someone")
+    fake, state = _linger_fake(tmp_path)
+    assert fake.run() == 0
+    assert fake.run(autostart=True) == 0 and state["on"]
+    assert fake.run(autostart=True) == 0                 # again: it already finds lingering on
+    assert fake.run(no_autostart=True) == 0
+    assert state["on"] is False
+
+
+def test_no_autostart_says_it_stops_the_servers_and_a_failure_is_not_success(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OSIRIS_NO_LINGER", "1")
+    fake = Fake(tmp_path)
+    assert fake.run() == 0 and fake.run(autostart=True) == 0
+    fake.fail_on = "disable --now"
+    assert fake.run(no_autostart=True) == 1
+    assert "FAILED" in "\n".join(fake.out)
+    assert "autostart" in installer.read_record(fake.env)       # kept, so it can be run again
+    assert _units(fake), "the files stay when systemctl could not switch them off"
+    fake.fail_on = None
+    assert fake.run(no_autostart=True) == 0
+    assert "servers it was running are stopped" in "\n".join(fake.out)
+
+
+def test_the_unit_files_are_private_and_the_sentence_about_passwords_is_true(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OSIRIS_NO_LINGER", "1")
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    assert fake.run(autostart=True) == 0
+    assert all((u.stat().st_mode & 0o777) == 0o600 for u in _units(fake))
+    rec = installer.read_record(fake.env)
+    rec["passwords"] = "default"                         # an install made before random ones
+    installer._save(fake.env, rec)
+    assert fake.run(no_autostart=True) == 0
+    assert fake.run(autostart=True) == 0
+    text = "\n".join(fake.out)
+    assert "No password is in these files" not in text and "fixed database password" in text
+
+
+def test_the_closing_lines_do_not_say_nothing_starts_when_autostart_is_on(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OSIRIS_NO_LINGER", "1")
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    assert "nothing starts by itself" in "\n".join(fake.out)
+    assert fake.run(autostart=True) == 0
+    assert fake.run() == 0
+    text = "\n".join(fake.out)
+    assert "nothing starts by itself" not in text and "Autostart is on" in text
+
+
+def test_uninstall_goes_on_when_the_kept_original_is_gone(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    path = fake.env.home / ".config" / "crush" / "crush.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"mine": 1}')
+    assert fake.run(register=["crush"]) == 0
+    for kept in (fake.env.state_dir / "originals").glob("crush*"):
+        kept.unlink()
+    assert fake.run(uninstall=True) == 0                 # no traceback
+    left = json.loads(path.read_text())
+    if left.get("mcp") == {}:
+        del left["mcp"]                                  # an emptied section may stay
+    assert left == {"mine": 1}                           # only our entry was taken back
+
+
+def test_uninstall_says_so_and_keeps_the_record_when_something_could_not_be_deleted(
+        tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    copies = fake.env.state_dir / "copies"
+    copies.mkdir(exist_ok=True)
+    (copies / "osiris-1.dump").write_text("x")
+    copies.chmod(0o500)                                  # a folder that cannot be emptied
+    try:
+        code = fake.run(uninstall=True, delete_data=fake.env.project)
+        assert code == 1
+        text = "\n".join(fake.out)
+        assert "NOT everything was deleted" in text and str(copies) in text
+        assert "is deleted." not in text
+        assert fake.env.record.exists()
+    finally:
+        copies.chmod(0o700)
+
+
+def test_uninstall_leaves_a_claude_entry_the_person_pointed_elsewhere(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    rec = installer.read_record(fake.env)
+    rec["registered"] = ["claude"]
+    installer._save(fake.env, rec)
+    (fake.env.home / ".claude.json").write_text(json.dumps(
+        {"mcpServers": {"osiris": {"url": "http://my-other-server/mcp"}}}))
+    assert fake.run(uninstall=True) == 0
+    assert not any(c[:3] == ["claude", "mcp", "remove"] for c in fake.cmds)
+    assert "left alone" in "\n".join(fake.out)
+
+
+def test_a_json_file_with_a_key_twice_is_left_alone_by_registering(tmp_path: Path) -> None:
+    env = _env(tmp_path, tools={"crush"})
+    path = env.home / ".config" / "crush" / "crush.json"
+    path.parent.mkdir(parents=True)
+    text = '{"providers": {"one": 1}, "providers": {"two": 2}}'
+    path.write_text(text)
+    out: list[str] = []
+    assert installer.register_tools(env, ["crush"], 28790, out.append) == []
+    assert path.read_text() == text and any("by hand" in line for line in out)
+
+
+def test_the_opencode_line_says_mcp_once() -> None:
+    line = [x for x in installer.connect_lines("http://127.0.0.1:1/mcp", Path("/h"))
+            if x["program"] == "OpenCode"][0]
+    assert line["where"].count("mcp") == 0 and '"mcp"' in line["text"]
