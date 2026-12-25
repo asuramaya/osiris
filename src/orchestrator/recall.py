@@ -110,6 +110,10 @@ async def _full_record(pool: asyncpg.Pool, oid: uuid.UUID, otype: str) -> dict[s
     record: dict[str, Any] = {"id": str(oid)[:8], "canonical": canonical, "type": otype,
                               **{r["name"]: r["value"] for r in rows}}
     record["written_by"] = await _written_by(pool, oid)
+    from src.orchestrator.compositions import projects_of
+
+    # found by its words it can be any project's: the record says whose it is
+    record["project"] = (await projects_of(pool, [oid])).get(str(oid))
     from src.orchestrator import open_format
 
     mark = (await open_format.imported_marks(pool, [oid])).get(str(oid))

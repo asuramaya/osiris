@@ -717,3 +717,27 @@ def test_a_lost_password_file_with_the_data_volume_still_there_stops_setup(
     before = len(fake.cmds)
     assert fake.run() == 2
     assert "cannot be recovered" in "\n".join(fake.out) and len(fake.cmds) == before
+
+
+def test_the_stop_hint_names_the_secrets_folder_only_for_an_install_that_has_one(
+        tmp_path: Path) -> None:
+    fake = Fake(tmp_path / "new")
+    assert fake.run() == 0
+    out: list[str] = []
+    installer.stop(fake.env, out.append)
+    assert "OSIRIS_SECRETS_DIR" in "\n".join(out)
+    old = Fake(tmp_path / "old")
+    old.env.state_dir.mkdir(parents=True)
+    old.env.record.write_text(json.dumps({"state": "done", "processes": {}, "made": []}))
+    old.env.passwords = "default"
+    out = []
+    installer.stop(old.env, out.append)
+    assert "OSIRIS_SECRETS_DIR" not in "\n".join(out)
+
+
+def test_the_restore_steps_say_stop_first_and_start_after(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    assert fake.run(backup_db=True) == 0
+    text = "\n".join(fake.out)
+    assert "setup --stop" in text and "setup --yes" in text.split("pg_restore")[1]

@@ -3115,7 +3115,8 @@ def prior_art_from_hits(
     def _shape(h: dict[str, Any]) -> dict[str, Any]:
         return {"id": str(h["id"])[:8], "type": h.get("type"),
                 "summary": h.get("snippet") or "", "grade": h.get("grade"),
-                "via": h.get("via")}
+                "via": h.get("via"),
+                **({"project": h["project"]} if h.get("project") else {})}
 
     reserve_practice = "Practice" in kinds and limit > 0
     fill_limit = (limit - 1) if reserve_practice else limit

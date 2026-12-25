@@ -140,7 +140,7 @@ import re
 import time
 import uuid
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -238,6 +238,27 @@ _GRADE_W = ("CASE a.evidence_class WHEN 'self_declared' THEN 1.0 "
 # excluded 'statement': the corresponding field has never been searchable since it
 # shipped (a latent gap this build heals alongside making Practice findable).
 _FTS_FIELDS = "'name','summary','rationale','statement'"
+
+
+async def projects_of(pool: asyncpg.Pool, ids: Sequence[Any]) -> dict[str, str]:
+    """The project each record is filed under, by record id ("a, b" when it is in two); one that
+    is filed nowhere is absent."""
+    return {str(r["from_id"]): r["names"] for r in await pool.fetch(
+        "SELECT l.from_id, string_agg(DISTINCT regexp_replace(p.canonical, '^repo:', ''), ', ') "
+        "  AS names FROM links l "
+        "JOIN objects p ON p.id=l.to_id AND p.type='SoftwareProject' AND p.status='active' "
+        "WHERE l.type='in_repo' AND l.from_id = ANY($1::uuid[]) "
+        "AND (l.valid_until IS NULL OR l.valid_until > now()) "
+        "GROUP BY l.from_id", list(ids))}
+
+
+async def _name_projects(
+    pool: asyncpg.Pool, hits: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Search looks through every project, so each hit says whose it is: a reader took another
+    project's record for its own."""
+    names = await projects_of(pool, [h["id"] for h in hits]) if hits else {}
+    return [{**h, "project": names[h["id"]]} if h["id"] in names else h for h in hits]
 
 
 def _fuse_ranked(
@@ -445,7 +466,8 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
                  "rank": 1.0, "via": "id"}
                 for r in idrows]
             # the id route is still a read lens: knowing a reflection's id is not a key
-            id_hits = await _hide_foreign_reflections(pool, id_hits, caller)
+            id_hits = await _name_projects(
+                pool, await _hide_foreign_reflections(pool, id_hits, caller))
     if len(words) == 1 and id_hits:
         # the WHOLE query is one id token: answer directly, the legacy shape unchanged.
         # This is the MOST likely path to hit the reported bug (someone pastes a bare
@@ -549,7 +571,7 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
     # computed, so re-filtering here is a no-op for them and real work for the rest)
     hits = await _hide_foreign_reflections(pool, hits, caller)
     lap("reflections")
-    hits = await _attach_labels(pool, hits)
+    hits = await _name_projects(pool, await _attach_labels(pool, hits))
     lap("labels")
     semantic = any(h["via"] in ("semantic", "both") for h in hits)
     # a superseded decision must not read as live testimony (the supersedes verb):

@@ -132,7 +132,8 @@ async def test_a_promise_much_like_another_is_not_taken_for_it(server: Stack) ->
             old = await one("open_thread", summary=first, kind="obligation")
             new = await one("open_thread", summary=second, kind="obligation")
             assert new["id"] != old["id"] and new["deduped"] == "false"
-            assert new["prior_art"][0] == {"id": old["id"][:8], "type": "Thread", "summary": first}
+            assert new["prior_art"][0] == {
+                "id": old["id"][:8], "type": "Thread", "summary": first, "project": "widget"}
             assert old["id"][:8] in new["prior_art_flag"]
             same = await one("open_thread", summary=second.upper() + ".", kind="obligation")
             assert same["id"] == new["id"]

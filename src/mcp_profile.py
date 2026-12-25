@@ -178,7 +178,8 @@ _BOX = {"decisions recorded this session": "decisions written down: call record_
 def _plain_prior_art(result: dict[str, Any]) -> None:
     similar = result.pop("prior_art", None)
     if similar:
-        result["similar_earlier"] = [{"id": x.get("id"), "summary": _TAGS.sub("", str(x.get("summary") or ""))} for x in similar if isinstance(x, dict)]
+        result["similar_earlier"] = [{"id": x.get("id"), "summary": _TAGS.sub("", str(x.get("summary") or "")),
+                                      **({"project": x["project"]} if x.get("project") else {})} for x in similar if isinstance(x, dict)]
 
 
 def _plain_error(name: str, result: dict[str, Any]) -> dict[str, Any]:

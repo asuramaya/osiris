@@ -5631,7 +5631,7 @@ async def orient(project: str | None = None, subagent_id: str | None = None,
         "AND COALESCE((SELECT s.value #>> '{}' FROM current_assertions s "
         "  WHERE s.object_id=o.id AND s.name='superseded_by' "
         "  ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1),'')='' "
-        "ORDER BY o.created_at DESC LIMIT 5") if r["summary"]]
+        "ORDER BY o.created_at DESC LIMIT 5") if r["summary"]] if not proj else []
     result = {
         "you": who, "model": (ident.model if ident else None), "project": proj,
         **(await seat_bearings(pool, who) if who else {}),
@@ -5652,7 +5652,9 @@ async def orient(project: str | None = None, subagent_id: str | None = None,
         "fleet_map": fleet_map,
         "fleet_map_unfiled": fleet_map_unfiled,
         "recent_decisions": recent,
-        "note": "unmounted: a bounded fleet map, never the full firehose of data. "
+        "note": f"nothing is recorded in {proj} yet: what you write is its first record. "
+                "fleet_map counts the open threads of the other projects." if proj else
+                "unmounted: a bounded fleet map, never the full firehose of data. "
                 "mount(cwd, job_dir=...) then orient() for your project's briefing; "
                 "orient(project=...) peeks at another project's; run_composition('briefing') "
                 "if you truly want the whole graph. fleet_map_unfiled: open threads with no "
@@ -9610,8 +9612,8 @@ def _slim_prior_art(prior: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One-line id+short-summary, not the full {id,type,summary,grade,via} shape: part
     of the write-verb result-trimming above. The caller acting THIS turn needs enough to
     recognize the hit and go read it, not the ranking metadata that shaped the search."""
-    return [{"id": p["id"], "type": p.get("type"), "summary": p.get("summary", "")}
-            for p in prior]
+    return [{"id": p["id"], "type": p.get("type"), "summary": p.get("summary", ""),
+             **({"project": p["project"]} if p.get("project") else {})} for p in prior]
 
 
 @mcp.tool()
@@ -10957,7 +10959,8 @@ async def open_thread(
     prior = await _surface_prior_art(pool, summary, repo=repo, actor=actor)
     if twin is not None:
         prior = [{"id": str(twin)[:8], "type": "Thread", "grade": "strong",
-                  "summary": await capture._thread_summary(pool, twin) or ""},
+                  "summary": await capture._thread_summary(pool, twin) or "",
+                  "project": (await comp.projects_of(pool, [twin])).get(str(twin))},
                  *(p for p in prior or [] if not str(twin).startswith(str(p["id"])[:8]))]
     if prior:
         out["prior_art"] = _slim_prior_art(prior)

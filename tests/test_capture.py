@@ -2662,6 +2662,47 @@ async def test_unmounted_orient_is_a_bounded_map_never_the_firehose(
     assert "bounded" in out["note"] and "mount(" in out["note"]
 
 
+async def test_orient_in_a_project_with_no_record_yet_never_shows_another_projects_decisions(
+        actions: Actions) -> None:
+    """It used to answer with the newest decisions of every project, unnamed: a real model took
+    another project's note for its own and changed its files to match."""
+    from src import mcp_server as srv
+    from src.orchestrator.capture import record_decision
+
+    await record_decision(actions, "a decision of the first project", repo="firstproj")
+    saved_pool = srv._pool
+    srv._pool = actions.pool
+    try:
+        out = await srv.orient(project="secondproj", ctx=None)
+    finally:
+        srv._pool = saved_pool
+    assert out["recent_decisions"] == [] and "a decision of the first" not in str(out)
+    assert "nothing is recorded in secondproj yet" in out["note"]
+
+
+async def test_a_record_found_by_its_words_says_which_project_it_belongs_to(
+        actions: Actions) -> None:
+    """search, recall by text and the hint of similar earlier records look through every project."""
+    from src import mcp_server as srv
+    from src.orchestrator.capture import record_decision
+
+    text = "Export the heron ledger as a spreadsheet"
+    first = await record_decision(actions, text, repo="firstproj")
+    saved_pool = srv._pool
+    srv._pool = actions.pool
+    try:
+        for query in ("heron ledger", str(first)[:8]):
+            hits = (await srv.search(query=query, ctx=None))["hits"]
+            assert [h["project"] for h in hits if h["id"] == str(first)] == ["firstproj"], query
+        assert (await srv.recall(ref="heron ledger", ctx=None))["project"] == "firstproj"
+        written = await srv.record_decision(
+            summary="The heron ledger as a spreadsheet", repo="secondproj", ctx=None)
+        assert {p["id"]: p.get("project") for p in written["prior_art"]}[
+            str(first)[:8]] == "firstproj"
+    finally:
+        srv._pool = saved_pool
+
+
 async def test_unmounted_orient_declares_unfiled_repo_less_threads(actions: Actions) -> None:
     """Archivist, finding 3 of the in_repo audit: fleet_map's per-project GROUP BY
     structurally can't file a thread with no project at all, a fresh agent's first fleet

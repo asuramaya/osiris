@@ -633,8 +633,10 @@ def backup(env: Env, say: Callable[[str], None] = print) -> int:
             "`uv run osiris setup --yes` starts it).")
         return 1
     say(f"Copy written: {path}  (the newest {KEEP_COPIES} are kept)")
-    say("To put a copy back (replaces what is in the database now):")
+    say("To put a copy back, which replaces what is in the database now: stop the servers "
+        "first (`uv run osiris setup --stop`), run")
     say(f"  {restore_hint(env, path)}")
+    say("then start them again with `uv run osiris setup --yes`.")
     say(f"The copy does not hold the encryption key. Keep {env.key} somewhere else too: "
         "without it the stored session transcripts in a restored copy cannot be read.")
     return 0
@@ -762,7 +764,8 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
             f"leaves the database at the revision it had before ({before}). "
             "The servers are stopped" + (f" and your copy from before is {copy}" if copy else "")
             + ". Fix the cause and run setup again" + (
-                f"; to go back to the copy: {restore_hint(env, copy)}" if copy else "") + ".")
+                f"; to go back to the copy: {restore_hint(env, copy)} (then "
+                "`uv run osiris setup --yes`)" if copy else "") + ".")
         return 1
     if pending and current not in (None, UNKNOWN):
         say(f"  ... migrated {current} -> {head}")
@@ -852,9 +855,10 @@ def stop(env: Env, say: Callable[[str], None] = print) -> int:
     if not _stop_all(env, rec, say):
         say("  nothing of setup's is running (a number that now belongs to something else is "
             "left alone)")
+    needs = (f" (it needs OSIRIS_SECRETS_DIR={_secrets_dir(env)} in its environment)"
+             if env.passwords == "random" else "")
     say("The database and Redis keep running and keep your data: "
-        f"`docker compose -p {env.project} -f {_compose_file(env)} stop` stops them (it needs "
-        "OSIRIS_SECRETS_DIR set to " + str(_secrets_dir(env)) + ").")
+        f"`docker compose -p {env.project} -f {_compose_file(env)} stop` stops them{needs}.")
     return 0
 
 
