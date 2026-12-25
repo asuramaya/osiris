@@ -1,6 +1,6 @@
-"""THE GARDEN (operator, 2026-07-11): "we dont hardcode, we build primitives. in this case, a
-fanout and organizing per project helps across the entire stack. think about neighborhoods and
-bundling. think about the garden of eden, and each project is a tree with fruits".
+"""THE GARDEN (ruled 2026-07-11): nothing is hardcoded, there are primitives. A fan-out that
+organizes by project helps across the whole stack: neighborhoods, bundles, a garden in which each
+project is a tree with fruits.
 
 The graph is the garden, a SoftwareProject is a TREE, and anything hanging off it by `in_repo`
 is FRUIT. `bundle` fans ANY object set out into its trees; `neighborhood` is a real dimension of

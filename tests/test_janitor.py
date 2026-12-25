@@ -1,7 +1,7 @@
 """THE MINER CLEANS UP AFTER ITSELF, and the BOUNDARIES are the whole design.
 
-The operator, 2026-07-12: "the miner should not only shit out slop, it should also clean up and
-check and balance itself on the same pass so we don't end up with a noisy garbage graph."
+Ruled 2026-07-12: a miner does not only write, it also cleans up and checks its own work on the
+same pass, so the graph does not fill with noise.
 
 The fault was architectural: the miner was WRITE-ONLY. It emitted and never retracted, so every
 bug in it laid permanent sediment, 81% of the graph became machine inference, and 959 of 1059

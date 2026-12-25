@@ -1,7 +1,7 @@
 {
   "statusLine": {
     "type": "command",
-    "command": "/home/asuramaya/code/osiris/.venv/bin/python /home/asuramaya/code/osiris/scripts/osiris_hook.py statusline",
+    "command": "[ ! -f /home/asuramaya/code/osiris/scripts/osiris_hook.py ] || /home/asuramaya/code/osiris/.venv/bin/python /home/asuramaya/code/osiris/scripts/osiris_hook.py statusline",
     "padding": 0,
     "refreshInterval": 30
   },
@@ -14,7 +14,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 /home/asuramaya/code/osiris/scripts/osiris_hook.py precompact",
+            "command": "[ ! -f /home/asuramaya/code/osiris/scripts/osiris_hook.py ] || python3 /home/asuramaya/code/osiris/scripts/osiris_hook.py precompact",
             "timeout": 5
           }
         ]
@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 /home/asuramaya/code/osiris/scripts/osiris_hook.py settle-gate",
+            "command": "[ ! -f /home/asuramaya/code/osiris/scripts/osiris_hook.py ] || python3 /home/asuramaya/code/osiris/scripts/osiris_hook.py settle-gate",
             "timeout": 5
           }
         ],
@@ -37,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "OSIRIS_HOOK_PROJECT=osiris python3 /home/asuramaya/code/osiris/scripts/osiris_hook.py read",
+            "command": "[ ! -f /home/asuramaya/code/osiris/scripts/osiris_hook.py ] || OSIRIS_HOOK_PROJECT=osiris python3 /home/asuramaya/code/osiris/scripts/osiris_hook.py read",
             "timeout": 8
           }
         ]

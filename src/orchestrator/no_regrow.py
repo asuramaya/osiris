@@ -48,7 +48,7 @@ from src.actions.core import Actions
 from src.config.settings import Settings, get_settings
 from src.orchestrator.settings_service import settings_with_overlay
 
-N_GRACE_DAYS = 7  # operator 2026-09-09: "make it 7 days, flip it on" (was 21)
+N_GRACE_DAYS = 7  # ruled 2026-09-09: seven days, and on (was 21)
 
 _SANCTIONED_NO_REGROW_ACTOR = "cron:no_regrow_heartbeat"
 

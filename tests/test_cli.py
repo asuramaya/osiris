@@ -1791,8 +1791,8 @@ async def test_cmd_launch_harness_refuses_a_tree_cwd_that_does_not_exist_on_disk
 async def test_cmd_launch_harness_refuses_a_fabricated_tree_cwd_when_the_charter_names_a_real_tree(
     actions: Actions, tmp_path: Path,
 ) -> None:
-    """THE #199 MINT-TIME FABRICATION AT THE LAUNCH PATH (operator, 2026-09-03: "launch has
-    a bug that lands the agent in the wrong cwd", Workerq/Workerf, bound at mint to a
+    """THE #199 MINT-TIME FABRICATION AT THE LAUNCH PATH (reported 2026-09-03: a
+    launch put the agent in the wrong folder, Workerq/Workerf, bound at mint to a
     convention-derived ~/code/<handle> holding nothing but a .osiris pin while their
     charters governed the real trees at ~/code/REPOS/Godel and ~/code/cdking): a bound
     tree_cwd that holds NO git tree, while the seat's charter governs a project whose
