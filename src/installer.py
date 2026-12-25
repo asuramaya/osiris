@@ -26,6 +26,7 @@ import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 DB_PORT = 15432
 REDIS_PORT = 16379
@@ -478,7 +479,18 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
 
     def port(name: str, p: int) -> None:
         busy = env.port_busy(p)
-        if busy and p in ours:
+        proc = {"memory server": "mcp", "console": "console"}.get(name)
+        if busy and p in ours and proc and not rec.get("autostart") and not _ours(env, rec, proc):
+            # the record says the port is ours, but the server setup started there is not
+            # running: whatever listens now is somebody else's. It used to pass as "ours", and
+            # the run ended in "the memory server did not answer" with no port named.
+            checks.append(Check(
+                f"port {p} ({name})", False,
+                "something else is listening here, not the server setup started. Stop it "
+                f"(`ss -ltnp | grep :{p}` names it), or run `./osiris setup --uninstall` and set "
+                f"up again with --{'mcp' if proc == 'mcp' else 'console'}-port to choose "
+                "another port", blocker=True))
+        elif busy and p in ours:
             checks.append(Check(f"port {p} ({name})", True, "in use by the install setup made"))
         elif busy:
             checks.append(Check(f"port {p} ({name})", False,
@@ -890,7 +902,8 @@ def seed_command(profile: str) -> list[str]:
     """The design papers (a Reference each, in the project "osiris") are ours, not a newcomer's
     records: the short list of tools cannot consult them and search would hand them over as the
     person's own, so only a full install seeds them."""
-    return ["python", "-m", "src.init"] + (["--compositions-only"] if profile == "core" else [])
+    return ["python", "-m", "src.init", "--quiet"] + (
+        ["--compositions-only"] if profile == "core" else [])
 
 
 def backup(env: Env, say: Callable[[str], None] = print) -> int:
@@ -1407,7 +1420,57 @@ def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
     return made
 
 
-def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: int,
+def _take_run_lock(env: Env) -> int | None:
+    """One setup at a time per computer. Two of them write the same record and the same files and
+    one crashes half way (seen: two terminals at once, a traceback in the middle of the record).
+    The lock is the operating system's, so it goes when the process does, Ctrl+C included.
+    Returns the open file, or None when another setup holds it."""
+    import fcntl
+    import hashlib
+    import tempfile
+
+    # a file of its own in the temporary folder, not in setup's state folder: a run that stops at
+    # its checks must leave that folder uncreated
+    which = hashlib.sha1(str(env.home).encode()).hexdigest()[:10]
+    name = f"osiris-setup-{os.getuid()}-{which}.lock"
+    try:        # never through a link somebody else left under that name in a shared folder
+        fd = os.open(Path(tempfile.gettempdir()) / name,
+                     os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return os.open(os.devnull, os.O_RDONLY)   # no lock can be had: setup itself still works
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def main(**kw: Any) -> int:
+    """`osiris setup`. Everything that changes something takes the one-at-a-time lock first."""
+    say: Callable[[str], None] = kw.get("say") or print
+    env = kw.get("env")
+    if env is None:
+        repo = Path(__file__).resolve().parent.parent
+        env = kw["env"] = Env(
+            home=Path.home(), repo=repo, revision=lambda: _fingerprint(repo),
+            known_revision=lambda rev: any((repo / "alembic" / "versions").glob(f"{rev}_*")))
+    fd: int | None = None
+    if not (kw.get("check") or kw.get("backup_check")):
+        fd = _take_run_lock(env)
+        if fd is None:
+            say("Another `./osiris setup` is running on this computer right now. Wait for it "
+                "to finish (or press Ctrl+C in its terminal), then run this again; two at once "
+                "would write the same files.")
+            return 2
+    try:
+        return _one_act(**kw)
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _one_act(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: int,
          register: Sequence[str], profile: str | None = None, stop_servers: bool = False,
          project: str | None = None, db_port: int | None = None, redis_port: int | None = None,
          backup_db: bool = False, backup_check: bool = False, restore: str | None = None,
@@ -1415,7 +1478,40 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
          autostart: bool = False,
          no_autostart: bool = False, uninstall: bool = False,
          delete_data: str | None = None, interactive: bool | None = None, env: Env | None = None,
+         accept_code: bool = False,
          ask: Callable[[str], str] = input, say: Callable[[str], None] = print) -> int:
+    """`osiris setup`. Every question comes before the first change, so a question nobody can
+    answer (no terminal, end of input) ends it with nothing changed."""
+    acts = [flag for flag, on in (
+        ("--restore", restore is not None), ("--backup", backup_db),
+        ("--backup-status", backup_check), ("--stop", stop_servers),
+        ("--uninstall", uninstall), ("--autostart", autostart),
+        ("--no-autostart", no_autostart)) if on]
+    if len(acts) > 1:
+        say(f"Setup does one of these at a time: {' or '.join(acts)}. Nothing was changed.")
+        return 2
+    try:
+        return _main(
+            check=check, yes=yes, offline=offline, mcp_port=mcp_port, console_port=console_port,
+            register=register, profile=profile, stop_servers=stop_servers, project=project,
+            db_port=db_port, redis_port=redis_port, backup_db=backup_db,
+            backup_check=backup_check, restore=restore, with_worker=with_worker,
+            autostart=autostart, no_autostart=no_autostart, uninstall=uninstall,
+            delete_data=delete_data, interactive=interactive, env=env, accept_code=accept_code,
+            ask=ask, say=say)
+    except EOFError:
+        say("")
+        say("Nothing was changed. Add --yes to go on without a terminal.")
+        return 1
+
+
+def _main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: int,
+          register: Sequence[str], profile: str | None, stop_servers: bool,
+          project: str | None, db_port: int | None, redis_port: int | None,
+          backup_db: bool, backup_check: bool, restore: str | None, with_worker: bool,
+          autostart: bool, no_autostart: bool, uninstall: bool, delete_data: str | None,
+          interactive: bool | None, env: Env | None, accept_code: bool,
+          ask: Callable[[str], str], say: Callable[[str], None]) -> int:
     if env is None:
         repo = Path(__file__).resolve().parent.parent
         env = Env(home=Path.home(), repo=repo, revision=lambda: _fingerprint(repo),
@@ -1498,7 +1594,8 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
                          offline=offline, register=[], profile=profile, say=tell)
 
         return installer_restore.restore(env, restore, start, say, profile=profile,
-                                         offline=offline, check=check, yes=yes, ask=ask)
+                                         offline=offline, check=check, yes=yes,
+                                         accept_code=accept_code, ask=ask)
     rep = inspect(env, mcp_port=mcp_port, console_port=console_port, offline=offline,
                   profile=profile, register=register)
     say(render(rep))
@@ -1521,12 +1618,16 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
     asked = (sys.stdin.isatty() and not yes) if interactive is None else interactive
     if code == 0 and asked and not read_record(env).get("autostart"):
         say("")
-        if ask("Start the servers by themselves after a restart of the computer? "
-               "Type yes to see what that would write (default no): ").strip().lower() in (
-                   "y", "yes"):
-            from src import installer_boot
+        try:                # setup itself is done: no answer here is a plain no
+            if ask("Start the servers by themselves after a restart of the computer? "
+                   "Type yes to see what that would write (default no): ").strip().lower() in (
+                       "y", "yes"):
+                from src import installer_boot
 
-            code = installer_boot.enable_autostart(env, say, offline=offline, yes=False, ask=ask)
+                code = installer_boot.enable_autostart(env, say, offline=offline, yes=False,
+                                                       ask=ask)
+        except EOFError:
+            say("")
     if code == 0:       # the last thing setup prints: what to say to the agent
         say("")
         have = read_record(env).get("registered")

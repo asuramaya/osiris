@@ -218,6 +218,18 @@ def _mcp_error_line(prefix: str, result: str) -> str:
     if refused:
         return (f"{prefix}: not available on this install, whose memory server runs the small "
                 f"profile (it does not offer '{refused.group(1)}'). It works on a full install.")
+    from src.missing import RUN, small_install
+
+    if small_install() and re.search(
+            r"TaskGroup|ConnectError|Connection refused|All connection attempts|ConnectTimeout",
+            result):
+        # nobody answers at the memory server's address: after a restart of the computer, or a
+        # server that stopped. The words of the library behind it say nothing to a person.
+        return (f"{prefix}: the memory server is not running, so nothing could be asked of it. "
+                f"`{RUN} setup --yes` starts it again (about twenty seconds) on the same records.")
+    if small_install():
+        return (f"{prefix}: {result}. If the memory server is not running, `{RUN} setup --yes` "
+                "starts it again.")
     return (f"{prefix}: {result}. Is the memory server running? `osiris setup --yes` starts it "
             "again; with systemd: systemctl --user status osiris-mcp")
 
@@ -253,7 +265,7 @@ def cmd_setup(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_p
               backup_db: bool = False, backup_check: bool = False, autostart: bool = False,
               no_autostart: bool = False, uninstall: bool = False,
               delete_data: str | None = None, with_worker: bool = False,
-              restore: str | None = None) -> int:
+              restore: str | None = None, accept_code: bool = False) -> int:
     """osiris setup: the first-time install, checks first (see src/installer.py)."""
     from src import installer
 
@@ -263,7 +275,8 @@ def cmd_setup(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_p
                           db_port=db_port, redis_port=redis_port, backup_db=backup_db,
                           backup_check=backup_check, autostart=autostart,
                           no_autostart=no_autostart, uninstall=uninstall,
-                          delete_data=delete_data, with_worker=with_worker, restore=restore)
+                          delete_data=delete_data, with_worker=with_worker, restore=restore,
+                          accept_code=accept_code)
 
 
 # --- attach ----------------------------------------------------------------------------------
@@ -5997,7 +6010,7 @@ async def cmd_rebuild_transcript(
     from cryptography.fernet import InvalidToken
 
     from src.ingest.rebuild import rebuild_session
-    from src.ingest.soul_crypto import SoulKeyMissing, SoulKeyRecoveryError
+    from src.ingest.soul_crypto import SoulKeyMissing, SoulKeyRecoveryError, _key_file_path
 
     if install:
         if into:
@@ -6041,9 +6054,12 @@ async def cmd_rebuild_transcript(
         print(f"osiris rebuild-transcript: refused: {exc}", file=sys.stderr)
         return 1
     except (SoulKeyMissing, SoulKeyRecoveryError, InvalidToken) as exc:
-        print("osiris rebuild-transcript: the stored session could not be decrypted "
-              f"({type(exc).__name__}: {exc}). The soul key is missing or does not match "
-              "this store; nothing was written.", file=sys.stderr)
+        what = "there is no key here" if isinstance(exc, SoulKeyMissing) else (
+            "the key here is not the one it was written with")
+        print(f"osiris rebuild-transcript: the stored session could not be decrypted: {what}. "
+              "If the records came from another computer, put that computer's key file at "
+              f"{_key_file_path()}; a new key cannot open old text. Nothing was written.",
+              file=sys.stderr)
         return 1
     except sqlite3.DatabaseError as exc:
         print(f"osiris rebuild-transcript: the Crush database could not be written "
@@ -9775,6 +9791,9 @@ def _build_parser() -> argparse.ArgumentParser:
                               "restored beside them, and swapped in only when it is whole. Only "
                               "for copies you made yourself: a file made by somebody else can run "
                               "its own code (use import-records for those)")
+    p_setup.add_argument("--accept-code", action="store_true",
+                         help="with --restore: go on although the copy brings functions or "
+                              "triggers of its own; only when you put them there yourself")
     p_setup.add_argument("--backup-status", action="store_true",
                          help="say whether a copy of the records exists and how old it is "
                               "(exit 0 yes, 1 none)")
@@ -11164,6 +11183,7 @@ def _main(argv: list[str] | None = None) -> int:
             autostart=args.autostart, no_autostart=args.no_autostart,
             uninstall=args.uninstall, delete_data=args.delete_data,
             with_worker=args.with_worker, restore=args.restore,
+            accept_code=args.accept_code,
             register=[t for t in ("claude", "crush", "codex", "opencode") if getattr(args, t)])
     if args.command == "deploy":
         from src.orchestrator.archive_script import bring_up_to_date

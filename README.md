@@ -119,6 +119,17 @@ For records from other people there is `./osiris import-records FILE`.
 The copy does not hold the encryption key (`~/.config/osiris/soul.key`): keep that somewhere
 else too, or the stored session text in a restored copy cannot be read.
 
+## Moving to a new computer
+
+```bash
+./osiris setup --backup          # old computer: take the copy, the .json beside it and soul.key along
+./osiris setup --yes --claude    # new computer: it gets ports, passwords and connections of its own
+mv ~/.config/osiris/soul.key ~/new-soul.key && cp soul.key ~/.config/osiris/    # the old key opens old text
+./osiris setup --restore FILE    # your records take the place of the empty ones
+```
+From then on the two go separate ways: what one learns the other does not. Stop the old one with
+`./osiris setup --stop`.
+
 ## After a restart, and leaving
 
 After a restart of the computer nothing runs until you run `./osiris setup --yes`

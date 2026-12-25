@@ -246,6 +246,7 @@ class BoundedMCP(FastMCP):
         await _nudge_tool_list_refresh(ctx)
         _ensure_tool_stats_flush_task()
         _ensure_watchdog_task()
+        await _ensure_small_retention()
         from src.orchestrator.loop_lag import ensure_started as _loop_lag_started
         _loop_lag_started()
         t0 = time.monotonic()
@@ -281,8 +282,18 @@ class BoundedMCP(FastMCP):
                 from src.mcp_profile import screen_settle
 
                 arguments, screened = screen_settle(arguments)
-            result = refused if refused is not None else await self._tool_manager.call_tool(
-                name, arguments, context=ctx, convert_result=False)
+            try:
+                result = refused if refused is not None else await self._tool_manager.call_tool(
+                    name, arguments, context=ctx, convert_result=False)
+            except Exception as exc:  # noqa: BLE001 - only to say, in words, that the database stopped
+                from mcp.server.fastmcp.exceptions import ToolError
+
+                from src.db.down_words import plain
+
+                words = plain(name, exc)
+                if words is None:
+                    raise
+                raise ToolError(words) from exc
             if self.profile == "core" and refused is None and name in (
                     "record_decision", "settle"):
                 await self._keep_words(name, result, ctx)
@@ -651,6 +662,26 @@ async def _watchdog_loop() -> None:
 def _loop_lag_snapshot() -> dict[str, Any] | None:
     from src.orchestrator.loop_lag import snapshot
     return snapshot()
+
+
+_small_retention_task: asyncio.Task[None] | None = None
+_small_retention_asked = False
+
+
+async def _ensure_small_retention() -> None:
+    """On a small install (no queue address, so no worker) this server prunes outbox and audit_log
+    once a day like the worker would; the console does too, under a lock, so only one runs."""
+    global _small_retention_task, _small_retention_asked
+    if _small_retention_asked:
+        return
+    _small_retention_asked = True
+    from src.config.settings import get_settings
+    from src.orchestrator import small_retention
+
+    try:
+        _small_retention_task = small_retention.start(await _pool_get(), get_settings().redis_url)
+    except Exception:  # noqa: BLE001 - housekeeping never costs a call; the next one asks again
+        _small_retention_asked = False
 
 
 def _ensure_watchdog_task() -> None:

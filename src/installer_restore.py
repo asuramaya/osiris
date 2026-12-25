@@ -13,6 +13,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -24,6 +25,40 @@ LIVE = "osiris"
 NEW = "osiris_restoring_"          # being filled; ours to drop, never in use
 ASIDE = "osiris_before_restore_"   # what a restore replaced
 COUNTED = ("objects", "assertions")
+ACCEPT = "--accept-code"
+# Everything in a database that runs by itself or is called by what runs. Numbers from 16384 on
+# are what was made after the server's own set, in whatever schema and extension it hides.
+CODE = """
+SELECT 'function ' || p.oid::regprocedure, md5(concat_ws('|', p.prosrc, p.probin, l.lanname,
+       p.prosecdef, p.proconfig, p.prorettype::regtype, pg_get_expr(p.proargdefaults, 0)))
+  FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
+  WHERE p.oid >= 16384 AND NOT (l.lanname = 'c' AND EXISTS (SELECT 1 FROM pg_depend d
+    JOIN pg_extension x ON x.oid = d.refobjid WHERE d.objid = p.oid AND d.deptype = 'e'
+    AND x.extname = 'pgstattuple'))
+UNION ALL SELECT 'trigger ' || t.tgname || ' on ' || t.tgrelid::regclass,
+       concat_ws('|', t.tgfoid::regprocedure, t.tgtype, t.tgenabled)
+  FROM pg_trigger t WHERE NOT t.tgisinternal
+UNION ALL SELECT 'event trigger ' || evtname, evtfoid::regprocedure::text FROM pg_event_trigger
+UNION ALL SELECT 'rule ' || r.rulename || ' on ' || r.ev_class::regclass, md5(r.ev_action::text)
+  FROM pg_rewrite r WHERE r.oid >= 16384 AND r.rulename <> '_RETURN'
+UNION ALL SELECT 'view ' || c.oid::regclass, md5(pg_get_viewdef(c.oid)) FROM pg_class c
+  WHERE c.oid >= 16384 AND c.relkind IN ('v', 'm')
+UNION ALL SELECT CASE a.attgenerated WHEN '' THEN 'default' ELSE 'computed column' END || ' ' ||
+       d.adrelid::regclass || '.' || a.attname, md5(pg_get_expr(d.adbin, d.adrelid))
+  FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+  WHERE d.adrelid >= 16384
+UNION ALL SELECT 'check ' || k.conname || ' on ' || CASE k.conrelid WHEN 0 THEN
+       k.contypid::regtype::text ELSE k.conrelid::regclass::text END,
+       md5(pg_get_constraintdef(k.oid))
+  FROM pg_constraint k WHERE k.contype IN ('c', 'x') AND k.oid >= 16384
+UNION ALL SELECT 'index ' || i.indexrelid::regclass, md5(pg_get_indexdef(i.indexrelid))
+  FROM pg_index i WHERE i.indexrelid >= 16384
+  AND (i.indexprs IS NOT NULL OR i.indpred IS NOT NULL)
+UNION ALL SELECT 'partitions of ' || partrelid::regclass, md5(pg_get_partkeydef(partrelid))
+  FROM pg_partitioned_table WHERE partexprs IS NOT NULL
+UNION ALL SELECT 'policy ' || polname || ' on ' || polrelid::regclass, md5(concat_ws('|',
+       pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid))) FROM pg_policy
+ORDER BY 1"""
 Say = Callable[[str], None]
 OWN_ONLY = ("Only put back copies you made yourself: a copy is restored with full rights over the "
             "database, so a file made by somebody else can run its own code. For records from "
@@ -177,17 +212,43 @@ def _stop_servers(env: I.Env, rec: dict[str, object], say: Say) -> None:
         time.sleep(0.2)
 
 
-def _fill(env: I.Env, copy: Path, new: str, note: dict[str, object], say: Say) -> None:
-    """Restore the copy into the new database and look whether it is whole."""
+def _load(env: I.Env, copy: Path, new: str, *sections: str) -> None:
+    rc, _out, err = env.pg(env.project, [
+        "pg_restore", "-U", "osiris", "-d", new, "--no-owner", "--exit-on-error",
+        *(f"--section={s}" for s in sections)], copy)
+    if rc != 0:
+        why = (err.strip().splitlines() or ["no reason given"])[0]
+        raise Stopped(f"The copy could not be restored whole: {why[:200]}")
+
+
+def _version_in(env: I.Env, copy: Path) -> str:
+    """The version a copy says it is, read from the file as text: nothing in it runs for that."""
+    rc, out, _err = env.pg(env.project, ["pg_restore", "--data-only", "--table=alembic_version",
+                                         "--file=-"], copy)
+    said = re.search(r"^COPY \S*alembic_version \([^)]*\) FROM stdin;\n([\w.-]+)\n\\\.$", out, re.M)
+    if rc != 0 or said is None:
+        raise Stopped("The copy does not say which version of the database it is.")
+    if not env.known_revision(said[1]):
+        raise Stopped(f"The copy is at version {said[1]}, which this code does not know: the "
+                      "code is older than the copy. Update the code first.")
+    return said[1]
+
+
+def _fill(env: I.Env, copy: Path, new: str, note: dict[str, object], uv: list[str],
+          e: dict[str, str], accept: bool, say: Say) -> None:
+    """Restore the copy into the new database and look whether it is whole and brings nothing
+    but records. Loading rows already runs what a check, a default, a computed column or an index
+    calls, so the empty tables come first and are looked at before the first row."""
+    revision = _version_in(env, copy)
     rc, err = _sql(env, "postgres", f'CREATE DATABASE "{new}" TEMPLATE template0')
     if rc != 0:
         raise Stopped(f"A new database could not be made: {err[:200]}")
     say("  ... restoring into a new database, beside the one in use")
-    rc, _out, err = env.pg(env.project, ["pg_restore", "-U", "osiris", "-d", new, "--no-owner",
-                                         "--exit-on-error"], copy)
-    if rc != 0:
-        why = (err.strip().splitlines() or ["no reason given"])[0]
-        raise Stopped(f"The copy could not be restored whole: {why[:200]}")
+    ours = _ours(env, new, revision, uv, e)
+    _load(env, copy, new, "pre-data")
+    known = _only_ours(env, new, ours, accept, say)
+    _load(env, copy, new, "data", "post-data")
+    _only_ours(env, new, known, accept, say)
     held = look(env, new)
     if held is None or not held["objects"]:
         raise Stopped("The copy holds no records.")
@@ -196,10 +257,80 @@ def _fill(env: I.Env, copy: Path, new: str, note: dict[str, object], say: Say) -
         if isinstance(want, int) and int(str(held[what])) < want:
             raise Stopped(f"The copy is not whole: {held[what]} {what}, and there were {want} "
                           "when it was made.")
-    if not env.known_revision(str(held["revision"])):
-        raise Stopped(f"The copy is at version {held['revision']}, which this code does not "
-                      "know: the code is older than the copy. Update the code first.")
+    if held["revision"] != revision:
+        raise Stopped("The copy says two different versions of itself.")
     say(f"  the copy is whole: {held['objects']} entries, {held['assertions']} facts")
+
+
+def _code(env: I.Env, db: str) -> dict[str, str]:
+    rc, out = _sql(env, db, "SELECT translate(name, E'\\t\\n\\r', '   ') || E'\\t' || "
+                            f"translate(what, E'\\n\\r', '  ') FROM ({CODE}) AS c(name, what)")
+    if rc != 0:
+        raise Stopped("What the copy holds besides records could not be read.")
+    return {name: what for name, _, what in (line.partition("\t") for line in out.splitlines())}
+
+
+def _ours(env: I.Env, new: str, revision: str, uv: list[str], e: dict[str, str]) -> dict[str, str]:
+    """What a database of this version holds besides records: read from an empty one made by our
+    own migrations, so that an older copy is measured by its own version."""
+    plan = f"{new}_plan"
+    rc, err = _sql(env, "postgres", f'CREATE DATABASE "{plan}" TEMPLATE template0')
+    if rc != 0:
+        raise Stopped(f"A new database could not be made: {err[:200]}")
+    try:
+        at = {**e, "DATABASE_URL": e["DATABASE_URL"].rsplit("/", 1)[0] + f"/{plan}"}
+        if env.execute([*uv, "alembic", "-x", "quiet=1", "upgrade", revision], at) != 0:
+            raise Stopped("What this version of the database should hold could not be worked out.")
+        return _code(env, plan)
+    finally:
+        _drop(env, [plan])
+
+
+def _only_ours(env: I.Env, new: str, ours: dict[str, str], accept: bool,
+               say: Say) -> dict[str, str]:
+    """Stop at code the copy brings that is not ours: it runs with full rights over the database,
+    while rows are loaded or long after. What is known from now on, with anything accepted."""
+    theirs = _code(env, new)
+    extra = [name if name not in ours else f"{name} (changed)"
+             for name, what in theirs.items() if ours.get(name) != what]
+    if not extra:
+        return ours
+    shown = ", ".join("".join(c if c.isprintable() else "?" for c in x)[:80] for x in extra[:8])
+    more = f" and {len(extra) - 8} more" if len(extra) > 8 else ""
+    if not accept:
+        raise Stopped(f"The copy brings code that an Osiris database of its version does not "
+                      f"have: {shown}{more}. It would run with full rights over the database. "
+                      f"If you put it there yourself, add {ACCEPT}.")
+    say(f"  the copy brings code of its own, accepted with {ACCEPT}: {shown}{more}")
+    return {**ours, **theirs}
+
+
+def _nobody_here(env: I.Env, new: str) -> None:
+    """A session seen just before the copy was made is not connected to this one. Without its
+    last sign of life it comes back the moment it calls; with it, it would count as present."""
+    rc, there = _sql(env, new, "SELECT to_regclass('public.agent_mounts') IS NOT NULL")
+    if rc == 0 and there == "t":
+        _sql(env, new, "UPDATE agent_mounts SET last_seen = NULL "
+                       "WHERE last_seen > now() - interval '1 hour'")
+
+
+def _key_opens(env: I.Env) -> bool | None:
+    """Does the key here open the stored session text? None when there is none to open."""
+    from cryptography.fernet import Fernet, InvalidToken
+
+    rc, there = _sql(env, LIVE, "SELECT to_regclass('public.soul_lines') IS NOT NULL")
+    if rc != 0 or there != "t":
+        return None
+    rc, line = _sql(env, LIVE, "SELECT encode(raw_line, 'hex') FROM soul_lines "
+                               "WHERE substring(raw_line FROM 1 FOR 5) = "
+                               "decode('6741414141', 'hex') ORDER BY ingested_at DESC LIMIT 1")
+    if rc != 0 or not line:
+        return None
+    try:
+        Fernet(env.key.read_text().strip().encode()).decrypt(bytes.fromhex(line))
+    except (InvalidToken, ValueError, OSError):
+        return False
+    return True
 
 
 def _bring_forward(env: I.Env, new: str, uv: list[str], e: dict[str, str], profile: str,
@@ -270,7 +401,7 @@ def _not_known(env: I.Env, aside: str, made: Path | None, say: Say) -> None:
 
 def restore(env: I.Env, file: str, start: Callable[[Say], int], say: Say = print, *,
             profile: str = "core", offline: bool = False, check: bool = False,
-            yes: bool = False, ask: Callable[[str], str] = input) -> int:
+            yes: bool = False, accept_code: bool = False, ask: Callable[[str], str] = input) -> int:
     """The whole of `--restore`. `start` brings the servers up as `setup --yes` does."""
     copy = Path(file).expanduser().resolve()
     rec = I.read_record(env)
@@ -316,8 +447,9 @@ def restore(env: I.Env, file: str, start: Callable[[Say], int], say: Say = print
                 raise Stopped("What is here now could not be copied first.")
             stopped = True
             _stop_servers(env, rec, say)
-            _fill(env, copy, new, note, say)
+            _fill(env, copy, new, note, uv, e, accept_code, say)
             _bring_forward(env, new, uv, e, profile, say)
+            _nobody_here(env, new)
             sent = True
             _change_names(env, new, aside)
             if _changed(env, aside) is not True:
@@ -351,6 +483,12 @@ def restore(env: I.Env, file: str, start: Callable[[Say], int], say: Say = print
     say(f"Restored: {held['objects'] if held else 'the'} entries from {copy}. What was here before "
         f"is kept as the database {aside} until the next restore or an uninstall, and as a copy "
         f"in {env.state_dir / 'copies'}.")
-    say(f"Stored session transcripts can be read only with the key they were written with "
-        f"({env.key}).")
+    opens = _key_opens(env)
+    if opens:
+        say(f"The stored session text in it opens with the key that is here ({env.key}).")
+    elif opens is False:
+        say("The stored session text in it was written with another key than the one here, so it "
+            "cannot be read yet; everything else can. Put the key file of the computer the copy "
+            f"comes from at {env.key} (keep the one that is there under another name). A new "
+            "key cannot open old text.")
     return 0

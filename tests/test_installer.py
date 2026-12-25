@@ -4,6 +4,7 @@ All on throwaway folders and a fake machine: no Docker, no network."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -83,7 +84,11 @@ def test_an_osiris_setup_did_not_make_is_left_alone(tmp_path: Path) -> None:
 def test_our_own_record_makes_a_second_run_a_repair(tmp_path: Path) -> None:
     env = _env(tmp_path, busy={15432, 16379, 28790, 28011})
     env.state_dir.mkdir(parents=True)
-    env.record.write_text(json.dumps({"ports": [15432, 16379, 28790, 28011]}))
+    env.record.write_text(json.dumps({
+        "ports": [15432, 16379, 28790, 28011],
+        "processes": {"mcp": {"pid": 11, "ident": "i-mcp"},
+                      "console": {"pid": 12, "ident": "i-console"}}}))
+    env.ident = lambda pid: {11: "i-mcp", 12: "i-console"}.get(pid)    # the servers setup started
     rep = installer.inspect(env, mcp_port=28790, console_port=28011)
     assert rep.mode == "repair" and not rep.blocked
 
@@ -1472,3 +1477,47 @@ def test_the_opencode_line_says_mcp_once() -> None:
     line = [x for x in installer.connect_lines("http://127.0.0.1:1/mcp", Path("/h"))
             if x["program"] == "OpenCode"][0]
     assert line["where"].count("mcp") == 0 and '"mcp"' in line["text"]
+
+
+def test_a_port_the_record_calls_ours_but_something_else_holds_is_said_so(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    rec = installer.read_record(fake.env)
+    rec["processes"] = {}                        # the servers setup started are gone (a restart)
+    installer._save(fake.env, rec)
+    fake.env.port_busy = lambda p: p == 28790    # and a stranger holds the memory server's port
+    rep = installer.inspect(fake.env, mcp_port=28790, console_port=28011)
+    bad = [c for c in rep.checks if c.name.startswith("port 28790")][0]
+    assert bad.ok is False and bad.blocker and "something else is listening" in bad.detail
+    assert "in use by the install setup made" not in " ".join(c.detail for c in rep.checks
+                                                              if "28790" in c.name)
+    fake.env.port_busy = lambda p: False         # free again: fine
+    rep = installer.inspect(fake.env, mcp_port=28790, console_port=28011)
+    assert not rep.blocked
+
+
+def test_a_port_held_by_the_servers_setup_started_is_still_ours(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    fake.env.port_busy = lambda p: p in (28790, 28011)
+    rep = installer.inspect(fake.env, mcp_port=28790, console_port=28011)
+    assert [c.detail for c in rep.checks if c.name.startswith("port 28790")] == [
+        "in use by the install setup made"]
+
+
+def test_a_second_setup_at_the_same_time_is_told_to_wait_and_a_check_is_not(
+        tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    held = installer._take_run_lock(fake.env)          # the first setup, still running
+    assert held is not None
+    assert installer._take_run_lock(fake.env) is None
+    assert fake.run() == 2
+    assert "Another `./osiris setup` is running" in "\n".join(fake.out)
+    assert fake.run(check=True) == 0                   # looking changes nothing: always allowed
+    os.close(held)                                     # the first one ends (or was Ctrl+C'd)
+    assert fake.run() == 0
+
+
+def test_setup_seeds_quietly() -> None:
+    assert "--quiet" in installer.seed_command("core")
+    assert "--quiet" in installer.seed_command("full")

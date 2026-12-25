@@ -212,6 +212,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 "place, the console still binds")
         graph_refresher = asyncio.create_task(
             _snapshot_cache(app).run_refresher(app.state.pool, app.state.shutting_down))
+        # a small install has no worker to prune the two tables it prunes: this does, the same way
+        from src.orchestrator import small_retention
+
+        retention = small_retention.start(app.state.pool, settings.redis_url) if own else None
         # THE SIGNAL, NOT THE LIFESPAN, ENDS THE STREAMS: uvicorn waits for open requests BEFORE
         # it runs the lifespan shutdown below, so a flag set only there came too late to end the
         # SSE loops it was written for (src/shutdown_signal.py). Set it when SIGTERM arrives.
@@ -235,6 +239,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             graph_refresher.cancel()
             with suppress(asyncio.CancelledError):
                 await graph_refresher
+            await small_retention.stop(retention)
             await app.state.warm.close()
             if app.state.arq is not None:
                 await app.state.arq.aclose()

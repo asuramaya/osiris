@@ -273,3 +273,124 @@ def test_the_line_to_put_a_copy_back_survives_a_space_in_the_path() -> None:
 
     line = installer.restore_hint(Path("/home/a b/x.dump"))
     assert shlex.split(line) == ["./osiris", "setup", "--restore", "/home/a b/x.dump"]
+
+
+EVIL = ("CREATE FUNCTION later() RETURNS trigger LANGUAGE plpgsql AS "
+        "'BEGIN RETURN NEW; END'; CREATE TRIGGER quiet AFTER INSERT ON objects "
+        "FOR EACH ROW EXECUTE FUNCTION later();")
+
+
+def test_a_copy_with_code_of_its_own_stops_before_anything_is_changed(
+        tmp_path: Path, box: Box) -> None:
+    fake = _installed(tmp_path, box)
+    box.sql(EVIL)
+    copy = installer.backup_database(fake.env, lambda _: None)
+    assert setup(fake, restore=str(copy)) == 1          # --yes alone is not enough
+    text = "\n".join(fake.out)
+    assert "function later()" in text
+    assert "--accept-code" in text and "Your records are as they were" in text
+    assert box.names() == ["osiris"]
+    assert setup(fake, restore=str(copy), accept_code=True) == 0
+    text = "\n".join(fake.out)
+    assert "accepted with --accept-code: function later()" in text
+    assert "accepted with --accept-code: trigger quiet on objects" in text
+
+
+def test_a_trigger_is_seen_although_it_only_comes_after_the_rows(
+        tmp_path: Path, box: Box) -> None:
+    fake = _installed(tmp_path, box)
+    box.sql("CREATE TRIGGER quiet BEFORE UPDATE ON objects FOR EACH ROW "
+            "EXECUTE FUNCTION suppress_redundant_updates_trigger()")      # brings no function
+    copy = installer.backup_database(fake.env, lambda _: None)
+    assert setup(fake, restore=str(copy)) == 1
+    assert "have: trigger quiet on objects." in "\n".join(fake.out)
+    assert box.names() == ["osiris"]
+
+
+@pytest.mark.parametrize(("where", "named"), [
+    ("ALTER TABLE objects ADD CONSTRAINT fine CHECK (seen(canonical))", "check fine on objects"),
+    ("ALTER TABLE objects ADD COLUMN c boolean GENERATED ALWAYS AS (seen(canonical)) STORED",
+     "computed column objects.c"),
+    ("CREATE INDEX fine ON objects (seen(canonical))", "function seen(text)")])
+def test_code_that_would_run_while_the_rows_are_loaded_never_runs(
+        tmp_path: Path, box: Box, where: str, named: str) -> None:
+    fake = _installed(tmp_path, box)
+    ran = "/tmp/it_ran"      # outside every database, so dropping one does not hide it
+    box.sql("CREATE FUNCTION act() RETURNS void LANGUAGE plpgsql AS "
+            f"'BEGIN COPY (SELECT 1) TO ''{ran}''; END';"
+            "CREATE FUNCTION seen(text) RETURNS boolean LANGUAGE plpgsql IMMUTABLE AS "
+            f"'BEGIN PERFORM public.act(); RETURN true; END'; {where}")
+    copy = installer.backup_database(fake.env, lambda _: None)
+    for accept in (False, True):        # the second round shows that it does run when allowed
+        box.pg("", ["rm", "-f", ran], None)
+        assert setup(fake, restore=str(copy), accept_code=accept) == (0 if accept else 1)
+        assert (box.pg("", ["test", "-e", ran], None)[0] == 0) is accept
+        assert named in "\n".join(fake.out)
+        fake.out.clear()
+
+
+@pytest.mark.parametrize(("body", "rc"), [("BEGIN RETURN NEW; END", 0),
+                                          ("BEGIN RETURN NULL; END", 1)])
+def test_our_own_code_is_known_by_what_it_does_not_by_its_name(
+        tmp_path: Path, box: Box, body: str, rc: int) -> None:
+    fake = _installed(tmp_path, box)
+    box.sql(EVIL)
+    copy = installer.backup_database(fake.env, lambda _: None)
+    plain = fake.env.execute
+
+    def migrate(cmd: Sequence[str], env: dict[str, str]) -> int:   # what our migrations make
+        db = env["DATABASE_URL"].rsplit("/", 1)[1]
+        if db.endswith("_plan"):
+            assert cmd[-1] == "0099"                                # the copy's own version
+            box.sql(SCHEMA + EVIL.replace("BEGIN RETURN NEW; END", body), db)
+        return int(plain(cmd, env))
+
+    fake.env.execute = migrate  # type: ignore[assignment]
+    assert setup(fake, restore=str(copy)) == rc
+    assert ("function later() (changed)" in "\n".join(fake.out)) is bool(rc)
+
+
+@pytest.mark.parametrize("key", ["same", "another", "none"])
+def test_a_moved_copy_shows_nobody_present_and_says_whether_the_key_opens_it(
+        tmp_path: Path, box: Box, key: str) -> None:
+    from cryptography.fernet import Fernet
+
+    fake = _installed(tmp_path, box)
+    old = Fernet.generate_key()
+    line = Fernet(old).encrypt(b"what was said").hex()
+    box.sql("CREATE TABLE agent_mounts (agent_id text, last_seen timestamptz);"
+            "INSERT INTO agent_mounts VALUES ('a', now()), ('b', now() - interval '3 days');"
+            "CREATE TABLE soul_lines (raw_line bytea, ingested_at timestamptz);"
+            f"INSERT INTO soul_lines VALUES (decode('{line}', 'hex'), now())")
+    copy = installer.backup_database(fake.env, lambda _: None)
+    fake.env.key.write_bytes(old if key == "same" else Fernet.generate_key())
+    if key == "none":
+        fake.env.key.unlink()
+    assert setup(fake, restore=str(copy)) == 0
+    assert box.sql("SELECT agent_id FROM agent_mounts WHERE last_seen IS NOT NULL") == "b"
+    text = "\n".join(fake.out)
+    assert ("opens with the key that is here" in text) is (key == "same")
+    assert ("cannot open old text" in text) is (key != "same")
+
+
+@pytest.mark.parametrize("asked", [{"restore": "x.dump"}, {"uninstall": True}, {}])
+def test_without_a_terminal_and_without_yes_nothing_is_changed(
+        tmp_path: Path, box: Box, asked: dict[str, object]) -> None:
+    def nobody(_: str) -> str:
+        raise EOFError
+
+    fake = _installed(tmp_path, box)
+    if "restore" in asked:
+        asked = {"restore": str(installer.backup_database(fake.env, lambda _: None))}
+    before, spawned = _copies(fake), list(fake.spawned)
+    assert setup(fake, yes=False, interactive=False, ask=nobody, **asked) == 1
+    assert fake.out[-1] == "Nothing was changed. Add --yes to go on without a terminal."
+    assert (_copies(fake), fake.spawned, fake.killed) == (before, spawned, [])
+
+
+@pytest.mark.parametrize("other", ["backup_db", "stop_servers", "uninstall", "autostart",
+                                   "no_autostart", "backup_check"])
+def test_restore_together_with_another_act_is_refused(tmp_path: Path, other: str) -> None:
+    fake = Fake(tmp_path)
+    assert setup(fake, restore="x.dump", **{other: True}) == 2
+    assert len(fake.out) == 1 and "--restore or --" in fake.out[0] and not fake.cmds

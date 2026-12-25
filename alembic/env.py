@@ -7,6 +7,7 @@ transparently converted to a sync psycopg URL here.
 
 from __future__ import annotations
 
+import logging
 import os
 from logging.config import fileConfig
 
@@ -22,6 +23,10 @@ if config.config_file_name is not None:
     # record went permanently dark (the parked PTY flood test, thread bbca30a9: force-detach
     # FIRED, its warning was swallowed, three producer-side fixes chased the wrong layer).
     fileConfig(config.config_file_name, disable_existing_loggers=False)
+    if "quiet" in context.get_x_argument(as_dictionary=True):
+        # a database made only to compare with: its history of steps would read as if the
+        # person's own records were being rebuilt
+        logging.getLogger("alembic").setLevel(logging.WARNING)
 
 # No ORM models — schema is raw SQL DDL in the migration scripts.
 target_metadata = None

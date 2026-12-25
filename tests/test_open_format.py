@@ -497,10 +497,15 @@ async def test_sigterm_leaves_no_part_file(actions: Actions, pg_dsn: str, tmp_pa
 
 
 _CAUGHT = {
-    "key": ["use sk_" + "live_4eC39HqLyjWDarjtT1zdp7dc now", "AI" + "zaSyA-1234567890abcdefghijklmnopqrstu",
-            "glp" + "at-abcdefghij0123456789", "Authorization: Bearer abcdef0123456789abcdef0123456789",
+    # the shapes of real keys, put together here so that no line of this file is shaped like one
+    # (a push guard and GitHub's own scan read files and patches, not what a test builds)
+    "key": ["use sk_" + "live_4eC39HqLyjWDarjtT1zdp7dc now",
+            "AI" + "zaSyA-1234567890abcdefghijklmnopqrstu",
+            "glp" + "at-abcdefghij0123456789",
+            "Authorization: Bearer abcdef0123456789abcdef0123456789",
             '{"api_key": "abcdef0123456789abcdef"}', "the password is correct-horse-battery",
-            "secret=a1b2c3d4e5f60718293a4b5c6d7e8f90", "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
+            "secret=a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabcdefghijklmnopqrstuvwxyz0123456789ABCD x"],
     "url_password": ["clone https://deploy:s3cretPass@git.example.net/repo.git"],
     "email": ["reach me at jane.doe@\nexample.org", "jane.doe [at] example.org",

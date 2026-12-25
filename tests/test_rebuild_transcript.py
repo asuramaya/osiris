@@ -703,3 +703,20 @@ def test_the_voice_names_the_alternatives_in_one_short_line() -> None:
 
     line = launch_voice.rebuild_hint("4ffb15db-0000-4000-8000-000000000000")
     assert line == "Also: osiris rebuild-transcript 4ffb15db --to crush|dsh"
+
+
+async def test_a_session_written_with_another_key_is_not_called_empty(
+    actions: Any, tmp_path: Path, monkeypatch: Any, capsys: Any,
+) -> None:
+    from cryptography.fernet import Fernet
+    from src import cli
+
+    monkeypatch.setenv("OSIRIS_SOUL_KEY", Fernet.generate_key().decode())
+    (tmp_path / "src").mkdir()
+    await _ingest(actions, tmp_path / "src", _lines())
+    monkeypatch.setenv("OSIRIS_SOUL_KEY", Fernet.generate_key().decode())
+    rc = await cli.cmd_rebuild_transcript(
+        SID, to="crush", into=str(tmp_path / "ws"), pool=actions.pool)
+    err = capsys.readouterr().err
+    assert rc == 1 and "another computer" in err and "holds no turns" not in err
+    assert "a new key cannot open old text" in err and err.count("\n") == 1

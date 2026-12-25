@@ -1206,6 +1206,11 @@ async def _fake_wait_for_smoke() -> tuple[list[str], float]:
     return [], 0.0
 
 
+async def _no_mcp_socket() -> tuple[bool, float]:
+    """No server answers here: what the real wait finds after its full minute, at once."""
+    return False, 60.0
+
+
 async def test_cmd_deploy_warns_but_never_refuses_on_a_real_divergence(
     actions: Actions, monkeypatch: pytest.MonkeyPatch, small_repo: Path,
 ) -> None:
@@ -1237,7 +1242,8 @@ async def test_cmd_deploy_warns_but_never_refuses_on_a_real_divergence(
         out = await cmd_deploy(repo_root=small_repo, git_status=lambda root: [],
                                restart=_restart, pool=actions.pool,
                                wait_for_health=_fake_wait_for_health,
-                               wait_for_smoke=_fake_wait_for_smoke)
+                               wait_for_smoke=_fake_wait_for_smoke,
+                               wait_for_mcp_socket=_no_mcp_socket)
     assert "WARNING: HISTORY DIVERGED SINCE THE LAST DEPLOY" in buf.getvalue()
     assert a in buf.getvalue() and c in buf.getvalue()
     # THE LOAD-BEARING ASSERTION (never refuse on a check that can false-positive):
@@ -1286,7 +1292,8 @@ async def test_cmd_deploy_ignores_an_unrelated_repo_roots_ambient_head(
         await cmd_deploy(repo_root=small_repo, git_status=lambda root: [],
                          restart=_restart, pool=actions.pool,
                          wait_for_health=_fake_wait_for_health,
-                         wait_for_smoke=_fake_wait_for_smoke)
+                         wait_for_smoke=_fake_wait_for_smoke,
+                         wait_for_mcp_socket=_no_mcp_socket)
     assert "HISTORY DIVERGED" not in buf.getvalue()
 
 
@@ -1307,7 +1314,8 @@ async def test_cmd_deploy_is_silent_on_a_normal_deploy(
     with redirect_stdout(buf):
         await cmd_deploy(repo_root=tmp_path, git_status=lambda root: [], restart=_restart,
                          pool=actions.pool, wait_for_health=_fake_wait_for_health,
-                         wait_for_smoke=_fake_wait_for_smoke)
+                         wait_for_smoke=_fake_wait_for_smoke,
+                         wait_for_mcp_socket=_no_mcp_socket)
     assert "HISTORY DIVERGED" not in buf.getvalue()
 
 

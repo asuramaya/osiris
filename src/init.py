@@ -87,6 +87,11 @@ def _print_next_steps(result: dict[str, Any]) -> None:  # pragma: no cover - CLI
     )
 
 
+def _print_seeded(result: dict[str, Any]) -> None:  # pragma: no cover - CLI cosmetics
+    """What `osiris setup` shows: one line. The 'next' list is for someone developing Osiris."""
+    print(f"seeded the starting records ({result['compositions']} saved views).")
+
+
 def main() -> None:  # pragma: no cover - CLI
     import argparse
     import asyncio
@@ -104,6 +109,8 @@ def main() -> None:  # pragma: no cover - CLI
     p.add_argument("--compositions-only", action="store_true",
                     help="seed + room DEFAULT_COMPOSITIONS only; skip rooms' canon ingest step "
                          "(rooms themselves still upsert, idempotent, safe on a live DB)")
+    p.add_argument("--quiet", action="store_true",
+                   help="one line instead of the developer's list of next steps (setup uses it)")
     args = p.parse_args()
 
     # the canon step reads repo-relative doc paths; run from the repo root regardless of CWD
@@ -114,7 +121,8 @@ def main() -> None:  # pragma: no cover - CLI
         pool = await create_pool(
             get_settings().database_url, application_name="osiris-script:init")
         try:
-            _print_next_steps(await init(Actions(pool), canon=not args.compositions_only))
+            result = await init(Actions(pool), canon=not args.compositions_only)
+            (_print_seeded if args.quiet else _print_next_steps)(result)
         finally:
             await pool.close()
 

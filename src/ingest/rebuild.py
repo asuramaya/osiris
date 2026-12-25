@@ -630,14 +630,18 @@ async def rebuild_session(
     _check_target(to, into, cwd)
     rebuilt = turns_from_claude_lines([
         pair async for pair in SoulStore(pool).stream_lines(anchor_sid)])
-    if not rebuilt.turns:
-        raise ValueError(f"the store holds no turns for session {anchor_sid!r}")
     # `stream_lines` ends quietly at the last verified line when the stored chain breaks, so
     # compare what it gave with what the store says the session holds, and say so if short
     total = await pool.fetchval(
         "SELECT last_line_idx FROM soul_sessions WHERE harness='claude-code' AND anchor_sid=$1",
         anchor_sid)
     rebuilt.stored_total = int(total) if total is not None else None
+    if not rebuilt.turns and rebuilt.stored_total and not rebuilt.source_lines:
+        from cryptography.fernet import InvalidToken
+
+        raise InvalidToken      # stored, and not one line of it can be read
+    if not rebuilt.turns:
+        raise ValueError(f"the store holds no turns for session {anchor_sid!r}")
     if to == "claude":
         assert cwd is not None
         receipt = write_claude(rebuilt, anchor_sid=anchor_sid, projects_dir=Path(into), cwd=cwd)
