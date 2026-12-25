@@ -5088,7 +5088,7 @@ async def _get_decision_list_body(
         "AND (l.valid_until IS NULL OR l.valid_until > now()) "
         "WHERE o.type='Decision' AND o.status='active' "
         "AND NOT EXISTS (SELECT 1 FROM current_assertions s WHERE s.object_id=o.id "
-        "  AND s.name='superseded_by')", project_ids) or 0
+        "  AND s.name IN ('superseded_by', 'imported_from'))", project_ids) or 0
     result: dict[str, Any] = {"project": project}
     if charter_repos:
         result["charter_repos"] = charter_repos
@@ -5107,7 +5107,7 @@ async def _get_decision_list_body(
         "AND (l.valid_until IS NULL OR l.valid_until > now()) "
         "WHERE o.type='Decision' AND o.status='active' "
         "AND NOT EXISTS (SELECT 1 FROM current_assertions s WHERE s.object_id=o.id "
-        "  AND s.name='superseded_by') "
+        "  AND s.name IN ('superseded_by', 'imported_from')) "
         "ORDER BY o.created_at DESC "
         "OFFSET $2 LIMIT $3", project_ids, offset, limit)
     decisions = []

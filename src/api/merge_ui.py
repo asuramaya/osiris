@@ -87,10 +87,12 @@ async def _side(pool: asyncpg.Pool, oid: uuid.UUID) -> dict[str, Any] | None:
         label = str(row["canonical"]).removeprefix("repo:")
     props = {r["name"]: r["v"] for r in await pool.fetch(
         "SELECT DISTINCT ON (name) name, value #>> '{}' AS v FROM current_assertions "
-        "WHERE object_id=$1 AND name IN ('summary','corrected_summary','status','rationale') "
+        "WHERE object_id=$1 AND name IN "
+        "('summary','corrected_summary','status','rationale','imported_from') "
         "ORDER BY name, confidence DESC NULLS LAST, observed_at DESC, id DESC", oid)}
     text = props.get("corrected_summary") or props.get("summary") or props.get("rationale") or ""
     state = ("merged" if row["status"] == "merged" else
+             "from a file" if "imported_from" in props else
              "closed" if row["type"] == "Thread" and props.get("status", "open") != "open" else
              "open" if row["type"] == "Thread" else "active")
     return {

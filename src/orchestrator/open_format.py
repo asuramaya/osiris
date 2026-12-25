@@ -392,6 +392,8 @@ async def _emit_batch(conn: asyncpg.Connection, out: _Out, scan: _Scanner,
     for r in rows:
         if r["object_id"] != last:
             seq, last = {}, r["object_id"]
+        if r["source_id"] == IMPORTER:
+            continue  # the importer's own marks are this graph's, not the record's history
         if NEVER_NAMES.search(r["name"]):
             withheld += 1
             continue
@@ -630,6 +632,12 @@ async def import_records(
                                     actor=actor, _fast=False)
             if typ in ("Decision", "Thread", "Reference", "Commit", "Artifact", "Evaluation"):
                 filing.append(oid)
+            if typ == "Thread":
+                # a thread with no status reads as open to every wall that defaults it, so
+                # the importer states one of its own: never 'open', never 'resolved'
+                await a.assert_property(oid, "status", "imported", IMPORTER, when0,
+                                        IMPORTED_CONFIDENCE_CAP, evidence_class=IMPORTED_CLASS,
+                                        actor=actor, _fast=False)
             idmap[row["id"]] = oid
             rep.created_objects += int(made)
             rep.present_objects += int(not made)

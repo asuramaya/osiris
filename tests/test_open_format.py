@@ -375,13 +375,14 @@ async def test_imported_names_never_read_as_local_facts_and_authority_links_are_
     assert rep.created_objects == 3 and rep.created_links == 1  # the seat and 2 links are cut
     rows = await second.pool.fetch(
         "SELECT a.name FROM assertions a JOIN objects o ON o.id=a.object_id "
-        "WHERE o.type<>'Type'")
+        "WHERE o.type<>'Type' AND a.source_id <> 'import:open-format'")
     names = {r["name"] for r in rows}
     assert {"claimed_kind", "claimed_status", "summary", "handle"} <= names
     assert not names & {"kind", "status", "retired", "claimed_retired"}
     assert await second.pool.fetchval(
         "SELECT count(*) FROM current_assertions c JOIN objects o ON o.id=c.object_id "
-        "WHERE o.type<>'Type' AND c.name IN ('kind','status')") == 0
+        "WHERE o.type<>'Type' AND c.name IN ('kind','status') "
+        "AND c.value <> '\"imported\"'::jsonb") == 0
 
 
 async def test_files_are_private_and_not_overwritten(actions: Actions, tmp_path: Path) -> None:

@@ -1078,7 +1078,9 @@ async def _fn_project(
         " (SELECT value #>> '{}' FROM current_assertions a WHERE a.object_id=q.id "
         "  AND a.name='kind' "
         "  ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS kind "
-        "FROM qualifying q LIMIT 20", repo)
+        "FROM qualifying q "
+        "WHERE NOT EXISTS (SELECT 1 FROM current_assertions i WHERE i.object_id=q.id "
+        "  AND i.name='imported_from') LIMIT 20", repo)
     roles = await pool.fetch(
         "SELECT DISTINCT (SELECT value #>> '{}' FROM current_assertions a WHERE a.object_id=f.id "
         "        AND a.name='role' "
@@ -7128,7 +7130,8 @@ DECISION_LOG: dict[str, Any] = {
          "body": {"op": "order", "by": "when", "dir": "desc",
                   "from": {"op": "table",
                            "from": {"op": "select", "object_type": "Decision",
-                                    "where": [{"property": "summary", "op": "present"}]},
+                                    "where": [{"property": "summary", "op": "present"},
+                                              {"property": "imported_from", "op": "absent"}]},
                            "columns": [
                                {"name": "decision", "property": "summary"},
                                {"name": "kind", "property": "kind"},
