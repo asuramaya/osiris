@@ -25,7 +25,8 @@ def _env(tmp_path: Path, *, busy: set[int] | None = None, docker: bool = True,
 
     return Env(home=home, repo=repo, which=lambda n: f"/bin/{n}" if n in have else None,
                port_busy=lambda p: p in (busy or set()), docker_up=lambda: docker,
-               image_present=lambda i: False, python312=lambda: False, execute=run)
+               image_present=lambda i: False, python312=lambda: False, execute=run,
+               project_exists=lambda p: False, db_ready=lambda u, t: True)
 
 
 def test_checks_change_nothing_and_name_downloads(tmp_path: Path) -> None:
@@ -310,3 +311,39 @@ def test_a_repair_keeps_the_recorded_profile(tmp_path: Path) -> None:
     assert "keeps it" in "\n".join(fake.out)
     assert fake.spawn_env[-3]["OSIRIS_MCP_PROFILE"] == "full"
     assert installer.read_record(fake.env)["profile"] == "full"
+
+
+def test_a_docker_project_setup_did_not_make_is_left_alone(tmp_path: Path) -> None:
+    """A stopped real install keeps its data in a volume and its ports are free: the ports
+    alone prove nothing. The project's mere existence stops setup, before anything starts."""
+    fake = Fake(tmp_path)
+    fake.env.project_exists = lambda p: p == "osiris-install"
+    assert fake.run() == 2
+    text = "\n".join(fake.out)
+    assert "docker project osiris-install" in text and "--project" in text
+    assert fake.cmds == [] and not fake.env.state_dir.exists()
+
+
+def test_another_project_and_ports_install_next_to_it_and_touch_only_their_own(
+        tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    fake.env.project_exists = lambda p: p == "osiris-install"
+    assert fake.run(project="trial-1", db_port=25432, redis_port=26379) == 0
+    up = next(c for c in fake.cmds if "compose" in c)
+    assert up[up.index("-p") + 1] == "trial-1"
+    rec = installer.read_record(fake.env)
+    assert (rec["project"], rec["db_port"], rec["redis_port"]) == ("trial-1", 25432, 26379)
+    # a repair keeps them, whatever is asked
+    assert fake.run(project="osiris-install", db_port=1, redis_port=2) == 0
+    assert "keeps those" in "\n".join(fake.out)
+    assert installer.read_record(fake.env)["project"] == "trial-1"
+
+
+def test_setup_waits_for_the_database_to_really_answer(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    fake.env.db_ready = lambda url, secs: False
+    assert fake.run() == 1
+    assert "did not start taking connections" in "\n".join(fake.out)
+    assert fake.count("alembic") == 0          # no migration against a database not ready
+    fake.env.db_ready = lambda url, secs: True
+    assert fake.run() == 0

@@ -22,7 +22,10 @@ def test_install_compose_is_loopback_only_with_its_own_names() -> None:
         assert all(p.startswith("127.0.0.1:") for p in svc["ports"])
     assert set(new["volumes"]).isdisjoint(
         v.get("name", k) for k, v in live["volumes"].items())
-    new_ports = {p.split(":")[1] for s in new["services"].values() for p in s["ports"]}
+    import re
+
+    new_ports = {re.search(r"-(\d+)\}", p).group(1)  # type: ignore[union-attr]
+                 for s in new["services"].values() for p in s["ports"]}
     live_ports = {p.split(":")[1] for s in live["services"].values() for p in s["ports"]}
     assert new_ports.isdisjoint(live_ports)
     assert new["name"] == "osiris-install"

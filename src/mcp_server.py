@@ -7201,18 +7201,16 @@ async def _enqueue_provenance_backfill(
     `provenance_backfill_job` on osiris-worker (its own process) and returns the job id
     immediately; the result lands as a thread annotation on
     `_PROVENANCE_BACKFILL_RECEIPT_THREAD` when the worker finishes. Same
-    `arq.create_pool`/`enqueue_job` shape `sweep_route` already uses, never a second
+    `queue_pool`/`enqueue_job` shape `sweep_route` already uses, never a second
     enqueue mechanism."""
-    from arq import create_pool as arq_create_pool
-    from arq.connections import RedisSettings
-
     from src.orchestrator.provenance_backfill import _DEFAULT_LIMIT
+    from src.work_queue import queue_pool
 
     ident = await _ident_for(ctx)
     if ident is None:
         return {"error": "mount first, so the graph can record who ran this backfill",
                 "why": _anchorless(ctx)}
-    arq_pool = await arq_create_pool(RedisSettings.from_dsn(get_settings().redis_url))
+    arq_pool = await queue_pool(get_settings().redis_url)
     job = await arq_pool.enqueue_job(
         "provenance_backfill_job", dry_run=dry_run, because=because,
         limit=limit if limit is not None else _DEFAULT_LIMIT, newest_first=newest_first,
@@ -12910,9 +12908,9 @@ async def sweep_route(request: Any) -> Any:
     watermark is a one-time-ever boolean per file, so it is permanently blind to a dropped
     enqueue on a lineage's second, third, or later compaction once the first has already
     succeeded. This ledger closes that gap without reviving a full periodic scan."""
-    from arq import create_pool as arq_create_pool
-    from arq.connections import RedisSettings
     from starlette.responses import JSONResponse
+
+    from src.work_queue import queue_pool
 
     global _arq
     body: Any = None
@@ -12923,7 +12921,7 @@ async def sweep_route(request: Any) -> Any:
         if not transcript.startswith("/"):
             return JSONResponse({"error": "transcript_path required"}, status_code=400)
         if _arq is None:
-            _arq = await arq_create_pool(RedisSettings.from_dsn(get_settings().redis_url))
+            _arq = await queue_pool(get_settings().redis_url)
         pool = await _pool_get()
         await pool.execute(
             "INSERT INTO sweep_ledger (transcript_path, session_id) VALUES ($1, $2)",

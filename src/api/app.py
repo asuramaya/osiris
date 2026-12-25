@@ -29,8 +29,6 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 import asyncpg
-from arq import create_pool as create_arq_pool
-from arq.connections import RedisSettings
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -83,6 +81,7 @@ from src.orchestrator.monitor import (
 )
 from src.orchestrator.runner import load_input_object
 from src.orchestrator.watermark import graph_watermark
+from src.work_queue import queue_pool
 
 _HELPERS_DIR = Path(__file__).resolve().parent.parent.parent / "helpers"
 _UI_DIR = Path(__file__).resolve().parent.parent / "ui" / "static"
@@ -180,7 +179,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         # the Arq queue: the API ENQUEUES heavy jobs (e.g. case expansion) onto the
         # worker via this pool instead of running them inline, keeping the worker cut
         # cleanly from the request-serving surface.
-        app.state.arq = await create_arq_pool(RedisSettings.from_dsn(settings.redis_url))
+        app.state.arq = await queue_pool(settings.redis_url)
         # triggers are a projection of manifests: (re)project on startup so a
         # fresh deployment actually fires helpers (else Expand finds no triggers).
         # THE APP MUST ALWAYS BIND: a live incident found a concurrent pg_dump holding a

@@ -7,6 +7,10 @@
 #   export REDIS_URL="redis://127.0.0.1:16379/0"
 #
 # The password is local to your machine because the port only listens on 127.0.0.1.
+# A second install next to this one (or a trial that must not touch it) names its own
+# project and ports: docker compose -p other -f deploy/compose.install.yml up -d with
+# OSIRIS_DB_PORT and OSIRIS_REDIS_PORT set. `osiris setup --project other --db-port N
+# --redis-port M` does that for you.
 # Stop and keep your data:  docker compose -f deploy/compose.install.yml stop
 # Remove it with the data:  docker compose -f deploy/compose.install.yml down -v
 name: osiris-install
@@ -19,7 +23,7 @@ services:
       POSTGRES_PASSWORD: osiris
       POSTGRES_DB: osiris
     ports:
-      - "127.0.0.1:15432:5432"
+      - "127.0.0.1:${OSIRIS_DB_PORT:-15432}:5432"
     volumes:
       - osiris-install-pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -33,7 +37,7 @@ services:
     image: redis:7
     command: ["redis-server", "--save", "60", "1", "--appendonly", "yes"]
     ports:
-      - "127.0.0.1:16379:6379"
+      - "127.0.0.1:${OSIRIS_REDIS_PORT:-16379}:6379"
     volumes:
       - osiris-install-redisdata:/data
     healthcheck:

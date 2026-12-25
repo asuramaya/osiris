@@ -62,6 +62,7 @@ from src.orchestrator.resource_lease import reap_stale as reap_stale_leases
 from src.orchestrator.runner import reap_stale_runs
 from src.orchestrator.trigger import trigger_mail_tick
 from src.orchestrator.watchers import make_form_d_watcher
+from src.work_queue import pack, unpack
 
 memprofile.maybe_start()  # inert unless OSIRIS_PROFILE_MEMORY is set — thread e6fd3772
 
@@ -2318,3 +2319,6 @@ class WorkerSettings:
     # arq reads this attribute AS the RedisSettings (not a callable) — a staticmethod
     # here makes arq do `.host` on the function object and die at boot. Bind the value.
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
+    # plain JSON, never pickle: reading a pickle runs the code in it
+    job_serializer = pack
+    job_deserializer = unpack

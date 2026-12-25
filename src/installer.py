@@ -27,6 +27,7 @@ from pathlib import Path
 DB_PORT = 15432
 REDIS_PORT = 16379
 COMPOSE_FILE = "deploy/compose.install.yml"
+PROJECT = "osiris-install"
 MODEL_CACHE = "models--minishlab--potion-base-8M"
 # Sizes a person should expect on first install, rounded; shown as "about".
 SIZES_MB = {"packages": 630, "python": 110, "postgres": 170, "redis": 50, "model": 60}
@@ -52,6 +53,15 @@ class Env:
     ident: Callable[[int], str | None] = field(default=lambda pid: _ident(pid))
     kill_group: Callable[[int], None] = field(default=lambda pid: _kill_group(pid))
     settle_secs: float = 3.0
+    # which Docker project, and which ports, this install uses; a trial uses its own so it
+    # can never touch a real install's containers or volume
+    project: str = PROJECT
+    db_port: int = DB_PORT
+    redis_port: int = REDIS_PORT
+    # is the database really taking connections (see _db_ready)
+    db_ready: Callable[[str, float], bool] = field(default=lambda u, t: _db_ready(u, t))
+    # does Docker hold any container or volume of this compose project (running or not)?
+    project_exists: Callable[[str], bool] = field(default=lambda p: _project_exists(p))
     platform: str = sys.platform
 
     @property
@@ -87,6 +97,56 @@ def _probe(cmd: Sequence[str]) -> bool:
         return subprocess.run(list(cmd), capture_output=True, timeout=20).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
+
+
+def _project_exists(project: str) -> bool:
+    """Whether Docker holds a container or a volume of the compose project, running or not.
+    A stopped install keeps its data in a volume: that counts."""
+    label = f"label=com.docker.compose.project={project}"
+    for cmd in (["docker", "ps", "-a", "-q", "--filter", label],
+                ["docker", "volume", "ls", "-q", "--filter", label]):
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            return True  # cannot tell: assume it exists, never assume it is safe
+        if out.returncode != 0 or out.stdout.strip():
+            return True
+    return False
+
+
+def _db_ready(url: str, seconds: float) -> bool:
+    """True once the database has answered a real query three times in a row. The official
+    PostgreSQL image runs a temporary server while it initialises a new data folder and then
+    restarts: its health check passes during the first, so the first connection can still be
+    refused a moment later. Three answers in a row, a second apart, is past that restart."""
+    import asyncio
+
+    import asyncpg
+
+    async def ask() -> bool:
+        try:
+            conn = await asyncpg.connect(url, timeout=3)
+        except (TimeoutError, OSError, asyncpg.PostgresError):
+            return False
+        try:
+            return bool(await conn.fetchval("SELECT 1") == 1)
+        finally:
+            await conn.close()
+
+    end, streak = time.monotonic() + seconds, 0
+    while time.monotonic() < end:
+        loop = asyncio.new_event_loop()
+        try:
+            answered = loop.run_until_complete(asyncio.wait_for(ask(), 6))
+        except TimeoutError:
+            answered = False
+        finally:
+            loop.close()
+        streak = streak + 1 if answered else 0
+        if streak >= 3:
+            return True
+        time.sleep(1)
+    return False
 
 
 def _docker_up() -> bool:
@@ -176,18 +236,28 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
                         "Docker is not installed; setup starts the database in Docker and "
                         "nothing else yet. Install Docker, or install by hand with "
                         "docs/INSTALL.md using your own PostgreSQL and Redis", blocker=True))
-    port("database", DB_PORT)
-    port("redis", REDIS_PORT)
+    port("database", env.db_port)
+    port("redis", env.redis_port)
     port("memory server", mcp_port)
     port("console", console_port)
     key_there = env.key.exists()
+    foreign_project = (not rec) and docker_ok and env.project_exists(env.project)
+    if foreign_project:
+        checks.append(Check(
+            f"docker project {env.project}", False,
+            "Docker already holds containers or a data volume of this project (a stopped "
+            "install keeps its data) and setup did not make them. Setup leaves them alone: "
+            "pass another --project, and other --db-port and --redis-port, to install "
+            "next to it", blocker=True))
     if rec:
         mode = "repair"
-    elif key_there:
+    elif key_there or foreign_project:
         mode = "existing"
-        checks.append(Check("encryption key", False,
-                            f"{env.key} already exists and setup did not make it. "
-                            "Setup will not touch an Osiris it did not create.", blocker=True))
+        if key_there:
+            checks.append(Check("encryption key", False,
+                                f"{env.key} already exists and setup did not make it. "
+                                "Setup will not touch an Osiris it did not create.",
+                                blocker=True))
     else:
         mode = "fresh"
     for tool in ("claude", "crush"):
@@ -219,7 +289,7 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
                                 "it and search ranks without it"))
     steps = [
         "install the Python packages (uv sync) if missing",
-        f"start PostgreSQL 16 and Redis 7 as the Docker project osiris-install ({COMPOSE_FILE})",
+        f"start PostgreSQL 16 and Redis 7 as the Docker project {env.project} ({COMPOSE_FILE})",
         "make the encryption key if there is none",
         "apply the database migrations and seed the catalog",
         f"start the memory server (:{mcp_port}, the {profile} profile: "
@@ -229,8 +299,9 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
     ]
     writes = [
         f"{env.repo}/.venv (packages)",
-        "Docker containers osiris-install-postgres-1, osiris-install-redis-1 and volumes "
-        "osiris-install_osiris-install-pgdata, osiris-install_osiris-install-redisdata",
+        f"Docker containers {env.project}-postgres-1, {env.project}-redis-1 and volumes "
+        f"{env.project}_osiris-install-pgdata, {env.project}_osiris-install-redisdata "
+        f"(ports {env.db_port} and {env.redis_port})",
         f"{env.key} (the encryption key, mode 600)",
         f"{env.run_dir}/ (process ids and logs)",
         f"{env.record} (what setup made, so a second run and an uninstall know)",
@@ -272,9 +343,11 @@ def _env_for(env: Env, mcp_port: int, offline: bool = False) -> dict[str, str]:
     e = dict(os.environ)
     e.update({
         "HOME": str(env.home),
-        "DATABASE_URL": f"postgresql://osiris:osiris@127.0.0.1:{DB_PORT}/osiris",
-        "REDIS_URL": f"redis://127.0.0.1:{REDIS_PORT}/0",
+        "DATABASE_URL": f"postgresql://osiris:osiris@127.0.0.1:{env.db_port}/osiris",
+        "REDIS_URL": f"redis://127.0.0.1:{env.redis_port}/0",
         "OSIRIS_MCP_PORT": str(mcp_port),
+        "OSIRIS_DB_PORT": str(env.db_port),
+        "OSIRIS_REDIS_PORT": str(env.redis_port),
     })
     if offline:
         e["HF_HUB_OFFLINE"] = "1"
@@ -370,7 +443,9 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     e = _env_for(env, mcp_port, offline)
     uv = ["uv", "run"] + (["--offline"] if offline else [])
     rec = read_record(env) or {}
-    rec.update({"state": "started", "ports": [DB_PORT, REDIS_PORT, mcp_port, console_port],
+    rec.update({"state": "started", "project": env.project, "db_port": env.db_port,
+                "redis_port": env.redis_port,
+                "ports": [env.db_port, env.redis_port, mcp_port, console_port],
                 "compose": COMPOSE_FILE, "key": str(env.key), "mcp_port": mcp_port,
                 "console_port": console_port,
                 "profile": profile})
@@ -396,8 +471,13 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
         if not step("installing packages", ["uv", "sync"] + (["--offline"] if offline else [])):
             return 1
         mark("packages")
-    compose = ["docker", "compose", "-f", str(env.repo / COMPOSE_FILE), "up", "-d", "--wait"]
+    compose = ["docker", "compose", "-p", env.project, "-f", str(env.repo / COMPOSE_FILE),
+               "up", "-d", "--wait"]
     if not step("starting PostgreSQL and Redis", compose):
+        return 1
+    if not env.db_ready(e["DATABASE_URL"], 60):
+        say("  FAILED: the database did not start taking connections; see "
+            f"`docker logs {env.project}-postgres-1`")
         return 1
     mark("containers")
     if not env.key.exists():
@@ -459,8 +539,8 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     _save(env, rec)
     say("")
     say("Done. In every shell where you use the osiris command, set:")
-    say(f"  export DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:{DB_PORT}/osiris")
-    say(f"  export REDIS_URL=redis://127.0.0.1:{REDIS_PORT}/0")
+    say(f"  export DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:{env.db_port}/osiris")
+    say(f"  export REDIS_URL=redis://127.0.0.1:{env.redis_port}/0")
     say(f"  export OSIRIS_MCP_PORT={mcp_port}")
     say(f"Console: http://127.0.0.1:{console_port}/ui/")
     say("")
@@ -492,7 +572,7 @@ def stop(env: Env, say: Callable[[str], None] = print) -> int:
             say(f"  {name}: not running (or the number now belongs to something else; "
                 "left alone)")
     say("The database and Redis keep running and keep your data: "
-        f"`docker compose -f {COMPOSE_FILE} stop` stops them.")
+        f"`docker compose -p {env.project} -f {COMPOSE_FILE} stop` stops them.")
     return 0
 
 
@@ -548,12 +628,27 @@ def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
 
 def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: int,
          register: Sequence[str], profile: str | None = None, stop_servers: bool = False,
+         project: str | None = None, db_port: int | None = None, redis_port: int | None = None,
          env: Env | None = None,
          ask: Callable[[str], str] = input, say: Callable[[str], None] = print) -> int:
     env = env or Env(home=Path.home(), repo=Path(__file__).resolve().parent.parent)
     if stop_servers:
         return stop(env, say)
     rec = read_record(env)
+    if project:
+        env.project = project
+    if db_port:
+        env.db_port = db_port
+    if redis_port:
+        env.redis_port = redis_port
+    kept_project, kept_db = rec.get("project"), rec.get("db_port")
+    kept_redis = rec.get("redis_port")
+    if (isinstance(kept_project, str) and isinstance(kept_db, int)
+            and isinstance(kept_redis, int)):
+        if (kept_project, kept_db, kept_redis) != (env.project, env.db_port, env.redis_port):
+            say(f"Setup already made this install as Docker project {kept_project} on ports "
+                f"{kept_db} and {kept_redis}; it keeps those.")
+        env.project, env.db_port, env.redis_port = kept_project, kept_db, kept_redis
     rec_mcp, rec_console = rec.get("mcp_port"), rec.get("console_port")
     if isinstance(rec_mcp, int) and isinstance(rec_console, int) and (
             (rec_mcp, rec_console) != (mcp_port, console_port)):
