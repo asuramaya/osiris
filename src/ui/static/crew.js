@@ -91,6 +91,41 @@ function crewMenuHtml(s) {
       item('data-list="move" data-kind="agents" data-dir="1" data-key="' + homeText(k) + '"', 'Move down') : '') +
     item('data-list="map" data-key="' + id + '"', 'On the map') + '</div>';
 }
+// A session stopped on a permission question. Where the console can answer, the whole request
+// and two buttons; where it cannot (a session Osiris did not start), the command to answer it
+// in a terminal. Never answered for you, never remembered.
+function crewPermHtml(ui, session) {
+  var p = (ui && ui.perm) || {}, out = '';
+  (p.asking || []).filter(function(a) { return a.session === session; }).forEach(function(a) {
+    var id = homeText(a.id), busy = ui.busy && ui.busy['perm:' + a.id], said = ui.said && ui.said['perm:' + a.id], off = busy ? ' disabled' : '';
+    out += '<div class="crew-perm" role="group" aria-label="' + homeText(a.agent) + ' is asking permission"><p class="crew-perm-q">' + homeText(a.sentence) + '</p>' +
+      '<p class="crew-perm-label">Exactly what:</p><pre>' + homeText(a.detail) + '</pre>' +
+      '<button type="button" class="home-act" data-crew="allow" data-id="' + id + '"' + off + '>Allow this once</button> ' +
+      '<button type="button" class="home-act" data-crew="deny" data-id="' + id + '"' + off + '>Do not allow</button>' +
+      (said ? '<div class="home-result ' + (said.ok ? 'ok' : 'bad') + '" role="' + (said.ok ? 'status' : 'alert') + '">' + homeText(said.detail) + '</div>' : '') + '</div>';
+  });
+  // the answer just given, said for a little while after the question itself has gone
+  var done = ui && ui.permDone;
+  if (!out && done && done.session === session && Date.now() - done.at < 12000) {
+    out += '<div class="home-result ' + (done.ok ? 'ok' : 'bad') + '" role="' + (done.ok ? 'status' : 'alert') + '">' + homeText(done.detail) + '</div>';
+  }
+  (p.elsewhere || []).filter(function(e) { return e.session === session; }).forEach(function(e) {
+    out += '<div class="crew-perm crew-perm-term" role="group" aria-label="' + homeText(e.agent) + ' is waiting for permission"><p class="crew-perm-q">' + homeText(e.agent) +
+      ' is waiting for permission, and this console cannot answer for it. Answer it in a terminal.</p>' +
+      (e.needs ? '<p class="home-quiet">' + homeText(e.needs) + '</p>' : '') +
+      '<button type="button" class="home-act" data-copy="' + homeText(e.command) + '" onclick="homeCopy(this)">Copy the command</button></div>';
+  });
+  return out;
+}
+async function crewPerm(id, answer) {
+  var key = 'perm:' + id; if (CREW.busy[key]) return;
+  CREW.busy[key] = true; delete CREW.said[key]; talkPaintFrame(); talkPaint();
+  var out = await homePost('/permissions/answer', { id: id, answer: answer });
+  delete CREW.busy[key]; CREW.said[key] = { ok: !!out.ok, detail: out.detail || 'It could not be answered.' };
+  if (out.ok) CREW.permDone = { session: id.slice(0, 8), ok: true, detail: CREW.said[key].detail, at: Date.now() };
+  talkPaintFrame(); talkPaint();
+  setTimeout(talkPaint, 12500); crewTick();
+}
 // Does this agent need the operator: it waits for an answer, or Global counts something of its.
 function crewNeeds(s) { return s.state === 'waiting' || !!(CREW.needs && CREW.needs.flags && CREW.needs.flags[s.id]); }
 const CREW_NEEDS = '<span class="crew-flag">needs you</span>';
@@ -236,6 +271,9 @@ async function crewTick() {
     CREW.live = await crewGet('/agents/status');
     try { CREW.roles = (await crewGet('/agents/roles')).roles || {}; } catch (e) { /* roles are a nicety: the list still shows */ }
     try { var need = await crewGet('/needs'); CREW.needs = { count: need.needs_you, flags: need.flags || {} }; } catch (e) { /* the count stays as it was */ }
+    var before = JSON.stringify(CREW.perm || null);
+    try { CREW.perm = await crewGet('/permissions'); } catch (e) { /* keep the last answer */ }
+    if (JSON.stringify(CREW.perm || null) !== before && TALK.job && !TALK.project) talkPaint();
     if (Date.now() - CREW.countedAt > CREW_WORK_MS) {
       CREW.countedAt = Date.now();
       var counts = {}; (await crewGet('/work?limit=1')).projects.forEach(function(p) { counts[p.name] = p.count; });
@@ -299,6 +337,7 @@ function crewClick(e) {
   else if (what === 'start') crewStart(id);
   else if (what === 'trust') crewTrust(id);
   else if (what === 'distrust') { delete CREW.said['start:' + id]; talkPaintFrame(); }
+  else if (what === 'allow' || what === 'deny') crewPerm(id, what);
   else if (what === 'act') crewAct(id, b.dataset.act);
   else if (what === 'undo' && CREW.undo) crewAct(CREW.undo.id, 'reopen');
   else if (what === 'mergeplan') {
@@ -323,4 +362,4 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('input', function(e) { var id = e.target.dataset && e.target.dataset.crewDraft; if (id) CREW.drafts[id] = e.target.value; });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { crewModel, crewActsHtml, crewLine, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml, LIST };
+if (typeof module !== 'undefined' && module.exports) module.exports = { crewPermHtml, crewModel, crewActsHtml, crewLine, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml, LIST };

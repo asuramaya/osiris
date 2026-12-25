@@ -2531,6 +2531,27 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         return _home_guard(request) or await agent_acts.remove(p, body.session)
 
+    @app.get("/permissions", response_model=None)
+    async def permissions_route(request: Request) -> dict[str, Any] | JSONResponse:
+        """Sessions stopped on a permission question: the ones the console can answer, with
+        what they want in full, and the ones it cannot. Read only, and private: this console
+        on this machine only."""
+        from src.orchestrator import permissions
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return await permissions.read()
+
+    @app.post("/permissions/answer", response_model=None)
+    async def permissions_answer_route(
+        request: Request, body: PermissionAnswerBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Pass on one person's answer, `allow` (this once) or `deny`, to one question that is
+        waiting. Only this console on this machine."""
+        from src.orchestrator import permissions
+
+        return _home_guard(request) or await permissions.answer(p, body.id, body.answer)
+
     @app.get("/home/startable", response_model=None)
     async def home_startable_route(
         request: Request, p: asyncpg.Pool = Depends(get_pool),
@@ -3399,6 +3420,11 @@ class MessagesDoneBody(BaseModel):
 class AgentTrustBody(BaseModel):
     seat: str
     folder: str
+
+
+class PermissionAnswerBody(BaseModel):
+    id: str
+    answer: str
 
 
 class AgentActBody(BaseModel):

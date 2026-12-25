@@ -6225,6 +6225,14 @@ async def _spawn_claude_bg(
         cmd += ["--model", model]
     if allowed_tools:
         cmd += ["--allowedTools", allowed_tools]
+    # The permission hook, for this session only: a settings file Osiris owns, so a question the
+    # session stops to ask can be shown in the console. The operator's own Claude settings are
+    # not touched, and a session whose hook files cannot be written starts without it.
+    from src.orchestrator.permissions import ensure_hook
+
+    hook_settings = await asyncio.to_thread(ensure_hook)
+    if hook_settings:
+        cmd += ["--settings", hook_settings]
     if prompt:
         cmd += ["--", prompt]  # `--`: --allowedTools takes every value up to it
     proc = await asyncio.create_subprocess_exec(

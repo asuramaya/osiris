@@ -3,7 +3,7 @@
  * (src/orchestrator/conversation.py); words go out through POST /home/send, as on Home. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homeCan, homePost, pctLevel, pctHtml } = require('./home.js');
-  var { crewActsHtml, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml } = require('./crew.js');
+  var { crewPermHtml, crewActsHtml, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml } = require('./crew.js');
 }
 const TALK_KEY = 'osiris.conversation';
 const TALK_STATE = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped' };
@@ -338,7 +338,7 @@ function talkBodyParts(talk, now) {
   var a = talk.about, name = a ? a.name : ''; talk.pics = talkPicsKnown(talk.items);
   return [talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '']
     .concat(talkBodyGroupParts(talk, name, now, a),
-      [(talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">delivered, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
+      [(talk.job && !talk.sub ? crewPermHtml(CREW, talk.job) : '') + (talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">delivered, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
        (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '') + talkWorkingLine(talk, name)]);
 }
 // An agent at work with nothing live on the page yet (it has read your message, or finished a line and is on to the next)
@@ -379,6 +379,7 @@ function talkBodyHtml(talk, now) {
   var a = talk.about, name = a ? a.name : '';
   return (talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '') +
     talkBodyGroups(talk, name, now, a) +
+    (talk.job && !talk.sub ? crewPermHtml(CREW, talk.job) : '') +
     (talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">delivered, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
     (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '');
 }
@@ -900,4 +901,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('drop', function(e) { mark(false); if (drops(e)) { e.preventDefault(); if (!TALK.busy) pasteTake(e); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { TALK, talkPasted, talkPicsKnown, talkMineHtml, openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { TALK, talkPasted, talkPicsKnown, talkMineHtml, openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyParts, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };

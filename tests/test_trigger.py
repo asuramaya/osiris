@@ -7103,6 +7103,9 @@ async def test_spawn_claude_bg_omits_the_prompt_argument_when_none_given(
 
     monkeypatch.setattr(trigger.asyncio, "create_subprocess_exec", _fake_exec)
     monkeypatch.setattr(trigger, "_tree_exists", lambda p: True)
+    # a session Osiris starts also carries its permission-question hook (tests/test_permissions.py
+    # covers that flag); here it is left out so this test sees only the prompt argument
+    monkeypatch.setattr("src.orchestrator.permissions.ensure_hook", lambda: None)
     await trigger._spawn_claude_bg("/repo/demo", name="bare")
     assert captured["args"] == ("claude", "--bg", "-n", "bare")
 

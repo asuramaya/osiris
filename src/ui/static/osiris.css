@@ -2336,6 +2336,13 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .crew-folder { color: var(--text-strong); font-weight: 600; overflow-wrap: anywhere; }
 /* a question takes its own line under the buttons */
 .crew-ask { flex-basis: 100%; }
+.crew-perm { flex-basis: 100%; margin: 6px 0; padding: 8px 10px; border: 1px solid var(--border2); border-left: 3px solid var(--amber); border-radius: 6px; }
+.crew-perm p { margin: 0 0 6px; }
+.crew-perm .crew-perm-q { font-weight: 600; }
+.crew-perm .crew-perm-q::first-letter { text-transform: uppercase; }
+.crew-perm .crew-perm-label { margin: 0; color: var(--muted); font-size: 12px; }
+.crew-perm pre { max-height: 240px; overflow: auto; white-space: pre-wrap; margin: 4px 0 8px; padding: 6px 8px; background: var(--panel2); border-radius: 4px; font-size: 12px; }
+.crew-perm-term { border-left-color: var(--muted); }
 .crew-ask p { margin: 0 0 6px; }
 .crew-meter { width: 60px; height: 10px; vertical-align: middle; }
 .crew-link { padding: 0; border: 0; background: none; color: var(--blue); font: inherit; cursor: pointer; }
