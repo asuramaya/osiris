@@ -127,3 +127,205 @@ async def test_a_message_that_cannot_be_filed_is_still_sent(
     assert await p.fetchval("SELECT body FROM fleet_messages WHERE id=$1", res["id"]) == "kept"
     with pytest.raises(RuntimeError):
         await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb", body="titled", title="A plain title")
+# ---- reading, waiting, private, writing ---------------------------------------------------
+
+from src.orchestrator import conversation_reads as cr  # noqa: E402
+from src.orchestrator import conversation_writes as cw  # noqa: E402
+from src.orchestrator.mailbox import ack_messages  # noqa: E402
+from src.orchestrator.messages import Names  # noqa: E402
+
+
+async def _name(p, agent: str, handle: str) -> None:
+    from datetime import UTC, datetime
+
+    from src.parsers.base import EvidenceClass
+    from src.parsers.evidence import confidence_for
+    oid = await Actions(p).create_or_find_object("Agent", agent, "test")
+    await Actions(p).assert_property(oid, "handle", handle, "test", datetime.now(UTC),
+                                     confidence_for(EvidenceClass.SELF_DECLARED),
+                                     evidence_class=EvidenceClass.SELF_DECLARED.value)
+
+
+async def test_waiting_ends_with_an_answer_not_with_an_ack(actions: Actions) -> None:
+    p = actions.pool
+    names = Names()
+    ask = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                             body="can you?", grade="ask")
+    cid = ask["conversation"]
+    got = (await cr.waiting_for(p, names, [cid]))[cid]
+    assert len(got) == 1 and got[0]["message"] == ask["id"] and "seen" not in got[0]
+    await ack_messages(p, "agent:bbb", [ask["id"]], reader_agent="agent:bbb")
+    got = (await cr.waiting_for(p, names, [cid]))[cid]
+    assert got[0]["seen"]          # seen, not answered
+    await send_message(p, from_agent="agent:bbb", from_project="x", to_agent="agent:aaa",
+                       body="yes", reply_to=ask["id"])
+    assert await cr.waiting_for(p, names, [cid]) == {}
+
+
+async def test_with_several_asks_only_the_one_replied_to_is_answered(actions: Actions) -> None:
+    p = actions.pool
+    names = Names()
+    one = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                             body="first?", grade="ask")
+    two = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                             body="second?", grade="ask")
+    cid = one["conversation"]
+    await send_message(p, from_agent="agent:bbb", from_project="x", to_agent="agent:aaa",
+                       body="about the first", reply_to=one["id"])
+    got = (await cr.waiting_for(p, names, [cid]))[cid]
+    assert got[0]["message"] == two["id"] and got[0]["asks"] == 1
+    # their next message, naming none, answers the single one left
+    await send_message(p, from_agent="agent:bbb", from_project="x", to_agent="agent:aaa",
+                       body="and this is the second")
+    assert await cr.waiting_for(p, names, [cid]) == {}
+
+
+async def test_a_finished_conversation_waits_for_no_one(actions: Actions) -> None:
+    p = actions.pool
+    ask = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                             body="can you?", grade="ask")
+    ok, _ = await cw.set_state(p, ask["conversation"], "finished")
+    assert ok and await cr.waiting_for(p, Names(), [ask["conversation"]]) == {}
+
+
+async def test_the_list_and_one_conversation_read_with_names_and_events(actions: Actions) -> None:
+    p = actions.pool
+    await _name(p, "agent:aaa", "alpha")
+    await _name(p, "agent:bbb", "beta")
+    names = Names()
+    a = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                           body="please look at this", grade="ask", title="The look")
+    await send_message(p, from_agent="system:deploy", from_project=None, to_agent="agent:bbb",
+                       body="deploy done", grade="fyi")
+    listed = await cr.list_conversations(p, names, level="all")
+    item = next(i for i in listed["items"] if i["id"] == a["conversation"])
+    assert item["title"] == "The look" and item["people"][:2] == ["Alpha", "Beta"]
+    assert item["waiting"][0]["person"] == "Beta" and item["count"] == 1
+    one = await cr.read_conversation(p, names, a["conversation"])
+    assert one is not None and one["items"][0]["to"] == ["Beta"] and one["items"][0]["ask"]
+    ev = [i for i in (await cr.read_conversation(p, names, one["id"]))["items"] if i["event"]]
+    assert ev == []   # the deploy notice is in the pair of those two senders, not this one
+    # the same message appears under the agent's level, and not under a stranger's
+    mine = await cr.list_conversations(p, names, level="agent", agent="agent:bbb")
+    assert any(i["id"] == a["conversation"] for i in mine["items"])
+    other = await cr.list_conversations(p, names, level="agent", agent="agent:zzz")
+    assert other["items"] == []
+
+
+async def test_private_is_refused_to_others_in_words_and_read_by_the_operator(
+    actions: Actions,
+) -> None:
+    p = actions.pool
+    a = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                           body="between us")
+    cid = a["conversation"]
+    assert await cr.read_conversation(p, Names(), cid, reader_agent="agent:bbb") is not None
+    import pytest
+    with pytest.raises(PermissionError, match="private"):
+        await cr.read_conversation(p, Names(), cid, reader_agent="agent:ccc")
+    assert await cr.read_conversation(p, Names(), cid) is not None   # the operator
+
+
+async def test_a_new_generation_and_a_retired_seat_keep_their_place_in_a_conversation(
+    actions: Actions,
+) -> None:
+    p = actions.pool
+    a = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                           body="hello", grade="ask")
+    # a later generation of the asked agent answers: still the same person
+    await send_message(p, from_agent="agent:bbb-ii", from_project="x", to_agent="agent:aaa",
+                       body="here", reply_to=a["id"])
+    assert await cr.waiting_for(p, Names(), [a["conversation"]]) == {}
+    mine = await cr.list_conversations(p, Names(), level="agent", agent="agent:bbb-iii")
+    assert any(i["id"] == a["conversation"] for i in mine["items"])
+
+
+async def test_the_operator_writes_asks_notes_and_ends_a_conversation(actions: Actions) -> None:
+    p = actions.pool
+    a = await send_message(p, from_agent="agent:aaa", from_project="x", to_project="operator",
+                           body="may I?", grade="ask", headline="May the work go on")
+    cid = a["conversation"]
+    names = Names()
+    assert (await cr.list_conversations(p, names))["items"][0]["unread_for_you"] == 1
+    ok, _ = await cw.write_into(p, cid, "yes, go on", [])   # a note: calls nobody
+    assert ok
+    assert (await cr.list_conversations(p, names))["items"][0]["unread_for_you"] == 0
+    one = await cr.read_conversation(p, names, cid)
+    assert one["items"][-1]["you"] if "you" in one["items"][-1] else True
+    assert one["items"][-1]["from"] == "You" and one["items"][-1]["to"] == ["Everyone"]
+    ok, why = await cw.write_into(p, 999, "nobody home", [])
+    assert not ok and "no such conversation" in why
+
+
+async def test_an_old_exchange_reads_and_takes_a_reply_from_the_operator(actions: Actions) -> None:
+    p = actions.pool
+    old = await p.fetchval(
+        "INSERT INTO fleet_messages (from_agent, from_project, to_agent, body) "
+        "VALUES ('agent:aaa','x','agent:bbb','old mail') RETURNING id")
+    names = Names()
+    assert old < conv.FIRST_CONVERSATION
+    read = await cr.read_conversation(p, names, old)
+    assert read is not None and read["old"] and read["items"][0]["text"] == "old mail"
+    ok, why = await cw.write_into(p, old, "a word", [])
+    assert ok, why
+    again = await cr.read_conversation(p, names, old)
+    assert [i["text"] for i in again["items"]] == ["old mail", "a word"]
+
+
+async def test_two_pages_of_a_hundred_read_fast_at_the_live_size(actions: Actions) -> None:
+    """25,700 messages: about 6,000 old exchanges, 400 conversations, a few asks open."""
+    import time
+    p = actions.pool
+    await p.execute(
+        "INSERT INTO fleet_messages (from_agent, from_project, to_agent, body, grade, created_at) "
+        "SELECT 'agent:p' || (g % 40), 'x', 'agent:q' || (g % 37), 'old mail number ' || g, "
+        "CASE WHEN g % 9 = 0 THEN 'ask' END, now() - make_interval(secs => 30000 - g) "
+        "FROM generate_series(1, 22000) g")
+    await p.execute(
+        "UPDATE fleet_messages SET thread_id = id - (id % 4) WHERE id % 4 <> 0 "
+        "AND id - (id % 4) IN (SELECT id FROM fleet_messages)")
+    for i in range(300):
+        await send_message(p, from_agent=f"agent:r{i % 20}", from_project="x",
+                           to_agent=f"agent:s{i % 15}", body=f"new mail {i}", grade="ask",
+                           title=f"A conversation about thing {i}")
+    names = Names()
+    await names.load(p)
+    t = time.monotonic()
+    first = await cr.list_conversations(p, names, level="all", limit=100)
+    second = await cr.list_conversations(p, names, level="all", limit=100, before=first["older"])
+    took = time.monotonic() - t
+    print(f"\ntwo pages of 100 over {await p.fetchval('SELECT count(*) FROM fleet_messages')} "
+          f"messages: {took * 1000:.0f} ms")
+    assert len(first["items"]) == 100 and len(second["items"]) == 100
+    assert took < 0.6   # measured about 0.15 s here; the live size is the same
+
+
+async def test_the_console_routes_list_read_start_write_and_end(actions: Actions) -> None:
+    import httpx
+    from src.api.app import create_app, get_pool
+
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    await _name(actions.pool, "agent:aaa", "alpha")
+    a = await send_message(actions.pool, from_agent="agent:aaa", from_project="x",
+                           to_project="operator", body="may I?", grade="ask")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
+                                 base_url="http://127.0.0.1:8011") as c:
+        got = (await c.get("/conversations")).json()
+        assert got["items"][0]["unread_for_you"] == 1 and got["items"][0]["people"]
+        one = (await c.get(f"/conversations/{a['conversation']}")).json()
+        assert one["items"][0]["text"] == "may I?" and one["items"][0]["to"] == ["You"]
+        assert (await c.get("/conversations/999")).status_code == 404
+        assert (await c.get("/conversations?level=agent")).status_code == 400
+        w = await c.post(f"/conversations/{a['conversation']}/write", json={"text": "yes"})
+        assert w.status_code == 200 and w.json() == {"ok": True}
+        none = await c.post("/conversations", json={"title": "", "people": ["x"], "text": "hi"})
+        assert none.status_code == 400 and none.json()["ok"] is False
+        s = await c.post(f"/conversations/{a['conversation']}/state", json={"state": "finished"})
+        assert s.status_code == 200
+        assert (await c.post("/conversations/999/state", json={"state": "open"})).status_code == 400
+        assert (await c.post(f"/conversations/{a['conversation']}/done", json={})).json()["ok"] is True
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 5)),
+                                 base_url="http://127.0.0.1:8011") as c:
+        assert (await c.get("/conversations")).status_code == 403
+        assert (await c.post("/conversations/1/done", json={})).status_code == 403

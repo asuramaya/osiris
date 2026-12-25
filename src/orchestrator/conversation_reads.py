@@ -1,0 +1,351 @@
+"""Reading conversations: the list at three levels, one conversation, and who is waited for.
+
+Reading changes nothing. A number below FIRST_CONVERSATION is an old exchange (named by its
+first message); a number from there up is a conversation. Both read the same way.
+
+Who is waited for: an ask stays open until the person it asked answers, or the operator says it
+is done. An answer is a message with reply_to that ask, or else their next message in a
+conversation where they owe only that one ask; when they owe several and do not say which, all
+stay open except the one replied to. A plain acknowledgement is not an answer: it is shown as
+seen (many acknowledgements come only because a hook asks for them).
+
+Private means private: an agent's tools show and open a private conversation only to the people
+in it. The operator reads all."""
+from __future__ import annotations
+
+from typing import Any
+
+import asyncpg
+
+from src.orchestrator.conversations import FIRST_CONVERSATION
+from src.orchestrator.mailbox import OPERATOR_ADDR
+from src.orchestrator.messages import _WAITS, Names, _first_line, _like
+
+# every message with the number of the conversation it is read in: its own, else the one an old
+# exchange continues in, else the exchange itself. Always asked for a few conversations at a time
+# (`scope`), so the indexes on the message number, thread_id and conversation_id do the work.
+
+
+def kq(where: str = "true") -> str:
+    return ("SELECT m.*, coalesce(m.conversation_id, ce.id, coalesce(m.thread_id, m.id)) AS cid "
+            "FROM fleet_messages m LEFT JOIN conversations ce "
+            f"ON ce.exchange_id = coalesce(m.thread_id, m.id) WHERE {where}")
+
+
+
+
+async def kcte(pool: asyncpg.Pool | asyncpg.Connection, cids: list[int]) -> tuple[str, list[Any]]:
+    """`WITH k AS (...)` over just these conversations (arguments $1 the numbers, $2 the old
+    exchanges; later arguments start at $3), and those arguments."""
+    cond, args = await scope(pool, cids)
+    return f"WITH k AS ({kq(cond)})", args
+
+
+async def scope(pool: asyncpg.Pool | asyncpg.Connection, cids: list[int]) -> tuple[str, list[Any]]:
+    """The condition that picks out these conversations' messages, and its two arguments."""
+    ex = [r["exchange_id"] for r in await pool.fetch(
+        "SELECT exchange_id FROM conversations WHERE id = ANY($1::bigint[]) "
+        "AND exchange_id IS NOT NULL", cids)]
+    old = [c for c in cids if c < FIRST_CONVERSATION]
+    return ("(m.conversation_id = ANY($1::bigint[]) OR m.thread_id = ANY($2::bigint[]) "
+            "OR m.id = ANY($2::bigint[]))"), [cids, [*ex, *old]]
+
+
+LEVELS = ("all", "project", "agent")
+_WAITS_K = _WAITS.replace("m.", "k.")
+
+
+async def keys_of(pool: asyncpg.Pool | asyncpg.Connection, addresses: set[str]) -> dict[str, str]:
+    """`{address: the person it is}`: the seat an agent holds, else the root of its lineage after
+    any merge. Seats, the operator and programs are themselves."""
+    from src.orchestrator.agents import _generation
+    from src.orchestrator.folds import canonical_agent
+
+    agents = [a for a in addresses if a.startswith("agent:")]
+    holds = await pool.fetch(
+        "SELECT h.canonical AS holder, t.canonical AS seat FROM links l "
+        "JOIN objects h ON h.id=l.from_id AND h.type='Agent' "
+        "JOIN objects t ON t.id=l.to_id AND t.type='Seat' AND t.status='active' "
+        "WHERE l.type='holds' AND (l.valid_until IS NULL OR l.valid_until > now())"
+    ) if agents else []
+    out = {a: a for a in addresses if not a.startswith("agent:")}
+    for a in agents:
+        base = _generation(a)[0]
+        seat = next((r["seat"] for r in holds if r["holder"] == a), None) or next(
+            (r["seat"] for r in holds if r["holder"] == base or r["holder"].startswith(base + "-")),
+            None)
+        if seat is None:
+            seat = _generation(await canonical_agent(pool, a))[0]
+        out[a] = str(seat)
+    return out
+
+
+async def waiting_for(
+    pool: asyncpg.Pool, names: Names, cids: list[int],
+) -> dict[int, list[dict[str, Any]]]:
+    """Who each conversation waits for, by the rules in the module's first lines."""
+    if not cids:
+        return {}
+    cte, args = await kcte(pool, cids)
+    askers = [r["cid"] for r in await pool.fetch(
+        f"{cte} SELECT DISTINCT cid FROM k WHERE cid = ANY($1::bigint[]) AND grade = 'ask' "
+        "AND NOT event", *args)]
+    if not askers:
+        return {}
+    cte, args = await kcte(pool, askers)
+    msgs = await pool.fetch(
+        f"{cte} SELECT id, cid, from_agent, to_agent, to_project, multi, grade, event, reply_to, "
+        "created_at, moot_at FROM k WHERE cid = ANY($1::bigint[]) AND NOT event ORDER BY id",
+        *args)
+    if not msgs:
+        return {}
+    ids = [r["id"] for r in msgs if r["grade"] == "ask"]
+    extra = await pool.fetch(
+        "SELECT message_id, agent_id FROM message_addressees WHERE message_id = ANY($1::bigint[])",
+        ids)
+    seen = await pool.fetch(
+        "SELECT message_id, agent_id, read_at FROM message_recipients "
+        "WHERE message_id = ANY($1::bigint[]) AND read_at IS NOT NULL", ids)
+    state = {r["id"]: r["state"] for r in await pool.fetch(
+        "SELECT id, state FROM conversations WHERE id = ANY($1::bigint[])", cids)}
+    every = {r["from_agent"] for r in msgs} | {r["to_agent"] for r in msgs if r["to_agent"]}
+    every |= {r["agent_id"] for r in extra} | {r["agent_id"] for r in seen}
+    key = await keys_of(pool, every)
+    more: dict[int, list[str]] = {}
+    for r in extra:
+        more.setdefault(r["message_id"], []).append(key[r["agent_id"]])
+    seen_by: dict[tuple[int, str], Any] = {}
+    for r in seen:
+        seen_by.setdefault((r["message_id"], key[r["agent_id"]]), r["read_at"])
+
+    open_asks: dict[int, dict[str, list[dict[str, Any]]]] = {}
+    for m in msgs:
+        mine = open_asks.setdefault(m["cid"], {})
+        who = key[m["from_agent"]]
+        owed = mine.get(who, [])
+        if owed:
+            hit = [a for a in owed if a["id"] == m["reply_to"]]
+            mine[who] = [a for a in owed if a not in hit] if hit else (
+                [] if len(owed) == 1 else owed)
+        if m["grade"] == "ask" and not m["moot_at"]:
+            if m["multi"]:
+                to = more.get(m["id"], [])
+            elif m["to_agent"]:
+                to = [key[m["to_agent"]]]
+            elif m["to_project"] == OPERATOR_ADDR:
+                to = [OPERATOR_ADDR]
+            else:
+                to = []   # a message to a whole project asks no one by name
+            for p in to:
+                if p != who:
+                    mine.setdefault(p, []).append({"id": m["id"], "at": m["created_at"]})
+    out: dict[int, list[dict[str, Any]]] = {}
+    for cid, by_person in open_asks.items():
+        if state.get(cid) == "finished":
+            continue
+        for p, asks in by_person.items():
+            asks = [a for a in asks if not (p == OPERATOR_ADDR and (a["id"], p) in seen_by)]
+            if not asks:
+                continue
+            first = asks[0]
+            out.setdefault(cid, []).append({
+                "person": names.of(p), "since": first["at"].isoformat(), "message": first["id"],
+                "asks": len(asks),
+                **({"seen": s.isoformat()} if (s := seen_by.get((first["id"], p), None))
+                   and p != OPERATOR_ADDR else {})})
+    return out
+
+
+async def _titles(pool: asyncpg.Pool, rows: list[Any]) -> dict[int, str]:
+    """A title given, else the first plain sentence of the first message."""
+    cte, args = await kcte(pool, [r["id"] for r in rows])
+    first = await pool.fetch(
+        f"{cte} SELECT DISTINCT ON (cid) cid, headline, body FROM k "
+        "WHERE cid = ANY($1::bigint[]) AND NOT event ORDER BY cid, id", *args)
+    by = {r["cid"]: (r["headline"] or _first_line(r["body"], 110)) for r in first}
+    return {r["id"]: r["title"] or by.get(r["id"]) or "" for r in rows}
+
+
+
+async def _aggregate(pool: asyncpg.Pool, cids: list[int], q: str | None, project: str | None,
+                     mine: list[str]) -> list[Any]:
+    """One row for each of these conversations that passes the filters."""
+    cte, args = await kcte(pool, cids)
+    return list(await pool.fetch(
+        f"""{cte}, t AS (
+          SELECT cid AS id, max(id) AS last, count(*) AS count,
+                 count(*) FILTER (WHERE event) AS events,
+                 count(*) FILTER (WHERE {_WAITS_K} AND NOT event) AS unread,
+                 array_agg(DISTINCT from_agent) AS senders,
+                 array_agg(DISTINCT coalesce(to_agent, to_project)) AS readers,
+                 array_agg(DISTINCT from_project) FILTER (WHERE from_project IS NOT NULL)
+                   AS projects,
+                 bool_or($3::text IS NULL OR body ILIKE $3) AS found
+          FROM k WHERE cid = ANY($1::bigint[]) GROUP BY cid)
+        SELECT t.*, c.title, c.kind, c.state, c.work, c.project AS cproject,
+               (SELECT array_agg(p.agent_id) FROM conversation_people p
+                 WHERE p.conversation_id = t.id) AS members,
+               l.body, l.created_at, l.from_agent, l.event AS last_event
+        FROM t JOIN fleet_messages l ON l.id = t.last LEFT JOIN conversations c ON c.id = t.id
+        WHERE t.found
+          AND ($4::text IS NULL OR coalesce(c.project, '') = $4 OR $4 = ANY(t.projects))
+          AND (cardinality($5::text[]) = 0 OR EXISTS (
+                SELECT 1 FROM unnest(t.senders || t.readers
+                       || coalesce((SELECT array_agg(p2.agent_id) FROM conversation_people p2
+                                     WHERE p2.conversation_id = t.id), '{{}}')) a
+                WHERE a = ANY($5) OR a LIKE ANY(SELECT x || '-%' FROM unnest($5) x)))""",
+        *args, q, project, mine))
+
+
+async def list_conversations(
+    pool: asyncpg.Pool, names: Names, *, level: str = "all", project: str | None = None,
+    agent: str | None = None, q: str | None = None, before: int | None = None, limit: int = 100,
+) -> dict[str, Any]:
+    if level not in LEVELS:
+        raise ValueError(f"There is no list called {level!r}.")
+    limit = max(1, min(limit, 100))
+    mine: list[str] = []
+    if level == "agent":
+        if not agent:
+            raise ValueError("Say which agent.")
+        from src.orchestrator.agents import _generation
+        who = (await keys_of(pool, {agent}))[agent]
+        mine = [agent, who]
+        if who.startswith("seat:"):   # everyone who has ever held the seat, by lineage root
+            mine += sorted({_generation(r["h"])[0] for r in await pool.fetch(
+                "SELECT h.canonical AS h FROM links l JOIN objects h ON h.id=l.from_id "
+                "JOIN objects t ON t.id=l.to_id WHERE l.type='holds' AND t.canonical=$1", who)})
+        mine = list(dict.fromkeys(mine))
+    if level == "project" and not project:
+        raise ValueError("Say which project.")
+    rows: list[Any] = []
+    seen: set[int] = set()
+    top = await pool.fetchval("SELECT coalesce(max(id), 0) FROM fleet_messages")
+    hi = before if before else top + 1
+    step = 1500
+    # newest first, a window of message numbers at a time: a conversation not met in a newer
+    # window has no message there, so it is older than every one that was
+    while hi > 1 and len(rows) <= limit:
+        lo = max(0, hi - step)
+        fresh = [r["cid"] for r in await pool.fetch(
+            f"SELECT DISTINCT cid FROM ({kq('m.id >= $1 AND m.id < $2')}) k", lo, hi)
+            if r["cid"] not in seen]
+        seen.update(fresh)
+        hi, step = lo, min(step * 2, 100_000)
+        if fresh:
+            rows += [r for r in await _aggregate(
+                pool, fresh, _like(q), project if level == "project" else None, mine)
+                if before is None or r["last"] < before]
+    rows.sort(key=lambda r: -r["last"])
+    page = rows[:limit]
+    await names.load(pool)
+    ids = [r["id"] for r in page]
+    titles = await _titles(pool, page)
+    wait = await waiting_for(pool, names, ids)
+    every: set[str] = set()
+    for r in page:
+        every |= {a for a in [*r["senders"], *r["readers"], *(r["members"] or [])] if a}
+    key = await keys_of(pool, every)
+    items = []
+    for r in page:
+        heard = [*r["senders"], *r["readers"], *(r["members"] or [])]
+        seats = [key[a] for a in heard if a]
+        people = [n for n in dict.fromkeys(names.of(w) for w in seats) if n != "Everyone"]
+        items.append({
+            "id": r["id"], "title": titles[r["id"]], "kind": r["kind"] or "private",
+            "project": r["cproject"] or (r["projects"] or [None])[0], "state": r["state"] or "open",
+            "people": people,
+            "last": {"from": names.of(r["from_agent"]), "text": _first_line(r["body"]),
+                     "at": r["created_at"].isoformat(), "event": r["last_event"]},
+            "waiting": wait.get(r["id"], []), "count": r["count"], "events": r["events"],
+            "unread_for_you": r["unread"],
+            "old": r["id"] < FIRST_CONVERSATION,
+        })
+    return {"items": items, "older": page[-1]["last"] if len(rows) > limit else None}
+
+
+async def can_read(pool: asyncpg.Pool, cid: int, *, reader_agent: str,
+                   reader_project: str | None) -> bool:
+    """An agent's tools open a conversation only to the people in it; a project's own
+    conversation to anyone who works in that project."""
+    row = await pool.fetchrow("SELECT kind, project FROM conversations WHERE id=$1", cid)
+    if row is not None and row["kind"] == "project":
+        return reader_project is not None and row["project"] == reader_project
+    me = (await keys_of(pool, {reader_agent}))[reader_agent]
+    from src.orchestrator.agents import _generation
+
+    base = _generation(reader_agent)[0]
+    cte, args = await kcte(pool, [cid])
+    seen = await pool.fetch(
+        f"{cte} SELECT DISTINCT a FROM (SELECT from_agent AS a FROM k WHERE cid=($1::bigint[])[1] "
+        "UNION SELECT to_agent FROM k WHERE cid=($1::bigint[])[1] "
+        "UNION SELECT agent_id FROM conversation_people WHERE conversation_id=($1::bigint[])[1] "
+        "UNION SELECT ad.agent_id FROM message_addressees ad JOIN k ON k.id=ad.message_id "
+        "WHERE k.cid=($1::bigint[])[1]) u WHERE a IS NOT NULL", *args)
+    if not seen:
+        return False
+    key = await keys_of(pool, {r["a"] for r in seen})
+    return me in key.values() or any(
+        a == base or a.startswith(base + "-") for a in key) or reader_agent in key
+
+
+async def resolve(pool: asyncpg.Pool | asyncpg.Connection, cid: int) -> int:
+    """An old exchange that has since been continued is read under its conversation."""
+    if cid >= FIRST_CONVERSATION:
+        return cid
+    return int(await pool.fetchval(
+        "SELECT id FROM conversations WHERE exchange_id = $1", cid) or cid)
+
+
+async def read_conversation(
+    pool: asyncpg.Pool, names: Names, cid: int, *, before: int | None = None, limit: int = 40,
+    reader_agent: str | None = None, reader_project: str | None = None,
+) -> dict[str, Any] | None:
+    """One conversation, oldest message first. With a `reader_agent` it is refused in words to
+    anyone not in a private one; with none (the operator) everything reads."""
+    limit = max(1, min(limit, 100))
+    cid = await resolve(pool, cid)
+    cte, args = await kcte(pool, [cid])
+    rows = await pool.fetch(
+        f"{cte} SELECT * FROM k WHERE cid = ($1::bigint[])[1] AND ($3::bigint IS NULL OR id < $3) "
+        "ORDER BY id DESC LIMIT $4", *args, before, limit + 1)
+    if not rows:
+        return None
+    if reader_agent is not None and not await can_read(
+            pool, cid, reader_agent=reader_agent, reader_project=reader_project):
+        raise PermissionError("This conversation is private to the people in it, so it is not "
+                              "shown to you.")
+    await names.load(pool)
+    page = rows[:limit]
+    head = (await pool.fetchrow("SELECT * FROM conversations WHERE id=$1", cid))
+    every = {r["from_agent"] for r in page} | {r["to_agent"] for r in page if r["to_agent"]}
+    key = await keys_of(pool, every)
+    wait = (await waiting_for(pool, names, [cid])).get(cid, [])
+    titles = await _titles(pool, [{"id": cid, "title": head["title"] if head else None}])
+    members = [r["agent_id"] for r in await pool.fetch(
+        "SELECT agent_id FROM conversation_people WHERE conversation_id=$1", cid)]
+    key.update(await keys_of(pool, set(members)))
+    people = [n for n in dict.fromkeys(names.of(key[a]) for a in [*every, *members] if a)
+              if n != "Everyone"]
+    answered = {r["reply_to"] for r in rows if r["reply_to"]}
+    more: dict[int, list[str]] = {}
+    for r in await pool.fetch(
+            "SELECT message_id, agent_id FROM message_addressees "
+            "WHERE message_id = ANY($1::bigint[])", [m["id"] for m in page if m["multi"]]):
+        more.setdefault(r["message_id"], []).append(r["agent_id"])
+    return {
+        "id": cid, "title": titles[cid], "kind": head["kind"] if head else "private",
+        "project": head["project"] if head else None, "work": head["work"] if head else None,
+        "state": head["state"] if head else "open", "people": people,
+        "waiting": wait, "old": cid < FIRST_CONVERSATION,
+        "items": [{
+            "id": m["id"], "from": names.of(m["from_agent"]),
+            "to": [names.of(a) for a in (more.get(m["id"]) or [m["to_agent"] or m["to_project"]])],
+            "text": m["body"], **({"headline": m["headline"]} if m["headline"] else {}),
+            "at": m["created_at"].isoformat(), "ask": m["grade"] == "ask", "event": m["event"],
+            "you": m["from_agent"] == OPERATOR_ADDR, "reply_to": m["reply_to"],
+            "answered": m["id"] in answered,
+        } for m in reversed(page)],
+        "older": page[-1]["id"] if len(rows) > limit else None,
+    }
+

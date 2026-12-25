@@ -69,12 +69,16 @@ def upgrade() -> None:
                "NOT NULL DEFAULT false")
     op.execute("ALTER TABLE fleet_messages ADD COLUMN IF NOT EXISTS multi boolean "
                "NOT NULL DEFAULT false")
+    # an old exchange is every message with thread_id = its first message, or that message
+    op.execute("CREATE INDEX IF NOT EXISTS fleet_messages_exchange "
+               "ON fleet_messages (thread_id) WHERE thread_id IS NOT NULL")
     op.execute("CREATE INDEX IF NOT EXISTS fleet_messages_conversation "
                "ON fleet_messages (conversation_id, id) WHERE conversation_id IS NOT NULL")
 
 
 def downgrade() -> None:
     op.execute("DROP INDEX IF EXISTS fleet_messages_conversation")
+    op.execute("DROP INDEX IF EXISTS fleet_messages_exchange")
     op.execute("ALTER TABLE fleet_messages DROP COLUMN IF EXISTS multi")
     op.execute("ALTER TABLE fleet_messages DROP COLUMN IF EXISTS event")
     op.execute("ALTER TABLE fleet_messages DROP COLUMN IF EXISTS conversation_id")

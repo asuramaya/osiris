@@ -2920,6 +2920,98 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return _home_guard(request) or {"ok": True, "settled": await messages.done(
             p, body.exchanges)}
 
+    @app.get("/conversations", response_model=None)
+    async def conversations_route(
+        request: Request, level: str = "all", project: str | None = None,
+        agent: str | None = None, q: str | None = None, before: int | None = None,
+        limit: int = 100, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Conversations at three levels (everything, a project, one agent), newest first."""
+        from src.orchestrator import conversation_reads as cr
+        from src.orchestrator.mailbox import _name_to_address
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        try:
+            if agent and not agent.startswith(("agent:", "seat:")):
+                agent = await _name_to_address(p, agent)
+            return await request.app.state.warm.cached(  # type: ignore[no-any-return]
+                ("conversations", level, project, agent, q, before, limit),
+                lambda: cr.list_conversations(p, _names(), level=level, project=project,
+                                              agent=agent, q=q, before=before, limit=limit),
+                ttl=5.0)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
+
+    @app.get("/conversations/{cid}", response_model=None)
+    async def conversation_read_route(
+        cid: int, request: Request, before: int | None = None, limit: int = 40,
+        p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """One conversation, oldest message first. Reading it settles nothing."""
+        from src.orchestrator import conversation_reads as cr
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        found = await cr.read_conversation(p, _names(), cid, before=before, limit=limit)
+        return found or JSONResponse({"ok": False, "detail": "There is no such conversation."},
+                                     status_code=404)
+
+    @app.post("/conversations", response_model=None)
+    async def conversation_start_route(
+        request: Request, body: ConversationStartBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Start a conversation with some people."""
+        from src.orchestrator import conversation_writes as cw
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        ok, detail, cid = await cw.start(p, body.title, body.people, body.text, body.project)
+        if not ok:
+            return JSONResponse({"ok": False, "detail": detail}, status_code=400)
+        return {"ok": True, "id": cid}
+
+    @app.post("/conversations/{cid}/write", response_model=None)
+    async def conversation_write_route(
+        cid: int, request: Request, body: ConversationWriteBody,
+        p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The operator writes into a conversation; names in `to` are asked."""
+        from src.orchestrator import conversation_writes as cw
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        ok, detail = await cw.write_into(p, cid, body.text, body.to)
+        if not ok:
+            return JSONResponse({"ok": False, "detail": detail}, status_code=400)
+        return {"ok": True}
+
+    @app.post("/conversations/{cid}/state", response_model=None)
+    async def conversation_state_route(
+        cid: int, request: Request, body: ConversationStateBody,
+        p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Finish a conversation, or open it again."""
+        from src.orchestrator import conversation_writes as cw
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        ok, detail = await cw.set_state(p, cid, body.state)
+        if not ok:
+            return JSONResponse({"ok": False, "detail": detail}, status_code=400)
+        return {"ok": True}
+
+    @app.post("/conversations/{cid}/done", response_model=None)
+    async def conversation_done_route(
+        cid: int, request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The operator has dealt with what this conversation asks of them."""
+        from src.orchestrator import conversation_writes as cw
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        return {"ok": True, "settled": await cw.done(p, cid)}
+
     @app.get("/work", response_model=None)
     async def work_route(
         request: Request, project: str | None = None, pile: str | None = None, limit: int = 50,
@@ -3642,6 +3734,22 @@ class MessageSendBody(BaseModel):
     text: str
     to: str | None = None
     exchange: int | None = None
+
+
+class ConversationWriteBody(BaseModel):
+    text: str
+    to: list[str] = []
+
+
+class ConversationStartBody(BaseModel):
+    title: str
+    people: list[str]
+    text: str
+    project: str | None = None
+
+
+class ConversationStateBody(BaseModel):
+    state: str
 
 
 class MessagesDoneBody(BaseModel):
