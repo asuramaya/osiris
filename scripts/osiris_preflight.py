@@ -42,7 +42,9 @@ import asyncpg
 # docstring documents, since sys.path[0] is the script's own directory, never CWD.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-DSN = "postgresql://osiris:osiris@127.0.0.1:5601/osiris"
+from src.config.dev_env import resolve_database_url  # noqa: E402
+
+DSN = resolve_database_url()
 UNITS = ["osiris-mcp", "osiris-worker", "osiris-pulse", "osiris-console"]
 TIMERS = ["osiris-backup.timer", "osiris-base-backup.timer", "osiris-wal-pull.timer"]
 CONTAINERS = ["osiris-pg", "osiris-redis"]

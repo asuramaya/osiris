@@ -146,10 +146,10 @@ _KEEP = {
     "orient": ("handoff", "handoff_more", "to_take_it_on", "succession_note", "you", "project", "mail", "open_threads",
                "recent_decisions", "handoffs_picked_up", "left_out", "to_read_more"),
     "record_decision": ("id", "kind", "similar_earlier", "reused_existing_decision"),
-    "open_thread": ("id", "summary", "status", "similar_earlier", "already_open", "owner_note"),
+    "open_thread": ("id", "summary", "status", "similar_earlier", "already_open", "owner_note", "reopened"),
     "settle": ("complete", "accepted", "missing", "open_promises", "rejected", "rejected_note", "what_it_means"),
 }
-_ROW = ("id", "is_handoff", "summary", "owner_note", "not_linked")   # what settle says of each item it wrote
+_ROW = ("id", "is_handoff", "summary", "owner_note", "not_linked", "reopened")   # what settle says of each item it wrote
 SEE = {"handoff": 3, "recent_decisions": 6, "open_threads": 8}   # how many of each orient shows, newest first
 CUT = {"handoff": 400, "recent_decisions": 140, "open_threads": 140}   # characters of each summary
 

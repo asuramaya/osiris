@@ -21,14 +21,15 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-DSN = os.environ.get("DATABASE_URL", "postgresql://osiris:osiris@127.0.0.1:5601/osiris")
+from src.config.dev_env import resolve_database_url  # noqa: E402
+
+DSN = resolve_database_url()
 _CURSOR_KEY = "job:pg-autotune"
 _EVERY_SECS = 86400  # daily, matches deploy/osiris-pg-autotune.timer's own cadence
 

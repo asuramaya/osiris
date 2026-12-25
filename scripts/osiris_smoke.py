@@ -32,7 +32,9 @@ from typing import Any
 # their own docstrings document, unless PYTHONPATH=. happens to already be set).
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-DSN = "postgresql://osiris:osiris@127.0.0.1:5601/osiris"
+from src.config.dev_env import resolve_database_url  # noqa: E402
+
+DSN = resolve_database_url()
 MCP_URL = "http://127.0.0.1:8790/mcp"
 
 

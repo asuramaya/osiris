@@ -42,6 +42,7 @@ MIN_KEEP = 3      # a trimmed list still has to SHOW you its shape, or it teache
 # what a tool refused to keep: the caller holds the only copy, and it came from the caller
 _NEVER_CUT = frozenset({"rejected"})
 MAX_STR = 8_000   # a single monstrous string (a render, a blob) is a firehose too
+_NOTE_ROOM = 1_500   # what the note about the cut itself takes
 
 _NOTE = ("TRUNCATED to fit the response budget. What you see is a PREFIX, not the whole. "
          "Do NOT read these lists as complete or count off them. Narrow the query (a project, "
@@ -73,18 +74,21 @@ def _lists(node: Any, path: tuple[str, ...] = ()) -> list[tuple[tuple[str, ...],
     return []
 
 
-def _strings(node: Any, path: tuple[str, ...] = ()) -> list[tuple[tuple[str, ...], str]]:
-    if isinstance(node, dict):
-        found: list[tuple[tuple[str, ...], str]] = []
-        for key, value in node.items():
-            found.extend(_strings(value, (*path, str(key))))
+def _strings(node: Any, path: tuple[Any, ...] = ()) -> list[tuple[tuple[Any, ...], str]]:
+    """Every text in the tree with its path, those inside a list's rows too: by the time these
+    are cut the lists are at their shortest, and one row can hold the giant."""
+    if isinstance(node, dict | list):
+        found: list[tuple[tuple[Any, ...], str]] = []
+        for key, value in node.items() if isinstance(node, dict) else enumerate(node):
+            if key not in _NEVER_CUT:
+                found.extend(_strings(value, (*path, key)))
         return found
     if isinstance(node, str):
         return [(path, node)]
     return []
 
 
-def _set_at(root: dict[str, Any], path: tuple[str, ...], value: Any) -> None:
+def _set_at(root: dict[str, Any], path: tuple[Any, ...], value: Any) -> None:
     node: Any = root
     for key in path[:-1]:
         node = node[key]
@@ -126,9 +130,14 @@ def fit(result: Any, *, tool: str, budget: int = BUDGET_CHARS) -> Any:
         for path, text in sorted(_strings(result), key=lambda pair: -len(pair[1])):
             if _size(result) <= budget or len(text) <= MAX_STR:
                 break
-            _set_at(result, path, text[:MAX_STR] + "\n… [truncated]")
-            name = ".".join(path)
-            dropped.setdefault(name, {"shown": MAX_STR, "of": len(text)})
+            # no more than needed: a long record alone in its answer keeps most of itself
+            name = ".".join(map(str, path))
+            for keep in (len(text) - (_size(result) - budget) - _NOTE_ROOM, MAX_STR):
+                keep = max(keep, MAX_STR)
+                _set_at(result, path, text[:keep] + "\n… [truncated]")
+                dropped[name] = {"shown": keep, "of": len(text)}
+                if _size(result) <= budget - _NOTE_ROOM // 2:
+                    break
 
     # A live measurement found a further failure shape: MANY SMALL-BUT-VERBOSE rows defeat
     # both phases above, every list is already <=MIN_KEEP, every string already <=MAX_STR,

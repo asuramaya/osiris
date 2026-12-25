@@ -387,9 +387,9 @@ with rounded sizes). `osiris setup` asks for a typed `yes` (or take `--yes`) and
 starts PostgreSQL and Redis from `deploy/compose.install.yml`, makes the encryption key,
 migrates and seeds, starts the memory server, worker and console as ordinary background
 processes (no systemd), records a first decision and reads it back. `--offline` downloads
-nothing and stops if something would have to be fetched. `--profile core` (the default for a new install) starts the memory server with a short list of tools, `--profile full` with every tool; the choice is recorded and kept on repair. `--claude` and `--crush` register
-the memory server with that tool, only when you ask. A second run repairs what setup made;
-an Osiris, database or tool entry it did not make is reported and left alone. `--stop` stops the servers setup started, each only if it is still the same process. Exit
+nothing and stops if something would have to be fetched. `--profile core` (the default for a new install) starts the memory server with a short list of tools, `--profile full` with every tool; the choice is recorded and kept on repair. `--claude`, `--crush`, `--codex` and `--opencode` register
+the memory server with that tool, only when you ask: the plan shows the file and the change first, the file is replaced atomically with the rest of it kept (a link stays a link), a file that cannot be edited safely (invalid TOML, a JSON file with comments) is left untouched and the line to add is printed. For Codex, setup also prints advice, never written: `tool_output_token_limit = 40000` at the top of its config, so a long answer is not cut in the middle. A second run repairs what setup made;
+an Osiris, database or tool entry it did not make is reported and left alone. `--backup` copies the database into setup's own folder (`~/.local/state/osiris/copies/`, the newest three are kept) and prints the command that puts a copy back; the encryption key is not in the copy, keep it elsewhere too. After you pull new code, `osiris setup --yes` again copies the database first (only when it holds records and migrations are pending), stops the servers that run the old code, migrates and starts them on the new code; if a migration fails the database stays at the revision it had (an upgrade run is one transaction), the servers stay stopped and the message names the copy. `--stop` stops the servers setup started, each only if it is still the same process. Exit
 code 2 means it stopped before changing anything.
 
 ## `osiris deploy`

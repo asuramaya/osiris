@@ -5,6 +5,8 @@ falling to Settings' prod-shaped 5432/6379 default.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from src.config.dev_env import (
     DEV_DATABASE_URL,
@@ -12,6 +14,14 @@ from src.config.dev_env import (
     apply_dev_fallback,
     refuse_silent_live_db,
 )
+
+
+@pytest.fixture(autouse=True)
+def _the_operators_box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """These rules are about a home that has the deployed copy; the test makes its own, so it
+    says the same on any machine. Every other home: tests/test_dev_env_rules.py."""
+    (tmp_path / ".local" / "share" / "osiris" / "deployed").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(tmp_path))
 
 
 def test_fills_both_when_neither_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -31,7 +41,18 @@ def test_never_overrides_an_explicit_database_url(monkeypatch: pytest.MonkeyPatc
     import os
 
     assert os.environ["DATABASE_URL"] == "postgresql://real:prod@10.0.0.1:5432/osiris"
-    assert os.environ["REDIS_URL"] == DEV_REDIS_URL  # the untouched one still fills
+    # changed on purpose: another database used to be paired with this box's live queue
+    assert "REDIS_URL" not in os.environ
+
+
+def test_our_own_services_name_themselves_and_keep_their_queue(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", DEV_DATABASE_URL + "?application_name=osiris-worker")
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    apply_dev_fallback()
+    import os
+
+    assert os.environ["REDIS_URL"] == DEV_REDIS_URL
 
 
 def test_never_overrides_an_explicit_redis_url(monkeypatch: pytest.MonkeyPatch) -> None:

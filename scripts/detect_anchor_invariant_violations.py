@@ -11,14 +11,14 @@ Usage: uv run python scripts/detect_anchor_invariant_violations.py
 from __future__ import annotations
 
 import asyncio
-import os
 
 from src.actions.core import Actions
+from src.config.dev_env import resolve_database_url  # noqa: E402
 from src.db.pool import create_pool
 from src.orchestrator.identity_heal import detect_anchor_invariant_violations
 from src.orchestrator.offices import _default_office_root
 
-DSN = os.environ.get("DATABASE_URL", "postgresql://osiris:osiris@127.0.0.1:5601/osiris")
+DSN = resolve_database_url()
 
 
 async def main() -> None:

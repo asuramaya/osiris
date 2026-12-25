@@ -227,3 +227,11 @@ def test_settle_says_which_ids_matched_nothing_and_both_kinds_of_refusal_arrive_
     assert [r["in"] for r in out["rejected"]] == ["threads_resolve", "decisions"]
     fine = mcp_profile.shape_result("settle", {"complete": True, "accepted": {"decisions": [{"id": "a1"}]}, "missing_boxes": []})
     assert "match nothing" not in fine["what_it_means"]
+
+
+def test_a_promise_that_was_closed_and_is_open_again_says_so_to_a_newcomer() -> None:
+    again = {"closed_by": "agent:x", "at": "2026-01-05", "because": "done", "note": "this was closed and is open again"}
+    one = mcp_profile.shape_result("open_thread", {"id": "t1", "summary": "Pay it", "status": "open", "reopened": again})
+    assert one["reopened"] == again
+    many = mcp_profile.shape_result("settle", {"complete": True, "missing_boxes": [], "accepted": {"threads_opened": [{"id": "t1", "reopened": again}]}})
+    assert many["accepted"]["threads_opened"] == [{"id": "t1", "reopened": again}]

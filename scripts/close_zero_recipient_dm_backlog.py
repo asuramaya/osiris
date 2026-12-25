@@ -23,16 +23,18 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import sys
 from typing import Any
 
 from src.actions.core import Actions
-from src.config.dev_env import refuse_silent_live_db
+from src.config.dev_env import (
+    refuse_silent_live_db,
+    resolve_database_url,  # noqa: E402
+)
 from src.db.pool import create_pool
 from src.orchestrator.mailbox import close_zero_recipient_dm_backlog, zero_recipient_dm_rows
 
-DSN = os.environ.get("DATABASE_URL", "postgresql://osiris:osiris@127.0.0.1:5601/osiris")
+DSN = resolve_database_url()
 
 _TRACKING_SUMMARY = (
     "ZERO-RECIPIENT DM BACKLOG CLOSURE (wave 13 item 1, operator's word 2026-09-09): the "

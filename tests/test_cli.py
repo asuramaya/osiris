@@ -7640,6 +7640,10 @@ async def test_cmd_bootstrap_refuses_the_live_db_fallback_without_confirmation(
 
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("OSIRIS_ALLOW_LIVE", raising=False)
+    # the operator's own box: a home with this box's deployed copy (anywhere else the dev
+    # fallback stops earlier, with a sentence about `osiris setup`: tests/test_dev_env_rules.py)
+    monkeypatch.setenv("HOME", str(tmp_path / "box-home"))
+    (tmp_path / "box-home" / ".local" / "share" / "osiris" / "deployed").mkdir(parents=True)
 
     project_dir = tmp_path / "some-project"
     project_dir.mkdir()

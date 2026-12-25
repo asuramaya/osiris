@@ -780,7 +780,9 @@ def _compute_plans(
     return plans, chain_plan, wal_plan, legacy_plan
 
 
-DSN = "postgresql://osiris:osiris@127.0.0.1:5601/osiris"
+from src.config.dev_env import resolve_database_url  # noqa: E402
+
+DSN = resolve_database_url()
 _MANIFEST_FROM_AGENT = "system:prune-ladder"
 MANIFEST_MIN_AGE = timedelta(hours=20)
 

@@ -18,11 +18,11 @@ uv run osiris setup           # asks for a typed yes, then does the plan
 
 It starts the database and Redis (`deploy/compose.install.yml`), makes the key, migrates,
 starts the memory server, worker and console, and records a first decision. Run it again to
-repair. Add `--claude` or `--crush` to register the memory server with that tool, and
+repair. Add `--claude`, `--crush`, `--codex` or `--opencode` to register the memory server with that tool, and
 `--offline` to download nothing. It leaves an Osiris, database or tool entry it did not make
 alone. A run that stops half way is picked up by running it again. After a restart of the
 computer nothing starts by itself: run `uv run osiris setup --yes` again, which only starts
-what stopped. `uv run osiris setup --stop` stops the servers it started. The sections below
+what stopped. `uv run osiris setup --stop` stops the servers it started. After you pull new code, run `uv run osiris setup --yes` again: it copies the database first, migrates and restarts the servers on the new code. `uv run osiris setup --backup` keeps a copy of your records and says how to put it back (keep `~/.config/osiris/soul.key` somewhere else too, the copy does not hold it). The sections below
 do the same by hand.
 
 ---

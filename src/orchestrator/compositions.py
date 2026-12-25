@@ -5738,7 +5738,7 @@ async def _props(pool: asyncpg.Pool, oid: uuid.UUID) -> dict[str, str]:
 
 
 async def _props_batch(
-    pool: asyncpg.Pool, oids: list[uuid.UUID],
+    pool: asyncpg.Pool, oids: list[uuid.UUID], names: list[str] | None = None,
 ) -> dict[uuid.UUID, dict[str, str]]:
     """Batched sibling of `_props`: `winning_props`'s own signature already takes an array
     (`object_items`, line ~4130, already calls it this way), but the `select` op's inner
@@ -5754,9 +5754,17 @@ async def _props_batch(
     without a fallback for 'never asked'."""
     if not oids:
         return {}
-    rows = await pool.fetch(
-        "SELECT object_id, name, value #>> '{}' AS v FROM winning_props($1::uuid[])", oids,
-    )
+    if names is None:
+        rows = await pool.fetch(
+            "SELECT object_id, name, value #>> '{}' AS v FROM winning_props($1::uuid[])", oids,
+        )
+    else:
+        # `names`: only the properties the caller will look at. A select over a whole type
+        # (100,000 records of one project) read every fact of every record to test one or two
+        # of them: ten times the rows, and 300 MB of them held at once.
+        rows = await pool.fetch(
+            "SELECT object_id, name, value #>> '{}' AS v FROM winning_props($1::uuid[]) "
+            "WHERE name = ANY($2::text[])", oids, names)
     out: dict[uuid.UUID, dict[str, str]] = {oid: {} for oid in oids}
     for r in rows:
         out[r["object_id"]][r["name"]] = r["v"]
@@ -6103,11 +6111,22 @@ async def _eval(pool: asyncpg.Pool, node: dict[str, Any], subject: uuid.UUID | N
         # Batched, not one winning_props round trip per row: the console's own `/` route
         # measured 16-17s from exactly this shape, scanning ~2947 active Threads twice at
         # ~3ms/call. See `_props_batch`.
-        props_by_id = await _props_batch(pool, [r["id"] for r in rows])
+        wanted = sorted({str(c["property"]) for c in where
+                         if c.get("property") not in (None, NEIGHBORHOOD)})
+        props_by_id = await _props_batch(pool, [r["id"] for r in rows], wanted)
         out: list[uuid.UUID] = []
+        by_hood = bool(hoods) or any(c.get("property") == NEIGHBORHOOD for c in where)
+        # a record with none of the properties asked about answers every condition the same
+        # way, so ask once instead of once per record
+        blank_ok = (not by_hood) and all(
+            match_condition(None, c.get("op", "contains"), c.get("value")) for c in where)
         for r in rows:
             facts = props_by_id.get(r["id"], {})
-            if hoods or any(c.get("property") == NEIGHBORHOOD for c in where):
+            if not facts and not by_hood:
+                if blank_ok:
+                    out.append(r["id"])
+                continue
+            if by_hood:
                 facts[NEIGHBORHOOD] = (hoods.get(r["id"]) or {}).get("name", "(no tree)")
             if all(match_condition(facts.get(c.get("property")), c.get("op", "contains"),
                                    c.get("value")) for c in where):
@@ -6223,8 +6242,17 @@ async def _eval(pool: asyncpg.Pool, node: dict[str, Any], subject: uuid.UUID | N
         return await _order(pool, base, node.get("by"), node.get("dir", "asc"))
 
     if op == "take":
-        base = await _eval(pool, node["from"], subject)
         n = max(0, int(node.get("n", 0)))
+        inner = node["from"]
+        if inner.get("op") == "table":
+            # A table has one row per object, in the order of its input, so the first n rows
+            # are the table of the first n objects. Cut the objects first: building the
+            # columns for every object of a project and then throwing all but n away read the
+            # properties of 100,000 records to show 15 (9 of orient's 14 seconds).
+            src = await _eval(pool, inner["from"], subject)
+            return Result("rows", rows=await _table(
+                pool, src.objects[:n], inner.get("columns", []) or [], inner.get("row_action")))
+        base = await _eval(pool, inner, subject)
         return Result(base.kind, objects=base.objects[:n], values=base.values[:n],
                       rows=base.rows[:n], data=base.data)
 

@@ -1,0 +1,71 @@
+# For a NEW install made by `osiris setup`: stock PostgreSQL 16 and Redis 7 with their OWN
+# random passwords, which live in files only the person can read (setup makes them under
+# ~/.local/state/osiris/secrets and points OSIRIS_SECRETS_DIR at that folder). Nothing secret is
+# written in this file, on a command line, or printed. Loopback only; own project and volume
+# names; ports 15432 and 16379 unless OSIRIS_DB_PORT / OSIRIS_REDIS_PORT say otherwise.
+#
+# Do not start it by hand without OSIRIS_SECRETS_DIR set to a folder holding postgres_password,
+# redis_password and redis.conf: `osiris setup` does all of that for you.
+#
+# PostgreSQL reads its password from the file (POSTGRES_PASSWORD_FILE) and only the first time
+# the data volume is made: a later change of the file does not change the stored password.
+# Redis takes its password from a config file (a command-line --requirepass would show the
+# password in the process list of the whole machine); the file is copied into the container's
+# own data folder before the image's own entrypoint hands it to the redis user and starts
+# redis-server.
+name: osiris-install
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: osiris
+      POSTGRES_DB: osiris
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    ports:
+      - "127.0.0.1:${OSIRIS_DB_PORT:-15432}:5432"
+    volumes:
+      - osiris-install-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U osiris -d osiris"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    command:
+      - sh
+      - -c
+      - >-
+        cp /run/secrets/redis_conf /data/redis.conf &&
+        chmod 600 /data/redis.conf &&
+        exec docker-entrypoint.sh redis-server /data/redis.conf
+    secrets:
+      - redis_conf
+      - redis_password
+    ports:
+      - "127.0.0.1:${OSIRIS_REDIS_PORT:-16379}:6379"
+    volumes:
+      - osiris-install-redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+secrets:
+  postgres_password:
+    file: "${OSIRIS_SECRETS_DIR:?OSIRIS_SECRETS_DIR must name setup's secrets folder}/postgres_password"
+  redis_password:
+    file: "${OSIRIS_SECRETS_DIR:?OSIRIS_SECRETS_DIR must name setup's secrets folder}/redis_password"
+  redis_conf:
+    file: "${OSIRIS_SECRETS_DIR:?OSIRIS_SECRETS_DIR must name setup's secrets folder}/redis.conf"
+
+volumes:
+  osiris-install-pgdata:
+  osiris-install-redisdata:

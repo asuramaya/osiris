@@ -83,7 +83,9 @@ def _wait_port(port: int, proc: subprocess.Popen[bytes], log: Path, secs: float 
 
 
 @contextlib.contextmanager
-def throwaway_stack(keep_files: bool = False, **server_env: str) -> Iterator[Stack]:
+def throwaway_stack(keep_files: bool = False, dsn: str = "",
+                    **server_env: str) -> Iterator[Stack]:
+    """`dsn`: an empty database that is already there, a test run's own; else one is started."""
     from cryptography.fernet import Fernet
     from tests.host_containers import free_port, start_postgres, start_redis
 
@@ -91,9 +93,10 @@ def throwaway_stack(keep_files: bool = False, **server_env: str) -> Iterator[Sta
     pg = redis = None
     stack: Stack | None = None
     try:
-        pg = start_postgres()
+        if not dsn:
+            pg = start_postgres()
+            dsn = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql://")
         redis = start_redis(1)
-        dsn = pg.get_connection_url().replace("postgresql+psycopg2://", "postgresql://")
         redis_url = f"redis://127.0.0.1:{redis.get_exposed_port(6379)}/0"
         stack = Stack(work, dsn, redis_url, free_port())
         stack.home.mkdir()

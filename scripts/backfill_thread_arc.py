@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,7 +35,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.actions.core import Actions  # noqa: E402
-from src.config.dev_env import refuse_silent_live_db  # noqa: E402
+from src.config.dev_env import (
+    refuse_silent_live_db,  # noqa: E402
+    resolve_database_url,  # noqa: E402
+)
 from src.db.pool import create_pool  # noqa: E402
 from src.orchestrator.capture import (  # noqa: E402
     _CONF,
@@ -47,7 +49,7 @@ from src.orchestrator.capture import (  # noqa: E402
     resolve_thread,
 )
 
-DSN = os.environ.get("DATABASE_URL", "postgresql://osiris:osiris@127.0.0.1:5601/osiris")
+DSN = resolve_database_url()
 SOURCE = "agent:c38f8f3b-v"
 
 # Reviewed mapping (final pass on the proposed table) -- short id -> arc.

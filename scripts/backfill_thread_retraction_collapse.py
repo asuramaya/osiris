@@ -42,16 +42,18 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import sys
 from typing import Any
 
 import asyncpg
 from src.actions.core import Actions
-from src.config.dev_env import refuse_silent_live_db
+from src.config.dev_env import (
+    refuse_silent_live_db,
+    resolve_database_url,  # noqa: E402
+)
 from src.db.pool import create_pool
 
-DSN = os.environ.get("DATABASE_URL", "postgresql://osiris:osiris@127.0.0.1:5601/osiris")
+DSN = resolve_database_url()
 
 
 async def candidates(pool: asyncpg.Pool) -> dict[str, list[asyncpg.Record]]:

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import secrets
 import shutil
 import signal
 import socket
@@ -26,7 +28,8 @@ from pathlib import Path
 
 DB_PORT = 15432
 REDIS_PORT = 16379
-COMPOSE_FILE = "deploy/compose.install.yml"
+COMPOSE_FILE = "deploy/compose.install.yml"  # installs made before random passwords
+COMPOSE_SECURE = "deploy/compose.install.secure.yml"
 PROJECT = "osiris-install"
 MODEL_CACHE = "models--minishlab--potion-base-8M"
 # Sizes a person should expect on first install, rounded; shown as "about".
@@ -57,7 +60,19 @@ class Env:
     # can never touch a real install's containers or volume
     project: str = PROJECT
     db_port: int = DB_PORT
+    # "random": its own passwords in files only the person can read (new installs);
+    # "default": the fixed ones an install made before this change still uses
+    passwords: str = "random"
     redis_port: int = REDIS_PORT
+    # a short fingerprint of the code that is checked out (revision plus uncommitted changes)
+    revision: Callable[[], str] = field(default=lambda: "")
+    # (revision the database is at, revision the code wants), either None when unknown
+    migration_state: Callable[[Sequence[str], dict[str, str]], tuple[str | None, str | None]] = (
+        field(default=lambda cmd, env: _migration_state(cmd, env)))
+    # write a custom-format dump of the database to a file; True when it worked
+    dump: Callable[[str, Path], bool] = field(default=lambda project, path: _dump(project, path))
+    # is this migration known to the checked-out code (a file under alembic/versions)?
+    known_revision: Callable[[str], bool] = field(default=lambda rev: True)
     # is the database really taking connections (see _db_ready)
     db_ready: Callable[[str, float], bool] = field(default=lambda u, t: _db_ready(u, t))
     # does Docker hold any container or volume of this compose project (running or not)?
@@ -149,6 +164,67 @@ def _db_ready(url: str, seconds: float) -> bool:
     return False
 
 
+def _fingerprint(repo: Path) -> str:
+    """The checked-out revision plus a digest of uncommitted changes, so a pull AND a local
+    edit both count as 'the code changed'. Empty when this is not a git checkout."""
+    import hashlib
+
+    try:
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True,
+                              text=True, timeout=20)
+        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True,
+                               text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if head.returncode != 0:
+        return ""
+    return hashlib.sha1((head.stdout + dirty.stdout).encode()).hexdigest()[:12]  # noqa: S324
+
+
+def _migration_state(cmd: Sequence[str], env: dict[str, str]) -> tuple[str | None, str | None]:
+    """(revision the database is at, revision the code wants) from alembic itself."""
+    def last(sub: str) -> str | None:
+        try:
+            out = subprocess.run([*cmd, "alembic", sub], env=env, capture_output=True,
+                                 text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            return UNKNOWN
+        if out.returncode != 0:
+            return UNKNOWN
+        found = [m.group(1) for m in (re.match(r"^([0-9a-z_]+)(?: \(head\))?\s*$", ln)
+                                      for ln in out.stdout.splitlines()) if m]
+        return found[-1] if found else None
+
+    return last("current"), last("heads")
+
+
+def _private_dir(path: Path) -> None:
+    """A folder only its owner can enter. Setup's own folders hold everything the person ever
+    recorded (copies), their logs and the record of what was made."""
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(path, 0o700)
+
+
+def _private_file(path: Path, flags: int) -> int:
+    """Open a file that only its owner can read, mode set at creation, not changed after."""
+    return os.open(path, flags | os.O_CREAT, 0o600)
+
+
+def _dump(project: str, path: Path) -> bool:
+    _private_dir(path.parent)
+    try:
+        with os.fdopen(_private_file(path, os.O_WRONLY | os.O_TRUNC), "wb") as out:
+            done = subprocess.run(
+                ["docker", "exec", f"{project}-postgres-1", "pg_dump", "-U", "osiris", "-Fc",
+                 "osiris"], stdout=out, stderr=subprocess.PIPE, timeout=1800)
+    except (OSError, subprocess.TimeoutExpired):
+        done = None
+    if done is None or done.returncode != 0 or path.stat().st_size == 0:
+        path.unlink(missing_ok=True)
+        return False
+    return True
+
+
 def _docker_up() -> bool:
     return _probe(["docker", "info"])
 
@@ -199,7 +275,8 @@ PROFILES = ("core", "full")
 
 
 def inspect(env: Env, *, mcp_port: int, console_port: int,
-            offline: bool = False, profile: str = "core") -> Report:
+            offline: bool = False, profile: str = "core",
+            register: Sequence[str] = ()) -> Report:
     """The checks, the plan and the mode. Reads, never writes."""
     rec = read_record(env)
     checks: list[Check] = []
@@ -249,6 +326,17 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
             "install keeps its data) and setup did not make them. Setup leaves them alone: "
             "pass another --project, and other --db-port and --redis-port, to install "
             "next to it", blocker=True))
+    if (rec and rec.get("passwords") == "random" and docker_ok
+            and not (_secrets_dir(env) / "postgres_password").exists()
+            and env.project_exists(env.project)):
+        checks.append(Check(
+            "database password", False,
+            f"setup made this install with a random database password kept in "
+            f"{_secrets_dir(env)}/postgres_password, that file is gone and the data volume "
+            "is still there: the password cannot be recovered and setup will not make a new "
+            "one for a volume that holds records. Put the file back, or remove the project "
+            f"({env.project}) and its volumes yourself if the data is not wanted.",
+            blocker=True))
     if rec:
         mode = "repair"
     elif key_there or foreign_project:
@@ -260,7 +348,7 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
                                 blocker=True))
     else:
         mode = "fresh"
-    for tool in ("claude", "crush"):
+    for tool in ("claude", "crush", "codex", "opencode"):
         found = env.which(tool) is not None
         checks.append(Check(tool, True, f"found, can be registered (--{tool})" if found
                             else "not found, nothing to register"))
@@ -289,7 +377,8 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
                                 "it and search ranks without it"))
     steps = [
         "install the Python packages (uv sync) if missing",
-        f"start PostgreSQL 16 and Redis 7 as the Docker project {env.project} ({COMPOSE_FILE})",
+        f"start PostgreSQL 16 and Redis 7 as the Docker project {env.project} "
+        f"({_compose_file(env)})",
         "make the encryption key if there is none",
         "apply the database migrations and seed the catalog",
         f"start the memory server (:{mcp_port}, the {profile} profile: "
@@ -303,9 +392,22 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
         f"{env.project}_osiris-install-pgdata, {env.project}_osiris-install-redisdata "
         f"(ports {env.db_port} and {env.redis_port})",
         f"{env.key} (the encryption key, mode 600)",
+        *([f"{_secrets_dir(env)}/ (random passwords for PostgreSQL and Redis, readable only "
+           f"by you, never printed) and {_install_env_path(env)} (how the osiris command "
+           "finds this install, readable only by you)"] if env.passwords == "random" else []),
         f"{env.run_dir}/ (process ids and logs)",
         f"{env.record} (what setup made, so a second run and an uninstall know)",
     ]
+    if "claude" in register:
+        writes.append("Claude Code's user settings, through `claude mcp add` (one server entry)")
+    if "crush" in register:
+        writes.append(f"{env.home}/.config/crush/crush.json (one server entry, the rest of the "
+                      "file kept)")
+    if "codex" in register:
+        writes.append(f"{_codex_path(env)} (one table appended, the rest of the file kept; "
+                      "a longer-output line is advised, never written)")
+    if "opencode" in register:
+        writes.append(f"{_opencode_path(env)} (one server entry, the rest of the file kept)")
     return Report(checks, mode, steps, writes, downloads)
 
 
@@ -339,12 +441,66 @@ def render(rep: Report) -> str:
 
 # --- the doing ---------------------------------------------------------------------------
 
+def _compose_file(env: Env) -> str:
+    return COMPOSE_SECURE if env.passwords == "random" else COMPOSE_FILE
+
+
+def _secrets_dir(env: Env) -> Path:
+    return env.state_dir / "secrets"
+
+
+def _secret(env: Env, name: str) -> str:
+    return (_secrets_dir(env) / name).read_text().strip()
+
+
+def _make_secrets(env: Env) -> None:
+    """Random passwords for PostgreSQL and Redis, made once, in files only the person can read.
+    Never overwritten: PostgreSQL takes its password only when its data volume is first made,
+    so a second run reuses these."""
+    _private_dir(env.state_dir)
+    _private_dir(_secrets_dir(env))
+    for name in ("postgres_password", "redis_password"):
+        path = _secrets_dir(env) / name
+        if not path.exists():
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(secrets.token_hex(24))
+    conf = _secrets_dir(env) / "redis.conf"
+    if not conf.exists():
+        fd = os.open(conf, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(f"requirepass {_secret(env, 'redis_password')}\nappendonly yes\n"
+                    "save 60 1\nbind * -::*\n")
+
+
+def _db_url(env: Env) -> str:
+    pw = _secret(env, "postgres_password") if env.passwords == "random" else "osiris"
+    return f"postgresql://osiris:{pw}@127.0.0.1:{env.db_port}/osiris"
+
+
+def _redis_url(env: Env) -> str:
+    auth = f":{_secret(env, 'redis_password')}@" if env.passwords == "random" else ""
+    return f"redis://{auth}127.0.0.1:{env.redis_port}/0"
+
+
+def _install_env_path(env: Env) -> Path:
+    return env.home / ".config" / "osiris" / "install.env"
+
+
+def _write_install_env(env: Env, mcp_port: int) -> None:
+    """The file the osiris command reads to find THIS install, so nothing has to be exported
+    and no password is printed. Only the person can read it."""
+    _atomic_write(_install_env_path(env), (
+        f"DATABASE_URL={_db_url(env)}\nREDIS_URL={_redis_url(env)}\n"
+        f"OSIRIS_MCP_PORT={mcp_port}\n"), 0o600)
+
+
 def _env_for(env: Env, mcp_port: int, offline: bool = False) -> dict[str, str]:
     e = dict(os.environ)
     e.update({
         "HOME": str(env.home),
-        "DATABASE_URL": f"postgresql://osiris:osiris@127.0.0.1:{env.db_port}/osiris",
-        "REDIS_URL": f"redis://127.0.0.1:{env.redis_port}/0",
+        "DATABASE_URL": _db_url(env),
+        "REDIS_URL": _redis_url(env),
         "OSIRIS_MCP_PORT": str(mcp_port),
         "OSIRIS_DB_PORT": str(env.db_port),
         "OSIRIS_REDIS_PORT": str(env.redis_port),
@@ -372,6 +528,7 @@ def _atomic_write(path: Path, text: str, mode: int | None = None) -> None:
 
 
 def _save(env: Env, rec: dict[str, object]) -> None:
+    _private_dir(env.state_dir)
     _atomic_write(env.record, json.dumps(rec, indent=1), 0o600)
 
 
@@ -394,7 +551,7 @@ def _ident(pid: int) -> str | None:
 
 
 def _spawn(cmd: Sequence[str], env: dict[str, str], cwd: Path, log: Path) -> int:
-    with open(log, "ab") as out:
+    with os.fdopen(_private_file(log, os.O_WRONLY | os.O_APPEND), "ab") as out:
         proc = subprocess.Popen(list(cmd), cwd=cwd, env=env, stdout=out, stderr=out,
                                 start_new_session=True)
     return proc.pid
@@ -432,6 +589,86 @@ def _wait_http(url: str, seconds: float) -> bool:
 
 
 PROCESSES = ("mcp", "worker", "console")
+UNKNOWN = "?"  # alembic could not be asked: never the same thing as an empty database
+KEEP_COPIES = 3
+
+
+def backup_database(env: Env, say: Callable[[str], None] = print, tag: str = "") -> Path | None:
+    """A copy of the database in setup's own data folder; keeps the newest three. None when it
+    could not be made (nothing half-written is left)."""
+    import datetime as dt
+
+    stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%d-%H%M%S")
+    path = env.state_dir / "copies" / f"osiris-{stamp}{('-' + tag) if tag else ''}.dump"
+    _private_dir(env.state_dir)
+    _private_dir(path.parent)
+    say(f"  ... copying the database to {path}")
+    if not env.dump(env.project, path):
+        return None
+    # one small file anything can read to know a copy exists and when it was made
+    _atomic_write(env.state_dir / "last_copy.json", json.dumps({
+        "at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"), "path": str(path),
+        "bytes": path.stat().st_size if path.exists() else 0,
+        "kind": f"before-{tag.removeprefix('before-')}" if tag else "manual"}, indent=1), 0o600)
+    old = sorted(path.parent.glob("osiris-*.dump"))[:-KEEP_COPIES]
+    for stale in old:
+        stale.unlink(missing_ok=True)
+    return path
+
+
+def restore_hint(env: Env, path: Path) -> str:
+    return (f"docker exec -i {env.project}-postgres-1 pg_restore -U osiris -d osiris "
+            f"--clean --if-exists --no-owner < {path}")
+
+
+def backup(env: Env, say: Callable[[str], None] = print) -> int:
+    """`osiris setup --backup`: one copy of the records, and how to put it back."""
+    rec = read_record(env)
+    if not rec:
+        say("Setup has not made an install here; nothing to copy.")
+        return 2
+    path = backup_database(env, say)
+    if path is None:
+        say("The copy could not be made (is the database container running? "
+            "`uv run osiris setup --yes` starts it).")
+        return 1
+    say(f"Copy written: {path}  (the newest {KEEP_COPIES} are kept)")
+    say("To put a copy back (replaces what is in the database now):")
+    say(f"  {restore_hint(env, path)}")
+    say(f"The copy does not hold the encryption key. Keep {env.key} somewhere else too: "
+        "without it the stored session transcripts in a restored copy cannot be read.")
+    return 0
+
+
+def backup_status(env: Env, say: Callable[[str], None] = print) -> int:
+    """`osiris setup --backup-status`: is there a copy of the records, and how old is it.
+    Exit 0 when there is one, 1 when there is none (so a console or a script can ask)."""
+    import time as _t
+
+    copies = sorted((env.state_dir / "copies").glob("osiris-*.dump"))
+    if not copies:
+        say("No copy of your records exists yet. Make one: uv run osiris setup --backup")
+        return 1
+    newest = copies[-1]
+    days = (_t.time() - newest.stat().st_mtime) / 86400
+    say(f"Newest copy: {newest} ({days:.1f} days old); {len(copies)} kept.")
+    return 0
+
+
+def _stop_all(env: Env, rec: dict[str, object], say: Callable[[str], None]) -> int:
+    """Stop the processes of this install that are still the processes setup started."""
+    stopped = 0
+    procs = rec.get("processes")
+    if isinstance(procs, dict):
+        for name in PROCESSES:
+            entry = procs.get(name)
+            if isinstance(entry, dict) and _ours(env, rec, name):
+                pid = entry.get("pid")
+                if isinstance(pid, int):
+                    env.kill_group(pid)
+                    say(f"  stopped {name}")
+                    stopped += 1
+    return stopped
 
 
 def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: bool,
@@ -440,13 +677,17 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     """Do the plan. The record is written BEFORE the first thing is made and updated as each
     thing is made, so a run that stops half way is repaired by the next run, never mistaken
     for a foreign install. Each step is safe to repeat. Returns a process exit code."""
+    if env.passwords == "random":
+        _make_secrets(env)
     e = _env_for(env, mcp_port, offline)
+    e["OSIRIS_SECRETS_DIR"] = str(_secrets_dir(env))
     uv = ["uv", "run"] + (["--offline"] if offline else [])
     rec = read_record(env) or {}
     rec.update({"state": "started", "project": env.project, "db_port": env.db_port,
                 "redis_port": env.redis_port,
                 "ports": [env.db_port, env.redis_port, mcp_port, console_port],
-                "compose": COMPOSE_FILE, "key": str(env.key), "mcp_port": mcp_port,
+                "compose": _compose_file(env), "passwords": env.passwords, "key": str(env.key),
+                "mcp_port": mcp_port,
                 "console_port": console_port,
                 "profile": profile})
     made_raw = rec.get("made")
@@ -471,7 +712,7 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
         if not step("installing packages", ["uv", "sync"] + (["--offline"] if offline else [])):
             return 1
         mark("packages")
-    compose = ["docker", "compose", "-p", env.project, "-f", str(env.repo / COMPOSE_FILE),
+    compose = ["docker", "compose", "-p", env.project, "-f", str(env.repo / _compose_file(env)),
                "up", "-d", "--wait"]
     if not step("starting PostgreSQL and Redis", compose):
         return 1
@@ -485,14 +726,52 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
                     uv + ["osiris", "soul-key", "init", "--backend", "file"]):
             return 1
         mark("key")
-    if not step("applying migrations", uv + ["alembic", "upgrade", "head"]):
+    rev = env.revision()
+    previous_rev = rec.get("revision")
+    code_changed = bool(previous_rev) and previous_rev != rev
+    current, head = env.migration_state(uv, e)
+    if current not in (None, UNKNOWN) and not env.known_revision(str(current)):
+        say(f"  FAILED: the database is at migration {current}, which this version of the "
+            "code does not know: the code is older than the database (a version was gone "
+            "back to). Update the code, or put back a copy made before; nothing was changed.")
         return 1
+    unknown = current == UNKNOWN or head in (None, UNKNOWN)
+    # a database that setup migrated before has records even if its version cannot be read
+    held_before = "migrations" in made
+    pending = unknown or current != head
+    holds_records = current not in (None,) or held_before
+    if pending or code_changed:
+        # stop first: whatever is written between the copy and the stop would be missing
+        if _stop_all(env, rec, say):
+            say("  ... the servers ran the old code; stopped, so the copy is complete, and "
+                "they start again on the new code below")
+    copy: Path | None = None
+    if pending and holds_records:  # records may exist: copy them first, or stop here
+        tag = head if head not in (None, UNKNOWN) else "new"
+        copy = backup_database(env, say, tag=f"before-{tag}")
+        if copy is None:
+            say("  FAILED: the copy before migrating could not be made"
+                + (" (and the database version could not be read)" if unknown else "")
+                + ", so nothing was migrated and nothing was changed.")
+            return 1
+        rec["last_copy"] = str(copy)
+        _save(env, rec)
+    before = current if current not in (None, UNKNOWN) else "none known"
+    if not step("applying migrations", uv + ["alembic", "upgrade", "head"]):
+        say("  The database changes of one upgrade run in one transaction, so a failed run "
+            f"leaves the database at the revision it had before ({before}). "
+            "The servers are stopped" + (f" and your copy from before is {copy}" if copy else "")
+            + ". Fix the cause and run setup again" + (
+                f"; to go back to the copy: {restore_hint(env, copy)}" if copy else "") + ".")
+        return 1
+    if pending and current not in (None, UNKNOWN):
+        say(f"  ... migrated {current} -> {head}")
     mark("migrations")
-    if "seed" not in made:
+    if "seed" not in made or pending or code_changed:
         if not step("seeding the catalog", uv + ["python", "-m", "src.init"]):
             return 1
         mark("seed")
-    env.run_dir.mkdir(parents=True, exist_ok=True)
+    _private_dir(env.run_dir)
     cmds = {
         "mcp": (uv + ["python", "-m", "src.mcp_server"],
                 {"OSIRIS_MCP_TRANSPORT": "streamable-http", "OSIRIS_MCP_PROFILE": profile}),
@@ -523,7 +802,10 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
         if not _ours(env, rec, name):
             say(f"  FAILED: {name} stopped right after it started; see {env.run_dir}/{name}.log")
             return 1
+    rec["revision"] = rev
     mark("processes")
+    if env.passwords == "random":
+        _write_install_env(env, mcp_port)
     if not rec.get("decision"):
         if not step("recording a first decision", uv + [
                 "osiris", "decide", "Osiris is installed and can remember",
@@ -538,16 +820,25 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     rec["state"] = "done"
     _save(env, rec)
     say("")
-    say("Done. In every shell where you use the osiris command, set:")
-    say(f"  export DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:{env.db_port}/osiris")
-    say(f"  export REDIS_URL=redis://127.0.0.1:{env.redis_port}/0")
-    say(f"  export OSIRIS_MCP_PORT={mcp_port}")
+    if env.passwords == "random":
+        say("Done. The osiris command finds this install by itself: it reads "
+            f"{_install_env_path(env)}, which only you can read, and the database and Redis "
+            "have their own random passwords in files only you can read.")
+    else:
+        say("Done. In every shell where you use the osiris command, set:")
+        say(f"  export DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:{env.db_port}/osiris")
+        say(f"  export REDIS_URL=redis://127.0.0.1:{env.redis_port}/0")
+        say(f"  export OSIRIS_MCP_PORT={mcp_port}")
     say(f"Console: http://127.0.0.1:{console_port}/ui/")
     say("")
     say("After a restart of the computer nothing starts by itself: run "
         "`uv run osiris setup --yes` again. It only starts what stopped, about twenty "
         "seconds.")
     say("To stop the servers: `uv run osiris setup --stop`.")
+    say("To keep a copy of your records: `uv run osiris setup --backup` (it also says how to "
+        f"put one back; keep {env.key} somewhere else too, the copy does not hold it).")
+    say("After you pull new code, run `uv run osiris setup --yes` again: it copies the "
+        "database first, migrates, and restarts the servers on the new code.")
     return 0
 
 
@@ -555,24 +846,15 @@ def stop(env: Env, say: Callable[[str], None] = print) -> int:
     """Stop the processes setup started, each only if it is still the process setup started
     (same number, start time and command line). Containers and data are left alone."""
     rec = read_record(env)
-    procs = rec.get("processes")
-    if not rec or not isinstance(procs, dict):
+    if not rec or not isinstance(rec.get("processes"), dict):
         say("Setup has not started anything here; nothing to stop.")
         return 0
-    for name in PROCESSES:
-        entry = procs.get(name)
-        if not isinstance(entry, dict):
-            continue
-        if _ours(env, rec, name):
-            pid = entry.get("pid")
-            if isinstance(pid, int):
-                env.kill_group(pid)
-                say(f"  stopped {name}")
-        else:
-            say(f"  {name}: not running (or the number now belongs to something else; "
-                "left alone)")
+    if not _stop_all(env, rec, say):
+        say("  nothing of setup's is running (a number that now belongs to something else is "
+            "left alone)")
     say("The database and Redis keep running and keep your data: "
-        f"`docker compose -p {env.project} -f {COMPOSE_FILE} stop` stops them.")
+        f"`docker compose -p {env.project} -f {_compose_file(env)} stop` stops them (it needs "
+        "OSIRIS_SECRETS_DIR set to " + str(_secrets_dir(env)) + ").")
     return 0
 
 
@@ -586,6 +868,82 @@ def _claude_user_has_osiris(home: Path) -> bool:
         return False
     servers = data.get("mcpServers") if isinstance(data, dict) else None
     return isinstance(servers, dict) and "osiris" in servers
+
+
+def _codex_path(env: Env) -> Path:
+    home = os.environ.get("CODEX_HOME")
+    return (Path(home) if home else env.home / ".codex") / "config.toml"
+
+
+def _opencode_path(env: Env) -> Path:
+    base = env.home / ".config" / "opencode"
+    for name in ("opencode.json", "opencode.jsonc"):
+        if (base / name).exists():
+            return base / name
+    return base / "opencode.json"
+
+
+CODEX_ADVICE = (
+    "Advice for Codex, not changed for you: Codex keeps about 12,000 characters of a tool's "
+    "answer and cuts out the middle, so a long orient can lose the handoff. One line at the "
+    "TOP of {path}, above every [...] line, lifts that: tool_output_token_limit = 40000. "
+    "Codex also asks before each tool call; to let a memory tool run without asking, add "
+    '[mcp_servers.osiris.tools.<tool>] with approval_mode = "approve" for it.')
+
+
+def _register_codex(env: Env, url: str, say: Callable[[str], None]) -> bool:
+    import tomllib
+
+    path = _codex_path(env)
+    block = f'[mcp_servers.osiris]\nurl = "{url}"\n'
+    try:
+        text = path.read_text() if path.exists() else ""
+        cfg = tomllib.loads(text) if text.strip() else {}
+        servers = cfg.get("mcp_servers", {})
+        if not isinstance(servers, dict):
+            raise ValueError("mcp_servers is not a table")
+        say(CODEX_ADVICE.format(path=path) if int(cfg.get("tool_output_token_limit", 0) or 0)
+            < 40000 else "  ... Codex already lifts the tool-output limit")
+        if "osiris" in servers:
+            say("  ... Codex already has an 'osiris' server that setup did not make; left alone")
+            return False
+        sep = "" if not text or text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
+        say(f"  ... adding to {path}:")
+        for line in block.splitlines():
+            say(f"        {line}")
+        _atomic_write(path, text + sep + block)
+        return True
+    except (OSError, ValueError):  # tomllib.TOMLDecodeError is a ValueError
+        say(f"  ... could not safely edit {path}; left untouched. Add this at its end by hand:")
+        for line in block.splitlines():
+            say(f"        {line}")
+        return False
+
+
+def _register_opencode(env: Env, url: str, say: Callable[[str], None]) -> bool:
+    path = _opencode_path(env)
+    entry = {"type": "remote", "url": url}
+    hand = (f'  ... could not safely edit {path}; left untouched. Add under "mcp" by hand: '
+            f'"osiris": {json.dumps(entry)}')
+    try:
+        cfg = json.loads(path.read_text()) if path.exists() else {
+            "$schema": "https://opencode.ai/config.json"}
+        if not isinstance(cfg, dict):
+            raise ValueError("not an object")
+        servers = cfg.setdefault("mcp", {})
+        if not isinstance(servers, dict):
+            raise ValueError("mcp is not an object")
+        if "osiris" in servers:
+            say("  ... OpenCode already has an 'osiris' server that setup did not make; "
+                "left alone")
+            return False
+        servers["osiris"] = entry
+        say(f'  ... adding to {path}, under "mcp": "osiris": {json.dumps(entry)}')
+        _atomic_write(path, json.dumps(cfg, indent=2) + "\n")
+        return True
+    except (OSError, ValueError):  # a file with comments is not plain JSON: never rewrite it
+        say(hand)
+        return False
 
 
 def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
@@ -623,18 +981,37 @@ def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
         except (OSError, ValueError, AttributeError):
             say(f"  ... could not safely edit {path}; left untouched. Add this to its 'mcp' "
                 f'section by hand: "osiris": {{"type": "http", "url": "{url}"}}')
+    if "codex" in picked and "codex" not in made and _register_codex(env, url, say):
+        made.append("codex")
+        say("  ... registered with Codex")
+    if "opencode" in picked and "opencode" not in made and _register_opencode(env, url, say):
+        made.append("opencode")
+        say("  ... registered with OpenCode")
     return made
 
 
 def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: int,
          register: Sequence[str], profile: str | None = None, stop_servers: bool = False,
          project: str | None = None, db_port: int | None = None, redis_port: int | None = None,
-         env: Env | None = None,
+         backup_db: bool = False, backup_check: bool = False, env: Env | None = None,
          ask: Callable[[str], str] = input, say: Callable[[str], None] = print) -> int:
-    env = env or Env(home=Path.home(), repo=Path(__file__).resolve().parent.parent)
+    if env is None:
+        repo = Path(__file__).resolve().parent.parent
+        env = Env(home=Path.home(), repo=repo, revision=lambda: _fingerprint(repo),
+                  known_revision=lambda rev: any((repo / "alembic" / "versions").glob(f"{rev}_*")))
     if stop_servers:
         return stop(env, say)
     rec = read_record(env)
+    # a new install gets its own passwords; one made before keeps working as it is
+    env.passwords = str(rec.get("passwords", "default")) if rec else "random"
+    if backup_check:
+        return backup_status(env, say)
+    if backup_db:
+        for key, attr in (("project", "project"), ("db_port", "db_port"),
+                          ("redis_port", "redis_port")):
+            if rec.get(key):
+                setattr(env, attr, rec[key])
+        return backup(env, say)
     if project:
         env.project = project
     if db_port:
@@ -663,7 +1040,7 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
         profile = kept
     profile = profile or "core"
     rep = inspect(env, mcp_port=mcp_port, console_port=console_port, offline=offline,
-                  profile=profile)
+                  profile=profile, register=register)
     say(render(rep))
     if rep.blocked:
         why = next((c.detail for c in rep.checks if c.blocker and not c.ok), "")

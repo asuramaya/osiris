@@ -18,14 +18,16 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import sys
 
-from src.config.dev_env import refuse_silent_live_db
+from src.config.dev_env import (
+    refuse_silent_live_db,
+    resolve_database_url,  # noqa: E402
+)
 from src.db.pool import create_pool
 from src.orchestrator.lineage_memory import apply_lineage_memory_seed, plan_lineage_memory_seed
 
-DSN = os.environ.get("DATABASE_URL", "postgresql://osiris:osiris@127.0.0.1:5601/osiris")
+DSN = resolve_database_url()
 
 
 async def run(apply: bool) -> None:

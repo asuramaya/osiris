@@ -108,6 +108,9 @@ WITH open_ones AS (
                   WHERE a.object_id=o.id AND a.name='is_handoff'
                   ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) m ON m.v='true'
     WHERE o.status='active' AND o.type IN ('Decision', 'Thread')
+      -- candidates from the state index (a current row saying so); the winner is checked above
+      AND o.id IN (SELECT object_id FROM assertions_hot WHERE is_current AND name='is_handoff'
+                   AND left(value #>> '{}', 200) = 'true')
       AND EXISTS (SELECT 1 FROM links l WHERE l.from_id=o.id AND l.to_id=$1 AND l.type='in_repo'
                   AND (l.valid_until IS NULL OR l.valid_until > now()))
       -- a decision a later one replaced, or one that was withdrawn, is no handoff to take on;

@@ -17,21 +17,76 @@ processes -- get_settings() itself is untouched."""
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 DEV_DATABASE_URL = "postgresql://osiris:osiris@127.0.0.1:5601/osiris"
 DEV_REDIS_URL = "redis://127.0.0.1:6396/0"
 
 
+# What a script gets when no Osiris is set up for this user: an address that can never connect
+# (the .invalid domain is reserved for exactly that), whose name says why. A script's `--help`
+# and its imports still work; the first connection fails with these words in the message.
+NO_OSIRIS_URL = "postgresql://osiris@no-osiris-set-up-run-osiris-setup.invalid:5432/osiris"
+NO_OSIRIS = ("no Osiris is set up for this user: run `osiris setup` (or export DATABASE_URL "
+             "to the database you mean)")
+
+
+def _install_env() -> Path:
+    """The file `osiris setup` writes: this home's own install, readable only by its owner."""
+    return Path.home() / ".config" / "osiris" / "install.env"
+
+
+def _deployed_copy() -> Path:
+    """Where this box's deployed copy of the code lives. Only the operator's own box has it."""
+    return Path.home() / ".local" / "share" / "osiris" / "deployed"
+
+
 def apply_dev_fallback() -> None:
-    """Fill DATABASE_URL/REDIS_URL from this dev box's known values if unset. Call this once,
-    before the first get_settings()/create_pool() -- pydantic-settings and os.environ.get both
-    read the environment at call time, so anything already exported (production's osiris.env,
-    or an operator's own override) is never touched. On a genuinely separate host where
-    neither the environment nor these dev values apply, the result is the same loud
-    connection failure a missing DATABASE_URL already produces today, never a silent wrong
-    success."""
-    os.environ.setdefault("DATABASE_URL", DEV_DATABASE_URL)
-    os.environ.setdefault("REDIS_URL", DEV_REDIS_URL)
+    """Decide which database a bare `osiris` command uses, in this order, first match wins:
+
+      1. an exported DATABASE_URL (a production deploy's osiris.env, or one's own override);
+      2. this home's own install (~/.config/osiris/install.env, written by `osiris setup`),
+         which settings then read themselves;
+      3. the dev values below, ONLY if this home has this box's deployed copy of the code
+         (~/.local/share/osiris/deployed): the operator's own box and nowhere else;
+      4. otherwise stop with one plain sentence. A throwaway home, a stranger's machine or a
+         test must never fall through to a database this code merely knows the address of.
+
+    Found the hard way: an install's own file lost to this fallback (an environment variable
+    beats a file) and `osiris decide` in a throwaway home wrote to the box's live graph.
+    REDIS_URL follows the same order, but is never a reason to stop on its own."""
+    if url := os.environ.get("DATABASE_URL"):
+        # the dev queue only beside the dev database: a trial that names its own database
+        # must not hand its jobs to this box's live worker
+        if url.partition("?")[0] == DEV_DATABASE_URL and _deployed_copy().exists():
+            os.environ.setdefault("REDIS_URL", DEV_REDIS_URL)
+        return
+    if _install_env().exists():
+        return
+    if _deployed_copy().exists():
+        os.environ.setdefault("DATABASE_URL", DEV_DATABASE_URL)
+        os.environ.setdefault("REDIS_URL", DEV_REDIS_URL)
+        return
+    raise SystemExit(NO_OSIRIS)
+
+
+def resolve_database_url() -> str:
+    """The same four rules for a script that wants the address itself: the exported one, else
+    this home's install file, else the dev address on the operator's own box, else an address
+    that can never connect (never an exception here: scripts call this at import, and
+    `--help` must keep working)."""
+    url = os.environ.get("DATABASE_URL")
+    if url:
+        return url
+    try:
+        for line in _install_env().read_text().splitlines():
+            if line.startswith("DATABASE_URL="):
+                return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    if _deployed_copy().exists():
+        return DEV_DATABASE_URL
+    return NO_OSIRIS_URL
 
 
 def refuse_silent_live_db(caller: str) -> str | None:
@@ -52,8 +107,11 @@ def refuse_silent_live_db(caller: str) -> str | None:
     confirming; guarding them would break routine operation across the fleet. Reserve
     this for exploratory or scratch-run tools, never a deliberate, already-authorized
     process's own entry point."""
-    if os.environ.get("DATABASE_URL") or os.environ.get("OSIRIS_ALLOW_LIVE") == "1":
+    if (os.environ.get("DATABASE_URL") or os.environ.get("OSIRIS_ALLOW_LIVE") == "1"
+            or _install_env().exists()):
         return None
+    if not _deployed_copy().exists():
+        return f"{caller}: refusing, {NO_OSIRIS}."
     return (
         f"{caller}: refusing, no DATABASE_URL is set, and this box's own dev fallback "
         "points at the same database every deployed service uses (no isolated dev "

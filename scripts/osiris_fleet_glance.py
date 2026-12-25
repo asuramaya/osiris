@@ -36,7 +36,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-DSN = os.environ.get("DATABASE_URL", "postgresql://osiris:osiris@127.0.0.1:5601/osiris")
+from src.config.dev_env import resolve_database_url  # noqa: E402
+
+DSN = resolve_database_url()
 EXPECTED = os.environ.get("OSIRIS_EXPECTED_MODEL", "claude-fable-5")
 LEASE_SECS = 900  # mirror osiris_mail_lease_secs: deliverable = unsettled + no live lease
 

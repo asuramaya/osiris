@@ -89,6 +89,8 @@ async def operator_debts(db: _DB, *, hood: str | None = None) -> dict[str, int]:
         "    AND (l.valid_until IS NULL OR l.valid_until > now()) "
         "    ORDER BY l.created_at DESC LIMIT 1) AS hood "
         "  FROM objects o WHERE o.type='Thread' AND o.status='active' "
+        "  AND o.id IN (SELECT object_id FROM assertions_hot WHERE is_current "
+        "    AND name='owner' AND left(value #>> '{}', 200) = 'operator') "
         "  AND (SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=o.id "
         "    AND a.name='owner' ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) "
         "    = 'operator' "

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from src import installer
 from src.installer import Env
 
@@ -14,7 +15,7 @@ def _env(tmp_path: Path, *, busy: set[int] | None = None, docker: bool = True,
          tools: set[str] | None = None, runs: list[list[str]] | None = None) -> Env:
     home = tmp_path / "home"
     repo = tmp_path / "repo"
-    home.mkdir()
+    home.mkdir(parents=True)
     repo.mkdir()
     have = {"uv", "docker"} | (tools or set())
     log = runs if runs is not None else []
@@ -133,6 +134,7 @@ class Fake:
         self.killed: list[int] = []
         self.spawned: list[str] = []
         self.spawn_env: list[dict[str, str]] = []
+        self.exec_env: list[dict[str, str]] = []
         tmp_path.mkdir(parents=True, exist_ok=True)
         self.env = _env(tmp_path)
         (self.env.repo / ".venv").mkdir()
@@ -141,16 +143,36 @@ class Fake:
         self.env.spawn = self.spawn
         self.env.wait_http = lambda url, secs: self.http_ok
         self.env.ident = lambda pid: self.alive.get(pid)
-        self.env.kill_group = self.killed.append
+        self.env.kill_group = self.kill
+        self.rev = "r1"
+        self.state: tuple[str | None, str | None] = (None, "0099")
+        self.dump_ok = True
+        self.env.revision = lambda: self.rev
+        self.env.migration_state = lambda cmd, e: self.state
+        self.env.dump = self.dump
 
     def execute(self, cmd, env):  # type: ignore[no-untyped-def]
         self.cmds.append(list(cmd))
+        self.exec_env.append(dict(env))
         if self.fail_on and self.fail_on in " ".join(cmd):
             return 1
+        if "alembic" in cmd and "upgrade" in cmd:
+            self.state = (self.state[1], self.state[1])
         if "soul-key" in cmd:
             self.env.key.parent.mkdir(parents=True, exist_ok=True)
             self.env.key.write_text("k")
         return 0
+
+    def kill(self, pid: int) -> None:
+        self.killed.append(pid)
+        self.alive.pop(pid, None)
+
+    def dump(self, project, path):  # type: ignore[no-untyped-def]
+        if not self.dump_ok:
+            return False
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"dump of {project}")
+        return True
 
     def spawn(self, cmd, env, cwd, log):  # type: ignore[no-untyped-def]
         pid = next(self.pids)
@@ -347,3 +369,351 @@ def test_setup_waits_for_the_database_to_really_answer(tmp_path: Path) -> None:
     assert fake.count("alembic") == 0          # no migration against a database not ready
     fake.env.db_ready = lambda url, secs: True
     assert fake.run() == 0
+
+
+def _copies(fake: Fake) -> list[Path]:
+    return sorted((fake.env.state_dir / "copies").glob("osiris-*.dump"))
+
+
+def test_a_first_install_takes_no_copy_there_is_nothing_to_lose(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0 and _copies(fake) == []
+
+
+def test_new_code_is_a_copy_then_a_migration_then_a_restart_and_nothing_is_rewritten(
+        tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0 and len(fake.spawned) == 3
+    fake.state, fake.rev = ("0098", "0099"), "r2"          # a pull brought one more migration
+    assert fake.run() == 0
+    text = "\n".join(fake.out)
+    assert len(_copies(fake)) == 1 and "migrated 0098 -> 0099" in text
+    assert len(fake.spawned) == 6 and len(fake.killed) == 3  # old code stopped, new code started
+    assert fake.count("decide") == 1                          # what was written is not rewritten
+    assert fake.run() == 0 and len(fake.spawned) == 6        # nothing changed: nothing restarted
+
+
+def test_no_copy_means_no_migration(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    fake.state, fake.rev, fake.dump_ok = ("0098", "0099"), "r2", False
+    before = fake.count("alembic")
+    assert fake.run() == 1
+    assert fake.count("alembic") == before and fake.state == ("0098", "0099")
+    assert "nothing was changed" in "\n".join(fake.out)
+
+
+def test_a_failed_migration_says_what_it_left_and_the_next_run_repairs(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    fake.state, fake.rev = ("0098", "0099"), "r2"
+    fake.fail_on = "alembic upgrade"
+    assert fake.run() == 1
+    text = "\n".join(fake.out)
+    assert "one transaction" in text and "0098" in text and "pg_restore" in text
+    assert len(fake.killed) == 3                              # the servers are stopped
+    assert len(_copies(fake)) == 1
+    fake.fail_on = None
+    assert fake.run() == 0 and fake.state == ("0099", "0099")
+
+
+def test_only_the_newest_three_copies_are_kept(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    copies = fake.env.state_dir / "copies"
+    copies.mkdir(parents=True)
+    for day in ("20200101", "20200102", "20200103", "20200104"):
+        (copies / f"osiris-{day}-000000.dump").write_text("old")
+    assert installer.backup_database(fake.env, lambda _: None) is not None
+    names = [p.name for p in _copies(fake)]
+    assert len(names) == 3 and "osiris-20200101-000000.dump" not in names
+
+
+def test_backup_says_how_to_put_it_back_and_that_the_key_is_not_in_it(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run(backup_db=True) == 2                     # nothing made yet
+    assert fake.run() == 0
+    assert fake.run(backup_db=True) == 0
+    text = "\n".join(fake.out)
+    assert "pg_restore" in text and "--clean" in text and "does not hold the encryption key" in text
+    assert len(_copies(fake)) == 1
+
+
+# --- Codex and OpenCode ---------------------------------------------------------------------
+
+def test_codex_gets_one_table_appended_the_rest_of_the_file_kept(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+    import tomllib
+
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    env = _env(tmp_path)
+    path = env.home / ".codex" / "config.toml"
+    path.parent.mkdir(parents=True)
+    original = 'model = "x"\n\n[profiles.a]\nname = "keep me"  # a comment\n'
+    path.write_text(original)
+    os.chmod(path, 0o640)
+    out: list[str] = []
+    assert installer.register_tools(env, ["codex"], 28790, out.append) == ["codex"]
+    text = path.read_text()
+    assert text.startswith(original) and (path.stat().st_mode & 0o777) == 0o640
+    assert tomllib.loads(text)["mcp_servers"]["osiris"]["url"] == "http://127.0.0.1:28790/mcp"
+    joined = "\n".join(out)
+    assert "tool_output_token_limit = 40000" in joined and "TOP of" in joined
+    assert "tool_output_token_limit" not in text            # advice only, never written
+    assert [p.name for p in path.parent.iterdir()] == ["config.toml"]
+
+
+def test_codex_link_stays_a_link_and_an_existing_entry_is_left_alone(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    env = _env(tmp_path)
+    real = tmp_path / "dotfiles" / "codex.toml"
+    real.parent.mkdir()
+    real.write_text("model = 'x'\n")
+    link = env.home / ".codex" / "config.toml"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(real)
+    assert installer.register_tools(env, ["codex"], 28790, lambda _: None) == ["codex"]
+    assert link.is_symlink() and "mcp_servers.osiris" in real.read_text()
+    again = real.read_text()
+    # an entry that is there and was not made by setup is not replaced
+    assert installer.register_tools(env, ["codex"], 28790, lambda _: None) == []
+    assert real.read_text() == again
+
+
+def test_a_codex_config_that_is_not_valid_toml_is_not_touched(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    env = _env(tmp_path)
+    path = env.home / ".codex" / "config.toml"
+    path.parent.mkdir(parents=True)
+    path.write_text("this is [not toml\n")
+    out: list[str] = []
+    assert installer.register_tools(env, ["codex"], 28790, out.append) == []
+    assert path.read_text() == "this is [not toml\n" and "by hand" in "\n".join(out)
+
+
+def test_opencode_entry_is_merged_and_a_commented_file_is_left_alone(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    path = env.home / ".config" / "opencode" / "opencode.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"model": "m", "mcp": {"other": {"type": "remote", "url": "u"}}}))
+    assert installer.register_tools(env, ["opencode"], 28790, lambda _: None) == ["opencode"]
+    got = json.loads(path.read_text())
+    assert got["model"] == "m" and set(got["mcp"]) == {"other", "osiris"}
+    assert got["mcp"]["osiris"] == {"type": "remote", "url": "http://127.0.0.1:28790/mcp"}
+    env2 = _env(tmp_path / "b")
+    c = env2.home / ".config" / "opencode" / "opencode.jsonc"
+    c.parent.mkdir(parents=True)
+    c.write_text('{ // my notes\n "model": "m" }\n')
+    out: list[str] = []
+    assert installer.register_tools(env2, ["opencode"], 28790, out.append) == []
+    assert c.read_text() == '{ // my notes\n "model": "m" }\n' and "by hand" in "\n".join(out)
+
+
+def test_codex_and_opencode_show_up_in_the_plan_only_when_picked(tmp_path: Path) -> None:
+    env = _env(tmp_path, tools={"codex", "opencode"})
+    plain = installer.render(installer.inspect(env, mcp_port=1, console_port=2))
+    assert "config.toml" not in plain and "opencode.json" not in plain
+    picked = installer.render(installer.inspect(env, mcp_port=1, console_port=2,
+                                                register=["codex", "opencode"]))
+    assert "config.toml (one table appended" in picked and "opencode.json (one server" in picked
+
+
+# --- who can read what setup keeps, and unknown is never empty ----------------------------------
+
+def test_the_copy_is_private_from_the_first_byte(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    seen: dict[str, int] = {}
+
+    def fake_run(cmd, **kw):  # type: ignore[no-untyped-def]
+        fd = kw["stdout"].fileno()
+        seen["file"] = os.fstat(fd).st_mode & 0o777          # mode while it is still empty
+        seen["dir"] = Path(f"/proc/self/fd/{fd}").resolve().parent.stat().st_mode & 0o777
+        os.write(fd, b"PGDMP")
+        return installer.subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(installer.subprocess, "run", fake_run)
+    old = os.umask(0o022)          # a common umask would make both world-readable
+    try:
+        assert installer._dump("p", tmp_path / "state" / "copies" / "c.dump")
+    finally:
+        os.umask(old)
+    assert seen == {"file": 0o600, "dir": 0o700}
+
+
+def test_the_record_the_logs_and_setups_folders_are_private(tmp_path: Path) -> None:
+    import os
+
+    old = os.umask(0o022)
+    try:
+        fake = Fake(tmp_path)
+        assert fake.run() == 0
+        assert fake.run(backup_db=True) == 0
+    finally:
+        os.umask(old)
+    mode = lambda p: p.stat().st_mode & 0o777  # noqa: E731
+    assert mode(fake.env.state_dir) == 0o700 and mode(fake.env.run_dir) == 0o700
+    assert mode(fake.env.state_dir / "copies") == 0o700 and mode(fake.env.record) == 0o600
+
+
+def test_a_log_file_is_private_from_creation(tmp_path: Path) -> None:
+    import os
+    import signal
+
+    old = os.umask(0o022)
+    try:
+        log = tmp_path / "x.log"
+        pid = installer._spawn(["true"], dict(os.environ), tmp_path, log)
+    finally:
+        os.umask(old)
+    assert log.stat().st_mode & 0o777 == 0o600
+    try:
+        os.waitpid(pid, 0)
+    except OSError:
+        pass
+    del signal
+
+
+def test_a_database_whose_version_cannot_be_read_is_copied_or_left_alone(
+        tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    fake.state, fake.rev = (installer.UNKNOWN, installer.UNKNOWN), "r2"
+    fake.dump_ok = False
+    before = fake.count("alembic")
+    assert fake.run() == 1
+    assert fake.count("alembic") == before                  # no copy, no migration
+    assert "version could not be read" in "\n".join(fake.out)
+    fake.dump_ok = True
+    assert fake.run() == 0 and len(_copies(fake)) == 1      # a copy is made, then it goes on
+
+
+def test_a_vanished_version_table_on_an_install_that_was_migrated_is_not_empty(
+        tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0                                  # setup migrated here before
+    fake.state = (None, "0099")                             # now it reads as empty
+    assert fake.run() == 0 and len(_copies(fake)) == 1
+
+
+def test_code_older_than_the_database_says_so_in_one_sentence(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    fake.state, fake.rev = ("0150", "0099"), "r0"
+    fake.env.known_revision = lambda rev: False
+    before = fake.count("alembic")
+    assert fake.run() == 1
+    text = "\n".join(fake.out)
+    assert "code is older than the database" in text and "nothing was changed" in text
+    assert fake.count("alembic") == before and _copies(fake) == []
+
+
+def test_the_servers_are_stopped_before_the_copy_is_taken(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    at_copy: list[int] = []
+    real = fake.dump
+
+    def dump(project, path):  # type: ignore[no-untyped-def]
+        at_copy.append(len(fake.killed))
+        return real(project, path)
+
+    fake.env.dump = dump
+    fake.state, fake.rev = ("0098", "0099"), "r2"
+    assert fake.run() == 0 and at_copy == [3]
+
+
+def test_backup_status_tells_whether_a_copy_exists(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    assert fake.run(backup_check=True) == 1
+    assert "uv run osiris setup --backup" in fake.out[-1]
+    assert fake.run(backup_db=True) == 0
+    assert fake.run(backup_check=True) == 0 and "Newest copy" in fake.out[-1]
+
+
+def test_every_copy_leaves_a_small_private_note_of_when_and_where(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    note = fake.env.state_dir / "last_copy.json"
+    assert not note.exists()
+    assert fake.run(backup_db=True) == 0
+    got = json.loads(note.read_text())
+    assert set(got) == {"at", "path", "bytes", "kind"} and got["kind"] == "manual"
+    assert note.stat().st_mode & 0o777 == 0o600 and Path(got["path"]).exists()
+
+
+# --- random passwords for new installs ----------------------------------------------------------
+
+def _everything_setup_said_or_ran(fake: Fake) -> str:
+    """Every word printed, every command line, every spawned command, the record."""
+    return "\n".join(fake.out + [" ".join(c) for c in fake.cmds] + fake.spawned
+                      + [fake.env.record.read_text()])
+
+
+def test_a_new_install_makes_its_own_passwords_and_never_shows_them(tmp_path: Path) -> None:
+    import os
+
+    old = os.umask(0o022)
+    try:
+        fake = Fake(tmp_path)
+        assert fake.run() == 0
+    finally:
+        os.umask(old)
+    sd = fake.env.state_dir / "secrets"
+    mode = lambda p: p.stat().st_mode & 0o777  # noqa: E731
+    assert mode(sd) == 0o700
+    for name in ("postgres_password", "redis_password", "redis.conf"):
+        assert mode(sd / name) == 0o600
+    pg, rd = (sd / "postgres_password").read_text(), (sd / "redis_password").read_text()
+    assert len(pg) >= 32 and len(rd) >= 32 and pg != rd and pg != "osiris"
+    said = _everything_setup_said_or_ran(fake)
+    assert pg not in said and rd not in said        # never printed, never an argument
+    assert f"requirepass {rd}" in (sd / "redis.conf").read_text()
+    env_file = fake.env.home / ".config" / "osiris" / "install.env"
+    assert mode(env_file) == 0o600 and pg in env_file.read_text() and rd in env_file.read_text()
+    # the password reaches the children through their environment only
+    assert any(f":{pg}@" in e.get("DATABASE_URL", "") for e in fake.exec_env)
+    assert fake.env.record.read_text().count(pg) == 0
+    compose = next(c for c in fake.cmds if "compose" in c)
+    assert compose[compose.index("-f") + 1].endswith("compose.install.secure.yml")
+    assert fake.exec_env[0]["OSIRIS_SECRETS_DIR"] == str(sd)
+
+
+def test_a_repair_reuses_the_passwords_it_made(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    sd = fake.env.state_dir / "secrets"
+    names = ("postgres_password", "redis_password", "redis.conf")
+    before = {n: (sd / n).read_text() for n in names}
+    assert fake.run() == 0
+    assert {n: (sd / n).read_text() for n in before} == before
+
+
+def test_an_install_made_before_keeps_its_old_way(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    fake.env.state_dir.mkdir(parents=True)
+    fake.env.record.write_text(json.dumps({            # a record from before random passwords
+        "state": "done", "project": "osiris-install", "db_port": 15432, "redis_port": 16379,
+        "mcp_port": 28790, "console_port": 28011, "profile": "core", "made": []}))
+    fake.env.project_exists = lambda p: True
+    assert fake.run() == 0
+    assert not (fake.env.state_dir / "secrets").exists()
+    compose = next(c for c in fake.cmds if "compose" in c)
+    assert compose[compose.index("-f") + 1].endswith("compose.install.yml")
+    assert any(e.get("DATABASE_URL", "").startswith("postgresql://osiris:osiris@")
+               for e in fake.exec_env)
+
+
+def test_a_lost_password_file_with_the_data_volume_still_there_stops_setup(
+        tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    (fake.env.state_dir / "secrets" / "postgres_password").unlink()
+    fake.env.project_exists = lambda p: True
+    before = len(fake.cmds)
+    assert fake.run() == 2
+    assert "cannot be recovered" in "\n".join(fake.out) and len(fake.cmds) == before

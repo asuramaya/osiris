@@ -750,12 +750,14 @@ async def send_message(
                                     evidence_class=EvidenceClass.SELF_DECLARED.value)
         return [str(t) for t in resolved_threads]
 
-    dup = await pool.fetchrow(
-        "SELECT id, thread_id FROM fleet_messages WHERE from_agent=$1 "
-        "AND to_project IS NOT DISTINCT FROM $2 AND to_agent IS NOT DISTINCT FROM $3 "
-        "AND md5(body)=md5($4) AND created_at > now() - make_interval(secs => $5) "
-        "ORDER BY id DESC LIMIT 1", from_agent, to_p, to_a, body, dedup_window_secs)
-    if dup is not None:
+    async def _already(on: Any) -> Any:
+        return await on.fetchrow(
+            "SELECT id, thread_id FROM fleet_messages WHERE from_agent=$1 "
+            "AND to_project IS NOT DISTINCT FROM $2 AND to_agent IS NOT DISTINCT FROM $3 "
+            "AND md5(body)=md5($4) AND created_at > now() - make_interval(secs => $5) "
+            "ORDER BY id DESC LIMIT 1", from_agent, to_p, to_a, body, dedup_window_secs)
+
+    async def _as_sent_before(dup: Any) -> dict[str, Any]:
         stamped = await _stamp_threads()
         return {"id": dup["id"], "to": to_p, "to_agent": to_a,
                 "thread_id": dup["thread_id"], "dedup": True,
@@ -768,6 +770,9 @@ async def send_message(
                    else {}),
                 **({"threads_stamped": stamped} if stamped else {}),
                 **({"addressee_resolved": addressee_resolved} if addressee_resolved else {})}
+
+    if (dup := await _already(pool)) is not None:
+        return await _as_sent_before(dup)
     # THE OPERATOR'S DESK IS NOT A LOG: a scheduled job or system process reporting to the
     # operator posts ONE current notice, not one more unread message per run (measured: about
     # 2,000 unread, almost all automated and ungraded). The notice is graded (a fyi unless it
@@ -785,11 +790,19 @@ async def send_message(
             "AND left(body, $4) = $3 ORDER BY id", from_agent, to_p, key, len(key))]
         if rolled:
             body = f"{body}\n\n(replaces {len(rolled)} earlier unread notice(s) from this job)"
-    mid = await pool.fetchval(
-        "INSERT INTO fleet_messages (from_agent, from_project, to_project, to_agent, body, "
-        "reply_to, thread_id, desk_kind, grade) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) "
-        "RETURNING id",
-        from_agent, from_project, to_p, to_a, body, reply_to, thread, desk_kind, grade)
+    # The look above and this write are two steps: the same mail sent several times at one moment
+    # passed the look each time. One at a time from here, and each looks again.
+    async with pool.acquire() as conn, conn.transaction():
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))",
+                           f"mail:{from_agent}:{to_p}:{to_a}:{body}")
+        dup = await _already(conn)
+        mid = None if dup is not None else await conn.fetchval(
+            "INSERT INTO fleet_messages (from_agent, from_project, to_project, to_agent, body, "
+            "reply_to, thread_id, desk_kind, grade) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) "
+            "RETURNING id",
+            from_agent, from_project, to_p, to_a, body, reply_to, thread, desk_kind, grade)
+    if dup is not None:
+        return await _as_sent_before(dup)
     stamped = await _stamp_threads()
     if rolled:
         await pool.execute(

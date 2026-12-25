@@ -5548,6 +5548,8 @@ async def orient(project: str | None = None, subagent_id: str | None = None,
     if scoped is not None:
         fleet_open = await pool.fetchval(
             "SELECT count(*) FROM objects o WHERE o.type='Thread' AND o.status='active' "
+            "AND o.id IN (SELECT object_id FROM assertions_hot WHERE is_current "
+            "  AND name='status' AND left(value #>> '{}', 200) = 'open') "
             "AND (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id "
             "  AND s.name='status' ORDER BY s.confidence DESC, s.observed_at DESC, "
             "s.id DESC LIMIT 1)"
@@ -5602,6 +5604,8 @@ async def orient(project: str | None = None, subagent_id: str | None = None,
         "AND (l.valid_until IS NULL OR l.valid_until > now()) "
         "JOIN objects p ON p.id=l.to_id AND p.type='SoftwareProject' AND p.status='active' "
         "WHERE o.type='Thread' AND o.status='active' "
+        "AND o.id IN (SELECT object_id FROM assertions_hot WHERE is_current AND name='status' "
+        "  AND left(value #>> '{}', 200) = 'open') "
         "AND (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id "
         "  AND s.name='status' ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1)"
         "  = 'open' "
@@ -5612,6 +5616,8 @@ async def orient(project: str | None = None, subagent_id: str | None = None,
     # attribute an unfiled thread to.
     fleet_map_unfiled = await pool.fetchval(
         "SELECT count(*) FROM objects o WHERE o.type='Thread' AND o.status='active' "
+        "AND o.id IN (SELECT object_id FROM assertions_hot WHERE is_current AND name='status' "
+        "  AND left(value #>> '{}', 200) = 'open') "
         "AND (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id "
         "  AND s.name='status' ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1)"
         "  = 'open' "
@@ -10839,7 +10845,11 @@ async def open_thread(
             assignee = resolved_owner
         else:
             owner = resolved_owner
-    dup = await capture.find_near_duplicate_open_thread(pool, summary, repo=repo)
+    dup = await capture.find_near_duplicate_open_thread(pool, summary, repo=repo,
+                                                        exact_only=True)
+    twin = None if dup is not None else await capture.find_near_duplicate_open_thread(
+        pool, summary, repo=repo)  # like it, not the same: opened all the same, and named
+    reopened = await capture.closed_before(pool, summary, repo=repo)
     if dup is not None:
         out: dict[str, Any] = {"id": str(dup), "summary": summary, "status": "open",
                                "deduped": "true",
@@ -10942,10 +10952,16 @@ async def open_thread(
     # which calls capture.open_thread directly and was already outside this wrapper's
     # dedup check too): a caller who already matched an existing open Thread doesn't
     # need a second search to be told something related exists.
+    if reopened:
+        out["reopened"] = reopened
     prior = await _surface_prior_art(pool, summary, repo=repo, actor=actor)
+    if twin is not None:
+        prior = [{"id": str(twin)[:8], "type": "Thread", "grade": "strong",
+                  "summary": await capture._thread_summary(pool, twin) or ""},
+                 *(p for p in prior or [] if not str(twin).startswith(str(p["id"])[:8]))]
     if prior:
         out["prior_art"] = _slim_prior_art(prior)
-        if capture.prior_art_is_strong(prior):
+        if twin is not None or capture.prior_art_is_strong(prior):
             top = prior[0]
             if top.get("type") == "Thread":
                 out["prior_art_flag"] = (
@@ -12188,6 +12204,7 @@ async def settle(
         thread_repo = _rd["repo"]
         repo_defaulted = _rd["repo_defaulted"]
         opened: dict[str, Any] = {}
+        reopened = await capture.closed_before(pool, summary, repo=thread_repo)
         try:
             if set(item) - {"unlinked_because"}:  # arc, branch, resolves...: see decisions
                 opened = await open_thread(
@@ -12238,6 +12255,8 @@ async def settle(
         if lost := _not_linked(opened):
             thread_entry["not_linked"] = lost
             unlinked += len(lost)
+        if reopened:
+            thread_entry["reopened"] = reopened
         if opened.get("deduped") == "true" and opened.get("note"):
             thread_entry["note"] = opened["note"]
         if repo_defaulted:

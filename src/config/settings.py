@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     """Runtime configuration. Single-operator self-hosted box; secrets via env."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # `.env` of the working folder, then the file `osiris setup` writes (readable only by the
+    # person) so the osiris command finds a setup install by itself; real environment
+    # variables beat both.
+    model_config = SettingsConfigDict(
+        env_file=(".env", str(Path.home() / ".config" / "osiris" / "install.env")),
+        extra="ignore")
 
     # "full": the whole server. "core": nine tools only (src/mcp_profile.py). Off by default.
     osiris_mcp_profile: str = "full"

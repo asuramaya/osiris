@@ -23,7 +23,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -32,13 +31,16 @@ from typing import Any
 
 import asyncpg
 from src.actions.core import Actions
-from src.config.dev_env import refuse_silent_live_db
+from src.config.dev_env import (
+    refuse_silent_live_db,
+    resolve_database_url,  # noqa: E402
+)
 from src.db.pool import create_pool
 from src.orchestrator.agents import _CONF, _EC, _generation, _lineage_head, mint_heir
 from src.parsers.base import EvidenceClass
 from src.parsers.evidence import confidence_for
 
-DSN = os.environ.get("DATABASE_URL", "postgresql://osiris:osiris@127.0.0.1:5601/osiris")
+DSN = resolve_database_url()
 PROJECTS = Path.home() / ".claude" / "projects"
 
 

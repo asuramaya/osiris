@@ -3407,14 +3407,18 @@ async def _pg_trgm_enabled(pool: asyncpg.Pool) -> bool:
 
 
 async def find_near_duplicate_open_thread(
-    pool: asyncpg.Pool, summary: str, *, repo: str | None,
+    pool: asyncpg.Pool, summary: str, *, repo: str | None, exact_only: bool = False,
 ) -> uuid.UUID | None:
     """An existing open thread on this project that is the same fact as `summary`, reworded,
     or None. Checked before minting (open_thread's caller): a normalized exact match first
     (case/punctuation/whitespace), then a conservative similarity check over that project's
     open threads, pg_trgm's `similarity()` when the database has the extension, else a
     Python-side ratio on the same small candidate set. No `repo` means no safe scope to dedup
-    against, so it stands down rather than guess fleet-wide."""
+    against, so it stands down rather than guess fleet-wide.
+
+    `exact_only` stops after the first: only the same words are the same promise. Short ones
+    that differ in a number or a name ("Pay invoice 1041", "Pay invoice 1042") are more than
+    similar enough for the second check, and a promise taken for another one is lost."""
     if not repo:
         return None
     proj = await _resolve_repo(pool, repo.removeprefix("repo:").strip())
@@ -3440,6 +3444,8 @@ async def find_near_duplicate_open_thread(
     for tid, cand in candidates:
         if _normalize_for_dedup(cand) == norm_new:
             return uuid.UUID(str(tid))
+    if exact_only:
+        return None
     if await _pg_trgm_enabled(pool):
         ids = [tid for tid, _ in candidates]
         bodies = [cand for _, cand in candidates]
@@ -4361,6 +4367,21 @@ async def resolve_thread(
     tid = await _find_thread(actions.pool, ref)
     if tid is None:
         return None
+    target = await _find_artifact(actions.pool, artifact) if artifact else None
+    if actions._conn is not None:  # the caller's own transaction
+        await _close_thread(actions, tid, because, artifact, target, source)
+    else:
+        async with actions.atomic() as a:
+            await _close_thread(a, tid, because, artifact, target, source)
+    return tid
+
+
+async def _close_thread(
+    actions: Actions, tid: uuid.UUID, because: str | None, artifact: str | None,
+    target: uuid.UUID | None, source: str,
+) -> None:
+    """The writes of a closing, in one transaction: a server that dies in the middle leaves the
+    thread open, never closed without its reason or without who closed it."""
     observed = datetime.now(UTC)
     # SINGULAR: a resolve is a workflow transition, not a corroborating witness. It must
     # supersede every open source's status, not just its own, or the thread reads
@@ -4375,11 +4396,9 @@ async def resolve_thread(
     if because:
         await actions.assert_singular_property(tid, "resolved_because", because, source,
                                                observed, _CONF, evidence_class=_EC)
-    target = None
     if artifact:
         await actions.assert_property(tid, "resolved_artifact", artifact.strip(), source,
                                       observed, _CONF, evidence_class=_EC)
-        target = await _find_artifact(actions.pool, artifact)
         if target is not None and not await actions.pool.fetchval(
                 "SELECT 1 FROM links WHERE from_id=$1 AND to_id=$2 "
                 "AND type='resolved_by' LIMIT 1", tid, target):
@@ -4387,7 +4406,28 @@ async def resolve_thread(
                                       evidence_class=_EC)
     if target is None:
         await _mint_closed_by(actions, tid, source, observed)
-    return tid
+
+
+async def closed_before(
+    pool: asyncpg.Pool, summary: str, *, repo: str | None,
+) -> dict[str, str] | None:
+    """Who closed the thread with exactly this text, when and why, or None when there is none or
+    it is open. Asked before opening it again, so the caller can be told: a call sent a second
+    time after a time-out can arrive when somebody has already done the work."""
+    row = await pool.fetchrow(
+        "SELECT o.id, s.v, s.source_id, s.observed_at, (SELECT b.value #>> '{}' "
+        "  FROM current_assertions b WHERE b.object_id=o.id AND b.name='resolved_because' "
+        "  ORDER BY b.confidence DESC, b.observed_at DESC, b.id DESC LIMIT 1) AS because "
+        "FROM objects o JOIN LATERAL (SELECT a.value #>> '{}' AS v, a.source_id, a.observed_at "
+        "  FROM current_assertions a WHERE a.object_id=o.id AND a.name='status' "
+        "  ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) s ON true "
+        "WHERE o.type='Thread' AND o.canonical=$1", _thread_canon(summary, repo))
+    if row is None or row["v"] != "resolved":
+        return None
+    return {"closed_by": row["source_id"], "at": row["observed_at"].isoformat(),
+            "because": row["because"] or "",
+            "note": "this was closed and is open again. If you only sent the same call twice, "
+                    "close it again"}
 
 
 async def resolve_threads_bulk(
