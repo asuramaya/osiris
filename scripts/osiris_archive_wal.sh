@@ -58,12 +58,13 @@ fi
 # never overwritten (overwriting a completed archive risks corrupting it mid-write against
 # a concurrent reader on the host side). A same-name, different copy is impossible under
 # normal operation and is refused loudly rather than silently trusted. An existing copy
-# may be raw (written before compression, or by the fallback) or compressed.
+# may be raw (written before compression, or by the fallback) or compressed. Compared byte by
+# byte: every segment is the same size, so a file of zeros left by a power cut has the right one.
 if [ -e "$DEST" ]; then
-  if [ "$(stat -c%s "$DEST" 2>/dev/null)" = "$(stat -c%s "$SRC")" ]; then
+  if cmp -s "$DEST" "$SRC"; then
     exit 0
   fi
-  echo "osiris_archive_wal: $DEST exists with a DIFFERENT size than $SRC, refusing to overwrite" >&2
+  echo "osiris_archive_wal: $DEST exists but does not match $SRC, refusing to overwrite" >&2
   exit 1
 fi
 if [ -e "$DEST.zst" ]; then

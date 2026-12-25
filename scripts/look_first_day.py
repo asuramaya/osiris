@@ -17,7 +17,8 @@ SIZES = [("desktop", 1440, 900), ("phone", 390, 800)]
 
 def one_session(cwd: str) -> Script:
     yield "mount", {"cwd": cwd}
-    yield "record_decision", {"summary": "Keep the notes as plain files", "rationale": "Nothing to run for one person.", "kind": "choice", "repo": base.PROJECT}
+    first = json.loads((yield "record_decision", {"summary": "Keep the notes as plain files", "rationale": "Nothing to run for one person.", "kind": "choice", "repo": base.PROJECT}))
+    yield "record_decision", {"summary": "Keep the notes in one shared folder", "rationale": "Plain files in many places were hard to find.", "kind": "choice", "repo": base.PROJECT, "supersedes": first["id"]}
     yield "record_decision", {"summary": "Name each export by its day", "rationale": "Two offices overwrote each other's file.", "kind": "choice", "repo": base.PROJECT}
     yield "open_thread", {"summary": "Write the export command", "kind": "obligation", "repo": base.PROJECT}
     return "done"
@@ -33,10 +34,18 @@ async def shoot(url: str, state: str) -> dict:
             page.on("pageerror", lambda e: errs.append(str(e)))
             await page.goto(url + "/ui/"); await page.wait_for_timeout(6000)
             await page.screenshot(path=str(OUT / f"{state}-{name}-agents.png"))
-            row = page.locator("[data-first-open]").first
+            row = page.locator("[data-first-open]").nth(2)
             if await row.count() and await row.is_visible():
-                await row.click(); await page.wait_for_timeout(1500)
+                await row.click(); await page.wait_for_timeout(2500)
                 await page.screenshot(path=str(OUT / f"{state}-{name}-agents-open.png"))
+            if await row.count():   # the same record in the other theme
+                dctx = await b.new_context(viewport={"width": w, "height": h}, color_scheme="dark"); dpage = await dctx.new_page()
+                await dpage.goto(url + "/ui/"); await dpage.wait_for_timeout(5000)
+                drow = dpage.locator("[data-first-open]").nth(2)
+                if await drow.count():
+                    await drow.click(); await dpage.wait_for_timeout(2500)
+                    await dpage.screenshot(path=str(OUT / f"{state}-{name}-agents-open-dark.png"))
+                await dctx.close()
             await page.goto(url + "/ui/?open=global&v=details"); await page.wait_for_timeout(5000)
             await page.screenshot(path=str(OUT / f"{state}-{name}-details.png"))
             await page.goto(url + "/ui/"); await page.wait_for_timeout(2500)
@@ -47,6 +56,9 @@ async def shoot(url: str, state: str) -> dict:
             await tap.click()
             await page.wait_for_timeout(7000)
             await page.screenshot(path=str(OUT / f"{state}-{name}-map.png"))
+            picked = await page.evaluate("(()=>{const n=(window.OsirisSpace&&window.OsirisSpace.idToNode||[]).find(n=>n.type==='Decision'); if(n){window.OsirisSpace.selectObject(n.id);return n.id;} return null;})()")
+            if picked:
+                await page.wait_for_timeout(2500); await page.screenshot(path=str(OUT / f"{state}-{name}-map-record.png"))
             nodes = await page.evaluate("(window.OsirisSpace&&window.OsirisSpace.idToNode||[]).filter(n=>n.type!=='Type').map(n=>[n.type,n.name||n.label||n.canonical||n.id])")
             for over in ("Backups", "Settings"):
                 await page.goto(url + "/ui/"); await page.wait_for_timeout(2500)
@@ -70,6 +82,8 @@ async def copy_check(url: str) -> dict:
             ctx = await b.new_context(permissions=perms); page = await ctx.new_page()
             await page.goto(url + "/ui/"); await page.wait_for_timeout(4000)
             btn = page.locator("[data-first-copy]").first
+            if not await btn.count():
+                out[name] = {"button": "no Copy button on this page (the install is not empty)"}; await ctx.close(); continue
             await btn.click(); await page.wait_for_timeout(800)
             out[name] = {"button": await btn.inner_text()}
             if perms: out[name]["clipboard"] = (await page.evaluate("navigator.clipboard.readText()"))[:60]

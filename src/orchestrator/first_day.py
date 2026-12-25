@@ -33,7 +33,10 @@ SELECT o.id, o.type, p.canonical AS project, f.observed_at AS written_at, f.sour
  (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id AND s.name='is_handoff'
   ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) AS handoff,
  (SELECT s.value FROM current_assertions s WHERE s.object_id=o.id AND s.name='handoff_picked_up'
-  ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) AS took
+  ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) AS took,
+ (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id AND s.name='superseded_by'
+  ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) AS replaced_by,
+ EXISTS (SELECT 1 FROM current_assertions s WHERE s.object_id=o.id AND s.name='retracted') AS withdrawn
 FROM objects o
 JOIN LATERAL (SELECT a.observed_at, a.source_id FROM assertions a WHERE a.object_id=o.id AND a.name='summary'
               ORDER BY a.observed_at, a.id LIMIT 1) f ON true
@@ -44,10 +47,11 @@ WHERE o.status='active' AND o.type IN ('Decision', 'Thread')
   AND o.id = ANY($5::uuid[])
   AND f.source_id <> 'agent:setup'
   AND ($1::text IS NULL OR f.source_id = $1)
-  AND NOT EXISTS (SELECT 1 FROM current_assertions s WHERE s.object_id=o.id
-                  AND s.name IN ('superseded_by', 'retracted'))
+ 
 ), g AS (
-SELECT x.*, CASE WHEN handoff = 'true' AND (type = 'Decision' OR COALESCE(status, 'open') = 'open') THEN 'handoff'
+SELECT x.*, CASE WHEN withdrawn THEN NULL
+                 WHEN replaced_by IS NOT NULL THEN CASE WHEN type = 'Decision' THEN 'decision' END
+                 WHEN handoff = 'true' AND (type = 'Decision' OR COALESCE(status, 'open') = 'open') THEN 'handoff'
                  WHEN type = 'Thread' AND COALESCE(status, 'open') = 'open' THEN 'promise'
                  WHEN type = 'Decision' THEN 'decision' END AS grp
 FROM x WHERE summary IS NOT NULL
@@ -73,6 +77,8 @@ def _took(value: Any) -> str | None:
 
 
 def _program(who: dict[str, Any]) -> str:
+    if who.get("agent") == SETUP:
+        return "Osiris setup"
     if who.get("harness"):
         return str(who["harness"]).replace("-", " ").title()
     return "an unknown program"
@@ -108,7 +114,7 @@ async def _candidates(pool: asyncpg.Pool, agent: str | None) -> tuple[list[Any],
         "AND o.type IN ('Decision', 'Thread')")
     threads = await pool.fetch("SELECT id FROM objects WHERE type='Thread' AND status='active'")
     gone = ("EXISTS (SELECT 1 FROM current_assertions g WHERE g.object_id=o.id "
-            "AND g.name IN ('superseded_by', 'retracted'))")
+            "AND g.name = 'retracted')")
     if agent is None:
         newest = await pool.fetch(
             "SELECT id FROM objects WHERE type='Decision' AND status='active' "
@@ -116,7 +122,7 @@ async def _candidates(pool: asyncpg.Pool, agent: str | None) -> tuple[list[Any],
         total = int(await pool.fetchval(
             "SELECT (SELECT count(*) FROM objects WHERE type='Decision' AND status='active') - "
             "(SELECT count(DISTINCT o.id) FROM objects o JOIN current_assertions a ON a.object_id=o.id "
-            " WHERE o.type='Decision' AND o.status='active' AND a.name IN ('superseded_by', 'retracted')) - "
+            " WHERE o.type='Decision' AND o.status='active' AND a.name = 'retracted') - "
             "(SELECT count(DISTINCT o.id) FROM objects o JOIN assertions a ON a.object_id=o.id "
             " AND a.name='summary' AND a.source_id=$1 WHERE o.type='Decision' AND o.status='active')",
             SETUP) or 0)
@@ -146,7 +152,7 @@ async def read_first_day(pool: asyncpg.Pool, *, mcp_url: str, agent: str | None 
             more[r["grp"]] = max(int(r["total"]) - LIMITS[r["grp"]], 0)
         who = await _written_by(pool, r["id"])
         entries.append({
-            "id": str(r["id"])[:8], "what": "promise" if r["type"] == "Thread" else "decision", "grp": r["grp"],
+            "id": str(r["id"])[:8], "uuid": str(r["id"]), "replaced_by_id": r["replaced_by"], "what": "promise" if r["type"] == "Thread" else "decision", "grp": r["grp"],
             "kind": r["kind"], "summary": r["summary"], "project": (r["project"] or "").removeprefix("repo:"),
             "at": r["written_at"].isoformat(), "agent": who.get("agent"),
             "program": _program(who), "model": who.get("model"), "picked_up": _took(r["took"])})
@@ -160,6 +166,13 @@ async def read_first_day(pool: asyncpg.Pool, *, mcp_url: str, agent: str | None 
         " ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) = 'resolved' "
         "AND ($1::text IS NULL OR EXISTS (SELECT 1 FROM assertions a WHERE a.object_id=o.id "
         " AND a.name='summary' AND a.source_id=$1))", agent) or 0)
+    wanted = [e["replaced_by_id"] for e in entries if e.get("replaced_by_id")]
+    names = {str(r["id"]): r["summary"] for r in await pool.fetch(
+        "SELECT o.id, (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id AND s.name='summary' "
+        " ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) AS summary "
+        "FROM objects o WHERE o.id::text = ANY($1::text[])", wanted)} if wanted else {}
+    for e in entries:
+        e["replaced_by"] = names.get(str(e.pop("replaced_by_id", None)))
     programs: dict[str, dict[str, Any]] = {}
     for e in entries:   # newest first, so the first sighting is the latest
         key = str(e["agent"])
@@ -180,24 +193,60 @@ async def read_first_day(pool: asyncpg.Pool, *, mcp_url: str, agent: str | None 
     }
 
 
+async def _named(pool: asyncpg.Pool, ids: list[Any]) -> list[dict[str, str]]:
+    """{id (the short one), uuid, summary} for each object, in the order given."""
+    out = []
+    for oid in ids:
+        text = await pool.fetchval(
+            "SELECT (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id AND s.name='summary' "
+            " ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) FROM objects o WHERE o.id::text = $1",
+            str(oid))
+        if text:
+            out.append({"id": str(oid)[:8], "uuid": str(oid), "summary": text})
+    return out
+
+
 async def read_item(pool: asyncpg.Pool, ref: str) -> dict[str, Any]:
-    """One entry in full: its words, the reason, who wrote it and when, and what it replaced."""
+    """The history of one record, in the order a person asks: what was decided, why, who said it and
+    when, what it replaced and what replaced it, how a promise was kept and on what evidence, who took a
+    handoff on. Only what exists is there; everything is read from properties and links."""
     got = await recall(pool, ref)
     if "error" in got:
         return {"error": got["error"]}
     oid = await pool.fetchval(
         "SELECT id FROM objects WHERE id::text LIKE $1 || '%' AND type IN ('Decision', 'Thread') LIMIT 1",
         str(got["id"]))
-    replaced = await pool.fetch(   # a replaced decision carries `superseded_by` naming the one that replaced it
-        "SELECT t.id, (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=t.id "
-        " AND s.name='summary' ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) AS summary "
-        "FROM current_assertions a JOIN objects t ON t.id=a.object_id "
-        "WHERE a.name='superseded_by' AND a.value #>> '{}' = $1::text", str(oid))
     who = got.get("written_by") or {}
-    return {"summary": got.get("summary"), "why": got.get("rationale"), "status": got.get("status"),
-            "program": _program(who), "model": who.get("model"), "at": who.get("at"),
-            "replaced": [{"id": str(r["id"])[:8], "summary": r["summary"] or ""} for r in replaced],
-            "notes": [n.get("text") or n.get("note") or "" for n in got.get("notes") or []]}
+    is_thread = got.get("type") == "Thread"
+    replaced = await pool.fetch(   # a replaced decision carries `superseded_by` naming the one that replaced it
+        "SELECT a.object_id FROM current_assertions a JOIN objects t ON t.id=a.object_id "
+        "WHERE a.name='superseded_by' AND a.value #>> '{}' = $1::text", str(oid))
+    replaced_by = got.get("superseded_by")
+    kept: dict[str, Any] | None = None
+    if is_thread and got.get("status") == "resolved":
+        step = await pool.fetchrow(
+            "SELECT source_id, observed_at FROM current_assertions WHERE object_id=$1 AND name='status' "
+            "AND value #>> '{}' = 'resolved' ORDER BY observed_at DESC, id DESC LIMIT 1", oid)
+        proof = await pool.fetch("SELECT to_id FROM links WHERE from_id=$1 AND type='resolved_by'", oid)
+        kept = {"how": got.get("resolved_because"), "evidence_text": got.get("resolved_artifact"),
+                "evidence": await _named(pool, [r["to_id"] for r in proof]),
+                "by": step["source_id"] if step else None,
+                "at": step["observed_at"].isoformat() if step else None}
+    took_row = await pool.fetchrow(
+        "SELECT value, observed_at FROM current_assertions WHERE object_id=$1 AND name='handoff_picked_up' "
+        "ORDER BY observed_at DESC, id DESC LIMIT 1", oid)
+    took = took_row["value"] if took_row else None
+    grounds = await pool.fetch("SELECT to_id FROM links WHERE from_id=$1 AND type='grounded_by'", oid)
+    return {
+        "uuid": str(oid),
+        "kind": "promise" if is_thread else ("handoff" if took is not None or got.get("is_handoff") == "true" else "decision"),
+        "summary": got.get("summary"), "why": got.get("rationale"), "status": got.get("status"),
+        "program": _program(who), "model": who.get("model"), "at": who.get("at"), "agent": who.get("agent"),
+        "replaced": await _named(pool, [r["object_id"] for r in replaced]),
+        "replaced_by": await _named(pool, [replaced_by]) if replaced_by else [],
+        "kept": kept, "picked_up": {"by": _took(took), "at": took_row["observed_at"].isoformat()} if took_row else None,
+        "based_on": await _named(pool, [r["to_id"] for r in grounds]),
+        "notes": [n.get("text") or n.get("note") or "" for n in got.get("notes") or []]}
 
 
 async def programs_recent(pool: asyncpg.Pool, minutes: int = 10) -> int:

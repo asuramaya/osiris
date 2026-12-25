@@ -50,3 +50,18 @@ def need(package: str, what: str) -> Any:
         if (exc.name or "").split(".")[0] != package.split(".")[0]:
             raise            # a package it needs is missing for another reason: say so as is
         raise MissingPackage(sentence(package, what)) from None
+
+
+def small_install() -> bool:
+    """Is this a small install made by setup? Decided by setup's own record and nothing else,
+    by the rule ./osiris uses: a worker, a Redis or the full tool set makes it a full install.
+    No record (a checkout that setup never touched, our own machine) is not a small install."""
+    try:
+        rec = json.loads((Path.home() / ".local" / "state" / "osiris" / "setup.json").read_text())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(rec, dict) or rec.get("profile") == "full":
+        return False
+    from src.installer import _has_worker
+
+    return not _has_worker(rec, False)

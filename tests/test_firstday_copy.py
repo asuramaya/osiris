@@ -24,3 +24,20 @@ def test_copy_is_true_only_when_the_text_reached_the_clipboard_by_one_way_or_the
     got = json.loads(subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True,
                                     timeout=30, check=True).stdout)
     assert got[:4] == [True, True, False, False] and "Could not copy" in got[4]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_the_history_of_a_record_says_only_what_exists() -> None:
+    script = (
+        "const f=require('./src/ui/static/firstday.js');"
+        "const full={program:'Crush',model:'m1',at:'2026-12-25T10:00:00+00:00',why:'It is simpler',"
+        "replaced:[{uuid:'u1',summary:'Old way'}],replaced_by:[],kept:{how:'it writes the file',evidence_text:'commit abc',evidence:[]},"
+        "picked_up:{by:'Claude Code',at:'2026-12-25T11:00:00+00:00'},based_on:[]};"
+        "const bare={program:'Crush',model:null,at:null,why:null,replaced:[],replaced_by:[],kept:null,picked_up:null,based_on:[]};"
+        "console.log(JSON.stringify([f.firstdayHistoryHtml(full),f.firstdayHistoryHtml(bare),f.firstdayHistoryHtml({error:'x'})]));")
+    full, bare, err = json.loads(subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=30, check=True).stdout)
+    for word in ("Written by", "Replaces", "Old way", "Kept", "it writes the file", "Evidence", "commit abc", "Picked up by", "Claude Code"):
+        assert word in full, word
+    assert "Replaced by" not in full                                       # what does not exist is not there
+    assert "Replaces" not in bare and "Kept" not in bare and "Picked up" not in bare   # no empty boxes
+    assert err == ""

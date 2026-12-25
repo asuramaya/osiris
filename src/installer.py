@@ -938,9 +938,9 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     say("")
     if env.passwords == "random":
         say("Done. The osiris command finds this install by itself: it reads "
-            f"{_install_env_path(env)}, which only you can read, and the database"
-            f"{' and Redis' if env.worker else ''} "
-            "have their own random passwords in files only you can read.")
+            f"{_install_env_path(env)}, which only you can read. The database"
+            f"{' and Redis have their' if env.worker else ' has its'} "
+            "own random password, kept in files only you can read.")
     else:
         say("Done. In every shell where you use the osiris command, set:")
         say(f"  export DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:{env.db_port}/osiris")

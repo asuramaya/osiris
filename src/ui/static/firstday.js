@@ -28,7 +28,7 @@ function firstdayOn() { return !!(FIRSTDAY.data && FIRSTDAY.data.small); }
 function firstdayWho(e) { return e.program + (e.model ? ', ' + e.model : ''); }
 // nothing picked and nothing open: the column on the right would be empty, so it is not there
 function firstdayHidesDetails() {
-  return firstdayOn() && typeof TALK !== 'undefined' && !TALK.job && !TALK.project && !TALK.sub;
+  return firstdayOn() && !FIRSTDAY.open && typeof TALK !== 'undefined' && !TALK.job && !TALK.project && !TALK.sub;
 }
 
 // the left list (a wide page) and the filter above the records (a phone): one row per program, newest first
@@ -43,21 +43,50 @@ function firstdayListHtml() {
   var rows = firstdayProgramsHtml('crew-name firstday-prog');
   return rows ? '<p class="crew-say">Worked here</p>' + rows : '';
 }
-function firstdayItemHtml(e) {
-  var it = FIRSTDAY.items[e.id];
-  if (!it) return '<p class="home-quiet" role="status">Loading\u2026</p>';
-  if (it.error) return '<p class="home-result bad" role="alert">' + homeText(it.error) + '</p>';
-  var replaced = (it.replaced || []).map(function(r) { return '<div class="firstday-rep">Replaced: ' + homeText(r.summary) + '</div>'; }).join('');
-  return (it.summary && it.summary !== e.summary ? '<div class="det-text">' + homeText(it.summary) + '</div>' : '') +
-    (it.why ? '<div class="firstday-why"><b>Why:</b> ' + homeText(it.why) + '</div>' : '') +
-    '<div class="det-meta">' + homeText(firstdayWho(it.program ? it : e) + ' \u00B7 ' + firstdayAgo(it.at || e.at) + (it.status ? ' \u00B7 ' + it.status : '')) + '</div>' + replaced;
-}
 function firstdayRowHtml(e, mark) {
-  var on = FIRSTDAY.open === e.id;
+  var on = FIRSTDAY.open === e.uuid;
   var line = firstdayWho(e) + ' \u00B7 ' + firstdayAgo(e.at) + (e.picked_up ? ' \u00B7 picked up by ' + e.picked_up : '');
-  return '<li class="dr' + (on ? ' on' : '') + '"><button type="button" class="dr-open" data-first-open="' + homeText(e.id) + '" aria-expanded="' + on + '"><span class="dr-mark" aria-hidden="true">' + mark + '</span>' +
-    '<span class="dr-title" style="white-space:normal">' + homeText(e.summary) + '<small class="dr-cmd" style="display:block">' + homeText(line) + '</small></span></button>' +
-    (on ? '<div class="dr-in">' + firstdayItemHtml(e) + '</div>' : '') + '</li>';
+  if (e.replaced_by) line += ' \u00B7 replaced by \u201C' + e.replaced_by + '\u201D';
+  return '<li class="dr' + (on ? ' on' : '') + (e.replaced_by ? ' firstday-old' : '') + '"><button type="button" class="dr-open" data-first-open="' + homeText(e.uuid) + '" aria-expanded="' + on + '"><span class="dr-mark" aria-hidden="true">' + mark + '</span>' +
+    '<span class="dr-title" style="white-space:normal">' + homeText(e.summary) + '<small class="dr-cmd" style="display:block">' + homeText(line) + '</small></span></button></li>';
+}
+// the history of one record, in words, in the panel the Map and a search hit already use (osiris.js showObject calls this)
+function firstdayDate(iso) {
+  var d = new Date(iso); if (isNaN(d.getTime())) return '';
+  return d.toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+function firstdayHistoryHtml(it) {
+  if (!it || it.error) return '';
+  var line = function(label, body) { return body ? '<p class="firstday-hist"><b>' + label + '</b> ' + body + '</p>' : ''; };
+  var go = function(list) { return (list || []).map(function(x) { return '<button type="button" class="firstday-go" data-first-go="' + homeText(x.uuid) + '">' + homeText(x.summary) + '</button>'; }).join(' '); };
+  var who = homeText((it.program || '') + (it.model ? ', ' + it.model : '')) + (it.at ? ', ' + homeText(firstdayDate(it.at)) : '');
+  // the panel already shows the reason and what it rests on: this adds who, when, and what came before and after
+  var out = line('Written by', who) + line('Replaces', go(it.replaced)) + line('Replaced by', go(it.replaced_by));
+  if (it.kept) {
+    out += line('Kept', homeText(it.kept.how || 'closed') + (it.kept.at ? ', ' + homeText(firstdayDate(it.kept.at)) : ''));
+    out += line('Evidence', [it.kept.evidence_text ? homeText(it.kept.evidence_text) : '', go(it.kept.evidence)].filter(Boolean).join(' '));
+  }
+  if (it.picked_up) out += line('Picked up by', homeText(it.picked_up.by || '') + (it.picked_up.at ? ', ' + homeText(firstdayDate(it.picked_up.at)) : ''));
+  return out ? '<section class="dp-body dp-history">' + out + '</section>' : '';
+}
+function firstdayHistory(container, o, pick, stale) {
+  if (!firstdayOn() || !(o.type === 'Decision' || o.type === 'Thread') || typeof fetch !== 'function') return;
+  fetch('/first-day/item?ref=' + encodeURIComponent(o.id)).then(function(r) { return r.json(); }).then(function(it) {
+    if (stale()) return;
+    var html = firstdayHistoryHtml(it), head = container.querySelector('.dp-head');
+    if (!html || !head) return;
+    head.insertAdjacentHTML('afterend', html);
+    container.querySelectorAll('[data-first-go]').forEach(function(b) { b.onclick = function() { pick(b.dataset.firstGo); }; });
+  }).catch(function() { /* the panel stays as it was */ });
+}
+// opening a row shows the record in the right column
+function firstdayOpenPanel() {
+  var host = typeof document !== 'undefined' ? document.getElementById('det-host') : null;
+  if (!host || !FIRSTDAY.open || typeof Osiris === 'undefined' || !Osiris.showObject) return;
+  Osiris.showObject(host, FIRSTDAY.open, { onPick: function(id) { FIRSTDAY.open = id; firstdayPaint(); } });
+  // on a phone the record is the Details view of the page: go there, the Chat tab comes back
+  var tab = document.querySelector('[data-det-tab="details"]');
+  if (tab && window.matchMedia && matchMedia('(max-width: 720px)').matches && tab.getAttribute('aria-selected') !== 'true') tab.click();
 }
 function firstdayGroupHtml(name, rows, mark, more, note) {
   if (!rows.length && !note) return '';
@@ -126,6 +155,7 @@ function firstdayPaint() {
   if (body && (body.querySelector('.firstday-panel') || /Pick a session/.test(body.textContent)) && !TALK.job && !TALK.project) {
     var top = body.scrollTop; body.innerHTML = firstdayPanelHtml(); body.scrollTop = top;
   }
+  if (FIRSTDAY.open) firstdayOpenPanel();
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('click', function(ev) {
@@ -146,7 +176,6 @@ if (typeof document !== 'undefined') {
     if (tab) { FIRSTDAY.tab = Number(tab.dataset.firstTab) || 0; firstdayPaint(); return; }
     if (row) {
       var id = row.dataset.firstOpen; FIRSTDAY.open = FIRSTDAY.open === id ? null : id; firstdayPaint();
-      if (FIRSTDAY.open && !FIRSTDAY.items[id]) fetch('/first-day/item?ref=' + encodeURIComponent(id)).then(function(r) { return r.json(); }).then(function(it) { FIRSTDAY.items[id] = it; firstdayPaint(); }).catch(function() { FIRSTDAY.items[id] = { error: 'It could not be read.' }; firstdayPaint(); });
       return;
     }
     if (!b) return;
@@ -177,4 +206,4 @@ function firstdayRelabel() {
   });
   if (changed) sp.relabel();
 }
-if (typeof module !== 'undefined') module.exports = { firstdayCopy, FIRSTDAY_NO_COPY, firstdayBackupsHtml, firstdayPanelHtml, firstdayListHtml, FIRSTDAY };
+if (typeof module !== 'undefined') module.exports = { firstdayHistoryHtml, firstdayCopy, FIRSTDAY_NO_COPY, firstdayBackupsHtml, firstdayPanelHtml, firstdayListHtml, FIRSTDAY };

@@ -95,6 +95,34 @@ def test_an_empty_copy_in_the_vault_is_replaced_while_the_original_is_there(
     assert (box.wal / f"{A}.zst").read_bytes() == _zst(b"a")
 
 
+def test_a_plain_copy_cut_short_in_the_vault_never_costs_the_original(box: SimpleNamespace) -> None:
+    (box.wal / A).write_bytes(b"a" * 300)
+    (box.inside / A).write_bytes(b"a" * 1000)
+    box.pull()
+    assert (box.wal / A).read_bytes() == b"a" * 1000 and not (box.inside / A).exists()
+
+
+def test_segments_that_are_there_but_not_whole_are_named(tmp_path: Path) -> None:
+    whole = _zst(b"wal record " * 500)
+    (tmp_path / f"{A}.zst").write_bytes(whole)
+    (tmp_path / f"{B}.zst").write_bytes(whole[:-9])
+    (tmp_path / C).write_bytes(b"x" * 1000)                           # plain, not 16 MB
+    said = wal_holes.cut(tmp_path, A)
+    assert sorted(line.split()[0] for line in said) == [f"{B}.zst", C]
+    assert wal_holes.cut(tmp_path, D) == []
+
+
+def test_a_later_timeline_must_join_on_to_the_one_before(tmp_path: Path) -> None:
+    second = "00000002" + D[8:]
+    (tmp_path / f"{A}.zst").write_bytes(b"x")
+    (tmp_path / f"{second}.zst").write_bytes(b"x")
+    said = wal_holes.holes(tmp_path, A)
+    assert len(said) == 2 and all("missing" in line for line in said)  # B and C, on either line
+    for name in (B, C):
+        (tmp_path / f"{name}.zst").write_bytes(b"x")
+    assert wal_holes.holes(tmp_path, A) == []
+
+
 def test_empty_and_missing_segments_are_named_across_a_log_boundary(tmp_path: Path) -> None:
     for name in (A, C, D):
         (tmp_path / f"{name}.zst").write_bytes(b"x")
@@ -118,7 +146,8 @@ def _base(vault: Path, stamp: str, start: str) -> None:
 def test_a_new_base_backup_closes_the_hole(box: SimpleNamespace) -> None:
     assert wal_holes.check(box.vault) == []                           # nothing to restore from yet
     for name in (A, C, D):
-        (box.wal / f"{name}.zst").write_bytes(b"x")
+        (box.wal / f"{name}.zst").write_bytes(_zst(b"x"))
+    assert "no base backup" in wal_holes.check(box.vault)[0]          # segments nobody can use
     _base(box.vault, "20261220-154307", A)
     cmd = [sys.executable, str(ROOT / "scripts/osiris_wal_holes.py"), str(box.vault)]
     got = subprocess.run(cmd, capture_output=True, text=True, timeout=30)

@@ -1125,6 +1125,7 @@ const Osiris = (() => {
       }
     }));
     if (typeof bindUpstreamExpansions === "function") bindUpstreamExpansions(container);
+    if (typeof firstdayHistory === "function") firstdayHistory(container, o, pick, stale);   // an install with no seats: the record's history in words
     panelLive(container, o, opts, stale, groups);
     pointers.forEach((it) => fetch(`/objects/${encodeURIComponent(it.id)}`).then((r) => (r.ok ? r.json() : null)).then((x) => {
       const b = x && !stale() && container.querySelector(`[data-pick="${CSS.escape(it.id)}"]`);

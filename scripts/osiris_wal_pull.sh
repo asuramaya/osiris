@@ -22,8 +22,9 @@ mkdir -p "$WAL_VAULT"
 # and no restore could pass them. So a copy is read back, synced (the file, then the folder that
 # names it), and only then is the original removed. A bad copy already in the vault is replaced
 # while the original is still there. Whatever fails leaves the original for the next run.
+# Whole means: as many bytes as the original, and a compressed one also passes its own check.
 good_copy() {
-  [ -s "$1" ] || return 1
+  [ -s "$1" ] && [ "$(stat -c%s "$1")" = "$2" ] || return 1
   case "$1" in
     *.zst|*.zst.tmp) ! command -v zstd >/dev/null 2>&1 || zstd -dcq < "$1" >/dev/null 2>&1 ;;
   esac
@@ -34,9 +35,11 @@ if docker exec osiris-pg test -d /var/lib/postgresql/data/wal_archive 2>/dev/nul
     [ -n "$seg" ] || continue
     # a copy the archive step is still writing: never pull or remove half a segment
     case "$seg" in *.tmp) continue ;; esac
-    if ! good_copy "$WAL_VAULT/$seg"; then
+    size="$(docker exec osiris-pg stat -c%s "/var/lib/postgresql/data/wal_archive/$seg" 2>/dev/null)" \
+      || continue
+    if ! good_copy "$WAL_VAULT/$seg" "$size"; then
       if docker exec osiris-pg cat "/var/lib/postgresql/data/wal_archive/$seg" \
-          > "$WAL_VAULT/$seg.tmp" 2>/dev/null && good_copy "$WAL_VAULT/$seg.tmp"; then
+          > "$WAL_VAULT/$seg.tmp" 2>/dev/null && good_copy "$WAL_VAULT/$seg.tmp" "$size"; then
         mv -f "$WAL_VAULT/$seg.tmp" "$WAL_VAULT/$seg"
       else
         rm -f "$WAL_VAULT/$seg.tmp"

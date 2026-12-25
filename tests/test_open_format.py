@@ -607,3 +607,26 @@ def test_a_plain_space_never_joins_two_sentences_but_a_line_break_does() -> None
     out2, _ = sc2.text("pay 4111 1111 1111 1111 now " + base64.b64encode(
         b"sk-abcdefghijklmnopqrstuvwxyz0123").decode() + " ok")
     assert out2 == "pay [redacted:number] now [redacted:encoded] ok"
+
+
+async def test_the_notes_every_install_ships_with_are_not_exported(
+        actions: Actions, tmp_path: Path) -> None:
+    """A newcomer's first export must hold their records, not the product's own install pages
+    (which carry example passwords and would make the privacy scan refuse every first export)."""
+    await _seed(actions)
+    shipped = await actions.create_or_find_object("Reference", "ref:install", of.SHIPPED_ACTOR)
+    await actions.assert_property(
+        shipped, "body", "export DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:15432/osiris",
+        of.SHIPPED_ACTOR, T0, 0.9)
+    dec = await actions.create_or_find_object("Decision", "dec-1", "test")
+    await actions.create_link(dec, shipped, "grounded_by", "agent:one", T0, 0.9)
+    out = tmp_path / "x.jsonl"
+    await of.export_records(actions.pool, out)          # no refusal
+    text = out.read_text()
+    assert "ref:install" not in text and "osiris:osiris@" not in text
+    recs = [json.loads(ln) for ln in text.splitlines()]
+    ids = {r["id"] for r in recs if r.get("t") == "object"}
+    assert ids
+    for rec in recs:
+        if rec.get("t") == "link":
+            assert rec["from"] in ids and rec["to"] in ids   # no link to a left-out note

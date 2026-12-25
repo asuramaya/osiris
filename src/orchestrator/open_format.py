@@ -53,6 +53,18 @@ RECORD_OF: dict[str, str] = {
     "Evaluation": "evidence",
     "Person": "person",
 }
+# The notes every install ships with (the product's own documentation, written by the seed step
+# under this actor). They are not your records: leaving them out keeps a first export small
+# and free of the example passwords in the install pages, and an import never needs them.
+SHIPPED_ACTOR = "ref:osiris"
+
+
+def _not_shipped(alias: str) -> str:
+    return (f"({alias}.type<>'Reference' OR NOT EXISTS (SELECT 1 FROM object_events se "
+            f"WHERE se.object_id={alias}.id AND se.event_type='create' "
+            f"AND se.actor='{SHIPPED_ACTOR}'))")
+
+
 DEFAULT_TYPES = ("SoftwareProject", "Agent", "Decision", "Thread", "Reference", "Commit")
 
 # Only these are written or read. Anything else in a file is skipped and counted, never trusted.
@@ -402,8 +414,9 @@ async def export_records(
         async with pool.acquire() as conn, conn.transaction():
             batch: list[asyncpg.Record] = []
             cur = conn.cursor(
-                "SELECT id, type, canonical, created_at FROM objects "
-                "WHERE type = ANY($1::text[]) AND status='active' ORDER BY created_at, id",
+                "SELECT id, type, canonical, created_at FROM objects o "
+                f"WHERE o.type = ANY($1::text[]) AND o.status='active' AND {_not_shipped('o')} "
+                "ORDER BY o.created_at, o.id",
                 type_list)
             async for o in cur:
                 batch.append(o)
@@ -420,8 +433,9 @@ async def export_records(
                 "SELECT l.from_id, l.to_id, l.type, l.properties, l.source_id, l.first_seen, "
                 "l.valid_until, l.confidence, l.evidence_class FROM links l "
                 "JOIN objects f ON f.id=l.from_id AND f.status='active' "
-                "AND f.type = ANY($1::text[]) "
-                "JOIN objects t ON t.id=l.to_id AND t.status='active' AND t.type = ANY($1::text[]) "
+                f"AND f.type = ANY($1::text[]) AND {_not_shipped('f')} "
+                "JOIN objects t ON t.id=l.to_id AND t.status='active' "
+                f"AND t.type = ANY($1::text[]) AND {_not_shipped('t')} "
                 "ORDER BY l.first_seen, l.from_id, l.to_id, l.type, l.source_id", type_list)
             async for lk in lcur:
                 if lk["type"] not in LINK_TYPES:

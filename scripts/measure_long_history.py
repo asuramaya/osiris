@@ -118,7 +118,6 @@ async def osiris(url: str, folder: Path, sessions: list[dict[str, Any]], linked:
     from mcp.client.streamable_http import streamablehttp_client
 
     ids: dict[str, str] = {}
-    named: list[tuple[str, list[str]]] = []      # a new word, and the standing ones the answer says it may replace
 
     async def one(work: Any) -> Any:
         async with streamablehttp_client(url) as (read, write, _), ClientSession(read, write) as s:
@@ -146,14 +145,13 @@ async def osiris(url: str, folder: Path, sessions: list[dict[str, Any]], linked:
         for text in item["said"]:
             at = next((i for i, d in enumerate(decisions) if d["summary"] == text), 1)
             ids[text] = written[at]["id"]
-            named.append((text, [h["said"] for h in written[at].get("may_replace") or []]))
 
     for n, item in enumerate(sessions):
         await one(lambda s, item=item, n=n: leave(s, item, n))
 
     async def look(s: Any) -> dict[str, Any]:
         start = await call(s, "orient", cwd=str(folder))
-        out: dict[str, Any] = {"start": json.dumps(start, ensure_ascii=False), "found": [], "about": [], "named": named}
+        out: dict[str, Any] = {"start": json.dumps(start, ensure_ascii=False), "found": [], "about": []}
         for p in PROBES:
             hits = await call(s, "search", query=p["ask"])
             out["found"].append(json.dumps(hits, ensure_ascii=False))
@@ -198,11 +196,6 @@ def main() -> int:
             row("Osiris, one search", got["found"], max(map(len, got["found"])), args.show)
             if args.about:
                 row("Osiris, orient with about", got["about"], max(map(len, got["about"])), args.show)
-            if args.unlinked:
-                olds = {p["later"]: p["said"] for p in PROBES if "later" in p}
-                right = sum(olds[t] in h for t, h in got["named"] if t in olds)
-                loose = sum(bool(h) for t, h in got["named"] if t not in olds)
-                print(f"  hint 'may replace': names the right word {right} of {len(olds)} times; needless on {loose} of {len(got['named']) - len(olds)} other words")
     return 0
 
 

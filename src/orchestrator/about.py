@@ -225,25 +225,3 @@ def words(
 def _short(text: str, limit: int, ref: str) -> str:
     return text if len(text) <= limit else (
         text[:limit].rsplit(None, 1)[0] + f" ... (recall {ref} for the rest)")
-
-
-_COMMON = frozenset("about after also always before command each from have into just keep more "
-                    "must only please project should that their them there these they this when "
-                    "will with your user person says said".split())
-
-
-def _telling(text: str) -> set[str]:
-    return {w.rstrip("s") for w in re.findall(r"[^\W\d_]{4,}", text.lower())} - _COMMON
-
-
-def may_replace(said: str, own: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Standing words the new one may take the place of: they share at least two telling words and
-    a third of the shorter one's. A hint for the writer, never acted on."""
-    mine = _telling(said)
-    out = []
-    for row in rows:
-        theirs = _telling(row["said"])
-        both = mine & theirs
-        if row["id"] != own[:8] and len(both) >= 2 and 3 * len(both) >= min(len(mine), len(theirs)):
-            out.append((len(both), {"id": row["id"], "said": _short(row["said"], 200, row["id"])}))
-    return [r for _, r in sorted(out, key=lambda x: -x[0])[:2]]

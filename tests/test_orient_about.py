@@ -150,23 +150,17 @@ async def test_the_list_is_bounded_says_what_it_leaves_out_and_puts_what_fits_th
     assert _words(asked)[0] == "The backup folder is shelf7" and "about_your_request" not in asked
 
 
-async def test_a_word_that_may_contradict_a_standing_one_names_it_and_changes_nothing(say: Say, tmp_path: Path) -> None:  # noqa: F811
+async def test_both_words_stand_until_the_new_one_names_the_old_and_no_answer_guesses_at_it(say: Say, tmp_path: Path) -> None:  # noqa: F811
     folder = tmp_path / "widget"
     old, _ = await _tell(say, folder, {"kind": "ruling", "summary": "Reminders go out at 7 in the morning"},
                          {"kind": "ruling", "summary": "Colours show up as rubbish on my terminal"})
     later = {"kind": "ruling", "summary": "Reminders go out at 9 in the morning now, not at 7"}
-    got = await say("two", "orient", cwd=str(folder)) and await say("two", "settle", decisions=[later, {"kind": "choice", "summary": "Reminders are sent each morning by a timer"}])
-    row, own = got["accepted"]["decisions"]
-    assert [h["id"] for h in row["may_replace"]] == [old] and "supersedes" in got["about_may_replace"]
-    assert "may_replace" not in own
-    assert len(_words(await say("new", "orient", cwd=str(folder)))) == 3    # a hint, nothing more
-    alone = await say("two", "record_decision", kind="ruling", summary="Reminders go out at 8 in the morning, not at 7")
-    assert "id" in alone and "may_replace" not in alone and "about_may_replace" not in alone    # only settle hints
-    assert len(_words(await say("new", "orient"))) == 4                                         # and it is still kept as a word
+    got = await say("two", "orient", cwd=str(folder)) and await say("two", "settle", decisions=[later])
+    assert "may_replace" not in json.dumps(got)
+    assert len(_words(await say("new", "orient", cwd=str(folder)))) == 3
     again = await say("two", "record_decision", **later, supersedes=old)
-    assert again["id"][:8] == row["id"] and "may_replace" not in again
-    left = _words(await say("new", "orient"))
-    assert [w for w in left if "at 8 in" not in w] == [later["summary"], "Colours show up as rubbish on my terminal"]
+    assert again["id"][:8] == got["accepted"]["decisions"][0]["id"]
+    assert _words(await say("new", "orient")) == [later["summary"], "Colours show up as rubbish on my terminal"]
 
 
 def test_a_change_of_mind_is_done_and_filed_and_only_a_word_broken_unawares_is_asked_about() -> None:

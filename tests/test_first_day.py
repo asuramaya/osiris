@@ -177,3 +177,32 @@ async def test_the_page_counts_the_promises_that_were_kept_beside_the_open_ones(
     await srv.thread(out["accepted"]["threads_opened"][0]["id"], action="resolve", because="done", ctx=ctx)
     got = await read_first_day(actions.pool, mcp_url=URL)
     assert len(got["promises"]) == 1 and got["kept"] == 1     # the Map's tab says 2; this page says 1 open and 1 kept
+
+
+async def test_a_replaced_decision_stays_on_the_page_saying_what_replaced_it(actions: Actions) -> None:
+    await seed_default_compositions(actions.pool)
+    ctx = _as("agent:aa000001")
+    first = await srv.record_decision(summary="Name exports by local day", kind="choice", repo="widget", ctx=ctx)
+    await srv.record_decision(summary="Name exports by UTC day", kind="choice", repo="widget", supersedes=str(first["id"]), ctx=ctx)
+    got = await read_first_day(actions.pool, mcp_url=URL)
+    old = next(e for e in got["decisions"] if e["summary"] == "Name exports by local day")
+    new = next(e for e in got["decisions"] if e["summary"] == "Name exports by UTC day")
+    assert old["replaced_by"] == "Name exports by UTC day" and new["replaced_by"] is None
+
+
+async def test_one_record_tells_its_history_and_leaves_out_what_does_not_exist(actions: Actions) -> None:
+    from src.orchestrator.first_day import read_item
+
+    await seed_default_compositions(actions.pool)
+    ctx = _as("agent:aa000001", client="claude-code")
+    out = await srv.settle(threads_open=[{"summary": "Write the export", "kind": "task", "repo": "widget"}], ctx=ctx)
+    tid = out["accepted"]["threads_opened"][0]["id"]
+    await srv.thread(tid, action="resolve", because="it writes export-DAY.csv", ctx=ctx)
+    kept = await read_item(actions.pool, tid)
+    assert kept["kind"] == "promise" and kept["kept"]["how"] == "it writes export-DAY.csv" and kept["program"] == "Claude Code"
+    assert kept["replaced"] == [] and kept["replaced_by"] == [] and kept["picked_up"] is None   # nothing invented
+    left = await srv.settle(decisions=[{"summary": "Stop here", "is_handoff": True, "repo": "widget"}], ctx=ctx)
+    hid = left["accepted"]["decisions"][0]["id"]
+    await srv.ack_handoff(hid, ctx=_as("agent:bb000001", client="crush"))
+    handoff = await read_item(actions.pool, hid)
+    assert handoff["kind"] == "handoff" and handoff["picked_up"]["by"] == "Crush" and handoff["picked_up"]["at"]

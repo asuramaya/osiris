@@ -6424,6 +6424,12 @@ async def cmd_settle(
     if isinstance(result, str):
         print(_mcp_error_line("osiris settle", result), file=sys.stderr)
         return 1
+    if isinstance(result, dict) and "not mounted" in str(result.get("error", "")):
+        print("osiris settle: this belongs to an agent's session, which the memory server "
+              "knows by its connection; a plain terminal has none. Your agent calls settle "
+              "itself when it stops. From here, `osiris decide` records a decision.",
+              file=sys.stderr)
+        return 1
     if text:
         print(json_mod.dumps(result))
         return 0
@@ -8867,6 +8873,54 @@ human view. Run `osiris <command> --help` for that command's own flags and a wor
 """
 
 
+_SMALL_HELP = """\
+Osiris keeps what you and your agents decided and promised, so the next session starts
+where the last one stopped. Your agent reads and writes that through the memory server; these
+are the commands that work from a terminal. Each has its own options: ./osiris <command> --help.
+
+  setup            install, repair, back up (--backup) or remove Osiris on this computer
+                   ./osiris setup --check
+  decide           record a decision and why
+                   ./osiris decide "Name export files by the UTC day" --repo demo
+  search           find what was decided or promised
+                   ./osiris search "UTC day"
+  show             read one decision or promise in full
+                   ./osiris show "UTC day"
+  thread           close a promise that is done
+                   ./osiris thread "export files" --because "shipped"
+  export-records   write the decisions, promises and evidence to one plain file
+                   ./osiris export-records out.jsonl
+  import-records   read such a file into this Osiris (a second import changes nothing)
+                   ./osiris import-records out.jsonl
+
+Is there a copy of your records, and how old: ./osiris setup --backup-status
+This is the short list for a small install. ./osiris --help --all shows every command
+({count} in all); some of them need the full install.
+"""
+
+_HELP_WORDS = {"-h", "--help", "help", "--all", "all"}
+
+
+def _top_level_help(argv: list[str]) -> int | None:
+    """`osiris`, `osiris --help`, `osiris help [all]`, `osiris --help --all`: on a small
+    install (setup's record decides, see src.missing.small_install) the short list; with
+    `all`, and on every other install, the complete one. None: not a request for the top
+    level help, parse normally."""
+    if any(a not in _HELP_WORDS for a in argv) or ("all" in argv and "help" not in argv):
+        return None
+    wants_all = "--all" in argv or "all" in argv
+    from src.missing import small_install
+
+    if small_install() and not wants_all:
+        names = [a for a in _build_parser()._actions if isinstance(a, argparse._SubParsersAction)]
+        print(_SMALL_HELP.format(count=len(names[0].choices)))
+        return 0 if argv else 2
+    if argv:
+        _build_parser().print_help()
+        return 0
+    return None
+
+
 class _RawSubparser(argparse.ArgumentParser):
     """Every subcommand's own --help gets RawDescriptionHelpFormatter too (not just the
     top level). Several epilogs below are literal copy-pasteable command lines, and the
@@ -10903,6 +10957,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _main(argv: list[str] | None = None) -> int:
+    shown = _top_level_help(list(sys.argv[1:] if argv is None else argv))
+    if shown is not None:
+        return shown
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.command is None:

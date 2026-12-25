@@ -283,10 +283,9 @@ class BoundedMCP(FastMCP):
                 arguments, screened = screen_settle(arguments)
             result = refused if refused is not None else await self._tool_manager.call_tool(
                 name, arguments, context=ctx, convert_result=False)
-            clashes: dict[str, list[Any]] = {}
             if self.profile == "core" and refused is None and name in (
                     "record_decision", "settle"):
-                clashes = await self._keep_words(name, result, ctx)
+                await self._keep_words(name, result, ctx)
             if isinstance(result, dict) and "context" not in result:
                 note = await _seam_field(ctx)
                 if note is not None:
@@ -301,10 +300,6 @@ class BoundedMCP(FastMCP):
                     result.update(taken)
                     if name == "orient" and "error" not in result:
                         result = await self._speak_to(str(about or ""), result, ctx)
-                    if clashes:
-                        from src.mcp_profile import name_clashes
-
-                        result = name_clashes(result, clashes)
             bounded = fit(result, tool=name)
             result_bytes = _response_byte_size(bounded)
             return tool.fn_metadata.convert_result(bounded)
@@ -364,29 +359,18 @@ class BoundedMCP(FastMCP):
         return {**first, **({"the_person_said": said} if said else {}),
                 **({"about_your_request": old} if old else {}), **result}
 
-    async def _keep_words(self, name: str, result: Any, ctx: Any) -> dict[str, list[Any]]:
-        """After a write through the small profile: mark what was filed as the person's word, and
-        in settle find the standing words each may take the place of. Returns those by short id.
-        Not in record_decision: about a third of these hints are needless, too many for a tool
-        that is called again and again."""
+    async def _keep_words(self, name: str, result: Any, ctx: Any) -> None:
+        """After a write through the small profile: mark what was filed as the person's word."""
         from src.orchestrator import about as asked
 
         if not isinstance(result, dict) or "error" in result:
-            return {}
+            return
         rows = [result] if name == "record_decision" else (
             (result.get("accepted") or {}).get("decisions") or [])
         ids = [str(r["id"]) for r in rows if isinstance(r, dict) and r.get("id")]
         ident = await _ident_for(ctx)
-        if not ids or ident is None:
-            return {}
-        pool = await _pool_get()
-        said = {i[:8] for i in await asked.mark_said(Actions(pool), ids, ident.agent_id)}
-        if name != "settle" or not said or not ident.project:
-            return {}
-        stands = await asked.standing(pool, ident.project)
-        return {r["id"]: hints for r in stands if r["id"] in said and (
-            hints := asked.may_replace(r["said"], r["id"], [
-                x for x in stands if x["id"] not in said]))}
+        if ids and ident is not None:
+            await asked.mark_said(Actions(await _pool_get()), ids, ident.agent_id)
 
     async def _take_on(self, refs: Any, ctx: Any) -> dict[str, Any]:
         """The handoffs a session went on from, acknowledged when it stops: one that dies half

@@ -77,6 +77,15 @@ def test_a_segment_already_archived_raw_counts_as_archived(tmp_path: Path) -> No
     assert sorted(p.name for p in dest.iterdir()) == [SEGMENT]
 
 
+def test_a_file_of_zeros_of_the_right_size_is_not_the_segment(tmp_path: Path) -> None:
+    """What a power cut can leave: same name, same size, nothing in it."""
+    src, dest = _segment(tmp_path), tmp_path / "archive"
+    dest.mkdir()
+    (dest / SEGMENT).write_bytes(b"\0" * src.stat().st_size)
+    got = _run(src, SEGMENT, dest)
+    assert got.returncode != 0 and "does not match" in got.stderr
+
+
 @needs_zstd
 def test_history_and_backup_files_stay_raw(tmp_path: Path) -> None:
     dest = tmp_path / "archive"

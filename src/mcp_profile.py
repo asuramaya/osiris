@@ -141,19 +141,6 @@ def add_refused(result: Any, refused: list[dict[str, Any]]) -> Any:
     return result
 
 
-MAY_REPLACE = ("If this takes the place of a word in may_replace, send it again with supersedes set to that id; "
-               "if both hold, do nothing.")
-
-
-def name_clashes(result: dict[str, Any], clashes: dict[str, list[Any]]) -> dict[str, Any]:
-    """settle's answer to a new word of the person's that may contradict an older one: the older one is named, and nothing is done."""
-    for row in (result.get("accepted") or {}).get("decisions") or []:
-        if hints := clashes.get(str(row.get("id"))[:8]):
-            row["may_replace"] = hints
-    result["about_may_replace"] = MAY_REPLACE
-    return result
-
-
 _TAGS = re.compile(r"</?b>")
 # The keys each answer KEEPS. A key the full server adds later does not reach a newcomer until it is listed here;
 # an error always passes (see shape_result). Tools not listed are answered as they are.
@@ -405,7 +392,7 @@ CORE: dict[str, tuple[str, dict[str, Any]]] = {
         "Before you stop: leave what only you know, in one call. With no arguments it only reports what is missing.",
         _obj({"decisions": _items("What the person told you, what you decided or learned, and one handoff.", {
                   "summary": _s("One sentence. For a handoff: what is done and what is left."),
-                  "kind": {**_kind("record_decision"), "description": "ruling: only what the person said, in their words. choice: your own."},
+                  "kind": {**_kind("record_decision"), "description": "ruling: only what the person said, in their words, not the request itself. choice: your own."},
                   "rationale": _s("Why. In a handoff also what to avoid."),
                   "grounds": {**_LIST, "description": "Files, commits, urls, ids."},
                   "supersedes": _s("The id of a decision this replaces.")}, "summary"),
