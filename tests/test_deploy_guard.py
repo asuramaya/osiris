@@ -1849,12 +1849,165 @@ async def test_audit_graph_merge_claims_catches_a_decision_naming_an_unlanded_br
     obj = await actions.create_or_find_object("Decision", "decision:auditgraph01", "test")
     await actions.assert_property(
         obj, "summary",
-        "accepted into merge wip-roster-review, ready for the batch",
+        "merge wip-roster-review: in the batch, all gates green",
         "test", datetime.now(UTC), 0.9, evidence_class=EvidenceClass.SELF_DECLARED.value)
     out = await audit_graph_merge_claims(actions.pool, main_repo)
     assert len(out) == 1
     assert out[0]["canonical"] == "decision:auditgraph01"
     assert "wip-roster-review" in out[0]["note"] and "NOT an ancestor" in out[0]["note"]
+
+
+@pytest.mark.parametrize("text", [
+    "accepted into merge wip-later, ready for the batch",
+    "Thoth is asked to merge wip-later (abc1234) when the gate is green",
+    "do not merge wip-later: it breaks the bar",
+    "Please merge wip-later: it is ready",
+])
+async def test_a_request_or_a_plan_to_merge_is_not_a_claim_that_it_happened(
+    actions: Actions, main_repo: Path, text: str,
+) -> None:
+    _git(main_repo, "checkout", "-q", "-b", "wip-later")
+    _commit(main_repo, "not joined yet")
+    _git(main_repo, "checkout", "-q", "main")
+    obj = await actions.create_or_find_object("Decision", "decision:auditlater", "test")
+    await actions.assert_property(obj, "summary", text, "test", datetime.now(UTC), 0.9,
+                                  evidence_class=EvidenceClass.SELF_DECLARED.value)
+    assert await audit_graph_merge_claims(actions.pool, main_repo) == []
+
+
+def _file_commit(repo: Path, name: str, when: str) -> str:
+    (repo / name).write_text(name)
+    _git(repo, "add", name)
+    return _commit_dated(repo, f"add {name}", when)
+
+
+async def _status(actions: Actions, tid: str) -> str:
+    return str(await actions.pool.fetchval(
+        "SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=$1 "
+        "AND a.name='status' ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1",
+        uuid.UUID(tid)))
+
+
+async def test_work_that_reached_main_under_another_commit_id_is_not_stale(
+    main_repo: Path,
+) -> None:
+    """Cherry-picked work has a new id in main, so the branch is never its ancestor. A branch
+    with one commit more than what was picked is still told."""
+    for branch in ("wip-picked", "wip-half"):
+        _git(main_repo, "checkout", "-q", "-b", branch, "main")
+        _file_commit(main_repo, branch, "2020-01-01T00:00:00")
+    _file_commit(main_repo, "never-picked", "2020-01-02T00:00:00")
+    _git(main_repo, "checkout", "-q", "main")
+    _commit_dated(main_repo, "main moved on", "2020-02-01T00:00:00")
+    _git(main_repo, "cherry-pick", "wip-picked", "wip-half~1")
+    out = await stale_unmerged_branches(main_repo, claimed=set())
+    assert [s["branch"] for s in out] == ["wip-half"]
+
+
+@pytest.mark.parametrize("how", ["picked", "merged", "deleted", "claimed"])
+async def test_the_audit_closes_its_own_note_once_it_is_no_longer_true(
+    actions: Actions, main_repo: Path, how: str,
+) -> None:
+    from src.orchestrator.capture import open_thread
+
+    _git(main_repo, "checkout", "-q", "-b", "wip-lane")
+    _file_commit(main_repo, "lane", "2020-01-01T00:00:00")
+    _git(main_repo, "checkout", "-q", "main")
+    _commit_dated(main_repo, "main moved on", "2020-02-01T00:00:00")
+    tid = (await landing_audit(actions, main_repo))["obligations"][0]
+    assert await _status(actions, tid) == "open"
+    if how == "picked":
+        _git(main_repo, "cherry-pick", "wip-lane")
+    elif how == "merged":
+        _git(main_repo, "merge", "-q", "--no-ff", "-m", "merge wip-lane: in", "wip-lane")
+    elif how == "deleted":
+        _git(main_repo, "branch", "-D", "wip-lane")
+    else:
+        await open_thread(actions, "still building it", branch="wip-lane", source="agent:t")
+    out = await landing_audit(actions, main_repo)
+    assert out["closed"] == [tid] and out["obligations"] == []
+    assert await _status(actions, tid) == "resolved"
+    assert (await landing_audit(actions, main_repo))["closed"] == []
+
+
+async def test_a_note_the_audit_closed_itself_opens_again_when_it_is_true_again(
+    actions: Actions, main_repo: Path,
+) -> None:
+    _git(main_repo, "checkout", "-q", "-b", "wip-back")
+    tip = _file_commit(main_repo, "back", "2020-01-01T00:00:00")
+    _git(main_repo, "checkout", "-q", "main")
+    tid = (await landing_audit(actions, main_repo))["obligations"][0]
+    _git(main_repo, "branch", "-D", "wip-back")
+    assert (await landing_audit(actions, main_repo))["closed"] == [tid]
+    _git(main_repo, "branch", "wip-back", tip)
+    assert (await landing_audit(actions, main_repo))["obligations"] == [tid]
+    assert await _status(actions, tid) == "open"
+
+
+async def test_the_audit_closes_nothing_that_is_somebody_elses(
+    actions: Actions, main_repo: Path,
+) -> None:
+    """Given to somebody, reworded or opened again by the operator, or never the audit's own."""
+    from src.orchestrator.capture import (
+        assign_thread,
+        correct_thread_summary,
+        open_thread,
+        resolve_thread,
+    )
+
+    for n in range(3):
+        _git(main_repo, "checkout", "-q", "-b", f"wip-own{n}", "main")
+        _file_commit(main_repo, f"own{n}", "2020-01-01T00:00:00")
+    _git(main_repo, "checkout", "-q", "main")
+    given, reworded, reopened = (await landing_audit(actions, main_repo))["obligations"]
+    await assign_thread(actions, given, owner="ada", because=None, source="analyst:operator")
+    await correct_thread_summary(actions, reworded, "Look at this one", source="agent:t")
+    await resolve_thread(actions, reopened, because="x", source="analyst:operator")
+    await actions.assert_property(uuid.UUID(reopened), "status", "open", "analyst:operator",
+                                  datetime.now(UTC), 0.9, evidence_class="self_declared")
+    typed = str(await open_thread(
+        actions, "LANDING AUDIT: branch 'wip-own0' has sat unmerged, says an agent",
+        source="agent:t"))
+    for n in range(3):
+        _git(main_repo, "branch", "-D", f"wip-own{n}")
+    assert (await landing_audit(actions, main_repo))["closed"] == []
+    for tid in (given, reworded, reopened, typed):
+        assert await _status(actions, tid) == "open"
+
+
+async def test_the_audit_closes_nothing_when_git_does_not_answer(
+    actions: Actions, main_repo: Path, tmp_path: Path,
+) -> None:
+    _git(main_repo, "checkout", "-q", "-b", "wip-quiet")
+    _file_commit(main_repo, "quiet", "2020-01-01T00:00:00")
+    _git(main_repo, "checkout", "-q", "main")
+    tid = (await landing_audit(actions, main_repo))["obligations"][0]
+    empty = tmp_path / "not-a-repo"
+    empty.mkdir()
+    assert (await landing_audit(actions, empty))["closed"] == []
+    assert await _status(actions, tid) == "open"
+
+
+async def test_a_claim_note_closes_when_the_text_never_claimed_a_merge(
+    actions: Actions, main_repo: Path,
+) -> None:
+    """The notes that stand today: opened for a text that only asked for the merge."""
+    from src.orchestrator.capture import open_thread
+
+    _git(main_repo, "checkout", "-q", "-b", "wip-asked")
+    _commit(main_repo, "young work")
+    _git(main_repo, "checkout", "-q", "main")
+    ids = {}
+    for name, text in (("asked", "ready to merge wip-asked, please"),
+                       ("claimed", "merge wip-asked: in, all green")):
+        obj = await actions.create_or_find_object("Decision", f"decision:{name}", "agent:t")
+        await actions.assert_property(obj, "summary", text, "agent:t", datetime.now(UTC), 0.9,
+                                      evidence_class="self_declared")
+        ids[name] = str(await open_thread(
+            actions, f"LANDING AUDIT: decision:{name} names 'wip-asked' but it is NOT an "
+            "ancestor of main", kind="obligation", owner="thoth", source="landing-auditor"))
+    out = await landing_audit(actions, main_repo)
+    assert out["closed"] == [ids["asked"]] and out["obligations"] == [ids["claimed"]]
 
 
 async def test_audit_graph_merge_claims_silent_when_actually_landed(

@@ -167,7 +167,7 @@ async def test_the_audit_gives_the_same_findings_by_batch_and_per_claim_with_opt
 
     assert isinstance(actions, Actions)
     texts = {
-        "decision:c1": ("we should merge side now, then merge merged-feat "
+        "decision:c1": ("merge side: it is in, and merge merged-feat "
                         f"({repo['merged_tip'][:7]})"),
         "decision:c2": (f"merge side ({repo['side_tip'][:7]}) is still open; "
                         "use merge --no-ff later"),

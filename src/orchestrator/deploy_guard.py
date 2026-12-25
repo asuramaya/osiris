@@ -1219,7 +1219,74 @@ async def merge_claim_hygiene(repo_root: Path, *, since: str | None = None) -> s
 # actually IN main, full stop", and separately, "does anything in the GRAPH'S OWN TEXT
 # (a Decision, a Task) claim a branch landed that git disagrees with."
 
-_MERGE_CLAIM_IN_TEXT = re.compile(_MERGE_SUBJECT_BRANCH.pattern.removeprefix("^"))
+# `git log main` as (author time, subject), for the newest main seen; and what was already found
+# out about a tip against that main. Both stay true for good: a commit id never changes.
+_MAIN_COMMITS: dict[tuple[str, str], frozenset[str]] = {}
+_IN_MAIN: dict[tuple[str, str, str], bool] = {}
+
+
+def _already_in_main(repo_root: Path, refs: list[str]) -> set[str]:
+    """Those of `refs` whose every own commit is in main under ANOTHER commit id. Work reaches
+    main by cherry-pick and by rebase, and the history was rewritten once: each gives a commit a
+    new id, so "is it an ancestor of main" says no for work that landed long ago (26 of 34 old
+    branches here, 2026-12-25). The author's time and the subject survive all three. A branch
+    with a commit that is not found there is never listed, nor one git cannot answer for."""
+    def git(*args: str) -> str | None:
+        try:
+            out = subprocess.run(["git", *args], cwd=repo_root, capture_output=True, text=True,
+                                 timeout=15, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return out.stdout if out.returncode == 0 else None
+
+    main = (git("rev-parse", "--verify", "--quiet", "refs/heads/main") or "").strip()
+    if not main:
+        return set()
+    here = (str(repo_root), main)
+    landed: set[str] = set()
+    for ref in refs:
+        tip = (git("rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}")
+               or "").strip()
+        if not tip:
+            continue
+        key = (*here, tip)
+        if key not in _IN_MAIN:
+            if here not in _MAIN_COMMITS:
+                log = git("log", "--format=%at %s", main)
+                if log is None:
+                    return landed
+                _MAIN_COMMITS.clear()
+                _IN_MAIN.clear()
+                _MAIN_COMMITS[here] = frozenset(log.splitlines())
+            own = git("log", "--no-merges", "--format=%at %s", f"{main}..{tip}")
+            if own is None:
+                continue
+            _IN_MAIN[key] = all(c in _MAIN_COMMITS[here] for c in own.splitlines())
+        if _IN_MAIN[key]:
+            landed.add(ref)
+    return landed
+
+
+# A text CLAIMS a landing only when it has the form of a merge commit's subject: `merge <branch>
+# (<commit>)` or `merge <branch>: ...`. "ready to merge X", "merge X next" is a request or a plan:
+# a branch that is simply not joined yet, which `stale_unmerged_branches` tells once it is old.
+_NOT_YET = re.compile(r"\b(?:to|not|never|please|then|can|could|should|will|would|must|may|might|"
+                      r"cannot|before|after|and|or|if|when|until|you)\s+$|n['\u2019]t\s+$", re.I)
+
+
+def _claims_in(text: str) -> list[tuple[str, str | None]]:
+    """(branch, cited commit or None) for each merge this text says has happened."""
+    out: list[tuple[str, str | None]] = []
+    for m in _MERGE_CLAIM_IN_TEXT.finditer(text):
+        if m.group(2) is None and text[m.end():m.end() + 1] != ":":
+            continue
+        if _NOT_YET.search(text[max(0, m.start() - 20):m.start()]):
+            continue
+        out.append((m.group(1).rstrip(",.;:"), m.group(2)))
+    return out
+
+
+_MERGE_CLAIM_IN_TEXT = re.compile(r"\b" + _MERGE_SUBJECT_BRANCH.pattern.removeprefix("^"))
 # THE SAME PARSER, UNANCHORED: reusing the cited-sha parser above rather than writing a
 # second one. `_MERGE_SUBJECT_BRANCH` is anchored to a commit SUBJECT's own start; graph prose
 # carries the identical "merge <branch>(<sha>)" shape anywhere mid-paragraph (a decision
@@ -1263,7 +1330,9 @@ async def stale_unmerged_branches(
         if age_hours >= min_age_hours:
             stale.append({"branch": branch, "age_hours": round(age_hours, 1),
                          "committed_at": iso.strip()})
-    return stale
+    landed = await asyncio.to_thread(
+        _already_in_main, repo_root, [f"refs/heads/{s['branch']}" for s in stale])
+    return [s for s in stale if f"refs/heads/{s['branch']}" not in landed]
 
 
 async def _verify_graph_claim(
@@ -1401,17 +1470,11 @@ async def audit_graph_merge_claims(
     except Exception:  # noqa: BLE001, a DB hiccup is unknown, never a crash
         return []
     lap("query")
-    findings: list[dict[str, Any]] = []
     seen: set[str] = set()
     pending: list[tuple[str, str, str | None]] = []
     for r in rows:
         text = r["text"] or ""
-        for m in _MERGE_CLAIM_IN_TEXT.finditer(text):
-            # PROSE, NOT A COMMIT SUBJECT: a trailing comma/period right after the branch
-            # name is common in a sentence ("...merge foo, ready for the batch") and was
-            # never a concern for the anchored, commit-subject-only original pattern.
-            branch = m.group(1).rstrip(",.;:")
-            cited = m.group(2)
+        for branch, cited in _claims_in(text):
             key = f"{r['canonical']}:{branch}:{cited or ''}"
             if key in seen:
                 continue
@@ -1423,19 +1486,99 @@ async def audit_graph_merge_claims(
     batch = await asyncio.to_thread(
         _batch_claim_notes, repo_root, main_sha, list({(b, c) for _, b, c in pending}))
     lap("git_batch")
+    found: list[tuple[str, str, str]] = []
     for canonical, branch, cited in pending:
         if batch is not None and (branch, cited) in batch:
             note = batch[(branch, cited)]
         else:
             note = await _verify_graph_claim(repo_root, main_sha, branch, cited)
         if note is not None:
-            findings.append({"canonical": canonical, "note": note})
+            found.append((canonical, note, cited or f"refs/heads/{branch}"))
+    landed = await asyncio.to_thread(
+        _already_in_main, repo_root, list(dict.fromkeys(ref for _, _, ref in found)))
+    findings = [{"canonical": c, "note": n} for c, n, ref in found if ref not in landed]
     lap("notes")
     if time.monotonic() - began > 1.0:  # where a slow landing audit spends its time
         _log.info("merge-claim audit %.1fs over %d rows, %d claims; steps (ms): %s",
                   time.monotonic() - began, len(rows), len(pending),
                   ", ".join(f"{k}={v}" for k, v in sorted(laps.items(), key=lambda kv: -kv[1])))
     return findings
+
+
+_AUDITOR = "landing-auditor"
+_STALE_NOTE = re.compile(r"^LANDING AUDIT: branch '([^']+)' has sat unmerged")
+_CLAIM_NOTE = re.compile(
+    r"^LANDING AUDIT: (\S+) names '([^']+)'(?:, cites ([0-9a-f]{7,8}))?,? but it is NOT")
+
+
+async def _no_longer_true(
+    pool: asyncpg.Pool, repo_root: Path, note: str, claimed: set[str],
+) -> str | None:
+    """Why this note of the landing audit no longer holds, in plain words, or None while it does
+    or when that cannot be told for certain."""
+    async def there(ref: str) -> bool | None:
+        out = await asyncio.to_thread(
+            subprocess.run, ["git", "show-ref", "--verify", "--quiet", ref],
+            cwd=repo_root, capture_output=True, timeout=10, check=False)
+        return {0: True, 1: False}.get(out.returncode)
+
+    if await there("refs/heads/main") is not True:
+        return None
+    cited: str | None = None
+    if (m := _STALE_NOTE.match(note)) is not None:
+        branch = m.group(1)
+        if branch in claimed:
+            return "The branch belongs to a piece of open work now."
+    elif (m := _CLAIM_NOTE.match(note)) is not None:
+        canonical, branch, cited = m.group(1), m.group(2), m.group(3)
+        texts = await pool.fetch(
+            "SELECT a.value #>> '{}' AS v FROM current_assertions a JOIN objects o "
+            "ON o.id=a.object_id WHERE o.canonical=$1 AND a.name IN ('summary','rationale')",
+            canonical)
+        if not any(b == branch and (c or "")[:8] == (cited or "")
+                   for t in texts for b, c in _claims_in(t["v"] or "")):
+            return "The text does not say that the branch was merged."
+    else:
+        return None
+    ref = cited or f"refs/heads/{branch}"
+    if cited is None and await there(ref) is False:
+        return "The branch is gone."
+    if (await asyncio.to_thread(_is_ancestor, repo_root, ref, "refs/heads/main") is True
+            or ref in await asyncio.to_thread(_already_in_main, repo_root, [ref])):
+        return "The work is in main."
+    return None
+
+
+async def _close_what_no_longer_holds(
+    actions: Actions, repo_root: Path, claimed: set[str], still: set[str],
+) -> list[str]:
+    """Close the audit's OWN open notes that are no longer true. A note an agent or the operator
+    has reworded, given to somebody or opened again is theirs and stays."""
+    from src.orchestrator.automatic import automatic_sql
+    from src.orchestrator.capture import resolve_thread
+
+    rows = await actions.pool.fetch(
+        "WITH t AS (SELECT o.id, "
+        "(SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=o.id "
+        " AND a.name='summary' AND a.source_id=$1 "
+        " ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS note, "
+        "(SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=o.id "
+        " AND a.name='status' ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) "
+        " AS status FROM objects o WHERE o.type='Thread' AND o.status='active' AND EXISTS "
+        "(SELECT 1 FROM current_assertions a WHERE a.object_id=o.id AND a.name='summary' "
+        " AND a.source_id=$1 AND starts_with(a.value #>> '{}', 'LANDING AUDIT: '))) "
+        "SELECT t.id, t.note FROM t WHERE t.status='open' AND "
+        + automatic_sql("t.id", ("status",)), _AUDITOR)
+    closed: list[str] = []
+    for r in rows:
+        if r["note"] in still:
+            continue
+        with contextlib.suppress(Exception):
+            why = await _no_longer_true(actions.pool, repo_root, r["note"], claimed)
+            if why is not None:
+                await resolve_thread(actions, str(r["id"]), because=why, source=_AUDITOR)
+                closed.append(str(r["id"]))
+    return closed
 
 
 async def landing_audit(actions: Actions, repo_root: Path) -> dict[str, Any]:
@@ -1449,6 +1592,9 @@ async def landing_audit(actions: Actions, repo_root: Path) -> dict[str, Any]:
     every deploy, unaided. It also never silently re-opens a specimen a human already
     resolved: a persisting finding gets annotated onto the resolved thread instead.
 
+    What it opened, it also closes once that is no longer true (`closed` lists them); it never
+    touches a note that somebody else has made theirs.
+
     NEVER REFUSES: every sub-check already fails open to an empty result on its own; a
     thread-mint failure here is swallowed the same way `alarm_schema_drift`'s desk-brief
     is, rather than compounding one alarm into a second, louder failure."""
@@ -1459,6 +1605,7 @@ async def landing_audit(actions: Actions, repo_root: Path) -> dict[str, Any]:
     stale = await stale_unmerged_branches(repo_root, claimed=claimed)
     claims = await audit_graph_merge_claims(actions.pool, repo_root)
     minted: list[str] = []
+    still: set[str] = set()
     for s in stale:
         # STABLE TEXT, OR THE IDEMPOTENCY ABOVE IS A LIE (operator 2026-09-06: 70 open
         # threads for six branches, one per hourly run, the old summary embedded
@@ -1466,6 +1613,7 @@ async def landing_audit(actions: Actions, repo_root: Path) -> dict[str, Any]:
         # summary never fired). The age stays in this function's summary text, never in the key.
         summary = (f"LANDING AUDIT: branch {s['branch']!r} has sat unmerged into main for "
                   "longer than the 48h stale window with no open held-work claim naming it")
+        still.add(summary)
         with contextlib.suppress(Exception):
             # NEVER pass branch= here: open_held_work() treats ANY open Thread naming a
             # `branch` as a legitimate claim on it, this obligation's own existence would
@@ -1473,12 +1621,14 @@ async def landing_audit(actions: Actions, repo_root: Path) -> dict[str, Any]:
             # referential blind spot found live by this function's own idempotency test.
             minted.append(await open_or_annotate_persisting_alarm(
                 actions, summary, kind="obligation", owner="thoth",
-                source="landing-auditor"))
+                source=_AUDITOR))
     for c in claims:
         summary = f"LANDING AUDIT: {c['canonical']} {c['note']}"
+        still.add(summary)
         with contextlib.suppress(Exception):
             minted.append(await open_or_annotate_persisting_alarm(
                 actions, summary, kind="obligation", owner="thoth",
-                source="landing-auditor"))
+                source=_AUDITOR))
     return {"stale_unmerged_branches": stale, "graph_claim_mismatches": claims,
-            "obligations": minted}
+            "obligations": minted,
+            "closed": await _close_what_no_longer_holds(actions, repo_root, claimed, still)}

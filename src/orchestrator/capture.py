@@ -6094,11 +6094,13 @@ async def open_or_annotate_persisting_alarm(
     already closed is not an automated sweep's call. A never-seen-before or still-open
     thread behaves exactly as a bare `open_thread` call always has."""
     canon = _thread_canon(summary, None)
-    current_status = await actions.pool.fetchval(
-        "SELECT a.value #>> '{}' FROM objects o JOIN current_assertions a "
+    latest = await actions.pool.fetchrow(
+        "SELECT a.value #>> '{}' AS status, a.source_id FROM objects o JOIN current_assertions a "
         "ON a.object_id=o.id WHERE o.canonical=$1 AND o.type='Thread' AND a.name='status' "
         "ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1", canon)
-    if current_status == "resolved":
+    # one this same program closed itself, because the condition was gone, opens again when the
+    # condition is back; only what somebody else closed stays closed
+    if latest is not None and latest["status"] == "resolved" and latest["source_id"] != source:
         # said once per close: a note from this source after the thread's newest status row
         # already tells the reader. Without this the audit wrote a new one every run, 156 on
         # each of 12 resolved branch threads, 5,151 in all.
