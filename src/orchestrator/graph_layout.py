@@ -170,6 +170,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import math
 import uuid
 from collections import defaultdict
@@ -1211,11 +1212,25 @@ async def _place_steps(pool: asyncpg.Pool, seconds: float) -> int:
     return placed
 
 
+_IDLE_PAUSE = 1.0   # seconds between rounds
+_IDLE_ROUNDS = 3   # rounds that placed nothing, with something unplaced, before it stops
+
+
 async def _keep_placing(pool: asyncpg.Pool) -> None:
+    """Go on placing in steps until nothing is left. A round that places nothing while something is
+    still unplaced (a thing that cannot be placed, or the lock held by another) is counted, and
+    after a few the task ends and says so once; the next map request tries again."""
     global _background
+    idle = 0
     try:
-        while await _place_steps(pool, 20.0) or await unplaced_batch(Actions(pool), 1):  # noqa: ASYNC110
-            await asyncio.sleep(1.0)   # a pause between steps, not a wait for a flag
+        while await unplaced_batch(Actions(pool), 1):
+            idle = 0 if await _place_steps(pool, 20.0) else idle + 1
+            if idle >= _IDLE_ROUNDS:
+                logging.getLogger(__name__).warning(
+                    "the map's background placing stopped: something is unplaced that it could not "
+                    "place; the next map request will try again")
+                return
+            await asyncio.sleep(_IDLE_PAUSE)
     finally:
         _background = None
 

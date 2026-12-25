@@ -231,7 +231,7 @@ async def recall(pool: asyncpg.Pool, ref: str, *, kind: str | None = None) -> di
     ('thread'|'decision') skips auto-detection when you already know which; omitted, tries
     Thread then Decision. Refuses loudly (never guesses) when nothing matches either type,
     or when `kind` itself is not one of the two real values."""
-    from src.orchestrator.capture import _find_decision, _find_thread
+    from src.orchestrator.capture import RefElsewhere, _find_decision, _find_thread
 
     if kind is not None and kind not in _KINDS:
         return {"error": f"kind must be 'thread' or 'decision', got {kind!r}"}
@@ -256,7 +256,10 @@ async def recall(pool: asyncpg.Pool, ref: str, *, kind: str | None = None) -> di
 
     tried: list[str] = []
     if kind in (None, "thread"):
-        tid = await _find_thread(pool, ref)
+        try:
+            tid = await _find_thread(pool, ref)
+        except RefElsewhere as e:  # words that name promises in more than one project
+            return {"error": str(e)}
         rec = await _full_record(pool, tid, "Thread") if tid is not None else None
         if rec is not None:
             return rec

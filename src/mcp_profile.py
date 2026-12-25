@@ -38,6 +38,9 @@ def shape_arguments(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             return item
         return {**item, "kind": "handoff" if item.get("is_handoff") else "choice"}
 
+    # the answers call it `id`, so a model that has not loaded the tool says `id` too
+    if name in ("recall", "thread", "ack_handoff") and "id" in arguments and "ref" not in arguments:
+        return {("ref" if k == "id" else k): v for k, v in arguments.items()}
     if name == "record_decision":
         return dict(kinded(arguments))
     if name == "settle" and isinstance(arguments.get("decisions"), list):
@@ -74,14 +77,14 @@ def _lift_handoffs(name: str, result: Any) -> Any:
             shaped["handoff_more"] = f"{more} more open handoffs; recall one by id to read it."
     if own:
         shaped["succession_note"] = own
-    shaped["to_take_it_on"] = "Read the handoff, then call acknowledge with its id when you start the work."
+    shaped["to_take_it_on"] = "Go on from it, and give its id in settle's took_on when you stop."
     shaped.update({k: v for k, v in result.items() if k not in shaped and k not in ("open_handoffs", "open_handoffs_more")})
     return shaped
 
 
 KINDS = {"record_decision": ("ruling", "choice", "finding", "handoff"), "open_thread": ("obligation", "question", "task")}
 NEEDS_MOUNT = ("orient", "record_decision", "open_thread", "thread", "settle", "acknowledge")
-NOT_MOUNTED = "You are not mounted yet. Call mount with cwd set to your project folder, then try again."
+NOT_MOUNTED = "Osiris does not know your project yet. Call orient with cwd set to its folder, then try again."
 
 
 def bad_item(tool: str, item: dict[str, Any]) -> str | None:
@@ -138,20 +141,36 @@ def add_refused(result: Any, refused: list[dict[str, Any]]) -> Any:
     return result
 
 
+MAY_REPLACE = ("If this takes the place of a word in may_replace, send it again with supersedes set to that id; "
+               "if both hold, do nothing.")
+
+
+def name_clashes(name: str, result: dict[str, Any], clashes: dict[str, list[Any]]) -> dict[str, Any]:
+    """A new word of the person's that may contradict an older one: the older one is named, and nothing is done."""
+    rows = [result] if name == "record_decision" else (result.get("accepted") or {}).get("decisions") or []
+    for row in rows:
+        if hints := clashes.get(str(row.get("id"))[:8]):
+            row["may_replace"] = hints
+    result["about_may_replace"] = MAY_REPLACE
+    return result
+
+
 _TAGS = re.compile(r"</?b>")
 # The keys each answer KEEPS. A key the full server adds later does not reach a newcomer until it is listed here;
 # an error always passes (see shape_result). Tools not listed are answered as they are.
 _KEEP = {
     "mount": ("agent", "project", "mail", "next", "temporary", "program", "note"),
-    "orient": ("handoff", "handoff_more", "to_take_it_on", "succession_note", "you", "project", "mail", "open_threads",
+    "orient": ("handoff", "handoff_more", "to_take_it_on", "succession_note", "you", "project", "mail", "open_questions", "open_threads",
                "recent_decisions", "handoffs_picked_up", "left_out", "to_read_more"),
     "record_decision": ("id", "kind", "similar_earlier", "reused_existing_decision"),
     "open_thread": ("id", "summary", "status", "similar_earlier", "already_open", "owner_note", "reopened"),
     "settle": ("complete", "accepted", "missing", "open_promises", "rejected", "rejected_note", "what_it_means"),
 }
-_ROW = ("id", "is_handoff", "summary", "owner_note", "not_linked", "reopened")   # what settle says of each item it wrote
+# what settle says of each item it wrote
+_ROW = ("id", "is_handoff", "summary", "owner_note", "not_linked", "reopened", "ignored", "did_you_mean")
 SEE = {"handoff": 3, "recent_decisions": 6, "open_threads": 8}   # how many of each orient shows, newest first
 CUT = {"handoff": 400, "recent_decisions": 140, "open_threads": 140}   # characters of each summary
+FEW, FEW_CUT = 3, 400   # a list this short is shown whole: cutting it only costs the reader another call
 
 
 def _cut(row: Any, limit: int) -> Any:
@@ -163,7 +182,8 @@ def _cut(row: Any, limit: int) -> Any:
 def _keep_few(out: dict[str, Any], key: str, left: dict[str, int], more: int = 0) -> None:
     rows = out.get(key)
     if isinstance(rows, list):
-        shown = [_cut(r, CUT[key]) for r in rows[:SEE[key]]]
+        limit = FEW_CUT if len(rows) + more <= FEW else CUT[key]
+        shown = [_cut(r, limit) for r in rows[:SEE[key]]]
         out[key] = shown
         if len(rows) - len(shown) + more > 0:
             left[key] = len(rows) - len(shown) + more
@@ -241,9 +261,11 @@ def shape_result(name: str, result: Any) -> Any:
         _keep_few(out, "handoff", left, max(0, known - len(out.get("handoff") or [])))
         _keep_few(out, "recent_decisions", left, int(raw.get("recent_decisions_more") or 0))
         _keep_few(out, "open_threads", left, int(raw.get("open_threads_more") or 0))
+        if raw.get("open_questions_more"):
+            left["open_questions"] = int(raw["open_questions_more"])
         out.pop("handoff_more", None)
         if left:
-            names = {"handoff": "handoffs", "recent_decisions": "older decisions", "open_threads": "open promises"}
+            names = {"handoff": "handoffs", "recent_decisions": "older decisions", "open_threads": "open promises", "open_questions": "open questions"}
             out["left_out"] = {names[k]: n for k, n in left.items()}
             out["to_read_more"] = "Call search with a few words, or recall with an id, to read what was left out."
     elif name == "settle":
@@ -257,6 +279,9 @@ def shape_result(name: str, result: Any) -> Any:
         if any(isinstance(r, dict) and r.get("not_linked") for rows in (out.get("accepted") or {}).values() for r in rows):
             out["what_it_means"] += (" An item with 'not_linked' was written, but the ids listed there match nothing: "
                                      "find the right id with search. Do not send the item again.")
+        if any(isinstance(r, dict) and r.get("ignored") for rows in (out.get("accepted") or {}).values() for r in rows):
+            out["what_it_means"] += (" An item with 'ignored' was written without the fields named there: if one holds "
+                                     "something to keep, send the item again with it in rationale.")
     return out
 
 
@@ -269,21 +294,67 @@ def _s(about: str) -> dict[str, Any]:
 
 
 _LIST = {"type": "array", "items": {"type": "string"}}
-_ITEMS = {"type": "array", "items": {"type": "object"}}
+
+
+def _kind(tool: str) -> dict[str, Any]:
+    return {"type": "string", "enum": list(KINDS[tool])}
+
+
+def _items(about: str, props: dict[str, dict[str, Any]], required: str) -> dict[str, Any]:
+    """A list of settle's: each field written out. "The same fields as the other tool" made a model guess them."""
+    return {"type": "array", "description": about, "items": _obj(props, [required])}
+
+
+# What a model is told before it has loaded one tool: a program may show it only the tools' names, so this text alone
+# says WHEN to call them. It names the nine only; the full server's text names many the small profile refuses.
+INSTRUCTIONS = (
+    "Someone before you may have left where to go on in this project, and whoever comes after you sees only what you "
+    "leave here: not this conversation, not your last reply. Osiris keeps it. Two calls are enough.\n"
+    "- When you start, in the same step as your first look at the files: orient, with cwd set to the project's folder "
+    "and about set to what you were asked. A handoff there is yours to go on from.\n"
+    "- What the person told an earlier session still holds. If a new request goes against it, ask before you do it, not "
+    "afterwards.\n"
+    "- When you stop, above all with work unfinished: settle, once, with what you decided and why, and a handoff: what is "
+    "done, what is left, what to avoid.\n"
+    "- When the person tells you something beyond the request (a wish, a limit, what failed): give it a decision of its "
+    "own in settle, kind ruling, in their words. What you chose yourself is kind choice, never ruling. Osiris is not part "
+    "of the project's files.\n"
+    "Do this without being asked. In long work, record_decision keeps a decision at once and search finds older ones.")
+
+# The full server's text begins with these: its orient does not mount, and it has no took_on.
+BEFORE_THE_FULL_TEXT = (
+    "Someone before you may have left where to go on in this project, and whoever comes after you sees only what you "
+    "leave here: not this conversation, not your last reply. Osiris keeps it.\n"
+    "- When you start work in a project, before you read its files: call mount with cwd set to its folder, then orient. "
+    "If a handoff waits there, call ack_handoff with its id as ref and go on from it.\n"
+    "- What the person told an earlier session still holds. If a new request goes against it, ask before you do it, not "
+    "afterwards.\n"
+    "- When you decide something (a name, a format, a way of doing it): call record_decision, the reason in rationale.\n"
+    "- When the person tells you something beyond the request (a wish, a limit, what failed): put it into the handoff in "
+    "their words, with the reason. Osiris is not part of the project's files.\n"
+    "- When you stop, above all with work unfinished: call settle with what is done, what is left and what to avoid, as a "
+    "decision with is_handoff: true, and each open piece of work in threads_open.\n"
+    "Do this without being asked; it takes a few short calls.")
+
+# The two every session needs, loaded with the first message by a program that otherwise shows a model only names
+# (Claude Code reads this mark; others ignore it). The rest wait until they are asked for.
+FIRST = ("orient", "settle")
+# Parameters the small profile answers itself: the full server's functions do not have them.
+OWN_PARAMETERS = {"orient": ("cwd", "about"), "settle": ("took_on",)}
 
 # name -> (description, inputSchema). The parameters not listed here still exist on the real function
 # (they all have defaults); a client in this profile just does not see them.
 CORE: dict[str, tuple[str, dict[str, Any]]] = {
     "mount": (
-        "Start here, once per session. Tells Osiris who you are and where you work, so everything you write "
-        "is recorded as yours. cwd is the folder you are working in. Returns your name, your project and how "
-        "many messages wait for you.",
+        "Tells Osiris who you are and where you work. orient does this by itself when you give it cwd; call mount only "
+        "to be known again after a restart, with a job_dir of your own. Returns your name and your project.",
         _obj({"cwd": _s("The absolute path of the folder you are working in."),
               "job_dir": _s("A folder that survives restarts, if your tool gives you one. Optional.")}, ["cwd"])),
     "orient": (
-        "Where things stand right now: the promises still open, the latest decisions, and the handoff the last "
-        "agent left for you. Call it after mount, and again whenever you lose the thread. A handoff stands first; when you take its work on, call acknowledge.",
-        _obj({"project": _s("A project name. Optional; the default is yours.")})),
+        "Start here: where this project stands. The handoff the last agent left for you, open promises and questions, "
+        "the latest decisions.",
+        _obj({"cwd": _s("The absolute path of the project's folder."), "about": _s("What you were asked to do, in the person's words: brings up older records that speak to it."),
+              "project": _s("Another project's name. Optional.")})),
     "record_decision": (
         "Write down a decision, a finding or a handoff, with the reason. summary is one clear sentence. kind is "
         "'ruling' (ONLY what the person you work for decided: never write a ruling in their name), 'choice' (a "
@@ -324,17 +395,22 @@ CORE: dict[str, tuple[str, dict[str, Any]]] = {
         _obj({"query": _s("The words to look for."),
               "limit": {"type": "integer", "description": "How many to return. Optional."}}, ["query"])),
     "acknowledge": (
-        "Pick up a handoff. After orient shows you the handoff the last agent left, call this with its id so it stops "
-        "showing as waiting and is recorded as taken on by you. Any agent working in the same project may do it.",
+        "Take on a handoff at once, so it stops showing as waiting. Only needed when others work here at the same time: "
+        "settle does it when you stop. Any agent working in the same project may do it.",
         _obj({"ref": _s("The id of the handoff, as orient or recall gave it.")}, ["ref"])),
     "settle": (
-        "Before you stop: write back everything that lives only in your head, in one call, and learn what is "
-        "still missing. decisions and threads_open are lists of items with the same fields as record_decision and "
-        "open_thread; threads_resolve is a list of items with the same fields as thread(action='resolve'). With no "
-        "arguments it only reports. Mark a handoff with is_handoff: true on a decision.",
-        _obj({"decisions": {**_ITEMS, "description": "Decisions to record, as record_decision arguments."},
-              "threads_open": {**_ITEMS, "description": "Promises to open, as open_thread arguments."},
-              "threads_resolve": {**_ITEMS, "description": "Promises to close, as thread arguments."}})),
+        "Before you stop: leave what only you know, in one call. With no arguments it only reports what is missing.",
+        _obj({"decisions": _items("What the person told you, what you decided or learned, and one handoff.", {
+                  "summary": _s("One sentence. For a handoff: what is done and what is left."),
+                  "kind": {**_kind("record_decision"), "description": "ruling: only what the person said, in their words. choice: your own."},
+                  "rationale": _s("Why. In a handoff also what to avoid."),
+                  "grounds": {**_LIST, "description": "Files, commits, urls, ids."},
+                  "supersedes": _s("The id of a decision this replaces.")}, "summary"),
+              "took_on": {**_LIST, "description": "Ids of the handoffs you went on from."},
+              "threads_open": _items("Work still left.", {
+                  "summary": _s("One sentence."), "kind": _kind("open_thread")}, "summary"),
+              "threads_resolve": _items("Promises now done.", {
+                  "ref": _s("Its id."), "because": _s("What finished it: the commit or file.")}, "ref")})),
 }
 
 
@@ -350,5 +426,6 @@ def core_view(tools: list[Any]) -> list[Any]:
         t = real.get(real_name(name))
         if t is not None:
             out.append(t.model_copy(update={"name": name, "description": spec[0], "inputSchema": spec[1],
-                                            "outputSchema": None}))
+                                            "outputSchema": None,
+                                            "meta": {"anthropic/alwaysLoad": True} if name in FIRST else None}))
     return out

@@ -710,3 +710,24 @@ async def test_two_maps_asking_at_once_place_the_graph_once_and_a_big_graph_is_p
     assert await gl.unplaced_batch(actions, 1) == []
     rows = await actions.pool.fetch("SELECT object_id, count(*) AS n FROM graph_layout GROUP BY object_id HAVING count(*) > 1")
     assert rows == []                                        # nobody was placed twice
+
+
+async def test_the_background_placing_ends_after_a_few_rounds_that_place_nothing(
+    actions: Actions, monkeypatch: object, caplog: object,
+) -> None:
+    import logging
+
+    from src.orchestrator import graph_layout as gl
+
+    await actions.create_or_find_object("Decision", "d-unplaceable", "test")
+
+    async def places_nothing(_actions: object, **_kw: object) -> int:
+        return 0                                             # a thing that cannot be placed
+
+    monkeypatch.setattr(gl, "layout_batch", places_nothing)  # type: ignore[attr-defined]
+    monkeypatch.setattr(gl, "_IDLE_PAUSE", 0.0)              # type: ignore[attr-defined]
+    with caplog.at_level(logging.WARNING):                   # type: ignore[attr-defined]
+        await gl._keep_placing(actions.pool)                 # returns: it does not go round for ever
+    assert await gl.unplaced_batch(actions, 1)               # still unplaced, and said so once
+    assert [r for r in caplog.records if "background placing stopped" in r.getMessage()].__len__() == 1  # type: ignore[attr-defined]
+    assert gl._background is None                            # so the next map request may start it again

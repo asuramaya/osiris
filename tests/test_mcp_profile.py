@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
+from datetime import UTC, datetime
 
 import pytest
 from src import mcp_profile
 from src import mcp_server as srv
+from src.actions.core import Actions
 
 
 @pytest.fixture
@@ -50,7 +53,9 @@ async def test_every_advertised_parameter_exists_on_the_real_function(core: obje
     srv.mcp.profile = "core"
     for t in await srv.mcp.list_tools():
         if real[mcp_profile.real_name(t.name)]:      # `thread` takes its arguments by keyword and lists none in the full schema
-            assert set(t.inputSchema["properties"]) <= real[mcp_profile.real_name(t.name)], t.name
+            own = set(mcp_profile.OWN_PARAMETERS.get(t.name, ()))     # these the small profile answers itself
+            assert set(t.inputSchema["properties"]) - own <= real[mcp_profile.real_name(t.name)], t.name
+            assert own <= set(t.inputSchema["properties"]), t.name
 
 
 async def test_the_size_an_agent_carries_falls_to_a_fifth(core: object) -> None:
@@ -110,7 +115,7 @@ def test_orient_in_the_core_profile_lifts_every_open_handoff_of_the_project_and_
     got = {"project": "p", "open_threads": [thread], "recent_decisions": [plain, mine, taken], "handoffs_picked_up": [{"id": "h9"}]}
     shaped = mcp_profile.shape_result("orient", got)
     assert list(shaped)[0] == "handoff" and [h["id"] for h in shaped["handoff"]] == ["h1", "t1"]   # open ones only, each with its id
-    assert "acknowledge" in shaped["to_take_it_on"] and shaped["recent_decisions"] == [plain, taken]   # a lifted one is said once, at the top
+    assert "took_on" in shaped["to_take_it_on"] and shaped["recent_decisions"] == [plain, taken]   # a lifted one is said once, at the top
     assert "handoffs_picked_up" in shaped and all(h["id"] != "h2" for h in shaped["handoff"])      # a taken one is not offered again
     own = mcp_profile.shape_result("orient", {"project": "p", "succession_note": {"id": "s1"}, "recent_decisions": []})
     assert list(own)[0] == "succession_note" and "handoff" not in own
@@ -235,3 +240,58 @@ def test_a_promise_that_was_closed_and_is_open_again_says_so_to_a_newcomer() -> 
     assert one["reopened"] == again
     many = mcp_profile.shape_result("settle", {"complete": True, "missing_boxes": [], "accepted": {"threads_opened": [{"id": "t1", "reopened": again}]}})
     assert many["accepted"]["threads_opened"] == [{"id": "t1", "reopened": again}]
+
+
+async def test_the_first_words_a_model_reads_name_only_tools_it_has(core: object) -> None:
+    """A program may show a model nothing of a tool but its name until it asks: the server's text is what it reads."""
+    small = srv.mcp._mcp_server.create_initialization_options().instructions or ""
+    named = {t.name for t in srv.mcp._tool_manager.list_tools()} | set(mcp_profile.CORE)
+    named -= {"stop", "project"}                   # plain words here, though the full server has tools of that name
+    assert {w for w in re.findall(r"[a-z_]+", small) if w in named} == {
+        "orient", "record_decision", "search", "settle"} <= set(mcp_profile.CORE)
+    assert len(small) < 1200                       # some programs cut it at 2,048 characters
+    srv.mcp.profile = "full"
+    full = srv.mcp._mcp_server.create_initialization_options().instructions or ""
+    assert full.startswith(small[:170]) and "get_status" in full and len(full) < 4096
+    assert "took_on" not in full and "cwd set to its folder, then orient" in full     # its orient does not mount
+    tools = {t.name for t in srv.mcp._tool_manager.list_tools()}
+    assert "acknowledge" not in full and {"ack_handoff", "settle", "record_decision"} <= tools
+
+
+async def test_settle_spells_out_the_fields_of_its_items_and_takes_each_of_them(core: object) -> None:
+    lists = next(t for t in await srv.mcp.list_tools() if t.name == "settle").inputSchema["properties"]
+    for key, tool in (("decisions", srv.record_decision), ("threads_open", srv.open_thread), ("threads_resolve", None)):
+        spec = lists[key]["items"]
+        item = {k: "x" for k in spec["properties"]}
+        assert srv._settle_item(item, tool, spec["required"][0])[1] is None, key
+    assert lists["threads_open"]["items"]["properties"]["kind"]["enum"] == ["obligation", "question", "task"]
+    # closing one the way the thread tool closes it is no mistake
+    assert srv._settle_item({"ref": "a1", "action": "resolve"}, None, "ref") == ({"ref": "a1"}, None)
+    odd = {"ref": "a1", "action": "annotate"}
+    assert srv._ignored(odd, srv._settle_item(odd, None, "ref")[0], None) == {"ignored": ["action"]}
+    out = mcp_profile.shape_result("settle", {"complete": False, "missing_boxes": [], "accepted": {
+        "decisions": [{"id": "a1", "ignored": ["reason"]}]}})
+    assert out["accepted"]["decisions"][0]["ignored"] == ["reason"] and "'ignored'" in out["what_it_means"]
+
+
+async def test_orient_shows_a_handoffs_reason_and_the_questions_an_agent_asked(core: object, actions: Actions) -> None:
+    """Real sessions wrote what mattered into the reason, or as a question, and the next one was shown neither."""
+    from src.orchestrator import capture, handoffs
+
+    saved, srv._pool = srv._pool, actions.pool
+    try:
+        await capture.open_thread(actions, "Before a delete command is built, ask about the copy", repo="shelfproj", kind="question")
+        long = "The folder is a network drive that refuses os.replace. " + "word " * 300 + "end"
+        did = await capture.record_decision(actions, "Saving writes the file directly", rationale=long, repo="shelfproj", source="agent:first")
+        await actions.assert_property(did, "is_handoff", "true", "agent:first", datetime.now(UTC), 0.9, evidence_class="self_declared")
+        got = mcp_profile.shape_result("orient", await srv.orient(project="shelfproj"))
+        full_profile, srv.mcp.profile = srv.mcp.profile, "full"
+        wide = await srv.orient(project="shelfproj")
+        srv.mcp.profile = full_profile
+    finally:
+        srv._pool = saved
+    assert [q["summary"] for q in got["open_questions"]] == ["Before a delete command is built, ask about the copy"]
+    (hand,) = got["handoff"]
+    assert hand["reason"].startswith("The folder is a network drive") and len(hand["reason"]) < handoffs.REASON_CHARS + 80
+    assert f"recall {str(did)[:8]} shows the other" in hand["reason"] and "wor ..." not in hand["reason"]
+    assert wide["open_questions"] == got["open_questions"] and "reason" not in wide["open_handoffs"][0]

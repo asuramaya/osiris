@@ -167,3 +167,13 @@ async def test_one_picked_program_shows_its_own_newest_even_when_others_wrote_fa
     assert mine["more"]["decisions"] == 0
     theirs = await read_first_day(actions.pool, mcp_url=URL, agent="agent:bb000001")
     assert len(theirs["decisions"]) == 40 and theirs["more"]["decisions"] == 130      # what is left is counted
+
+
+async def test_the_page_counts_the_promises_that_were_kept_beside_the_open_ones(actions: Actions) -> None:
+    await seed_default_compositions(actions.pool)
+    ctx = _as("agent:aa000001")
+    out = await srv.settle(threads_open=[{"summary": "Write the export", "kind": "task", "repo": "widget"},
+                                         {"summary": "Write the readme", "kind": "task", "repo": "widget"}], ctx=ctx)
+    await srv.thread(out["accepted"]["threads_opened"][0]["id"], action="resolve", because="done", ctx=ctx)
+    got = await read_first_day(actions.pool, mcp_url=URL)
+    assert len(got["promises"]) == 1 and got["kept"] == 1     # the Map's tab says 2; this page says 1 open and 1 kept

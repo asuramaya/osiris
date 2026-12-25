@@ -152,6 +152,13 @@ async def read_first_day(pool: asyncpg.Pool, *, mcp_url: str, agent: str | None 
     shown = sum(1 for e in entries if e["grp"] == "decision")
     handed = sum(1 for e in entries if e["grp"] == "handoff" and e["what"] == "decision") + more["handoff"]
     more["decision"] = max(decisions_total - handed - shown, 0)
+    # promises that were kept: the Map's Promises tab counts every promise, this page's group only the open ones
+    kept = int(await pool.fetchval(
+        "SELECT count(*) FROM objects o WHERE o.type='Thread' AND o.status='active' AND "
+        "(SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id AND s.name='status' "
+        " ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) = 'resolved' "
+        "AND ($1::text IS NULL OR EXISTS (SELECT 1 FROM assertions a WHERE a.object_id=o.id "
+        " AND a.name='summary' AND a.source_id=$1))", agent) or 0)
     programs: dict[str, dict[str, Any]] = {}
     for e in entries:   # newest first, so the first sighting is the latest
         key = str(e["agent"])
@@ -168,6 +175,7 @@ async def read_first_day(pool: asyncpg.Pool, *, mcp_url: str, agent: str | None 
         "promises": [e for e in entries if e["grp"] == "promise"],
         "decisions": [e for e in entries if e["grp"] == "decision"],
         "more": {"handoffs": more["handoff"], "promises": more["promise"], "decisions": more["decision"]},
+        "kept": kept,
     }
 
 

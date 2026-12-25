@@ -37,9 +37,11 @@ def is_anchor(job_dir: str | None) -> bool:
     return at.parent.name == "opencode" and at.name.startswith("ses_")
 
 
-def calling_session(cwd: str | None, *, now: float | None = None) -> CallingSession:
+def calling_session(
+    cwd: str | None, *, tool: str = "mount", now: float | None = None,
+) -> CallingSession:
     """Which session is making the mount call being served at this moment, if just one is."""
-    return _asking([str(data_dir())], "mount", lambda args: args.get("cwd") == cwd, now)
+    return _asking([str(data_dir())], tool, lambda args: args.get("cwd") == cwd, now)
 
 
 def session_asking(

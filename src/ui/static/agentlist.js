@@ -120,7 +120,7 @@ function listBarParts(view) {
   var small = typeof firstdayOn === 'function' && firstdayOn();
   var plus = (small ? '' : '<button type="button" role="menuitem" class="crew-opt" data-newform-open="agent">New agent</button>') + '<button type="button" role="menuitem" class="crew-opt" data-newform-open="project">New project</button>';
   var all = '<button type="button" role="menuitem" class="crew-opt" data-list="foldall" data-key="open">Open every project</button><button type="button" role="menuitem" class="crew-opt" data-list="foldall" data-key="fold">Fold every project</button>';
-  return { tools: menu('view', 'What the list shows, and in which order', 'View', filt + '<div class="crew-poph">Order</div>' + sort + '<div class="crew-poph">Projects</div>' + all, !!chips) + menu('plus', 'New agent or project', '+', plus),
+  return { tools: menu('view', 'What the list shows, and in which order', 'View', filt + '<div class="crew-poph">Order</div>' + sort + '<div class="crew-poph">Projects</div>' + all, !!chips) + (small ? '<button type="button" class="crew-pop-plain" data-newform-open="project" title="Add a project">New project</button>' : menu('plus', 'New agent or project', '+', plus)),
     chips: chips ? '<div class="crew-chips">' + chips + '</div>' : '' };
 }
 function listBarHtml(view) { var p = listBarParts(view); return '<div class="crew-bar">' + p.tools + '</div>' + p.chips; }

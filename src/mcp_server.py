@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import difflib
 import faulthandler
 import inspect
 import itertools
@@ -25,6 +26,7 @@ import sys
 import time
 import traceback
 import uuid
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -50,6 +52,7 @@ from src.ingest.harness import ModelReading, codex_call
 from src.ingest.orgbook import aim_orgbook
 from src.ingest.transcript_store import identity_reading
 from src.ingest.wikidata import aim as wikidata_aim
+from src.mcp_profile import BEFORE_THE_FULL_TEXT, INSTRUCTIONS
 from src.ontology.catalog import full_catalog
 from src.ontology.resolution import (
     consolidate_companies,
@@ -258,11 +261,21 @@ class BoundedMCP(FastMCP):
         result_bytes = 0
         try:
             refused = None
+            taken: dict[str, Any] = {}
+            about = arguments.pop("about", None) if (
+                self.profile == "core" and name == "orient") else None
             if self.profile == "core":
                 from src.mcp_profile import check_call
 
-                refused = check_call(asked, arguments, await _ident_readonly(
-                    ctx, str(arguments.get("session_anchor") or "") or None) is not None)
+                mounted = await _ident_readonly(
+                    ctx, str(arguments.get("session_anchor") or "") or None) is not None
+                folder = arguments.pop("cwd", None) if name == "orient" else None
+                if folder and not mounted:
+                    refused = await self._mount_for_orient(str(folder), arguments, ctx)
+                    mounted = refused is None
+                refused = refused or check_call(asked, arguments, mounted)
+                if name == "settle" and refused is None:
+                    taken = await self._take_on(arguments.pop("took_on", None), ctx)
             screened: list[dict[str, Any]] = []
             if self.profile == "core" and refused is None and name == "settle":
                 from src.mcp_profile import screen_settle
@@ -270,6 +283,10 @@ class BoundedMCP(FastMCP):
                 arguments, screened = screen_settle(arguments)
             result = refused if refused is not None else await self._tool_manager.call_tool(
                 name, arguments, context=ctx, convert_result=False)
+            clashes: dict[str, list[Any]] = {}
+            if self.profile == "core" and refused is None and name in (
+                    "record_decision", "settle"):
+                clashes = await self._keep_words(name, result, ctx)
             if isinstance(result, dict) and "context" not in result:
                 note = await _seam_field(ctx)
                 if note is not None:
@@ -280,6 +297,14 @@ class BoundedMCP(FastMCP):
                 from src.mcp_profile import add_refused, shape_result
 
                 result = add_refused(shape_result(asked, result), screened)
+                if isinstance(result, dict):
+                    result.update(taken)
+                    if name == "orient" and "error" not in result:
+                        result = await self._speak_to(str(about or ""), result, ctx)
+                    if clashes:
+                        from src.mcp_profile import name_clashes
+
+                        result = name_clashes(name, result, clashes)
             bounded = fit(result, tool=name)
             result_bytes = _response_byte_size(bounded)
             return tool.fn_metadata.convert_result(bounded)
@@ -288,6 +313,93 @@ class BoundedMCP(FastMCP):
             action = arguments.get("action")
             _record_tool_call(name, _caller_for(ctx), (time.monotonic() - t0) * 1000,
                               action if isinstance(action, str) else "", result_bytes)
+
+    async def _mount_for_orient(
+        self, cwd: str, arguments: dict[str, Any], ctx: Any,
+    ) -> dict[str, Any] | None:
+        """The small profile's first call is one call: orient with the folder mounts a session
+        that is not mounted yet. Returns the refusal when it cannot, None when it did."""
+        from src.mcp_profile import shape_result
+
+        who = {k: arguments[k] for k in ("subagent_id", "subagent_type") if arguments.get(k)}
+        if arguments.get("session_anchor"):
+            who["job_dir"] = arguments["session_anchor"]
+        asked_by = _mounting_call.set("orient")
+        try:
+            got = await self._tool_manager.call_tool(
+                "mount", {"cwd": cwd, **who}, context=ctx, convert_result=False)
+        finally:
+            _mounting_call.reset(asked_by)
+        if isinstance(got, dict) and "error" in got:
+            return dict(shape_result("mount", got))
+        return None
+
+    async def _speak_to(
+        self, about: str, result: dict[str, Any], ctx: Any,
+    ) -> dict[str, Any]:
+        """The small profile's orient: the person's standing words and, with the request in
+        `about`, the older records that speak to it, both right after the handoff."""
+        from src.orchestrator import about as asked
+
+        pool, project = await _pool_get(), str(result.get("project") or "")
+        ident = await _ident_for(ctx)
+        found = await asked.speaking(
+            pool, about, project, caller=ident.agent_id if ident else None) if about else []
+        said, listed = asked.words(await asked.standing(pool, project), [f[0][:8] for f in found])
+        if listed and isinstance(result.get("recent_decisions"), list):  # said once
+            kept = [r for r in result["recent_decisions"] if r.get("id") not in listed]
+            older = result.get("left_out", {}).get("older decisions")
+            if older:
+                more = older - (len(listed) - (len(result["recent_decisions"]) - len(kept)))
+                left = {**result["left_out"], "older decisions": more}
+                result = {**result, "left_out": {k: v for k, v in left.items() if v > 0}}
+            result = {**result, "recent_decisions": kept}
+        shown = listed | {
+            str(r.get("id"))[:8] for key in ("handoff", "recent_decisions", "open_threads",
+                                             "open_questions")
+            for r in result.get(key) or [] if isinstance(r, dict)}
+        old = asked.matches(found, project, already=shown, room=len(
+            json.dumps(result, default=str, ensure_ascii=False)))
+        first = {k: result[k] for k in ("handoff", "to_take_it_on") if k in result}
+        return {**first, **({"the_person_said": said} if said else {}),
+                **({"about_your_request": old} if old else {}), **result}
+
+    async def _keep_words(self, name: str, result: Any, ctx: Any) -> dict[str, list[Any]]:
+        """After a write through the small profile: mark what was filed as the person's word, and
+        find the standing words each may take the place of. Returns those by short id."""
+        from src.orchestrator import about as asked
+
+        if not isinstance(result, dict) or "error" in result:
+            return {}
+        rows = [result] if name == "record_decision" else (
+            (result.get("accepted") or {}).get("decisions") or [])
+        ids = [str(r["id"]) for r in rows if isinstance(r, dict) and r.get("id")]
+        ident = await _ident_for(ctx)
+        if not ids or ident is None:
+            return {}
+        pool = await _pool_get()
+        said = {i[:8] for i in await asked.mark_said(Actions(pool), ids, ident.agent_id)}
+        if not said or not ident.project:
+            return {}
+        stands = await asked.standing(pool, ident.project)
+        return {r["id"]: hints for r in stands if r["id"] in said and (
+            hints := asked.may_replace(r["said"], r["id"], [
+                x for x in stands if x["id"] not in said]))}
+
+    async def _take_on(self, refs: Any, ctx: Any) -> dict[str, Any]:
+        """The handoffs a session went on from, acknowledged when it stops: one that dies half
+        way leaves them waiting. What could not be taken on is said, never dropped."""
+        from src.mcp_profile import shape_result
+
+        out: dict[str, Any] = {}
+        for ref in [refs] if isinstance(refs, str) else refs or []:
+            got = shape_result("acknowledge", await self._tool_manager.call_tool(
+                "ack_handoff", {"ref": str(ref)}, context=ctx, convert_result=False))
+            if "error" in got:
+                out.setdefault("not_taken_on", []).append({"id": ref, "error": got["error"]})
+            else:
+                out.setdefault("taken_on", []).append(ref)
+        return out
 
     async def list_tools(self) -> list[MCPTool]:
         """HIDDEN ALIASES: a tool registered with `meta={"deprecated": True, ...}` is
@@ -831,7 +943,8 @@ async def _seam_field(ctx: Context | None) -> str | None:
 
 mcp = BoundedMCP(
     "osiris",
-    instructions=(
+    # when to call comes first: with the list alone no real session ever left a handoff
+    instructions=BEFORE_THE_FULL_TEXT + "\n\n" + (
         "Osiris gives an agent session durable memory. It remembers what you learn and "
         "decide after a session ends, and every session working on the same project "
         "shares it. "
@@ -894,9 +1007,12 @@ def _create_init_options_with_tools_changed(
     notification_options: NotificationOptions | None = None,
     experimental_capabilities: dict[str, dict[str, Any]] | None = None,
 ) -> Any:
-    return _orig_create_init_options(
+    options = _orig_create_init_options(
         notification_options=notification_options or NotificationOptions(tools_changed=True),
         experimental_capabilities=experimental_capabilities)
+    if mcp.profile == "core":  # the full server's text names tools this profile refuses
+        options.instructions = INSTRUCTIONS
+    return options
 
 
 mcp._mcp_server.create_initialization_options = (  # type: ignore[method-assign]
@@ -1133,6 +1249,8 @@ def _conn_key(ctx: Context | None) -> str | None:
 # programs that give no session id but write each tool call down before running it, so that
 # their own record says who is calling; and the folder that record lies in
 _SELF_RECORDING = {"crush": ".crush", "opencode": "opencode"}
+# the call that is mounting: orient does it by itself in the small profile
+_mounting_call: ContextVar[str] = ContextVar("mounting_call", default="mount")
 _SHOWN_AS = {"ack_handoff": "acknowledge"}  # the small profile's name, which is what they record
 
 
@@ -2996,7 +3114,7 @@ async def mount(
         # databases say which of their sessions is making this very call.
         from src.ingest.harness import crush_sqlite, opencode_sqlite
         record = opencode_sqlite if _client_name(ctx) == "opencode" else crush_sqlite
-        calling = await asyncio.to_thread(record.calling_session, cwd)
+        calling = await asyncio.to_thread(record.calling_session, cwd, tool=_mounting_call.get())
         job_dir, rivals = calling.anchor, calling.rivals
     if job_dir is None:  # the cwd-guess path: refuse session ids a live mount already holds
         claimed = await mounts.live_claimed_sids(
@@ -4804,14 +4922,27 @@ async def _project_briefing(
         out["handoffs_picked_up"] = list(picked.values())[:5]
     # open handoffs straight from the database: the two lists above are cut to the newest few,
     # and a handoff nobody answered must not fall out of them behind later decisions
-    open_rows, open_total = await handoffs.open_in(pool, proj, limit=5)
+    open_rows, open_total = await handoffs.open_in(
+        pool, proj, limit=5, reasons=mcp.profile == "core")
     if open_rows:
         out["open_handoffs"] = open_rows
         if open_total > len(open_rows):
             out["open_handoffs_more"] = open_total - len(open_rows)
+    # a question an agent asked is not the miner's guess it is piled with: "ask about the copy
+    # before you build it" never reached the session that built it
+    asked = [{"id": e["id"], "summary": e["summary"], "since": e["born"]}
+             for e in reversed(echoes) if e.get("asked")]
+    if asked:
+        out["open_questions"] = asked[:5]
+        if len(asked) > 5:
+            out["open_questions_more"] = len(asked) - 5
     if not verbose:
-        _cap_text(out["open_threads"], "summary", exempt_when_true="is_handoff")
-        _cap_text(out["recent_decisions"], "summary", exempt_when_true="is_handoff")
+        if asked:
+            _cap_text(out["open_questions"], "summary")
+        # the small profile cuts these two itself, by how many there are
+        cap = 500 if mcp.profile == "core" else _SUMMARY_CAP
+        for key in ("open_threads", "recent_decisions"):
+            _cap_text(out[key], "summary", cap, exempt_when_true="is_handoff")
     return out
 
 
@@ -9674,11 +9805,14 @@ async def record_decision(
     gids: list[uuid.UUID] = []
     grounded: list[dict[str, str]] = []
     missing: list[str] = []
+    as_written: list[str] = []
     for g in grounds or []:
         rid = await _resolve(pool, g)
         if rid is not None:
             gids.append(rid)
             grounded.append({"ref": g, "id": str(rid)[:8]})
+        elif re.search(r"[./\s]", g):  # a file, an address, a few words: no id of any record
+            as_written.append(g)
         else:
             missing.append(g)
     old: uuid.UUID | None = None
@@ -9876,15 +10010,14 @@ async def record_decision(
     # longer reaches here. Instead, pre-check existence against the object THIS call
     # will land on. `dup_before` alone is NOT enough here: it's only computed `if
     # repo:`, but record_decision's own idempotency ALWAYS resolves by the exact
-    # summary hash regardless of repo (that's how a repo-less retry still lands on the
-    # same object), so the pre-check target must fall back to that same exact-hash
-    # lookup when dup_before is unset, or a repo-less idempotent re-call would wrongly
-    # read every link as freshly minted.
+    # key (`_decision_key`; that's how a repo-less retry still lands on the same object),
+    # so the pre-check target must fall back to that same key when dup_before is unset, or
+    # a repo-less idempotent re-call would wrongly read every link as freshly minted.
     existing_target = dup_before
     if existing_target is None:
         existing_target = await pool.fetchval(
             "SELECT id FROM objects WHERE type='Decision' AND canonical=$1",
-            capture._canon("decision", summary))
+            await capture._decision_key(pool, summary, repo))
 
     async def _link_exists(from_id: uuid.UUID | None, to_id: uuid.UUID, type_: str) -> bool:
         if from_id is None:
@@ -10220,6 +10353,10 @@ async def record_decision(
             "list, the decision-log grays it (unwind: re-assert superseded_by='' on it)")
     if grounded:
         out["grounded_by"] = grounded
+    if as_written:
+        await Actions(pool).assert_property(d, "evidence_as_written", as_written, actor,
+                                            datetime.now(UTC), 0.9, evidence_class="self_declared")
+        out["evidence_as_written"] = as_written
     if missing:
         out["unresolved_grounds"] = missing
         out["note"] = ("unresolved grounds were skipped. Ingest_reference them first, "
@@ -11105,15 +11242,23 @@ async def _thread_action_impl(
                 "action_accepts": accepted, "action_requires": required}
     pool = await _pool_get()
     actor = await _actor_for(ctx, subagent_id, subagent_type)
+    if isinstance(ref, str):  # once, here: words mean a promise of the caller's own project
+        caller = await _ident_for(ctx)
+        home = caller.project if caller else None
+        try:
+            found = await capture._find_thread(pool, ref, project=home)
+        except (capture.RefElsewhere, capture.RefAmbiguous) as e:
+            return {"error": str(e)}
+        if found is None:
+            return {"error": f"no thread matches {ref!r}"}
+        ref = str(found)
     if action == "resolve":
         if isinstance(ref, list):
             return await capture.resolve_threads_bulk(
                 Actions(pool), ref, because=because or "", artifact=artifact,
                 dry_run=dry_run, source=actor)
-        probe_tid = await capture._find_thread(pool, ref)
         was_already_resolved = (
-            probe_tid is not None
-            and await capture._thread_resolved_in(pool, probe_tid) is not None)
+            await capture._thread_resolved_in(pool, uuid.UUID(ref)) is not None)
         tid = await capture.resolve_thread(
             Actions(pool), ref, because=because, artifact=artifact, source=actor)
         if tid is None:
@@ -11232,9 +11377,7 @@ async def _thread_action_impl(
         if proj is None:
             return {"error": f"no project named {name!r} exists: filing never mints one. "
                              "Pass an existing project's name"}
-        tid = await capture._find_thread(pool, ref)
-        if tid is None:
-            return {"error": f"no thread matches {ref!r}"}
+        tid = uuid.UUID(ref)
         before = [r["canonical"] for r in await pool.fetch(
             "SELECT o.canonical FROM links l JOIN objects o ON o.id=l.to_id "
             "WHERE l.from_id=$1 AND l.type='in_repo' "
@@ -11994,26 +12137,46 @@ async def ack_handoff(
     return {"id": str(oid)[:8], "acknowledged": True, "resolved": resolved}
 
 
+_SETTLE_CALLERS = {"ctx", "session_anchor", "subagent_id", "subagent_type"}
+
+
 def _settle_item(
     given: dict[str, Any], tool: Any, need: str = "summary",
 ) -> tuple[dict[str, Any], str | None]:
     """One item of a settle batch: a copy to work on, and why it cannot be kept (None when it can).
-    Its fields are the tool's own; who is calling is settle's to say, not the item's."""
-    callers = {"ctx", "session_anchor", "subagent_id", "subagent_type"}
-    item = {k: v for k, v in given.items() if k not in callers}
-    fields = (set(inspect.signature(tool).parameters) - callers | {"is_handoff"} if tool
-              else {"ref", "because", "artifact"})
+    Its fields are the tool's own; who is calling is settle's to say, not the item's. A field the
+    tool does not have is left out of the copy: `_ignored` names it in the answer."""
+    item = {k: v for k, v in given.items() if k not in _SETTLE_CALLERS}
+    if need == "ref" and item.get("action") == "resolve":
+        del item["action"]  # thread(action='resolve') as one would call it: it says nothing new
+    fields = _settle_fields(tool)
     if not isinstance(item.get(need), str) or not item[need].strip():
         return item, f"{need} is missing or empty: write it out as text"
-    if unknown := sorted(set(item) - fields):
-        return item, (f"no such field here: {', '.join(unknown)}. "
-                      f"It can have: {', '.join(sorted(fields))}")
+    item = {k: v for k, v in item.items() if k in fields}
     for name in ("kind", "repo", "owner", "rationale", "because", "unlinked_because"):
         if item.get(name) is not None and not isinstance(item[name], str):
             return item, f"{name} must be text, not {type(item[name]).__name__}"
     if item.get("kind", "") is None:
         del item["kind"]
     return item, None
+
+
+def _settle_fields(tool: Any) -> set[str]:
+    """What an item of a settle batch can have: the fields of the tool that writes it."""
+    if not tool:
+        return {"ref", "because", "artifact"}
+    return set(inspect.signature(tool).parameters) - _SETTLE_CALLERS | {"is_handoff"}
+
+
+def _ignored(given: dict[str, Any], kept: dict[str, Any], tool: Any) -> dict[str, list[str]]:
+    """The fields of a settle item that its tool does not have, so nothing of it is lost unsaid;
+    one that is nearly a real field's name is said to be: a misspelled link would go unnoticed."""
+    names = sorted(str(k) for k, v in given.items()
+                   if k not in kept and k not in _SETTLE_CALLERS and v not in (None, "", [])
+                   and (k, v) != ("action", "resolve"))
+    close = [(n, difflib.get_close_matches(n, _settle_fields(tool), 1, 0.8)) for n in names]
+    hints = [f"{n}: did you mean {c[0]}? Send the item again with it" for n, c in close if c]
+    return {k: v for k, v in (("ignored", names), ("did_you_mean", hints)) if v}
 
 
 def _not_linked(written: dict[str, Any]) -> list[str]:
@@ -12044,7 +12207,7 @@ async def settle(
 
     A bad item never sinks the batch: it comes back in `rejected` as sent ({item, in,
     error}), `complete` reads False, the rest is written. `not_linked` names refs that
-    matched nothing.
+    matched nothing, `ignored` fields an item cannot have.
     `is_handoff: true` on an item mints a structured marker your successor's orient()
     finds directly; it is retired by their ack_handoff(ref=...), not by your next write.
 
@@ -12106,13 +12269,14 @@ async def settle(
     # already establishes. thread_id -> decision_id, first match wins (never a guess, a
     # real match, just possibly not the only one).
     answered_in_batch: dict[uuid.UUID, uuid.UUID] = {}
-    unlinked = 0
+    unlinked = left_out = 0
     who = {"subagent_id": subagent_id, "subagent_type": subagent_type, "ctx": ctx}
     for given in decisions or []:
         item, why = _settle_item(given, record_decision)
         if why:
             rejected.append({"item": given, "in": "decisions", "error": why})
             continue
+        ignored = _ignored(given, item, record_decision)
         is_handoff = bool(item.pop("is_handoff", False))
         summary = item.pop("summary")
         resolves_arg = item.get("resolves")
@@ -12172,6 +12336,9 @@ async def settle(
         if lost:
             decision_entry["not_linked"] = lost
             unlinked += len(lost)
+        if ignored:
+            decision_entry |= ignored
+            left_out += len(ignored["ignored"])
     from src.orchestrator.owner_normalization import (
         NO_SEAT,
         names_itself_without_a_seat,
@@ -12182,6 +12349,7 @@ async def settle(
         if why:
             rejected.append({"item": given, "in": "threads_open", "error": why})
             continue
+        ignored = _ignored(given, item, open_thread)
         is_handoff = bool(item.pop("is_handoff", False))
         summary = item.pop("summary")
         thread_kind = item.pop("kind", None)
@@ -12260,6 +12428,9 @@ async def settle(
         if lost := _not_linked(opened):
             thread_entry["not_linked"] = lost
             unlinked += len(lost)
+        if ignored:
+            thread_entry |= ignored
+            left_out += len(ignored["ignored"])
         if reopened:
             thread_entry["reopened"] = reopened
         if opened.get("deduped") == "true" and opened.get("note"):
@@ -12296,26 +12467,38 @@ async def settle(
         if why:
             rejected.append({"item": given, "in": "threads_resolve", "error": why})
             continue
+        ignored = _ignored(given, item, None)
         resolved_ref = item["ref"]
         artifact = item.pop("artifact", None)
         wired_to: uuid.UUID | None = None
-        if artifact is None and resolved_ref:
+        try:
+            tid = await capture._find_thread(pool, resolved_ref, project=ident.project)
+        except (capture.RefElsewhere, capture.RefAmbiguous) as e:
+            rejected.append({"item": given, "in": "threads_resolve", "error": str(e)})
+            continue
+        if tid is None:
+            rejected.append({"item": given, "in": "threads_resolve",
+                             "error": f"no open thread matches {resolved_ref!r}"})
+            continue
+        if artifact is None:
             # The conservative join: only wire when THIS batch's own decisions already
             # established the pair via their own resolves=, no summary/prose matching,
             # no cross-product against every decision in the call. A miss here changes
             # nothing; resolve_thread runs exactly as it always has.
-            tid = await capture._find_thread(pool, resolved_ref)
-            if tid is not None and tid in answered_in_batch:
+            if tid in answered_in_batch:
                 wired_to = answered_in_batch[tid]
                 artifact = str(wired_to)[:8]
         rid = await capture.resolve_thread(
-            Actions(pool), item.pop("ref"), because=item.pop("because", None),
+            Actions(pool), str(tid), because=item.pop("because", None),
             artifact=artifact, source=actor)
         if rid is None:
             rejected.append({"item": given, "in": "threads_resolve",
                              "error": f"no open thread matches {resolved_ref!r}"})
             continue
-        entry: dict[str, str] = {"id": str(rid)[:8]}
+        entry: dict[str, Any] = {"id": str(rid)[:8]}
+        if ignored:
+            entry |= ignored
+            left_out += len(ignored["ignored"])
         if wired_to is not None:
             entry["closure_edge_wired_to_decision"] = str(wired_to)[:8]
             cross_wired += 1
@@ -12418,7 +12601,7 @@ async def settle(
     # real warning and stay fully surfaced (uncommitted_git_files, and named in `note`
     # below), a different question from `complete`, never silently dropped, just no
     # longer conflated with it.
-    complete = not missing and not rejected and not unlinked
+    complete = not missing and not rejected and not unlinked and not left_out
     reasons = []
     if missing:
         reasons.append(f"{len(missing)} missing box(es)")
@@ -12426,6 +12609,8 @@ async def settle(
         reasons.append(f"{len(rejected)} rejected item(s)")
     if unlinked:
         reasons.append(f"{unlinked} ref(s) that matched nothing, see not_linked")
+    if left_out:
+        reasons.append(f"{left_out} field(s) no such item has, see ignored")
     carried_note = (f" ({len(obligations)} open obligation(s) carried forward, "
                     "informational, already durably recorded, never blocks this)"
                     if obligations else "")

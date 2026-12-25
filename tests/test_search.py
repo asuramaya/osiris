@@ -365,18 +365,23 @@ async def test_a_slow_search_logs_where_it_spent_its_time(
 ) -> None:
     """Search runs inside send, record_decision and record_practice, so one slow step is paid by
     all of them; a call past a second says which step it was (slowest first), and a fast one logs
-    nothing."""
-    import asyncio
+    nothing. The clock is the test's own: a busy machine makes no search slow here."""
     import logging
+    import time
+    from types import SimpleNamespace
 
     from src.orchestrator import compositions
+
+    now = [1000.0]
+    monkeypatch.setattr(compositions, "time", SimpleNamespace(
+        **{**vars(time), "monotonic": lambda: now[0]}))
 
     await _decision(actions, "decision:lap01", "the quick brown laptop", "agent:t",
                     EvidenceClass.SELF_DECLARED.value)
     real = compositions._semantic_hits
 
     async def slow(pool, q, limit):  # type: ignore[no-untyped-def]
-        await asyncio.sleep(1.1)
+        now[0] += 1.1
         return await real(pool, q, limit)
 
     monkeypatch.setattr(compositions, "_semantic_hits", slow)

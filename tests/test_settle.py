@@ -2932,7 +2932,6 @@ async def test_settle_hands_back_every_bad_item_word_for_word_and_keeps_the_rest
         {"rationale": "the reason, without what was decided"},
         {"summary": "   "},
         {"summary": "a kind that is no text", "kind": ["ruling"]},
-        {"summary": "a field nobody knows", "superseeds": "12345678"},
         {"summary": "replaces what does not exist", "supersedes": "deadbeef"},
     ]
     bad_threads: list[dict[str, Any]] = [
@@ -2961,7 +2960,6 @@ async def test_settle_hands_back_every_bad_item_word_for_word_and_keeps_the_rest
         *(("decisions", i) for i in bad_decisions), *(("threads_open", i) for i in bad_threads),
         *(("threads_resolve", i) for i in bad_closings)]
     assert all(r["error"] for r in out["rejected"])
-    assert "superseeds" in out["rejected"][3]["error"]
     assert out["complete"] is False and "rejected_note" in out
     (kept,), (opened,) = out["accepted"]["decisions"], out["accepted"]["threads_opened"]
     assert sorted(kept["not_linked"]) == ["deadbeef", "feedface"]
@@ -2978,3 +2976,137 @@ async def test_settle_hands_back_every_bad_item_word_for_word_and_keeps_the_rest
     written = await actions.pool.fetchval(
         "SELECT count(*) FROM objects WHERE type IN ('Decision', 'Thread')")
     assert written == 4
+
+
+async def test_a_field_an_item_cannot_have_is_named_and_the_item_is_kept(actions: Actions) -> None:
+    """A real model sent a promise with a `priority` and a decision with a `reason`: refusing them
+    lost the whole item. Now it is written, and what could not be kept is said, never complete."""
+    from src import mcp_server as srv
+    from src.orchestrator.agents import AgentIdentity
+
+    class _Ctx:
+        class request_context:  # noqa: N801
+            request = None
+            session = object()
+
+    ctx = _Ctx()
+    saved_pool = srv._pool
+    srv._pool = actions.pool
+    srv._agents[srv._conn_key(ctx)] = AgentIdentity(
+        agent_id="agent:settleextra", session="settleextra", project="extraproj",
+        model=None, cwd=None)
+    try:
+        out = await srv.settle(
+            ctx=ctx,
+            decisions=[{"summary": "The file is export.csv", "reason": "short",
+                        "superseeds": "12345678"},
+                       {"summary": "Commas between the fields", "reason": None}],
+            threads_open=[{"summary": "Write the test", "kind": "task", "priority": "high"}])
+        (named, plain), (opened,) = (out["accepted"][k] for k in ("decisions", "threads_opened"))
+        closed = await srv.settle(ctx=ctx, threads_resolve=[
+            {"ref": opened["id"], "because": "written", "action": "resolve", "status": "done"}])
+    finally:
+        srv._pool = saved_pool
+        srv._agents.pop(srv._conn_key(ctx), None)
+    assert out["rejected"] == [] and out["complete"] is False
+    assert named["ignored"] == ["reason", "superseeds"] and "ignored" not in plain
+    assert opened["ignored"] == ["priority"] and "3 field(s)" in out["note"]
+    (done,) = closed["accepted"]["threads_resolved"]
+    assert done["ignored"] == ["status"] and closed["complete"] is False
+
+
+async def test_each_emergency_handoff_is_its_own_and_the_same_one_sent_twice_is_one(
+    actions: Actions, monkeypatch: Any,
+) -> None:
+    """They all shared one sentence and so one decision: each wrote its reason over the last,
+    and one already picked up was never shown to the next successor."""
+    import json
+    import subprocess
+    import time
+
+    from scripts import osiris_hook
+    from src import mcp_server as srv
+    from src.orchestrator.agents import AgentIdentity
+
+    class _Ctx:
+        class request_context:  # noqa: N801
+            request = None
+            session = object()
+
+    clock = time.gmtime
+    sent: list[str] = []
+
+    def _fake_run(args: list[str], **kw: Any) -> Any:
+        if "--decisions" in args:
+            sent.append(args[3])
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    monkeypatch.setattr(osiris_hook, "_read_call_log", lambda s: [])
+    for sid, at in (("aaaaaaaa-1", 0), ("bbbbbbbb-1", 0), ("aaaaaaaa-1", 3600)):
+        monkeypatch.setattr(time, "gmtime", lambda *a, _at=at: clock(_at))
+        osiris_hook._mint_machine_handoff({"session_id": sid, "cwd": "/repo"}, {})
+    ctx = _Ctx()
+    saved, srv._pool = srv._pool, actions.pool
+    srv._agents[srv._conn_key(ctx)] = AgentIdentity(
+        agent_id="agent:fallback", session="fallback", project="fallproj", model=None, cwd=None)
+    try:
+        ids = []
+        for payload in (*sent, sent[0]):
+            out = await srv.settle(ctx=ctx, decisions=json.loads(payload))
+            ids.append(out["accepted"]["decisions"][0]["id"])
+    finally:
+        srv._pool = saved
+        srv._agents.pop(srv._conn_key(ctx), None)
+    assert len(sent) == 3 and len(set(ids[:3])) == 3 and ids[3] == ids[0]
+
+
+async def test_a_misspelled_link_is_pointed_at_and_sent_again_lands_on_the_same_decision(
+        actions: Actions) -> None:
+    from src import mcp_server as srv
+    from src.orchestrator.agents import AgentIdentity
+
+    class _Ctx:
+        class request_context:  # noqa: N801
+            request = None
+            session = object()
+
+    ctx = _Ctx()
+    saved_pool, srv._pool = srv._pool, actions.pool
+    srv._agents[srv._conn_key(ctx)] = AgentIdentity(
+        agent_id="agent:spelling", session="spelling", project="spellproj", model=None, cwd=None)
+
+    async def one(**item: Any) -> Any:
+        out = await srv.settle(ctx=ctx, decisions=[item])
+        return out["accepted"]["decisions"][0]
+
+    async def replaced_by(ref: str) -> Any:
+        return await actions.pool.fetchval(
+            "SELECT a.value #>> '{}' FROM current_assertions a "
+            "WHERE a.object_id::text LIKE $1||'%' AND a.name='superseded_by' "
+            "ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1", ref)
+
+    try:
+        old = (await one(summary="The file is export.csv"))["id"]
+        slip = await one(summary="The file is notes.csv", superseeds=old, mood="good")
+        assert slip["ignored"] == ["mood", "superseeds"]
+        assert slip["did_you_mean"] == [
+            "superseeds: did you mean supersedes? Send the item again with it"]
+        assert await replaced_by(old) is None
+        again = await one(summary="The file is notes.csv", supersedes=old)
+        assert again["id"] == slip["id"] and "ignored" not in again
+        assert str(await replaced_by(old)).startswith(slip["id"])
+        assert await actions.pool.fetchval(
+            "SELECT count(*) FROM objects WHERE type='Decision'") == 2
+        # a file or an address is evidence too: no record to link to, but kept and shown
+        files = ["notes.py", "docs/a file.md"]
+        kept = await one(summary="Commas between fields", grounds=[*files, old, "feedface"])
+        assert kept["not_linked"] == ["feedface"]
+        full = await srv.recall(kept["id"], ctx=ctx)
+        assert "notes.py" in str(full) and "docs/a file.md" in str(full)
+        plain = await srv.settle(ctx=ctx, decisions=[{"summary": "One line a note",
+                                                      "grounds": files}])
+        assert "matched nothing" not in plain["note"]
+    finally:
+        srv._pool = saved_pool
+        srv._agents.pop(srv._conn_key(ctx), None)

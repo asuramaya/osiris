@@ -856,7 +856,11 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
         say(f"  ... migrated {current} -> {head}")
     mark("migrations")
     if "seed" not in made or pending or code_changed:
-        if not step("seeding the catalog", uv + ["python", "-m", "src.init"]):
+        # the design papers (a Reference each, in the project "osiris") are ours, not a newcomer's
+        # records: the short list of tools cannot consult them and search would hand them over as
+        # the person's own, so only a full install seeds them
+        seed = ["python", "-m", "src.init"] + (["--compositions-only"] if profile == "core" else [])
+        if not step("seeding the catalog", uv + seed):
             return 1
         mark("seed")
     _private_dir(env.run_dir)

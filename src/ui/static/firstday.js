@@ -59,11 +59,11 @@ function firstdayRowHtml(e, mark) {
     '<span class="dr-title" style="white-space:normal">' + homeText(e.summary) + '<small class="dr-cmd" style="display:block">' + homeText(line) + '</small></span></button>' +
     (on ? '<div class="dr-in">' + firstdayItemHtml(e) + '</div>' : '') + '</li>';
 }
-function firstdayGroupHtml(name, rows, mark, more) {
-  if (!rows.length) return '';
+function firstdayGroupHtml(name, rows, mark, more, note) {
+  if (!rows.length && !note) return '';
   return '<section class="dg"><h3 class="dg-h"><span class="dg-name">' + name + '</span><span class="dg-n">' + (rows.length + (more || 0)) + '</span></h3><ul class="dr-list">' +
     rows.map(function(e) { return firstdayRowHtml(e, mark); }).join('') + '</ul>' +
-    (more ? '<p class="home-quiet dg-sub">' + more + ' more, older than these. Pick a program to see only what it wrote.</p>' : '') + '</section>';
+    (note ? '<p class="home-quiet dg-sub">' + note + '.</p>' : '') + (more ? '<p class="home-quiet dg-sub">' + more + ' more, older than these. Pick a program to see only what it wrote.</p>' : '') + '</section>';
 }
 // said once, in one line, until a backup exists
 function firstdayBackupHtml() {
@@ -89,7 +89,7 @@ function firstdayInnerHtml() {
     return '<div class="firstday-empty"><p class="home-quiet">Nothing has been written here yet. Connect a program, then start it in a project folder and say:</p><p class="firstday-say">' + homeText(d.first_sentence || '') + '</p>' + firstdayConnectHtml() + '</div>';
   }
   var chips = d.programs.length ? '<div class="firstday-chips" role="group" aria-label="Which program">' + firstdayProgramsHtml('home-act firstday-chip') + '</div>' : '';
-  return chips + firstdayBackupHtml() + firstdayGroupHtml('Handoff', d.handoffs, '\u2192', (d.more || {}).handoffs) + firstdayGroupHtml('Open promises', d.promises, '\u2026', (d.more || {}).promises) + firstdayGroupHtml('Decisions', d.decisions, '\u25CF', (d.more || {}).decisions);
+  return chips + firstdayBackupHtml() + firstdayGroupHtml('Handoff', d.handoffs, '\u2192', (d.more || {}).handoffs) + firstdayGroupHtml('Open promises', d.promises, '\u2026', (d.more || {}).promises, d.kept ? d.kept + ' more kept, so ' + (d.promises.length + ((d.more || {}).promises || 0) + d.kept) + ' in all' : '') + firstdayGroupHtml('Decisions', d.decisions, '\u25CF', (d.more || {}).decisions);
 }
 // true once the answer is in (the first read may still be on its way when a page is opened)
 function firstdayReady() { return FIRSTDAY.data ? Promise.resolve(true) : firstdayLoad().then(function() { return !!FIRSTDAY.data; }); }

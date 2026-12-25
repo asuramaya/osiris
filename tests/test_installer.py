@@ -1240,3 +1240,16 @@ def test_a_repair_asks_only_about_programs_not_connected_yet(
     more = iter(["n", "yes", ""])
     assert fake.run(yes=False, ask=lambda _: next(more), interactive=True) == 0
     assert "Found on this computer: codex." in "\n".join(fake.out)
+
+
+def test_only_a_full_install_seeds_our_design_papers(tmp_path: Path) -> None:
+    """The papers (a Reference each, under the project "osiris") are not a newcomer's records: the
+    short list of tools cannot consult them and search would hand them over as the person's own."""
+    small = Fake(tmp_path / "core")
+    assert small.run() == 0
+    seed = next(c for c in small.cmds if "src.init" in " ".join(c))
+    assert "--compositions-only" in seed
+    full = Fake(tmp_path / "full")
+    assert full.run(profile="full") == 0
+    seed = next(c for c in full.cmds if "src.init" in " ".join(c))
+    assert "--compositions-only" not in seed

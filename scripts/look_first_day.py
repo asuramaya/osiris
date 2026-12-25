@@ -40,10 +40,11 @@ async def shoot(url: str, state: str) -> dict:
             await page.goto(url + "/ui/?open=global&v=details"); await page.wait_for_timeout(5000)
             await page.screenshot(path=str(OUT / f"{state}-{name}-details.png"))
             await page.goto(url + "/ui/"); await page.wait_for_timeout(2500)
-            for sel in ('[title="Map"]', '[aria-label="Map"]', 'text=Map'):
-                el = page.locator(sel).first
-                if await el.count() and await el.is_visible():
-                    await el.click(); break
+            # the tap a person makes: the Map tab at the bottom of a phone, the Map button of the rail on a wide page
+            tap = page.locator(".chin-tab:visible", has_text="Map").first if w <= 720 else page.locator("#nav-browse:visible").first
+            if not await tap.count():
+                raise SystemExit(f"{state} {name}: there is no Map button to tap")
+            await tap.click()
             await page.wait_for_timeout(7000)
             await page.screenshot(path=str(OUT / f"{state}-{name}-map.png"))
             nodes = await page.evaluate("(window.OsirisSpace&&window.OsirisSpace.idToNode||[]).filter(n=>n.type!=='Type').map(n=>[n.type,n.name||n.label||n.canonical||n.id])")
@@ -77,16 +78,56 @@ async def copy_check(url: str) -> dict:
     return out
 
 
+def find_twins(folder: Path) -> list[tuple[str, str]]:
+    """Two pictures of one state and size (1-empty-phone-agents, 1-empty-phone-map, ...) that are byte for
+    byte the same: a tap that did nothing, or a script that never tapped."""
+    import hashlib
+    groups: dict[str, dict[str, str]] = {}
+    twins = []
+    for p in sorted(folder.glob("*.png")):
+        seen = groups.setdefault(p.name.rsplit("-", 1)[0], {})
+        digest = hashlib.sha256(p.read_bytes()).hexdigest()
+        if digest in seen:
+            twins.append((seen[digest], p.name))
+        seen.setdefault(digest, p.name)
+    return twins
+
+
+import contextlib, tempfile
+from handoff_stack import Stack
+
+
+@contextlib.contextmanager
+def installed_stack(console_port: int, mcp_port: int):
+    """An install `osiris setup` made (its servers are already running): only the two ports are needed."""
+    work = Path(tempfile.mkdtemp(prefix="osiris-installed-"))
+    stack = Stack(work, "", "", mcp_port, console_port=console_port)
+    stack.home.mkdir()
+    try:
+        yield stack
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def made_stack():
+    """--installed CONSOLE_PORT MCP_PORT: the install setup made; else a throwaway one with setup's first decision."""
+    if "--installed" in sys.argv:
+        at = sys.argv.index("--installed")
+        return installed_stack(int(sys.argv[at + 1]), int(sys.argv[at + 2]))
+    return throwaway_stack(OSIRIS_MCP_PROFILE="core")
+
+
 def main() -> int:
     claude, crush = shutil.which("claude"), base.find_crush()
     report = {}
-    with throwaway_stack(OSIRIS_MCP_PROFILE="core") as stack:
-        (stack.home / '.local/state/osiris').mkdir(parents=True); (stack.home / '.local/state/osiris/setup.json').write_text('{}')   # an install made by setup
-        # what `osiris setup` itself does after it starts the servers: its first decision, by agent:setup
-        subprocess.run([sys.executable, "-m", "src.cli", "decide", "Osiris is installed and can remember",
-                        "--rationale", "the first decision, written by osiris setup", "--repo", "first-project",
-                        "--actor", "agent:setup"], cwd=base.ROOT, env=stack.server_env, check=True, capture_output=True, timeout=120)
-        stack.start_console()
+    with made_stack() as stack:
+        if "--installed" not in sys.argv:
+            (stack.home / '.local/state/osiris').mkdir(parents=True); (stack.home / '.local/state/osiris/setup.json').write_text('{}')   # an install made by setup
+            # what `osiris setup` itself does after it starts the servers: its first decision, by agent:setup
+            subprocess.run([sys.executable, "-m", "src.cli", "decide", "Osiris is installed and can remember",
+                            "--rationale", "the first decision, written by osiris setup", "--repo", "first-project",
+                            "--actor", "agent:setup"], cwd=base.ROOT, env=stack.server_env, check=True, capture_output=True, timeout=120)
+            stack.start_console()
         report |= asyncio.run(shoot(stack.console_url, "1-empty"))
         print("copy:", asyncio.run(copy_check(stack.console_url)))
         project = base.new_project(stack); cwd = str(project)
@@ -102,6 +143,11 @@ def main() -> int:
         finally:
             a.close(); b.close()
     (OUT / "report.json").write_text(json.dumps(report, indent=1))
+    twins = find_twins(OUT)
+    for a, b in twins:
+        print(f"TWIN PICTURES: {a} and {b} are the same picture")
+    if twins:
+        return 1
     for k, v in report.items(): print(k, v["nav"][:12], v["errors"])
     return 0
 

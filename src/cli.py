@@ -6468,8 +6468,12 @@ async def cmd_thread(
             return 1
     try:
         if len(ref) == 1:
-            tid = await resolve_thread(
-                Actions(pool), ref[0], because=because, artifact=artifact, source=actor)
+            try:
+                tid = await resolve_thread(
+                    Actions(pool), ref[0], because=because, artifact=artifact, source=actor)
+            except ValueError as e:
+                print(f"osiris thread: refused: {e}", file=sys.stderr)
+                return 1
             if tid is None:
                 print(f"osiris thread: refused: no thread matches {ref[0]!r}",
                       file=sys.stderr)

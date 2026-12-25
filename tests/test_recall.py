@@ -295,3 +295,12 @@ async def test_the_mcp_tool_wrapper_delegates_to_recall(actions: Actions) -> Non
     finally:
         srv._pool = saved_pool
     assert out["type"] == "Thread" and out["summary"] == "wrapper delegation check"
+
+
+async def test_recall_by_words_that_name_promises_of_two_projects_says_so(actions: Actions) -> None:
+    """A sentence naming both with their ids, never a bare error out of the tool."""
+    for project in ("recall-one", "recall-two"):
+        await actions.create_or_find_object("SoftwareProject", f"repo:{project}", "test")
+        await open_thread(actions, f"polish the brass lantern of {project}", repo=project)
+    got = await recall(actions.pool, "the brass lantern")
+    assert "recall-one" in got["error"] and "recall-two" in got["error"], got

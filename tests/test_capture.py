@@ -7720,3 +7720,46 @@ async def test_send_runs_prior_art_for_an_ask_but_not_for_an_fyi(
         srv._pool = saved_pool
         srv._agents.pop(srv._conn_key(ctx), None)
         srv._agents.pop(srv._conn_key(other), None)
+
+
+async def test_two_projects_that_decide_the_same_in_the_same_words_keep_two_decisions(
+        actions: Actions) -> None:
+    """They used to share one, filed under both, each reason written over the other's."""
+    words = "The export file is called notes.csv"
+
+    async def why(did: uuid.UUID) -> Any:
+        return await actions.pool.fetchval(
+            "SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=$1 AND "
+            "a.name='rationale' ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1",
+            did)
+
+    first = await record_decision(actions, words, rationale="the first's", repo="firstproj")
+    second = await record_decision(actions, words, rationale="the second's", repo="secondproj")
+    assert first != second
+    assert (await why(first), await why(second)) == ("the first's", "the second's")
+    for did, name in ((first, "firstproj"), (second, "secondproj")):
+        assert [r["canonical"] for r in await actions.pool.fetch(
+            "SELECT p.canonical FROM links l JOIN objects p ON p.id=l.to_id "
+            "WHERE l.from_id=$1 AND l.type='in_repo'", did)] == [f"repo:{name}"]
+        assert await record_decision(actions, words, repo=name) == did          # said again
+        assert await record_decision(actions, words, repo=f"repo:{name}") == did
+
+
+async def test_a_decision_written_under_the_old_key_is_found_again_in_its_own_project_only(
+        actions: Actions) -> None:
+    from src.orchestrator.capture import _canon, link_repo
+
+    words = "We keep the dates in ISO form"
+    now = datetime.now(UTC)
+    old = await actions.create_or_find_object("Decision", _canon("decision", words), "agent:early")
+    await actions.assert_property(old, "summary", words, "agent:early", now, 0.9,
+                                  evidence_class="self_declared")
+    # replaced since: the search for the same words passes it over, so only its key finds it
+    await actions.assert_property(old, "superseded_by", "x", "agent:early", now, 0.9,
+                                  evidence_class="self_declared")
+    await link_repo(actions, old, "firstproj", now)
+    other = await record_decision(actions, words, repo="secondproj")
+    assert other != old
+    assert await record_decision(actions, words, repo="firstproj") == old
+    assert await record_decision(actions, words, repo="secondproj") == other
+    assert await record_decision(actions, words) == old  # without a project: as ever

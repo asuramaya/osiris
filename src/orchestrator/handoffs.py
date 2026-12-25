@@ -126,8 +126,11 @@ WITH open_ones AS (
 """
 
 
+REASON_CHARS = 600  # of a handoff's reason in orient
+
+
 async def open_in(
-    pool: asyncpg.Pool, project: uuid.UUID, *, limit: int = 5,
+    pool: asyncpg.Pool, project: uuid.UUID, *, limit: int = 5, reasons: bool = False,
 ) -> tuple[list[dict[str, Any]], int]:
     """The project's handoffs any agent there may take on and nobody has yet, newest first, asked
     of the database itself so a long list of later decisions cannot push one out of sight.
@@ -135,7 +138,8 @@ async def open_in(
     Left out: one left from a seat (it waits for that seat's own next session, which gets it as
     its succession note), one a later decision replaced or that was withdrawn, a closed promise
     (its marker is never retired), and one taken on (its marker is retired, picked_up_in lists
-    those). A record linked twice to the project counts once."""
+    those). A record linked twice to the project counts once. `reasons` adds each one's reason,
+    cut at a word: what the next session must know stands there as often as in the summary."""
     from src.orchestrator.agents import _generation
 
     rows = await pool.fetch(
@@ -154,11 +158,20 @@ async def open_in(
             await pool.fetchval(_LINEAGE_HELD_A_SEAT_SQL, author))
     mine = [r for r in rows if not held[_generation(r["author"])[0]]]
     shown = mine[:max(limit, 0)]
-    words = {r["object_id"]: r["summary"] for r in await pool.fetch(
-        "SELECT DISTINCT ON (object_id) object_id, value #>> '{}' AS summary "
-        "FROM current_assertions WHERE name='summary' AND object_id = ANY($1::uuid[]) "
-        "ORDER BY object_id, confidence DESC, observed_at DESC, id DESC",
-        [r["id"] for r in shown])}
+    words = {(r["object_id"], r["name"]): r["text"] for r in await pool.fetch(
+        "SELECT DISTINCT ON (object_id, name) object_id, name, value #>> '{}' AS text "
+        "FROM current_assertions WHERE name = ANY($2) AND object_id = ANY($1::uuid[]) "
+        "ORDER BY object_id, name, confidence DESC, observed_at DESC, id DESC",
+        [r["id"] for r in shown], ["summary", "rationale"] if reasons else ["summary"])}
     return ([{"id": str(r["id"])[:8], "kind": r["type"].lower(),
-              "summary": words.get(r["id"]) or "", "at": r["observed_at"].isoformat()}
-             for r in shown], len(mine))
+              "summary": words.get((r["id"], "summary")) or "",
+              **({"reason": _cut_reason(why, str(r["id"])[:8])}
+                 if (why := words.get((r["id"], "rationale"))) else {}),
+              "at": r["observed_at"].isoformat()} for r in shown], len(mine))
+
+
+def _cut_reason(text: str, ref: str) -> str:
+    if len(text) <= REASON_CHARS:
+        return text
+    kept = text[:REASON_CHARS].rsplit(None, 1)[0]
+    return f"{kept} ... (cut here: recall {ref} shows the other {len(text) - len(kept)} characters)"

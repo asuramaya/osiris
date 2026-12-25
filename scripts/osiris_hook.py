@@ -1611,7 +1611,11 @@ def _mint_machine_handoff(hook: dict[str, Any], boxes: dict[str, Any]) -> None:
     missing = _missing_boxes(boxes)
     calls = _read_call_log(session_id)
     git_status = _git_status_porcelain(cwd)
-    summary = "MACHINE-MINTED FALLBACK HANDOFF: no complete settle before compaction"
+    # which session, and when: the same words are the same decision, so one fixed sentence made
+    # each such handoff write its reason over the last one's, already picked up or not
+    at = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
+    summary = ("MACHINE-MINTED FALLBACK HANDOFF: no complete settle before compaction "
+               f"(session {session_id[:8] or 'unknown'}, {at})")
     rationale = (
         f"Assembled by scripts/osiris_hook.py's own PreCompact fallback, not judged by "
         f"a mind, a pointer only, never a full record. Missing settle box(es): "

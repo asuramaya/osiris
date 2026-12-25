@@ -214,7 +214,9 @@ class CallingSession:
     rivals: int = 0
 
 
-def calling_session(cwd: str | None, *, now: float | None = None) -> CallingSession:
+def calling_session(
+    cwd: str | None, *, tool: str = "mount", now: float | None = None,
+) -> CallingSession:
     """Which Crush session is making the mount call being served at this moment.
 
     Crush sends no session id to a memory server and has no hook that could add one. But it
@@ -222,7 +224,7 @@ def calling_session(cwd: str | None, *, now: float | None = None) -> CallingSess
     session whose newest mount call has no answer yet is the one asking. That is that
     session's own record, not a guess at the most recently used one: a second session in the
     same folder cannot be mistaken for it."""
-    return _asking(_data_dirs_above(cwd), "mount", lambda args: args.get("cwd") == cwd, now)
+    return _asking(_data_dirs_above(cwd), tool, lambda args: args.get("cwd") == cwd, now)
 
 
 def session_asking(

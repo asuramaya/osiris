@@ -3792,7 +3792,8 @@ async def open_thread_wall(
         # resolved). It simply stops being presented as though someone had promised it.
         is_echo = r["kind"] == "question" or bool(r["untouched"])
         if is_echo:
-            echoes.append({**item, "born": r["created_at"].date().isoformat()})
+            echoes.append({**item, "born": r["created_at"].date().isoformat(),
+                           **({} if r["untouched"] else {"asked": True})})
         else:
             # untouched -> echo above means a WALL row always has a real touch
             wall.append({**item, "last_touched": r["last_touched"]})

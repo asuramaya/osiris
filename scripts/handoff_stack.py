@@ -33,6 +33,7 @@ class Stack:
     procs: list[subprocess.Popen[bytes]] = field(default_factory=list)
     server_env: dict[str, str] = field(default_factory=dict)
     console_port: int = 0
+    run: list[str] = field(default_factory=lambda: ["-m", "src.mcp_server"])
 
     @property
     def console_url(self) -> str:
@@ -68,7 +69,7 @@ class Stack:
     def start_server(self) -> None:
         log = self.work / "server.log"
         with log.open("ab") as out:
-            proc = subprocess.Popen([sys.executable, "-m", "src.mcp_server"], cwd=ROOT,
+            proc = subprocess.Popen([sys.executable, *self.run], cwd=ROOT,
                                     env=self.server_env, stdout=out, stderr=subprocess.STDOUT)
         self.procs.append(proc)
         _wait_port(self.port, proc, log)

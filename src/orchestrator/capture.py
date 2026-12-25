@@ -165,6 +165,28 @@ def _thread_canon(summary: str, repo: str | None) -> str:
     return _canon("thread", f"{repo.removeprefix('repo:').strip()}\x00{summary}")
 
 
+async def _decision_key(pool: asyncpg.Pool, summary: str, repo: str | None) -> str:
+    """`record_decision`'s own identity key, one per project: two projects that decided the same
+    thing in the same words used to share one Decision, and each wrote its reason over the
+    other's. A decision written before this carries the key of its words alone; it is still found
+    when it is filed under this very project, else every old one would double on its next repeat.
+    Without a project the key stays the words alone."""
+    bare = _canon("decision", summary)
+    if not repo:
+        return bare
+    name = repo.removeprefix("repo:").strip()
+    proj = await _resolve_repo(pool, name)
+    if proj is not None:
+        if await pool.fetchval(
+                "SELECT 1 FROM objects o JOIN links l ON l.from_id=o.id AND l.type='in_repo' "
+                "AND l.to_id=$2 AND (l.valid_until IS NULL OR l.valid_until > now()) "
+                "WHERE o.type='Decision' AND o.canonical=$1 LIMIT 1", bare, proj):
+            return bare
+        name = str(await pool.fetchval(
+            "SELECT canonical FROM objects WHERE id=$1", proj)).removeprefix("repo:")
+    return _canon("decision", f"{name}\x00{summary}")
+
+
 async def _resolve_commit(pool: asyncpg.Pool, sha: str) -> uuid.UUID | None:
     """A cited sha almost never matches a Commit's canonical byte-for-byte: gitlog.py
     stores `commit:<sha[:12]>` (a 12-char prefix) while rulings typically cite git's
@@ -2631,11 +2653,12 @@ async def record_decision(
     dup = (await find_near_duplicate_decision(actions.pool, summary, repo=repo, exclude=old,
                                               exact_only=True)
            if repo else None)
+    key = await _decision_key(actions.pool, summary, repo)
     # ONE transaction: the Decision, its summary/kind/rationale, and the repo link either all
     # land or none do: a process death mid-sequence can no longer leave a summary-less husk.
     async with actions.atomic() as a:
         d = dup if dup is not None else await a.create_or_find_object(
-            "Decision", _canon("decision", summary), source)
+            "Decision", key, source)
         await stamp_writer(a, d, source=source, observed=observed, confidence=_CONF,
                            evidence_class=_EC)
         await a.assert_property(d, "summary", summary, source, observed, _CONF,
@@ -2819,6 +2842,20 @@ class RefAmbiguous(Exception):
         super().__init__(
             f"{ref!r} matches {len(candidates)} {type_} objects by short-id prefix. "
             "Quote more characters, or the full UUID, to disambiguate")
+
+
+class RefElsewhere(ValueError):
+    """Words that name a promise of another project than the caller's, or of several when the
+    caller has none. The message names each with its id and project: an id works from anywhere."""
+
+    def __init__(self, ref: str, found: list[dict[str, str]], *, mine: str | None) -> None:
+        self.found = found
+        rows = "; ".join(f"{f['id'][:8]} in {f['project']}: {f['summary'][:80]}" for f in found[:5])
+        more = f" and {len(found) - 5} more" if len(found) > 5 else ""
+        where = (f"nothing in {mine} matches {ref!r}, only another project's" if mine else
+                 f"{ref!r} matches in more than one project")
+        super().__init__(f"{where}. Nothing was changed. Found: {rows}{more}. "
+                         "If you mean one of these, name it by its id")
 
 
 async def _resolve_ref(
@@ -4121,8 +4158,40 @@ async def _thread_resolved_in(pool: asyncpg.Pool, thread_id: uuid.UUID) -> str |
     )
 
 
+async def _thread_by_words(
+    pool: asyncpg.Pool, ref: str, project: str | None,
+) -> uuid.UUID | None:
+    """The promise with the shortest text holding these words: of `project`, or of no project at
+    all. Another project's is never taken (RefElsewhere). A caller without a project gets one only
+    when every match lies in the same place."""
+    from src.orchestrator.compositions import projects_of
+
+    rows = await pool.fetch(
+        "SELECT o.id, min(length(a.value #>> '{}')) AS n, min(a.value #>> '{}') AS summary "
+        "FROM objects o JOIN current_assertions a ON a.object_id=o.id AND a.name='summary' "
+        "WHERE o.type='Thread' AND o.status='active' "
+        "AND strpos(lower(a.value #>> '{}'), lower($1)) > 0 GROUP BY o.id ORDER BY n, o.id", ref)
+    if not rows:
+        return None
+    mine: set[uuid.UUID] = set()
+    if project and (proj := await _resolve_repo(pool, project.removeprefix("repo:").strip())):
+        mine = {r["from_id"] for r in await pool.fetch(
+            "SELECT from_id FROM links WHERE type='in_repo' AND to_id=$1 AND from_id=ANY($2) "
+            "AND (valid_until IS NULL OR valid_until > now())", proj, [r["id"] for r in rows])}
+    if mine:
+        return next(uuid.UUID(str(r["id"])) for r in rows if r["id"] in mine)
+    homes = await projects_of(pool, [r["id"] for r in rows])
+    places = {homes.get(str(r["id"])) for r in rows}
+    if places == {None} or (not project and len(places) == 1):
+        return uuid.UUID(str(rows[0]["id"]))
+    raise RefElsewhere(ref, mine=project, found=[
+        {"id": str(r["id"]), "project": homes.get(str(r["id"])) or "no project",
+         "summary": r["summary"]} for r in rows])
+
+
 async def _find_thread(
     pool: asyncpg.Pool, ref: str, *, require_identifier: bool = False,
+    project: str | None = None,
 ) -> uuid.UUID | None:
     """A Thread by UUID, by canonical (`thread:<12hex>`, with or without the prefix), by
     short-id prefix, then by summary substring (shortest summary wins, closest to the
@@ -4135,9 +4204,17 @@ async def _find_thread(
     suffix silently matched a bug-report thread that merely quoted it).
     `require_identifier=True` drops the summary-substring leg entirely; record_decision's
     `resolves=` opts in, since it closes the thread it names rather than merely reading
-    it. See `_resolve_ref` for the full sequence and rationale."""
-    return await _resolve_ref(pool, "Thread", ref, text_field="summary",
-                              require_identifier=require_identifier)
+    it. See `_resolve_ref` for the full sequence and rationale. Words are looked up in the
+    caller's own `project` (`_thread_by_words`); an id works across projects."""
+    tid = await _resolve_ref(pool, "Thread", ref, text_field="summary", require_identifier=True)
+    if tid is not None or require_identifier or _id_shaped(ref):
+        return tid
+    return await _thread_by_words(pool, ref, project)
+
+
+def _id_shaped(ref: str) -> bool:
+    """Written like an id, so it names that object or none: never words to search for."""
+    return re.fullmatch(r"[0-9a-f]{8}[0-9a-f-]*", (ref or "").strip().lower()) is not None
 
 
 # the triage verbs' kinds: adopt = obligation (owed work, testimony),
