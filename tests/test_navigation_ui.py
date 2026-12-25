@@ -1081,3 +1081,39 @@ def test_opening_the_map_still_shows_all_of_it(chromium_available: bool) -> None
     assert got["before"] == [True, "none"]
     assert got["after"] == [False, "flex", "visible", False, "visible", "block", False] or got["after"][:5] == [False, "flex", "visible", False, "visible"]
     assert not got["errors"], got["errors"]
+
+
+def test_a_whole_command_stands_first_and_the_selection_stays_on_what_was_chosen(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            out: dict[str, Any] = {"errors": errors}
+            await page.wait_for_timeout(1500)
+            rows = "OMNI_ITEMS.slice(0, 3).map(i => i.label)"
+            await _type(page, "launch dee"); out["launch_first_draw"] = await page.evaluate(f"[{rows}, OMNI_SEL]")
+            await page.wait_for_timeout(900); out["launch_late"] = await page.evaluate(f"[{rows}, OMNI_SEL]")
+            await _type(page, "new project"); await page.wait_for_timeout(900); out["new"] = await page.evaluate(f"[{rows}, OMNI_SEL]")
+            await _type(page, "launch"); await page.wait_for_timeout(900)   # no name: not a whole command
+            out["bare"] = await page.evaluate("[OMNI_ITEMS[0].label, OMNI_ITEMS.some(i => i.label === 'Launch Dee')]")
+            # rows that arrive later keep the selection on the very row that was chosen
+            await _type(page, "stop ada"); await page.wait_for_timeout(900)
+            out["kept"] = await page.evaluate("""(() => {
+              OMNI_SEL = OMNI_ITEMS.length - 1; const was = OMNI_ITEMS[OMNI_SEL].label;
+              const key = omniSelKey(); OMNI_ITEMS = [{cat: 'X', label: 'a', hint: ''}, {cat: 'X', label: 'b', hint: ''}].concat(OMNI_ITEMS); omniFollow(key);
+              return [was, OMNI_ITEMS[OMNI_SEL].label]; })()""")
+            await _type(page, "stop ada"); await page.wait_for_timeout(900); await page.keyboard.press("Enter"); await page.wait_for_timeout(500)
+            out["ask"] = await page.evaluate("[document.getElementById('peek').className.includes('on'), document.querySelector('.peek-head') && document.querySelector('.peek-head').textContent]")
+            out["stopped_yet"] = [c for c in calls if c[1].startswith("/agents/stop")]
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["launch_first_draw"][0][0] == "Launch Dee" and got["launch_first_draw"][1] == 0
+    assert got["launch_late"][0][0] == "Launch Dee" and got["launch_late"][1] == 0
+    assert got["new"][0][0] == "New project" and got["new"][1] == 0
+    assert got["bare"] == [got["bare"][0], True] and got["bare"][0] != "Launch Dee"
+    assert got["kept"][0] == got["kept"][1]
+    assert got["ask"][0] is True and "Stop Ada" in got["ask"][1] and got["stopped_yet"] == []
+    assert not got["errors"], got["errors"]

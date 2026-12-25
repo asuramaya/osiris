@@ -187,5 +187,13 @@ async def test_a_handoff_read_in_from_a_file_shows_in_orient_marked_and_is_taken
     assert out["acknowledged"] is True and out["resolved"] is False
     after = await srv.orient(ctx=_as("agent:cc000001"))
     assert "came_from_a_file" not in after
+    # taking it on records only who did: it is not made one of our own handoffs, its author and
+    # its imported mark stay, and its words do not become the person's
+    rows = {r["name"]: (r["value"], r["source_id"]) for r in await actions.pool.fetch(
+        "SELECT name, value, source_id FROM current_assertions WHERE object_id=("
+        "SELECT object_id FROM current_assertions WHERE name='claimed_is_handoff' LIMIT 1)")}
+    assert "is_handoff" not in rows and "person_said" not in rows
+    assert rows["summary"][1] == src and "imported_from" in rows
+    assert not any(h["id"] == part["handoff"]["id"] for h in after.get("open_handoffs", []))
     again = await srv.ack_handoff(part["handoff"]["id"], ctx=_as("agent:cc000001"))
     assert "already acknowledged" in again["error"]

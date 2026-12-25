@@ -46,7 +46,12 @@ async def came_from_a_file(pool: asyncpg.Pool, project: uuid.UUID) -> dict[str, 
         "   AND a.name='claimed_status'"
         "   ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS claimed_status, "
         " EXISTS (SELECT 1 FROM current_assertions a WHERE a.object_id=o.id "
-        "   AND a.name=$2) AS taken_on "
+        "   AND a.name=$2) AS taken_on, "
+        # the import itself writes status 'imported'; any other status was set here, by a
+        # session that dealt with it (resolved, closed), and it no longer counts as open
+        " (SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=o.id "
+        "   AND a.name='status'"
+        "   ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS status_here "
         "FROM objects o WHERE o.status='active' AND o.type IN ('Decision', 'Thread') "
         f"AND {_IN_PROJECT} "
         "AND EXISTS (SELECT 1 FROM current_assertions a WHERE a.object_id=o.id "
@@ -62,10 +67,12 @@ async def came_from_a_file(pool: asyncpg.Pool, project: uuid.UUID) -> dict[str, 
         "ORDER BY object_id, name, confidence DESC, observed_at DESC, id DESC", ids)}
     open_handoffs = sorted(
         (r for r in rows if r["is_handoff"] == "true" and not r["taken_on"]
-         and (r["type"] == "Decision" or r["claimed_status"] == "open")),
+         and (r["type"] == "Decision" or (r["claimed_status"] == "open"
+                                          and r["status_here"] in (None, "imported")))),
         key=lambda r: words.get((r["id"], "summary"), ("", "", r["read_in"]))[2], reverse=True)
     promises = [r for r in rows if r["type"] == "Thread" and r["claimed_status"] == "open"
-                and not r["taken_on"] and r["is_handoff"] != "true"]
+                and not r["taken_on"] and r["is_handoff"] != "true"
+                and r["status_here"] in (None, "imported")]
     out: dict[str, Any] = {"from": FROM, "says": SAYS}
     if open_handoffs:
         top = open_handoffs[0]

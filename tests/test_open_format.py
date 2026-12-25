@@ -710,3 +710,41 @@ async def test_nothing_came_along_means_no_part(actions: Actions) -> None:
     proj = await actions.pool.fetchval(
         "SELECT id FROM objects WHERE type='SoftwareProject' AND canonical LIKE '%demo'")
     assert await came_from_a_file(actions.pool, proj) is None
+
+
+async def test_a_promise_resolved_here_leaves_the_count_and_a_handoff_taken_on_stays_imported(
+        actions: Actions, second: Actions, tmp_path: Path) -> None:
+    from src.orchestrator import capture, handoffs
+    from src.orchestrator.from_file import came_from_a_file
+
+    await _a_handoff_and_a_promise(actions)
+    out = tmp_path / "x.jsonl"
+    await of.export_records(actions.pool, out)
+    await of.import_records(second.pool, out)
+    pool = second.pool
+    proj = await pool.fetchval(
+        "SELECT id FROM objects WHERE type='SoftwareProject' AND canonical LIKE '%demo'")
+    got = await came_from_a_file(pool, proj)
+    assert got is not None and got["open_promises"]["count"] == 1
+    thread = await pool.fetchval("SELECT id FROM objects WHERE type='Thread' AND canonical "
+                                 "<> 'x' AND EXISTS (SELECT 1 FROM current_assertions a WHERE "
+                                 "a.object_id=objects.id AND a.name='imported_from')")
+    done = await capture.resolve_thread(second, str(thread), because="done here",
+                                        source="agent:here")
+    assert done is not None, "resolving an imported promise must be possible"
+    after = await came_from_a_file(pool, proj)
+    assert after is not None and "open_promises" not in after   # it left the count
+    # the handoff, taken on: only the pick-up is recorded, the record stays what it was
+    hid = await pool.fetchval(
+        "SELECT o.id FROM objects o WHERE o.type='Decision' AND EXISTS (SELECT 1 FROM "
+        "current_assertions a WHERE a.object_id=o.id AND a.name='claimed_is_handoff')")
+    before = {r["name"]: (r["value"], r["source_id"]) for r in await pool.fetch(
+        "SELECT name, value, source_id FROM current_assertions WHERE object_id=$1", hid)}
+    await handoffs.record_pick_up(second, hid, actor="agent:here", when=T0 + timedelta(days=9))
+    now = {r["name"]: (r["value"], r["source_id"]) for r in await pool.fetch(
+        "SELECT name, value, source_id FROM current_assertions WHERE object_id=$1", hid)}
+    changed = {k for k in now if now[k] != before.get(k)}
+    assert changed == {handoffs.PICKED_UP}                        # nothing else was touched
+    assert "is_handoff" not in now and "person_said" not in now    # not ours, not the person's
+    assert now["summary"][1].startswith("imported(")               # author and mark unchanged
+    assert "imported_from" in now

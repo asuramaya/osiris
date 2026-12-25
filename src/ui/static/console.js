@@ -1787,10 +1787,18 @@ function omniRefresh() { const i = $('search'); if (i && i.value && document.act
 function clearOmniSearch(e) { if (e) e.stopPropagation(); $('search').value = ''; handleOmniSearchInput(''); }
 let OMNI_SEARCH_TOKEN = 0, OMNI_SEARCH_TIMER = null, OMNI_PENDING = false, OMNI_LAST = null, OMNI_TALK_TIMER = null;
 // the list drawn again when a piece of the conversations search has come in (the box still open, the same words)
+// A fresh draw of new words puts the selection on a whole command, which stands first; rows that arrive later
+// keep the selection on the very row that was selected, wherever it moved to (omniSelKey before, omniFollow after).
+function omniSelKey() { return typeof omniItemKey === 'function' ? omniItemKey(OMNI_ITEMS[OMNI_SEL]) : ''; }
+function omniFollow(was, fresh) {
+  if (fresh) { if (OMNI_ITEMS[0] && OMNI_ITEMS[0].first) OMNI_SEL = 0; return; }
+  const at = was ? OMNI_ITEMS.findIndex(i => omniItemKey(i) === was) : -1;
+  if (at >= 0) OMNI_SEL = at;
+}
 function omniTalkRepaint() {
   const dd = $('omni-dropdown'); if (!dd || dd.style.display !== 'flex') { if (typeof talkFindStop === 'function') talkFindStop(); return; } // a list that is gone ends the search
   if (!OMNI_LAST || OMNI_LAST.q.trim() !== TALKFIND.q) return;
-  OMNI_ITEMS = OMNI_LAST.compose(OMNI_LAST.found, OMNI_LAST.graph); OMNI_SEL = Math.min(OMNI_SEL, OMNI_ITEMS.length - 1); renderOmniList(OMNI_LAST.q);
+  const was = omniSelKey(); OMNI_ITEMS = OMNI_LAST.compose(OMNI_LAST.found, OMNI_LAST.graph); OMNI_SEL = Math.min(OMNI_SEL, OMNI_ITEMS.length - 1); omniFollow(was); renderOmniList(OMNI_LAST.q);
 }
 function runOmniSearch(q) {
   ensureCompositions(); // the saved compositions are read the first time the search is used
@@ -1815,13 +1823,16 @@ function runOmniSearch(q) {
     const more = typeof searchEverything === 'function' ? searchEverything(found, quick.mail) : [];
     // pages, settings and commands stand above what the server and the graph found; "Show on the map" is last
     const onMap = { cat: 'Everything', label: 'Show \u201c' + q.trim() + '\u201d on the map', hint: 'Map', run: () => { switchSurface('browse').then(() => filterEntitySearch(q.trim())); } };
-    return quick.open.concat(quick.mail, quick.agents, quick.memory, toolHits, compHits, more, graph || [], [onMap]).slice(0, 44)
-      .concat(typeof talkFindRows === 'function' ? talkFindRows(omniTalkRepaint) : []);
+    const acts = typeof omniActionItems === 'function' ? omniActionItems(q) : []; // a whole command stands first, the rest last
+    return acts.filter(i => i.first).concat(quick.open, quick.mail, quick.agents, quick.memory, toolHits, compHits, more, graph || [], [onMap]).slice(0, 44)
+      .concat(typeof talkFindRows === 'function' ? talkFindRows(omniTalkRepaint) : [])
+      .concat(acts.filter(i => !i.first));
   };
   OMNI_LAST = { q: q, compose: compose, found: null, graph: null };
   if (typeof TALKFIND !== 'undefined' && TALKFIND.q !== q.trim()) talkFindReset();
   OMNI_ITEMS = compose(null);
   OMNI_SEL = Math.min(OMNI_SEL, OMNI_ITEMS.length - 1);
+  omniFollow('', true);
   renderOmniList(q);
   // The server's groups, debounced and token-guarded so a fast typist's stale answer never lands.
   const myToken = ++OMNI_SEARCH_TOKEN;
@@ -1853,8 +1864,10 @@ function runOmniSearch(q) {
         .map(({ n, text }) => ({ label: text, hint: 'Agent', cat: 'Everything', run: () => { switchSurface('browse'); focus(n.id); } }));
     }
     OMNI_LAST.found = found; OMNI_LAST.graph = graphHits.concat(agentHits);
+    const was = omniSelKey();
     OMNI_ITEMS = compose(found, graphHits.concat(agentHits));
     OMNI_SEL = Math.min(OMNI_SEL, OMNI_ITEMS.length - 1);
+    omniFollow(was);
     renderOmniList(q);
   }, 200);
   // what was said in conversations follows, a piece at a time, under the other groups
