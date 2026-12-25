@@ -53,6 +53,7 @@ from typing import Any
 import asyncpg
 
 from src.actions.core import ActionError, Actions
+from src.orchestrator.writer import stamp_writer
 from src.parsers.base import EvidenceClass
 from src.parsers.evidence import confidence_for
 
@@ -2635,6 +2636,8 @@ async def record_decision(
     async with actions.atomic() as a:
         d = dup if dup is not None else await a.create_or_find_object(
             "Decision", _canon("decision", summary), source)
+        await stamp_writer(a, d, source=source, observed=observed, confidence=_CONF,
+                           evidence_class=_EC)
         await a.assert_property(d, "summary", summary, source, observed, _CONF,
                                 evidence_class=_EC)
         await a.assert_property(d, "kind", kind, source, observed, _CONF,
@@ -3849,6 +3852,8 @@ async def open_thread(
     # never a status-less or summary-less thread husk from a mid-sequence death.
     async with actions.atomic() as a:
         t = await a.create_or_find_object("Thread", _thread_canon(summary, repo), source)
+        await stamp_writer(a, t, source=source, observed=observed, confidence=_CONF,
+                           evidence_class=_EC)
         await a.assert_property(t, "summary", summary, source, observed, _CONF,
                                 evidence_class=_EC)
         await a.assert_property(t, "status", "open", source, observed, _CONF,

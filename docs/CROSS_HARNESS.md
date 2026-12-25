@@ -30,16 +30,33 @@ mount(cwd="/path/to/project", job_dir="<durable-anchor-path>")
 The `job_dir` is harness-specific:
 - **Claude Code**: `~/.claude/jobs/<id>` (the CLAUDE_JOB_DIR)
 - **DSH**: auto-detected from the workspace slug in `~/.dsh/sessions/<slug>/`
-- **Crush**: auto-detected from `~/.local/share/crush/projects.json` or `<cwd>/.crush/`
-- **Other harnesses**: pass any unique identifier; without one, mount still works but identity
-  is ephemeral (lost on MCP server restart)
+- **Crush**: nothing to pass. Crush saves a tool call to its own `crush.db` before running it,
+  so the session whose `mount` call has no answer yet is the one asking. Two sessions asking in
+  the same folder at the same moment are refused, never guessed between
+- **Other harnesses**: pass an absolute path that is unique to the session and stays the same
+  when it resumes. Without one, `mount` is refused and writes stay anonymous
 
 Mounting with a known anchor RE-ATTACHES you to your previous identity (agent id, seat,
 lineage). Mounting for the first time MINTS a new agent.
 
-**For Crush/Cursor/OpenCode**: any MCP client works. Connect to `http://127.0.0.1:8790/mcp`
-with standard streamable HTTP. Pass `job_dir` as your session identifier if available,
-or omit it and mount with just `cwd`.
+**Connecting Crush** (checked with 0.85.0): add this to the project's `crush.json`, or to
+`~/.config/crush/crush.json` for every project.
+
+```json
+{
+  "mcp": {"osiris": {"type": "http", "url": "http://127.0.0.1:8790/mcp"}},
+  "permissions": {"allowed_tools": ["mcp_osiris_mount", "mcp_osiris_orient",
+    "mcp_osiris_recall", "mcp_osiris_record_decision", "mcp_osiris_open_thread",
+    "mcp_osiris_thread", "mcp_osiris_settle"]}
+}
+```
+
+Crush asks before each tool that is not in `allowed_tools`, and it passes the server's own
+instructions on to the model.
+
+Every decision and thread keeps the program and model that wrote it; `recall` shows them as
+`written_by`. To see two programs carry on each other's work against a throwaway database:
+`python scripts/demo_handoff.py`.
 
 ## Tool Surface (Phase 2, Graphy Primitives)
 

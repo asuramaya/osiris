@@ -103,9 +103,11 @@ async def _full_record(pool: asyncpg.Pool, oid: uuid.UUID, otype: str) -> dict[s
         "SELECT DISTINCT ON (a.name) a.name, a.value #>> '{}' AS value "
         "FROM current_assertions a WHERE a.object_id=$1 "
         "AND a.name NOT LIKE 'note:%' AND a.name NOT LIKE 'addendum:%' "
+        "AND a.name NOT IN ('written_harness', 'written_model') "
         "ORDER BY a.name, a.confidence DESC, a.observed_at DESC, a.id DESC", oid)
     record: dict[str, Any] = {"id": str(oid)[:8], "canonical": canonical, "type": otype,
                               **{r["name"]: r["value"] for r in rows}}
+    record["written_by"] = await _written_by(pool, oid)
     if otype == "Thread":
         from src.orchestrator.capture import thread_notes
         notes = await thread_notes(pool, oid)
@@ -179,6 +181,32 @@ async def _full_record(pool: asyncpg.Pool, oid: uuid.UUID, otype: str) -> dict[s
             {"id": str(r["id"])[:8], "statement": (r["statement"] or "")[:160]}
             for r in killed]
     return record
+
+
+async def _written_by(pool: asyncpg.Pool, oid: uuid.UUID) -> dict[str, Any]:
+    """Who wrote this entry first: the agent, and the program and model it was running.
+
+    The first statement of the summary is the writing; a later correction by someone else
+    never takes the credit. Entries carry the program and model themselves (writer.py); one
+    from before that takes them from the agent's own record. What nobody recorded is None,
+    never a guess."""
+    first = await pool.fetchrow(
+        "SELECT source_id, observed_at FROM assertions WHERE object_id=$1 AND name='summary' "
+        "ORDER BY observed_at, id LIMIT 1", oid)
+    if first is None:
+        return {"agent": None, "harness": None, "model": None, "at": None}
+    found = {(r["type"], r["name"]): r["value"] for r in await pool.fetch(
+        "SELECT DISTINCT ON (o.type, a.name) o.type, a.name, a.value #>> '{}' AS value "
+        "FROM current_assertions a JOIN objects o ON o.id=a.object_id "
+        "WHERE (o.id=$1 AND a.name IN ('written_harness', 'written_model')) "
+        "   OR (o.type='Agent' AND o.canonical=$2 AND a.name IN ('harness', 'model')) "
+        "ORDER BY o.type, a.name, a.confidence DESC, a.observed_at DESC, a.id DESC",
+        oid, first["source_id"])}
+    own = {name: value for (_, name), value in found.items()}
+    return {"agent": first["source_id"],
+            "harness": own.get("written_harness") or own.get("harness"),
+            "model": own.get("written_model") or own.get("model"),
+            "at": first["observed_at"].isoformat()}
 
 
 async def recall(pool: asyncpg.Pool, ref: str, *, kind: str | None = None) -> dict[str, Any]:

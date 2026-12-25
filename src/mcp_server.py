@@ -18,6 +18,7 @@ import faulthandler
 import itertools
 import json
 import logging
+import re
 import signal
 import sys
 import time
@@ -117,6 +118,7 @@ from src.orchestrator.settings_service import settings_with_overlay
 from src.orchestrator.smoke import smoke as run_smoke
 from src.orchestrator.sources import as_dicts, suggest
 from src.orchestrator.swaps import classify_swap, swap_banner
+from src.orchestrator.writer import Writer, current_writer
 from src.parsers.base import EvidenceClass
 
 
@@ -1103,13 +1105,30 @@ def _real_anchor_for(own_anchor: str | None, transcript_path: str | None) -> str
     return None
 
 
-def _infer_harness(cwd: str | None, job_dir: str | None) -> str:
+_CLIENT_NAME = re.compile(r"[a-z0-9][a-z0-9._ -]{0,39}")
+
+
+def _client_name(ctx: Context | None) -> str | None:
+    """The name the connected program gave for itself when it opened the connection (every
+    MCP client must send one), or None when there is none worth repeating."""
+    try:
+        params = ctx.session.client_params if ctx is not None else None
+    except (AttributeError, LookupError, ValueError):
+        return None
+    name = params.clientInfo.name.strip().lower() if params is not None else ""
+    # "mcp" is what the plain client library calls itself: it names no program
+    return name if _CLIENT_NAME.fullmatch(name) and name != "mcp" else None
+
+
+def _infer_harness(cwd: str | None, job_dir: str | None, client: str | None = None) -> str:
     """Which process adapter's capabilities apply to this session: read off the anchor's
     own shape, never asked for or assumed. A job_dir under `~/.claude/jobs/` is Claude
     Code's own convention (CLAUDE_JOB_DIR); a DSH workspace anchors under `~/.dsh/`; a
     crush session anchors under a project's (or seat directory's) own `.crush/` data dir.
     Checks `job_dir` first (the more durable anchor when both are given), then `cwd`.
     Ambiguous or missing (neither string names a known harness's own directory shape)
+    takes the connected program's own name for itself (`client`), so an entry written from a
+    program Osiris has no adapter for is never filed under another one's; without that it
     falls back to this host's own resolved adapter (`resolve_process_adapter().name`),
     the same "declared, not guessed" discipline used elsewhere: a session with no
     legible anchor shape is presumed to run whatever this host's own settings/
@@ -1125,7 +1144,7 @@ def _infer_harness(cwd: str | None, job_dir: str | None) -> str:
             return "dsh"
         if "/.crush/" in candidate or candidate.rstrip("/").endswith(".crush"):
             return "crush"
-    return resolve_process_adapter().name
+    return client or resolve_process_adapter().name
 
 
 def _anchorless(ctx: Context | None) -> str:
@@ -1500,6 +1519,7 @@ async def _source_for(ctx: Context | None, anchor: str | None = None) -> str:
     from the durable registry if the server restarted), else the fallback `session`
     (back-compat: an un-mounted agent still writes, just coarsely)."""
     ident = await _ident_for(ctx, anchor)
+    current_writer.set(Writer(ident.agent_id, _client_name(ctx), ident.model) if ident else None)
     return ident.agent_id if ident else "session"
 
 
@@ -1561,6 +1581,8 @@ async def _actor_for(
         if len(_spawns_seen) > 512:  # spawns churn; keep the skip-cache bounded
             for k in sorted(_spawns_seen, key=_spawns_seen.__getitem__)[:256]:
                 _spawns_seen.pop(k, None)
+    # the same program as its parent; its model is its own and nothing here has seen it
+    current_writer.set(Writer(child, _client_name(ctx), None))
     return child
 
 
@@ -2829,6 +2851,13 @@ async def mount(
     job_dir = passed or _job_hint(ctx)
     key = _conn_key(ctx)
     claimed = None
+    rivals = 0
+    if job_dir is None and own_anchor is None and transcript_path is None:
+        # Crush sends no session id and has no hook to add one, so its own database says
+        # which of its sessions is making this very call.
+        from src.ingest.harness.crush_sqlite import calling_session
+        calling = await asyncio.to_thread(calling_session, cwd)
+        job_dir, rivals = calling.anchor, calling.rivals
     if job_dir is None:  # the cwd-guess path: refuse session ids a live mount already holds
         claimed = await mounts.live_claimed_sids(
             pool, exclude_session_key=key, within_secs=settings.osiris_owner_live_secs)
@@ -3083,7 +3112,7 @@ async def mount(
         # ProcessAdapter's capabilities apply to this session, and until now nothing
         # stamped that fact anywhere.
         await Actions(pool).assert_property(
-            agent_uuid, "harness", _infer_harness(cwd, job_dir),
+            agent_uuid, "harness", _infer_harness(cwd, job_dir, _client_name(ctx)),
             source_id=ident.agent_id, observed_at=datetime.now(UTC), confidence=0.9,
             actor=settings.osiris_actor)
     elif not ident.resolved:
@@ -3102,6 +3131,10 @@ async def mount(
                      "(or confirm the PreToolUse hook is installed, "
                      "osiris_hook.py's `anchor` subcommand) so this session carries a "
                      "real, durable anchor. Nothing was minted or written."),
+            **({"sessions_asking": rivals, "next": (
+                "more than one Crush session in this folder has an unanswered mount call, and "
+                "none of them can be told apart from this one. Answer or close the others, "
+                "then call mount again.")} if rivals > 1 else {}),
             **({"bridge_ambiguity": bridge_ambiguity} if bridge_ambiguity else {}),
         }
     # else: a genuine visitor, a resolved anchor that matched no lineage. Same as
@@ -3387,7 +3420,7 @@ async def mount(
     logging.getLogger("osiris.mcp").info(
         "mount phases: %s [transcript_path=%s job_dir=%s harness=%s agent=%s]", clock.line(),
         "given" if transcript_path else "none", "given" if job_dir else "none",
-        _infer_harness(cwd, job_dir), ident.agent_id)
+        _infer_harness(cwd, job_dir, _client_name(ctx)), ident.agent_id)
     if verbose:
         out["phase_ms"] = clock.phases_ms()
     return out if verbose else _terse(
@@ -4479,7 +4512,14 @@ async def _project_briefing(
                       "operator" if "operator" in me else None)
     res = await comp.run_composition(pool, "project-briefing", proj, caller=acl_caller)
     items = res.get("items") if isinstance(res, dict) else None
-    if not isinstance(items, dict):  # unseeded / error: never crash orient, just show empty
+    if not isinstance(items, dict):
+        # A new database whose saved views were never seeded. Showing empty lists here told
+        # the next session that nothing had been decided and hid the handoff it was left, so
+        # run the built-in view instead.
+        res = await comp.run_spec(pool, comp.PROJECT_BRIEFING, proj, name="project-briefing",
+                                  caller=acl_caller)
+        items = res.get("items") if isinstance(res, dict) else None
+    if not isinstance(items, dict):  # never crash orient
         items = {}
     wall, echoes = await _open_thread_wall(pool, proj)
     owner_roots = await comp.owner_lineage_roots(

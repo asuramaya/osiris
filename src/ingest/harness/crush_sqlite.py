@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -195,6 +197,89 @@ class CrushSqliteAdapter:
                 swap_deliberate=None,  # Crush has no /model-on-record signal yet
                 source_ref=f"rowid:{rid}",
             )
+
+
+# How long an unanswered mount call stays believable. It covers a person taking their time over
+# Crush's permission question; a program that died mid-call leaves one behind for good.
+_OPEN_CALL_SECS = 600
+
+
+@dataclass(frozen=True)
+class CallingSession:
+    """`anchor` is the Crush session that is asking right now, as a path under its own data
+    folder. None with `rivals` above 1 means several are asking at once: never pick one."""
+
+    anchor: str | None
+    rivals: int = 0
+
+
+def calling_session(cwd: str | None, *, now: float | None = None) -> CallingSession:
+    """Which Crush session is making the mount call being served at this moment.
+
+    Crush sends no session id to a memory server and has no hook that could add one. But it
+    writes the model's tool call to crush.db BEFORE running it and the answer after, so the
+    session whose newest mount call has no answer yet is the one asking. That is that
+    session's own record, not a guess at the most recently used one: a second session in the
+    same folder cannot be mistaken for it."""
+    now = time.time() if now is None else now
+    found: list[str] = []
+    for data_dir in _data_dirs_above(cwd):
+        try:
+            conn = sqlite3.connect(f"file:{data_dir}/crush.db?mode=ro", uri=True, timeout=1)
+        except sqlite3.Error:
+            continue
+        try:
+            rows = conn.execute(
+                "SELECT session_id, role, parts FROM messages "
+                "WHERE role IN ('assistant', 'tool') AND created_at > ? ORDER BY rowid",
+                (int(now) - _OPEN_CALL_SECS,)).fetchall()
+        except sqlite3.Error:
+            continue
+        finally:
+            conn.close()
+        waiting: dict[str, str] = {}  # call id -> session id
+        for session_id, role, parts in rows:
+            for kind, data in _parts(parts):
+                if role == "assistant" and kind == "tool_call" and _is_our_mount(data, cwd):
+                    waiting[str(data.get("id"))] = str(session_id)
+                elif role == "tool" and kind == "tool_result":
+                    waiting.pop(str(data.get("tool_call_id")), None)
+        found += [str(Path(data_dir) / sid) for sid in dict.fromkeys(waiting.values())]
+    if len(found) == 1:
+        return CallingSession(found[0], 1)
+    return CallingSession(None, len(found))
+
+
+def _data_dirs_above(cwd: str | None) -> list[str]:
+    """The Crush data folders of `cwd` and the folders above it (Crush may have been opened at
+    the top of a project the agent names a subfolder of)."""
+    if not cwd:
+        return []
+    here = Path(cwd)
+    dirs = (_resolve_data_dir(str(p)) for p in (here, *here.parents))
+    return list(dict.fromkeys(d for d in dirs if d))
+
+
+def _parts(raw: object) -> Iterator[tuple[str, dict[str, object]]]:
+    try:
+        parts = json.loads(raw) if isinstance(raw, str) else []
+    except ValueError:
+        return
+    for part in parts if isinstance(parts, list) else []:
+        if isinstance(part, dict) and isinstance(part.get("data"), dict):
+            yield str(part.get("type")), part["data"]
+
+
+def _is_our_mount(call: dict[str, object], cwd: str | None) -> bool:
+    """Crush names a memory-server tool mcp_<server>_<tool>; the folder must match too."""
+    name = str(call.get("name"))
+    if not (name.startswith("mcp_") and name.endswith("_mount")):
+        return False
+    try:
+        args = json.loads(str(call.get("input") or ""))
+    except ValueError:
+        return False
+    return isinstance(args, dict) and args.get("cwd") == cwd
 
 
 def _job_basename(job_dir: str | None) -> str | None:
