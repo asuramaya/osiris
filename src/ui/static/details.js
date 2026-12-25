@@ -296,7 +296,11 @@ async function detAct(act, extra) {
 // ── Ways in from the rest of the console ────────────────────────────────────
 // Global's Details on the Mail filter (with one exchange read, if given), and on its Work, which starts with what waits for the operator.
 function openMail(id) { return typeof openDetails === 'function' ? openDetails('global', 'mail', id != null ? 'm:' + id : null) : undefined; }
-function openNeeds() { return typeof openDetails === 'function' ? openDetails('global', 'work', null) : undefined; }
+// On a phone that is the page itself, which asks one question at a time.
+function openNeeds() {
+  if (typeof matchMedia === 'function' && matchMedia('(max-width: 720px)').matches && typeof overviewPaint === 'function') return openAddress({ open: 'global', v: 'chat' });
+  return typeof openDetails === 'function' ? openDetails('global', 'work', null) : undefined;
+}
 
 // ── Page ────────────────────────────────────────────────────────────────────
 function detHost() { return typeof document !== 'undefined' ? document.getElementById('det-host') : null; }

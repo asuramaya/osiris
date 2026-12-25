@@ -335,7 +335,7 @@ def test_on_a_phone_agents_and_map_are_tabs_in_the_bottom_bar(chromium_available
     assert "backup" not in got["items"] and "settings" not in got["items"]       # those two are behind More
     assert got["map"] == "browse" and got["back"] == "conversations"
     assert "needs:Open what needs you" in got["sheet"] and "mail:Open Mail" in got["sheet"] and "backups:Open Backups" in got["sheet"] and "settings:Open Settings" in got["sheet"]
-    assert got["needs"][1] == "work" and "open=global" in got["needs"][0]
+    assert "v=chat" in got["needs"][0] and "open=global" in got["needs"][0]   # the page itself, which asks one question at a time
     assert not got["errors"], got["errors"]
 
 

@@ -55,12 +55,14 @@ function sideMailItems(st) {
     return sc.kind === 'project' ? m.project === sc.id : sc.kind === 'agent' ? (m.people || []).some(function(p) { return String(p).toLowerCase() === String(sc.name || '').toLowerCase(); }) : true;
   });
 }
+// Global and a project ask their questions in the middle of the page: beside it the same ones do not come first again.
+function sideAsked(st) { var b = st.base, s = st.scope; return typeof overviewPaint === 'function' && !!b && !!s && b.kind !== 'agent' && b.kind === s.kind; }
 // The part shown: the one chosen, else what waits for the operator, else the first that holds anything
 function sidePart(st, tab, lists) {
   var parts = SIDE_PARTS[tab], own = SIDE.part[tab]; if (!parts) return '';
   if (!lists) return own || parts[0][0];
   if (own && lists[own] && lists[own].length) return own;
-  var first = parts.find(function(p) { return p[0] !== 'off' && lists[p[0]] && lists[p[0]].length; });
+  var first = parts.find(function(p) { return p[0] !== 'off' && !(p[0] === 'yours' && sideAsked(st)) && lists[p[0]] && lists[p[0]].length; });
   return first ? first[0] : parts[0][0];
 }
 // The entries of the open tab, in the order of the pages.

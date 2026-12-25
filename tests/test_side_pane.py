@@ -137,6 +137,7 @@ def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_broug
             foot = "document.querySelector('.sd-foot').innerText"
             await q("detLoad()"); await page.wait_for_timeout(400)
             res: dict[str, Any] = {"part": await q("document.querySelector('.sd-part[aria-pressed=true]').textContent")}
+            await page.click("[data-side-part=yours]")        # the page itself asks these in its middle, so they are not what comes first here
             await page.click(".sd-list .sd-open"); await page.wait_for_timeout(300)
             await page.fill("#det-answer", "Green"); await q("detPaint()"); res["kept"] = await page.input_value("#det-answer")
             await page.press("#det-answer", "Enter"); await page.wait_for_timeout(400)
@@ -156,7 +157,7 @@ def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_broug
             await browser.close(); return res
 
     got = _browser(go())
-    assert got["part"] == "1 yours" and got["kept"] == "Green"
+    assert got["part"] == "20 going on" and got["kept"] == "Green"
     assert "closed just now" in got["refused"][0] and got["refused"][1] == "Green"        # a refused answer keeps its words
     assert "Thing number 0" in got["after"]
     shown = got["list"][1]

@@ -257,7 +257,7 @@ function talkMerge(items, fresh) {
 // conversation, and its model, mode and memory at the message box (talkToolsHtml): nothing is said twice.
 function talkHeadHtml(a, line, now, ui) {
   if (!a) return '';
-  var wide = !!TALK.project, id = homeText(a.id || '');
+  var wide = !!TALK.project, plain = wide && !CREW.who, id = homeText(a.id || '');   // plain: Global and a project, beside their own page like a conversation
   var menu = '';
   if (!wide) {
     var can = a.can || [], runs = can.indexOf('send') >= 0, ended = can.indexOf('resume') >= 0, item = function(what, words, cls) {
@@ -275,7 +275,7 @@ function talkHeadHtml(a, line, now, ui) {
   var state = a.state === 'finished' && a.open ? 'idle' : a.state;
   var left = '<div class="hd-left"><div class="hd-l1"><h2 class="det-name' + (TALK.project === '*' ? ' det-sr' : '') + '">' + (a.state ? '<span class="home-dot ' + state + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name) + '</h2>' +
     '<span class="talk-when det-role">' + (a.project && !wide ? '<button type="button" class="crew-link" data-crew="project" data-id="' + homeText(a.project) + '" title="Open the project">' + homeText(a.project) + '</button>' : '') + '</span></div></div>';
-  var details = wide ? '' : '<button type="button" class="hd-icon" data-det-toggle title="Details" aria-label="Details" aria-pressed="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3v10" stroke="currentColor" stroke-width="1.5"/></svg></button>';
+  var details = wide && !plain ? '' : '<button type="button" class="hd-icon" data-det-toggle title="Details" aria-label="Details" aria-pressed="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3v10" stroke="currentColor" stroke-width="1.5"/></svg></button>';
   return '<button type="button" class="home-act talk-all" data-talk="list" aria-label="All agents"><span class="talk-all-long">All agents</span><span class="talk-all-short" aria-hidden="true">←</span></button>' + left +
     '<span class="talk-space"></span><div class="hd-right">' + details + menu + '</div>' + asking;
 }
@@ -417,7 +417,7 @@ function talkBodyHtml(talk, now) {
 const DET_WIDTH_KEY = 'osiris.details.width', DET_OPEN_KEY = 'osiris.details.open', DET_CHAT_MIN = 480;
 function detLayout(status) {
   var main = document.querySelector('.talk-main'); if (!main) return;
-  var wide = !!TALK.project;
+  var wide = !!TALK.project && !!CREW.who;   // the open work of one agent still fills the page; Global and a project have a page of their own beside Details
   DET.shown = wide || (DET.userOpen == null ? (function() { if (window.matchMedia && matchMedia('(max-width: 720px)').matches) return false; /* a phone opens on the chat */ try { return sessionStorage.getItem(DET_OPEN_KEY) !== 'no'; } catch (e) { return true; } })() : DET.userOpen);
   if (typeof firstdayHidesDetails === 'function' && firstdayHidesDetails()) DET.shown = false;
   document.body.classList.toggle('firstday-bare', typeof firstdayHidesDetails === 'function' && firstdayHidesDetails());   // an install with no seats: nothing to show there yet
@@ -436,6 +436,7 @@ function detLayout(status) {
     }
   }
   document.querySelectorAll('[data-det-tab]').forEach(function(b) { var on = (b.dataset.detTab === 'details') === !!DET.shown; b.setAttribute('aria-selected', String(on)); b.classList.toggle('on', on); });
+  var chatTab = document.querySelector('[data-det-tab="chat"]'); if (chatTab) chatTab.textContent = TALK.project && !CREW.who ? 'Overview' : 'Chat';
   var tog = document.querySelector('[data-det-toggle]'); if (tog) tog.setAttribute('aria-pressed', String(!!DET.shown));
 }
 // ── The address says what is open: back, forward and reload work ────────────
@@ -448,7 +449,7 @@ function talkAddress() {
 function talkAddressHere() {
   var open = TALK.project ? (TALK.project === '*' ? 'global' : (CREW.who ? 'who:' : 'project:') + TALK.project) : TALK.job ? 'agent:' + TALK.job : '';
   var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk');
-  var v = page && page.classList.contains('picking') ? 'list' : (TALK.project || DET.shown) ? 'details' : 'chat';
+  var v = page && page.classList.contains('picking') ? 'list' : (TALK.project && CREW.who) || DET.shown ? 'details' : 'chat';
   return { open: open, v: v, f: DET.filter, i: DET.sel, at: TALK.job && !TALK.project ? TALK.at : null, sub: TALK.job && TALK.sub ? TALK.sub.kind + ':' + TALK.sub.id : null };
 }
 // A new entry for each place the reader goes; the same place twice is one.
@@ -476,7 +477,7 @@ function talkApplyAddress(a) {
         else if (o.indexOf('who:') === 0) talkOpenProject(o.slice(4), true);
         else if (o.indexOf('agent:') === 0) talkOpen(o.slice(6), false, TALK.wantSub || undefined);
       } else if (a.at && o.indexOf('agent:') === 0) { talkGoTo(a.at); } else detWant({ f: a.f, i: a.i });
-      if (o.indexOf('agent:') === 0) { DET.userOpen = a.v === 'details'; detLayout(); }
+      if (o.indexOf('agent:') === 0 || o === 'global' || o.indexOf('project:') === 0) { DET.userOpen = a.v === 'details'; detLayout(); }
     }
   } finally { ADDR.busy = false; ADDR.last = location.search; }
 }
@@ -568,7 +569,7 @@ function talkToEnd() { TALK.follow = true; talkHold(null); talkLatestShow(); }
 // Redraw the words. Whoever is reading further up stays where they are.
 function talkPaint(older) {
   var box = talkEl('talk-body'); if (!box) return;
-  if (TALK.project) { talkLatestShow(); return; } // the details fill the whole space
+  if (TALK.project) { if (!CREW.who && typeof overviewPaint === 'function') overviewPaint(); talkLatestShow(); return; } // the open work of an agent is Details alone; Global and a project draw their own page (overview.js)
   var sel = window.getSelection();
   if (String(sel) && box.contains(sel.anchorNode) && !older) { TALK.behind = true; return; } // a selection is not pulled away
   TALK.behind = false;
@@ -603,6 +604,7 @@ function talkPaintFrame() {
   }
   var live = !TALK.sub && CREW.live && CREW.live.sessions[TALK.job], status = live && Object.assign({}, live.status, { generation: live.generation }), forced = TALK.headed == null, head = talkHeadHtml(TALK.about, status, now, CREW);
   detLayout(live && live.status);
+  if (TALK.project && !CREW.who && typeof overviewPaint === 'function') overviewPaint();   // what the agents are doing is read by the page often
   if (TALK.headed !== head) {
     var top0 = talkEl('talk-head'), more = !!top0.querySelector('.det-more[open]');   // an open menu stays open when the header is drawn again
     top0.innerHTML = head; TALK.headed = head;
@@ -705,7 +707,7 @@ function talkOpenProject(name, who) {
   CREW.work = null; CREW.undo = null; CREW.who = !!who;
   detScope(name === '*' ? 'global' : who ? 'agent' : 'project', name === '*' ? null : name, name === '*' ? 'Everything' : name);
   var body = talkEl('talk-body'); if (body) { body.innerHTML = ''; body.scrollTop = 0; }
-  talkPicking(false); talkPaintFrame(); talkPaintBox(); talkPaint(); crewWork(name); talkAddressPush();
+  talkPicking(false); if (!who && typeof overviewOpen === 'function') overviewOpen(); talkPaintFrame(); talkPaintBox(); talkPaint(); crewWork(name); talkAddressPush();
 }
 // On a phone the tree and the conversation take turns.
 // The list a phone starts on is the first place in the history: the first conversation opened from it is a new
