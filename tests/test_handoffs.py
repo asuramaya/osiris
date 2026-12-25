@@ -1,0 +1,108 @@
+"""A seat's handoff waits for the seat; a project's handoff may be taken on by anyone there."""
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from src import mcp_server as srv
+from src.actions.core import Actions
+from src.orchestrator.agents import AgentIdentity
+from src.orchestrator.compositions import seed_default_compositions
+from src.orchestrator.recall import recall
+
+NOW = datetime(2026, 1, 5, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _pool(actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(srv, "_pool", actions.pool)
+    monkeypatch.setattr(srv, "_agents", {})
+
+
+def _as(agent: str, project: str | None = "widget", client: str = "crush") -> Any:
+    live = SimpleNamespace(client_params=SimpleNamespace(clientInfo=SimpleNamespace(name=client)))
+    request = SimpleNamespace(headers={"mcp-session-id": agent})
+    ctx = SimpleNamespace(session=live,
+                          request_context=SimpleNamespace(request=request, session=live))
+    srv._agents[f"sid:{agent}"] = AgentIdentity(
+        agent_id=agent, session=agent, project=project, model=None, cwd=None)
+    return ctx
+
+
+async def _leave(agent: str, *, thread: bool = False) -> str:
+    item = {"summary": f"{agent} stops here, the readme is left", "is_handoff": True,
+            "repo": "widget"}
+    if thread:
+        out = await srv.settle(threads_open=[{**item, "kind": "task"}], ctx=_as(agent))
+        return str(out["accepted"]["threads_opened"][0]["id"])
+    out = await srv.settle(decisions=[item], ctx=_as(agent))
+    return str(out["accepted"]["decisions"][0]["id"])
+
+
+@pytest.mark.parametrize("thread", [False, True])
+async def test_another_program_takes_on_a_project_handoff_and_orient_says_so(
+    actions: Actions, thread: bool,
+) -> None:
+    await seed_default_compositions(actions.pool)
+    ref = await _leave("agent:aa000001", thread=thread)
+    out = await srv.ack_handoff(ref, ctx=_as("agent:bb000001", client="claude-code"))
+    assert out["acknowledged"] is True
+    seen = await srv.orient(ctx=_as("agent:cc000001"))
+    if thread:  # its status is closed now, so it left the open list; it must not just vanish
+        row = next(r for r in seen["handoffs_picked_up"] if r["id"] == ref)
+    else:
+        row = next(r for r in seen["recent_decisions"] if r["id"][:8] == ref)["picked_up"]
+        assert "handoffs_picked_up" not in seen  # said once
+    assert row["by"] == "agent:bb000001 (claude-code)" and row["at"]
+    again = await srv.ack_handoff(ref, ctx=_as("agent:cc000001"))
+    assert "already acknowledged" in again["error"]
+
+
+async def test_reading_or_finishing_the_work_never_acknowledges_it(actions: Actions) -> None:
+    ref = await _leave("agent:aa000001")
+    ctx = _as("agent:bb000001")
+    await srv.orient(ctx=ctx)
+    await srv.recall(ref, ctx=ctx)
+    await srv.settle(ctx=ctx)
+    assert (await recall(actions.pool, ref))["is_handoff"] == "true"
+
+
+@pytest.mark.parametrize("still_held", [True, False])
+async def test_a_seats_handoff_stays_the_seats_even_after_it_was_vacated(
+    actions: Actions, still_held: bool,
+) -> None:
+    ref = await _leave("agent:aa000001-ii")
+    seat = await actions.create_or_find_object("Seat", "seat:x", "test")
+    first = await actions.create_or_find_object("Agent", "agent:aa000001", "test")
+    heir = await actions.create_or_find_object("Agent", "agent:aa000001-ii", "test")
+    await actions.assert_property(heir, "succeeded_from", "agent:aa000001", "test", NOW, 0.9,
+                                  evidence_class="direct_observation")
+    # the seat was held by an ANCESTOR of the author, under another id
+    await actions.create_link(first, seat, "holds", "test", NOW, 0.9,
+                              evidence_class="self_declared")
+    if not still_held:
+        await actions.invalidate_link(first, seat, "holds", "test", datetime.now(UTC))
+    out = await srv.ack_handoff(ref, ctx=_as("agent:bb000001"))
+    assert "belongs to a seat" in out["error"]
+    assert (await recall(actions.pool, ref))["is_handoff"] == "true"
+
+
+async def test_who_is_not_in_the_project_may_not_take_it_on(actions: Actions) -> None:
+    ref = await _leave("agent:aa000001")
+    await actions.create_or_find_object("SoftwareProject", "repo:other", "test")
+    assert "another project" in (
+        await srv.ack_handoff(ref, ctx=_as("agent:bb000001", "other")))["error"]
+    assert "mount in its project" in (
+        await srv.ack_handoff(ref, ctx=_as("agent:bb000002", None)))["error"]
+    assert "error" in await srv.ack_handoff(ref, ctx=None)
+
+
+async def test_a_decision_that_only_mentions_the_word_is_nobody_elses_to_retire(
+    actions: Actions,
+) -> None:
+    made = await srv.record_decision("The handoff format is plain text", repo="widget",
+                                     ctx=_as("agent:aa000001"))
+    out = await srv.ack_handoff(made["id"], ctx=_as("agent:bb000001"))
+    assert "never marked" in out["error"]

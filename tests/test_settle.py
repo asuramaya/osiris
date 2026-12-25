@@ -1679,6 +1679,11 @@ async def test_ack_handoff_retires_a_same_lineage_handoff(actions: Actions) -> N
 
 
 async def test_ack_handoff_refuses_a_different_lineage(actions: Actions) -> None:
+    """A seat's handoff is its own lineage's. (One that belongs to no seat: test_handoffs.)"""
+    seat = await actions.create_or_find_object("Seat", "seat:ackalpha", "test")
+    holder = await actions.create_or_find_object("Agent", "agent:ackalpha", "test")
+    await actions.create_link(holder, seat, "holds", "test", datetime.now(UTC), 0.9,
+                              evidence_class="self_declared")
     a = await _settle_as(
         actions.pool, "agent:ackalpha",
         decisions=[{"summary": "alpha's own state of the board", "kind": "choice",

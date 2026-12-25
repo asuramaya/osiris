@@ -1,0 +1,99 @@
+"""Whose a handoff is, and who took it on.
+
+A handoff left from a seat belongs to that seat: only the seat's own lineage may acknowledge it.
+One left by an agent that never held a seat belongs to its project: the next agent there may be a
+different program altogether, so any agent mounted in the project may take it on, by an explicit
+act. Who did, with which program and when, stays on the handoff, so the next reader sees it was
+picked up instead of a handoff that silently went away."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime
+from typing import Any
+
+import asyncpg
+
+from src.actions.core import Actions
+from src.orchestrator.writer import current_writer
+
+PICKED_UP = "handoff_picked_up"
+
+# every generation of one agent, both ways along succeeded_from; UNION ends a corrupt cycle
+_LINEAGE_HELD_A_SEAT_SQL = """
+WITH RECURSIVE step AS (
+    SELECT o.canonical AS heir, a.value #>> '{}' AS ancestor
+    FROM current_assertions a JOIN objects o ON o.id = a.object_id AND o.type = 'Agent'
+    WHERE a.name = 'succeeded_from'
+), line(agent) AS (
+    SELECT $1::text
+    UNION
+    SELECT CASE WHEN s.heir = l.agent THEN s.ancestor ELSE s.heir END
+    FROM line l JOIN step s ON l.agent IN (s.heir, s.ancestor)
+)
+SELECT EXISTS (
+    SELECT 1 FROM links k JOIN objects h ON h.id = k.from_id
+    WHERE k.type = 'holds' AND h.canonical IN (SELECT agent FROM line))
+"""
+
+
+async def may_pick_up(
+    pool: asyncpg.Pool, handoff: uuid.UUID, *, author: str, project: str | None,
+) -> str | None:
+    """Why an agent outside the author's lineage may NOT acknowledge this handoff, or None when
+    it may. A seat held at any time counts: a vacated seat's handoff still waits for its heir.
+    Only a handoff marked as one qualifies, never a decision that merely mentions the word."""
+    from src.orchestrator.capture import _resolve_repo
+
+    marked = await pool.fetchval(
+        "SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=$1 "
+        "AND a.name='is_handoff' ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC "
+        "LIMIT 1", handoff)
+    if marked != "true":
+        return "it was never marked as a handoff"
+    if await pool.fetchval(_LINEAGE_HELD_A_SEAT_SQL, author):
+        return "it belongs to a seat, and only that seat's own lineage may take it on"
+    here = await _resolve_repo(pool, project) if project else None
+    if here is None:
+        return "mount in its project first"
+    if not await pool.fetchval(
+            "SELECT 1 FROM links WHERE from_id=$1 AND to_id=$2 AND type='in_repo' "
+            "AND (valid_until IS NULL OR valid_until > now()) LIMIT 1", handoff, here):
+        return "it belongs to another project than the one you are mounted in"
+    return None
+
+
+async def record_pick_up(
+    actions: Actions, handoff: uuid.UUID, *, actor: str, when: datetime,
+) -> None:
+    """Keep who took a handoff on, beside the retired marker."""
+    who = current_writer.get()
+    harness = who.harness if who is not None and who.agent_id == actor else None
+    await actions.assert_property(
+        handoff, PICKED_UP, {"agent": actor, "harness": harness}, actor, when, 0.9,
+        evidence_class="self_declared")
+
+
+async def picked_up_in(
+    pool: asyncpg.Pool, project: uuid.UUID, *, limit: int = 20,
+) -> dict[str, dict[str, Any]]:
+    """The project's handoffs that somebody took on, newest first, by short id."""
+    rows = await pool.fetch(
+        "SELECT * FROM (SELECT DISTINCT ON (o.id) o.id, a.value AS took, a.observed_at, "
+        " (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id "
+        "  AND s.name='summary' ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC "
+        "  LIMIT 1) AS summary "
+        " FROM links l JOIN objects o ON o.id=l.from_id AND o.status='active' "
+        " JOIN current_assertions a ON a.object_id=o.id AND a.name=$2 "
+        " WHERE l.to_id=$1 AND l.type='in_repo' "
+        " AND (l.valid_until IS NULL OR l.valid_until > now()) "
+        " ORDER BY o.id, a.confidence DESC, a.observed_at DESC, a.id DESC) t "
+        "ORDER BY observed_at DESC LIMIT $3", project, PICKED_UP, limit)
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        took = json.loads(r["took"]) if isinstance(r["took"], str) else dict(r["took"])
+        by = took["agent"] + (f" ({took['harness']})" if took.get("harness") else "")
+        out[str(r["id"])[:8]] = {"id": str(r["id"])[:8], "summary": (r["summary"] or "")[:160],
+                                 "by": by, "at": r["observed_at"].isoformat()}
+    return out

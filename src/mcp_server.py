@@ -58,6 +58,7 @@ from src.orchestrator import (
     capture,
     census,
     digest,
+    handoffs,
     handshake,
     launch_tickets,
     mailbox,
@@ -4631,6 +4632,14 @@ async def _project_briefing(
     # today. Every decision item now also carries `id` (compositions.py's _table gained
     # the "id" property for this) so a capped summary is addressable: verbose=True or
     # search(query=...) recovers the rest.
+    # an acknowledged handoff says who took it on, instead of looking like any other decision
+    # (or, a thread, vanishing with its closed status)
+    picked = await handoffs.picked_up_in(pool, proj)
+    for r in recent_decisions:
+        if (took := picked.pop(str(r.get("id"))[:8], None)) is not None:
+            r["picked_up"] = {k: took[k] for k in ("by", "at")}
+    if picked:
+        out["handoffs_picked_up"] = list(picked.values())[:5]
     if not verbose:
         _cap_text(out["open_threads"], "summary", exempt_when_true="is_handoff")
         _cap_text(out["recent_decisions"], "summary", exempt_when_true="is_handoff")
@@ -11715,9 +11724,10 @@ async def ack_handoff(
     id orient()'s succession_note or recall() gave you, resolved strictly (never a
     free-text guess). Tries Thread then Decision.
 
-    Refuses rather than guesses: an unresolvable ref, an already-acknowledged or
-    not-a-handoff record, or a caller outside the author's own lineage (a mistaken ack
-    from elsewhere would permanently retire someone else's live handoff). This acts on
+    Who may: a seat's handoff, only that seat's lineage; a project's (its author held no
+    seat), any agent mounted there. orient() then shows who picked it up. Refuses an
+    unresolvable ref, an already-acknowledged or not-a-handoff record, or any other
+    caller. This acts on
     the object, not the reader, so the first ack wins; it is final, not a lease. Never
     deleted: recall()/search() still see it. Resolves a Thread's own `status` too;
     always False for a Decision."""
@@ -11763,11 +11773,16 @@ async def ack_handoff(
         return {"error": f"{str(oid)[:8]}: cannot confirm lineage, the succession walk "
                          "did not reach a true origin within the hop bound, so this is "
                          "refused rather than trusted"}
+    ident = await _ident_for(ctx)
     if author_root != actor_root:
-        return {"error": f"{str(oid)[:8]} is not your lineage's handoff to ack"}
+        why_not = await handoffs.may_pick_up(
+            pool, oid, author=row["author"], project=ident.project if ident else None)
+        if why_not:
+            return {"error": f"{str(oid)[:8]} is not your lineage's handoff to ack: {why_not}"}
     now = datetime.now(UTC)
     await Actions(pool).assert_property(
         oid, "is_handoff", "false", actor, now, 0.9, evidence_class="self_declared")
+    await handoffs.record_pick_up(Actions(pool), oid, actor=actor, when=now)
     resolved = False
     if matched_thread:
         resolved = await capture.resolve_thread(
