@@ -6,6 +6,8 @@ other, so a stop can leave some of them written; a repeat of the same words is n
 which is what makes 'run it again' the right advice."""
 from __future__ import annotations
 
+import errno
+
 import asyncpg
 
 READS = frozenset({"orient", "search", "recall", "graph_search", "get_status", "get_mail",
@@ -21,9 +23,13 @@ REPEATABLE = frozenset({"record_decision", "open_thread", "settle"})
 READING = ("The database is not answering right now (it stopped or is starting again). Nothing "
            "was changed. Try again in a moment.")
 
+# What decides is the KIND of the failure, never the text of an error that can hold the person's own
+# words: a record about "connection refused" that fails otherwise is not a stopped database.
+_STOPPED = (asyncpg.PostgresConnectionError, asyncpg.AdminShutdownError,
+            asyncpg.CrashShutdownError, asyncpg.CannotConnectNowError)
+# the driver's own fixed sentences, for its one class that has no code
 _CLOSED = ("connection was closed", "connection is closed", "connection has been closed",
-           "connection was lost", "terminating connection", "the database system is",
-           "connection refused", "connection reset")
+           "connection was lost")
 
 
 def _chain(exc: BaseException) -> list[BaseException]:
@@ -50,18 +56,15 @@ def _out_of_asyncpg(exc: BaseException) -> bool:
 
 def database_stopped(exc: BaseException) -> bool:
     for e in _chain(exc):
-        if isinstance(e, asyncpg.PostgresConnectionError):
+        if isinstance(e, _STOPPED):
             return True
-        if isinstance(e, ConnectionError) and _out_of_asyncpg(e):
+        # its error about a value it was given is an InterfaceError too, and quotes the value
+        if (isinstance(e, asyncpg.InterfaceError) and not isinstance(e, ValueError)
+                and any(w in str(e).lower() for w in _CLOSED)):
             return True
-        if isinstance(e, asyncpg.InterfaceError) and any(
-                w in str(e).lower() for w in _CLOSED):
-            return True
-        if isinstance(e, asyncpg.PostgresError) and any(w in str(e).lower() for w in _CLOSED):
-            return True
-        if isinstance(e, OSError) and _out_of_asyncpg(e) and any(
-                w in str(e).lower() for w in _CLOSED):
-            return True
+        if isinstance(e, OSError) and e.errno != errno.ENOSPC and _out_of_asyncpg(e) and (
+                isinstance(e, ConnectionError) or "connect call failed" in str(e).lower()):
+            return True      # several addresses refused at once come as one plain OSError
     return False
 
 
@@ -71,7 +74,8 @@ FULL = ("The disk is full, so nothing could be saved or read. Nothing that was a
 
 
 def disk_full(exc: BaseException) -> bool:
-    return any(isinstance(e, asyncpg.DiskFullError) or "no space left on device" in str(e).lower()
+    return any(isinstance(e, asyncpg.DiskFullError)
+               or (isinstance(e, OSError) and e.errno == errno.ENOSPC)
                for e in _chain(exc))
 
 

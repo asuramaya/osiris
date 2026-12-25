@@ -44,6 +44,9 @@ OUTBOX_RETENTION_DAYS = 30
 # a reason for retention to quietly erase the backlog it should be flagged for instead).
 _OUTBOX_ELIGIBLE = ("(published_at IS NOT NULL OR claimed_at IS NOT NULL) "
                     "AND created_at < $1")
+# A small install has no worker, so nothing ever claims or publishes an outbox row: there the rows
+# have no consumer and age alone decides (small_retention.py; never used when a worker is there).
+_OUTBOX_AGE_ONLY = "created_at < $1"
 # audit_log has no publish/consume state: pure age-based retention.
 _AUDIT_ELIGIBLE = "created_at < $1"
 
@@ -114,6 +117,28 @@ async def outbox_retention(
     if execute:
         return await _apply(pool, "outbox", _OUTBOX_ELIGIBLE, days, batch_size, max_seconds)
     return await _dry_run(pool, "outbox", _OUTBOX_ELIGIBLE, days)
+
+
+async def outbox_retention_by_age(
+    pool: asyncpg.Pool, *, days: int = OUTBOX_RETENTION_DAYS, batch_size: int = 5000,
+    max_seconds: float | None = None,
+) -> dict[str, Any]:
+    """Outbox rows older than `days`, whatever their state. ONLY for an install with no worker
+    (no queue address): nobody there ever claims or publishes a row, so waiting for that would
+    keep every row for ever. A full install uses outbox_retention, which leaves an unclaimed row
+    alone however old it is."""
+    return await _apply(pool, "outbox", _OUTBOX_AGE_ONLY, days, batch_size, max_seconds)
+
+
+def receipt_line(table: str, deleted: int, cutoff: str, days: int = 90,
+                 finished: bool = True) -> str:
+    """One desk line per table, as a plain count of what was removed. A zero still gets a line:
+    a daily receipt that says nothing was due is the confirmation the job ran."""
+    if deleted == 0:
+        return f"{table}: nothing older than {days} days to remove (cutoff {cutoff})"
+    noun = "row" if deleted == 1 else "rows"
+    more = "" if finished else "; more remain, the next run continues"
+    return f"{table}: removed {deleted} {noun} older than {days} days (cutoff {cutoff}){more}"
 
 
 async def audit_log_retention(

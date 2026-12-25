@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 from types import SimpleNamespace
 from typing import Any
 
@@ -44,6 +45,18 @@ def test_a_refused_connection_counts_only_when_the_database_refused_it() -> None
     for other in (ConnectionRefusedError(111, "Connection refused"),        # the queue, say
                   RuntimeError("Connection closed by server.")):
         assert down_words.plain("launch", other) is None
+
+
+def test_the_persons_own_words_in_an_error_never_make_it_a_stopped_database() -> None:
+    quoted = "connection was closed; connection refused; no space left on device"
+    unique = asyncpg.UniqueViolationError(f"duplicate key: ({quoted})")
+    value = type("DataError", (asyncpg.InterfaceError, ValueError), {})(f"invalid input: {quoted}")
+    for exc in (unique, value, asyncpg.InvalidTextRepresentationError(quoted),
+                RuntimeError(quoted), ValueError(quoted)):
+        assert down_words.plain("record_decision", exc) is None, type(exc).__name__
+    for stopped in (asyncpg.AdminShutdownError("x"), asyncpg.CrashShutdownError("x")):
+        assert "stopped" in (down_words.plain("record_decision", stopped) or "")
+    assert "disk is full" in (down_words.plain("settle", OSError(errno.ENOSPC, "x")) or "")
 
 
 async def test_a_database_that_is_down_at_the_first_call_does_not_end_the_daily_pruning(
@@ -136,3 +149,53 @@ def test_the_backup_status_line_and_the_first_day_page_carry_the_warning(
     assert said[0] == "The disk is nearly full."
     js = (Path(__file__).resolve().parent.parent / "src/ui/static/firstday.js").read_text()
     assert "FIRSTDAY.data.disk" in js and "role=\"alert\"" in js
+
+
+def test_the_warning_measures_the_folder_docker_reports_and_says_which_disk(
+        tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+    from collections import namedtuple
+
+    from src.orchestrator import disk_warning as dw
+
+    usage = namedtuple("usage", "total used free")
+    seen: list[str] = []
+
+    def fake_usage(path: str) -> Any:
+        seen.append(str(path))
+        return usage(100 * dw.GB, 99 * dw.GB, dw.GB // 2) if str(path) == str(tmp_path) \
+            else usage(1000 * dw.GB, 10 * dw.GB, 990 * dw.GB)         # the root has room
+
+    def fake_run(cmd: Any, **kw: Any) -> Any:
+        assert kw.get("timeout") == dw.ASK_LIMIT_SECS and cmd[:2] == ["docker", "info"]
+        return subprocess.CompletedProcess(cmd, 0, stdout=f"{tmp_path}\n", stderr="")
+
+    monkeypatch.setattr(dw, "_asked", (-1e12, None))
+    monkeypatch.setattr(dw.subprocess, "run", fake_run)
+    monkeypatch.setattr(dw.shutil, "disk_usage", fake_usage)
+    said = dw.current()
+    assert said is not None and "holds Docker's data" in said and str(tmp_path) in said
+    # asked once an hour, not every time
+    monkeypatch.setattr(dw.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError))
+    assert dw.current() == said
+
+
+def test_without_an_answer_from_docker_the_root_is_measured_and_named_as_such(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    from src.orchestrator import disk_warning as dw
+
+    def hang(cmd: Any, **kw: Any) -> Any:
+        raise subprocess.TimeoutExpired(cmd, kw["timeout"])
+
+    monkeypatch.setattr(dw, "_asked", (-1e12, None))
+    monkeypatch.setattr(dw.subprocess, "run", hang)
+    monkeypatch.setattr("src.orchestrator.disk_brake.disk_usage",
+                        lambda: (dw.GB // 4, 500 * dw.GB))
+    said = dw.current()
+    assert said is not None and "this computer runs from" in said
+    assert dw.docker_root() is None                         # and the failure is remembered
+    monkeypatch.setattr("src.orchestrator.disk_brake.disk_usage",
+                        lambda: (400 * dw.GB, 500 * dw.GB))
+    assert dw.current() is None

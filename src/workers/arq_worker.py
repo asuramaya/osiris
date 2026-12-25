@@ -1302,15 +1302,10 @@ _RETENTION_TICK_SECS = 120.0
 def _retention_receipt_line(
     table: str, deleted: int, cutoff: str, days: int = 90, finished: bool = True,
 ) -> str:
-    """One desk line per table, as a plain count of what was removed. It used to read
-    "audit_log: -14710 rows older than 90d", a leading minus that looks like a negative
-    count. A zero still gets a line, since a daily receipt that says nothing was due is
-    the confirmation the job ran."""
-    if deleted == 0:
-        return f"{table}: nothing older than {days} days to remove (cutoff {cutoff})"
-    noun = "row" if deleted == 1 else "rows"
-    more = "" if finished else "; more remain, the next run continues"
-    return f"{table}: removed {deleted} {noun} older than {days} days (cutoff {cutoff}){more}"
+    """One desk line per table (the one small installs use too: orchestrator/retention.py)."""
+    from src.orchestrator.retention import receipt_line
+
+    return receipt_line(table, deleted, cutoff, days, finished)
 
 
 def _exclusive_daily(fn: Any) -> Any:

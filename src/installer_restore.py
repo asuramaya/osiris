@@ -58,11 +58,29 @@ UNION ALL SELECT 'partitions of ' || partrelid::regclass, md5(pg_get_partkeydef(
   FROM pg_partitioned_table WHERE partexprs IS NOT NULL
 UNION ALL SELECT 'policy ' || polname || ' on ' || polrelid::regclass, md5(concat_ws('|',
        pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid))) FROM pg_policy
+UNION ALL SELECT 'domain ' || t.oid::regtype, md5(concat_ws('|', t.typbasetype::regtype,
+       t.typtypmod, t.typnotnull, t.typdefault, pg_get_expr(t.typdefaultbin, 0)))
+  FROM pg_type t WHERE t.typtype = 'd' AND t.oid >= 16384
+UNION ALL SELECT 'columns of ' || c.oid::regclass, md5(string_agg(quote_ident(a.attname) || ' ' ||
+       format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attname))
+  FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE c.oid >= 16384 AND c.relkind IN ('r', 'p') GROUP BY c.oid
+UNION ALL SELECT 'cast ' || castsource::regtype || ' as ' || casttarget::regtype,
+       concat_ws('|', castfunc::regprocedure, castcontext, castmethod)
+  FROM pg_cast WHERE oid >= 16384
+UNION ALL SELECT 'operator ' || oid::regoperator, concat_ws('|', oprcode::regprocedure,
+       oprrest::regprocedure, oprjoin::regprocedure) FROM pg_operator WHERE oid >= 16384
+UNION ALL SELECT 'publication ' || pubname, '' FROM pg_publication
+UNION ALL SELECT 'foreign data wrapper ' || fdwname, '' FROM pg_foreign_data_wrapper
+UNION ALL SELECT 'foreign server ' || srvname, '' FROM pg_foreign_server
+UNION ALL SELECT 'user mapping for ' || coalesce(usename, 'public') || ' on ' || srvname, ''
+  FROM pg_user_mappings
 ORDER BY 1"""
 Say = Callable[[str], None]
 OWN_ONLY = ("Only put back copies you made yourself: a copy is restored with full rights over the "
-            "database, so a file made by somebody else can run its own code. For records from "
-            "other people there is `./osiris import-records FILE`.")
+            "database, so a file made by somebody else can run its own code. Setup looks for such "
+            "code and stops when it sees some, but a file made to deceive can get past that. For "
+            "records from other people there is `./osiris import-records FILE`.")
 
 
 class Stopped(Exception):  # noqa: N818  (a reason to stop, said to the person as it is)
@@ -176,9 +194,14 @@ def check_file(env: I.Env, copy: Path, say: Say) -> dict[str, object]:
     else:
         say("  this copy has no size and checksum beside it (it is an older one, or was moved "
             "without its .json file); it is checked by restoring it")
-    rc, out, _err = env.pg(env.project, ["pg_restore", "--list"], copy)
+    rc, out, err = env.pg(env.project, ["pg_restore", "--list"], copy)
+    if rc != 0 and "unsupported version" in err:
+        raise Stopped(f"{copy} was made by a newer pg_dump than the pg_restore here can read. "
+                      "Put it back with the PostgreSQL version it comes from.")
     if rc != 0 or " TABLE DATA public objects " not in out:
         raise Stopped(f"{copy} is not a copy of an Osiris database that can be read.")
+    if feeds := re.findall(r"^\d+; \d+ \d+ SUBSCRIPTION - (.+)$", out, re.M):
+        say(f"  left out, never put back: {len(feeds)} subscription(s) to another database")
     return note
 
 
@@ -215,6 +238,7 @@ def _stop_servers(env: I.Env, rec: dict[str, object], say: Say) -> None:
 def _load(env: I.Env, copy: Path, new: str, *sections: str) -> None:
     rc, _out, err = env.pg(env.project, [
         "pg_restore", "-U", "osiris", "-d", new, "--no-owner", "--exit-on-error",
+        "--no-subscriptions",    # one pulls rows from elsewhere, and its database cannot be dropped
         *(f"--section={s}" for s in sections)], copy)
     if rc != 0:
         why = (err.strip().splitlines() or ["no reason given"])[0]
@@ -292,7 +316,8 @@ def _only_ours(env: I.Env, new: str, ours: dict[str, str], accept: bool,
     while rows are loaded or long after. What is known from now on, with anything accepted."""
     theirs = _code(env, new)
     extra = [name if name not in ours else f"{name} (changed)"
-             for name, what in theirs.items() if ours.get(name) != what]
+             for name, what in theirs.items() if ours.get(name) != what
+             and (name in ours or not name.startswith("columns of "))]  # a table more runs nothing
     if not extra:
         return ours
     shown = ", ".join("".join(c if c.isprintable() else "?" for c in x)[:80] for x in extra[:8])

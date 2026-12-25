@@ -1609,3 +1609,23 @@ def test_without_a_terminal_a_question_ends_it_in_a_sentence(
     assert asked and code == 1
     assert text.endswith("Nothing was changed. Add --yes to go on without a terminal.")
     assert (len(fake.cmds), len(fake.spawned), list(fake.killed)) == before
+
+
+def test_the_setup_lock_is_one_whatever_the_temporary_folder_is(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = Fake(tmp_path)
+    held = None
+    for i, name in enumerate(("TMPDIR", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME")):
+        folder = tmp_path / f"t{i}"
+        folder.mkdir()
+        monkeypatch.setenv(name, str(folder))
+        monkeypatch.setattr("tempfile.tempdir", None)       # read the environment again
+        got = installer._take_run_lock(fake.env)
+        assert (got is not None) is (held is None)
+        held = held if got is None else got
+    # and one for a home that is spelled another way
+    (tmp_path / "u").symlink_to(fake.env.home)
+    fake.env.home = tmp_path / "u"
+    assert installer._take_run_lock(fake.env) is None
+    assert held is not None
+    os.close(held)

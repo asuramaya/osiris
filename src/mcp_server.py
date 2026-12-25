@@ -293,6 +293,8 @@ class BoundedMCP(FastMCP):
                 words = plain(name, exc)
                 if words is None:
                     raise
+                logging.getLogger("osiris.mcp").warning(
+                    "%s: told in plain words, the error itself was:", name, exc_info=exc)
                 raise ToolError(words) from exc
             if self.profile == "core" and refused is None and name in (
                     "record_decision", "settle"):

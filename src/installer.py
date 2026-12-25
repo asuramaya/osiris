@@ -344,6 +344,20 @@ def _tool_files(env: Env, tool: str) -> set[str]:
     }.get(tool, set())
 
 
+def _ours_spelled(value: object, allowed: set[str]) -> str | None:
+    """The one of `allowed` that `value` names, or None. The folders may be spelled another way
+    (a home reached through a link); the last part is compared as it is and never followed, so a
+    link that lies there does not stand for the file it points to."""
+    def place(text: str) -> tuple[str, str]:
+        return os.path.realpath(os.path.dirname(text)), os.path.basename(text)
+
+    if not isinstance(value, str) or not os.path.isabs(value) or "\0" in value:
+        return None
+    if value in allowed:
+        return value
+    return next((a for a in sorted(allowed) if place(a) == place(value)), None)
+
+
 def _is_port(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 < value < 65536
 
@@ -388,14 +402,14 @@ def check_record(env: Env, raw: dict[str, object]) -> dict[str, object]:
         good: dict[str, object] = {}
         if isinstance(edited, dict):
             for tool, meta in edited.items():
-                kept = str(env.state_dir / "originals" / f"{tool}.orig")
-                if (tool in TOOLS and isinstance(meta, dict)
-                        and isinstance(meta.get("path"), str)
-                        and meta["path"] in _tool_files(env, tool)
-                        and meta.get("orig") in (None, kept)
+                meta = dict(meta) if isinstance(meta, dict) else {}
+                path = _ours_spelled(meta.get("path"), _tool_files(env, tool))
+                orig = meta.get("orig")
+                kept = _ours_spelled(orig, {str(env.state_dir / "originals" / f"{tool}.orig")})
+                if (tool in TOOLS and path and (orig is None or kept)
                         and isinstance(meta.get("existed"), bool)
                         and isinstance(meta.get("after"), (str, type(None)))):
-                    good[tool] = meta
+                    good[tool] = {**meta, "path": path, **({"orig": kept} if kept else {})}
                 else:
                     refused.append(f"edited {tool}: not a file setup edits for that program")
         else:
@@ -420,14 +434,16 @@ def check_record(env: Env, raw: dict[str, object]) -> dict[str, object]:
             boot = dict(boot)
             boot["files"] = _only(boot.get("files"), {str(d / n) for d in dirs for n in names},
                                   "autostart file", refused)
-            boot["units"] = _only(boot.get("units"), names, "service name", refused)
+            units = boot.get("units")
+            boot["units"] = _only(units, names, "service name", refused, paths=False)
             rec["autostart"] = boot
     if refused:
         rec["_refused"] = refused
     return rec
 
 
-def _only(values: object, allowed: set[str], what: str, refused: list[str]) -> list[str]:
+def _only(values: object, allowed: set[str], what: str, refused: list[str], *,
+          paths: bool = True) -> list[str]:
     """The entries of a list that are in `allowed`; each other one is named in `refused`."""
     out: list[str] = []
     if not isinstance(values, list):
@@ -435,8 +451,10 @@ def _only(values: object, allowed: set[str], what: str, refused: list[str]) -> l
             refused.append(f"{what}s: not a list")
         return out
     for v in values:
-        if isinstance(v, str) and v in allowed:
-            out.append(v)
+        ours = _ours_spelled(v, allowed) if paths else (
+            v if isinstance(v, str) and v in allowed else None)
+        if ours:
+            out.append(ours)
         else:
             refused.append(f"{what} {str(v)[:200]!r}: not one setup made; left alone")
     return out
@@ -1458,20 +1476,19 @@ def _say(line: str) -> None:
 
 
 def _take_run_lock(env: Env) -> int | None:
-    """One setup at a time per computer. Two of them write the same record and the same files and
-    one crashes half way (seen: two terminals at once, a traceback in the middle of the record).
-    The lock is the operating system's, so it goes when the process does, Ctrl+C included.
+    """One setup at a time per person and computer. Two of them write the same record and the same
+    files and one crashes half way (seen: two terminals at once, a traceback in the middle of the
+    record). The lock is the operating system's, so it goes when the process does, Ctrl+C included.
     Returns the open file, or None when another setup holds it."""
     import fcntl
-    import hashlib
-    import tempfile
 
-    # a file of its own in the temporary folder, not in setup's state folder: a run that stops at
-    # its checks must leave that folder uncreated
-    which = hashlib.sha1(str(env.home).encode()).hexdigest()[:10]
-    name = f"osiris-setup-{os.getuid()}-{which}.lock"
-    try:        # never through a link somebody else left under that name in a shared folder
-        fd = os.open(Path(tempfile.gettempdir()) / name,
+    # one fixed place, whatever TMPDIR or XDG_RUNTIME_DIR say: they differ between a terminal, a
+    # service and cron, and two places are two locks. Not in setup's state folder: a run that
+    # stops at its checks must leave that folder uncreated
+    folder = env.home / ".cache"
+    try:
+        folder.mkdir(mode=0o700, exist_ok=True)
+        fd = os.open(folder / "osiris-setup.lock",
                      os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     except OSError:
         return os.open(os.devnull, os.O_RDONLY)   # no lock can be had: setup itself still works

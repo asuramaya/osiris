@@ -19,10 +19,19 @@ var NET = { retry: [300, 1000, 3000], total: 10000, oldAfter: 60000, good: {}, s
 // the difference, when it is more than two minutes, is kept and every "x minutes ago" is worked out
 // on the server's time: netNow() is the time on the server's clock, Date.now() stays for timers and waits.
 NET.skew = 0;
+// A difference is kept only when two different answers in a row agree on it, and an answer that a cache sent (it has
+// an Age) or whose date is its own, three days old, is never taken for the server's clock: it would turn every "x ago"
+// on the page by days until the next fresh answer.
 function netSkew(res) {
   try {
-    var said = res && res.headers && typeof res.headers.get === 'function' && res.headers.get('date'), at = said ? Date.parse(said) : NaN;
-    if (!isNaN(at)) { var d = at - Date.now(); NET.skew = Math.abs(d) > 120000 ? d : 0; }
+    if (!res || !res.headers || typeof res.headers.get !== 'function' || res.headers.get('age')) return;
+    var said = res.headers.get('date'), at = said ? Date.parse(said) : NaN;
+    if (isNaN(at)) return;
+    var d = at - Date.now();
+    if (Math.abs(d) <= 120000) { NET.skew = 0; NET.skewSeen = null; return; }   // the phone's clock is right
+    var was = NET.skewSeen;
+    if (was && at !== was.at && Math.abs(d - was.d) <= 5000) NET.skew = d;     // two answers agree: it is the clock
+    NET.skewSeen = { at: at, d: d };
   } catch (e) { /* no header: the phone's own clock stands */ }
 }
 function netNow() { return Date.now() + NET.skew; }

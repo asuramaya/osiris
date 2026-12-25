@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import stat
 from collections.abc import Callable
 from pathlib import Path
@@ -250,7 +251,8 @@ async def answer(
         return {"ok": False, "detail": "That question is not waiting any more. If the session "
                                        "is still stopped on it, answer it in a terminal."}
     target = base / "answers" / rid
-    tmp = target.with_suffix(".tmp")
+    # a file of its own: a second window never touches it
+    tmp = base / "answers" / f"{rid}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as fh:
@@ -259,7 +261,10 @@ async def answer(
             os.link(tmp, target)   # the first answer stands: a second window cannot change it
         except FileExistsError:
             tmp.unlink(missing_ok=True)
-            first = target.read_text().strip()
+            try:
+                first = target.read_text().strip()
+            except OSError:   # the session already took it
+                first = decision
             return {"ok": False, "detail": "That was already answered in another window: "
                     + ("allowed" if first == "allow" else "not allowed")
                     + ". Nothing more was passed on."}

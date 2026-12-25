@@ -782,15 +782,19 @@ async function talkOlder() {
 }
 // A send whose answer never came (the console restarted, the link dropped).
 function talkLost(out) { return /^Could not reach the console|answered with error 5/.test(String((out && out.detail) || '')); }
+// How long after a send with no answer the page looks (the wait before each look, ms).
+const TALK_LOOKS = [1500, 3000, 5000];
 // Did these words arrive? true: they are in the conversation; false: the conversation was read and they are not;
 // null: it could not be read (the console may still be starting). Tried over about ten seconds.
-async function talkArrived(job, text, since) {
-  var waits = [1500, 3000, 5000], looked = null;   // not there at the first look is not lost yet: every look is made
-  for (var i = 0; i < waits.length; i++) {
-    await new Promise(function(done) { setTimeout(done, waits[i]); });
+// `mark` is the id of the newest item there was when the send began: only what stands after it can be this send.
+// (The same words earlier, "yes" and "continue" are the usual ones, are an older message and prove nothing.)
+async function talkArrived(job, text, mark) {
+  var looked = null;   // not there at the first look is not lost yet: every look is made
+  for (var i = 0; i < TALK_LOOKS.length; i++) {
+    await new Promise(function(done) { setTimeout(done, TALK_LOOKS[i]); });
     try {
-      var got = await talkRead(job);
-      looked = got.items.slice(-15).some(function(it) { return (it.kind === 'operator' || it.who === 'you') && String(it.text || '').trim() === text && Date.parse(it.at || '') >= since - 60000; });
+      var got = await talkRead(job), items = got.items, at = mark == null ? -1 : items.findIndex(function(it) { return String(it.id) === String(mark); });
+      looked = (at >= 0 ? items.slice(at + 1) : items).some(function(it) { return (it.kind === 'operator' || it.who === 'you') && String(it.text || '').trim() === text; });
       if (looked) return true;
     } catch (e) { /* not back yet */ }
   }
@@ -808,11 +812,11 @@ async function talkSend() {
     if (turn === TALK.turn) TALK.about = Object.assign({}, TALK.about, { can: ['send'], state: 'idle' });
   }
   TALK.busy = 'Sending…'; if (turn === TALK.turn) talkPaintBox();
-  var sentAt = typeof netNow === 'function' ? netNow() : Date.now();
+  var newest = TALK.items.length ? TALK.items[TALK.items.length - 1].id : null;   // what stood last when this send began
   var out = pics ? await pasteSend(a.id, text) : await homePost('/home/send', { session: a.id, text: text });
   if (!out.ok && !pics && talkLost(out)) {   // the answer was lost, maybe the words were not: look before it can be sent twice
     if (turn === TALK.turn) { TALK.busy = 'Checking whether it arrived…'; talkPaintBox(); }
-    var arrived = await talkArrived(a.id, text, sentAt);
+    var arrived = await talkArrived(a.id, text, newest);
     var busy = (turn === TALK.turn && TALK.about ? TALK.about : a).state === 'working';
     if (arrived === false && busy) arrived = null;   // in the middle of a step an agent takes words in only after it: not seen is not lost
     if (arrived === true) out = { ok: true };
@@ -981,4 +985,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('drop', function(e) { mark(false); if (drops(e)) { e.preventDefault(); if (!TALK.busy) pasteTake(e); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { TALK, talkPasted, talkPicsKnown, talkMineHtml, openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyParts, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { TALK, TALK_LOOKS, talkArrived, talkPasted, talkPicsKnown, talkMineHtml, openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyParts, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };

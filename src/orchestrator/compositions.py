@@ -517,11 +517,13 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
         "  WHERE a.name IN (" + _FTS_FIELDS + ") "
         "    AND to_tsvector('english', a.value #>> '{}') @@ tq.v "
         "  ORDER BY o.id, rank DESC), "
-        # a hand-off already taken on is history, its content was carried on: it stands below
-        # everything else that matches
+        # a hand-off already taken on is history, its content was carried on: it is SHOWN below
+        # everything else that matches. The cut is by rank alone: a rule that lives only in a
+        # retired hand-off must not drop out of the answer, the tier decides the order, never
+        # whether it is there
         "top AS (SELECT cand.*, (tk.object_id IS NOT NULL) AS taken FROM cand "
         "  LEFT JOIN taken tk ON tk.object_id = cand.id "
-        "  ORDER BY taken, cand.rank DESC, cand.id LIMIT $2) "
+        "  ORDER BY cand.rank DESC, cand.id LIMIT $2) "
         "SELECT top.*, ts_headline('english', top.text, tq.v, "
         "         'MaxWords=20, MinWords=8, MaxFragments=1') AS snippet "
         "FROM top, tq ORDER BY top.taken, top.rank DESC, top.id")
@@ -573,7 +575,7 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
     alike: dict[Any, tuple[int, list[str]]] = {}
     if collapse:
         rows, alike = await _collapse_alike(pool, list(rows))
-    rows = list(rows)[:limit]
+    rows = _cut_keeping_one_taken(list(rows), limit)
     if not rows and plain_bag:
         # THE TRIGRAM ROUTE: a misspelled word survives no tsquery,
         # 'compositon' matches nothing lexically forever. word_similarity is strict-AND
@@ -806,9 +808,10 @@ _RELAX_SQL = (
     "   evidence_class, observed_at, (sum(rank) OVER (PARTITION BY oid))::real AS rank "
     "  FROM scored ORDER BY oid, scored.rank DESC), "
     # three things stand below the rest, in this order: a hand-off already taken on (history, its
-    # content was carried on), and, when the question has five or more telling words, a record
-    # that matches ONE of them only if that one is a common word (so a single "done" or "list"
-    # cannot lift a record into the first five)
+    # content was carried on; it still counts for the cut, only its place is last), and, when
+    # the question has five or more telling words, a record that matches ONE of them only if
+    # that one is a common word (so a single "done" or "list" cannot lift a record into the
+    # first five)
     "mk AS (SELECT p.oid, count(DISTINCT p.w) AS k, "
     "   bool_and(df.d / n.total > " + str(_COMMON_SHARE) + ") AS commonly "
     "  FROM pairs p JOIN df ON df.w = p.w, n GROUP BY p.oid), "
@@ -816,7 +819,7 @@ _RELAX_SQL = (
     "top AS (SELECT cand.*, (tk.object_id IS NOT NULL) AS taken, "
     "   (tw.c >= " + str(_TELLING_WORDS) + " AND mk.k = 1 AND mk.commonly) AS lone "
     "  FROM cand JOIN mk ON mk.oid = cand.oid LEFT JOIN taken tk ON tk.object_id = cand.oid, tw "
-    "  ORDER BY taken, lone, cand.rank DESC, cand.oid LIMIT $3) "
+    "  ORDER BY lone, cand.rank DESC, cand.oid LIMIT $3) "
     # the text is read only for the rows that survive, to headline them
     "SELECT top.oid AS id, top.type, top.canonical, top.field, a.value #>> '{}' AS text, "
     "  top.source_id, top.evidence_class, top.observed_at, top.rank, top.taken, "
@@ -839,6 +842,22 @@ _ALIKE_MIN_WORDS = 3
 _ALIKE_WORD = re.compile(r"[a-z]{2,}")
 _ALIKE_NAMED = 5
 _PLAIN = re.compile(r"[^\w\s]")
+
+
+def _cut_keeping_one_taken(rows: list[Any], limit: int) -> list[Any]:
+    """The first `limit` rows. A hand-off taken on stands last, so the plain cut would always drop
+    it, and a rule that lives only in a retired hand-off would go missing from the answer: when the
+    cut holds none, the best one beyond it takes the last place."""
+    cut = rows[:limit]
+    try:
+        if limit < 2 or any(r["taken"] for r in cut):
+            return cut
+        late = next((r for r in rows[limit:] if r["taken"]), None)
+    except (KeyError, TypeError):
+        return cut
+    if late is not None:
+        cut[-1] = late
+    return cut
 
 
 def _same_words(text: str) -> str:

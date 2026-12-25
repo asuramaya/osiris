@@ -186,3 +186,39 @@ def test_volumes_without_a_container_are_deleted_only_when_this_checkout_made_th
     runs.clear()
     assert B.uninstall(env, said.append, delete_data="p", yes=True) == 0
     assert [r for r in runs if r[:2] == ["docker", "compose"]]
+
+
+def test_a_home_reached_through_a_link_is_the_same_home(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OSIRIS_UNIT_DIR", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    env = _env(tmp_path)
+    real, alias = env.home, tmp_path / "u"
+    alias.symlink_to(real)
+    unit = _ours(env, B.unit_dir(env))[0]
+    conf = real / ".claude.json"
+    conf.write_text("{}")
+
+    def via(p: Path) -> str:
+        return str(alias / p.relative_to(real))
+
+    kept = env.state_dir / "originals" / "claude.orig"
+    _put(env, {"project": env.project, "edited": {"claude": {
+        **_edited(env, "claude", conf), "path": via(conf), "orig": via(kept)}},
+        "autostart": {"kind": "systemd", "units": [unit.name], "files": [via(unit)]}})
+    got = I.read_record(env)
+    assert "_refused" not in got                            # and in the spelling of today
+    assert got["edited"]["claude"]["path"] == str(conf)     # type: ignore[index]
+    assert got["edited"]["claude"]["orig"] == str(kept)     # type: ignore[index]
+    assert B.disable_autostart(env, lambda _: None) == 0 and not unit.exists()
+
+
+def test_a_link_with_a_strange_name_does_not_stand_for_a_file_of_ours(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    conf = env.home / ".claude.json"
+    conf.write_text("{}")
+    other = env.home / "other.json"
+    other.symlink_to(conf)
+    _put(env, {"project": env.project, "edited": {"claude": _edited(env, "claude", other)}})
+    got = I.read_record(env)
+    assert got["edited"] == {} and got["_refused"]

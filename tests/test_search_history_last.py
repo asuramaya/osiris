@@ -126,3 +126,17 @@ async def test_one_common_word_does_not_lift_a_record_into_the_first_five(
     # a short question is left as it was: no tiers for one common word
     short = [h["id"] for h in await _answer(actions, "weekly list", limit=15)]
     assert told not in short and len(short) == 10
+
+
+async def test_a_rule_only_in_a_retired_handoff_still_makes_the_cut(actions: Actions) -> None:
+    # sixteen older records match every word; the rule below lives only in a hand-off that a
+    # later one replaced. The tier decides the order, never whether it is shown.
+    for i in range(16):
+        await _d(actions, f"o{i}", f"Never delete the export files after a run, note {i}",
+                 age=20 + i)
+    rule = await _d(actions, "rule", "Never delete the export files after a run", handoff="false")
+    for q in ("never delete export files run", "Never delete the export files after a run",
+              "never delete the export files after a run, and what else do we keep about it"):
+        ids = [h["id"] for h in await _answer(actions, q, limit=15)]
+        assert rule in ids, q
+        assert ids[-1] == rule, q               # shown, and below everything else

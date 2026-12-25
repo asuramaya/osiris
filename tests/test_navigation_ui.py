@@ -1259,8 +1259,8 @@ def test_a_send_whose_answer_is_lost_is_not_sent_twice_and_typed_words_survive_a
                     sent["text"] = json.loads(route.request.post_data)["text"]
                     await route.abort("connectionreset")   # the console went away before it answered
 
-                async def read(route: Any, _req: Any = None, *, sent: dict[str, str] = sent, case: str = case) -> None:
-                    said = [{"id": "9", "kind": "operator", "who": "you", "from": "You", "text": sent["text"], "at": _now_iso()}] if case == "arrived" else []
+                async def read(route: Any, _req: Any = None, *, sent: dict[str, str] = sent, case: str = case, posts: list[Any] = posts) -> None:
+                    said = [{"id": "9", "kind": "operator", "who": "you", "from": "You", "text": sent["text"], "at": _now_iso()}] if case == "arrived" and posts else []
                     await route.fulfill(**{"status": 200, "content_type": "application/json", "body": json.dumps({"items": said, "older": None, "latest": "9", "name": "Ada"})})
 
                 await page.route("**/home/send", send)

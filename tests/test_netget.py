@@ -93,13 +93,27 @@ process.stdout.write(JSON.stringify({said,aborted,fast:took<1500,good,kept,again
 
 
 @needs_node
-def test_a_phone_clock_an_hour_off_is_corrected_from_the_servers_date_header() -> None:
+def test_a_phone_clock_an_hour_off_is_corrected_when_two_answers_agree() -> None:
     out = _js("""(async()=>{
-const hour=3600000, server=new Date(Date.now()-hour).toUTCString();     // the phone is an hour ahead of the server
-global.fetch=async()=>({ok:true,status:200,headers:{get:(k)=>k==='date'?server:null},json:async()=>({a:1})});
-await n.netJson('/clock');
+const hour=3600000, at=(ms)=>new Date(Date.now()-hour+ms).toUTCString();     // the phone is an hour ahead of the server
+const answer=(date,age)=>({ok:true,status:200,headers:{get:(k)=>k==='date'?date:(k==='age'?age:null)},json:async()=>({a:1})});
+global.fetch=async()=>answer(at(0)); await n.netJson('/c1');
+const after1=n.NET.skew;                                                   // one answer is not enough
+global.fetch=async()=>answer(at(3000)); await n.netJson('/c2');
 const off=n.netNow()-Date.now();
-global.fetch=async()=>({ok:true,status:200,headers:{get:(k)=>k==='date'?new Date().toUTCString():null},json:async()=>({a:1})});
-await n.netJson('/clock2');                                              // a clock that is right: no correction
-process.stdout.write(JSON.stringify({off, right:n.NET.skew}));})()""")
-    assert abs(float(str(out["off"])) + 3600000) < 3000 and out["right"] == 0
+global.fetch=async()=>answer(new Date().toUTCString()); await n.netJson('/c3');   // a right clock: no correction
+process.stdout.write(JSON.stringify({after1, off, right:n.NET.skew}));})()""")
+    assert out["after1"] == 0 and abs(float(str(out["off"])) + 3600000) < 6000 and out["right"] == 0
+
+
+@needs_node
+def test_a_cached_answer_never_moves_the_pages_clock() -> None:
+    out = _js("""(async()=>{
+const day=86400000, old=new Date(Date.now()-3*day).toUTCString();
+const answer=(date,age)=>({ok:true,status:200,headers:{get:(k)=>k==='date'?date:(k==='age'?age:null)},json:async()=>({a:1})});
+global.fetch=async()=>answer(old); await n.netJson('/k1'); await n.netJson('/k2');          // a stale copy, twice
+const stale=n.NET.skew;
+const hour=3600000; global.fetch=async()=>answer(new Date(Date.now()-hour).toUTCString(),'7'); await n.netJson('/k3'); await n.netJson('/k4');
+const withAge=n.NET.skew;                                                                  // one that says it came from a cache
+process.stdout.write(JSON.stringify({stale, withAge}));})()""")
+    assert out["stale"] == 0 and out["withAge"] == 0

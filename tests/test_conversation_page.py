@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """The Conversations page: what a session said is readable and safe to show, and the box says what
 sending will do. The page's own code runs in node; a real browser covers the rest by hand."""
 from __future__ import annotations
@@ -105,3 +106,32 @@ def test_earlier_messages_come_by_themselves_and_the_newest_is_a_quiet_arrow() -
     page = (Path(__file__).resolve().parents[1] / "src/ui/static/conversation.js").read_text()
     assert "Newest ↓" not in page and "Show earlier" not in page
     assert 'aria-label="Go to the newest"' in page
+
+
+def _arrived(items_after_send: list[dict[str, Any]], mark: str | None) -> Any:
+    """talkArrived run in node against a fetch that answers with these items."""
+    script = (f"const t=require({json.dumps(str(_STATIC / 'conversation.js'))});"
+              "t.TALK_LOOKS.length=0; t.TALK_LOOKS.push(5,5,5); t.TALK.reads=new AbortController();"
+              f"globalThis.fetch=async()=>({{ok:true,status:200,json:async()=>({{items:{json.dumps(items_after_send)}}})}});"
+              f"t.talkArrived('j1','yes',{json.dumps(mark)}).then(v=>process.stdout.write(JSON.stringify(v)))")
+    assert _NODE is not None
+    done = subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(done.stdout)
+
+
+def test_a_lost_yes_is_not_said_to_have_arrived_because_an_earlier_yes_did() -> None:
+    old_yes = {"id": "5", "kind": "operator", "who": "you", "text": "yes", "at": "2026-12-23T12:00:00Z"}
+    agent = {"id": "6", "kind": "agent", "who": "agent", "text": "Done.", "at": "2026-12-23T12:00:05Z"}
+    new_yes = {"id": "7", "kind": "operator", "who": "you", "text": "yes", "at": "2026-12-23T12:00:10Z"}
+    assert _arrived([old_yes, agent], "6") is False          # only the older yes: this one did not arrive
+    assert _arrived([old_yes, agent, new_yes], "6") is True  # a yes after what stood last: it did
+    assert _arrived([old_yes, agent], None) is True          # nothing stood before: any is this one
+
+
+def test_a_helpers_or_commands_view_has_no_box_so_its_owners_draft_never_shows_there() -> None:
+    for kind in ("helper", "shell"):
+        html = str(_js("t.talkBoxHtml({id:'a',name:'Ada',can:['send']},"
+                       f"{{drafts:{{a:'text for Ada'}},sub:{{kind:'{kind}',id:'h1'}}}})"))
+        assert "<textarea" not in html and "text for Ada" not in html and "talk-send" not in html, kind
+    own = str(_js("t.talkBoxHtml({id:'a',name:'Ada',can:['send']},{drafts:{a:'text for Ada'}})"))
+    assert "text for Ada" in own and "<textarea" in own   # its own view still holds it

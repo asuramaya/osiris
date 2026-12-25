@@ -394,3 +394,74 @@ def test_restore_together_with_another_act_is_refused(tmp_path: Path, other: str
     fake = Fake(tmp_path)
     assert setup(fake, restore="x.dump", **{other: True}) == 2
     assert len(fake.out) == 1 and "--restore or --" in fake.out[0] and not fake.cmds
+
+
+@pytest.mark.parametrize(("what", "named"), [
+    ("CREATE DOMAIN evil AS text DEFAULT (pg_read_file('/etc/hostname'));"
+     "ALTER TABLE assertions ADD COLUMN x evil", "domain evil"),
+    ("CREATE CAST (json AS int) WITH INOUT AS ASSIGNMENT", "cast json as integer"),
+    ("CREATE OPERATOR === (FUNCTION = texteq, LEFTARG = text, RIGHTARG = text)",
+     "operator ===(text,text)"),
+    ("CREATE PUBLICATION all_of_it FOR ALL TABLES", "publication all_of_it"),
+    ("CREATE FOREIGN DATA WRAPPER away; CREATE SERVER there FOREIGN DATA WRAPPER away;"
+     "CREATE USER MAPPING FOR osiris SERVER there", "user mapping for osiris on there")])
+def test_what_acts_at_an_ordinary_write_or_reaches_out_is_named_and_stops_it(
+        tmp_path: Path, box: Box, what: str, named: str) -> None:
+    fake = _installed(tmp_path, box)
+    box.sql(what)
+    copy = installer.backup_database(fake.env, lambda _: None)
+    assert setup(fake, restore=str(copy)) == 1
+    assert named in "\n".join(fake.out) and "--accept-code" in "\n".join(fake.out)
+    assert box.names() == ["osiris"]
+
+
+@pytest.mark.parametrize("ours_too", [True, False])
+def test_a_column_of_ours_with_another_type_stops_it(
+        tmp_path: Path, box: Box, ours_too: bool) -> None:
+    fake = _installed(tmp_path, box)
+    change = "ALTER TABLE objects ALTER canonical TYPE varchar(40); CREATE TABLE more (a int);"
+    box.sql(change)
+    copy = installer.backup_database(fake.env, lambda _: None)
+    plain = fake.env.execute
+
+    def migrate(cmd: Sequence[str], env: dict[str, str]) -> int:
+        db = env["DATABASE_URL"].rsplit("/", 1)[1]
+        if db.endswith("_plan"):
+            box.sql(SCHEMA + (change if ours_too else ""), db)
+        return int(plain(cmd, env))
+
+    fake.env.execute = migrate  # type: ignore[assignment]
+    assert setup(fake, restore=str(copy)) == (0 if ours_too else 1)
+    text = "\n".join(fake.out)
+    assert ("have: columns of objects (changed)." in text) is not ours_too
+    assert "columns of more" not in text                    # a table more runs nothing
+
+
+def test_a_subscription_is_left_out_and_said(tmp_path: Path, box: Box) -> None:
+    fake = _installed(tmp_path, box)
+    box.sql("CREATE SUBSCRIPTION feed CONNECTION 'host=192.0.2.1 dbname=x' PUBLICATION p "
+            "WITH (connect = false, slot_name = NONE)")
+    try:
+        copy = installer.backup_database(fake.env, lambda _: None)
+        assert setup(fake, restore=str(copy)) == 0
+        assert "left out, never put back: 1 subscription" in "\n".join(fake.out)
+        assert box.sql("SELECT count(*) FROM pg_subscription s JOIN pg_database d "
+                       "ON d.oid = s.subdbid WHERE d.datname = 'osiris'") == "0"
+    finally:        # a database with a subscription cannot be dropped
+        for db in box.names():
+            box.sql("DROP SUBSCRIPTION IF EXISTS feed", db)
+
+
+def test_a_copy_made_by_a_newer_postgresql_says_so(tmp_path: Path, box: Box) -> None:
+    fake = _installed(tmp_path, box)
+    copy = installer.backup_database(fake.env, lambda _: None)
+    assert copy is not None
+    newer = tmp_path / "newer.dump"
+    data = bytearray(copy.read_bytes())
+    assert data[:5] == b"PGDMP"
+    data[6] = 99                                            # the archive's own version, 1.99
+    newer.write_bytes(data)
+    for check in (True, False):
+        assert setup(fake, restore=str(newer), check=check) == 1
+        assert "newer pg_dump" in "\n".join(fake.out)
+        assert "not a copy of an Osiris" not in "\n".join(fake.out)

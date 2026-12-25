@@ -342,3 +342,18 @@ async def test_two_windows_answering_the_same_question_the_first_answer_stands(
     assert "already answered" in second["detail"] and "not allowed" in second["detail"]
     assert (tmp_path / "answers" / FULL).read_text() == "deny"
     assert not list((tmp_path / "answers").glob("*.tmp"))
+
+
+async def test_another_windows_half_written_answer_is_not_touched_and_still_the_first_stands(
+        actions: Actions, tmp_path: Path) -> None:
+    ask(tmp_path)
+    # window A is half way: its temp file exists (the name the first mend used)
+    theirs = tmp_path / "answers" / f"{FULL}.tmp"
+    theirs.write_text("allow")
+    mine = await perm.answer(actions.pool, FULL, "deny", list_sessions=listing(waiting()),
+                             base=tmp_path)
+    assert mine["ok"] is True and (tmp_path / "answers" / FULL).read_text() == "deny"
+    assert theirs.read_text() == "allow"        # B did not delete A's file
+    with pytest.raises(FileExistsError):        # A's last step finds B's answer: it is the first
+        os.link(theirs, tmp_path / "answers" / FULL)
+    assert (tmp_path / "answers" / FULL).read_text() == "deny"

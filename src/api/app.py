@@ -2199,8 +2199,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return {"small": False}      # one cheap look: a large installation never asks again
         from src.orchestrator.disk_warning import current as disk_warning
 
-        full_soon = disk_warning()     # shown at the top; in the stamp, so a page that is
-        #                                already up to date still hears of it
+        # it may ask Docker, up to three seconds: beside the loop, or every other page waits too.
+        # Shown at the top; in the stamp, so a page that is already up to date still hears of it
+        full_soon = await asyncio.to_thread(disk_warning)
         mark = json.dumps(await graph_watermark(p), sort_keys=True, default=str) + (
             f"|{full_soon}" if full_soon else "")
         if stamp == mark:
