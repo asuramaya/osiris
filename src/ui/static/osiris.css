@@ -2990,7 +2990,8 @@ button.dg-name:hover { color: var(--text-strong); }
 .talk-input:focus, .talk-input:focus-visible { outline: none; }
 /* the words as links: the layer behind the box draws them, the box's own letters go transparent while a picture is named */
 .talk-field { position: relative; }
-.talk-mirror { display: none; position: absolute; inset: 0; box-sizing: border-box; overflow: hidden; padding: 12px var(--talk-gap); font: inherit; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: break-word; color: var(--text); pointer-events: none; }
+/* a text box does not take over the page's letter spacing, so neither does the layer: else a long line breaks at another word and the caret stands beside the text */
+.talk-mirror { display: none; position: absolute; inset: 0; box-sizing: border-box; overflow: hidden; padding: 12px var(--talk-gap); font: inherit; letter-spacing: normal; word-spacing: normal; text-indent: 0; text-transform: none; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: break-word; color: var(--text); pointer-events: none; }
 .talk-field.has-marks .talk-mirror { display: block; }
 .talk-field.has-marks .talk-input { position: relative; color: transparent; caret-color: var(--text); }
 .talk-field.has-marks .talk-input::selection { background: color-mix(in srgb, var(--blue) 30%, transparent); color: transparent; }

@@ -109,3 +109,28 @@ def test_on_a_phone_every_part_of_the_foot_is_a_thumb_high_and_none_is_hidden(
     assert all(h >= 40 for _, h in got["busy"]["segs"]), got["busy"]["segs"]
     for word in ("Opus 5.6", "Plan", "Helpers", "92%"):
         assert word in got["busy"]["caps"]
+
+
+def test_the_words_drawn_beside_a_picture_lie_where_the_box_has_its_own(chromium_available: bool) -> None:  # noqa: F811
+    """The caret belongs to the box, the letters to a layer behind it: every line must break at the same word."""
+    async def go(width: int) -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, _errors = await _console(p, width, [])
+            await page.click("text=Agents")
+            await page.wait_for_timeout(500)
+            await page.evaluate(SHOW, [CASES["idle"]])
+            got: dict[str, Any] = await page.evaluate("""() => {
+              talkPaintBox(); const t = document.getElementById('talk-text');
+              pasteAdd([new File([new Uint8Array(9)], 'a.png', {type: 'image/png'})], 'job1');
+              t.value += 'the same words go on for long enough to break over some lines, '.repeat(9); t.dispatchEvent(new Event('input', {bubbles: true}));
+              const m = t.parentNode.querySelector('.talk-mirror'), a = getComputedStyle(t), b = getComputedStyle(m), out = {};
+              for (const k of ['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'wordSpacing', 'lineHeight', 'textIndent', 'textTransform', 'whiteSpace', 'overflowWrap', 'wordBreak', 'tabSize', 'paddingLeft', 'paddingRight', 'width'])
+                if (a[k] !== b[k]) out[k] = [a[k], b[k]];
+              return {on: t.parentNode.classList.contains('has-marks'), differ: out, heights: [t.scrollHeight, m.scrollHeight]};
+            }""")
+            await browser.close()
+            return got
+    for width in (1280, 390):
+        got = _run(go(width))
+        assert got["on"] and got["differ"] == {} and got["heights"][0] == got["heights"][1] > 60, (width, got)
