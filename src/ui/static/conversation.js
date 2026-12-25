@@ -488,7 +488,8 @@ function talkPlace(box) {
   var r0 = box.getBoundingClientRect(), all = box.querySelectorAll('[data-item]'), seen = [];
   for (var i = 0; i < all.length && seen.length < 12; i++) {
     var r = all[i].getBoundingClientRect(); if (r.top > r0.bottom) break;
-    if (r.height && r.bottom > r0.top + 1) seen.push({ id: all[i].dataset.item, top: r.top - r0.top });
+    // what sits in a closed fold is not on the page, whatever its box says: it cannot be the thing that is held
+    if (r.height && r.bottom > r0.top + 1 && !all[i].parentElement.closest('details:not([open])')) seen.push({ id: all[i].dataset.item, top: r.top - r0.top });
   }
   return seen.length ? seen : null;
 }
@@ -501,13 +502,19 @@ function talkItem(box, id) { return Array.from(box.querySelectorAll('[data-item]
 // Stay there while the page settles. A message that was not drawn yet has a guessed height, so one jump to "the
 // end" landed far above it once the real heights came. `place` null is the end. The reader's own scrolling ends it.
 function talkHold(place) {
-  var box = talkEl('talk-body'), mine = TALK.hold = (TALK.hold || 0) + 1, still = 0, n = 0, last = -1; if (!box) return;
+  var box = talkEl('talk-body'), mine = TALK.hold = (TALK.hold || 0) + 1, still = 0, n = 0, last = -1, rest = null; if (!box) return;
   TALK.holding = true;
   var step = function() {
     if (mine !== TALK.hold) return;
     if (!box.isConnected) { TALK.holding = false; return; }
-    if (place) { var at = talkStand(box, place); if (at) box.scrollTop += at.el.getBoundingClientRect().top - box.getBoundingClientRect().top - at.top; }
-    else if (TALK.follow) box.scrollTop = box.scrollHeight;
+    if (place) {
+      // `rest` is where this loop left the scroll. If it is somewhere else now, the reader moved it (a wheel, a swipe) or the
+      // browser kept its own anchor: that is the place to hold from now on, and nothing is pulled back to the old one.
+      if (rest !== null && Math.abs(box.scrollTop - rest) >= 1) place = talkPlace(box) || place;
+      else { var at = talkStand(box, place); if (at) { var drift = at.el.getBoundingClientRect().top - box.getBoundingClientRect().top - at.top; if (Math.abs(drift) >= 1) box.scrollTop += drift; } }   // only when it has drifted: a write cancels a wheel or a swipe that is still running
+      rest = box.scrollTop;
+    }
+    else if (TALK.follow && box.scrollHeight - box.clientHeight - box.scrollTop >= 1) box.scrollTop = box.scrollHeight;
     still = box.scrollHeight === last ? still + 1 : 0; last = box.scrollHeight;
     if (still < 4 && ++n < 60) { requestAnimationFrame(step); return; }
     TALK.holding = false; talkLatestShow(); talkFill();
@@ -550,12 +557,11 @@ function talkPaint(older) {
   var open = new Set(Array.from(box.querySelectorAll('details[open]')).map(function(e) { return e.dataset.key; }));
   var drawn = !!box.querySelector('details'), was = document.activeElement;
   var typed = was && box.contains(was) && was.tagName === 'TEXTAREA' ? { id: was.id, at: was.selectionStart } : null;
-  var place = TALK.follow ? null : talkPlace(box), top = box.scrollTop;
+  var place = TALK.follow ? null : talkPlace(box);
   var parts = talkBodyParts(TALK, (typeof netNow === 'function' ? netNow() : Date.now()));
   if (parts) talkPatch(box, parts, open, drawn);
   else { TALK.drawn = null; box.innerHTML = talkBodyHtml(TALK, (typeof netNow === 'function' ? netNow() : Date.now())); box.querySelectorAll('details').forEach(function(e) { e.open = drawn ? open.has(e.dataset.key) : e.hasAttribute('data-open'); }); }
   if (typed) { var back = document.getElementById(typed.id); if (back) { back.focus({ preventScroll: true }); back.setSelectionRange(typed.at, typed.at); } }
-  if (!TALK.follow) box.scrollTop = top;
   talkHold(place); talkLatestShow();
 }
 function talkPaintFrame() {

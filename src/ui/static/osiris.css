@@ -3098,6 +3098,10 @@ button.dg-name:hover { color: var(--text-strong); }
 
 /* A long conversation: what is far off screen is not laid out or painted until it nears the view. */
 .talk-body > article, .talk-body > details, .talk-body > div, .talk-body > pre { content-visibility: auto; contain-intrinsic-size: auto 90px; }
+/* The last paragraph's own bottom margin counted 10 px more in a message that is drawn than in one that is skipped, so every message
+   that came into view moved the ones below it by 10 px. The message's own margin does the spacing. */
+.talk-turn.agent > :last-child, .talk-turn.you > :last-child, .talk-working > :last-child, .talk-stretch.one > :last-child, .talk-stretch.live > :last-child { margin-bottom: 0; }
+.talk-working > :first-child { margin-top: 0; }
 .talk-condensed { display: flex; align-items: center; gap: 10px; margin: 14px auto; font-size: 12px; color: var(--muted); }
 .talk-condensed::before, .talk-condensed::after { content: ""; flex: 1; border-top: 1px dashed var(--border2); }
 .dg-old { flex: none; font-size: 11px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--muted); }
@@ -3172,10 +3176,10 @@ code.firstday-line { white-space: nowrap; word-break: normal; overflow-wrap: nor
 
 /* ── The conversation's header: who and where at the left with what it is doing now, one group of buttons at the right ── */
 .talk-head:has(.hd-left) { flex-wrap: nowrap; }
-.talk-head .hd-left { display: flex; flex-direction: column; justify-content: center; gap: 1px; flex: 1 1 0; min-width: 0; height: 38px; }
+.talk-head .hd-left { display: flex; flex-direction: column; justify-content: center; gap: 0; flex: 1 1 0; min-width: 0; height: 38px; }
 .talk-head .hd-left + .talk-space { display: none; }
 .talk-head .hd-l1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.talk-head .hd-l2 { color: var(--muted); font-size: 12.5px; line-height: 16px; padding-left: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.talk-head .hd-l2 { color: var(--muted); font-size: 12.5px; line-height: 18px; padding-left: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .talk-head .hd-right { display: flex; align-items: center; gap: 8px; height: 38px; flex: 0 0 auto; }
 .hd-caps { display: flex; align-items: stretch; height: 30px; border: 1px solid var(--border2); border-radius: 8px; background: var(--panel); }
 .hd-seg { display: inline-flex; align-items: center; gap: 7px; height: 100%; padding: 0 11px; box-sizing: border-box; font: inherit; font-size: 13px; line-height: 1; font-weight: 400; color: var(--text); background: none; border: 0; border-radius: 0; white-space: nowrap; cursor: pointer; }

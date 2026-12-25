@@ -1373,3 +1373,54 @@ def test_steps_open_where_they_stand_and_fold_in_place_when_words_follow(chromiu
     assert got["empty"] and got["hid"] and got["shown"] and "a line 0" in got["body"] and "a line 39" in got["body"]
     assert got["kept"] and got["line"] == "5"                     # new words leave an opened step alone
     assert not got["errors"], got["errors"]
+
+
+def test_scrolling_up_a_long_conversation_never_moves_the_page_against_the_reader(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, [])
+            await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
+            await page.reload(); await page.wait_for_timeout(2500)
+            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+            out = await page.evaluate("""async () => {
+              const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+              const box = document.getElementById('talk-body'); box.style.cssText = 'height:400px;overflow:auto;flex:none';
+              const mk = (i) => i % 3 ? { id: i + '.0', kind: 'step', who: 'tool', at: new Date().toISOString(), tool: { name: 'Bash', summary: 'run ' + i, detail: 'out\\n'.repeat(5 + i % 40), ok: true } }
+                : { id: i + '.0', kind: 'answer', who: 'agent', from: 'Ada', text: 'answer ' + i + ' ' + 'words '.repeat(5 + (i * 7) % 60), at: new Date().toISOString() };
+              TALK.older = null; TALK.follow = false;
+              TALK.items = Array.from({ length: 300 }, (_, k) => mk(k + 300)); talkPaint(); await frame();
+              box.scrollTop = 900; await frame(); await frame();
+              const st0 = box.scrollTop;
+              // 1. what stands in a closed fold is never the thing that is held, though its box has a place
+              const folded = Array.from(box.querySelectorAll('details:not([open]) [data-item]')), seen = new Set((talkPlace(box) || []).map(x => x.id));
+              const inFold = folded.some(e => seen.has(e.dataset.item));
+              // 2. the reader scrolls while the hold is still running: nothing is pulled back to the old place
+              const d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+              talkHold(talkPlace(box)); await frame();
+              d.set.call(box, st0 - 120); await frame(); await frame(); await frame(); await frame();
+              const pulled = d.get.call(box) - (st0 - 120);
+              // 3. earlier messages added above: what the reader sees stays, and the page's scroll is not written to
+              await frame();
+              const shown = () => Array.from(box.querySelectorAll('[data-item]')).filter(e => !e.parentElement.closest('details:not([open])') && e.getBoundingClientRect().bottom > box.getBoundingClientRect().top + 5 && e.getBoundingClientRect().top < box.getBoundingClientRect().bottom).slice(0, 5).map(e => [e.dataset.item, Math.round(e.getBoundingClientRect().top)]);
+              const before = shown(); let writes = 0;
+              Object.defineProperty(box, 'scrollTop', { get() { return d.get.call(this); }, set(v) { writes++; d.set.call(this, v); }, configurable: true });
+              TALK.items = Array.from({ length: 100 }, (_, k) => mk(k + 200)).concat(TALK.items); talkPaint(true); await frame(); await frame(); await frame();
+              return { sh: box.scrollHeight, inFold, folded: folded.length, pulled, before, after: shown(), writes }; }""")
+            out["errors"] = errors
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["sh"] > 2000 and got["folded"] > 5 and got["inFold"] is False, got
+    assert abs(got["pulled"]) <= 1, got
+    assert len(got["before"]) >= 3 and [b[0] for b in got["before"]] == [a[0] for a in got["after"]], got
+    assert all(abs(b[1] - a[1]) <= 2 for b, a in zip(got["before"], got["after"], strict=True)), got
+    assert got["writes"] <= 1, got
+    assert not got["errors"], got["errors"]
+
+
+def test_a_message_has_the_same_height_whether_it_is_drawn_or_skipped() -> None:
+    css = (_STATIC / "osiris.css").read_text()
+    assert ".talk-turn.agent > :last-child, .talk-turn.you > :last-child, .talk-working > :last-child," in css
+    assert "content-visibility: auto; contain-intrinsic-size: auto 90px;" in css   # kept: it is what makes a long conversation cheap
