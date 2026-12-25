@@ -187,7 +187,12 @@ if (typeof document !== 'undefined') {
     FIRSTDAY.open = null; FIRSTDAY.data = null; FIRSTDAY.stamp = null; firstdayLoad();
   });
   // a first record shows itself: while nothing is written the page asks every few seconds
-  setInterval(function() { if (!document.hidden && !FIRSTDAY.quiet) { firstdayLoad(); firstdayRelabel(); } }, 4000);
+  // (once records exist the page is not waiting for a first one: every 8 s is then soon enough, and half the asks)
+  (function firstdayTick() {
+    if (!document.hidden && !FIRSTDAY.quiet) { firstdayLoad(); firstdayRelabel(); }
+    var d = FIRSTDAY.data, some = d && ['handoffs', 'promises', 'decisions'].some(function(k) { return (d[k] || []).length; });
+    setTimeout(firstdayTick, some ? 8000 : 4000);
+  })();
   setTimeout(firstdayLoad, 1000);
 }
 // the map's agent nodes carry a short id; on this page an agent is its program and project, a thread is a promise

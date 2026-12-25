@@ -269,7 +269,11 @@ async function crewTick() {
   CREW.reading = true;
   try {
     CREW.live = await crewGet('/agents/status');
-    try { CREW.roles = (await crewGet('/agents/roles')).roles || {}; } catch (e) { /* roles are a nicety: the list still shows */ }
+    // the roles change when a seat is made or renamed, not by the minute: every fourth time is enough
+    CREW.tick = (CREW.tick || 0) + 1;
+    if (CREW.tick % 4 === 1 || !CREW.roles) {
+      try { CREW.roles = (await crewGet('/agents/roles')).roles || {}; } catch (e) { /* roles are a nicety: the list still shows */ }
+    }
     try { var need = await crewGet('/needs'); CREW.needs = { count: need.needs_you, flags: need.flags || {} }; } catch (e) { /* the count stays as it was */ }
     var before = JSON.stringify(CREW.perm || null);
     try { CREW.perm = await crewGet('/permissions'); } catch (e) { /* keep the last answer */ }

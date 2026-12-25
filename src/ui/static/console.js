@@ -1600,7 +1600,7 @@ async function consoleRead() {
   SYNCING = true;
   try { setSyncBadge(s.updated_by); if (s.focused_object_id && s.focused_object_id !== FOCUS) inspectOnly(s.focused_object_id); } finally { SYNCING = false; }
 }
-function watchConsole() { consoleRead(); setInterval(consoleRead, 4000); document.addEventListener('visibilitychange', consoleRead); }
+function watchConsole() { consoleRead(); setInterval(consoleRead, 8000); document.addEventListener('visibilitychange', consoleRead); }   // 8 s: an agent's focus shows within eight seconds, and a tab asks half as often
 
 // ── Pulse ────────────────────────────────────────────────────────────────────
 // ── Panes ────────────────────────────────────────────────────────────────────

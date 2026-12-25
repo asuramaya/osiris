@@ -87,6 +87,10 @@ class Env:
     db_ready: Callable[[str, float], bool] = field(default=lambda u, t: _db_ready(u, t))
     # does Docker hold any container or volume of this compose project (running or not)?
     project_exists: Callable[[str], bool] = field(default=lambda p: _project_exists(p))
+    # the folders Docker says the containers and volumes of this compose project were made from,
+    # or None when Docker does not answer
+    project_folders: Callable[[str], set[str] | None] = field(
+        default=lambda p: _project_folders(p))
     platform: str = sys.platform
 
     @property
@@ -137,6 +141,22 @@ def _project_exists(project: str) -> bool:
         if out.returncode != 0 or out.stdout.strip():
             return True
     return False
+
+
+def _project_folders(project: str) -> set[str] | None:
+    """The working folders Compose recorded on the containers of the project, or None when that
+    cannot be read. An empty set: no container of that project here, or none that says (Compose
+    puts no folder on a volume, so a project of volumes only cannot be told from here)."""
+    label = f"label=com.docker.compose.project={project}"
+    ask = '{{.Label "com.docker.compose.project.working_dir"}}'
+    try:
+        out = subprocess.run(["docker", "ps", "-a", "--filter", label, "--format", ask],
+                             capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    return {line.strip() for line in out.stdout.splitlines() if line.strip()}
 
 
 def _db_ready(url: str, seconds: float) -> bool:
@@ -295,11 +315,136 @@ class Report:
 
 
 def read_record(env: Env) -> dict[str, object]:
+    """setup.json as a note, never as an authority: whatever it says is checked here, once, for
+    every user of it. What does not check out is left out and named under "_refused" (never
+    written back). A file, a unit, a process or a Docker project in it is acted on only if it is
+    one setup itself would have made."""
     try:
         data = json.loads(env.record.read_text())
-        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+    return check_record(env, data) if isinstance(data, dict) else {}
+
+
+_PROJECT_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+SERVICES = ("mcp", "worker", "console")
+TOOLS = ("claude", "crush", "codex", "opencode")
+
+
+def _tool_files(env: Env, tool: str) -> set[str]:
+    """The files setup itself edits for a tool, and no others."""
+    h = env.home
+    return {
+        "claude": {str(h / ".claude.json")},
+        "crush": {str(h / ".config" / "crush" / "crush.json")},
+        "codex": {str(codex_path(h)), str(h / ".codex" / "config.toml")},
+        "opencode": {str(opencode_path(h)), str(h / ".config" / "opencode" / "opencode.json"),
+                     str(h / ".config" / "opencode" / "opencode.jsonc")},
+    }.get(tool, set())
+
+
+def _is_port(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 < value < 65536
+
+
+def check_record(env: Env, raw: dict[str, object]) -> dict[str, object]:
+    from src import installer_boot
+
+    rec = dict(raw)
+    refused: list[str] = []
+
+    def drop(key: str, why: str) -> None:
+        rec.pop(key, None)
+        refused.append(f"{key}: {why}")
+
+    if "project" in rec and not (isinstance(rec["project"], str)
+                                 and _PROJECT_NAME.match(rec["project"])):
+        drop("project", "not a name setup would give a Docker project")
+    for key in ("db_port", "redis_port", "mcp_port", "console_port"):
+        if key in rec and not _is_port(rec[key]):
+            drop(key, "not a port number")
+    procs = rec.get("processes")
+    if procs is not None:
+        if not isinstance(procs, dict):
+            drop("processes", "not a list of processes")
+        else:
+            rec["processes"] = {
+                n: e for n, e in procs.items() if n in PROCESSES and isinstance(e, dict)
+                and isinstance(e.get("pid"), int) and not isinstance(e.get("pid"), bool)
+                and e["pid"] > 1 and isinstance(e.get("ident"), str)}
+            if len(rec["processes"]) != len(procs):  # type: ignore[arg-type]
+                refused.append("processes: an entry that is not one of setup's three")
+    reg = rec.get("registered")
+    if reg is not None:
+        if not isinstance(reg, list):
+            drop("registered", "not a list")
+        else:
+            rec["registered"] = [t for t in reg if t in TOOLS]
+            if len(rec["registered"]) != len(reg):  # type: ignore[arg-type]
+                refused.append("registered: a program setup does not connect")
+    edited = rec.get("edited")
+    if edited is not None:
+        good: dict[str, object] = {}
+        if isinstance(edited, dict):
+            for tool, meta in edited.items():
+                kept = str(env.state_dir / "originals" / f"{tool}.orig")
+                if (tool in TOOLS and isinstance(meta, dict)
+                        and isinstance(meta.get("path"), str)
+                        and meta["path"] in _tool_files(env, tool)
+                        and meta.get("orig") in (None, kept)
+                        and isinstance(meta.get("existed"), bool)
+                        and isinstance(meta.get("after"), (str, type(None)))):
+                    good[tool] = meta
+                else:
+                    refused.append(f"edited {tool}: not a file setup edits for that program")
+        else:
+            refused.append("edited: not a list of files")
+        rec["edited"] = good
+    boot = rec.get("autostart")
+    if boot is not None:
+        project = rec["project"] if isinstance(rec.get("project"), str) else env.project
+        mac = isinstance(boot, dict) and boot.get("kind") == "launchagent"
+        if not (isinstance(boot, dict) and boot.get("kind") in ("systemd", "launchagent")):
+            drop("autostart", "not an autostart setup made")
+        elif mac:
+            ours = {str(installer_boot.launch_agent_dir(env)
+                        / f"org.osiris.{project}.{svc}.plist") for svc in SERVICES}
+            boot = dict(boot)
+            boot["files"] = _only(boot.get("files"), ours, "autostart file", refused)
+            boot["units"] = []
+            rec["autostart"] = boot
+        else:
+            dirs = {installer_boot.unit_dir(env), env.home / ".config" / "systemd" / "user"}
+            names = {f"{project}-{svc}.service" for svc in SERVICES}
+            boot = dict(boot)
+            boot["files"] = _only(boot.get("files"), {str(d / n) for d in dirs for n in names},
+                                  "autostart file", refused)
+            boot["units"] = _only(boot.get("units"), names, "service name", refused)
+            rec["autostart"] = boot
+    if refused:
+        rec["_refused"] = refused
+    return rec
+
+
+def _only(values: object, allowed: set[str], what: str, refused: list[str]) -> list[str]:
+    """The entries of a list that are in `allowed`; each other one is named in `refused`."""
+    out: list[str] = []
+    if not isinstance(values, list):
+        if values is not None:
+            refused.append(f"{what}s: not a list")
+        return out
+    for v in values:
+        if isinstance(v, str) and v in allowed:
+            out.append(v)
+        else:
+            refused.append(f"{what} {str(v)[:200]!r}: not one setup made; left alone")
+    return out
+
+
+def say_refused(rec: dict[str, object], say: Callable[[str], None]) -> None:
+    """Say what the record holds that was not acted on (see read_record)."""
+    for line in rec.get("_refused") or []:  # type: ignore[attr-defined]
+        say(f"  setup.json holds an entry that was not acted on, {line}")
 
 
 PROFILES = ("core", "full")
@@ -621,7 +766,8 @@ def _atomic_write(path: Path, text: str, mode: int | None = None) -> None:
 
 def _save(env: Env, rec: dict[str, object]) -> None:
     _private_dir(env.state_dir)
-    _atomic_write(env.record, json.dumps(rec, indent=1), 0o600)
+    _atomic_write(env.record, json.dumps(
+        {k: v for k, v in rec.items() if k != "_refused"}, indent=1), 0o600)
 
 
 def _ident(pid: int) -> str | None:
@@ -883,7 +1029,7 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     if pending or code_changed:
         # stop first: whatever is written between the copy and the stop would be missing
         if by_systemd:
-            env.execute(["systemctl", "--user", "stop", *boot_units], e)
+            env.execute(["systemctl", "--user", "stop", "--", *boot_units], e)
         if _stop_all(env, rec, say):
             say("  ... the servers ran the old code; stopped, so the copy is complete, and "
                 "they start again on the new code below")
@@ -931,7 +1077,7 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
         if address_changed:
             say("  ... the install's address file changed; the services restart")
         action = "restart" if (pending or code_changed or address_changed) else "start"
-        if env.execute(["systemctl", "--user", action, *boot_units], e) != 0:
+        if env.execute(["systemctl", "--user", action, "--", *boot_units], e) != 0:
             say("  FAILED: systemctl could not start the services; see "
                 f"`journalctl --user -u {boot_units[0]}`")
             return 1
@@ -1029,11 +1175,12 @@ def stop(env: Env, say: Callable[[str], None] = print) -> int:
     if not rec or not (isinstance(rec.get("processes"), dict) or rec.get("autostart")):
         say("Setup has not started anything here; nothing to stop.")
         return 0
+    say_refused(rec, say)
     adopt_record(env, rec)
     boot = rec.get("autostart")
-    if isinstance(boot, dict) and boot.get("kind") == "systemd":
+    if isinstance(boot, dict) and boot.get("kind") == "systemd" and boot.get("units"):
         units = [str(u) for u in boot.get("units", [])]
-        if env.execute(["systemctl", "--user", "stop", *units], dict(os.environ)) != 0:
+        if env.execute(["systemctl", "--user", "stop", "--", *units], dict(os.environ)) != 0:
             say(f"  FAILED: `systemctl --user stop {' '.join(units)}`. The services may still "
                 "be running; look with `systemctl --user status`.")
             return 1

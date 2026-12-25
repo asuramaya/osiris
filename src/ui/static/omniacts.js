@@ -9,26 +9,30 @@ function omniEnded(s) { return s.state === 'finished' || s.state === 'stopped'; 
 function omniActionsFor(q, data) {
   var ql = String(q || '').toLowerCase().replace(/\s+/g, ' ').trim(), out = [];
   if (ql.length < 3) return out;
-  var seats = (data && data.startable) || [], sessions = (data && data.sessions) || [];
+  // an agent without a name cannot be asked for by name: left out
+  var nameless = function(a) { return String((a && a.name) || '').trim() !== ''; };
+  var seats = ((data && data.startable) || []).filter(nameless), sessions = ((data && data.sessions) || []).filter(nameless);
   var rest = function(verb) { // the words after the verb, when the first word is the verb or the start of it
     var w = ql.split(' '), first = w[0];
     if (first.length < 3 || verb.indexOf(first) !== 0) return null;
     return w.slice(1).join(' ');
   };
   var named = function(list, text) { return list.filter(function(a) { return !text || String(a.name || '').toLowerCase().indexOf(text) >= 0; }).slice(0, 5); };
-  // a whole command: the verb typed in full and a name that fits one agent, or the whole phrase. Its row stands first.
-  var whole = function(verb, found) { return ql.split(' ')[0] === verb && found.length === 1; };
+  // a whole command: the verb typed in full and a name that fits ONE agent among all of them, the ones that
+  // cannot be started or stopped now included: a prefix that also fits a running Adam must not start Ada.
+  // Its row stands first.
+  var whole = function(verb, all, found) { return ql.split(' ')[0] === verb && all.length === 1 && found.length === 1; };
   var r = rest('launch');
   if (r !== null) {
     var running = {};
     sessions.forEach(function(s) { if (!omniEnded(s)) running[String(s.name).toLowerCase()] = true; });
     var can = named(seats.filter(function(a) { return !running[String(a.name).toLowerCase()]; }), r);
-    can.forEach(function(a) { out.push({ act: 'launch', id: a.id, label: 'Launch ' + a.name, hint: a.project || '', first: !!r && whole('launch', can) }); });
+    can.forEach(function(a) { out.push({ act: 'launch', id: a.id, label: 'Launch ' + a.name, hint: a.project || '', first: !!r && whole('launch', named(seats, r), can) }); });
   }
   r = rest('stop');
   if (r !== null) {
     var live = named(sessions.filter(function(s) { return !omniEnded(s); }), r);
-    live.forEach(function(s) { out.push({ act: 'stop', id: s.id, name: s.name, label: 'Stop ' + s.name, hint: 'Asks first', first: !!r && whole('stop', live) }); });
+    live.forEach(function(s) { out.push({ act: 'stop', id: s.id, name: s.name, label: 'Stop ' + s.name, hint: 'Asks first', first: !!r && whole('stop', named(sessions, r), live) }); });
   }
   if ('new project'.indexOf(ql) === 0) out.push({ act: 'newproject', label: 'New project', first: ql === 'new project' });
   if (ql.indexOf('settings') === 0 || ql.indexOf('open settings') === 0 || 'open settings'.indexOf(ql) === 0) {
@@ -37,7 +41,8 @@ function omniActionsFor(q, data) {
     if (!sec) out.push({ act: 'settings', section: '', label: 'Open settings' });
   }
   if ('fold every project'.indexOf(ql) === 0) out.push({ act: 'foldall', key: 'fold', label: 'Fold every project', first: ql === 'fold every project' });
-  if ('open every project'.indexOf(ql) === 0) out.push({ act: 'foldall', key: 'open', label: 'Open every project', first: ql === 'open every project' });
+  // a bare "open" offers nothing: the words "open " and something are needed
+  if (ql.indexOf('open ') === 0 && 'open every project'.indexOf(ql) === 0) out.push({ act: 'foldall', key: 'open', label: 'Open every project', first: ql === 'open every project' });
   return out;
 }
 

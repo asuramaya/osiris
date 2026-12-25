@@ -1172,6 +1172,38 @@ async def test_the_refresher_warms_the_cache_and_stops_when_told() -> None:
     assert data == b"warm"
 
 
+async def test_a_quiet_graph_is_not_rebuilt_by_the_refresher_and_a_write_is() -> None:
+    import asyncio
+
+    clock = _Clock()
+    built: list[int] = []
+
+    class _Pool:
+        tip = 7
+
+        async def fetchval(self, *_: Any) -> int:
+            return self.tip
+
+    async def _build(pool: Any) -> bytes:
+        built.append(1)
+        return b"snap"
+
+    pool = _Pool()
+    cache = _cache(_build, clock, refresh_secs=0.01)
+    stop = asyncio.Event()
+    task = asyncio.create_task(cache.run_refresher(pool, stop))
+    await asyncio.sleep(0.3)
+    assert len(built) == 1 and cache.skipped >= 3       # nothing was written: built once, not again
+    pool.tip = 8                                         # something was written
+    await asyncio.sleep(0.3)
+    assert len(built) == 2                               # one more build, then quiet again
+    clock.now += 3601                                    # an hour: once, whatever the number says
+    await asyncio.sleep(0.3)
+    stop.set()
+    await asyncio.wait_for(task, timeout=2)
+    assert len(built) == 3
+
+
 async def test_a_failing_refresher_round_never_kills_the_loop() -> None:
     import asyncio
 

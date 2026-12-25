@@ -38,6 +38,12 @@ SELECT EXISTS (
 """
 
 
+def whole_words(text: str, n: int) -> str:
+    """The first n characters without the word the cut runs through. Text that begins with
+    more than n blanks has no word there: that is an empty string, not an error."""
+    return "".join(text[:n].rsplit(None, 1)[:1])
+
+
 async def may_pick_up(
     pool: asyncpg.Pool, handoff: uuid.UUID, *, author: str, project: str | None,
 ) -> str | None:
@@ -173,5 +179,5 @@ async def open_in(
 def _cut_reason(text: str, ref: str) -> str:
     if len(text) <= REASON_CHARS:
         return text
-    kept = text[:REASON_CHARS].rsplit(None, 1)[0]
+    kept = whole_words(text, REASON_CHARS)
     return f"{kept} ... (cut here: recall {ref} shows the other {len(text) - len(kept)} characters)"

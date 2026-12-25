@@ -328,7 +328,7 @@ What to know before trusting a file:
   and every open list and adds one line, "N records imported from files; search finds them".
   One marked part of orient shows the file's newest handoff, its open promises and, under "the
   file says the person said", up to five of its rulings that it does not show as replaced. They
-  carry no authority. The same words recorded here become a record of their own, and the file's
+  carry no authority. Whatever a file supplies is shown there on one line, in quotation marks. The same words recorded here become a record of their own, and the file's
   line goes.
   `osiris import-records FILE --into PROJECT` files every imported record under that
   project (the importer files them, not the file): the name of its folder, a project that is here

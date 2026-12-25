@@ -4813,7 +4813,12 @@ async def _project_briefing(
         out["imported_from_files"] = f"{n_imported} records imported from files; search finds them"
         from src.orchestrator.from_file import came_from_a_file
 
-        if (carried := await came_from_a_file(pool, proj)) is not None:
+        try:
+            carried = await came_from_a_file(pool, proj)
+        except Exception:  # what a file holds never costs a session its bearings
+            logging.getLogger("osiris.mcp").exception("orient: the part from a file is left out")
+            carried = None
+        if carried is not None:
             out["came_from_a_file"] = carried
     blind_spots = [dict(r) for r in (items.get("blind_spots") or []) if r.get("surface")]
     if blind_spots:  # what this project can't verify from here; absent stays silent

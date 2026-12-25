@@ -1209,6 +1209,9 @@ def give_memory_back() -> None:
         ctypes.CDLL("libc.so.6").malloc_trim(0)
 
 
+LONGEST_UNBUILT_SECS = 3600.0
+
+
 class SnapshotCache:
     def __init__(
         self, *, fresh_secs: float = FRESH_SECONDS, max_stale_secs: float = MAX_STALE_SECONDS,
@@ -1227,6 +1230,9 @@ class SnapshotCache:
         self._inflight: asyncio.Task[bytes] | None = None
         self._inflight_started = 0.0
         self.builds = 0
+        self.skipped = 0          # refresher rounds that found nothing written since the last build
+        self._built_tip: int | None = None
+        self._really_built_at = 0.0
         self.persist_path = persist_path
         self._restored = False
 
@@ -1254,9 +1260,19 @@ class SnapshotCache:
             self._inflight = asyncio.create_task(self._run_build(pool))
         return self._inflight
 
+    async def _tip(self, pool: asyncpg.Pool) -> int | None:
+        """The newest outbox id: every write to the graph adds one, so the same number twice means
+        nothing was written between. None when it cannot be read (then nothing is ever skipped)."""
+        try:
+            return int(await pool.fetchval("SELECT COALESCE(max(id), 0) FROM outbox"))
+        except Exception:  # noqa: BLE001 - a number we cannot read is a reason to build, not to fail
+            return None
+
     async def _run_build(self, pool: asyncpg.Pool) -> bytes:
+        tip = await self._tip(pool)     # read BEFORE the build: a write during it counts next time
         data = await self._build(pool)
-        self._data, self._built_at = data, self._clock()
+        self._data, self._built_at, self._built_tip = data, self._clock(), tip
+        self._really_built_at = self._built_at
         self.builds += 1
         await asyncio.to_thread(give_memory_back)
         if self.persist_path is not None:
@@ -1300,7 +1316,18 @@ class SnapshotCache:
             await self.restore()
         while not stop.is_set():
             try:
-                await self._start_build(pool)
+                tip = await self._tip(pool) if self._data is not None else None
+                if (tip is not None and tip == self._built_tip
+                        and self._clock() - self._really_built_at < LONGEST_UNBUILT_SECS
+                        and (self._inflight is None or self._inflight.done())):
+                    # nothing was written since the last build: it is as current as a new one
+                    # would be, so it is not made again (a quiet install did this every 5 minutes
+                    # for as long as it ran). A write that commits after a later one has the smaller
+                    # number and would not show here, so it is still built once an hour.
+                    self._built_at = self._clock()
+                    self.skipped += 1
+                else:
+                    await self._start_build(pool)
             except Exception:  # noqa: BLE001 - a failed warm-up must not take the console down
                 _log.warning("graph snapshot refresh failed", exc_info=True)
             with contextlib.suppress(TimeoutError):

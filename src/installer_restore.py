@@ -164,9 +164,9 @@ def _one_at_a_time(env: I.Env) -> Iterator[None]:
 
 def _stop_servers(env: I.Env, rec: dict[str, object], say: Say) -> None:
     boot = rec.get("autostart")
-    if isinstance(boot, dict) and boot.get("kind") == "systemd":
+    if isinstance(boot, dict) and boot.get("kind") == "systemd" and boot.get("units"):
         units = [str(u) for u in boot.get("units", [])]
-        if env.execute(["systemctl", "--user", "stop", *units], dict(os.environ)) != 0:
+        if env.execute(["systemctl", "--user", "stop", "--", *units], dict(os.environ)) != 0:
             raise Stopped("The servers could not be stopped (systemctl failed).")
         return
     I._stop_all(env, rec, say)
@@ -278,6 +278,7 @@ def restore(env: I.Env, file: str, start: Callable[[Say], int], say: Say = print
         say("Setup has not made an install here; there is nothing to restore into. Run "
             "`./osiris setup` first.")
         return 2
+    I.say_refused(rec, say)
     now = look(env, LIVE)
     if now is None:
         say("The database does not answer, so nothing was changed. `./osiris setup --yes` "

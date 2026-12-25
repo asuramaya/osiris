@@ -34,16 +34,17 @@ _IN_PROJECT = ("EXISTS (SELECT 1 FROM links l WHERE l.from_id=o.id AND l.to_id=$
 def _cut(text: str, n: int) -> str:
     if len(text) <= n:
         return text
-    return text[:n].rsplit(None, 1)[0] + " ..."
+    return handoffs.whole_words(text, n) + " ..."
 
 
-def _plain(text: str) -> str:
-    """One line of printable words, whatever a stranger's file holds."""
-    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
+def quoted(text: str, n: int) -> str:
+    """Words from a file as a reader is shown them: one line, cut at n, between quotation marks
+    that nothing inside them can close."""
+    return '"' + _cut(open_format.one_line(text).replace('"', "'"), n) + '"'
 
 
 def _same(text: str) -> str:
-    return _plain(text).casefold().rstrip(".!")
+    return open_format.one_line(text).casefold().rstrip(".!")
 
 
 async def _rulings(pool: asyncpg.Pool, project: uuid.UUID) -> list[asyncpg.Record]:
@@ -128,9 +129,10 @@ async def came_from_a_file(pool: asyncpg.Pool, project: uuid.UUID) -> dict[str, 
         claimed = open_format.claimed(source) if source else None
         reason = words.get((top["id"], "rationale"), ("", "", None))[0]
         out["handoff"] = {
-            "id": str(top["id"])[:8], "summary": _cut(said or "", SUMMARY_CHARS),
-            **({"reason": _cut(reason, REASON_CHARS)} if reason else {}),
-            "written_by_according_to_the_file": claimed[0] if claimed else "someone unnamed",
+            "id": str(top["id"])[:8], "summary": quoted(said or "", SUMMARY_CHARS),
+            **({"reason": quoted(reason, REASON_CHARS)} if reason else {}),
+            "written_by_according_to_the_file": (
+                quoted(claimed[0], open_format.AUTHOR_CHARS) if claimed else "someone unnamed"),
             **({"at": when.isoformat()} if when else {})}
         if len(open_handoffs) > 1:
             out["more_handoffs"] = len(open_handoffs) - 1
@@ -138,12 +140,12 @@ async def came_from_a_file(pool: asyncpg.Pool, project: uuid.UUID) -> dict[str, 
         promises.sort(key=lambda r: str(r["id"]))
         out["open_promises"] = {
             "count": len(promises),
-            "first": [{"id": str(r["id"])[:8], "summary": _cut(
+            "first": [{"id": str(r["id"])[:8], "summary": quoted(
                 words.get((r["id"], "summary"), ("", "", None))[0] or "", SUMMARY_CHARS)}
                 for r in promises[:PROMISES_SHOWN]]}
     if rulings := await _rulings(pool, project):
         out["the_file_says_the_person_said"] = [
-            {"id": str(r["id"])[:8], "said": _cut(_plain(r["text"]), SUMMARY_CHARS),
+            {"id": str(r["id"])[:8], "said": quoted(r["text"], SUMMARY_CHARS),
              "at": r["observed_at"].date().isoformat()} for r in rulings[:RULINGS_SHOWN]]
         if len(rulings) > RULINGS_SHOWN:
             out["more_the_file_says"] = len(rulings) - RULINGS_SHOWN

@@ -27,7 +27,8 @@ def _env(tmp_path: Path, *, busy: set[int] | None = None, docker: bool = True,
     return Env(home=home, repo=repo, which=lambda n: f"/bin/{n}" if n in have else None,
                port_busy=lambda p: p in (busy or set()), docker_up=lambda: docker,
                image_present=lambda i: False, python312=lambda: False, execute=run,
-               project_exists=lambda p: False, db_ready=lambda u, t: True,
+               project_exists=lambda p: False, project_folders=lambda p: set(),
+               db_ready=lambda u, t: True,
                pg=lambda project, cmd, given: (0, "3|3|0099\n", ""))
 
 
@@ -938,6 +939,8 @@ def test_a_failed_delete_keeps_passwords_key_copies_and_record(tmp_path: Path) -
     # docker says it worked but the project still has a volume: same refusal
     fake.fail_on = None
     fake.env.project_exists = lambda p: True
+    (fake.env.repo / "deploy").mkdir(parents=True, exist_ok=True)      # a real checkout has it
+    (fake.env.repo / installer._compose_file(fake.env)).write_text("services: {}\n")
     assert fake.run(uninstall=True, delete_data=fake.env.project) == 1
     assert (sd / "secrets" / "postgres_password").exists() and fake.env.record.exists()
 

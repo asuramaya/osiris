@@ -17,6 +17,8 @@ from typing import Any
 
 import asyncpg
 
+from src.orchestrator.handoffs import whole_words
+
 SHOWN = 5
 WHY_CHARS = 300
 _LOOKED_AT = 50  # the search cuts its list before it looks at the project, so ask for plenty
@@ -38,6 +40,10 @@ async def _read(pool: asyncpg.Pool, ids: Collection[str]) -> dict[str, dict[str,
     for r in await pool.fetch(_READ, [uuid.UUID(i) for i in ids]):
         row = out.setdefault(str(r["id"]), {"type": r["type"], "at": r["created_at"]})
         row[r["name"]] = r["text"]
+    from src.orchestrator.open_format import imported_marks, label
+
+    for oid, mark in (await imported_marks(pool, out)).items():
+        out[oid]["from_file"] = label(mark)
     return out
 
 
@@ -61,7 +67,7 @@ def _reason(text: str, snippet: str) -> str:
     plain = re.sub(r"</?b>", "", snippet)
     start = text.find(plain) if plain else -1
     if start < 0 or start + len(plain) <= WHY_CHARS:
-        return text[:WHY_CHARS].rsplit(None, 1)[0] + " ..."
+        return whole_words(text, WHY_CHARS) + " ..."
     start = max(0, min(start - 60, len(text) - WHY_CHARS))
     return "... " + text[start:start + WHY_CHARS].strip() + " ..."
 
@@ -103,6 +109,8 @@ def matches(
 ) -> list[dict[str, Any]]:
     """The first SHOWN of them as a reader sees them, in at most `room` characters. `already`:
     short ids the reader is shown anyway."""
+    from src.orchestrator.from_file import quoted
+
     out: list[dict[str, Any]] = []
     used = 0
     for oid, row, passage, replaced in found:
@@ -113,6 +121,10 @@ def matches(
             "at": row["at"].date().isoformat(), "project": project}
         if why := str(row.get("rationale") or ""):
             said["reason"] = _reason(why, passage)
+        if row.get("from_file"):     # not written here: said first, and its words in quotes
+            said = {"from_file": row["from_file"], **said, "summary": quoted(said["summary"], 400)}
+            if why:
+                said["reason"] = quoted(said["reason"], WHY_CHARS + 8)
         if replaced:
             said["replaces"] = replaced[:8]
         if row["type"] == "Thread" and row.get("status"):
@@ -224,4 +236,4 @@ def words(
 
 def _short(text: str, limit: int, ref: str) -> str:
     return text if len(text) <= limit else (
-        text[:limit].rsplit(None, 1)[0] + f" ... (recall {ref} for the rest)")
+        whole_words(text, limit) + f" ... (recall {ref} for the rest)")

@@ -606,6 +606,13 @@ def claimed(source_id: str) -> tuple[str, str | None, float] | None:
 
 
 IMPORTER = "import:open-format"
+AUTHOR_CHARS = 80
+
+
+def one_line(text: str) -> str:
+    """The printable words of a text from a file, on one line: with its own line breaks it
+    could draw a heading and pass for a part of the answer around it."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
 
 
 async def imported_marks(
@@ -628,7 +635,8 @@ async def imported_marks(
     for r in rows:
         c = claimed(r["written"]) if r["written"] else None
         out[str(r["object_id"])] = {
-            "file": r["file"], "claimed_by": c[0] if c else None, "claimed_kind": r["kind"]}
+            "file": r["file"], "claimed_by": one_line(c[0])[:AUTHOR_CHARS] if c else None,
+            "claimed_kind": one_line(r["kind"])[:AUTHOR_CHARS] if r["kind"] else r["kind"]}
     return out
 
 

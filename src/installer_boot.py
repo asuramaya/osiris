@@ -306,6 +306,7 @@ def sync_units(env: I.Env, rec: dict[str, object], say: Callable[[str], None],
 
 def disable_autostart(env: I.Env, say: Callable[[str], None] = print) -> int:
     rec = I.read_record(env)
+    I.say_refused(rec, say)
     boot = rec.get("autostart")
     if not isinstance(boot, dict):
         say("Autostart is not on; nothing to undo.")
@@ -313,7 +314,7 @@ def disable_autostart(env: I.Env, say: Callable[[str], None] = print) -> int:
     e = dict(os.environ)
     units = [str(u) for u in boot.get("units", [])]
     if boot.get("kind") == "systemd" and units:
-        if env.execute(ctl("disable", "--now", *units), e) != 0:
+        if env.execute(ctl("disable", "--now", "--", *units), e) != 0:
             say(f"  FAILED: `systemctl --user disable --now {' '.join(units)}`. Nothing was "
                 "removed: the files and the record are still here, so running the same "
                 "command again tries again.")
@@ -440,6 +441,21 @@ def _undo_claude(env: I.Env, say: Callable[[str], None], url: str) -> None:
         "  claude: could not take the entry back; run `claude mcp remove osiris --scope user`")
 
 
+def _setup_fits(env: I.Env, rec: dict[str, object]) -> bool:
+    """Does the record say this install is made from this checkout: its project, the compose
+    file setup uses here (which exists here), and a database port."""
+    name = I._compose_file(env)
+    return (rec.get("project") == env.project and rec.get("compose") == name
+            and (env.repo / name).is_file() and isinstance(rec.get("db_port"), int))
+
+
+def _inside(folder: str, repo: Path) -> bool:
+    try:
+        return Path(folder).resolve().is_relative_to(repo.resolve())
+    except OSError:
+        return False
+
+
 def uninstall(env: I.Env, say: Callable[[str], None] = print, *, check: bool = False,
               delete_data: str | None = None, yes: bool = False,
               ask: Callable[[str], str] = input) -> int:
@@ -452,6 +468,7 @@ def uninstall(env: I.Env, say: Callable[[str], None] = print, *, check: bool = F
         if rec.get(key):
             setattr(env, attr, rec[key])
     env.passwords = str(rec.get("passwords", "default"))
+    I.say_refused(rec, say)     # the whole record is read and checked before anything is stopped
     boot = rec.get("autostart")
     edited = rec.get("edited") if isinstance(rec.get("edited"), dict) else {}
     reg = rec.get("registered")
@@ -461,6 +478,30 @@ def uninstall(env: I.Env, say: Callable[[str], None] = print, *, check: bool = F
     url = f"http://127.0.0.1:{rec.get('mcp_port')}/mcp"
     compose = ["docker", "compose", "-p", env.project, "-f",
                str(env.repo / I._compose_file(env))]
+    folders = env.project_folders(env.project)
+    if folders is None:
+        say(f"Docker did not say which folder the containers of project {env.project} were made "
+            "from, so nothing was changed. Is Docker running?")
+        return 1
+    others = sorted(f for f in folders if not _inside(f, env.repo))
+    there = [f for f in others if Path(f).exists()]
+    if there:
+        say(f"The Docker project {env.project} belongs to {there[0]}, not to this checkout "
+            f"({env.repo}); nothing was changed. Run the uninstall from there, or remove those "
+            "containers with Docker yourself.")
+        return 2
+    for moved in others:
+        say(f"The containers of project {env.project} were made from {moved}, which is not there "
+            f"any more (was this checkout moved to {env.repo}?). Going on.")
+    # Compose records no folder on a volume: with no container left (after a stop with down) the
+    # volumes cannot say where they came from
+    volumes_only = not folders and env.project_exists(env.project)
+    if volumes_only and delete_data is not None and not _setup_fits(env, rec):
+        say(f"Docker does not record where the volumes of project {env.project} came from, and "
+            "no container of it is left to say. They are deleted only when this checkout's own "
+            "setup record names the project and its compose file; it does not, so nothing was "
+            "changed.")
+        return 2
     wipe = delete_data is not None
     if wipe and delete_data != env.project:
         say(f"--delete-data needs the project's name typed exactly ({env.project}); "

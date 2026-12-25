@@ -183,7 +183,7 @@ async def test_a_handoff_read_in_from_a_file_shows_in_orient_marked_and_is_taken
     part = seen["came_from_a_file"]
     # a small install answers with fewer keys: this one must be among them
     assert shape_result("orient", seen)["came_from_a_file"] == part
-    assert part["handoff"]["written_by_according_to_the_file"] == "agent:far"
+    assert part["handoff"]["written_by_according_to_the_file"] == '"agent:far"'
     assert "readme, then the tests" in part["handoff"]["reason"]
     assert "handoff" not in seen or all(h["id"] != part["handoff"]["id"] for h in seen["handoff"])
     out = await srv.ack_handoff(part["handoff"]["id"], ctx=_as("agent:bb000001"))
@@ -200,3 +200,39 @@ async def test_a_handoff_read_in_from_a_file_shows_in_orient_marked_and_is_taken
     assert not any(h["id"] == part["handoff"]["id"] for h in after.get("open_handoffs", []))
     again = await srv.ack_handoff(part["handoff"]["id"], ctx=_as("agent:cc000001"))
     assert "already acknowledged" in again["error"]
+
+
+async def test_a_record_of_blanks_never_costs_a_session_its_bearings(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cut kept the words before the one it ran through and found none; the whole answer
+    failed, in this project, from then on."""
+    from src.orchestrator import about, from_file, handoffs
+
+    assert handoffs.whole_words("one two three", 9) == "one two"
+    assert handoffs.whole_words(" " * 500, 160) == handoffs.whole_words("", 160) == ""
+    assert about._short(" " * 500 + "x", 300, "abc").strip().startswith("...")
+    await seed_default_compositions(actions.pool)
+    await _leave("agent:aa000001")
+    proj = await actions.pool.fetchval(
+        "SELECT id FROM objects WHERE type='SoftwareProject' AND canonical LIKE '%widget'")
+    d = await actions.create_or_find_object("Decision", "decision:blank0001", "import:open-format")
+    late = datetime.now(UTC) + timedelta(seconds=30)
+    for name, value in (("summary", " " * 500 + "x"), ("rationale", "\n" * 900 + "x"),
+                        ("claimed_is_handoff", "true"), ("imported_from", "0123456789ab")):
+        await actions.assert_property(d, name, value, "import:open-format", late, 0.5,
+                                      evidence_class="imported")
+    await actions.create_link(d, proj, "in_repo", "import:open-format", NOW, 0.5)
+    ledger = await actions.create_or_find_object(
+        "Reference", "file-import:0123456789ab", "import:open-format")
+    await actions.assert_property(ledger, "records_imported", "1", "import:open-format", NOW,
+                                  0.5, evidence_class="imported")
+    seen = await srv.orient(ctx=_as("agent:cc000001"))
+    assert "error" not in seen and seen["came_from_a_file"]["handoff"]["id"] == str(d)[:8]
+
+    async def broken(*_a: Any) -> None:       # and whatever else a file may hold one day
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(from_file, "came_from_a_file", broken)
+    seen = await srv.orient(ctx=_as("agent:cc000001"))
+    assert "error" not in seen and "came_from_a_file" not in seen and seen["recent_decisions"]
