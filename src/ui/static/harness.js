@@ -1,5 +1,5 @@
-/* What the program an agent runs in can tell about it, beside its conversation: the permission mode and its menu in the
- * header, its own task list and its recap at the end of the conversation. One address answers for every program
+/* What the program an agent runs in can tell about it, beside its conversation: the permission mode and its menu at the
+ * message box, its own task list and its recap at the end of the conversation. One address answers for every program
  * (GET /sessions/{id}/harness, src/orchestrator/harness_panel.py); a part that is not there is not drawn.
  * The mode changes on a click here and nowhere else. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {

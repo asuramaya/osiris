@@ -154,13 +154,15 @@ def test_the_first_draw_waits_for_its_parts_a_failed_read_retries_and_a_phone_op
     assert "Trying again in ' + wait + ' s." in details and "Math.min(10, 2 * Math.pow(2" in details
 
 
-def test_the_context_bar_spans_only_the_chat_and_the_percent_stands_in_the_header() -> None:
+def test_the_memory_bar_is_the_bottom_edge_of_the_message_box_and_the_percent_stands_in_it() -> None:
     talk = (_STATIC / "conversation.js").read_text()
-    chat = talk.split('<div class="talk-chat">', 1)[1].split('<div id="talk-body"', 1)[0]
-    assert 'id="talk-ctx"' in chat                                  # inside the chat column, not above the details
+    foot = talk.split('<div id="talk-box"', 1)[1].split('<aside id="det-side"', 1)[0]
+    assert foot.index('id="talk-tools"') < foot.index('id="talk-ctx"')   # inside the chat column, not under the details
     assert "det-ctx-label" not in talk                              # no number inside the bar
-    head = talk.split("function talkHeadHtml(", 1)[1].split("function talkBoxHtml(", 1)[0]
-    assert "'det-pct'" in head and "pctLevel(pct)" in talk and "lineageNumber(line.generation)" in head
+    tools = talk.split("function talkToolsHtml(", 1)[1].split("function talkBoxHtml(", 1)[0]
+    head = talk.split("function talkHeadHtml(", 1)[1].split("function talkToolsHtml(", 1)[0]
+    assert "'det-pct'" in tools and "'det-pct'" not in head
+    assert "pctLevel(pct)" in talk and "lineageNumber(line.generation)" in head
 
 
 def test_the_lineage_filter_and_the_generation_number_are_wired_in() -> None:

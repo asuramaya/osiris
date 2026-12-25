@@ -250,8 +250,8 @@ function talkMerge(items, fresh) {
 }
 
 // ── Page ────────────────────────────────────────────────────────────────────
-// One band of a fixed height. Left: state, name, project (opens the project) and under them what it is doing now. Right: one group of
-// buttons (model, memory, mode, helpers; a part with no data is left out), then Details and More as quiet icons with names.
+// One quiet line: state, name, project (opens the project), then Details and More. What the agent is doing stands in the
+// conversation, and its model, mode and memory at the message box (talkToolsHtml): nothing is said twice.
 function talkHeadHtml(a, line, now, ui) {
   if (!a) return '';
   var wide = !!TALK.project, id = homeText(a.id || '');
@@ -260,11 +260,9 @@ function talkHeadHtml(a, line, now, ui) {
     var can = a.can || [], runs = can.indexOf('send') >= 0, ended = can.indexOf('resume') >= 0, item = function(what, words, cls) {
       return '<button type="button" class="det-menu-item' + (cls || '') + '" role="menuitem" data-crew="ask" data-act="' + what + '" data-id="' + id + '">' + words + '</button>';
     };
-    // the generation is here (and in Details, with the ones before it); on a phone the project and the model too, so the header is one row
+    // the generation is here (and in Details, with the ones before it); on a phone the project too
     var phone = (a.project ? '<button type="button" class="det-menu-item det-phone" role="menuitem" data-crew="project" data-id="' + homeText(a.project) + '">Project: ' + homeText(a.project) + '</button>' : '') +
-      (line && line.generation && line.generation.number && typeof lineageNumber === 'function' ? '<div class="det-menu-note">' + homeText(lineageNumber(line.generation)) + '</div>' : '') +
-      (line && line.model ? '<div class="det-menu-note det-phone">Model: ' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</div>' : '') +
-      (harnessModeHtml(a) ? '<div class="det-menu-note det-phone">Mode: ' + harnessModeHtml(a) + '</div>' : '');
+      (line && line.generation && line.generation.number && typeof lineageNumber === 'function' ? '<div class="det-menu-note">' + homeText(lineageNumber(line.generation)) + '</div>' : '');
     menu = '<details class="det-more"><summary class="hd-icon" title="More" aria-label="More"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="12.5" cy="8" r="1.4" fill="currentColor"/></svg></summary><div class="det-menu" role="menu">' + phone +
       (a.object ? '<button type="button" class="det-menu-item" role="menuitem" data-talk="map">On the map</button>' : '') +
       (/^https:\/\/claude\.ai\//.test(a.url || '') ? '<a class="det-menu-item" role="menuitem" href="' + homeText(a.url) + '" target="_blank" rel="noopener">Open on the web</a>' : '') +
@@ -272,29 +270,27 @@ function talkHeadHtml(a, line, now, ui) {
   }
   var asking = !wide && ui && ui.acting && ui.acting.job === a.id ? crewActsHtml(a, ui) : '';
   var state = a.state === 'finished' && a.open ? 'idle' : a.state;
-  // What it is doing now, in one line: the line the agent list shows, else the state in words. The second line is always there
-  // (a blank one when there is nothing to say), so the header keeps its height when a line comes or goes.
-  var doing = homeText(a.line || TALK_STATE[state] || '') || '&nbsp;';
   var left = '<div class="hd-left"><div class="hd-l1"><h2 class="det-name' + (TALK.project === '*' ? ' det-sr' : '') + '">' + (a.state ? '<span class="home-dot ' + state + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name) + '</h2>' +
-    '<span class="talk-when det-role">' + (a.project && !wide ? '<button type="button" class="crew-link" data-crew="project" data-id="' + homeText(a.project) + '" title="Open the project">' + homeText(a.project) + '</button>' : '') + '</span></div>' +
-    (wide ? '' : '<div class="hd-l2" title="' + homeText(a.line || '') + '">' + doing + '</div>') + '</div>';
-  var caps = '';
-  if (!wide) {
-    var kids = (ui && ui.live && ui.live.sessions && ui.live.sessions[a.id] && ui.live.sessions[a.id].children) || [];
-    var runs2 = kids.filter(function(c) { return c.running; }), waits = runs2.some(function(c) { return c.waiting || c.state === 'waiting'; });
-    var ctx = line && line.context != null ? Math.max(0, Math.min(100, line.context)) : null;
-    // each part is a real button (or the model's own); a part with no data is left out. Memory opens the earlier memories in Details,
-    // helpers the running ones; the mode opens its menu (harness.js).
-    caps = '<div class="hd-caps" role="group" aria-label="This conversation">' +
-      (line && line.model ? '<span class="hd-seg hd-model"><span class="det-modelname">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</span></span>' : '') +
-      (ctx != null ? '<button type="button" class="hd-seg hd-mem" data-head="memory" title="How much of its memory this conversation fills. A full one is summed up and carries on. Open the earlier memories." aria-label="Memory ' + ctx + ' percent full. Open the earlier memories in Details"><span class="hd-bar ' + pctLevel(ctx) + '" aria-hidden="true"><i style="width:' + ctx + '%"></i></span>' + pctHtml(ctx, 'det-pct') + '</button>' : '') +
-      (harnessModeHtml(a) ? '<span class="hd-seg hd-model hd-mode">' + harnessModeHtml(a) + '</span>' : '') +
-      (runs2.length ? '<button type="button" class="hd-seg hd-helpers" data-head="helpers" title="Helpers running now. Open the list." aria-label="' + runs2.length + (runs2.length === 1 ? ' helper' : ' helpers') + ' running' + (waits ? ', one waits for you' : '') + '. Open the list"><span class="hd-word">Helpers</span><span class="hd-badge' + (waits ? ' wait' : '') + '">' + runs2.length + '</span></button>' : '') +
-      '</div>';
-  }
+    '<span class="talk-when det-role">' + (a.project && !wide ? '<button type="button" class="crew-link" data-crew="project" data-id="' + homeText(a.project) + '" title="Open the project">' + homeText(a.project) + '</button>' : '') + '</span></div></div>';
   var details = wide ? '' : '<button type="button" class="hd-icon" data-det-toggle title="Details" aria-label="Details" aria-pressed="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3v10" stroke="currentColor" stroke-width="1.5"/></svg></button>';
   return '<button type="button" class="home-act talk-all" data-talk="list" aria-label="All agents"><span class="talk-all-long">All agents</span><span class="talk-all-short" aria-hidden="true">←</span></button>' + left +
-    '<span class="talk-space"></span><div class="hd-right">' + caps + details + menu + '</div>' + asking;
+    '<span class="talk-space"></span><div class="hd-right">' + details + menu + '</div>' + asking;
+}
+// The foot of the message box: whose model it is, what it may do unasked, its running helpers, and at the right how full its memory
+// is; the bar along the bottom edge (talk-ctx) shows the same number. Drawn apart from the box, so what is being typed is never touched.
+function talkToolsHtml(a, line, ui) {
+  if (!a || TALK.project || TALK.sub) return '';
+  var kids = (ui && ui.live && ui.live.sessions && ui.live.sessions[a.id] && ui.live.sessions[a.id].children) || [];
+  var runs2 = kids.filter(function(c) { return c.running; }), waits = runs2.some(function(c) { return c.waiting || c.state === 'waiting'; });
+  var ctx = line && line.context != null ? Math.max(0, Math.min(100, line.context)) : null;
+  // each part is a real button (or the model's own); a part with no data is left out. Memory opens the earlier memories in Details,
+  // helpers the running ones; the mode opens its menu (harness.js).
+  return '<div class="hd-caps" role="group" aria-label="This conversation">' +
+    (line && line.model ? '<span class="hd-seg hd-model"><span class="det-modelname">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</span></span>' : '') +
+    (harnessModeHtml(a) ? '<span class="hd-seg hd-model hd-mode">' + harnessModeHtml(a) + '</span>' : '') +
+    (runs2.length ? '<button type="button" class="hd-seg hd-helpers" data-head="helpers" title="Helpers running now. Open the list." aria-label="' + runs2.length + (runs2.length === 1 ? ' helper' : ' helpers') + ' running' + (waits ? ', one waits for you' : '') + '. Open the list"><span class="hd-word">Helpers</span><span class="hd-badge' + (waits ? ' wait' : '') + '">' + runs2.length + '</span></button>' : '') +
+    (ctx != null ? '<button type="button" class="hd-seg hd-mem" data-head="memory" title="How much of its memory this conversation fills. A full one is summed up and carries on. Open the earlier memories." aria-label="Memory ' + ctx + ' percent full. Open the earlier memories in Details">' + pctHtml(ctx, 'det-pct') + '</button>' : '') +
+    '</div>';
 }
 // A touch screen of phone width: Enter writes a new line there, and the round Send button sends.
 function talkPhone() { return !!(window.matchMedia && window.matchMedia('(max-width: 720px) and (pointer: coarse)').matches); }
@@ -395,7 +391,7 @@ function talkBodyHtml(talk, now) {
     (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '');
 }
 
-// The context bar under the header, and the side panel: open or shut, its width, and who it covers.
+// The memory bar along the bottom edge of the message box, and the side panel: open or shut, its width, and who it covers.
 const DET_WIDTH_KEY = 'osiris.details.width', DET_OPEN_KEY = 'osiris.details.open', DET_CHAT_MIN = 480;
 function detLayout(status) {
   var main = document.querySelector('.talk-main'); if (!main) return;
@@ -583,13 +579,15 @@ function talkPaintFrame() {
     var mark = list.querySelector('[aria-current]');
     if (mark) { var fold = mark.closest('details'); if (fold) fold.open = true; mark.scrollIntoView({ block: 'nearest' }); list.dataset.here = here; }
   }
-  var live = !TALK.sub && CREW.live && CREW.live.sessions[TALK.job], head = talkHeadHtml(TALK.about, live && Object.assign({}, live.status, { generation: live.generation }), now, CREW);
+  var live = !TALK.sub && CREW.live && CREW.live.sessions[TALK.job], status = live && Object.assign({}, live.status, { generation: live.generation }), forced = TALK.headed == null, head = talkHeadHtml(TALK.about, status, now, CREW);
   detLayout(live && live.status);
   if (TALK.headed !== head) {
     var top0 = talkEl('talk-head'), more = !!top0.querySelector('.det-more[open]');   // an open menu stays open when the header is drawn again
     top0.innerHTML = head; TALK.headed = head;
     if (more && (more = top0.querySelector('.det-more'))) more.open = true;
   }
+  var tools = talkEl('talk-tools'), toolsHtml = talkToolsHtml(TALK.about, status, CREW);
+  if (tools && (forced || TALK.tooled !== toolsHtml)) { tools.innerHTML = toolsHtml; TALK.tooled = toolsHtml; }
 }
 // Puts words where the caret stands, as if they were typed, so Ctrl+Z takes them back.
 function talkType(t, words) {
@@ -880,9 +878,9 @@ async function renderConversations() {
 }
 async function talkRender(turn) {
   $('result').innerHTML = '<div class="talk crew"><h2 class="det-sr">Agents</h2><nav id="talk-list" class="talk-list" aria-label="Projects and agents"></nav><div class="talk-resize" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the agent list" aria-valuemin="64" aria-valuemax="480" aria-valuenow="290" title="Drag, or press Left and Right"></div><section class="talk-main"><div id="talk-head" class="talk-head"></div>' +
-    '<div class="det-tabs" role="tablist" aria-label="Chat or details"><button type="button" role="tab" data-det-tab="chat">Chat</button><button type="button" role="tab" data-det-tab="details">Details</button></div><div class="talk-split"><div class="talk-chat"><p id="talk-live" class="det-sr" role="status" aria-live="polite" aria-atomic="true"></p><div id="talk-ctx" class="det-ctx" role="progressbar" aria-label="How much of its memory this conversation fills" aria-valuemin="0" aria-valuemax="100" hidden></div><div id="talk-body" class="talk-body" tabindex="0" aria-label="Conversation"></div><div class="talk-edge"><button type="button" id="talk-latest" class="talk-latest" data-talk="latest" aria-label="Go to the newest" title="Newest (End)" hidden><span aria-hidden="true">↓</span></button></div><div id="talk-box" class="talk-box"></div></div>' +
+    '<div class="det-tabs" role="tablist" aria-label="Chat or details"><button type="button" role="tab" data-det-tab="chat">Chat</button><button type="button" role="tab" data-det-tab="details">Details</button></div><div class="talk-split"><div class="talk-chat"><p id="talk-live" class="det-sr" role="status" aria-live="polite" aria-atomic="true"></p><div id="talk-body" class="talk-body" tabindex="0" aria-label="Conversation"></div><div class="talk-edge"><button type="button" id="talk-latest" class="talk-latest" data-talk="latest" aria-label="Go to the newest" title="Newest (End)" hidden><span aria-hidden="true">↓</span></button></div><div id="talk-box" class="talk-box"></div><div id="talk-tools" class="talk-tools"></div><div id="talk-ctx" class="det-ctx" role="progressbar" aria-label="How much of its memory this conversation fills" aria-valuemin="0" aria-valuemax="100" hidden></div></div>' +
     '<aside id="det-side" class="det-side" aria-label="Details"><div id="det-grip" class="det-grip" role="separator" aria-orientation="vertical" aria-label="Resize the details" tabindex="0"></div><div id="det-host" class="det-hostbox"></div></aside></div></section></div>';
-  delete $('result').dataset.home; TALK.listed = null; TALK.headed = null;
+  delete $('result').dataset.home; TALK.listed = null; TALK.headed = null; TALK.tooled = null;
   var body = talkEl('talk-body');
   body.addEventListener('scroll', talkScrolled, { passive: true });
   ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function(k) { body.addEventListener(k, talkLetGo, { passive: true }); });
