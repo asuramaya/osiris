@@ -50,7 +50,7 @@ const draw=()=>s.sideHtml(D,ctx,NOW);
 def test_work_starts_with_what_someone_asked_and_keeps_apart_what_nobody_asked() -> None:
     got = _js("""const w=s.sideWork(D,ctx); const first=draw().body; s.SIDE.part.work='old'; const old=draw().body;
       return {keys:Object.fromEntries(Object.entries(w).map(([k,v])=>[k,v.map(r=>r.key)])), first, old, tabs:s.sideTabsHtml(D,ctx)};""")
-    assert got["keys"] == {"yours": ["n:session:s1", "n:thread:t2"], "working": ["w:w1"], "waiting": ["w:w2"], "finished": [], "old": ["w:t1"], "off": []}
+    assert got["keys"] == {"yours": ["n:session:s1", "n:thread:t2"], "working": ["w:w1"], "waiting": ["w:w2"], "finished": [], "old": ["w:t1"], "auto": [], "off": []}
     assert "May I restart the box?" in got["first"] and "needs your input" not in got["first"]   # its own words, not the state
     assert "Nobody was asked this" not in got["first"] and "Nobody was asked this" in got["old"]
     assert 'aria-label="2 for you">2<' in got["tabs"] and 'aria-label="9 new">9<' in got["tabs"]
@@ -99,6 +99,20 @@ def test_the_path_names_the_levels_and_old_addresses_land_on_a_tab() -> None:
     assert [got["path"].index(w) for w in ("Everything", ">osiris<", ">Ra<")] == sorted(got["path"].index(w) for w in ("Everything", ">osiris<", ">Ra<"))
     assert got["path"].count('aria-current="true"') == 1 and 'data-side-level="global" aria-current' in got["path"]
     assert got["tabs"] == ["work", "work", "history", "history", "running", "running", "running", "mail", ""]
+
+
+@needs_node
+def test_a_plain_sentence_is_shown_first_and_what_a_program_wrote_stands_apart() -> None:
+    got = _js("""s.SIDE.part={}; D.scope=D.base={kind:'global'}; D.filter='work'; D.sel=null;
+      const N=(id,x)=>Object.assign({source:'thread',id,title:'LONG CODES '+id,who:'Ra',project:'osiris',since:'2026-12-24T10:00:00Z',acts:[]},x), W=(id,x)=>Object.assign({id,title:'WORK CODES '+id,who:'Ra',project:'osiris',pile:'working',opened:'2026-12-24T10:00:00Z',touched:'2026-12-24T10:00:00Z',can:[]},x);
+      D.data={needs:[N('a',{headline:'Plug in the drive'}),N('b',{automatic:true})],work:{items:[W('c',{headline:'The lists read well'}),W('d',{automatic:true})]}};
+      const w=s.sideWork(D,ctx), ids=k=>w[k].map(r=>r.raw.id); s.SIDE.part.work='working'; const body=draw().body;
+      D.data={needs:[],work:{items:[W('d',{automatic:true})]}}; s.SIDE.part={}; const only=draw().body;
+      return {yours:ids('yours'),working:ids('working'),auto:ids('auto'),ask:s.sideAsk(w.yours[0]).title,body,only};""")
+    assert (got["yours"], got["working"], got["auto"]) == (["a"], ["c"], ["b", "d"])
+    assert got["ask"] == "Plug in the drive"
+    assert "The lists read well" in got["body"] and "WORK CODES" not in got["body"]
+    assert "WORK CODES d" in got["only"]          # with nothing else there, it is shown and not an empty list
 
 
 @needs_node

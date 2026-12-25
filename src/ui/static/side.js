@@ -10,7 +10,7 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
 const SIDE_TABS = [['files', 'Files'], ['work', 'Work'], ['mail', 'Mail'], ['running', 'Running'], ['history', 'History']];
 // the parts of a tab, in the order they stand; an empty part is not drawn
 const SIDE_PARTS = {
-  work: [['yours', 'yours'], ['working', 'going on'], ['waiting', 'waiting'], ['finished', 'to check'], ['old', "nobody's"], ['off', 'put off']],
+  work: [['yours', 'yours'], ['working', 'going on'], ['waiting', 'waiting'], ['finished', 'to check'], ['old', "nobody's"], ['auto', 'automatic'], ['off', 'put off']],
   mail: [['mine', 'With you'], ['agents', 'Between agents'], ['auto', 'Automatic']],
   running: [['on', 'running'], ['done', 'finished'], ['start', 'not running']],
 };
@@ -26,11 +26,12 @@ function sideTabs(st) { return SIDE_TABS.filter(function(t) { return t[0] !== 'f
 function sideRows(st, ctx, filter) { return detRowsFor(Object.assign({}, st, { filter: filter, filed: false }), ctx); }
 // Work: what waits for the operator (asked by someone), and the open pieces of work by how they stand. A piece that
 // is the operator's only because nobody else was named stands under "nobody's": nobody asked anything.
+// What a program wrote stands apart, under "automatic", and is not counted as waiting for anyone.
 function sideWork(st, ctx) {
-  var needs = sideRows(st, ctx, 'needs'), asked = {}, out = { yours: needs, working: [], waiting: [], finished: [], old: [], off: [] };
-  needs.forEach(function(r) { if (r.raw.source === 'thread') asked[r.raw.id] = true; });
-  sideRows(st, ctx, 'work').forEach(function(r) { if (!asked[r.raw.id]) (out[r.pile === 'yours' ? 'old' : r.pile] || out.working).push(r); });
-  out.off = ((st.data && st.data.putOff) || []).map(function(i) { return { key: 'n:' + i.source + ':' + i.id, kind: 'off', title: i.title, project: i.project, who: i.who, raw: i }; });
+  var needs = sideRows(st, ctx, 'needs'), asked = {}, out = { yours: [], working: [], waiting: [], finished: [], old: [], auto: [], off: [] };
+  needs.forEach(function(r) { if (r.raw.source === 'thread') asked[r.raw.id] = true; (r.raw.automatic ? out.auto : out.yours).push(r); });
+  sideRows(st, ctx, 'work').forEach(function(r) { if (!asked[r.raw.id]) (r.raw.automatic ? out.auto : out[r.pile === 'yours' ? 'old' : r.pile] || out.working).push(r); });
+  out.off = ((st.data && st.data.putOff) || []).map(function(i) { return { key: 'n:' + i.source + ':' + i.id, kind: 'off', title: i.headline || i.title, project: i.project, who: i.who, raw: i }; });
   if (st.scope && st.scope.kind !== 'global') out.off = out.off.filter(function(r) { return st.scope.kind === 'project' ? r.project === st.scope.id : false; });
   return out;
 }
@@ -62,7 +63,7 @@ function sidePart(st, tab, lists) {
   var parts = SIDE_PARTS[tab], own = SIDE.part[tab]; if (!parts) return '';
   if (!lists) return own || parts[0][0];
   if (own && lists[own] && lists[own].length) return own;
-  var first = parts.find(function(p) { return p[0] !== 'off' && !(p[0] === 'yours' && sideAsked(st)) && lists[p[0]] && lists[p[0]].length; });
+  var first = parts.find(function(p) { return p[0] !== 'off' && p[0] !== 'auto' && !(p[0] === 'yours' && sideAsked(st)) && lists[p[0]] && lists[p[0]].length; }) || parts.find(function(p) { return lists[p[0]] && lists[p[0]].length; });
   return first ? first[0] : parts[0][0];
 }
 // The entries of the open tab, in the order of the pages.
@@ -101,6 +102,7 @@ function sideAsk(r) {
   var raw = r.raw || {}, title = r.title, who = r.who;
   if (raw.source === 'session' && raw.text) { who = String(raw.title || '').replace(/ needs your input$/, ''); title = raw.text; }
   var m = raw.source === 'request' && /^([A-Za-z][\w-]{1,24}): (.+)/s.exec(title); if (m) { who = m[1].charAt(0).toUpperCase() + m[1].slice(1); title = m[2]; }
+  if (raw.headline) title = raw.headline;   // the writer's own plain sentence
   if (/^agent:/.test(String(who || ''))) who = '';
   return { title: title, who: detWho(who) };
 }
@@ -125,7 +127,7 @@ function sidePathHtml(st) {
   return steps.map(function(s) { return '<button type="button" class="sd-step" data-side-level="' + s[0] + '"' + (s[0] === now ? ' aria-current="true"' : '') + '>' + homeText(s[1]) + '</button>'; }).join('<span class="sd-slash" aria-hidden="true">/</span>');
 }
 function sideTabsHtml(st, ctx) {
-  var on = sideTab(st), yours = st.data && st.data.needs ? sideRows(st, ctx, 'needs').length : 0, mail = sideUnread(st);
+  var on = sideTab(st), yours = st.data && st.data.needs ? sideRows(st, ctx, 'needs').filter(function(r) { return !r.raw.automatic; }).length : 0, mail = sideUnread(st);
   return sideTabs(st).map(function(t) {
     var n = t[0] === 'work' ? yours : t[0] === 'mail' ? mail : 0, name = t[0] === 'running' && st.scope && st.scope.kind === 'agent' ? 'Helpers' : t[1];
     return '<button type="button" role="tab" class="sd-tab" data-side-tab="' + t[0] + '" aria-selected="' + (t[0] === on) + '" tabindex="' + (t[0] === on ? 0 : -1) + '">' + name + (n ? '<span class="sd-n" aria-label="' + n + (t[0] === 'work' ? ' for you' : ' new') + '">' + n + '</span>' : '') + '</button>';
@@ -166,7 +168,7 @@ function sideEntryHtml(r, st, now) {
   if (r.kind === 'happened') return '<li class="sd-it"><div class="sd-open"><span class="sd-mid"><span class="sd-t">' + homeText((st.scope || {}).kind === 'project' ? 'Since you last looked' : r.title) + '</span><small>' +
     homeText([raw.commits && sideCount(raw.commits, 'change saved', 'changes saved'), raw.decisions && sideCount(raw.decisions, 'decision'), raw.closed && sideCount(raw.closed, 'piece of work finished', 'pieces of work finished')].filter(Boolean).join(', ')) + '</small></span></div></li>';
   if (r.kind === 'off') return '<li class="sd-it"><div class="sd-open"><span class="sd-mid"><span class="sd-t">' + homeText(r.title) + '</span><small>' + homeText((raw.put_off && raw.put_off.words) || 'put off') + '</small></span><button type="button" class="sd-act" data-det-bring="' + homeText(raw.source + ':' + raw.id) + '">Bring back</button></div></li>';
-  var ask = r.kind === 'needs' ? sideAsk(r) : { title: r.title, who: r.who }, can = r.kind === 'needs' ? raw.acts || [] : raw.can || [];
+  var ask = sideAsk(r), can = r.kind === 'needs' ? raw.acts || [] : raw.can || [];
   var when = r.kind === 'needs' ? 'since ' + homeAgo(r.at, now) : 'opened ' + homeAgo(r.opened || r.at, now);
   if (raw.folded) when = '';
   return '<li class="sd-it"><button type="button" class="sd-open"' + open + '><span class="sd-mid"><span class="sd-t">' + homeText(ask.title) + '</span><small>' +
@@ -209,9 +211,9 @@ function sideOpenHtml(r, st, ctx, now) {
     (r.command ? '<pre class="sd-cmd">' + homeText(r.command) + '</pre>' : '') + (t == null ? '<p class="home-quiet" role="status">Loading…</p>' : t.error ? '<p class="home-result bad" role="alert">' + homeText(t.error) + '</p>' : '<pre class="sd-out" tabindex="0">' + homeText(t.text || 'Nothing printed yet.') + '</pre>') + '</div>';
   if (r.kind === 'start') return '<div class="sd-read"><p class="sd-kind">Not running' + (r.project ? ' · ' + homeText(r.project) : '') + '</p><h2 class="sd-big">' + homeText(r.title) + '</h2>' + (typeof homeitemsStartFormHtml === 'function' ? homeitemsStartFormHtml(raw, now) : '') + '</div>';
   if (raw.folded && typeof sugLowerHtml === 'function') return '<div class="sd-read">' + sugLowerHtml(r) + '</div>';
-  var ask = r.kind === 'needs' ? sideAsk(r) : { title: r.title, who: r.who }, whole = t && !t.error && t.text ? t.text : raw.source === 'session' || raw.source === 'request' ? raw.text || r.title : r.title;
+  var ask = sideAsk(r), whole = t && !t.error && t.text ? t.text : raw.source === 'session' || raw.source === 'request' ? raw.text || r.title : r.title;
   if (raw.source === 'request') whole = whole.replace(/^[A-Za-z][\w-]{1,24}: /, '');
-  var cut = sideSplit(whole), stand = { yours: 'For you', working: 'Going on', waiting: 'Waiting', finished: 'To check', old: "Nobody's yet" }, holder = sideHolder(r, ctx);
+  var cut = raw.headline ? [raw.headline, whole === raw.headline ? '' : whole] : sideSplit(whole), stand = { yours: 'For you', working: 'Going on', waiting: 'Waiting', finished: 'To check', old: "Nobody's yet" }, holder = sideHolder(r, ctx);
   var answers = r.kind === 'needs' && ((raw.acts || []).indexOf('answer') >= 0 || raw.source === 'session' || raw.source === 'request'), hint = answers ? 'Answer' + (ask.who ? ' ' + ask.who : '') : holder ? 'Tell ' + holder.name + ' something about this' : '';
   var kind = [r.kind === 'needs' ? 'For you' : stand[r.pile] || 'Open'].concat(sideWhere(st, detWho(ask.who), r.project), r.at ? 'opened ' + homeAgo(r.opened || r.at, now) : '').filter(Boolean).join(' · ');
   return '<div class="sd-read"><p class="sd-kind">' + homeText(kind) + '</p>' + (raw.back_again ? '<p class="home-quiet">Back again: ' + homeText(raw.back_again.why) + (raw.back_again.was ? ' (it was put off ' + homeText(raw.back_again.was) + ')' : '') + '.</p>' : '') +

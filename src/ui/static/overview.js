@@ -24,7 +24,7 @@ function ovKey(n) { return n.source + ':' + n.id; }
 
 // ── What counts as a question ───────────────────────────────────────────────
 function ovIsQuestion(n) {
-  if (!n || n.default_owner || n.folded) return false;
+  if (!n || n.default_owner || n.folded || n.automatic) return false;
   return n.source !== 'notes' && n.source !== 'duplicates';
 }
 function ovRank(n) { return n.source === 'session' ? 0 : n.source === 'failure' || n.source === 'seat' ? 2 : 1; }
@@ -85,7 +85,8 @@ function ovWho(n, sessions) {
 }
 // the big words and what stands under them: a running agent's title is only "needs your input", its own words are the question
 function ovWords(n, full) {
-  var body = String(full || n.text || '').trim(), title = String(n.title || '').trim();
+  var body = String(full || n.text || '').trim(), title = String(n.title || '').trim(), said = String(n.headline || '').trim();
+  if (said) { if (body === said) body = ''; return { title: said, body: ovCut(body, 520), more: body.length > 520 }; }   // the writer's own plain sentence
   if (/ needs your input$/i.test(title) && body) {
     var first = /^(.{12,160}?[.?!])(\s|$)/.exec(body.replace(/\s+/g, ' ')); body = body.replace(/\s+/g, ' ');
     title = first ? first[1] : body.length <= 240 ? body : ovCut(body, 160).replace(/…$/, '');   // never broken off when it is short enough to be read whole

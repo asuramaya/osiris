@@ -150,3 +150,11 @@ def test_a_short_question_without_a_full_stop_is_not_broken_off() -> None:
     got = _run("""const n={source:'session',id:'s',title:'Ra needs your input',text:'Should we keep only the people who come up in more than one stream, and delete the notes about all the others from your box and from the backups as well…'};
       const long=o.ovWords(Object.assign({},n,{text:'word '.repeat(80)})); return {w:o.ovWords(n), whole:long.title+' '+long.body===('word '.repeat(80)).trim()};""")
     assert got["w"]["title"].endswith("as well…") and got["w"]["body"] == "" and got["whole"] is True
+
+
+@needs_node
+def test_the_writers_own_sentence_is_the_question_and_a_programs_note_is_none() -> None:
+    got = _run("""const n={source:'thread',id:'t',title:'CODES 1a2b',headline:'May the old copy be deleted?',text:'CODES 1a2b and more'};
+      return {w:o.ovWords(n), q:[o.ovIsQuestion(n), o.ovIsQuestion(Object.assign({},n,{automatic:true}))]};""")
+    assert got["w"]["title"] == "May the old copy be deleted?" and got["w"]["body"] == "CODES 1a2b and more"
+    assert got["q"] == [True, False]
