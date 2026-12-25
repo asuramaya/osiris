@@ -23,7 +23,7 @@ from pathlib import Path
 
 from src import installer as I  # noqa: N812  (the module this one extends)
 
-SERVICES = ("mcp", "worker", "console")
+SERVICES = ("mcp", "worker", "console")  # all there can be; an install runs processes_of(env)
 
 
 def sha(path: Path) -> str | None:
@@ -100,7 +100,7 @@ def pct(path: object) -> str:
 
 
 def unit_names(env: I.Env) -> list[str]:
-    return [f"{env.project}-{svc}.service" for svc in SERVICES]
+    return [f"{env.project}-{svc}.service" for svc in I.processes_of(env)]
 
 
 def launch_agent_dir(env: I.Env) -> Path:
@@ -170,9 +170,9 @@ def autostart_plan(env: I.Env, rec: dict[str, object], offline: bool) -> dict[st
     """{path: text} of every file autostart would write."""
     if env.platform.startswith("darwin"):
         return {str(launch_agent_dir(env) / f"org.osiris.{env.project}.{svc}.plist"):
-                launch_agent_text(env, rec, svc, offline) for svc in SERVICES}
+                launch_agent_text(env, rec, svc, offline) for svc in I.processes_of(env)}
     return {str(unit_dir(env) / f"{env.project}-{svc}.service"):
-            unit_text(env, rec, svc, offline) for svc in SERVICES}
+            unit_text(env, rec, svc, offline) for svc in I.processes_of(env)}
 
 
 def _linger_on(env: I.Env) -> bool:
@@ -253,6 +253,41 @@ def enable_autostart(env: I.Env, say: Callable[[str], None] = print, *, offline:
     say("Autostart is on: after a restart of the computer the servers start by themselves. "
         "Undo with `uv run osiris setup --no-autostart`.")
     return 0
+
+
+def sync_units(env: I.Env, rec: dict[str, object], say: Callable[[str], None],
+               offline: bool) -> None:
+    """Autostart was switched on for some services; the install now has more (a worker asked for
+    later with --with-worker). Show the new service file like the others, record it, write it,
+    and enable it. Never replaces a file setup did not make; never removes a service."""
+    boot = rec.get("autostart")
+    if not isinstance(boot, dict) or boot.get("kind") != "systemd":
+        return
+    have = {str(f) for f in boot.get("files", [])}
+    new = {p: t for p, t in autostart_plan(env, rec, offline).items() if p not in have}
+    if not new:
+        return
+    for path in new:
+        if Path(path).exists():
+            say(f"  Refusing to start the worker with autostart: {path} exists and setup did "
+                "not write it.")
+            return
+    say("Autostart gets one more service file, because this install now has a worker:")
+    for path, text in new.items():
+        say(f"\n  {path}")
+        for line in text.splitlines():
+            say(f"      {line}")
+    names = [Path(p).name for p in new]
+    boot["files"] = sorted(have | set(new))        # recorded first, so --no-autostart removes it
+    boot["units"] = sorted({*(str(u) for u in boot.get("units", [])), *names})
+    I._save(env, rec)
+    for path, text in new.items():
+        I._atomic_write(Path(path), text, 0o644)
+    for cmd in (ctl("daemon-reload"), ctl("enable", *names)):
+        if env.execute(cmd, dict(os.environ)) != 0:
+            say(f"  FAILED: {' '.join(cmd)}. The file is written and recorded; undo with "
+                "`uv run osiris setup --no-autostart`.")
+            return
 
 
 def disable_autostart(env: I.Env, say: Callable[[str], None] = print) -> int:

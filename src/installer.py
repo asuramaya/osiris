@@ -64,6 +64,9 @@ class Env:
     # "default": the fixed ones an install made before this change still uses
     passwords: str = "random"
     redis_port: int = REDIS_PORT
+    # the background worker and the Redis it needs: off in a small install, because nothing a
+    # newcomer does goes through them (see work_queue.optional_queue_pool)
+    worker: bool = False
     # a short fingerprint of the code that is checked out (revision plus uncommitted changes)
     revision: Callable[[], str] = field(default=lambda: "")
     # (revision the database is at, revision the code wants), either None when unknown
@@ -327,7 +330,8 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
                         "nothing else yet. Install Docker, or install by hand with "
                         "docs/INSTALL.md using your own PostgreSQL and Redis", blocker=True))
     port("database", env.db_port)
-    port("redis", env.redis_port)
+    if env.worker:
+        port("redis", env.redis_port)
     port("memory server", mcp_port)
     port("console", console_port)
     key_there = env.key.exists()
@@ -374,12 +378,16 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
     if docker_ok:
         if not env.image_present("postgres:16"):
             downloads.append(("the postgres:16 image", SIZES_MB["postgres"]))
-        if not env.image_present("redis:7"):
+        if env.worker and not env.image_present("redis:7"):
             downloads.append(("the redis:7 image", SIZES_MB["redis"]))
     model_missing = not (env.home / ".cache" / "huggingface" / "hub" / MODEL_CACHE).exists()
-    if model_missing and not offline:
+    if model_missing and not offline and env.worker:
         downloads.append(("a search model, fetched by the worker on its first start",
                           SIZES_MB["model"]))
+    if not env.worker:
+        checks.append(Check("search", True,
+                            "in a small install search works by words only (the worker that "
+                            "builds the meaning index is not started; --with-worker adds it)"))
     if offline:
         checks.append(Check("offline", not downloads,
                             "no downloads needed" if not downloads else
@@ -390,27 +398,35 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
                                 "it and search ranks without it"))
     steps = [
         "install the Python packages (uv sync) if missing",
-        f"start PostgreSQL 16 and Redis 7 as the Docker project {env.project} "
-        f"({_compose_file(env)})",
+        f"start PostgreSQL 16{' and Redis 7' if env.worker else ''} as the Docker project "
+        f"{env.project} ({_compose_file(env)})",
         "make the encryption key if there is none",
         "apply the database migrations and seed the catalog",
         f"start the memory server (:{mcp_port}, the {profile} profile: "
-        f"{'a short list of tools' if profile == 'core' else 'every tool'}), the worker and "
-        f"the console (:{console_port})",
+        f"{'a short list of tools' if profile == 'core' else 'every tool'}), "
+        f"{'the worker and ' if env.worker else ''}the console (:{console_port})",
         "record one first decision and read it back",
     ]
     writes = [
         f"{env.repo}/.venv (packages)",
-        f"Docker containers {env.project}-postgres-1, {env.project}-redis-1 and volumes "
-        f"{env.project}_osiris-install-pgdata, {env.project}_osiris-install-redisdata "
-        f"(ports {env.db_port} and {env.redis_port})",
+        (f"Docker containers {env.project}-postgres-1, {env.project}-redis-1 and volumes "
+         f"{env.project}_osiris-install-pgdata, {env.project}_osiris-install-redisdata "
+         f"(ports {env.db_port} and {env.redis_port})") if env.worker else
+        (f"Docker container {env.project}-postgres-1 and volume "
+         f"{env.project}_osiris-install-pgdata (port {env.db_port})"),
         f"{env.key} (the encryption key, mode 600)",
-        *([f"{_secrets_dir(env)}/ (random passwords for PostgreSQL and Redis, readable only "
+        *([f"{_secrets_dir(env)}/ (random passwords for PostgreSQL"
+           f"{' and Redis' if env.worker else ''}, readable only "
            f"by you, never printed) and {_install_env_path(env)} (how the osiris command "
            "finds this install, readable only by you)"] if env.passwords == "random" else []),
         f"{env.run_dir}/ (process ids and logs)",
         f"{env.record} (what setup made, so a second run and an uninstall know)",
     ]
+    boot_rec = rec.get("autostart")
+    if (env.worker and isinstance(boot_rec, dict) and boot_rec.get("kind") == "systemd"
+            and not any("worker" in str(u) for u in boot_rec.get("units", []))):
+        writes.append(f"a service file for the worker next to the other autostart files, "
+                      f"started and enabled ({env.project}-worker.service)")
     if "claude" in register:
         writes.append("Claude Code's user settings, through `claude mcp add` (one server entry)")
     if "crush" in register:
@@ -454,6 +470,20 @@ def render(rep: Report) -> str:
 
 # --- the doing ---------------------------------------------------------------------------
 
+def _has_worker(rec: dict[str, object], asked: bool) -> bool:
+    """Does this install run the background worker (and the Redis it needs)? Yes when asked for
+    now, or when the record says so, or when the record is older than this choice and shows a
+    worker (a `worker` process, or a made Redis): an upgrade never quietly drops what it had."""
+    if asked or rec.get("worker") is True:
+        return True
+    if "worker" in rec:
+        return False  # recorded as small
+    procs = rec.get("processes")
+    made = rec.get("made")
+    return (isinstance(procs, dict) and "worker" in procs) or (
+        isinstance(made, list) and any("worker" in str(m) or "redis" in str(m) for m in made))
+
+
 def _compose_file(env: Env) -> str:
     return COMPOSE_SECURE if env.passwords == "random" else COMPOSE_FILE
 
@@ -492,6 +522,8 @@ def _db_url(env: Env) -> str:
 
 
 def _redis_url(env: Env) -> str:
+    if not env.worker:
+        return ""  # no Redis in a small install: an empty address means no queue
     auth = f":{_secret(env, 'redis_password')}@" if env.passwords == "random" else ""
     return f"redis://{auth}127.0.0.1:{env.redis_port}/0"
 
@@ -527,6 +559,8 @@ def _env_for(env: Env, mcp_port: int, offline: bool = False) -> dict[str, str]:
         "OSIRIS_DB_PORT": str(env.db_port),
         "OSIRIS_REDIS_PORT": str(env.redis_port),
     })
+    if not env.worker:
+        e.pop("OSIRIS_REDIS_PORT")
     if offline:
         e["HF_HUB_OFFLINE"] = "1"
     return e
@@ -610,7 +644,11 @@ def _wait_http(url: str, seconds: float) -> bool:
     return False
 
 
-PROCESSES = ("mcp", "worker", "console")
+PROCESSES = ("mcp", "worker", "console")  # a small install starts all of these but "worker"
+
+
+def processes_of(env: Env) -> tuple[str, ...]:
+    return PROCESSES if env.worker else tuple(p for p in PROCESSES if p != "worker")
 UNKNOWN = "?"  # alembic could not be asked: never the same thing as an empty database
 KEEP_COPIES = 3
 
@@ -708,8 +746,9 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     uv = ["uv", "run"] + (["--offline"] if offline else [])
     rec = read_record(env) or {}
     rec.update({"state": "started", "project": env.project, "db_port": env.db_port,
-                "redis_port": env.redis_port,
-                "ports": [env.db_port, env.redis_port, mcp_port, console_port],
+                "redis_port": env.redis_port, "worker": env.worker,
+                "ports": ([env.db_port, env.redis_port, mcp_port, console_port] if env.worker
+                          else [env.db_port, mcp_port, console_port]),
                 "compose": _compose_file(env), "passwords": env.passwords, "key": str(env.key),
                 "mcp_port": mcp_port,
                 "console_port": console_port,
@@ -737,8 +776,9 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
             return 1
         mark("packages")
     compose = ["docker", "compose", "-p", env.project, "-f", str(env.repo / _compose_file(env)),
-               "up", "-d", "--wait"]
-    if not step("starting PostgreSQL and Redis", compose):
+               "up", "-d", "--wait", *(["postgres", "redis"] if env.worker else ["postgres"])]
+    if not step("starting PostgreSQL and Redis" if env.worker else "starting PostgreSQL",
+                compose):
         return 1
     if not env.db_ready(e["DATABASE_URL"], 60):
         say("  FAILED: the database did not start taking connections; see "
@@ -766,6 +806,11 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     holds_records = current not in (None,) or held_before
     boot = rec.get("autostart")
     by_systemd = isinstance(boot, dict) and boot.get("kind") == "systemd"
+    if by_systemd:
+        from src import installer_boot
+
+        installer_boot.sync_units(env, rec, say, offline)  # a worker asked for later: its unit
+        boot = rec.get("autostart")
     boot_units = [str(u) for u in boot.get("units", [])] if isinstance(boot, dict) else []
     if pending or code_changed:
         # stop first: whatever is written between the copy and the stop would be missing
@@ -814,14 +859,15 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     rec["processes"] = procs
     if by_systemd:  # the services start them; setup starts no process of its own
         say("  ... starting the services (autostart is on)")
-        if _write_boot_env_changed(env, mcp_port):
+        address_changed = _write_boot_env_changed(env, mcp_port)
+        if address_changed:
             say("  ... the install's address file changed; the services restart")
-        action = "restart" if (pending or code_changed) else "start"
+        action = "restart" if (pending or code_changed or address_changed) else "start"
         if env.execute(["systemctl", "--user", action, *boot_units], e) != 0:
             say("  FAILED: systemctl could not start the services; see "
                 f"`journalctl --user -u {boot_units[0]}`")
             return 1
-    for name in ([] if by_systemd else PROCESSES):
+    for name in ([] if by_systemd else processes_of(env)):
         if _ours(env, rec, name):
             say(f"  ... {name} already running")
             continue
@@ -837,7 +883,7 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
         say(f"  FAILED: the console did not answer; see {env.run_dir}/console.log")
         return 1
     time.sleep(env.settle_secs)
-    for name in ([] if by_systemd else PROCESSES):
+    for name in ([] if by_systemd else processes_of(env)):
         if not _ours(env, rec, name):
             say(f"  FAILED: {name} stopped right after it started; see {env.run_dir}/{name}.log")
             return 1
@@ -864,12 +910,14 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     say("")
     if env.passwords == "random":
         say("Done. The osiris command finds this install by itself: it reads "
-            f"{_install_env_path(env)}, which only you can read, and the database and Redis "
+            f"{_install_env_path(env)}, which only you can read, and the database"
+            f"{' and Redis' if env.worker else ''} "
             "have their own random passwords in files only you can read.")
     else:
         say("Done. In every shell where you use the osiris command, set:")
         say(f"  export DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:{env.db_port}/osiris")
-        say(f"  export REDIS_URL=redis://127.0.0.1:{env.redis_port}/0")
+        if env.worker:
+            say(f"  export REDIS_URL=redis://127.0.0.1:{env.redis_port}/0")
         say(f"  export OSIRIS_MCP_PORT={mcp_port}")
     say(f"Console: http://127.0.0.1:{console_port}/ui/")
     say("")
@@ -902,7 +950,8 @@ def stop(env: Env, say: Callable[[str], None] = print) -> int:
             "left alone)")
     needs = (f" (it needs OSIRIS_SECRETS_DIR={_secrets_dir(env)} in its environment)"
              if env.passwords == "random" else "")
-    say("The database and Redis keep running and keep your data: "
+    say(f"The database{' and Redis keep' if env.worker else ' keeps'} running and "
+        f"{'keep' if env.worker else 'keeps'} your data: "
         f"`docker compose -p {env.project} -f {_compose_file(env)} stop` stops them{needs}.")
     return 0
 
@@ -1068,7 +1117,8 @@ def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
 def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: int,
          register: Sequence[str], profile: str | None = None, stop_servers: bool = False,
          project: str | None = None, db_port: int | None = None, redis_port: int | None = None,
-         backup_db: bool = False, backup_check: bool = False, autostart: bool = False,
+         backup_db: bool = False, backup_check: bool = False, with_worker: bool = False,
+         autostart: bool = False,
          no_autostart: bool = False, uninstall: bool = False,
          delete_data: str | None = None, interactive: bool | None = None, env: Env | None = None,
          ask: Callable[[str], str] = input, say: Callable[[str], None] = print) -> int:
@@ -1081,6 +1131,7 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
     rec = read_record(env)
     # a new install gets its own passwords; one made before keeps working as it is
     env.passwords = str(rec.get("passwords", "default")) if rec else "random"
+    env.worker = _has_worker(rec, with_worker)
     if autostart or no_autostart or uninstall:
         from src import installer_boot
 

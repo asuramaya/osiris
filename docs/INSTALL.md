@@ -16,8 +16,10 @@ uv run osiris setup --check   # looks only, changes nothing, prints the plan and
 uv run osiris setup           # asks for a typed yes, then does the plan
 ```
 
-It starts the database and Redis (`deploy/compose.install.yml`), makes the key, migrates,
-starts the memory server, worker and console, and records a first decision. Run it again to
+It starts the database (`deploy/compose.install.yml`), makes the key, migrates, starts the
+memory server and the console, and records a first decision. A small install has no Redis and no
+worker: nothing a newcomer does goes through them (the worker mines finished sessions and does
+housekeeping, see docs/CLI.md). `--with-worker` also starts Redis and the worker. Run it again to
 repair. Add `--claude`, `--crush`, `--codex` or `--opencode` to register the memory server with that tool, and
 `--offline` to download nothing. It leaves an Osiris, database or tool entry it did not make
 alone. A run that stops half way is picked up by running it again. After a restart of the

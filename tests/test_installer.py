@@ -217,11 +217,11 @@ def test_a_server_that_never_answers_is_repaired_too(tmp_path: Path) -> None:
 def test_a_recorded_process_number_that_now_belongs_to_another_program_is_not_ours(
         tmp_path: Path) -> None:
     fake = Fake(tmp_path)
-    assert fake.run() == 0 and len(fake.spawned) == 3
-    assert fake.run() == 0 and len(fake.spawned) == 3  # all three really ours: left running
+    assert fake.run() == 0 and len(fake.spawned) == 2
+    assert fake.run() == 0 and len(fake.spawned) == 2  # both really ours: left running
     for pid in list(fake.alive):  # a reboot: the numbers are alive but are other programs
         fake.alive[pid] = "other|/usr/bin/something"
-    assert fake.run() == 0 and len(fake.spawned) == 6
+    assert fake.run() == 0 and len(fake.spawned) == 4
 
 
 def test_a_dead_worker_is_noticed_not_reported_running(tmp_path: Path) -> None:
@@ -235,8 +235,52 @@ def test_a_dead_worker_is_noticed_not_reported_running(tmp_path: Path) -> None:
         return pid
 
     fake.env.spawn = spawn
-    assert fake.run() == 1
+    assert fake.run(with_worker=True) == 1
     assert "worker stopped right after it started" in "\n".join(fake.out)
+
+
+def test_a_small_install_has_no_redis_and_no_worker(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    up = [c for c in fake.cmds if "compose" in c and "up" in c][0]
+    assert up[-1] == "postgres" and "redis" not in up
+    assert not any("arq" in s for s in fake.spawned) and len(fake.spawned) == 2
+    assert all(e["REDIS_URL"] == "" for e in fake.spawn_env)
+    assert "worker" not in installer.read_record(fake.env)["processes"]  # type: ignore[operator]
+    assert "Redis" not in "\n".join(fake.out)
+
+
+def test_the_install_file_of_a_small_install_has_an_empty_queue_address(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    text = (fake.env.home / ".config" / "osiris" / "install.env").read_text()
+    assert "\nREDIS_URL=\n" in text and "redis://" not in text
+
+
+def test_an_install_made_before_this_choice_keeps_its_worker(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run(with_worker=True) == 0
+    rec = installer.read_record(fake.env)
+    rec.pop("worker")                      # a record as the code before this change wrote it
+    installer._save(fake.env, rec)  # type: ignore[attr-defined]
+    before = len(fake.spawned)
+    assert fake.run() == 0                 # no --with-worker this time
+    assert installer.read_record(fake.env)["worker"] is True
+    assert "worker" in installer.read_record(fake.env)["processes"]  # type: ignore[operator]
+    assert len(fake.spawned) == before     # all three still ours: nothing dropped, nothing doubled
+    assert installer._has_worker({"processes": {"worker": {}}}, False) is True
+    assert installer._has_worker({"made": ["containers"]}, False) is False
+    assert installer._has_worker({"worker": False, "processes": {"worker": {}}}, False) is False
+
+
+def test_asking_for_the_worker_starts_redis_and_the_worker_and_is_kept(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run(with_worker=True) == 0
+    up = [c for c in fake.cmds if "compose" in c and "up" in c][0]
+    assert up[-2:] == ["postgres", "redis"]
+    assert any("arq" in s for s in fake.spawned) and len(fake.spawned) == 3
+    assert fake.spawn_env[0]["REDIS_URL"].startswith("redis://")
+    assert fake.run() == 0 and len(fake.spawned) == 3  # a repair keeps what was asked for
 
 
 def test_the_first_decision_is_written_once(tmp_path: Path) -> None:
@@ -251,7 +295,7 @@ def test_a_repair_keeps_the_recorded_ports(tmp_path: Path) -> None:
     assert fake.run(mcp_port=29999, console_port=29998) == 0
     assert "never a second pair" in "\n".join(fake.out)
     assert installer.read_record(fake.env)["mcp_port"] == 28790
-    assert len(fake.spawned) == 3
+    assert len(fake.spawned) == 2
 
 
 def test_the_last_lines_say_what_to_do_after_a_restart(tmp_path: Path) -> None:
@@ -331,7 +375,7 @@ def test_a_repair_keeps_the_recorded_profile(tmp_path: Path) -> None:
         fake.alive[pid] = "other|x"  # a restart of the computer: everything must start again
     assert fake.run(profile="core") == 0
     assert "keeps it" in "\n".join(fake.out)
-    assert fake.spawn_env[-3]["OSIRIS_MCP_PROFILE"] == "full"
+    assert fake.spawn_env[-2]["OSIRIS_MCP_PROFILE"] == "full"
     assert installer.read_record(fake.env)["profile"] == "full"
 
 
@@ -383,14 +427,14 @@ def test_a_first_install_takes_no_copy_there_is_nothing_to_lose(tmp_path: Path) 
 def test_new_code_is_a_copy_then_a_migration_then_a_restart_and_nothing_is_rewritten(
         tmp_path: Path) -> None:
     fake = Fake(tmp_path)
-    assert fake.run() == 0 and len(fake.spawned) == 3
+    assert fake.run() == 0 and len(fake.spawned) == 2
     fake.state, fake.rev = ("0098", "0099"), "r2"          # a pull brought one more migration
     assert fake.run() == 0
     text = "\n".join(fake.out)
     assert len(_copies(fake)) == 1 and "migrated 0098 -> 0099" in text
-    assert len(fake.spawned) == 6 and len(fake.killed) == 3  # old code stopped, new code started
+    assert len(fake.spawned) == 4 and len(fake.killed) == 2  # old code stopped, new code started
     assert fake.count("decide") == 1                          # what was written is not rewritten
-    assert fake.run() == 0 and len(fake.spawned) == 6        # nothing changed: nothing restarted
+    assert fake.run() == 0 and len(fake.spawned) == 4        # nothing changed: nothing restarted
 
 
 def test_no_copy_means_no_migration(tmp_path: Path) -> None:
@@ -411,7 +455,7 @@ def test_a_failed_migration_says_what_it_left_and_the_next_run_repairs(tmp_path:
     assert fake.run() == 1
     text = "\n".join(fake.out)
     assert "one transaction" in text and "0098" in text and "pg_restore" in text
-    assert len(fake.killed) == 3                              # the servers are stopped
+    assert len(fake.killed) == 2                              # the servers are stopped
     assert len(_copies(fake)) == 1
     fake.fail_on = None
     assert fake.run() == 0 and fake.state == ("0099", "0099")
@@ -623,7 +667,7 @@ def test_the_servers_are_stopped_before_the_copy_is_taken(tmp_path: Path) -> Non
 
     fake.env.dump = dump
     fake.state, fake.rev = ("0098", "0099"), "r2"
-    assert fake.run() == 0 and at_copy == [3]
+    assert fake.run() == 0 and at_copy == [2]
 
 
 def test_backup_status_tells_whether_a_copy_exists(tmp_path: Path) -> None:
@@ -660,7 +704,7 @@ def test_a_new_install_makes_its_own_passwords_and_never_shows_them(tmp_path: Pa
     old = os.umask(0o022)
     try:
         fake = Fake(tmp_path)
-        assert fake.run() == 0
+        assert fake.run(with_worker=True) == 0   # the Redis password exists with the worker
     finally:
         os.umask(old)
     sd = fake.env.state_dir / "secrets"
@@ -751,7 +795,7 @@ def _units(fake: Fake) -> list[Path]:
 
 def test_autostart_is_shown_first_written_recorded_and_undone(tmp_path: Path) -> None:
     fake = Fake(tmp_path)
-    assert fake.run() == 0
+    assert fake.run(with_worker=True) == 0
     pw = (fake.env.state_dir / "secrets" / "postgres_password").read_text()
     # no yes: shown, nothing written
     assert fake.run(autostart=True, yes=False, ask=lambda _: "no") == 1
@@ -785,7 +829,7 @@ def test_autostart_never_replaces_a_service_file_it_did_not_write(tmp_path: Path
 
 def test_with_autostart_on_setup_starts_services_not_processes(tmp_path: Path) -> None:
     fake = Fake(tmp_path)
-    assert fake.run() == 0 and len(fake.spawned) == 3
+    assert fake.run(with_worker=True) == 0 and len(fake.spawned) == 3
     assert fake.run(autostart=True) == 0
     assert fake.run() == 0 and len(fake.spawned) == 3      # no process of its own
     assert any(c[:3] == ["systemctl", "--user", "start"] for c in fake.cmds)
@@ -793,7 +837,7 @@ def test_with_autostart_on_setup_starts_services_not_processes(tmp_path: Path) -
 
 def test_uninstall_shows_the_list_and_keeps_the_records(tmp_path: Path) -> None:
     fake = Fake(tmp_path)
-    assert fake.run() == 0
+    assert fake.run(with_worker=True) == 0
     assert fake.run(uninstall=True, check=True) == 0
     assert "KEEPS your records" in "\n".join(fake.out) and "Checks only" in fake.out[-1]
     n = len(fake.cmds)
@@ -926,7 +970,7 @@ def test_a_codex_file_edited_under_our_table_is_left_alone(
 
 def test_a_failed_enable_can_still_be_undone_and_redone(tmp_path: Path) -> None:
     fake = Fake(tmp_path)
-    assert fake.run() == 0
+    assert fake.run(with_worker=True) == 0
     fake.fail_on = "enable --now"
     assert fake.run(autostart=True) == 1
     assert installer.read_record(fake.env)["autostart"]["kind"] == "systemd"   # saved FIRST
@@ -1036,7 +1080,82 @@ def test_an_interactive_setup_offers_autostart_and_the_default_is_no(tmp_path: P
     yes_fake = Fake(tmp_path / "yes")
     answers2 = iter(["yes", "yes", "yes"])
     assert yes_fake.run(yes=False, ask=lambda _: next(answers2), interactive=True) == 0
-    assert len(_units(yes_fake)) == 3
+    assert len(_units(yes_fake)) == 2    # a small install: the memory server and the console
     quiet = Fake(tmp_path / "quiet")
     assert quiet.run() == 0 and not any("restart of the computer" in o for o in quiet.out[:-3]
                                         if o.endswith("?"))
+
+
+def test_a_small_install_gets_two_services_and_a_worker_install_three(tmp_path: Path) -> None:
+    small = Fake(tmp_path / "small")
+    assert small.run() == 0 and small.run(autostart=True) == 0
+    assert [u.name for u in _units(small)] == [
+        f"{small.env.project}-{s}.service" for s in ("console", "mcp")]
+    big = Fake(tmp_path / "big")
+    assert big.run(with_worker=True) == 0 and big.run(autostart=True) == 0
+    assert len(_units(big)) == 3
+
+
+def _ctl_calls(fake: Fake, verb: str) -> list[list[str]]:
+    return [c for c in fake.cmds if c[:2] == ["systemctl", "--user"] and verb in c[:4]]
+
+
+def test_a_worker_asked_for_after_autostart_gets_its_service_too(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0 and fake.run(autostart=True) == 0
+    assert len(_units(fake)) == 2
+    before = len(fake.cmds)
+    assert fake.run(with_worker=True) == 0
+    assert [u.name for u in _units(fake)] == [
+        f"{fake.env.project}-{s}.service" for s in ("console", "mcp", "worker")]
+    out = "\n".join(fake.out)
+    assert "one more service file" in out and "worker.service" in out   # shown like the others
+    boot = installer.read_record(fake.env)["autostart"]
+    assert len(boot["units"]) == 3 and len(boot["files"]) == 3          # type: ignore[index]
+    new_cmds = fake.cmds[before:]
+    assert any(c[:3] == ["systemctl", "--user", "daemon-reload"] for c in new_cmds)
+    assert any("enable" in c and any(a.endswith("-worker.service") for a in c) for c in new_cmds)
+    started = [c for c in new_cmds if c[:2] == ["systemctl", "--user"]
+               and (c[2] in ("start", "restart"))][-1]
+    assert any(a.endswith("-worker.service") for a in started)          # started with the rest
+    again = len(fake.cmds)
+    assert fake.run(with_worker=True) == 0                              # nothing more to write
+    assert "one more service file" not in "\n".join(fake.out)
+    assert not any("enable" in c for c in fake.cmds[again:])
+
+
+def test_a_changed_address_file_restarts_the_services_and_an_unchanged_one_only_starts(
+        tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0 and fake.run(autostart=True) == 0
+    mark = len(fake.cmds)
+    assert fake.run() == 0                       # same address file: a plain start
+    verbs = [c[2] for c in fake.cmds[mark:] if c[:2] == ["systemctl", "--user"]
+             and c[2] in ("start", "restart")]
+    assert verbs == ["start"]
+    mark = len(fake.cmds)
+    assert fake.run(with_worker=True) == 0       # REDIS_URL changed from empty to an address
+    verbs = [c[2] for c in fake.cmds[mark:] if c[:2] == ["systemctl", "--user"]
+             and c[2] in ("start", "restart")]
+    assert verbs == ["restart"] and "the services restart" in "\n".join(fake.out)
+
+
+def test_the_check_says_search_is_words_only_without_a_worker_and_the_texts_name_the_command(
+        tmp_path: Path) -> None:
+    from src.work_queue import NO_WORKER
+
+    fake = Fake(tmp_path)
+    assert fake.run(check=True) == 0
+    assert "words only" in "\n".join(fake.out)
+    big = Fake(tmp_path / "w")
+    assert big.run(check=True, with_worker=True) == 0
+    assert "words only" not in "\n".join(big.out)
+    assert "uv run osiris setup --with-worker" in NO_WORKER
+    assert big.run(with_worker=True) == 0
+    out: list[str] = []
+    assert installer.stop(big.env, out.append) == 0
+    assert "The database and Redis keep running and keep your data" in "\n".join(out)
+    assert fake.run() == 0
+    out2: list[str] = []
+    assert installer.stop(fake.env, out2.append) == 0
+    assert "The database keeps running and keeps your data" in "\n".join(out2)

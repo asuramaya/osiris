@@ -97,7 +97,7 @@ def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="osiris-newcomer-", dir=os.environ.get("TMPDIR")))
     home = work / "home"
     home.mkdir()
-    mcp_port, console_port, db_port, redis_port = free_port(), free_port(), free_port(), free_port()
+    mcp_port, console_port, db_port = free_port(), free_port(), free_port()
     project = f"osiris-trial-{os.getpid()}"
     decoy = "--decoy" in sys.argv
     if decoy:  # a stand-in for a stopped real install's data volume
@@ -111,7 +111,7 @@ def main() -> int:
     if "DOCKER_CONFIG" not in env and (Path.home() / ".docker").exists():
         env["DOCKER_CONFIG"] = str(Path.home() / ".docker")
     setup = ["uv", "run", "--offline", "osiris", "setup", "--offline", "--mcp-port", str(mcp_port), "--console-port", str(console_port),
-             "--project", project, "--db-port", str(db_port), "--redis-port", str(redis_port)]
+             "--project", project, "--db-port", str(db_port)]
 
     def run(cmd: list[str], **kw) -> subprocess.CompletedProcess[str]:  # type: ignore[no-untyped-def]
         r = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, **kw)
@@ -167,7 +167,6 @@ def main() -> int:
         import asyncio
 
         import asyncpg
-        import redis
 
         async def database() -> None:
             for password, should_work in ((None, False), ("osiris", False), (pg, True)):
@@ -182,14 +181,18 @@ def main() -> int:
                     raise RuntimeError(f"the database let in password {password!r}")
 
         asyncio.run(database())
-        for password, should_work in ((None, False), (rd, True)):
-            try:
-                redis.Redis(port=redis_port, password=password, socket_timeout=10).ping()
-                if not should_work:
-                    raise RuntimeError("Redis answered without its password")
-            except redis.AuthenticationError:
-                if should_work:
-                    raise RuntimeError("Redis refused its own password") from None
+        # a small install is the database, the memory server and the console: no Redis, no worker
+        seen = subprocess.run(["docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={project}",
+                               "--format", "{{.Image}}"], capture_output=True, text=True, check=True).stdout.split()
+        if any(i.startswith("redis") for i in seen) or not any(i.startswith("postgres") for i in seen):
+            raise RuntimeError(f"expected only a postgres container, found {seen}")
+        record = json.loads((home / ".local" / "state" / "osiris" / "setup.json").read_text())
+        if "worker" in (record.get("processes") or {}) or record.get("worker"):
+            raise RuntimeError("a worker was started in a small install")
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{console_port}/health", timeout=5)  # noqa: S310
+        except Exception as exc:
+            raise RuntimeError(f"the console does not answer without Redis: {exc}") from exc
         everyone = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, timeout=30).stdout
         if pg in everyone or rd in everyone:
             raise RuntimeError("a password is visible in the machine's process list")
@@ -292,7 +295,7 @@ def main() -> int:
 
     def handoff() -> None:
         base.second_session, base.third_session, base._config_crush = core.second_session, core.third_session, core._config_crush
-        stack = Stack(work, f"postgresql://osiris:osiris@127.0.0.1:{db_port}/osiris", f"redis://127.0.0.1:{redis_port}/0", mcp_port)
+        stack = Stack(work, f"postgresql://osiris:osiris@127.0.0.1:{db_port}/osiris", "", mcp_port)
         entries = base.play(stack, crush, claude, None)
         who = {e["harness"] for e in entries}
         if not {"claude-code", "crush"} <= who:
@@ -335,8 +338,8 @@ def main() -> int:
             raise RuntimeError("the containers or volumes of project osiris-install changed during this run")
         if decoy:
             subprocess.run(["docker", "volume", "rm", f"{REAL_PROJECT}_decoy-{os.getpid()}"], check=True, capture_output=True)
-        if busy(db_port) or busy(redis_port):
-            raise RuntimeError("the database or Redis port is still in use")
+        if busy(db_port):
+            raise RuntimeError("the database port is still in use")
         shutil.rmtree(work)
         if work.exists():
             raise RuntimeError("the folder is still there")

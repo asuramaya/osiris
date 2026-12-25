@@ -7,6 +7,7 @@ use the pair below, and every pool is made here. Nothing falls back to reading a
 from __future__ import annotations
 
 import json
+import logging
 import math
 from typing import Any
 
@@ -60,3 +61,33 @@ def unpack(raw: bytes) -> dict[str, Any]:
 async def queue_pool(redis_url: str) -> ArqRedis:
     return await create_pool(RedisSettings.from_dsn(redis_url),
                              job_serializer=pack, job_deserializer=unpack)
+
+
+_said = False
+
+
+def queue_wanted(redis_url: str) -> bool:
+    """Is a background queue asked for at all? An EMPTY address (or "off", "none") says no: the
+    small install runs without Redis and without the worker. This is a choice, not a failure."""
+    return redis_url.strip().lower() not in ("", "off", "none")
+
+
+async def optional_queue_pool(redis_url: str) -> ArqRedis | None:
+    """The queue, or None when none was asked for (an empty address): said once in the log, and
+    what needs the worker then says so in a sentence where it is asked for. A REAL address that
+    does not answer is not "no queue": it fails exactly as it always did (the console retries
+    and does not start, a hook route answers its error and leaves its record), so a box whose
+    Redis comes up a moment after the console is restarted until it does."""
+    global _said
+    if not queue_wanted(redis_url):
+        if not _said:
+            _said = True
+            logging.getLogger("osiris.queue").info(
+                "no background queue is configured (REDIS_URL is empty): background jobs "
+                "are off; the memory server and the console work without it")
+        return None
+    return await queue_pool(redis_url)
+
+
+NO_WORKER = ("This needs the background worker, which is not running here. "
+             "Start it with `uv run osiris setup --with-worker`.")

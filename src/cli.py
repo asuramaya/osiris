@@ -240,7 +240,7 @@ def cmd_setup(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_p
               db_port: int | None = None, redis_port: int | None = None,
               backup_db: bool = False, backup_check: bool = False, autostart: bool = False,
               no_autostart: bool = False, uninstall: bool = False,
-              delete_data: str | None = None) -> int:
+              delete_data: str | None = None, with_worker: bool = False) -> int:
     """osiris setup: the first-time install, checks first (see src/installer.py)."""
     from src import installer
 
@@ -250,7 +250,7 @@ def cmd_setup(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_p
                           db_port=db_port, redis_port=redis_port, backup_db=backup_db,
                           backup_check=backup_check, autostart=autostart,
                           no_autostart=no_autostart, uninstall=uninstall,
-                          delete_data=delete_data)
+                          delete_data=delete_data, with_worker=with_worker)
 
 
 # --- attach ----------------------------------------------------------------------------------
@@ -9681,6 +9681,9 @@ def _build_parser() -> argparse.ArgumentParser:
                          help="port for the database (default 15432)")
     p_setup.add_argument("--redis-port", type=int, default=None,
                          help="port for Redis (default 16379)")
+    p_setup.add_argument("--with-worker", action="store_true",
+                         help="also start Redis and the background worker (mining finished "
+                              "sessions, housekeeping); a small install runs without them")
     p_setup.add_argument("--claude", action="store_true",
                          help="also register the memory server with Claude Code")
     p_setup.add_argument("--codex", action="store_true",
@@ -11046,6 +11049,7 @@ def main(argv: list[str] | None = None) -> int:
             backup_db=args.backup, backup_check=args.backup_status,
             autostart=args.autostart, no_autostart=args.no_autostart,
             uninstall=args.uninstall, delete_data=args.delete_data,
+            with_worker=args.with_worker,
             register=[t for t in ("claude", "crush", "codex", "opencode") if getattr(args, t)])
     if args.command == "deploy":
         return asyncio.run(cmd_deploy())

@@ -81,7 +81,7 @@ from src.orchestrator.monitor import (
 )
 from src.orchestrator.runner import load_input_object
 from src.orchestrator.watermark import graph_watermark
-from src.work_queue import queue_pool
+from src.work_queue import NO_WORKER, optional_queue_pool, queue_wanted
 
 _HELPERS_DIR = Path(__file__).resolve().parent.parent.parent / "helpers"
 _UI_DIR = Path(__file__).resolve().parent.parent / "ui" / "static"
@@ -175,11 +175,12 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         searches = search_manifests()
         app.state.manifests = {**load_manifests(_HELPERS_DIR), **searches, **suggest_manifests()}
         app.state.connectors = {**CONNECTORS, **{hid: searxng_search for hid in searches}}
-        app.state.redis = create_redis(settings.redis_url)
+        app.state.redis = (create_redis(settings.redis_url)
+                           if queue_wanted(settings.redis_url) else None)
         # the Arq queue: the API ENQUEUES heavy jobs (e.g. case expansion) onto the
         # worker via this pool instead of running them inline, keeping the worker cut
         # cleanly from the request-serving surface.
-        app.state.arq = await queue_pool(settings.redis_url)
+        app.state.arq = await optional_queue_pool(settings.redis_url)
         # triggers are a projection of manifests: (re)project on startup so a
         # fresh deployment actually fires helpers (else Expand finds no triggers).
         # THE APP MUST ALWAYS BIND: a live incident found a concurrent pg_dump holding a
@@ -223,8 +224,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             with suppress(asyncio.CancelledError):
                 await graph_refresher
             await app.state.warm.close()
-            await app.state.arq.aclose()
-            await app.state.redis.aclose()
+            if app.state.arq is not None:
+                await app.state.arq.aclose()
+            if app.state.redis is not None:
+                await app.state.redis.aclose()
             if own:
                 await app.state.pool.close()
 
@@ -315,6 +318,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         heavy crawl never runs in the API's event loop, so a runaway expansion can't
         block or crash the console. The SSE stream surfaces progress, reading the same
         Postgres the worker writes to."""
+        if request.app.state.arq is None:
+            raise HTTPException(503, NO_WORKER)
         job = await request.app.state.arq.enqueue_job("expand_case_job", str(case_id))
         return {"started": True, "job_id": job.job_id if job else None}
 
@@ -1039,12 +1044,16 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     @app.get("/cases/{case_id}/stats")
     async def case_stats(case_id: uuid.UUID, request: Request) -> dict[str, Any]:
+        if request.app.state.redis is None:
+            raise HTTPException(503, NO_WORKER)
         return await compute_stats(request.app.state.pool, request.app.state.redis, case_id)
 
     @app.get("/cases/{case_id}/stream")
     async def case_stream(case_id: uuid.UUID, request: Request) -> StreamingResponse:
         """SSE: push case stats as they change (DESIGN §4, one-way, SSE). The UI
         watches this so the graph/badges update live as the cascade expands."""
+        if request.app.state.redis is None:
+            raise HTTPException(503, NO_WORKER)
         async def gen() -> AsyncIterator[str]:
             last = ""
             while (not request.app.state.shutting_down.is_set()
