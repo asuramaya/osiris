@@ -9,18 +9,25 @@ copy is checked and moved into place in one step, with the replaced one kept bes
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from pathlib import Path
 
 CONTAINER = "osiris-pg"
 INSIDE = "/var/lib/postgresql/data/osiris_archive_wal.sh"
 _WAIT = 20.0
 
-# reads the new script from its input; a file that is linked in from outside cannot be moved over,
-# and the old one then stays as it is (mv fails, nothing is half written)
+# Reads the new script from its input and wants its sha256 as the first argument: a script cut off
+# at a line end is still valid shell, so `bash -n` alone would let half of one in. A file that is
+# linked in from outside cannot be moved over, and the old one then stays as it is (mv fails). Each
+# replaced copy keeps a name of its own (its checksum), so no round writes over another.
 _PUT = f"""set -e
+trap 'rm -f {INSIDE}.new' EXIT
+sum() {{ sha256sum < "$1" | cut -d" " -f1; }}
 cat > {INSIDE}.new
+[ "$(sum {INSIDE}.new)" = "$1" ] || {{ echo "only part of the new script arrived" >&2; exit 3; }}
 bash -n {INSIDE}.new
-cp -p {INSIDE} {INSIDE}.bak-replaced
+old=$(sum {INSIDE})
+cp -p {INSIDE} "{INSIDE}.bak-${{old:0:8}}"
 sync {INSIDE}.new
 mv {INSIDE}.new {INSIDE}
 """
@@ -57,13 +64,15 @@ async def bring_up_to_date(repo_root: Path, container: str = CONTAINER) -> str:
     if have == wanted:
         return "log archiving script: the container runs this version"
     code, _, err = await _docker(
-        "exec", "-i", "-u", "postgres", container, "bash", "-c", _PUT, stdin=wanted)
+        "exec", "-i", "-u", "postgres", container, "bash", "-c", _PUT, "put",
+        hashlib.sha256(wanted).hexdigest(), stdin=wanted)
     if code != 0:
         return ("WARNING: the container runs an OLDER log archiving script and it could not be "
                 f"replaced: {err[:200]}")
+    kept = f"{INSIDE}.bak-{hashlib.sha256(have).hexdigest()[:8]}"
     code, have, err = await _docker("exec", container, "cat", INSIDE)
     if code != 0 or have != wanted:
         return ("WARNING: the log archiving script was replaced but does not read back the same; "
-                f"the earlier one is at {INSIDE}.bak-replaced")
+                f"the earlier one is at {kept}")
     return ("log archiving script: the container ran an older copy, now this version (the earlier "
-            f"one is kept at {INSIDE}.bak-replaced)")
+            f"one is kept at {kept})")

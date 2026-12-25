@@ -147,7 +147,7 @@ _TAGS = re.compile(r"</?b>")
 _KEEP = {
     "mount": ("agent", "project", "mail", "next", "temporary", "program", "note"),
     "orient": ("handoff", "handoff_more", "to_take_it_on", "succession_note", "you", "project", "mail", "open_questions", "open_threads",
-               "recent_decisions", "handoffs_picked_up", "left_out", "to_read_more"),
+               "recent_decisions", "handoffs_picked_up", "came_from_a_file", "imported_from_files", "left_out", "to_read_more"),
     "record_decision": ("id", "kind", "similar_earlier", "reused_existing_decision"),
     "open_thread": ("id", "summary", "status", "similar_earlier", "already_open", "owner_note", "reopened"),
     "settle": ("complete", "accepted", "missing", "open_promises", "rejected", "rejected_note", "what_it_means"),
@@ -321,7 +321,8 @@ BEFORE_THE_FULL_TEXT = (
     "- When the person tells you something beyond the request (a wish, a limit, what failed): put it into the handoff in "
     "their words, with the reason. Osiris is not part of the project's files.\n"
     "- When you stop, above all with work unfinished: call settle with what is done, what is left and what to avoid, as a "
-    "decision with is_handoff: true, and each open piece of work in threads_open.\n"
+    "decision with is_handoff: true, and each open piece of work in threads_open. A limit that held for one day: write "
+    "that day with it, or leave it out.\n"
     "Do this without being asked; it takes a few short calls.")
 
 # The two every session needs, loaded with the first message by a program that otherwise shows a model only names
@@ -393,7 +394,7 @@ CORE: dict[str, tuple[str, dict[str, Any]]] = {
         _obj({"decisions": _items("What the person told you, what you decided or learned, and one handoff.", {
                   "summary": _s("One sentence. For a handoff: what is done and what is left."),
                   "kind": {**_kind("record_decision"), "description": "ruling: only what the person said, in their words, not the request itself. choice: your own."},
-                  "rationale": _s("Why. In a handoff also what to avoid."),
+                  "rationale": _s("Why. In a handoff also what to avoid. A limit that held for one day: write that day with it, or leave it out."),
                   "grounds": {**_LIST, "description": "Files, commits, urls, ids."},
                   "supersedes": _s("The id of a decision this replaces.")}, "summary"),
               "took_on": {**_LIST, "description": "Ids of the handoffs you went on from."},

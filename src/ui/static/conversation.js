@@ -667,7 +667,9 @@ function talkOpenProject(name, who) {
   talkPicking(false); talkPaintFrame(); talkPaintBox(); talkPaint(); crewWork(name); talkAddressPush();
 }
 // On a phone the tree and the conversation take turns.
-function talkPicking(on) { var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk'); if (page) page.classList.toggle('picking', on); if (on) talkAddressPush(); }
+// The list a phone starts on is the first place in the history: the first conversation opened from it is a new
+// entry, so Back comes to the list and not out of the console. (A conversation restored at the start replaces.)
+function talkPicking(on) { var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk'); if (page) page.classList.toggle('picking', on); if (on) { if (ADDR.last === null && !talkAddress().open) ADDR.last = location.search; talkAddressPush(); } }
 function talkListen(job, after, turn) {
   var take = function(ev) {
     if (turn !== TALK.turn) return;
@@ -876,6 +878,9 @@ if (typeof document !== 'undefined') {
     if (!a.open) {   // an entry with no conversation: the Map's (or the very first); go where it says
       var toMap = new URLSearchParams(location.search).get('page') === 'map';
       if (toMap !== (typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'browse')) { ADDR.busy = true; Promise.resolve(switchSurface(toMap ? 'browse' : 'conversations')).finally(function() { ADDR.busy = false; ADDR.last = location.search; }); }
+      else if (!toMap && talkOpenNow() && window.matchMedia && matchMedia('(max-width: 720px)').matches) {   // Back from a conversation on a phone: the list, as it was
+        ADDR.last = location.search; var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk'); if (page) page.classList.add('picking');
+      }
       return;
     }
     if (!talkOpenNow()) { ADDR.applied = true; ADDR.busy = true; switchSurface('conversations').then(function() { talkApplyAddress(a); }, function() { ADDR.busy = false; }); return; }

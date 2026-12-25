@@ -1929,5 +1929,6 @@ function osirisBoot() {
   if (!ACTIVE_SURFACE) switchSurface(firstSurface()); // Agents is already up, see home.js
   loadPanes(); wireGrips(); watchConsole();
   homeStart();
-  Osiris.loadSchema().catch(function() { /* asked again when the map opens */ }); // the type words, in the background
+  // the type words, after the first screen is up (a panel or the map that needs them asks at once)
+  setTimeout(function() { Osiris.loadSchema().catch(function() { /* asked again when the map opens */ }); }, 5000);
 }

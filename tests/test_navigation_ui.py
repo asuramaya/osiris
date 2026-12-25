@@ -1117,3 +1117,24 @@ def test_a_whole_command_stands_first_and_the_selection_stays_on_what_was_chosen
     assert got["kept"][0] == got["kept"][1]
     assert got["ask"][0] is True and "Stop Ada" in got["ask"][1] and got["stopped_yet"] == []
     assert not got["errors"], got["errors"]
+
+
+def test_on_a_phone_back_from_a_conversation_comes_to_the_list_and_not_out_of_the_console(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, [])
+            await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
+            await page.reload(); await page.wait_for_timeout(2500)
+            out: dict[str, Any] = {"errors": errors, "before": await page.evaluate("history.length")}
+            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1200)
+            out["opened"] = await page.evaluate("[history.length, location.search]")
+            await page.go_back(); await page.wait_for_timeout(1000)
+            out["back"] = await page.evaluate("[location.pathname, location.search, document.querySelector('.talk').classList.contains('picking')]")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["opened"][0] == got["before"] + 1 and "open=agent" in got["opened"][1], got
+    assert got["back"][0].endswith("index.html") and got["back"][1] == "" and got["back"][2] is True, got
+    assert not got["errors"], got["errors"]

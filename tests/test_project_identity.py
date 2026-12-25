@@ -695,7 +695,7 @@ async def test_link_repo_confesses_a_genuine_mint(actions: Actions) -> None:
                                  source="test")
     assert confession is not None
     assert confession["minted_project"] == "repo:brandnewrepo"
-    assert "minted" in confession["confession"]
+    assert "was created" in confession["confession"]
 
 
 async def test_link_repo_never_confesses_finding_an_existing_project(

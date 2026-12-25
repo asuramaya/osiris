@@ -1881,7 +1881,7 @@ async def search(
     pool = await _pool_get()
     ident = await _ident_for(ctx)
     spec = {"op": "function", "name": "search",
-            "args": {"q": query, "limit": limit,
+            "args": {"q": query, "limit": limit, "collapse": True,
                      "caller": (ident.agent_id if ident else None),
                      **({"also": also} if also else {})}}
     out = await comp.run_spec(pool, spec, None, name="search",
@@ -5417,7 +5417,7 @@ async def graph_search(
     ident = await _ident_for(ctx)
     caller = ident.agent_id if ident else None
     spec = {"op": "function", "name": "search",
-            "args": {"q": query, "limit": limit, "caller": caller,
+            "args": {"q": query, "limit": limit, "caller": caller, "collapse": True,
                      "project": project, "lineage": lineage, "max_depth": max_depth}}
     out = await comp.run_spec(pool, spec, None, name="graph_search", caller=caller)
     items = out.get("items", {})

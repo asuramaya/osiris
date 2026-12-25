@@ -11,6 +11,10 @@ from src.orchestrator import archive_script
 NEW = "#!/bin/bash\necho new\n"
 
 
+def _kept(inside: Path) -> list[Path]:
+    return sorted(inside.parent.glob(f"{inside.name}.bak-*"))
+
+
 @pytest.fixture
 def box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     repo, inside = tmp_path / "repo", tmp_path / "data" / "osiris_archive_wal.sh"
@@ -36,8 +40,34 @@ async def test_an_older_copy_is_replaced_and_kept(box: tuple[Path, Path]) -> Non
     said = await archive_script.bring_up_to_date(repo)
     assert "ran an older copy, now this version" in said
     assert inside.read_text() == NEW
-    assert "old" in Path(f"{inside}.bak-replaced").read_text()
+    kept = _kept(inside)
+    assert len(kept) == 1 and "old" in kept[0].read_text() and str(kept[0]) in said
     assert not Path(f"{inside}.new").exists()
+
+
+async def test_a_second_round_keeps_the_first_copy_too(box: tuple[Path, Path]) -> None:
+    repo, inside = box
+    for text in ("#!/bin/bash\necho first\n", "#!/bin/bash\necho second\n"):
+        inside.write_text(text)
+        await archive_script.bring_up_to_date(repo)
+    assert {p.read_text().split()[-1] for p in _kept(inside)} == {"first", "second"}
+
+
+async def test_half_a_script_never_takes_the_place_of_a_whole_one(
+        box: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cut at a line end it is still valid shell, so only the checksum can tell."""
+    repo, inside = box
+    old = "#!/bin/bash\necho old\n"
+    inside.write_text(old)
+    whole = archive_script._docker
+
+    async def cut(*args: str, stdin: bytes | None = None) -> tuple[int, bytes, str]:
+        return await whole(*args, stdin=stdin and stdin[:stdin.index(b"\n") + 1])
+
+    monkeypatch.setattr(archive_script, "_docker", cut)
+    said = await archive_script.bring_up_to_date(repo)
+    assert said.startswith("WARNING") and "only part" in said
+    assert inside.read_text() == old and not Path(f"{inside}.new").exists()
 
 
 async def test_the_same_copy_is_left_alone(box: tuple[Path, Path]) -> None:
@@ -46,7 +76,7 @@ async def test_the_same_copy_is_left_alone(box: tuple[Path, Path]) -> None:
     before = inside.stat().st_mtime_ns
     assert "runs this version" in await archive_script.bring_up_to_date(repo)
     assert inside.stat().st_mtime_ns == before
-    assert not Path(f"{inside}.bak-replaced").exists()
+    assert not _kept(inside)
 
 
 async def test_a_broken_script_never_takes_the_place_of_a_working_one(

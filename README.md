@@ -71,10 +71,20 @@ it writes that down with the reason. Ask it to "record that decision" or "leave 
 when you want that explicit. In a new session, with the same program or another one, say the
 same sentence: it finds the decisions, the open promises and the handoff.
 
-You can look yourself, without any agent:
+With Claude Code, two things to know. It asks before it uses a tool of `osiris` for the first
+time: allow it. And a session that was already open when you connected it does not see Osiris:
+start a new one. `claude -p` cannot ask, so name the tools yourself:
 
 ```bash
-./osiris decide "We name export files by the UTC day" --rationale "two teams overwrote each other" --repo demo
+claude -p "Carry on with this project. The shared memory server knows where things stand." --allowedTools "mcp__osiris"
+```
+
+You can write and look yourself, without any agent. `--repo` is the name of the project's folder,
+here `~/my-project`: a session started in that folder is shown the decision, a session in
+another folder only finds it by searching.
+
+```bash
+./osiris decide "We name export files by the UTC day" --rationale "two teams overwrote each other" --repo my-project
 ./osiris search "UTC day"
 ```
 

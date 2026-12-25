@@ -501,6 +501,8 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
     _SQL = (
         "WITH handoffs AS MATERIALIZED (SELECT DISTINCT object_id FROM assertions_hot "
         "  WHERE is_current AND name = 'is_handoff' AND left(value #>> '{}', 200) = 'true'), "
+        "taken AS MATERIALIZED (SELECT DISTINCT object_id FROM assertions_hot "
+        "  WHERE is_current AND name = 'is_handoff' AND left(value #>> '{}', 200) = 'false'), "
         "tq AS (SELECT websearch_to_tsquery('english', $1) AS v), "
         "cand AS ("
         "  SELECT DISTINCT ON (o.id) o.id, o.type, o.canonical, a.name AS field, "
@@ -515,10 +517,14 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
         "  WHERE a.name IN (" + _FTS_FIELDS + ") "
         "    AND to_tsvector('english', a.value #>> '{}') @@ tq.v "
         "  ORDER BY o.id, rank DESC), "
-        "top AS (SELECT * FROM cand ORDER BY rank DESC, id LIMIT $2) "
+        # a hand-off already taken on is history, its content was carried on: it stands below
+        # everything else that matches
+        "top AS (SELECT cand.*, (tk.object_id IS NOT NULL) AS taken FROM cand "
+        "  LEFT JOIN taken tk ON tk.object_id = cand.id "
+        "  ORDER BY taken, cand.rank DESC, cand.id LIMIT $2) "
         "SELECT top.*, ts_headline('english', top.text, tq.v, "
         "         'MaxWords=20, MinWords=8, MaxFragments=1') AS snippet "
-        "FROM top, tq ORDER BY top.rank DESC, top.id")
+        "FROM top, tq ORDER BY top.taken, top.rank DESC, top.id")
     rows = await pool.fetch(_SQL, q, limit)
     lap("fts")
     relaxed = fuzzy = typo_timed_out = False
@@ -529,6 +535,9 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
                  and not any(w.startswith("-") for w in words))  # a leading '-' is NOT
     # syntax; an inner hyphen (hands-free, a-sibling) is just a word
     also = _clean_also(args.get("also"), words) if plain_bag else []
+    # the answer an agent or the console reads counts near-equal records once; the callers that
+    # look for an earlier record of their own (prior art, recall) must see every one
+    collapse = bool(args.get("collapse"))
     weak_ids: set[Any] = set()  # hits that match only SOME of the words, below a strict hit
     if len(rows) < limit and (len(words) > 1 or also) and plain_bag:
         # PROGRESSIVE RELAXATION: websearch
@@ -548,7 +557,7 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
                 "SELECT websearch_to_tsquery('english', $1)::text", or_q):
             own = [w.lower() for w in words]
             more = await pool.fetch(
-                _RELAX_SQL, [*own, *also], or_q, limit,
+                _RELAX_SQL, [*own, *also], or_q, limit * 2 if collapse else limit,
                 [1.0] * len(own) + [_ALSO_W] * len(also))
             had_strict = bool(rows)
             have = {r["id"] for r in rows}  # strict hits (every word) lead, then the rest
@@ -558,9 +567,13 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
                 # and they are marked so nobody takes one of them for a match of every word
                 rest = rest[:_WEAK_AFTER_STRICT]
                 weak_ids = {r["id"] for r in rest}
-            rows = (list(rows) + rest)[:limit]
+            rows = list(rows) + rest
             relaxed = bool(more) and not had_strict  # the log's "survived only on the fallback"
     lap("relax")
+    alike: dict[Any, tuple[int, list[str]]] = {}
+    if collapse:
+        rows, alike = await _collapse_alike(pool, list(rows))
+    rows = list(rows)[:limit]
     if not rows and plain_bag:
         # THE TRIGRAM ROUTE: a misspelled word survives no tsquery,
         # 'compositon' matches nothing lexically forever. word_similarity is strict-AND
@@ -577,7 +590,10 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
          "field": r["field"], "snippet": r["snippet"], "source": r["source_id"],
          "grade": r["evidence_class"], "when": r["observed_at"].isoformat(),
          "rank": round(float(r["rank"]), 6), "via": "fuzzy" if fuzzy else "lexical",
-         **({"match": "some of the words"} if r["id"] in weak_ids else {})}
+         **({"match": "some of the words"} if r["id"] in weak_ids else {}),
+         **({"more_like_it": f"and {alike[r['id']][0]} more like it: "
+            + ", ".join(alike[r['id']][1]) + (" ..." if alike[r['id']][0] > _ALIKE_NAMED else "")}
+           if r["id"] in alike else {})}
         for r in rows
     ]
     # THE SEMANTIC ROUTE runs beside the lexical resolution order, never instead of it: meaning
@@ -740,11 +756,19 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
 # heuristic auto-inlines it, re-executing count(*) FROM corpus per candidate row instead of
 # once. Live EXPLAIN ANALYZE: 397s total, 332s of it this one CTE re-scanning corpus 20,003
 # times (213M temp-read buffers). The per-row to_tsvector() build (`corpus`) and `df` cost
+# A word found in more than this share of the records is common: it tells little about which record
+# is meant. With this many telling words in the question, a record that matches only one common word
+# stands below the records that match more.
+_COMMON_SHARE = 0.02
+_TELLING_WORDS = 5
+
 # under 4s combined: real at scale, but not this query's actual villain.
 _RELAX_SQL = (
     # `$4` is a weight per word: 1.0 for the question's own words, less for `also` words.
     "WITH handoffs AS MATERIALIZED (SELECT DISTINCT object_id FROM assertions_hot "
     "  WHERE is_current AND name = 'is_handoff' AND left(value #>> '{}', 200) = 'true'), "
+    "taken AS MATERIALIZED (SELECT DISTINCT object_id FROM assertions_hot "
+    "  WHERE is_current AND name = 'is_handoff' AND left(value #>> '{}', 200) = 'false'), "
     "words AS (SELECT lower(u.w) AS w, max(u.wt) AS wt "
     "  FROM unnest($1::text[], $4::float8[]) AS u(w, wt) GROUP BY 1), "
     "n AS MATERIALIZED (SELECT count(*)::float + 1 AS total FROM current_assertions a "
@@ -781,14 +805,98 @@ _RELAX_SQL = (
     "cand AS (SELECT DISTINCT ON (oid) aid, oid, type, canonical, field, source_id, "
     "   evidence_class, observed_at, (sum(rank) OVER (PARTITION BY oid))::real AS rank "
     "  FROM scored ORDER BY oid, scored.rank DESC), "
-    "top AS (SELECT * FROM cand ORDER BY rank DESC, oid LIMIT $3) "
+    # three things stand below the rest, in this order: a hand-off already taken on (history, its
+    # content was carried on), and, when the question has five or more telling words, a record
+    # that matches ONE of them only if that one is a common word (so a single "done" or "list"
+    # cannot lift a record into the first five)
+    "mk AS (SELECT p.oid, count(DISTINCT p.w) AS k, "
+    "   bool_and(df.d / n.total > " + str(_COMMON_SHARE) + ") AS commonly "
+    "  FROM pairs p JOIN df ON df.w = p.w, n GROUP BY p.oid), "
+    "tw AS (SELECT count(*) AS c FROM tq WHERE q::text <> ''), "
+    "top AS (SELECT cand.*, (tk.object_id IS NOT NULL) AS taken, "
+    "   (tw.c >= " + str(_TELLING_WORDS) + " AND mk.k = 1 AND mk.commonly) AS lone "
+    "  FROM cand JOIN mk ON mk.oid = cand.oid LEFT JOIN taken tk ON tk.object_id = cand.oid, tw "
+    "  ORDER BY taken, lone, cand.rank DESC, cand.oid LIMIT $3) "
     # the text is read only for the rows that survive, to headline them
     "SELECT top.oid AS id, top.type, top.canonical, top.field, a.value #>> '{}' AS text, "
-    "  top.source_id, top.evidence_class, top.observed_at, top.rank, "
+    "  top.source_id, top.evidence_class, top.observed_at, top.rank, top.taken, "
     "  ts_headline('english', a.value #>> '{}', websearch_to_tsquery('english', $2), "
     "   'MaxWords=20, MinWords=8, MaxFragments=1') AS snippet "
-    "FROM top JOIN current_assertions a ON a.id = top.aid ORDER BY top.rank DESC, "
-    "top.oid")
+    "FROM top JOIN current_assertions a ON a.id = top.aid ORDER BY top.taken, top.lone, "
+    "top.rank DESC, top.oid")
+
+
+# RECORDS THAT SAY THE SAME COUNT ONCE. Thirty handoffs of one shape ("the list command is done; its
+# tests were read", "the stats command is done; ...") would fill the answer, each costing the reader
+# what the others cost. Only what is history or routine is counted together on likeness: a hand-off
+# already taken on, and a mined record (graded DERIVED), when their words are 70 percent the same,
+# numbers left out. Everything else (decisions, open hand-offs, promises) counts together only when
+# the words are the same, numbers and order included, and the project is the same: two rules that
+# differ by one word ("never delete", "always delete") are both in force and both shown. The one
+# that stands is the newest, and what it stands for is named by id, so a reader can open them.
+_ALIKE_SHARE = 0.7
+_ALIKE_MIN_WORDS = 3
+_ALIKE_WORD = re.compile(r"[a-z]{2,}")
+_ALIKE_NAMED = 5
+_PLAIN = re.compile(r"[^\w\s]")
+
+
+def _same_words(text: str) -> str:
+    """The words as written, in order and with numbers, with case, punctuation and spacing gone."""
+    return " ".join(_PLAIN.sub("", text.lower()).split())
+
+
+async def _collapse_alike(
+    pool: asyncpg.Pool, rows: list[Any],
+) -> tuple[list[Any], dict[Any, tuple[int, list[str]]]]:
+    """(rows with each group reduced to one, {id of the one standing: (how many it stands for,
+    short ids of up to five of them)}). A group stands where its first member stood, as the
+    newest of those graded like that member."""
+    try:
+        for r in rows:
+            r["text"], r["taken"], r["type"], r["evidence_class"]
+    except (KeyError, TypeError):
+        return list(rows), {}
+    groups: list[list[int]] = []
+    near: list[tuple[Any, frozenset[str], int]] = []
+    plain: list[int] = []
+    for i, r in enumerate(rows):
+        if not (r["taken"] or r["evidence_class"] == "derived"):
+            plain.append(i)
+            continue
+        words = frozenset(_ALIKE_WORD.findall(str(r["text"] or "").lower()))
+        for kind, seen, gi in near:
+            if (kind == r["type"] and len(words) >= _ALIKE_MIN_WORDS
+                    and len(seen) >= _ALIKE_MIN_WORDS
+                    and len(words & seen) / len(words | seen) >= _ALIKE_SHARE):
+                groups[gi].append(i)
+                break
+        else:
+            near.append((r["type"], words, len(groups)))
+            groups.append([i])
+    texts = {i: (rows[i]["type"], _same_words(str(rows[i]["text"] or ""))) for i in plain}
+    count = Counter(texts.values())
+    twins = [rows[i]["id"] for i in plain if count[texts[i]] > 1]
+    where = await projects_of(pool, twins) if twins else {}
+    placed: dict[Any, int] = {}
+    for i in plain:
+        key = (texts[i], where.get(str(rows[i]["id"])) if count[texts[i]] > 1 else i)
+        if key in placed:
+            groups[placed[key]].append(i)
+        else:
+            placed[key] = len(groups)
+            groups.append([i])
+    out: list[Any] = []
+    more: dict[Any, tuple[int, list[str]]] = {}
+    for g in sorted(groups, key=min):
+        members = [rows[i] for i in g]
+        stands = max((m for m in members if m["evidence_class"] == members[0]["evidence_class"]),
+                     key=lambda m: m["observed_at"])
+        out.append(stands)
+        if len(members) > 1:
+            left = [m for m in members if m is not stands]
+            more[stands["id"]] = (len(left), [str(m["id"])[:8] for m in left[:_ALIKE_NAMED]])
+    return out, more
 
 
 # THE ASKER'S OTHER WORDS. A ranking cannot find a word that is not in the record, but whoever

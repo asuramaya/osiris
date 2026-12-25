@@ -3103,3 +3103,12 @@ code.firstday-line { white-space: nowrap; word-break: normal; overflow-wrap: nor
 .firstday-hist { margin: 4px 0; font-size: 13px; }
 .dp-history { padding-top: 6px; }
 .firstday-go { font: inherit; margin: 0 6px 0 0; padding: 0; background: none; border: 0; color: var(--accent); text-decoration: underline; text-align: left; cursor: pointer; }
+
+/* A thumb on a phone: what can be pressed is at least 40 px each way (rows, buttons, the small marks of the list). */
+@media (max-width: 720px) {
+  .search-compact-btn, .search-clear-btn, .crew-caret, .nav-btn, .iconbtn { min-width: 40px; min-height: 40px; }
+  .talk-pick, .home-act, .talk-copy, .det-menu-item, .dr-open, .omni-row, .tax-tab, .table-drawer-handle, .talk summary { min-height: 40px; }
+  .crew summary, .crew .crew-pop > summary, .crew-tools .crew-pop > summary { min-height: 40px; min-width: 40px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; }
+  .dg-back, .scope-pill { min-height: 40px; min-width: 40px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; }
+  .omni-row { align-items: center; }
+}

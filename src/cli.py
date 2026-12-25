@@ -6275,6 +6275,18 @@ async def cmd_send(
     return 0
 
 
+def _decide_kind(given: str | None) -> str:
+    """The kind of a decision nobody named one for. On a small install a ruling is the
+    person's word, so it takes a person at a terminal; a command run by an agent or a
+    script has no terminal on its input, and what it records is a choice. The full
+    install keeps `ruling`: its agents answer to a person who sees every one."""
+    from src.missing import small_install
+
+    if given is not None:
+        return given
+    return "choice" if small_install() and not sys.stdin.isatty() else "ruling"
+
+
 async def cmd_decide(
     summary: str, *, kind: str = "ruling", rationale: str | None = None,
     repo: str | None = None, grounds: list[str] | None = None,
@@ -6327,8 +6339,8 @@ async def cmd_decide(
             return [uuid_mod.UUID(v) for v in vals]
         except ValueError as e:
             raise SystemExit(
-                f"osiris decide: {flag} takes an exact uuid only (no short-id or "
-                f"text lookup from the console): {e}") from e
+                f"osiris decide: {flag} takes the full id of a record, as "
+                "`osiris search` prints it (not a short id, a file name or words)") from e
 
     def _uuid1(val: str | None, flag: str) -> uuid_mod.UUID | None:
         if val is None:
@@ -6337,8 +6349,8 @@ async def cmd_decide(
             return uuid_mod.UUID(val)
         except ValueError as e:
             raise SystemExit(
-                f"osiris decide: {flag} takes an exact uuid only (no short-id or "
-                f"text lookup from the console): {e}") from e
+                f"osiris decide: {flag} takes the full id of a record, as "
+                "`osiris search` prints it (not a short id, a file name or words)") from e
 
     owns_pool = pool is None
     if pool is None:
@@ -8891,7 +8903,7 @@ are the commands that work from a terminal. Each has its own options: ./osiris <
   setup            install, repair, back up (--backup) or remove Osiris on this computer
                    ./osiris setup --check
   decide           record a decision and why
-                   ./osiris decide "Name export files by the UTC day" --repo demo
+                   ./osiris decide "Name export files by the UTC day" --repo my-project
   search           find what was decided or promised
                    ./osiris search "UTC day"
   show             read one decision or promise in full
@@ -10096,12 +10108,17 @@ def _build_parser() -> argparse.ArgumentParser:
         epilog="example: osiris decide 'freeze non-critical merges after Thursday' "
                "--rationale 'mobile team cutting a release branch' --repo osiris")
     p_decide.add_argument("summary", help="the decision, one clear sentence")
-    p_decide.add_argument("--kind", default="ruling",
-                          help="ruling|reset|override|rejection|choice (default: ruling)")
+    p_decide.add_argument("--kind", default=None,
+                          help="ruling|reset|override|rejection|choice. ruling is what the person "
+                               "said; choice is what an agent settled itself. Left out, it is a "
+                               "ruling; on a small install only when typed at a terminal, "
+                               "otherwise a choice")
     p_decide.add_argument("--rationale", default=None, help="the reasoning behind the summary")
-    p_decide.add_argument("--repo", default=None, help="the project this decision governs")
+    p_decide.add_argument("--repo", default=None,
+                          help="the project this decision governs: the name of its folder, so "
+                               "that a session started there is shown it")
     p_decide.add_argument("--grounds", nargs="*", default=None,
-                          help="refs this decision rests on")
+                          help="full ids of the records this decision rests on")
     p_decide.add_argument("--protocol", default=None,
                           help="the exact invocation to rerun this decision's own act")
     p_decide.add_argument("--supersedes", default=None, help="replace an earlier decision")
@@ -10430,8 +10447,9 @@ def _build_parser() -> argparse.ArgumentParser:
         epilog="example: osiris import-records out.jsonl")
     p_import_records.add_argument("path", help="the file to read")
     p_import_records.add_argument("--into", metavar="PROJECT", default=None,
-                                  help="file the imported records under this existing project "
-                                       "(filed by the importer, not by the file)")
+                                  help="file every record of the file under this project, by "
+                                       "the name of its folder (one that is here, or one the "
+                                       "file brings along)")
     p_view_fold = sub.add_parser(
         "view-fold", description=_d(
             "Fold the agent records that look like another view of a session AND have no "
@@ -11208,7 +11226,8 @@ def _main(argv: list[str] | None = None) -> int:
             actor=args.actor, as_json=args.as_json))
     if args.command == "decide":
         return asyncio.run(cmd_decide(
-            args.summary, kind=args.kind, rationale=args.rationale, repo=args.repo,
+            args.summary, kind=_decide_kind(args.kind), rationale=args.rationale,
+            repo=args.repo,
             grounds=args.grounds, protocol=args.protocol, supersedes=args.supersedes,
             resolves=args.resolves, obsoletes=args.obsoletes, confirms=args.confirms,
             refutes=args.refutes, implements=args.implements,

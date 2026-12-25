@@ -1025,8 +1025,10 @@ const Osiris = (() => {
     const turn = (PANEL_TURN.get(container) || 0) + 1;
     PANEL_TURN.set(container, turn);
     const stale = () => PANEL_TURN.get(container) !== turn;
-    const again = (nid) => showObject(container, nid, opts);
     container.innerHTML = `<div class="dp dp-loading" role="status" aria-live="polite">Loading…</div>`;
+    try { await loadSchema(); } catch (e) { /* the panel is drawn with plain type words */ }   // read at the first panel, no longer at the page start
+    if (stale()) return;
+    const again = (nid) => showObject(container, nid, opts);
     let o, links;
     try {
       [o, links] = await Promise.all([

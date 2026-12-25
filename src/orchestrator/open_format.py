@@ -654,6 +654,9 @@ class ImportReport:
     left_alone: int = 0
     refused: int = 0
     without_project: int = 0
+    # a project of the file whose name another record holds here -> how many of the file's
+    # records lost their place because of it
+    projects_apart: dict[str, int] = field(default_factory=dict)
     created_assertions: int = 0
     present_assertions: int = 0
     created_links: int = 0
@@ -686,6 +689,7 @@ class _Importer:
         self.idmap: dict[str, uuid.UUID] = {}
         self.types: dict[str, str] = {}
         self.apart: set[str] = set()
+        self.apart_projects: dict[str, str] = {}
         self.filing: list[uuid.UUID] = []
         self.objs: list[dict[str, Any]] = []
         self.facts: dict[str, list[dict[str, Any]]] = {}
@@ -732,6 +736,8 @@ class _Importer:
                 # someone else holds that name here. Never merge: the two stay apart.
                 rep.kept_apart += 1
                 self.apart.add(row["id"])
+                if typ == "SoftwareProject":
+                    self.apart_projects[row["id"]] = canon.removeprefix("repo:")
                 rep.skip(f"{typ} {canon!r}: a different record already holds the name")
             else:
                 taken.add((typ, canon))
@@ -788,6 +794,9 @@ class _Importer:
 
     def link(self, row: dict[str, Any]) -> None:
         if row["from"] not in self.idmap or row["to"] not in self.idmap:
+            if row["type"] == "in_repo" and row["to"] in self.apart_projects:
+                name = self.apart_projects[row["to"]]
+                self.rep.projects_apart[name] = self.rep.projects_apart.get(name, 0) + 1
             if row["from"] in self.apart or row["to"] in self.apart:
                 self.rep.skip(f"link {row['type']}: an end was not imported")
             return
@@ -813,6 +822,13 @@ class _Importer:
         self.rep.present_links += there
 
 
+def _brings_project(path: Path, name: str) -> bool:
+    """Does the file itself hold a project of this name?"""
+    return any(row["t"] == "object" and row["native_type"] == "SoftwareProject"
+               and str(row["canonical"]).removeprefix("repo:") == name
+               for row in _iter_checked(path))
+
+
 async def import_records(
     pool: asyncpg.Pool, path: Path, *, actor: str = IMPORTER, into: str | None = None,
 ) -> ImportReport:
@@ -821,12 +837,14 @@ async def import_records(
     completes it. Everything it writes is marked as imported: the file's claims stay claims."""
     origin = file_origin(path)  # reads the whole file once, writes nothing
     project: uuid.UUID | None = None
+    from src.orchestrator.capture import _resolve_repo
+
     if into is not None:
-        project = await pool.fetchval(
-            "SELECT id FROM objects WHERE type='SoftwareProject' AND canonical=$1 "
-            "AND status='active'", into)
-        if project is None:
-            raise FormatError(f"--into {into!r}: no such project here; nothing was imported")
+        project = await _resolve_repo(pool, into)
+        # on a new computer the project is not here yet: the file may bring it along
+        if project is None and not _brings_project(path, into.removeprefix("repo:")):
+            raise FormatError(f"--into {into!r}: no such project here, and the file holds none "
+                              "of that name; nothing was imported")
     run = _Importer(pool, origin, actor, project)
     for row in _iter_checked(path):
         kind = row["t"]
@@ -854,6 +872,8 @@ async def import_records(
     await run.flush_links()
     a = run.a
     rep = run.rep
+    if into is not None and project is None:
+        project = await _resolve_repo(pool, into)
     if project is not None:
         for i in range(0, len(run.filing), BATCH):
             part = run.filing[i:i + BATCH]
@@ -866,7 +886,10 @@ async def import_records(
                 "first_seen": now, "confidence": IMPORTED_CONFIDENCE_CAP,
                 "evidence_class": IMPORTED_CLASS, "properties": {}}
                 for oid in part if oid not in filed], actor)
-    rep.without_project = 0 if project is not None else len(run.filing)
+    if project is None:
+        rep.without_project = len(run.filing) - int(await pool.fetchval(
+            "SELECT count(DISTINCT from_id) FROM links WHERE type='in_repo' "
+            "AND from_id = ANY($1::uuid[])", run.filing) or 0)
     if not run.idmap:
         return rep
     # one record per file, carrying how many records it brought: what orient counts
@@ -886,4 +909,10 @@ def describe(rep: ImportReport) -> list[str]:
            f"skipped: {rep.skipped_count}",
            f"filed under no project: {rep.without_project}"]
     out += [f"  {s}" for s in rep.skipped]
+    if rep.without_project and rep.projects_apart:
+        name = max(rep.projects_apart, key=lambda n: rep.projects_apart[n])
+        out.append(f"The project {name!r} was here before the file, so its records from the file "
+                   "were not put into it and a session there is not shown them. If it is the "
+                   "same project, import once more with "
+                   f"--into {name}: that files every record of the file there.")
     return out

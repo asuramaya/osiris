@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import hashlib
 import json as _json
 import logging
 import os
@@ -303,10 +304,17 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 "age_secs": round(age, 1), "threshold_secs": threshold}
 
     @app.get("/schema")
-    async def get_schema() -> dict[str, Any]:
+    async def get_schema(request: Request) -> Response:
         """The semantic layer: the declared Object-Type + Link-Type catalog. Every
-        surface reads its types/colours/shapes from here (one source of truth)."""
-        return ontology_catalog()
+        surface reads its types/colours/shapes from here (one source of truth).
+        It has its own fingerprint: a page that already holds it is answered 304 with no body
+        (14 KB on every open of the console over a slow link)."""
+        body = _json.dumps(ontology_catalog(), separators=(",", ":"), default=str).encode()
+        tag = '"' + hashlib.sha256(body).hexdigest()[:20] + '"'
+        headers = {"ETag": tag, "Cache-Control": "no-cache"}
+        if request.headers.get("if-none-match") == tag:
+            return Response(status_code=304, headers=headers)
+        return Response(body, media_type="application/json", headers=headers)
 
     @app.post("/cases")
     async def create_case(body: NewCaseBody, p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
@@ -397,7 +405,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         different job: enumerate by type, not rank knowledge)."""
         out = await run_spec(
             p, {"op": "function", "name": "search",
-                "args": {"q": q, "limit": limit, "caller": "console"}},
+                "args": {"q": q, "limit": limit, "caller": "console", "collapse": True}},
             None, name="search")
         items: dict[str, Any] = out["items"]
         return items
@@ -3106,7 +3114,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     @app.get("/ui/", include_in_schema=False)
     @app.get("/ui/index.html", include_in_schema=False)
-    async def console_page() -> Response:
+    async def console_page(request: Request) -> Response:
         """The console's page with its build in it, so an open tab can tell it is older than the
         server (src/api/build.py). Never from a cache."""
         html = render_index(_UI_DIR, app.state.build)
@@ -3114,8 +3122,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             html = version_assets(html, _fresh_build())
         if html is None:
             return Response("The console's page is not here.", status_code=404)
-        return Response(html, media_type="text/html; charset=utf-8", headers={
-            "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+        tag = '"' + hashlib.sha256(html.encode()).hexdigest()[:20] + '"'
+        headers = {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "ETag": tag}
+        if request.headers.get("if-none-match") == tag:   # the same page: no body over a slow link
+            return Response(status_code=304, headers=headers)
+        return Response(html, media_type="text/html; charset=utf-8", headers=headers)
 
     if _UI_DIR.is_dir():
         app.mount("/ui", _RevalidatingStaticFiles(directory=str(_UI_DIR), html=True), name="ui")

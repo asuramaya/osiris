@@ -133,3 +133,23 @@ def test_reference_data_model_is_generated_from_schema() -> None:
     assert m.group(1) == render_reference().rstrip(), (
         "REFERENCE.md is stale: run `python -m src.ontology.schema` to regenerate"
     )
+
+
+async def test_the_schema_has_a_fingerprint_and_an_unchanged_one_gets_no_body(
+    client: httpx.AsyncClient,
+) -> None:
+    first = await client.get("/schema")
+    tag = first.headers["etag"]
+    assert first.status_code == 200 and tag and first.json()["object_types"]
+    again = await client.get("/schema", headers={"If-None-Match": tag})
+    assert again.status_code == 304 and again.content == b""
+
+
+async def test_the_console_page_is_answered_without_a_body_when_it_is_unchanged(
+    client: httpx.AsyncClient,
+) -> None:
+    first = await client.get("/ui/")
+    tag = first.headers["etag"]
+    assert first.status_code == 200 and first.headers["cache-control"] == "no-cache"
+    again = await client.get("/ui/", headers={"If-None-Match": tag})
+    assert again.status_code == 304 and again.content == b""

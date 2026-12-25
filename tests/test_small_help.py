@@ -125,3 +125,26 @@ def test_backup_status_on_a_small_install_answers_what_setup_answers(
     assert cli._main(["backup-status"]) == 0
     assert seen["backup_check"] is True and seen["check"] is False
     capsys.readouterr()
+
+
+@pytest.mark.parametrize(("small", "terminal", "said", "kind"), [
+    (True, True, None, "ruling"), (True, False, None, "choice"),
+    (False, True, None, "ruling"), (False, False, None, "ruling"),
+    (True, False, "ruling", "ruling"), (True, True, "choice", "choice")])
+def test_a_decision_without_a_kind_is_a_ruling_only_when_a_person_types_it(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, small: bool, terminal: bool,
+        said: str | None, kind: str) -> None:
+    """An agent's own choice must not be recorded as the person's word on a small install;
+    the full install keeps its default, and a kind that was named always stands."""
+    _home(tmp_path, monkeypatch, {"worker": False} if small else None)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: terminal, raising=False)
+    got: dict[str, object] = {}
+
+    async def fake(summary: str, **kw: object) -> int:
+        got.update(kw)
+        return 0
+
+    monkeypatch.setattr(cli, "cmd_decide", fake)
+    argv = ["decide", "keep it short", *(["--kind", said] if said else [])]
+    assert cli.main(argv) == 0
+    assert got["kind"] == kind

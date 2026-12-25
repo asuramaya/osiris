@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from src import mcp_server as srv
 from src.actions.core import Actions
+from src.mcp_profile import shape_result
 from src.orchestrator.agents import AgentIdentity
 from src.orchestrator.compositions import seed_default_compositions
 from src.orchestrator.recall import recall
@@ -180,6 +181,8 @@ async def test_a_handoff_read_in_from_a_file_shows_in_orient_marked_and_is_taken
                                   0.5, evidence_class="imported")
     seen = await srv.orient(ctx=_as("agent:cc000001"))
     part = seen["came_from_a_file"]
+    # a small install answers with fewer keys: this one must be among them
+    assert shape_result("orient", seen)["came_from_a_file"] == part
     assert part["handoff"]["written_by_according_to_the_file"] == "agent:far"
     assert "readme, then the tests" in part["handoff"]["reason"]
     assert "handoff" not in seen or all(h["id"] != part["handoff"]["id"] for h in seen["handoff"])

@@ -326,9 +326,15 @@ What to know before trusting a file:
 - Imported records are labelled. Search results and recall carry `from_file` ("from a file,
   claimed by <who>", never the importer as author); orient leaves them out of recent decisions
   and every open list and adds one line, "N records imported from files; search finds them".
-  `osiris import-records FILE --into PROJECT` files the imported records under that existing
-  project (the importer files them, not the file); without it they belong to no project and the
-  report says how many.
+  One marked part of orient shows the file's newest handoff, its open promises and, under "the
+  file says the person said", up to five of its rulings that it does not show as replaced. They
+  carry no authority. The same words recorded here become a record of their own, and the file's
+  line goes.
+  `osiris import-records FILE --into PROJECT` files every imported record under that
+  project (the importer files them, not the file): the name of its folder, a project that is here
+  or one the file brings along. Without it each record stays in the project the file brings; when
+  a project of that name was here before, its records belong to no project, and the report says
+  how many and which command files them.
 - Cut on purpose: the links governs, holds, managed_by, ruled_by, succeeds_seat, succeeded_from
   and acknowledges (they give authority, which is earned here, never read from a file), Seat
   records, and every Agent field except handle, name, model and patronym (an agent arrives only

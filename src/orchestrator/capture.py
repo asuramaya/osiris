@@ -166,6 +166,18 @@ def _thread_canon(summary: str, repo: str | None) -> str:
 
 
 async def _decision_key(pool: asyncpg.Pool, summary: str, repo: str | None) -> str:
+    """The identity key of a decision recorded here. A record read in from a file may hold the
+    very same words; writing onto it would give this decision the file's reason and the
+    file's mark, so words a file brought get a key of their own here."""
+    key = await _words_key(pool, summary, repo)
+    if await pool.fetchval(
+            "SELECT 1 FROM objects o JOIN current_assertions a ON a.object_id=o.id "
+            "AND a.name='imported_from' WHERE o.type='Decision' AND o.canonical=$1 LIMIT 1", key):
+        return _canon("decision", f"{key}\x00here")
+    return key
+
+
+async def _words_key(pool: asyncpg.Pool, summary: str, repo: str | None) -> str:
     """`record_decision`'s own identity key, one per project: two projects that decided the same
     thing in the same words used to share one Decision, and each wrote its reason over the
     other's. A decision written before this carries the key of its words alone; it is still found
@@ -2158,8 +2170,8 @@ async def link_repo(
     a capture-path resolution gap. A hand-typed
     `repo=` that finds nothing genuinely new mints silently, same as it always has, this
     just stops it being silent. Returns `{"minted_project": "repo:<name>", "confession":
-    "no project named <name> existed; minted"}` when this call minted the object (a
-    resolve-check immediately before the find-or-create, good enough for a confession,
+    "there was no project called <name> yet, so it was created"}` when this call minted the object
+    (a resolve-check immediately before the find-or-create, good enough for a confession,
     never load-bearing for correctness the way a write-path check would need to be: a
     concurrent racer minting the same name between the two reads produces, at worst, a
     confession on the call that lost the race too, never a wrong object or a missed
@@ -2180,7 +2192,7 @@ async def link_repo(
                                   evidence_class=evidence_class)
     if not pre_existing:
         return {"minted_project": f"repo:{name}",
-                "confession": f"no project named {name!r} existed; minted"}
+                "confession": f"there was no project called {name!r} yet, so it was created"}
     return None
 
 
@@ -3572,7 +3584,10 @@ async def find_near_duplicate_decision(
         "  AND COALESCE((SELECT a.value #>> '{}' FROM current_assertions a "
         "   WHERE a.object_id=o.id AND a.name='superseded_by' "
         "   ORDER BY a.confidence DESC, a.observed_at DESC, "
-        "a.id DESC LIMIT 1),'')=''" + exclude_clause,
+        "a.id DESC LIMIT 1),'')='' "
+        # a file's record is a claim, never the target of a decision made here
+        "  AND NOT EXISTS (SELECT 1 FROM current_assertions a WHERE a.object_id=o.id "
+        "   AND a.name='imported_from')" + exclude_clause,
         *params)
     candidates = [(r["id"], r["summary"]) for r in rows if r["summary"]]
     if not candidates:

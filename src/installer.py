@@ -305,6 +305,10 @@ def read_record(env: Env) -> dict[str, object]:
 PROFILES = ("core", "full")
 AGENT_PROGRAMS = ("claude", "crush", "codex", "opencode")
 FIRST_SENTENCE = "Carry on with this project. The shared memory server knows where things stand."
+CLAUDE_ASKS = (
+    "Claude Code asks before it uses a tool of osiris for the first time: allow it. A session "
+    "that was already open does not see osiris; start a new one. `claude -p` cannot ask, so it "
+    'needs --allowedTools "mcp__osiris".')
 
 
 def _connect_file(env: Env, tool: str) -> str:
@@ -393,10 +397,13 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
                                 blocker=True))
     else:
         mode = "fresh"
-    for tool in ("claude", "crush", "codex", "opencode"):
+    had = rec.get("registered")
+    connected = had if isinstance(had, list) else []
+    for tool in AGENT_PROGRAMS:
         found = env.which(tool) is not None
-        checks.append(Check(tool, True, f"found, can be registered (--{tool})" if found
-                            else "not found, nothing to register"))
+        checks.append(Check(tool, True, "connected by setup earlier" if tool in connected
+                            else f"found, not connected yet (--{tool} connects it)" if found
+                            else "not found, nothing to connect"))
 
     downloads: list[tuple[str, int]] = []
     if not (env.repo / ".venv").exists():
@@ -455,6 +462,7 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
             and not any("worker" in str(u) for u in boot_rec.get("units", []))):
         writes.append(f"a service file for the worker next to the other autostart files, "
                       f"started and enabled ({env.project}-worker.service)")
+    register = [t for t in register if t not in connected]
     if "claude" in register:
         writes.append("Claude Code's user settings, through `claude mcp add` (one server entry)")
     if "crush" in register:
@@ -954,6 +962,7 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     if not rec.get("decision"):
         if not step("recording a first decision", uv + [
                 "osiris", "decide", "Setup: Osiris is installed and can remember",
+                "--kind", "choice",
                 "--rationale", "the first decision, written by osiris setup",
                 "--repo", "first-project", "--actor", "agent:setup"]):
             return 1
@@ -1375,6 +1384,8 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
         say("")
         have = read_record(env).get("registered")
         if isinstance(have, list) and have:
+            if "claude" in have:
+                say(CLAUDE_ASKS)
             say(f"Now start your agent in a project folder and say: {FIRST_SENTENCE}")
         else:
             say("Once a program is connected (see above), start it in a project folder and "

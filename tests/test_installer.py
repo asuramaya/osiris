@@ -1243,6 +1243,21 @@ def test_a_repair_asks_only_about_programs_not_connected_yet(
     assert "Found on this computer: codex." in "\n".join(fake.out)
 
 
+def test_a_connected_claude_code_is_called_connected_and_its_question_is_announced(
+        tmp_path: Path) -> None:
+    """A newcomer whose Claude Code was connected read "can be registered" and connected it once
+    more; and a new session was refused every tool, with no word of ours about allowing them."""
+    fake = _fake_with(tmp_path, {"claude", "crush"})
+    assert fake.run(register=["claude"]) == 0
+    assert "found, not connected yet (--claude connects it)" in "\n".join(fake.out)
+    assert fake.out[-2] == installer.CLAUDE_ASKS and "--allowedTools" in fake.out[-2]
+    fake.out.clear()
+    assert fake.run(register=["claude"]) == 0
+    text = "\n".join(fake.out)
+    assert "claude: connected by setup earlier" in text and "claude mcp add" not in text
+    assert "crush: found, not connected yet" in text
+
+
 def test_only_a_full_install_seeds_our_design_papers(tmp_path: Path) -> None:
     """The papers (a Reference each, under the project "osiris") are not a newcomer's records: the
     short list of tools cannot consult them and search would hand them over as the person's own."""

@@ -6,7 +6,11 @@ computer and sees nothing will think the move failed. So orient shows, only when
 something, one part of its own: the newest handoff the file carries, who the file says wrote it
 and when, and how many open promises came with it. It says where it comes from and nothing
 about what to do. It is never among the person's words. It goes away once a session takes the
-handoff on, or leaves a handoff of its own here after the file was read in."""
+handoff on, or leaves a handoff of its own here after the file was read in.
+
+What the file calls the person's word is listed in the same part, a few lines, as the file's
+claim. Those lines stay after the handoff was taken on, because the rule outlives it, and one
+goes when it is replaced or when a ruling with the same words is recorded here."""
 from __future__ import annotations
 
 import uuid
@@ -19,6 +23,7 @@ from src.orchestrator import handoffs, open_format
 REASON_CHARS = 400
 SUMMARY_CHARS = 160
 PROMISES_SHOWN = 3
+RULINGS_SHOWN = 5
 FROM = "A file read in here with import-records, not written in this project."
 SAYS = "It says where the work stood according to whoever wrote it."
 
@@ -30,6 +35,38 @@ def _cut(text: str, n: int) -> str:
     if len(text) <= n:
         return text
     return text[:n].rsplit(None, 1)[0] + " ..."
+
+
+def _plain(text: str) -> str:
+    """One line of printable words, whatever a stranger's file holds."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
+
+
+def _same(text: str) -> str:
+    return _plain(text).casefold().rstrip(".!")
+
+
+async def _rulings(pool: asyncpg.Pool, project: uuid.UUID) -> list[asyncpg.Record]:
+    """What the file calls a ruling and does not itself show as replaced or withdrawn, newest
+    first; without those whose words a ruling recorded here says as well."""
+    rows = await pool.fetch(
+        "SELECT o.id, s.text, s.observed_at, k.name = 'kind' AS ours FROM objects o "
+        "CROSS JOIN LATERAL (SELECT a.name, a.value #>> '{}' AS text FROM current_assertions a "
+        "  WHERE a.object_id=o.id AND a.name IN ('kind', 'claimed_kind') "
+        "  ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) k "
+        "CROSS JOIN LATERAL (SELECT a.value #>> '{}' AS text, a.observed_at "
+        "  FROM current_assertions a WHERE a.object_id=o.id AND a.name='summary' "
+        "  ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) s "
+        f"WHERE o.type='Decision' AND o.status='active' AND k.text='ruling' AND {_IN_PROJECT} "
+        "AND NOT EXISTS (SELECT 1 FROM current_assertions a WHERE a.object_id=o.id AND a.name IN "
+        "  ('superseded_by', 'claimed_superseded_by') AND a.value #>> '{}' <> '') "
+        "AND NOT EXISTS (SELECT 1 FROM current_assertions a WHERE a.object_id=o.id AND a.name IN "
+        "  ('retracted', 'claimed_retracted') AND a.value #>> '{}' = 'true') "
+        "AND NOT EXISTS (SELECT 1 FROM links l WHERE l.to_id=o.id AND l.type='supersedes' "
+        "  AND (l.valid_until IS NULL OR l.valid_until > now())) "
+        "ORDER BY s.observed_at DESC, o.id", project)
+    ours = {_same(r["text"] or "") for r in rows if r["ours"]}
+    return [r for r in rows if not r["ours"] and _same(r["text"] or "") not in ours | {""}]
 
 
 async def came_from_a_file(pool: asyncpg.Pool, project: uuid.UUID) -> dict[str, Any] | None:
@@ -104,4 +141,10 @@ async def came_from_a_file(pool: asyncpg.Pool, project: uuid.UUID) -> dict[str, 
             "first": [{"id": str(r["id"])[:8], "summary": _cut(
                 words.get((r["id"], "summary"), ("", "", None))[0] or "", SUMMARY_CHARS)}
                 for r in promises[:PROMISES_SHOWN]]}
-    return out if ("handoff" in out or "open_promises" in out) else None
+    if rulings := await _rulings(pool, project):
+        out["the_file_says_the_person_said"] = [
+            {"id": str(r["id"])[:8], "said": _cut(_plain(r["text"]), SUMMARY_CHARS),
+             "at": r["observed_at"].date().isoformat()} for r in rulings[:RULINGS_SHOWN]]
+        if len(rulings) > RULINGS_SHOWN:
+            out["more_the_file_says"] = len(rulings) - RULINGS_SHOWN
+    return out if len(out) > 2 else None
