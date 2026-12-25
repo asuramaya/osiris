@@ -25,6 +25,7 @@ import time
 import traceback
 import uuid
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -66,6 +67,7 @@ from src.orchestrator import (
     provenance,
     resource_lease,
     task_sync,
+    temporary,
 )
 from src.orchestrator import compositions as comp
 from src.orchestrator import dispose as dispose_seam
@@ -113,6 +115,7 @@ from src.orchestrator.mailbox import (
 from src.orchestrator.mailbox import (
     dim_brief as mailbox_dim,
 )
+from src.orchestrator.model_now import model_now
 from src.orchestrator.monitor import health_banner, organ_health
 from src.orchestrator.phase_clock import PhaseClock
 from src.orchestrator.settings_service import settings_with_overlay
@@ -222,11 +225,17 @@ class BoundedMCP(FastMCP):
 
             if not is_core(name):
                 raise ValueError(f"{name} is not available in the small profile")
-            from src.mcp_profile import real_name, shape_arguments
+            from src.mcp_profile import real_name
 
             name = real_name(name)
-            arguments = shape_arguments(name, arguments)
         ctx = self.get_context()
+        _note_connection(ctx)
+        await _recognise_again(ctx, name, arguments)
+        await _refuse_beyond_temporary(ctx, name, arguments)
+        if self.profile == "core":  # only now: the two above compare the call as it was made
+            from src.mcp_profile import shape_arguments
+
+            arguments = shape_arguments(name, arguments)
         await _nudge_tool_list_refresh(ctx)
         _ensure_tool_stats_flush_task()
         _ensure_watchdog_task()
@@ -294,6 +303,7 @@ class BoundedMCP(FastMCP):
         `anyOf`/`null` branches pydantic emits for `Optional[...]` params stay exactly
         as-is (not the same zero-risk shape: a strict client's validation could
         legitimately depend on them, unlike a title no client reads)."""
+        _note_connection(self.get_context())
         tools = [t for t in await super().list_tools() if not (t.meta or {}).get("deprecated")]
         if self.profile == "core":
             from src.mcp_profile import core_view
@@ -1101,8 +1111,67 @@ def _conn_key(ctx: Context | None) -> str | None:
         if sid:
             return f"sid:{sid}"
         return f"obj:{id(ctx.request_context.session)}"
-    except (AttributeError, LookupError):
+    except (AttributeError, LookupError, ValueError):  # ValueError: outside any request
         return None
+
+
+# programs that give no session id but write each tool call down before running it, so that
+# their own record says who is calling; and the folder that record lies in
+_SELF_RECORDING = {"crush": ".crush", "opencode": "opencode"}
+_SHOWN_AS = {"ack_handoff": "acknowledge"}  # the small profile's name, which is what they record
+
+
+async def _recognise_again(ctx: Context | None, tool: str, arguments: dict[str, Any]) -> None:
+    """After a server restart such a program reconnects by itself and works on, unaware that it
+    is a stranger here: its entries were signed by nobody. Its own record shows which session
+    is making this very call; one that was mounted before gets its identity back."""
+    key, client = _conn_key(ctx), _client_name(ctx)
+    if (key is None or key in _agents or tool == "mount" or client not in _SELF_RECORDING
+            or _job_hint(ctx) is not None):
+        return
+    pool = await _pool_get()
+    known = await mounts.recent_anchors(pool, _SELF_RECORDING[client])
+    if not known:
+        return
+    from src.ingest.harness import crush_sqlite, opencode_sqlite
+    record = opencode_sqlite if client == "opencode" else crush_sqlite
+    dirs = dict.fromkeys(str(Path(a).parent) for a in known)
+    if _small_profile():
+        tool = _SHOWN_AS.get(tool, tool)
+    asking = await asyncio.to_thread(record.session_asking, dirs, tool, arguments)
+    if asking.anchor in known:
+        await _reattach(pool, key, asking.anchor)
+
+
+def _small_profile() -> bool:
+    return getattr(mcp, "profile", "full") == "core"
+
+
+async def _refuse_beyond_temporary(
+    ctx: Context | None, tool: str, arguments: dict[str, Any],
+) -> None:
+    """The small profile's line between an agent the server knows and a temporary one."""
+    if not _small_profile():
+        return
+    ident = _agents.get(_conn_key(ctx) or "")
+    if ident is None and tool in ("inbox", "send"):  # known, but not since a server restart?
+        ident = await _ident_for(ctx, arguments.get("session_anchor"))
+    why = temporary.refusal(tool, arguments, ident.agent_id if ident else None)
+    if why:
+        raise ValueError(why)
+
+
+_connected_at: dict[str, datetime] = {}
+
+
+def _note_connection(ctx: Context | None) -> None:
+    """When each connection was first heard from (programs list the tools as they connect,
+    before any model has spoken): model_now trusts no older turn."""
+    key = _conn_key(ctx)
+    if key is not None and key not in _connected_at:
+        while len(_connected_at) >= 1024:
+            _connected_at.pop(next(iter(_connected_at)))
+        _connected_at[key] = datetime.now(UTC)
 
 
 def _sane_job_dir(value: str | None) -> str | None:
@@ -1171,6 +1240,8 @@ def _infer_harness(cwd: str | None, job_dir: str | None, client: str | None = No
             return "dsh"
         if "/.crush/" in candidate or candidate.rstrip("/").endswith(".crush"):
             return "crush"
+    if job_dir and "/opencode/ses_" in job_dir:
+        return "opencode"
     return client or resolve_process_adapter().name
 
 
@@ -1546,7 +1617,11 @@ async def _source_for(ctx: Context | None, anchor: str | None = None) -> str:
     from the durable registry if the server restarted), else the fallback `session`
     (back-compat: an un-mounted agent still writes, just coarsely)."""
     ident = await _ident_for(ctx, anchor)
-    current_writer.set(Writer(ident.agent_id, _client_name(ctx), ident.model) if ident else None)
+    current_writer.set(Writer(
+        ident.agent_id, _client_name(ctx),
+        look=partial(model_now, ident.job_dir, ident.cwd,
+                     connected=_connected_at.get(_conn_key(ctx) or "")),
+    ) if ident else None)
     return ident.agent_id if ident else "session"
 
 
@@ -1609,7 +1684,7 @@ async def _actor_for(
             for k in sorted(_spawns_seen, key=_spawns_seen.__getitem__)[:256]:
                 _spawns_seen.pop(k, None)
     # the same program as its parent; its model is its own and nothing here has seen it
-    current_writer.set(Writer(child, _client_name(ctx), None))
+    current_writer.set(Writer(child, _client_name(ctx)))
     return child
 
 
@@ -2880,10 +2955,11 @@ async def mount(
     claimed = None
     rivals = 0
     if job_dir is None and own_anchor is None and transcript_path is None:
-        # Crush sends no session id and has no hook to add one, so its own database says
-        # which of its sessions is making this very call.
-        from src.ingest.harness.crush_sqlite import calling_session
-        calling = await asyncio.to_thread(calling_session, cwd)
+        # Crush and OpenCode send no session id and have no hook to add one, so their own
+        # databases say which of their sessions is making this very call.
+        from src.ingest.harness import crush_sqlite, opencode_sqlite
+        record = opencode_sqlite if _client_name(ctx) == "opencode" else crush_sqlite
+        calling = await asyncio.to_thread(record.calling_session, cwd)
         job_dir, rivals = calling.anchor, calling.rivals
     if job_dir is None:  # the cwd-guess path: refuse session ids a live mount already holds
         claimed = await mounts.live_claimed_sids(
@@ -3005,6 +3081,20 @@ async def mount(
                              claimed=claimed, fallback_seed=key,
                              store_reading=store_reading,
                              project_label=declared_project_label)
+    if not ident.resolved and rivals < 2 and key is not None and _small_profile():
+        # before anything below that could seat it, mint it or write in its name
+        ident.agent_id = temporary.temporary_id(_client_name(ctx), key)
+        _prune_agents()
+        _agents[key] = ident
+        _agents_touched[key] = time.monotonic()
+        return {
+            "agent": ident.agent_id, "temporary": True, "project": ident.project,
+            "program": _client_name(ctx),
+            "note": ("Nothing identifies this session, so this name lasts for this connection "
+                     "only. You may record decisions, open and close promises, and leave a "
+                     "handoff. Mail and seats need a lasting identity: on a new connection, "
+                     "give mount a job_dir, a folder of your own that survives restarts."),
+        }
     # The bare-root refusal was the wrong fix: the operator launches agents from the bare
     # seat-office root on purpose, that is the intended pattern, and the whole point of a
     # seat is that identity is location-independent: orientation resolves from the seat
@@ -3159,7 +3249,7 @@ async def mount(
                      "osiris_hook.py's `anchor` subcommand) so this session carries a "
                      "real, durable anchor. Nothing was minted or written."),
             **({"sessions_asking": rivals, "next": (
-                "more than one Crush session in this folder has an unanswered mount call, and "
+                "more than one session in this folder has an unanswered mount call, and "
                 "none of them can be told apart from this one. Answer or close the others, "
                 "then call mount again.")} if rivals > 1 else {}),
             **({"bridge_ambiguity": bridge_ambiguity} if bridge_ambiguity else {}),

@@ -15,10 +15,11 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from src.ingest.harness import SessionLocator, TurnRow
 
@@ -221,9 +222,24 @@ def calling_session(cwd: str | None, *, now: float | None = None) -> CallingSess
     session whose newest mount call has no answer yet is the one asking. That is that
     session's own record, not a guess at the most recently used one: a second session in the
     same folder cannot be mistaken for it."""
+    return _asking(_data_dirs_above(cwd), "mount", lambda args: args.get("cwd") == cwd, now)
+
+
+def session_asking(
+    data_dirs: Iterable[str], tool: str, arguments: dict[str, Any], *, now: float | None = None,
+) -> CallingSession:
+    """Which session is making exactly this call, when it does not say where it is: a Crush
+    that reconnected after a server restart goes on working without mounting again."""
+    return _asking(data_dirs, tool, lambda args: args == arguments, now)
+
+
+def _asking(
+    data_dirs: Iterable[str], tool: str, ours: Callable[[dict[str, Any]], bool],
+    now: float | None,
+) -> CallingSession:
     now = time.time() if now is None else now
     found: list[str] = []
-    for data_dir in _data_dirs_above(cwd):
+    for data_dir in data_dirs:
         try:
             conn = sqlite3.connect(f"file:{data_dir}/crush.db?mode=ro", uri=True, timeout=1)
         except sqlite3.Error:
@@ -240,7 +256,7 @@ def calling_session(cwd: str | None, *, now: float | None = None) -> CallingSess
         waiting: dict[str, str] = {}  # call id -> session id
         for session_id, role, parts in rows:
             for kind, data in _parts(parts):
-                if role == "assistant" and kind == "tool_call" and _is_our_mount(data, cwd):
+                if role == "assistant" and kind == "tool_call" and _is_call(data, tool, ours):
                     waiting[str(data.get("id"))] = str(session_id)
                 elif role == "tool" and kind == "tool_result":
                     waiting.pop(str(data.get("tool_call_id")), None)
@@ -270,16 +286,18 @@ def _parts(raw: object) -> Iterator[tuple[str, dict[str, object]]]:
             yield str(part.get("type")), part["data"]
 
 
-def _is_our_mount(call: dict[str, object], cwd: str | None) -> bool:
-    """Crush names a memory-server tool mcp_<server>_<tool>; the folder must match too."""
+def _is_call(
+    call: dict[str, object], tool: str, ours: Callable[[dict[str, Any]], bool],
+) -> bool:
+    """Crush names a memory-server tool mcp_<server>_<tool>; the arguments must match too."""
     name = str(call.get("name"))
-    if not (name.startswith("mcp_") and name.endswith("_mount")):
+    if not (name.startswith("mcp_") and name.endswith(f"_{tool}")):
         return False
     try:
-        args = json.loads(str(call.get("input") or ""))
+        args = json.loads(str(call.get("input") or "{}"))
     except ValueError:
         return False
-    return isinstance(args, dict) and args.get("cwd") == cwd
+    return isinstance(args, dict) and ours(args)
 
 
 def _job_basename(job_dir: str | None) -> str | None:

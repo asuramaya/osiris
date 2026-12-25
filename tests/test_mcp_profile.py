@@ -134,6 +134,13 @@ async def test_a_decision_without_a_kind_is_the_agents_own_choice_never_a_ruling
     monkeypatch.setattr(srv, "_pool", actions.pool)  # type: ignore[attr-defined]
     from mcp.shared.memory import create_connected_server_and_client_session
 
+    as_made: list[dict[str, object]] = []
+
+    async def seen(ctx: object, tool: str, arguments: dict[str, object]) -> None:
+        as_made.append(arguments)
+
+    monkeypatch.setattr(srv, "_recognise_again", seen)   # it compares a call with the program's own record of it
+
     async with create_connected_server_and_client_session(srv.mcp._mcp_server) as client:
         for name, args in (("mount", {"cwd": str(tmp_path), "job_dir": f"{tmp_path}/jobs/aaaa1111"}),
                            ("record_decision", {"summary": "Use tabs in the export"}),
@@ -146,3 +153,4 @@ async def test_a_decision_without_a_kind_is_the_agents_own_choice_never_a_ruling
         "JOIN current_assertions k ON k.object_id=s.object_id AND k.name='kind' WHERE s.name='summary'")
     assert {r["summary"]: r["kind"] for r in rows} == {
         "Use tabs in the export": "choice", "Keep the old name": "choice", "All done here": "handoff"}
+    assert {"summary": "Use tabs in the export"} in as_made      # not the filled-in one

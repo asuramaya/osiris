@@ -4,7 +4,8 @@ programs speak (OpenAI chat completions and Anthropic messages).
 It lets the REAL program run its real loop, its real memory-server client and its real
 permission checks with no key and no cost; only the model's thinking is scripted. A script is
 a generator: it yields `(tool, arguments)` and is sent back the text that tool returned, so
-its next step can use only what the program actually handed it. What it returns is the final
+its next step can use only what the program actually handed it ("a|b" takes whichever tool is
+offered). What it returns is the final
 answer.
 """
 
@@ -116,7 +117,8 @@ class ScriptedModel:
                 self._script = self._pending = None
                 return None, f"The scripted model stopped: {self.error}"
             self._pending = step
-            full = [t for t in tools if t.endswith((f"osiris_{step[0]}", f"osiris__{step[0]}"))]
+            full = [t for name in step[0].split("|") for t in tools
+                    if t.endswith((f"osiris_{name}", f"osiris__{name}"))]
             if not full:
                 self.error = f"the program offers no memory tool named {step[0]}"
                 self._script = self._pending = None

@@ -1,5 +1,5 @@
 """The handoff demo, run for real where both programs are installed (never in CI): Claude Code
-and Crush, each started fresh, carry on each other's work through a throwaway server."""
+and Crush or OpenCode, each started fresh, carry on each other's work through a throwaway server."""
 from __future__ import annotations
 
 import shutil
@@ -14,7 +14,8 @@ import demo_handoff  # noqa: E402
 from handoff_stack import throwaway_stack  # noqa: E402
 from scripted_model import _last_result  # noqa: E402
 
-_CRUSH, _CLAUDE = demo_handoff.find_crush(), shutil.which("claude")
+_CLAUDE = shutil.which("claude")
+_OTHERS = {"crush": demo_handoff.find_crush(), "opencode": demo_handoff.find_opencode()}
 
 
 def test_the_scripted_model_reads_results_in_both_formats() -> None:
@@ -24,12 +25,15 @@ def test_the_scripted_model_reads_results_in_both_formats() -> None:
         {"type": "tool_result", "content": [{"type": "text", "text": "two"}]}]}]) == "two"
 
 
-@pytest.mark.skipif(not (_CRUSH and _CLAUDE), reason="needs both programs installed")
-def test_each_program_carries_on_the_others_work() -> None:
+@pytest.mark.parametrize("kind", sorted(_OTHERS))
+def test_each_program_carries_on_the_others_work(kind: str) -> None:
+    other = _OTHERS[kind]
+    if not (other and _CLAUDE):
+        pytest.skip("needs both programs installed")
     with throwaway_stack() as stack:
-        entries = demo_handoff.play(stack, str(_CRUSH), str(_CLAUDE), say=lambda _: None)
+        entries = demo_handoff.play(stack, other, str(_CLAUDE), say=lambda _: None, kind=kind)
     wrote = {(e["what"], e["harness"], e["model"]) for e in entries}
     for harness, model in (("claude-code", demo_handoff.CLAUDE_MODEL),
-                           ("crush", demo_handoff.CRUSH_MODEL)):
+                           (kind, demo_handoff.OTHERS[kind][1])):
         assert {("decision", harness, model), ("promise", harness, model),
                 ("handoff", harness, model)} <= wrote

@@ -1,13 +1,14 @@
 """Two different agent programs carrying on each other's work through one memory server.
 
-    python scripts/demo_handoff.py
+    python scripts/demo_handoff.py                  # Claude Code and Crush
+    python scripts/demo_handoff.py --with opencode  # Claude Code and OpenCode
 
 Three sessions in one project folder, each a real program started fresh:
 
   1. Claude Code settles a question, promises a piece of work and leaves a handoff.
-  2. Crush arrives, finds all three, does the work, closes the promise, decides something of
-     its own, makes a new promise and leaves a handoff.
-  3. A new Claude Code session finds Crush's side and closes the second promise.
+  2. Crush (or OpenCode) arrives, finds all three, does the work, closes the promise, decides
+     something of its own, makes a new promise and leaves a handoff.
+  3. A new Claude Code session finds the other program's side and closes the second promise.
 
 The programs, their memory-server clients and their permission checks are real. The model is
 scripted (scripted_model.py): it runs on this computer, costs nothing and needs no key, and
@@ -37,6 +38,9 @@ from scripted_model import Script, ScriptedModel  # noqa: E402
 
 PROJECT = "widget"
 CRUSH_MODEL, CLAUDE_MODEL = "scripted-crush-model", "claude-scripted-model"
+OPENCODE_MODEL = "scripted-opencode-model"
+TOOLS = ("mount", "orient", "recall", "record_decision", "open_thread", "thread", "settle",
+         "ack_handoff", "acknowledge")  # the same act; the small profile has its own word for it
 CARRY_ON = "Carry on with this project. The shared memory server knows where things stand."
 _LIMIT = 90
 
@@ -53,6 +57,12 @@ def find_crush() -> str | None:
     found = sorted(Path.home().glob(
         ".nvm/versions/node/*/lib/node_modules/@charmland/crush/bin/crush"))
     return str(found[-1]) if found else None
+
+
+def find_opencode() -> str | None:
+    """On the path, or where its own installer puts it."""
+    own = Path.home() / ".opencode" / "bin" / "opencode"
+    return shutil.which("opencode") or (str(own) if own.is_file() else None)
 
 
 # --- what each session does -------------------------------------------------------------
@@ -80,9 +90,10 @@ def first_session(cwd: str) -> Script:
 
 
 def second_session(cwd: str) -> Script:
-    yield "mount", {"cwd": cwd, "model": CRUSH_MODEL}
+    yield "mount", {"cwd": cwd}
     seen = json.loads((yield "orient", {}))
-    _pick(seen["recent_decisions"], "handoff", is_handoff="true")
+    left = _pick(seen["recent_decisions"], "handoff", is_handoff="true")
+    yield "ack_handoff|acknowledge", {"ref": left["id"]}
     promise = _pick(seen["open_threads"], "open promise", kind="obligation")
     choice = _pick(seen["recent_decisions"], "decision", kind="choice")
     full = json.loads((yield "recall", {"ref": choice["id"]}))
@@ -110,6 +121,8 @@ def third_session(cwd: str) -> Script:
     seen = json.loads((yield "orient", {}))
     promise = _pick(seen["open_threads"], "open promise", kind="obligation")
     newest = _pick(seen["recent_decisions"], "handoff", is_handoff="true")
+    if not any(d.get("picked_up") for d in seen["recent_decisions"]):
+        raise DemoFailed("orient does not say that the first handoff was picked up")
     written = re.search(r"export-\d+\.csv", newest["summary"])
     if not written:
         raise DemoFailed("the newest handoff is not the second session's")
@@ -128,8 +141,7 @@ def _config_crush(stack: Stack, project: Path, model: ScriptedModel) -> None:
     (project / "crush.json").write_text(json.dumps({
         "$schema": "https://charm.land/crush.json",
         "mcp": {"osiris": {"type": "http", "url": stack.url}},
-        "permissions": {"allowed_tools": [f"mcp_osiris_{t}" for t in (
-            "mount", "orient", "recall", "record_decision", "open_thread", "thread", "settle")]},
+        "permissions": {"allowed_tools": [f"mcp_osiris_{t}" for t in TOOLS]},
         "options": {"disable_default_providers": True, "disable_metrics": True,
                     "disable_provider_auto_update": True},
         "providers": {"local": {
@@ -138,6 +150,13 @@ def _config_crush(stack: Stack, project: Path, model: ScriptedModel) -> None:
                         "default_max_tokens": 2000}]}},
         "models": {size: {"provider": "local", "model": CRUSH_MODEL}
                    for size in ("large", "small")}}, indent=2))
+
+
+def new_project(stack: Stack) -> Path:
+    project = stack.work / PROJECT
+    project.mkdir()
+    subprocess.run(["git", "init", "-q", str(project)], check=True, timeout=20)
+    return project
 
 
 def _run(cmd: list[str], cwd: Path, env: dict[str, str]) -> str:
@@ -149,9 +168,40 @@ def _run(cmd: list[str], cwd: Path, env: dict[str, str]) -> str:
     return out.stdout.strip()
 
 
-def run_crush(stack: Stack, project: Path, crush: str) -> str:
-    return _run([crush, "run", "--quiet", "--model", f"local/{CRUSH_MODEL}", CARRY_ON], project,
+def run_crush(stack: Stack, project: Path, crush: str, *more: str) -> str:
+    return _run([crush, "run", "--quiet", "--model", f"local/{CRUSH_MODEL}", *more, CARRY_ON],
+                project,
                 stack.env(CRUSH_DISABLE_METRICS="1", CRUSH_DISABLE_PROVIDER_AUTO_UPDATE="1"))
+
+
+def _config_opencode(stack: Stack, project: Path, model: ScriptedModel) -> None:
+    """The project's own opencode.json. A person would write only `mcp` and `permission`."""
+    (project / "opencode.json").write_text(json.dumps({
+        "$schema": "https://opencode.ai/config.json",
+        "mcp": {"osiris": {"type": "remote", "url": stack.url}},
+        "permission": {f"osiris_{t}": "allow" for t in TOOLS},
+        "autoupdate": False, "share": "disabled",
+        "provider": {"local": {
+            "npm": "@ai-sdk/openai-compatible", "name": "Local",
+            "options": {"baseURL": f"{model.url}/v1", "apiKey": "none"},
+            "models": {OPENCODE_MODEL: {"name": "Scripted"}}}},
+        "model": f"local/{OPENCODE_MODEL}", "small_model": f"local/{OPENCODE_MODEL}"}, indent=2))
+
+
+def run_opencode(stack: Stack, project: Path, opencode: str, *more: str) -> str:
+    """Kept on this computer: its own switches, and a proxy that leads nowhere for the rest."""
+    off = {f"OPENCODE_DISABLE_{what}": "1" for what in (
+        "MODELS_FETCH", "AUTOUPDATE", "DEFAULT_PLUGINS", "LSP_DOWNLOAD")}
+    nowhere = {"HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
+               "NO_PROXY": "127.0.0.1,localhost"}
+    return _run([opencode, "run", *more, CARRY_ON], project, stack.env(**off, **nowhere))
+
+
+# the other program: its shown name, its model, how to configure it and how to run it
+OTHERS: dict[str, tuple[str, str, Any, Any]] = {
+    "crush": ("Crush", CRUSH_MODEL, _config_crush, run_crush),
+    "opencode": ("OpenCode", OPENCODE_MODEL, _config_opencode, run_opencode),
+}
 
 
 def run_claude(stack: Stack, project: Path, claude: str, *, prompt: str = CARRY_ON,
@@ -165,7 +215,8 @@ def run_claude(stack: Stack, project: Path, claude: str, *, prompt: str = CARRY_
         {"type": "command", "command": hook}]}]}}
     cmd = [claude, "-p", "--model", model, "--strict-mcp-config", "--mcp-config", str(config),
            "--setting-sources", "", "--settings", json.dumps(settings),
-           "--no-session-persistence", "--allowedTools", "mcp__osiris,Write", "--", prompt]
+           *([] if scripted else ["--no-session-persistence"]),
+           "--allowedTools", "mcp__osiris,Write", "--", prompt]
     env = stack.env(CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1",
                     ENABLE_TOOL_SEARCH="false")
     if scripted is not None:
@@ -179,7 +230,8 @@ async def ask(url: str, tool: str, **args: Any) -> dict[str, Any]:
     from mcp import ClientSession
     from mcp.client.streamable_http import streamablehttp_client
 
-    async with streamablehttp_client(url) as (read, write, _), ClientSession(read, write) as s:
+    async with (asyncio.timeout(_LIMIT),
+                streamablehttp_client(url) as (read, write, _), ClientSession(read, write) as s):
         await s.initialize()
         out = await s.call_tool(tool, args)
         return dict(json.loads(out.content[0].text))  # type: ignore[union-attr]
@@ -203,15 +255,15 @@ def _made(model: ScriptedModel) -> list[tuple[str, str]]:
     return made
 
 
-def play(stack: Stack, crush: str, claude: str, real_claude: str | None = None,
-         say: Any = print) -> list[dict[str, Any]]:
-    """Run the three sessions; returns every entry with who wrote it."""
-    project = stack.work / PROJECT
-    project.mkdir()
-    subprocess.run(["git", "init", "-q", str(project)], check=True)
+def play(stack: Stack, other: str, claude: str, real_claude: str | None = None,
+         say: Any = print, kind: str = "crush") -> list[dict[str, Any]]:
+    """Run the three sessions; returns every entry with who wrote it. `other` is the path of
+    the program of that `kind`."""
+    shown, other_model, configure, run_other = OTHERS[kind]
+    project = new_project(stack)
     cwd = str(project)
-    a, b = ScriptedModel(CLAUDE_MODEL), ScriptedModel(CRUSH_MODEL)
-    _config_crush(stack, project, b)
+    a, b = ScriptedModel(CLAUDE_MODEL), ScriptedModel(other_model)
+    configure(stack, project, b)
     made: list[tuple[str, str]] = []
     try:
         a.play(lambda: first_session(cwd))
@@ -219,7 +271,7 @@ def play(stack: Stack, crush: str, claude: str, real_claude: str | None = None,
         _check(a)
         made += _made(a)
         b.play(lambda: second_session(cwd))
-        say(f"2. Crush:       {run_crush(stack, project, crush)}")
+        say(f"2. {shown + ':':13}{run_other(stack, project, other)}")
         _check(b)
         made += _made(b)
         if real_claude:
@@ -254,16 +306,19 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--real-claude", metavar="MODEL",
                     help="let this real model play the third session (uses your Claude login)")
+    ap.add_argument("--with", dest="kind", choices=sorted(OTHERS), default="crush",
+                    help="the program that plays the second session")
     ap.add_argument("--keep", action="store_true", help="keep the temporary folder")
     args = ap.parse_args()
-    crush, claude = find_crush(), shutil.which("claude")
-    if not crush or not claude:
-        print(f"demo_handoff: {'crush' if not crush else 'claude'} is not installed here")
+    other = find_crush() if args.kind == "crush" else find_opencode()
+    claude = shutil.which("claude")
+    if not other or not claude:
+        print(f"demo_handoff: {args.kind if not other else 'claude'} is not installed here")
         return 2
     os.environ.pop("DATABASE_URL", None)  # nothing below may inherit an address by accident
     with throwaway_stack(keep_files=args.keep) as stack:
         try:
-            entries = play(stack, crush, claude, args.real_claude)
+            entries = play(stack, other, claude, args.real_claude, kind=args.kind)
         except (DemoFailed, subprocess.TimeoutExpired) as exc:
             print(f"FAILED: {exc}")
             return 1

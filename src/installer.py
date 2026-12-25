@@ -135,8 +135,11 @@ def read_record(env: Env) -> dict[str, object]:
         return {}
 
 
+PROFILES = ("core", "full")
+
+
 def inspect(env: Env, *, mcp_port: int, console_port: int,
-            offline: bool = False) -> Report:
+            offline: bool = False, profile: str = "core") -> Report:
     """The checks, the plan and the mode. Reads, never writes."""
     rec = read_record(env)
     checks: list[Check] = []
@@ -219,7 +222,9 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
         f"start PostgreSQL 16 and Redis 7 as the Docker project osiris-install ({COMPOSE_FILE})",
         "make the encryption key if there is none",
         "apply the database migrations and seed the catalog",
-        f"start the memory server (:{mcp_port}), the worker and the console (:{console_port})",
+        f"start the memory server (:{mcp_port}, the {profile} profile: "
+        f"{'a short list of tools' if profile == 'core' else 'every tool'}), the worker and "
+        f"the console (:{console_port})",
         "record one first decision and read it back",
     ]
     writes = [
@@ -357,7 +362,8 @@ PROCESSES = ("mcp", "worker", "console")
 
 
 def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: bool,
-          register: Sequence[str], say: Callable[[str], None] = print) -> int:
+          register: Sequence[str], profile: str = "core",
+          say: Callable[[str], None] = print) -> int:
     """Do the plan. The record is written BEFORE the first thing is made and updated as each
     thing is made, so a run that stops half way is repaired by the next run, never mistaken
     for a foreign install. Each step is safe to repeat. Returns a process exit code."""
@@ -366,7 +372,8 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     rec = read_record(env) or {}
     rec.update({"state": "started", "ports": [DB_PORT, REDIS_PORT, mcp_port, console_port],
                 "compose": COMPOSE_FILE, "key": str(env.key), "mcp_port": mcp_port,
-                "console_port": console_port})
+                "console_port": console_port,
+                "profile": profile})
     made_raw = rec.get("made")
     made: list[str] = [str(m) for m in made_raw] if isinstance(made_raw, list) else []
     rec["made"] = made
@@ -408,7 +415,7 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     env.run_dir.mkdir(parents=True, exist_ok=True)
     cmds = {
         "mcp": (uv + ["python", "-m", "src.mcp_server"],
-                {"OSIRIS_MCP_TRANSPORT": "streamable-http"}),
+                {"OSIRIS_MCP_TRANSPORT": "streamable-http", "OSIRIS_MCP_PROFILE": profile}),
         "worker": (uv + ["arq", "src.workers.arq_worker.WorkerSettings"], {}),
         "console": (uv + ["uvicorn", "--factory", "src.api.app:create_app", "--host",
                           "127.0.0.1", "--port", str(console_port)], {}),
@@ -540,7 +547,8 @@ def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
 
 
 def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: int,
-         register: Sequence[str], stop_servers: bool = False, env: Env | None = None,
+         register: Sequence[str], profile: str | None = None, stop_servers: bool = False,
+         env: Env | None = None,
          ask: Callable[[str], str] = input, say: Callable[[str], None] = print) -> int:
     env = env or Env(home=Path.home(), repo=Path(__file__).resolve().parent.parent)
     if stop_servers:
@@ -552,7 +560,15 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
         say(f"Setup already made this install on ports {rec_mcp} (memory server) and "
             f"{rec_console} (console); it keeps using those, never a second pair.")
         mcp_port, console_port = rec_mcp, rec_console
-    rep = inspect(env, mcp_port=mcp_port, console_port=console_port, offline=offline)
+    kept = rec.get("profile")
+    if isinstance(kept, str) and kept in PROFILES:
+        if profile and profile != kept:
+            say(f"Setup already made this install with the {kept} profile and keeps it; "
+                "changing the profile of an existing install is not built yet.")
+        profile = kept
+    profile = profile or "core"
+    rep = inspect(env, mcp_port=mcp_port, console_port=console_port, offline=offline,
+                  profile=profile)
     say(render(rep))
     if rep.blocked:
         why = next((c.detail for c in rep.checks if c.blocker and not c.ok), "")
@@ -569,7 +585,7 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
             say("Nothing was changed.")
             return 1
     return apply(env, rep, mcp_port=mcp_port, console_port=console_port, offline=offline,
-                 register=register, say=say)
+                 register=register, profile=profile, say=say)
 
 
 if __name__ == "__main__":  # pragma: no cover

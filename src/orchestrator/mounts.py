@@ -84,6 +84,14 @@ class MountRecord:
     model: str | None
 
 
+async def recent_anchors(pool: asyncpg.Pool, under: str, *, limit: int = 50) -> list[str]:
+    """The sessions mounted lately whose anchor lies under a folder of this name, newest first."""
+    return [r["job_dir"] for r in await pool.fetch(
+        "SELECT job_dir FROM agent_mounts WHERE strpos(job_dir, $2) > 0 "
+        "AND last_seen > now() - interval '7 days' ORDER BY last_seen DESC LIMIT $1",
+        limit, f"/{under}/")]
+
+
 async def save_mount(
     pool: asyncpg.Pool, *, job_dir: str, agent_id: str, project: str | None, cwd: str,
     model: str | None, session_key: str | None, alive: bool = True,

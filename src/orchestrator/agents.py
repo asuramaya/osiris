@@ -65,6 +65,7 @@ class AgentIdentity:
     # How the model was resolved: grades the source_model assertion (job_dir probe = observation,
     # cwd = a weaker guess, self_report = the agent's own word). None when the model is unknown.
     model_method: str | None = None
+    job_dir: str | None = None  # the session's own anchor, where its record is found again
     # Divergence flag: the agent's self-reported model (if it passed one), and whether it
     # disagrees with the harness observation. A self-report that lies is flagged.
     model_declared: str | None = None
@@ -1682,7 +1683,7 @@ def resolve_identity(
         else:
             sid = "unknown"
     return AgentIdentity(agent_id=f"agent:{sid}", session=sid, project=project, model=model,
-                         cwd=cwd, model_method=method, model_declared=declared,
+                         cwd=cwd, job_dir=job_dir, model_method=method, model_declared=declared,
                          model_divergent=divergent, model_history=tuple(history),
                          model_deliberate=deliberate, model_observed_at=observed_at,
                          resolved=resolved, project_pin_error=pin_read.error,

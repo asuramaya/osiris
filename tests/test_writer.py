@@ -97,6 +97,7 @@ async def test_a_crush_session_mounts_with_only_its_folder(
             "input": json.dumps({"cwd": str(folder)})}}]), now))
     conn.commit()
     ctx = _ctx("crush", "s-crush")
+    srv._note_connection(ctx)
     out = await srv.mount(cwd=str(folder), ctx=ctx)
     assert out["agent"] == "agent:abcdef12"
     assert out["model"] == "glm-5.2"  # read from Crush's record; the call named none
@@ -104,6 +105,19 @@ async def test_a_crush_session_mounts_with_only_its_folder(
                                     ctx=ctx)
     by = (await recall(actions.pool, promise["id"]))["written_by"]
     assert (by["agent"], by["harness"], by["model"]) == ("agent:abcdef12", "crush", "glm-5.2")
+
+    # the person switches the model in the middle of the session: nothing mounts again
+    conn.execute("INSERT INTO messages (id, session_id, role, parts, model, provider, created_at)"
+                 " VALUES ('m2', ?, 'assistant', '[]', 'other-model', 'x', ?)", (sid, now + 1))
+    conn.commit()
+    later = await srv.record_decision("Exports use UTC names", repo="widget", ctx=ctx)
+    assert (await recall(actions.pool, later["id"]))["written_by"]["model"] == "other-model"
+
+    # its record can no longer be read: unknown, and not the model seen at mount
+    conn.execute("DROP TABLE messages")
+    conn.commit()
+    blind = await srv.record_decision("Exports are gzipped", repo="widget", ctx=ctx)
+    assert (await recall(actions.pool, blind["id"]))["written_by"]["model"] == "unknown"
 
 
 async def test_orient_shows_decisions_before_the_saved_views_exist(actions: Actions) -> None:

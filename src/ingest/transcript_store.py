@@ -202,8 +202,11 @@ class TranscriptStore:
         from src.ingest.harness.claude_jsonl import ClaudeJsonlAdapter
         from src.ingest.harness.crush_sqlite import CrushSqliteAdapter
         from src.ingest.harness.dsh import DshSessionAdapter
+        from src.ingest.harness.opencode_sqlite import OpenCodeSqliteAdapter
         self._default_adapters = adapters or [
-            ClaudeJsonlAdapter(), CrushSqliteAdapter(), DshSessionAdapter(),
+            # OpenCode before Crush: Crush's may answer another program's anchor by folder
+            ClaudeJsonlAdapter(), OpenCodeSqliteAdapter(),
+            CrushSqliteAdapter(), DshSessionAdapter(),
         ]
 
     async def _freshness(

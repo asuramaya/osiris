@@ -31,6 +31,7 @@ class Stack:
     redis_url: str
     port: int
     procs: list[subprocess.Popen[bytes]] = field(default_factory=list)
+    server_env: dict[str, str] = field(default_factory=dict)
 
     @property
     def url(self) -> str:
@@ -44,6 +45,28 @@ class Stack:
         """The whole environment of a child: nothing is inherited but the search path."""
         return {"HOME": str(self.home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                 "LANG": "C.UTF-8", **extra}
+
+    def start_server(self) -> None:
+        log = self.work / "server.log"
+        with log.open("ab") as out:
+            proc = subprocess.Popen([sys.executable, "-m", "src.mcp_server"], cwd=ROOT,
+                                    env=self.server_env, stdout=out, stderr=subprocess.STDOUT)
+        self.procs.append(proc)
+        _wait_port(self.port, proc, log)
+
+    def restart_server(self) -> None:
+        """What a deploy does: the server ends, another one starts at the same address."""
+        _stop(self.procs.pop())
+        self.start_server()
+
+
+def _stop(proc: subprocess.Popen[bytes]) -> None:
+    proc.terminate()
+    try:
+        proc.wait(10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(5)
 
 
 def _wait_port(port: int, proc: subprocess.Popen[bytes], log: Path, secs: float = 60) -> None:
@@ -61,7 +84,6 @@ def _wait_port(port: int, proc: subprocess.Popen[bytes], log: Path, secs: float 
 
 @contextlib.contextmanager
 def throwaway_stack(keep_files: bool = False, **server_env: str) -> Iterator[Stack]:
-    """`server_env` is added to the memory server's own environment (OSIRIS_MCP_PROFILE=core)."""
     from cryptography.fernet import Fernet
     from tests.host_containers import free_port, start_postgres, start_redis
 
@@ -85,20 +107,12 @@ def throwaway_stack(keep_files: bool = False, **server_env: str) -> Iterator[Sta
         # the step every real install runs once: the saved views
         subprocess.run([sys.executable, "-m", "src.cli", "seed", "--compositions-only"],
                        cwd=ROOT, env=env, check=True, capture_output=True)
-        log = work / "server.log"
-        with log.open("wb") as out:
-            proc = subprocess.Popen([sys.executable, "-m", "src.mcp_server"], cwd=ROOT, env=env,
-                                    stdout=out, stderr=subprocess.STDOUT)
-        stack.procs.append(proc)
-        _wait_port(stack.port, proc, log)
+        stack.server_env = env
+        stack.start_server()
         yield stack
     finally:
         for proc in (stack.procs if stack else []):
-            proc.terminate()
-            try:
-                proc.wait(10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+            _stop(proc)
         for box in (redis, pg):
             if box is not None:
                 box.stop()

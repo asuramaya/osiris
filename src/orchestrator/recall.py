@@ -49,6 +49,8 @@ from typing import Any
 
 import asyncpg
 
+from src.orchestrator.temporary import is_temporary
+
 _KINDS = ("thread", "decision")
 
 # The migrated-board address form (roadmap_migration.py's legacy_task_ref; the acceptance
@@ -204,6 +206,7 @@ async def _written_by(pool: asyncpg.Pool, oid: uuid.UUID) -> dict[str, Any]:
         oid, first["source_id"])}
     own = {name: value for (_, name), value in found.items()}
     return {"agent": first["source_id"],
+            **({"temporary": True} if is_temporary(first["source_id"]) else {}),
             "harness": own.get("written_harness") or own.get("harness"),
             "model": own.get("written_model") or own.get("model"),
             "at": first["observed_at"].isoformat()}

@@ -131,6 +131,7 @@ class Fake:
         self.alive: dict[int, str] = {}
         self.killed: list[int] = []
         self.spawned: list[str] = []
+        self.spawn_env: list[dict[str, str]] = []
         tmp_path.mkdir(parents=True, exist_ok=True)
         self.env = _env(tmp_path)
         (self.env.repo / ".venv").mkdir()
@@ -154,6 +155,7 @@ class Fake:
         pid = next(self.pids)
         self.alive[pid] = f"t{pid}|{' '.join(cmd)}"
         self.spawned.append(" ".join(cmd))
+        self.spawn_env.append(dict(env))
         return pid
 
     def run(self, **kw):  # type: ignore[no-untyped-def]
@@ -286,3 +288,25 @@ def test_a_mac_or_a_machine_without_docker_gets_one_clear_refusal(tmp_path: Path
     assert installer.main(check=False, yes=True, offline=False, mcp_port=28790,
                           console_port=28011, register=[], env=bare, say=out.append) == 2
     assert "Docker is not installed" in out[-1] and not bare.state_dir.exists()
+
+
+def test_the_memory_server_starts_with_the_core_profile_unless_full_is_asked(
+        tmp_path: Path) -> None:
+    fake = Fake(tmp_path / "a")
+    assert fake.run() == 0
+    assert fake.spawn_env[0]["OSIRIS_MCP_PROFILE"] == "core"
+    assert installer.read_record(fake.env)["profile"] == "core"
+    fake = Fake(tmp_path / "b")
+    assert fake.run(profile="full") == 0
+    assert fake.spawn_env[0]["OSIRIS_MCP_PROFILE"] == "full"
+
+
+def test_a_repair_keeps_the_recorded_profile(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run(profile="full") == 0
+    for pid in list(fake.alive):
+        fake.alive[pid] = "other|x"  # a restart of the computer: everything must start again
+    assert fake.run(profile="core") == 0
+    assert "keeps it" in "\n".join(fake.out)
+    assert fake.spawn_env[-3]["OSIRIS_MCP_PROFILE"] == "full"
+    assert installer.read_record(fake.env)["profile"] == "full"

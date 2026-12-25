@@ -280,7 +280,7 @@ with rounded sizes). `osiris setup` asks for a typed `yes` (or take `--yes`) and
 starts PostgreSQL and Redis from `deploy/compose.install.yml`, makes the encryption key,
 migrates and seeds, starts the memory server, worker and console as ordinary background
 processes (no systemd), records a first decision and reads it back. `--offline` downloads
-nothing and stops if something would have to be fetched. `--claude` and `--crush` register
+nothing and stops if something would have to be fetched. `--profile core` (the default for a new install) starts the memory server with a short list of tools, `--profile full` with every tool; the choice is recorded and kept on repair. `--claude` and `--crush` register
 the memory server with that tool, only when you ask. A second run repairs what setup made;
 an Osiris, database or tool entry it did not make is reported and left alone. `--stop` stops the servers setup started, each only if it is still the same process. Exit
 code 2 means it stopped before changing anything.

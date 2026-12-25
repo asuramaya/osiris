@@ -10,7 +10,12 @@ from pathlib import Path
 
 import pytest
 from src.ingest.harness import crush_sqlite
-from src.ingest.harness.crush_sqlite import CrushSqliteAdapter, calling_session
+from src.ingest.harness.crush_sqlite import (
+    CallingSession,
+    CrushSqliteAdapter,
+    calling_session,
+    session_asking,
+)
 
 NOW = 1_798_172_856
 
@@ -96,3 +101,18 @@ def test_a_subfolder_finds_the_data_at_the_top_of_the_project(tmp_path: Path) ->
 def test_no_crush_here_is_simply_nobody(tmp_path: Path) -> None:
     assert calling_session(str(tmp_path)).rivals == 0
     assert calling_session(None).anchor is None
+
+
+def test_any_other_call_is_told_by_its_exact_arguments(tmp_path: Path) -> None:
+    conn = _db(tmp_path)
+    data = [str(tmp_path / ".crush")]
+    _call(conn, A, "c1", "/one", name="mcp_osiris_orient")
+    _call(conn, B, "c2", "/two", name="mcp_osiris_orient")
+    got = session_asking(data, "orient", {"cwd": "/two"}, now=NOW)
+    assert got.anchor == str(tmp_path / ".crush" / B)
+    assert session_asking(data, "recall", {"cwd": "/two"}, now=NOW).anchor is None
+    _call(conn, A, "c3", "/two", name="mcp_osiris_orient")  # both ask the same: nobody is picked
+    assert session_asking(data, "orient", {"cwd": "/two"}, now=NOW) == CallingSession(None, 2)
+    _answer(conn, B, "c2")
+    assert session_asking(data, "orient", {"cwd": "/two"}, now=NOW).anchor == str(
+        tmp_path / ".crush" / A)

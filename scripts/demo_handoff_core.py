@@ -26,6 +26,8 @@ from scripted_model import Script  # noqa: E402
 CORE = {"OSIRIS_MCP_PROFILE": "core"}
 # a handoff is taken on by an explicit act, by an agent of another program (--no-acknowledge leaves it out)
 ACK = "--no-acknowledge" not in sys.argv
+# --real-claude MODEL lets a real model play the third session (it reads the tool wording; uses the local Claude login)
+REAL = sys.argv[sys.argv.index("--real-claude") + 1] if "--real-claude" in sys.argv else None
 
 
 def second_session(cwd: str) -> Script:
@@ -95,7 +97,7 @@ def main() -> int:
     base.second_session, base.third_session, base._config_crush = second_session, third_session, _config_crush
     with throwaway_stack(**CORE) as stack:
         try:
-            entries = base.play(stack, crush, claude)
+            entries = base.play(stack, crush, claude, REAL)
         except Exception as exc:  # noqa: BLE001
             print(f"FAILED: {exc}")
             return 1

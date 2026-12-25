@@ -30,11 +30,15 @@ mount(cwd="/path/to/project", job_dir="<durable-anchor-path>")
 The `job_dir` is harness-specific:
 - **Claude Code**: `~/.claude/jobs/<id>` (the CLAUDE_JOB_DIR)
 - **DSH**: auto-detected from the workspace slug in `~/.dsh/sessions/<slug>/`
-- **Crush**: nothing to pass. Crush saves a tool call to its own `crush.db` before running it,
-  so the session whose `mount` call has no answer yet is the one asking. Two sessions asking in
-  the same folder at the same moment are refused, never guessed between
+- **Crush and OpenCode**: nothing to pass. Both save a tool call to their own database before
+  running it, so the session whose `mount` call has no answer yet is the one asking. Two
+  sessions asking in the same folder at the same moment are refused, never guessed between.
+  After a server restart they keep their identity, with or without mounting again
 - **Other harnesses**: pass an absolute path that is unique to the session and stays the same
-  when it resumes. Without one, `mount` is refused and writes stay anonymous
+  when it resumes. Without one, `mount` is refused and writes stay anonymous.
+  In the small profile (`OSIRIS_MCP_PROFILE=core`) such a program gets a temporary identity for
+  its connection instead, named `agent:temp-<program>-<number>`. It may record, open and close
+  promises, and leave or pick up a project's handoff. It has no mail and no seat
 
 Mounting with a known anchor RE-ATTACHES you to your previous identity (agent id, seat,
 lineage). Mounting for the first time MINTS a new agent.
@@ -54,9 +58,26 @@ lineage). Mounting for the first time MINTS a new agent.
 Crush asks before each tool that is not in `allowed_tools`, and it passes the server's own
 instructions on to the model.
 
+**Connecting OpenCode** (checked with 1.18.3): add this to the project's `opencode.json`, or to
+`~/.config/opencode/opencode.json` for every project.
+
+```json
+{
+  "mcp": {"osiris": {"type": "remote", "url": "http://127.0.0.1:8790/mcp"}},
+  "permission": {"osiris_*": "allow"}
+}
+```
+
 Every decision and thread keeps the program and model that wrote it; `recall` shows them as
-`written_by`. To see two programs carry on each other's work against a throwaway database:
-`python scripts/demo_handoff.py`.
+`written_by`. The model is the one running at that moment, read from the program's own record;
+where that proves nothing it says `unknown`.
+
+A handoff left from a seat is acknowledged (`ack_handoff`) only by that seat's own lineage. One
+left by an agent with no seat belongs to the project: any agent mounted there may acknowledge it,
+and `orient` shows who picked it up.
+
+To see two programs carry on each other's work against a throwaway database:
+`python scripts/demo_handoff.py`, or `--with opencode`.
 
 ## Tool Surface (Phase 2, Graphy Primitives)
 
@@ -122,6 +143,7 @@ Implemented adapters:
 - `ClaudeJsonlAdapter`: `~/.claude/projects/<slug>/<sid>.jsonl`
 - `DshSessionAdapter`: `~/.dsh/sessions/<slug>/session-<uuid>.jsonl.zstd`
 - `CrushSqliteAdapter`: `<data_dir>/crush.db`
+- `OpenCodeSqliteAdapter`: `~/.local/share/opencode/opencode.db`, only for sessions that mount
 
 To add a new harness: implement the protocol, register in `transcript_store.py`.
 

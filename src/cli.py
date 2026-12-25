@@ -223,13 +223,14 @@ async def _mcp_url() -> str:
 # --- setup ------------------------------------------------------------------------------------
 
 def cmd_setup(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: int,
-              register: list[str], stop_servers: bool = False) -> int:
+              register: list[str], stop_servers: bool = False,
+              profile: str | None = None) -> int:
     """osiris setup: the first-time install, checks first (see src/installer.py)."""
     from src import installer
 
     return installer.main(check=check, yes=yes, offline=offline, mcp_port=mcp_port,
                           console_port=console_port, register=register,
-                          stop_servers=stop_servers)
+                          stop_servers=stop_servers, profile=profile)
 
 
 # --- attach ----------------------------------------------------------------------------------
@@ -9551,6 +9552,9 @@ def _build_parser() -> argparse.ArgumentParser:
                          help="port for the memory server (default 8790)")
     p_setup.add_argument("--console-port", type=int, default=8011,
                          help="port for the console (default 8011)")
+    p_setup.add_argument("--profile", choices=["core", "full"], default=None,
+                         help="core (the default for a new install): the memory server "
+                              "offers a short list of tools; full: every tool")
     p_setup.add_argument("--claude", action="store_true",
                          help="also register the memory server with Claude Code")
     p_setup.add_argument("--crush", action="store_true",
@@ -10878,7 +10882,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "setup":
         return cmd_setup(
             check=args.check, yes=args.yes, offline=args.offline, mcp_port=args.mcp_port,
-            console_port=args.console_port, stop_servers=args.stop,
+            console_port=args.console_port, stop_servers=args.stop, profile=args.profile,
             register=[t for t in ("claude", "crush") if getattr(args, t)])
     if args.command == "deploy":
         return asyncio.run(cmd_deploy())
