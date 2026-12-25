@@ -197,7 +197,7 @@ async def test_settle_tool_standing_orders_unchanged_closes_the_box_honestly(
         cwd=str(tmp_path))
     try:
         rejected_out = await srv.settle(ctx=ctx, standing_orders="unchanged")
-        assert any(r.get("kind") == "standing_orders" for r in rejected_out["rejected"])
+        assert any(r["in"] == "standing_orders" for r in rejected_out["rejected"])
         # no because given -> nothing was written, so the box is still whatever it was
         # before (None here, an ordinary cwd with no charter.md), never silently False
         assert rejected_out["boxes"]["standing orders touched this session"] is None
@@ -1059,7 +1059,8 @@ async def test_settle_tool_rejects_a_bad_repo_decision_without_sinking_the_dump(
     assert len(out["accepted"]["threads_opened"]) == 1
     assert len(out["rejected"]) == 1
     rej = out["rejected"][0]
-    assert rej["kind"] == "decision" and rej["summary"] == bad_summary
+    assert rej["in"] == "decisions" and rej["item"] == {
+        "summary": bad_summary, "repo": "/home/asuramaya/code/ballgem"}
     assert "never a filesystem path or a placeholder" in rej["error"]
     # a rejected item gates complete, the same as a missing box or an uncommitted file
     assert out["complete"] is False
@@ -1120,7 +1121,7 @@ async def test_settle_tool_rejects_a_bad_repo_thread_without_sinking_the_dump(
     assert len(out["accepted"]["threads_opened"]) == 1
     assert len(out["rejected"]) == 1
     rej = out["rejected"][0]
-    assert rej["kind"] == "thread" and rej["summary"] == bad_summary
+    assert rej["in"] == "threads_open" and rej["item"]["summary"] == bad_summary
     assert "never a filesystem path or a placeholder" in rej["error"]
     assert out["complete"] is False
 
@@ -1161,8 +1162,10 @@ async def test_settle_tool_resolve_thread_item_reports_a_miss_without_erroring(
     finally:
         srv._pool = saved_pool
         srv._agents.pop(srv._conn_key(ctx), None)
-    (result,) = out["accepted"]["threads_resolved"]
-    assert "error" in result and "no-such-thread-anywhere" in result["error"]
+    assert out["accepted"]["threads_resolved"] == [] and out["complete"] is False
+    (result,) = out["rejected"]
+    assert result["in"] == "threads_resolve"
+    assert "no-such-thread-anywhere" in result["error"]
 
 
 # ═══ PHASE 1b: settle wires the closure edge a decision+threads_resolve pair in the SAME
@@ -2905,3 +2908,73 @@ async def test_settle_tool_reads_coherent_for_a_charter_declared_multi_repo_spre
         "charter_repos": ["chartertest", "chartrepo2"]}
     assert "Coherent" in out["note"] and "John XVI" not in out["note"]
     assert "successor mounting under" in out["note"]
+
+
+async def test_settle_hands_back_every_bad_item_word_for_word_and_keeps_the_rest(
+    actions: Actions,
+) -> None:
+    """A mistake in one item costs that item only, and no field is dropped in silence."""
+    from src import mcp_server as srv
+    from src.orchestrator.agents import AgentIdentity
+
+    class _Ctx:
+        class request_context:  # noqa: N801
+            request = None
+            session = object()
+
+    ctx = _Ctx()
+    saved_pool = srv._pool
+    srv._pool = actions.pool
+    srv._agents[srv._conn_key(ctx)] = AgentIdentity(
+        agent_id="agent:settlebad", session="settlebad", project="settleproj",
+        model=None, cwd=None)
+    bad_decisions: list[dict[str, Any]] = [
+        {"rationale": "the reason, without what was decided"},
+        {"summary": "   "},
+        {"summary": "a kind that is no text", "kind": ["ruling"]},
+        {"summary": "a field nobody knows", "superseeds": "12345678"},
+        {"summary": "replaces what does not exist", "supersedes": "deadbeef"},
+    ]
+    bad_threads: list[dict[str, Any]] = [
+        {"kind": "obligation"},
+        {"summary": "owned by nobody", "kind": "obligation", "owner": "Somebody Else"},
+        {"summary": "answers what does not exist", "kind": "task", "resolves": "deadbeef"},
+    ]
+    bad_closings: list[dict[str, Any]] = [{"because": "done"}]
+    try:
+        first = await srv.settle(ctx=ctx, decisions=[{"summary": "We use the red widget"}],
+                                 threads_open=[{"summary": "Paint it", "kind": "task"}])
+        old, paint = (first["accepted"][k][0]["id"] for k in ("decisions", "threads_opened"))
+        out = await srv.settle(
+            ctx=ctx,
+            decisions=[*bad_decisions, {
+                "summary": "We use the blue widget after all", "supersedes": old,
+                "grounds": [old, "feedface"], "resolves": [paint, "deadbeef"]}],
+            threads_open=[*bad_threads, {
+                "summary": "Order the blue one", "kind": "task", "branch": "blue"}],
+            threads_resolve=bad_closings)
+    finally:
+        srv._pool = saved_pool
+        srv._agents.pop(srv._conn_key(ctx), None)
+
+    assert [(r["in"], r["item"]) for r in out["rejected"]] == [
+        *(("decisions", i) for i in bad_decisions), *(("threads_open", i) for i in bad_threads),
+        *(("threads_resolve", i) for i in bad_closings)]
+    assert all(r["error"] for r in out["rejected"])
+    assert "superseeds" in out["rejected"][3]["error"]
+    assert out["complete"] is False and "rejected_note" in out
+    (kept,), (opened,) = out["accepted"]["decisions"], out["accepted"]["threads_opened"]
+    assert sorted(kept["not_linked"]) == ["deadbeef", "feedface"]
+
+    async def value(ref: str, name: str) -> Any:
+        return await actions.pool.fetchval(
+            "SELECT a.value #>> '{}' FROM current_assertions a WHERE a.name=$2 "
+            "AND a.object_id::text LIKE $1 || '%'", ref, name)
+
+    assert await value(paint, "status") == "resolved"
+    assert await value(opened["id"], "branch") == "blue"
+    assert str(await value(old, "superseded_by")).startswith(kept["id"])
+    # none of the refused ones left half a record behind
+    written = await actions.pool.fetchval(
+        "SELECT count(*) FROM objects WHERE type IN ('Decision', 'Thread')")
+    assert written == 4

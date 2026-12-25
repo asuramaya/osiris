@@ -39,6 +39,8 @@ from typing import Any
 # doing it blindly) and tight enough that a runaway never reaches the caller's context.
 BUDGET_CHARS = 48_000
 MIN_KEEP = 3      # a trimmed list still has to SHOW you its shape, or it teaches nothing
+# what a tool refused to keep: the caller holds the only copy, and it came from the caller
+_NEVER_CUT = frozenset({"rejected"})
 MAX_STR = 8_000   # a single monstrous string (a render, a blob) is a firehose too
 
 _NOTE = ("TRUNCATED to fit the response budget. What you see is a PREFIX, not the whole. "
@@ -62,6 +64,8 @@ def _lists(node: Any, path: tuple[str, ...] = ()) -> list[tuple[tuple[str, ...],
     if isinstance(node, dict):
         found: list[tuple[tuple[str, ...], list[Any]]] = []
         for key, value in node.items():
+            if key in _NEVER_CUT:
+                continue
             found.extend(_lists(value, (*path, str(key))))
         return found
     if isinstance(node, list):

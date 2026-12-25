@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import faulthandler
+import inspect
 import itertools
 import json
 import logging
@@ -11971,6 +11972,37 @@ async def ack_handoff(
     return {"id": str(oid)[:8], "acknowledged": True, "resolved": resolved}
 
 
+def _settle_item(
+    given: dict[str, Any], tool: Any, need: str = "summary",
+) -> tuple[dict[str, Any], str | None]:
+    """One item of a settle batch: a copy to work on, and why it cannot be kept (None when it can).
+    Its fields are the tool's own; who is calling is settle's to say, not the item's."""
+    callers = {"ctx", "session_anchor", "subagent_id", "subagent_type"}
+    item = {k: v for k, v in given.items() if k not in callers}
+    fields = (set(inspect.signature(tool).parameters) - callers | {"is_handoff"} if tool
+              else {"ref", "because", "artifact"})
+    if not isinstance(item.get(need), str) or not item[need].strip():
+        return item, f"{need} is missing or empty: write it out as text"
+    if unknown := sorted(set(item) - fields):
+        return item, (f"no such field here: {', '.join(unknown)}. "
+                      f"It can have: {', '.join(sorted(fields))}")
+    for name in ("kind", "repo", "owner", "rationale", "because", "unlinked_because"):
+        if item.get(name) is not None and not isinstance(item[name], str):
+            return item, f"{name} must be text, not {type(item[name]).__name__}"
+    if item.get("kind", "") is None:
+        del item["kind"]
+    return item, None
+
+
+def _not_linked(written: dict[str, Any]) -> list[str]:
+    """What record_decision or open_thread was asked to link to and could not find."""
+    receipts = [r for k, v in written.items()
+                if (k == "resolved_threads" or k.endswith("_resolution")) and isinstance(v, list)
+                for r in v]
+    return [str(r["ref"]) for r in receipts if r.get("matched") == "false"] + [
+        str(g) for g in written.get("unresolved_grounds") or []]
+
+
 @mcp.tool()
 async def settle(
     decisions: list[dict[str, Any]] | None = None,
@@ -11984,15 +12016,15 @@ async def settle(
     """The end-of-session checklist: deposit everything a session knows before
     compaction destroys its context. With no args, this is a read-only status check
     (completeness boxes plus your open obligations). With `decisions`/`threads_open`/
-    `threads_resolve` (each item a dict of that tool's own kwargs) it accepts a batch,
-    dispatching to record_decision/open_thread/resolve_thread unchanged, then re-checks
-    against the updated graph. `complete` is true only when nothing is left unwritten.
+    `threads_resolve` (each item a dict of record_decision's/open_thread's/
+    resolve_thread's own kwargs) it accepts a batch, then re-checks the updated graph.
+    `complete` is true only when nothing is left unwritten.
 
-    A bad item in `decisions`/`threads_open` never sinks the rest of the batch: it lands
-    in `rejected` (kind/summary/error) and `complete` reads False, but everything else
-    still writes. `is_handoff: true` on an item mints a structured marker your
-    successor's orient() finds directly; it is retired by their ack_handoff(ref=...),
-    not by your next write.
+    A bad item never sinks the batch: it comes back in `rejected` as sent ({item, in,
+    error}), `complete` reads False, the rest is written. `not_linked` names refs that
+    matched nothing.
+    `is_handoff: true` on an item mints a structured marker your successor's orient()
+    finds directly; it is retired by their ack_handoff(ref=...), not by your next write.
 
     `repo_path` names your code repo for the git-status box (`uncommitted_git_files`).
     Your mounted working directory is checked only as a fallback, and is usually wrong
@@ -12015,17 +12047,17 @@ async def settle(
     actor = await _actor_for(ctx, subagent_id, subagent_type)
     now = datetime.now(UTC)
 
-    rejected: list[dict[str, str]] = []
+    rejected: list[dict[str, Any]] = []
     if standing_orders is not None:
         if standing_orders != "unchanged":
             rejected.append({
-                "kind": "standing_orders", "summary": standing_orders,
+                "item": standing_orders, "in": "standing_orders",
                 "error": "the only recognized value is 'unchanged'. Anything else is "
                          "either a typo or a claim this tool doesn't know how to record",
             })
         elif not because:
             rejected.append({
-                "kind": "standing_orders", "summary": "unchanged",
+                "item": "unchanged", "in": "standing_orders",
                 "error": "because is required. Declaring standing orders unchanged is "
                          "a deliberate claim, not a default",
             })
@@ -12052,8 +12084,13 @@ async def settle(
     # already establishes. thread_id -> decision_id, first match wins (never a guess, a
     # real match, just possibly not the only one).
     answered_in_batch: dict[uuid.UUID, uuid.UUID] = {}
-    for item in decisions or []:
-        item = dict(item)
+    unlinked = 0
+    who = {"subagent_id": subagent_id, "subagent_type": subagent_type, "ctx": ctx}
+    for given in decisions or []:
+        item, why = _settle_item(given, record_decision)
+        if why:
+            rejected.append({"item": given, "in": "decisions", "error": why})
+            continue
         is_handoff = bool(item.pop("is_handoff", False))
         summary = item.pop("summary")
         resolves_arg = item.get("resolves")
@@ -12066,23 +12103,33 @@ async def settle(
         _rd = await capture.resolve_repo_default(pool, item_repo, actor, ident.project)
         item_repo = _rd["repo"]
         repo_defaulted = _rd["repo_defaulted"]
+        lost: list[str] = []
         try:
             kind_given = item.pop("kind", "ruling")
             is_handoff = _handoff_marked(kind_given, is_handoff)
-            did = await capture.record_decision(
-                Actions(pool), summary, kind=kind_given,
-                rationale=item.pop("rationale", None), repo=item_repo,
-                resolves=item.pop("resolves", None), source=actor,
-                repo_evidence_class=(EvidenceClass.DIRECT_OBSERVATION.value
-                                      if repo_defaulted else None),
-                unlinked_because=item.pop("unlinked_because", None))
+            if set(item) - {"rationale", "resolves", "unlinked_because"}:
+                # supersedes, grounds, cites...: the tool's own strict lookups, not a copy
+                written = await record_decision(
+                    summary, kind=kind_given, repo=given.get("repo"), **item, **who)
+                if "error" in written:
+                    raise ValueError(written["error"])
+                did = uuid.UUID(written["id"])
+                lost = _not_linked(written)
+            else:
+                did = await capture.record_decision(
+                    Actions(pool), summary, kind=kind_given,
+                    rationale=item.pop("rationale", None), repo=item_repo,
+                    resolves=item.pop("resolves", None), source=actor,
+                    repo_evidence_class=(EvidenceClass.DIRECT_OBSERVATION.value
+                                          if repo_defaulted else None),
+                    unlinked_because=item.pop("unlinked_because", None))
         except ValueError as e:
-            rejected.append({"kind": "decision", "summary": summary, "error": str(e)})
+            rejected.append({"item": given, "in": "decisions", "error": str(e)})
             continue
         if is_handoff:
             await Actions(pool).assert_property(did, "is_handoff", "true", actor, now, 0.9,
                                                 evidence_class="self_declared")
-        decision_entry = {"id": str(did)[:8], "is_handoff": is_handoff}
+        decision_entry: dict[str, Any] = {"id": str(did)[:8], "is_handoff": is_handoff}
         if repo_defaulted:
             decision_entry["repo_defaulted"] = {
                 "to": item_repo,
@@ -12096,17 +12143,40 @@ async def settle(
         for ref in (resolves_arg if isinstance(resolves_arg, list) else
                     [resolves_arg] if resolves_arg else []):
             tid = await capture._find_thread(pool, ref, require_identifier=True)
+            if tid is None and ref not in lost:
+                lost.append(ref)
             if tid is not None and tid not in answered_in_batch:
                 answered_in_batch[tid] = did
-    from src.orchestrator.owner_normalization import NO_SEAT, names_itself_without_a_seat
-    for item in threads_open or []:
-        item = dict(item)
+        if lost:
+            decision_entry["not_linked"] = lost
+            unlinked += len(lost)
+    from src.orchestrator.owner_normalization import (
+        NO_SEAT,
+        names_itself_without_a_seat,
+        resolve_owner_seat,
+    )
+    for given in threads_open or []:
+        item, why = _settle_item(given, open_thread)
+        if why:
+            rejected.append({"item": given, "in": "threads_open", "error": why})
+            continue
         is_handoff = bool(item.pop("is_handoff", False))
         summary = item.pop("summary")
         thread_kind = item.pop("kind", None)
         thread_owner = item.pop("owner", None)
         names_self = await names_itself_without_a_seat(pool, thread_owner, actor)
         thread_owner = None if names_self else thread_owner
+        if thread_owner:
+            owner_seat = await resolve_owner_seat(
+                pool, thread_owner, project=item.get("repo") or ident.project)
+            if owner_seat is None:  # only this one: the caller can send it again without owner
+                rejected.append({
+                    "item": given, "in": "threads_open",
+                    "error": f"{thread_owner!r} cannot own a promise: it is no active seat, "
+                             "agent with a seat, or 'operator'. This promise was NOT kept: send "
+                             "it again without owner, or with one that exists"})
+                continue
+            thread_owner = owner_seat
         # This bulk loop calls capture directly and used to bypass the identity default
         # entirely (unlike the owner default, which does live in capture.open_thread and
         # so already applied here for free). resolve_repo_default/record_lineage_abstain
@@ -12116,15 +12186,24 @@ async def settle(
         _rd = await capture.resolve_repo_default(pool, thread_repo, actor, ident.project)
         thread_repo = _rd["repo"]
         repo_defaulted = _rd["repo_defaulted"]
+        opened: dict[str, Any] = {}
         try:
-            tid = await capture.open_thread(
-                Actions(pool), summary, repo=thread_repo,
-                kind=thread_kind, owner=thread_owner, source=actor,
-                repo_evidence_class=(EvidenceClass.DIRECT_OBSERVATION.value
-                                      if repo_defaulted else None),
-                unlinked_because=item.pop("unlinked_because", None))
+            if set(item) - {"unlinked_because"}:  # arc, branch, resolves...: see decisions
+                opened = await open_thread(
+                    summary, kind=thread_kind, owner=thread_owner, repo=given.get("repo"),
+                    **item, **who)
+                if "error" in opened:
+                    raise ValueError(opened["error"])
+                tid = uuid.UUID(opened["id"])
+            else:
+                tid = await capture.open_thread(
+                    Actions(pool), summary, repo=thread_repo,
+                    kind=thread_kind, owner=thread_owner, source=actor,
+                    repo_evidence_class=(EvidenceClass.DIRECT_OBSERVATION.value
+                                          if repo_defaulted else None),
+                    unlinked_because=item.pop("unlinked_because", None))
         except ValueError as e:
-            rejected.append({"kind": "thread", "summary": summary, "error": str(e)})
+            rejected.append({"item": given, "in": "threads_open", "error": str(e)})
             continue
         if is_handoff:
             await Actions(pool).assert_property(tid, "is_handoff", "true", actor, now, 0.9,
@@ -12154,7 +12233,12 @@ async def settle(
                             because="superseded by a newer is_handoff marker "
                                     f"({str(tid)[:8]}) this same settle() call",
                             artifact=str(tid)[:8], source=actor)
-        thread_entry = {"id": str(tid)[:8], "is_handoff": is_handoff}
+        thread_entry: dict[str, Any] = {"id": str(tid)[:8], "is_handoff": is_handoff}
+        if lost := _not_linked(opened):
+            thread_entry["not_linked"] = lost
+            unlinked += len(lost)
+        if opened.get("deduped") == "true" and opened.get("note"):
+            thread_entry["note"] = opened["note"]
         if repo_defaulted:
             thread_entry["repo_defaulted"] = {
                 "to": thread_repo,
@@ -12182,9 +12266,12 @@ async def settle(
                 }
         accepted["threads_opened"].append(thread_entry)
     cross_wired = 0
-    for item in threads_resolve or []:
-        item = dict(item)
-        resolved_ref = item.get("ref")
+    for given in threads_resolve or []:
+        item, why = _settle_item(given, None, "ref")
+        if why:
+            rejected.append({"item": given, "in": "threads_resolve", "error": why})
+            continue
+        resolved_ref = item["ref"]
         artifact = item.pop("artifact", None)
         wired_to: uuid.UUID | None = None
         if artifact is None and resolved_ref:
@@ -12199,10 +12286,12 @@ async def settle(
         rid = await capture.resolve_thread(
             Actions(pool), item.pop("ref"), because=item.pop("because", None),
             artifact=artifact, source=actor)
-        entry: dict[str, str] = (
-            {"id": str(rid)[:8]} if rid is not None else
-            {"error": f"no open thread matches {resolved_ref!r}"})
-        if rid is not None and wired_to is not None:
+        if rid is None:
+            rejected.append({"item": given, "in": "threads_resolve",
+                             "error": f"no open thread matches {resolved_ref!r}"})
+            continue
+        entry: dict[str, str] = {"id": str(rid)[:8]}
+        if wired_to is not None:
             entry["closure_edge_wired_to_decision"] = str(wired_to)[:8]
             cross_wired += 1
         accepted["threads_resolved"].append(entry)
@@ -12304,12 +12393,14 @@ async def settle(
     # real warning and stay fully surfaced (uncommitted_git_files, and named in `note`
     # below), a different question from `complete`, never silently dropped, just no
     # longer conflated with it.
-    complete = not missing and not rejected
+    complete = not missing and not rejected and not unlinked
     reasons = []
     if missing:
         reasons.append(f"{len(missing)} missing box(es)")
     if rejected:
         reasons.append(f"{len(rejected)} rejected item(s)")
+    if unlinked:
+        reasons.append(f"{unlinked} ref(s) that matched nothing, see not_linked")
     carried_note = (f" ({len(obligations)} open obligation(s) carried forward, "
                     "informational, already durably recorded, never blocks this)"
                     if obligations else "")
@@ -12360,6 +12451,9 @@ async def settle(
                  "closed, or accept them in your next call")
                  + uncommitted_note + unevaluated_note),
     }
+    if rejected:
+        out["rejected_note"] = ("Nothing in 'rejected' was written; every other item was. Fix "
+                                "those and call settle again with only them.")
     if identity_coherence is not None:
         out["identity_coherence"] = identity_coherence
         # The verdict and the disclosure are two separate statements: `coherent` may now

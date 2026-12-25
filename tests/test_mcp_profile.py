@@ -213,3 +213,17 @@ def test_orient_on_a_heavy_project_stays_small_and_counts_what_it_left_out() -> 
     assert len(_json.dumps(shaped)) < 6000, len(_json.dumps(shaped))
     assert shaped["left_out"] == {"handoffs": 3, "older decisions": 194, "open promises": 32}
     assert [h["id"] for h in shaped["handoff"]] == ["h0", "h1", "h2"] and "recall with its id" in shaped["handoff"][0]["summary"]
+
+
+def test_settle_says_which_ids_matched_nothing_and_both_kinds_of_refusal_arrive_together() -> None:
+    got = {"complete": False, "missing_boxes": [], "note": "1 ref(s) that matched nothing",
+           "accepted": {"decisions": [{"id": "a1", "is_handoff": False, "not_linked": ["feedface"], "repo_defaulted": {}}]},
+           "rejected": [{"item": {"ref": "0000"}, "in": "threads_resolve", "error": "no open thread matches '0000'"}],
+           "rejected_note": "Nothing in 'rejected' was written"}
+    early = [{"item": {"summary": ""}, "in": "decisions", "error": "It needs a summary."}]
+    out = mcp_profile.shape_result("settle", mcp_profile.add_refused(got, early))
+    assert out["accepted"]["decisions"] == [{"id": "a1", "is_handoff": False, "not_linked": ["feedface"]}]
+    assert "match nothing" in out["what_it_means"] and out["complete"] is False
+    assert [r["in"] for r in out["rejected"]] == ["threads_resolve", "decisions"]
+    fine = mcp_profile.shape_result("settle", {"complete": True, "accepted": {"decisions": [{"id": "a1"}]}, "missing_boxes": []})
+    assert "match nothing" not in fine["what_it_means"]

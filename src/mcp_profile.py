@@ -149,6 +149,7 @@ _KEEP = {
     "open_thread": ("id", "summary", "status", "similar_earlier", "already_open", "owner_note"),
     "settle": ("complete", "accepted", "missing", "open_promises", "rejected", "rejected_note", "what_it_means"),
 }
+_ROW = ("id", "is_handoff", "summary", "owner_note", "not_linked")   # what settle says of each item it wrote
 SEE = {"handoff": 3, "recent_decisions": 6, "open_threads": 8}   # how many of each orient shows, newest first
 CUT = {"handoff": 400, "recent_decisions": 140, "open_threads": 140}   # characters of each summary
 
@@ -246,12 +247,15 @@ def shape_result(name: str, result: Any) -> Any:
             out["to_read_more"] = "Call search with a few words, or recall with an id, to read what was left out."
     elif name == "settle":
         for key, rows in list((out.get("accepted") or {}).items()):
-            out["accepted"][key] = [{k: v for k, v in r.items() if k in ("id", "is_handoff", "summary", "owner_note")} if isinstance(r, dict) else r for r in rows]
+            out["accepted"][key] = [{k: v for k, v in r.items() if k in _ROW} if isinstance(r, dict) else r for r in rows]
         out["missing"] = [_BOX.get(b, b) for b in raw.get("missing_boxes", [])]
         if "rejected" in out and not out["rejected"]:
             out.pop("rejected")
         out["open_promises"] = raw.get("open_obligations", [])
         out["what_it_means"] = "Complete is true when nothing this session knows is left unwritten. Do each missing item, then call settle again."
+        if any(isinstance(r, dict) and r.get("not_linked") for rows in (out.get("accepted") or {}).values() for r in rows):
+            out["what_it_means"] += (" An item with 'not_linked' was written, but the ids listed there match nothing: "
+                                     "find the right id with search. Do not send the item again.")
     return out
 
 

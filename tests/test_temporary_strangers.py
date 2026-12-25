@@ -106,3 +106,22 @@ async def test_two_at_once_never_sign_for_each_other(server: Stack) -> None:
                 assert entry["summary"].startswith(program)
                 assert (entry["written_by"]["agent"], entry["written_by"]["harness"]) == (
                     me.name, program)
+
+
+async def test_settle_refuses_only_the_promise_nobody_can_own(server: Stack) -> None:
+    """The refused ones come back word for word, however many and however long."""
+    async with _stranger(server, "leaving", _folder(server, "leaving")) as me:
+        long = "Ask about the export " + "and its many details " * 450 + "END"
+        got = await me("settle", threads_open=[
+            {"summary": "Kept before", "kind": "obligation"},
+            *({"summary": f"{n} {long}", "kind": "obligation", "owner": "Somebody"}
+              for n in range(8)),
+            {"summary": "Kept after", "kind": "obligation"}])
+        assert got["complete"] is False
+        assert len(got["accepted"]["threads_opened"]) == 2
+        assert [(r["item"]["summary"], r["item"]["owner"]) for r in got["rejected"]] == [
+            (f"{n} {long}", "Somebody") for n in range(8)]
+        assert all("NOT kept" in r["error"] for r in got["rejected"])
+        again = await me("settle", threads_open=[
+            {"summary": got["rejected"][0]["item"]["summary"], "kind": "obligation"}])
+        assert not again.get("rejected") and len(again["accepted"]["threads_opened"]) == 1
