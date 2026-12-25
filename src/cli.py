@@ -198,6 +198,18 @@ def resolve_model(
     return explicit or seat_intended or wake_default or None
 
 
+def main(argv: list[str] | None = None) -> int:
+    """The `osiris` command. A package only the full install has, missing, is one sentence naming
+    the command to add it, never a traceback."""
+    from src.missing import MissingPackage
+
+    try:
+        return _main(argv)
+    except MissingPackage as exc:
+        print(f"osiris: {exc}", file=sys.stderr)
+        return 1
+
+
 def _mcp_error_line(prefix: str, result: str) -> str:
     """One plain line for a failed call to the memory server. A server on the small profile
     refuses the tools it does not offer: say that, not a raw tool-result dump and a hint
@@ -10883,7 +10895,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: list[str] | None = None) -> int:
+def _main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.command is None:

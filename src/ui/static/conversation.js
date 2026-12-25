@@ -390,6 +390,8 @@ function detLayout(status) {
   var main = document.querySelector('.talk-main'); if (!main) return;
   var wide = !!TALK.project;
   DET.shown = wide || (DET.userOpen == null ? (function() { if (window.matchMedia && matchMedia('(max-width: 720px)').matches) return false; /* a phone opens on the chat */ try { return sessionStorage.getItem(DET_OPEN_KEY) !== 'no'; } catch (e) { return true; } })() : DET.userOpen);
+  if (typeof firstdayHidesDetails === 'function' && firstdayHidesDetails()) DET.shown = false;
+  document.body.classList.toggle('firstday-bare', typeof firstdayHidesDetails === 'function' && firstdayHidesDetails());   // an install with no seats: nothing to show there yet
   main.classList.toggle('det-wide', wide); main.classList.toggle('det-shut', !DET.shown);
   var avail = main.clientWidth || 1200, narrow = avail < 900;   // a narrow page shares its width: 320 px of details, the rest chat
   var w = DET.width || (function() { try { return Number(sessionStorage.getItem(DET_WIDTH_KEY)) || (narrow ? 320 : 420); } catch (e) { return narrow ? 320 : 420; } })();
@@ -846,10 +848,10 @@ async function talkRender(turn) {
   var job = TALK.job; if (!job) try { job = sessionStorage.getItem(TALK_KEY); } catch (e) { /* none kept */ }
   if (!job && homeReady) { await homeReady; if (turn !== PANEL_TURN) return; } // picking the latest needs the session list
   // nothing picked yet: a phone opens on the list; a wider screen on the most recently active session
-  if (!job && window.matchMedia && matchMedia('(max-width: 720px)').matches) { talkPicking(true); talkPaintFrame(); body.innerHTML = '<p class="home-quiet">Pick a session to read it and talk to it.</p>'; return; }
+  if (!job && window.matchMedia && matchMedia('(max-width: 720px)').matches && !(typeof firstdayReady === 'function' && await firstdayReady() && firstdayOn())) { talkPicking(true); talkPaintFrame(); body.innerHTML = (typeof firstdayOn === 'function' && firstdayOn() ? firstdayPanelHtml() : '') || '<p class="home-quiet">Pick a session to read it and talk to it.</p>'; return; }
   if (!job) job = talkLatest(typeof HOME_DATA !== 'undefined' && HOME_DATA ? HOME_DATA.sessions : []);
   if (job) talkOpen(job, true);
-  else { talkPaintFrame(); body.innerHTML = '<p class="home-quiet">Pick a session to read it and talk to it.</p>'; }
+  else { talkPaintFrame(); body.innerHTML = (typeof firstdayOn === 'function' && firstdayOn() ? firstdayPanelHtml() : '') || '<p class="home-quiet">Pick a session to read it and talk to it.</p>'; }
 }
 if (typeof document !== 'undefined') {
   // Looking counts only when the page is visible and that agent is open and read to its end.

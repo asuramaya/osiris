@@ -168,6 +168,7 @@ way the old sunflower scheme could; see that module's own docstring).
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import math
 import uuid
@@ -529,6 +530,65 @@ def _apply_pair_pushes(
     return total_deficit
 
 
+
+# Without scipy (a small install) the declump pass finds close pairs with numpy, in blocks, which
+# gives exactly the pairs the KD tree does. It is quadratic, so it is only for small graphs.
+_NUMPY_PAIR_LIMIT = 20000
+
+
+def _close_pairs(pos: Any, r: float) -> Any:
+    """The (i, j), i < j, whose distance is at most `r`: scipy's KD tree when scipy is there, else
+    blocks of a distance matrix in numpy. Same set of pairs either way (a test compares them)."""
+    try:
+        from scipy.spatial import cKDTree
+    except ModuleNotFoundError:
+        n = len(pos)
+        if n > _NUMPY_PAIR_LIMIT:
+            from src.missing import need
+
+            need("scipy", f"Spreading {n} things on the map")
+        out = []
+        for lo in range(0, n, 512):
+            block = pos[lo:lo + 512]
+            d2 = ((block[:, None, :] - pos[None, :, :]) ** 2).sum(axis=2)
+            ii, jj = np.nonzero(d2 <= r * r)
+            ii = ii + lo
+            keep = ii < jj
+            out.append(np.stack([ii[keep], jj[keep]], axis=1))
+        return np.concatenate(out) if out else np.zeros((0, 2), dtype=np.int64)
+    return cKDTree(pos).query_pairs(r, output_type="ndarray")
+
+
+def _anchor_tree(anchor_pos: Any) -> Any:
+    """scipy's KD tree of the anchors, built once for all passes; None without scipy or anchors."""
+    try:
+        from scipy.spatial import cKDTree
+    except ModuleNotFoundError:
+        return None
+    return cKDTree(anchor_pos) if len(anchor_pos) else None
+
+
+def _close_to_anchors(
+    pos: Any, anchor_pos: Any, r: float, tree: Any = None,
+) -> tuple[list[int], list[int]]:
+    """For each movable point, the anchors within `r`: (movable index list, anchor index list).
+    `tree` is `_anchor_tree(anchor_pos)`; without it numpy compares in blocks."""
+    if tree is not None:
+        from scipy.spatial import cKDTree
+
+        candidates = cKDTree(pos).query_ball_tree(tree, r)
+        return ([i for i, cand in enumerate(candidates) for _j in cand],
+                [j for cand in candidates for j in cand])
+    i_list: list[int] = []
+    j_list: list[int] = []
+    for lo in range(0, len(pos), 256):
+        d2 = ((pos[lo:lo + 256, None, :] - anchor_pos[None, :, :]) ** 2).sum(axis=2)
+        ii, jj = np.nonzero(d2 <= r * r)
+        i_list += (ii + lo).tolist()
+        j_list += jj.tolist()
+    return i_list, j_list
+
+
 def _declump(
     pos: np.ndarray, anchor_pos: np.ndarray, ids: list[uuid.UUID], *,
     min_sep: float = _MIN_SEPARATION, iterations: int = 30,
@@ -558,17 +618,14 @@ def _declump(
     (`LAST_DECLUMP_WORK` is left holding the real, measured count of pairs resolved
     and iterations actually run by this call -- the acceptance test's own
     deterministic work bound, never a timing figure)."""
-    from scipy.spatial import cKDTree
-
-    anchor_tree = cKDTree(anchor_pos) if len(anchor_pos) else None
+    anchor_tree = _anchor_tree(anchor_pos)
     pairs_resolved = 0
     iterations_run = 0
     for _ in range(iterations):
         iterations_run += 1
         moved = False
 
-        tree = cKDTree(pos)
-        mm_pairs = tree.query_pairs(min_sep, output_type="ndarray")
+        mm_pairs = _close_pairs(pos, min_sep)
         if len(mm_pairs):
             i_arr, j_arr = mm_pairs[:, 0], mm_pairs[:, 1]
             disp = np.zeros_like(pos)
@@ -579,11 +636,8 @@ def _declump(
             moved = True
             pairs_resolved += len(i_arr)
 
-        if anchor_tree is not None:
-            movable_tree = cKDTree(pos)
-            candidates = movable_tree.query_ball_tree(anchor_tree, min_sep)
-            i_list = [i for i, cand in enumerate(candidates) for _j in cand]
-            j_list = [j for cand in candidates for j in cand]
+        if len(anchor_pos):
+            i_list, j_list = _close_to_anchors(pos, anchor_pos, min_sep, anchor_tree)
             if i_list:
                 i_arr = np.asarray(i_list, dtype=np.int64)
                 j_arr = np.asarray(j_list, dtype=np.int64)
@@ -1123,3 +1177,61 @@ async def run_layout_migrate(
                     break
         finally:
             await _release_layout_lock(lock_conn)
+
+
+SMALL_GRAPH = 3000   # placed per step: a graph this size is done in one, a bigger one in more
+_INLINE_SECONDS = 4.0   # how long the first map request waits for placing before it answers
+_background: asyncio.Task[None] | None = None
+
+
+async def _place_steps(pool: asyncpg.Pool, seconds: float) -> int:
+    """Place up to SMALL_GRAPH objects per step for about `seconds`, under the layout lock, so that
+    two maps asking at the same moment place once and never twice (the one that does not get the
+    lock leaves the work to the one that has it). Returns how many were placed."""
+    import time
+
+    from src.orchestrator.monitor import heartbeat_age_secs
+
+    actions = Actions(pool)
+    placed = 0
+    deadline = time.monotonic() + seconds
+    async with session_lock_connection(pool) as lock_conn:
+        if not await _try_acquire_layout_lock(lock_conn):
+            return 0
+        try:
+            while time.monotonic() < deadline:
+                if await heartbeat_age_secs(pool) is not None:   # a worker has started: leave it
+                    break
+                n = await layout_batch(actions, limit=SMALL_GRAPH)
+                placed += n
+                if not n:
+                    break
+        finally:
+            await _release_layout_lock(lock_conn)
+    return placed
+
+
+async def _keep_placing(pool: asyncpg.Pool) -> None:
+    global _background
+    try:
+        while await _place_steps(pool, 20.0) or await unplaced_batch(Actions(pool), 1):  # noqa: ASYNC110
+            await asyncio.sleep(1.0)   # a pause between steps, not a wait for a flag
+    finally:
+        _background = None
+
+
+async def place_small_graph(pool: asyncpg.Pool) -> int:
+    """A small install runs no layout worker, so its map would wait for ever. When no worker has
+    ever beaten, the console places the graph itself with the rule the worker uses (`layout_batch`):
+    what fits in a few seconds before it answers, the rest in the background in steps of 3,000,
+    which the map receives as it receives any placing. Returns how many were placed before
+    answering. Never runs beside a worker."""
+    global _background
+    from src.orchestrator.monitor import heartbeat_age_secs
+
+    if await heartbeat_age_secs(pool) is not None:
+        return 0
+    placed = await _place_steps(pool, _INLINE_SECONDS)
+    if await unplaced_batch(Actions(pool), 1) and (_background is None or _background.done()):
+        _background = asyncio.create_task(_keep_placing(pool))
+    return placed

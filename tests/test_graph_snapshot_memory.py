@@ -74,3 +74,23 @@ def test_a_value_the_column_cannot_hold_is_the_same_error() -> None:
         graph_stream._pack_column("B", [300])
     with pytest.raises(struct.error):
         graph_stream._pack_column("H", [70000])
+
+
+def test_the_same_seed_gives_the_same_groups_in_every_thread() -> None:
+    """igraph takes Python's random numbers only in the thread that imported it first."""
+    import subprocess
+    import sys
+
+    code = (
+        "import random, threading, uuid\n"
+        "from src.orchestrator import graph_physics as g\n"
+        "g._COMMUNITY_MIN_MEMBERS = 20\n"
+        "r = random.Random(7); ids = [uuid.UUID(int=r.getrandbits(128)) for _ in range(300)]\n"
+        "rows = [{'from_id': r.choice(ids), 'to_id': r.choice(ids), 'type': 'cites'}\n"
+        "        for _ in range(1200)]\n"
+        "p = {i: uuid.UUID(int=1) for i in ids}; got = []\n"
+        "run = lambda: got.append(g._detect_communities(rows, p, set(ids)))\n"
+        "t = threading.Thread(target=run); t.start(); t.join(); run(); run()\n"
+        "print(got[0] == got[1] == got[2] and bool(got[0]))\n")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert out.stdout.strip() == "True", out.stderr[-600:]

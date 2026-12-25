@@ -405,6 +405,7 @@ function getFilteredEntities() {
   return (SET || []).filter(o => {
     const ot = (o.type || '').toLowerCase(), os = (o.status || 'active').toLowerCase();
     if (fType && !ot.includes(fType)) return false;
+    if (ot === 'type' && !fType) return false;   // the graph's own type definitions are not what a person made
     if (!isAllOn && !SELECTED_ENTITY_TYPES.has(o.type)) return false;
     if (fStatus && !os.includes(fStatus)) return false;
     if (!textQ) return true;
@@ -440,11 +441,11 @@ function renderEntityToolbar() {
   const focused = space && space.pathFocusId;
   const filterActive = SELECTED_ENTITY_TYPES.size > 0 || !!(ENTITY_SEARCH_QUERY || '').trim();
   const trueTotal = focused ? space.pathReachable.size
-    : filterActive ? SET.length : (TRUE_COUNTS ? TRUE_COUNTS.total : SET.length);
+    : filterActive ? SET.length : (TRUE_COUNTS ? Math.max(0, TRUE_COUNTS.total - ((TRUE_COUNTS.by_type || {}).Type || 0)) : SET.length);
   if ($('entity-total-num')) $('entity-total-num').textContent = trueTotal.toLocaleString();
   // Two numbers, each with its own meaning, said in words: what the list holds, and how many things the
   // map draws (the map also draws the agents, which the list leaves out unless asked).
-  const onMap = space && space.idToNode ? space.idToNode.length : 0;
+  const onMap = space && space.idToNode ? space.idToNode.filter(n => n.type !== 'Type').length : 0;
   if ($('entity-map-total')) $('entity-map-total').textContent = onMap ? '\u00b7 ' + onMap.toLocaleString() + ' on the map' : '';
   const typeCounts = TRUE_COUNTS ? Object.assign({}, TRUE_COUNTS.by_type) : {};
   if (!TRUE_COUNTS) SET.forEach(o => { typeCounts[o.type] = (typeCounts[o.type] || 0) + 1; });
@@ -455,7 +456,7 @@ function renderEntityToolbar() {
   const isAllOn = SELECTED_ENTITY_TYPES.size === 0, nav = $('entity-type-pills'); if (!nav) return;
   nav.innerHTML = '<button class="tax-tab' + (isAllOn ? ' on' : '') + '" onclick="toggleEntityType(\'All\')"><span class="tax-title">ALL</span><span class="tax-count">' + total.toLocaleString() + '</span></button>' + availableTypes.map(t => {
     const count = typeCounts[t] || 0, sel = (!isAllOn && SELECTED_ENTITY_TYPES.has(t)) ? ' on' : '';
-    const dl = MAP_KINDS[t];
+    const dl = (t === 'Thread' && typeof firstdayOn === 'function' && firstdayOn()) ? 'Promises' : MAP_KINDS[t];   // the page says Promise
     return '<button class="tax-tab' + sel + '" onclick="toggleEntityType(\'' + t + '\')"><span class="tax-title">' + esc(dl) + '</span><span class="tax-count">' + count.toLocaleString() + '</span></button>';
   }).join('');
 }
@@ -485,10 +486,12 @@ function toggleEntityType(t) {
 // allowlist) before handing it to the graph, which speaks "hidden" not "allowed".
 function syncSpaceTypeFilter() {
   const space = window.OsirisSpace; if (!space || !space.setHiddenTypes) return;
-  if (SELECTED_ENTITY_TYPES.size === 0) { space.setHiddenTypes(new Set()); return; }
+  const base = (typeof firstdayOn === 'function' && firstdayOn()) ? ['Type'] : [];   // an install with no seats: its own type definitions are not drawn
+  if (SELECTED_ENTITY_TYPES.size === 0) { space.setHiddenTypes(new Set(base)); if (typeof firstdayRelabel === 'function') firstdayRelabel(); return; }
   const present = new Set(space.idToNode.map(n => n.type));
-  const hidden = new Set([...present].filter(t => !SELECTED_ENTITY_TYPES.has(t)));
+  const hidden = new Set([...present].filter(t => !SELECTED_ENTITY_TYPES.has(t)).concat(base));
   space.setHiddenTypes(hidden);
+  if (typeof firstdayRelabel === 'function') firstdayRelabel();
 }
 function filterEntitySearch(q) {
   ENTITY_SEARCH_QUERY = q;
@@ -1793,7 +1796,10 @@ function runOmniSearch(q) {
   // The one search: what the page holds answers at once, the server's groups follow and never block
   // them (see search.js). Order: In <what is open>, In mail, Agents, then Everything.
   const qwords = ql.split(/\s+/).filter(Boolean), every = text => qwords.every(w => String(text || '').toLowerCase().includes(w));
-  const toolHits = POWER_TOOLS.filter(t => every(t.label + ' ' + (t.hint || ''))).slice(0, 6)
+  // an install with no seats has no vault keys, no past moments to browse, no at-home steps and no repairs: those entries lead nowhere
+  const GONE_WHEN_SMALL = ['Vault keys…', 'Browse a past moment…', 'At home…', 'Repairs…'];
+  const small = typeof firstdayOn === 'function' && firstdayOn();
+  const toolHits = POWER_TOOLS.filter(t => !(small && GONE_WHEN_SMALL.includes(t.label))).filter(t => every(t.label + ' ' + (t.hint || ''))).slice(0, 6)
     .map(t => Object.assign({}, t, { cat: 'Everything', hint: 'Command' + (t.hint ? ' · ' + t.hint : '') }));
   const compHits = SAVED_COMPOSITIONS.filter(c => every(c.name)).slice(0, 6)
     .map(c => ({ label: c.name, hint: 'Command · ' + (c.description || c.kind || ''), cat: 'Everything', run: () => runTool(c.name) }));

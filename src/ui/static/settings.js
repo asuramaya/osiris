@@ -117,7 +117,7 @@ function setMenuHtml(set) {
 }
 function setPageHtml(set, theme) {
   if (set.at === 'look') return setLookHtml(theme);
-  if (set.at === 'box') return setBoxHtml(set.box) + (set.items ? setRepairsHtml(set) : '');
+  if (set.at === 'box') return setBoxHtml(set.box) + (set.items && set.repairs.length ? setRepairsHtml(set) : '');
   if (set.failed) return '<p class="home-result bad" role="alert">Could not read the settings. ' + homeText(set.failed) + '</p><button type="button" class="home-act" data-set-do="retry">Try again</button>';
   if (!set.items) return '<p class="home-quiet">Loading…</p>';
   var g = set.groups.find(function(x) { return x.key === set.at; });
@@ -150,7 +150,9 @@ async function setLoad() {
   try {
     var res = await fetch('/settings'); if (!res.ok) throw new Error('The console answered with error ' + res.status + '.');
     var got = await res.json();
-    Object.assign(PREFS, { items: got.settings, groups: got.groups, repairs: got.repairs, failed: null });
+    // an install with no seats runs no background jobs, no filing, no layout worker: those groups have nothing to act on
+    var small = typeof firstdayReady === 'function' && await firstdayReady() && firstdayOn();
+    Object.assign(PREFS, { items: got.settings, groups: small ? [] : got.groups, repairs: small ? [] : got.repairs, failed: null });
   } catch (e) { PREFS.failed = e.message; }
 }
 async function setLoadBox() {

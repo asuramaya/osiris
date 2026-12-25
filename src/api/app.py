@@ -46,6 +46,7 @@ from src.connectors.searxng import search_manifests, searxng_search
 from src.db.pool import create_pool
 from src.db.redis import create_redis
 from src.dissemination.brief import build_case_brief
+from src.missing import MissingPackage
 from src.ontology.catalog import seed_catalog
 from src.ontology.classify import classify
 from src.ontology.intake import intake
@@ -232,6 +233,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 await app.state.pool.close()
 
     app = FastAPI(title="Osiris Object Set Service", lifespan=lifespan)
+
+    @app.exception_handler(MissingPackage)
+    async def _missing_package(_request: Request, exc: MissingPackage) -> JSONResponse:
+        """A small install lacks this package: its one sentence, not a bare 500."""
+        return JSONResponse({"detail": str(exc)}, status_code=501)
     # THE CONSOLE GRACEFUL SHUTDOWN: an SSE generator's `while not await
     # request.is_disconnected()` loop never notices the SERVER shutting down, only a
     # client-initiated disconnect, which a browser holding a stream open across a restart
@@ -553,6 +559,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         `X-Graph-Snapshot-Age` says how old it is. `?fresh=1` waits for a snapshot built
         after the request instead (a client that has just learned of a change, or found the
         graph empty)."""
+        from src.orchestrator.graph_layout import place_small_graph
+
+        # a small install has no layout worker: the first to ask for the map places it
+        if await place_small_graph(p):
+            fresh = True
         data, age = await _snapshot_cache(request.app).get(p, fresh=fresh)
         headers = {"X-Graph-Snapshot-Age": f"{age:.1f}", "Vary": "Accept-Encoding"}
         if "gzip" in request.headers.get("accept-encoding", ""):
@@ -2148,6 +2159,34 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         # kept ready once for all of them (see warm_cache.py), so a reader with a 'since' of their
         # own (what they have not seen yet) does not make it cold; only `happened` is theirs
         return await _warm_home(p, since)
+
+    @app.get("/first-day")
+    async def first_day_route(
+        request: Request, agent: str | None = None, stamp: str | None = None,
+        p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any]:
+        """The Agents page of an install with no seats: the programs that worked here and what
+        they wrote (see orchestrator/first_day.py). {"small": false} on a large installation."""
+        import json
+
+        from src.orchestrator.first_day import read_first_day
+
+        s = get_settings()
+        if await p.fetchval("SELECT EXISTS (SELECT 1 FROM links WHERE type='holds')"):
+            return {"small": False}      # one cheap look: a large installation never asks again
+        mark = json.dumps(await graph_watermark(p), sort_keys=True, default=str)
+        if stamp == mark:
+            return {"unchanged": True}   # nothing written since the page last read: no list query
+        got = await read_first_day(
+            p, mcp_url=f"http://{s.osiris_mcp_host}:{s.osiris_mcp_port}/mcp", agent=agent)
+        return {**got, "stamp": mark}
+
+    @app.get("/first-day/item")
+    async def first_day_item_route(ref: str, p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
+        """One entry of the first-day page in full (see orchestrator/first_day.py)."""
+        from src.orchestrator.first_day import read_item
+
+        return await read_item(p, ref)
 
     @app.get("/global")
     async def global_route(

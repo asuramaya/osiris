@@ -137,7 +137,7 @@ export function mergeLiveObjects(nodesById, edges, asked, answer) {
     // float32 on the wire of the snapshot, float64 here: compare with room for the rounding
     if (Math.abs(nd.x - n.x) > 0.01 || Math.abs(nd.y - n.y) > 0.01) moved.push({ id, x: n.x, y: n.y });
     if (nd.degree !== n.degree || nd.project !== n.project) restyled = true;
-    nd.label = n.label; nd.degree = n.degree; nd.project = n.project; nd.statusFlag = n.statusFlag;
+    nd.label = nodeLabel(nd.type, n.label); nd.degree = n.degree; nd.project = n.project; nd.statusFlag = n.statusFlag;
   }
   const key = (e) => `${e.source}|${e.target}|${e.type}`;
   const current = new Map(answer.edges.map((e) => [key(e), e]));
@@ -206,6 +206,8 @@ function decodeSnapshot(buf) {
 // (served at once, up to a few minutes old): used when this tab has just learned of a change the
 // cached snapshot may not hold, or found the graph empty. The returned `watermark` is where the
 // delta stream resumes, so nothing between the snapshot and now is missed.
+// what a node is called on this page: an install with no seats says its agents by program and project, a promise as a promise (firstday.js)
+function nodeLabel(type, label) { return typeof firstdayLabelFor === 'function' ? firstdayLabelFor(type, label) : label; }
 async function fetchStreamSnapshot(fresh = false) {
   const buf = await fetch("/graph/stream" + (fresh ? "?fresh=1" : "")).then(
     (r) => r.arrayBuffer());
@@ -235,6 +237,7 @@ async function fetchStreamSnapshot(fresh = false) {
       label: snap.labels ? snap.labels[i] : undefined,
     });
   }
+  for (const nd of nodes) nd.label = nodeLabel(nd.type, nd.label);
   // THE WIRE EDGE CLASSES FIX: the client's own STRUCTURAL_EDGE_TYPES table was never
   // anything but a fallback, but it ran 100% of the time; the code read `snap.edge_classes`,
   // a field the wire never actually sends. The real field is `link_type_class`,
@@ -350,8 +353,7 @@ export async function initSpace(container) {
   emptyOverlay.style.cssText = "position:absolute;inset:0;display:none;align-items:center;" +
     "justify-content:center;text-align:center;padding:24px;pointer-events:none;" +
     "color:var(--muted,#8b949e);font-size:13px;line-height:1.5";
-  emptyOverlay.textContent = "Positioning the graph… nodes appear here as the layout " +
-    "worker places them, usually within a few seconds of startup.";
+  emptyOverlay.textContent = "Nothing is on the map yet. Decisions, promises and handoffs that your agents record appear here.";
   wrap.appendChild(emptyOverlay);
   function updateEmptyOverlay(count) { emptyOverlay.style.display = count ? "none" : "flex"; }
 
@@ -603,7 +605,7 @@ export async function initSpace(container) {
     if (idToNode.length) {
       buildScene(idToNode, edges);
       fitToNodes(idToNode);
-      setStatus(`${idToNode.length.toLocaleString()} things, ${edges.length.toLocaleString()} links (recovered)`);
+      setStatus(`${realCount(idToNode).toLocaleString()} things, ${edges.length.toLocaleString()} links (recovered)`);
     }
     resume();
   }, false);
@@ -612,6 +614,8 @@ export async function initSpace(container) {
   let meshUniforms = null, pickUniforms = null;
   let visibleAttr = null;
   let idToNode = [];
+  // the graph's own type definitions are drawn, but they are not things a person made: they are not counted
+  const realCount = (list) => { let n = 0; for (const x of list) if (x.type !== "Type") n++; return n; };
   // one id->node index, rebuilt only when the node set itself changes (buildScene). Worth
   // the cost: rebuilding a 49k-entry Map costs ~15ms each, which a click must never pay.
   let idById = new Map();
@@ -1603,9 +1607,9 @@ export async function initSpace(container) {
     }
     if (periodSince == null) { periodCount.textContent = ""; return; }
     let fresh = 0;
-    for (const nd of idToNode) if (nd.createdAt > periodSince) fresh++;
+    for (const nd of idToNode) if (nd.createdAt > periodSince && nd.type !== "Type") fresh++;
     periodCount.textContent = fresh
-      ? `${fresh.toLocaleString()} new of ${idToNode.length.toLocaleString()}` : "nothing new";
+      ? `${fresh.toLocaleString()} new of ${realCount(idToNode).toLocaleString()}` : "nothing new";
   }
 
   function applyDim() {
@@ -1810,7 +1814,7 @@ export async function initSpace(container) {
   buildCommunityModel(communityAggregates);
   buildScene(nodes, edges);
   fitToNodes(nodes);
-  setStatus(`${nodes.length.toLocaleString()} things, ${edges.length.toLocaleString()} links`);
+  setStatus(`${realCount(nodes).toLocaleString()} things, ${edges.length.toLocaleString()} links`);
   updateEmptyOverlay(nodes.length);
   levelBadge.hidden = true;
 
@@ -1861,7 +1865,7 @@ export async function initSpace(container) {
       buildCommunityModel(communityAggregates);
       buildScene(nodes, edges);
       fitToNodes(nodes);
-      setStatus(`${nodes.length.toLocaleString()} things, ${edges.length.toLocaleString()} links`);
+      setStatus(`${realCount(nodes).toLocaleString()} things, ${edges.length.toLocaleString()} links`);
       updateEmptyOverlay(nodes.length);
     }, 3000);
   }
@@ -1922,7 +1926,7 @@ export async function initSpace(container) {
       if (selectedId && !nodesById.has(selectedId)) selectedId = null;
       buildScene(nodes, edges);
       if (pathFocusId && !nodesById.has(pathFocusId)) clearFocus();
-      else setStatus(`${nodes.length.toLocaleString()} things, ${edges.length.toLocaleString()} links (live)`);
+      else setStatus(`${realCount(nodes).toLocaleString()} things, ${edges.length.toLocaleString()} links (live)`);
       scheduleLabelPick();
       updateEmptyOverlay(nodes.length);
     }
@@ -3016,7 +3020,7 @@ export async function initSpace(container) {
     labelsEl.style.display = "";
     if (connectionsBase != null && !pathFocusId) { undoStack.length = Math.min(undoStack.length, connectionsBase); connectionsBase = null; }
     updatePeriodBar();
-    setStatus(`${idToNode.length.toLocaleString()} things, ${edges.length.toLocaleString()} links`);
+    setStatus(`${realCount(idToNode).toLocaleString()} things, ${edges.length.toLocaleString()} links`);
     scheduleLabelPick();
     markDirty();
   }
@@ -3087,7 +3091,7 @@ export async function initSpace(container) {
     frameCeil = 0;
     if (connectionsBase != null) { undoStack.length = Math.min(undoStack.length, connectionsBase); connectionsBase = null; }
     if (!opts.keepSelection) showEmptyPanel();
-    setStatus(`${idToNode.length.toLocaleString()} things, ${edges.length.toLocaleString()} links`);
+    setStatus(`${realCount(idToNode).toLocaleString()} things, ${edges.length.toLocaleString()} links`);
     if (mapView) {
       camera.position.x = mapView.x; camera.position.y = mapView.y; viewSize = mapView.viewSize;
       mapView = null;
@@ -3394,7 +3398,7 @@ export async function initSpace(container) {
     // from outside (search, table rows, Home) focusing an object selects it
     focusObject: selectObject, selectObject, showConnections: openConnections, showTimeline, leaveConnections,
     get connectionsOpen() { return connViewOpen; },
-    clearFocus, inspect, pause, resume, goBack, setHiddenTypes, setPeriod,
+    clearFocus, inspect, pause, resume, goBack, setHiddenTypes, setPeriod, relabel: () => scheduleLabelPick(),
     openTrailStep, setRings,
     // Home's "On the map": a just-started agent has details before it has a dot
     showAgent(id) {

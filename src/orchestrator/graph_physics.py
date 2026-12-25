@@ -163,11 +163,13 @@ import uuid
 from collections import defaultdict
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import asyncpg
-import igraph as ig
 import numpy as np
+
+if TYPE_CHECKING:
+    import igraph as ig
 
 from src.actions.core import Actions
 from src.db.session_lock import session_lock_connection
@@ -366,6 +368,18 @@ _HUB_ZONE_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")  # sentinel lev
                             # actually guarantees it never lands inside one again.
 
 
+
+def _igraph() -> Any:
+    """igraph, or one sentence naming the command when this is a small install. Its random
+    numbers come from Python's `random` only in the thread that first imported it, so a caller
+    in another thread would get a different layout for the same seed: say so here, every time."""
+    from src.missing import need
+
+    ig = need("igraph", "Placing the map by community")
+    ig.set_random_number_generator(random)
+    return ig
+
+
 async def _active_object_ids(actions: Actions) -> list[uuid.UUID]:
     """Every active object's id, oldest-created first. This ORDER is itself the
     stable creation-order rank the deterministic FR seed keys on (index into this
@@ -436,7 +450,7 @@ def _detect_communities(
             if f not in local_idx or t not in local_idx or lt in STRUCTURAL_LINK_TYPES:
                 continue
             edges.append((local_idx[f], local_idx[t]))
-        sub = ig.Graph()
+        sub = _igraph().Graph()
         sub.add_vertices(len(members))
         sub.add_edges(edges)
         random.seed(pid.int)
@@ -557,7 +571,7 @@ def _build_physics_graph(
             edges.append((cvi, pi))
             weights.append(w)
 
-    g = ig.Graph()
+    g = _igraph().Graph()
     g.add_vertices(len(vertex_ids))
     g.add_edges(edges)
     g.es["weight"] = weights
@@ -822,7 +836,7 @@ def _stress_seed_layout(
     deterministic sunflower seed IS the layout in that case, same degenerate
     handling FR always had."""
     idx = {pid: i for i, pid in enumerate(ids)}
-    g = ig.Graph()
+    g = _igraph().Graph()
     g.add_vertices(len(ids))
     edges: list[tuple[int, int]] = []
     weights: list[float] = []

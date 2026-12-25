@@ -50,7 +50,7 @@ def test_empty_overlay_toggles_on_the_real_node_count_not_a_hardcoded_flag() -> 
 
 def test_empty_overlay_updates_after_the_initial_load() -> None:
     # right after the first setStatus(...) call that reports the loaded node/edge counts
-    marker = ('setStatus(`${nodes.length.toLocaleString()} things, '
+    marker = ('setStatus(`${realCount(nodes).toLocaleString()} things, '
               '${edges.length.toLocaleString()} links`)')
     initial_load = _SPACE_JS.split(marker, 1)[1][:200]
     assert "updateEmptyOverlay(nodes.length)" in initial_load

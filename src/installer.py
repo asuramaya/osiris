@@ -986,17 +986,52 @@ def _claude_user_has_osiris(home: Path) -> bool:
     return isinstance(servers, dict) and "osiris" in servers
 
 
-def _codex_path(env: Env) -> Path:
-    home = os.environ.get("CODEX_HOME")
-    return (Path(home) if home else env.home / ".codex") / "config.toml"
+def codex_path(home: Path) -> Path:
+    codex_home = os.environ.get("CODEX_HOME")
+    return (Path(codex_home) if codex_home else home / ".codex") / "config.toml"
 
 
-def _opencode_path(env: Env) -> Path:
-    base = env.home / ".config" / "opencode"
+def opencode_path(home: Path) -> Path:
+    base = home / ".config" / "opencode"
     for name in ("opencode.json", "opencode.jsonc"):
         if (base / name).exists():
             return base / name
     return base / "opencode.json"
+
+
+def _codex_path(env: Env) -> Path:
+    return codex_path(env.home)
+
+
+def _opencode_path(env: Env) -> Path:
+    return opencode_path(env.home)
+
+
+def claude_add_command(url: str) -> list[str]:
+    """The command that connects Claude Code: the one setup runs, and the console shows."""
+    return ["claude", "mcp", "add", "--scope", "user", "--transport", "http",
+            "osiris", url, "--header", "X-Osiris-Job: ${CLAUDE_JOB_DIR}"]
+
+
+def crush_entry(url: str) -> dict[str, str]:
+    return {"type": "http", "url": url}
+
+
+def connect_lines(url: str, home: Path | None = None) -> list[dict[str, str]]:
+    """One way to connect each program, as text to copy, made from the helpers setup writes with:
+    what the console's first-day page shows is what `osiris setup` would add."""
+    home = home or Path.home()
+    return [
+        {"program": "Claude Code", "where": "In a terminal:",
+         "text": " ".join(
+             f"'{a}'" if " " in a or "$" in a else a for a in claude_add_command(url))},
+        {"program": "Crush", "where": f"Add to {home / '.config' / 'crush' / 'crush.json'}:",
+         "text": json.dumps({"mcp": {"osiris": crush_entry(url)}}, indent=2)},
+        {"program": "OpenCode", "where": f"Add under \"mcp\" in {opencode_path(home)}:",
+         "text": json.dumps({"mcp": {"osiris": opencode_entry(url)}}, indent=2)},
+        {"program": "Codex", "where": f"Add to {codex_path(home)}:",
+         "text": codex_entry_text(url).rstrip("\n")},
+    ]
 
 
 CODEX_ADVICE = (
@@ -1097,8 +1132,7 @@ def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
             from src import installer_boot
 
             claude_path = env.home / ".claude.json"
-            rc = env.execute(["claude", "mcp", "add", "--scope", "user", "--transport", "http",
-                              "osiris", url, "--header", "X-Osiris-Job: ${CLAUDE_JOB_DIR}"], e)
+            rc = env.execute(claude_add_command(url), e)
             if rc == 0:
                 installer_boot.note_edit(env, "claude", claude_path, None, keep_copy=False)
                 made.append("claude")
@@ -1112,7 +1146,7 @@ def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
                 say("  ... Crush already has an 'osiris' entry that setup did not make; "
                     "left alone")
             else:
-                servers["osiris"] = {"type": "http", "url": url}
+                servers["osiris"] = crush_entry(url)
                 from src import installer_boot
 
                 before = path.read_bytes() if path.exists() else None

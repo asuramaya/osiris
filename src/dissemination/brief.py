@@ -15,10 +15,6 @@ from io import BytesIO
 from typing import Any
 
 import asyncpg
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import LETTER
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 _PROP = (
     "(SELECT value #>> '{{}}' FROM current_assertions a "
@@ -43,6 +39,14 @@ async def _rows(pool: asyncpg.Pool, case_id: uuid.UUID, type_: str, props: list[
 async def build_case_brief(
     pool: asyncpg.Pool, case_id: uuid.UUID, *, generated_at: datetime
 ) -> bytes:
+    from src.missing import need
+
+    need("reportlab", "Writing a case brief as a PDF")
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import LETTER
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
     name = await pool.fetchval("SELECT name FROM cases WHERE id=$1", case_id) or "Unnamed case"
     by_type = {
         r["type"]: r["n"]

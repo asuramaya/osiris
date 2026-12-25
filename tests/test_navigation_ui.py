@@ -879,7 +879,7 @@ def test_the_map_says_its_two_totals_in_words_and_plural_kinds_in_our_words(chro
             return out
 
     got = _run(go())
-    assert got["total"] == "50 listed \u00b7 82 on the map"
+    assert got["total"] == "43 listed \u00b7 82 on the map"   # the 7 type definitions in the fake census are not counted
     assert got["pills"] == ["ALL", "Decisions", "Threads", "Files", "Seats", "People", "Messages"] or got["pills"] == ["All", "Decisions", "Threads", "Files", "Seats", "People", "Messages"]
     assert got["pill"][0] == "All projects" and got["pill"][2] == "All projects" and "project" in got["pill"][1] and "repo" not in got["pill"][1].lower()
     assert not got["errors"], got["errors"]

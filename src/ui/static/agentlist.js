@@ -116,7 +116,9 @@ function listBarParts(view) {
   var sort = LIST_SORTS.map(function(p) {
     return '<button type="button" role="menuitemradio" aria-checked="' + (view.sort === p[0]) + '" class="crew-opt" data-list="sort" data-key="' + p[0] + '">' + (view.sort === p[0] ? '\u2713 ' : '') + p[1] + '</button>';
   }).join('');
-  var plus = '<button type="button" role="menuitem" class="crew-opt" data-newform-open="agent">New agent</button><button type="button" role="menuitem" class="crew-opt" data-newform-open="project">New project</button>';
+  // a new agent is a seat with its own folders and a program to start: an install with no seats has neither, so only the project is offered
+  var small = typeof firstdayOn === 'function' && firstdayOn();
+  var plus = (small ? '' : '<button type="button" role="menuitem" class="crew-opt" data-newform-open="agent">New agent</button>') + '<button type="button" role="menuitem" class="crew-opt" data-newform-open="project">New project</button>';
   var all = '<button type="button" role="menuitem" class="crew-opt" data-list="foldall" data-key="open">Open every project</button><button type="button" role="menuitem" class="crew-opt" data-list="foldall" data-key="fold">Fold every project</button>';
   return { tools: menu('view', 'What the list shows, and in which order', 'View', filt + '<div class="crew-poph">Order</div>' + sort + '<div class="crew-poph">Projects</div>' + all, !!chips) + menu('plus', 'New agent or project', '+', plus),
     chips: chips ? '<div class="crew-chips">' + chips + '</div>' : '' };

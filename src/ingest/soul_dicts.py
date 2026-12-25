@@ -96,7 +96,9 @@ async def train_dictionary(
 ) -> dict[str, Any]:
     """Train and store a dictionary. `{"trained": False, "reason": ...}` when the store has too
     few lines to learn from (a young install keeps ZS1 until it has enough)."""
-    import zstandard
+    from src.missing import need
+
+    zstandard = need("zstandard", "Reading or writing stored session text")
 
     sample_lines = SAMPLE_LINES if sample_lines is None else sample_lines
     dict_bytes = DICT_BYTES if dict_bytes is None else dict_bytes

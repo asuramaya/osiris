@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """The bar at the bottom of every page: one flat read, each part on its own. A part that cannot be
 read is left out and named in `unreadable`, never shown as zero, and never hides the others."""
 from __future__ import annotations
@@ -20,8 +21,10 @@ NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 
 
 def test_the_newest_dump_and_whether_it_is_late(tmp_path: Path) -> None:
-    with pytest.raises(gb.Unreadable, match="backup folder"):
+    with pytest.raises(gb.Unreadable, match="backup folder"):          # an install that backs up: a missing folder is said
         gb.backup_part(tmp_path / "nowhere", NOW)
+    with pytest.raises(gb.Absent):                                      # one that never did: not a fault
+        gb.backup_part(tmp_path / "nowhere", NOW, absent_ok=True)
     assert gb.backup_part(tmp_path, NOW) == {
         "last_ok": None, "late": True, "detail": "There is no backup yet."}
     old, new = tmp_path / "osiris-20261201-040000.dump", tmp_path / "osiris-20261223-040000.dump"
@@ -63,8 +66,39 @@ def test_the_plans_use_comes_from_the_newest_line_with_its_reset_times(tmp_path:
 
 
 def test_no_readings_at_all_is_unreadable(tmp_path: Path) -> None:
+    with pytest.raises(gb.Absent):                     # an install no session ever reported from
+        gb.plan_part(tmp_path, time.time(), absent_ok=True)
+    with pytest.raises(gb.Unreadable, match="No session"):               # one that reports: no reading is a fault
+        gb.plan_part(tmp_path, time.time())
+    (tmp_path / "s1.json").write_text("{}")             # a report with no plan use in it: that one is a fault
     with pytest.raises(gb.Unreadable, match="No session"):
         gb.plan_part(tmp_path, time.time())
+
+
+async def test_a_part_this_install_never_had_is_absent_not_unreadable_and_raises_no_problem(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def needs() -> dict[str, Any]:
+        return {"made_of": {"live prompts": 0, "failures and seats": 0,
+                            "open threads waiting on you": 0, "open threads yours by default": 0}}
+
+    def none_here(*_a: Any, **_k: Any) -> Any:
+        if not _k.get("absent_ok"):
+            raise gb.Unreadable("a fault")
+        raise gb.Absent("not here")
+
+    async def nowhere(*_a: Any, **_k: Any) -> Any:
+        if not _k.get("absent_ok"):
+            raise gb.Unreadable("a fault")
+        raise gb.Absent("not here")
+
+    monkeypatch.setattr(gb, "plan_part", none_here)
+    monkeypatch.setattr(gb, "backup_part", none_here)
+    monkeypatch.setattr(gb, "offload_part", nowhere)
+    got = await gb.read_global(actions.pool, needs=needs, now=NOW)
+    assert {"plan", "backup", "offload"} <= set(got["absent"]) and not {"plan", "backup", "offload"} & set(got["unreadable"])
+    assert "plan" not in got and "backup" not in got and "offload" not in got
+    assert not [p for p in got["problems"] if p["key"] in ("backup", "offload")]
 
 
 async def test_the_needs_you_number_is_the_one_figure() -> None:
@@ -394,3 +428,39 @@ async def test_a_post_that_only_reads_keeps_the_kept_answers_and_a_write_clears_
         await c.get("/needs")
         assert app.state.warm.computed > kept                # a write: read afresh
     await app.state.warm.close()
+
+
+async def test_with_a_seat_a_missing_folder_or_no_place_to_copy_is_still_said(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from datetime import UTC
+    from datetime import datetime as dt
+
+    seat = await actions.create_or_find_object("Seat", "seat:x", "test")
+    who = await actions.create_or_find_object("Agent", "agent:aa000001", "test")
+    await actions.create_link(who, seat, "holds", "test", dt.now(UTC), 0.9, evidence_class="self_declared")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+    async def needs() -> dict[str, Any]:
+        return {"made_of": {"live prompts": 0, "failures and seats": 0,
+                            "open threads waiting on you": 0, "open threads yours by default": 0}}
+
+    import src.orchestrator.compositions as comps
+
+    monkeypatch.setattr(comps, "_backup_vault_path", lambda _s: tmp_path / "gone")   # the vault disk is not mounted
+    got = await gb.read_global(actions.pool, needs=needs, now=NOW)
+    assert "backup" in got["unreadable"] and "backup" not in got["absent"]          # said as before, never silent
+    assert "offload" not in got["absent"]
+    assert any(p["key"] == "offload" for p in got["problems"])                      # nowhere to copy to: the problem line
+
+
+def test_only_the_services_this_install_made_are_its_own(tmp_path: Path) -> None:
+    import json
+
+    assert gb._units_this_install_made(tmp_path) is None                # our own machine: every osiris-* unit counts
+    folder = tmp_path / ".local" / "state" / "osiris"
+    folder.mkdir(parents=True)
+    (folder / "setup.json").write_text("{}")
+    assert gb._units_this_install_made(tmp_path) == set()               # made by setup, autostart off: no unit is ours
+    (folder / "setup.json").write_text(json.dumps({"autostart": {"units": ["osiris-mcp.service", "osiris-console"]}}))
+    assert gb._units_this_install_made(tmp_path) == {"osiris-mcp", "osiris-console"}

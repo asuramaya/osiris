@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """THE GRAPH VISUALIZER + NAVIGABLE SPACE, THE SERVER piece A, the DECLUMP FIX,
 THE READING LAYER, and THE LEGIBILITY PASS: the layout heartbeat places every object under a
 rank-based sunflower rule (never a hash-into-a-fixed-circle), nudged by a bounded
@@ -675,3 +676,37 @@ async def test_the_semantic_clustering_holds_with_unrelated_objects_queued_ahead
     proj_pos = (await positions_for(actions, [proj]))[proj]
     pos = await positions_for(actions, [connected, halo])
     assert math.dist(proj_pos, pos[connected]) < math.dist(proj_pos, pos[halo])
+
+
+async def test_a_small_graph_with_no_worker_is_placed_by_whoever_asks_for_the_map(actions: Actions) -> None:
+    from src.orchestrator.graph_layout import place_small_graph, unplaced_batch
+    from src.orchestrator.monitor import write_heartbeat
+
+    await actions.create_or_find_object("Decision", "d-one", "test")
+    await actions.create_or_find_object("Decision", "d-two", "test")
+    await write_heartbeat(actions.pool)                       # a worker is alive: it places, nobody else does
+    assert await place_small_graph(actions.pool) == 0 and await unplaced_batch(actions)
+    await actions.pool.execute("DELETE FROM watermarks WHERE key='worker:heartbeat'")   # none ever beat
+    assert await place_small_graph(actions.pool) >= 2
+    assert await unplaced_batch(actions) == [] and await place_small_graph(actions.pool) == 0
+
+
+async def test_two_maps_asking_at_once_place_the_graph_once_and_a_big_graph_is_placed_in_steps(
+    actions: Actions, monkeypatch: object,
+) -> None:
+    import asyncio
+
+    from src.orchestrator import graph_layout as gl
+
+    for n in range(7):
+        await actions.create_or_find_object("Decision", f"d-{n}", "test")
+    monkeypatch.setattr(gl, "SMALL_GRAPH", 3)               # a "big" graph is three steps of three, not one
+    first, second = await asyncio.gather(gl.place_small_graph(actions.pool), gl.place_small_graph(actions.pool))
+    assert first + second >= 7 or gl._background is not None   # one placed, the other left it to it; or the rest goes on in the background
+    for _ in range(40):
+        if not await gl.unplaced_batch(actions, 1):
+            break
+        await asyncio.sleep(0.25)
+    assert await gl.unplaced_batch(actions, 1) == []
+    rows = await actions.pool.fetch("SELECT object_id, count(*) AS n FROM graph_layout GROUP BY object_id HAVING count(*) > 1")
+    assert rows == []                                        # nobody was placed twice

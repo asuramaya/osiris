@@ -11,19 +11,20 @@ from __future__ import annotations
 
 from typing import Any
 
-import phonenumbers
-from phonenumbers import PhoneNumberType as _T
-
 from src.parsers.base import InputObject
 
-_LINE_TYPES = {
-    _T.MOBILE: "mobile",
-    _T.FIXED_LINE: "fixed_line",
-    _T.FIXED_LINE_OR_MOBILE: "fixed_or_mobile",
-    _T.VOIP: "voip",
-    _T.TOLL_FREE: "toll_free",
-    _T.PREMIUM_RATE: "premium_rate",
-}
+
+def _line_types() -> dict[Any, str]:
+    from phonenumbers import PhoneNumberType as _T
+
+    return {
+        _T.MOBILE: "mobile",
+        _T.FIXED_LINE: "fixed_line",
+        _T.FIXED_LINE_OR_MOBILE: "fixed_or_mobile",
+        _T.VOIP: "voip",
+        _T.TOLL_FREE: "toll_free",
+        _T.PREMIUM_RATE: "premium_rate",
+    }
 
 
 async def fetch_phone_meta(input_object: InputObject) -> dict[str, Any]:
@@ -44,6 +45,9 @@ async def fetch_phone_meta(input_object: InputObject) -> dict[str, Any]:
     # paid the full geodata cost just to REGISTER this function, never mind call it. A
     # traced live specimen: orient() blocked 15s+ and grew RSS by several hundred MB on
     # the first call in a fresh process, entirely inside this import chain.
+    from src.missing import need
+
+    phonenumbers = need("phonenumbers", "Looking up a phone number")
     from phonenumbers import carrier, geocoder
 
     raw = input_object.canonical
@@ -57,7 +61,7 @@ async def fetch_phone_meta(input_object: InputObject) -> dict[str, Any]:
     region = geocoder.description_for_number(num, "en")
     country = phonenumbers.region_code_for_number(num)
     carr = carrier.name_for_number(num, "en")
-    line = _LINE_TYPES.get(phonenumbers.number_type(num), "unknown")
+    line = _line_types().get(phonenumbers.number_type(num), "unknown")
     return {
         "valid": True,
         "country": country,                       # ISO region, e.g. "US"

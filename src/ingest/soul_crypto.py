@@ -204,7 +204,9 @@ _ACTIVE_DICT_ID: int | None = None
 
 
 def register_dictionary(dict_id: int, raw: bytes, *, active: bool = False) -> None:
-    import zstandard
+    from src.missing import need
+
+    zstandard = need("zstandard", "Reading or writing stored session text")
 
     global _ACTIVE_DICT_ID
     _DICTS[dict_id] = zstandard.ZstdCompressionDict(raw)
@@ -234,7 +236,9 @@ def pack_line(raw: bytes) -> tuple[bytes, int]:
     never revisits it). Never inflates a row."""
     if len(raw) < _COMPRESS_MIN_BYTES:
         return raw, CODEC_PLAIN
-    import zstandard
+    from src.missing import need
+
+    zstandard = need("zstandard", "Reading or writing stored session text")
 
     if _ACTIVE_DICT_ID is not None:
         d = _DICTS[_ACTIVE_DICT_ID]
@@ -254,7 +258,9 @@ def unpack_line(plain: bytes) -> bytes:
     (plain, ZS1, ZS2)."""
     if not plain.startswith(LINE_ENVELOPE_PREFIX):
         return plain
-    import zstandard
+    from src.missing import need
+
+    zstandard = need("zstandard", "Reading or writing stored session text")
 
     if plain.startswith(LINE_ENVELOPE_ZS1):
         line: bytes = zstandard.ZstdDecompressor().decompress(
@@ -1026,6 +1032,8 @@ def _find_fido2_device() -> Any | None:
     plugged in uses the first `CtapHidDevice.list_devices()` yields, a genuinely
     rare case (multi-key households); `--device` isn't exposed today, matching
     the current scope of CLI-only support."""
+    from src.missing import need
+    need("fido2", "Using a security key")
     from fido2.hid import CtapHidDevice
 
     devices = list(CtapHidDevice.list_devices())
@@ -1040,6 +1048,8 @@ def _cli_user_interaction() -> Any:
     module must import with no `fido2` installed at all, matching soul_crypto's
     own pool-free/dependency-light design everywhere else) so `Fido2Client`'s own
     isinstance/structural checks accept it."""
+    from src.missing import need
+    need("fido2", "Using a security key")
     from fido2.client import UserInteraction
 
     class _CliUserInteraction(UserInteraction):
@@ -1056,6 +1066,8 @@ def _cli_user_interaction() -> Any:
 
 
 def _fido2_client(device: Any, *, rp_id: str) -> Any:
+    from src.missing import need
+    need("fido2", "Using a security key")
     from fido2.client import DefaultClientDataCollector, Fido2Client
 
     return Fido2Client(
@@ -1242,6 +1254,8 @@ def _enroll_and_wrap(
     import hashlib
     import os as _os
 
+    from src.missing import need
+    need("fido2", "Using a security key")
     from fido2.webauthn import (
         AuthenticatorSelectionCriteria,
         PublicKeyCredentialCreationOptions,
@@ -1306,6 +1320,8 @@ def _prf_eval(client: Any, credential_id: bytes, salt: bytes, *, rp_id: str) -> 
     key from the same credential and salt on a later call: PRF is deterministic,
     same credential, same salt, same output, every time, by the extension's own
     contract)."""
+    from src.missing import need
+    need("fido2", "Using a security key")
     from fido2.webauthn import (
         PublicKeyCredentialDescriptor,
         PublicKeyCredentialRequestOptions,
@@ -1335,6 +1351,8 @@ def _prf_first_output(ext_results: Any) -> bytes | None:
     attribute and then demanded a dict, so it returned None on every real key
     (three live enrollments refused with a YubiKey 5 that does support
     hmac-secret). Both shapes are read here."""
+    from src.missing import need
+    need("fido2", "Using a security key")
     from fido2.utils import websafe_decode
 
     prf = getattr(ext_results, "prf", None)

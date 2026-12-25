@@ -32,6 +32,25 @@ class Stack:
     port: int
     procs: list[subprocess.Popen[bytes]] = field(default_factory=list)
     server_env: dict[str, str] = field(default_factory=dict)
+    console_port: int = 0
+
+    @property
+    def console_url(self) -> str:
+        return f"http://127.0.0.1:{self.console_port}"
+
+    def start_console(self) -> None:
+        """The console (the web page) on its own free port, on this stack's own database."""
+        from tests.host_containers import free_port
+
+        self.console_port = free_port()
+        log = self.work / "console.log"
+        with log.open("wb") as out:
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "uvicorn", "--factory", "src.api.app:create_app",
+                 "--host", "127.0.0.1", "--port", str(self.console_port)],
+                cwd=ROOT, env=self.server_env, stdout=out, stderr=subprocess.STDOUT)
+        self.procs.append(proc)
+        _wait_port(self.console_port, proc, log)
 
     @property
     def url(self) -> str:

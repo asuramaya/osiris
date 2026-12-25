@@ -809,10 +809,14 @@ def _communities_by_place(
     same partition; one pass over the links instead of one per project."""
     import random
 
-    import igraph as ig
-
     from src.ontology.link_classes import STRUCTURAL_LINK_TYPES
-    from src.orchestrator.graph_physics import _COMMUNITY_MIN_MEMBERS, _COMMUNITY_MIN_SIZE
+    from src.orchestrator.graph_physics import (
+        _COMMUNITY_MIN_MEMBERS,
+        _COMMUNITY_MIN_SIZE,
+        _igraph,
+    )
+
+    ig = _igraph()
 
     by_project: dict[uuid.UUID, list[int]] = defaultdict(list)
     for i, pid in enumerate(project_of):

@@ -210,7 +210,7 @@ function crewTreeHtml(sessions, seats, ui, at) {
     '<span class="crew-tools">' + bar.tools + '</span>' +
     (ui.needs && ui.needs.count ? '<button type="button" class="crew-unread crew-gcount" data-crew="project" data-id="*" title="What needs you, in every project" aria-label="' + ui.needs.count + ' need you, in every project">' + ui.needs.count + '</button>' : '') + '</div>' +
     bar.chips + '<p class="crew-say" role="status" aria-live="polite">' + homeText(LIST.say) + '</p>' +
-    (shown.map(one).join('') || '<p class="home-quiet">' + (LIST.view.states.length || LIST.view.roles.length ? 'No agent fits the filter.' : 'No agent is running.') + '</p>');
+    (shown.map(one).join('') || (typeof firstdayOn === 'function' && firstdayOn() ? firstdayListHtml() : '') || '<p class="home-quiet">' + (LIST.view.states.length || LIST.view.roles.length ? 'No agent fits the filter.' : (typeof firstdayOn === 'function' && firstdayOn() ? 'No program has written yet.' : 'No agent is running.')) + '</p>');
 }
 
 // ── A project's open work ───────────────────────────────────────────────────

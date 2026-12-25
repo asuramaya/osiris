@@ -3075,9 +3075,25 @@ button.dg-name:hover { color: var(--text-strong); }
 .dr-cmd { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 400; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 
 /* The one-time hint on the map (shown once per browser, gone after the first click) */
-.map-hint { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); z-index: 6; padding: 4px 12px; border-radius: 12px; background: rgb(var(--panel-rgb) / 0.85); color: var(--muted); font-size: 12px; pointer-events: none; white-space: nowrap; }
+.map-hint { position: absolute; left: 14px; top: 56px; max-width: 220px; transform: none; z-index: 6; padding: 4px 12px; border-radius: 12px; background: rgb(var(--panel-rgb) / 0.85); color: var(--muted); font-size: 12px; pointer-events: none; white-space: normal; }
 .map-hint[hidden] { display: none; }
 
 /* Nothing of the Map shows before the Map is open: the first paint is already the plain page (index.html
    starts in that state and console.js changes it only when the Map is opened). */
 #stage.panel .table-drawer { display: none; }
+/* the first day (firstday.js): who wrote a row, in the page's own voice, not a command's */
+.firstday-panel .dr-cmd { font-family: inherit; font-size: 12px; color: var(--muted); margin-top: 1px; white-space: normal; overflow: visible; text-overflow: clip; }
+.firstday-line { font-size: 12.5px; word-break: break-all; }
+.firstday-line { white-space: pre-wrap; margin: 0; }
+pre.firstday-line { font-size: 12.5px; padding: 8px 10px; background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; }
+.firstday-tabs { margin: 8px 0 4px; display: flex; gap: 6px; flex-wrap: wrap; }
+.firstday-tabs [aria-selected="true"], .firstday-chip[aria-pressed="true"] { background: var(--panel2); color: var(--text-strong); border-color: var(--border-focus); }
+.firstday-why, .firstday-rep { margin: 6px 0; font-size: 13px; }
+.firstday-rep { color: var(--muted); }
+.firstday-chips { display: none; gap: 6px; flex-wrap: wrap; padding: 8px 12px; }
+@media (max-width: 720px) { .firstday-chips { display: flex; } }
+body.firstday-bare .det-tabs { display: none; }
+code.firstday-line { white-space: nowrap; word-break: normal; overflow-wrap: normal; }
+.firstday-panel > p { margin: 8px 24px; }
+.talk-head:empty { display: none; }
+.firstday-say { margin: 4px 0 12px; font-weight: 600; color: var(--text-strong); }

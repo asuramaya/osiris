@@ -320,6 +320,8 @@ async function renderBackups(host) {
   var turn = ++BACKUPS_TURN;
   var box = host || $('result');
   if (!host) showPanel();
+  // an install with no seats has no remote copies, no vault keys and no restore points to show: one plain page instead
+  if (typeof firstdayReady === 'function' && await firstdayReady() && firstdayOn()) { box.innerHTML = firstdayBackupsHtml(); return; }
   if (typeof athomeClearCode === 'function') athomeClearCode();
   box.innerHTML =
     '<div class="bk-page">' +

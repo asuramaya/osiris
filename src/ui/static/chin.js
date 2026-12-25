@@ -68,7 +68,8 @@ function chinFacts(data, now) {
   var backup = d.backup && typeof d.backup === 'object' && bad.indexOf('backup') < 0 ? d.backup : null;
   var working = num('working'), idle = num('idle');
   return {
-    agents: working == null && idle == null ? null : { working: working || 0, idle: idle || 0, partial: working == null || idle == null },
+    // an install with no seats counts the programs that wrote lately, from the graph; Claude Code's own list knows only Claude Code
+    agents: typeof d.programs_recent === 'number' ? { programs: d.programs_recent } : working == null && idle == null ? null : { working: working || 0, idle: idle || 0, partial: working == null || idle == null },
     needs: num('needs_you') == null ? null : { n: d.needs_you },
     unread: num('unread') == null ? null : { n: d.unread },
     plan: plan && (typeof plan.five_hour === 'number' || typeof plan.seven_day === 'number') ? plan : null,
@@ -84,6 +85,10 @@ function chinForms(key, f) {
   if (key === 'settings') return { words: 'Settings', short: 'Settings', icons: '', say: 'Settings.' };
   if (key === 'agents') {
     if (!f.agents) return gone('Agents');
+    if (f.agents.programs != null) {
+      var n = f.agents.programs, words = n === 1 ? '1 program, last 10 min' : n + ' programs, last 10 min';
+      return { words: words, short: n + (n === 1 ? ' program' : ' programs'), icons: String(n), say: chinCount(n, 'program has', 'programs have') + ' written in the last 10 minutes.' };
+    }
     var w = f.agents.working, i = f.agents.idle;
     return { words: w + ' working, ' + i + ' idle', short: w + ' working', icons: String(w),
       say: chinCount(w, 'agent is', 'agents are') + ' working and ' + i + (i === 1 ? ' is' : ' are') + ' idle.' };
@@ -159,13 +164,14 @@ function chinModel(data, prefs, avail, measure, now, minTarget, hide) {
   hide = hide || [];
   CHIN_ITEMS.forEach(function(i) { forms[i.key] = chinForms(i.key, f); });
   var problems = chinProblems(data, now);
-  p.order.forEach(function(k) { if (p.off.indexOf(k) < 0 && hide.indexOf(k) < 0) keys.push(k); });
+  var absent = data && Array.isArray(data.absent) ? data.absent : [];   // never set up here: not an error, not shown
+  p.order.forEach(function(k) { if (p.off.indexOf(k) < 0 && hide.indexOf(k) < 0 && absent.indexOf(k) < 0) keys.push(k); });
   // Problems keep every word. Side by side when they fit with room to spare; otherwise each gets
   // its own line above the items, so the words never shrink and the items keep their room.
   var need = problems.reduce(function(s, x) { return s + measure(x.words) + 44; }, 0);
   var stack = problems.length > 0 && (avail < 760 || need > avail * 0.45);
   var fit = chinFit(keys, forms, p.size, Math.max(stack ? avail : avail - need, 0), measure, minTarget);
-  return { prefs: p, facts: f, forms: forms, problems: problems, stack: stack, mode: fit.mode, shown: fit.shown, more: fit.more, off: p.off };
+  return { prefs: p, facts: f, forms: forms, absent: absent, problems: problems, stack: stack, mode: fit.mode, shown: fit.shown, more: fit.more, off: p.off };
 }
 
 // ── Html ────────────────────────────────────────────────────────────────────
@@ -193,6 +199,7 @@ function chinSheetHtml(m, now, standIn, saveWords) {
   var list = [];
   m.problems.forEach(function(x) { list.push('<li class="chin-row chin-row-problem"><span class="chin-glyph" aria-hidden="true">\u26A0</span><span>Problem: ' + homeText(x.words) + '</span></li>'); });
   CHIN_ITEMS.forEach(function(i) {
+    if ((m.absent || []).indexOf(i.key) >= 0) return;
     var f = m.forms[i.key], say = f.say, extra = '';
     if (i.key === 'plan' && m.facts.plan) {
       var pl = m.facts.plan, bits = [];
