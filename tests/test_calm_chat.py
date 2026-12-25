@@ -72,6 +72,16 @@ def test_while_a_block_runs_its_newest_step_is_open_and_older_ones_are_rows() ->
 
 
 @needs_node
+def test_a_command_of_a_few_very_long_lines_is_shortened_and_a_file_being_read_is_one_row() -> None:
+    long = _js("return require('./steps.js').stepsBodyHtml({tool:{ok:null,view:{kind:'command',command:['a'.repeat(500),'b'.repeat(500),'c'.repeat(500)].join('\\n')}}});")
+    assert "Show all 3 lines" in long and long.index("st-rest") < long.index("bbb") and long.index("aaa") < long.index("st-rest")
+    short = _js("return require('./steps.js').stepsBodyHtml({tool:{ok:null,view:{kind:'command',command:'a\\nb'}}});")
+    assert "Show all" not in short
+    row = _js(_RUN + "const g=t.talkStretches([it('1','operator','00'),step('r','01',{ok:null,view:{kind:'read',path:'/w/a.py'}})],true); return t.talkStretchHtml(g[1]);")
+    assert "st now" not in row and row.count("/w/a.py") == 1
+
+
+@needs_node
 def test_one_line_at_the_end_says_it_is_working_and_nothing_does_when_it_is_not() -> None:
     got = _js(_RUN + "const at=(state,items)=>t.talkWorkingLine({items,about:{state},sub:null},'Ada');"
               "return [at('working',run),at('idle',run),at('working',[it('1','operator','00'),it('q','question','01')])];")

@@ -55,6 +55,8 @@ async def test_inbox_shell_route_redirects_to_the_console(client: httpx.AsyncCli
     r = await client.get("/", follow_redirects=False)
     assert r.status_code in (302, 307)
     assert r.headers["location"] == "/ui/"
+    named = await client.get("/?open=agent%3Aabc&v=chat", follow_redirects=False)
+    assert named.headers["location"] == "/ui/?open=agent%3Aabc&v=chat"
 
 
 async def test_the_old_inbox_routes_are_gone(client: httpx.AsyncClient) -> None:

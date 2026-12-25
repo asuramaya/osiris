@@ -2995,7 +2995,7 @@ button.dg-name:hover { color: var(--text-strong); }
 .talk-field.has-marks .talk-input { position: relative; color: transparent; caret-color: var(--text); }
 .talk-field.has-marks .talk-input::selection { background: color-mix(in srgb, var(--blue) 30%, transparent); color: transparent; }
 .talk-mark { position: relative; color: transparent; background: var(--chip); border-radius: 4px; }
-.talk-mark::after { content: attr(data-label); position: absolute; left: 0; top: -.1em; line-height: normal; padding: 0 2px; margin-left: -2px; white-space: nowrap; color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
+.talk-mark::after { content: attr(data-label); position: absolute; left: 0; top: -.05em; line-height: normal; padding: 0 2px; margin-left: -2px; white-space: nowrap; color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
 .talk-input::placeholder { color: var(--muted); opacity: 1; }
 .talk-input[aria-busy="true"] { opacity: .6; }
 .slash-list { position: absolute; left: var(--talk-gap); right: var(--talk-gap); bottom: calc(100% + 6px); max-width: 640px; max-height: min(320px, 45vh); overflow-y: auto; padding: 4px; background: var(--panel); border: 1px solid var(--border2); border-radius: 8px; z-index: 5; }

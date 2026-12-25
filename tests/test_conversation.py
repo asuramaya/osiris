@@ -108,7 +108,7 @@ def test_a_long_result_is_cut_and_says_so(tmp_path: Path) -> None:
     result = _line("user", [{"type": "tool_result", "tool_use_id": "t", "is_error": True,
                              "content": "y" * 10000}])
     tool = conv.read_page(_write(tmp_path / "t.jsonl", [call, result]))["items"][0]["tool"]
-    assert tool["ok"] is False and tool["name"] == "Inbox"
+    assert tool["ok"] is False and tool["name"] == "Osiris: inbox"
     assert len(tool["detail"]) < 4100 and "(cut, " in tool["detail"]
 
 

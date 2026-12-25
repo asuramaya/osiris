@@ -339,6 +339,8 @@ def read_file(text: str, *, cwd: Path | None, transcript: Path | None, page: int
                                      f"({st.st_size // (1024 * 1024)} MB)."), "name": name}
                 return {"kind": "image", "name": name, "path": str(real), "size": st.st_size,
                         "mime": mime}
+            if head.startswith(b"%PDF-") and real.suffix.lower() == ".pdf":
+                return {"kind": "pdf", "name": name, "path": str(real), "size": st.st_size}
             if b"\x00" in head:
                 return {**_words("It is not a text file."), "name": name, "size": st.st_size}
             pages = max(1, -(-st.st_size // PAGE_BYTES))
@@ -386,3 +388,28 @@ def read_image_bytes(text: str, *, cwd: Path | None, transcript: Path | None,
     if len(data) > IMAGE_MAX:
         return None
     return data, str(got["mime"])
+
+
+def read_pdf_bytes(text: str, *, cwd: Path | None, transcript: Path | None,
+                   home: Path | None = None) -> bytes | None:
+    """The bytes of a PDF the same rules allow, or None. Used for `download=1`: it is only ever
+    handed over as a download, never opened by this page."""
+    got = read_file(text, cwd=cwd, transcript=transcript, home=home)
+    if got.get("kind") != "pdf":
+        return None
+    try:
+        fd = os.open(got["path"], os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        data = b""
+        while len(data) <= IMAGE_MAX:
+            block = os.read(fd, SCAN_CHUNK)
+            if not block:
+                break
+            data += block
+    finally:
+        os.close(fd)
+    return None if len(data) > IMAGE_MAX else data

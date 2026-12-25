@@ -185,3 +185,93 @@ def test_every_known_session_is_swept_at_most_once_an_hour(tmp_path: Path) -> No
     again.write_bytes(b"x")
     os.utime(again, (t - 20 * 86400, t - 20 * 86400))
     assert pasted.sweep_known(tmp_path / "jobs", now=t + 60) == 0 and again.exists()   # not again within the hour
+
+
+# ── documents ───────────────────────────────────────────────────────────────────────────────
+
+PDF = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+
+
+async def _send(client: httpx.AsyncClient, files: list[tuple[bytes, str, str]], **more: object) -> dict[str, object]:
+    r = await client.post("/sessions/sess1/picture", json={
+        "text": "see these", "pictures": [b64(b) for b, _, _ in files], "names": [n for _, n, _ in files],
+        "kinds": [k for _, _, k in files], **more})
+    out: dict[str, object] = r.json()
+    return out
+
+
+async def test_a_pdf_and_a_text_file_go_as_documents_counted_apart_from_pictures(client: httpx.AsyncClient, tmp_path: Path, said: list[tuple[str, str]]) -> None:
+    out = await _send(client, [(PNG, "a.png", "image"), (PDF, "report.pdf", "document"), (b"a,b\n1,2\n", "table.csv", "document"), (JPG, "b.jpg", "image")])
+    assert out["ok"] is True
+    words = said[0][1]
+    assert words.startswith("see these\n\nPictures the operator pasted:\n- {image 1}: ") and "\n- {image 2}: " in words
+    docs = words.split("Documents the operator attached:\n")[1].splitlines()
+    assert docs[0].startswith("- {document 1}: ") and docs[0].endswith(".pdf") and docs[1].startswith("- {document 2}: ") and docs[1].endswith(".csv")
+    folder = tmp_path / ".osiris-pasted"
+    assert len(list(folder.glob("d-*"))) == 2 and len(list(folder.glob("p-*"))) == 2 and all(pasted.NAME.match(p.name) for p in folder.glob("[pd]-*"))
+
+
+async def test_what_a_file_is_comes_from_its_content_not_its_name(client: httpx.AsyncClient, tmp_path: Path, said: list[tuple[str, str]]) -> None:
+    # a PDF called .txt is a PDF; text called .pdf is text; a program called .md is refused; a picture called .txt is not a document
+    assert (await _send(client, [(PDF, "notes.txt", "document")]))["ok"] is True
+    assert said[-1][1].splitlines()[-1].endswith(".pdf")
+    assert (await _send(client, [(b"just words\n", "fake.pdf", "document")]))["ok"] is True
+    assert said[-1][1].splitlines()[-1].endswith(".txt")
+    assert (await _send(client, [(b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 40, "readme.md", "document")]))["ok"] is False
+    bad = await _send(client, [(PNG, "notes.txt", "document")])
+    assert bad["ok"] is False and "holds a picture" in str(bad["detail"])
+    bad = await _send(client, [(b"hello\n", "x.txt", "image")])
+    assert bad["ok"] is False and "pictures" in str(bad["detail"])
+    assert len(said) == 2
+
+
+async def test_a_web_page_or_a_drawing_is_never_taken_whatever_it_is_called(client: httpx.AsyncClient, tmp_path: Path, said: list[tuple[str, str]]) -> None:
+    page = b"<!DOCTYPE html><html><script>alert(1)</script></html>"
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>'
+    for blob, name in ((page, "notes.txt"), (page, "page.html"), (svg, "logo.svg"), (svg, "logo.txt"), (b"  \n<?xml version='1.0'?><a/>", "data.json"), (b"<p>hi</p>", "x.htm")):
+        out = await _send(client, [(blob, name, "document")])
+        assert out["ok"] is False and ("code" in str(out["detail"])), (name, out)
+    out = await _send(client, [(b"# a note\n\nuse <script> carefully\n", "note.md", "document")])
+    assert out["ok"] is True                      # words that mention a tag are only words
+    assert said and len(said) == 1 and not list((tmp_path / ".osiris-pasted").glob("*.htm*")) and not list((tmp_path / ".osiris-pasted").glob("*.svg"))
+
+
+async def test_a_file_that_looks_like_a_key_is_asked_about_first_and_sent_only_when_allowed(client: httpx.AsyncClient, tmp_path: Path, said: list[tuple[str, str]]) -> None:
+    shaped = ("-----BEGIN " + "RSA PRIVATE" + " KEY-----\nabc\n-----END " + "RSA PRIVATE" + " KEY-----\n").encode()
+    asked = await _send(client, [(b"plain words\n", "a.txt", "document"), (shaped, "notes.txt", "document")])
+    assert asked["ok"] is False and asked["ask"] == "keys" and "Document 2" in str(asked["detail"]) and "Document 1" not in str(asked["detail"])
+    assert said == [] and not list((tmp_path / ".osiris-pasted").glob("d-*"))       # nothing is written or sent while the question stands
+    by_name = await _send(client, [(b"x=1\n", "id_rsa", "document")])
+    assert by_name["ask"] == "keys" and "name" in str(by_name["detail"])
+    env = await _send(client, [(b"API_TOKEN=" + b"x" * 12 + b"\n", "config.txt", "document")])
+    assert env["ask"] == "keys" and "inside" in str(env["detail"])
+    ok = await _send(client, [(shaped, "notes.txt", "document")], allow_keys=True)
+    assert ok["ok"] is True and len(said) == 1 and len(list((tmp_path / ".osiris-pasted").glob("d-*.txt"))) == 1
+    assert (await _send(client, [(b"nothing special\n", "notes.txt", "document")]))["ok"] is True      # plain files are not asked about
+
+
+async def test_the_same_limits_hold_for_files_and_the_sweeper_knows_documents(client: httpx.AsyncClient, tmp_path: Path, said: list[tuple[str, str]]) -> None:
+    out = await _send(client, [(b"x\n", "a.txt", "document")] * 11)
+    assert out["ok"] is False and "At most 10 files" in str(out["detail"])
+    out = await _send(client, [(b"", "a.txt", "document")])
+    assert out["ok"] is False and "empty" in str(out["detail"])
+    assert (await _send(client, [(b"x\n", "a.txt", "document")]))["ok"] is True
+    folder = tmp_path / ".osiris-pasted"
+    doc = next(folder.glob("d-*"))
+    old = time.time() - 15 * 86400
+    os.utime(doc, (old, old))
+    assert pasted.sweep(tmp_path) == 1 and not doc.exists()
+
+
+async def test_a_pdf_is_handed_over_only_as_a_download_and_never_shown(client: httpx.AsyncClient, tmp_path: Path, said: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch) -> None:
+    await _send(client, [(PDF, "report.pdf", "document"), (b"hello\n", "n.txt", "document")])
+    words = said[0][1]
+    pdf = next(line.split(": ", 1)[1] for line in words.splitlines() if line.endswith(".pdf"))
+    txt = next(line.split(": ", 1)[1] for line in words.splitlines() if line.endswith(".txt"))
+    from src.orchestrator import chat_files, conversation
+    monkeypatch.setattr(conversation, "find_job", lambda job: {"cwd": str(tmp_path)} if job == "sess1" else None)
+    monkeypatch.setattr(chat_files, "occurs", lambda transcript, needles: set())
+    got = chat_files.read_file(pdf, cwd=tmp_path, transcript=None)
+    assert got["kind"] == "pdf" and chat_files.read_pdf_bytes(pdf, cwd=tmp_path, transcript=None) == PDF
+    assert chat_files.read_pdf_bytes(txt, cwd=tmp_path, transcript=None) is None        # only a PDF, only as bytes to save
+    assert chat_files.read_file(txt, cwd=tmp_path, transcript=None)["kind"] == "text"   # a text file opens in the viewer

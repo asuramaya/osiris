@@ -91,43 +91,56 @@ function talkLinkPaths(html) {
       if (!talkIsPath(path)) return all;
       if (/\b(GET|POST|PUT|PATCH|DELETE|HEAD)\s*$/.test(whole.slice(Math.max(0, at - 8), at + lead.length))) return all;   // a route after a method
       return lead + '<a href="#" class="talk-path" data-talk-path="' + path + '"' + (line ? ' data-line="' + line + '"' : '') + '>' + path + (line ? ':' + line : '') + '</a>';
-    }).replace(/\{image (\d+)\}/g, function(all, n) { return talkPicHtml(n, true) || all; });
+    }).replace(/\{(image|document) (\d+)\}/g, function(all, kind, n) { return talkPicHtml(n, true, '', kind) || all; });
   }).join('');
 }
 // ── Pictures by number ──────────────────────────────────────────────────────
 // A pasted picture is {image 3} in the words, where it was put, and its file is named at the end of the message
 // (src/api/pictures.py). The console shows it at that place, and wherever the agent writes {image 3} it opens it.
-const TALK_PASTED = /\/\.osiris-pasted\/p-[0-9a-f]{24}\.(?:png|jpg|gif|webp)$/;
+const TALK_PASTED = /\/\.osiris-pasted\/(?:p-[0-9a-f]{24}\.(?:png|jpg|gif|webp)|d-[0-9a-f]{24}\.[a-z0-9]{1,12})$/;
+// {kind, n, path} for each line of the file list, and the words before it; the kind is the path's own (p- a picture, d- a document)
 function talkPasted(text) {
-  var m = /\n*(?:A picture the operator pasted: (.+)|Pictures the operator pasted:((?:\n- .+)+))\s*$/.exec(String(text || ''));
-  if (!m) return { text: String(text || ''), pics: [] };
-  var pics = (m[1] ? [m[1]] : m[2].trim().split('\n').map(function(l) { return l.slice(2); })).map(function(l) {
-    var p = /^(?:\{image (\d+)\}: )?(.+)$/.exec(l.trim()); return { n: p[1] || null, path: p[2] };
-  });
-  if (pics.some(function(p) { return !TALK_PASTED.test(p.path); })) return { text: String(text), pics: [] };
-  return { text: String(text).slice(0, m.index), pics: pics };
+  text = String(text || '');
+  var pics = [], rest = text, took = false, m;
+  var docs = /\n*Documents the operator attached:((?:\n- .+)+)\s*$/.exec(rest);
+  if (docs) { rest = rest.slice(0, docs.index); took = true; pics = docs[1].trim().split('\n').map(function(l) { return talkPastedLine(l.slice(2)); }); }
+  m = /\n*(?:A picture the operator pasted: (.+)|Pictures the operator pasted:((?:\n- .+)+))\s*$/.exec(rest);
+  if (m) { took = true; rest = rest.slice(0, m.index); pics = (m[1] ? [m[1]] : m[2].trim().split('\n').map(function(l) { return l.slice(2); })).map(talkPastedLine).concat(pics); }
+  if (!took || pics.some(function(p) { return !TALK_PASTED.test(p.path) || (p.n && p.word !== p.kind); })) return { text: text, pics: [] };
+  return { text: rest, pics: pics };
 }
-// number: path, from what the operator sent in the messages that are loaded
+function talkPastedLine(l) {
+  var p = /^(?:\{(image|document) (\d+)\}: )?(.+)$/.exec(l.trim()), path = p[3];
+  return { n: p[2] || null, word: p[1] || '', kind: /\/d-[0-9a-f]{24}\.[a-z0-9]+$/.test(path) ? 'document' : 'image', path: path };
+}
+// "3" for picture 3 and "d1" for document 1: path, from what the operator sent in the messages that are loaded
 function talkPicsKnown(items) {
   var known = {};
-  (items || []).forEach(function(i) { if ((i.kind === 'operator' || i.who === 'you') && i.text) talkPasted(i.text).pics.forEach(function(p) { if (p.n) known[p.n] = p.path; }); });
+  (items || []).forEach(function(i) { if ((i.kind === 'operator' || i.who === 'you') && i.text) talkPasted(i.text).pics.forEach(function(p) { if (p.n) known[(p.kind === 'document' ? 'd' : '') + p.n] = p.path; }); });
   return known;
 }
-// "Image 3", or "Document 3" for a file that is no picture; a link that opens it where it is
-function talkPicName(n, path) { var doc = path && !/\.(?:png|jpe?g|gif|webp)$/i.test(path); return n ? (doc ? 'Document ' : 'Image ') + n : doc ? 'Document' : 'Picture'; }
-function talkPicHtml(n, small, path) {
-  path = path || (typeof TALK !== 'undefined' && TALK.pics && TALK.pics[n]); if (!path || !talkFilesHere()) return '';
-  var u = homeText(talkRawUrl(path)), name = talkPicName(n, path);
+// "Image 3", or "Document 3": a link that opens it where it is
+function talkPicName(n, kind) { return n ? (kind === 'document' ? 'Document ' : 'Image ') + n : kind === 'document' ? 'Document' : 'Picture'; }
+function talkPicHtml(n, small, path, kind) {
+  kind = kind === 'document' ? 'document' : 'image';
+  path = path || (typeof TALK !== 'undefined' && TALK.pics && TALK.pics[(kind === 'document' ? 'd' : '') + n]); if (!path || !talkFilesHere()) return '';
+  var name = talkPicName(n, kind);
+  if (kind === 'document') {
+    var pdf = /\.pdf$/i.test(path);   // a text file opens in the file viewer; a PDF is only saved, the page never opens it
+    return pdf ? '<a class="talk-picref" download href="/sessions/' + encodeURIComponent((typeof TALK !== 'undefined' && TALK.job) || '') + '/file?download=1&amp;path=' + encodeURIComponent(path) + '" title="A PDF: it is saved to your computer" aria-label="Save ' + name.toLowerCase() + ', a PDF">' + name + '</a>'
+      : '<button type="button" class="talk-picref" data-talk-path="' + homeText(path) + '" aria-label="Open ' + name.toLowerCase() + '">' + name + '</button>';
+  }
+  var u = homeText(talkRawUrl(path));
   return '<button type="button" class="' + (small ? 'talk-picref' : 'talk-img talk-pic') + '" data-talk-img="' + u + '" aria-label="Enlarge ' + name.toLowerCase() + '">' + (small ? name : '<img src="' + u + '" alt="' + name.toLowerCase() + '" loading="lazy">' + (n ? '<span>' + name + '</span>' : '')) + '</button>';
 }
-// What the operator wrote: each picture is a link where its {image n} was, and one that is not named in the words follows them.
+// What the operator wrote: each file is a link where its {image n} or {document n} was, and one that is not named in the words follows them.
 function talkMineHtml(text) {
   var got = talkPasted(text); if (!got.pics.length || !talkFilesHere()) return homeText(text);
-  var left = got.pics.slice(), html = homeText(got.text).replace(/\{image (\d+)\}/g, function(all, n) {
-    var at = left.findIndex(function(p) { return p.n === n; }); if (at < 0) return talkPicHtml(n, true) || all;
-    return talkPicHtml(n, true, left.splice(at, 1)[0].path);
+  var left = got.pics.slice(), html = homeText(got.text).replace(/\{(image|document) (\d+)\}/g, function(all, kind, n) {
+    var at = left.findIndex(function(p) { return p.kind === kind && p.n === n; }); if (at < 0) return talkPicHtml(n, true, '', kind) || all;
+    return talkPicHtml(n, true, left.splice(at, 1)[0].path, kind);
   });
-  return html + (left.length ? '<div class="talk-imgs">' + left.map(function(p) { return talkPicHtml(p.n, true, p.path); }).join(' ') + '</div>' : '');
+  return html + (left.length ? '<div class="talk-imgs">' + left.map(function(p) { return talkPicHtml(p.n, true, p.path, p.kind); }).join(' ') + '</div>' : '');
 }
 function talkFilesHere() { return typeof TALK !== 'undefined' && !!TALK.job && typeof detOpenFile === 'function' && typeof document !== 'undefined' && !!document.getElementById('det-host'); }
 function talkRawUrl(path) { return '/sessions/' + encodeURIComponent((typeof TALK !== 'undefined' && TALK.job) || '') + '/file?raw=1&path=' + encodeURIComponent(path); }
@@ -291,7 +304,7 @@ function talkBoxHtml(a, talk) {
   if (!a || talk.project) return '';
   if (talk.sub) return '<p class="home-quiet">' + (talk.sub.kind === 'shell' ? 'This is what a command printed. ' : 'A helper answers only to the agent that started it. ') + '<button type="button" class="crew-link" data-job="' + homeText(talk.job) + '">Go to ' + homeText(a.of) + '</button></p>';
   var send = homeCan(a, 'send'), resume = homeCan(a, 'resume');
-  var said = talk.said ? '<div class="home-result ' + (talk.said.ok ? 'ok' : 'bad') + '" role="' + (talk.said.ok ? 'status' : 'alert') + '">' + homeText(talk.said.detail) + '</div>' : '';
+  var said = talk.said ? '<div class="home-result ' + (talk.said.ok ? 'ok' : 'bad') + '" role="' + (talk.said.ok ? 'status' : 'alert') + '">' + homeText(talk.said.detail) + (talk.said.ask === 'keys' ? ' <button type="button" class="home-act" data-talk-send-anyway>Send anyway</button>' : '') + '</div>' : '';
   if (!send && !resume) return said + '<p class="home-quiet">This session is open in a window of its own, so it can only be read here.</p>';
   // the whole strip is the text: no label, button or hint around it (the name is there for a screen reader)
   return said + (talk.busy === 'Starting…' ? '<p class="home-quiet" role="status">Starting ' + homeText(a.name) + '…</p>' : '') +
@@ -757,7 +770,7 @@ async function talkArrived(job, text, mark) {
   }
   return looked;
 }
-async function talkSend() {
+async function talkSend(allowKeys) {
   var a = TALK.about, text = a && (TALK.drafts[a.id] || '').trim(), turn = TALK.turn, pics = a && typeof pasteCount === 'function' ? pasteCount(a.id) : 0;
   if ((!text && !pics) || TALK.busy) return;
   TALK.said = null;
@@ -770,7 +783,7 @@ async function talkSend() {
   }
   TALK.busy = 'Sending…'; if (turn === TALK.turn) talkPaintBox();
   var newest = TALK.items.length ? TALK.items[TALK.items.length - 1].id : null;   // what stood last when this send began
-  var out = pics ? await pasteSend(a.id, text) : await homePost('/home/send', { session: a.id, text: text });
+  var out = pics ? await pasteSend(a.id, text, { allowKeys: allowKeys === true }) : await homePost('/home/send', { session: a.id, text: text });
   if (!out.ok && !pics && talkLost(out)) {   // the answer was lost, maybe the words were not: look before it can be sent twice
     if (turn === TALK.turn) { TALK.busy = 'Checking whether it arrived…'; talkPaintBox(); }
     var arrived = await talkArrived(a.id, text, newest);
@@ -780,7 +793,7 @@ async function talkSend() {
     else out = Object.assign({}, out, { detail: out.detail + (arrived === null ? ' It may still have arrived: look in the conversation before sending it again.' : ' It did not arrive; what you wrote is kept.') });
   }
   if (out.ok) { delete TALK.drafts[a.id]; talkDraftsSave(); }  // kept on failure, so nothing typed is ever lost
-  if (done(out.ok ? null : { ok: false, detail: out.detail || 'It was not delivered.' }) && out.ok) { TALK.pending = text || (pics > 1 ? pics + ' pictures' : 'A picture'); TALK.follow = true; talkPaint(); }
+  if (done(out.ok ? null : { ok: false, detail: out.detail || 'It was not delivered.', ask: out.ask || '' }) && out.ok) { TALK.pending = text || (pics > 1 ? pics + ' files' : 'A file'); TALK.follow = true; talkPaint(); }
 }
 
 function talkClick(e) {
@@ -792,6 +805,7 @@ function talkClick(e) {
     try { navigator.clipboard.writeText(text).then(function() { said('Copied'); }, function() { said('Not copied'); }); } catch (x) { said('Not copied'); }
     return;
   }
+  if (e.target.closest && e.target.closest('[data-talk-send-anyway]')) { e.preventDefault(); talkSend(true); return; }
   var pth = e.target.closest && e.target.closest('[data-talk-path]'); if (pth) { e.preventDefault(); detOpenFile(pth.dataset.talkPath, Number(pth.dataset.line) || 0); return; }
   var img = e.target.closest && e.target.closest('[data-talk-img]'); if (img) { talkLightbox(img.dataset.talkImg, (img.querySelector('img') || {}).alt, img); return; }
   if (!e.target.closest || !e.target.closest('.talk')) return;

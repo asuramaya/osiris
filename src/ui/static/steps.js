@@ -68,14 +68,21 @@ function talkStretches(items, running) {
   return out;
 }
 // ── One step ────────────────────────────────────────────────────────────────
-function stepsClip(lines, limit, cls, fromEnd) {
+function stepsClip(lines, limit, cls, fromEnd, sizes) {
   var over = lines.length - limit;
-  if (over <= 2) return '<div class="' + cls + '">' + lines.join('') + '</div>';     // two hidden lines are not worth a button
+  if (sizes) { // a very long line wraps and counts as the lines it takes; one line is always shown
+    var space = limit, fits = 0, at = function(n) { return sizes[fromEnd ? sizes.length - 1 - n : n]; };
+    while (fits < sizes.length && (fits === 0 || at(fits) <= space)) { space -= at(fits); fits++; }
+    if (sizes.reduce(function(a, b) { return a + b; }, 0) > limit + 2 && fits < lines.length) { over = lines.length - fits; limit = fits; } else over = 0;
+  }
+  if (over <= (sizes ? 0 : 2)) return '<div class="' + cls + '">' + lines.join('') + '</div>';     // two hidden lines are not worth a button
   var head = fromEnd ? lines.slice(0, over) : lines.slice(limit), seen = fromEnd ? lines.slice(over) : lines.slice(0, limit);
-  var more = '<button type="button" class="st-all" data-st-all aria-expanded="false" data-words="Show all ' + lines.length + ' lines">Show all ' + lines.length + ' lines</button>';
+  var all = 'Show all ' + lines.length + ' lines', more = '<button type="button" class="st-all" data-st-all aria-expanded="false" data-words="' + all + '">' + all + '</button>';
   var hidden = '<div class="st-rest" hidden>' + head.join('') + '</div>', shown = seen.join('');
   return '<div class="' + cls + '">' + (fromEnd ? more + hidden + shown : shown + hidden + more) + '</div>';
 }
+// how many lines of the page each line takes, at about 110 letters
+function stepsSizes(text) { return String(text).split('\n').map(function(l) { return Math.max(1, Math.ceil(l.length / 110)); }); }
 function stepsLines(text) { return String(text).split('\n').map(function(l) { return '<div class="st-l">' + (homeText(l) || '&nbsp;') + '</div>'; }); }
 function stepsDiffHtml(d) {
   var first = (d.hunks || []).find(function(h) { return h.new; }), rows = [];
@@ -104,13 +111,13 @@ function stepsShortPath(path) {
 function stepsBodyHtml(it) {
   var t = it.tool || {}, v = t.view || {}, html = '', running = t.ok == null;
   if (!v.kind) return t.detail ? '<pre>' + homeText(t.detail) + '</pre>' + stepsImages(t) : stepsImages(t);
-  if (v.kind === 'command') html += '<div class="st-term"><div class="st-cmd">' + stepsClip(stepsLines(v.command || ''), STEP_CMD, 'st-cmdtext', false) + '</div>' +
-    (v.output ? stepsClip(stepsLines(v.output), STEP_TAIL, 'st-out', true) : '') +
+  if (v.kind === 'command') html += '<div class="st-term"><div class="st-cmd">' + stepsClip(stepsLines(v.command || ''), STEP_CMD, 'st-cmdtext', false, stepsSizes(v.command || '')) + '</div>' +
+    (v.output ? stepsClip(stepsLines(v.output), STEP_TAIL, 'st-out', true, stepsSizes(v.output)) : '') +
     (v.output || running ? '' : '<p class="st-quiet">' + (v.background ? 'It goes on in the background.' : 'It printed nothing.') + '</p>') +
     (v.interrupted ? '<p class="st-quiet">It was interrupted.</p>' : '') + (v.exit ? '<p class="st-quiet">It ended with code ' + v.exit + '.</p>' : '') + '</div>';
   html += (v.diffs || []).map(stepsDiffHtml).join('');
   if (v.kind === 'read' && v.path) html += '<p class="st-quiet"><a href="#" class="talk-path" data-talk-path="' + homeText(v.path) + '"' + (v.from > 1 ? ' data-line="' + v.from + '"' : '') + '>Open ' + homeText(stepsShortPath(v.path)) + '</a>' + (v.lines ? ', ' + stepsCount(v.lines, 'line') + (v.from > 1 ? ' from line ' + v.from : '') : '') + '</p>';
-  if (v.kind !== 'command' && v.output && !(v.kind === 'read' && t.images)) html += '<div class="st-term">' + stepsClip(stepsLines(v.output), STEP_TAIL, 'st-out', v.kind === 'other') + '</div>';
+  if (v.kind !== 'command' && v.output && !(v.kind === 'read' && t.images)) html += '<div class="st-term">' + stepsClip(stepsLines(v.output), STEP_TAIL, 'st-out', v.kind === 'other', stepsSizes(v.output)) + '</div>';
   // a tool nobody drew a shape for: what it was asked with, as it always was
   if (v.kind === 'other' && t.detail && !v.output) html += '<pre>' + homeText(t.detail) + '</pre>';
   return html + stepsImages(t);
@@ -135,6 +142,7 @@ function talkStepHtml(it) {
   return '<details class="st" data-key="s' + id + '" data-item="' + id + '" data-v="' + homeText(t.ended || (t.ok == null ? 'run' : 'done')) + '"><summary>' + stepsHeadHtml(it) + '</summary><div class="st-body"></div></details>';
 }
 function stepsOpenHtml(it) {
+  var t = it.tool || {}; if ((t.view || {}).kind === 'read' && !t.images) return talkStepHtml(it);   // its line says it all
   return '<div class="st now" data-item="' + homeText(it.id) + '"><div class="st-head">' + stepsHeadHtml(it) + '</div><div class="st-body">' + stepsBodyHtml(it) + '</div></div>';
 }
 function talkPartHtml(it) {

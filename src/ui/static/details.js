@@ -277,6 +277,7 @@ function detFileHtml(f) {
   else if (d.kind === 'missing') body = '<p class="home-quiet">That is not there any more.</p>';
   else if (d.kind === 'not_shown') body = '<p class="home-quiet">' + homeText(d.why || 'It is not shown here.') + '</p>';
   else if (d.kind === 'image') body = '<button type="button" class="talk-img df-img" data-talk-img="' + homeText(d.image_url) + '" aria-label="Enlarge"><img src="' + homeText(d.image_url) + '" alt="' + homeText(name) + '"></button>';
+  else if (d.kind === 'pdf') body = '<p class="home-quiet">This is a PDF. It is not opened here: it is saved to your computer, and you open it there. <a class="home-act" download href="/sessions/' + encodeURIComponent(f.job) + '/file?download=1&path=' + encodeURIComponent(f.path) + '">Save the PDF</a></p>';
   else if (d.kind === 'folder') {
     var base = String(d.path || f.path).replace(/\/+$/, ''), up = base.lastIndexOf('/') > 0 ? base.slice(0, base.lastIndexOf('/')) : '';
     var mark = { folder: '▸', file: '·', other: '?', broken: '!' };
@@ -302,6 +303,13 @@ function detOpenFile(path, line) {
   // the panel is shown if it was shut, or if a phone was on the chat
   if (typeof DET !== 'undefined' && !DET.shown) { DET.userOpen = true; if (typeof detLayout === 'function') detLayout(); }
   detPaint(true); detReadFile();
+}
+// A text file that is only in the message box (not sent yet) shown in the same viewer, from the file in the browser
+function detShowText(name, text, size) {
+  DET.file = { path: String(name), line: 0, job: (typeof TALK !== 'undefined' && TALK.job) || '', error: '',
+    data: { kind: 'text', name: String(name), path: String(name), size: Number(size) || text.length, text: String(text), page: 0, pages: 1, page_bytes: text.length, first_line: 1 } };
+  if (typeof DET !== 'undefined' && !DET.shown) { DET.userOpen = true; if (typeof detLayout === 'function') detLayout(); }
+  detPaint(true);
 }
 async function detReadFile(page, paged) {
   var f = DET.file; if (!f) return;

@@ -2438,7 +2438,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     @app.get("/sessions/{job}/file", response_model=None)
     async def session_file_route(
         job: str, request: Request, path: str, page: int | None = None, raw: bool = False,
-        helper: str | None = None,
+        helper: str | None = None, download: bool = False,
     ) -> Any:
         """One file a session's conversation named, for the chat to show (orchestrator/
         chat_files.py has the rules and the shape). `raw=1` is the picture itself, only for
@@ -2452,6 +2452,19 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return found
         state, transcript = found
         cwd = Path(str(state["cwd"])) if isinstance(state.get("cwd"), str) else None
+        if download:
+            # a PDF is never opened by this page: the browser is told to save it, not to show it
+            pdf = await asyncio.to_thread(
+                chat_files.read_pdf_bytes, path, cwd=cwd, transcript=transcript)
+            if pdf is None:
+                return JSONResponse({"ok": False, "detail": "That is not a PDF this page may "
+                                     "hand over."}, status_code=404,
+                                    headers={"X-Content-Type-Options": "nosniff"})
+            return Response(pdf, media_type="application/octet-stream", headers={
+                "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+                "Content-Security-Policy": chat_files.SVG_POLICY,
+                "Cross-Origin-Resource-Policy": "same-origin",
+                "Content-Disposition": 'attachment; filename="document.pdf"'})
         if raw:
             got = await asyncio.to_thread(
                 chat_files.read_image_bytes, path, cwd=cwd, transcript=transcript)

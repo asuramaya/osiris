@@ -66,7 +66,8 @@ function harnessTick() {
   if (document.hidden || typeof TALK === 'undefined' || !talkOpenNow() || !TALK.job || TALK.sub || TALK.project || !TALK.about) return;
   var key = TALK.job + ' ' + TALK.about.state;
   if (HARN.shown !== TALK.job) { HARN.shown = TALK.job; if (HARN.by[TALK.job]) delete HARN.by[TALK.job].recap; }
-  if (key !== HARN.key || Date.now() - (HARN.tried || 0) > HARN_EVERY) { HARN.key = key; HARN.tried = Date.now(); harnessRead(TALK.job); }
+  if (key !== HARN.key || Date.now() - (HARN.tried || 0) > ((harnessOf(TALK.job).mode || {}).waiting ? 2000 : HARN_EVERY)) {   // a change that waits is watched closely
+    HARN.key = key; HARN.tried = Date.now(); harnessRead(TALK.job); }
 }
 async function harnessChange(job, id) {
   var m = harnessOf(job).mode; if (!m || HARN.busy) return;

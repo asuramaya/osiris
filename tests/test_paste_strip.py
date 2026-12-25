@@ -35,7 +35,7 @@ def test_pictures_are_taken_shown_removed_and_sent_with_the_words() -> None:
       const taken=p.pasteTake({clipboardData:{files:[f('d.png','image/png')]},preventDefault(){}},'j1'), notTaken=p.pasteTake({clipboardData:{files:[]}},'j1');
       const out=await p.pasteSend('j1','look'); const after=p.pasteCount('j1');
       return {strip,n1,none,said,taken,notTaken,out,after,sent};""")
-    assert got["n1"] == 2 and got["strip"].count("<img") == 2 and "Only png, jpeg, gif and webp" in got["strip"]   # the html file was refused in words
+    assert got["n1"] == 2 and got["strip"].count("<img") == 2 and "Web pages and SVG drawings are not sent" in got["strip"]   # the html file was refused in words
     assert got["none"] == "" and "A picture is over 8 MB." in got["said"] and 'data-paste-job="j1"' in got["strip"]
     assert got["taken"] is True and got["notTaken"] is False
     assert got["out"]["ok"] is True and got["after"] == 0
@@ -102,3 +102,52 @@ def test_while_a_picture_is_named_the_words_are_drawn_as_links_and_the_box_stays
     assert got["forward"] == 11 and got["back"] == 2                         # moving on passes the mark in one step, either way
     assert got["range"] == [2, 11]
     assert got["yes"] is True and got["no"] is False and got["opened"][1] == "image 1"
+
+
+@needs_node
+def test_a_pdf_and_a_text_file_are_documents_counted_apart_and_a_web_page_is_never_taken() -> None:
+    got = _run("""
+      const f=(name,type,size)=>({name,type,size:size||2048});
+      global.TALK={drafts:{},about:{id:'j1'},job:'j1',items:[]}; global.document={getElementById:()=>null};
+      const kinds=['a.png:image/png','r.pdf:application/pdf','n.md:','t.txt:text/plain','x.py:text/x-python','p.html:text/html','l.svg:image/svg+xml','l.xml:application/xml','b.zip:application/zip','m.exe:'].map(s=>{const [n,t]=s.split(':');return p.pasteKindOf(f(n,t));});
+      p.pasteAdd([f('a.png','image/png'),f('r.pdf','application/pdf',2048),f('n.md',''),f('b.png','image/png')],'j1');
+      const words=TALK.drafts.j1, strip=p.pasteStripHtml('j1');
+      p.pasteAdd([f('p.html','text/html')],'j1'); const refusedHtml=p.pasteStripHtml('j1');
+      p.pasteAdd([f('b.zip','application/zip')],'j1'); const refusedZip=p.pasteStripHtml('j1');
+      await p.pasteSend('j1',words);
+      return {kinds,words,strip,refusedHtml,refusedZip,sent};""")
+    assert got["kinds"] == ["image", "document", "document", "document", "document", "markup", "markup", "markup", "", ""]
+    assert got["words"] == "{image 1} {document 1} {document 2} {image 2} "      # pictures and documents are counted apart
+    assert got["strip"].count("<img") == 2 and "r.pdf" in got["strip"] and "2 KB" in got["strip"] and "a PDF, saved when opened" in got["strip"] and "n.md" in got["strip"]
+    assert "run code" in got["refusedHtml"] and "Only pictures" in got["refusedZip"]
+    body = got["sent"][0][1]
+    assert body["kinds"] == ["image", "document", "document", "image"] and body["numbers"] == [1, 1, 2, 2] and body["names"] == ["a.png", "r.pdf", "n.md", "b.png"] and body["allow_keys"] is False
+
+
+@needs_node
+def test_the_conversation_shows_documents_as_links_and_reads_old_messages_the_same_way() -> None:
+    assert _NODE is not None
+    pic = "/w/.osiris-pasted/p-" + "a" * 24 + ".png"
+    pdf = "/w/.osiris-pasted/d-" + "b" * 24 + ".pdf"
+    txt = "/w/.osiris-pasted/d-" + "c" * 24 + ".md"
+    script = (f"const c=require({json.dumps(str(_STATIC / 'conversation.js'))});const T=c.TALK;T.job='j1';global.DET={{}};global.detOpenFile=()=>1;"
+              "global.document={getElementById:()=>({})};"
+              f"const P={json.dumps(pic)},D={json.dumps(pdf)},M={json.dumps(txt)};"
+              "const tail='\\n\\nPictures the operator pasted:\\n- {image 1}: '+P+'\\n\\nDocuments the operator attached:\\n- {document 1}: '+D+'\\n- {document 2}: '+M;"
+              "const msg='look {image 1}, read {document 1} and {document 2}'+tail;"
+              "const mine=c.talkMineHtml(msg), only=c.talkMineHtml('here\\n\\nDocuments the operator attached:\\n- {document 1}: '+M);"
+              "const lie=c.talkMineHtml('x\\n\\nDocuments the operator attached:\\n- {document 1}: /etc/passwd');"
+              "const wrong=c.talkMineHtml('x\\n\\nDocuments the operator attached:\\n- {image 1}: '+M);"
+              "T.pics=c.talkPicsKnown([{kind:'operator',text:msg}]);"
+              "const agent=c.talkLinkPaths('<p>in {document 2} and {image 1} and {document 9}</p>');"
+              "process.stdout.write(JSON.stringify({mine,only,lie,wrong,known:T.pics,agent,parsed:c.talkPasted(msg)}))")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    assert got["known"] == {"1": pic, "d1": pdf, "d2": txt}
+    assert [(p["kind"], p["n"]) for p in got["parsed"]["pics"]] == [("image", "1"), ("document", "1"), ("document", "2")] and got["parsed"]["text"] == "look {image 1}, read {document 1} and {document 2}"
+    mine = got["mine"]
+    assert ">Image 1</button>" in mine and "<img" not in mine and "operator attached" not in mine
+    assert "download" in mine and "file?download=1" in mine and ">Document 1</a>" in mine and "a PDF" in mine      # a PDF is only ever saved
+    assert f'data-talk-path="{txt}"' in mine and ">Document 2</button>" in mine                                    # a text file opens in the file viewer
+    assert ">Document 1</button>" in got["only"]
+    assert "/etc/passwd" in got["lie"] and "<button" not in got["lie"] and "<button" not in got["wrong"]        # a path of another kind or place is only words
+    assert got["agent"].count("talk-picref") == 2 and "{document 9}" in got["agent"]

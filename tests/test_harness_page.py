@@ -32,6 +32,9 @@ SHOW = """async (phone) => {
   if (phone) document.querySelector('.det-more').open = true;
   see('.mode-btn').click(); await wait(200); see('.mode-menu [data-id=plan]').click(); await wait(300);
   out.next = document.querySelector('.mode-next').textContent;
+  const kept = told; told = {...told, mode: {...told.mode, waiting: undefined, now: 'plan', name: 'Plan only'}}; await wait(3500);
+  out.soon = !document.querySelector('.mode-next') && document.querySelector('.mode-now').textContent === 'Plan only';   // seen by itself within seconds
+  told = kept; await harnessRead(TALK.job);
   if (phone) document.querySelector('.det-more').open = true;
   see('.mode-btn').click(); await wait(200); see('[data-mode=back]').click(); await wait(300); out.back = !document.querySelector('.mode-next');
   told = {harness: 'X'}; await harnessRead(TALK.job); out.gone = !document.querySelector('.mode-btn') && !document.querySelector('.talk-tasks');
@@ -62,6 +65,6 @@ def test_the_mode_changes_on_a_click_now_or_when_the_turn_ends_and_tasks_and_rec
         assert "Where this stands" in got["tail"] and "We are <b>half</b> way." in got["tail"] and not got["raw"]
         assert "1 of 2 done" in got["tail"] and "now: Write it" in got["tail"]
         assert got["rows"] == 4 and "Automatic" in got["on"] and got["off"] and got["inside"] and got["none"] == 0, (width, got)
-        assert got["after"] == "Ask first" and got["closed"] and "Plan only" in got["next"] and got["back"] and got["gone"]
+        assert got["after"] == "Ask first" and got["closed"] and "Plan only" in got["next"] and got["soon"] and got["back"] and got["gone"]
         assert [(p, b.get("mode"), b.get("later")) for p, b in got["posts"]] == [
             ("/agents/mode", "manual", False), ("/agents/mode", "plan", True), ("/agents/mode/take-back", None, None)]

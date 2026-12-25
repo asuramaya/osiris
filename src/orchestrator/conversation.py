@@ -41,9 +41,87 @@ _JOB_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _MACHINE_INSIDE = ("┌─ osiris mail", "<system-reminder>", "<task-notification>")
 
 _TOOL_NAMES = {"Bash": "Command", "Read": "Read", "Edit": "Edit", "MultiEdit": "Edit",
-               "Write": "Write", "Grep": "Search", "Glob": "Search", "Agent": "Helper agent",
-               "Task": "Helper agent", "WebFetch": "Web page", "WebSearch": "Web search",
-               "ToolSearch": "Tool lookup", "Skill": "Skill", "NotebookEdit": "Edit"}
+               "Write": "Write", "Grep": "Search", "Glob": "Search", "Agent": "Asked a helper",
+               "Task": "Asked a helper", "WebFetch": "Web page", "WebSearch": "Web search",
+               "ToolSearch": "Looked up a tool", "Skill": "Skill", "NotebookEdit": "Edit",
+               # the harness's own steps in plain words, only those the call itself tells
+               "Monitor": "Watch started", "TaskStop": "Stopped a background task",
+               "TaskCreate": "Added a task", "TaskUpdate": "Updated a task",
+               "TaskList": "Listed the tasks", "TaskGet": "Read a task",
+               "TaskOutput": "Read a task's output",
+               "ScheduleWakeup": "Set a wake-up", "SendMessage": "Sent a message",
+               "ListAgents": "Listed the agents", "EnterWorktree": "Entered a worktree",
+               "ExitWorktree": "Left a worktree", "AskUserQuestion": "Asked a question",
+               "SendUserFile": "Sent a file", "ReadNotifications": "Read the notifications",
+               "CronCreate": "Set a schedule", "CronDelete": "Removed a schedule",
+               "CronList": "Listed the schedules", "Workflow": "Ran a workflow",
+               "ExitPlanMode": "Finished a plan"}
+# a connection's own name in plain words; any other connection is its own name split into words
+_CONNECTIONS = {"claude-in-chrome": "Browser", "osiris": "Osiris", "claude-artifacts": "Artifacts"}
+# what a connection's tool does, where its own name is not plain; any other tool is its own name
+# split into words ("record_decision" is "record decision")
+_CONNECTION_ACTS = {
+    "claude-in-chrome": {
+        "tabs_close_mcp": "close a tab", "tabs_create_mcp": "open a tab",
+        "tabs_context_mcp": "list the tabs", "navigate": "go to a page",
+        "javascript_tool": "run a script in the page", "read_page": "read the page",
+        "get_page_text": "read the page's text", "find": "find something on the page",
+        "read_console_messages": "read the page's console",
+        "read_network_requests": "read the page's requests", "resize_window": "resize the window",
+        "browser_batch": "do several things in the browser", "form_input": "fill in a form",
+        "file_upload": "upload a file", "upload_image": "upload a picture",
+        "list_connected_browsers": "list the browsers", "select_browser": "choose a browser",
+        "switch_browser": "switch browser", "gif_creator": "make a recording",
+        "zoom": "zoom in on part of the page", "computer": "use the page",
+    },
+}
+# the act of the browser's `computer` tool is in its call
+_COMPUTER_ACTS = {
+    "screenshot": "take a picture of the page", "left_click": "click", "right_click": "right-click",
+    "double_click": "double-click", "triple_click": "triple-click", "type": "type",
+    "key": "press a key", "scroll": "scroll", "scroll_to": "scroll to something",
+    "wait": "wait", "hover": "point at something", "zoom": "zoom in on part of the page",
+    "left_click_drag": "drag",
+}
+
+
+def _words_of(name: str) -> str:
+    """`SubagentHandback` and `record_decision` as words; a name in capitals is left as it is."""
+    return re.sub(r"[_\-\s]+", " ", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name)).strip()
+
+
+def connection_of(raw: str) -> tuple[str, str] | None:
+    """(connection, tool) of a call `mcp__<connection>__<tool>`, else None."""
+    parts = raw.split("__", 2)
+    if len(parts) == 3 and parts[0] == "mcp" and parts[1] and parts[2]:
+        return parts[1], parts[2]
+    return None
+
+
+def tool_label(raw: str, args: Any = None) -> str:
+    """A step's name in plain words: the table for the harness's own tools, "Browser: close a tab"
+    for a connection's tool. A tool nobody here knows keeps its own name, split into words."""
+    if raw in _TOOL_NAMES:
+        return _TOOL_NAMES[raw]
+    got = connection_of(raw)
+    if got is None:
+        return _words_of(raw.split("__")[-1]).capitalize() or "Tool"
+    server, tool = got
+    who = _CONNECTIONS.get(server) or _words_of(
+        re.sub(r"^claude[_-]ai[_-]", "", server)).capitalize()
+    act = _CONNECTION_ACTS.get(server, {}).get(tool)
+    if server == "claude-in-chrome" and tool == "computer" and isinstance(args, dict):
+        act = _COMPUTER_ACTS.get(str(args.get("action") or ""), act)
+    return f"{who or 'Connection'}: {act or _words_of(re.sub(r'_mcp$', '', tool)).lower()}"
+
+
+def _tool_lookup_summary(query: str) -> str:
+    """The words of a tool lookup: `select:a,b` names tools, each said as a step is."""
+    if query.lower().startswith("select:"):
+        names = [n.strip() for n in query[7:].split(",") if n.strip()]
+        return _short(", ".join(tool_label(n).lower() if connection_of(n) else n for n in names)
+                      .replace(": ", " "), 120) if names else ""
+    return query
 
 
 def find_job(job: str, root: Path | None = None) -> dict[str, Any] | None:
@@ -337,9 +415,11 @@ def _result_text(content: Any) -> str:
 def tool_summary(name: str, args: Any) -> tuple[str, str]:
     """(friendly name, one short plain line) for a call."""
     args = args if isinstance(args, dict) else {}
-    shown = _TOOL_NAMES.get(name)
-    if shown is None:
-        shown = re.sub(r"[_\s]+", " ", name.split("__")[-1]).strip().capitalize() or "Tool"
+    shown = tool_label(name, args)
+    if name == "ToolSearch" and isinstance(args.get("query"), str):
+        return shown, _short(_tool_lookup_summary(args["query"]), 120)
+    if connection_of(name) == ("claude-in-chrome", "computer"):
+        return shown, _short(args.get("text") or "", 80)     # what was typed or which key
     if name == "Bash":
         # the command's own description, else the one shared wording of what a command is for
         # (home._step_of, the same the Running rows use), else its first words
