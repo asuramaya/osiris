@@ -3465,3 +3465,15 @@ button.sd-open { cursor: pointer; }
 .talk-thumbdoc b { font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--muted); }
 .talk-thumbdoc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .talk-thumb.gone { cursor: default; color: var(--muted); }
+.rm-end { flex: none; margin-left: auto; }
+.rm-new h3, .rm-new label { display: block; margin: 0 0 10px; font-size: 14.5px; font-weight: 650; color: var(--text-strong); }
+.rm-new h3 { margin-top: 26px; }
+.rm-pick { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; align-items: baseline; margin-bottom: 10px; }
+.rm-pick > span { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.rm-pick > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.rm-chip { padding: 5px 12px; font: inherit; font-size: 14px; color: var(--text); background: transparent; border: 1px solid var(--border2); border-radius: 16px; cursor: pointer; }
+.rm-chip:hover, .rm-chip:focus-visible { border-color: var(--border-focus); }
+.rm-chip[aria-pressed="true"] { color: var(--text-strong); background: color-mix(in srgb, var(--blue) 24%, transparent); border-color: var(--blue); }
+.rm-new input { box-sizing: border-box; width: 100%; padding: 11px 14px; font: inherit; font-size: 15px; color: var(--text); background: var(--panel); border: 1px solid var(--border2); border-radius: 10px; }
+.rm-new input:focus { outline: none; border-color: var(--border-focus); }
+@media (max-width: 720px) { .rm-pick { grid-template-columns: 1fr; gap: 4px; } .rm-chip { min-height: 40px; } .rm-new input { font-size: 16px; } }

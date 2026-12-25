@@ -52,6 +52,8 @@ async def scope(pool: asyncpg.Pool | asyncpg.Connection, cids: list[int]) -> tup
 
 
 LEVELS = ("all", "project", "agent")
+# an ask older than this that nobody answered is history, not something still waited for
+WAIT_DAYS = 7
 _WAITS_K = _WAITS.replace("m.", "k.")
 
 
@@ -89,13 +91,14 @@ async def waiting_for(
     cte, args = await kcte(pool, cids)
     askers = [r["cid"] for r in await pool.fetch(
         f"{cte} SELECT DISTINCT cid FROM k WHERE cid = ANY($1::bigint[]) AND grade = 'ask' "
-        "AND NOT event", *args)]
+        f"AND NOT event AND created_at > now() - interval '{WAIT_DAYS} days'", *args)]
     if not askers:
         return {}
     cte, args = await kcte(pool, askers)
     msgs = await pool.fetch(
         f"{cte} SELECT id, cid, from_agent, to_agent, to_project, multi, grade, event, reply_to, "
-        "created_at, moot_at FROM k WHERE cid = ANY($1::bigint[]) AND NOT event ORDER BY id",
+        "created_at, moot_at FROM k WHERE cid = ANY($1::bigint[]) AND NOT event "
+        f"AND created_at > now() - interval '{WAIT_DAYS} days' ORDER BY id",
         *args)
     if not msgs:
         return {}
@@ -157,8 +160,13 @@ async def waiting_for(
 
 
 async def _titles(pool: asyncpg.Pool, rows: list[Any]) -> dict[int, str]:
-    """A title given, else the first plain sentence of the first message."""
-    cte, args = await kcte(pool, [r["id"] for r in rows])
+    """A title given, else the first plain sentence of the first message. The standing
+    conversation of two people, or of a project, is about no one thing and is called by who is
+    in it, so it has none."""
+    bare = [r["id"] for r in rows if not r["title"] and not r["standing"]]
+    if not bare:
+        return {r["id"]: r["title"] or "" for r in rows}
+    cte, args = await kcte(pool, bare)
     first = await pool.fetch(
         f"{cte} SELECT DISTINCT ON (cid) cid, headline, body FROM k "
         "WHERE cid = ANY($1::bigint[]) AND NOT event ORDER BY cid, id", *args)
@@ -173,7 +181,8 @@ async def _aggregate(pool: asyncpg.Pool, cids: list[int], q: str | None, project
     cte, args = await kcte(pool, cids)
     return list(await pool.fetch(
         f"""{cte}, t AS (
-          SELECT cid AS id, max(id) AS last, count(*) AS count,
+          SELECT cid AS id, max(id) AS last,
+                 coalesce(max(id) FILTER (WHERE NOT event), max(id)) AS said, count(*) AS count,
                  count(*) FILTER (WHERE event) AS events,
                  count(*) FILTER (WHERE {_WAITS_K} AND NOT event) AS unread,
                  array_agg(DISTINCT from_agent) AS senders,
@@ -182,19 +191,31 @@ async def _aggregate(pool: asyncpg.Pool, cids: list[int], q: str | None, project
                    AS projects,
                  bool_or($3::text IS NULL OR body ILIKE $3) AS found
           FROM k WHERE cid = ANY($1::bigint[]) GROUP BY cid)
-        SELECT t.*, c.title, c.kind, c.state, c.work, c.project AS cproject,
+        SELECT t.*, c.title, (c.pair IS NOT NULL OR c.kind IS NOT DISTINCT FROM 'project')
+                 AS standing, c.kind, c.state, c.work, c.project AS cproject,
                (SELECT array_agg(p.agent_id) FROM conversation_people p
                  WHERE p.conversation_id = t.id) AS members,
                l.body, l.created_at, l.from_agent, l.event AS last_event
-        FROM t JOIN fleet_messages l ON l.id = t.last LEFT JOIN conversations c ON c.id = t.id
+        FROM t JOIN fleet_messages l ON l.id = t.said LEFT JOIN conversations c ON c.id = t.id
         WHERE t.found
-          AND ($4::text IS NULL OR coalesce(c.project, '') = $4 OR $4 = ANY(t.projects))
+          AND ($4::text IS NULL OR coalesce(c.project, '') = $4
+               OR (c.kind IS DISTINCT FROM 'project' AND $4 = ANY(t.projects)))
           AND (cardinality($5::text[]) = 0 OR EXISTS (
                 SELECT 1 FROM unnest(t.senders || t.readers
                        || coalesce((SELECT array_agg(p2.agent_id) FROM conversation_people p2
                                      WHERE p2.conversation_id = t.id), '{{}}')) a
                 WHERE a = ANY($5) OR a LIKE ANY(SELECT x || '-%' FROM unnest($5) x)))""",
         *args, q, project, mine))
+
+
+def _people(names: Names, who: list[str]) -> list[str]:
+    """The names of the people in one. A program is in it only where nobody else is, and an agent
+    that never had a name is left out where others have one."""
+    who = list(dict.fromkeys(who))
+    folk = [w for w in who if w.startswith(("agent:", "seat:")) or w == OPERATOR_ADDR]
+    called = list(dict.fromkeys(names.of(w) for w in (folk if len(folk) > 1 else who)))
+    called = [n for n in called if not n.startswith("Everyone")]
+    return [n for n in called if n != "An unnamed agent"] or called
 
 
 async def list_conversations(
@@ -250,7 +271,7 @@ async def list_conversations(
     for r in page:
         heard = [*r["senders"], *r["readers"], *(r["members"] or [])]
         seats = [key[a] for a in heard if a]
-        people = [n for n in dict.fromkeys(names.of(w) for w in seats) if n != "Everyone"]
+        people = _people(names, seats)
         items.append({
             "id": r["id"], "title": titles[r["id"]], "kind": r["kind"] or "private",
             "project": r["cproject"] or (r["projects"] or [None])[0], "state": r["state"] or "open",
@@ -321,12 +342,13 @@ async def read_conversation(
     every = {r["from_agent"] for r in page} | {r["to_agent"] for r in page if r["to_agent"]}
     key = await keys_of(pool, every)
     wait = (await waiting_for(pool, names, [cid])).get(cid, [])
-    titles = await _titles(pool, [{"id": cid, "title": head["title"] if head else None}])
+    titles = await _titles(pool, [{
+        "id": cid, "title": head["title"] if head else None,
+        "standing": bool(head and (head["pair"] or head["kind"] == "project"))}])
     members = [r["agent_id"] for r in await pool.fetch(
         "SELECT agent_id FROM conversation_people WHERE conversation_id=$1", cid)]
     key.update(await keys_of(pool, set(members)))
-    people = [n for n in dict.fromkeys(names.of(key[a]) for a in [*every, *members] if a)
-              if n != "Everyone"]
+    people = _people(names, [key[a] for a in [*every, *members] if a])
     answered = {r["reply_to"] for r in rows if r["reply_to"]}
     more: dict[int, list[str]] = {}
     for r in await pool.fetch(

@@ -157,6 +157,19 @@ _boot_lock = asyncio.Lock()
 _BOOT_LOCK_WAIT_S = 45.0
 
 
+async def _file_old_mail(pool: Any) -> None:
+    """Mail that is in no conversation yet (from before they existed, or never filed) is put in
+    one, beside the start: the first time it takes seconds, after that it finds nothing."""
+    from src.orchestrator.conversation_filing import file_old_mail, summary
+    try:
+        got = await file_old_mail(pool)
+    except Exception:
+        _log.exception("old mail was not put into conversations; it reads as single exchanges")
+        return
+    if got["messages"]:
+        _log.info(summary(got))
+
+
 async def startup(ctx: dict[str, Any]) -> None:
     settings = get_settings()
     pool = await create_pool(
@@ -182,6 +195,7 @@ async def startup(ctx: dict[str, Any]) -> None:
     # leaves its vitals behind, and three separate readers went on reporting "NOT SENSING" forever
     # about the miner's crawl months after we deleted it. Reconcile the DB to the schedule at boot,
     # LOUDLY — an organ that vanishes silently is the exact failure this telemetry exists to catch.
+    ctx["old_mail_task"] = asyncio.create_task(_file_old_mail(pool))
     reaped = await reap_decommissioned_jobs(pool)
     if reaped:
         _log.warning("decommissioned organs reaped from telemetry: %s", ", ".join(reaped))

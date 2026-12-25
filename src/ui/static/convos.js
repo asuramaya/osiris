@@ -8,9 +8,9 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   Object.assign(globalThis, require('./home.js'), require('./side.js'));
 }
-const CONVO_PARTS = [['open', 'open'], ['you', 'for you'], ['finished', 'finished']];
+const CONVO_PARTS = [['open', 'open'], ['you', 'for you'], ['finished', 'finished'], ['auto', 'automatic']];
 // on: does the server have conversations (null: not asked yet). read: the list by level. open: the one in the middle.
-const CONVOS = { on: null, read: {}, open: null, data: null, error: '', drafts: {}, to: {}, busy: false, said: null, turn: 0, timer: 0, sig: {}, unfolded: {}, back: null };
+const CONVOS = { on: null, read: {}, open: null, data: null, error: '', drafts: {}, to: {}, busy: false, said: null, turn: 0, timer: 0, fresh: null, all: null, sig: {}, unfolded: {}, back: null };
 
 // ── The list ────────────────────────────────────────────────────────────────
 function convosKey(sc) { return sc ? sc.kind + ':' + (sc.kind === 'agent' ? sc.name : sc.id || '') : ''; }
@@ -24,10 +24,11 @@ async function convosLoad(sc) {
 }
 function convoWaitsForYou(c) { return !!c.unread_for_you || (c.waiting || []).some(function(w) { return w.person === 'You' && !w.seen; }); }
 function convosBy(sc) {
-  var got = CONVOS.read[convosKey(sc)], out = { open: [], you: [], finished: [] };
-  ((got && got.items) || []).forEach(function(c) { out[c.state === 'finished' ? 'finished' : 'open'].push(c); if (c.state !== 'finished' && convoWaitsForYou(c)) out.you.push(c); });
-  // the convo of everyone in a project stands first, then the one that spoke last
-  out.open.sort(function(a, b) { return (b.kind === 'project') - (a.kind === 'project') || String((b.last || {}).at || '').localeCompare(String((a.last || {}).at || '')); });
+  var got = CONVOS.read[convosKey(sc)], out = { open: [], you: [], finished: [], auto: [] };
+  ((got && got.items) || []).forEach(function(c) { if (c.count && c.events === c.count) { out.auto.push(c); return; } out[c.state === 'finished' ? 'finished' : 'open'].push(c); if (c.state !== 'finished' && convoWaitsForYou(c)) out.you.push(c); });
+  // on a project's page the convo of everyone in it stands first; everywhere, the one that spoke last
+  var own = function(c) { return sc && sc.kind === 'project' && c.kind === 'project' && c.project === sc.id; };
+  out.open.sort(function(a, b) { return own(b) - own(a) || String((b.last || {}).at || '').localeCompare(String((a.last || {}).at || '')); });
   return out;
 }
 function convosCount(sc) { return convosBy(sc).you.length; }
@@ -95,8 +96,9 @@ function convoFlowHtml(c, now) {
 }
 function convoHeadHtml(c) {
   var waits = convoWaits(c), others = convoNames(c.people, 6), t = convoTitle(c);
+  var end = c.kind === 'project' ? '' : c.state === 'finished' ? '<button type="button" class="sd-act rm-end" data-convo-do="reopen">Open again</button>' : '<button type="button" class="sd-act rm-end" data-convo-do="finish" title="Nobody is waited for any more. It can be opened again.">Finish</button>';
   return '<button type="button" class="hd-icon" data-convo-do="close" aria-label="Close this conversation" title="Close (Esc)">‹</button><div class="rm-h"><h2 id="rm-title">' + homeText(t) + '</h2><p>' + homeText([c.project && c.kind !== 'project' ? c.project : '', others === t ? '' : others, c.kind === 'private' && c.people && c.people.indexOf('You') < 0 ? 'private' : ''].filter(Boolean).join(' · ')) +
-    (waits ? ' · <span' + (/\byou\b/.test(waits) ? ' class="sd-amber"' : '') + '>' + homeText(waits.replace(/^W/, 'w')) + '</span>' : '') + (c.state === 'finished' ? ' · finished' : '') + '</p></div>';
+    (waits ? ' · <span' + (/\byou\b/.test(waits) ? ' class="sd-amber"' : '') + '>' + homeText(waits.replace(/^W/, 'w')) + '</span>' : '') + (c.state === 'finished' ? ' · finished' : '') + '</p></div>' + end;
 }
 // Who will be called by what is written: said before it is sent, so nobody is woken by surprise.
 function convoCallHtml(text, c) {
@@ -108,6 +110,28 @@ function convoNamesHtml(text, caret, c) {
   var m = /(?:^|[\s(])@([\w-]*)$/.exec(String(text).slice(0, caret)); if (!m) return '';
   var hits = (c.people || []).filter(function(n) { return n !== 'You' && n.toLowerCase().indexOf(m[1].toLowerCase()) === 0 && n.toLowerCase() !== m[1].toLowerCase(); }).slice(0, 8);
   return hits.map(function(n) { return '<button type="button" class="sd-act" data-convo-name="' + homeText(n) + '">@' + homeText(n) + '</button>'; }).join('');
+}
+
+// ── A new one ───────────────────────────────────────────────────────────────
+// With whom (the project of the level you are on first, and everyone in it as one choice), what it is about, and the words.
+function convoFresh(sc) { return { with: sc && sc.kind === 'agent' && sc.name ? [sc.name] : [], everyone: '', about: '', home: sc ? sc.kind === 'project' ? sc.id : sc.project || '' : '' }; }
+function convoFreshAs(f, all) {   // as a conversation, so the line that says who is called reads the same
+  return { kind: f.everyone ? 'project' : 'private', people: f.everyone ? (all || []).filter(function(p) { return p.project === f.everyone; }).map(function(p) { return p.name; }) : f.with };
+}
+function convoFreshHtml(f, all, wrong, live) {   // live: the projects where agents run now; the others are one press away
+  var by = {}; (all || []).forEach(function(p) { if (p.project) (by[p.project] = by[p.project] || []).push(p.name); });
+  var chip = function(kind, val, label, on) { return '<button type="button" class="rm-chip" data-convo-pick="' + kind + '" data-who="' + homeText(val) + '" aria-pressed="' + on + '">' + homeText(label) + '</button>'; };
+  var near = function(p) { return p === f.home || (live || []).indexOf(p) >= 0 || p === f.everyone || by[p].some(function(n) { return f.with.indexOf(n) >= 0; }); };
+  var order = Object.keys(by).sort(function(a, b) { return (b === f.home) - (a === f.home) || near(b) - near(a) || a.localeCompare(b); }), far = order.filter(function(p) { return !near(p); }).length;
+  if (!f.wide && far < order.length) order = order.filter(near); else far = 0;
+  return '<div class="rm-new">' + (f.everyone ? '' : '<label for="rm-about">What it is about</label><input id="rm-about" type="text" maxlength="110" autocomplete="off" placeholder="One short sentence">') + '<h3>With</h3>' + (order.length ? order.map(function(p) {
+    return '<div class="rm-pick" role="group" aria-label="' + homeText(p) + '"><span>' + homeText(p) + '</span><div>' + (by[p].length > 1 ? chip('all', p, 'Everyone', f.everyone === p) : '') + by[p].map(function(n) { return chip('one', n, n, f.with.indexOf(n) >= 0); }).join('') + '</div></div>';
+  }).join('') : '<p class="home-quiet">' + homeText(wrong || 'Reading who there is…') + '</p>') +
+    (f.everyone ? '<p class="home-quiet">This goes into the one conversation of everyone in ' + homeText(f.everyone) + '.</p>' : '') + (far ? '<button type="button" class="sd-act" data-convo-pick="wide" data-who="">' + far + (far === 1 ? ' more project' : ' more projects') + '</button>' : '') + '</div>';
+}
+function convoFreshCall(f, text, all) {
+  if (f.everyone) return text.trim() ? convoCallHtml(text, convoFreshAs(f, all)) : '';
+  return f.with.length ? homeText(convoNames(f.with) + (f.with.length === 1 ? ' is' : ' are') + ' called.') : '';
 }
 
 // ── On the page ─────────────────────────────────────────────────────────────
@@ -123,6 +147,17 @@ function convoFrame() {
 function convoPaint(end) {
   if (!CONVOS.open || !convoFrame()) return;
   var c = CONVOS.data, now = typeof netNow === 'function' ? netNow() : Date.now(), flow = convoEl('.rm-flow'), box = convoEl('#rm-write');
+  if (CONVOS.open === 'new') {
+    var f = CONVOS.fresh; convoEl('.rm-box').hidden = false;
+    convoPut('.rm-head', '<button type="button" class="hd-icon" data-convo-do="close" aria-label="Close" title="Close (Esc)">‹</button><div class="rm-h"><h2 id="rm-title">New conversation</h2></div>');
+    var about = document.getElementById('rm-about'), had = about && about === document.activeElement, on = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.convoPick ? [document.activeElement.dataset.convoPick, document.activeElement.dataset.who] : null;
+    if (convoPut('.rm-flow', convoFreshHtml(f, CONVOS.all, CONVOS.error, (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.sessions || []).map(function(s) { return s.project; })))) {
+      about = document.getElementById('rm-about'); if (about) { about.value = f.about; if (had) about.focus(); }
+      if (on) { var again = convoEl('[data-convo-pick="' + on[0] + '"][data-who="' + CSS.escape(on[1]) + '"]'); if (again) again.focus({ preventScroll: true }); }
+    }
+    if (document.activeElement !== box && box.value !== (CONVOS.drafts.new || '')) box.value = CONVOS.drafts.new || '';
+    box.readOnly = CONVOS.busy; convoType(); return;
+  }
   if (!c) { convoPut('.rm-head', '<button type="button" class="hd-icon" data-convo-do="close" aria-label="Close this conversation">‹</button><div class="rm-h"><h2 id="rm-title">' + (CONVOS.error ? 'This conversation could not be read' : 'Opening…') + '</h2></div>'); convoPut('.rm-flow', CONVOS.error ? '<p class="home-quiet" role="alert">' + homeText(CONVOS.error) + ' <button type="button" class="sd-act" data-convo-do="again">Try again</button></p>' : ''); convoEl('.rm-box').hidden = true; return; }
   convoEl('.rm-box').hidden = false;
   var low = flow.scrollHeight - flow.scrollTop - flow.clientHeight < 60, picked = String(getSelection() || '') && flow.contains(getSelection().anchorNode);
@@ -132,13 +167,13 @@ function convoPaint(end) {
   box.readOnly = CONVOS.busy; convoType();
 }
 function convoType() {
-  var box = convoEl('#rm-write'), c = CONVOS.data; if (!box || !c) return;
+  var fresh = CONVOS.open === 'new' ? CONVOS.fresh : null, box = convoEl('#rm-write'), c = fresh ? convoFreshAs(fresh, CONVOS.all) : CONVOS.data; if (!box || !c) return;
   if (typeof sideGrow === 'function') sideGrow(box);
   convoPut('.rm-names', document.activeElement === box ? convoNamesHtml(box.value, box.selectionStart, c) : '');
-  convoPut('.rm-call', CONVOS.said ? '<span class="' + (CONVOS.said.ok ? '' : 'rm-bad') + '">' + homeText(CONVOS.said.text) + '</span>' : CONVOS.busy ? 'Sending…' : box.value.trim() ? convoCallHtml(box.value, c) : '');
+  convoPut('.rm-call', CONVOS.said ? '<span class="' + (CONVOS.said.ok ? '' : 'rm-bad') + '">' + homeText(CONVOS.said.text) + '</span>' : CONVOS.busy ? 'Sending…' : fresh ? convoFreshCall(fresh, box.value, CONVOS.all) : box.value.trim() ? convoCallHtml(box.value, c) : '');
 }
 async function convoRead(end) {
-  var id = CONVOS.open, turn = ++CONVOS.turn; if (!id) return;
+  var id = CONVOS.open, turn = ++CONVOS.turn; if (!id || id === 'new') return;
   try {
     var got = await netJson('/conversations/' + encodeURIComponent(id)); if (turn !== CONVOS.turn || CONVOS.open !== id) return;
     // earlier messages that were asked for stay when the newest are read again
@@ -150,6 +185,7 @@ async function convoRead(end) {
 function convoOpen(id) {
   id = String(id); CONVOS.back = document.activeElement && document.activeElement.closest('[data-convo]') ? id : null;
   CONVOS.open = id; CONVOS.data = null; CONVOS.error = ''; CONVOS.said = null; CONVOS.busy = false; CONVOS.unfolded = {};
+  if (id === 'new') { CONVOS.fresh = convoFresh(DET.scope); if (convoFrame()) convoEl('.rm-flow').scrollTop = 0; convosAll(); }
   if (typeof matchMedia === 'function' && matchMedia('(max-width: 720px)').matches) { DET.userOpen = false; if (typeof detLayout === 'function') detLayout(); }   // a phone shows one thing at a time
   convoPaint(); var el = document.getElementById('convo'); if (el) el.focus({ preventScroll: true });
   if (typeof detPaint === 'function') detPaint(true); if (typeof talkAddressPush === 'function') talkAddressPush();
@@ -171,7 +207,28 @@ async function convoOlder() {
     var flow = convoEl('.rm-flow'), from = flow.scrollHeight - flow.scrollTop; CONVOS.data.items = got.items.concat(CONVOS.data.items); CONVOS.data.older = got.older; convoPaint(); flow.scrollTop = flow.scrollHeight - from;
   } catch (e) { CONVOS.said = { ok: false, text: (e && e.message) || 'The earlier messages could not be read.' }; convoType(); }
 }
+async function convosAll() {   // who there is to write to
+  try { CONVOS.all = (await netJson('/messages/people')).people; CONVOS.error = ''; } catch (e) { CONVOS.error = 'Who there is could not be read. ' + ((e && e.message) || ''); }
+  if (CONVOS.open === 'new') convoPaint();
+}
+async function convoStart() {
+  var f = CONVOS.fresh, box = convoEl('#rm-write'), text = box.value.trim(), miss = !f.everyone && !f.with.length ? 'Pick who it is with.' : !f.everyone && !f.about.trim() ? 'Say what it is about.' : !text ? 'Write something first.' : '';
+  if (CONVOS.busy) return; if (miss) { CONVOS.said = { ok: false, text: miss }; convoType(); if (/about/.test(miss)) document.getElementById('rm-about').focus(); return; }
+  CONVOS.busy = true; CONVOS.said = null; convoPaint();
+  var out = await homePost('/conversations', { title: f.everyone ? '' : f.about.trim(), people: f.everyone ? convoNamed(text, convoFreshAs(f, CONVOS.all).people) : f.with, text: text, project: f.everyone || f.home || null, everyone: !!f.everyone });
+  CONVOS.busy = false;
+  if (out.ok) { delete CONVOS.drafts.new; convosAgain(); if (CONVOS.open === 'new') convoOpen(out.id); return; }
+  if (CONVOS.open === 'new') { CONVOS.said = { ok: false, text: 'Not sent. ' + (out.detail || 'The console did not say why.') }; convoPaint(); }   // the words stay
+}
+async function convosAgain() { if (!DET.scope) return; try { await convosLoad(DET.scope); } catch (e) { /* the next quiet read shows it */ } if (typeof detPaint === 'function') detPaint(); }
+async function convoState(state) {
+  var id = CONVOS.open; if (!CONVOS.data || CONVOS.busy) return; CONVOS.busy = true;
+  var out = await homePost('/conversations/' + encodeURIComponent(id) + '/state', { state: state }); CONVOS.busy = false;
+  if (CONVOS.open === id) { CONVOS.said = out.ok ? null : { ok: false, text: 'That did not work. ' + (out.detail || '') }; await convoRead(); }
+  if (out.ok) convosAgain();
+}
 async function convoSend() {
+  if (CONVOS.open === 'new') return convoStart();
   var id = CONVOS.open, box = convoEl('#rm-write'), c = CONVOS.data, text = box ? box.value.trim() : ''; if (!c || CONVOS.busy) return;
   if (!text) { CONVOS.said = { ok: false, text: 'Write something first.' }; convoType(); return; }
   CONVOS.busy = true; CONVOS.said = null; convoPaint();
@@ -183,18 +240,24 @@ async function convoSend() {
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('click', function(e) {
-    var t = e.target.closest && e.target.closest('[data-convo], [data-convo-do], [data-convo-name]'); if (!t) return; var d = t.dataset;
-    if (d.convo) convoOpen(d.convo); else if (d.convoDo === 'close') convoClose(); else if (d.convoDo === 'older') convoOlder(); else if (d.convoDo === 'again') convoRead(true);
+    var t = e.target.closest && e.target.closest('[data-convo], [data-convo-do], [data-convo-name], [data-convo-pick]'); if (!t) return; var d = t.dataset;
+    if (d.convo) convoOpen(d.convo); else if (d.convoDo === 'close') convoClose(); else if (d.convoDo === 'older') convoOlder(); else if (d.convoDo === 'again') convoRead(true); else if (d.convoDo === 'finish' || d.convoDo === 'reopen') convoState(d.convoDo === 'finish' ? 'finished' : 'open');
+    else if (d.convoPick) {
+      var f = CONVOS.fresh, w = d.who; CONVOS.said = null;
+      if (d.convoPick === 'wide') f.wide = true; else if (d.convoPick === 'all') { f.everyone = f.everyone === w ? '' : w; f.with = []; } else { f.everyone = ''; f.with = f.with.indexOf(w) >= 0 ? f.with.filter(function(n) { return n !== w; }) : f.with.concat(w); }
+      convoPaint();
+    }
     else if (d.convoName) { var box = convoEl('#rm-write'), at = box.selectionStart, start = box.value.slice(0, at).replace(/@[\w-]*$/, '@' + d.convoName + ' '); box.value = start + box.value.slice(at); CONVOS.drafts[CONVOS.open] = box.value; box.focus(); box.setSelectionRange(start.length, start.length); convoType(); }
   });
   document.addEventListener('submit', function(e) { if (e.target.matches('[data-convo-form]')) { e.preventDefault(); convoSend(); } });
-  document.addEventListener('input', function(e) { if (e.target.id === 'rm-write') { CONVOS.drafts[CONVOS.open] = e.target.value; CONVOS.said = null; convoType(); } });
+  document.addEventListener('input', function(e) { if (e.target.id === 'rm-about') { CONVOS.fresh.about = e.target.value; CONVOS.said = null; convoType(); } if (e.target.id === 'rm-write') { CONVOS.drafts[CONVOS.open] = e.target.value; CONVOS.said = null; convoType(); } });
   document.addEventListener('toggle', function(e) { var k = e.target.dataset && e.target.dataset.convoMore; if (k) CONVOS.unfolded[k] = e.target.open; }, true);
   document.addEventListener('keydown', function(e) {
     if (!CONVOS.open || !e.target.closest || !e.target.closest('#convo')) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); convoClose(); return; }
     var phone = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;   // there Enter is a new line, the round button sends
+    if (e.target.id === 'rm-about' && e.key === 'Enter') { e.preventDefault(); convoEl('#rm-write').focus(); return; }
     if (e.target.id === 'rm-write' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !phone) { e.preventDefault(); convoSend(); }
   }, true);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { CONVOS, CONVO_PARTS, convosPath, convosBy, convoTitle, convoWaits, convoEntryHtml, convoRuns, convoSay, convoNotice, convoWords, convoNamed, convoMsgHtml, convoFlowHtml, convoHeadHtml, convoCallHtml, convoNamesHtml, convosLoad };
+if (typeof module !== 'undefined' && module.exports) module.exports = { CONVOS, CONVO_PARTS, convosPath, convosBy, convoTitle, convoWaits, convoEntryHtml, convoRuns, convoSay, convoNotice, convoWords, convoNamed, convoMsgHtml, convoFlowHtml, convoHeadHtml, convoCallHtml, convoNamesHtml, convosLoad, convoFresh, convoFreshHtml, convoFreshCall };

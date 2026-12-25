@@ -329,3 +329,87 @@ async def test_the_console_routes_list_read_start_write_and_end(actions: Actions
                                  base_url="http://127.0.0.1:8011") as c:
         assert (await c.get("/conversations")).status_code == 403
         assert (await c.post("/conversations/1/done", json={})).status_code == 403
+
+
+async def test_the_operator_writes_to_everyone_in_a_project(actions: Actions) -> None:
+    p = actions.pool
+    await _seed(p, "wide")
+    await _name(p, "agent:wide-a", "Ada")
+    ok, _, cid = await cw.start(p, "", [], "read this when you can", "wide", everyone=True)
+    assert ok and cid is not None
+    ok, _, again = await cw.start(p, "", ["Ada"], "and you, please answer", "wide", everyone=True)
+    assert ok and again == cid                                # one conversation, not a second
+    row = await p.fetchrow("SELECT kind, project FROM conversations WHERE id=$1", cid)
+    assert (row["kind"], row["project"]) == ("project", "wide")
+    waits = (await cr.waiting_for(p, Names(), [cid]))[cid]
+    assert len(waits) == 1 and waits[0]["asks"] == 1          # the first calls nobody, the second only the one named
+    ok, why, none = await cw.start(p, "", [], "hello", "no-such-project", everyone=True)
+    assert not ok and none is None and "no such project" in why.lower()
+
+
+async def test_old_mail_is_filed_by_who_wrote_to_whom_and_nothing_in_it_changes(
+    actions: Actions,
+) -> None:
+    from src.orchestrator.conversation_filing import file_old_mail
+    p = actions.pool
+    await _name(p, "agent:aaa", "Ada")
+    await _name(p, "agent:bbb", "Bo")
+
+    async def old(frm: str, to: str | None, project: str | None, body: str, grade: str = "fyi",
+                  days: int = 0, thread: int | None = None) -> int:
+        return int(await p.fetchval(
+            "INSERT INTO fleet_messages (from_agent, to_agent, to_project, body, grade, thread_id, "
+            "created_at) VALUES ($1,$2,$3,$4,$5,$6, now() - make_interval(days => $7)) RETURNING id",
+            frm, to, project, body, grade, thread, days))
+
+    first = await old("agent:aaa", "agent:bbb", None, "an old question", "ask", 30)
+    await old("agent:bbb-ii", "agent:aaa-iii", None, "a later generation writes", "ask", 1)
+    stop = await old("agent:bbb", "agent:aaa", None, "stopping; assignment x: in progress")
+    wide = await old("agent:aaa", None, "osiris", "to everyone")
+    cron = await old("cron:hygiene", None, "osiris", "a report")
+    mine = await old("agent:aaa", None, "operator", "for you", "ask")
+    before = await p.fetch("SELECT id, from_agent, to_agent, to_project, body, grade, thread_id, "
+                           "read_at, created_at FROM fleet_messages ORDER BY id")
+    got = await file_old_mail(p, batch=2)
+    assert (got["messages"], got["people"], got["projects"], got["notices"]) == (6, 2, 1, 2)
+    assert [tuple(r) for r in before] == [tuple(r) for r in await p.fetch(
+        "SELECT id, from_agent, to_agent, to_project, body, grade, thread_id, read_at, created_at "
+        "FROM fleet_messages ORDER BY id")]
+    where = {r["id"]: (r["conversation_id"], r["event"]) for r in await p.fetch(
+        "SELECT id, conversation_id, event FROM fleet_messages")}
+    assert where[first][0] == where[stop][0] != where[wide][0] == where[cron][0]
+    assert where[mine][0] not in (where[first][0], where[wide][0])
+    assert [where[i][1] for i in (first, stop, wide, cron, mine)] == [False, True, False, True, False]
+    assert (await file_old_mail(p))["messages"] == 0            # once
+    # the ask of yesterday waits; the one of a month ago is history
+    waits = await cr.waiting_for(p, await Names().load(p), [where[first][0]])
+    assert [w["person"] for w in waits[where[first][0]]] == ["Ada"]
+    new = await send_message(p, from_agent="agent:aaa", from_project="osiris", to_agent="agent:bbb",
+                             body="new mail goes on in the same one")
+    assert new["conversation"] == where[first][0]
+
+    page = {c["id"]: c for c in (await cr.list_conversations(p, Names()))["items"]}
+    pair = page[where[first][0]]
+    assert pair["title"] == "" and sorted(pair["people"]) == ["Ada", "Bo"]
+    assert pair["last"]["text"].startswith("new mail") and pair["events"] == 1
+    assert pair["waiting"] == []                                # that answered the one ask still open
+
+
+async def test_a_notice_is_not_what_was_said_last(actions: Actions) -> None:
+    p = actions.pool
+    a = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb", body="the word")
+    await send_message(p, from_agent="agent:bbb", from_project="x", to_agent="agent:aaa",
+                       body="stopping; nothing left", event=True)
+    page = {c["id"]: c for c in (await cr.list_conversations(p, Names()))["items"]}
+    assert page[a["conversation"]]["last"]["text"] == "the word"
+    assert page[a["conversation"]]["last"]["event"] is False
+
+
+async def test_a_project_shows_its_own_conversation_not_those_of_others(actions: Actions) -> None:
+    p = actions.pool
+    await _seed(p, "one")
+    await _seed(p, "two")
+    mine = await send_message(p, from_agent="agent:aaa", from_project="one", to_project="one", body="ours")
+    other = await send_message(p, from_agent="agent:aaa", from_project="one", to_project="two", body="theirs")
+    got = [c["id"] for c in (await cr.list_conversations(p, Names(), level="project", project="one"))["items"]]
+    assert mine["conversation"] in got and other["conversation"] not in got

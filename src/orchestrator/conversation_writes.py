@@ -71,8 +71,22 @@ async def write_into(
 
 async def start(
     pool: asyncpg.Pool, title: str, people: list[str], text: str, project: str | None,
+    everyone: bool = False,
 ) -> tuple[bool, str, int | None]:
-    """The operator starts a private conversation (or one in a project) with some people."""
+    """The operator starts a private conversation with some people. With `everyone` the words go
+    into the project's one standing conversation instead, and `people` are the ones called."""
+    if everyone:
+        if not project or not await pool.fetchval(
+                "SELECT 1 FROM agent_mounts WHERE project=$1 LIMIT 1", project):
+            return False, "There is no such project.", None
+        from src.orchestrator import conversations as conv
+        from src.orchestrator.home_actions import _bad
+
+        if (wrong := _bad(text)) is not None:
+            return False, wrong, None
+        cid = await conv.standing(pool, project, OPERATOR_ADDR)
+        ok, detail = await write_into(pool, cid, text, people)
+        return ok, detail, cid if ok else None
     from src.orchestrator.headline import checked
 
     try:

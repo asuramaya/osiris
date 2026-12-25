@@ -79,3 +79,39 @@ def test_a_server_without_conversations_leaves_the_letters_as_they_were() -> Non
       return {off,threw,on:r.CONVOS.on};""")
     assert got["off"] == [False, 1]                       # asked once, not at every quiet read
     assert got["threw"] is True and got["on"] is None      # a server that is only down is asked again
+
+
+@needs_node
+def test_a_new_conversation_says_who_is_called_before_it_is_sent() -> None:
+    got = _run("""const all=[{name:'Ada',project:'osiris'},{name:'Bo',project:'osiris'},{name:'Cy',project:'other'}];
+      const f=r.convoFresh({kind:'agent',name:'Bo',project:'osiris'}), e=Object.assign(r.convoFresh({kind:'project',id:'other'}),{everyone:'osiris'});
+      return {with:f.with, live:r.convoFreshHtml(f,all,'',['other']), wide:r.convoFreshHtml(Object.assign({},f,{wide:true}),all,''), html:r.convoFreshHtml(f,all,''), one:r.convoFreshCall(f,'',all), none:r.convoFreshCall({with:[],everyone:''},'hello',all),
+        ev:r.convoFreshHtml(e,all,''), quiet:r.convoFreshCall(e,'hello',all), named:r.convoFreshCall(e,'@Ada hello',all), stranger:r.convoFreshCall(e,'@Cy hello',all)};""")
+    assert got["with"] == ["Bo"] and 'data-who="Bo" aria-pressed="true"' in got["html"] and 'id="rm-about"' in got["html"]
+    assert got["one"] == "Bo is called." and got["none"] == ""
+    assert 'id="rm-about"' not in got["ev"] and got["ev"].index(">other<") < got["ev"].index(">osiris<")   # your project first; everyone needs no title
+    assert ">Cy<" not in got["html"] and "1 more project<" in got["html"] and ">Cy<" in got["live"] and ">Cy<" in got["wide"]   # far projects are one press away
+    assert got["ev"].count(">Everyone<") == 1   # a project of one has no everyone
+    assert "nobody is called" in got["quiet"] and got["named"].startswith("Ada is called") and "nobody is called" in got["stranger"]
+
+
+@needs_node
+def test_a_private_conversation_can_be_finished_and_opened_again_the_project_one_not() -> None:
+    got = _run("return {a:r.convoHeadHtml(C({})), b:r.convoHeadHtml(C({state:'finished'})), c:r.convoHeadHtml(C({kind:'project'}))};")
+    assert 'data-convo-do="finish"' in got["a"] and 'data-convo-do="reopen"' in got["b"]
+    assert "finish" not in got["c"] and "reopen" not in got["c"]
+
+
+@needs_node
+def test_what_only_programs_wrote_stands_apart() -> None:
+    got = _run("""r.CONVOS.read['global:']={items:[C({id:'a',count:3,events:3}),C({id:'b',count:3,events:2}),C({id:'c',count:2,events:0,unread_for_you:1})]};
+      const by=r.convosBy({kind:'global'}); return {open:by.open.map(c=>c.id).sort(),auto:by.auto.map(c=>c.id),you:by.you.map(c=>c.id)};""")
+    assert got == {"open": ["b", "c"], "auto": ["a"], "you": ["c"]}
+
+
+@needs_node
+def test_the_project_you_look_at_has_its_own_conversation_first_elsewhere_the_newest_is() -> None:
+    got = _run("""const L=(t)=>({from:'Ada',text:'x',at:t}), items=[C({id:'old',kind:'project',project:'osiris',last:L('2026-10-01T00:00:00Z')}),C({id:'new',last:L('2026-12-25T00:00:00Z')})];
+      r.CONVOS.read['global:']={items}; r.CONVOS.read['project:osiris']={items};
+      return [r.convosBy({kind:'global'}).open.map(c=>c.id), r.convosBy({kind:'project',id:'osiris'}).open.map(c=>c.id)];""")
+    assert got == [["new", "old"], ["old", "new"]]

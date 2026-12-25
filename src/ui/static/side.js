@@ -264,7 +264,7 @@ function sideHtml(st, ctx, now) {
 function sideFootHtml(st, d, shown) {
   if (d.open) return d.foot;
   var last = d.from + shown, what = d.tab === 'mail' && sideConvos() ? '' : d.tab === 'mail' && !SIDE.person ? (d.total === 1 ? ' person' : ' people') : d.tab === 'history' && st.scope && st.scope.kind === 'agent' ? ' generations' : '';
-  var write = d.tab === 'mail' ? '<button type="button" class="sd-act" data-side-write>New message</button>' : '';
+  var write = d.tab === 'mail' ? '<button type="button" class="sd-act" data-side-write>' + (sideConvos() ? 'New conversation' : 'New message') + '</button>' : '';
   return (st.said ? sideSaidHtml(st) : '') + (d.total ? '<span>' + (shown < d.total ? (d.from + 1) + ' to ' + last + ' of ' + d.total + what : what ? d.total + what : '') + '</span>' : '') + '<span class="sd-gap"></span>' + write + (shown < d.total ? d.arrows(d.from > 0, last < d.total) : '');
 }
 
@@ -355,6 +355,7 @@ function sideClick(e) {
     SIDE.person = d.sidePerson || null; detPaint(true);
   }
   else if (d.sideDone) { DET.sel = d.sideDone; detAct('close', { quick: true }); }
+  else if (t.hasAttribute('data-side-write') && sideConvos()) convoOpen('new');
   else if (t.hasAttribute('data-side-write') && typeof OsirisMail !== 'undefined') { OsirisMail.state.writing = true; detPaint(true); OsirisMail.write(); }
 }
 if (typeof document !== 'undefined') {

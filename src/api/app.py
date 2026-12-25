@@ -2966,7 +2966,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request)) is not None:
             return denied
-        ok, detail, cid = await cw.start(p, body.title, body.people, body.text, body.project)
+        ok, detail, cid = await cw.start(
+            p, body.title, body.people, body.text, body.project, everyone=body.everyone)
         if not ok:
             return JSONResponse({"ok": False, "detail": detail}, status_code=400)
         return {"ok": True, "id": cid}
@@ -3746,6 +3747,7 @@ class ConversationStartBody(BaseModel):
     people: list[str]
     text: str
     project: str | None = None
+    everyone: bool = False
 
 
 class ConversationStateBody(BaseModel):
