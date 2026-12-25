@@ -4,7 +4,8 @@ A record read in with `import-records` is data: it earns no authority here (its 
 not a handoff, its promise is not open, see open_format). But a person who moves to another
 computer and sees nothing will think the move failed. So orient shows, only when there is
 something, one part of its own: the newest handoff the file carries, who the file says wrote it
-and when, and how many open promises came with it. It says where it comes from and nothing
+and when, and how many open promises came with it (without those opened here in the same
+words). It says where it comes from and nothing
 about what to do. It is never among the person's words. It goes away once a session takes the
 handoff on, or leaves a handoff of its own here after the file was read in.
 
@@ -70,6 +71,16 @@ async def _rulings(pool: asyncpg.Pool, project: uuid.UUID) -> list[asyncpg.Recor
     return [r for r in rows if not r["ours"] and _same(r["text"] or "") not in ours | {""}]
 
 
+async def _promised_here(pool: asyncpg.Pool, project: uuid.UUID) -> set[str]:
+    """The words of every promise opened in this project itself, kept or not."""
+    return {_same(r["text"]) for r in await pool.fetch(
+        "SELECT DISTINCT a.value #>> '{}' AS text FROM objects o "
+        "JOIN current_assertions a ON a.object_id=o.id AND a.name='summary' "
+        f"WHERE o.type='Thread' AND {_IN_PROJECT} AND a.value #>> '{{}}' <> '' "
+        "AND NOT EXISTS (SELECT 1 FROM current_assertions i WHERE i.object_id=o.id "
+        "  AND i.name='imported_from')", project)}
+
+
 async def came_from_a_file(pool: asyncpg.Pool, project: uuid.UUID) -> dict[str, Any] | None:
     """The part for orient, or None when nothing came along (or it was taken on)."""
     rows = await pool.fetch(
@@ -111,6 +122,10 @@ async def came_from_a_file(pool: asyncpg.Pool, project: uuid.UUID) -> dict[str, 
     promises = [r for r in rows if r["type"] == "Thread" and r["claimed_status"] == "open"
                 and not r["taken_on"] and r["is_handoff"] != "true"
                 and r["status_here"] in (None, "imported")]
+    if promises:        # one that was opened here in the same words is this project's own now
+        here = await _promised_here(pool, project)
+        promises = [r for r in promises
+                    if _same(words.get((r["id"], "summary"), ("", "", None))[0] or "") not in here]
     out: dict[str, Any] = {"from": FROM, "says": SAYS}
     if open_handoffs:
         top = open_handoffs[0]

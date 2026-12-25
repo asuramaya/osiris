@@ -881,6 +881,37 @@ async def test_the_same_words_said_here_are_a_record_of_their_own(
     assert (await of.import_records(second.pool, out)).changed() == 0
 
 
+@pytest.mark.parametrize("words", ["Pay the printer", "pay the  printer."])
+async def test_a_promise_in_the_words_of_a_file_is_a_record_of_its_own(
+        actions: Actions, second: Actions, tmp_path: Path, words: str) -> None:
+    from src.orchestrator.capture import closed_before, open_thread, resolve_thread
+    from src.orchestrator.from_file import came_from_a_file
+    from src.orchestrator.recall import recall
+
+    theirs = await open_thread(actions, "Pay the printer", repo="demo", kind="obligation",
+                               owner="agent:one", source="agent:one")
+    out = tmp_path / "x.jsonl"
+    await of.export_records(actions.pool, out)
+    await of.import_records(second.pool, out)
+    proj = await second.pool.fetchval("SELECT id FROM objects WHERE type='SoftwareProject'")
+
+    async def shown() -> bool:
+        return "open_promises" in (await came_from_a_file(second.pool, proj) or {})
+
+    assert await shown()
+    before = await recall(second.pool, str(theirs))
+    ours = await open_thread(second, words, repo="demo", source="agent:here")
+    assert ours != theirs and await recall(second.pool, str(theirs)) == before
+    rec = await recall(second.pool, str(ours))
+    assert "from_file" not in rec and rec["status"] == "open" and "agent:one" not in str(rec)
+    assert await open_thread(second, words, repo="demo", source="agent:here") == ours   # a retry
+    assert not await shown()                                    # one promise, not two
+    await resolve_thread(second, str(ours), because="paid", source="agent:here")
+    assert not await shown()                                    # and kept is kept
+    assert (await closed_before(second.pool, words, repo="demo") or {})["because"] == "paid"
+    assert (await of.import_records(second.pool, out)).changed() == 0
+
+
 def test_both_texts_ask_for_the_day_of_a_limit() -> None:
     from src.mcp_profile import BEFORE_THE_FULL_TEXT, CORE
 

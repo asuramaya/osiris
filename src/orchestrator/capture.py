@@ -165,14 +165,25 @@ def _thread_canon(summary: str, repo: str | None) -> str:
     return _canon("thread", f"{repo.removeprefix('repo:').strip()}\x00{summary}")
 
 
+async def _from_a_file(pool: asyncpg.Pool, type_: str, key: str) -> bool:
+    return bool(await pool.fetchval(
+        "SELECT 1 FROM objects o JOIN current_assertions a ON a.object_id=o.id "
+        "AND a.name='imported_from' WHERE o.type=$1 AND o.canonical=$2 LIMIT 1", type_, key))
+
+
+async def _thread_key(pool: asyncpg.Pool, summary: str, repo: str | None) -> str:
+    """The identity key of a promise opened here. One with the same words that a file brought is
+    somebody else's: opening onto it would mix the two, so ours gets a key of its own."""
+    key = _thread_canon(summary, repo)
+    return _canon("thread", f"{key}\x00here") if await _from_a_file(pool, "Thread", key) else key
+
+
 async def _decision_key(pool: asyncpg.Pool, summary: str, repo: str | None) -> str:
     """The identity key of a decision recorded here. A record read in from a file may hold the
     very same words; writing onto it would give this decision the file's reason and the
     file's mark, so words a file brought get a key of their own here."""
     key = await _words_key(pool, summary, repo)
-    if await pool.fetchval(
-            "SELECT 1 FROM objects o JOIN current_assertions a ON a.object_id=o.id "
-            "AND a.name='imported_from' WHERE o.type='Decision' AND o.canonical=$1 LIMIT 1", key):
+    if await _from_a_file(pool, "Decision", key):
         return _canon("decision", f"{key}\x00here")
     return key
 
@@ -3907,10 +3918,11 @@ async def open_thread(
                              "canonical, or 8-char short id (no prose match: an "
                              "addressing act refuses rather than guesses)")
         to_resolve.append(single)
+    key = await _thread_key(actions.pool, summary, repo)
     # ONE transaction (see record_decision): Thread + summary + status(+kind)(+repo) atomic,
     # never a status-less or summary-less thread husk from a mid-sequence death.
     async with actions.atomic() as a:
-        t = await a.create_or_find_object("Thread", _thread_canon(summary, repo), source)
+        t = await a.create_or_find_object("Thread", key, source)
         await stamp_writer(a, t, source=source, observed=observed, confidence=_CONF,
                            evidence_class=_EC)
         await a.assert_property(t, "summary", summary, source, observed, _CONF,
@@ -4514,7 +4526,7 @@ async def closed_before(
         "FROM objects o JOIN LATERAL (SELECT a.value #>> '{}' AS v, a.source_id, a.observed_at "
         "  FROM current_assertions a WHERE a.object_id=o.id AND a.name='status' "
         "  ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) s ON true "
-        "WHERE o.type='Thread' AND o.canonical=$1", _thread_canon(summary, repo))
+        "WHERE o.type='Thread' AND o.canonical=$1", await _thread_key(pool, summary, repo))
     if row is None or row["v"] != "resolved":
         return None
     return {"closed_by": row["source_id"], "at": row["observed_at"].isoformat(),

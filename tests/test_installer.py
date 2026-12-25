@@ -3,9 +3,11 @@
 All on throwaway folders and a fake machine: no Docker, no network."""
 from __future__ import annotations
 
+import itertools
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 from src import installer
@@ -1563,3 +1565,47 @@ def test_setups_own_lines_are_flushed_at_once(capsys: pytest.CaptureFixture[str]
     finally:
         installer.sys.stdout = real
     assert pipe.getvalue() == "a line\n" and _Pipe.flushes >= 1
+
+
+# --- through installer.main itself, the way the command line calls it -------------------------
+
+_ACTS = {"restore": "x.dump", "backup_db": True, "backup_check": True, "stop_servers": True,
+         "uninstall": True, "autostart": True, "no_autostart": True}
+
+
+def _main_with(env: Env, ask: Any, **asked: Any) -> tuple[int, str]:
+    out: list[str] = []
+    code = installer.main(**{"check": False, "yes": False, "offline": False, "mcp_port": 28790,
+                             "console_port": 28011, "register": [], "env": env, "ask": ask,
+                             "say": out.append, **asked})
+    return code, "\n".join(out)
+
+
+@pytest.mark.parametrize("two", list(itertools.combinations(_ACTS, 2)), ids="+".join)
+def test_two_acts_at_once_are_refused_and_neither_is_done(
+        tmp_path: Path, two: tuple[str, str]) -> None:
+    runs: list[list[str]] = []
+    env = _env(tmp_path, runs=runs)
+    code, text = _main_with(env, lambda _: "yes", yes=True, **{a: _ACTS[a] for a in two})
+    assert code == 2 and "one of these at a time" in text and "Nothing was changed." in text
+    assert runs == [] and not env.state_dir.exists()
+
+
+@pytest.mark.parametrize("act", [{}, {"uninstall": True}, {"autostart": True}], ids=str)
+def test_without_a_terminal_a_question_ends_it_in_a_sentence(
+        tmp_path: Path, act: dict[str, Any]) -> None:
+    """input() raises EOFError where nobody can type: said in words, and nothing is done."""
+    fake = Fake(tmp_path)
+    if act:
+        assert fake.run() == 0
+    before = (len(fake.cmds), len(fake.spawned), list(fake.killed))
+    asked: list[str] = []
+
+    def nobody(question: str) -> str:
+        asked.append(question)
+        raise EOFError
+
+    code, text = _main_with(fake.env, nobody, **act)
+    assert asked and code == 1
+    assert text.endswith("Nothing was changed. Add --yes to go on without a terminal.")
+    assert (len(fake.cmds), len(fake.spawned), list(fake.killed)) == before

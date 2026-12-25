@@ -102,5 +102,5 @@ def test_a_condensed_memory_draws_as_a_quiet_line_and_a_long_chat_is_patched_not
       return {line:c.talkCondensedHtml(it,'Thoth'), groups:c.talkStretches([it,{id:'6.0',kind:'step',tool:{}}],false).map(g=>g.kind)};""")
     assert "Thoth condensed its memory (it ran full)." in got["line"] and "753k tokens before and about 19k after" in got["line"] and got["groups"] == ["condensed", "stretch"]
     talk = (_STATIC / "conversation.js").read_text()
-    for part in ("function talkPatch(", "function talkBodyParts(", "old.parts[i] === parts[i]", "box.firstChild !== old.first", "TALK.items.length > 300"):
+    for part in ("function talkPatch(", "function talkBodyParts(", "P[p] === parts[p]", "P[P.length - 1 - q] === parts[parts.length - 1 - q]", "box.firstChild !== old.first", "TALK.items.length > 300"):
         assert part in talk, part

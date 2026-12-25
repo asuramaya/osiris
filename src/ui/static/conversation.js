@@ -351,9 +351,21 @@ function talkBodyGroupParts(talk, name, now, a) {
     var html = '';
     if (mark >= 0 && seen <= mark && mark < seen + g.items.length) html += '<div class="talk-new" role="separator" aria-label="New since ' + homeText(talkClock(talk.looked)) + '"><span>New since ' + homeText(talkClock(talk.looked)) + '</span></div>';
     seen += g.items.length;
-    out.push(html + (g.kind === 'stretch' ? talkStretchHtml(g, now) : g.kind === 'condensed' ? talkCondensedHtml(g.items[0], name) : talkSayHtml(g, name, now, a && a.of)));
+    out.push(html + talkGroupMemo(talk, g, name, now, a));
   });
   return out;
+}
+// A group whose items are the very same objects, drawn for the same words ("5 minutes ago" changes by the minute),
+// is not worked out again: a long conversation took 110 ms to build 1,200 groups for one new line. talkMerge keeps
+// the object of every item that did not change, so identity is the proof.
+function talkGroupMemo(talk, g, name, now, a) {
+  var key = [TALK.job, TALK.sub && TALK.sub.id].join('/'), memo = TALK.memo && TALK.memo.key === key ? TALK.memo : (TALK.memo = { key: key, by: {} });
+  var sig = [Math.floor(now / 60000), name, a && a.of, g.kind, g.live ? 1 : 0, Object.keys(talk.pics || {}).length].join('|'), had = memo.by[g.id];
+  if (had && had.sig === sig && had.items.length === g.items.length && had.items.every(function(it, k) { return it === g.items[k]; })) return had.html;
+  var html = g.kind === 'stretch' ? talkStretchHtml(g, now) : g.kind === 'condensed' ? talkCondensedHtml(g.items[0], name) : talkSayHtml(g, name, now, a && a.of);
+  if ((memo.n = (memo.n || 0) + 1) > 6000) { memo.by = {}; memo.n = 1; }   // a bound, for a conversation that goes on for days
+  memo.by[g.id] = { sig: sig, items: g.items.slice(), html: html };
+  return html;
 }
 // The whole body as parts: the line above the first message, each group, then what is waiting. null where the body is not a conversation.
 function talkBodyParts(talk, now) {
@@ -377,16 +389,26 @@ function talkPatch(box, parts, open, drawn) {
   var old = TALK.drawn, fresh = [];
   // anything else that wrote into the body since (a loading line, a retry note) means the counts are not to be trusted
   if (!old || old.job !== TALK.job || old.sub !== (TALK.sub && TALK.sub.id) || !box.firstChild || box.firstChild !== old.first || box.lastChild !== old.last) { box.innerHTML = ''; old = { parts: [], counts: [] }; }
-  var node = box.firstChild, counts = [];
-  for (var i = 0; i < parts.length; i++) {
-    var have = i < old.parts.length;
-    if (have && old.parts[i] === parts[i]) { for (var k = 0; k < old.counts[i]; k++) node = node.nextSibling; counts.push(old.counts[i]); continue; }
-    if (have) { for (var r = 0; r < old.counts[i]; r++) { var gone = node; node = node.nextSibling; box.removeChild(gone); } }
+  // what is the same at the top and the same at the bottom is left alone: earlier messages added above, or one
+  // line added below, change only the new groups, however long the conversation is
+  var P = old.parts, C = old.counts, p = 0, q = 0, node = box.firstChild, i, k;
+  while (p < parts.length && p < P.length && P[p] === parts[p]) p++;
+  while (q < parts.length - p && q < P.length - p && P[P.length - 1 - q] === parts[parts.length - 1 - q]) q++;
+  for (i = 0; i < p; i++) for (k = 0; k < C[i]; k++) node = node.nextSibling;
+  // between the two, a group that is the same at its place stays: once a minute "5 minutes ago" changes in several
+  // messages, and the open steps between them are not to be written again
+  var counts = C.slice(0, p), drop = function(n) { for (var d = 0; d < n; d++) { var gone = node; node = node.nextSibling; box.removeChild(gone); } };
+  for (i = p; i < parts.length - q; i++) {
+    if (i < P.length - q) {
+      if (P[i] === parts[i]) { for (k = 0; k < C[i]; k++) node = node.nextSibling; counts.push(C[i]); continue; }
+      drop(C[i]);
+    }
     var t = document.createElement('template'); t.innerHTML = parts[i];
     var made = Array.from(t.content.childNodes); counts.push(made.length);
     made.forEach(function(n) { box.insertBefore(n, node); if (n.nodeType === 1) { fresh.push(n); } });
   }
-  for (var j = parts.length; j < old.parts.length; j++) for (var q = 0; q < old.counts[j]; q++) { var x = node; node = node.nextSibling; box.removeChild(x); }
+  for (i = Math.max(p, parts.length - q); i < P.length - q; i++) drop(C[i]);
+  counts = counts.concat(C.slice(P.length - q));
   // Out of view a message is not drawn and only has a guessed height, so what came in above would push the text
   // about. Each new one is drawn once, for two frames: the browser then knows its height and keeps it.
   fresh.forEach(function(n) { n.style.contentVisibility = 'visible'; });

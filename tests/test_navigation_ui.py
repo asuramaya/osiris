@@ -1303,3 +1303,38 @@ def _now_iso() -> str:
 def test_a_long_project_name_is_cut_with_an_ellipsis_in_the_list() -> None:
     css = (_STATIC / "osiris.css").read_text()
     assert ".crew-phead .crew-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }" in css
+
+
+def test_a_long_conversation_works_out_and_draws_only_what_changed(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, [])
+            await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
+            await page.reload(); await page.wait_for_timeout(2500)
+            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+            out = await page.evaluate("""async () => {
+              const mk = (i) => i % 3 === 0 ? { id: i + '.0', kind: 'operator', who: 'you', from: 'You', text: 'ask ' + i, at: new Date().toISOString() }
+                : { id: i + '.0', kind: 'agent', who: 'agent', from: 'Ada', text: 'answer ' + i, at: new Date().toISOString() };
+              let calls = 0; const say = talkSayHtml, str = talkStretchHtml;
+              talkSayHtml = function() { calls++; return say.apply(this, arguments); }; talkStretchHtml = function() { calls++; return str.apply(this, arguments); };
+              TALK.older = null; TALK.follow = false; TALK.items = Array.from({ length: 400 }, (_, k) => mk(k + 200)); talkPaint();
+              const first = calls; const box = document.getElementById('talk-body'), mark = box.querySelector('[data-item="300.0"]'); mark.dataset.same = 'yes';
+              calls = 0; TALK.items = talkMerge(TALK.items, [mk(700)]); talkPaint(); const afterLine = calls;
+              calls = 0; TALK.items = Array.from({ length: 100 }, (_, k) => mk(k + 100)).concat(TALK.items); talkPaint(true); const afterEarlier = calls;
+              const kept = box.querySelector('[data-item="300.0"]'), nodes = box.querySelectorAll('[data-item]').length;
+              const mid = box.querySelector('[data-item="402.0"]'); mid.dataset.same = 'mid';
+              TALK.items = talkMerge(TALK.items, [Object.assign(mk(303), { text: 'changed above' }), Object.assign(mk(501), { text: 'changed below' })]); talkPaint();
+              const midNow = box.querySelector('[data-item="402.0"]'), text = box.textContent;
+              const between = !!midNow && midNow.dataset.same === 'mid' && text.includes('changed above') && text.includes('changed below') && box.querySelectorAll('[data-item]').length === 501;
+              return { between, first, afterLine, afterEarlier, same: !!kept && kept.dataset.same === 'yes', nodes, newest: !!box.querySelector('[data-item="700.0"]'), oldest: !!box.querySelector('[data-item="100.0"]') }; }""")
+            out["errors"] = errors
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["first"] >= 200 and got["afterLine"] <= 3, got        # one new line: the rest are not worked out again
+    assert got["afterEarlier"] <= 80, got                            # the earlier ones only (some join into groups), not the 400 after them
+    assert got["between"], got                                       # two changes: what stands between them is not written again
+    assert got["same"] and got["newest"] and got["oldest"] and got["nodes"] == 501, got   # nothing hidden, the old nodes are the same nodes
+    assert not got["errors"], got["errors"]
