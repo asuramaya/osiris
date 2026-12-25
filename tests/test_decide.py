@@ -43,7 +43,7 @@ async def test_handed_back_by_the_route_answer_uses_then_off_the_list_until_it_r
         actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
     told: list[tuple[str, str]] = []
 
-    async def fake_answer(_pool: Any, request: int, text: str) -> tuple[bool, str]:
+    async def fake_answer(_pool: Any, request: int, text: str, **_: Any) -> tuple[bool, str]:
         told.append((f"request:{request}", text))
         return True, "Answered."
 
@@ -103,7 +103,7 @@ async def test_only_the_operators_own_click_may_hand_a_choice_back(
     async def fake_read(_pool: Any, **_: Any) -> dict[str, Any]:
         return {"items": [item()], "put_off": []}
 
-    async def fake_answer(_pool: Any, request: int, text: str) -> tuple[bool, str]:
+    async def fake_answer(_pool: Any, request: int, text: str, **_: Any) -> tuple[bool, str]:
         return True, "Answered."
 
     monkeypatch.setattr(needs, "read_needs", fake_read)
@@ -145,7 +145,7 @@ async def test_the_asker_closes_its_own_request_and_happened_says_what_was_decid
                               desk_kind="decision")
     rid = int(sent["id"])
 
-    async def fake_answer(_pool: Any, request: int, text: str) -> tuple[bool, str]:
+    async def fake_answer(_pool: Any, request: int, text: str, **_: Any) -> tuple[bool, str]:
         return True, "Answered."
 
     monkeypatch.setattr(home_actions, "answer", fake_answer)
@@ -172,7 +172,7 @@ async def test_taking_back_a_handed_item_tells_the_agent_and_never_claims_to_uns
         actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
     told: list[str] = []
 
-    async def fake_answer(_pool: Any, request: int, text: str) -> tuple[bool, str]:
+    async def fake_answer(_pool: Any, request: int, text: str, **_: Any) -> tuple[bool, str]:
         told.append(text)
         return True, "Answered."
 

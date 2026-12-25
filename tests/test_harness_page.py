@@ -20,7 +20,7 @@ SHOW = """async (phone) => {
     return real(u, o); };
   HARN.key = null; harnessTick(); await wait(200);
   const see = (s) => [...document.querySelectorAll(s)].find(e => e.offsetParent), out = {posts};
-  out.tail = document.getElementById('talk-body').innerText; out.raw = !!document.querySelector('.talk-recap b, .talk-tasks it');
+  out.tail = document.getElementById('talk-body').innerText; out.status = document.getElementById('talk-strip').innerText; out.raw = !!document.querySelector('.hd-status em b, .talk-tasks it');
   if (phone) { document.querySelector('.det-more').open = true; await wait(50); }
   see('.mode-btn').click(); await wait(200);
   out.rows = [...document.querySelectorAll('.mode-menu')].find(e => e.offsetParent).querySelectorAll('[role=menuitemradio]').length;
@@ -62,7 +62,7 @@ def test_the_mode_changes_on_a_click_now_or_when_the_turn_ends_and_tasks_and_rec
     for width in (1280, 390):
         got = _look(width)
         assert not got["errors"], got["errors"]
-        assert "Where this stands" in got["tail"] and "We are <b>half</b> way." in got["tail"] and not got["raw"]
+        assert "Status" in got["status"] and "We are <b>half</b> way." in got["status"] and "half" not in got["tail"] and not got["raw"]
         assert "1 of 2 done" in got["tail"] and "now: Write it" in got["tail"]
         assert got["rows"] == 4 and "Automatic" in got["on"] and got["off"] and got["inside"] and got["none"] == 0, (width, got)
         assert got["after"] == "Ask first" and got["closed"] and "Plan only" in got["next"] and got["soon"] and got["back"] and got["gone"]

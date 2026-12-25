@@ -81,7 +81,8 @@ async def _deliver(pool: asyncpg.Pool, item: dict[str, Any],
     if src == "session":
         return await home_actions.send(str(item.get("session") or ident), text)
     if src == "request":
-        return await home_actions.answer(pool, int(ident), text)
+        return await home_actions.answer(
+            pool, int(ident), text, more=text.endswith(TAKE_BACK_TEXT))
     owner = await work._owner_of(pool, ident)
     if owner.lower() in ("operator", "asuramaya", ""):
         return False, "It is yours only by default. No agent asked."

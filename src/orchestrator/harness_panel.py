@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -158,22 +157,10 @@ def cannot_change(state: dict[str, Any], row: dict[str, Any] | None) -> str | No
     return None
 
 
-def _unread(recap: dict[str, Any] | None, looked: str | None) -> dict[str, Any] | None:
-    """The recap, when it was made after the operator's last look (or there never was one)."""
-    if recap is None or looked is None:
-        return recap
-    try:
-        made, seen = (datetime.fromisoformat(str(t)) for t in (recap["at"], looked))
-        return recap if made > seen else None
-    except (ValueError, TypeError):
-        return None             # a time that cannot be read: newer is not known
-
-
-def read(state: dict[str, Any], row: dict[str, Any] | None, *, looked: str | None = None,
+def read(state: dict[str, Any], row: dict[str, Any] | None, *,
          projects: Path | None = None, tasks: Path | None = None,
          notes: Path | None = None) -> dict[str, Any]:
-    """The answer described at the top, for one Claude Code session. `looked` is when the operator
-    last looked at its conversation."""
+    """The answer described at the top, for one Claude Code session."""
     out: dict[str, Any] = {"harness": "Claude Code"}
     path = conversation.find_transcript(state, projects)
     try:
@@ -185,5 +172,5 @@ def read(state: dict[str, Any], row: dict[str, Any] | None, *, looked: str | Non
         "helpers": agent_status.children(state, running=bool(row and row.get("pid")),
                                          projects=projects),
         "tasks": tasks_of(str(state.get("sessionId") or ""), tasks),
-        "recap": _unread(said.get("recap"), looked), "effort": said.get("effort")}
+        "recap": said.get("recap"), "effort": said.get("effort")}
     return out | {k: v for k, v in parts.items() if v}

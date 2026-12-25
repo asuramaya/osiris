@@ -1,4 +1,4 @@
-/* The right side: one pane with tabs (Files, Work, Mail, Helpers or Running, History) at three levels
+/* The right side: one pane with tabs (Files, Work, Mail, Running, History) at three levels
  * (everything, a project, an agent). A path at the top changes the level without leaving what is open
  * beside it. No tab scrolls through a long list: a page holds as many entries as fit, and arrows turn
  * it. An entry that is opened takes the place of the list and is answered there.
@@ -33,7 +33,9 @@ function sideRows(st, ctx, filter) { return detRowsFor(Object.assign({}, st, { f
 function sideWork(st, ctx) {
   var needs = sideRows(st, ctx, 'needs'), asked = {}, out = { yours: [], working: [], waiting: [], finished: [], old: [], auto: [], off: [] };
   needs.forEach(function(r) { if (r.raw.source === 'thread') asked[r.raw.id] = true; (r.raw.automatic ? out.auto : out.yours).push(r); });
-  sideRows(st, ctx, 'work').forEach(function(r) { if (!asked[r.raw.id]) (r.raw.automatic ? out.auto : out[r.pile === 'yours' ? 'old' : r.pile] || out.working).push(r); });
+  // what was put off stands under "put off" only: it is not asked now, and it is not nobody's either
+  var offIds = {}; ((st.data && st.data.putOff) || []).forEach(function(i) { offIds[i.id] = true; });
+  sideRows(st, ctx, 'work').forEach(function(r) { if (!asked[r.raw.id] && !offIds[r.raw.id]) (r.raw.automatic ? out.auto : out[r.pile === 'yours' ? 'old' : r.pile] || out.working).push(r); });
   out.off = ((st.data && st.data.putOff) || []).map(function(i) { return { key: 'n:' + i.source + ':' + i.id, kind: 'off', title: i.headline || i.title, project: i.project, who: i.who, raw: i }; });
   if (st.scope && st.scope.kind !== 'global') out.off = out.off.filter(function(r) { return st.scope.kind === 'project' ? r.project === st.scope.id : false; });
   return out;
@@ -108,6 +110,7 @@ function sideAsk(r) {
   var m = raw.source === 'request' && /^([A-Za-z][\w-]{1,24}): (.+)/s.exec(title); if (m) { who = m[1].charAt(0).toUpperCase() + m[1].slice(1); title = m[2]; }
   if (raw.headline) title = raw.headline;   // the writer's own plain sentence
   if (/^agent:/.test(String(who || ''))) who = '';
+  title = String(title == null ? '' : title).replace(/^\s*(?:[-*\u2022\u2013\u2014]\s+)+/, '');   // a list mark before the first word is not part of the question
   return { title: title, who: detWho(who) };
 }
 function sideWhere(st, who, project) {
@@ -133,7 +136,7 @@ function sidePathHtml(st) {
 function sideTabsHtml(st, ctx) {
   var on = sideTab(st), yours = st.data && st.data.needs ? sideRows(st, ctx, 'needs').filter(function(r) { return !r.raw.automatic; }).length : 0, mail = sideUnread(st);
   return sideTabs(st).map(function(t) {
-    var n = t[0] === 'work' ? yours : t[0] === 'mail' ? mail : 0, name = t[0] === 'running' && st.scope && st.scope.kind === 'agent' ? 'Helpers' : t[0] === 'mail' && sideConvos() ? 'Messages' : t[1];
+    var n = t[0] === 'work' ? yours : t[0] === 'mail' ? mail : 0, name = t[0] === 'mail' && sideConvos() ? 'Messages' : t[1];
     return '<button type="button" role="tab" class="sd-tab" data-side-tab="' + t[0] + '" aria-selected="' + (t[0] === on) + '" tabindex="' + (t[0] === on ? 0 : -1) + '">' + name + (n ? '<span class="sd-n" aria-label="' + n + (t[0] === 'work' ? ' for you' : ' new') + '">' + n + '</span>' : '') + '</button>';
   }).join('');
 }

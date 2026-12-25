@@ -79,20 +79,44 @@ function convoStateHtml(m, c, now) {
   if (!waits.length) return '<p class="rm-state ok">Answered</p>';
   return '<p class="rm-state">' + homeText(waits.map(function(w) { return (w.person === 'You' ? 'You were' : w.person + ' was') + ' asked' + (w.seen ? ', seen but not answered' : ''); }).join('. ') + ', ' + homeAgo(m.at, now)) + '</p>';
 }
+// Whose words stand on the right, as in any messaging app: yours; where you are not in it and two talk, the one whose
+// page is open, else the second of the two. In a larger one without you everybody stands on the left.
+function convoRight(c, sc) {
+  var people = c.people || []; if (people.indexOf('You') >= 0 || c.kind === 'project') return 'You';
+  if (people.length !== 2) return ''; return sc && sc.kind === 'agent' && people.indexOf(sc.name) >= 0 ? sc.name : people.slice().sort()[1];
+}
+const CONVO_SHORT = 420;   // up to here a message stands whole; a longer one shows its first sentence and unfolds
 function convoMsgHtml(m, c, now) {
   var said = convoSay(m.text, m.from), cut = sideSplit(said), head = m.headline || cut[0], rest = m.headline ? (said === m.headline ? '' : said) : cut[1], key = String(m.id);
-  var to = c.kind === 'project' && (m.to || []).length ? 'to ' + convoNames(m.to.map(function(n) { return n === 'You' ? 'you' : n; }), 3) : '';
-  return '<article class="rm-m" id="rm-' + homeText(key) + '"><span class="sd-face h' + sideHue(m.from) + '" aria-hidden="true">' + homeText(String(m.from).charAt(0).toUpperCase()) + '</span><div class="rm-b"><p class="rm-by"><b>' + homeText(m.from) + '</b> <span>' + homeText([to, homeAgo(m.at, now)].filter(Boolean).join(' · ')) + '</span></p>' +
-    '<p class="rm-say">' + convoWords(head, c.people) + '</p>' +
-    (rest ? '<details class="rm-more" data-convo-more="' + homeText(key) + '"' + (CONVOS.unfolded[key] ? ' open' : '') + '><summary>Details</summary><div class="rm-text">' + (typeof talkMarkdown === 'function' ? talkMarkdown(rest) : homeText(rest)) + '</div></details>' : '') + convoStateHtml(m, c, now) + '</div></article>';
+  var md = function(t) { return typeof talkMarkdown === 'function' ? talkMarkdown(t) : homeText(t); }, whole = !m.headline && said.length <= CONVO_SHORT;
+  return '<div class="rm-m" id="rm-' + homeText(key) + '"><div class="rm-bub"><div class="rm-say">' + convoWords(head, c.people) + '</div>' +
+    (!rest ? '' : whole ? '<div class="rm-text">' + md(rest) + '</div>' : '<details class="rm-more" data-convo-more="' + homeText(key) + '"' + (CONVOS.unfolded[key] ? ' open' : '') + '><summary><span>Read more</span><span>Read less</span></summary><div class="rm-text">' + md(rest) + '</div></details>') + '</div>' + convoStateHtml(m, c, now) + '</div>';
 }
+function convoDay(at, now) {
+  var d = new Date(at), n = new Date(now), day = function(x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); }, gone = Math.round((day(n) - day(d)) / 864e5);
+  return gone === 0 ? 'Today' : gone === 1 ? 'Yesterday' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: d.getFullYear() === n.getFullYear() ? undefined : 'numeric' });
+}
+function convoClock(at) { return new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); }
+// Turns: what one person says in a row is one turn, with the name and the time once; a new day, a notice, another person
+// called or an hour of silence begins the next.
 function convoFlowHtml(c, now) {
-  return (c.older ? '<button type="button" class="sd-act rm-older" data-convo-do="older">Earlier messages</button>' : '') + (convoRuns(c.items).map(function(r) {
-    if (r.m) return convoMsgHtml(r.m, c, now);
-    var one = r.events[r.events.length - 1], n = r.events.length;
-    return n === 1 ? '<p class="rm-ev">' + homeText(convoNotice(one.text) + ' · ' + homeAgo(one.at, now)) + '</p>' :
-      '<details class="rm-ev" data-convo-more="e' + homeText(String(r.events[0].id)) + '"' + (CONVOS.unfolded['e' + r.events[0].id] ? ' open' : '') + '><summary>' + n + ' automatic notices, the last ' + homeText(homeAgo(one.at, now)) + '</summary>' + r.events.map(function(e) { return '<p>' + homeText(convoNotice(e.text)) + '</p>'; }).join('') + '</details>';
-  }).join('') || '<p class="home-quiet">Nobody has written here yet.</p>');
+  var right = convoRight(c, typeof DET !== 'undefined' ? DET.scope : null), out = [], turn = null, day = '';
+  var whom = function(m) { return c.kind === 'project' || (c.people || []).length > 2 ? convoNames((m.to || []).filter(function(n) { return !/^Everyone/.test(n); }).map(function(n) { return n === 'You' ? 'you' : n; }), 3) : ''; };
+  var end = function() { if (turn) out.push('<article class="rm-turn' + (turn.from === right ? ' mine' : '') + '">' + (turn.from === 'You' ? '' : '<span class="sd-face h' + sideHue(turn.from) + '" aria-hidden="true">' + homeText(turn.from.charAt(0).toUpperCase()) + '</span>') +
+    '<div class="rm-b"><p class="rm-by"><b>' + homeText(turn.from) + '</b><span>' + homeText([turn.to ? 'to ' + turn.to : '', convoClock(turn.at)].filter(Boolean).join(' · ')) + '</span></p>' + turn.html.join('') + '</div></article>'); turn = null; };
+  convoRuns(c.items).forEach(function(r) {
+    var first = r.m || r.events[0], d = convoDay(first.at, now); if (d !== day) { end(); day = d; out.push('<p class="rm-day"><span>' + homeText(d) + '</span></p>'); }
+    if (r.m) {
+      var m = r.m, from = String(m.from), to = whom(m);
+      if (!turn || turn.from !== from || turn.to !== to || Date.parse(m.at) - Date.parse(turn.last) > 3600000) { end(); turn = { from: from, to: to, at: m.at, html: [] }; }
+      turn.last = m.at; turn.html.push(convoMsgHtml(m, c, now)); return;
+    }
+    end(); var one = r.events[r.events.length - 1], n = r.events.length;
+    out.push(n === 1 ? '<p class="rm-ev">' + homeText(convoNotice(one.text) + ' · ' + convoClock(one.at)) + '</p>' :
+      '<details class="rm-ev" data-convo-more="e' + homeText(String(r.events[0].id)) + '"' + (CONVOS.unfolded['e' + r.events[0].id] ? ' open' : '') + '><summary>' + n + ' automatic notices</summary>' + r.events.map(function(e) { return '<p>' + homeText(convoNotice(e.text)) + '</p>'; }).join('') + '</details>');
+  });
+  end();
+  return (c.older ? '<button type="button" class="sd-act rm-older" data-convo-do="older">Earlier messages</button>' : '') + (out.join('') || '<p class="home-quiet">Nobody has written here yet.</p>');
 }
 function convoHeadHtml(c) {
   var waits = convoWaits(c), others = convoNames(c.people, 6), t = convoTitle(c);
@@ -260,4 +284,4 @@ if (typeof document !== 'undefined') {
     if (e.target.id === 'rm-write' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !phone) { e.preventDefault(); convoSend(); }
   }, true);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { CONVOS, CONVO_PARTS, convosPath, convosBy, convoTitle, convoWaits, convoEntryHtml, convoRuns, convoSay, convoNotice, convoWords, convoNamed, convoMsgHtml, convoFlowHtml, convoHeadHtml, convoCallHtml, convoNamesHtml, convosLoad, convoFresh, convoFreshHtml, convoFreshCall };
+if (typeof module !== 'undefined' && module.exports) module.exports = { CONVOS, CONVO_PARTS, convosPath, convosBy, convoTitle, convoWaits, convoEntryHtml, convoRuns, convoSay, convoNotice, convoWords, convoNamed, convoRight, convoDay, convoMsgHtml, convoFlowHtml, convoHeadHtml, convoCallHtml, convoNamesHtml, convosLoad, convoFresh, convoFreshHtml, convoFreshCall };

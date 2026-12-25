@@ -90,7 +90,7 @@ def test_mail_is_by_person_running_has_three_parts_and_history_reads_as_sentence
     assert ">Bo<" in got["off"] and "has not worked yet" in got["off"]
     assert "3 changes saved, 1 decision" in got["all"] and "yard" not in got["all"]
     assert "The gate is painted and dry" in got["mine"] and "a4c8d9db" not in got["mine"] and "1 h 42" in got["mine"] and "1 to 2 of 30 generations" in got["foot"]
-    assert ">Helpers<" in got["tab"]
+    assert ">Running<" in got["tab"]
 
 
 @needs_node
@@ -191,3 +191,24 @@ def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_broug
     assert [p["act"] for p in posts] == ["answer", "answer", "close", "reopen"] and posts[2]["ids"] == ["w0"] == posts[3]["ids"]
     assert got["scope"][0] == got["level"][0] and [got["scope"][1], got["level"][1]] == ["project", "global"]   # another level, the same place
     assert not got["errors"], got["errors"]
+
+
+@needs_node
+def test_what_was_put_off_stands_under_put_off_only_and_is_not_nobodys() -> None:
+    got = _js("""
+      D.data.putOff=[{source:'thread',id:'t1',title:'Nobody was asked this',project:'osiris',put_off:{words:'until tomorrow 9:00'}}];
+      D.data.needs=D.data.needs.filter(n=>n.id!=='t1');      // put off: it left the questions
+      const w=s.sideWork(D,ctx), ids=k=>w[k].map(r=>r.raw.id);
+      return {old:ids('old'), off:w.off.map(r=>r.raw.id), yours:ids('yours')};""")
+    assert got["old"] == [] and got["off"] == ["t1"]
+
+
+@needs_node
+def test_the_path_marks_the_level_the_pane_is_on_and_only_the_pane_moves() -> None:
+    got = _js("""
+      const b={kind:'project',id:'osiris',name:'osiris'};
+      const at=(kind)=>s.sidePathHtml(Object.assign({},D,{base:b,scope:kind==='project'?b:{kind:'global',id:null,name:'Everything'}}));
+      return {project:at('project'), everything:at('global')};""")
+    pick = lambda html, level: ('data-side-level="' + level + '" aria-current="true"') in html   # noqa: E731
+    assert pick(got["project"], "project") and not pick(got["project"], "global")
+    assert pick(got["everything"], "global") and not pick(got["everything"], "project")

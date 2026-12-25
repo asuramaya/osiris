@@ -2705,7 +2705,6 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     ) -> dict[str, Any] | JSONResponse:
         """What the program this session runs in can tell about it: mode, helpers, tasks, recap,
         effort (orchestrator/harness_panel.py has the shape). A part not known is missing."""
-        from src.api.looked import read_marks
         from src.orchestrator import agent_mode, conversation, harness_panel
         from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
 
@@ -2722,7 +2721,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             rows = []
         row = next((r for r in rows if r.get("id") == job), None)
         out = await asyncio.to_thread(
-            lambda: harness_panel.read(state, row, looked=read_marks().get(job)))
+            lambda: harness_panel.read(state, row))
         if "mode" in out:
             out["mode"] |= agent_mode.waiting(job)
         return out

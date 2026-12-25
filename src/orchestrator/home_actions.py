@@ -198,9 +198,13 @@ async def send(
     return True, "Delivered. A busy session reads it after its current step."
 
 
-async def answer(pool: asyncpg.Pool, request: int, text: str) -> tuple[bool, str]:
+async def answer(pool: asyncpg.Pool, request: int, text: str, *,
+                 more: bool = False) -> tuple[bool, str]:
     """Answer an agent's request. The reply goes to the agent's seat or line, so it arrives even
-    if the session that asked has ended, and the request leaves the desk."""
+    if the session that asked has ended, and the request leaves the desk. A request that has its
+    answer takes no second one, unless `more` says it is a further word on purpose; "you decide"
+    is not an answer yet, so a real one may follow it."""
+    from src.orchestrator.decide import DECIDE_TEXT, TAKE_BACK_TEXT
     from src.orchestrator.mailbox import OPERATOR_ADDR, ack_messages, send_message
 
     if (wrong := _bad(text)) is not None:
@@ -212,11 +216,32 @@ async def answer(pool: asyncpg.Pool, request: int, text: str) -> tuple[bool, str
         return False, "There is no such request."
     if not str(asked["from_agent"]).startswith("agent:"):
         return False, "A scheduled job sent this, and it cannot read an answer."
-    try:
-        await send_message(pool, from_agent=OPERATOR_ADDR, from_project=None, body=text.strip(),
-                           reply_to=request, grade="ask")
-    except ValueError as exc:
-        return False, str(exc)
+    # One answer to one request, also when two windows send at the same moment: the check and the
+    # write happen under one lock on the request (held by a connection of its own), so the second
+    # one finds the first answer and gives it back instead of writing another.
+    async with pool.acquire() as lock:
+        await lock.execute("SELECT pg_advisory_lock(hashtext('answer-request'), $1::int)", request)
+        try:
+            said_so_far = [] if more else [str(r["body"]) for r in await pool.fetch(
+                "SELECT body FROM fleet_messages WHERE reply_to=$1 AND from_agent=$2 "
+                "ORDER BY id", request, OPERATOR_ADDR)]
+            first = next((b for b in said_so_far
+                          if not b.endswith((DECIDE_TEXT, TAKE_BACK_TEXT))), None)
+            if (first is None and said_so_far and text.strip().endswith(DECIDE_TEXT)
+                    and said_so_far[-1].endswith(DECIDE_TEXT)):
+                first = "You decide."
+            if first is not None:
+                said = " ".join(str(first).split())
+                return False, ("It was already answered: "
+                               + (said if len(said) <= 200 else said[:199] + "\u2026"))
+            try:
+                await send_message(pool, from_agent=OPERATOR_ADDR, from_project=None,
+                                   body=text.strip(), reply_to=request, grade="ask")
+            except ValueError as exc:
+                return False, str(exc)
+        finally:
+            await lock.execute(
+                "SELECT pg_advisory_unlock(hashtext('answer-request'), $1::int)", request)
     # the desk shows one card for a whole exchange, so the answer settles all of it
     await ack_messages(pool, OPERATOR_ADDR, [r["id"] for r in await pool.fetch(
         "SELECT id FROM fleet_messages WHERE to_project=$1 AND to_agent IS NULL "

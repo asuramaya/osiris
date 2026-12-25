@@ -98,8 +98,18 @@ SELECT op.id::text AS id, op.created_at,
       AND (SELECT a.value #>> '{{}}' FROM current_assertions a WHERE a.object_id=c.id
            AND a.name='status' ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC
            LIMIT 1)='resolved') AS twin_closed,
-  {automatic_sql('op.id')} AS automatic
+  {automatic_sql('op.id')} AS automatic,
+  ans.at AS operator_answered,
+  EXISTS (SELECT 1 FROM current_assertions a WHERE a.object_id=op.id AND ans.at IS NOT NULL
+    AND a.observed_at > ans.at AND COALESCE(a.source_id, '') <> $4
+    AND (a.name LIKE 'note:%' OR a.name IN ('status','summary','corrected_summary','owner'))
+    AND COALESCE(a.source_id, '') <> ALL($2::text[])
+    AND COALESCE(a.source_id, '') NOT LIKE ALL($3::text[])) AS others_after_answer
 FROM op
+LEFT JOIN LATERAL (
+  SELECT max(a.observed_at) AS at FROM current_assertions a
+  WHERE a.object_id=op.id AND a.name LIKE 'note:%' AND a.source_id=$4
+    AND (a.value #>> '{{}}') LIKE 'The operator answered:%') ans ON true
 """
 
 
@@ -186,6 +196,10 @@ def pile_of(
         return "waiting", f"Set aside until {until}."
     if _SET_ASIDE.search(str(row.get("summary") or "")):
         return "waiting", "It says it was parked or deferred."
+    if row.get("operator_answered") and not row.get("others_after_answer") and not operators:
+        # answered by the operator, and nobody else has said or changed anything since: it waits for
+        # its owner now, and comes back to the operator's questions when the owner reacts
+        return "waiting", "You answered it. It comes back when its owner reacts."
     handle = names.get(owner.lower())
     if (now - touched >= DORMANT_AFTER and str(row.get("kind") or "") not in (
             "question", "obligation") and (operators or (handle and handle not in live))):
@@ -232,7 +246,7 @@ async def read_work(
     now = now or datetime.now(UTC)
     names_live = await _live(pool, now)
     rows = [dict(r) for r in await pool.fetch(
-        _ROWS, list(_HOUSEKEEPING), list(AUTOMATIC_WRITERS), list(AUTOMATIC_LIKE))]
+        _ROWS, list(_HOUSEKEEPING), list(AUTOMATIC_WRITERS), list(AUTOMATIC_LIKE), OPERATOR)]
     names, live = names_live
     items = []
     for row in rows:
@@ -344,8 +358,8 @@ async def act(
             continue
         try:
             if what == "close":
-                ok = bool(await resolve_thread(
-                    acts, tid, because=text or "Closed from the Work page.", source=OPERATOR))
+                because = "Closed by the operator." + (f" {text}" if text else "")
+                ok = bool(await resolve_thread(acts, tid, because=because, source=OPERATOR))
             elif what == "give":
                 ok = bool(await assign_thread(acts, tid, owner=to, because=text or None,
                                               source=OPERATOR))

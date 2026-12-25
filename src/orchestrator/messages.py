@@ -226,7 +226,7 @@ async def write(
     if last is None:
         return False, "Only a scheduled job wrote here, and it cannot read an answer."
     if last["to_project"] == OPERATOR_ADDR and last["to_agent"] is None:
-        ok, said = await answer(pool, last["id"], text)   # which also settles what it asked
+        ok, said = await answer(pool, last["id"], text, more=True)  # settles the ask too
         return ok, "Sent." if ok else said
     try:
         await send_message(pool, from_agent=OPERATOR_ADDR, from_project=None, body=text.strip(),

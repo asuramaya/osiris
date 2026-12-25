@@ -71,7 +71,7 @@ def test_a_running_agents_own_words_are_the_question_and_a_long_text_is_cut() ->
       const same=o.ovWords(need('thread','t','Only a title','osiris',{text:'Only a title'}));
       return {run,mail:{title:mail.title,len:mail.body.length,more:mail.more},thread,same};""")
     assert got["run"]["title"] == "Is the power light on hyper-home lit?" and got["run"]["body"].startswith("If it is")
-    assert got["mail"]["title"] == "cupid: the servers went dark again" and got["mail"]["more"] is True and got["mail"]["len"] <= 521
+    assert got["mail"]["title"] == "Cupid: the servers went dark again" and got["mail"]["more"] is True and got["mail"]["len"] <= 521
     assert got["thread"] == {"title": "Operator word on the timer", "body": "The whole text of it", "more": False}
     assert got["same"]["body"] == ""
 
@@ -148,7 +148,7 @@ def test_global_and_a_project_keep_their_own_page_beside_details_and_one_agents_
 @needs_node
 def test_a_short_question_without_a_full_stop_is_not_broken_off() -> None:
     got = _run("""const n={source:'session',id:'s',title:'Ra needs your input',text:'Should we keep only the people who come up in more than one stream, and delete the notes about all the others from your box and from the backups as well…'};
-      const long=o.ovWords(Object.assign({},n,{text:'word '.repeat(80)})); return {w:o.ovWords(n), whole:long.title+' '+long.body===('word '.repeat(80)).trim()};""")
+      const long=o.ovWords(Object.assign({},n,{text:'word '.repeat(80)})); return {w:o.ovWords(n), whole:(long.title+' '+long.body).toLowerCase()===('word '.repeat(80)).trim()};""")
     assert got["w"]["title"].endswith("as well…") and got["w"]["body"] == "" and got["whole"] is True
 
 
@@ -158,3 +158,70 @@ def test_the_writers_own_sentence_is_the_question_and_a_programs_note_is_none() 
       return {w:o.ovWords(n), q:[o.ovIsQuestion(n), o.ovIsQuestion(Object.assign({},n,{automatic:true}))]};""")
     assert got["w"]["title"] == "May the old copy be deleted?" and got["w"]["body"] == "CODES 1a2b and more"
     assert got["q"] == [True, False]
+
+
+@needs_node
+def test_a_list_mark_and_an_operator_label_are_not_part_of_the_question_and_the_text_is_not_said_twice() -> None:
+    got = _run("""
+      const w=(title,text,extra)=>o.ovWords(need('thread','t',title,'osiris',Object.assign({text},extra||{})));
+      return {dash:w('- the stove needs a decision','OPERATOR DECISION: - the stove needs a decision: now or later'), op:w('Operator: which flour do we keep?','Operator: which flour do we keep? The offers differ.'),
+              plain:o.ovPlain('  - * Why?'), same:w('Only a title','Only a title'), said:w('Ignored', 'The plain sentence. More.', {headline:'The plain sentence.'}), lower:w('operator: pick a date','')};""")
+    assert got["dash"] == {"title": "The stove needs a decision", "body": "now or later", "more": False}
+    assert got["op"] == {"title": "Which flour do we keep?", "body": "The offers differ.", "more": False}
+    assert got["plain"] == "Why?" and got["same"]["body"] == "" and got["said"]["title"] == "The plain sentence." and got["lower"]["title"] == "Pick a date"
+
+
+@needs_node
+def test_an_answer_that_would_be_a_command_to_a_waiting_agent_is_led_by_answer_and_nothing_else_is_changed() -> None:
+    got = _run("""
+      const s=need('session','s1','x','p',{}), r=need('request','5','x','p'), t=need('thread','t','x','p');
+      return {slash:o.ovWords2(s,'/clear'), bang:o.ovWords2(s,'!rm x'), hash:o.ovWords2(s,'# remember'), plain:o.ovWords2(s,'Yes'), mid:o.ovWords2(s,'a /b'), request:o.ovWords2(r,'/clear'), thread:o.ovWords2(t,'/clear')};""")
+    assert got == {"slash": "Answer: /clear", "bang": "Answer: !rm x", "hash": "Answer: # remember", "plain": "Yes", "mid": "a /b", "request": "/clear", "thread": "/clear"}
+
+
+@needs_node
+def test_a_done_piece_of_work_can_be_reopened_a_put_off_brought_back_and_a_note_the_server_made_is_said() -> None:
+    got = _run("""
+      const posts=[]; let reply={ok:true,done:['t1']};
+      global.homePost=async(p,b)=>{posts.push([p,b]); return reply;};
+      const ta={value:'Fine',dataset:{key:'thread:t1'}}, els={'ov-answer':ta}; global.document={getElementById:(i)=>els[i]||null,addEventListener(){},hidden:false};
+      global.TALK={project:'*'}; global.CREW={who:false}; global.matchMedia=()=>({matches:false});
+      const t=need('thread','t1','a thread','p',{acts:['answer','close']}); o.OV.needs=[t]; o.OV.cur='thread:t1';
+      global.netJson=async()=>({items:o.OV.needs.slice()});
+      reply={ok:true,done:['t1']}; await o.ovDone(); const done=o.OV.flash; const sent=posts.slice(); posts.length=0;
+      await o.ovUndo(); const undo=posts.slice(); const after={flash:o.OV.flash, gone:Object.keys(o.OV.gone), cur:o.OV.cur}; posts.length=0;
+      reply={ok:true,done:['t1'],notes:{t1:'Noted, but nobody could be told.'}}; o.OV.gone={}; await o.ovAnswer(); const answered=o.OV.flash;
+      reply={ok:true,done:['thread:t1'],words:'until tomorrow 9:00'}; o.OV.gone={}; o.OV.later=true; await o.ovLater('tomorrow'); const later=o.OV.flash; posts.length=0;
+      await o.ovUndo(); const back=posts.slice();
+      return {done,sent,undo,after,answered,later,back};""")
+    assert got["done"] == {"text": "Closed.", "undo": {"kind": "close", "id": "t1", "key": "thread:t1"}}
+    assert got["sent"] == [["/work/act", {"ids": ["t1"], "act": "close"}]] and got["undo"] == [["/work/act", {"ids": ["t1"], "act": "reopen"}]]
+    assert got["after"]["flash"] is None and got["after"]["gone"] == [] and got["after"]["cur"] == "thread:t1"
+    assert got["answered"]["text"] == "Answered. Noted, but nobody could be told."
+    assert got["later"]["text"] == "Put off until tomorrow 9:00." and got["later"]["undo"]["kind"] == "later" and got["back"] == [["/needs/later/undo", {"keys": ["thread:t1"]}]]
+
+
+@needs_node
+def test_a_question_answered_somewhere_else_is_not_answered_again_and_the_words_are_kept() -> None:
+    got = _run("""
+      const posts=[]; global.homePost=async(p,b)=>{posts.push([p,b]); return {ok:true};};
+      const ta={value:'My answer',dataset:{key:'request:5'}}, els={'ov-answer':ta}; global.document={getElementById:(i)=>els[i]||null,addEventListener(){},hidden:false};
+      global.TALK={project:'*'}; global.CREW={who:false}; global.matchMedia=()=>({matches:false});
+      const r=need('request','5','mailed','p'); o.OV.needs=[r]; o.OV.cur='request:5'; o.OV.drafts['request:5']='My answer';
+      global.netJson=async()=>({items:[]});          // the next reading no longer has it: it was answered in another window
+      await o.ovAnswer();
+      return {posts, text:ta.value, drafts:o.OV.drafts, busy:o.OV.busy};""")
+    assert got["posts"] == [] and got["text"] == "My answer" and got["drafts"] == {"request:5": "My answer"} and got["busy"] is False
+
+
+@needs_node
+def test_a_console_that_did_not_answer_is_said_in_plain_words() -> None:
+    got = _run("""return {down:o.ovWhy({ok:false,detail:'Could not reach the console: Failed to fetch.'},'x'), refused:o.ovWhy({ok:false,detail:'That session is not running.'},'x'), why:o.ovWhy({failed:[{why:'There is no such thread.'}]},'x'), none:o.ovWhy(null,'It was refused.')};""")
+    assert got == {"down": "The console did not answer, so nothing was sent. What you wrote is kept.", "refused": "That session is not running.", "why": "There is no such thread.", "none": "It was refused."}
+
+
+def test_the_right_side_drops_a_list_mark_before_a_question_and_keeps_its_parts_on_one_line() -> None:
+    side = (_STATIC / "side.js").read_text()
+    css = (_STATIC / "osiris.css").read_text()
+    assert "replace(/^\\s*(?:[-*\\u2022\\u2013\\u2014]\\s+)+/, '')" in side
+    assert ".sd-part { padding: 2px 0; border: 0; background: none; color: var(--muted); cursor: pointer; white-space: nowrap; }" in css

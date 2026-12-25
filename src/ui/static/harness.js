@@ -1,5 +1,5 @@
 /* What the program an agent runs in can tell about it, beside its conversation: the permission mode and its menu at the
- * message box, its own task list and its recap at the end of the conversation. One address answers for every program
+ * message box, its own task list and its summary as the status under its name. One address answers for every program
  * (GET /sessions/{id}/harness, src/orchestrator/harness_panel.py); a part that is not there is not drawn.
  * The mode changes on a click here and nowhere else. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
@@ -37,12 +37,14 @@ function harnessTasksHtml(job) {
   return '<details class="talk-tasks" data-key="tasks"><summary><span class="talk-step-name">Tasks</span> ' + done + ' of ' + tasks.length + ' done · ' + (now.state === 'doing' ? 'now: ' : 'next: ') + homeText(now.name) + '</summary><ol>' +
     left.concat(tasks.filter(function(t) { return t.state === 'done'; }).slice(-8)).map(function(t) { return '<li class="' + t.state + '"><span>' + homeText(t.name) + '</span>' + (word[t.state] ? ' <em>' + word[t.state] + '</em>' : '') + '</li>'; }).join('') + '</ol>' + (done > 8 ? '<p class="home-quiet">' + (done - 8) + ' more are done.</p>' : '') + '</details>';
 }
-// Its own summary of where things stand, until something newer is said.
-function harnessRecapHtml(job, items) {
-  var r = harnessOf(job).recap, last = (items || [])[(items || []).length - 1]; if (!r || !r.text || (last && last.at && r.at && last.at > r.at)) return '';
-  return '<aside class="talk-recap" aria-label="Recap"><strong>Where this stands</strong><p>' + homeText(r.text) + '</p></aside>';
+// The status: a summary in the agent's own words, set in italics so it is not read as something it just said.
+function harnessStatusHtml(job, line) {
+  // always in the same place, under the name: its own summary with its age, or, where it has written none, its one line of what it does
+  var r = harnessOf(job).recap, text = r && r.text ? r.text : line || ''; if (!text) return '';
+  var open = !!HARN.statusOpen, age = r && r.text && r.at && typeof homeAgo === 'function' ? homeAgo(r.at, typeof netNow === 'function' ? netNow() : Date.now()) : '';
+  return '<button type="button" class="hd-status" data-hd-status aria-expanded="' + open + '" title="' + (open ? 'Show less' : 'Show all of it') + '"><b>Status</b><em>' + homeText(text.charAt(0).toUpperCase() + text.slice(1)) + '</em>' + (age ? '<span>' + homeText(age) + '</span>' : '') + '</button>';
 }
-function harnessTailHtml(talk) { return talk.job && !talk.sub && !talk.project ? harnessRecapHtml(talk.job, talk.items) + harnessTasksHtml(talk.job) : ''; }
+function harnessTailHtml(talk) { return talk.job && !talk.sub && !talk.project ? harnessTasksHtml(talk.job) : ''; }
 
 // ── On the page ─────────────────────────────────────────────────────────────
 function harnessRepaint(focus) {
@@ -55,9 +57,8 @@ async function harnessRead(job) {
   if (!job || HARN.reading === job) return; HARN.reading = job;
   try {
     var got = await netJson('/sessions/' + encodeURIComponent(job) + '/harness'), was = HARN.by[job] || {};
-    if (got && !got.recap && was.recap && TALK.job === job && HARN.shown === job) got.recap = was.recap;   // read here a moment ago: it stays while this is open
     HARN.by[job] = got || {}; HARN.at = Date.now();
-    if (TALK.job === job && JSON.stringify(got) !== JSON.stringify(was)) { harnessRepaint(); if (JSON.stringify([got.tasks, got.recap]) !== JSON.stringify([was.tasks, was.recap]) && TALK.drawn) talkPaint(); }
+    if (TALK.job === job && JSON.stringify(got) !== JSON.stringify(was)) { harnessRepaint(); if (JSON.stringify(got.tasks) !== JSON.stringify(was.tasks) && TALK.drawn) talkPaint(); }
   } catch (e) { /* the conversation is read without it; the next look tries again */ }
   finally { HARN.reading = null; }
 }
@@ -65,7 +66,7 @@ async function harnessRead(job) {
 function harnessTick() {
   if (document.hidden || typeof TALK === 'undefined' || !talkOpenNow() || !TALK.job || TALK.sub || TALK.project || !TALK.about) return;
   var key = TALK.job + ' ' + TALK.about.state;
-  if (HARN.shown !== TALK.job) { HARN.shown = TALK.job; if (HARN.by[TALK.job]) delete HARN.by[TALK.job].recap; }
+  if (HARN.shown !== TALK.job) HARN.shown = TALK.job;
   if (key !== HARN.key || Date.now() - (HARN.tried || 0) > ((harnessOf(TALK.job).mode || {}).waiting ? 2000 : HARN_EVERY)) {   // a change that waits is watched closely
     HARN.key = key; HARN.tried = Date.now(); harnessRead(TALK.job); }
 }
@@ -99,4 +100,8 @@ if (typeof document !== 'undefined') {
   });
   setInterval(harnessTick, 1000);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { HARN, harnessModeHtml, harnessTasksHtml, harnessRecapHtml, harnessTailHtml };
+if (typeof document !== 'undefined') document.addEventListener('click', function(e) {
+  if (!e.target.closest || !e.target.closest('[data-hd-status]') || String(getSelection() || '')) return;
+  HARN.statusOpen = !HARN.statusOpen; if (typeof talkPaintFrame === 'function') talkPaintFrame();
+});
+if (typeof module !== 'undefined' && module.exports) module.exports = { HARN, harnessModeHtml, harnessTasksHtml, harnessStatusHtml, harnessTailHtml };

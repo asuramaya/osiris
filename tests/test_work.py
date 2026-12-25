@@ -93,7 +93,7 @@ async def test_close_gives_a_reason_and_reopen_undoes_it(actions: Actions) -> No
     saw = await actions.pool.fetchrow(
         "SELECT a.value #>> '{}' AS because, a.source_id FROM current_assertions a "
         "WHERE a.object_id=$1::uuid AND a.name='resolved_because'", tid)
-    assert saw["because"] == "Done by hand"
+    assert saw["because"] == "Closed by the operator. Done by hand"
     back = await work.act(actions.pool, [tid], "reopen", text="It came back")
     assert back["done"] == [tid]
     # nothing still says it was closed: no closing link, and the close's reason is blank

@@ -135,11 +135,10 @@ def test_the_mode_that_skips_all_questions_is_said_but_never_offered(house: Hous
     assert "bypass" not in json.dumps(got["choices"])
 
 
-def test_a_recap_already_seen_is_left_out(house: House) -> None:
+def test_the_recap_stays_whatever_was_looked_at_since(house: House) -> None:
+    """It is the lasting status under the agent's name, not a line that goes once it is read."""
     house.say(_recap("Built the fence."))
-    assert "recap" in house.read(looked="2026-12-25T09:59:00.000000+00:00")
-    assert "recap" not in house.read(looked="2026-12-25T10:01:00.000000+00:00")
-    assert "recap" not in house.read(looked="not a time")
+    assert house.read()["recap"]["text"] == "Built the fence."
 
 
 def test_the_task_list_is_the_sessions_own(house: House) -> None:

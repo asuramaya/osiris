@@ -292,19 +292,34 @@ function talkHeadHtml(a, line, now, ui) {
   return '<button type="button" class="home-act talk-all" data-talk="list" aria-label="All agents"><span class="talk-all-long">All agents</span><span class="talk-all-short" aria-hidden="true">←</span></button>' + left +
     '<span class="talk-space"></span><div class="hd-right">' + details + menu + '</div>' + asking;
 }
-// The foot of the message box: whose model it is, what it may do unasked, its running helpers, and at the right how full its memory
+// The foot of the message box: whose model it is, what it may do unasked, the commands it has running, and at the right how full its memory
 // is; the bar along the bottom edge (talk-ctx) shows the same number. Drawn apart from the box, so what is being typed is never touched.
+// Under the name: the conversations of this agent, its own and one for each helper it started (a helper is somebody it talks
+// to, so it is a conversation; a command is not, it stands at the message box), and then the status.
+const TALK_TABS = 6;
+function talkKids(ui, job) { return (ui && ui.live && ui.live.sessions && ui.live.sessions[job] && ui.live.sessions[job].children) || []; }
+function talkStripHtml(talk, ui, session) {
+  if (!talk.job || talk.project) return '';
+  var helpers = talkKids(ui, talk.job).filter(function(c) { return c.kind === 'helper'; }), on = talk.sub && talk.sub.kind === 'helper' ? talk.sub.id : '', a = talk.about || {}, name = a.of || a.name || '';
+  var shown = helpers.filter(function(c, i) { return i < TALK_TABS || c.running || c.id === on; }), more = helpers.length - shown.length;
+  if (on && !shown.some(function(c) { return c.id === on; })) shown.push({ id: on, name: a.name || 'Helper', running: false });
+  var tab = function(attrs, label, now, dot) { return '<button type="button" class="hd-tab" ' + attrs + ' title="' + homeText(label) + '"' + (now ? ' aria-current="page"' : '') + '>' + dot + '<span>' + homeText(label) + '</span></button>'; };
+  var tabs = shown.length ? '<nav class="hd-tabs" aria-label="Conversations of ' + homeText(name) + '">' + tab('data-job="' + homeText(talk.job) + '"', name, !talk.sub, '') +
+    shown.map(function(c) { return tab('data-crew="helper" data-of="' + homeText(talk.job) + '" data-id="' + homeText(c.id) + '"', c.name, c.id === on, '<i class="home-dot ' + (c.waiting || c.state === 'waiting' ? 'waiting' : c.running ? 'working' : 'finished') + '" aria-label="' + (c.running ? 'running' : 'finished') + '"></i>'); }).join('') +
+    (more > 0 ? '<button type="button" class="hd-tab" data-head="helpers">' + more + ' more</button>' : '') + '</nav>' : '';
+  return tabs + (talk.sub || typeof harnessStatusHtml !== 'function' ? '' : harnessStatusHtml(talk.job, session && session.line));
+}
 function talkToolsHtml(a, line, ui) {
   if (!a || TALK.project || TALK.sub) return '';
   var kids = (ui && ui.live && ui.live.sessions && ui.live.sessions[a.id] && ui.live.sessions[a.id].children) || [];
-  var runs2 = kids.filter(function(c) { return c.running; }), waits = runs2.some(function(c) { return c.waiting || c.state === 'waiting'; });
+  var runs2 = kids.filter(function(c) { return c.running && c.kind === 'shell'; });
   var ctx = line && line.context != null ? Math.max(0, Math.min(100, line.context)) : null;
   // each part is a real button (or the model's own); a part with no data is left out. Memory opens the earlier memories in Details,
-  // helpers the running ones; the mode opens its menu (harness.js).
+  // commands the running ones; the mode opens its menu (harness.js).
   return '<div class="hd-caps" role="group" aria-label="This conversation">' +
     (line && line.model ? '<span class="hd-seg hd-model"><span class="det-modelname">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</span></span>' : '') +
     (harnessModeHtml(a) ? '<span class="hd-seg hd-model hd-mode">' + harnessModeHtml(a) + '</span>' : '') +
-    (runs2.length ? '<button type="button" class="hd-seg hd-helpers" data-head="helpers" title="Helpers running now. Open the list." aria-label="' + runs2.length + (runs2.length === 1 ? ' helper' : ' helpers') + ' running' + (waits ? ', one waits for you' : '') + '. Open the list"><span class="hd-word">Helpers</span><span class="hd-badge' + (waits ? ' wait' : '') + '">' + runs2.length + '</span></button>' : '') +
+    (runs2.length ? '<button type="button" class="hd-seg hd-helpers" data-head="helpers" title="Commands running now. Open the list." aria-label="' + runs2.length + (runs2.length === 1 ? ' command' : ' commands') + ' running. Open the list"><span class="hd-word">Commands</span><span class="hd-badge">' + runs2.length + '</span></button>' : '') +
     (ctx != null ? '<button type="button" class="hd-seg hd-mem" data-head="memory" title="How much of its memory this conversation fills. A full one is summed up and carries on. Open the earlier memories." aria-label="Memory ' + ctx + ' percent full. Open the earlier memories in Details">' + pctHtml(ctx, 'det-pct') + '</button>' : '') +
     '</div>';
 }
@@ -624,6 +639,13 @@ function talkPaintFrame() {
     top0.innerHTML = head; TALK.headed = head;
     if (more && (more = top0.querySelector('.det-more'))) more.open = true;
   }
+  var strip = talkEl('talk-strip'), stripHtml = talkStripHtml(TALK, CREW, talkSessions().find(function(s) { return s.id === TALK.job; }));
+  if (strip && (forced || TALK.stripped !== stripHtml)) {
+    var was = strip.querySelector('.hd-tabs'), left = was ? was.scrollLeft : 0, sat = document.activeElement && strip.contains(document.activeElement) ? document.activeElement.dataset.id || document.activeElement.dataset.job || 'status' : '';
+    strip.innerHTML = stripHtml; TALK.stripped = stripHtml; strip.hidden = !stripHtml;
+    if (strip.querySelector('.hd-tabs')) strip.querySelector('.hd-tabs').scrollLeft = left;
+    if (sat) { var back = Array.from(strip.querySelectorAll('button')).find(function(b) { return (b.dataset.id || b.dataset.job || 'status') === sat; }); if (back) back.focus({ preventScroll: true }); }
+  }
   var tools = talkEl('talk-tools'), toolsHtml = talkToolsHtml(TALK.about, status, CREW);
   if (tools && (forced || TALK.tooled !== toolsHtml)) { tools.innerHTML = toolsHtml; TALK.tooled = toolsHtml; }
 }
@@ -916,7 +938,7 @@ async function renderConversations() {
 }
 async function talkRender(turn) {
   $('result').innerHTML = '<div class="talk crew"><h2 class="det-sr">Agents</h2><nav id="talk-list" class="talk-list" aria-label="Projects and agents"></nav><div class="talk-resize" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the agent list" aria-valuemin="64" aria-valuemax="480" aria-valuenow="290" title="Drag, or press Left and Right"></div><section class="talk-main"><div id="talk-head" class="talk-head"></div>' +
-    '<div class="det-tabs" role="tablist" aria-label="Chat or details"><button type="button" role="tab" data-det-tab="chat">Chat</button><button type="button" role="tab" data-det-tab="details">Details</button></div><div class="talk-split"><div class="talk-chat"><p id="talk-live" class="det-sr" role="status" aria-live="polite" aria-atomic="true"></p><div id="talk-body" class="talk-body" tabindex="0" aria-label="Conversation"></div><div class="talk-edge"><button type="button" id="talk-latest" class="talk-latest" data-talk="latest" aria-label="Go to the newest" title="Newest (End)" hidden><span aria-hidden="true">↓</span></button></div><div id="talk-box" class="talk-box"></div><div id="talk-tools" class="talk-tools"></div><div id="talk-ctx" class="det-ctx" role="progressbar" aria-label="How much of its memory this conversation fills" aria-valuemin="0" aria-valuemax="100" hidden></div></div>' +
+    '<div class="det-tabs" role="tablist" aria-label="Chat or details"><button type="button" role="tab" data-det-tab="chat">Chat</button><button type="button" role="tab" data-det-tab="details">Details</button></div><div class="talk-split"><div class="talk-chat"><div id="talk-strip" class="talk-strip" hidden></div><p id="talk-live" class="det-sr" role="status" aria-live="polite" aria-atomic="true"></p><div id="talk-body" class="talk-body" tabindex="0" aria-label="Conversation"></div><div class="talk-edge"><button type="button" id="talk-latest" class="talk-latest" data-talk="latest" aria-label="Go to the newest" title="Newest (End)" hidden><span aria-hidden="true">↓</span></button></div><div id="talk-box" class="talk-box"></div><div id="talk-tools" class="talk-tools"></div><div id="talk-ctx" class="det-ctx" role="progressbar" aria-label="How much of its memory this conversation fills" aria-valuemin="0" aria-valuemax="100" hidden></div></div>' +
     '<aside id="det-side" class="det-side" aria-label="Details"><div id="det-grip" class="det-grip" role="separator" aria-orientation="vertical" aria-label="Resize the details" tabindex="0"></div><div id="det-host" class="det-hostbox"></div></aside></div></section></div>';
   delete $('result').dataset.home; TALK.listed = null; TALK.headed = null; TALK.tooled = null;
   var body = talkEl('talk-body');

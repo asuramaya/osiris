@@ -61,7 +61,10 @@ def _when(value: Any) -> datetime | None:
 def _state_of(row: dict[str, Any] | None, job: dict[str, Any]) -> str:
     if row is None:
         return "finished" if job.get("state") == "done" else "stopped"
-    if row.get("status") == "busy":
+    # "busy" is also said of a session whose turn is over while a command it started still runs (a
+    # server, a watch); its own record tells the two apart: only an "active" one is in a turn. A
+    # record that does not say is taken at the list's word.
+    if row.get("status") == "busy" and job.get("tempo") not in ("idle", "blocked"):
         return "working"
     if row.get("status") == "waiting" or "blocked" in (row.get("state"), job.get("state")):
         return "waiting"
