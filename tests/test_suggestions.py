@@ -1,5 +1,6 @@
-"""Filing suggestions and possible duplicates as two folded rows of Needs you: one each, counted
-once, children opening in place, Later per child, and nothing ever judged by reading."""
+"""Filing suggestions and possible duplicates as two folded rows of Needs you: one each, listed
+but not in the count, children opening in place, Later per child, and nothing ever
+judged by reading."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -59,7 +60,7 @@ async def _seed(actions: Actions) -> tuple[int, int]:
     return int(ids[0]), int(ids[1])
 
 
-async def test_the_two_rows_count_once_each_open_into_children_and_judge_nothing(
+async def test_the_two_rows_are_listed_not_counted_open_into_children_and_judge_nothing(
         actions: Actions) -> None:
     await _seed(actions)
     out = await needs.read_needs(actions.pool, home=_none, work=_none)
@@ -67,7 +68,8 @@ async def test_the_two_rows_count_once_each_open_into_children_and_judge_nothing
     assert rows["notes"]["title"] == "2 notes to file"
     assert rows["duplicates"]["title"] == "2 possible duplicates"
     assert out["made_of"]["notes to file"] == 1 and out["made_of"]["possible duplicates"] == 1
-    assert out["needs_you"] == 2                 # each folded row counts once, not its children
+    assert out["needs_you"] == 0                 # a program found these, so they are not counted
+    assert all(e["automatic"] is True and e["headline"] is None for e in rows.values())
     assert out["count"] == 2
     assert [e["source"] for e in out["items"]][-2:] == ["notes", "duplicates"]
     n0 = rows["notes"]["children"][0]
@@ -92,17 +94,18 @@ async def test_a_child_put_off_leaves_its_row_and_comes_back_and_the_last_one_ta
     assert got["done"] == [f"note:{kids[0]['id']}"]
     one = await needs.read_needs(actions.pool, home=_none, work=_none)
     row = next(e for e in one["items"] if e.get("source") == "notes")
-    assert row["title"] == "1 note to file" and one["needs_you"] == 2
+    assert row["title"] == "1 note to file" and one["needs_you"] == 0
     assert one["put_off_count"] == 1 and one["put_off"][0]["source"] == "note"
     await later.put_off(actions.pool, [row["children"][0]], kind="change", tz_name="UTC")
     none = await needs.read_needs(actions.pool, home=_none, work=_none)
     assert all(e.get("source") != "notes" for e in none["items"])
-    assert none["needs_you"] == 1 and none["put_off_count"] == 2          # the duplicates remain
+    assert [e["source"] for e in none["items"]] == ["duplicates"]         # the duplicates remain
+    assert none["needs_you"] == 0 and none["put_off_count"] == 2
     await later.bring_back(actions.pool, [f"note:{k['id']}" for k in kids])
     back = await needs.read_needs(actions.pool, home=_none, work=_none)
     again = next(e for e in back["items"] if e.get("source") == "notes")
     assert again["title"] == "2 notes to file"
-    assert back["needs_you"] == 2
+    assert back["needs_you"] == 0 and back["count"] == 2
 
 
 async def test_the_later_route_finds_a_note_among_the_children(actions: Actions) -> None:
@@ -131,7 +134,7 @@ async def test_one_kind_that_cannot_be_read_leaves_the_other_and_the_rest(
 
     monkeypatch.setattr(suggestions, "read_notes", broken)
     out = await needs.read_needs(actions.pool, home=_none, work=_none)
-    assert [e["source"] for e in out["items"]] == ["duplicates"] and out["needs_you"] == 1
+    assert [e["source"] for e in out["items"]] == ["duplicates"] and out["needs_you"] == 0
 
 
 async def test_folded_rows_offer_no_you_decide_and_stand_after_the_questions(
@@ -146,7 +149,7 @@ async def test_folded_rows_offer_no_you_decide_and_stand_after_the_questions(
 
     out = await needs.read_needs(actions.pool, home=home, work=_none)
     assert [e["source"] for e in out["items"]] == ["request", "notes", "duplicates"]
-    assert out["needs_you"] == 3
+    assert out["needs_you"] == 1                 # the question alone
     assert all(e["decide"]["ok"] is False for e in out["items"] if e.get("folded"))
 
 

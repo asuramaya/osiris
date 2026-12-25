@@ -134,18 +134,21 @@ async def running_generations(pool: asyncpg.Pool, agents: list[str]) -> dict[str
     return out
 
 
-async def _handoffs(pool: asyncpg.Pool, agents: list[str]) -> dict[str, str]:
+async def _handoffs(pool: asyncpg.Pool, agents: list[str]) -> dict[str, tuple[str, str | None]]:
     """The handoff note each agent left, if any: the record it marked is_handoff=true,
-    most recent first, as its own summary words."""
+    most recent first, as its own summary words, and the headline it gave it or None."""
+    from src.orchestrator import headline
+
     rows = await pool.fetch(
-        "SELECT DISTINCT ON (x.source_id) x.source_id AS agent, "
+        "SELECT DISTINCT ON (x.source_id) x.source_id AS agent, x.object_id AS id, "
         " (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=x.object_id "
         "   AND s.name='summary' ORDER BY s.confidence DESC, s.observed_at DESC, "
         "s.id DESC LIMIT 1) AS note "
         "FROM assertions x WHERE x.name='is_handoff' AND x.value #>> '{}'='true' "
         " AND x.source_id = ANY($1::text[]) "
         "ORDER BY x.source_id, x.observed_at DESC, x.id DESC", agents)
-    return {r["agent"]: r["note"] for r in rows if r["note"]}
+    said = await headline.of(pool, [r["id"] for r in rows])
+    return {r["agent"]: (r["note"], said.get(str(r["id"]))) for r in rows if r["note"]}
 
 
 async def lineage(pool: asyncpg.Pool, ref: str, *, limit: int = PAGE,
@@ -156,8 +159,8 @@ async def lineage(pool: asyncpg.Pool, ref: str, *, limit: int = PAGE,
     back as `next_before`). Returns None when the ref is not an agent or seat that ever held
     one. Rows: number, agent, model, harness, since, until, began (why THIS one began, in
     words), ended (why it ended = why the next one began, or None while it holds now),
-    wrote_anything, handoff. The generations before the offset are one `earlier` line, and
-    `rests_on_offset` says the numbers lean on it."""
+    wrote_anything, handoff, headline (its one plain sentence, or None). The generations
+    before the offset are one `earlier` line, and `rests_on_offset` says the numbers lean on it."""
     limit = max(1, min(int(limit or PAGE), MAX_PAGE))
     seat = ref if ref.startswith("seat:") else await _seat_of_agent(pool, ref)
     if not seat:
@@ -199,7 +202,8 @@ async def lineage(pool: asyncpg.Pool, ref: str, *, limit: int = PAGE,
             "holds_now": bool(h["holds_now"]), "began": why(i),
             "ended": why(i + 1) if i + 1 < len(holders) else None,
             "wrote_anything": wrote_map.get(h["agent"], False),
-            "handoff": notes.get(h["agent"]), "held_twice": h["stints"] > 1,
+            "handoff": notes.get(h["agent"], (None, None))[0],
+            "headline": notes.get(h["agent"], (None, None))[1], "held_twice": h["stints"] > 1,
         })
     reached_oldest = bool(page) and page[-1][0] == 0
     next_before = page[-1][1] if page and not reached_oldest else None

@@ -18,6 +18,8 @@ from typing import Any
 
 import asyncpg
 
+from src.orchestrator.mailbox import _is_automated
+
 # how each source is answered: the acts an entry allows go to the route that source already has
 VIA = {"session": "/home/send", "request": "/home/answer", "thread": "/work/act"}
 
@@ -50,6 +52,8 @@ def from_home(item: dict[str, Any]) -> dict[str, Any]:
     return {"source": kind, "id": str(item.get("id") or ""), "title": plain_title(item["title"]),
             "text": item.get("text") or "", "project": item.get("project"),
             "who": item.get("from") or item.get("name"), "since": item.get("at"),
+            "headline": item.get("headline"),
+            "automatic": kind == "request" and _is_automated(str(item.get("from") or "")),
             "label": item.get("label"), "acts": _home_acts(item),
             "via": VIA.get(kind), "session": item.get("session"),
             "command": item.get("command")}
@@ -60,6 +64,7 @@ def from_work(item: dict[str, Any]) -> dict[str, Any]:
             "text": "", "project": item.get("project"), "who": item.get("who"),
             "since": item.get("opened"), "touched": item.get("touched"),
             "label": "Waiting on you" if "waiting on you" in str(item.get("why", "")) else "Yours",
+            "headline": item.get("headline"), "automatic": bool(item.get("automatic")),
             "acts": list(item.get("can") or []), "via": VIA["thread"],
             "default_owner": "waiting on you" not in str(item.get("why", ""))}
 
@@ -74,6 +79,8 @@ def join(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
             seen[k].setdefault("also", []).append(
                 {"source": e["source"], "id": e["id"], "acts": e["acts"]})
             seen[k]["acts"] = sorted(set(seen[k]["acts"]) | set(e["acts"]))
+            seen[k]["headline"] = seen[k].get("headline") or e.get("headline")
+            seen[k]["automatic"] = bool(seen[k].get("automatic") and e.get("automatic"))
             continue
         seen[k] = e
         out.append(e)
@@ -135,16 +142,20 @@ async def read_needs(
     for e in folded_rows:                 # one row each, last, so they never drown the questions
         e["decide"] = {"ok": False, "why": "These are the miner's and the matcher's, not an "
                                            "agent's question."}
+        e |= {"headline": None, "automatic": True}
         joined.append(e)
-    sources = Counter(e["source"] for e in joined)
+    sources = Counter(e["source"] for e in joined if not e.get("automatic"))
+    folded = Counter(e["source"] for e in folded_rows)
     flags = Counter(str(e["session"]) for e in joined
-                    if e.get("session") and not e.get("default_owner"))
-    default = sum(1 for e in joined if e.get("default_owner"))
+                    if e.get("session") and not e.get("default_owner") and not e.get("automatic"))
+    default = sum(1 for e in joined if e.get("default_owner") and not e.get("automatic"))
     made_of = {"live prompts": sources["session"] + sources["request"],
                "failures and seats": sources["failure"] + sources["seat"],
                "open threads waiting on you": sources["thread"] - default,
                "open threads yours by default": default,
-               "notes to file": sources["notes"], "possible duplicates": sources["duplicates"],
+               "notes to file": folded["notes"], "possible duplicates": folded["duplicates"],
+               "written by programs": sum(1 for e in joined if e.get("automatic"))
+               - len(folded_rows),
                "joined as duplicates": duplicates}
     return {"items": joined, "count": len(joined), "needs_you": needs_count({"made_of": made_of}),
             "made_of": made_of,
@@ -163,6 +174,7 @@ async def read_folded(pool: asyncpg.Pool, kind: str) -> dict[str, Any]:
     rows = await _suggestion_rows(pool, state, datetime.now(UTC), off, True)
     row = next((r for r in rows if r["source"] == kind), None)
     if row is not None:
+        row |= {"headline": None, "automatic": True}
         row["decide"] = {"ok": False, "why": "These are the miner's and the matcher's, not an "
                                              "agent's question."}
     return {"kind": kind, "row": row}
@@ -218,12 +230,12 @@ def flat(out: dict[str, Any]) -> list[dict[str, Any]]:
 
 def needs_count(out: dict[str, Any]) -> int:
     """The one figure every place shows for "needs you": the live prompts, the failures and seat
-    problems, and the open threads that say they are waiting on the operator. Threads that are the
-    operator's only by default are not counted (they sit behind a fold)."""
+    problems, and the open threads that say they are waiting on the operator. Not counted: threads
+    that are the operator's only by default, and everything a program wrote (its open notes, a
+    scheduled job's requests, the notes to file and the possible duplicates)."""
     made = out["made_of"]
     return int(made["live prompts"] + made["failures and seats"]
-               + made["open threads waiting on you"]
-               + made.get("notes to file", 0) + made.get("possible duplicates", 0))
+               + made["open threads waiting on you"])
 
 
 async def item_text(pool: asyncpg.Pool, source: str, ident: str) -> dict[str, Any]:

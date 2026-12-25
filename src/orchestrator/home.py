@@ -337,6 +337,7 @@ def needs_you(
                 continue
             items.append({"kind": "request", "label": label, "id": card["id"], "from": sender,
                           "title": _short(card["body"], 140), "text": card["body"],
+                          "headline": card.get("headline"),
                           "project": card["from_project"], "at": card["when"],
                           "can": ["answer"] if sender.startswith("agent:") else []})
     items += [{"kind": "failure", "label": "Failed", "title": f["what"], "text": "",

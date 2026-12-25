@@ -272,6 +272,7 @@ async def send_message(
     reply_to: int | None = None, dedup_window_secs: int = 600,
     desk_kind: str | None = None, grade: str | None = None,
     require_seat: bool = False, threads: list[str] | None = None,
+    headline: str | None = None,
 ) -> dict[str, Any]:
     """Post a broadcast (to_project) or a DM (to_agent). An explicit `to_project` must
     name a project someone has actually mounted under (`agent_mounts.project`) or the
@@ -360,6 +361,9 @@ async def send_message(
     anywhere the caller didn't explicitly ask."""
     if not body.strip():
         raise ValueError("the message is empty, so it was not sent: write what it should say")
+    from src.orchestrator.headline import checked
+
+    headline = checked(headline)
     if desk_kind is not None and desk_kind not in DESK_KINDS:
         raise ValueError(f"desk_kind must be one of {DESK_KINDS}")
     if grade is not None and grade not in MAIL_GRADES:
@@ -761,6 +765,9 @@ async def send_message(
 
     async def _as_sent_before(dup: Any) -> dict[str, Any]:
         stamped = await _stamp_threads()
+        if headline is not None:  # the same words again, now with a headline: it is added
+            await pool.execute("UPDATE fleet_messages SET headline=$2 WHERE id=$1",
+                               dup["id"], headline)
         return {"id": dup["id"], "to": to_p, "to_agent": to_a,
                 "thread_id": dup["thread_id"], "dedup": True,
                 **({"seat": seat, "lineage_head": lineage} if to_a else {}),
@@ -773,6 +780,9 @@ async def send_message(
                 **({"threads_stamped": stamped} if stamped else {}),
                 **({"addressee_resolved": addressee_resolved} if addressee_resolved else {})}
 
+    if headline is not None and (to_p != OPERATOR_ADDR or to_a is not None):
+        raise ValueError("a headline is only for mail to the operator, so this was not sent: "
+                         "leave the headline out")
     if (dup := await _already(pool)) is not None:
         return await _as_sent_before(dup)
     # THE OPERATOR'S DESK IS NOT A LOG: a scheduled job or system process reporting to the
@@ -800,9 +810,10 @@ async def send_message(
         dup = await _already(conn)
         mid = None if dup is not None else await conn.fetchval(
             "INSERT INTO fleet_messages (from_agent, from_project, to_project, to_agent, body, "
-            "reply_to, thread_id, desk_kind, grade) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) "
-            "RETURNING id",
-            from_agent, from_project, to_p, to_a, body, reply_to, thread, desk_kind, grade)
+            "reply_to, thread_id, desk_kind, grade, headline) "
+            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
+            from_agent, from_project, to_p, to_a, body, reply_to, thread, desk_kind, grade,
+            headline)
     if dup is not None:
         return await _as_sent_before(dup)
     stamped = await _stamp_threads()
@@ -1668,7 +1679,7 @@ async def _read_desk(
 ) -> dict[str, Any]:
     rows = await pool.fetch(
         "SELECT m.id, m.from_agent, m.from_project, m.body, m.created_at, m.thread_id, "
-        " m.desk_kind, m.grade, m.moot_note, m.moot_by "
+        " m.desk_kind, m.grade, m.moot_note, m.moot_by, m.headline "
         "FROM fleet_messages m WHERE m.to_project=$1 AND m.read_at IS NULL "
         "AND NOT EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id=m.id "
         "  AND r.agent_id=$1 AND r.read_at IS NOT NULL) "
@@ -1701,7 +1712,8 @@ async def _read_desk(
         lead, earlier = members[0], members[1:]
         card: dict[str, Any] = {
             "id": lead["id"], "from": lead["from_agent"], "from_project": lead["from_project"],
-            "body": lead["body"], "when": lead["created_at"].isoformat()}
+            "body": lead["body"], "when": lead["created_at"].isoformat(),
+            **({"headline": lead["headline"]} if lead["headline"] else {})}
         if lead["from_agent"] in sender_meta:
             card["from_sidechain"] = True
             if sender_meta[lead["from_agent"]]["patronym"]:

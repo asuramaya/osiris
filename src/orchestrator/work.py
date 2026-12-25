@@ -21,6 +21,9 @@ from typing import Any
 
 import asyncpg
 
+from src.orchestrator import headline
+from src.orchestrator.automatic import automatic_sql
+
 OLD_AFTER = timedelta(days=30)
 ACTIVE_WITHIN = timedelta(minutes=10)
 # An owner who is running but has not touched a thread for this long is not on it.
@@ -94,7 +97,8 @@ SELECT op.id::text AS id, op.created_at,
       AND (l.valid_until IS NULL OR l.valid_until>now())
       AND (SELECT a.value #>> '{{}}' FROM current_assertions a WHERE a.object_id=c.id
            AND a.name='status' ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC
-           LIMIT 1)='resolved') AS twin_closed
+           LIMIT 1)='resolved') AS twin_closed,
+  {automatic_sql('op.id')} AS automatic
 FROM op
 """
 
@@ -146,6 +150,7 @@ _NEEDS_YOU = re.compile(
     r"[^.]{0,30}\b(?:owed|needed|required|pending|first)\b", re.I)
 
 
+_BY_DEFAULT = "It is yours."
 _SET_ASIDE = re.compile(r"\b(?:deferred|parked)\b", re.I)
 
 
@@ -188,7 +193,7 @@ def pile_of(
         return "old", (f"{who} own{'' if operators else 's'} it, nobody is running it, "
                        f"untouched for {(now - touched).days} days.")
     if operators:
-        return "yours", "It is yours."
+        return "yours", _BY_DEFAULT
     if _NEEDS_YOU.search(str(row.get("summary") or "")):
         return "yours", "It says it is waiting on you."
     if handle and handle in live:
@@ -239,13 +244,19 @@ async def read_work(
             "who": _who(str(row.get("owner") or ""), names),
             "opened": row["created_at"].isoformat(),
             "touched": (row.get("touched") or row["created_at"]).isoformat(),
+            "automatic": bool(row.get("automatic")), "default_owner": why == _BY_DEFAULT,
             "can": _can(which, kind)})
     if who is not None:
         items = [i for i in items if i["who"].lower() == who.lower()]
     in_project = [i for i in items if project is None or i["project"] == project]
     in_pile = [i for i in items if pile is None or i["pile"] == pile]
-    piles = [{"key": k, "name": n, "count": sum(1 for i in in_project if i["pile"] == k)}
-             for k, n in PILES]
+    piles = []
+    for k, n in PILES:
+        here = [i for i in in_project if i["pile"] == k]
+        piles.append({"key": k, "name": n, "count": len(here),
+                      "automatic": sum(1 for i in here if i["automatic"]),
+                      "by_default": sum(1 for i in here
+                                        if i["default_owner"] and not i["automatic"])})
     counts: dict[str, int] = {}
     for i in in_pile:
         counts[i["project"]] = counts.get(i["project"], 0) + 1
@@ -255,13 +266,18 @@ async def read_work(
     order = {k: n for n, (k, _) in enumerate(PILES)}
     # piles in their order, the most recently touched first inside each
     shown.sort(key=lambda i: i["touched"], reverse=True)
-    shown.sort(key=lambda i: order[i["pile"]])
+    # what a program wrote comes last in its pile, and what is the operator's only by default
+    # after what waits on them, so neither pushes a question off the page
+    shown.sort(key=lambda i: (order[i["pile"]], i["automatic"], i["default_owner"]))
     try:
         start = max(0, int(before)) if before else 0
     except ValueError:
         start = 0
     size = max(1, min(limit, MAX_LIMIT))
     page = shown[start:start + size]
+    said = await headline.of(pool, [i["id"] for i in page])
+    for i in page:
+        i["headline"] = said.get(i["id"])
     return {"piles": piles, "projects": projects, "items": page,
             "older": str(start + size) if start + size < len(shown) else None}
 

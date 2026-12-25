@@ -40,7 +40,7 @@ async def test_one_list_once_each_with_duplicates_joined_and_the_count_explained
     assert out["made_of"] == {
         "live prompts": 2, "failures and seats": 0, "open threads waiting on you": 0,
         "open threads yours by default": 1, "notes to file": 0, "possible duplicates": 0,
-        "joined as duplicates": 1}
+        "written by programs": 0, "joined as duplicates": 1}
 
 
 def test_a_title_loses_its_shouting_prefix_and_is_cut_short() -> None:
