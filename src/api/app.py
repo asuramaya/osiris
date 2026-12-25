@@ -88,6 +88,16 @@ _HELPERS_DIR = Path(__file__).resolve().parent.parent.parent / "helpers"
 _UI_DIR = Path(__file__).resolve().parent.parent / "ui" / "static"
 
 
+class TalkSearchBody(BaseModel):
+    """One piece of a search through conversations: the words, the run they belong to, and where
+    the last piece stopped."""
+
+    model_config = ConfigDict(extra="forbid")
+    q: str = Field(max_length=200)
+    run: str = Field(max_length=64)
+    next: dict[str, Any] | None = None
+
+
 class _RevalidatingStaticFiles(StaticFiles):
     """A plain reload could still serve a STALE osiris.css/console.js/space.js after a /ui
     deploy: an adversarial review measured the canvas controls still bottom-anchored on a
@@ -2181,6 +2191,21 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             p, mcp_url=f"http://{s.osiris_mcp_host}:{s.osiris_mcp_port}/mcp", agent=agent)
         return {**got, "stamp": mark}
 
+    @app.get("/resolve")
+    async def resolve_ref_route(ref: str, p: asyncpg.Pool = Depends(get_pool)) -> dict[str, str]:
+        """The whole id of a decision or promise named by its first characters (old records hold
+        only the beginning of the id of the one that replaced them); 404 for none or several."""
+        import re
+
+        if not re.fullmatch(r"[0-9a-f-]{8,36}", ref):
+            raise HTTPException(404, "not an id")
+        rows = await p.fetch(
+            "SELECT id FROM objects WHERE type IN ('Decision', 'Thread') "
+            "AND id::text LIKE $1 || '%' LIMIT 2", ref)
+        if len(rows) != 1:
+            raise HTTPException(404, "no single match")
+        return {"id": str(rows[0]["id"])}
+
     @app.get("/first-day/item")
     async def first_day_item_route(ref: str, p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
         """One entry of the first-day page in full (see orchestrator/first_day.py)."""
@@ -2294,6 +2319,36 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             intent=str(state.get("intent") or ""), helper=helper is not None)
         head = await conversation.header(p, job, state)
         return {**head, **page}
+
+    @app.post("/find/conversations", response_model=None)
+    async def find_conversations_route(
+        body: TalkSearchBody, request: Request,
+    ) -> dict[str, Any] | JSONResponse:
+        """One piece of a search through what was said in conversations (talk_search.py).
+        The words travel in the body, never in the address, so no access log holds them. Private:
+        this machine, this console only, as the conversation page itself."""
+        import threading
+
+        from src.orchestrator import talk_search
+
+        if (denied := _home_guard(request, reading=False)) is not None:
+            return denied
+        talk_search.begin(body.run)
+        gone = threading.Event()
+
+        async def watch() -> None:
+            while not gone.is_set():
+                if await request.is_disconnected():
+                    gone.set()
+                    return
+                await asyncio.sleep(0.2)
+
+        watcher = asyncio.create_task(watch())
+        try:
+            return await asyncio.to_thread(
+                talk_search.search_piece, body.q, body.next, run=body.run, cancelled=gone)
+        finally:
+            watcher.cancel()
 
     @app.get("/sessions/{job}/conversation/stream", response_model=None)
     async def session_conversation_stream(

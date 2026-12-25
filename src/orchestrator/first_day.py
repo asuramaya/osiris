@@ -16,6 +16,7 @@ import asyncpg
 
 from src.installer import FIRST_SENTENCE, connect_lines
 from src.missing import RUN
+from src.orchestrator import open_format
 from src.orchestrator.recall import _written_by, recall
 
 SETUP = "agent:setup"   # osiris setup writes the first decision itself: not a program that worked here
@@ -156,6 +157,12 @@ async def read_first_day(pool: asyncpg.Pool, *, mcp_url: str, agent: str | None 
             "kind": r["kind"], "summary": r["summary"], "project": (r["project"] or "").removeprefix("repo:"),
             "at": r["written_at"].isoformat(), "agent": who.get("agent"),
             "program": _program(who), "model": who.get("model"), "picked_up": _took(r["took"])})
+    marks = await open_format.imported_marks(pool, [e["uuid"] for e in entries])
+    for e in entries:   # a record that came in from a file is not a program that worked here: say so
+        if (m := marks.get(e["uuid"])) is not None:
+            e["from_file"] = True
+            e["program"] = f"from a file, says {m.get('claimed_by') or 'someone unnamed'}"
+            e["model"] = None
     shown = sum(1 for e in entries if e["grp"] == "decision")
     handed = sum(1 for e in entries if e["grp"] == "handoff" and e["what"] == "decision") + more["handoff"]
     more["decision"] = max(decisions_total - handed - shown, 0)
@@ -171,10 +178,15 @@ async def read_first_day(pool: asyncpg.Pool, *, mcp_url: str, agent: str | None 
         "SELECT o.id, (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id AND s.name='summary' "
         " ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) AS summary "
         "FROM objects o WHERE o.id::text = ANY($1::text[])", wanted)} if wanted else {}
+    short = [w for w in wanted if len(w) < 36]   # old records: only the beginning of the id
+    for w in short:
+        found = await pool.fetch("SELECT id FROM objects WHERE id::text LIKE $1 || '%' LIMIT 2", w)
+        if len(found) == 1:
+            names[w] = (await _named(pool, [found[0]["id"]]) or [{"summary": ""}])[0]["summary"]
     for e in entries:
-        e["replaced_by"] = names.get(str(e.pop("replaced_by_id", None)))
+        e["replaced_by"] = names.get(str(e.pop("replaced_by_id", None))) or None
     programs: dict[str, dict[str, Any]] = {}
-    for e in entries:   # newest first, so the first sighting is the latest
+    for e in (x for x in entries if not x.get("from_file")):   # newest first, so the first sighting is the latest
         key = str(e["agent"])
         got = programs.setdefault(key, {"agent": e["agent"], "program": e["program"], "model": e["model"],
                                         "project": e["project"], "at": e["at"], "count": 0})
@@ -194,15 +206,16 @@ async def read_first_day(pool: asyncpg.Pool, *, mcp_url: str, agent: str | None 
 
 
 async def _named(pool: asyncpg.Pool, ids: list[Any]) -> list[dict[str, str]]:
-    """{id (the short one), uuid, summary} for each object, in the order given."""
+    """{id (the short one), uuid, summary} for each object, in the order given. An id may be the whole
+    one or, in old records, its beginning."""
     out = []
     for oid in ids:
-        text = await pool.fetchval(
-            "SELECT (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id AND s.name='summary' "
-            " ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) FROM objects o WHERE o.id::text = $1",
-            str(oid))
-        if text:
-            out.append({"id": str(oid)[:8], "uuid": str(oid), "summary": text})
+        row = await pool.fetchrow(
+            "SELECT o.id, (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id AND s.name='summary' "
+            " ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) AS summary FROM objects o "
+            "WHERE o.id::text = $1::text OR (length($1::text) < 36 AND o.id::text LIKE $1::text || '%') LIMIT 1", str(oid))
+        if row and row["summary"]:
+            out.append({"id": str(row["id"])[:8], "uuid": str(row["id"]), "summary": row["summary"]})
     return out
 
 
@@ -220,7 +233,8 @@ async def read_item(pool: asyncpg.Pool, ref: str) -> dict[str, Any]:
     is_thread = got.get("type") == "Thread"
     replaced = await pool.fetch(   # a replaced decision carries `superseded_by` naming the one that replaced it
         "SELECT a.object_id FROM current_assertions a JOIN objects t ON t.id=a.object_id "
-        "WHERE a.name='superseded_by' AND a.value #>> '{}' = $1::text", str(oid))
+        "WHERE a.name='superseded_by' AND (a.value #>> '{}' = $1::text "
+        " OR (length(a.value #>> '{}') BETWEEN 8 AND 35 AND $1::text LIKE (a.value #>> '{}') || '%'))", str(oid))
     replaced_by = got.get("superseded_by")
     kept: dict[str, Any] | None = None
     if is_thread and got.get("status") == "resolved":
@@ -237,11 +251,19 @@ async def read_item(pool: asyncpg.Pool, ref: str) -> dict[str, Any]:
         "ORDER BY observed_at DESC, id DESC LIMIT 1", oid)
     took = took_row["value"] if took_row else None
     grounds = await pool.fetch("SELECT to_id FROM links WHERE from_id=$1 AND type='grounded_by'", oid)
+    mark = (await open_format.imported_marks(pool, [oid])).get(str(oid))
+    from_file = None
+    if mark is not None:
+        read_in = await pool.fetchval(
+            "SELECT observed_at FROM current_assertions WHERE object_id=$1 AND name='imported_from' "
+            "ORDER BY confidence DESC, observed_at DESC, id DESC LIMIT 1", oid)
+        from_file = {"claimed_by": mark.get("claimed_by"), "at": read_in.isoformat() if read_in else None}
     return {
         "uuid": str(oid),
         "kind": "promise" if is_thread else ("handoff" if took is not None or got.get("is_handoff") == "true" else "decision"),
         "summary": got.get("summary"), "why": got.get("rationale"), "status": got.get("status"),
         "program": _program(who), "model": who.get("model"), "at": who.get("at"), "agent": who.get("agent"),
+        "from_file": from_file,
         "replaced": await _named(pool, [r["object_id"] for r in replaced]),
         "replaced_by": await _named(pool, [replaced_by]) if replaced_by else [],
         "kept": kept, "picked_up": {"by": _took(took), "at": took_row["observed_at"].isoformat()} if took_row else None,

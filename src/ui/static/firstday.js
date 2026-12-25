@@ -61,7 +61,11 @@ function firstdayHistoryHtml(it) {
   var go = function(list) { return (list || []).map(function(x) { return '<button type="button" class="firstday-go" data-first-go="' + homeText(x.uuid) + '">' + homeText(x.summary) + '</button>'; }).join(' '); };
   var who = homeText((it.program || '') + (it.model ? ', ' + it.model : '')) + (it.at ? ', ' + homeText(firstdayDate(it.at)) : '');
   // the panel already shows the reason and what it rests on: this adds who, when, and what came before and after
-  var out = line('Written by', who) + line('Replaces', go(it.replaced)) + line('Replaced by', go(it.replaced_by));
+  // a record read in from a file was not written by a program here: the file only CLAIMS a writer
+  var written = it.from_file
+    ? line('Came from a file', 'read in' + (it.from_file.at ? ' ' + homeText(firstdayDate(it.from_file.at)) : '') + '; the file names ' + homeText(it.from_file.claimed_by || 'no one') + ' as the writer')
+    : line('Written by', who);
+  var out = written + line('Replaces', go(it.replaced)) + line('Replaced by', go(it.replaced_by));
   if (it.kept) {
     out += line('Kept', homeText(it.kept.how || 'closed') + (it.kept.at ? ', ' + homeText(firstdayDate(it.kept.at)) : ''));
     out += line('Evidence', [it.kept.evidence_text ? homeText(it.kept.evidence_text) : '', go(it.kept.evidence)].filter(Boolean).join(' '));

@@ -169,6 +169,7 @@ if (typeof document !== 'undefined') {
 // closeAllDropdowns() drops its own workspace-dropdown/workspace-pill lines since neither
 // element exists anymore.
 function closeAllDropdowns() {
+  if (typeof talkFindStop === 'function') talkFindStop(); // a search through conversations ends with the box
   var rd = document.getElementById('repo-dropdown'); if(rd) rd.style.display='none';
   var od = document.getElementById('omni-dropdown'); if(od) od.style.display='none';
   var rp = document.getElementById('repo-pill'); if(rp) rp.classList.remove('open');
@@ -1784,7 +1785,13 @@ function handleOmniSearchInput(val) { const clear = $('search-clear-btn'); if (c
 // Run the search again for what is in the box (when something it waited for has arrived).
 function omniRefresh() { const i = $('search'); if (i && i.value && document.activeElement === i) runOmniSearch(i.value); }
 function clearOmniSearch(e) { if (e) e.stopPropagation(); $('search').value = ''; handleOmniSearchInput(''); }
-let OMNI_SEARCH_TOKEN = 0, OMNI_SEARCH_TIMER = null, OMNI_PENDING = false;
+let OMNI_SEARCH_TOKEN = 0, OMNI_SEARCH_TIMER = null, OMNI_PENDING = false, OMNI_LAST = null, OMNI_TALK_TIMER = null;
+// the list drawn again when a piece of the conversations search has come in (the box still open, the same words)
+function omniTalkRepaint() {
+  const dd = $('omni-dropdown'); if (!dd || dd.style.display !== 'flex') { if (typeof talkFindStop === 'function') talkFindStop(); return; } // a list that is gone ends the search
+  if (!OMNI_LAST || OMNI_LAST.q.trim() !== TALKFIND.q) return;
+  OMNI_ITEMS = OMNI_LAST.compose(OMNI_LAST.found, OMNI_LAST.graph); OMNI_SEL = Math.min(OMNI_SEL, OMNI_ITEMS.length - 1); renderOmniList(OMNI_LAST.q);
+}
 function runOmniSearch(q) {
   ensureCompositions(); // the saved compositions are read the first time the search is used
   if (typeof searchSettingsLoad === 'function') searchSettingsLoad(); // the settings list, kept in memory for the search
@@ -1808,8 +1815,11 @@ function runOmniSearch(q) {
     const more = typeof searchEverything === 'function' ? searchEverything(found, quick.mail) : [];
     // pages, settings and commands stand above what the server and the graph found; "Show on the map" is last
     const onMap = { cat: 'Everything', label: 'Show \u201c' + q.trim() + '\u201d on the map', hint: 'Map', run: () => { switchSurface('browse').then(() => filterEntitySearch(q.trim())); } };
-    return quick.open.concat(quick.mail, quick.agents, quick.memory, toolHits, compHits, more, graph || [], [onMap]).slice(0, 44);
+    return quick.open.concat(quick.mail, quick.agents, quick.memory, toolHits, compHits, more, graph || [], [onMap]).slice(0, 44)
+      .concat(typeof talkFindRows === 'function' ? talkFindRows(omniTalkRepaint) : []);
   };
+  OMNI_LAST = { q: q, compose: compose, found: null, graph: null };
+  if (typeof TALKFIND !== 'undefined' && TALKFIND.q !== q.trim()) talkFindReset();
   OMNI_ITEMS = compose(null);
   OMNI_SEL = Math.min(OMNI_SEL, OMNI_ITEMS.length - 1);
   renderOmniList(q);
@@ -1842,16 +1852,21 @@ function runOmniSearch(q) {
         .slice(0, 4)
         .map(({ n, text }) => ({ label: text, hint: 'Agent', cat: 'Everything', run: () => { switchSurface('browse'); focus(n.id); } }));
     }
+    OMNI_LAST.found = found; OMNI_LAST.graph = graphHits.concat(agentHits);
     OMNI_ITEMS = compose(found, graphHits.concat(agentHits));
     OMNI_SEL = Math.min(OMNI_SEL, OMNI_ITEMS.length - 1);
     renderOmniList(q);
   }, 200);
+  // what was said in conversations follows, a piece at a time, under the other groups
+  clearTimeout(OMNI_TALK_TIMER);
+  OMNI_TALK_TIMER = setTimeout(() => { if (myToken === OMNI_SEARCH_TOKEN && typeof talkFindRun === 'function') talkFindRun(q.trim(), omniTalkRepaint); }, 350);
 }
 function renderOmniList(q) { const list = $('omni-list'); if (!list) return; if (!OMNI_ITEMS.length) { list.innerHTML = OMNI_PENDING ? '<div class="dd-empty">Searching…</div>' : '<div class="dd-empty">No matches for "' + esc(q) + '".</div>'; return; } let html = '', lastCat = null; OMNI_ITEMS.forEach((c, i) => { const cat = c.cat || 'Tools'; if (cat !== lastCat) { html += '<div class="omni-cat">' + esc(cat) + '</div>'; lastCat = cat; } html += '<div class="omni-row' + (i === OMNI_SEL ? ' sel' : '') + '" data-i="' + i + '" onclick="execOmniItem(' + i + ')"><span class="omni-label">' + esc(c.label) + '</span>' + (c.hint ? '<span class="omni-hint">' + esc(c.hint) + '</span>' : '') + '</div>'; }); list.innerHTML = html; list.querySelectorAll('[data-i]').forEach(el => el.onmouseenter = () => { OMNI_SEL = +el.dataset.i; paintOmniSel(); }); paintOmniSel(); }
 function paintOmniSel() { document.querySelectorAll('#omni-list .omni-row').forEach(el => el.classList.toggle('sel', +el.dataset.i === OMNI_SEL)); const sel = document.querySelector('#omni-list .sel'); if (sel) sel.scrollIntoView({ block: 'nearest' }); }
 function omniKey(e) { const dd = $('omni-dropdown'), isOpen = dd && dd.style.display === 'flex'; if (e.key === 'ArrowDown') { e.preventDefault(); if (!isOpen) { runOmniSearch(e.target.value); return; } OMNI_SEL = Math.min(OMNI_SEL + 1, OMNI_ITEMS.length - 1); paintOmniSel(); } else if (e.key === 'ArrowUp') { e.preventDefault(); if (!isOpen) return; OMNI_SEL = Math.max(OMNI_SEL - 1, 0); paintOmniSel(); } else if (e.key === 'Enter') { if (isOpen && OMNI_ITEMS[OMNI_SEL]) { e.preventDefault(); execOmniItem(OMNI_SEL); } } else if (e.key === 'Escape') { e.preventDefault(); if (e.target.value) clearOmniSearch(); else { closeAllDropdowns(); e.target.blur(); collapseSearchIfUnfocused(); } } }
 function execOmniItem(idx) {
   const item = OMNI_ITEMS[idx]; if (!item) return;
+  if (item.keep) { item.run(); return; } // a line that only says how the search goes stays
   closeAllDropdowns(); $('search').blur(); collapseSearchIfUnfocused(); // the answer is opened: the list gives way
   item.run();
 }

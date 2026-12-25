@@ -871,7 +871,7 @@ const Osiris = (() => {
     in_thread: ["In thread", "Holds"], answers: ["Answers", "Answered by"], ruled_by: ["Ruled by", "Ruled on"],
     supersedes: ["Replaces", "Replaced by"], revises: ["Revises", "Revised by"], cites: ["Cites", "Cited by"],
     informs: ["Informs", "Informed by"], mentions: ["Mentions", "Mentioned by"],
-    decided_in: ["Decided in", "Decided here"], grounded_by: ["Grounded by", "Grounds"],
+    decided_in: ["Decided in", "Decided here"], grounded_by: ["Rests on", "Grounds"],
     implements: ["Carries out", "Carried out by"], resolved_by: ["Settled by", "Settles"],
     closed_by: ["Closed by", "Closes"], recorded_by: ["Recorded by", "Recorded"],
     noted_in: ["Noted in", "Notes"], witnesses: ["Witnessed", "Witnessed by"],
@@ -1050,6 +1050,20 @@ const Osiris = (() => {
       const item = { id: String(p.value), type: "?", label: "Another decision", at: "" };
       groups.push({ link, dir, count: 1, items: [item] }); pointers.push(item);
     }
+    // a guess ("May come from") that repeats a stated link is left out
+    const stated = new Set();
+    for (const g of groups) if (!String(g.link).startsWith("possible_")) for (const it of g.items || []) stated.add(String(it.id));
+    for (let i = groups.length - 1; i >= 0; i--) {
+      const g = groups[i];
+      if (!String(g.link).startsWith("possible_")) continue;
+      const keep = (g.items || []).filter((it) => !stated.has(String(it.id)));
+      if (keep.length === (g.items || []).length) continue;
+      if (!keep.length) groups.splice(i, 1); else { g.count = Math.max(0, g.count - (g.items.length - keep.length)); g.items = keep; }
+    }
+    // old records hold only the beginning of the other decision's id: find the whole one
+    await Promise.all(pointers.filter((it) => it.id.length !== 36).map((it) => fetch(`/resolve?ref=${encodeURIComponent(it.id)}`)
+      .then((r) => (r.ok ? r.json() : null)).then((x) => { if (x && x.id) it.id = x.id; }).catch(() => {})));
+    if (stale()) return;
     let title, texts, html;
     try {
       title = panelTitle(o); texts = panelTexts(o, title);

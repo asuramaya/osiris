@@ -200,4 +200,69 @@ function searchOnce() {
   var seen = {};
   return function(row) { var k = row.hint + '|' + row.label; if (seen[k]) return false; seen[k] = true; return true; };
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { searchOnce, searchPages, searchGraphHit, searchKind, searchDate, searchWords, searchHas, searchName, searchSnippet, searchMailInScope, searchInstant, searchEverything, searchAgents, searchSettings, SEARCH };
+// ── In conversations ─────────────────────────────────────────────────────────
+// What was said in a conversation is read from the transcript files by the server, newest first, in
+// pieces of about a second. The box asks for the next piece by itself while it is open; a new word, or
+// the box closing, ends the search (here by aborting the read, which the server notices and stops on).
+// The words go in the body of a POST, never in an address.
+const TALKFIND = { run: '', q: '', hits: [], next: null, done: true, started: false, note: '', cap: 20, ctl: null, failed: false };
+function talkFindStop() { if (TALKFIND.ctl) { try { TALKFIND.ctl.abort(); } catch (e) { /* already over */ } } TALKFIND.ctl = null; TALKFIND.run = ''; }
+function talkFindReset() { talkFindStop(); Object.assign(TALKFIND, { q: '', hits: [], next: null, done: true, started: false, note: '', cap: 20, failed: false }); }
+function talkFindDay(iso) {
+  var t = Date.parse(iso || ''); if (isNaN(t)) return '';
+  var days = (Date.now() - t) / (24 * 3600 * 1000);
+  return days < 6 ? new Date(t).toLocaleDateString([], { weekday: 'long' }) : searchDate(iso);
+}
+function talkFindWhen(iso) {
+  var t = Date.parse(iso || ''); if (isNaN(t)) return '';
+  var d = new Date(t), today = new Date();
+  var time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === today.toDateString() ? 'today ' + time : searchDate(iso) + ' ' + time;
+}
+async function talkFindRun(q, repaint) {
+  if (TALKFIND.q === q && TALKFIND.started) return;
+  talkFindReset(); TALKFIND.q = q; TALKFIND.started = true; TALKFIND.done = false;
+  var run = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  TALKFIND.run = run; TALKFIND.ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  await talkFindMore(run, repaint);
+}
+async function talkFindMore(run, repaint) {
+  var T = TALKFIND;
+  while (T.run === run && !T.done && T.hits.length < T.cap) {
+    var out = null;
+    try {
+      var res = await fetch('/find/conversations', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q: T.q, run: run, next: T.next }), signal: T.ctl ? T.ctl.signal : undefined });
+      out = res.ok ? await res.json() : null;
+    } catch (e) { out = null; }
+    if (T.run !== run) return;
+    if (!out || out.ended) { T.failed = !out; T.done = true; T.note = ''; break; }
+    var seen = {}; T.hits.forEach(function(h) { seen[h.job + ':' + h.at_item] = 1; });
+    (out.hits || []).forEach(function(h) { if (!seen[h.job + ':' + h.at_item]) T.hits.push(h); });
+    T.hits.sort(function(a, b) { return String(b.at || '') < String(a.at || '') ? -1 : 1; });
+    T.next = out.next; T.done = !out.next;
+    T.note = out.at ? 'Looking further back, now at ' + talkFindDay(out.at) : 'Looking further back';
+    if (typeof repaint === 'function') repaint();
+  }
+  if (T.run === run) { if (T.done) T.note = ''; if (typeof repaint === 'function') repaint(); }
+}
+function talkFindRows(repaint) {
+  var T = TALKFIND, rows = [];
+  if (!T.started) return rows;
+  var cat = 'In conversations';
+  T.hits.forEach(function(h) {
+    rows.push({ cat: cat, label: h.hidden ? 'A line here is hidden, it looks like it holds a key.' : h.line,
+      hint: h.name + ' \u00b7 ' + talkFindWhen(h.at) + (h.who === 'you' ? ' \u00b7 you' : ''),
+      run: function() { return openAddress({ open: 'agent:' + h.job, v: 'chat', at: h.at_item }); } });
+  });
+  if (!T.done && T.hits.length >= T.cap) {
+    rows.push({ cat: cat, label: 'Keep looking', hint: 'Older conversations', keep: true,
+      run: function() { T.cap += 20; talkFindMore(T.run, repaint); } });
+  } else if (!T.done) {
+    rows.push({ cat: cat, label: (T.note || 'Looking in conversations') + '\u2026', hint: '', keep: true, run: function() {} });
+  } else if (!T.hits.length) {
+    rows.push({ cat: cat, label: T.failed ? 'Conversations could not be searched just now.' : 'Nothing said in a conversation matches.', hint: '', keep: true, run: function() {} });
+  }
+  return rows;
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { talkFindRows, talkFindDay, TALKFIND, searchOnce, searchPages, searchGraphHit, searchKind, searchDate, searchWords, searchHas, searchName, searchSnippet, searchMailInScope, searchInstant, searchEverything, searchAgents, searchSettings, SEARCH };

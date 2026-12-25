@@ -1238,7 +1238,7 @@ async def cmd_soul_key(
     exact: bool = False, recovery_file: str | None = None, full: bool = False,
     envelope_action: str | None = None, recipient: str | None = None,
     label: str | None = None, allow_no_hardware: bool = False,
-    pool: asyncpg.Pool | None = None,
+    pool: asyncpg.Pool | None = None, quiet: bool = False,
 ) -> int:
     """osiris soul-key <status|init|rotate|restore-drill|enroll-recovery|verify-recovery|
     recover|reseal|envelope>:
@@ -1294,6 +1294,11 @@ async def cmd_soul_key(
             print(f"osiris soul-key {action}: refused: {out['error']}", file=sys.stderr)
             render.emit(out, as_json=as_json, title=f"soul-key {action}")
             return 1
+        if quiet:
+            # setup's own call: one line, and no advice about services a stranger does not
+            # have (setup starts the servers itself, after the key exists)
+            print(f"made the encryption key: {out.get('path', 'done')}")
+            return 0
         out["restart_units"] = _SOUL_KEY_RESTART_UNITS
         restart_cmd = f"systemctl --user restart {' '.join(_SOUL_KEY_RESTART_UNITS)}"
         if restart:
@@ -4742,6 +4747,7 @@ async def cmd_deploy(
     wait_for_pg_dump: WaitForPgDump = _real_wait_for_pg_dump,
     update_deploy_snapshot: UpdateDeploySnapshot = _real_update_deploy_snapshot,
     deploy_settings: Settings | None = None,
+    archive_script: Callable[[Path], Awaitable[str]] | None = None,
 ) -> int:
     """The deploy sequence as one verb: a live near-miss once held up a batch because
     src/orchestrator/handshake.py carried another agent's uncommitted WIP while the three
@@ -4859,6 +4865,9 @@ async def cmd_deploy(
             print(note)
         for note in await _run_name_alias_automerge(pool):
             print(note)
+
+        if archive_script is not None:  # the real one is handed in by `osiris deploy` only
+            print(await archive_script(root))
 
         expects_unit_install = bool(user_unit_sources(root))
         unit_notes = await install_units(root)
@@ -9194,6 +9203,9 @@ def _build_parser() -> argparse.ArgumentParser:
                                  "encryption pass's own progress instead, instantly")
     p_soul_key.add_argument("--json", action="store_true", dest="as_json",
                             help="machine-readable: one compact JSON line")
+    p_soul_key.add_argument("--quiet", action="store_true",
+                            help="init only: print one line (what `osiris setup` uses), "
+                                 "no advice about restarting services")
 
     p_restic_key = sub.add_parser("restic-key", description=_d(
         "Manage the credential for the off-box restic backup runner: check its status "
@@ -11005,7 +11017,8 @@ def _main(argv: list[str] | None = None) -> int:
             repo_url=args.repo_url, restart=args.restart, as_json=args.as_json,
             exact=args.exact, recovery_file=args.recovery_file, full=args.full,
             envelope_action=args.envelope_action, recipient=args.recipient,
-            label=args.label, allow_no_hardware=args.allow_no_hardware))
+            label=args.label, allow_no_hardware=args.allow_no_hardware,
+            quiet=args.quiet))
     if args.command == "restic-key":
         return asyncio.run(cmd_restic_key(
             args.action, path=args.path, backend=args.backend, as_json=args.as_json))
@@ -11128,7 +11141,9 @@ def _main(argv: list[str] | None = None) -> int:
             with_worker=args.with_worker,
             register=[t for t in ("claude", "crush", "codex", "opencode") if getattr(args, t)])
     if args.command == "deploy":
-        return asyncio.run(cmd_deploy())
+        from src.orchestrator.archive_script import bring_up_to_date
+
+        return asyncio.run(cmd_deploy(archive_script=bring_up_to_date))
     if args.command == "merge":
         return asyncio.run(cmd_merge(args.dupe, args.into, args.evidence, actor=args.actor,
                                      force=args.force, because=args.because))
@@ -11162,6 +11177,13 @@ def _main(argv: list[str] | None = None) -> int:
             offload_remove=args.offload_remove, because=args.because,
             ruling=args.ruling, actor=args.actor, as_json=args.as_json))
     if args.command == "backup-status":
+        from src.missing import small_install
+
+        if small_install() and not (args.as_json or args.vault or args.backups):
+            # a small install has none of the timers and vault this panel lists: answer what
+            # `setup --backup-status` answers, the same words
+            return cmd_setup(check=False, yes=False, offline=False, mcp_port=8790,
+                             console_port=8011, register=[], backup_check=True)
         return asyncio.run(cmd_backup_status(
             vault=args.vault, backups=args.backups, as_json=args.as_json))
     if args.command == "amend-practice":

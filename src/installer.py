@@ -811,7 +811,7 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     mark("containers")
     if not env.key.exists():
         if not step("making the encryption key",
-                    uv + ["osiris", "soul-key", "init", "--backend", "file"]):
+                    uv + ["osiris", "soul-key", "init", "--backend", "file", "--quiet"]):
             return 1
         mark("key")
     rev = env.revision()

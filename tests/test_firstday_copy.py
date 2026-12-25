@@ -41,3 +41,14 @@ def test_the_history_of_a_record_says_only_what_exists() -> None:
     assert "Replaced by" not in full                                       # what does not exist is not there
     assert "Replaces" not in bare and "Kept" not in bare and "Picked up" not in bare   # no empty boxes
     assert err == ""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_a_record_from_a_file_says_so_in_its_history_and_escapes_what_the_file_wrote() -> None:
+    script = (
+        "const f=require('./src/ui/static/firstday.js');"
+        "console.log(JSON.stringify(f.firstdayHistoryHtml({program:'from a file, says <b>x</b>',model:null,at:null,why:null,"
+        "from_file:{claimed_by:'agent:somebody <i>else</i>',at:'2026-12-25T10:00:00+00:00'},replaced:[],replaced_by:[],kept:null,picked_up:null,based_on:[]})));")
+    html = json.loads(subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=30, check=True).stdout)
+    assert "Came from a file" in html and "the file names agent:somebody" in html and "Written by" not in html
+    assert "<i>" not in html and "&lt;i&gt;" in html                          # what a file says is shown, never run

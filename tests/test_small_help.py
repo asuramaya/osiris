@@ -93,3 +93,35 @@ def test_a_full_install_and_an_untouched_checkout_keep_the_complete_help(
 def test_a_command_outside_the_short_list_still_parses() -> None:
     assert _build_parser().parse_args(["mint-seat", "x"]).command == "mint-seat"
     assert _top_level_help(["mint-seat", "--help"]) is None
+
+
+# --- what setup says and the small install's backup answer ---------------------------------------
+
+def test_setup_makes_the_key_quietly_and_names_no_service_advice() -> None:
+    from src import installer
+    src_text = Path(installer.__file__).read_text()
+    assert '"soul-key", "init", "--backend", "file", "--quiet"' in src_text
+    # no line of setup tells anyone to restart a service by hand
+    for n, line in enumerate(src_text.splitlines(), 1):
+        assert not ("systemctl" in line and "restart" in line), f"installer.py:{n}"
+
+
+def test_soul_key_init_quiet_prints_one_line(
+        tmp_path: Path, capsys: Cap, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    monkeypatch.setenv("HOME", str(tmp_path))
+    key = tmp_path / "soul.key"
+    code = asyncio.run(cli.cmd_soul_key("init", path=str(key), backend="file", quiet=True))
+    out = capsys.readouterr().out
+    assert code == 0 and key.exists()
+    assert out.strip().count("\n") == 0 and "systemctl" not in out and "restart" not in out
+
+
+def test_backup_status_on_a_small_install_answers_what_setup_answers(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Cap) -> None:
+    _home(tmp_path, monkeypatch, {"worker": False, "profile": "core"})
+    seen: dict[str, object] = {}
+    monkeypatch.setattr(cli, "cmd_setup", lambda **kw: seen.update(kw) or 0)
+    assert cli._main(["backup-status"]) == 0
+    assert seen["backup_check"] is True and seen["check"] is False
+    capsys.readouterr()

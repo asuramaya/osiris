@@ -585,7 +585,10 @@ def test_the_one_search_has_its_groups_in_order_and_instant_ones_come_first(chro
     assert "Agents" not in got["groups"] or got["groups"].index("Agents") < got["groups"].index("Everything")
     assert any(h.startswith("Thread · open") for h in got["everything"]) and any(h.startswith("Thread · closed") for h in got["everything"])
     assert any(h.startswith("Decision") for h in got["everything"])
-    assert got["listed"][-1] == "Everything" and got["listed"][0] == "In mail"
+    # what was said in conversations comes last, under every other group
+    others = [c for c in got["listed"] if c != "In conversations"]
+    assert others[-1] == "Everything" and got["listed"][0] == "In mail"
+    assert "In conversations" not in got["listed"] or got["listed"][-1] == "In conversations"
     assert not got["errors"], got["errors"]
 
 
