@@ -94,7 +94,7 @@ async def _candidate_rows(pool: asyncpg.Pool) -> list[dict[str, Any]]:
         "   AND a.name='owner' ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) "
         "   AS owner, "
         " (SELECT max(sa.observed_at) FROM assertions sa WHERE sa.object_id=o.id "
-        "   AND sa.evidence_class='self_declared') AS last_touched, "
+        "   AND sa.evidence_class='self_declared' AND sa.name<>'headline') AS last_touched, "
         f" {CONTESTED_SQL} AS contested "
         "FROM objects o "
         f"WHERE o.type='Thread' AND o.merged_into IS NULL AND o.status='active' "

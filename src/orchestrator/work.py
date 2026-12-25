@@ -51,7 +51,7 @@ NO_PROJECT = "No project"
 # Untouched means no person or agent changed it: housekeeping writes do not count as a touch.
 _HOUSEKEEPING = ("hygiene_nudged_at", "hygiene_stage", "rot_candidate", "stale_after",
                  "derivation_abstained_in_repo", "derivation_abstained_noted_in", "source_model",
-                 "reclassified_because", "is_handoff")
+                 "reclassified_because", "is_handoff", "headline")
 
 # Activity is what a person or an agent did. An automatic writer must not move an item (the
 # landing auditor writes to its audit threads on every pass and kept them at the top of the

@@ -66,7 +66,8 @@ def checked(text: Any) -> str | None:
 
 
 async def put(actions: Any, oid: Any, text: str | None, source: str) -> None:
-    """Keep an already checked headline on a record; a later one takes its place."""
+    """Keep an already checked headline on a record; a later one takes its place. It says again
+    what is there, so no clock that asks when somebody last worked on the record counts it."""
     if text is not None:
         await actions.assert_property(oid, "headline", text, source, datetime.now(UTC), 0.9,
                                       evidence_class="self_declared")

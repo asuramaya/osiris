@@ -248,3 +248,30 @@ async def test_headlines_are_read_for_many_at_once_and_unknown_ids_are_fine(
 ) -> None:
     assert await headline.of(actions.pool, []) == {}
     assert await headline.of(actions.pool, [uuid.uuid4()]) == {}
+
+
+async def test_giving_one_does_not_count_as_working_on_it(actions: Actions, ctx: Any) -> None:
+    """Old work given a sentence stays old: it keeps its place, its reason and its date in every
+    list that asks when somebody last touched it."""
+    from src.orchestrator import no_regrow, obligation_hygiene
+
+    tid = str(await open_thread(actions, "Mend the pump", repo="yard", kind="obligation",
+                                owner=ME, source=ME))
+    await actions.pool.execute(
+        "UPDATE assertions SET observed_at = observed_at - interval '40 days' "
+        "WHERE object_id=$1::uuid", tid)
+
+    async def clocks() -> list[Any]:
+        row = await _row(actions, tid)
+        seen: list[Any] = [row["touched"], row["pile"], row["why"]]
+        for read in (no_regrow._candidate_rows, obligation_hygiene._open_obligation_rows):
+            seen += [r["last_touched"] for r in await read(actions.pool) if str(r["id"]) == tid]
+        return seen
+
+    before = await clocks()
+    assert len(before) == 5
+    await srv.thread(tid, "correct_summary", headline=GOOD, ctx=ctx)
+    assert (await _row(actions, tid))["headline"] == GOOD
+    assert await clocks() == before
+    await srv.thread(tid, "annotate", note="The seal is in the post", ctx=ctx)
+    assert (await clocks())[0] > before[0]          # a note is work

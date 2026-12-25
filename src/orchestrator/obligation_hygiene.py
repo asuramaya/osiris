@@ -120,7 +120,7 @@ async def _open_obligation_rows(pool: asyncpg.Pool) -> list[dict[str, Any]]:
         "   AND a.name='owner' ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) "
         "   AS owner, "
         " (SELECT max(sa.observed_at) FROM assertions sa WHERE sa.object_id=o.id "
-        "   AND sa.evidence_class='self_declared') AS last_touched, "
+        "   AND sa.evidence_class='self_declared' AND sa.name<>'headline') AS last_touched, "
         " (SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=o.id "
         "   AND a.name='hygiene_stage' ORDER BY a.confidence DESC, a.observed_at DESC, "
         "a.id DESC LIMIT 1) "
