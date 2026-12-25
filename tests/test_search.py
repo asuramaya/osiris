@@ -85,7 +85,10 @@ async def test_ranking_inherits_the_evidence_ladder(actions: Actions) -> None:
 async def test_stemming_and_phrases_work(actions: Actions) -> None:
     await _decision(actions, "decision:stem", "successor identities are minted with lineage",
                     "agent:a", EvidenceClass.SELF_DECLARED.value)
-    assert len((await _search(actions, "minting successors"))["hits"]) == 1  # stems match
+    # stems match; the catalog's own words may follow it as weaker hits, each marked so
+    hits = (await _search(actions, "minting successors"))["hits"]
+    assert [h["canonical"] for h in hits if "match" not in h] == ["decision:stem"], hits
+    assert hits[0]["canonical"] == "decision:stem"
     assert len((await _search(actions, '"minted with lineage"'))["hits"]) == 1  # phrase
     assert (await _search(actions, '"lineage with minted"'))["hits"] == []  # order matters
 

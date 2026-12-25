@@ -9,11 +9,11 @@ This guide takes you from an empty environment to a running Osiris instance with
 ## Fastest: one command
 
 On Linux, with Docker running and `uv` installed, from the clone (on a Mac, or without
-Docker, `uv run osiris setup` stops with one line and changes nothing: follow the sections below):
+Docker, `./osiris setup` stops with one line and changes nothing: follow the sections below):
 
 ```bash
-uv run osiris setup --check   # looks only, changes nothing, prints the plan and downloads
-uv run osiris setup           # asks for a typed yes, then does the plan
+./osiris setup --check   # looks only, changes nothing, prints the plan and downloads
+./osiris setup           # asks for a typed yes, then does the plan
 ```
 
 It starts the database (`deploy/compose.install.yml`), makes the key, migrates, starts the
@@ -23,8 +23,8 @@ housekeeping, see docs/CLI.md). `--with-worker` also starts Redis and the worker
 repair. Add `--claude`, `--crush`, `--codex` or `--opencode` to register the memory server with that tool, and
 `--offline` to download nothing. It leaves an Osiris, database or tool entry it did not make
 alone. A run that stops half way is picked up by running it again. After a restart of the
-computer nothing starts by itself: run `uv run osiris setup --yes` again, which only starts
-what stopped. `uv run osiris setup --stop` stops the servers it started. After you pull new code, run `uv run osiris setup --yes` again: it copies the database first, migrates and restarts the servers on the new code. `uv run osiris setup --backup` keeps a copy of your records and says how to put it back (keep `~/.config/osiris/soul.key` somewhere else too, the copy does not hold it). `uv run osiris setup --autostart` makes the servers start again by themselves after a reboot (undo: `--no-autostart`). The way out is `uv run osiris setup --uninstall` (add `--check` to only see the list): it keeps your records and says where they are. If you register Codex, OpenCode or Crush, setup keeps a private copy (readable only by you) of the settings file it changed in `~/.local/state/osiris/originals/`, so the uninstall can put the file back exactly; those files can hold model keys, so know that the copy exists. `--uninstall` removes it. Claude Code's settings file is never copied (it holds sign-in data): its entry is taken back through `claude mcp remove`. The sections below
+computer nothing starts by itself: run `./osiris setup --yes` again, which only starts
+what stopped. `./osiris setup --stop` stops the servers it started. After you pull new code, run `./osiris setup --yes` again: it copies the database first, migrates and restarts the servers on the new code. `./osiris setup --backup` keeps a copy of your records and says how to put it back (keep `~/.config/osiris/soul.key` somewhere else too, the copy does not hold it). `./osiris setup --autostart` makes the servers start again by themselves after a reboot (undo: `--no-autostart`). The way out is `./osiris setup --uninstall` (add `--check` to only see the list): it keeps your records and says where they are. If you register Codex, OpenCode or Crush, setup keeps a private copy (readable only by you) of the settings file it changed in `~/.local/state/osiris/originals/`, so the uninstall can put the file back exactly; those files can hold model keys, so know that the copy exists. `--uninstall` removes it. Claude Code's settings file is never copied (it holds sign-in data): its entry is taken back through `claude mcp remove`. The sections below
 do the same by hand.
 
 ---
@@ -193,7 +193,7 @@ database and Redis), `~/.config/osiris/` (the encryption key), two small folders
 and, if you used systemd, the unit files. Take the program away and keep what you wrote:
 
 ```bash
-# 1. Stop what you started. If `uv run osiris setup` started them:  uv run osiris setup --stop
+# 1. Stop what you started. If `./osiris setup` started them:  ./osiris setup --stop
 #    (it stops each one only if it is still the process setup started). With systemd:
 systemctl --user disable --now osiris-mcp.socket osiris-mcp osiris-worker osiris-pulse osiris-console osiris-manager
 rm ~/.config/systemd/user/osiris-*.service ~/.config/systemd/user/osiris-*.socket

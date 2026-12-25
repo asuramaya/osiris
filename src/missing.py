@@ -8,9 +8,11 @@ into one sentence naming the command, so nobody meets a traceback.
 from __future__ import annotations
 
 import importlib
+import json
+from pathlib import Path
 from typing import Any
 
-FULL_COMMAND = "uv sync --extra full"
+RUN = "./osiris"        # how every page and message tells a stranger to run a command
 
 # every top-level package the small install may lack (the guard tests read this list)
 FULL_ONLY = ("playwright", "pyee", "scipy", "igraph", "reportlab", "PIL", "phonenumbers",
@@ -21,9 +23,23 @@ class MissingPackage(RuntimeError):
     """Raised with the whole sentence; the command line and the console print it as it is."""
 
 
+def full_command() -> str:
+    """The command that gives THIS install the full set of packages. Setup's own record says
+    what the install is: one made by setup without a worker is small, and `--with-worker` is
+    how it grows; with a worker (or no record, a developer's own checkout) the default
+    `uv sync` already is the full set."""
+    try:
+        rec = json.loads((Path.home() / ".local" / "state" / "osiris" / "setup.json").read_text())
+    except (OSError, ValueError):
+        return "uv sync"
+    if isinstance(rec, dict) and rec.get("worker") is False and rec.get("profile") != "full":
+        return f"{RUN} setup --with-worker"
+    return "uv sync"
+
+
 def sentence(package: str, what: str) -> str:
     return (f"{what} needs the package {package}, which only the full install has. "
-            f"Add it with `{FULL_COMMAND}` and run the command again.")
+            f"Add it with `{full_command()}` and run the command again.")
 
 
 def need(package: str, what: str) -> Any:

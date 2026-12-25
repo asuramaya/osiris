@@ -304,7 +304,7 @@ class BoundedMCP(FastMCP):
                     if clashes:
                         from src.mcp_profile import name_clashes
 
-                        result = name_clashes(name, result, clashes)
+                        result = name_clashes(result, clashes)
             bounded = fit(result, tool=name)
             result_bytes = _response_byte_size(bounded)
             return tool.fn_metadata.convert_result(bounded)
@@ -366,7 +366,9 @@ class BoundedMCP(FastMCP):
 
     async def _keep_words(self, name: str, result: Any, ctx: Any) -> dict[str, list[Any]]:
         """After a write through the small profile: mark what was filed as the person's word, and
-        find the standing words each may take the place of. Returns those by short id."""
+        in settle find the standing words each may take the place of. Returns those by short id.
+        Not in record_decision: about a third of these hints are needless, too many for a tool
+        that is called again and again."""
         from src.orchestrator import about as asked
 
         if not isinstance(result, dict) or "error" in result:
@@ -379,7 +381,7 @@ class BoundedMCP(FastMCP):
             return {}
         pool = await _pool_get()
         said = {i[:8] for i in await asked.mark_said(Actions(pool), ids, ident.agent_id)}
-        if not said or not ident.project:
+        if name != "settle" or not said or not ident.project:
             return {}
         stands = await asked.standing(pool, ident.project)
         return {r["id"]: hints for r in stands if r["id"] in said and (
@@ -1883,21 +1885,19 @@ async def suggest_sources(object_ref: str) -> dict[str, Any]:
 
 @mcp.tool()
 async def search(
-    query: str, limit: int = 15, ctx: Context | None = None
+    query: str, limit: int = 15, also: list[str] | None = None, ctx: Context | None = None
 ) -> dict[str, Any]:
-    """Searches the graph's knowledge, not just its labels: full-text over names,
-    decision and thread summaries, and rationales. Accepts words, phrases, or
-    "quoted phrases" (websearch syntax). Results are ranked by relevance, evidence
-    grade, and recency, and each hit carries supporting detail: which field matched,
-    who asserted it, at what grade, when, and a snippet, so you can weigh what you
-    find, not just find it. Use it to check whether something has already been
-    decided or learned before re-deriving it. Zero-hit queries are logged for
-    monitoring."""
+    """Searches the graph's knowledge: full-text over names, decision and thread summaries,
+    and rationales. Accepts words, phrases, or "quoted phrases". Ranked by relevance, grade
+    and recency; each hit says which field matched, who asserted it, when, and a snippet. Use
+    it to check whether something was already decided before re-deriving it. Add 3 to 8 other
+    words a person might have used in `also`."""
     pool = await _pool_get()
     ident = await _ident_for(ctx)
     spec = {"op": "function", "name": "search",
             "args": {"q": query, "limit": limit,
-                     "caller": (ident.agent_id if ident else None)}}
+                     "caller": (ident.agent_id if ident else None),
+                     **({"also": also} if also else {})}}
     out = await comp.run_spec(pool, spec, None, name="search",
                               caller=(ident.agent_id if ident else None))
     items: dict[str, Any] = out["items"]  # unwrap the composition envelope

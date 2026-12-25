@@ -1,0 +1,30 @@
+#!/bin/sh
+# The one way to run osiris from this folder: ./osiris setup, ./osiris decide "...", and so on.
+# It runs `uv run` with the right packages for THIS install. A small install (or none yet) asks
+# for the default set without the developer tools; an install with a background worker, or the
+# full tool set, asks for everything. It reads ~/.local/state/osiris/setup.json, which setup
+# wrote; it changes nothing. It is safe to call from another folder by its full path: the
+# osiris command then runs where you stand (your own project, your own relative paths).
+set -eu
+dir=$(cd "$(dirname "$0")" && pwd)
+record="${HOME:-/nonexistent}/.local/state/osiris/setup.json"
+flags="--no-default-groups"
+if [ -r "$record" ]; then
+    if grep -Eq '"profile": *"full"|"worker": *true' "$record" 2>/dev/null; then
+        flags=""
+    elif ! grep -Eq '"worker": *false' "$record" 2>/dev/null \
+            && grep -Eq '"worker"|redis' "$record" 2>/dev/null; then
+        # a record older than the small install: setup counts a worker or a Redis in it as
+        # an install with a worker, so the launcher does too
+        flags=""
+    fi
+fi
+# `./osiris run python scripts/x.py` runs any other program of the project, from the project
+if [ "${1:-}" = "run" ]; then
+    shift
+    cd "$dir"
+    # shellcheck disable=SC2086
+    exec uv run $flags "$@"
+fi
+# shellcheck disable=SC2086
+exec uv run --project "$dir" $flags osiris "$@"

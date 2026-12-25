@@ -657,6 +657,13 @@ def _wait_http(url: str, seconds: float) -> bool:
     return False
 
 
+def group_flags(worker: bool, profile: str) -> list[str]:
+    """The uv flags that keep a small install small. An install with a background worker, or
+    the full tool set, takes the default set; every other `uv run` leaves out the developer
+    tools (88 MB) so that nothing we run adds them back. ./osiris applies the same rule."""
+    return [] if worker or profile == "full" else ["--no-default-groups"]
+
+
 PROCESSES = ("mcp", "worker", "console")  # a small install starts all of these but "worker"
 
 
@@ -703,13 +710,13 @@ def backup(env: Env, say: Callable[[str], None] = print) -> int:
     path = backup_database(env, say)
     if path is None:
         say("The copy could not be made (is the database container running? "
-            "`uv run osiris setup --yes` starts it).")
+            "`./osiris setup --yes` starts it).")
         return 1
     say(f"Copy written: {path}  (the newest {KEEP_COPIES} are kept)")
     say("To put a copy back, which replaces what is in the database now: stop the servers "
-        "first (`uv run osiris setup --stop`), run")
+        "first (`./osiris setup --stop`), run")
     say(f"  {restore_hint(env, path)}")
-    say("then start them again with `uv run osiris setup --yes`.")
+    say("then start them again with `./osiris setup --yes`.")
     say(f"The copy does not hold the encryption key. Keep {env.key} somewhere else too: "
         "without it the stored session transcripts in a restored copy cannot be read.")
     return 0
@@ -722,7 +729,7 @@ def backup_status(env: Env, say: Callable[[str], None] = print) -> int:
 
     copies = sorted((env.state_dir / "copies").glob("osiris-*.dump"))
     if not copies:
-        say("No copy of your records exists yet. Make one: uv run osiris setup --backup")
+        say("No copy of your records exists yet. Make one: ./osiris setup --backup")
         return 1
     newest = copies[-1]
     days = (_t.time() - newest.stat().st_mtime) / 86400
@@ -756,8 +763,9 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
         _make_secrets(env)
     e = _env_for(env, mcp_port, offline)
     e["OSIRIS_SECRETS_DIR"] = str(_secrets_dir(env))
-    uv = ["uv", "run"] + (["--offline"] if offline else [])
     rec = read_record(env) or {}
+    gflags = group_flags(env.worker, profile)
+    uv = ["uv", "run", *gflags] + (["--offline"] if offline else [])
     rec.update({"state": "started", "project": env.project, "db_port": env.db_port,
                 "redis_port": env.redis_port, "worker": env.worker,
                 "ports": ([env.db_port, env.redis_port, mcp_port, console_port] if env.worker
@@ -784,10 +792,13 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
             return False
         return True
 
-    if not (env.repo / ".venv").exists():
-        if not step("installing packages", ["uv", "sync"] + (["--offline"] if offline else [])):
+    if not (env.repo / ".venv").exists() or (env.worker and "packages-full" not in made):
+        # a small install syncs without the developer tools; one with a worker gets the whole
+        # default set (and keeps it: the launcher and the services then ask for the same)
+        if not step("installing packages",
+                    ["uv", "sync", *gflags] + (["--offline"] if offline else [])):
             return 1
-        mark("packages")
+        mark("packages-full" if env.worker else "packages")
     compose = ["docker", "compose", "-p", env.project, "-f", str(env.repo / _compose_file(env)),
                "up", "-d", "--wait", *(["postgres", "redis"] if env.worker else ["postgres"])]
     if not step("starting PostgreSQL and Redis" if env.worker else "starting PostgreSQL",
@@ -850,7 +861,7 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
             "The servers are stopped" + (f" and your copy from before is {copy}" if copy else "")
             + ". Fix the cause and run setup again" + (
                 f"; to go back to the copy: {restore_hint(env, copy)} (then "
-                "`uv run osiris setup --yes`)" if copy else "") + ".")
+                "`./osiris setup --yes`)" if copy else "") + ".")
         return 1
     if pending and current not in (None, UNKNOWN):
         say(f"  ... migrated {current} -> {head}")
@@ -939,18 +950,18 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     say(f"Console: http://127.0.0.1:{console_port}/ui/")
     say("")
     say("After a restart of the computer nothing starts by itself: run "
-        "`uv run osiris setup --yes` again. It only starts what stopped, about twenty "
+        "`./osiris setup --yes` again. It only starts what stopped, about twenty "
         "seconds.")
-    say("To stop the servers: `uv run osiris setup --stop`.")
-    say("To keep a copy of your records: `uv run osiris setup --backup` (it also says how to "
+    say("To stop the servers: `./osiris setup --stop`.")
+    say("To keep a copy of your records: `./osiris setup --backup` (it also says how to "
         f"put one back; keep {env.key} somewhere else too, the copy does not hold it).")
-    say("After you pull new code, run `uv run osiris setup --yes` again: it copies the "
+    say("After you pull new code, run `./osiris setup --yes` again: it copies the "
         "database first, migrates, and restarts the servers on the new code.")
     if suggest:
         flags = " ".join(f"--{t}" for t in suggest)
         say("")
         say(f"Not connected yet: {', '.join(suggest)} (found on this computer). To connect "
-            f"them, with a list of what it changes first: uv run osiris setup --yes {flags}")
+            f"them, with a list of what it changes first: ./osiris setup --yes {flags}")
     return 0
 
 
@@ -966,7 +977,7 @@ def stop(env: Env, say: Callable[[str], None] = print) -> int:
         env.execute(["systemctl", "--user", "stop", *[str(u) for u in boot.get("units", [])]],
                     dict(os.environ))
         say("  stopped the services (they start again at the next login or boot while "
-            "autostart is on; `uv run osiris setup --no-autostart` turns that off)")
+            "autostart is on; `./osiris setup --no-autostart` turns that off)")
     elif not _stop_all(env, rec, say):
         say("  nothing of setup's is running (a number that now belongs to something else is "
             "left alone)")

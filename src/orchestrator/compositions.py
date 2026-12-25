@@ -413,7 +413,11 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
     ruling outranks a mined echo at equal relevance in EVERY route. Every hit carries
     TESTIMONY (field, source, grade, when, snippet, via) and every call lands in search_log
     with which routes answered (relaxed / fuzzy / semantic), the quality telemetry this
-    engine is judged by."""
+    engine is judged by.
+
+    MEASURED (30 vague questions written by another model, run once; words route, first five):
+    a record's score is the SUM of its summary and rationale scores, the any-word route also
+    runs beside a strict hit, hand-off notes weigh half: 1 -> 9 of 30 for +3 percent of time."""
     q = str(args.get("q", "")).strip()[:300]  # a 50KB paste is not a query
     # STEP LAPS: where a slow search spends its time (it runs inside send, record_decision and
     # record_practice too, so one slow step is paid by all of them). Logged only past 1 s.
@@ -495,15 +499,19 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
     # short summary on term frequency alone.
     lap("id_route")
     _SQL = (
-        "WITH tq AS (SELECT websearch_to_tsquery('english', $1) AS v), "
+        "WITH handoffs AS MATERIALIZED (SELECT DISTINCT object_id FROM assertions_hot "
+        "  WHERE is_current AND name = 'is_handoff' AND left(value #>> '{}', 200) = 'true'), "
+        "tq AS (SELECT websearch_to_tsquery('english', $1) AS v), "
         "cand AS ("
         "  SELECT DISTINCT ON (o.id) o.id, o.type, o.canonical, a.name AS field, "
         "   a.value #>> '{}' AS text, a.source_id, a.evidence_class, a.observed_at, "
         "   (ts_rank(to_tsvector('english', a.value #>> '{}'), tq.v, 1) * " + _GRADE_W + " * "
+        "    (CASE WHEN hh.object_id IS NULL THEN 1.0 ELSE 0.5 END) * "
         "    (1.0 / (1.0 + EXTRACT(epoch FROM (now() - a.observed_at)) / 7776000.0)))::real "
         "     AS rank "
         "  FROM current_assertions a JOIN objects o ON o.id = a.object_id "
-        "   AND o.status = 'active', tq "
+        "   AND o.status = 'active' "
+        "   LEFT JOIN handoffs hh ON hh.object_id = o.id, tq "
         "  WHERE a.name IN (" + _FTS_FIELDS + ") "
         "    AND to_tsvector('english', a.value #>> '{}') @@ tq.v "
         "  ORDER BY o.id, rank DESC), "
@@ -520,7 +528,9 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
     plain_bag = ('"' not in q and " or " not in q.lower()
                  and not any(w.startswith("-") for w in words))  # a leading '-' is NOT
     # syntax; an inner hyphen (hands-free, a-sibling) is just a word
-    if not rows and len(words) > 1 and plain_bag:
+    also = _clean_also(args.get("also"), words) if plain_bag else []
+    weak_ids: set[Any] = set()  # hits that match only SOME of the words, below a strict hit
+    if len(rows) < limit and (len(words) > 1 or also) and plain_bag:
         # PROGRESSIVE RELAXATION: websearch
         # semantics AND every term, so a keyword BAG ('Hector background skills experience
         # projects') needs all of them in ONE document, zero by construction, and the
@@ -530,11 +540,26 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
         # a distinctive one ('HTL') on every bag. Each candidate now scores the SUMMED
         # idf of the words it matches: one rare word beats three ubiquitous ones, and a
         # word in every document contributes exactly zero.
-        or_q = " OR ".join(words)
+        # `also`: other words for the same thing, written by whoever asks (nearly always a
+        # model that has read the tool's description). They join the any-word route at a
+        # lower weight than the question's own words; strict hits and id hits still lead.
+        or_q = " OR ".join([*words, *also])
         if await pool.fetchval(
                 "SELECT websearch_to_tsquery('english', $1)::text", or_q):
-            rows = await pool.fetch(_RELAX_SQL, [w.lower() for w in words], or_q, limit)
-            relaxed = bool(rows)
+            own = [w.lower() for w in words]
+            more = await pool.fetch(
+                _RELAX_SQL, [*own, *also], or_q, limit,
+                [1.0] * len(own) + [_ALSO_W] * len(also))
+            had_strict = bool(rows)
+            have = {r["id"] for r in rows}  # strict hits (every word) lead, then the rest
+            rest = [r for r in more if r["id"] not in have]
+            if had_strict:
+                # a clear hit brings at most five weaker ones along (an agent pays for each),
+                # and they are marked so nobody takes one of them for a match of every word
+                rest = rest[:_WEAK_AFTER_STRICT]
+                weak_ids = {r["id"] for r in rest}
+            rows = (list(rows) + rest)[:limit]
+            relaxed = bool(more) and not had_strict  # the log's "survived only on the fallback"
     lap("relax")
     if not rows and plain_bag:
         # THE TRIGRAM ROUTE: a misspelled word survives no tsquery,
@@ -551,7 +576,8 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
         {"id": str(r["id"]), "type": r["type"], "canonical": r["canonical"],
          "field": r["field"], "snippet": r["snippet"], "source": r["source_id"],
          "grade": r["evidence_class"], "when": r["observed_at"].isoformat(),
-         "rank": round(float(r["rank"]), 6), "via": "fuzzy" if fuzzy else "lexical"}
+         "rank": round(float(r["rank"]), 6), "via": "fuzzy" if fuzzy else "lexical",
+         **({"match": "some of the words"} if r["id"] in weak_ids else {})}
         for r in rows
     ]
     # THE SEMANTIC ROUTE runs beside the lexical resolution order, never instead of it: meaning
@@ -716,7 +742,11 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
 # times (213M temp-read buffers). The per-row to_tsvector() build (`corpus`) and `df` cost
 # under 4s combined: real at scale, but not this query's actual villain.
 _RELAX_SQL = (
-    "WITH words AS (SELECT DISTINCT lower(w) AS w FROM unnest($1::text[]) AS w), "
+    # `$4` is a weight per word: 1.0 for the question's own words, less for `also` words.
+    "WITH handoffs AS MATERIALIZED (SELECT DISTINCT object_id FROM assertions_hot "
+    "  WHERE is_current AND name = 'is_handoff' AND left(value #>> '{}', 200) = 'true'), "
+    "words AS (SELECT lower(u.w) AS w, max(u.wt) AS wt "
+    "  FROM unnest($1::text[], $4::float8[]) AS u(w, wt) GROUP BY 1), "
     "n AS MATERIALIZED (SELECT count(*)::float + 1 AS total FROM current_assertions a "
     "  JOIN objects o ON o.id = a.object_id AND o.status = 'active' "
     "  WHERE a.name IN (" + _FTS_FIELDS + ")), "
@@ -733,15 +763,24 @@ _RELAX_SQL = (
     "    AND to_tsvector('english', a.value #>> '{}') @@ tq.q) x), "
     # df is the same count the old form took, now read off the pairs
     "df AS (SELECT w, count(*) + 1 AS d FROM pairs GROUP BY w), "
+    # one score per FIELD of a record: the summed idf of its words, each times its weight, times
+    # grade, recency, and one half for a hand-off note (it digests everything, so it matches
+    # almost any question; still found)
     "scored AS (SELECT p.aid, p.oid, p.type, p.canonical, p.field, p.source_id, "
     "   p.evidence_class, p.observed_at, "
-    "   (sum(ln(n.total / df.d)) * p.gw * "
+    "   (sum(ln(n.total / df.d) * ww.wt) * p.gw "
+    "    * (CASE WHEN hh.object_id IS NULL THEN 1.0 ELSE 0.5 END) * "
     "    (1.0 / (1.0 + EXTRACT(epoch FROM (now() - p.observed_at)) / 7776000.0)))::real "
     "     AS rank "
-    "  FROM pairs p JOIN df ON df.w = p.w, n "
+    "  FROM pairs p LEFT JOIN handoffs hh ON hh.object_id = p.oid "
+    "   JOIN df ON df.w = p.w JOIN words ww ON ww.w = p.w, n "
     "  GROUP BY p.aid, p.oid, p.type, p.canonical, p.field, p.source_id, "
-    "   p.evidence_class, p.observed_at, p.gw), "
-    "cand AS (SELECT DISTINCT ON (oid) * FROM scored ORDER BY oid, rank DESC), "
+    "   p.evidence_class, p.observed_at, p.gw, hh.object_id), "
+    # one row per record: its best field leads (its text is the snippet) and its score is the
+    # SUM over its fields, since a record's words and a question's words are spread over both
+    "cand AS (SELECT DISTINCT ON (oid) aid, oid, type, canonical, field, source_id, "
+    "   evidence_class, observed_at, (sum(rank) OVER (PARTITION BY oid))::real AS rank "
+    "  FROM scored ORDER BY oid, scored.rank DESC), "
     "top AS (SELECT * FROM cand ORDER BY rank DESC, oid LIMIT $3) "
     # the text is read only for the rows that survive, to headline them
     "SELECT top.oid AS id, top.type, top.canonical, top.field, a.value #>> '{}' AS text, "
@@ -750,6 +789,27 @@ _RELAX_SQL = (
     "   'MaxWords=20, MinWords=8, MaxFragments=1') AS snippet "
     "FROM top JOIN current_assertions a ON a.id = top.aid ORDER BY top.rank DESC, "
     "top.oid")
+
+
+# THE ASKER'S OTHER WORDS. A ranking cannot find a word that is not in the record, but whoever
+# asks can say what else it might have been called. Each carries this share of a question word.
+_ALSO_W = 0.4
+_WEAK_AFTER_STRICT = 5
+_ALSO_MAX = 12
+
+
+def _clean_also(raw: Any, own: list[str]) -> list[str]:
+    """The `also` words: plain words, lower case, at most twelve, none already in the question."""
+    if not isinstance(raw, list | tuple):
+        return []
+    mine = {w.lower() for w in own}
+    out: list[str] = []
+    for item in raw:
+        for tok in re.findall(r"[A-Za-z0-9][A-Za-z0-9_-]{1,29}", str(item)):
+            t = tok.lower()
+            if t not in mine and t not in out:
+                out.append(t)
+    return out[:_ALSO_MAX]
 
 
 # THE TYPO ROUTE'S TIME BUDGET: the spelling-tolerant leg scans every searchable row with

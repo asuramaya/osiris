@@ -15,6 +15,7 @@ from typing import Any
 import asyncpg
 
 from src.installer import FIRST_SENTENCE, connect_lines
+from src.missing import RUN
 from src.orchestrator.recall import _written_by, recall
 
 SETUP = "agent:setup"   # osiris setup writes the first decision itself: not a program that worked here
@@ -77,7 +78,7 @@ def _program(who: dict[str, Any]) -> str:
     return "an unknown program"
 
 
-BACKUP_COMMAND = "uv run osiris setup --backup"
+BACKUP_COMMAND = f"{RUN} setup --backup"
 
 
 def backup_state(home: Path | None = None) -> dict[str, Any]:

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from src.actions.core import Actions
+from src.mcp_profile import BEFORE_THE_FULL_TEXT, INSTRUCTIONS
 from src.orchestrator import about
 
 from tests.test_two_calls import say  # noqa: F401  (the fixture)
@@ -159,6 +160,19 @@ async def test_a_word_that_may_contradict_a_standing_one_names_it_and_changes_no
     assert [h["id"] for h in row["may_replace"]] == [old] and "supersedes" in got["about_may_replace"]
     assert "may_replace" not in own
     assert len(_words(await say("new", "orient", cwd=str(folder)))) == 3    # a hint, nothing more
+    alone = await say("two", "record_decision", kind="ruling", summary="Reminders go out at 8 in the morning, not at 7")
+    assert "id" in alone and "may_replace" not in alone and "about_may_replace" not in alone    # only settle hints
+    assert len(_words(await say("new", "orient"))) == 4                                         # and it is still kept as a word
     again = await say("two", "record_decision", **later, supersedes=old)
     assert again["id"][:8] == row["id"] and "may_replace" not in again
-    assert _words(await say("new", "orient")) == [later["summary"], "Colours show up as rubbish on my terminal"]
+    left = _words(await say("new", "orient"))
+    assert [w for w in left if "at 8 in" not in w] == [later["summary"], "Colours show up as rubbish on my terminal"]
+
+
+def test_a_change_of_mind_is_done_and_filed_and_only_a_word_broken_unawares_is_asked_about() -> None:
+    for text in (INSTRUCTIONS, BEFORE_THE_FULL_TEXT):
+        done, linked, asked = text.index("do it at once"), text.index("supersedes set to"), text.index("Ask only if")
+        assert done < linked < asked < text.index("name that word")
+        assert "ask before you do it" not in text
+    assert "do it at once" in about.WORDS_NOTE and "supersedes" in about.WORDS_NOTE
+    assert "no permission" in about.WORDS_NOTE and "ask first" not in about.WORDS_NOTE

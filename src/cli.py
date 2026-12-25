@@ -2619,12 +2619,13 @@ async def cmd_status(*, as_json: bool = False, text: bool = False) -> int:
 # --- search (the read triangle's own new verb) ------------------------------------------------
 
 async def cmd_search(query: str, *, limit: int = 15, as_json: bool = False,
-                     text: bool = False) -> int:
+                     text: bool = False, also: list[str] | None = None) -> int:
     from src import cli_render as render
     from src.orchestrator.mcp_client import call_mcp_tool
 
     url = await _mcp_url()
-    result = await call_mcp_tool(url, "search", {"query": query, "limit": limit})
+    result = await call_mcp_tool(url, "search", {"query": query, "limit": limit,
+                                                 **({"also": also} if also else {})})
     if isinstance(result, str):
         print(_mcp_error_line("osiris search", result), file=sys.stderr)
         return 1
@@ -9336,6 +9337,8 @@ def _build_parser() -> argparse.ArgumentParser:
         epilog="example: osiris search 'quorumlatch counter'")
     p_search.add_argument("query", help="words, phrases, or \"quoted phrases\" (websearch syntax)")
     p_search.add_argument("--limit", type=int, default=15, help="max results (default 15)")
+    p_search.add_argument("--also", nargs="*", default=None,
+                          help="3 to 8 other words a person might have used for the same thing")
     p_search.add_argument("--json", action="store_true", dest="as_json",
                           help="machine-readable: one compact JSON line, for a script or an agent")
     _add_text_flag(p_search)
@@ -10987,7 +10990,7 @@ def _main(argv: list[str] | None = None) -> int:
         return asyncio.run(cmd_status(as_json=args.as_json, text=args.text))
     if args.command == "search":
         return asyncio.run(cmd_search(args.query, limit=args.limit, as_json=args.as_json,
-                                      text=args.text))
+                                      text=args.text, also=args.also))
     if args.command == "fleet":
         return asyncio.run(cmd_fleet(full=args.full, as_json=args.as_json))
     if args.command == "roster":

@@ -90,4 +90,4 @@ async def optional_queue_pool(redis_url: str) -> ArqRedis | None:
 
 
 NO_WORKER = ("This needs the background worker, which is not running here. "
-             "Start it with `uv run osiris setup --with-worker`.")
+             "Start it with `./osiris setup --with-worker`.")

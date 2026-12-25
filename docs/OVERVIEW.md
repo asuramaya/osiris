@@ -16,12 +16,12 @@ On Linux with Docker and [`uv`](https://docs.astral.sh/uv/):
 git clone https://github.com/asuramaya/osiris.git
 cd osiris
 uv sync                        # downloads the packages, about 630 MB
-uv run osiris setup --check    # looks only: what is installed, what would be written and downloaded
-uv run osiris setup            # asks for a typed yes, then starts the database and the server
+./osiris setup --check    # looks only: what is installed, what would be written and downloaded
+./osiris setup            # asks for a typed yes, then starts the database and the server
 ```
 
 `setup` checks first and changes nothing until you type yes. It leaves anything it did not
-make alone, picks up where it stopped if you run it again, and `uv run osiris setup --stop`
+make alone, picks up where it stopped if you run it again, and `./osiris setup --stop`
 stops what it started. On a Mac, or without Docker, it stops with one line and the
 [manual steps](docs/INSTALL.md) apply.
 

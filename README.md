@@ -35,9 +35,12 @@ from it goes to the agent's model like everything else the agent reads.
 ```bash
 git clone https://github.com/asuramaya/osiris.git
 cd osiris
-uv sync                  # the packages
-uv run osiris setup      # shows what it will do, then asks before it does anything
+./osiris setup           # shows what it will do, then asks before it does anything
 ```
+
+`./osiris` is a small program in the folder that runs the `osiris` command with the right
+packages for your install (it fetches them the first time, and never the developer tools).
+Use it for every command on this page.
 
 `setup` looks first: it prints the plan, every file it would write and every download with
 its size, and acts only when you type `yes`. If it finds Claude Code, Crush, Codex or OpenCode
@@ -54,8 +57,8 @@ others. (A background worker and Redis, port 16379, are left out of a small inst
 with `--with-worker`.)
 
 Without a keyboard or with `--yes` it connects nothing and prints the exact command that
-would (`uv run osiris setup --yes --claude`, or `--crush`, `--codex`, `--opencode`). To only
-look: `uv run osiris setup --check`.
+would (`./osiris setup --yes --claude`, or `--crush`, `--codex`, `--opencode`). To only
+look: `./osiris setup --check`.
 
 ## First use, in one minute
 
@@ -71,15 +74,15 @@ same sentence: it finds the decisions, the open promises and the handoff.
 You can look yourself, without any agent:
 
 ```bash
-uv run osiris decide "We name export files by the UTC day" --rationale "two teams overwrote each other" --repo demo
-uv run osiris search "UTC day"
+./osiris decide "We name export files by the UTC day" --rationale "two teams overwrote each other" --repo demo
+./osiris search "UTC day"
 ```
 
 The console, an optional viewer, is at http://127.0.0.1:8011/ui/.
 
 ## What it looks like
 
-`uv run python scripts/demo_handoff.py` plays three sessions in a throwaway folder and database:
+`./osiris run python scripts/demo_handoff.py` plays three sessions in a throwaway folder and database:
 Claude Code decides how export files are named and promises the export command; Crush starts
 with nothing in its head, reads that, writes the file, closes the promise and leaves a handoff;
 a new Claude Code session reads Crush's handoff and closes the last promise. The programs and
@@ -92,8 +95,8 @@ promise, checked in the database and not in the program's own words.
 ## Back up
 
 ```bash
-uv run osiris setup --backup          # a copy of your records, and how to put it back
-uv run osiris setup --backup-status   # is there a copy, and how old
+./osiris setup --backup          # a copy of your records, and how to put it back
+./osiris setup --backup-status   # is there a copy, and how old
 ```
 
 The copy does not hold the encryption key (`~/.config/osiris/soul.key`): keep that somewhere
@@ -101,11 +104,11 @@ else too, or the stored session text in a restored copy cannot be read.
 
 ## After a restart, and leaving
 
-After a restart of the computer nothing runs until you run `uv run osiris setup --yes`
-(about twenty seconds). To make that happen by itself, `uv run osiris setup --autostart`
+After a restart of the computer nothing runs until you run `./osiris setup --yes`
+(about twenty seconds). To make that happen by itself, `./osiris setup --autostart`
 (`--no-autostart` undoes it).
 
-To leave: `uv run osiris setup --uninstall` (add `--check` to see the list first) stops
+To leave: `./osiris setup --uninstall` (add `--check` to see the list first) stops
 everything, puts your tools' settings back exactly as they were, removes the containers and
 **keeps your records**, saying where they are. Deleting them too takes
 `--delete-data <project name>`, typed.

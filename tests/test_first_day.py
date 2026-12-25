@@ -34,7 +34,7 @@ async def test_an_empty_install_says_it_is_small_and_gives_the_line_that_connect
     got = await read_first_day(actions.pool, mcp_url=URL)
     assert got["small"] is True and [c["program"] for c in got["connect"]] == ["Claude Code", "Crush", "OpenCode", "Codex"]
     assert f"claude mcp add --scope user --transport http osiris {URL}" in got["connect"][0]["text"]   # setup's own command, from one place
-    assert got["backup"]["command"] == "uv run osiris setup --backup" and got["backup"]["exists"] is False
+    assert got["backup"]["command"] == "./osiris setup --backup" and got["backup"]["exists"] is False
     assert got["first_sentence"] == "Carry on with this project. The shared memory server knows where things stand."
     assert got["programs"] == [] and got["handoffs"] == got["promises"] == got["decisions"] == []
 

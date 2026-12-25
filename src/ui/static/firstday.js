@@ -97,7 +97,7 @@ function firstdayReady() { return FIRSTDAY.data ? Promise.resolve(true) : firstd
 function firstdayBackupsHtml() {
   var b = (FIRSTDAY.data && FIRSTDAY.data.backup) || {};
   var last = b.exists ? 'The last copy was made ' + firstdayAgo(b.at) + '.' : 'No copy has been made yet.';
-  var cmd = b.command || 'uv run osiris setup --backup';
+  var cmd = b.command || './osiris setup --backup';
   return '<div class="bk-page"><h2 class="bk-title">Backups</h2><p>Your records are kept in this install\u2019s database. ' + last + '</p>' +
     '<p>To make a copy, run <code class="firstday-line">' + homeText(cmd) + '</code> in a terminal.</p>' +
     '<p class="home-quiet">A copy does not hold the encryption key (~/.config/osiris/soul.key). Keep that somewhere else too.</p></div>';

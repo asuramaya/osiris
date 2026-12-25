@@ -111,9 +111,9 @@ def unit_text(env: I.Env, rec: dict[str, object], svc: str, offline: bool) -> st
     """One service file. No password in it: the database address comes from the install's own
     0600 file (new installs) or is the fixed one of an install made before."""
     uv = shutil.which("uv") or "uv"
-    uvrun = [uv, "run"] + (["--offline"] if offline else [])
     mcp_port, console_port = rec.get("mcp_port"), rec.get("console_port")
-    profile = rec.get("profile", "core")
+    profile = str(rec.get("profile", "core"))
+    uvrun = [uv, "run", *I.group_flags(env.worker, profile)] + (["--offline"] if offline else [])
     cmd = {
         "mcp": [*uvrun, "python", "-m", "src.mcp_server"],
         "worker": [*uvrun, "arq", "src.workers.arq_worker.WorkerSettings"],
@@ -153,7 +153,8 @@ def unit_text(env: I.Env, rec: dict[str, object], svc: str, offline: bool) -> st
 def launch_agent_text(env: I.Env, rec: dict[str, object], svc: str, offline: bool) -> str:
     """UNTRIED: written from Apple's documented format, never run on a Mac."""
     uv = shutil.which("uv") or "uv"
-    argv = [uv, "run"] + (["--offline"] if offline else []) + {
+    argv = [uv, "run", *I.group_flags(env.worker, str(rec.get("profile", "core")))] + (
+        ["--offline"] if offline else []) + {
         "mcp": ["python", "-m", "src.mcp_server"],
         "worker": ["arq", "src.workers.arq_worker.WorkerSettings"],
         "console": ["uvicorn", "--factory", "src.api.app:create_app", "--host", "127.0.0.1",
@@ -238,7 +239,7 @@ def enable_autostart(env: I.Env, say: Callable[[str], None] = print, *, offline:
     for cmd in (ctl("daemon-reload"), ctl("enable", "--now", *names)):
         if env.execute(cmd, e) != 0:
             say(f"  FAILED: {' '.join(cmd)}. The files are written and recorded; undo with "
-                "`uv run osiris setup --no-autostart`.")
+                "`./osiris setup --no-autostart`.")
             return 1
     if want_linger and not linger_was_on:
         user = os.environ.get("USER", "")
@@ -251,7 +252,7 @@ def enable_autostart(env: I.Env, say: Callable[[str], None] = print, *, offline:
             say("  Could not switch on lingering, so the services start at your next login, "
                 f"not at boot. To start at boot: sudo loginctl enable-linger {user or '$USER'}")
     say("Autostart is on: after a restart of the computer the servers start by themselves. "
-        "Undo with `uv run osiris setup --no-autostart`.")
+        "Undo with `./osiris setup --no-autostart`.")
     return 0
 
 
@@ -286,7 +287,7 @@ def sync_units(env: I.Env, rec: dict[str, object], say: Callable[[str], None],
     for cmd in (ctl("daemon-reload"), ctl("enable", *names)):
         if env.execute(cmd, dict(os.environ)) != 0:
             say(f"  FAILED: {' '.join(cmd)}. The file is written and recorded; undo with "
-                "`uv run osiris setup --no-autostart`.")
+                "`./osiris setup --no-autostart`.")
             return
 
 
@@ -448,7 +449,7 @@ def uninstall(env: I.Env, say: Callable[[str], None] = print, *, check: bool = F
         for item in [*holds, *kept_key]:
             say(f"  - {item}")
         say("Setup again later reuses them; to delete them for good: "
-            f"`uv run osiris setup --uninstall --delete-data {env.project}`")
+            f"`./osiris setup --uninstall --delete-data {env.project}`")
     if check:
         say("Checks only: nothing was changed.")
         return 0
@@ -459,7 +460,7 @@ def uninstall(env: I.Env, say: Callable[[str], None] = print, *, check: bool = F
         copy = I.backup_database(env, say, tag="uninstall")
         if copy is None:
             say("The copy of your records could not be made, so nothing was removed. "
-                "(Is the database container running? `uv run osiris setup --yes` starts it.)")
+                "(Is the database container running? `./osiris setup --yes` starts it.)")
             return 1
         say(f"  copy of your records: {copy}")
     if isinstance(boot, dict):
@@ -503,7 +504,7 @@ def uninstall(env: I.Env, say: Callable[[str], None] = print, *, check: bool = F
         rec["state"] = "uninstalled"
         I._save(env, rec)
         say("Uninstalled. Your records are kept (see above). "
-            "`uv run osiris setup --yes` brings the install back on the same data.")
+            "`./osiris setup --yes` brings the install back on the same data.")
     return 0
 
 

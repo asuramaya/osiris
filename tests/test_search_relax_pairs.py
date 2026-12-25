@@ -61,7 +61,10 @@ _TEXTS = [
 
 async def _run(actions: Actions, sql: str, q: str) -> list[Any]:
     words = [w for w in q.split() if w]
-    return await actions.pool.fetch(sql, [w.lower() for w in words], " OR ".join(words), 15)
+    args: list[Any] = [[w.lower() for w in words], " OR ".join(words), 15]
+    if sql is _RELAX_SQL:
+        args.append([1.0] * len(words))  # a weight per word: the question's own words weigh 1
+    return await actions.pool.fetch(sql, *args)
 
 
 async def test_the_pairs_form_ranks_exactly_as_the_form_it_replaced(actions: Actions) -> None:
@@ -73,15 +76,14 @@ async def test_the_pairs_form_ranks_exactly_as_the_form_it_replaced(actions: Act
         old = await _run(actions, _OLD_RELAX_SQL, q)
         new = await _run(actions, _RELAX_SQL, q)
         assert old, q
-        # rows of equal rank have no order to agree on: each query reads its own clock, so a
-        # tie can fall either way. Same rows, same ranks, and never out of the old order.
+        # the pairs form finds the same rows and headlines the same field; a record's score is
+        # now the SUM of its fields (so never below the best field the old form scored)
         was, now = {r["id"]: r for r in old}, {r["id"]: r for r in new}
         assert was.keys() == now.keys()
         for i, a in was.items():
-            assert abs(float(a["rank"]) - float(now[i]["rank"])) < 1e-3
+            assert float(now[i]["rank"]) >= float(a["rank"]) - 1e-3
             assert (a["field"], a["snippet"]) == (now[i]["field"], now[i]["snippet"])
-        by_old_rank = [float(was[r["id"]]["rank"]) for r in new]
-        assert all(x > y - 1e-3 for x, y in pairwise(by_old_rank))
+        assert all(float(x["rank"]) >= float(y["rank"]) - 1e-3 for x, y in pairwise(new))
 
 
 async def test_the_pairs_form_never_returns_an_unranked_row(actions: Actions) -> None:

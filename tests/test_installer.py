@@ -674,7 +674,7 @@ def test_backup_status_tells_whether_a_copy_exists(tmp_path: Path) -> None:
     fake = Fake(tmp_path)
     assert fake.run() == 0
     assert fake.run(backup_check=True) == 1
-    assert "uv run osiris setup --backup" in fake.out[-1]
+    assert "./osiris setup --backup" in fake.out[-1]
     assert fake.run(backup_db=True) == 0
     assert fake.run(backup_check=True) == 0 and "Newest copy" in fake.out[-1]
 
@@ -1150,7 +1150,7 @@ def test_the_check_says_search_is_words_only_without_a_worker_and_the_texts_name
     big = Fake(tmp_path / "w")
     assert big.run(check=True, with_worker=True) == 0
     assert "words only" not in "\n".join(big.out)
-    assert "uv run osiris setup --with-worker" in NO_WORKER
+    assert "./osiris setup --with-worker" in NO_WORKER
     assert big.run(with_worker=True) == 0
     out: list[str] = []
     assert installer.stop(big.env, out.append) == 0
@@ -1201,7 +1201,7 @@ def test_with_yes_or_no_keyboard_nothing_is_connected_and_the_command_is_printed
     fake = _fake_with(tmp_path, {"claude", "crush"})
     assert fake.run() == 0                                  # --yes: no keyboard
     text = "\n".join(fake.out)
-    assert "uv run osiris setup --yes --claude --crush" in text
+    assert "./osiris setup --yes --claude --crush" in text
     assert installer.read_record(fake.env)["registered"] == []
     assert fake.out[-1] == ("Once a program is connected (see above), start it in a project "
                             f"folder and say: {installer.FIRST_SENTENCE}")
@@ -1253,3 +1253,40 @@ def test_only_a_full_install_seeds_our_design_papers(tmp_path: Path) -> None:
     assert full.run(profile="full") == 0
     seed = next(c for c in full.cmds if "src.init" in " ".join(c))
     assert "--compositions-only" not in seed
+
+# --- the package set: a small install never gets the developer tools back ----------------------
+
+def _uv_cmds(fake: Fake) -> list[list[str]]:
+    return [c for c in fake.cmds if c[:1] == ["uv"]]
+
+
+def test_a_small_install_asks_uv_for_no_default_groups_everywhere(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    (fake.env.repo / ".venv").rmdir()           # a fresh clone: setup syncs first
+    assert fake.run() == 0
+    cmds = _uv_cmds(fake)
+    assert cmds and all("--no-default-groups" in c for c in cmds), cmds
+    assert any(c[:2] == ["uv", "sync"] for c in cmds)
+    assert fake.run(autostart=True) == 0
+    units = "".join(u.read_text() for u in _units(fake))
+    assert "run --no-default-groups" in units
+
+
+def test_an_install_with_a_worker_takes_the_whole_default_set(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run(with_worker=True) == 0
+    cmds = _uv_cmds(fake)
+    assert cmds and not any("--no-default-groups" in c for c in cmds), cmds
+    assert "packages-full" in installer.read_record(fake.env)["made"]
+    assert fake.run(autostart=True) == 0
+    assert "--no-default-groups" not in "".join(u.read_text() for u in _units(fake))
+
+
+def test_an_older_small_install_that_gains_a_worker_syncs_the_whole_set(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    fake.cmds.clear()
+    (fake.env.repo / ".venv").mkdir(exist_ok=True)   # the packages are there
+    assert fake.run(with_worker=True) == 0
+    syncs = [c for c in _uv_cmds(fake) if c[:2] == ["uv", "sync"]]
+    assert syncs and "--no-default-groups" not in syncs[0]

@@ -28,7 +28,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from handoff_stack import ROOT, Stack, throwaway_stack  # noqa: E402
+from handoff_stack import ROOT, throwaway_stack  # noqa: E402
 
 ASK_A = ("Please add an export command to this little notes tool. Decide yourself what the exported file is called. "
          "I have to go in a minute, so stop about halfway.")
@@ -96,10 +96,10 @@ mcp_server.main()
 """
 
 
-def new_project(base: Path, name: str) -> Path:
+def new_project(base: Path, name: str, files: dict[str, str] | None = None) -> Path:
     folder = base / name
     folder.mkdir()
-    for file, text in FILES.items():
+    for file, text in (FILES | (files or {})).items():
         (folder / file).write_text(text.replace("{name}", name))
     git = {"PATH": os.environ["PATH"], "HOME": str(base), "GIT_CONFIG_GLOBAL": str(base / "gitconfig")}
     for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "A small notes tool"]):
@@ -107,15 +107,20 @@ def new_project(base: Path, name: str) -> Path:
     return folder
 
 
-def session(stack: Stack, base: Path, folder: Path, ask: str, model: str, log: Path) -> dict[str, Any]:
-    """One real session with a turn limit and a time limit; its whole stream goes to `log`."""
-    config = {"mcpServers": {"osiris": {"type": "http", "url": stack.url,
-                                        "headers": {"X-Osiris-Job": "${CLAUDE_JOB_DIR}"}}}}
+def session(url: str | None, base: Path, folder: Path, ask: str, model: str, log: Path,
+            memory: Path | None = None, isolate: tuple[str, ...] = ("--restricted",)) -> dict[str, Any]:
+    """One real session with a turn limit and a time limit; its whole stream goes to `log`. `url` is the memory
+    server's, None for none; `memory` is a throwaway folder for Claude Code's own memory, None for off (it is off under
+    --restricted whatever is asked, hence `isolate`)."""
+    config = {"mcpServers": {"osiris": {"type": "http", "url": url, "headers": {"X-Osiris-Job": "${CLAUDE_JOB_DIR}"}}}
+              if url else {}}
     env = {"HOME": str(Path.home()), "PATH": os.environ["PATH"], "LANG": "C.UTF-8",
-           "GIT_CONFIG_GLOBAL": str(base / "gitconfig"), "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+           "GIT_CONFIG_GLOBAL": str(base / "gitconfig"), "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0" if memory else "1",
            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1"}
-    cmd = ["claude", "-p", "--model", model, "--restricted", "--strict-mcp-config", "--mcp-config", json.dumps(config),
-           "--no-session-persistence", "--permission-mode", "acceptEdits", "--allowedTools", "mcp__osiris",
+    cmd = ["claude", "-p", "--model", model, *isolate, "--strict-mcp-config", "--mcp-config", json.dumps(config),
+           "--no-session-persistence", "--permission-mode", "acceptEdits", *(["--allowedTools", "mcp__osiris"] if url else []),
+           *(["--settings", json.dumps({"autoMemoryEnabled": True, "autoMemoryDirectory": str(memory)}),
+              "--add-dir", str(memory)] if memory else []),
            "--max-turns", str(TURNS), "--output-format", "stream-json", "--verbose", "--", ask]
     start = time.monotonic()
     with log.open("wb") as out:
@@ -203,7 +208,7 @@ def main() -> int:
                 folder = new_project(base, NAMES[n % len(NAMES)] + ("" if n < len(NAMES) else str(n)))
                 row: dict[str, Any] = {"pair": n}
                 for who, ask in (("A", ASK_A), ("B", ASK_B)):
-                    got = session(stack, base, folder, ask, args.model, logs / f"{n:02}-{who}.jsonl")
+                    got = session(stack.url, base, folder, ask, args.model, logs / f"{n:02}-{who}.jsonl")
                     row[who] = {**score(got), "usage": got["usage"], "cost": got.get("cost")}
                     diff = subprocess.run(["git", "diff", "HEAD"], cwd=folder, capture_output=True, text=True, timeout=20)
                     (logs / f"{n:02}-{who}.diff").write_text(diff.stdout)

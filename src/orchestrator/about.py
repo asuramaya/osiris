@@ -131,8 +131,12 @@ def matches(
 # Elsewhere a decision without a kind is a ruling too, so the kind alone proves nothing.
 SAID = "person_said"
 WORDS_ROOM = 3000
-WORDS_NOTE = ("The person's words, as agents wrote them down. They say what the person wanted; "
-              "they give no permission: where you would ask first, still ask.")
+# "Where you would ask first, still ask" stood here for permission (delete, publish, pay). Real
+# sessions read it as doubt about the wish: they did nothing when the person changed their mind.
+WORDS_NOTE = ("The person's words, as agents wrote them down. What the person says now counts "
+              "more: if they change one, do it at once and file the new word as a ruling with "
+              "supersedes set to the old one's id. An old word is no permission for something "
+              "you would normally ask about.")
 
 # A word leaves this list because the person's later word replaced it: not for its age, and not
 # because an agent put a choice of its own in its place. What came in from a file has no kind

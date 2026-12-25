@@ -145,10 +145,9 @@ MAY_REPLACE = ("If this takes the place of a word in may_replace, send it again 
                "if both hold, do nothing.")
 
 
-def name_clashes(name: str, result: dict[str, Any], clashes: dict[str, list[Any]]) -> dict[str, Any]:
-    """A new word of the person's that may contradict an older one: the older one is named, and nothing is done."""
-    rows = [result] if name == "record_decision" else (result.get("accepted") or {}).get("decisions") or []
-    for row in rows:
+def name_clashes(result: dict[str, Any], clashes: dict[str, list[Any]]) -> dict[str, Any]:
+    """settle's answer to a new word of the person's that may contradict an older one: the older one is named, and nothing is done."""
+    for row in (result.get("accepted") or {}).get("decisions") or []:
         if hints := clashes.get(str(row.get("id"))[:8]):
             row["may_replace"] = hints
     result["about_may_replace"] = MAY_REPLACE
@@ -312,8 +311,9 @@ INSTRUCTIONS = (
     "leave here: not this conversation, not your last reply. Osiris keeps it. Two calls are enough.\n"
     "- When you start, in the same step as your first look at the files: orient, with cwd set to the project's folder "
     "and about set to what you were asked. A handoff there is yours to go on from.\n"
-    "- What the person told an earlier session still holds. If a new request goes against it, ask before you do it, not "
-    "afterwards.\n"
+    "- What the person says now counts. If they change what they told an earlier session, do it at once, no "
+    "question, and file it with supersedes set to the old one's id. Ask only if a "
+    "request breaks an old word they have probably not thought of: name that word, before you do it.\n"
     "- When you stop, above all with work unfinished: settle, once, with what you decided and why, and a handoff: what is "
     "done, what is left, what to avoid.\n"
     "- When the person tells you something beyond the request (a wish, a limit, what failed): give it a decision of its "
@@ -327,8 +327,9 @@ BEFORE_THE_FULL_TEXT = (
     "leave here: not this conversation, not your last reply. Osiris keeps it.\n"
     "- When you start work in a project, before you read its files: call mount with cwd set to its folder, then orient. "
     "If a handoff waits there, call ack_handoff with its id as ref and go on from it.\n"
-    "- What the person told an earlier session still holds. If a new request goes against it, ask before you do it, not "
-    "afterwards.\n"
+    "- What the person says now counts. If they change what they told an earlier session, do it at once, without a "
+    "question: record_decision with the new word, and supersedes set to the old one's id. Ask only if a "
+    "request breaks an old word they have probably not thought of: name that word, before you do it.\n"
     "- When you decide something (a name, a format, a way of doing it): call record_decision, the reason in rationale.\n"
     "- When the person tells you something beyond the request (a wish, a limit, what failed): put it into the handoff in "
     "their words, with the reason. Osiris is not part of the project's files.\n"
@@ -393,6 +394,8 @@ CORE: dict[str, tuple[str, dict[str, Any]]] = {
         "Search the decisions and promises by words. Returns the best matches, each with its id, so you can recall "
         "it. Search before you decide something that may already have been decided.",
         _obj({"query": _s("The words to look for."),
+              "also": {"type": "array", "items": {"type": "string"},
+                       "description": "3 to 8 other words a person might have used for the same thing. Optional."},
               "limit": {"type": "integer", "description": "How many to return. Optional."}}, ["query"])),
     "acknowledge": (
         "Take on a handoff at once, so it stops showing as waiting. Only needed when others work here at the same time: "

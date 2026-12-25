@@ -78,7 +78,7 @@ def test_the_memory_server_the_console_setup_and_the_command_import_without_them
 def test_a_missing_package_is_one_sentence_naming_the_command() -> None:
     with pytest.raises(MissingPackage) as exc:
         need("surely_not_installed_pkg", "Doing the thing")
-    assert "uv sync --extra full" in str(exc.value) and "\n" not in str(exc.value)
+    assert "`uv sync`" in str(exc.value) and "\n" not in str(exc.value)
 
 
 def test_the_numpy_pair_search_gives_the_same_pairs_as_the_kd_tree(
