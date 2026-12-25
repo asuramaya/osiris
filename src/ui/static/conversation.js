@@ -444,20 +444,20 @@ function detLayout(status) {
 const ADDR = { busy: false, last: null, applied: false };
 function talkAddress() {
   var q = new URLSearchParams(location.search);
-  return { open: q.get('open'), v: q.get('v'), f: q.get('f'), i: q.get('i'), at: q.get('at'), sub: q.get('sub') };
+  return { open: q.get('open'), v: q.get('v'), f: q.get('f'), i: q.get('i'), at: q.get('at'), sub: q.get('sub'), c: q.get('c') };
 }
 function talkAddressHere() {
   var open = TALK.project ? (TALK.project === '*' ? 'global' : (CREW.who ? 'who:' : 'project:') + TALK.project) : TALK.job ? 'agent:' + TALK.job : '';
   var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk');
   var v = page && page.classList.contains('picking') ? 'list' : (TALK.project && CREW.who) || DET.shown ? 'details' : 'chat';
-  return { open: open, v: v, f: DET.filter, i: DET.sel, at: TALK.job && !TALK.project ? TALK.at : null, sub: TALK.job && TALK.sub ? TALK.sub.kind + ':' + TALK.sub.id : null };
+  return { open: open, v: v, f: DET.filter, i: DET.sel, at: TALK.job && !TALK.project ? TALK.at : null, sub: TALK.job && TALK.sub ? TALK.sub.kind + ':' + TALK.sub.id : null, c: typeof CONVOS !== 'undefined' ? CONVOS.open : null };
 }
 // A new entry for each place the reader goes; the same place twice is one.
 function talkAddressPush(replace) {
   if (ADDR.busy || typeof history === 'undefined') return;
   if (typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE !== 'conversations') return;   // the Map's address is the Map's, whatever is opened behind it
   var here = talkAddressHere(); if (!here.open) return;
-  var q = new URLSearchParams(); q.set('open', here.open); q.set('v', here.v); if (here.f) q.set('f', here.f); if (here.i) q.set('i', here.i); if (here.at) q.set('at', here.at); if (here.sub) q.set('sub', here.sub);
+  var q = new URLSearchParams(); q.set('open', here.open); q.set('v', here.v); if (here.f) q.set('f', here.f); if (here.i) q.set('i', here.i); if (here.at) q.set('at', here.at); if (here.sub) q.set('sub', here.sub); if (here.c) q.set('c', here.c);
   var next = '?' + q.toString(); if (next === ADDR.last) return;
   var first = ADDR.last === null; ADDR.last = next;
   try { history[replace || first ? 'replaceState' : 'pushState']({ osiris: 'conversations' }, '', next + location.hash); } catch (e) { /* a page that cannot change its address */ }
@@ -478,6 +478,7 @@ function talkApplyAddress(a) {
         else if (o.indexOf('agent:') === 0) talkOpen(o.slice(6), false, TALK.wantSub || undefined);
       } else if (a.at && o.indexOf('agent:') === 0) { talkGoTo(a.at); } else detWant({ f: a.f, i: a.i });
       if (o.indexOf('agent:') === 0 || o === 'global' || o.indexOf('project:') === 0) { DET.userOpen = a.v === 'details'; detLayout(); }
+      if (typeof CONVOS !== 'undefined') { if (!a.c) convoClose(true); else if (CONVOS.open !== a.c) convoOpen(a.c); }
     }
   } finally { ADDR.busy = false; ADDR.last = location.search; }
 }
@@ -489,16 +490,16 @@ async function openDetails(open, f, i) { return openAddress({ open: open, v: 'de
 async function openAddress(a) {
   if (typeof closeOverlay === 'function') closeOverlay(true); // a page open over this one gives way
   var q = new URLSearchParams(); q.set('open', a.open); q.set('v', a.v || 'details');
-  ['f', 'i', 'at', 'sub'].forEach(function(k) { if (a[k]) q.set(k, a[k]); });
+  ['f', 'i', 'at', 'sub', 'c'].forEach(function(k) { if (a[k]) q.set(k, a[k]); });
   try { history.pushState({ osiris: 'conversations' }, '', '?' + q.toString() + location.hash); } catch (e) { /* a page that cannot change its address */ }
-  var here = { open: a.open, v: a.v || 'details', f: a.f || null, i: a.i || null, at: a.at || null, sub: a.sub || null };
+  var here = { open: a.open, v: a.v || 'details', f: a.f || null, i: a.i || null, at: a.at || null, sub: a.sub || null, c: a.c || null };
   if (talkOpenNow() && talkEl('talk-list')) { ADDR.applied = true; talkApplyAddress(here); return; }
   ADDR.applied = false; // Agents is drawn next, and reads the address
   await switchSurface('conversations');
 }
 function talkEl(id) { return document.getElementById(id); }
 function talkOpenNow() { return typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'conversations'; }
-function talkClose() { talkKeepPlace(); if (TALK.reads) TALK.reads.abort(); TALK.reads = new AbortController(); if (TALK.source) { TALK.source.close(); TALK.source = null; } TALK.turn++; }
+function talkClose() { if (typeof convoClose === 'function') convoClose(true); talkKeepPlace(); if (TALK.reads) TALK.reads.abort(); TALK.reads = new AbortController(); if (TALK.source) { TALK.source.close(); TALK.source = null; } TALK.turn++; }
 function talkSessions() { return (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.sessions) || []; }
 
 // Where the reader is: the first items in view and how far each stands from the top. Several, because the

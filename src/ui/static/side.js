@@ -22,6 +22,9 @@ function sideTab(st) { return st.file ? 'files' : sideTabOf(st.filter) || sideTa
 function sideHasFiles(st) { return typeof filesMount === 'function' && st.scope && st.scope.kind === 'agent' && typeof TALK !== 'undefined' && !!TALK.job && TALK.job === st.scope.id; }
 function sideTabs(st) { return SIDE_TABS.filter(function(t) { return t[0] !== 'files' || st.file || sideHasFiles(st); }); }
 
+// Messages are conversations (convos.js) where the server has them, else the letters by person.
+function sideConvos() { return typeof CONVOS !== 'undefined' && CONVOS.on === true; }
+function sideConvoPart(st) { var own = SIDE.part.mail, by = convosBy(st.scope); return by[own] && (by[own].length || own === 'open') ? own : 'open'; }
 // ── What each tab holds ─────────────────────────────────────────────────────
 function sideRows(st, ctx, filter) { return detRowsFor(Object.assign({}, st, { filter: filter, filed: false }), ctx); }
 // Work: what waits for the operator (asked by someone), and the open pieces of work by how they stand. A piece that
@@ -71,6 +74,7 @@ function sideList(st, ctx) {
   var tab = sideTab(st);
   if (tab === 'work') { var w = sideWork(st, ctx); return w[sidePart(st, 'work', w)]; }
   if (tab === 'running') { var r = sideRunning(st, ctx); return r[sidePart(st, 'running', r)]; }
+  if (tab === 'mail' && sideConvos()) return convosBy(st.scope)[sideConvoPart(st)].map(function(c) { return { key: 'c:' + c.id, kind: 'convo', title: convoTitle(c), at: (c.last || {}).at, raw: c }; });
   if (tab === 'mail') {
     var people = sidePeople(sideMailItems(st)), one = SIDE.person && people.find(function(p) { return p.key === SIDE.person; });
     return one ? one.items.map(function(m) { return { key: 'm:' + m.id, kind: 'letter', title: m.text, at: m.at, raw: m }; }) : people.map(function(p) { return { key: 'p:' + p.key, kind: 'person', title: p.name, at: p.at, raw: p }; });
@@ -129,12 +133,13 @@ function sidePathHtml(st) {
 function sideTabsHtml(st, ctx) {
   var on = sideTab(st), yours = st.data && st.data.needs ? sideRows(st, ctx, 'needs').filter(function(r) { return !r.raw.automatic; }).length : 0, mail = sideUnread(st);
   return sideTabs(st).map(function(t) {
-    var n = t[0] === 'work' ? yours : t[0] === 'mail' ? mail : 0, name = t[0] === 'running' && st.scope && st.scope.kind === 'agent' ? 'Helpers' : t[1];
+    var n = t[0] === 'work' ? yours : t[0] === 'mail' ? mail : 0, name = t[0] === 'running' && st.scope && st.scope.kind === 'agent' ? 'Helpers' : t[0] === 'mail' && sideConvos() ? 'Messages' : t[1];
     return '<button type="button" role="tab" class="sd-tab" data-side-tab="' + t[0] + '" aria-selected="' + (t[0] === on) + '" tabindex="' + (t[0] === on ? 0 : -1) + '">' + name + (n ? '<span class="sd-n" aria-label="' + n + (t[0] === 'work' ? ' for you' : ' new') + '">' + n + '</span>' : '') + '</button>';
   }).join('');
 }
 // unread letters to the operator at this level; for everything it is the server's own number, the same as the bar's
 function sideUnread(st) {
+  if (sideConvos()) return convosBy(st.scope || { kind: 'global' }).you.length;
   var read = st.data && st.data.mail; if (!read) return 0;
   if ((st.scope || {}).kind === 'global' && typeof read.waiting === 'number') return read.waiting;
   var sc = st.scope || {}; return detRowsFor(Object.assign({}, st, { filter: 'mail', scope: sc }), {}).reduce(function(n, r) { return n + (Number(r.raw.waiting) || 0); }, 0);
@@ -148,6 +153,7 @@ function sidePartsHtml(tab, part, lists) {
 function sideHue(name) { var h = 0; String(name).split('').forEach(function(c) { h = (h * 31 + c.charCodeAt(0)) % 6; }); return h; }
 function sideEntryHtml(r, st, now) {
   var open = ' data-det-open="' + homeText(r.key) + '"', raw = r.raw || {};
+  if (r.kind === 'convo') return convoEntryHtml(raw, now);
   if (r.kind === 'person') {
     var last = raw.last || {}, words = (last.last_from === 'You' ? 'You: ' : '') + (last.text || '');
     return '<li class="sd-it sd-person"><button type="button" class="sd-open" data-side-person="' + homeText(raw.key) + '"><span class="sd-face h' + sideHue(raw.name) + '" aria-hidden="true">' + homeText(raw.name.charAt(0).toUpperCase()) + '</span>' +
@@ -241,6 +247,7 @@ function sideHtml(st, ctx, now) {
   }
   var lists = tab === 'work' ? sideWork(st, ctx) : tab === 'running' ? sideRunning(st, ctx) : null, part = sidePart(st, tab, lists), extra = '', head = '';
   if (tab === 'work' || tab === 'running') head = sidePartsHtml(tab, part, lists);
+  else if (tab === 'mail' && sideConvos()) { var by = convosBy(st.scope); part = sideConvoPart(st); head = '<div class="sd-parts" role="group" aria-label="Which ones">' + CONVO_PARTS.filter(function(p) { return p[0] === 'open' || by[p[0]].length; }).map(function(p) { return '<button type="button" class="sd-part" data-side-part="' + p[0] + '" aria-pressed="' + (p[0] === part) + '"><b>' + by[p[0]].length + '</b> ' + p[1] + '</button>'; }).join('') + '</div>'; }
   else if (tab === 'mail') head = SIDE.person ? '<h2 class="sd-with"><button type="button" class="sd-act" data-side-person="">‹</button> ' + homeText(SIDE.person) + '</h2>' : sidePartsHtml(tab, part, null);
   if (tab === 'work' && typeof homeitemsGroupExtra === 'function') extra = homeitemsGroupExtra('needs', st, now);
   if (tab === 'running' && ctx.unlisted && st.scope && st.scope.kind !== 'agent') extra = '<p class="home-quiet warn">The agents that are not running could not be listed.</p>';
@@ -249,14 +256,14 @@ function sideHtml(st, ctx, now) {
   var from = Math.min(SIDE.starts[SIDE.starts.length - 1] || 0, Math.max(0, list.length - 1)), rows = list.slice(from, from + st.size);
   // an agent whose name is not read yet has no list to speak of: nothing is said to be empty before it is known
   var unnamed = !!st.base && st.base.kind === 'agent' && st.base.name === st.base.id && (st.scope || {}).kind === 'agent';
-  var loading = !st.loaded || unnamed || (tab === 'mail' ? !(part === 'mine' ? st.data.mail : (st.data.letters || {})[part]) : tab === 'work' ? !st.data.work && !st.data.needs : false);
+  var loading = !st.loaded || unnamed || (tab === 'mail' ? (sideConvos() ? !CONVOS.read[convosKey(st.scope)] : typeof CONVOS !== 'undefined' && CONVOS.on === null) || !sideConvos() && !(part === 'mine' ? st.data.mail : (st.data.letters || {})[part]) : tab === 'work' ? !st.data.work && !st.data.needs : false);
   var body = head + extra + (rows.length ? '<ul class="sd-list' + (tab === 'history' && st.scope.kind === 'agent' ? ' sd-line' : '') + '">' + rows.map(function(r) { return sideEntryHtml(r, st, now); }).join('') + '</ul>' : '<p class="home-quiet sd-note" role="status">' + (loading ? 'Loading…' : SIDE_EMPTY[tab] || '') + '</p>') + note;
   return { body: body, from: from, total: total, held: list.length, foot: '', list: true, tab: tab, arrows: arrows };
 }
 // The line under a list: which of how many, and the two arrows. `shown` is what fitted.
 function sideFootHtml(st, d, shown) {
   if (d.open) return d.foot;
-  var last = d.from + shown, what = d.tab === 'mail' && !SIDE.person ? (d.total === 1 ? ' person' : ' people') : d.tab === 'history' && st.scope && st.scope.kind === 'agent' ? ' generations' : '';
+  var last = d.from + shown, what = d.tab === 'mail' && sideConvos() ? '' : d.tab === 'mail' && !SIDE.person ? (d.total === 1 ? ' person' : ' people') : d.tab === 'history' && st.scope && st.scope.kind === 'agent' ? ' generations' : '';
   var write = d.tab === 'mail' ? '<button type="button" class="sd-act" data-side-write>New message</button>' : '';
   return (st.said ? sideSaidHtml(st) : '') + (d.total ? '<span>' + (shown < d.total ? (d.from + 1) + ' to ' + last + ' of ' + d.total + what : what ? d.total + what : '') + '</span>' : '') + '<span class="sd-gap"></span>' + write + (shown < d.total ? d.arrows(d.from > 0, last < d.total) : '');
 }
@@ -339,7 +346,7 @@ function sideClick(e) {
   if (!t) return; var d = t.dataset;
   if (d.sideTab) sideGo(d.sideTab);
   else if (d.sideLevel) sideLevel(d.sideLevel);
-  else if (d.sidePart) { SIDE.part[sideTab(DET)] = d.sidePart; DET.said = null; detPaint(true); if (sideTab(DET) === 'mail') sideLetters(); }
+  else if (d.sidePart) { SIDE.part[sideTab(DET)] = d.sidePart; DET.said = null; detPaint(true); if (sideTab(DET) === 'mail' && !sideConvos()) sideLetters(); }
   else if (d.sideTurn) { DET.said = null; sideTurn(Number(d.sideTurn)); }
   else if (t.hasAttribute('data-side-back')) { DET.sel = null; DET.said = null; DET.laterFor = null; DET.giving = null; detPaint(true); if (typeof talkAddressPush === 'function') talkAddressPush(); }
   else if (d.sidePerson != null) {
@@ -364,4 +371,4 @@ if (typeof document !== 'undefined') {
   });
   window.addEventListener('resize', function() { if (DET.scope && detHost()) detPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { SIDE, SIDE_TABS, sideTabOf, sideTab, sideWork, sideRunning, sidePeople, sideList, sideCurrent, sideSplit, sideAsk, sideNote, sideLong, sidePathHtml, sideTabsHtml, sideHtml, sideFootHtml, sideOpenHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { SIDE, sideHue, sideShort, SIDE_TABS, sideTabOf, sideTab, sideWork, sideRunning, sidePeople, sideList, sideCurrent, sideSplit, sideAsk, sideNote, sideLong, sidePathHtml, sideTabsHtml, sideHtml, sideFootHtml, sideOpenHtml };

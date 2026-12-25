@@ -205,6 +205,7 @@ async function detLoad() {
     one('/needs', function(g) { DET.data.needs = g.items; DET.data.putOff = g.put_off || []; }),
     one('/work?limit=500' + (q ? '&' + q : ''), function(g) { DET.data.work = g; }),
     one('/messages?which=mine&limit=100' + (sc.kind === 'project' ? '&project=' + encodeURIComponent(sc.id) : ''), function(g) { DET.data.mail = g; }),
+    typeof convosLoad === 'function' ? convosLoad(sc).then(function() { if (turn === DET.turn) detPaint(); }, function(e) { if (turn === DET.turn) failed = failed || e; }) : null,
     one('/needs/since' + (DET.since ? '?since=' + encodeURIComponent(DET.since) : ''), function(g) { DET.data.since = g; }),
   ]);
   if (turn !== DET.turn) return;
