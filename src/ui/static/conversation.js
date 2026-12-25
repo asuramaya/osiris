@@ -3,6 +3,7 @@
  * (src/orchestrator/conversation.py); words go out through POST /home/send, as on Home. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homeCan, homePost, pctLevel, pctHtml } = require('./home.js');
+  var { harnessModeHtml, harnessTailHtml } = require('./harness.js');
   var { talkFacts, talkStretches, talkStretchHtml, talkStepHtml, talkPartHtml, talkNoteHtml, talkWorkingLine } = require('./steps.js');
   var { crewPermHtml, crewActsHtml, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml } = require('./crew.js');
 }
@@ -112,19 +113,21 @@ function talkPicsKnown(items) {
   (items || []).forEach(function(i) { if ((i.kind === 'operator' || i.who === 'you') && i.text) talkPasted(i.text).pics.forEach(function(p) { if (p.n) known[p.n] = p.path; }); });
   return known;
 }
+// "Image 3", or "Document 3" for a file that is no picture; a link that opens it where it is
+function talkPicName(n, path) { var doc = path && !/\.(?:png|jpe?g|gif|webp)$/i.test(path); return n ? (doc ? 'Document ' : 'Image ') + n : doc ? 'Document' : 'Picture'; }
 function talkPicHtml(n, small, path) {
   path = path || (typeof TALK !== 'undefined' && TALK.pics && TALK.pics[n]); if (!path || !talkFilesHere()) return '';
-  var u = homeText(talkRawUrl(path)), name = n ? 'image ' + n : 'picture';
-  return '<button type="button" class="' + (small ? 'talk-picref' : 'talk-img talk-pic') + '" data-talk-img="' + u + '" aria-label="Enlarge ' + name + '">' + (small ? name : '<img src="' + u + '" alt="' + name + '" loading="lazy">' + (n ? '<span>' + name + '</span>' : '')) + '</button>';
+  var u = homeText(talkRawUrl(path)), name = talkPicName(n, path);
+  return '<button type="button" class="' + (small ? 'talk-picref' : 'talk-img talk-pic') + '" data-talk-img="' + u + '" aria-label="Enlarge ' + name.toLowerCase() + '">' + (small ? name : '<img src="' + u + '" alt="' + name.toLowerCase() + '" loading="lazy">' + (n ? '<span>' + name + '</span>' : '')) + '</button>';
 }
-// What the operator wrote: each picture stands where its {image n} is; one that is not named in the words comes after them.
+// What the operator wrote: each picture is a link where its {image n} was, and one that is not named in the words follows them.
 function talkMineHtml(text) {
   var got = talkPasted(text); if (!got.pics.length || !talkFilesHere()) return homeText(text);
   var left = got.pics.slice(), html = homeText(got.text).replace(/\{image (\d+)\}/g, function(all, n) {
     var at = left.findIndex(function(p) { return p.n === n; }); if (at < 0) return talkPicHtml(n, true) || all;
-    return talkPicHtml(n, false, left.splice(at, 1)[0].path);
+    return talkPicHtml(n, true, left.splice(at, 1)[0].path);
   });
-  return html + (left.length ? '<div class="talk-imgs">' + left.map(function(p) { return talkPicHtml(p.n, false, p.path); }).join('') + '</div>' : '');
+  return html + (left.length ? '<div class="talk-imgs">' + left.map(function(p) { return talkPicHtml(p.n, true, p.path); }).join(' ') + '</div>' : '');
 }
 function talkFilesHere() { return typeof TALK !== 'undefined' && !!TALK.job && typeof detOpenFile === 'function' && typeof document !== 'undefined' && !!document.getElementById('det-host'); }
 function talkRawUrl(path) { return '/sessions/' + encodeURIComponent((typeof TALK !== 'undefined' && TALK.job) || '') + '/file?raw=1&path=' + encodeURIComponent(path); }
@@ -234,7 +237,8 @@ function talkMerge(items, fresh) {
 }
 
 // ── Page ────────────────────────────────────────────────────────────────────
-// One row: state, name, project (opens the project), then on the right the model and how full its memory is, Details and one menu.
+// One band of a fixed height. Left: state, name, project (opens the project) and under them what it is doing now. Right: one group of
+// buttons (model, memory, mode, helpers; a part with no data is left out), then Details and More as quiet icons with names.
 function talkHeadHtml(a, line, now, ui) {
   if (!a) return '';
   var wide = !!TALK.project, id = homeText(a.id || '');
@@ -246,17 +250,38 @@ function talkHeadHtml(a, line, now, ui) {
     // the generation is here (and in Details, with the ones before it); on a phone the project and the model too, so the header is one row
     var phone = (a.project ? '<button type="button" class="det-menu-item det-phone" role="menuitem" data-crew="project" data-id="' + homeText(a.project) + '">Project: ' + homeText(a.project) + '</button>' : '') +
       (line && line.generation && line.generation.number && typeof lineageNumber === 'function' ? '<div class="det-menu-note">' + homeText(lineageNumber(line.generation)) + '</div>' : '') +
-      (line && line.model ? '<div class="det-menu-note det-phone">Model: ' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</div>' : '');
-    menu = '<details class="det-more"><summary class="home-act" aria-label="More">More</summary><div class="det-menu" role="menu">' + phone +
+      (line && line.model ? '<div class="det-menu-note det-phone">Model: ' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</div>' : '') +
+      (harnessModeHtml(a) ? '<div class="det-menu-note det-phone">Mode: ' + harnessModeHtml(a) + '</div>' : '');
+    menu = '<details class="det-more"><summary class="hd-icon" title="More" aria-label="More"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="12.5" cy="8" r="1.4" fill="currentColor"/></svg></summary><div class="det-menu" role="menu">' + phone +
       (a.object ? '<button type="button" class="det-menu-item" role="menuitem" data-talk="map">On the map</button>' : '') +
       (/^https:\/\/claude\.ai\//.test(a.url || '') ? '<a class="det-menu-item" role="menuitem" href="' + homeText(a.url) + '" target="_blank" rel="noopener">Open on the web</a>' : '') +
       (runs ? item('restart', 'Restart') + item('stop', 'Stop', ' danger') : ended ? item('remove', 'Remove', ' danger') : '') + '</div></details>';
   }
   var asking = !wide && ui && ui.acting && ui.acting.job === a.id ? crewActsHtml(a, ui) : '';
-  return '<button type="button" class="home-act talk-all" data-talk="list" aria-label="All agents"><span class="talk-all-long">All agents</span><span class="talk-all-short" aria-hidden="true">←</span></button><h2 class="det-name' + (TALK.project === '*' ? ' det-sr' : '') + '">' + (a.state ? '<span class="home-dot ' + (a.state === 'finished' && a.open ? 'idle' : a.state) + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name) + '</h2>' +
-    '<span class="talk-when det-role">' + (a.project && !wide ? '<button type="button" class="crew-link" data-crew="project" data-id="' + homeText(a.project) + '" title="Open the project">' + homeText(a.project) + '</button>' : '') + '</span><span class="talk-space"></span>' +
-    (line && line.model && !wide ? '<span class="det-model"><span class="det-modelname">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</span>' + (line.context != null ? '<span class="det-modelname">, </span>' + pctHtml(line.context, 'det-pct', 'How much of its memory this conversation fills') : '') + '</span>' : '') +
-    (wide ? '' : '<button type="button" class="home-act" data-det-toggle aria-pressed="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side">Details</button>') + menu + asking;
+  var state = a.state === 'finished' && a.open ? 'idle' : a.state;
+  // What it is doing now, in one line: the line the agent list shows, else the state in words. The second line is always there
+  // (a blank one when there is nothing to say), so the header keeps its height when a line comes or goes.
+  var doing = homeText(a.line || TALK_STATE[state] || '') || '&nbsp;';
+  var left = '<div class="hd-left"><div class="hd-l1"><h2 class="det-name' + (TALK.project === '*' ? ' det-sr' : '') + '">' + (a.state ? '<span class="home-dot ' + state + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name) + '</h2>' +
+    '<span class="talk-when det-role">' + (a.project && !wide ? '<button type="button" class="crew-link" data-crew="project" data-id="' + homeText(a.project) + '" title="Open the project">' + homeText(a.project) + '</button>' : '') + '</span></div>' +
+    (wide ? '' : '<div class="hd-l2" title="' + homeText(a.line || '') + '">' + doing + '</div>') + '</div>';
+  var caps = '';
+  if (!wide) {
+    var kids = (ui && ui.live && ui.live.sessions && ui.live.sessions[a.id] && ui.live.sessions[a.id].children) || [];
+    var runs2 = kids.filter(function(c) { return c.running; }), waits = runs2.some(function(c) { return c.waiting || c.state === 'waiting'; });
+    var ctx = line && line.context != null ? Math.max(0, Math.min(100, line.context)) : null;
+    // each part is a real button (or the model's own); a part with no data is left out. Memory opens the earlier memories in Details,
+    // helpers the running ones; the mode opens its menu (harness.js).
+    caps = '<div class="hd-caps" role="group" aria-label="This conversation">' +
+      (line && line.model ? '<span class="hd-seg hd-model"><span class="det-modelname">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</span></span>' : '') +
+      (ctx != null ? '<button type="button" class="hd-seg hd-mem" data-head="memory" title="How much of its memory this conversation fills. A full one is summed up and carries on. Open the earlier memories." aria-label="Memory ' + ctx + ' percent full. Open the earlier memories in Details"><span class="hd-bar ' + pctLevel(ctx) + '" aria-hidden="true"><i style="width:' + ctx + '%"></i></span>' + pctHtml(ctx, 'det-pct') + '</button>' : '') +
+      (harnessModeHtml(a) ? '<span class="hd-seg hd-model hd-mode">' + harnessModeHtml(a) + '</span>' : '') +
+      (runs2.length ? '<button type="button" class="hd-seg hd-helpers" data-head="helpers" title="Helpers running now. Open the list." aria-label="' + runs2.length + (runs2.length === 1 ? ' helper' : ' helpers') + ' running' + (waits ? ', one waits for you' : '') + '. Open the list"><span class="hd-word">Helpers</span><span class="hd-badge' + (waits ? ' wait' : '') + '">' + runs2.length + '</span></button>' : '') +
+      '</div>';
+  }
+  var details = wide ? '' : '<button type="button" class="hd-icon" data-det-toggle title="Details" aria-label="Details" aria-pressed="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3v10" stroke="currentColor" stroke-width="1.5"/></svg></button>';
+  return '<button type="button" class="home-act talk-all" data-talk="list" aria-label="All agents"><span class="talk-all-long">All agents</span><span class="talk-all-short" aria-hidden="true">←</span></button>' + left +
+    '<span class="talk-space"></span><div class="hd-right">' + caps + details + menu + '</div>' + asking;
 }
 // A touch screen of phone width: Enter writes a new line there, and the round Send button sends.
 function talkPhone() { return !!(window.matchMedia && window.matchMedia('(max-width: 720px) and (pointer: coarse)').matches); }
@@ -271,8 +296,8 @@ function talkBoxHtml(a, talk) {
   // the whole strip is the text: no label, button or hint around it (the name is there for a screen reader)
   return said + (talk.busy === 'Starting…' ? '<p class="home-quiet" role="status">Starting ' + homeText(a.name) + '…</p>' : '') +
     '<form class="talk-form"><div id="slash-list" class="slash-list" role="listbox" aria-label="Commands" hidden></div>' + '<div id="paste-host">' + (typeof pasteStripHtml === 'function' ? pasteStripHtml(a.id) : '') + '</div>' +
-    '<textarea id="talk-text" class="talk-input" rows="1" enterkeyhint="send" aria-label="Message ' + homeText(a.name) + '" aria-controls="slash-list" aria-expanded="false" aria-autocomplete="list"' +
-    (send ? '' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(talk.drafts[a.id] || '') + '</textarea>' +
+    '<div class="talk-field"><div class="talk-mirror" aria-hidden="true"></div><textarea id="talk-text" class="talk-input" rows="1" enterkeyhint="send" aria-label="Message ' + homeText(a.name) + '" aria-controls="slash-list" aria-expanded="false" aria-autocomplete="list"' +
+    (send ? '' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(talk.drafts[a.id] || '') + '</textarea></div>' +
     // on a phone the keyboard's Enter is a new line, so this round button sends; it shows only while there is something to send
     '<button type="submit" class="talk-send" aria-label="Send"' + (talk.busy || !talkHasContent(a, talk) ? ' hidden' : '') + '><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></form>';
 }
@@ -309,7 +334,7 @@ function talkBodyParts(talk, now) {
   return [talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '']
     .concat(talkBodyGroupParts(talk, name, now, a),
       [(talk.job && !talk.sub ? crewPermHtml(CREW, talk.job) : '') + (talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">delivered, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
-       (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '') + talkWorkingLine(talk, name)]);
+       (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '') + harnessTailHtml(talk) + talkWorkingLine(talk, name)]);
 }
 // Patch the body: a group whose html is unchanged is left alone (and keeps its folds, scroll and selection);
 // only groups that changed are replaced.
@@ -541,7 +566,11 @@ function talkPaintFrame() {
   }
   var live = !TALK.sub && CREW.live && CREW.live.sessions[TALK.job], head = talkHeadHtml(TALK.about, live && Object.assign({}, live.status, { generation: live.generation }), now, CREW);
   detLayout(live && live.status);
-  if (TALK.headed !== head) { talkEl('talk-head').innerHTML = head; TALK.headed = head; }
+  if (TALK.headed !== head) {
+    var top0 = talkEl('talk-head'), more = !!top0.querySelector('.det-more[open]');   // an open menu stays open when the header is drawn again
+    top0.innerHTML = head; TALK.headed = head;
+    if (more && (more = top0.querySelector('.det-more'))) more.open = true;
+  }
 }
 // Puts words where the caret stands, as if they were typed, so Ctrl+Z takes them back.
 function talkType(t, words) {
@@ -561,7 +590,7 @@ function talkPaintBox(focus) {
   var t = talkEl('talk-text');
   // on a touch screen the keyboard would cover half the page unasked
   if (focus && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) focus = false;
-  talkGrow(t);
+  talkGrow(t); if (t && typeof pasteMirror === 'function') pasteMirror(t);
   if (t && typeof slashPaint === 'function') setTimeout(slashPaint, 0);
   if (t && (focus || had != null)) { t.focus({ preventScroll: true }); if (had != null) t.setSelectionRange(had, had); }
 }
@@ -767,6 +796,17 @@ function talkClick(e) {
   var img = e.target.closest && e.target.closest('[data-talk-img]'); if (img) { talkLightbox(img.dataset.talkImg, (img.querySelector('img') || {}).alt, img); return; }
   if (!e.target.closest || !e.target.closest('.talk')) return;
   var tab = e.target.closest('[data-det-tab]'); if (tab) { DET.userOpen = tab.dataset.detTab === 'details'; detLayout(); talkAddressPush(); return; }
+  var head = e.target.closest('[data-head]');
+  if (head) {
+    var what0 = head.dataset.head;
+    // Details at its memory part (the earlier memories of this agent) or its running part (helpers and commands)
+    var group = what0 === 'memory' ? 'lineage' : 'running';
+    DET.userOpen = true; DET.want = { f: group };   // read when the panel loads its data, ...
+    try { sessionStorage.setItem(DET_OPEN_KEY, 'yes'); } catch (x) { /* private window */ }
+    detLayout();
+    if (DET.data && DET.data.lineage !== undefined) { DET.want = null; DET.filter = detGroupOf(group); DET.page = 0; DET.sel = null; DET.laterFor = null; detPaint(true); }   // ... and at once when it has
+    talkAddressPush(); return;
+  }
   if (e.target.closest('[data-det-toggle]')) { DET.userOpen = !DET.shown; try { sessionStorage.setItem(DET_OPEN_KEY, DET.userOpen ? 'yes' : 'no'); } catch (x) { /* private window */ } detLayout(); talkAddressPush(); return; }
   var pick = e.target.closest('[data-job]'); if (pick) { talkOpen(pick.dataset.job, true); return; }
   var b = e.target.closest('[data-talk]'); if (!b) return;
@@ -897,6 +937,7 @@ if (typeof document !== 'undefined') {
   // Enter sends; with Shift, Ctrl, Alt or Command it starts a new line and the box grows
   document.addEventListener('keydown', function(e) {
     if (e.target.id !== 'talk-text' || e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
+    if (typeof pasteOpenSelected === 'function' && !e.ctrlKey && !e.metaKey && !e.altKey && pasteOpenSelected(e.target)) { e.preventDefault(); return; }   // a picture's mark selected whole: Enter opens it
     if (talkPhone()) return;   // a phone's Enter is a new line; the Send button sends
     e.preventDefault();
     if (e.ctrlKey || e.metaKey || e.altKey) { if (!TALK.busy) talkType(e.target, '\n'); } else talkSend();

@@ -1188,17 +1188,30 @@ async def test_a_quiet_graph_is_not_rebuilt_by_the_refresher_and_a_write_is() ->
         built.append(1)
         return b"snap"
 
+    async def until(done: Any) -> None:                  # a slow computer gets the time it needs
+        for _ in range(1000):
+            if done():
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError(f"built {len(built)}, skipped {cache.skipped}")
+
+    async def quiet_rounds() -> None:       # three more rounds that found nothing to do
+        seen = cache.skipped
+        await until(lambda: cache.skipped >= seen + 3)
+
     pool = _Pool()
     cache = _cache(_build, clock, refresh_secs=0.01)
     stop = asyncio.Event()
     task = asyncio.create_task(cache.run_refresher(pool, stop))
-    await asyncio.sleep(0.3)
-    assert len(built) == 1 and cache.skipped >= 3       # nothing was written: built once, not again
+    await quiet_rounds()
+    assert len(built) == 1              # nothing was written: built once, not again
     pool.tip = 8                                         # something was written
-    await asyncio.sleep(0.3)
+    await until(lambda: len(built) >= 2)
+    await quiet_rounds()
     assert len(built) == 2                               # one more build, then quiet again
     clock.now += 3601                                    # an hour: once, whatever the number says
-    await asyncio.sleep(0.3)
+    await until(lambda: len(built) >= 3)
+    await quiet_rounds()
     stop.set()
     await asyncio.wait_for(task, timeout=2)
     assert len(built) == 3

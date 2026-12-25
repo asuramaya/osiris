@@ -13,7 +13,7 @@
  *   pasteCount(jobId)            how many wait (so a message of pictures alone can be sent)
  *   pasteChoose(jobId)           opens the file picker
  * The strip is drawn again in its own place (#paste-host), never the box, so typing and undo are left alone. */
-const PASTE = { by: {}, said: {}, kinds: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], max: 8 * 1024 * 1024, most: 10, n: 0 };
+const PASTE = { caret: null, by: {}, said: {}, kinds: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], max: 8 * 1024 * 1024, most: 10, n: 0 };
 
 function pasteJob(jobId) { return jobId || (typeof TALK !== 'undefined' && TALK.about && TALK.about.id) || ''; }
 // the words being written to this agent, or null where there is no message box
@@ -29,7 +29,7 @@ function pasteLive(key) {
   return list.filter(function(p) { return words.indexOf(pasteMark(p.n)) >= 0; }).sort(function(a, b) { return words.indexOf(pasteMark(a.n)) - words.indexOf(pasteMark(b.n)); });
 }
 function pasteCount(jobId) { return pasteLive(pasteJob(jobId)).length; }
-function pasteRepaint() { var host = typeof document !== 'undefined' && document.getElementById && document.getElementById('paste-host'); if (host) { var html = pasteStripHtml(); if (host.innerHTML !== html && host.dataset.html !== html) { host.innerHTML = html; host.dataset.html = html; } } if (typeof talkSendMark === 'function') talkSendMark(); }
+function pasteRepaint() { var host = typeof document !== 'undefined' && document.getElementById && document.getElementById('paste-host'); if (host) { var html = pasteStripHtml(); if (host.innerHTML !== html && host.dataset.html !== html) { host.innerHTML = html; host.dataset.html = html; } } pasteMirror(); if (typeof talkSendMark === 'function') talkSendMark(); }
 const PASTE_KEY = 'osiris.pictures';
 function pasteTop(key, n) {   // the highest number sent in this conversation, kept in this browser
   var kept = {}; try { kept = JSON.parse(localStorage.getItem(PASTE_KEY)) || {}; } catch (e) { /* none kept */ }
@@ -102,6 +102,66 @@ function pasteStripHtml(jobId) {
     return '<span class="paste-pic"><button type="button" class="paste-open" data-talk-img="' + homeText(p.url) + '" aria-label="Enlarge image ' + p.n + '"><img src="' + homeText(p.url) + '" alt="image ' + p.n + '"><span>image ' + p.n + '</span></button><button type="button" class="paste-x" data-paste-remove="' + homeText(p.id) + '" data-paste-job="' + homeText(key) + '" aria-label="Take image ' + p.n + ' out">×</button></span>';
   }).join('') + '</div>' : '') + '</div>';
 }
+// ── The words as links ──────────────────────────────────────────────────────
+// The box stays one plain textarea holding {image 3}: typing, undo, drafts, paste, the phone's keyboard and a screen reader
+// all keep working on the real words. While a picture is named in them, the same words are drawn by a layer behind the box
+// (#talk-mirror, same font, padding and width, so every letter lies where the box's own letter would) and the box's own
+// letters go transparent: {image 3} is drawn there as the link "Image 3", the caret and the selection stay the box's own.
+// With no picture in the words the layer is off and the box is untouched.
+function pasteKnown(key, n) { return (PASTE.by[key] || []).find(function(p) { return String(p.n) === String(n); }) || null; }
+function pasteLabel(p) { return (/^image\//.test((p.file && p.file.type) || 'image/png') ? 'Image ' : 'Document ') + p.n; }
+// where the marks of known pictures stand in the words: [{at, end, n}]
+function pasteMarksIn(key, words) {
+  var out = [], re = /\{image (\d+)\}/g, m;
+  while ((m = re.exec(words))) if (pasteKnown(key, m[1])) out.push({ at: m.index, end: m.index + m[0].length, n: m[1] });
+  return out;
+}
+function pasteMirrorHtml(key, words) {
+  var html = '', at = 0;
+  pasteMarksIn(key, words).forEach(function(m) {
+    html += homeText(words.slice(at, m.at)) + '<span class="talk-mark" data-n="' + m.n + '" data-label="' + homeText(pasteLabel(pasteKnown(key, m.n))) + '">' + homeText(words.slice(m.at, m.end)) + '</span>'; at = m.end;
+  });
+  return html + homeText(words.slice(at)) + '\u200b';   // the last line of the box has a height of its own
+}
+function pasteMirror(t) {
+  t = t || (typeof document !== 'undefined' && document.getElementById && document.getElementById('talk-text')); if (!t || !t.parentNode || !t.parentNode.querySelector) return;
+  var field = t.parentNode, mirror = field.querySelector('.talk-mirror'), key = pasteJob(); if (!mirror) return;
+  var on = pasteMarksIn(key, t.value).length > 0;
+  field.classList.toggle('has-marks', on);
+  if (!on) { mirror.textContent = ''; return; }
+  var html = pasteMirrorHtml(key, t.value);
+  if (mirror.dataset.html !== html) { mirror.innerHTML = html; mirror.dataset.html = html; }
+  mirror.style.paddingRight = (parseFloat(getComputedStyle(t).paddingRight) || 0) + Math.max(0, t.offsetWidth - t.clientWidth) + 'px';
+  mirror.scrollTop = t.scrollTop;
+}
+function pasteOpen(key, n, from) {
+  var p = pasteKnown(key, n); if (p && typeof talkLightbox === 'function') talkLightbox(p.url, pasteLabel(p).toLowerCase(), from);
+}
+// the mark under a point of the screen, or null
+function pasteMarkAt(t, x, y) {
+  var mirror = t.parentNode && t.parentNode.querySelector && t.parentNode.querySelector('.talk-mirror'); if (!mirror || !t.parentNode.classList.contains('has-marks')) return null;
+  var hit = Array.from(mirror.querySelectorAll('.talk-mark')).find(function(el) {
+    return Array.from(el.getClientRects()).some(function(r) { return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
+  });
+  return hit ? hit.dataset.n : null;
+}
+// Enter on a mark that is selected whole opens it (true), so Enter sends only when it has nothing of this kind to open
+function pasteOpenSelected(t) {
+  if (!t || t.selectionStart === t.selectionEnd) return false;
+  var key = pasteJob(), m = pasteMarksIn(key, t.value).find(function(x) { return x.at === t.selectionStart && x.end === t.selectionEnd; });
+  if (!m) return false;
+  pasteOpen(key, m.n, t); return true;
+}
+// the caret never rests inside a mark and a selection takes a mark whole, like one letter
+function pasteSnap(t) {
+  var key = pasteJob(), s = t.selectionStart, e = t.selectionEnd, ns = s, ne = e, prev = PASTE.caret;
+  pasteMarksIn(key, t.value).forEach(function(m) {
+    if (s === e) { if (s > m.at && s < m.end) ns = ne = (prev != null && prev <= m.at) ? m.end : m.at; }
+    else { if (s > m.at && s < m.end) ns = m.at; if (e > m.at && e < m.end) ne = m.end; }
+  });
+  if (ns !== s || ne !== e) t.setSelectionRange(ns, ne, t.selectionDirection || 'none');
+  PASTE.caret = ns === ne ? ns : null;
+}
 function pasteReadOne(file) {
   return new Promise(function(done, fail) {
     var r = new FileReader(); r.onload = function() { done(String(r.result).split(',')[1] || ''); }; r.onerror = function() { fail(new Error('A picture could not be read.')); }; r.readAsDataURL(file);
@@ -122,6 +182,16 @@ if (typeof document !== 'undefined') {
     var b = e.target.closest && e.target.closest('[data-paste-remove]'); if (b) pasteRemove(b.dataset.pasteRemove, b.dataset.pasteJob);
   });
   document.addEventListener('input', function(e) { if (e.target.id === 'talk-text' && (PASTE.by[pasteJob()] || []).length) pasteRepaint(); });
+  document.addEventListener('input', function(e) { if (e.target.id === 'talk-text') pasteMirror(e.target); });
+  document.addEventListener('scroll', function(e) { if (e.target && e.target.id === 'talk-text') pasteMirror(e.target); }, true);
+  if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', function() { pasteMirror(); });
+  // a click or a tap on "Image 3" opens it where it is; a drag over it is a selection and opens nothing
+  document.addEventListener('click', function(e) {
+    var t = e.target; if (!t || t.id !== 'talk-text' || t.selectionStart !== t.selectionEnd) return;
+    var n = pasteMarkAt(t, e.clientX, e.clientY); if (n) { var m = pasteMarksIn(pasteJob(), t.value).find(function(x) { return String(x.n) === String(n); }); if (m) t.setSelectionRange(m.end, m.end); pasteOpen(pasteJob(), n, t); }
+  });
+  document.addEventListener('mousemove', function(e) { var t = e.target; if (t && t.id === 'talk-text') t.style.cursor = pasteMarkAt(t, e.clientX, e.clientY) ? 'pointer' : ''; });
+  document.addEventListener('selectionchange', function() { var t = document.activeElement; if (t && t.id === 'talk-text') pasteSnap(t); });
   // {image 3} goes in one press of Backspace or Delete, like one letter
   document.addEventListener('keydown', function(e) {
     var t = e.target; if (t.id !== 'talk-text' || (e.key !== 'Backspace' && e.key !== 'Delete') || t.readOnly || t.selectionStart !== t.selectionEnd) return;
@@ -129,4 +199,4 @@ if (typeof document !== 'undefined') {
     if (m) { if (e.key === 'Backspace') t.setSelectionRange(at - m[0].length, at); else t.setSelectionRange(at, at + m[0].length); }
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { PASTE, pasteStripHtml, pasteTake, pasteSend, pasteCount, pasteChoose, pasteAdd, pasteClear };
+if (typeof module !== 'undefined' && module.exports) module.exports = { PASTE, pasteMirrorHtml, pasteMirror, pasteMarksIn, pasteSnap, pasteOpenSelected, pasteMarkAt, pasteStripHtml, pasteTake, pasteSend, pasteCount, pasteChoose, pasteAdd, pasteClear };

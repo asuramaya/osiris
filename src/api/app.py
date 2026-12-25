@@ -2642,6 +2642,55 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             p, model=body.model, when=body.when, session=body.session, seat=body.seat,
             interrupt=body.interrupt)
 
+    @app.get("/sessions/{job}/harness", response_model=None)
+    async def session_harness_route(
+        job: str, request: Request,
+    ) -> dict[str, Any] | JSONResponse:
+        """What the program this session runs in can tell about it: mode, helpers, tasks, recap,
+        effort (orchestrator/harness_panel.py has the shape). A part not known is missing."""
+        from src.api.looked import read_marks
+        from src.orchestrator import agent_mode, conversation, harness_panel
+        from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        state = await asyncio.to_thread(conversation.find_job, job)
+        if state is None:
+            return JSONResponse({"ok": False, "detail": "There is no such session."},
+                                status_code=404)
+        try:
+            rows = await request.app.state.warm.cached(
+                "harness-list", _claude_agents_json_strict, ttl=4.0)
+        except HarnessListUnreadable:
+            rows = []
+        row = next((r for r in rows if r.get("id") == job), None)
+        out = await asyncio.to_thread(
+            lambda: harness_panel.read(state, row, looked=read_marks().get(job)))
+        if "mode" in out:
+            out["mode"] |= agent_mode.waiting(job)
+        return out
+
+    @app.post("/agents/mode", response_model=None)
+    async def agents_mode_route(
+        request: Request, body: AgentModeBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Change how much a running session may do without asking (orchestrator/agent_mode.py).
+        One person's click: only this console on this machine, and nothing else calls it. With
+        `later` it waits for the turn to end, ten minutes at most."""
+        from src.orchestrator import agent_mode
+
+        return _home_guard(request) or await agent_mode.change(
+            p, body.session, body.mode, later=body.later)
+
+    @app.post("/agents/mode/take-back", response_model=None)
+    async def agents_mode_back_route(
+        request: Request, body: AgentModeBackBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Drop a mode change that still waits for the turn to end."""
+        from src.orchestrator import agent_mode
+
+        return _home_guard(request) or await agent_mode.take_back(p, body.session)
+
     @app.post("/agents/remove", response_model=None)
     async def agents_remove_route(
         request: Request, body: AgentActBody, p: asyncpg.Pool = Depends(get_pool),
@@ -3559,6 +3608,16 @@ class AgentActBody(BaseModel):
 
 class ConsoleListBody(BaseModel):
     list: dict[str, Any]
+
+
+class AgentModeBody(BaseModel):
+    session: str
+    mode: str
+    later: bool = False
+
+
+class AgentModeBackBody(BaseModel):
+    session: str
 
 
 class AgentModelBody(BaseModel):

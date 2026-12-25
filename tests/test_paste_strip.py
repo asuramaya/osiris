@@ -74,6 +74,31 @@ def test_the_conversation_shows_a_picture_where_it_was_put_and_an_agent_naming_i
               "process.stdout.write(JSON.stringify({mine,old,fake,agent}))")
     got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
     assert got["mine"].startswith("look &lt;b&gt; <button") and got["mine"].endswith("</button> here") and "operator pasted" not in got["mine"]
-    assert got["old"].startswith("hi<div") and "<img" in got["old"]
+    assert ">Image 3</button> here" in got["mine"] and "{image 3}" not in got["mine"] and "<img" not in got["mine"]   # a link, not a picture or a bracket
+    assert got["old"].startswith("hi<div") and "talk-picref" in got["old"] and "<img" not in got["old"]
     assert "<img" not in got["fake"] and "/etc/passwd" in got["fake"]
     assert got["agent"].count("talk-picref") == 1 and "{image 9}" in got["agent"] and "<pre>{image 3}</pre>" in got["agent"]
+
+
+@needs_node
+def test_while_a_picture_is_named_the_words_are_drawn_as_links_and_the_box_stays_plain() -> None:
+    got = _run("""
+      const f=(name,type)=>({name,type:type||'image/png',size:10});
+      global.TALK={drafts:{},about:{id:'j1'},job:'j1',items:[]}; global.document={getElementById:()=>null};
+      p.pasteAdd([f('a.png'),f('b.pdf','application/pdf')],'j1');   // the pdf is refused: only pictures are taken
+      const words='see {image 1} and {image 7} <x>\\n';
+      const html=p.pasteMirrorHtml('j1',words), marks=p.pasteMarksIn('j1',words);
+      // a fake box: the caret never rests inside a mark, a selection takes a mark whole, Enter opens a mark that is selected whole
+      const t={value:'a {image 1} b',selectionStart:6,selectionEnd:6,selectionDirection:'none',setSelectionRange(s,e){this.selectionStart=s;this.selectionEnd=e;}};
+      p.PASTE.caret=2; p.pasteSnap(t); const forward=t.selectionStart;
+      t.selectionStart=t.selectionEnd=6; p.PASTE.caret=12; p.pasteSnap(t); const back=t.selectionStart;
+      t.selectionStart=4; t.selectionEnd=8; p.pasteSnap(t); const range=[t.selectionStart,t.selectionEnd];
+      let opened=null; global.talkLightbox=(u,alt)=>{opened=[u,alt];};
+      t.selectionStart=2; t.selectionEnd=11; const yes=p.pasteOpenSelected(t); t.selectionStart=3; t.selectionEnd=11; const no=p.pasteOpenSelected(t);
+      return {html,marks,forward,back,range,opened,yes,no,words:p.pasteMarksIn('j1','{image 1}').length};""")
+    assert 'data-label="Image 1">{image 1}</span>' in got["html"] and "{image 7}" in got["html"] and "talk-mark" in got["html"] and got["html"].count("talk-mark") == 1
+    assert "&lt;x>" in got["html"] and got["html"].endswith("\u200b")   # the words are the same words, escaped, with a last line of their own
+    assert [m["n"] for m in got["marks"]] == ["1"]                          # a number no picture holds is only words
+    assert got["forward"] == 11 and got["back"] == 2                         # moving on passes the mark in one step, either way
+    assert got["range"] == [2, 11]
+    assert got["yes"] is True and got["no"] is False and got["opened"][1] == "image 1"
