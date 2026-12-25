@@ -358,6 +358,8 @@ async def send_message(
     no-prose-inference rule above (that rule is against acting on an inferred
     meaning); this guard only ever refuses or annotates, never silently sends
     anywhere the caller didn't explicitly ask."""
+    if not body.strip():
+        raise ValueError("the message is empty, so it was not sent: write what it should say")
     if desk_kind is not None and desk_kind not in DESK_KINDS:
         raise ValueError(f"desk_kind must be one of {DESK_KINDS}")
     if grade is not None and grade not in MAIL_GRADES:

@@ -104,7 +104,8 @@ def test_a_duplicate_shows_both_records_in_words_and_never_offers_a_merge_for_pe
 
 def test_details_uses_the_three_hooks_and_the_script_is_loaded_before_it() -> None:
     details = (_STATIC / "details.js").read_text()
-    assert "sugScoped(needs, scope)" in details and "sugLowerHtml(r)" in details
+    assert "sugScoped(needs, scope)" in details
+    assert "sugLowerHtml(r)" in (_STATIC / "side.js").read_text()
     assert "rank: n.folded ? 4" in details              # last in the list, never first
     page = (_STATIC / "index.html").read_text()
     assert page.index("/ui/suggestions.js") < page.index("/ui/details.js")

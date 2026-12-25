@@ -2435,15 +2435,54 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store"})
 
+    async def _files_answer(
+        job: str, request: Request, read: Any,
+    ) -> Any:
+        from src.orchestrator import conversation
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        state = await asyncio.to_thread(conversation.find_job, job)
+        if state is None:
+            return JSONResponse({"ok": False, "detail": "There is no such session."},
+                                status_code=404)
+        path = await asyncio.to_thread(conversation.find_transcript, state)
+        return await asyncio.to_thread(read, state, path)
+
+    @app.get("/sessions/{job}/files", response_model=None)
+    async def session_files_route(job: str, request: Request) -> Any:
+        """The folder this session works in now and what is changed there (orchestrator/
+        session_files.py has the rules and the shapes). Read only; this console only."""
+        from src.orchestrator import session_files
+
+        return await _files_answer(job, request, session_files.changes)
+
+    @app.get("/sessions/{job}/files/find", response_model=None)
+    async def session_files_find_route(job: str, request: Request, q: str = "") -> Any:
+        """Files of that folder whose names hold every word of `q`, best first."""
+        from src.orchestrator import session_files
+
+        return await _files_answer(job, request, lambda s, t: session_files.find(s, t, q))
+
+    @app.get("/sessions/{job}/files/diff", response_model=None)
+    async def session_files_diff_route(job: str, request: Request, path: str) -> Any:
+        """One changed file of that folder as the rows a step of the conversation is drawn with."""
+        from src.orchestrator import session_files
+
+        got = await _files_answer(job, request, lambda s, t: session_files.diff(s, t, path))
+        return got if got is not None else JSONResponse(
+            {"ok": False, "detail": session_files.NOT_CHANGED}, status_code=404)
+
     @app.get("/sessions/{job}/file", response_model=None)
     async def session_file_route(
         job: str, request: Request, path: str, page: int | None = None, raw: bool = False,
-        helper: str | None = None, download: bool = False,
+        helper: str | None = None, download: bool = False, files: bool = False,
     ) -> Any:
         """One file a session's conversation named, for the chat to show (orchestrator/
         chat_files.py has the rules and the shape). `raw=1` is the picture itself, only for
-        images. Read only, private: this machine, this console only."""
-        from src.orchestrator import chat_files
+        images. `files=1` reads the path from the folder the agent works in now, and only from
+        there. Read only, private: this machine, this console only."""
+        from src.orchestrator import chat_files, session_files
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
@@ -2452,6 +2491,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return found
         state, transcript = found
         cwd = Path(str(state["cwd"])) if isinstance(state.get("cwd"), str) else None
+        if files:
+            place = await asyncio.to_thread(session_files.place_of, state, transcript)
+            if isinstance(place, str):
+                return JSONResponse({"ok": False, "detail": place}, status_code=404)
+            cwd, transcript = place.folder, Path(os.devnull)    # what was said opens nothing here
         if download:
             # a PDF is never opened by this page: the browser is told to save it, not to show it
             pdf = await asyncio.to_thread(

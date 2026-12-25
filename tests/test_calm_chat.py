@@ -168,4 +168,4 @@ def test_the_memory_bar_is_the_bottom_edge_of_the_message_box_and_the_percent_st
 def test_the_lineage_filter_and_the_generation_number_are_wired_in() -> None:
     assert '<script src="/ui/lineage.js"></script>' in (_STATIC.parent / "static" / "index.html").read_text()
     details = (_STATIC / "details.js").read_text()
-    assert "detFiltersOf(" in details and "lineageRows(st.data.lineage)" in details and "data-lineage-more" in details
+    assert "lineageRows(st.data.lineage)" in details and "detLineageMore(" in (_STATIC / "side.js").read_text()

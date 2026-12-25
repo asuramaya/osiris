@@ -48,11 +48,12 @@ def _why(path: str) -> str | None:
         return "Its path cannot be read."
 
 
-def _diffs(files: list[dict[str, Any]], more_files: int = 0) -> list[dict[str, Any]]:
-    """`files` = [{path, hunks: [{old, new, lines}], new_file?}] cut to what a step may show."""
+def _diffs(files: list[dict[str, Any]], more_files: int = 0,
+           room: int = DIFF_LINES) -> list[dict[str, Any]]:
+    """`files` = [{path, hunks: [{old, new, lines}], new_file?}] cut to what a step may show.
+    What the short ones leave of `room` goes to the long ones."""
     out: list[dict[str, Any]] = []
     sizes = [sum(len(h["lines"]) for h in f["hunks"]) for f in files[:DIFF_FILES]]
-    room = DIFF_LINES                # what the short ones leave goes to the long ones
     share = {}
     for left, n in enumerate(sorted(range(len(sizes)), key=lambda i: sizes[i])):
         share[n] = min(sizes[n], max(FILE_LINES, room // (len(sizes) - left)))

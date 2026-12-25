@@ -326,7 +326,7 @@ function mailUnmount() {
   MAIL.host = null; MAIL.onOpen = null; MAIL.lastAsked = null; MAIL.focus = null;
 }
 function mailMounted() { return !!(MAIL.host && document.body.contains(MAIL.host)); }
-const OsirisMail = { mount: mailMount, unmount: mailUnmount, mounted: mailMounted, open: mailOpen, groupRows: mailGroupRows, unreadOf: mailUnreadOf, state: MAIL };
+const OsirisMail = { mount: mailMount, unmount: mailUnmount, mounted: mailMounted, open: mailOpen, write: mailWrite, groupRows: mailGroupRows, unreadOf: mailUnreadOf, state: MAIL };
 // From anywhere in the console: open the mail of everyone (or of one scope), with one exchange read.
 // openMail(id) in details.js does it for everyone's mail; this is the same for one scope.
 function mailOpen(id, scope) {

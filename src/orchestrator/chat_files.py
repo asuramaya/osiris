@@ -95,8 +95,8 @@ def forbidden(real: Path, home: Path, root: Path | None = None) -> str | None:
             inside = low[len(".claude/"):]
             if not any(fnmatch.fnmatch(inside, pat + "/*") for pat in _CLAUDE_OK):
                 return "It is in the folder Claude Code keeps its sign-in and settings in."
-    judged = real.relative_to(root).parts if root is not None and _under(real, root) \
-        and real != root else real.parts
+    judged = real.relative_to(root).parts if root is not None and _under(
+        real, root) else real.parts
     for part in judged:
         low = part.lower()
         if any(fnmatch.fnmatch(low, pat) for pat in _NAMES):

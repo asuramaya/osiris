@@ -83,18 +83,36 @@ function stepsClip(lines, limit, cls, fromEnd, sizes) {
 }
 // how many lines of the page each line takes, at about 110 letters
 function stepsSizes(text) { return String(text).split('\n').map(function(l) { return Math.max(1, Math.ceil(l.length / 110)); }); }
-function stepsLines(text) { return String(text).split('\n').map(function(l) { return '<div class="st-l">' + (homeText(l) || '&nbsp;') + '</div>'; }); }
+// `how`: 'out' for what a command printed, or a language word or a file name for a command or a file
+function stepsLines(text, how) {
+  var coloured = typeof codeHtml !== 'function' || !how ? null : how === 'out' ? codeOutputHtml(text) : codeHtml(text, how);
+  return String(text).split('\n').map(function(l, i) { return '<div class="st-l">' + ((coloured ? coloured[i] : homeText(l)) || '&nbsp;') + '</div>'; });
+}
+// The letters of a change coloured as the language of its file: the lines that stand in the new file read as one text,
+// the lines taken out (each run of them) as theirs. The ground of a line (added, taken out) is not touched.
+function stepsTint(lines, path) {
+  if (typeof codeHtml !== 'function' || typeof codeLanguage !== 'function' || !codeLanguage(path)) return null;
+  var out = new Array(lines.length), now = [], at = [], gone = [], where = [];
+  var flushGone = function() { if (gone.length) { var c = codeHtml(gone.join('\n'), path); where.forEach(function(i, k) { out[i] = c[k]; }); gone = []; where = []; } };
+  lines.forEach(function(l, i) {
+    if (l[0] === '-') { gone.push(l.slice(1)); where.push(i); return; }
+    flushGone(); now.push(l.slice(1)); at.push(i);
+  });
+  flushGone();
+  var c = codeHtml(now.join('\n'), path); at.forEach(function(i, k) { out[i] = c[k]; });
+  return out;
+}
 function stepsDiffHtml(d) {
   var first = (d.hunks || []).find(function(h) { return h.new; }), rows = [];
   // the first changed line, not the first line shown around it
   var at = first ? first.new + Math.max(0, first.lines.findIndex(function(l) { return l[0] === '+' || l[0] === '-'; })) : 0;
   (d.hunks || []).forEach(function(h, n) {
     if (n) rows.push('<div class="df-gap" aria-hidden="true">⋯</div>');
-    var o = h.old, w = h.new, numbered = typeof w === 'number' && w > 0;
-    h.lines.forEach(function(l) {
+    var o = h.old, w = h.new, numbered = typeof w === 'number' && w > 0, tint = stepsTint(h.lines, d.path);
+    h.lines.forEach(function(l, at) {
       var k = l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : 'same', no = k === 'del' ? o : w;
       if (numbered) { if (k !== 'add') o++; if (k !== 'del') w++; }
-      rows.push('<div class="df-l ' + k + '"><span class="df-n" aria-hidden="true">' + (numbered ? no : '') + '</span><span class="df-t">' + (k === 'same' ? ' ' : k === 'add' ? '+' : '−') + homeText(l.slice(1)) + '</span></div>');
+      rows.push('<div class="df-l ' + k + '"><span class="df-n" aria-hidden="true">' + (numbered ? no : '') + '</span><span class="df-t">' + (k === 'same' ? ' ' : k === 'add' ? '+' : '−') + (tint ? tint[at] : homeText(l.slice(1))) + '</span></div>');
     });
   });
   return '<div class="df"><div class="df-h"><a href="#" class="talk-path" data-talk-path="' + homeText(d.path) + '"' + (at ? ' data-line="' + at + '"' : '') + '>' + homeText(stepsShortPath(d.path)) + '</a> <span class="df-c">' + (d.new_file ? 'new file ' : '') + stepsPlusMinus(d.added, d.removed) + '</span></div>' +
@@ -111,13 +129,13 @@ function stepsShortPath(path) {
 function stepsBodyHtml(it) {
   var t = it.tool || {}, v = t.view || {}, html = '', running = t.ok == null;
   if (!v.kind) return t.detail ? '<pre>' + homeText(t.detail) + '</pre>' + stepsImages(t) : stepsImages(t);
-  if (v.kind === 'command') html += '<div class="st-term"><div class="st-cmd">' + stepsClip(stepsLines(v.command || ''), STEP_CMD, 'st-cmdtext', false, stepsSizes(v.command || '')) + '</div>' +
-    (v.output ? stepsClip(stepsLines(v.output), STEP_TAIL, 'st-out', true, stepsSizes(v.output)) : '') +
+  if (v.kind === 'command') html += '<div class="st-term"><div class="st-cmd">' + stepsClip(stepsLines(v.command || '', 'sh'), STEP_CMD, 'st-cmdtext', false, stepsSizes(v.command || '')) + '</div>' +
+    (v.output ? stepsClip(stepsLines(v.output, 'out'), STEP_TAIL, 'st-out', true, stepsSizes(v.output)) : '') +
     (v.output || running ? '' : '<p class="st-quiet">' + (v.background ? 'It goes on in the background.' : 'It printed nothing.') + '</p>') +
     (v.interrupted ? '<p class="st-quiet">It was interrupted.</p>' : '') + (v.exit ? '<p class="st-quiet">It ended with code ' + v.exit + '.</p>' : '') + '</div>';
   html += (v.diffs || []).map(stepsDiffHtml).join('');
   if (v.kind === 'read' && v.path) html += '<p class="st-quiet"><a href="#" class="talk-path" data-talk-path="' + homeText(v.path) + '"' + (v.from > 1 ? ' data-line="' + v.from + '"' : '') + '>Open ' + homeText(stepsShortPath(v.path)) + '</a>' + (v.lines ? ', ' + stepsCount(v.lines, 'line') + (v.from > 1 ? ' from line ' + v.from : '') : '') + '</p>';
-  if (v.kind !== 'command' && v.output && !(v.kind === 'read' && t.images)) html += '<div class="st-term">' + stepsClip(stepsLines(v.output), STEP_TAIL, 'st-out', v.kind === 'other', stepsSizes(v.output)) + '</div>';
+  if (v.kind !== 'command' && v.output && !(v.kind === 'read' && t.images)) html += '<div class="st-term">' + stepsClip(stepsLines(v.output, v.kind === 'read' && typeof codeLanguage === 'function' && codeLanguage(v.path) ? v.path : 'out'), STEP_TAIL, 'st-out', v.kind === 'other', stepsSizes(v.output)) + '</div>';
   // a tool nobody drew a shape for: what it was asked with, as it always was
   if (v.kind === 'other' && t.detail && !v.output) html += '<pre>' + homeText(t.detail) + '</pre>';
   return html + stepsImages(t);

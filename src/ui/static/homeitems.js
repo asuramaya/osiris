@@ -1,13 +1,12 @@
-/* What the old Home page showed that has no row of its own in Details or in the agent list:
- * - a digest of what happened since you last looked (commits, decisions, threads closed),
+/* What the old Home page showed that has no row of its own in the right side or in the agent list:
  * - "Resume all N stopped sessions", with what it costs, when some stopped by themselves,
- * - the agents that are not running, each with an optional first message and when it last worked,
+ * - the form that starts an agent that is not running, with an optional first message,
  * - one quiet line when the states of the sessions could not be read just now.
- * Details (global scope) draws the first three through homeitemsHtml; the agent list draws the last
- * through homeitemsUnsureHtml. The data is what home.js already reads every few seconds (HOME_DATA),
- * and the acts are POST /home/resume and POST /home/start. */
+ * The right side (side.js) draws the first two; the agent list draws the last through
+ * homeitemsUnsureHtml. The data is what home.js already reads every few seconds (HOME_DATA), and the
+ * acts are POST /home/resume and POST /home/start. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
-  var { homeText, homeAgo, homeCan, homeCount, homeSince, homePost } = require('./home.js');
+  var { homeText, homeAgo, homeCan, homeCount, homePost } = require('./home.js');
 }
 // confirm: the "Resume all" question is open. busy / said: by key. drafts: first messages, kept until sent.
 const HI = { confirm: false, busy: {}, said: {}, drafts: {}, open: {} };
@@ -32,24 +31,6 @@ async function hiGet(path) {
   return got;
 }
 
-// ── The digest ──────────────────────────────────────────────────────────────
-// "Since 14:05: 3 commits, 2 decisions, 1 thread closed". The time is the last look this browser
-// kept (home.js, homeLook), the same one the graph's own "since you last looked" uses.
-function homeitemsDigestHtml(d, now) {
-  if (!d || !d.since || !Array.isArray(d.happened)) return '';
-  var sum = { commits: 0, decisions: 0, closed: 0 };
-  d.happened.forEach(function(r) { sum.commits += r.commits || 0; sum.decisions += r.decisions || 0; sum.closed += r.closed || 0; });
-  var parts = [sum.commits && homeCount(sum.commits, 'commit'), sum.decisions && homeCount(sum.decisions, 'decision'),
-    sum.closed && homeCount(sum.closed, 'thread closed', 'threads closed')].filter(Boolean);
-  var first = 'Since ' + homeSince(d.since, now) + ': ' + (parts.length ? parts.join(', ') : 'nothing was committed, decided or closed') + '.';
-  var each = d.happened.map(function(r) {
-    var bits = [r.commits && homeCount(r.commits, 'commit'), r.decisions && homeCount(r.decisions, 'decision'), r.closed && homeCount(r.closed, 'thread closed', 'threads closed')].filter(Boolean);
-    return bits.length ? '<li><span class="home-name">' + homeText(r.project) + '</span> ' + bits.join(', ') + '</li>' : '';
-  }).join('');
-  return '<div class="hi-digest"><p class="hi-first">' + homeText(first) + '</p>' +
-    (parts.length && each ? '<details class="hi-more" data-hi-key="digest"' + (HI.open.digest ? ' open' : '') + '><summary>By project</summary><ul class="home-list">' + each + '</ul></details>' : '') + '</div>';
-}
-
 // ── Resume all ──────────────────────────────────────────────────────────────
 function homeitemsStopped(d) {
   return ((d && d.sessions) || []).filter(function(s) { return s.state === 'stopped' && homeCan(s, 'resume'); });
@@ -68,21 +49,13 @@ function homeitemsResumeHtml(d) {
 }
 
 // ── Agents that are not running ─────────────────────────────────────────────
-function homeitemsStartHtml(d, now) {
-  if (!d || d.startable === undefined) return '';
-  if (d.startable === null) return '<p class="home-quiet warn">The agents that are not running could not be listed.</p>';
-  if (!d.startable.length) return '';
-  return '<details class="hi-more" data-hi-key="startable"' + (HI.open.startable ? ' open' : '') + '><summary>' + homeCount(d.startable.length, 'agent') + ' not running</summary><ul class="home-list hi-start">' +
-    d.startable.map(function(a) {
-      var worked = a.last_worked ? 'Last worked <span title="' + homeText(new Date(a.last_worked).toLocaleString()) + '">' + homeText(homeAgo(a.last_worked, now)) + '</span>' : 'Has not worked yet';
-      var key = 'start:' + a.id, busy = HI.busy[key], field = 'hi-t-' + String(a.id).replace(/[^\w-]/g, '_');
-      return '<li class="hi-agent"><span class="home-name">' + homeText(a.name) + '</span>' +
-        '<span class="home-line">' + [a.project && homeText(a.project), worked].filter(Boolean).join(' · ') + '</span>' +
-        '<form class="home-form hi-form" data-hi-start="' + homeText(a.id) + '"><label for="' + field + '">First message (optional)</label>' +
-        '<textarea id="' + field + '" class="home-text" rows="2" data-hi-draft="' + homeText(a.id) + '"' + (busy ? ' readonly' : '') + '>' + homeText(HI.drafts[a.id] || (hiFirstGet()[a.id] || {}).text || '') + '</textarea>' +
-        '<div class="home-formrow"><button type="submit" class="home-act"' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? 'Starting…' : 'Start ' + homeText(a.name)) + '</button>' +
-        '<span class="home-hint">Starting uses your usage.</span></div></form>' + hiSaid(key) + '</li>';
-    }).join('') + '</ul></details>';
+// The form that starts one of them, with an optional first message (side.js shows it for the one that is opened).
+function homeitemsStartFormHtml(a, now) {
+  var key = 'start:' + a.id, busy = HI.busy[key], field = 'hi-t-' + String(a.id).replace(/[^\w-]/g, '_');
+  var worked = a.last_worked ? 'Last worked <span title="' + homeText(new Date(a.last_worked).toLocaleString()) + '">' + homeText(homeAgo(a.last_worked, now)) + '</span>.' : 'Has not worked yet.';
+  return '<p class="home-quiet">' + worked + ' Starting uses your usage.</p><form class="home-form hi-form" data-hi-start="' + homeText(a.id) + '"><label class="det-sr" for="' + field + '">First message (optional)</label>' +
+    '<textarea id="' + field + '" class="home-text" rows="3" placeholder="First message (optional)" data-hi-draft="' + homeText(a.id) + '"' + (busy ? ' readonly' : '') + '>' + homeText(HI.drafts[a.id] || (hiFirstGet()[a.id] || {}).text || '') + '</textarea>' +
+    '<div class="home-formrow"><button type="submit" class="home-act"' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? 'Starting…' : 'Start ' + homeText(a.name)) + '</button></div></form>' + hiSaid(key);
 }
 
 // ── A first message that waited for the trust answer ─────────────────────────
@@ -130,22 +103,12 @@ function homeitemsUnsureHtml(d) {
   return d && d.unsure ? '<p class="home-quiet warn hi-unsure">These states are from the last saved report and may be out of date.</p>' : '';
 }
 
-// ── Details, global scope ───────────────────────────────────────────────────
-function homeitemsHtml(st, d, now) {
-  if (!st || !st.scope || st.scope.kind !== 'global') return '';
-  if (d === undefined) d = typeof HOME_DATA !== 'undefined' ? HOME_DATA : null;
-  if (!d) return '';
-  var html = homeitemsDigestHtml(d, now == null ? (typeof netNow === 'function' ? netNow() : Date.now()) : now) + homeitemsResumeHtml(d) + homeitemsFirstHtml(d) + homeitemsStartHtml(d, now == null ? (typeof netNow === 'function' ? netNow() : Date.now()) : now);
-  return html ? '<div class="hi">' + html + '</div>' : '';
-}
-
-// What each group of Details' column holds from here, in global scope only: Needs you carries "Resume
-// all" (and a first message still waiting), Happened starts with the digest, Running holds the agents
-// that are not running, where one is started.
+// ── In the right side ───────────────────────────────────────────────────────
+// What waits for the operator starts with "Resume all" and with a first message still waiting, at the
+// level of everything only.
 function homeitemsGroupExtra(key, st, now) {
-  if (!st || !st.scope || st.scope.kind !== 'global' || typeof HOME_DATA === 'undefined' || !HOME_DATA) return '';
-  var d = HOME_DATA, at = now == null ? (typeof netNow === 'function' ? netNow() : Date.now()) : now;
-  var html = key === 'needs' ? homeitemsResumeHtml(d) + homeitemsFirstHtml(d) : key === 'happened' ? homeitemsDigestHtml(d, at) : key === 'running' ? homeitemsStartHtml(d, at) : '';
+  if (key !== 'needs' || !st || !st.scope || st.scope.kind !== 'global' || typeof HOME_DATA === 'undefined' || !HOME_DATA) return '';
+  var html = homeitemsResumeHtml(HOME_DATA) + homeitemsFirstHtml(HOME_DATA);
   return html ? '<div class="hi">' + html + '</div>' : '';
 }
 
@@ -215,4 +178,4 @@ if (typeof document !== 'undefined') {
     }
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { homeitemsGroupExtra, homeitemsFirstHtml, homeitemsOpenClosed, hiFirstGet, homeitemsHtml, homeitemsDigestHtml, homeitemsResumeHtml, homeitemsStartHtml, homeitemsUnsureHtml, homeitemsStopped, HI };
+if (typeof module !== 'undefined' && module.exports) module.exports = { homeitemsGroupExtra, homeitemsFirstHtml, homeitemsOpenClosed, hiFirstGet, homeitemsResumeHtml, homeitemsStartFormHtml, homeitemsUnsureHtml, homeitemsStopped, HI };

@@ -161,9 +161,9 @@ def test_the_page_paints_each_part_as_it_arrives_and_keeps_the_last_status() -> 
 def test_wording_names_the_two_terminal_steps_and_the_notices_name_the_page() -> None:
     assert "except two, which need a terminal" in _JS and "model call" in _JS
     assert "thinningPlanText(plan.text)" in _CONSOLE
-    details, items = (_STATIC / "details.js").read_text(), (_STATIC / "homeitems.js").read_text()
+    items = (_STATIC / "homeitems.js").read_text()
     assert "openBackupsAt('bk-sec-waiting')" in items
-    assert "r.raw.who === 'cron:at_home'" in details
+    assert "raw.who === 'cron:at_home'" in (_STATIC / "side.js").read_text()
     notice = (Path(__file__).parent.parent / "src" / "orchestrator" / "at_home.py").read_text()
     assert "CONSOLE_STEPS" in notice and "open Backups" in notice and "thing(s)" not in notice
 

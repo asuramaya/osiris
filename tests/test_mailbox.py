@@ -2482,3 +2482,11 @@ async def test_send_tool_surfaces_graphed_false_on_the_receipt(
 
     assert out["graphed"] is False
     assert "note" in out
+
+
+async def test_an_empty_message_is_refused_and_nothing_is_stored(actions: Actions) -> None:
+    for body in ("", " \n\t "):
+        with pytest.raises(ValueError, match="empty"):
+            await send_message(actions.pool, from_agent="agent:a", from_project="p",
+                               to_project="operator", body=body)
+    assert await actions.pool.fetchval("SELECT count(*) FROM fleet_messages") == 0

@@ -41,9 +41,12 @@ function talkMarkdown(text, lib) {
     var r = new lib.Renderer();
     r.html = function(html) { return homeText(html); };
     // code and tables scroll inside their own box, never the page; code has a quiet copy button
-    r.code = function(code) {
+    r.code = function(code, info) {
       var t = String(code).replace(/\n$/, '');
-      return '<div class="talk-code"><button type="button" class="talk-copy" data-talk-copy aria-label="Copy this code">Copy</button><pre tabindex="0"><code>' + homeText(t) + '\n</code></pre></div>';
+      // coloured by the language of the fence, or only when it is sure what it is. It is drawn plain and coloured when it
+      // comes near the view (talkColourWatch): thousands of coloured words in a long conversation are what makes a page slow
+      var lang = typeof codeHtml === 'function' ? (codeLanguage(info) ? info : codeGuess(t)) : '';
+      return '<div class="talk-code"><button type="button" class="talk-copy" data-talk-copy aria-label="Copy this code">Copy</button><pre tabindex="0"><code' + (lang ? ' data-cx="' + homeText(lang) + '"' : '') + '>' + homeText(t) + '\n</code></pre></div>';
     };
     r.table = function(header, body) {
       return '<div class="talk-scroll" tabindex="0" role="group" aria-label="Table, scrolls sideways"><table><thead>' + header + '</thead>' + (body ? '<tbody>' + body + '</tbody>' : '') + '</table></div>';
@@ -347,6 +350,25 @@ function talkBodyParts(talk, now) {
 }
 // Patch the body: a group whose html is unchanged is left alone (and keeps its folds, scroll and selection);
 // only groups that changed are replaced.
+// A block of code is coloured when it is within a screen or so of the view: the same letters, the same lines, the same height.
+function talkColourNow(el) {
+  var lang = el.getAttribute('data-cx'); el.removeAttribute('data-cx');
+  if (!lang || typeof codeHtml !== 'function') return;
+  el.innerHTML = codeHtml(el.textContent.replace(/\n$/, ''), lang).join('\n') + '\n';
+}
+function talkColourWatch(root) {
+  var codes = root && root.querySelectorAll ? root.querySelectorAll('code[data-cx]') : [];
+  if (!codes.length) return;
+  if (typeof IntersectionObserver !== 'function') { Array.prototype.forEach.call(codes, talkColourNow); return; }
+  var box = talkEl('talk-body'), io = TALK.colourIO;
+  if (!io || io.root !== box) {
+    if (io) io.disconnect();
+    io = TALK.colourIO = new IntersectionObserver(function(seen) {
+      seen.forEach(function(e) { if (e.isIntersecting) { TALK.colourIO.unobserve(e.target); talkColourNow(e.target); } });
+    }, { root: box, rootMargin: '1200px 0px' });
+  }
+  Array.prototype.forEach.call(codes, function(c) { io.observe(c); });
+}
 function talkPatch(box, parts, open, drawn) {
   var old = TALK.drawn, fresh = [];
   // anything else that wrote into the body since (a loading line, a retry note) means the counts are not to be trusted
@@ -373,7 +395,7 @@ function talkPatch(box, parts, open, drawn) {
   counts = counts.concat(C.slice(P.length - q));
   // Out of view a message is not drawn and only has a guessed height, so what came in above would push the text
   // about. Each new one is drawn once, for two frames: the browser then knows its height and keeps it.
-  fresh.forEach(function(n) { n.style.contentVisibility = 'visible'; });
+  fresh.forEach(function(n) { n.style.contentVisibility = 'visible'; talkColourWatch(n); });
   requestAnimationFrame(function() { requestAnimationFrame(function() { fresh.forEach(function(n) { n.style.contentVisibility = ''; }); }); });
   TALK.drawn = { job: TALK.job, sub: TALK.sub && TALK.sub.id, parts: parts, counts: counts, first: box.firstChild, last: box.lastChild };
   fresh.forEach(function(n) {
@@ -453,7 +475,7 @@ function talkApplyAddress(a) {
         else if (o.indexOf('project:') === 0) talkOpenProject(o.slice(8), false);
         else if (o.indexOf('who:') === 0) talkOpenProject(o.slice(4), true);
         else if (o.indexOf('agent:') === 0) talkOpen(o.slice(6), false, TALK.wantSub || undefined);
-      } else if (a.at && o.indexOf('agent:') === 0) { talkGoTo(a.at); } else { DET.filter = detGroupOf(a.f); DET.sel = a.i || null; DET.file = null; detPaint(true); if (a.i) detOpenRow(a.i); }
+      } else if (a.at && o.indexOf('agent:') === 0) { talkGoTo(a.at); } else detWant({ f: a.f, i: a.i });
       if (o.indexOf('agent:') === 0) { DET.userOpen = a.v === 'details'; detLayout(); }
     }
   } finally { ADDR.busy = false; ADDR.last = location.search; }
@@ -556,7 +578,7 @@ function talkPaint(older) {
   var place = TALK.follow ? null : talkPlace(box);
   var parts = talkBodyParts(TALK, (typeof netNow === 'function' ? netNow() : Date.now()));
   if (parts) talkPatch(box, parts, open, drawn);
-  else { TALK.drawn = null; box.innerHTML = talkBodyHtml(TALK, (typeof netNow === 'function' ? netNow() : Date.now())); box.querySelectorAll('details').forEach(function(e) { e.open = drawn ? open.has(e.dataset.key) : e.hasAttribute('data-open'); }); }
+  else { TALK.drawn = null; box.innerHTML = talkBodyHtml(TALK, (typeof netNow === 'function' ? netNow() : Date.now())); box.querySelectorAll('details').forEach(function(e) { e.open = drawn ? open.has(e.dataset.key) : e.hasAttribute('data-open'); }); talkColourWatch(box); }
   if (typed) { var back = document.getElementById(typed.id); if (back) { back.focus({ preventScroll: true }); back.setSelectionRange(typed.at, typed.at); } }
   talkHold(place); talkLatestShow();
 }
@@ -822,7 +844,7 @@ function talkClick(e) {
     DET.userOpen = true; DET.want = { f: group };   // read when the panel loads its data, ...
     try { sessionStorage.setItem(DET_OPEN_KEY, 'yes'); } catch (x) { /* private window */ }
     detLayout();
-    if (DET.data && DET.data.lineage !== undefined) { DET.want = null; DET.filter = detGroupOf(group); DET.page = 0; DET.sel = null; DET.laterFor = null; detPaint(true); }   // ... and at once when it has
+    if (DET.data && DET.data.lineage !== undefined) { DET.want = null; detWant({ f: group }); }   // ... and at once when it has
     talkAddressPush(); return;
   }
   if (e.target.closest('[data-det-toggle]')) { DET.userOpen = !DET.shown; try { sessionStorage.setItem(DET_OPEN_KEY, DET.userOpen ? 'yes' : 'no'); } catch (x) { /* private window */ } detLayout(); talkAddressPush(); return; }
