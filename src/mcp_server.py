@@ -13209,8 +13209,10 @@ def main() -> None:
         # Our own uvicorn run, not mcp.run(): the SDK's hides its Server, so its long-lived
         # SSE/streamable responses outlasted every restart (src/shutdown_signal.py).
         from src.shutdown_signal import serve_http
+        from src.side_doors import SideDoors
 
-        asgi_app = mcp.streamable_http_app() if transport == "streamable-http" else mcp.sse_app()
+        asgi_app = SideDoors(
+            mcp.streamable_http_app() if transport == "streamable-http" else mcp.sse_app())
 
         async def _serve() -> None:
             # The deploy-ordering guard runs ALONGSIDE serving, not before it: it is "a loud
