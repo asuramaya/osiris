@@ -26,7 +26,10 @@ from src.db.redis import create_redis
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
+from tests import real_state_guard
 from tests.host_containers import start_postgres, start_redis
+
+real_state_guard.install()
 
 # rooms/cases/objects/assertions are DELIBERATELY ABSENT: the `actions` fixture below
 # resets everything in THIS tuple first, then handles those four separately (scoped
@@ -742,7 +745,29 @@ def _no_real_home_state(monkeypatch: pytest.MonkeyPatch,
     monkeypatch.setenv("OSIRIS_GRAPH_SNAPSHOT_FILE", str(home / "state" / "graph_snapshot.bin"))
     monkeypatch.setenv("OSIRIS_MAIL_BUMP_FILE", str(home / "state" / "mail-bump"))
     monkeypatch.setenv("OSIRIS_STATUSLINE_RENDER_DIR", str(home / "state" / "statusline-render"))
-    monkeypatch.setenv("OSIRIS_PRUNE_APPLIED_FILE", str(home / "state" / "prune_applied.json"))
+    for variable, name in {
+        "OSIRIS_PRUNE_APPLIED_FILE": "prune_applied.json",
+        "OSIRIS_PRUNE_HELD_FILE": "prune_held.json",
+        "OSIRIS_ENVELOPE_DRILL_RECORD_FILE": "envelope_drill.json",
+        "OSIRIS_AT_HOME_STATE_FILE": "at_home.json",
+        "OSIRIS_AT_HOME_COVERAGE_FILE": "plaintext_coverage.json",
+        "OSIRIS_AT_HOME_PLAINTEXT_CHOICE_FILE": "plaintext_choice.json",
+        "OSIRIS_REPO_THINNING_FILE": "repo_thinning.json",
+        "OSIRIS_PITR_RECEIPT_FILE": "pitr_drill_receipt.json",
+    }.items():
+        monkeypatch.setenv(variable, str(home / "state" / name))
+    # this one has no variable of its own
+    monkeypatch.setattr("src.orchestrator.context_disagreement.DEFAULT_LOG",
+                        str(home / "state" / "context_pct_disagreements.jsonl"))
+
+
+@pytest.fixture(autouse=True)
+def _no_test_writes_the_real_state() -> Iterator[None]:
+    """The files above are the known ones; this fails a test that writes any other file in this
+    machine's own state or key folders (tests/real_state_guard.py)."""
+    yield
+    refused = real_state_guard.GUARD.take()
+    assert not refused, "a test tried to change this machine's own state:\n" + "\n".join(refused)
 
 
 @pytest.fixture(autouse=True)

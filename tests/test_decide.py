@@ -184,7 +184,7 @@ async def test_taking_back_a_handed_item_tells_the_agent_and_never_claims_to_uns
     assert "stop if you have not acted" in told[-1].lower()
     assert (await later.read_state(actions.pool))["request:5"]["state"] == "undone"
 
-    async def refuse(_pool: Any, request: int, text: str) -> tuple[bool, str]:
+    async def refuse(_pool: Any, request: int, text: str, **_: Any) -> tuple[bool, str]:
         return False, "There is no such request."
 
     monkeypatch.setattr(home_actions, "answer", refuse)

@@ -6,8 +6,20 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 import scripts.osiris_hook as osiris_hook
 from src.orchestrator import context_disagreement as cd
+
+_SHIPPED_LOG = cd.DEFAULT_LOG  # read before the suite's own redirect replaces it
+
+
+@pytest.fixture(autouse=True)
+def _the_shipped_default_in_a_scratch_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """These tests are about the default place itself, so they use it, under a scratch home."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(cd, "DEFAULT_LOG", _SHIPPED_LOG)
 
 
 def _record(path: Path, harness: int | None, derived: int | None, **over: Any) -> bool:
