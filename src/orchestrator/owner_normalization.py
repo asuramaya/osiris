@@ -123,6 +123,23 @@ async def _coordinating_seat_for_project(
     return None, reason
 
 
+NO_SEAT = ("you hold no seat, so owner was left out: the promise belongs to the project, and "
+           "is recorded as written by you")
+
+
+async def names_itself_without_a_seat(
+    pool: asyncpg.Pool, owner: str | None, caller: str,
+) -> bool:
+    """An agent that names itself as owner and holds no seat. Such an agent may never come
+    back, so its promise is the project's, exactly as if it had left the owner out."""
+    from src.orchestrator.agents import _generation
+    from src.orchestrator.seats import held_seat
+
+    if (owner or "").strip().lower() not in (caller.lower(), _generation(caller)[0].lower()):
+        return False
+    return await held_seat(pool, caller) is None
+
+
 async def resolve_owner_seat(
     pool: asyncpg.Pool, raw: str, *, project: str | None = None,
 ) -> str | None:

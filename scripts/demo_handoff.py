@@ -2,12 +2,13 @@
 
     python scripts/demo_handoff.py                  # Claude Code and Crush
     python scripts/demo_handoff.py --with opencode  # Claude Code and OpenCode
+    python scripts/demo_handoff.py --with codex     # Claude Code and Codex
 
 Three sessions in one project folder, each a real program started fresh:
 
   1. Claude Code settles a question, promises a piece of work and leaves a handoff.
-  2. Crush (or OpenCode) arrives, finds all three, does the work, closes the promise, decides
-     something of its own, makes a new promise and leaves a handoff.
+  2. Crush (or OpenCode, or Codex) arrives, finds all three, does the work, closes the
+     promise, decides something of its own, makes a new promise and leaves a handoff.
   3. A new Claude Code session finds the other program's side and closes the second promise.
 
 The programs, their memory-server clients and their permission checks are real. The model is
@@ -38,7 +39,7 @@ from scripted_model import Script, ScriptedModel  # noqa: E402
 
 PROJECT = "widget"
 CRUSH_MODEL, CLAUDE_MODEL = "scripted-crush-model", "claude-scripted-model"
-OPENCODE_MODEL = "scripted-opencode-model"
+OPENCODE_MODEL, CODEX_MODEL = "scripted-opencode-model", "scripted-codex-model"
 TOOLS = ("mount", "orient", "recall", "record_decision", "open_thread", "thread", "settle",
          "ack_handoff", "acknowledge")  # the same act; the small profile has its own word for it
 CARRY_ON = "Carry on with this project. The shared memory server knows where things stand."
@@ -63,6 +64,9 @@ def find_opencode() -> str | None:
     """On the path, or where its own installer puts it."""
     own = Path.home() / ".opencode" / "bin" / "opencode"
     return shutil.which("opencode") or (str(own) if own.is_file() else None)
+
+
+FIND = {"crush": find_crush, "opencode": find_opencode, "codex": lambda: shutil.which("codex")}
 
 
 # --- what each session does -------------------------------------------------------------
@@ -159,6 +163,10 @@ def new_project(stack: Stack) -> Path:
     return project
 
 
+NOWHERE = {"HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
+           "NO_PROXY": "127.0.0.1,localhost"}
+
+
 def _run(cmd: list[str], cwd: Path, env: dict[str, str]) -> str:
     out = subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
                          text=True, timeout=_LIMIT)
@@ -192,15 +200,34 @@ def run_opencode(stack: Stack, project: Path, opencode: str, *more: str) -> str:
     """Kept on this computer: its own switches, and a proxy that leads nowhere for the rest."""
     off = {f"OPENCODE_DISABLE_{what}": "1" for what in (
         "MODELS_FETCH", "AUTOUPDATE", "DEFAULT_PLUGINS", "LSP_DOWNLOAD")}
-    nowhere = {"HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
-               "NO_PROXY": "127.0.0.1,localhost"}
-    return _run([opencode, "run", *more, CARRY_ON], project, stack.env(**off, **nowhere))
+    return _run([opencode, "run", *more, CARRY_ON], project, stack.env(**off, **NOWHERE))
+
+
+def _config_codex(stack: Stack, project: Path, model: ScriptedModel) -> None:
+    """Codex's settings, in the throwaway home. A person would write only the mcp_servers
+    part; the rest points it at the scripted model, which asks for no login."""
+    home = stack.home / ".codex"
+    home.mkdir()
+    allowed = "".join(f'[mcp_servers.osiris.tools.{t}]\napproval_mode = "approve"\n'
+                      for t in TOOLS)
+    (home / "config.toml").write_text(
+        f'model = "{CODEX_MODEL}"\nmodel_provider = "local"\n'
+        'check_for_update_on_startup = false\n[analytics]\nenabled = false\n'
+        f'[model_providers.local]\nname = "Local"\nbase_url = "{model.url}/v1"\n'
+        'wire_api = "responses"\nrequires_openai_auth = false\n'
+        f'[mcp_servers.osiris]\nurl = "{stack.url}"\n{allowed}')
+
+
+def run_codex(stack: Stack, project: Path, codex: str, *more: str) -> str:
+    again = ["resume", "--last"] if "--continue" in more else []
+    return _run([codex, "exec", *again, CARRY_ON], project, stack.env(**NOWHERE))
 
 
 # the other program: its shown name, its model, how to configure it and how to run it
 OTHERS: dict[str, tuple[str, str, Any, Any]] = {
     "crush": ("Crush", CRUSH_MODEL, _config_crush, run_crush),
     "opencode": ("OpenCode", OPENCODE_MODEL, _config_opencode, run_opencode),
+    "codex": ("Codex", CODEX_MODEL, _config_codex, run_codex),
 }
 
 
@@ -310,7 +337,7 @@ def main() -> int:
                     help="the program that plays the second session")
     ap.add_argument("--keep", action="store_true", help="keep the temporary folder")
     args = ap.parse_args()
-    other = find_crush() if args.kind == "crush" else find_opencode()
+    other = FIND[args.kind]()
     claude = shutil.which("claude")
     if not other or not claude:
         print(f"demo_handoff: {args.kind if not other else 'claude'} is not installed here")

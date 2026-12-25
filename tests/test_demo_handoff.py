@@ -1,5 +1,6 @@
 """The handoff demo, run for real where both programs are installed (never in CI): Claude Code
-and Crush or OpenCode, each started fresh, carry on each other's work through a throwaway server."""
+and Crush, OpenCode or Codex, each started fresh, carry on each other's work through a
+throwaway server."""
 from __future__ import annotations
 
 import shutil
@@ -15,12 +16,14 @@ from handoff_stack import throwaway_stack  # noqa: E402
 from scripted_model import _last_result  # noqa: E402
 
 _CLAUDE = shutil.which("claude")
-_OTHERS = {"crush": demo_handoff.find_crush(), "opencode": demo_handoff.find_opencode()}
+_OTHERS = {kind: find() for kind, find in demo_handoff.FIND.items()}
 
 
-def test_the_scripted_model_reads_results_in_both_formats() -> None:
+def test_the_scripted_model_reads_results_in_every_format() -> None:
     assert _last_result([{"role": "user", "content": "hi"}]) is None
     assert _last_result([{"role": "tool", "content": "one"}]) == "one"
+    assert _last_result([{"type": "function_call_output",
+                          "output": "Wall time: 0.1 seconds\nOutput:\nthree"}]) == "three"
     assert _last_result([{"role": "user", "content": [
         {"type": "tool_result", "content": [{"type": "text", "text": "two"}]}]}]) == "two"
 

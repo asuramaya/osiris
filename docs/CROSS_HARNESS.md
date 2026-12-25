@@ -34,6 +34,8 @@ The `job_dir` is harness-specific:
   running it, so the session whose `mount` call has no answer yet is the one asking. Two
   sessions asking in the same folder at the same moment are refused, never guessed between.
   After a server restart they keep their identity, with or without mounting again
+- **Codex**: nothing to pass. It names its session and its model on every call, so it keeps its
+  identity through a server restart, also when the server cannot read its files
 - **Other harnesses**: pass an absolute path that is unique to the session and stays the same
   when it resumes. Without one, `mount` is refused and writes stay anonymous.
   In the small profile (`OSIRIS_MCP_PROFILE=core`) such a program gets a temporary identity for
@@ -68,16 +70,40 @@ instructions on to the model.
 }
 ```
 
+**Connecting Codex** (checked with 0.135.0): add this to `~/.codex/config.toml`, with one
+`tools` part for each tool it may use without asking. `tool_output_token_limit` goes at the top
+of the file, above every `[...]` line.
+
+```toml
+tool_output_token_limit = 40000
+
+[mcp_servers.osiris]
+url = "http://127.0.0.1:8790/mcp"
+
+[mcp_servers.osiris.tools.mount]
+approval_mode = "approve"
+
+[mcp_servers.osiris.tools.orient]
+approval_mode = "approve"
+```
+
+Without that limit Codex keeps about 12,000 characters of an answer and drops the middle, and
+`orient` in a busy project is longer than that.
+
 Every decision and thread keeps the program and model that wrote it; `recall` shows them as
 `written_by`. The model is the one running at that moment, read from the program's own record;
 where that proves nothing it says `unknown`.
+
+An agent without a seat, lasting or temporary, that names itself as a promise's owner is told
+that the promise belongs to the project: `orient` shows it like any other, and any agent there
+may close it. Naming somebody else who cannot own it is refused.
 
 A handoff left from a seat is acknowledged (`ack_handoff`) only by that seat's own lineage. One
 left by an agent with no seat belongs to the project: any agent mounted there may acknowledge it,
 and `orient` shows who picked it up.
 
 To see two programs carry on each other's work against a throwaway database:
-`python scripts/demo_handoff.py`, or `--with opencode`.
+`python scripts/demo_handoff.py`, `--with opencode` or `--with codex`.
 
 ## Tool Surface (Phase 2, Graphy Primitives)
 

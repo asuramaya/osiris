@@ -15,7 +15,7 @@ import demo_handoff as demo  # noqa: E402
 from handoff_stack import Stack, throwaway_stack  # noqa: E402
 from scripted_model import Script, ScriptedModel  # noqa: E402
 
-_INSTALLED = {"crush": demo.find_crush(), "opencode": demo.find_opencode()}
+_INSTALLED = {kind: find() for kind, find in demo.FIND.items()}
 
 
 def _decide(n: int) -> tuple[str, dict[str, str]]:

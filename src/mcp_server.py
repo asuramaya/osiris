@@ -45,6 +45,7 @@ from src.ingest.courtlistener import aim_litigation
 from src.ingest.edgar_formd import aim_form_d, expand_filings
 from src.ingest.etherscan import aim_address, screen_against_sanctions
 from src.ingest.gleif import aim_gleif
+from src.ingest.harness import ModelReading, codex_call
 from src.ingest.orgbook import aim_orgbook
 from src.ingest.transcript_store import identity_reading
 from src.ingest.wikidata import aim as wikidata_aim
@@ -1212,6 +1213,7 @@ def _client_name(ctx: Context | None) -> str | None:
     except (AttributeError, LookupError, ValueError):
         return None
     name = params.clientInfo.name.strip().lower() if params is not None else ""
+    name = "codex" if name == codex_call.CLIENT else name
     # "mcp" is what the plain client library calls itself: it names no program
     return name if _CLIENT_NAME.fullmatch(name) and name != "mcp" else None
 
@@ -1242,6 +1244,8 @@ def _infer_harness(cwd: str | None, job_dir: str | None, client: str | None = No
             return "crush"
     if job_dir and "/opencode/ses_" in job_dir:
         return "opencode"
+    if codex_call.is_anchor(job_dir):
+        return "codex"
     return client or resolve_process_adapter().name
 
 
@@ -1290,8 +1294,18 @@ def _anchorless(ctx: Context | None) -> str:
             "session's anchor. Mount properly; do not simply retry")
 
 
+def _codex(ctx: Context | None) -> codex_call.CodexCall | None:
+    """What Codex says of itself on this very call (it does on each one), or None."""
+    try:
+        meta = ctx.request_context.meta if ctx is not None else None
+    except (AttributeError, LookupError, ValueError):
+        return None
+    return codex_call.read(getattr(meta, "model_extra", None))
+
+
 def _job_hint(ctx: Context | None) -> str | None:
-    """The client's durable identity handle: the X-Osiris-Job header.
+    """The client's durable identity handle: the X-Osiris-Job header, else Codex's own
+    word for its session.
 
     THIS HEADER HAS NEVER ONCE FIRED IN PRODUCTION, and this docstring used to claim the
     opposite: that expansion was proven live via the probe reattach. That was false. A
@@ -1317,7 +1331,8 @@ def _job_hint(ctx: Context | None) -> str | None:
         hint = req.headers.get("x-osiris-job") if req is not None else None
     except (AttributeError, LookupError):
         return None
-    return _sane_job_dir(str(hint) if hint else None)
+    codex = _codex(ctx)
+    return _sane_job_dir(str(hint) if hint else None) or (codex.anchor if codex else None)
 
 
 async def _expected_model(pool: asyncpg.Pool, cwd: str | None, proj: str | None) -> str:
@@ -1582,7 +1597,11 @@ async def _ident_for(ctx: Context | None, anchor: str | None = None) -> AgentIde
     way to know otherwise.
     """
     key = _conn_key(ctx)
-    if key is not None and (cached := _agents.get(key)) is not None:
+    codex = _codex(ctx)
+    if (key is not None and (cached := _agents.get(key)) is not None
+            # one connection may carry several Codex sessions, each saying which it is
+            and not (codex and codex_call.is_anchor(cached.job_dir)
+                     and cached.job_dir != codex.anchor)):
         _agents_touched[key] = time.monotonic()
         return cached
     return await _reattach(await _pool_get(), key, _job_hint(ctx) or (anchor or None))
@@ -1617,9 +1636,10 @@ async def _source_for(ctx: Context | None, anchor: str | None = None) -> str:
     from the durable registry if the server restarted), else the fallback `session`
     (back-compat: an un-mounted agent still writes, just coarsely)."""
     ident = await _ident_for(ctx, anchor)
+    codex = _codex(ctx)
     current_writer.set(Writer(
-        ident.agent_id, _client_name(ctx),
-        look=partial(model_now, ident.job_dir, ident.cwd,
+        ident.agent_id, _client_name(ctx), codex.model if codex else None,
+        look=None if codex else partial(model_now, ident.job_dir, ident.cwd,
                      connected=_connected_at.get(_conn_key(ctx) or "")),
     ) if ident else None)
     return ident.agent_id if ident else "session"
@@ -3076,6 +3096,10 @@ async def mount(
     clock.mark("pre_identity")
     store_reading = await identity_reading(pool, cwd=cwd, job_dir=job_dir,
                                            transcript_path=transcript_path, clock=clock)
+    codex = _codex(ctx)
+    if store_reading is None and codex is not None and codex.anchor == job_dir and codex.model:
+        store_reading = ModelReading(codex.model, (codex.model,), False, datetime.now(UTC),
+                                     "codex", None, anchored=True)
     clock.mark("identity_reading")
     ident = resolve_identity(cwd=cwd, job_dir=job_dir, model=model,
                              claimed=claimed, fallback_seed=key,
@@ -10772,6 +10796,10 @@ async def open_thread(
     lineage_attempted = _repo_default["lineage_attempted"]
     lineage_candidates = _repo_default["lineage_candidates"]
     lineage_projects = _repo_default["lineage_projects"]
+    from src.orchestrator.owner_normalization import NO_SEAT, names_itself_without_a_seat
+    names_self = await names_itself_without_a_seat(pool, assignee or owner, actor)
+    if names_self:
+        owner = assignee = None
     if owner or assignee:
         from src.orchestrator.owner_normalization import resolve_owner_seat
 
@@ -10919,7 +10947,9 @@ async def open_thread(
         # shared primitive every orphan-healing path calls (capture.derive_or_abstain).
         out["lineage_repo_derivation"] = await capture.record_lineage_abstain(
             pool, t, actor, lineage_candidates, lineage_projects)
-    if assignee:
+    if names_self:
+        out["owner_note"] = NO_SEAT
+    elif assignee:
         out["assignee"] = assignee.strip()
     elif kind == "obligation" and not owner:
         # Default, never refuse, never silent: neither `owner` nor `assignee` were
@@ -11108,6 +11138,9 @@ async def _thread_action_impl(
             return {"error": "an unmounted caller cannot declare kind='obligation': a "
                              "duty is an agent's own testimony; mount "
                              "first, or use kind='question'/'task' instead"}
+        from src.orchestrator.owner_normalization import NO_SEAT, names_itself_without_a_seat
+        names_self = await names_itself_without_a_seat(pool, owner, actor)
+        owner = None if names_self else owner
         if owner:
             from src.orchestrator.owner_normalization import resolve_owner_seat
 
@@ -11130,6 +11163,8 @@ async def _thread_action_impl(
             # change was already confirmed in the returned result, the owner change
             # never was.
             out["owner"] = owner
+        elif names_self:
+            out["owner_note"] = NO_SEAT
         if arc:
             if await capture.arc_in_scope_for_thread(pool, t):
                 out["arc"] = arc
@@ -12042,12 +12077,15 @@ async def settle(
             tid = await capture._find_thread(pool, ref, require_identifier=True)
             if tid is not None and tid not in answered_in_batch:
                 answered_in_batch[tid] = did
+    from src.orchestrator.owner_normalization import NO_SEAT, names_itself_without_a_seat
     for item in threads_open or []:
         item = dict(item)
         is_handoff = bool(item.pop("is_handoff", False))
         summary = item.pop("summary")
         thread_kind = item.pop("kind", None)
         thread_owner = item.pop("owner", None)
+        names_self = await names_itself_without_a_seat(pool, thread_owner, actor)
+        thread_owner = None if names_self else thread_owner
         # This bulk loop calls capture directly and used to bypass the identity default
         # entirely (unlike the owner default, which does live in capture.open_thread and
         # so already applied here for free). resolve_repo_default/record_lineage_abstain
@@ -12111,7 +12149,9 @@ async def settle(
         # capture.open_thread itself, so this caller inherits it for free, but the
         # returned result still has to name it here too, same as the mcp_server.open_thread
         # tool.
-        if thread_kind == "obligation" and not thread_owner:
+        if names_self:
+            thread_entry["owner_note"] = NO_SEAT
+        elif thread_kind == "obligation" and not thread_owner:
             landed_owner = await capture._current_owner(pool, tid)
             if landed_owner:
                 thread_entry["owner_defaulted"] = {
