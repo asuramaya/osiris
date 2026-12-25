@@ -136,14 +136,27 @@ function talkPicHtml(n, small, path, kind) {
   var u = homeText(talkRawUrl(path));
   return '<button type="button" class="' + (small ? 'talk-picref' : 'talk-img talk-pic') + '" data-talk-img="' + u + '" aria-label="Enlarge ' + name.toLowerCase() + '">' + (small ? name : '<img src="' + u + '" alt="' + name.toLowerCase() + '" loading="lazy">' + (n ? '<span>' + name + '</span>' : '')) + '</button>';
 }
-// What the operator wrote: each file is a link where its {image n} or {document n} was, and one that is not named in the words follows them.
+// What the operator wrote. Pictures and documents stand as a row of small thumbnails above the words, in the order the message
+// named them (those it did not name follow); the marks {image n} and {document n} are not shown: those that open the
+// message are left out, one inside a sentence (older messages) reads as the plain words Image n. A mark of a file this page cannot show stays what it is: words. A person's own "Image 2" is only words.
+function talkThumbHtml(p) {
+  var path = p.path, kind = p.kind === 'document' ? 'document' : 'image', name = talkPicName(p.n, kind);
+  if (kind === 'image') { var u = homeText(talkRawUrl(path)); return '<button type="button" class="talk-thumb" data-talk-img="' + u + '" aria-label="Enlarge ' + name.toLowerCase() + '"><img src="' + u + '" alt="' + homeText(name) + '" loading="lazy"></button>'; }
+  var ext = (/\.([a-z0-9]+)$/.exec(path) || [])[1] || '', pdf = ext === 'pdf', label = '<b>' + homeText(pdf ? 'PDF' : ext ? ext.toUpperCase() : 'TEXT') + '</b><span>' + homeText(name) + '</span>';
+  return pdf ? '<a class="talk-thumb talk-thumbdoc" download href="/sessions/' + encodeURIComponent((typeof TALK !== 'undefined' && TALK.job) || '') + '/file?download=1&amp;path=' + encodeURIComponent(path) + '" title="A PDF: it is saved to your computer" aria-label="Save ' + homeText(name.toLowerCase()) + '">' + label + '</a>'
+    : '<button type="button" class="talk-thumb talk-thumbdoc" data-talk-path="' + homeText(path) + '" aria-label="Open ' + homeText(name.toLowerCase()) + '">' + label + '</button>';
+}
 function talkMineHtml(text) {
   var got = talkPasted(text); if (!got.pics.length || !talkFilesHere()) return homeText(text);
-  var left = got.pics.slice(), html = homeText(got.text).replace(/\{(image|document) (\d+)\}/g, function(all, kind, n) {
-    var at = left.findIndex(function(p) { return p.kind === kind && p.n === n; }); if (at < 0) return talkPicHtml(n, true, '', kind) || all;
-    return talkPicHtml(n, true, left.splice(at, 1)[0].path, kind);
-  });
-  return html + (left.length ? '<div class="talk-imgs">' + left.map(function(p) { return talkPicHtml(p.n, true, p.path, p.kind); }).join(' ') + '</div>' : '');
+  var words = got.text, order = [], left = got.pics.slice();
+  var re = /\{(image|document) (\d+)\}/g, m;
+  while ((m = re.exec(got.text))) { var at = left.findIndex(function(p) { return p.kind === m[1] && p.n === m[2]; }); if (at >= 0) order.push(left.splice(at, 1)[0]); }
+  order = order.concat(left);
+  var mine = function(all, kind, n) { return order.some(function(p) { return p.kind === kind && p.n === n; }); };
+  words = words.replace(/^(\s*\{(?:image|document) \d+\})+/, function(run) { return run.replace(re, function(all, kind, n) { return mine(all, kind, n) ? ' ' : all; }); });
+  words = words.replace(re, function(all, kind, n) { return mine(all, kind, n) ? talkPicName(n, kind) : all; });   // named inside a sentence: the plain word, or the sentence breaks
+  words = words.replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/[ \t]{2,}/g, ' ').replace(/^\s+|\s+$/g, '');
+  return '<div class="talk-thumbs">' + order.map(talkThumbHtml).join('') + '</div>' + homeText(words);
 }
 function talkFilesHere() { return typeof TALK !== 'undefined' && !!TALK.job && typeof detOpenFile === 'function' && typeof document !== 'undefined' && !!document.getElementById('det-host'); }
 function talkRawUrl(path) { return '/sessions/' + encodeURIComponent((typeof TALK !== 'undefined' && TALK.job) || '') + '/file?raw=1&path=' + encodeURIComponent(path); }
@@ -308,7 +321,7 @@ function talkBoxHtml(a, talk) {
   // the whole strip is the text: no label, button or hint around it (the name is there for a screen reader)
   return said + (talk.busy === 'Starting…' ? '<p class="home-quiet" role="status">Starting ' + homeText(a.name) + '…</p>' : '') +
     '<form class="talk-form"><div id="slash-list" class="slash-list" role="listbox" aria-label="Commands" hidden></div>' + '<div id="paste-host">' + (typeof pasteStripHtml === 'function' ? pasteStripHtml(a.id) : '') + '</div>' +
-    '<div class="talk-field"><div class="talk-mirror" aria-hidden="true"></div><textarea id="talk-text" class="talk-input" rows="1" enterkeyhint="send" aria-label="Message ' + homeText(a.name) + '" aria-controls="slash-list" aria-expanded="false" aria-autocomplete="list"' +
+    '<div class="talk-field"><textarea id="talk-text" class="talk-input" rows="1" enterkeyhint="send" aria-label="Message ' + homeText(a.name) + '" aria-controls="slash-list" aria-expanded="false" aria-autocomplete="list"' +
     (send ? '' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(talk.drafts[a.id] || '') + '</textarea></div>' +
     // on a phone the keyboard's Enter is a new line, so this round button sends; it shows only while there is something to send
     '<button type="submit" class="talk-send" aria-label="Send"' + (talk.busy || !talkHasContent(a, talk) ? ' hidden' : '') + '><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></form>';
@@ -632,7 +645,7 @@ function talkPaintBox(focus) {
   var t = talkEl('talk-text');
   // on a touch screen the keyboard would cover half the page unasked
   if (focus && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) focus = false;
-  talkGrow(t); if (t && typeof pasteMirror === 'function') pasteMirror(t);
+  talkGrow(t);
   if (t && typeof slashPaint === 'function') setTimeout(slashPaint, 0);
   if (t && (focus || had != null)) { t.focus({ preventScroll: true }); if (had != null) t.setSelectionRange(had, had); }
 }
@@ -972,15 +985,20 @@ if (typeof document !== 'undefined') {
     talkApplyAddress(a);
   });
   document.addEventListener('click', talkClick);
-  // pressing Send keeps the box focused: losing focus brings the bottom bar back and moves the button from under the finger
-  document.addEventListener('mousedown', function(e) { if (e.target.closest && e.target.closest('.talk-send')) e.preventDefault(); });
+  // a picture that is not there any more is said in words, in the same place and size
+  document.addEventListener('error', function(e) {
+    var im = e.target, b = im && im.tagName === 'IMG' && im.closest ? im.closest('.talk-thumb') : null; if (!b) return;
+    var name = im.getAttribute('alt') || 'Picture'; b.removeAttribute('data-talk-img'); b.classList.add('talk-thumbdoc', 'gone');
+    b.setAttribute('aria-label', name + ' is not there any more'); b.innerHTML = '<b>' + homeText(name) + '</b><span>is not there any more</span>';
+  }, true);
+  // pressing Send, or the x of a picture, keeps the box focused: losing focus brings the bottom bar back and moves it from under the finger
+  document.addEventListener('mousedown', function(e) { if (e.target.closest && e.target.closest('.talk-send, .paste-x')) e.preventDefault(); });
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && talkLightboxClose()) { e.preventDefault(); e.stopPropagation(); } }, true);
   document.addEventListener('submit', function(e) { if (e.target.matches('.crew .talk-form')) { e.preventDefault(); talkSend(); } });
   document.addEventListener('input', function(e) { if (e.target.id === 'talk-text') talkGrow(e.target); if (e.target.id === 'talk-text' && TALK.about) { TALK.drafts[TALK.about.id] = e.target.value; talkSendMark(); talkDraftsSave(); } });
   // Enter sends; with Shift, Ctrl, Alt or Command it starts a new line and the box grows
   document.addEventListener('keydown', function(e) {
     if (e.target.id !== 'talk-text' || e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
-    if (typeof pasteOpenSelected === 'function' && !e.ctrlKey && !e.metaKey && !e.altKey && pasteOpenSelected(e.target)) { e.preventDefault(); return; }   // a picture's mark selected whole: Enter opens it
     if (talkPhone()) return;   // a phone's Enter is a new line; the Send button sends
     e.preventDefault();
     if (e.ctrlKey || e.metaKey || e.altKey) { if (!TALK.busy) talkType(e.target, '\n'); } else talkSend();

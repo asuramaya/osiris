@@ -280,7 +280,7 @@ def test_backups_and_settings_close_with_the_button_and_escape_and_give_the_plac
             await page.evaluate("document.querySelector('#det-mail').dataset.mark = 'same node'")
             before = await page.evaluate("location.search")
             out: dict[str, Any] = {"errors": errors}
-            await page.click("#nav-backups"); await page.wait_for_timeout(800)
+            await page.click("#nav-backups"); await page.wait_for_selector(".bk-page", state="attached", timeout=20000)
             out["backups_open"] = await page.evaluate("[!document.getElementById('overlay').hidden, document.getElementById('overlay-title').textContent, ACTIVE_SURFACE, document.querySelector('.bk-page') !== null]")
             out["closebtn"] = await page.is_visible("#overlay-close")
             await page.keyboard.press("Escape"); await page.wait_for_timeout(300)
@@ -288,13 +288,13 @@ def test_backups_and_settings_close_with_the_button_and_escape_and_give_the_plac
             out["draft"] = await page.eval_on_selector("#mail-text", "e => e.value")
             out["node"] = await page.evaluate("document.querySelector('#det-mail').dataset.mark")
             out["same_place"] = (await page.evaluate("location.search")) == before
-            await page.click("#nav-settings"); await page.wait_for_timeout(800)
+            await page.click("#nav-settings"); await page.wait_for_selector(".settings", state="attached", timeout=20000)
             out["settings_open"] = await page.evaluate("[!document.getElementById('overlay').hidden, document.getElementById('overlay-title').textContent, !!document.querySelector('.settings')]")
             await page.click("#overlay-close"); await page.wait_for_timeout(300)
             out["after_button"] = await page.evaluate("document.getElementById('overlay').hidden")
             out["draft2"] = await page.eval_on_selector("#mail-text", "e => e.value")
             # the at-home link lands on its anchor inside Backups
-            await page.evaluate("openBackupsAt('bk-sec-waiting')"); await page.wait_for_timeout(1500)
+            await page.evaluate("openBackupsAt('bk-sec-waiting')"); await page.wait_for_selector("#bk-sec-waiting", state="attached", timeout=20000)
             out["anchor"] = await page.evaluate("[document.getElementById('overlay-title').textContent, !!document.getElementById('bk-sec-waiting')]")
             await browser.close()
             return out
@@ -415,7 +415,9 @@ def test_a_first_message_survives_the_trust_question(chromium_available: bool) -
             out: dict[str, Any] = {"errors": errors}
             await page.click("[data-side-part=start]"); await page.click(".sd-list .sd-open >> nth=0"); await page.wait_for_timeout(200)
             await page.fill(".sd-read textarea", "trusty")
-            await page.click(".sd-read button[type=submit]"); await page.wait_for_timeout(900)
+            await page.click(".sd-read button[type=submit]")
+            # the refusal comes back when it comes back: a busy computer needs longer than a fixed wait
+            await page.wait_for_function("sessionStorage.getItem('osiris.start.first') && document.querySelector('.sd-read .home-result')", timeout=20000); await page.wait_for_timeout(300)
             out["box"] = await page.eval_on_selector(".sd-read textarea", "e => e.value")
             out["kept"] = await page.evaluate("sessionStorage.getItem('osiris.start.first')")
             out["said"] = await page.inner_text(".sd-read .home-result")
@@ -1432,3 +1434,65 @@ def test_code_in_an_answer_is_coloured_when_it_comes_near_the_view_with_the_same
     assert got["n"] >= 100 and got["before"] == {"near": "coloured", "far": "plain", "plainBlock": True}, got
     assert got["after"] == {"far": "coloured", "same": True, "high": True} and got["escaped"], got
     assert not got["errors"], got["errors"]
+
+
+def test_pictures_stand_as_a_row_of_thumbnails_above_the_words_in_the_box_and_in_the_message(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        out: dict[str, Any] = {}
+        async with async_playwright() as p:
+            for width in (1440, 390):
+                calls: list[tuple[str, str, Any]] = []
+                browser, page, errors = await _console(p, width, calls)
+                await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
+                await page.reload(); await page.wait_for_timeout(2500)
+                await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+                await page.locator("#talk-text").click()
+                row: dict[str, Any] = {}
+                row["added"] = await page.evaluate("""() => {
+                  const f = (n, t) => new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4])], n, { type: t });
+                  const t = document.getElementById('talk-text'), dt = new DataTransfer(); dt.items.add(f('one.png', 'image/png')); dt.items.add(f('two.png', 'image/png'));
+                  t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+                  const d2 = new DataTransfer(); d2.items.add(f('three.png', 'image/png')); d2.items.add(new File(['hello'], 'notes.txt', { type: 'text/plain' }));
+                  document.querySelector('.talk-box').dispatchEvent(new DragEvent('drop', { dataTransfer: d2, bubbles: true, cancelable: true }));
+                  return { value: t.value, thumbs: document.querySelectorAll('.paste-pic').length, mirror: !!document.querySelector('.talk-mirror'), marks: /\\{(image|document) \\d+\\}/.test(document.querySelector('.talk-box').innerText) }; }""")
+                await page.locator("#talk-text").fill("Look at this, and Image 2 in my own words.")
+                await page.locator(".paste-pic").nth(1).locator(".paste-x").click(); await page.wait_for_timeout(300)   # the middle one: a tap must hold at 390 too
+                row["left"] = await page.evaluate("[document.querySelectorAll('.paste-pic').length, PASTE.by[TALK.about.id].map(p => p.kind[0] + p.n)]")
+                if width < 500:
+                    await page.locator(".talk-send").click()
+                else:
+                    await page.locator("#talk-text").press("Enter")
+                await page.wait_for_timeout(1200)
+                row["posted"] = [c[2] for c in calls if c[1].endswith("/picture")]
+                row["after_send"] = await page.evaluate("[document.querySelectorAll('.paste-pic').length, document.getElementById('talk-text').value]")
+                # messages: new and old, a missing file
+                P = "/w/.osiris-pasted/p-" + "a" * 24 + ".png"
+                D = "/w/.osiris-pasted/d-" + "b" * 24 + ".pdf"
+                row["shown"] = await page.evaluate("""([P, D]) => {
+                  const when = new Date().toISOString();
+                  TALK.items = [
+                    { id: '1.0', kind: 'operator', who: 'you', from: 'You', at: when, text: '{image 1} {document 1}\\nthe new way, Image 2 is mine\\n\\nPictures the operator pasted:\\n- {image 1}: ' + P + '\\n\\nDocuments the operator attached:\\n- {document 1}: ' + D },
+                    { id: '2.0', kind: 'operator', who: 'you', from: 'You', at: when, text: 'compare {image 1} with {image 2} now\\n\\nPictures the operator pasted:\\n- {image 1}: ' + P + '\\n- {image 2}: ' + P },
+                  ];
+                  talkPaint(); const body = document.getElementById('talk-body'), turns = body.querySelectorAll('.talk-turn.you:not(.waiting)');
+                  return { thumbs: Array.from(turns).map(t => t.querySelectorAll('.talk-thumb').length), above: Array.from(turns).map(t => { const th = t.querySelector('.talk-thumbs'), w = t.querySelector('.talk-plain'); return !!th && th.getBoundingClientRect().bottom <= (t.querySelector('.talk-plain').lastChild.nodeType === 3 ? w.getBoundingClientRect().bottom : 1e9); }),
+                    text: body.innerText.replace(/\\s+/g, ' '), links: body.querySelectorAll('.talk-picref').length }; }""", [P, D])
+                await page.wait_for_timeout(800)
+                row["gone"] = await page.evaluate("Array.from(document.querySelectorAll('#talk-body .talk-thumb.gone')).map(e => e.innerText.replace(/\\s+/g, ' '))")
+                row["errors"] = errors
+                out[str(width)] = row
+                await browser.close()
+        return out
+
+    got = _run(go())
+    for width, row in got.items():
+        assert row["added"]["value"] == "" and row["added"]["thumbs"] == 4 and row["added"]["mirror"] is False and row["added"]["marks"] is False, (width, row)
+        assert row["left"][0] == 3 and row["left"][1] == ["i1", "i3", "d1"], (width, row)                      # the middle one is out; numbers are not reused
+        assert len(row["posted"]) == 1 and row["posted"][0]["text"] == "{image 1} {image 3} {document 1}\nLook at this, and Image 2 in my own words.", (width, row)
+        assert row["posted"][0]["numbers"] == [1, 3, 1] and row["after_send"] == [0, ""], (width, row)
+        assert row["shown"]["thumbs"] == [2, 2] and row["shown"]["links"] == 0, (width, row)
+        assert "{image" not in row["shown"]["text"] and "{document" not in row["shown"]["text"], (width, row)
+        assert row["gone"] == ["Image 1 is not there any more", "Image 1 is not there any more", "Image 2 is not there any more"], (width, row)   # a missing file is said in words, in its place
+        assert "the new way, Image 2 is mine" in row["shown"]["text"] and "compare Image 1 with Image 2 now" in row["shown"]["text"], (width, row)   # a person's own "Image 2" stays; an old message keeps the plain name inside its sentence
+        assert not row["errors"], row["errors"]

@@ -2955,15 +2955,7 @@ button.dg-name:hover { color: var(--text-strong); }
 .crew .talk-form { position: relative; display: block; }
 .talk-input { display: block; box-sizing: border-box; width: 100%; max-height: 40vh; field-sizing: content; resize: none; border: 0; border-radius: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px; line-height: 1.5; padding: 12px var(--talk-gap); }
 .talk-input:focus, .talk-input:focus-visible { outline: none; }
-/* the words as links: the layer behind the box draws them, the box's own letters go transparent while a picture is named */
 .talk-field { position: relative; }
-/* a text box does not take over the page's letter spacing, so neither does the layer: else a long line breaks at another word and the caret stands beside the text */
-.talk-mirror { display: none; position: absolute; inset: 0; box-sizing: border-box; overflow: hidden; padding: 12px var(--talk-gap); font: inherit; letter-spacing: normal; word-spacing: normal; text-indent: 0; text-transform: none; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: break-word; color: var(--text); pointer-events: none; }
-.talk-field.has-marks .talk-mirror { display: block; }
-.talk-field.has-marks .talk-input { position: relative; color: transparent; caret-color: var(--text); }
-.talk-field.has-marks .talk-input::selection { background: color-mix(in srgb, var(--blue) 30%, transparent); color: transparent; }
-.talk-mark { position: relative; color: transparent; background: var(--chip); border-radius: 4px; }
-.talk-mark::after { content: attr(data-label); position: absolute; left: 0; top: -.05em; line-height: normal; padding: 0 2px; margin-left: -2px; white-space: nowrap; color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
 .talk-input::placeholder { color: var(--muted); opacity: 1; }
 .talk-input[aria-busy="true"] { opacity: .6; }
 .slash-list { position: absolute; left: var(--talk-gap); right: var(--talk-gap); bottom: calc(100% + 6px); max-width: 640px; max-height: min(320px, 45vh); overflow-y: auto; padding: 4px; background: var(--panel); border: 1px solid var(--border2); border-radius: 8px; z-index: 5; }
@@ -3128,7 +3120,7 @@ code.firstday-line { white-space: nowrap; word-break: normal; overflow-wrap: nor
 @media (max-width: 720px) and (pointer: coarse) {
   .crew .talk-send:not([hidden]) { display: grid; place-items: center; position: absolute; right: 6px; bottom: 0; width: 40px; height: 40px; padding: 4px; box-sizing: border-box; border: 4px solid transparent; background: var(--accent); background-clip: padding-box; color: var(--panel); border-radius: 50%; cursor: pointer; }
   .crew .talk-send:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
-  .crew .talk-input, .crew .talk-mirror { padding-right: 52px; }
+  .crew .talk-input { padding-right: 52px; }
 }
 @media (max-width: 720px) {
   .dg-h .dg-back[data-det-back] { display: none; }
@@ -3463,3 +3455,13 @@ button.sd-open { cursor: pointer; }
 .rm-last { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13.5px; line-height: 1.42; overflow-wrap: anywhere; }
 @media (max-width: 720px) { .rm-flow { padding: 16px; } .rm-head { padding: 8px 12px; } .rm-box { padding: 0 12px 10px; } .rm-ev { padding-left: 0; } .rm-field textarea { font-size: 16px; } }
 .rm-bad { color: var(--danger-text); }
+/* Pictures and documents of a message: a row of small thumbnails above its words, sent or being written (paste.css has the row in the box) */
+.talk-thumbs { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin: 0 0 6px; }
+.talk-thumbs:last-child { margin-bottom: 0; }
+.talk-thumb { display: block; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; cursor: zoom-in; }
+.talk-thumb:hover, .talk-thumb:focus-visible { border-color: var(--border-focus); }
+.talk-thumb img { display: block; height: 56px; width: auto; min-width: 40px; max-width: 120px; object-fit: cover; }
+.talk-thumbdoc { display: flex; flex-direction: column; justify-content: center; gap: 2px; height: 56px; min-width: 88px; max-width: 160px; padding: 0 10px; text-align: left; text-decoration: none; cursor: pointer; }
+.talk-thumbdoc b { font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--muted); }
+.talk-thumbdoc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.talk-thumb.gone { cursor: default; color: var(--muted); }
