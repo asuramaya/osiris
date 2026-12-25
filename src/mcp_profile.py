@@ -12,6 +12,7 @@ whole server over a week, from `tool_traffic`, picked the nine: see the decision
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 PROFILES = ("full", "core")
@@ -50,30 +51,208 @@ def _open_handoff(row: Any) -> bool:
             and not row.get("picked_up"))
 
 
-def shape_result(name: str, result: Any) -> Any:
-    """What the core profile changes in what a tool answers. orient lifts every OPEN handoff of the project, whoever
+def _lift_handoffs(name: str, result: Any) -> Any:
+    """orient lifts every OPEN handoff of the project, whoever
     left it, to the top as `handoff` (newest first, each with its id) and says how to take it on; one already picked
     up stays where it was. Exact keys only: `succession_note` (the agent's own lineage) and the two lists."""
-    if name != "orient" or not isinstance(result, dict):
-        return result
     seen: set[str] = set()
     lifted: list[Any] = []
-    for key in ("recent_decisions", "open_threads"):
+    # the database's own list first (it cannot be cut off by later decisions), then any open one in the lists
+    for key in ("open_handoffs", "recent_decisions", "open_threads"):
         for row in result.get(key) or []:
-            if _open_handoff(row) and str(row.get("id")) not in seen:
+            if isinstance(row, dict) and (key == "open_handoffs" or _open_handoff(row)) and str(row.get("id")) not in seen:
                 seen.add(str(row.get("id")))
                 lifted.append(row)
+    more = result.get("open_handoffs_more")
     own = result.get("succession_note")
     if not lifted and not own:
         return result
     shaped: dict[str, Any] = {}
     if lifted:
         shaped["handoff"] = lifted
+        if more:
+            shaped["handoff_more"] = f"{more} more open handoffs; recall one by id to read it."
     if own:
         shaped["succession_note"] = own
     shaped["to_take_it_on"] = "Read the handoff, then call acknowledge with its id when you start the work."
-    shaped.update({k: v for k, v in result.items() if k not in shaped})
+    shaped.update({k: v for k, v in result.items() if k not in shaped and k not in ("open_handoffs", "open_handoffs_more")})
     return shaped
+
+
+KINDS = {"record_decision": ("ruling", "choice", "finding", "handoff"), "open_thread": ("obligation", "question", "task")}
+NEEDS_MOUNT = ("orient", "record_decision", "open_thread", "thread", "settle", "acknowledge")
+NOT_MOUNTED = "You are not mounted yet. Call mount with cwd set to your project folder, then try again."
+
+
+def bad_item(tool: str, item: dict[str, Any]) -> str | None:
+    """Why one decision or promise cannot be written, in one sentence naming the tool to call; None when it can."""
+    if not str(item.get("summary") or "").strip():
+        what = "decision" if tool == "record_decision" else "promise"
+        return f"A {what} needs a summary, one sentence saying what it is. Call {tool} again with summary."
+    kind = item.get("kind")
+    if kind is not None and kind not in KINDS[tool]:
+        ones = ", ".join(KINDS[tool][:-1]) + " or " + KINDS[tool][-1]
+        return f"kind '{kind}' is not one of {ones}. Call {tool} again with one of them."
+    return None
+
+
+def check_call(name: str, arguments: dict[str, Any], mounted: bool) -> dict[str, str] | None:
+    """The first mistakes a newcomer makes, answered before anything is written, with the tool to call next.
+    None when the call may go on. (A bad item inside settle is not refused here: see screen_settle.)"""
+    if name in NEEDS_MOUNT and not mounted and not arguments.get("project"):
+        return {"error": NOT_MOUNTED}
+    if name in KINDS and (why := bad_item(name, arguments)):
+        return {"error": why}
+    return None
+
+
+_ITEM_TOOL = (("decisions", "record_decision"), ("threads_open", "open_thread"))
+
+
+def screen_settle(arguments: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """One rule for a batch: the good items are written, the bad ones are handed back word for word with
+    the reason, and nothing about a bad item stops the rest. Returns the arguments without the bad items, and them."""
+    kept = dict(arguments)
+    refused: list[dict[str, Any]] = []
+    for key, tool in _ITEM_TOOL:
+        if not isinstance(arguments.get(key), list):
+            continue
+        good = []
+        for item in arguments[key]:
+            why = bad_item(tool, item) if isinstance(item, dict) else "Each item must be an object with a summary."
+            if why:
+                refused.append({"item": item, "in": key, "error": why})
+            else:
+                good.append(item)
+        kept[key] = good
+    return kept, refused
+
+
+def add_refused(result: Any, refused: list[dict[str, Any]]) -> Any:
+    """Put the handed-back items into settle's answer, and say plainly that they were not written."""
+    if not refused or not isinstance(result, dict) or "error" in result:
+        return result
+    result["rejected"] = [*(result.get("rejected") or []), *refused]
+    result["complete"] = False
+    result["rejected_note"] = "Nothing in 'rejected' was written; every other item was. Fix those and call settle again with only them."
+    return result
+
+
+_TAGS = re.compile(r"</?b>")
+# The keys each answer KEEPS. A key the full server adds later does not reach a newcomer until it is listed here;
+# an error always passes (see shape_result). Tools not listed are answered as they are.
+_KEEP = {
+    "mount": ("agent", "project", "mail", "next", "temporary", "program", "note"),
+    "orient": ("handoff", "handoff_more", "to_take_it_on", "succession_note", "you", "project", "mail", "open_threads",
+               "recent_decisions", "handoffs_picked_up", "left_out", "to_read_more"),
+    "record_decision": ("id", "kind", "similar_earlier", "reused_existing_decision"),
+    "open_thread": ("id", "summary", "status", "similar_earlier", "already_open", "owner_note"),
+    "settle": ("complete", "accepted", "missing", "open_promises", "rejected", "rejected_note", "what_it_means"),
+}
+SEE = {"handoff": 3, "recent_decisions": 6, "open_threads": 8}   # how many of each orient shows, newest first
+CUT = {"handoff": 400, "recent_decisions": 140, "open_threads": 140}   # characters of each summary
+
+
+def _cut(row: Any, limit: int) -> Any:
+    if isinstance(row, dict) and isinstance(row.get("summary"), str) and len(row["summary"]) > limit:
+        return {**row, "summary": row["summary"][:limit].rstrip() + "... (recall with its id for the rest)"}
+    return row
+
+
+def _keep_few(out: dict[str, Any], key: str, left: dict[str, int], more: int = 0) -> None:
+    rows = out.get(key)
+    if isinstance(rows, list):
+        shown = [_cut(r, CUT[key]) for r in rows[:SEE[key]]]
+        out[key] = shown
+        if len(rows) - len(shown) + more > 0:
+            left[key] = len(rows) - len(shown) + more
+    elif more:
+        left[key] = more
+
+
+_BOX = {"decisions recorded this session": "decisions written down: call record_decision for what this session decided",
+        "threads trued this session (opened or resolved)": "promises opened or closed: call open_thread for work still left, or thread to close one you finished"}
+
+
+def _plain_prior_art(result: dict[str, Any]) -> None:
+    similar = result.pop("prior_art", None)
+    if similar:
+        result["similar_earlier"] = [{"id": x.get("id"), "summary": _TAGS.sub("", str(x.get("summary") or ""))} for x in similar if isinstance(x, dict)]
+
+
+def _plain_error(name: str, result: dict[str, Any]) -> dict[str, Any]:
+    text = str(result.get("error"))
+    ref = re.match(r"(\S+) is (already acknowledged|not a handoff)", text)
+    if name == "mount" and "unresolvable identity" in text:
+        return {"error": "Mount could not tell this session from another. Call mount again with job_dir set to a folder only this session uses."}
+    if name == "acknowledge" and (ref or text.startswith("no handoff matches")):
+        who = ref[1] if ref else text.split("'")[1] if "'" in text else "that"
+        return {"error": f"{who} is not a handoff waiting to be taken on. Call orient: its handoff list shows the open ones."}
+    if name == "acknowledge" and "not your lineage's handoff" in text:
+        return {"error": "Another agent left that handoff for itself, so only it can take it on. Call orient for the handoffs you can take on."}
+    if name == "recall" and "no thread/decision matches" in text:
+        return {"error": f"Nothing has that id ({text.split(chr(39))[1]}). Call search with a few words of it to find the id."}
+    if name == "thread" and text.startswith("no thread matches"):
+        return {"error": f"No promise has that id ({text.split(chr(39))[1]}). Call search or orient to find the id."}
+    if name == "settle" and text.startswith("mount first"):
+        return {"error": NOT_MOUNTED}
+    return result
+
+
+def shape_result(name: str, result: Any) -> Any:
+    """What the core profile changes in what a tool answers: only the keys listed in _KEEP get through, only
+    the things the nine tools have are named, and each mistake names the tool to call next."""
+    if not isinstance(result, dict):
+        return result
+    if "error" in result:
+        return _plain_error(name, result)
+    if name not in _KEEP:
+        return result
+    raw = result
+    if name == "orient":
+        raw = _lift_handoffs(name, dict(result))
+        more_handoffs = int(result.get("open_handoffs_more") or 0)
+    out = {k: v for k, v in raw.items() if k in _KEEP[name]}
+    if name in ("record_decision", "open_thread"):
+        if "prior_art" in raw:
+            out["prior_art"] = raw["prior_art"]
+        _plain_prior_art(out)
+        if str(raw.get("deduped")).lower() == "true":
+            out["already_open"] = True
+    elif name == "mount":
+        out["next"] = "Call orient to see where the project stands."
+        if out.get("temporary"):
+            out["note"] = ("Nothing identifies this session, so this name lasts for this connection only. You can record "
+                           "decisions, open and close promises and leave a handoff. To be known again after a restart, "
+                           "call mount with job_dir set to a folder of your own.")
+    elif name == "orient":
+        lifted = {str(h.get("id")) for h in out.get("handoff") or [] if isinstance(h, dict)}
+        if lifted and isinstance(out.get("recent_decisions"), list):   # said once, at the top
+            out["recent_decisions"] = [r for r in out["recent_decisions"] if not (isinstance(r, dict) and str(r.get("id")) in lifted)]
+        for key in ("recent_decisions", "open_threads"):
+            rows = out.get(key)
+            if isinstance(rows, list):
+                out[key] = [{k: v for k, v in r.items() if k != "is_handoff" or v} if isinstance(r, dict) else r for r in rows]
+        left: dict[str, int] = {}
+        # the database's five and the count beyond them, or what the lists showed when that is more: never counted twice
+        known = len(result.get("open_handoffs") or []) + more_handoffs
+        _keep_few(out, "handoff", left, max(0, known - len(out.get("handoff") or [])))
+        _keep_few(out, "recent_decisions", left, int(raw.get("recent_decisions_more") or 0))
+        _keep_few(out, "open_threads", left, int(raw.get("open_threads_more") or 0))
+        out.pop("handoff_more", None)
+        if left:
+            names = {"handoff": "handoffs", "recent_decisions": "older decisions", "open_threads": "open promises"}
+            out["left_out"] = {names[k]: n for k, n in left.items()}
+            out["to_read_more"] = "Call search with a few words, or recall with an id, to read what was left out."
+    elif name == "settle":
+        for key, rows in list((out.get("accepted") or {}).items()):
+            out["accepted"][key] = [{k: v for k, v in r.items() if k in ("id", "is_handoff", "summary", "owner_note")} if isinstance(r, dict) else r for r in rows]
+        out["missing"] = [_BOX.get(b, b) for b in raw.get("missing_boxes", [])]
+        if "rejected" in out and not out["rejected"]:
+            out.pop("rejected")
+        out["open_promises"] = raw.get("open_obligations", [])
+        out["what_it_means"] = "Complete is true when nothing this session knows is left unwritten. Do each missing item, then call settle again."
+    return out
 
 
 def _obj(props: dict[str, dict[str, Any]], required: list[str] | None = None) -> dict[str, Any]:

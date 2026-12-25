@@ -110,7 +110,7 @@ def test_orient_in_the_core_profile_lifts_every_open_handoff_of_the_project_and_
     got = {"project": "p", "open_threads": [thread], "recent_decisions": [plain, mine, taken], "handoffs_picked_up": [{"id": "h9"}]}
     shaped = mcp_profile.shape_result("orient", got)
     assert list(shaped)[0] == "handoff" and [h["id"] for h in shaped["handoff"]] == ["h1", "t1"]   # open ones only, each with its id
-    assert "acknowledge" in shaped["to_take_it_on"] and shaped["recent_decisions"] == got["recent_decisions"]
+    assert "acknowledge" in shaped["to_take_it_on"] and shaped["recent_decisions"] == [plain, taken]   # a lifted one is said once, at the top
     assert "handoffs_picked_up" in shaped and all(h["id"] != "h2" for h in shaped["handoff"])      # a taken one is not offered again
     own = mcp_profile.shape_result("orient", {"project": "p", "succession_note": {"id": "s1"}, "recent_decisions": []})
     assert list(own)[0] == "succession_note" and "handoff" not in own
@@ -154,3 +154,62 @@ async def test_a_decision_without_a_kind_is_the_agents_own_choice_never_a_ruling
     assert {r["summary"]: r["kind"] for r in rows} == {
         "Use tabs in the export": "choice", "Keep the old name": "choice", "All done here": "handoff"}
     assert {"summary": "Use tabs in the export"} in as_made      # not the filled-in one
+
+async def test_an_unanswered_handoff_stays_in_orient_after_many_later_decisions_and_the_count_of_more_is_told(
+    actions: object, monkeypatch: pytest.MonkeyPatch, core: object,
+) -> None:
+    from types import SimpleNamespace
+
+    from src.orchestrator.agents import AgentIdentity
+
+    monkeypatch.setattr(srv, "_pool", actions.pool)  # type: ignore[attr-defined]
+    monkeypatch.setattr(srv, "_agents", {})
+    live = SimpleNamespace(client_params=SimpleNamespace(clientInfo=SimpleNamespace(name="crush")))
+    ctx = SimpleNamespace(session=live, request_context=SimpleNamespace(
+        request=SimpleNamespace(headers={"mcp-session-id": "agent:aa000009"}), session=live))
+    srv._agents["sid:agent:aa000009"] = AgentIdentity(
+        agent_id="agent:aa000009", session="agent:aa000009", project="widget", model=None, cwd=None)
+    for n in range(7):
+        await srv.record_decision(summary=f"Handoff number {n}: next step {n}", kind="handoff", rationale="why", repo="widget", ctx=ctx)
+    for n in range(30):
+        await srv.record_decision(summary=f"Later choice number {n}", kind="choice", rationale="why", repo="widget", ctx=ctx)
+    out = await srv.orient(ctx=ctx)
+    assert "Handoff number" not in str(out["recent_decisions"])                                    # cut off from the list
+    assert len(out["open_handoffs"]) == 5 and out["open_handoffs_more"] == 2                      # the database still has them
+    assert out["open_handoffs"][0]["summary"].startswith("Handoff number 6")                       # newest first
+    shaped = mcp_profile.shape_result("orient", out)
+    assert list(shaped)[0] == "handoff" and "open_handoffs" not in shaped and shaped["left_out"]["handoffs"] == 4 and len(shaped["handoff"]) == 3
+
+
+def test_a_key_the_full_server_adds_later_does_not_reach_a_newcomer_but_an_error_always_does() -> None:
+    for tool in ("mount", "orient", "record_decision", "open_thread", "settle"):
+        got = mcp_profile.shape_result(tool, {"id": "a1", "project": "p", "invented_by_the_full_server": "word of the full server"})
+        assert "invented_by_the_full_server" not in got, tool
+    err = {"error": "a refusal", "why": "its reason", "invented_by_the_full_server": 1}
+    for tool in ("mount", "orient", "settle", "thread"):
+        assert "error" in mcp_profile.shape_result(tool, dict(err)), tool
+
+
+def test_settle_writes_the_good_items_and_hands_the_bad_ones_back_word_for_word() -> None:
+    args = {"decisions": [{"summary": "Keep it plain", "kind": "choice"}, {"summary": "  ", "kind": "choice"}, {"summary": "Odd one", "kind": "verdict"}],
+            "threads_open": [{"summary": "Write the readme", "kind": "task"}]}
+    kept, refused = mcp_profile.screen_settle(args)
+    assert [d["summary"] for d in kept["decisions"]] == ["Keep it plain"] and len(kept["threads_open"]) == 1
+    assert [r["item"] for r in refused] == [args["decisions"][1], args["decisions"][2]]           # as given, not reworded
+    assert "needs a summary" in refused[0]["error"] and "not one of ruling, choice, finding or handoff" in refused[1]["error"]
+    answered = mcp_profile.add_refused({"complete": True, "accepted": {}}, refused)
+    assert answered["complete"] is False and len(answered["rejected"]) == 2 and "Nothing in 'rejected' was written" in answered["rejected_note"]
+    assert mcp_profile.add_refused({"complete": True}, []) == {"complete": True}
+
+
+def test_orient_on_a_heavy_project_stays_small_and_counts_what_it_left_out() -> None:
+    long = "a decision with a long reason that goes on and on " * 12                     # about 600 characters
+    got = {"you": "agent:x", "project": "p", "mail": "none",
+           "recent_decisions": [{"id": f"d{n}", "summary": long, "kind": "choice"} for n in range(15)], "recent_decisions_more": 185,
+           "open_threads": [{"id": f"t{n}", "summary": long, "kind": "task"} for n in range(40)],
+           "open_handoffs": [{"id": f"h{n}", "kind": "decision", "summary": long, "at": "t"} for n in range(5)], "open_handoffs_more": 1}
+    shaped = mcp_profile.shape_result("orient", got)
+    import json as _json
+    assert len(_json.dumps(shaped)) < 6000, len(_json.dumps(shaped))
+    assert shaped["left_out"] == {"handoffs": 3, "older decisions": 194, "open promises": 32}
+    assert [h["id"] for h in shaped["handoff"]] == ["h0", "h1", "h2"] and "recall with its id" in shaped["handoff"][0]["summary"]

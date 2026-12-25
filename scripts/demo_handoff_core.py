@@ -33,9 +33,9 @@ REAL = sys.argv[sys.argv.index("--real-claude") + 1] if "--real-claude" in sys.a
 def second_session(cwd: str) -> Script:
     yield "mount", {"cwd": cwd, "model": base.CRUSH_MODEL}
     seen = json.loads((yield "orient", {}))
-    handoff = base._pick(seen["recent_decisions"], "handoff", is_handoff="true")
-    if list(seen)[0] != "handoff" or seen["handoff"][0]["id"] != handoff["id"]:
-        raise base.DemoFailed("orient did not show the open handoff first")
+    if list(seen)[0] != "handoff" or "handoff" not in seen["handoff"][0]["summary"].lower():
+        raise base.DemoFailed(f"orient did not show the open handoff first: {list(seen)[:3]}")
+    handoff = seen["handoff"][0]
     if ACK:
         yield "acknowledge", {"ref": handoff["id"]}          # take the handoff on, by its own act
     promise = base._pick(seen["open_threads"], "open promise", kind="obligation")
@@ -61,9 +61,9 @@ def second_session(cwd: str) -> Script:
 def third_session(cwd: str) -> Script:
     yield "mount", {"cwd": cwd, "model": base.CLAUDE_MODEL}
     seen = json.loads((yield "orient", {}))
-    newest = base._pick(seen["recent_decisions"], "handoff", is_handoff="true")
-    if list(seen)[0] != "handoff" or seen["handoff"][0]["id"] != newest["id"]:
+    if list(seen)[0] != "handoff":
         raise base.DemoFailed("orient did not show the open handoff first")
+    newest = seen["handoff"][0]
     if ACK and "picked_up" not in json.dumps(seen):
         raise base.DemoFailed("orient did not say who took the first handoff on")
     written = re.search(r"export-\d+\.csv", newest["summary"])

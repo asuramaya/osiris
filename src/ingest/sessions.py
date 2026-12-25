@@ -307,6 +307,11 @@ async def _tail_lines(path: Path, nbytes: int = 512 * 1024) -> list[str]:
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
+def _inside(parts: tuple[str, ...], inner: str, outer: str) -> bool:
+    """Does a folder named `inner` lie below the last one named `outer`?"""
+    return inner in parts[len(parts) - parts[::-1].index(outer):]
+
+
 def _job_id(job_dir: str | None) -> str | None:
     """The session/job id from CLAUDE_JOB_DIR, DSH, or a generic harness: the component right
     after `jobs` or `sessions` (the dir is `…/jobs/<id>`, `…/sessions/<id>`, etc.). This
@@ -322,7 +327,13 @@ def _job_id(job_dir: str | None) -> str | None:
     if not job_dir:
         return None
     parts = Path(job_dir).parts
-    if "jobs" in parts:
+    # A program's own session id wins over any folder it happens to lie in: a Crush project
+    # inside a Claude Code job's folder is not that job, nor the project next to it.
+    if len(parts) > 1 and parts[-2] == ".crush":
+        return parts[-1][:8]
+    if len(parts) > 1 and parts[-2] == "opencode" and parts[-1].startswith("ses_"):
+        return parts[-1][4:12]
+    if "jobs" in parts and not _inside(parts, ".dsh", "jobs"):
         # The innermost `jobs` names the job. A job dir nested under another job's own
         # tree (a gate run with TMPDIR=~/.claude/jobs/<outer>/tmp spawning
         # .../jobs/<inner>) used to resolve to <outer> when this took the first hit,

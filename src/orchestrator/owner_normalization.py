@@ -123,8 +123,8 @@ async def _coordinating_seat_for_project(
     return None, reason
 
 
-NO_SEAT = ("you hold no seat, so owner was left out: the promise belongs to the project, and "
-           "is recorded as written by you")
+NO_SEAT = ("owner was left out: a session's name may not come back, so the promise belongs to "
+           "the project, and is recorded as written by you")
 
 
 async def names_itself_without_a_seat(

@@ -97,3 +97,64 @@ async def picked_up_in(
         out[str(r["id"])[:8]] = {"id": str(r["id"])[:8], "summary": (r["summary"] or "")[:160],
                                  "by": by, "at": r["observed_at"].isoformat()}
     return out
+
+
+_OPEN_HANDOFFS_SQL = """
+WITH open_ones AS (
+    SELECT o.id, o.type, m.observed_at, m.author
+    FROM objects o
+    JOIN LATERAL (SELECT a.value #>> '{}' AS v, a.observed_at, a.source_id AS author
+                  FROM current_assertions a
+                  WHERE a.object_id=o.id AND a.name='is_handoff'
+                  ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) m ON m.v='true'
+    WHERE o.status='active' AND o.type IN ('Decision', 'Thread')
+      AND EXISTS (SELECT 1 FROM links l WHERE l.from_id=o.id AND l.to_id=$1 AND l.type='in_repo'
+                  AND (l.valid_until IS NULL OR l.valid_until > now()))
+      -- a decision a later one replaced, or one that was withdrawn, is no handoff to take on
+      AND NOT EXISTS (SELECT 1 FROM current_assertions s WHERE s.object_id=o.id
+                      AND s.name IN ('superseded_by', 'retracted'))
+      -- a promise that was closed keeps its marker: only an open one counts
+      AND (o.type <> 'Thread' OR COALESCE((SELECT s.value #>> '{}' FROM current_assertions s
+                  WHERE s.object_id=o.id AND s.name='status'
+                  ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1),
+                  'open') = 'open')
+)
+"""
+
+
+async def open_in(
+    pool: asyncpg.Pool, project: uuid.UUID, *, limit: int = 5,
+) -> tuple[list[dict[str, Any]], int]:
+    """The project's handoffs any agent there may take on and nobody has yet, newest first, asked
+    of the database itself so a long list of later decisions cannot push one out of sight.
+    Returns up to `limit` rows and how many are open in all (also when limit is 0).
+    Left out: one left from a seat (it waits for that seat's own next session, which gets it as
+    its succession note), one a later decision replaced or that was withdrawn, a closed promise
+    (its marker is never retired), and one taken on (its marker is retired, picked_up_in lists
+    those). A record linked twice to the project counts once."""
+    from src.orchestrator.agents import _generation
+
+    rows = await pool.fetch(
+        _OPEN_HANDOFFS_SQL + "SELECT id, type, observed_at, author FROM open_ones "
+        "ORDER BY observed_at DESC, id", project)
+    if not rows:
+        return [], 0
+    # the name's root settles nearly every author; the full walk is for the few it does not
+    seated = {_generation(r["canonical"])[0] for r in await pool.fetch(
+        "SELECT DISTINCT h.canonical FROM links k JOIN objects h ON h.id=k.from_id "
+        "WHERE k.type='holds'")}
+    held: dict[str, bool] = {}
+    for author in {_generation(r["author"])[0]: r["author"] for r in rows}.values():
+        root = _generation(author)[0]
+        held[root] = root in seated or bool(
+            await pool.fetchval(_LINEAGE_HELD_A_SEAT_SQL, author))
+    mine = [r for r in rows if not held[_generation(r["author"])[0]]]
+    shown = mine[:max(limit, 0)]
+    words = {r["object_id"]: r["summary"] for r in await pool.fetch(
+        "SELECT DISTINCT ON (object_id) object_id, value #>> '{}' AS summary "
+        "FROM current_assertions WHERE name='summary' AND object_id = ANY($1::uuid[]) "
+        "ORDER BY object_id, confidence DESC, observed_at DESC, id DESC",
+        [r["id"] for r in shown])}
+    return ([{"id": str(r["id"])[:8], "kind": r["type"].lower(),
+              "summary": words.get(r["id"]) or "", "at": r["observed_at"].isoformat()}
+             for r in shown], len(mine))

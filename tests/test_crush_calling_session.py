@@ -116,3 +116,32 @@ def test_any_other_call_is_told_by_its_exact_arguments(tmp_path: Path) -> None:
     _answer(conn, B, "c2")
     assert session_asking(data, "orient", {"cwd": "/two"}, now=NOW).anchor == str(
         tmp_path / ".crush" / A)
+
+
+def test_a_project_inside_a_claude_job_keeps_its_own_sessions(tmp_path: Path) -> None:
+    """The folder names a Claude Code job; the two Crush sessions in it are two others."""
+    from src.ingest.sessions import _job_id
+    from src.mcp_server import _infer_harness
+    from src.orchestrator.agents import resolve_identity
+
+    project = tmp_path / ".claude" / "jobs" / "c0ffee00" / "tmp" / "widget"
+    conn = _db(project)
+    names = []
+    for n, session in enumerate((A, B)):
+        _call(conn, session, f"c{n}", str(project))
+        anchor = calling_session(str(project), now=NOW).anchor
+        assert anchor is not None
+        names.append(resolve_identity(cwd=str(project), job_dir=anchor).agent_id)
+        assert _infer_harness(str(project), anchor, "crush") == "crush"
+        _answer(conn, session, f"c{n}")
+    assert names == ["agent:aaaaaaaa", "agent:bbbbbbbb"]
+    # OpenCode and Codex the same; and the job itself is still the job
+    inside = str(project.parent)
+    assert _job_id(f"{inside}/opencode/ses_12345678rest") == "12345678"
+    codex = "/codex/01a2abc0-b4f9-7e12-b3bc-977f5fa56d17/jobs/977f5fa5"
+    assert _job_id(codex) == "977f5fa5"
+    assert _infer_harness(str(project), codex, "codex") == "codex"
+    dsh = f"{inside}/.dsh/sessions/widget/session-12121212-3333-4333-8333-333333333333"
+    assert _job_id(dsh) == "12121212"
+    assert _job_id(inside) == "c0ffee00"
+    assert _infer_harness(str(project), inside, "claude-code") == "claude-code"

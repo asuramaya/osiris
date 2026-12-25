@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """A seat's handoff waits for the seat; a project's handoff may be taken on by anyone there."""
 from __future__ import annotations
 
@@ -106,3 +107,51 @@ async def test_a_decision_that_only_mentions_the_word_is_nobody_elses_to_retire(
                                      ctx=_as("agent:aa000001"))
     out = await srv.ack_handoff(made["id"], ctx=_as("agent:bb000001"))
     assert "never marked" in out["error"]
+
+
+async def _project(actions: Actions) -> Any:
+    from src.orchestrator.capture import _resolve_repo
+
+    return await _resolve_repo(actions.pool, "widget")
+
+
+async def test_open_handoffs_leave_out_a_replaced_decision_a_closed_promise_and_count_a_twice_linked_one_once(
+    actions: Actions,
+) -> None:
+    from src.orchestrator import handoffs
+
+    await seed_default_compositions(actions.pool)
+    old = await _leave("agent:aa000001")
+    closed = await _leave("agent:aa000002", thread=True)
+    kept = await _leave("agent:aa000003")
+    twice = await _leave("agent:aa000004")
+    ctx = _as("agent:aa000005")
+    await srv.record_decision(summary="A newer handoff that replaces the first", kind="finding", repo="widget",
+                              supersedes=old, ctx=ctx)
+    await srv.thread(closed, action="resolve", because="done", ctx=ctx)
+    project = await _project(actions)
+    await actions.pool.execute(            # the same record linked to the project a second time
+        "INSERT INTO links (from_id, to_id, type, properties, source_id, first_seen, last_seen, confidence, evidence_class) "
+        "SELECT l.from_id, l.to_id, l.type, l.properties, l.source_id, l.first_seen, l.last_seen, l.confidence, l.evidence_class "
+        "FROM links l WHERE l.type='in_repo' AND l.to_id=$1 AND l.from_id::text LIKE $2 || '%'",
+        project, twice)
+    rows, total = await handoffs.open_in(actions.pool, project)
+    ids = [r["id"] for r in rows]
+    assert old not in ids and closed not in ids                   # replaced, and closed: neither is open
+    assert sorted(ids) == sorted([kept, twice]) and total == 2    # the twice-linked one is there once
+    assert await handoffs.open_in(actions.pool, project, limit=0) == ([], 2)   # a count even when none are asked for
+
+
+async def test_open_handoffs_leave_out_one_left_from_a_seat_even_through_its_ancestors(actions: Actions) -> None:
+    from src.orchestrator import handoffs
+
+    await seed_default_compositions(actions.pool)
+    seated = await _leave("agent:aa000001-ii")        # its ancestor held a seat: the seat's own next session gets it
+    anyone = await _leave("agent:aa000009")
+    seat = await actions.create_or_find_object("Seat", "seat:x", "test")
+    first = await actions.create_or_find_object("Agent", "agent:aa000001", "test")
+    heir = await actions.create_or_find_object("Agent", "agent:aa000001-ii", "test")
+    await actions.assert_property(heir, "succeeded_from", "agent:aa000001", "test", NOW, 0.9, evidence_class="direct_observation")
+    await actions.create_link(first, seat, "holds", "test", NOW, 0.9, evidence_class="self_declared")
+    rows, total = await handoffs.open_in(actions.pool, await _project(actions))
+    assert [r["id"] for r in rows] == [anyone] and total == 1 and seated not in [r["id"] for r in rows]

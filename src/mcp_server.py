@@ -228,7 +228,9 @@ class BoundedMCP(FastMCP):
                 raise ValueError(f"{name} is not available in the small profile")
             from src.mcp_profile import real_name
 
-            name = real_name(name)
+            asked, name = name, real_name(name)
+        else:
+            asked = name
         ctx = self.get_context()
         _note_connection(ctx)
         await _recognise_again(ctx, name, arguments)
@@ -254,7 +256,18 @@ class BoundedMCP(FastMCP):
             "next_log_at": t0 + _WATCHDOG_STALL_THRESHOLD_S}
         result_bytes = 0
         try:
-            result = await self._tool_manager.call_tool(
+            refused = None
+            if self.profile == "core":
+                from src.mcp_profile import check_call
+
+                refused = check_call(asked, arguments, await _ident_readonly(
+                    ctx, str(arguments.get("session_anchor") or "") or None) is not None)
+            screened: list[dict[str, Any]] = []
+            if self.profile == "core" and refused is None and name == "settle":
+                from src.mcp_profile import screen_settle
+
+                arguments, screened = screen_settle(arguments)
+            result = refused if refused is not None else await self._tool_manager.call_tool(
                 name, arguments, context=ctx, convert_result=False)
             if isinstance(result, dict) and "context" not in result:
                 note = await _seam_field(ctx)
@@ -263,9 +276,9 @@ class BoundedMCP(FastMCP):
             tool = self._tool_manager.get_tool(name)
             assert tool is not None  # call_tool already raised if the name were unknown
             if self.profile == "core":
-                from src.mcp_profile import shape_result
+                from src.mcp_profile import add_refused, shape_result
 
-                result = shape_result(name, result)
+                result = add_refused(shape_result(asked, result), screened)
             bounded = fit(result, tool=name)
             result_bytes = _response_byte_size(bounded)
             return tool.fn_metadata.convert_result(bounded)
@@ -1233,19 +1246,22 @@ def _infer_harness(cwd: str | None, job_dir: str | None, client: str | None = No
     auto-detection already resolve to, never a finer guess than that."""
     from src.orchestrator.harness_process import resolve_process_adapter
 
-    for candidate in (job_dir, cwd):
-        if not candidate:
-            continue
-        if "/.claude/jobs/" in candidate:
-            return "claude-code"
-        if "/.dsh/" in candidate:
-            return "dsh"
-        if "/.crush/" in candidate or candidate.rstrip("/").endswith(".crush"):
-            return "crush"
-    if job_dir and "/opencode/ses_" in job_dir:
-        return "opencode"
+    # a program's own session id first: its project may lie inside another program's folder
     if codex_call.is_anchor(job_dir):
         return "codex"
+    if job_dir and Path(job_dir).parent.name == ".crush":
+        return "crush"
+    if job_dir and "/opencode/ses_" in job_dir:
+        return "opencode"
+    for candidate in (job_dir, None if client else cwd):
+        if not candidate:
+            continue
+        if "/.dsh/" in candidate:
+            return "dsh"
+        if "/.claude/jobs/" in candidate:
+            return "claude-code"
+        if "/.crush/" in candidate or candidate.rstrip("/").endswith(".crush"):
+            return "crush"
     return client or resolve_process_adapter().name
 
 
@@ -4785,6 +4801,13 @@ async def _project_briefing(
             r["picked_up"] = {k: took[k] for k in ("by", "at")}
     if picked:
         out["handoffs_picked_up"] = list(picked.values())[:5]
+    # open handoffs straight from the database: the two lists above are cut to the newest few,
+    # and a handoff nobody answered must not fall out of them behind later decisions
+    open_rows, open_total = await handoffs.open_in(pool, proj, limit=5)
+    if open_rows:
+        out["open_handoffs"] = open_rows
+        if open_total > len(open_rows):
+            out["open_handoffs_more"] = open_total - len(open_rows)
     if not verbose:
         _cap_text(out["open_threads"], "summary", exempt_when_true="is_handoff")
         _cap_text(out["recent_decisions"], "summary", exempt_when_true="is_handoff")
