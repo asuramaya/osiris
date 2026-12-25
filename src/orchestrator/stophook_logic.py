@@ -518,7 +518,7 @@ async def _confess_if_parked(
         conn, from_agent=agent_id, from_project=project, to_agent=manager_seat,
         body=f"stopping; last turn ended on an unanswered question with no mail ask sent, "
              f"likely parked, nobody's in the room to answer it: “{q}”",
-        grade="fyi")
+        grade="fyi", event=True)
 
 
 async def _active_practices(conn: Any, limit: int = 25) -> list[dict[str, Any]]:
@@ -625,7 +625,7 @@ async def _confess_if_practice_violated(
         body=f"stopping; this turn may have violated standing Practice {hit['practice_id']} "
              f"(\"{hit['statement']}\"), reversal language found ({', '.join(hit['cues'])}); "
              "a heuristic flag, not a verdict, worth a look",
-        grade="fyi")
+        grade="fyi", event=True)
 
 
 async def compute_stop_stage_a(
@@ -676,4 +676,4 @@ async def compute_stop_stage_a(
         return
     from src.orchestrator.mailbox import send_message
     await send_message(pool, from_agent=agent_id, from_project=project,
-                       to_agent=manager_seat, body=body, grade="fyi")
+                       to_agent=manager_seat, body=body, grade="fyi", event=True)

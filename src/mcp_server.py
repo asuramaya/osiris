@@ -6571,29 +6571,28 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
                subagent_id: str | None = None, subagent_type: str | None = None,
                session_anchor: str | None = None,
                want_prior_art: bool = False, want_listener: bool = False,
+               conversation: int | None = None, people: list[str] | None = None,
+               title: str | None = None, event: bool = False,
                ctx: Context | None = None) -> dict[str, Any]:
     """Message the fleet. `to`=<project> is a broadcast, the group chat ('operator' reaches
-    the human's desk); `to_agent`=<agent:id> is a private direct message (ids from
-    orient()/fleet). `to` refuses a project nobody has mounted under rather than filing
-    mail nobody will read; it also refuses when `body` opens with a real seat's name
-    (e.g. 'name - ...') or @handle whose holder sits in a different project than `to`,
-    so nothing lands in the wrong room. `addressee_resolved` names what it found.
-    `reply_to=<id>` answers a message (routes by channel, joins the thread) and settles it.
-    At-least-once, deduped. For durable knowledge use record_decision/open_thread instead.
+    the human's desk); `to_agent`=<agent:id> is a private direct message. `to` refuses a
+    project nobody has mounted under, or a body opening with a seat's name held in another
+    project. `reply_to=<id>` answers a message and settles it. At-least-once, deduped. For
+    durable knowledge use record_decision/open_thread.
 
-    `desk` triages an operator brief: 'decision' | 'hands' | 'fyi'. `grade` triages
-    project mail: 'ask' (named in the recipient's unread count) | 'fyi' (an ack settles
-    it); ungraded is never guessed. `dispatch` in the result names what happened on
-    delivery: queued/poked/resumed/woke, or a brake mode naming why nobody was reached.
-    A direct message's result echoes `dm_to`/`seat`/`lineage_head`; compare against a
-    stale address before trusting "sent". `require_seat=True` refuses on an unclaimed
-    target. `threads` transfers ownership of existing thread(s) to a direct message's
-    addressee in the same act (exact ref only, never inferred from `body`);
-    `threads_stamped` names what moved. A direct message or graded 'ask' runs the same
-    prior-art search record_decision does, surfaced on both your result and the
-    delivered message.
+    `desk` triages an operator brief: 'decision' | 'hands' | 'fyi'. `grade`: 'ask' (counted in
+    the recipient's unread) | 'fyi' (an ack settles it); ungraded is never guessed. The result's
+    `dispatch` says what happened on delivery; a direct message echoes `dm_to`/`seat`/
+    `lineage_head`: compare against a stale address. `require_seat=True` refuses an unclaimed
+    target. `threads` hands ownership of existing thread(s) to a direct message's addressee
+    (exact ref only). A direct message or 'ask' also runs a prior-art search.
 
     `headline`: a question to the operator in one plain sentence, max 110 letters, no ids.
+
+    Every message is in a conversation (result `conversation`): `conversation=<id>` writes into
+    one, `title=` starts one, `people=[names]` owes one message to several people only. Else a
+    reply stays with its mail, a cited mail number joins that mail, to=<project> goes to the
+    project's standing one, else the standing one of the two. `event=true`: an automatic notice.
 
     `want_prior_art`/`want_listener` return the full prior_art list and listener block;
     default is a one-line `prior_art_flag` only."""
@@ -6627,11 +6626,13 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
         res = await send_message(pool, from_agent=actor, from_project=ident.project,
                                  to_project=to, to_agent=to_agent, body=body, reply_to=reply_to,
                                  desk_kind=desk, grade=grade, require_seat=require_seat,
-                                 threads=threads, headline=headline)
+                                 threads=threads, headline=headline, conversation=conversation,
+                                 people=people, title=title, event=event)
     except ValueError as e:
         return {"error": str(e)}
     out: dict[str, Any] = {
         "sent": res["id"], "from": actor,
+        **({"conversation": res["conversation"]} if res.get("conversation") else {}),
         **({"thread": res["thread_id"]} if res["thread_id"] is not None else {}),
         **({"dedup": "identical recent message already queued, not re-posted"}
            if res["dedup"] else {}),
@@ -6678,6 +6679,9 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
                 from src.orchestrator.trigger import answer_within, dispatch_dm
                 out["dispatch"] = await answer_within(dispatch_dm(
                     pool, addressee=res["to_agent"], msg_id=res["id"], sender=actor))
+                for more in res.get("people_named", [])[1:]:  # the others it names are woken too
+                    await answer_within(dispatch_dm(
+                        pool, addressee=more, msg_id=res["id"], sender=actor))
             except Exception as exc:  # noqa: BLE001, the send already committed; confess
                 out["dispatch"] = {"mode": "deferred",
                                    "detail": f"immediate dispatch failed ({exc}), the "

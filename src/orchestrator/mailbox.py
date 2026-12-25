@@ -110,6 +110,10 @@ _DELIVERABLE_TO_READER = (
     "((m.to_agent = $agent) "
     " OR (m.to_agent = $lineage OR m.to_agent LIKE $lineage || '-%') "
     " OR " + _READER_HOLDS_ADDR + " "
+    # a message that names several people is one row; only the people it names are owed it
+    " OR (m.multi AND EXISTS (SELECT 1 FROM message_addressees ad WHERE ad.message_id = m.id "
+    "   AND (ad.agent_id = $agent OR ad.agent_id = $lineage OR ad.agent_id LIKE $lineage || '-%' "
+    "        OR " + _READER_HOLDS_ADDR.replace("m.to_agent", "ad.agent_id") + "))) "
     " OR (m.to_project = $project AND m.to_agent IS NULL AND m.from_agent <> $agent)) "
     "AND m.read_at IS NULL "
     # The reader's OWN receipt (r, the LEFT JOIN every caller makes on this agent) already says
@@ -266,7 +270,7 @@ async def settle_history_at_join(
         return 0
 
 
-async def send_message(
+async def _send_core(
     pool: asyncpg.Pool, *, from_agent: str, from_project: str | None,
     to_project: str | None = None, to_agent: str | None = None, body: str,
     reply_to: int | None = None, dedup_window_secs: int = 600,
@@ -917,6 +921,86 @@ async def send_message(
                else {}),
             **({"threads_stamped": stamped} if stamped else {}),
             **({"addressee_resolved": addressee_resolved} if addressee_resolved else {})}
+
+
+
+async def _name_to_address(pool: asyncpg.Pool, name: str) -> str:
+    """One person named in people=: an agent or seat address as it stands, or a name resolved the
+    way a direct message's name is, refusing rather than guessing."""
+    if name.startswith("agent:"):
+        return name
+    if name.startswith("seat:"):
+        if not await pool.fetchval(
+                "SELECT 1 FROM objects WHERE canonical=$1 AND type='Seat' AND status='active'",
+                name):
+            raise ValueError(f"no such seat: '{name}', check fleet() or address by name")
+        return name
+    from src.actions.core import Actions
+    from src.orchestrator.agents import resolve_seat
+    from src.orchestrator.seats import seat_holder_ineligible
+
+    why = await seat_holder_ineligible(pool, name)
+    if why is not None:
+        raise ValueError(f"undeliverable: {why}, refusing rather than guessing.")
+    got = await resolve_seat(Actions(pool), name)
+    if got["agent"] is None:
+        raise ValueError(f"no agent named '{name}', check the name or use the agent id")
+    return str(got.get("seat_id") or got["agent"])
+
+
+async def send_message(
+    pool: asyncpg.Pool, *, conversation: int | None = None, people: list[str] | None = None,
+    title: str | None = None, event: bool = False, **kw: Any,
+) -> dict[str, Any]:
+    """`_send_core`, then the message is put in its conversation (see conversations.py).
+
+    `people` names several people: one row, owed only to them (the first is also the row's
+    to_agent, so every older door sees it as a direct message to them). `conversation` writes
+    into one; `title` starts one. A message with neither keeps today's behaviour exactly and is
+    only placed. `event` marks an automatic notice; a scheduled job's or a system process's
+    message is one by its sender."""
+    from src.orchestrator import conversations as conv
+
+    from_agent: str = kw["from_agent"]
+    if conversation is not None and not await pool.fetchval(
+            "SELECT 1 FROM conversations WHERE id=$1", conversation):
+        raise ValueError(f"there is no conversation {conversation}")
+    named: list[str] = []
+    if people:
+        named = [await _name_to_address(pool, n) for n in people]
+        if kw.get("to_agent"):
+            named.insert(0, kw["to_agent"])
+        named = [a for a in dict.fromkeys(named) if a != from_agent]
+        if not named:
+            raise ValueError("people= names only the sender: say who the message is for")
+        project_for = kw.get("to_project")
+        kw = {**kw, "to_agent": named[0], "to_project": None}
+        if project_for and not await pool.fetchval(
+                "SELECT 1 FROM agent_mounts WHERE project=$1 LIMIT 1", _norm(project_for)):
+            raise ValueError(f"no project '{project_for}' has anyone mounted")
+    else:
+        project_for = None
+    res = await _send_core(pool, **kw)
+    if res.get("dedup"):
+        again = await pool.fetchval(
+            "SELECT conversation_id FROM fleet_messages WHERE id=$1", res["id"])
+        return {**res, **({"conversation": again} if again else {})}
+    try:
+        cid = await conv.place(
+            pool, res["id"], sender=from_agent, from_project=kw.get("from_project"),
+            to_project=project_for or kw.get("to_project"), to_agent=res.get("to_agent"),
+            named=named, body=kw["body"], reply_to=kw.get("reply_to"), conversation=conversation,
+            title=title,
+            event=event or (not from_agent.startswith("agent:") and from_agent != OPERATOR_ADDR))
+    except Exception:
+        # the message itself is written and will be delivered: a plain one is not reported as
+        # failed because it could not be filed. One that names several people or a conversation
+        # depends on the filing, so there the sender must hear of it.
+        if named or conversation is not None or title:
+            raise
+        _log.exception("message %s was sent but not put in a conversation", res["id"])
+        return res
+    return {**res, "conversation": cid, **({"people_named": named} if len(named) > 1 else {})}
 
 
 async def unread_count(

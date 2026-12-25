@@ -108,7 +108,7 @@ _RESET_TABLES = (
     "harness_messages",
     "harness_telemetry", "harness_telemetry_files", "harness_turns", "helper_cache",
     "launch_tickets", "links", "llm_usage", "mcp_tool_stats", "merge_candidates",
-    "message_recipients",
+    "message_recipients", "message_addressees", "conversation_people", "conversations",
     "graph_layout", "object_aliases", "object_events", "outbox", "pit_watch_alarms",
     "resource_leases",
     "search_log", "search_vectors",

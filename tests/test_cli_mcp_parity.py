@@ -621,6 +621,9 @@ CLI_TO_MCP_NAME: dict[str, str] = {
 
 # (mcp_tool, param) -> reason: an MCP-only param with no CLI counterpart.
 MCP_ONLY_PARAMS = {
+    **{("send", n): "conversations are written from the tools and the console first; the "
+       "terminal command keeps today's one-recipient send, whose message is placed by the "
+       "plain rules" for n in ("conversation", "people", "event")},
     ("seat:mint", "house"): ", implements, \"ONE TAXONOMY\": "
         "mint-seat's own --house flag retired outright, no alias, a seat's project "
         "is never a second, independently-given value; the new worker's project "

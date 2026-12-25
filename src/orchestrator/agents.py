@@ -3644,7 +3644,7 @@ async def _notify_seam_manager(
     body = (f"{handle} just {mint_because.replace('-', ' ')}, new generation {heir}. "
            f"{check['detail']}")
     await send_message(actions.pool, from_agent=heir, from_project=project,
-                       to_agent=manager_seat, body=body, grade="fyi")
+                       to_agent=manager_seat, body=body, grade="fyi", event=True)
 
 
 _SEAM_DEBOUNCE_SECS = 900
