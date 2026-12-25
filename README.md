@@ -1,221 +1,134 @@
 # Osiris
 
-[![MCP Server](https://img.shields.io/badge/MCP-Streamable--HTTP%20%3A8790-blue.svg?style=flat-square&logo=anthropic)](https://modelcontextprotocol.io/)
-[![Claude Code](https://img.shields.io/badge/Claude_Code-Native_Hooks-black.svg?style=flat-square)](https://docs.anthropic.com/claude/docs/claude-code)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%2B_pg__trgm-336791.svg?style=flat-square&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![Redis](https://img.shields.io/badge/Redis-7%2B_EventBus-DC382D.svg?style=flat-square&logo=redis&logoColor=white)](https://redis.io/)
-[![Python](https://img.shields.io/badge/Python-3.12%2B_uv-3776AB.svg?style=flat-square&logo=python&logoColor=white)](https://python.org)
-[![License](https://img.shields.io/badge/License-AGPL--3.0-orange.svg?style=flat-square)](LICENSE)
+Osiris keeps what you and your coding agents decided, promised and handed over, with the
+reason and who wrote it, in one small server on your own computer. It is there when the next
+session starts, and the next agent (the same program or another one) can read it. Claude Code,
+Crush, Codex and OpenCode can all read and write it.
 
-Osiris keeps a record of decisions, promises, handoffs and evidence that outlives the
-session that made them. Every entry says who wrote it, why, and how sure they were, and the
-next agent, human or program, picks up exactly where the last one stopped. Any agent program
-that speaks the Model Context Protocol can read and write it, so Claude Code can leave work
-for Crush and Crush for Claude Code through one small server on your own machine.
+## Before you start
 
-## Try it
+You need a Linux computer with two things installed:
 
-On Linux with Docker and [`uv`](https://docs.astral.sh/uv/):
+- **[uv](https://docs.astral.sh/uv/getting-started/installation/)**, which installs Python
+  programs and their packages.
+- **[Docker](https://docs.docker.com/engine/install/)**, running. Osiris keeps its records in
+  a database that runs in a container, so Docker has to be on.
+
+## What it costs
+
+Measured on one Linux machine, so read every number as "about":
+
+| What | How much |
+|---|---|
+| Disk | 1.3 GB: 0.7 GB of packages, 0.6 GB for the database's Docker image |
+| Download, once | about 210 MB of packages (an estimate), 170 MB for the database image |
+| Memory, running | 0.3 GB in all |
+| Programs running | the memory server and the console (two small Python programs) |
+| Containers running | the database |
+| Time to install | about a minute after the downloads |
+
+It all runs on your computer and nothing is sent anywhere by Osiris. What your agent reads
+from it goes to the agent's model like everything else the agent reads.
+
+## Install, in one command
 
 ```bash
 git clone https://github.com/asuramaya/osiris.git
 cd osiris
-uv sync                        # downloads the packages, about 630 MB
-uv run osiris setup --check    # looks only: what is installed, what would be written and downloaded
-uv run osiris setup            # asks for a typed yes, then starts the database and the server
+uv sync                  # the packages
+uv run osiris setup      # shows what it will do, then asks before it does anything
 ```
 
-`setup` checks first and changes nothing until you type yes. It leaves anything it did not
-make alone, picks up where it stopped if you run it again, and `uv run osiris setup --stop`
-stops what it started. On a Mac, or without Docker, it stops with one line and the
-[manual steps](docs/INSTALL.md) apply.
+`setup` looks first: it prints the plan, every file it would write and every download with
+its size, and acts only when you type `yes`. If it finds Claude Code, Crush, Codex or OpenCode
+on your computer it names them, shows the one file it would add an entry to for each, and
+asks once whether to connect them. It starts everything on its own ports, makes its own
+passwords (in files only you can read, never printed), and to prove it works it writes one
+first decision, "Setup: Osiris is installed and can remember" (in a project called
+`first-project`; your own projects are separate). It never touches an Osiris, a database or a tool entry it
+did not make, and running it again repairs.
+
+It needs ports 8790 (the memory server), 8011 (the console) and 15432 (the database) free; if
+one is taken it stops and says so, and `--mcp-port`, `--console-port` and `--db-port` choose
+others. (A background worker and Redis, port 16379, are left out of a small install; add them
+with `--with-worker`.)
+
+Without a keyboard or with `--yes` it connects nothing and prints the exact command that
+would (`uv run osiris setup --yes --claude`, or `--crush`, `--codex`, `--opencode`). To only
+look: `uv run osiris setup --check`.
+
+## First use, in one minute
+
+Start your agent in any project folder and say:
+
+> Carry on with this project. The shared memory server knows where things stand.
+
+The agent reads what earlier sessions left, and when it settles a question or makes a promise
+it writes that down with the reason. Ask it to "record that decision" or "leave a handoff"
+when you want that explicit. In a new session, with the same program or another one, say the
+same sentence: it finds the decisions, the open promises and the handoff.
+
+You can look yourself, without any agent:
+
+```bash
+uv run osiris decide "We name export files by the UTC day" --rationale "two teams overwrote each other" --repo demo
+uv run osiris search "UTC day"
+```
+
+The console, an optional viewer, is at http://127.0.0.1:8011/ui/.
 
 ## What it looks like
 
-Three sessions in one project folder, each a real program started fresh: Claude Code, then
-Crush, then Claude Code again. Only the model is scripted (it runs on the same computer and
-needs no key); the programs, their connections to the server and their permission checks are
-real.
+`uv run python scripts/demo_handoff.py` plays three sessions in a throwaway folder and database:
+Claude Code decides how export files are named and promises the export command; Crush starts
+with nothing in its head, reads that, writes the file, closes the promise and leaves a handoff;
+a new Claude Code session reads Crush's handoff and closes the last promise. The programs and
+their connections are real; only the model is scripted, so it needs no key and your own memory
+is never touched. It needs Claude Code, Crush and Docker installed. Add `--with codex` or
+`--with opencode` to play Codex or OpenCode in Crush's place: each of the four has been run
+that way here, with a scripted model, reading the handoff another program left, writing one decision and closing one
+promise, checked in the database and not in the program's own words.
 
-1. **Claude Code** decides that export files are named by the UTC day, with the reason (two
-   offices overwrote each other's file), promises to write the export command, and leaves a
-   handoff.
-2. **Crush** starts with nothing in its head, reads the handoff, the promise and the
-   decision with its reason, writes `export-20260105.csv`, closes the promise, records its own
-   decision, makes a new promise and leaves a handoff.
-3. **Claude Code**, new session, reads Crush's handoff and closes the last promise.
+## Back up
 
-```
-decision           claude-code: Export files are named by the UTC day, as export-YYYYMMDD.csv
-promise  resolved  claude-code: Write the export command
-handoff            claude-code: the file naming is decided, the export command is not written yet
-decision           crush: The export command writes export-20260105.csv and refuses to overwrite an existing file
-promise  resolved  crush: Document the export command in the readme
-handoff            crush: the export command writes export-20260105.csv, only the readme is left
+```bash
+uv run osiris setup --backup          # a copy of your records, and how to put it back
+uv run osiris setup --backup-status   # is there a copy, and how old
 ```
 
-Run it yourself: `python scripts/demo_handoff.py` (throwaway database and home folder, your
-real memory is never touched).
+The copy does not hold the encryption key (`~/.config/osiris/soul.key`): keep that somewhere
+else too, or the stored session text in a restored copy cannot be read.
+
+## After a restart, and leaving
+
+After a restart of the computer nothing runs until you run `uv run osiris setup --yes`
+(about twenty seconds). To make that happen by itself, `uv run osiris setup --autostart`
+(`--no-autostart` undoes it).
+
+To leave: `uv run osiris setup --uninstall` (add `--check` to see the list first) stops
+everything, puts your tools' settings back exactly as they were, removes the containers and
+**keeps your records**, saying where they are. Deleting them too takes
+`--delete-data <project name>`, typed.
+
+## What we measured
+
+In a small test (one small model, twelve runs each) the second session respected what the
+person had said in an earlier one in 10 of 12 runs with Osiris, 8 of 12 with Claude Code's own
+memory and none without either. That is no proof that it beats the built-in memory, and
+sessions read about twice as much text with it.
 
 ## What it does not do
 
-- It does not run on a Mac or Windows yet, or without Docker, through `setup`.
-- It does not start by itself after you restart the computer: run `osiris setup --yes` again.
-- It does not sync between machines.
-- It does not include a model or an agent. It remembers for the ones you bring.
-- Claude Code and Crush are the two programs shown working. Others that speak the protocol
-  should connect the same way; they are not tried here.
+- It does not run through `setup` on a Mac or Windows, or without Docker (by hand:
+  [`docs/INSTALL.md`](docs/INSTALL.md)).
+- We have not shown that it beats the memory your own program may already have.
+- It does not sync between computers, and it includes no model or agent: it remembers for the
+  ones you bring.
 
-## Why this exists
+## More
 
-An agent's own context window is not memory: it resets on every compaction, every new
-session, every harness restart. Osiris gives an agent a place to write facts and
-decisions down, with who said it and how confident they were, and a cheap way to read
-back only what the moment needs instead of a full history dump. It is one Postgres
-database plus a thin write layer, not a new agent framework: any MCP client, or a
-human at a terminal, reads and writes the same graph.
-
-## Core ideas
-
-**The Actions Waist.** Every write into Osiris goes through one layer
-(`src/actions/core.py`). Direct database writes are not allowed. Every change appends
-an event, never overwrites or deletes:
-
-```python
-async with actions.atomic():
-    oid = await actions.create_or_find_object("SoftwareProject", "repo:osiris", actor="agent:example")
-    await actions.assert_property(oid, "status", "active", source_id="agent:example", observed_at=now, confidence=1.0)
-    await actions.create_link(from_id=decision_id, to_id=oid, type_="in_repo", source_id="agent:example", observed_at=now, confidence=1.0)
-```
-
-**Graded evidence.** A fact's confidence is never a number pulled from thin air; it
-comes from how the fact was obtained (`src/parsers/evidence.py`), strongest first:
-
-- **Corroborated**: two or more independent sources agree (computed, never assigned directly)
-- **Self-declared**: a first-party statement, such as an agent recording its own decision
-- **Authoritative API**: a verified response from a canonical external source
-- **Direct observation**: read from a real runtime transcript or execution trace
-- **Derived**: inferred by an automated backfill pass
-- **Co-occurrence**: a weak, statistical proximity signal, the lowest tier
-
-**Compositions.** A composition is a saved, forkable query over the graph, built from
-a small set of operators (select, traverse, collect, aggregate, and others) instead of
-raw SQL. See `docs/COMPOSER.md` for the full vocabulary and the design it's grounded
-in.
-
-## Install by hand
-
-Prerequisites: Python 3.12+ (managed with [`uv`](https://docs.astral.sh/uv/)),
-PostgreSQL 16+ with `pg_trgm`, and Redis 7+.
-
-```bash
-git clone https://github.com/asuramaya/osiris.git
-cd osiris
-uv sync
-
-# Start PostgreSQL and Redis (stock images, ports 15432 and 16379), point at them
-docker compose -f deploy/compose.install.yml up -d
-export DATABASE_URL="postgresql://osiris:osiris@127.0.0.1:15432/osiris"
-export REDIS_URL="redis://127.0.0.1:16379/0"
-uv run alembic upgrade head
-uv run python -m src.init   # seed catalog types and design canon
-
-# Create the encryption key once (the memory server will not start without it)
-uv run osiris soul-key init --backend file
-
-# Start the three services
-OSIRIS_MCP_TRANSPORT=streamable-http uv run python -m src.mcp_server   # MCP, :8790
-uv run arq src.workers.arq_worker.WorkerSettings                       # background worker
-uv run uvicorn --factory src.api.app:create_app --port 8011            # console (optional)
-```
-
-For systemd units, Docker Compose, and every option in full, see
-[`docs/INSTALL.md`](docs/INSTALL.md).
-
-## First run
-
-**The encryption key sets itself up.** Stored session transcripts are encrypted at rest.
-`osiris deploy` creates the key and the backup password when they are missing, before it
-restarts the services, and a background job encrypts any older plain-text rows. The one
-step that needs you is enrolling a security key as your recovery path (a touch):
-
-```bash
-osiris soul-key enroll-recovery     # enroll a FIDO2 security key as your recovery path
-osiris soul-key verify-recovery     # optional: prove it works, changes nothing
-```
-
-**Set up off-box backups.** A separate credential protects the backup repository:
-
-```bash
-osiris restic-key init
-osiris backup-settings write --offload-add nas --offload-kind restic \
-  --offload-target "sftp:nas.local:/backups/osiris" --offload-schedule "*:0/15" \
-  --because "first-run offload target"
-osiris offload-runner tick          # run one offload by hand to confirm it reaches the target
-osiris soul-key restore-drill       # prove the backup actually restores, not just that it accepted one
-```
-
-The console's Settings pane (open it from the header's gear icon, or the command
-palette) is the ongoing dashboard for both. Full detail: [`docs/KEYS.md`](docs/KEYS.md)
-and [`docs/BACKUP.md`](docs/BACKUP.md).
-
-**Start your first project.** The two commands worth remembering:
-
-```bash
-osiris new <name>      # a self-managed seat: its own workspace, its own project
-osiris launch <name>   # give it a live process
-```
-
-`osiris new` answers to nobody and needs no existing repository. To bring an existing
-project's own markdown notes into the graph instead, use `osiris bootstrap
-<path>`. Run `osiris --help` for the full command list, grouped by what you're trying
-to do.
-
-## The console and the CLI
-
-The console is a browser UI at `http://127.0.0.1:8011/ui/`: browse the graph, read and
-send mail, run saved compositions, and manage settings, keys, and backups from one
-place.
-
-The CLI (`osiris`) and the MCP tool surface are the two supported ways to operate
-Osiris: the CLI for a human at a terminal, MCP tools for an agent. Every read command
-takes `--json` for scripting. See [`docs/CLI.md`](docs/CLI.md) for the full reference.
-
-## Documentation
-
-- [`docs/INSTALL.md`](docs/INSTALL.md): full install and systemd setup
-- [`docs/CLI.md`](docs/CLI.md): the `osiris` command reference
-- [`docs/KEYS.md`](docs/KEYS.md): the encryption key and backup credential
-- [`docs/BACKUP.md`](docs/BACKUP.md): backup schedules and off-box offload targets
-- [`docs/DEPLOY.md`](docs/DEPLOY.md): production deploy and daemon management
-- [`docs/CROSS_HARNESS.md`](docs/CROSS_HARNESS.md): connecting other agent harnesses
-- [`docs/COMPOSER.md`](docs/COMPOSER.md): the composition query language
-- [`docs/RITUAL.md`](docs/RITUAL.md): the agent read/write conventions
-- [`ARCHITECTURE.md`](ARCHITECTURE.md): system design
-- [`docs/REFERENCE.md`](docs/REFERENCE.md): the data model, generated from the code
-- [`ROADMAP.md`](ROADMAP.md): what's built and what's next
-
-## Constitution
-
-A short list of invariants this system holds to:
-
-1. **Never auto-merge a Person.** Identity merges are always reviewed by a human.
-2. **Every write goes through the Actions Waist.** No direct database writes.
-3. **Append-only.** Facts and links are never deleted; corrections are new events.
-4. **Evidence is graded, never assumed.** See Core ideas above.
-5. **The membrane.** An automated process may close a loop, but never silently and never irreversibly.
-6. **Keyless public collection.** Public entity data is gathered without leaking private credentials.
-7. **Build publicly.** Clean milestones, real tests, and a secret/PII scan before anything ships.
-
-## License
-
-Osiris is free software licensed under the
-**[GNU Affero General Public License v3.0](LICENSE)**. AGPL-3.0 is a network-copyleft
-license: if you run a modified Osiris as a service other people use over a network,
-you must offer them the corresponding source.
-
-For guidelines on responsible use and keyless public entity collection, see
-[`RESPONSIBLE_USE.md`](RESPONSIBLE_USE.md).
-
-Third-party assets vendored under `src/ui/static/vendor/` and `src/api/inbox/static/`
-keep their own upstream licenses (MIT, per the headers preserved in each file).
+[`docs/INSTALL.md`](docs/INSTALL.md) (by hand) ·
+[`docs/CLI.md`](docs/CLI.md) (every command) · [`docs/BACKUP.md`](docs/BACKUP.md) ·
+[Running it for a whole team of agents](docs/TEAM.md) ·
+[the ideas behind it](docs/OVERVIEW.md) · [`ARCHITECTURE.md`](ARCHITECTURE.md) ·
+[`LICENSE`](LICENSE) (AGPL-3.0)

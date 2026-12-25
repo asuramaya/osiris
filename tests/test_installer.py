@@ -1159,3 +1159,84 @@ def test_the_check_says_search_is_words_only_without_a_worker_and_the_texts_name
     out2: list[str] = []
     assert installer.stop(fake.env, out2.append) == 0
     assert "The database keeps running and keeps your data" in "\n".join(out2)
+
+# --- setup asks once which installed programs to connect, and ends with what to say ------
+
+def _fake_with(tmp_path: Path, tools: set[str]) -> Fake:
+    fake = Fake(tmp_path)
+    fake.env.which = lambda n: f"/bin/{n}" if n in ({"uv", "docker"} | tools) else None
+    return fake
+
+
+def test_a_person_at_the_keyboard_is_asked_once_and_the_default_connects(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    fake = _fake_with(tmp_path, {"crush", "opencode"})
+    prompts: list[str] = []
+    answers = iter(["", "yes", ""])      # connect (default yes), the typed yes, no autostart
+
+    def ask(prompt: str) -> str:
+        prompts.append(prompt)
+        return next(answers)
+
+    assert fake.run(yes=False, ask=ask, interactive=True) == 0
+    text = "\n".join(fake.out)
+    assert "Found on this computer: crush, opencode" in text
+    assert "crush.json (one entry" in text and "opencode.json (one entry" in text
+    assert sum("Connect them?" in p for p in prompts) == 1
+    assert installer.read_record(fake.env)["registered"] == ["crush", "opencode"]
+    assert (fake.env.home / ".config" / "crush" / "crush.json").exists()
+
+
+def test_answering_no_connects_nothing(tmp_path: Path) -> None:
+    fake = _fake_with(tmp_path, {"crush"})
+    answers = iter(["n", "yes", ""])
+    assert fake.run(yes=False, ask=lambda _: next(answers), interactive=True) == 0
+    assert installer.read_record(fake.env)["registered"] == []
+    assert not (fake.env.home / ".config" / "crush" / "crush.json").exists()
+
+
+def test_with_yes_or_no_keyboard_nothing_is_connected_and_the_command_is_printed(
+        tmp_path: Path) -> None:
+    fake = _fake_with(tmp_path, {"claude", "crush"})
+    assert fake.run() == 0                                  # --yes: no keyboard
+    text = "\n".join(fake.out)
+    assert "uv run osiris setup --yes --claude --crush" in text
+    assert installer.read_record(fake.env)["registered"] == []
+    assert fake.out[-1] == ("Once a program is connected (see above), start it in a project "
+                            f"folder and say: {installer.FIRST_SENTENCE}")
+
+
+def test_no_question_when_no_program_is_installed_and_the_last_line_is_the_sentence(
+        tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run(yes=False, ask=lambda _: "yes", interactive=True) == 0
+    assert not any("Connect them" in o for o in fake.out)
+    assert fake.out[-1].endswith(installer.FIRST_SENTENCE)
+
+
+def test_a_repair_asks_only_about_programs_not_connected_yet(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    fake = _fake_with(tmp_path, {"crush", "opencode"})
+    answers = iter(["", "yes", ""])
+    assert fake.run(yes=False, ask=lambda _: next(answers), interactive=True) == 0
+    assert installer.read_record(fake.env)["registered"] == ["crush", "opencode"]
+    # a repair: both already connected, so no question and no 'not connected' line
+    prompts: list[str] = []
+    again = iter(["yes", ""])
+
+    def ask(prompt: str) -> str:
+        prompts.append(prompt)
+        return next(again)
+
+    assert fake.run(yes=False, ask=ask, interactive=True) == 0
+    assert not any("Connect them" in p for p in prompts)
+    assert "Not connected yet" not in "\n".join(fake.out)
+    assert fake.out[-1].startswith("Now start your agent")
+    # a third program appears later: only it is offered
+    have = {"uv", "docker", "crush", "opencode", "codex"}
+    fake.env.which = lambda n: f"/bin/{n}" if n in have else None
+    more = iter(["n", "yes", ""])
+    assert fake.run(yes=False, ask=lambda _: next(more), interactive=True) == 0
+    assert "Found on this computer: codex." in "\n".join(fake.out)

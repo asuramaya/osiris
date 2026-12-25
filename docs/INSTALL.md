@@ -9,7 +9,7 @@ This guide takes you from an empty environment to a running Osiris instance with
 ## Fastest: one command
 
 On Linux, with Docker running and `uv` installed, from the clone (on a Mac, or without
-Docker, `osiris setup` stops with one line and changes nothing: follow the sections below):
+Docker, `uv run osiris setup` stops with one line and changes nothing: follow the sections below):
 
 ```bash
 uv run osiris setup --check   # looks only, changes nothing, prints the plan and downloads
@@ -102,7 +102,7 @@ uv run python -m src.init
 ## 5. Starting the Core Services
 
 The memory server refuses to start without its encryption key (it protects stored session
-transcripts). With systemd, `osiris deploy` (step 7) creates it. Running by hand, create it
+transcripts). With systemd, `uv run osiris deploy` (see TEAM.md) creates it. Running by hand, create it
 once first, as the user that runs the services:
 
 ```bash
@@ -131,34 +131,9 @@ uv run uvicorn --factory src.api.app:create_app --host 127.0.0.1 --port 8011
 
 ## 6. Connecting Agent Harnesses
 
-### A. DeepSeek Harness (DSH)
+### A. Other harnesses and the team setup
 
-#### 1. Add MCP Server Bridge
-In your DSH profile configuration (e.g. `~/.dsh/profiles/web/cordis.patch.yml`):
-
-```yaml
-plugins:
-  "@deepseek-ai/dsh-mcp-client":
-    servers:
-      osiris:
-        type: streamable-http
-        url: http://127.0.0.1:8790/mcp
-```
-
-#### 2. (Optional) Install the Native DSH Cordis Plugin
-To enable in-process auto-mounting and automatic context-seam settlement, install the
-plugin into your own DSH checkout (the plugin source lives in this repo, under
-`dsh-plugin/osiris-bridge/`, and is copied into the harness, never authored there):
-
-```bash
-dsh-plugin/install.sh [/path/to/deepseek-harness] [/path/to/dsh/profile]
-```
-
-Both arguments are optional; each defaults to the paths named in the script itself.
-Safe, and required, to re-run after every upstream harness pull. See
-`dsh-plugin/README.md` for what the script does and why.
-
----
+The DeepSeek harness plugin, the systemd service files and the recovery key and off-box backup targets moved to [`TEAM.md`](TEAM.md) ("Running it for a whole team of agents").
 
 ### B. Claude Code
 
@@ -169,7 +144,7 @@ claude mcp add --scope user --transport http osiris http://127.0.0.1:8790/mcp \
   --header 'X-Osiris-Job: ${CLAUDE_JOB_DIR}'
 ```
 
-`osiris deploy` then approves the server once for every directory (it adds `osiris` to
+`uv run osiris deploy` then approves the server once for every directory (it adds `osiris` to
 `enabledMcpjsonServers` in `~/.claude/settings.json`, keeping every other setting), so Claude
 Code stops asking you to approve it again for each new git worktree or repo. Re-running is a
 no-op, and a settings file it cannot safely merge is left untouched and reported.
@@ -210,64 +185,7 @@ In Cursor/Windsurf MCP configuration:
 
 ---
 
-## 7. Systemd Service Management (Production / Local Daemon)
-
-To keep Osiris running persistently in the background across reboots:
-
-```bash
-mkdir -p ~/.config/systemd/user
-cp deploy/user/*.service ~/.config/systemd/user/
-
-# Reload and enable units
-systemctl --user daemon-reload
-systemctl --user enable --now osiris-mcp osiris-worker osiris-pulse osiris-console osiris-manager
-
-# Allow user units to persist after logout
-loginctl enable-linger "$USER"
-```
-
-Check status:
-```bash
-systemctl --user status osiris-mcp osiris-worker osiris-manager
-```
-
----
-
-## 8. Recovery method and backup targets (first run only)
-
-The encryption key and the backup password need no command: `osiris deploy` (step 7) creates
-both when they are missing, before it restarts the services, and a background job in the
-worker encrypts any older plain-text rows and shows its progress in `osiris soul-key
-status`. Only the steps that need you are left. Run each in your own terminal, as the same
-user the services run as (your own login user, for the deployment shape used above):
-
-```bash
-# 1. Enroll a FIDO2 Security Key as your recovery path (plug it in first). The same
-#    enrollment also protects the backup password
-osiris soul-key enroll-recovery
-
-# 2. Optional: prove the recovery works. Same PIN and touch, changes nothing
-osiris soul-key verify-recovery
-
-# 3. Add your offload targets: a local drive, a network drive, or both (see BACKUP.md)
-osiris backup-settings write \
-  --offload-add nas --offload-kind restic --offload-target "sftp:nas.local:/backups/osiris" \
-  --offload-schedule "*:0/15" --because "first-run offload target"
-
-# 4. Run one offload attempt by hand to confirm it actually reaches the target
-osiris offload-runner tick
-
-# 5. Prove the offload target genuinely restores, not just that it accepted a backup
-osiris soul-key restore-drill
-```
-
-`osiris backup-status` and the console's Settings pane, opened from the command palette or
-the header's gear icon, are your ongoing dashboard after this. See
-[`BACKUP.md`](BACKUP.md) and [`REFERENCE.md`](REFERENCE.md#the-consoles-settings-pane).
-
----
-
-## 9. Uninstall (your data stays)
+## 7. Uninstall (your data stays)
 
 Osiris puts files in these places only: the clone, the two containers (or your own
 database and Redis), `~/.config/osiris/` (the encryption key), two small folders
@@ -275,7 +193,7 @@ database and Redis), `~/.config/osiris/` (the encryption key), two small folders
 and, if you used systemd, the unit files. Take the program away and keep what you wrote:
 
 ```bash
-# 1. Stop what you started. If `osiris setup` started them:  uv run osiris setup --stop
+# 1. Stop what you started. If `uv run osiris setup` started them:  uv run osiris setup --stop
 #    (it stops each one only if it is still the process setup started). With systemd:
 systemctl --user disable --now osiris-mcp.socket osiris-mcp osiris-worker osiris-pulse osiris-console osiris-manager
 rm ~/.config/systemd/user/osiris-*.service ~/.config/systemd/user/osiris-*.socket

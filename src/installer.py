@@ -288,6 +288,19 @@ def read_record(env: Env) -> dict[str, object]:
 
 
 PROFILES = ("core", "full")
+AGENT_PROGRAMS = ("claude", "crush", "codex", "opencode")
+FIRST_SENTENCE = "Carry on with this project. The shared memory server knows where things stand."
+
+
+def _connect_file(env: Env, tool: str) -> str:
+    """The file connecting `tool` adds its entry to, in words, so nothing is written unseen."""
+    if tool == "claude":
+        return "Claude Code's user settings, through `claude mcp add` (one entry)"
+    if tool == "crush":
+        return f"{env.home}/.config/crush/crush.json (one entry, the rest of the file kept)"
+    if tool == "codex":
+        return f"{_codex_path(env)} (one table appended, the rest of the file kept)"
+    return f"{_opencode_path(env)} (one entry, the rest of the file kept)"
 
 
 def inspect(env: Env, *, mcp_port: int, console_port: int,
@@ -734,7 +747,7 @@ def _stop_all(env: Env, rec: dict[str, object], say: Callable[[str], None]) -> i
 
 
 def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: bool,
-          register: Sequence[str], profile: str = "core",
+          register: Sequence[str], profile: str = "core", suggest: Sequence[str] = (),
           say: Callable[[str], None] = print) -> int:
     """Do the plan. The record is written BEFORE the first thing is made and updated as each
     thing is made, so a run that stops half way is repaired by the next run, never mistaken
@@ -893,7 +906,7 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
         _write_install_env(env, mcp_port)
     if not rec.get("decision"):
         if not step("recording a first decision", uv + [
-                "osiris", "decide", "Osiris is installed and can remember",
+                "osiris", "decide", "Setup: Osiris is installed and can remember",
                 "--rationale", "the first decision, written by osiris setup",
                 "--repo", "first-project", "--actor", "agent:setup"]):
             return 1
@@ -929,6 +942,11 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
         f"put one back; keep {env.key} somewhere else too, the copy does not hold it).")
     say("After you pull new code, run `uv run osiris setup --yes` again: it copies the "
         "database first, migrates, and restarts the servers on the new code.")
+    if suggest:
+        flags = " ".join(f"--{t}" for t in suggest)
+        say("")
+        say(f"Not connected yet: {', '.join(suggest)} (found on this computer). To connect "
+            f"them, with a list of what it changes first: uv run osiris setup --yes {flags}")
     return 0
 
 
@@ -1176,6 +1194,22 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
                 "changing the profile of an existing install is not built yet.")
         profile = kept
     profile = profile or "core"
+    keyboard = (sys.stdin.isatty() and not yes) if interactive is None else interactive
+    already = rec.get("registered")
+    connected = [str(t) for t in already] if isinstance(already, list) else []
+    found = [t for t in AGENT_PROGRAMS if env.which(t) and t not in connected]
+    suggest: list[str] = []
+    if not register and found and not check:
+        if keyboard:
+            say("Found on this computer: " + ", ".join(found) + ". Connecting a program adds "
+                "one entry for the memory server to its own settings:")
+            for tool in found:
+                say(f"  {tool}: {_connect_file(env, tool)}")
+            if ask("Connect them? [Y/n] (nothing else is written) ").strip().lower() in (
+                    "", "y", "yes"):
+                register = list(found)
+        else:
+            suggest = list(found)       # --yes or no keyboard: connect nothing, say how
     rep = inspect(env, mcp_port=mcp_port, console_port=console_port, offline=offline,
                   profile=profile, register=register)
     say(render(rep))
@@ -1194,7 +1228,7 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
             say("Nothing was changed.")
             return 1
     code = apply(env, rep, mcp_port=mcp_port, console_port=console_port, offline=offline,
-                 register=register, profile=profile, say=say)
+                 register=register, profile=profile, suggest=suggest, say=say)
     asked = (sys.stdin.isatty() and not yes) if interactive is None else interactive
     if code == 0 and asked and not read_record(env).get("autostart"):
         say("")
@@ -1203,7 +1237,15 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
                    "y", "yes"):
             from src import installer_boot
 
-            return installer_boot.enable_autostart(env, say, offline=offline, yes=False, ask=ask)
+            code = installer_boot.enable_autostart(env, say, offline=offline, yes=False, ask=ask)
+    if code == 0:       # the last thing setup prints: what to say to the agent
+        say("")
+        have = read_record(env).get("registered")
+        if isinstance(have, list) and have:
+            say(f"Now start your agent in a project folder and say: {FIRST_SENTENCE}")
+        else:
+            say("Once a program is connected (see above), start it in a project folder and "
+                f"say: {FIRST_SENTENCE}")
     return code
 
 
