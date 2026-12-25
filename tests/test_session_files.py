@@ -432,6 +432,43 @@ def test_the_best_name_comes_first() -> None:
     assert sf.rank(names, "  ") == []
 
 
+def test_the_part_not_committed_the_commits_and_what_each_did(w: World) -> None:
+    w.repo({"a.txt": "one\n", "b.txt": "b\n"})
+    w.put({"a.txt": "two\n", ".env": "KEY=1\n"})
+    w.git("add", "-A")
+    w.git("commit", "-q", "-m", "second <b>\n\nlong words")
+    w.put({"b.txt": "b\nc\n", "new.txt": "n\n"})
+    got = w.changes()
+    assert {r["path"] for r in got["changed"]} == {"a.txt", "b.txt", "new.txt"}
+    assert {r["path"]: r["state"] for r in got["open"]} == {"b.txt": "changed", "new.txt": "new"}
+    log = sf.commits(w.state, w.log, home=w.home)
+    assert [(c["title"], c["who"]) for c in log["commits"]] == [("second <b>", "Ada"),
+                                                              ("start", "Ada")]
+    assert log["more"] is False and "example.com" not in json.dumps(log)
+    second, first = (c["id"] for c in log["commits"])
+    files = sf.commit_files(w.state, w.log, second, home=w.home)
+    assert files is not None and [r["path"] for r in files["changed"]] == ["a.txt"]
+    assert files["hidden"] == 1 and ".env" not in json.dumps(files)
+
+    def lines(path: str, commit: str) -> list[str] | None:
+        did = sf.diff(w.state, w.log, path, commit, home=w.home)
+        return None if did is None else [
+            ln for h in did["diffs"][0]["hunks"] for ln in h["lines"]]
+
+    assert lines("a.txt", second) == ["-one", "+two"] and lines("a.txt", first) == ["+one"]
+    assert lines("b.txt", "now") == [" b", "+c"] and lines("a.txt", "now") is None
+    assert lines("a.txt", "") == ["-one", "+two"] and lines(".env", second) == []
+    # only a hash this work stands on: no name, no option, no range, no other branch
+    w.git("branch", "side", first)
+    w.git("switch", "-q", "-c", "elsewhere", "main")
+    w.git("commit", "-q", "--allow-empty", "-m", "apart")
+    apart = w.git("rev-parse", "HEAD")
+    w.git("switch", "-q", "gate")
+    for bad in ("side", "HEAD", "--output=x", f"{first}..{second}", "0" * 40, apart, "now"):
+        assert sf.commit_files(w.state, w.log, bad, home=w.home) is None, bad
+        assert bad == "now" or lines("a.txt", bad) is None, bad
+
+
 async def test_the_routes(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     from src.api.app import create_app
 
@@ -458,6 +495,13 @@ async def test_the_routes(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     one = await get(f"{JOB}/files/diff", path="only here.txt")
     assert one.json()["diffs"][0]["hunks"][0]["lines"] == ["+here"]
     assert (await get(f"{JOB}/files/diff", path="sub/deep.txt")).status_code == 404
+    assert (await get(f"{JOB}/files/diff", path="only here.txt", commit="now")).json()[
+        "state"] == "new"
+    top = (await get(f"{JOB}/files/commits")).json()["commits"]
+    assert [c["title"] for c in top] == ["start"]
+    did = await get(f"{JOB}/files/commits/{top[0]['id']}")
+    assert [r["path"] for r in did.json()["changed"]] == ["a.txt", "sub/deep.txt"]
+    assert (await get(f"{JOB}/files/commits/main")).status_code == 404
     opened = (await get(f"{JOB}/file", path="only here.txt", files="1")).json()
     assert opened["kind"] == "text" and opened["text"] == "here\n"
     listed = (await get(f"{JOB}/file", path=".", files="1")).json()
@@ -466,6 +510,6 @@ async def test_the_routes(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     far = str(w.outside / "far.txt")
     assert (await get(f"{JOB}/file", path=far)).json()["kind"] == "text"
     assert (await get(f"{JOB}/file", path=far, files="1")).json()["kind"] == "not_shown"
-    for path in ("files", "files/find", "files/diff"):
+    for path in ("files", "files/find", "files/diff", "files/commits", "files/commits/abcdef1"):
         assert (await get(f"{JOB}/{path}", host="10.0.0.9", path="a", q="a")).status_code == 403
         assert (await get(f"nobody/{path}", path="a", q="a")).status_code == 404

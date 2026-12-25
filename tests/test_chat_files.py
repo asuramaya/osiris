@@ -296,6 +296,11 @@ async def test_the_route_is_for_this_computer_only_and_says_the_same_things(
                                      base_url="http://127.0.0.1:8011") as c:
             return await c.get(path)
 
+    from src.orchestrator import pasted
+    sent = pasted.save(w.proj, [b"a,b\n"], ["Totals.csv"], ["document"])[0]
+    said = await get("/sessions/j1/file?path=" + str(sent))
+    assert said.json()["given_name"] == "Totals.csv" and said.json()["name"] == sent.name
+    assert "given_name" not in (await get("/sessions/j1/file?path=n.txt")).json()
     ok = await get("/sessions/j1/file?path=n.txt")
     assert ok.status_code == 200 and ok.json()["text"] == "hi there"
     assert ok.headers["x-content-type-options"] == "nosniff"

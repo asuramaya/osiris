@@ -9024,3 +9024,99 @@ async def test_a_bg_spawn_that_gives_no_answer_in_time_is_not_called_a_failure(
     _fake_bg_process(monkeypatch, returncode=0, output=b"", hang=True)
     monkeypatch.setattr(trigger, "_BG_WAIT_SECS", 0.05)
     assert await trigger._spawn_claude_bg("/x/code/loop", name="n") is None
+
+
+async def test_each_person_a_message_names_has_their_own_once_per_message_wake(
+    actions: Actions, tmp_path: Path
+) -> None:
+    """One message that names several people wakes each of them once: the second person's wake is
+    not the first one's spent brake, and each brake still holds for its own person."""
+    sense = await _stale_resumable_owner(actions, tmp_path)
+    msg_id = await _dm_to_owner(actions)
+
+    async def _jobs(ids: set) -> dict[str, Any]:
+        return {"short": "abcd1234", "sessionId": FULL_SID, "_sock": "/nowhere"}
+
+    async def _nudge(job: dict[str, Any], text: str) -> bool:
+        return True
+
+    async def _agents_json() -> list[dict[str, Any]]:
+        return [{"id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
+
+    async def _spawn(repo: str, prompt: str, **kw: Any) -> None:
+        raise AssertionError("nothing may spawn in this test")
+
+    st = _settings(enabled=True, sense=str(sense))
+
+    async def go(slot: int) -> str:
+        return (await dispatch_dm(
+            actions.pool, addressee="agent:abcd1234", msg_id=msg_id, sender="agent:sender",
+            slot=slot, settings=st, spawn=_spawn, windows=_no_windows, jobs=_jobs,
+            nudge=_nudge, agents_json=_agents_json))["mode"]
+
+    assert await go(0) == "nudged"
+    assert await go(1) == "nudged"                       # the second person is not braked
+    assert await go(0) == "skipped-once-per-message"     # each one's own brake holds
+    assert await go(1) == "skipped-once-per-message"
+
+
+async def _named_two(actions: Actions) -> int:
+    from src.orchestrator.mailbox import send_message
+    res = await send_message(actions.pool, from_agent="agent:aaa", from_project="x", grade="ask",
+                             people=["agent:bbb", "agent:ccc"], body="you two")
+    return int(res["id"])
+
+
+async def test_the_seat_limit_counts_a_wake_of_the_second_person_a_message_names(
+    actions: Actions,
+) -> None:
+    from src.orchestrator.trigger import _seat_wakes
+    mid = await _named_two(actions)
+    # the wake of the second person (slot 1) is filed under its own number and says who it was for
+    await actions.pool.execute(
+        "INSERT INTO agent_wakes (to_project, from_agent, message_id, mode, woken) "
+        "VALUES ('x', 'agent:aaa', $1, 'dm-reply', 'agent:ccc')", -(mid * 64 + 1))
+    assert await _seat_wakes(actions.pool, "agent:ccc", None, 3600) == 1
+    assert await _seat_wakes(actions.pool, "agent:bbb", None, 3600) == 0   # not the first person's
+
+
+async def test_the_pair_limit_counts_a_wake_of_the_second_person_a_message_names(
+    actions: Actions,
+) -> None:
+    from src.orchestrator.trigger import _recent_wakes_for_pair
+    mid = await _named_two(actions)
+    await actions.pool.execute(
+        "INSERT INTO agent_wakes (to_project, from_agent, message_id, mode, woken) "
+        "VALUES ('x', 'agent:aaa', $1, 'dm-reply', 'agent:ccc')", -(mid * 64 + 1))
+    n = await _recent_wakes_for_pair(actions.pool, base_a="agent:aaa", seat_a=None,
+                                     base_b="agent:ccc", seat_b=None, window_secs=3600)
+    assert n == 1
+    other = await _recent_wakes_for_pair(actions.pool, base_a="agent:aaa", seat_a=None,
+                                         base_b="agent:bbb", seat_b=None, window_secs=3600)
+    assert other == 0
+
+
+async def test_dispatching_the_second_person_records_who_was_woken(
+    actions: Actions, tmp_path: Path,
+) -> None:
+    sense = await _stale_resumable_owner(actions, tmp_path)
+    msg_id = await _dm_to_owner(actions)
+
+    async def _jobs(ids: set) -> dict[str, Any]:
+        return {"short": "abcd1234", "sessionId": FULL_SID, "_sock": "/nowhere"}
+
+    async def _nudge(job: dict[str, Any], text: str) -> bool:
+        return True
+
+    async def _agents_json() -> list[dict[str, Any]]:
+        return [{"id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
+
+    async def _spawn(repo: str, prompt: str, **kw: Any) -> None:
+        raise AssertionError("nothing may spawn in this test")
+
+    await dispatch_dm(actions.pool, addressee="agent:abcd1234", msg_id=msg_id,
+                      sender="agent:sender", slot=1,
+                      settings=_settings(enabled=True, sense=str(sense)), spawn=_spawn,
+                      windows=_no_windows, jobs=_jobs, nudge=_nudge, agents_json=_agents_json)
+    row = await actions.pool.fetchrow("SELECT message_id, woken FROM agent_wakes")
+    assert row["message_id"] == -(msg_id * 64 + 1) and row["woken"] == "agent:abcd1234"

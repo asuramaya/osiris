@@ -413,3 +413,127 @@ async def test_a_project_shows_its_own_conversation_not_those_of_others(actions:
     other = await send_message(p, from_agent="agent:aaa", from_project="one", to_project="two", body="theirs")
     got = [c["id"] for c in (await cr.list_conversations(p, Names(), level="project", project="one"))["items"]]
     assert mine["conversation"] in got and other["conversation"] not in got
+async def test_everyone_a_message_names_is_told_at_the_stop_hook_the_prompt_and_the_sweep(
+    actions: Actions,
+) -> None:
+    from src.orchestrator.mailbox import unread_counts, unread_split
+    p = actions.pool
+    await _seed(p, "told")
+    await p.execute(
+        "INSERT INTO agent_mounts (job_dir, cwd, agent_id, project, last_seen, session_key) "
+        "VALUES ('/x/c', '/x', 'agent:ccc', 'told', now(), 'sess-c')")
+    res = await send_message(p, from_agent="agent:aaa", from_project="told", to_project="told",
+                             people=["agent:bbb", "agent:ccc"], body="you two", grade="ask")
+    # the sweep that backs up the immediate wake finds the second, not only the first
+    from src.orchestrator.trigger import _dms_with_unread
+    first = [a for a, *_ in await _dms_with_unread(p, 900, set(), 0)]
+    assert first == ["agent:bbb"]
+    # the stop hook's count (the same predicate), the prompt's count and split, and the inbox
+    for who in ("agent:bbb", "agent:ccc"):
+        assert (await deliverable_bands(p, "told", reader_agent=who))["n"] == 1
+        counts = await unread_counts(p, "told", reader_agent=who)
+        assert counts == {"total": 1, "ask": 1}
+        assert (await unread_split(p, "told", reader_agent=who))["dm"] == 1
+        assert len(await read_inbox(p, "told", reader_agent=who)) == 1
+    later = await conv.multi_pending(p, 0)
+    assert [(a, m, s) for a, m, _, s in later] == [("agent:ccc", res["id"], 1)]
+    assert await conv.other_addressees(p, res["id"]) == [(1, "agent:ccc")]
+    # once read, the sweep stops finding them
+    await ack_messages(p, "agent:ccc", [res["id"]], reader_agent="agent:ccc")
+    assert await conv.multi_pending(p, 0) == []
+
+
+async def test_a_merged_agent_keeps_its_place_in_a_conversation(actions: Actions) -> None:
+    """After agent:old is folded into agent:new, what was asked of the old one is the new one's,
+    and the conversation lists under either name."""
+    p = actions.pool
+    a = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:old",
+                           body="can you?", grade="ask")
+    old = await actions.create_or_find_object("Agent", "agent:old", actor="test")
+    new = await actions.create_or_find_object("Agent", "agent:new", actor="test")
+    await p.execute("UPDATE objects SET merged_into=$2, status='merged' WHERE id=$1", old, new)
+    names = Names()
+    waits = (await cr.waiting_for(p, names, [a["conversation"]]))[a["conversation"]]
+    assert waits[0]["person"]
+    await send_message(p, from_agent="agent:new", from_project="x", to_agent="agent:aaa",
+                       body="yes", reply_to=a["id"])
+    assert await cr.waiting_for(p, names, [a["conversation"]]) == {}
+    mine = await cr.list_conversations(p, names, level="agent", agent="agent:new")
+    assert any(i["id"] == a["conversation"] for i in mine["items"])
+
+
+async def test_a_retired_seat_keeps_its_place_and_its_name(actions: Actions) -> None:
+    from src.orchestrator.seats import bind_holder, ensure_seat
+    p = actions.pool
+    made = await ensure_seat(actions, house="test", handle="keeper", source="test")
+    seat = made["seat_id"] if "seat_id" in made else made["canonical"]
+    await actions.create_or_find_object("Agent", "agent:holder", actor="test")
+    await bind_holder(actions, seat_id=seat, agent_id="agent:holder", source="test")
+    a = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:holder",
+                           body="please", grade="ask", title="About the keys")
+    before = await cr.list_conversations(p, Names(), level="agent", agent="agent:aaa")
+    assert "Keeper" in next(i for i in before["items"]
+                            if i["id"] == a["conversation"])["people"]
+    await p.execute("UPDATE objects SET status='retired' WHERE canonical=$1", seat)
+    after = await cr.list_conversations(p, Names(), level="agent", agent="agent:aaa")
+    got = next(i for i in after["items"] if i["id"] == a["conversation"])
+    assert got["people"] and got["waiting"]       # nobody is lost from it, it still waits
+
+
+async def test_the_second_person_named_settles_it_by_replying_too(actions: Actions) -> None:
+    p = actions.pool
+    res = await send_message(p, from_agent="agent:aaa", from_project="x",
+                             people=["agent:bbb", "agent:ccc"], body="you two", grade="ask")
+    assert (await deliverable_bands(p, "x", reader_agent="agent:ccc"))["n"] == 1
+    await send_message(p, from_agent="agent:ccc", from_project="x", to_agent="agent:aaa",
+                       body="done", reply_to=res["id"])
+    assert (await deliverable_bands(p, "x", reader_agent="agent:ccc"))["n"] == 0
+    assert (await deliverable_bands(p, "x", reader_agent="agent:bbb"))["n"] == 1
+
+
+async def _walk(p, names, **kw) -> list[int]:
+    got: list[int] = []
+    before = None
+    for _ in range(20):
+        page = await cr.list_conversations(p, names, limit=3, before=before, **kw)
+        got += [i["id"] for i in page["items"]]
+        before = page["older"]
+        if before is None:
+            return got
+    raise AssertionError("the pages did not end")
+
+
+async def test_a_filter_meets_a_conversation_by_its_real_last_message_on_every_page(
+    actions: Actions,
+) -> None:
+    """Eight conversations match; one matches only in its first message but was written in last.
+    It stands first on the first page, and walking every page gives each match exactly once, the
+    same as a plain full query, for a search, an agent and a project."""
+    p = actions.pool
+    names = Names()
+    made = []
+    for i in range(8):
+        a = await send_message(p, from_agent="agent:aaa", from_project="proj-a",
+                               to_agent=f"agent:p{i}", body=f"needle {i}" if i else "needle first",
+                               title=f"Talk {i}")
+        made.append(a["conversation"])
+        await send_message(p, from_agent="agent:aaa", from_project="proj-a", to_agent=f"agent:p{i}",
+                           body="more", conversation=a["conversation"])
+    # other conversations that do not match, written in between and after
+    for i in range(5):
+        await send_message(p, from_agent="agent:zzz", from_project="proj-z", to_agent=f"agent:y{i}",
+                           body="other", title=f"Other {i}")
+    # now the first conversation is written in again, last of all, without the word
+    await send_message(p, from_agent="agent:aaa", from_project="proj-a", to_agent="agent:p0",
+                       body="and again, no word", conversation=made[0])
+    expect = [made[0], *reversed(made[1:])]
+    got_q = await _walk(p, names, level="all", q="needle")
+    assert got_q == expect and got_q[0] == made[0]
+    got_agent = await _walk(p, names, level="agent", agent="agent:aaa")
+    assert got_agent == expect
+    got_project = await _walk(p, names, level="project", project="proj-a")
+    assert got_project == expect
+    # the same as the plain full query (one page as large as the rule allows)
+    full = await cr.list_conversations(p, names, level="all", q="needle", limit=100)
+    assert [i["id"] for i in full["items"]] == got_q
+    assert len(set(got_q)) == len(got_q) == 8

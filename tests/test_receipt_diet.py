@@ -240,9 +240,10 @@ async def test_orient_omits_blind_spots_list_by_default(actions: Actions) -> Non
     # a 31.4% cut from dropping the full blind_spots array down to a count). Headroom for
     # serial-id digit growth under a full-suite run, same convention as the inbox/send/
     # mount ratchets above. Raise only with a reason, never a reflex.
-    assert after_bytes <= 1000, (
+    # raised from 1000 to 1100: the one line telling an agent that conversations exist
+    assert after_bytes <= 1100, (
         f"orient() receipt (no want_blind_spots requested) grew to {after_bytes} bytes, "
-        f"over the ratchet of 1000 (before-diet equivalent was {before_bytes}). If the "
+        f"over the ratchet of 1100 (before-diet equivalent was {before_bytes}). If the "
         "growth is genuinely load-bearing, raise the ceiling as a deliberate act with a "
         "reason, not a reflex")
 

@@ -420,15 +420,18 @@ async def _recent_wakes_for_pair(
     generation's suffix, the same LIKE-prefix shape _seat_wakes already uses for to_agent) or a
     seat address, whichever the message wore."""
     n = await pool.fetchval(
-        "SELECT count(*) FROM agent_wakes aw JOIN fleet_messages fm ON fm.id=aw.message_id "
+        "SELECT count(*) FROM agent_wakes aw JOIN fleet_messages fm ON fm.id = "
+        "CASE WHEN aw.message_id < 0 THEN (-aw.message_id) / 64 ELSE aw.message_id END "
         "WHERE aw.woke_at > now() - make_interval(secs => $1) AND ("
         "  ((aw.from_agent = $2 OR aw.from_agent LIKE $2 || '-%') "
-        "    AND (fm.to_agent = $3 OR fm.to_agent LIKE $3 || '-%' "
-        "         OR ($4::text IS NOT NULL AND fm.to_agent = $4::text)))"
+        "    AND (coalesce(aw.woken, fm.to_agent) = $3 "
+        "         OR coalesce(aw.woken, fm.to_agent) LIKE $3 || '-%' "
+        "         OR ($4::text IS NOT NULL AND coalesce(aw.woken, fm.to_agent) = $4::text)))"
         "  OR"
         "  ((aw.from_agent = $3 OR aw.from_agent LIKE $3 || '-%') "
-        "    AND (fm.to_agent = $2 OR fm.to_agent LIKE $2 || '-%' "
-        "         OR ($5::text IS NOT NULL AND fm.to_agent = $5::text)))"
+        "    AND (coalesce(aw.woken, fm.to_agent) = $2 "
+        "         OR coalesce(aw.woken, fm.to_agent) LIKE $2 || '-%' "
+        "         OR ($5::text IS NOT NULL AND coalesce(aw.woken, fm.to_agent) = $5::text)))"
         ")",
         window_secs, base_a, base_b, seat_b, seat_a)
     return int(n or 0)
@@ -1053,11 +1056,13 @@ async def _seat_wakes(
     from src.orchestrator.agents import _generation
     base = _generation(agent_id)[0]
     n: int | None = await pool.fetchval(
-        "SELECT count(*) FROM agent_wakes aw JOIN fleet_messages fm ON fm.id=aw.message_id "
+        "SELECT count(*) FROM agent_wakes aw JOIN fleet_messages fm ON fm.id = "
+        "CASE WHEN aw.message_id < 0 THEN (-aw.message_id) / 64 ELSE aw.message_id END "
         "WHERE aw.mode IN ('dm-reply','dm-resume','dm-poke') "
         "AND aw.woke_at > now() - make_interval(secs => $1) "
-        "AND (fm.to_agent = $2 OR fm.to_agent LIKE $2 || '-%' "
-        "     OR ($3::text IS NOT NULL AND fm.to_agent = $3::text))",
+        "AND (coalesce(aw.woken, fm.to_agent) = $2 "
+        "     OR coalesce(aw.woken, fm.to_agent) LIKE $2 || '-%' "
+        "     OR ($3::text IS NOT NULL AND coalesce(aw.woken, fm.to_agent) = $3::text))",
         window_secs, base, seat_id)
     return n or 0
 
@@ -2292,10 +2297,10 @@ async def _nudge_stale_holder(
     async with pool.acquire() as conn, conn.transaction():
         await conn.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended('osiris-dm-' || $1, 7445))",
-            str(msg_id))
+            str(_wk(msg_id)))
         prior = await conn.fetchval(
             "SELECT 1 FROM agent_wakes WHERE message_id=$1 "
-            "AND mode IN ('dm-reply','dm-resume','dm-poke')", msg_id)
+            "AND mode IN ('dm-reply','dm-resume','dm-poke')", _wk(msg_id))
         if prior:
             return ({"mode": "skipped-once-per-message",
                      "detail": "another dispatcher already woke for this message"}, False)
@@ -2303,7 +2308,7 @@ async def _nudge_stale_holder(
             return None, False
         await conn.execute(
             "INSERT INTO agent_wakes (to_project, from_agent, message_id, mode) "
-            "VALUES ($1,$2,$3,'dm-reply')", project, sender, msg_id)
+            "VALUES ($1,$2,$3,'dm-reply')", project, sender, _wk(msg_id))
     for _ in range(attempts):
         if await asyncio.to_thread(
                 _marker_landed_sync, root, session_id[:8], f"DM #{msg_id} "):
@@ -2377,8 +2382,19 @@ async def _resume_occupancy_gate(
     return None
 
 
+_SLOT: contextvars.ContextVar[int] = contextvars.ContextVar("dm_slot", default=0)
+
+
+def _wk(msg_id: int) -> int:
+    """The key a wake is filed under. One message that names several people is woken once for
+    each of them: the first under the message's own number, the others under a number of their
+    own (negative, so it can never be a message), so the once-per-message brake is theirs."""
+    slot = _SLOT.get()
+    return msg_id if slot == 0 else -(msg_id * 64 + slot)
+
+
 async def dispatch_dm(
-    pool: asyncpg.Pool, *, addressee: str, msg_id: int, sender: str | None,
+    pool: asyncpg.Pool, *, addressee: str, msg_id: int, sender: str | None, slot: int = 0,
     settings: Settings | None = None, spawn: Any = None, windows: Any = None,
     poke: Any = None, jobs: Any = None, nudge: Any = None, agents_json: Any = None,
     fresh_spawn: Any = None, sleep: Any = None,
@@ -2400,6 +2416,7 @@ async def dispatch_dm(
     # the occupancy check that precedes a resume) through `spawn_gate`, and the stack gives it
     # back when the dispatch ends.
     key: str | None = None
+    token = _SLOT.set(slot)
     try:
         async with contextlib.AsyncExitStack() as stack:
             async def spawn_gate() -> None:
@@ -2415,6 +2432,14 @@ async def dispatch_dm(
                 spawn_gate=spawn_gate)
     except SpawnInProgress:
         return _SPAWN_BUSY_MODE(key or addressee)
+    finally:
+        _SLOT.reset(token)
+    if slot:   # the audit stamp belongs to the message's first addressee
+        # say who this wake was for, so the per-seat and per-pair brakes count it
+        await pool.execute(
+            "UPDATE agent_wakes SET woken=$1 WHERE message_id=$2 AND woken IS NULL",
+            addressee, -(msg_id * 64 + slot))
+        return result
     # The stamp is audit-only, except that the stuck-wake lane reads `dispatch_mode_at` of a
     # 'queued-wake-in-flight' message to know its window has elapsed. So that mode is always
     # written; any other is written when it changed or its stamp is five minutes old. The sweep
@@ -2553,7 +2578,7 @@ async def _dispatch_dm_body(
                 "detail": "already settled by the addressee's lineage: the deliverable "
                           "query lags on cross-generation read-state; nothing to wake"}
     # The rate brakes, cheapest first
-    if await _last_wake_mode_msg(pool, msg_id) in ("dm-reply", "dm-resume", "dm-poke"):
+    if await _last_wake_mode_msg(pool, _wk(msg_id)) in ("dm-reply", "dm-resume", "dm-poke"):
         return {"mode": "skipped-once-per-message",
                 "detail": "this message already got its one wake and did not settle: "
                           "never looped; it stays readable in the box"}
@@ -2703,10 +2728,10 @@ async def _dispatch_dm_body(
         async with pool.acquire() as conn, conn.transaction():
             await conn.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended('osiris-dm-' || $1, 7445))",
-                str(msg_id))
+                str(_wk(msg_id)))
             prior = await conn.fetchval(
                 "SELECT 1 FROM agent_wakes WHERE message_id=$1 "
-                "AND mode IN ('dm-reply','dm-resume','dm-poke')", msg_id)
+                "AND mode IN ('dm-reply','dm-resume','dm-poke')", _wk(msg_id))
             if prior:
                 return {"mode": "skipped-once-per-message",
                         "detail": "another dispatcher already woke for this message"}
@@ -2714,7 +2739,7 @@ async def _dispatch_dm_body(
             if nudged:
                 await conn.execute(
                     "INSERT INTO agent_wakes (to_project, from_agent, message_id, mode) "
-                    "VALUES ($1,$2,$3,'dm-reply')", project, sender, msg_id)
+                    "VALUES ($1,$2,$3,'dm-reply')", project, sender, _wk(msg_id))
         if nudged:
             # Result honesty: 'nudged' means the daemon accepted the injection ({ok:true}
             # on its own control socket), the confirmed hop, not an observed one (reply()
@@ -2760,7 +2785,7 @@ async def _dispatch_dm_body(
             if res.get("poked") and not res.get("deduped"):
                 await pool.execute(
                     "INSERT INTO agent_wakes (to_project, from_agent, message_id, mode) "
-                    "VALUES ($1,$2,$3,'dm-poke')", project, sender, msg_id)
+                    "VALUES ($1,$2,$3,'dm-poke')", project, sender, _wk(msg_id))
                 return {"mode": "poked",
                         "detail": f"typed into the open window {wname} as its next turn"}
             if res.get("busy"):
@@ -2829,17 +2854,17 @@ async def _dispatch_dm_body(
             async with pool.acquire() as conn, conn.transaction():
                 await conn.execute(
                     "SELECT pg_advisory_xact_lock(hashtextextended('osiris-dm-' || $1, "
-                    "7445))", str(msg_id))
+                    "7445))", str(_wk(msg_id)))
                 prior = await conn.fetchval(
                     "SELECT 1 FROM agent_wakes WHERE message_id=$1 "
                     "AND mode IN ('dm-reply','dm-resume','dm-poke','dm-fresh-heir')",
-                    msg_id)
+                    _wk(msg_id))
                 if prior:
                     return {"mode": "skipped-once-per-message",
                             "detail": "another dispatcher already woke for this message"}
                 await conn.execute(
                     "INSERT INTO agent_wakes (to_project, from_agent, message_id, mode) "
-                    "VALUES ($1,$2,$3,'dm-fresh-heir')", project, sender, msg_id)
+                    "VALUES ($1,$2,$3,'dm-fresh-heir')", project, sender, _wk(msg_id))
             # Bound before spawn, here too, closing the same hole a previous fix closed
             # elsewhere: this fallback used to hand a fresh process an instruction-shaped
             # prompt ("claim_name yourself"). A prior fix corrected launch_seat's own
@@ -2970,10 +2995,10 @@ async def _dispatch_dm_body(
                     async with pool.acquire() as conn, conn.transaction():
                         await conn.execute(
                             "SELECT pg_advisory_xact_lock("
-                            "hashtextextended('osiris-dm-' || $1, 7445))", str(msg_id))
+                            "hashtextextended('osiris-dm-' || $1, 7445))", str(_wk(msg_id)))
                         prior = await conn.fetchval(
                             "SELECT 1 FROM agent_wakes WHERE message_id=$1 "
-                            "AND mode IN ('dm-reply','dm-resume','dm-poke')", msg_id)
+                            "AND mode IN ('dm-reply','dm-resume','dm-poke')", _wk(msg_id))
                         if prior:
                             return {"mode": "skipped-once-per-message",
                                     "detail": "another dispatcher already woke for this "
@@ -2983,7 +3008,7 @@ async def _dispatch_dm_body(
                             await conn.execute(
                                 "INSERT INTO agent_wakes (to_project, from_agent, "
                                 "message_id, mode) VALUES ($1,$2,$3,'dm-reply')",
-                                project, sender, msg_id)
+                                project, sender, _wk(msg_id))
                     if nudged:
                         return {"mode": "nudged-live-holder",
                                 "detail": f"{reason}, idle (no turn in flight): poked "
@@ -3008,16 +3033,16 @@ async def _dispatch_dm_body(
     async with pool.acquire() as conn, conn.transaction():
         await conn.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended('osiris-dm-' || $1, 7445))",
-            str(msg_id))
+            str(_wk(msg_id)))
         prior = None if ledgered else await conn.fetchval(
             "SELECT 1 FROM agent_wakes WHERE message_id=$1 "
-            "AND mode IN ('dm-reply','dm-resume','dm-poke')", msg_id)
+            "AND mode IN ('dm-reply','dm-resume','dm-poke')", _wk(msg_id))
         if prior:
             return {"mode": "skipped-once-per-message",
                     "detail": "another dispatcher already woke for this message"}
         await conn.execute(
             "INSERT INTO agent_wakes (to_project, from_agent, message_id, mode) "
-            "VALUES ($1,$2,$3,'dm-resume')", project, sender, msg_id)
+            "VALUES ($1,$2,$3,'dm-resume')", project, sender, _wk(msg_id))
     await spawn(spawn_cwd, _DM_RESUME_PROMPT, resume_session=session_id,
                 model=st.osiris_dm_resume_model or None,
                 allowed_tools=st.osiris_wake_allowed_tools or None)
@@ -6646,6 +6671,17 @@ async def trigger_mail_tick(
             report["poke_only_held"] += 1  # The resume arm is dark: held, same book.
         else:  # skipped-*, braked, pull-only, refused
             report["skipped"] += 1
+    # the later people a message names: the query above sees only its first addressee
+    if st.osiris_trigger_enabled:
+        from src.orchestrator.conversations import multi_pending
+
+        for address, msg_id, sender, slot in await multi_pending(
+                pool, st.osiris_dm_sweep_max_age_secs):
+            d = await dispatch_dm(pool, addressee=address, msg_id=msg_id, sender=sender,
+                                  slot=slot, settings=st, spawn=spawn, windows=windows,
+                                  poke=poke)
+            if d["mode"] in ("resumed", "nudged", "poked"):
+                report["woke"] += 1
 
     # The queued-wake-in-flight lane: the DM lane above (_dms_with_unread) surfaces
     # only the single oldest unread DM per addressee (its own DISTINCT ON). A message

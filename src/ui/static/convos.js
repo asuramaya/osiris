@@ -207,6 +207,7 @@ async function convoRead(end) {
   convoPaint(end);
 }
 function convoOpen(id) {
+  if (typeof fileClose === 'function') fileClose(true);   // one thing at a time stands in the middle
   id = String(id); CONVOS.back = document.activeElement && document.activeElement.closest('[data-convo]') ? id : null;
   CONVOS.open = id; CONVOS.data = null; CONVOS.error = ''; CONVOS.said = null; CONVOS.busy = false; CONVOS.unfolded = {};
   if (id === 'new') { CONVOS.fresh = convoFresh(DET.scope); if (convoFrame()) convoEl('.rm-flow').scrollTop = 0; convosAll(); }

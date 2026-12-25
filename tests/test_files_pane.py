@@ -1,5 +1,5 @@
 # ruff: noqa: E501, E702
-"""One agent's right pane is its files: find, what changed, all files as a tree, an opened file with tabs and a way back.
+"""The Files tab is a small explorer: a search field, the folder tree, and what changed under it; a file opens in the middle.
 The server's answers are made up here (the shapes are the ones files.js names at its top)."""
 from __future__ import annotations
 
@@ -12,10 +12,15 @@ CHANGED = {"folder": "/w/gate", "name": "gate", "root": "/w", "git": True, "bran
     {"path": "src/api/app.py", "state": "changed", "added": 12, "removed": 3, "when": "2026-12-25T19:02:11+00:00", "by_this_agent": True},
     {"path": "docs/NEW.md", "state": "new", "added": 20, "removed": 0, "when": None, "by_this_agent": False},
     {"path": "old/gone.txt", "state": "removed", "added": 0, "removed": 9, "when": None, "by_this_agent": None}]}
+CHANGED["open"] = CHANGED["changed"]
+COMMITS = [{"id": f"{n:040x}", "title": f"Work number {n}", "who": "Ada", "when": "2026-12-24T10:00:00+00:00"} for n in range(1, 26)]
 DIFF = {"kind": "edit", "state": "changed", "diffs": [{"path": "src/api/app.py", "added": 12, "removed": 3, "hunks": [{"old": 10, "new": 10, "lines": [
     " def create_app():", "-    return None",
-    "+    return FastAPI(title='a very long line that has to scroll sideways instead of wrapping ' * 4)"]}]}]}
-FOLDERS = {".": [("src", "folder"), ("docs", "folder"), ("README.md", "file")], "src": [("api", "folder"), ("cli.py", "file")], "src/api": [("app.py", "file")]}
+"+    return FastAPI(title='" + 'a very long line that has to scroll sideways ' * 6 + "')"]}]}]}
+FOLDERS = {".": [("src", "folder"), ("docs", "folder"), ("README.md", "file")], "src": [("api", "folder"), ("cli.py", "file")], "src/api": [("app.py", "file")],
+           "docs": [(f"page{i}.md", "file") for i in range(1, 3001)]}
+
+SAID: list[str] = []
 
 
 def _file(path: str) -> dict[str, Any]:
@@ -32,11 +37,19 @@ async def _stub(page: Any) -> None:
             body: Any = CHANGED
         elif path.endswith("/files/find"):
             body = {"found": [{"path": "src/api/app.py", "name": "app.py"}, {"path": "tests/test_app.py", "name": "test_app.py"}], "more": 0} if "app" in unquote(q.get("q", "")) else {"found": [], "more": 0}
+        elif path.endswith("/files/commits"):
+            at = int(q.get("skip", "0"))
+            body = {"commits": COMMITS[at:at + 20], "more": at + 20 < len(COMMITS)}
+        elif "/files/commits/" in path:
+            body = {"changed": [{"path": "src/cli.py", "state": "changed", "added": 4, "removed": 1}, {"path": "docs/page7.md", "state": "new", "added": 9, "removed": 0}], "more": 0, "hidden": 0}
         elif path.endswith("/files/diff"):
+            SAID.append("diff " + q.get("commit", ""))
             body = DIFF
         elif path.endswith("/job1/file"):
-            assert q.get("files") == "1", "the files pane reads from the folder the agent works in"
+            SAID.append(want)
             body = ({"kind": "folder", "path": want, "entries": [{"name": n, "kind": k, "size": 1} for n, k in FOLDERS[want]]} if want in FOLDERS else _file(want))
+            if q.get("files") != "1":   # a path the chat named: the server says where it really lies
+                body["path"] = "/w/gate/" + want if not want.startswith("/") else want
         else:
             await r.fallback()
             return
@@ -45,9 +58,12 @@ async def _stub(page: Any) -> None:
 
 
 MOUNT = """() => {
-  const h = document.createElement('div'); h.id = 'files-host'; h.style.cssText = 'position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);overflow:auto;background:var(--bg);z-index:99999';
-  document.body.appendChild(h); window.__files = filesMount(h, 'job1');
+  document.querySelectorAll('.talk-chat').forEach(e => e.classList.remove('talk-chat'));
+  const c = document.createElement('div'); c.className = 'talk-chat'; c.id = 'chat-host'; c.style.cssText = 'position:fixed;inset:0 440px 0 0;background:var(--bg);z-index:99998'; if (innerWidth < 720) c.style.right = 0;
+  const h = document.createElement('div'); h.id = 'files-host'; h.style.cssText = 'position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);overflow:hidden;background:var(--bg);z-index:' + (innerWidth < 720 ? 99997 : 99999);
+  document.body.append(c, h); window.__files = filesMount(h, 'job1');
 }"""
+NAMES = "[...document.querySelectorAll('#fx-tree .fx-row')].map(r => r.querySelector('.fx-name').textContent)"
 
 
 def _go(width: int, steps: Any) -> dict[str, Any]:
@@ -56,99 +72,264 @@ def _go(width: int, steps: Any) -> dict[str, Any]:
         async with async_playwright() as p:
             browser, page, errors = await _console(p, width, [])
             await _stub(page)
-            await page.evaluate(MOUNT); await page.wait_for_timeout(700)
+            await page.evaluate("localStorage.removeItem('osiris.files')")
+            await page.evaluate(MOUNT); await page.wait_for_selector("#fx-changes .fx-row", state="attached"); await page.wait_for_selector("#fx-tree .fx-folder", state="attached")
             out = await steps(page)
             out["errors"] = errors
             await browser.close()
             return out
-    return _run(go())  # type: ignore[no-any-return]
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    return got  # type: ignore[no-any-return]
 
 
-async def _basic(page: Any) -> dict[str, Any]:
+async def _list(page: Any) -> dict[str, Any]:
     q = lambda js: page.evaluate(js)  # noqa: E731
-    out: dict[str, Any] = {}
-    out["field"] = await q("(document.getElementById('fp-q') || {}).placeholder")
-    out["changed"] = await q("[...document.querySelectorAll('#files-host .fp-sec:first-of-type .fp-row')].map(r => [r.querySelector('.fp-name').textContent, (r.querySelector('.fp-dir') || {}).textContent || '', r.querySelector('.fp-count').textContent])")
-    out["tree_top"] = await q("[...document.querySelectorAll('.fp-tree > .fp-row')].map(r => r.textContent.trim())")
-    await page.click("[data-fp-folder='src']"); await page.wait_for_timeout(300)
-    await page.click("[data-fp-folder='src/api']"); await page.wait_for_timeout(300)
-    out["tree_open"] = await q("[...document.querySelectorAll('.fp-tree .fp-row')].map(r => r.textContent.trim())")
-    await page.click("[data-fp-open='src/api/app.py'][data-fp-mode='change']"); await page.wait_for_timeout(500)
-    out["diff"] = await q("[...document.querySelectorAll('.df-line')].map(l => l.className.replace('df-line ', ''))")
-    out["sideways"] = await q("(() => { const c = document.querySelector('.df-code'); return c.scrollWidth > c.clientWidth; })()")
-    out["switch"] = await q("[...document.querySelectorAll('.fp-switch button')].map(b => b.textContent + ':' + b.getAttribute('aria-pressed'))")
-    await page.click("[data-fp-mode-set='file']"); await page.wait_for_timeout(300)
-    out["file"] = await q("[...document.querySelectorAll('.df-line')].length")
-    out["tabs"] = await q("[...document.querySelectorAll('.fp-tab > button:first-child')].map(b => b.textContent)")
-    await page.click("[data-fp-back]"); await page.wait_for_timeout(300)
-    out["back"] = await q("!!document.getElementById('fp-q')")
+    out: dict[str, Any] = {"field": await q("document.getElementById('fp-q').placeholder")}
+    out["heads"] = await q("[...document.querySelectorAll('.fx-h')].map(h => [h.querySelector('.fx-title').textContent, h.querySelector('.fx-more').textContent])")
+    out["changes"] = await q("[...document.querySelectorAll('#fx-changes .fx-row[data-fp-open]')].map(r => [r.querySelector('.fx-name').textContent, r.querySelector('.fx-dir').textContent, r.querySelector('.fx-count').textContent, r.querySelector('.fx-mark').textContent])")
+    out["top"] = await q(NAMES)
+    await page.click("[data-fp-folder='src']"); await page.wait_for_selector("[data-fp-folder='src/api']")
+    await page.click("[data-fp-folder='src/api']"); await page.wait_for_selector("#fx-tree [data-fp-open='src/api/app.py']")
+    out["open"] = await q(NAMES)
+    out["marks"] = await q("Object.fromEntries([...document.querySelectorAll('#fx-tree .fx-row')].map(r => [r.title, r.querySelector('.fx-mark').textContent]))")
+    out["heights"] = await q("[...new Set([...document.querySelectorAll('.fx-row')].map(r => r.getBoundingClientRect().height))]")
+    out["sizes"] = await q("[...new Set([...document.querySelectorAll('.fx-row *')].filter(e => e.textContent).map(e => getComputedStyle(e).fontSize))]")
     return out
 
 
-def test_the_pane_shows_find_changed_and_a_tree_that_opens_in_place_and_a_change_with_a_switch(chromium_available: bool) -> None:  # noqa: F811
-    got = _go(1280, _basic)
-    assert not got["errors"], got["errors"]
+def test_the_list_is_a_tree_with_the_changes_under_it_in_rows_of_one_height(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1280, _list)
     assert got["field"] == "Find a file"
-    assert got["changed"][0][0] == "app.py" and got["changed"][0][1] == "src/api" and "+12" in got["changed"][0][2] and "\u22123" in got["changed"][0][2]
-    assert "new" in got["changed"][1][2] and "removed" in got["changed"][2][2]
-    assert got["tree_top"] == ["\u25B8src", "\u25B8docs", "README.md"]
-    assert got["tree_open"][:5] == ["\u25BEsrc", "\u25BEapi", "app.py", "cli.py", "\u25B8docs"]   # opened in place, the others stay
-    assert got["diff"] == ["ctx", "del", "add"] and got["sideways"] is True
-    assert got["switch"] == ["Change:true", "File:false"]
-    assert got["file"] == 3 and got["tabs"] == ["app.py"] and got["back"] is True
+    assert got["heads"] == [["gate", "new-gate"], ["Changes", "3"]]
+    # what this agent changed stands first, and each row says what happened to the file
+    assert got["changes"] == [["app.py", "src/api", "+12\u22123", "M"], ["NEW.md", "docs", "+20", "A"], ["gone.txt", "old", "\u22129", "D"]]
+    assert got["top"] == ["docs", "src", "README.md"]           # folders first, then by name
+    assert got["open"] == ["docs", "src", "api", "app.py", "cli.py", "README.md"]   # opened in place
+    assert got["marks"]["src"] == got["marks"]["src/api"] == got["marks"]["docs"] == "\u2022"
+    assert got["marks"]["src/api/app.py"] == "M" and got["marks"]["README.md"] == ""
+    assert got["heights"] == [26] and got["sizes"] == ["13px"]
+
+
+async def _keys(page: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    at = "filesState('job1').at.tree"
+    await page.focus("#fx-tree")
+    for name, key in [("first", "ArrowDown"), ("second", "ArrowDown"), ("opened", "ArrowRight")]:
+        await page.keyboard.press(key); out[name] = await page.evaluate(at)
+    await page.wait_for_selector("[data-fp-folder='src/api']")
+    for name, key in [("child", "ArrowRight"), ("parent", "ArrowLeft"), ("folded", "ArrowLeft"), ("last", "End")]:
+        await page.keyboard.press(key); out[name] = [await page.evaluate(at), await page.evaluate("!!filesState('job1').open.src")]
+    out["told"] = await page.evaluate("document.getElementById(document.getElementById('fx-tree').getAttribute('aria-activedescendant')).title")
+    await page.keyboard.press("Enter"); await page.wait_for_selector("#fileview .df-line")
+    out["file"] = await page.evaluate("document.querySelector('.fv-path').title")
+    out["focus"] = await page.evaluate("document.activeElement.id")
+    await page.keyboard.press("Escape"); out["closed"] = await page.evaluate("!document.getElementById('fileview')")
+    return out
+
+
+def test_the_arrow_keys_walk_open_and_fold_the_tree_and_enter_opens_the_file(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1280, _keys)
+    assert [got["first"], got["second"], got["opened"]] == ["docs", "src", "src"]
+    assert got["child"] == ["src/api", True] and got["parent"] == ["src", True] and got["folded"] == ["src", False]
+    assert got["last"][0] == got["told"] == got["file"] == "README.md"
+    assert got["focus"] == "fx-tree" and got["closed"] is True   # the list keeps the keys, Escape shows the chat again
+
+
+async def _large(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    await page.click("[data-fp-folder='docs']"); await page.wait_for_function("filesState('job1').dirs.docs")
+    await q("document.getElementById('fx-tree').scrollTop = 40000"); await page.wait_for_timeout(100)
+    before = await q(NAMES)
+    out: dict[str, Any] = {"drawn": len(before), "all": await q("document.querySelector('#fx-tree .fx-all').offsetHeight"), "sorted": before[:3]}
+    await page.click(f"[data-fp-open='docs/{before[20]}']"); await page.wait_for_selector("#fileview .df-line")
+    SAID.clear(); await q("window.__files.refresh()"); await page.wait_for_timeout(400)
+    out["read"] = sorted(p for p in SAID if p in FOLDERS)
+    out["same"] = await q(NAMES) == before and await q("document.getElementById('fx-tree').scrollTop") == 40000
+    out["on"] = [before[20], await q("document.querySelector('#fx-tree .fx-row.on .fx-name').textContent")]
+    # the list is taken away and drawn again, as when another tab was looked at
+    await q("() => { window.__files.destroy(); window.__files = filesMount(document.getElementById('files-host'), 'job1'); }"); await page.wait_for_timeout(300)
+    out["again"] = await q("document.getElementById('fx-tree').scrollTop")
+    return out
+
+
+def test_thousands_of_files_are_drawn_by_the_screenful_and_nothing_jumps_when_read_again(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1280, _large)
+    assert got["all"] == 3003 * 26 and got["drawn"] < 80
+    assert [int(n[4:-3]) for n in got["sorted"]] == list(range(int(got["sorted"][0][4:-3]), int(got["sorted"][0][4:-3]) + 3))   # 2 before 10
+    assert got["read"] == [".", "docs"] and got["same"] is True and got["on"][0] == got["on"][1] and got["again"] == 40000
+
+
+async def _line(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    share = "document.querySelector('[data-fx-part=tree]').offsetHeight"
+    out: dict[str, Any] = {"start": await q(share)}
+    b = await page.locator(".fx-line").bounding_box()
+    await page.mouse.move(b["x"] + 50, b["y"] + 3); await page.mouse.down(); await page.mouse.move(b["x"] + 50, b["y"] - 150, steps=4); await page.mouse.up()
+    out["dragged"] = await q(share)
+    await page.focus(".fx-line"); await page.keyboard.press("ArrowDown"); out["key"] = await q(share)
+    kept = await q("JSON.parse(localStorage.getItem('osiris.files')).share")
+    await page.click("[data-fx-fold='changes']")
+    out["shut"] = await q("[document.getElementById('fx-changes').offsetHeight, document.querySelector('.fx-line').offsetHeight, document.querySelector('[data-fx-fold=changes]').getAttribute('aria-expanded')]")
+    await q("() => { window.__files.destroy(); window.__files = filesMount(document.getElementById('files-host'), 'job1'); }")
+    out["kept"] = [await q("document.getElementById('fx-changes').offsetHeight"), abs(await q("filesKept().share") - kept) < .001]
+    return out
+
+
+def test_the_line_between_the_parts_is_dragged_or_moved_by_key_and_both_parts_fold(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1280, _line)
+    assert got["start"] - 170 < got["dragged"] < got["start"] - 130 and got["key"] > got["dragged"] + 10
+    assert got["shut"] == [0, 0, "false"] and got["kept"] == [0, True]
 
 
 async def _find(page: Any) -> dict[str, Any]:
-    await page.click("#fp-q"); await page.keyboard.type("app"); await page.wait_for_timeout(500)
-    out: dict[str, Any] = {"hits": await page.evaluate("[...document.querySelectorAll('#fp-results .fp-row')].length")}
-    out["focus"] = await page.evaluate("document.activeElement.id")
-    await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await page.wait_for_timeout(500)
-    out["opened"] = await page.evaluate("(document.querySelector('.fp-viewhead .dg-name') || {}).title")
+    await page.click("#fp-q"); await page.keyboard.type("app"); await page.wait_for_selector("#fx-tree [data-fp-open='tests/test_app.py']")
+    out: dict[str, Any] = {"hits": await page.evaluate(NAMES), "focus": await page.evaluate("document.activeElement.id"),
+                           "changes": await page.evaluate("[document.querySelectorAll('#fx-changes .fx-row').length, document.querySelector('.fx-n').textContent]")}
+    await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await page.wait_for_selector("#fileview .df-line")
+    out["opened"] = await page.evaluate("document.querySelector('.fv-path').title")
+    await page.focus("#fp-q"); await page.keyboard.press("Escape")
+    out["back"] = await page.evaluate(NAMES)
     return out
 
 
-def test_find_keeps_the_field_and_arrows_and_enter_open_the_file(chromium_available: bool) -> None:  # noqa: F811
+def test_the_search_filters_both_parts_and_the_keys_open_what_it_found(chromium_available: bool) -> None:  # noqa: F811
     got = _go(1280, _find)
-    assert not got["errors"], got["errors"]
-    assert got["hits"] == 2 and got["focus"] == "fp-q" and got["opened"] == "tests/test_app.py"
+    assert got["hits"] == ["app.py", "test_app.py"] and got["focus"] == "fp-q" and got["changes"] == [1, "1 of 3"]
+    assert got["opened"] == "tests/test_app.py" and got["back"] == ["docs", "src", "README.md"]
 
 
-async def _chat_path(page: Any) -> dict[str, Any]:
-    await page.evaluate("window.__files.open('src/cli.py', 2)"); await page.wait_for_timeout(500)
-    return {"name": await page.evaluate("(document.querySelector('.fp-viewhead .dg-name') || {}).textContent"),
-            "tabs": await page.evaluate("[...document.querySelectorAll('.fp-tab > button:first-child')].map(b => b.textContent)"),
-            "switch": await page.evaluate("!!document.querySelector('.fp-switch')")}
+async def _middle(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    out: dict[str, Any] = {}
+    await page.click("#fx-changes [data-fp-open='src/api/app.py']"); await page.wait_for_selector("#fileview .df-line.add")
+    out["inside"] = await q("document.getElementById('fileview').parentNode.id")
+    out["list"] = await q("[document.querySelectorAll('#fx-changes .fx-row[data-fp-open]').length, document.querySelector('#fx-changes .fx-row.on').title]")
+    out["diff"] = await q("[...document.querySelectorAll('#fileview .df-line')].map(l => l.className.replace('df-line ', ''))")
+    out["sideways"] = await q("(() => { const c = document.querySelector('.fv-body'); return c.scrollWidth > c.clientWidth; })()")
+    out["switch"] = await q("[...document.querySelectorAll('.fp-switch button')].map(b => b.textContent + ':' + b.getAttribute('aria-pressed'))")
+    await page.click("[data-fv-mode='file']"); out["file"] = await q("[...document.querySelectorAll('#fileview .df-line')].map(l => l.dataset.n)")
+    # a path the chat named is the same file as in the list, and has no change to switch to when it is not changed
+    await q("fileOpen('job1', 'src/cli.py', {line: 2, from: 'chat'})"); await page.wait_for_selector("#fileview .df-line.hit")
+    out["chat"] = await q("({title: document.querySelector('.fv-path').title, hit: document.querySelector('.df-line.hit').dataset.n, sw: !!document.querySelector('.fp-switch'), own: filesState('job1').view.own, focus: document.activeElement.id})")
+    await q("fileOpen('job1', '/w/other.py', {line: 1})"); await page.wait_for_selector("#fileview .df-line.hit"); out["outside"] = await q("[document.querySelector('.fv-path').title, filesState('job1').view.own]"); await q("fileCloseTab('job1', '/w/other.py')")
+    await q("fileOpen('job1', 'note.txt', {text: '<b>not sent</b>'})")
+    out["given"] = await q("[document.querySelector('.fv-body').textContent, !!document.querySelector('.fv-body b'), !!document.querySelector('[data-fv-copy]')]")
+    out["tabs"] = await q("filesTabs('job1').map(t => [t.name, t.on])")
+    await q("fileCloseTab('job1', filesTabs('job1')[2].key)"); out["next"] = await q("filesTabs('job1').map(t => [t.name, t.on])")
+    for i in range(1, 11):
+        await q(f"fileOpen('job1', 'docs/page{i}.md', {{own: true}})")
+    out["most"] = await q("filesTabs('job1').map(t => t.name)")
+    await page.keyboard.press("Escape"); out["closed"] = await q("[!document.getElementById('fileview'), filesTabs('job1').length, filesTabs('job1').some(t => t.on)]")
+    return out
 
 
-def test_a_path_named_in_the_chat_opens_here_as_a_file_without_the_change_switch(chromium_available: bool) -> None:  # noqa: F811
-    got = _go(1280, _chat_path)
-    assert got["name"] == "cli.py" and got["tabs"] == ["cli.py"] and got["switch"] is False
+def test_a_file_opens_in_the_middle_with_its_change_and_the_list_stays(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1280, _middle)
+    assert got["inside"] == "chat-host" and got["list"] == [3, "src/api/app.py"]
+    assert got["diff"] == ["ctx", "del", "add"] and got["sideways"] is True
+    assert got["switch"] == ["Change:true", "File:false"] and got["file"] == ["1", "2", "3"]
+    assert got["chat"] == {"title": "src/cli.py", "hit": "2", "sw": False, "own": True, "focus": "fileview"}
+    assert got["outside"] == ["/w/other.py", False]
+    assert got["given"] == ["<b>not sent</b>", False, False]      # shown as text, and there is no path to copy
+    assert got["tabs"] == [["app.py", False], ["cli.py", False], ["note.txt", True]] and got["next"] == [["app.py", False], ["cli.py", True]]
+    assert got["most"] == [f"page{i}.md" for i in range(3, 11)] and got["closed"] == [True, 8, False]
 
 
 async def _phone(page: Any) -> dict[str, Any]:
-    return {"row": await page.evaluate("Math.round(document.querySelector('#files-host .fp-row').getBoundingClientRect().height)"),
-            "field": await page.evaluate("Math.round(document.getElementById('fp-q').getBoundingClientRect().height)"),
-            "wide": await page.evaluate("document.getElementById('files-host').scrollWidth <= document.getElementById('files-host').clientWidth")}
+    out = {"row": await page.evaluate("[...new Set([...document.querySelectorAll('.fx-row, .fx-h button')].map(r => r.getBoundingClientRect().height))]"),
+           "field": await page.evaluate("document.getElementById('fp-q').getBoundingClientRect().height"),
+           "wide": await page.evaluate("[...document.querySelectorAll('#files-host, .fx-scroll')].every(e => e.scrollWidth <= e.clientWidth)")}
+    await page.evaluate("fileOpen('job1', 'src/api/app.py', {own: true, mode: 'change', from: 'list'})"); await page.wait_for_selector("#fileview .df-line.add")
+    out["covers"] = await page.evaluate("[document.getElementById('fileview').offsetWidth, document.documentElement.scrollWidth, document.querySelector('.fv-back').offsetHeight]")
+    await page.click(".fv-back"); out["back"] = await page.evaluate("!document.getElementById('fileview')")
+    return out
 
 
-def test_on_a_phone_rows_and_the_field_are_thumb_high_and_nothing_runs_over(chromium_available: bool) -> None:  # noqa: F811
+def test_on_a_phone_rows_are_thumb_high_and_the_file_covers_the_chat(chromium_available: bool) -> None:  # noqa: F811
     got = _go(390, _phone)
-    assert got["row"] >= 40 and got["field"] >= 40 and got["wide"] is True
+    assert got["row"] == [40] and got["field"] >= 40 and got["wide"] is True
+    assert got["covers"] == [390, 390, 40] and got["back"] is True
+
+
+async def _leave(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    out: dict[str, Any] = {}
+    await page.focus("#fx-changes"); await page.keyboard.press("Home"); await page.keyboard.press("Enter"); await page.wait_for_selector("#fileview .df-line")
+    await page.focus("#fileview"); await page.keyboard.press("Escape"); out["escape"] = await q("[!!document.getElementById('fileview'), document.activeElement.id]")
+    await page.keyboard.press("Enter"); await page.wait_for_selector("#fileview"); await page.focus(".fv-back"); await page.keyboard.press("Enter"); out["back"] = await q("document.activeElement.id")
+    await page.focus("#fx-tree"); await page.keyboard.press("Home"); first = "filesState('job1').at.tree"
+    await page.keyboard.press("s"); out["letter"] = await q(first); await page.keyboard.press("#"); out["none"] = await q(first) == out["letter"]
+    return out
+
+
+def test_the_keyboard_goes_back_to_the_list_and_a_letter_finds_a_name(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1280, _leave)
+    assert got["escape"] == [False, "fx-changes"] and got["back"] == "fx-changes"
+    assert got["letter"].startswith("s") and got["none"] is True
+
+
+async def _tabs(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    await q("""() => { TALK.job = 'job1'; TALK.sub = null; TALK.about = {id: 'job1', name: 'Agent'}; document.getElementById('chat-host').prepend(document.getElementById('talk-strip')); talkStripPaint(true); }""")
+    await q("fileOpen('job1', 'src/<b>.py', {own: true})"); await q("fileOpen('job1', 'src/cli.py', {own: true})"); await page.wait_for_selector("#fileview .df-line")
+    look = "[...document.querySelectorAll('.fv-tab')].map(t => [t.querySelector('.fv-tabname').textContent, t.hasAttribute('data-on')])"
+    out: dict[str, Any] = {"two": await q(look), "under": await q("document.getElementById('fileview').getBoundingClientRect().top >= document.getElementById('talk-strip').getBoundingClientRect().bottom - 1")}
+    await page.click(".fv-tabname >> nth=0"); out["first"] = await q(look)
+    await page.click(".fv-x >> nth=0"); out["left"] = [await q(look), await q("document.activeElement.id")]
+    await page.click(".fv-x >> nth=0"); out["none"] = [await q(look), await q("!!document.getElementById('fileview')"), await q("document.activeElement.id === 'fx-changes' || document.activeElement.tagName === 'TEXTAREA'")]
+    await q("for (let n = 0; n < 10; n++) fileOpen('job1', 'f' + n + '.py', {own: true})"); out["most"] = await q("filesTabs('job1').map(t => t.name)")
+    return out
+
+
+def test_every_opened_file_is_a_tab_with_an_x_and_there_are_at_most_eight(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1280, _tabs)
+    assert got["two"] == [["<b>.py", False], ["cli.py", True]] and got["under"] is True
+    assert got["first"] == [["<b>.py", True], ["cli.py", False]] and got["left"] == [[["cli.py", True]], "fileview"]
+    assert got["none"] == [[], False, True] and got["most"] == [f"f{n}.py" for n in range(2, 10)]
+
+
+async def _commits(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    rows = "[...document.querySelectorAll('#fx-changes .fx-row')].map(r => r.textContent)"
+    await page.wait_for_function("filesState('job1').commits")
+    out: dict[str, Any] = {"rows": (await q(rows))[:6]}
+    await page.focus("#fx-changes"); await q("filesState('job1').at.changes = 'old/gone.txt'")
+    await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowRight"); await page.wait_for_selector("[data-fx-of]")
+    out["files"] = await q("[...document.querySelectorAll('[data-fx-of]')].map(r => r.textContent)")
+    await page.keyboard.press("ArrowRight"); SAID.clear(); await page.keyboard.press("Enter"); await page.wait_for_selector("#fileview .df-line.add")
+    out["asked"] = [s for s in SAID if s.startswith("diff")]
+    out["head"] = await q("[document.querySelector('.fv-path').title, document.querySelector('.fv-size').textContent]")
+    out["on"] = await q("[...document.querySelectorAll('#fx-changes .on')].map(r => !!r.dataset.fxOf)")
+    # the same file as it is now is another tab
+    await q("fileOpen('job1', 'src/cli.py', {own: true})"); out["tabs"] = await q("filesTabs('job1').map(t => [t.name, t.on])")
+    await page.keyboard.press("Escape"); await page.focus("#fx-changes")
+    await page.keyboard.press("ArrowLeft"); await page.keyboard.press("ArrowLeft"); out["folded"] = await q("document.querySelectorAll('[data-fx-of]').length")
+    await page.keyboard.press("End"); await page.keyboard.press("Enter"); await page.wait_for_function("filesState('job1').commits.list.length > 20")
+    out["all"] = await q("[filesState('job1').commits.list.length, !!document.querySelector('[data-fx-earlier]')]")
+    await q("window.__files.refresh()"); await page.wait_for_timeout(300); out["kept"] = await q("filesState('job1').commits.list.length")
+    return out
+
+
+def test_under_the_changes_stand_the_last_commits_each_opening_to_its_files(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1280, _commits)
+    assert got["rows"][3] == "Commits" and got["rows"][4].startswith("Work number 1Ada")
+    assert got["files"] == ["cli.pysrc+4\u22121M", "page7.mddocs+9A"]
+    assert got["asked"] == ["diff " + COMMITS[0]["id"]] and got["head"] == ["src/cli.py", "Work number 1"] and got["on"] == [True]
+    assert got["tabs"] == [["cli.py", False], ["cli.py", True]] and got["folded"] == 0
+    assert got["all"] == [25, False] and got["kept"] == 25
 
 
 async def _states(page: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    await page.evaluate("() => { const S = filesState('job1'); S.info = {folder: '/w', git: true, branch: 'b', base: 'main', changed: [], more: 0, hidden: 2, reading: false}; window.__files.refresh = window.__files.refresh; document.getElementById('files-host').innerHTML = filesHtml(S); }")
-    out["joined"] = await page.evaluate("document.querySelector('#files-host .fp-sec .fp-list').textContent")
-    await page.evaluate("() => { const S = filesState('job1'); S.info = {folder: null, why: 'The folder it worked in is gone.'}; document.getElementById('files-host').innerHTML = filesHtml(S); }")
-    out["gone"] = await page.evaluate("document.querySelector('#files-host .fp-sec .fp-list').textContent")
-    await page.evaluate("() => { const S = filesState('job1'); S.info = {folder: '/w', git: false, changed: [], more: 0, hidden: 0}; document.getElementById('files-host').innerHTML = filesHtml(S); }")
-    out["nogit"] = await page.evaluate("document.querySelector('#files-host .fp-sec .fp-list').textContent")
+    for name, info in {"joined": {"folder": "/w", "git": True, "changed": [], "open": [], "open_hidden": 2}, "gone": {"folder": None, "why": "The folder it worked in is gone."}, "nogit": {"folder": "/w", "git": False, "changed": []}}.items():
+        await page.evaluate("i => { filesState('job1').info = i; window.__files.paint(); }", info)
+        out[name] = await page.evaluate("document.getElementById('fx-changes').textContent")
     return out
 
 
-def test_what_the_server_says_about_a_joined_folder_a_gone_one_and_no_git_is_said_in_words(chromium_available: bool) -> None:  # noqa: F811
+def test_what_the_server_says_about_a_finished_folder_a_gone_one_and_no_git_is_said_in_words(chromium_available: bool) -> None:  # noqa: F811
     got = _go(1280, _states)
-    assert "joined" in got["joined"] and "main" in got["joined"] and "2 not named" in got["joined"]
+    assert "Everything is committed." in got["joined"] and "2 not named" in got["joined"]
     assert got["gone"] == "The folder it worked in is gone."
-    assert "not under git" in got["nogit"]
+    assert "Not under git" in got["nogit"]

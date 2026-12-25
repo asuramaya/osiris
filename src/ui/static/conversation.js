@@ -304,11 +304,13 @@ function talkStripHtml(talk, ui, session) {
   if (!talk.job || talk.project) return '';
   var helpers = talkKids(ui, talk.job).filter(function(c) { return c.kind === 'helper'; }), on = talk.sub && talk.sub.kind === 'helper' ? talk.sub.id : '', a = talk.about || {}, name = a.of || a.name || '';
   var shown = helpers.filter(function(c, i) { return i < TALK_TABS || c.running || c.id === on; }), more = helpers.length - shown.length;
+  // the files that are open stand after them; while one is read, it is the tab that is on
+  var files = typeof filesTabsHtml === 'function' ? filesTabsHtml(talk.job) : '', reading = !!files && FILES.open === talk.job;
   if (on && !shown.some(function(c) { return c.id === on; })) shown.push({ id: on, name: a.name || 'Helper', running: false });
   var tab = function(attrs, label, now, dot) { return '<button type="button" class="hd-tab" ' + attrs + ' title="' + homeText(label) + '"' + (now ? ' aria-current="page"' : '') + '>' + dot + '<span>' + homeText(label) + '</span></button>'; };
-  var tabs = shown.length ? '<nav class="hd-tabs" aria-label="Conversations of ' + homeText(name) + '">' + tab('data-job="' + homeText(talk.job) + '"', name, !talk.sub, '') +
-    shown.map(function(c) { return tab('data-crew="helper" data-of="' + homeText(talk.job) + '" data-id="' + homeText(c.id) + '"', c.name, c.id === on, '<i class="home-dot ' + (c.waiting || c.state === 'waiting' ? 'waiting' : c.running ? 'working' : 'finished') + '" aria-label="' + (c.running ? 'running' : 'finished') + '"></i>'); }).join('') +
-    (more > 0 ? '<button type="button" class="hd-tab" data-head="helpers">' + more + ' more</button>' : '') + '</nav>' : '';
+  var tabs = shown.length || files ? '<nav class="hd-tabs" aria-label="Conversations of ' + homeText(name) + '">' + tab('data-job="' + homeText(talk.job) + '"', name, !talk.sub && !reading, '') +
+    shown.map(function(c) { return tab('data-crew="helper" data-of="' + homeText(talk.job) + '" data-id="' + homeText(c.id) + '"', c.name, c.id === on && !reading, '<i class="home-dot ' + (c.waiting || c.state === 'waiting' ? 'waiting' : c.running ? 'working' : 'finished') + '" aria-label="' + (c.running ? 'running' : 'finished') + '"></i>'); }).join('') +
+    (more > 0 ? '<button type="button" class="hd-tab" data-head="helpers">' + more + ' more</button>' : '') + files + '</nav>' : '';
   return tabs + (talk.sub || typeof harnessStatusHtml !== 'function' ? '' : harnessStatusHtml(talk.job, session && session.line));
 }
 function talkToolsHtml(a, line, ui) {
@@ -470,24 +472,26 @@ function detLayout(status) {
   var tog = document.querySelector('[data-det-toggle]'); if (tog) tog.setAttribute('aria-pressed', String(!!DET.shown));
 }
 // ── The address says what is open: back, forward and reload work ────────────
-// ?open=global | project:NAME | who:NAME | agent:JOB, v=list|chat|details, f=filter, i=open row
+// ?open=global | project:NAME | who:NAME | agent:JOB, v=list|chat|details, f=filter, i=open row, p=the file in the
+// middle (pm=change: its change, pc=the commit it is read from)
 const ADDR = { busy: false, last: null, applied: false };
 function talkAddress() {
   var q = new URLSearchParams(location.search);
-  return { open: q.get('open'), v: q.get('v'), f: q.get('f'), i: q.get('i'), at: q.get('at'), sub: q.get('sub'), c: q.get('c') };
+  return { open: q.get('open'), v: q.get('v'), f: q.get('f'), i: q.get('i'), at: q.get('at'), sub: q.get('sub'), c: q.get('c'), p: q.get('p'), pm: q.get('pm'), pc: q.get('pc') };
 }
 function talkAddressHere() {
   var open = TALK.project ? (TALK.project === '*' ? 'global' : (CREW.who ? 'who:' : 'project:') + TALK.project) : TALK.job ? 'agent:' + TALK.job : '';
   var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk');
   var v = page && page.classList.contains('picking') ? 'list' : (TALK.project && CREW.who) || DET.shown ? 'details' : 'chat';
-  return { open: open, v: v, f: DET.filter, i: DET.sel, at: TALK.job && !TALK.project ? TALK.at : null, sub: TALK.job && TALK.sub ? TALK.sub.kind + ':' + TALK.sub.id : null, c: typeof CONVOS !== 'undefined' ? CONVOS.open : null };
+  var file = typeof fileHere === 'function' ? fileHere() : {};
+  return { p: file.p, pm: file.pm, pc: file.pc, open: open, v: v, f: DET.filter, i: DET.sel, at: TALK.job && !TALK.project ? TALK.at : null, sub: TALK.job && TALK.sub ? TALK.sub.kind + ':' + TALK.sub.id : null, c: typeof CONVOS !== 'undefined' ? CONVOS.open : null };
 }
 // A new entry for each place the reader goes; the same place twice is one.
 function talkAddressPush(replace) {
   if (ADDR.busy || typeof history === 'undefined') return;
   if (typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE !== 'conversations') return;   // the Map's address is the Map's, whatever is opened behind it
   var here = talkAddressHere(); if (!here.open) return;
-  var q = new URLSearchParams(); q.set('open', here.open); q.set('v', here.v); if (here.f) q.set('f', here.f); if (here.i) q.set('i', here.i); if (here.at) q.set('at', here.at); if (here.sub) q.set('sub', here.sub); if (here.c) q.set('c', here.c);
+  var q = new URLSearchParams(); q.set('open', here.open); q.set('v', here.v); if (here.f) q.set('f', here.f); if (here.i) q.set('i', here.i); if (here.at) q.set('at', here.at); if (here.sub) q.set('sub', here.sub); if (here.c) q.set('c', here.c); ['p', 'pm', 'pc'].forEach(function(k) { if (here[k]) q.set(k, here[k]); });
   var next = '?' + q.toString(); if (next === ADDR.last) return;
   var first = ADDR.last === null; ADDR.last = next;
   try { history[replace || first ? 'replaceState' : 'pushState']({ osiris: 'conversations' }, '', next + location.hash); } catch (e) { /* a page that cannot change its address */ }
@@ -509,6 +513,7 @@ function talkApplyAddress(a) {
       } else if (a.at && o.indexOf('agent:') === 0) { talkGoTo(a.at); } else detWant({ f: a.f, i: a.i });
       if (o.indexOf('agent:') === 0 || o === 'global' || o.indexOf('project:') === 0) { DET.userOpen = a.v === 'details'; detLayout(); }
       if (typeof CONVOS !== 'undefined') { if (!a.c) convoClose(true); else if (CONVOS.open !== a.c) convoOpen(a.c); }
+      if (typeof fileApply === 'function') fileApply(a);
     }
   } finally { ADDR.busy = false; ADDR.last = location.search; }
 }
@@ -520,16 +525,16 @@ async function openDetails(open, f, i) { return openAddress({ open: open, v: 'de
 async function openAddress(a) {
   if (typeof closeOverlay === 'function') closeOverlay(true); // a page open over this one gives way
   var q = new URLSearchParams(); q.set('open', a.open); q.set('v', a.v || 'details');
-  ['f', 'i', 'at', 'sub', 'c'].forEach(function(k) { if (a[k]) q.set(k, a[k]); });
+  ['f', 'i', 'at', 'sub', 'c', 'p', 'pm', 'pc'].forEach(function(k) { if (a[k]) q.set(k, a[k]); });
   try { history.pushState({ osiris: 'conversations' }, '', '?' + q.toString() + location.hash); } catch (e) { /* a page that cannot change its address */ }
-  var here = { open: a.open, v: a.v || 'details', f: a.f || null, i: a.i || null, at: a.at || null, sub: a.sub || null, c: a.c || null };
+  var here = { open: a.open, v: a.v || 'details', f: a.f || null, i: a.i || null, at: a.at || null, sub: a.sub || null, c: a.c || null, p: a.p || null, pm: a.pm || null, pc: a.pc || null };
   if (talkOpenNow() && talkEl('talk-list')) { ADDR.applied = true; talkApplyAddress(here); return; }
   ADDR.applied = false; // Agents is drawn next, and reads the address
   await switchSurface('conversations');
 }
 function talkEl(id) { return document.getElementById(id); }
 function talkOpenNow() { return typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'conversations'; }
-function talkClose() { if (typeof convoClose === 'function') convoClose(true); talkKeepPlace(); if (TALK.reads) TALK.reads.abort(); TALK.reads = new AbortController(); if (TALK.source) { TALK.source.close(); TALK.source = null; } TALK.turn++; }
+function talkClose() { if (typeof convoClose === 'function') convoClose(true); if (typeof fileClose === 'function') fileClose(true); talkKeepPlace(); if (TALK.reads) TALK.reads.abort(); TALK.reads = new AbortController(); if (TALK.source) { TALK.source.close(); TALK.source = null; } TALK.turn++; }
 function talkSessions() { return (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.sessions) || []; }
 
 // Where the reader is: the first items in view and how far each stands from the top. Several, because the
@@ -614,6 +619,17 @@ function talkPaint(older) {
   if (typed) { var back = document.getElementById(typed.id); if (back) { back.focus({ preventScroll: true }); back.setSelectionRange(typed.at, typed.at); } }
   talkHold(place); talkLatestShow();
 }
+function talkStripKey(b) { var d = b.dataset; return d.fvTab ? 'tab:' + d.fvTab : d.fvX ? 'x:' + d.fvX : d.id || d.job || 'status'; }
+function talkStripPaint(forced) {
+  var strip = talkEl('talk-strip'), stripHtml = talkStripHtml(TALK, CREW, talkSessions().find(function(s) { return s.id === TALK.job; }));
+  if (strip && (forced || TALK.stripped !== stripHtml)) {
+    var was = strip.querySelector('.hd-tabs'), left = was ? was.scrollLeft : 0, sat = document.activeElement && strip.contains(document.activeElement) ? talkStripKey(document.activeElement) : '';
+    strip.innerHTML = stripHtml; TALK.stripped = stripHtml; strip.hidden = !stripHtml;
+    if (strip.querySelector('.hd-tabs')) strip.querySelector('.hd-tabs').scrollLeft = left;
+    var on = strip.querySelector('.fv-tab[data-on]'); if (on && TALK.stripOn !== on.textContent) on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); TALK.stripOn = on ? on.textContent : '';
+    if (sat) { var back = Array.from(strip.querySelectorAll('button')).find(function(b) { return talkStripKey(b) === sat; }); if (back) back.focus({ preventScroll: true }); }
+  }
+}
 function talkPaintFrame() {
   var now = (typeof netNow === 'function' ? netNow() : Date.now()), list = talkEl('talk-list'); if (!list) return;
   var at = { job: TALK.job, sub: TALK.sub && TALK.sub.id, project: CREW.who ? null : TALK.project }, here = [at.job, at.sub, at.project].join('/');
@@ -641,13 +657,7 @@ function talkPaintFrame() {
     top0.innerHTML = head; TALK.headed = head;
     if (more && (more = top0.querySelector('.det-more'))) more.open = true;
   }
-  var strip = talkEl('talk-strip'), stripHtml = talkStripHtml(TALK, CREW, talkSessions().find(function(s) { return s.id === TALK.job; }));
-  if (strip && (forced || TALK.stripped !== stripHtml)) {
-    var was = strip.querySelector('.hd-tabs'), left = was ? was.scrollLeft : 0, sat = document.activeElement && strip.contains(document.activeElement) ? document.activeElement.dataset.id || document.activeElement.dataset.job || 'status' : '';
-    strip.innerHTML = stripHtml; TALK.stripped = stripHtml; strip.hidden = !stripHtml;
-    if (strip.querySelector('.hd-tabs')) strip.querySelector('.hd-tabs').scrollLeft = left;
-    if (sat) { var back = Array.from(strip.querySelectorAll('button')).find(function(b) { return (b.dataset.id || b.dataset.job || 'status') === sat; }); if (back) back.focus({ preventScroll: true }); }
-  }
+  talkStripPaint(forced);
   var tools = talkEl('talk-tools'), toolsHtml = talkToolsHtml(TALK.about, status, CREW);
   if (tools && (forced || TALK.tooled !== toolsHtml)) { tools.innerHTML = toolsHtml; TALK.tooled = toolsHtml; }
 }
@@ -888,7 +898,11 @@ function talkClick(e) {
     talkAddressPush(); return;
   }
   if (e.target.closest('[data-det-toggle]')) { DET.userOpen = !DET.shown; try { sessionStorage.setItem(DET_OPEN_KEY, DET.userOpen ? 'yes' : 'no'); } catch (x) { /* private window */ } detLayout(); talkAddressPush(); return; }
-  var pick = e.target.closest('[data-job]'); if (pick) { talkOpen(pick.dataset.job, true); return; }
+  var pick = e.target.closest('[data-job]'); if (pick) {
+    // the agent's own tab, while a file lies over its chat: the chat is still there, nothing is read again
+    if (pick.closest('#talk-strip') && typeof fileClose === 'function' && FILES.open === TALK.job && !TALK.sub) { FILES.from = 'chat'; fileClose(); return; }
+    talkOpen(pick.dataset.job, true); return;
+  }
   var b = e.target.closest('[data-talk]'); if (!b) return;
   var what = b.dataset.talk;
   if (what === 'retry') talkOpen(TALK.job, false, TALK.sub);

@@ -2464,12 +2464,34 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         return await _files_answer(job, request, lambda s, t: session_files.find(s, t, q))
 
-    @app.get("/sessions/{job}/files/diff", response_model=None)
-    async def session_files_diff_route(job: str, request: Request, path: str) -> Any:
-        """One changed file of that folder as the rows a step of the conversation is drawn with."""
+    @app.get("/sessions/{job}/files/commits", response_model=None)
+    async def session_files_commits_route(job: str, request: Request, skip: int = 0) -> Any:
+        """The last commits of the branch it works on, newest first."""
         from src.orchestrator import session_files
 
-        got = await _files_answer(job, request, lambda s, t: session_files.diff(s, t, path))
+        return await _files_answer(
+            job, request, lambda s, t: session_files.commits(s, t, min(skip, 100_000)))
+
+    @app.get("/sessions/{job}/files/commits/{commit}", response_model=None)
+    async def session_files_commit_route(job: str, commit: str, request: Request) -> Any:
+        """The files one of those commits changed."""
+        from src.orchestrator import session_files
+
+        got = await _files_answer(
+            job, request, lambda s, t: session_files.commit_files(s, t, commit))
+        return got if got is not None else JSONResponse(
+            {"ok": False, "detail": "That commit is not part of this work."}, status_code=404)
+
+    @app.get("/sessions/{job}/files/diff", response_model=None)
+    async def session_files_diff_route(
+        job: str, request: Request, path: str, commit: str = "",
+    ) -> Any:
+        """One changed file of that folder as the rows a step of the conversation is drawn with:
+        against the main branch, by one `commit`, or not committed yet (`now`)."""
+        from src.orchestrator import session_files
+
+        got = await _files_answer(
+            job, request, lambda s, t: session_files.diff(s, t, path, commit))
         return got if got is not None else JSONResponse(
             {"ok": False, "detail": session_files.NOT_CHANGED}, status_code=404)
 
@@ -2482,7 +2504,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         chat_files.py has the rules and the shape). `raw=1` is the picture itself, only for
         images. `files=1` reads the path from the folder the agent works in now, and only from
         there. Read only, private: this machine, this console only."""
-        from src.orchestrator import chat_files, session_files
+        from src.orchestrator import chat_files, pasted, session_files
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
@@ -2524,6 +2546,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 "Content-Disposition": "inline"})
         out = await asyncio.to_thread(
             chat_files.read_file, path, cwd=cwd, transcript=transcript, page=page)
+        if isinstance(out.get("path"), str) and (
+                given := await asyncio.to_thread(pasted.name_of, out["path"])):
+            out["given_name"] = given        # what a sent document was called when it was sent
         if out.get("kind") == "image":
             out["image_url"] = (f"/sessions/{job}/file?raw=1&path={quote(path, safe='')}"
                                 + (f"&helper={quote(helper, safe='')}" if helper else ""))

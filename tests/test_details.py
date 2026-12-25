@@ -80,19 +80,25 @@ def test_an_item_opened_from_the_overview_is_found_again_so_its_acts_work() -> N
 
 
 @needs_node
-def test_a_file_opens_in_the_pane_text_with_the_line_picture_or_folder() -> None:
-    got = _run(_DATA + """
-      const f=(data,extra)=>d.detFileHtml(Object.assign({path:'/home/a/b/x.py',line:42,data},extra||{}));
-      return {text:f({kind:'text',name:'x.py',path:'/home/a/b/x.py',size:2048,text:'a\\nb\\n<c>\\n',page:1,pages:3,first_line:40,line:42}), p1:f({kind:'text',name:'x.py',path:'/p/x.py',text:'one\\ntwo',page:0,pages:1,first_line:1}),
-        late:f({kind:'text',name:'x.py',path:'/p/x.py',text:'one',page:1,pages:2}), big:f({kind:'text',name:'x.py',path:'/p/x.py',text:'one',page:0,pages:9,first_line:null}), image:f({kind:'image',name:'a.png',path:'/p/a.png',image_url:'/sessions/j/file?raw=1&path=1'}),
-        folder:f({kind:'folder',name:'b',path:'/home/a/b',hidden:2,entries:[{name:'x.py',kind:'file',size:2048},{name:'sub',kind:'folder'},{name:'l',kind:'broken'}]}),
+def test_a_file_is_drawn_as_text_with_the_line_a_picture_or_a_folder() -> None:
+    got = _run("""const F=require(process.cwd()+'/src/ui/static/files.js');const f=(data,extra)=>F.filesFileHtml(Object.assign({path:'/home/a/b/x.py',job:'j',line:42,data},extra||{}));
+      return {text:f({kind:'text',name:'x.py',path:'/home/a/b/x.py',size:2048,text:'a\\nb\\n<c>\\n',page:1,pages:3,first_line:40,line:42}), p1:f({kind:'text',path:'/p/x.py',text:'one\\ntwo',page:0,pages:1,first_line:1}),
+        late:f({kind:'text',path:'/p/x.py',text:'one',page:1,pages:2}), big:f({kind:'text',path:'/p/x.py',text:'one',page:0,pages:9,first_line:null}), image:f({kind:'image',path:'/p/a.png',image_url:'/sessions/j/file?raw=1&path=1'}),
+        folder:f({kind:'folder',name:'b',path:'/home/a/b',hidden:2,entries:[{name:'x.py',kind:'file',size:2048},{name:'sub',kind:'folder'},{name:'l',kind:'broken'}]}), pdf:f({kind:'pdf',path:'/p/a.pdf'}),
         missing:f({kind:'missing',name:'x'}), refused:f({kind:'not_shown',name:'.env',why:'It holds a password.'}), loading:f(null), failed:f(null,{error:'The console did not answer'})};""")
-    assert 'data-n="42"' in got["text"] and "df-line hit" in got["text"] and "&lt;c&gt;" in got["text"] and "Part 2 of 3" in got["text"] and "Earlier part" in got["text"] and "Later part" in got["text"]
-    assert "Copy path" in got["text"] and "2 KB" in got["text"] and "data-det-fileback" in got["text"] and "Open in the editor" not in got["text"]
-    assert 'data-n="1"' in got["p1"] and "Part" not in got["p1"] and 'data-n=' not in got["late"] and "plain" in got["late"] and 'data-n=' not in got["big"]
-    assert 'data-talk-img="/sessions/j/file?raw=1&amp;path=1"' in got["image"]
-    assert got["folder"].count("data-det-file=") == 3 and 'data-det-file="/home/a/b/sub"' in got["folder"] and "sub/" in got["folder"] and "Up one folder" in got["folder"] and "2 left out on purpose" in got["folder"]
+    assert 'data-n="42"' in got["text"] and "df-line hit" in got["text"] and "&lt;c&gt;" in got["text"] and "Part 2 of 3" in got["text"] and "Earlier part" in got["text"] and "Next part" in got["text"]
+    assert 'data-n="1"' in got["p1"] and "Part" not in got["p1"] and 'data-n=' not in got["late"] and "plain" in got["late"] and 'data-n="1"' in got["big"]
+    assert 'data-talk-img="/sessions/j/file?raw=1&amp;path=1"' in got["image"] and "download=1" in got["pdf"]
+    assert got["folder"].count("data-fv-go=") == 2 and 'data-fv-go="/home/a/b/sub"' in got["folder"] and "sub/" in got["folder"] and "2 left out on purpose" in got["folder"]
     assert "not there any more" in got["missing"] and "holds a password" in got["refused"] and "Loading" in got["loading"] and "Try again" in got["failed"]
+
+
+@needs_node
+def test_a_tab_that_was_clicked_stays_when_the_address_asked_for_another_one() -> None:
+    """The tab of the address is taken up when the first reading ends, which on a busy computer is seconds later."""
+    got = _run("""globalThis.DET=D;globalThis.detPaint=()=>{};const S=require(process.cwd()+'/src/ui/static/side.js');
+      D.want={f:null};S.sideGo('files');return {want:D.want,filter:D.filter};""")
+    assert got == {"want": None, "filter": "files"}
 
 
 def test_the_address_says_what_is_open_and_the_page_never_names_a_harness() -> None:

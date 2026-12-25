@@ -37,6 +37,8 @@ from src.orchestrator.chat_files import PATH_MAX, forbidden
 
 SHOWN = 200                         # changed files listed
 FOUND = 50
+COMMITS = 20                        # commits in one answer
+TITLE_LONG = 200
 DIFF_LINES = 2000                   # lines of one file's change
 WALK_FILES, WALK_SECS = 20_000, 0.4     # a folder without git: names looked at, at most
 GIT_SECS = 3.0
@@ -342,6 +344,9 @@ def _own_edits(transcript: Path, place: Place, wait: float) -> dict[str, dict[st
 # ---- what is different -------------------------------------------------------------------------
 
 
+_HASH = re.compile(r"[0-9a-f]{7,64}")
+
+
 def _text(raw: bytes) -> str:
     return raw.decode(errors="surrogateescape")
 
@@ -423,6 +428,24 @@ def _never(place: Place, *paths: str) -> str | None:
     return None
 
 
+def _between(place: Place, commit: str) -> tuple[str, str] | None:
+    """(what a commit was made from, the commit), when it is one this place's work stands on. What
+    comes in is only ever a hash, never a name or a range."""
+    if place.git is None or not _HASH.fullmatch(commit):
+        return None
+    whole = place.git.line("rev-parse", "--verify", "-q", f"{commit}^{{commit}}")
+    if whole is None or place.git.output("merge-base", "--is-ancestor", whole, "HEAD") is None:
+        return None
+    before = place.git.line("rev-parse", "--verify", "-q", f"{whole}^1") or place.git.line(
+        "hash-object", "-t", "tree", os.devnull)
+    return (before, whole) if before else None
+
+
+def _committed(place: Place, ends: tuple[str, str]) -> list[dict[str, Any]]:
+    assert place.git is not None
+    return _parse(place.git.output("diff", "--raw", "--numstat", "-z", *_DIFF, *ends, "--") or b"")
+
+
 def _all_changes(place: Place, base: str) -> list[dict[str, Any]]:
     assert place.git is not None
     rows = _parse(place.git.output("diff", "--raw", "--numstat", "-z", *_DIFF, base, "--") or b"")
@@ -448,7 +471,8 @@ def _dated(place: Place, rows: list[dict[str, Any]]) -> None:
 def changes(state: dict[str, Any], transcript: Path | None, *, home: Path | None = None,
             wait: float = WAIT) -> dict[str, Any]:
     """The answer of GET /sessions/{job}/files: {folder, name, root, git, branch, base, changed,
-    more, hidden, reading}, or {folder: None, why, reading}."""
+    more, hidden, reading}, or {folder: None, why, reading}. `changed` is against the main branch;
+    `open` (with open_more, open_hidden) is the part of it that is not committed yet."""
     place = place_of(state, transcript, home, wait)
     if isinstance(place, str):
         return {"folder": None, "why": place, "reading": place == LOOKING}
@@ -465,6 +489,20 @@ def changes(state: dict[str, Any], transcript: Path | None, *, home: Path | None
             rows.append({"path": path, "added": did["added"], "removed": did["removed"],
                          "state": "removed" if not there else
                          "new" if did["created"] else "changed"})
+    shown, more, hidden = _shown(place, rows, own)
+    out = {"folder": str(place.folder), "name": place.folder.name, "root": str(place.root),
+           "git": place.git is not None, "branch": branch, "base": name, "changed": shown,
+           "more": more, "hidden": hidden, "reading": own is None}
+    if place.git is not None:
+        head = "HEAD" if name is not None else base or "HEAD"
+        out["open"], out["open_more"], out["open_hidden"] = _shown(
+            place, _all_changes(place, head), own)
+    return out
+
+
+def _shown(place: Place, rows: list[dict[str, Any]], own: dict[str, dict[str, Any]] | None,
+           ) -> tuple[list[dict[str, Any]], int, int]:
+    """(the rows as the page gets them, newest first; how many more; how many are never named)."""
     _dated(place, rows)
     shown: list[dict[str, Any]] = []
     hidden = more = 0
@@ -484,9 +522,39 @@ def changes(state: dict[str, Any], transcript: Path | None, *, home: Path | None
             "when": datetime.fromtimestamp(when, UTC).isoformat(timespec="seconds")
             if when else None,
             "by_this_agent": None if own is None else r["path"] in own})
-    return {"folder": str(place.folder), "name": place.folder.name, "root": str(place.root),
-            "git": place.git is not None, "branch": branch, "base": name, "changed": shown,
-            "more": more, "hidden": hidden, "reading": own is None}
+    return shown, more, hidden
+
+
+# ---- the last commits --------------------------------------------------------------------------
+
+
+def commits(state: dict[str, Any], transcript: Path | None, skip: int = 0, *,
+            home: Path | None = None) -> dict[str, Any]:
+    """The answer of GET /sessions/{job}/files/commits: {commits: [{id, title, who, when}], more},
+    newest first, of the branch it works on. A name, never an address."""
+    place = place_of(state, transcript, home)
+    if isinstance(place, str) or place.git is None:
+        return {"commits": [], "more": False}
+    said = place.git.output("log", "-z", f"-n{COMMITS + 1}", f"--skip={max(0, skip)}",
+                            "--no-show-signature", "--format=%H%n%an%n%cI%n%s", "HEAD", "--")
+    rows = [c.split("\n", 3) for c in _said(_text(said or b"")).split("\0") if c]
+    return {"commits": [{"id": r[0], "who": r[1][:80], "when": r[2], "title": r[3][:TITLE_LONG]}
+                        for r in rows[:COMMITS] if len(r) == 4], "more": len(rows) > COMMITS}
+
+
+def commit_files(state: dict[str, Any], transcript: Path | None, commit: str, *,
+                 home: Path | None = None) -> dict[str, Any] | None:
+    """The answer of GET /sessions/{job}/files/commits/{id}: {changed, more, hidden}, or None when
+    the work of this session does not stand on that commit."""
+    place = place_of(state, transcript, home)
+    if isinstance(place, str) or (ends := _between(place, commit)) is None:
+        return None
+    named = [r for r in sorted(_committed(place, ends), key=lambda r: str(r["path"]))]
+    seen = [r for r in named
+            if _never(place, r["path"], *([r["from"]] if "from" in r else [])) is None]
+    return {"changed": [r | {k: _said(r[k]) for k in ("path", "from") if k in r}
+                        for r in seen[:SHOWN]],
+            "more": max(0, len(seen) - SHOWN), "hidden": len(named) - len(seen)}
 
 
 # ---- finding a file by its name ----------------------------------------------------------------
@@ -606,10 +674,11 @@ def _inside(place: Place, path: str) -> bool:
     return held == place.folder or place.folder in held.parents
 
 
-def diff(state: dict[str, Any], transcript: Path | None, path: str, *,
+def diff(state: dict[str, Any], transcript: Path | None, path: str, commit: str = "", *,
          home: Path | None = None) -> dict[str, Any] | None:
     """The answer of GET /sessions/{job}/files/diff: {kind, state, diffs} as step_view draws it, or
-    None when the file is not changed or not in the folder."""
+    None when the file is not changed or not in the folder. Against the main branch; `commit` asks
+    for what one commit did to it, and `now` for what is not committed yet."""
     place = place_of(state, transcript, home)
     if isinstance(place, str) or not _inside(place, path):
         return None
@@ -619,8 +688,16 @@ def diff(state: dict[str, Any], transcript: Path | None, path: str, *,
     hunks: list[dict[str, Any]] = []
     no: str | None = None
     if place.git is not None:
-        base = _base(place.git)[0] or "HEAD"
-        row = next((r for r in _all_changes(place, base) if r["path"] == path), None)
+        ends: tuple[str, ...]
+        if commit and commit != "now":
+            if (two := _between(place, commit)) is None:
+                return None
+            ends, rows = two, _committed(place, two)
+        else:
+            base, name = _base(place.git)
+            ends = ("HEAD",) if commit and name is not None else (base or "HEAD",)
+            rows = _all_changes(place, ends[0])
+        row = next((r for r in rows if r["path"] == path), None)
         if row is None:
             return None
         if row.get("untracked"):
@@ -630,7 +707,7 @@ def diff(state: dict[str, Any], transcript: Path | None, path: str, *,
             if _never(place, both[0]) is not None:
                 hunks, no = [], "It was made from a file that is never shown."
             else:
-                hunks = _patch(place.git.output("diff", "-p", "-U3", *_DIFF, base, "--", *both)
+                hunks = _patch(place.git.output("diff", "-p", "-U3", *_DIFF, *ends, "--", *both)
                                or b"")
                 no = None if hunks else (
                     "It is not a text file." if row["added"] is None else

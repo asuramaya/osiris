@@ -3337,7 +3337,8 @@ async def _ack_mail(
 
 
 async def cmd_inbox(*, project: str | None, session: str | None = None,
-                    as_json: bool = False, text: bool = False, ack: str | None = None) -> int:
+                    as_json: bool = False, text: bool = False, ack: str | None = None,
+                    conversations: bool = False, conversation: int | None = None) -> int:
     """osiris inbox [--project <repo>] [--session <id>]: a peek at a mailbox,
     terminal-native. Always a peek (never leases): settling mail is an agent's own act
     mid-session, not a human glancing from a terminal.
@@ -3366,6 +3367,12 @@ async def cmd_inbox(*, project: str | None, session: str | None = None,
         fallback = None
     if ack is not None:
         return await _ack_mail(url, params, ack.strip().lower())
+    if conversations or conversation is not None:
+        params = {**params, **({"conversation": conversation} if conversation is not None
+                               else {"conversations": True})}
+        return await _call_and_emit_text(
+            url, "inbox", params, as_json=True, title="conversations",
+            error_prefix="osiris inbox", text_only=False, fallback_params=None)
     scope = (f" --session {session}" if session else "") + (f" --project {project}"
                                                             if project else "")
 
@@ -6176,6 +6183,8 @@ async def cmd_send(
     want_prior_art: bool = False, want_listener: bool = False,
     from_project: str | None = None, actor: str = _CONSOLE_ACTOR,
     as_json: bool = False, pool: asyncpg.Pool | None = None,
+    conversation: int | None = None, people: list[str] | None = None,
+    title: str | None = None, event: bool = False,
 ) -> int:
     """osiris send <body> [--to PROJECT | --to-agent AGENT] ... - the console-script entry point
     onto mailbox.send_message, the SAME function the send MCP tool wraps (no duplicated
@@ -6225,11 +6234,14 @@ async def cmd_send(
             res = await send_message(
                 pool, from_agent=actor, from_project=from_project, to_project=to,
                 to_agent=to_agent, body=body, reply_to=reply_to, desk_kind=desk,
-                grade=grade, require_seat=require_seat, threads=threads, headline=headline)
+                grade=grade, require_seat=require_seat, threads=threads, headline=headline,
+                conversation=conversation, people=people, title=title, event=event)
         except ValueError as e:
             print(f"osiris send: refused: {e}", file=sys.stderr)
             return 1
         out: dict[str, Any] = {"sent": res["id"], "from": actor}
+        if res.get("conversation"):
+            out["conversation"] = res["conversation"]
         if res["thread_id"] is not None:
             out["thread"] = res["thread_id"]
         if res.get("dedup"):
@@ -6257,6 +6269,10 @@ async def cmd_send(
                     out["dispatch"] = await dispatch_dm(
                         pool, addressee=res["to_agent"], msg_id=res["id"], sender=actor,
                         settings=dispatch_settings)
+                    from src.orchestrator.conversations import other_addressees
+                    for slot, more in await other_addressees(pool, res["id"]):
+                        await dispatch_dm(pool, addressee=more, msg_id=res["id"], sender=actor,
+                                          slot=slot, settings=dispatch_settings)
                 except Exception as exc:  # noqa: BLE001 - the send already committed; confess
                     out["dispatch"] = {"mode": "deferred",
                                        "detail": f"immediate dispatch failed ({exc}). "
@@ -9532,6 +9548,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_inbox.add_argument("--session", default=None,
                          help="a harness session id: read that session's own mailbox (its "
                               "direct mail, held seats, and project broadcasts)")
+    p_inbox.add_argument("--conversations", action="store_true",
+                         help="list the conversations this session is in")
+    p_inbox.add_argument("--conversation", type=int, default=None,
+                         help="open one conversation by its number (private ones only to "
+                              "the people in them)")
     p_inbox.add_argument("--json", action="store_true", dest="as_json",
                          help="machine-readable: one compact JSON line, for a script or an agent")
     p_inbox.add_argument("--ack", default=None, metavar="IDS|all-fyi",
@@ -10127,6 +10148,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_send.add_argument("--headline", default=None,
                         help="a question to the operator in one plain sentence, at most 110 "
                              "letters, no ids or file names")
+    p_send.add_argument("--conversation", type=int, default=None,
+                        help="write into this conversation (its number)")
+    p_send.add_argument("--people", nargs="*", default=None,
+                        help="name several people: only they are owed the message")
+    p_send.add_argument("--topic", default=None,
+                        help="start a conversation, one plain sentence")
+    p_send.add_argument("--event", action="store_true",
+                        help="an automatic notice, shown as one quiet line")
     p_send.add_argument("--want-prior-art", action="store_true",
                         help="run the same prior-art search record_decision does")
     p_send.add_argument("--want-listener", action="store_true",
@@ -11141,7 +11170,9 @@ def _main(argv: list[str] | None = None) -> int:
                                        text=args.text))
     if args.command == "inbox":
         return asyncio.run(cmd_inbox(project=args.project, session=args.session,
-                                     as_json=args.as_json, text=args.text, ack=args.ack))
+                                     as_json=args.as_json, text=args.text, ack=args.ack,
+                                     conversations=args.conversations,
+                                     conversation=args.conversation))
     if args.command == "team":
         return asyncio.run(cmd_team(seat=args.seat, as_json=args.as_json, text=args.text))
     if args.command == "desk":
@@ -11266,7 +11297,8 @@ def _main(argv: list[str] | None = None) -> int:
             desk=args.desk, grade=args.grade, require_seat=args.require_seat,
             threads=args.threads, headline=args.headline, want_prior_art=args.want_prior_art,
             want_listener=args.want_listener, from_project=args.from_project,
-            actor=args.actor, as_json=args.as_json))
+            actor=args.actor, as_json=args.as_json, conversation=args.conversation,
+            people=args.people, title=args.topic, event=args.event))
     if args.command == "decide":
         return asyncio.run(cmd_decide(
             args.summary, kind=_decide_kind(args.kind), rationale=args.rationale,

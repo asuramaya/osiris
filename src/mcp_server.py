@@ -964,6 +964,9 @@ async def _seam_field(ctx: Context | None) -> str | None:
         return None
 
 
+_CONVERSATIONS_LINE = ("Mail is read in conversations: inbox(conversations=True) lists yours; "
+                       "send(topic=...) starts one; answer with reply_to.")
+
 mcp = BoundedMCP(
     "osiris",
     # when to call comes first: with the list alone no real session ever left a handoff
@@ -5717,7 +5720,7 @@ async def orient(project: str | None = None, subagent_id: str | None = None,
             **({"osiris_health": organs} if organs else {}),
             **seam,
             **(await seat_bearings(pool, who) if who else {}),
-            "mail": mail,
+            "mail": mail, "conversations": _CONVERSATIONS_LINE,
             **({"fleet_pulse": pulse} if pulse else {}),
             **op_mail,
             **({"charter": charter or _CHARTER_UNDECLARED} if charter_seat is not None else {}),
@@ -5792,7 +5795,7 @@ async def orient(project: str | None = None, subagent_id: str | None = None,
     result = {
         "you": who, "model": (ident.model if ident else None), "project": proj,
         **(await seat_bearings(pool, who) if who else {}),
-        "mail": mail,
+        "mail": mail, "conversations": _CONVERSATIONS_LINE,
         **({"fleet_pulse": pulse} if pulse else {}),
         **op_mail,
         **({"charter": charter or _CHARTER_UNDECLARED} if charter_seat is not None else {}),
@@ -6572,7 +6575,7 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
                session_anchor: str | None = None,
                want_prior_art: bool = False, want_listener: bool = False,
                conversation: int | None = None, people: list[str] | None = None,
-               title: str | None = None, event: bool = False,
+               topic: str | None = None, event: bool = False,
                ctx: Context | None = None) -> dict[str, Any]:
     """Message the fleet. `to`=<project> is a broadcast, the group chat ('operator' reaches
     the human's desk); `to_agent`=<agent:id> is a private direct message. `to` refuses a
@@ -6590,9 +6593,10 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
     `headline`: a question to the operator in one plain sentence, max 110 letters, no ids.
 
     Every message is in a conversation (result `conversation`): `conversation=<id>` writes into
-    one, `title=` starts one, `people=[names]` owes one message to several people only. Else a
-    reply stays with its mail, a cited mail number joins that mail, to=<project> goes to the
-    project's standing one, else the standing one of the two. `event=true`: an automatic notice.
+    one, `topic=` (a plain sentence) starts one, `people=[names]` owes one message to several
+    people only. Else a reply stays with its mail, a cited mail number joins that mail,
+    to=<project> goes to the project's standing one, else the standing one of the two.
+    `event=true`: an automatic notice.
 
     `want_prior_art`/`want_listener` return the full prior_art list and listener block;
     default is a one-line `prior_art_flag` only."""
@@ -6627,7 +6631,7 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
                                  to_project=to, to_agent=to_agent, body=body, reply_to=reply_to,
                                  desk_kind=desk, grade=grade, require_seat=require_seat,
                                  threads=threads, headline=headline, conversation=conversation,
-                                 people=people, title=title, event=event)
+                                 people=people, title=topic, event=event)
     except ValueError as e:
         return {"error": str(e)}
     out: dict[str, Any] = {
@@ -6679,9 +6683,10 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
                 from src.orchestrator.trigger import answer_within, dispatch_dm
                 out["dispatch"] = await answer_within(dispatch_dm(
                     pool, addressee=res["to_agent"], msg_id=res["id"], sender=actor))
-                for more in res.get("people_named", [])[1:]:  # the others it names are woken too
+                from src.orchestrator.conversations import other_addressees
+                for slot, more in await other_addressees(pool, res["id"]):  # woken too
                     await answer_within(dispatch_dm(
-                        pool, addressee=more, msg_id=res["id"], sender=actor))
+                        pool, addressee=more, msg_id=res["id"], sender=actor, slot=slot))
             except Exception as exc:  # noqa: BLE001, the send already committed; confess
                 out["dispatch"] = {"mode": "deferred",
                                    "detail": f"immediate dispatch failed ({exc}), the "
@@ -6914,6 +6919,7 @@ async def inbox(project: str | None = None, peek: bool = False,
                 subagent_type: str | None = None, session_anchor: str | None = None,
                 want_prior_art: bool = False, render: str | None = None,
                 as_seat: str | None = None, include_settled: bool = True,
+                conversations: bool = False, conversation: int | None = None,
                 ctx: Context | None = None) -> dict[str, Any]:
     """Read messages other agents left for you. Defaults to your mounted project; pass
     `project` for another's ('operator' reads the human's desk). Reading leases a
@@ -6922,20 +6928,15 @@ async def inbox(project: str | None = None, peek: bool = False,
     without leasing. Check after mount()/compaction. The operator's desk is different:
     glance with peek only, settle only at the human's explicit word.
 
-    `want_prior_art=True` returns each message's full prior_art list; default is a
+    `conversations=True` lists yours; `conversation=<id>` opens one (a private one only to its
+    people). `want_prior_art=True` returns each message's full prior_art list; default is a
     `prior_art_count` only.
 
-    `as_seat=<seat canonical>` is a completely separate, read-only mode: it lets a
-    coordinator read another seat's received direct messages, never leased, never
-    settled (`ack` is refused alongside it). Charter-gated: you must govern (an active
-    `governs` link) at least one project that seat also charters, or it refuses; a
-    vacant target (no holder has ever existed) returns an empty list, not an error.
-    `include_settled=True` (default) also surfaces mail the target already dealt with,
-    `settled` marked per row, for auditing what happened rather than queuing new work
-    for yourself; `False` narrows to only what the target never read. Broadcasts are
-    deliberately excluded (already visible to anyone in that project's own inbox);
-    direct messages are the only genuinely unsurfaceable kind. Every other parameter
-    above is ignored in this mode.
+    `as_seat=<seat canonical>`: a read-only mode for a coordinator to read another seat's received
+    direct messages (never leased or settled, `ack` refused). Charter-gated: you must govern a
+    project that seat also charters. A vacant target returns an empty list. `include_settled`
+    (default true) also shows what the target already dealt with. Every other parameter is
+    ignored in this mode.
 
     `render='text'`: a glance that never leases; returns only {"text": <str>}. Your own mailbox
     renders one line per ask message, fyi folded to a trailing count
@@ -6950,6 +6951,20 @@ async def inbox(project: str | None = None, peek: bool = False,
     else:
         ident = await _ident_for(ctx, session_anchor)
     pool = await _pool_get()
+    if (conversations or conversation is not None) and ident is not None:
+        from src.orchestrator import conversation_reads as cr
+        from src.orchestrator.messages import Names
+
+        try:
+            if conversation is not None:
+                got = await cr.read_conversation(
+                    pool, Names(), conversation, reader_agent=ident.agent_id,
+                    reader_project=ident.project)
+                return got or {"error": "There is no such conversation."}
+            return await cr.list_conversations(
+                pool, Names(), level="agent", agent=ident.agent_id, limit=50)
+        except PermissionError as exc:
+            return {"error": str(exc)}
     # Mail is otherwise unsurfaceable: as_seat switches to a completely
     # separate, read-only mode. A coordinator reading another seat's received DMs
     # (including already-settled ones, `include_settled=True` by default: the point is

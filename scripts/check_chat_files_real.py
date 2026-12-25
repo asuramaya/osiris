@@ -20,15 +20,15 @@ async def main():
             await page.evaluate("talkOpen(talkSessions()[0].id, true)"); await page.wait_for_timeout(4000)
             for name, path, line in CASES:
                 await page.evaluate(f"detOpenFile({json.dumps(path)}, {line})")
-                await page.wait_for_function("DET.file && (DET.file.data || DET.file.error)", timeout=60000); await page.wait_for_timeout(500)
-                r = await page.evaluate("({kind: DET.file.data && DET.file.data.kind, err: DET.file.error, text: document.querySelector('#det-host .det').innerText.slice(0,160), hit: (document.querySelector('.df-line.hit')||{}).dataset && document.querySelector('.df-line.hit').dataset.n, lines: document.querySelectorAll('.df-line').length, img: !!document.querySelector('.df-img img'), imgW: (document.querySelector('.df-img img')||{}).naturalWidth, entries: document.querySelectorAll('#det-host .dr-open[data-det-file]').length})")
+                await page.wait_for_function("filesState(TALK.job).view && (filesState(TALK.job).view.data || filesState(TALK.job).view.error)", timeout=60000); await page.wait_for_timeout(500)
+                r = await page.evaluate("({kind: filesState(TALK.job).view.data && filesState(TALK.job).view.data.kind, err: filesState(TALK.job).view.error, text: document.querySelector('#fileview').innerText.slice(0,160), hit: (document.querySelector('.df-line.hit')||{}).dataset && document.querySelector('.df-line.hit').dataset.n, lines: document.querySelectorAll('.df-line').length, img: !!document.querySelector('.df-img img'), imgW: (document.querySelector('.df-img img')||{}).naturalWidth, entries: document.querySelectorAll('#det-host .dr-open[data-fv-go]').length})")
                 if name == "text_later_page":
-                    r["pager"] = await page.evaluate("!!document.querySelector('[data-det-filepage]')")
+                    r["pager"] = await page.evaluate("!!document.querySelector('[data-fv-page]')")
                     if r["pager"]:
-                        await page.click("[data-det-filepage] >> nth=-1"); await page.wait_for_function("DET.file.data && DET.file.data.page >= 1", timeout=60000)
-                        r["page2_first_line"] = await page.evaluate("DET.file.data.first_line"); r["page2_numbered"] = await page.evaluate("!!document.querySelector('.df-line[data-n]')")
+                        await page.click("[data-fv-page] >> nth=-1"); await page.wait_for_function("filesState(TALK.job).view.data && filesState(TALK.job).view.data.page >= 1", timeout=60000)
+                        r["page2_first_line"] = await page.evaluate("filesState(TALK.job).view.data.first_line"); r["page2_numbered"] = await page.evaluate("!!document.querySelector('.df-line[data-n]')")
                 out[f"{w}-{name}"] = r; await page.screenshot(path=f"{OUT}/real-{w}-{name}.png")
-            await page.evaluate("document.querySelector('[data-det-file]') || 0")
+            await page.evaluate("document.querySelector('[data-fv-go]') || 0")
             out[f"{w}-errors"] = errs[:2]; await ctx.close()
         await b.close()
     print(json.dumps(out, indent=1))

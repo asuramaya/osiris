@@ -275,3 +275,44 @@ async def test_a_pdf_is_handed_over_only_as_a_download_and_never_shown(client: h
     assert got["kind"] == "pdf" and chat_files.read_pdf_bytes(pdf, cwd=tmp_path, transcript=None) == PDF
     assert chat_files.read_pdf_bytes(txt, cwd=tmp_path, transcript=None) is None        # only a PDF, only as bytes to save
     assert chat_files.read_file(txt, cwd=tmp_path, transcript=None)["kind"] == "text"   # a text file opens in the viewer
+
+
+async def test_a_sent_document_keeps_its_name_beside_it_and_the_list_of_paths_is_unchanged(client: httpx.AsyncClient, tmp_path: Path, said: list[tuple[str, str]]) -> None:
+    out = await _send(client, [(b"a,b\n1,2\n", "../odd/table.csv", "document"), (PNG, "a.png", "image")])
+    assert out["ok"] is True
+    folder = tmp_path / ".osiris-pasted"
+    doc, = list(folder.glob("d-*.csv"))
+    assert pasted.name_of(doc) == "table.csv"                 # the last part only
+    assert pasted.name_of(next(folder.glob("p-*.png"))) is None
+    (_, words), = said
+    assert str(doc) in words and pasted.NAMES not in words      # agents are told the same paths
+    assert pasted.count(folder) == 2 and len(list(folder.glob("d-*"))) == 1
+    # it goes with the file: swept, or taken back
+    old = time.time() - 40 * 86400
+    os.utime(doc, (old, old))
+    assert pasted.sweep(tmp_path) == 1 and pasted.name_of(doc) is None
+
+
+
+async def test_a_names_list_that_is_a_link_is_left_alone_and_its_target_is_not_touched(tmp_path: Path) -> None:
+    folder = pasted.folder_of(tmp_path)
+    target = tmp_path / "precious.txt"
+    target.write_text("keep me\n")
+    os.symlink(target, folder / pasted.NAMES)
+    old = pasted.save(tmp_path, [b"a,b\n"], ["x.csv"], ["document"])    # a name cannot be written through the link
+    assert target.read_text() == "keep me\n"
+    pasted._forget_names(folder)                                          # nor emptied by the tidy
+    assert target.read_text() == "keep me\n" and (folder / pasted.NAMES).is_symlink()
+    assert pasted.name_of(old[0]) is None
+    # a plain list is rewritten as a new file put in its place, keeping only what still exists
+    (folder / pasted.NAMES).unlink()
+    a, b = pasted.save(tmp_path, [b"1\n", b"2\n"], ["one.csv", "two.csv"], ["document", "document"])
+    os.unlink(a)
+    pasted._forget_names(folder)
+    assert pasted.name_of(b) == "two.csv" and (folder / pasted.NAMES).read_text().count("\n") == 1
+    assert not [p for p in folder.iterdir() if p.name.startswith(".names-")]
+    # something that is not a plain file there is not touched
+    (folder / pasted.NAMES).unlink()
+    (folder / pasted.NAMES).mkdir()
+    pasted._forget_names(folder)
+    assert (folder / pasted.NAMES).is_dir()

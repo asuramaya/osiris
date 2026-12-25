@@ -18,9 +18,9 @@ const SIDE_PARTS = {
 const SIDE = { part: {}, starts: [0], shown: 0, at: '', person: null, drawn: {}, files: null, filesJob: '', tabbed: '' };
 
 function sideTabOf(f) { return f === 'needs' ? 'work' : f === 'happened' || f === 'lineage' ? 'history' : f === 'helpers' || f === 'commands' ? 'running' : SIDE_TABS.some(function(t) { return t[0] === f; }) ? f : ''; }
-function sideTab(st) { return st.file ? 'files' : sideTabOf(st.filter) || sideTabOf(detGroupOfKey(st.sel)) || 'work'; }
+function sideTab(st) { return sideTabOf(st.filter) || sideTabOf(detGroupOfKey(st.sel)) || 'work'; }
 function sideHasFiles(st) { return typeof filesMount === 'function' && st.scope && st.scope.kind === 'agent' && typeof TALK !== 'undefined' && !!TALK.job && TALK.job === st.scope.id; }
-function sideTabs(st) { return SIDE_TABS.filter(function(t) { return t[0] !== 'files' || st.file || sideHasFiles(st); }); }
+function sideTabs(st) { return SIDE_TABS.filter(function(t) { return t[0] !== 'files' || sideHasFiles(st); }); }
 
 // Messages are conversations (convos.js) where the server has them, else the letters by person.
 function sideConvos() { return typeof CONVOS !== 'undefined' && CONVOS.on === true; }
@@ -285,11 +285,10 @@ function sidePaint(host, force) {
   var place = [tab, (DET.scope || {}).kind, (DET.scope || {}).id, SIDE.part[tab] || '', SIDE.person || ''].join('|');
   if (place !== SIDE.at) { SIDE.at = place; SIDE.starts = [0]; }
   sidePut(host, '.sd-path', sidePathHtml(DET)); sidePut(host, '.sd-tabs', sideTabsHtml(DET, ctx));
-  var files = tab === 'files' && !DET.file, letter = tab === 'mail' && typeof OsirisMail !== 'undefined' && (/^m:\d+$/.test(DET.sel || '') || OsirisMail.state.writing);
-  host.querySelector('.sd').dataset.view = DET.file ? 'file' : files ? 'files' : letter ? 'letter' : 'list';
+  var files = tab === 'files', letter = tab === 'mail' && typeof OsirisMail !== 'undefined' && (/^m:\d+$/.test(DET.sel || '') || OsirisMail.state.writing);
+  host.querySelector('.sd').dataset.view = files ? 'files' : letter ? 'letter' : 'list';
   if (files) { sideMountFiles(host); return; }
   if (letter) { detMountMail(); return; }
-  if (DET.file) { sidePut(host, '.sd-body', detFileHtml(DET.file)); return; }
   // a half-written answer is never repainted away
   var typing = was && body.contains(was) && /^(TEXTAREA|INPUT|SELECT)$/.test(was.tagName); if (typing && !force && !DET.busy) return;
   if (!force && body.querySelector('details[open]') && !DET.sel) return;
@@ -320,7 +319,8 @@ function sideLevel(kind) {
   detReset(to); DET.filter = tab === 'files' ? 'work' : tab; SIDE.person = null; SIDE.part = {}; detPaint(true); detLoad();
 }
 function sideGo(tab) {
-  DET.filter = tab; DET.sel = null; DET.file = null; DET.said = null; DET.laterFor = null; DET.giving = null; SIDE.person = null;
+  DET.want = null;   // what is clicked counts, also when the address asked for another tab and the first reading is still under way
+  DET.filter = tab; DET.sel = null; DET.said = null; DET.laterFor = null; DET.giving = null; SIDE.person = null;
   if (typeof OsirisMail !== 'undefined' && OsirisMail.state) OsirisMail.state.writing = false;
   detPaint(true); if (tab === 'mail') sideLetters(); if (typeof talkAddressPush === 'function') talkAddressPush();
 }
@@ -375,4 +375,4 @@ if (typeof document !== 'undefined') {
   });
   window.addEventListener('resize', function() { if (DET.scope && detHost()) detPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { SIDE, sideHue, sideShort, SIDE_TABS, sideTabOf, sideTab, sideWork, sideRunning, sidePeople, sideList, sideCurrent, sideSplit, sideAsk, sideNote, sideLong, sidePathHtml, sideTabsHtml, sideHtml, sideFootHtml, sideOpenHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { SIDE, sideGo, sideHue, sideShort, SIDE_TABS, sideTabOf, sideTab, sideWork, sideRunning, sidePeople, sideList, sideCurrent, sideSplit, sideAsk, sideNote, sideLong, sidePathHtml, sideTabsHtml, sideHtml, sideFootHtml, sideOpenHtml };

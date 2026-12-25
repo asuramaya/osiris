@@ -239,24 +239,66 @@ async def list_conversations(
         mine = list(dict.fromkeys(mine))
     if level == "project" and not project:
         raise ValueError("Say which project.")
+    # the filters, laid on the windows too, so a rare word or a quiet agent does not read the
+    # whole table to find its hundred (each is a superset of what the filters below keep)
+    window = "m.id >= $1 AND m.id < $2"
+    window_args: list[Any] = []
+    if q:
+        window_args.append(_like(q))
+        window += f" AND m.body ILIKE ${len(window_args) + 2}"
+    if mine:
+        window_args += [mine, [a + "-%" for a in mine]]
+        a1, a2 = len(window_args) + 1, len(window_args) + 2
+        window += (f" AND (m.from_agent = ANY(${a1}) OR m.to_agent = ANY(${a1}) "
+                   f"OR m.from_agent LIKE ANY(${a2}) OR m.to_agent LIKE ANY(${a2}) "
+                   f"OR m.conversation_id IN (SELECT conversation_id FROM conversation_people "
+                   f"WHERE agent_id = ANY(${a1})) "
+                   f"OR m.id IN (SELECT message_id FROM message_addressees "
+                   f"WHERE agent_id = ANY(${a1})))")
+    if level == "project":
+        window_args.append(project)
+        a1 = len(window_args) + 2
+        window += (f" AND (m.from_project = ${a1} OR m.to_project = ${a1} OR m.conversation_id IN "
+                   f"(SELECT id FROM conversations WHERE project = ${a1}) OR ce.project = ${a1})")
     rows: list[Any] = []
-    seen: set[int] = set()
     top = await pool.fetchval("SELECT coalesce(max(id), 0) FROM fleet_messages")
-    hi = before if before else top + 1
-    step = 1500
-    # newest first, a window of message numbers at a time: a conversation not met in a newer
-    # window has no message there, so it is older than every one that was
-    while hi > 1 and len(rows) <= limit:
-        lo = max(0, hi - step)
-        fresh = [r["cid"] for r in await pool.fetch(
-            f"SELECT DISTINCT cid FROM ({kq('m.id >= $1 AND m.id < $2')}) k", lo, hi)
-            if r["cid"] not in seen]
-        seen.update(fresh)
-        hi, step = lo, min(step * 2, 100_000)
-        if fresh:
-            rows += [r for r in await _aggregate(
-                pool, fresh, _like(q), project if level == "project" else None, mine)
-                if before is None or r["last"] < before]
+    q_like = _like(q)
+    project_of = project if level == "project" else None
+    if q or mine or level == "project":
+        # a filter: a conversation is met at its matching message, which may be old while its
+        # last one is new, so first the numbers of every conversation that matches, then their
+        # real last messages, and the page is cut by those
+        found = [r["cid"] for r in await pool.fetch(
+            f"SELECT DISTINCT cid FROM ({kq(window)}) k", 0, top + 1, *window_args)]
+        lasts: list[tuple[int, int]] = []
+        for at in range(0, len(found), 2000):
+            cte, args = await kcte(pool, found[at:at + 2000])
+            lasts += [(r["cid"], r["last"]) for r in await pool.fetch(
+                f"{cte} SELECT cid, max(id) AS last FROM k WHERE cid = ANY($1::bigint[]) "
+                "GROUP BY cid", *args)]
+        lasts = sorted((x for x in lasts if before is None or x[1] < before),
+                       key=lambda x: -x[1])
+        at = 0
+        while at < len(lasts) and len(rows) <= limit:
+            chunk = [c for c, _ in lasts[at:at + limit + 1]]
+            at += limit + 1
+            rows += await _aggregate(pool, chunk, q_like, project_of, mine)
+    else:
+        seen: set[int] = set()
+        hi = before if before else top + 1
+        step = 1500
+        # newest first, a window of message numbers at a time: a conversation not met in a newer
+        # window has no message there, so it is older than every one that was
+        while hi > 1 and len(rows) <= limit:
+            lo = max(0, hi - step)
+            fresh = [r["cid"] for r in await pool.fetch(
+                f"SELECT DISTINCT cid FROM ({kq(window)}) k", lo, hi, *window_args)
+                if r["cid"] not in seen]
+            seen.update(fresh)
+            hi, step = lo, min(step * 2, 100_000)
+            if fresh:
+                rows += [r for r in await _aggregate(pool, fresh, None, None, [])
+                         if before is None or r["last"] < before]
     rows.sort(key=lambda r: -r["last"])
     page = rows[:limit]
     await names.load(pool)

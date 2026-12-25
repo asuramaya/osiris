@@ -251,7 +251,9 @@ async def fleet_data(pool: asyncpg.Pool, *, wake_budget: int = 0) -> dict[str, A
     mounts.sort(key=lambda m: float(m["age_secs"] or 1e9))
     mounts = mounts[:60]
     wakes = [dict(r) for r in await pool.fetch(
-        "SELECT to_project, from_agent, message_id, mode, woke_at FROM agent_wakes "
+        "SELECT to_project, from_agent, "
+        "CASE WHEN message_id < 0 THEN (-message_id) / 64 ELSE message_id END AS message_id, "
+        "mode, woke_at FROM agent_wakes "
         "ORDER BY woke_at DESC LIMIT 30")]
     hourly = await pool.fetchval(
         "SELECT count(*) FROM agent_wakes WHERE woke_at > now() - interval '1 hour'")

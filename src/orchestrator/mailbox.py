@@ -153,6 +153,12 @@ async def _addressed_to_me(pool: asyncpg.Pool, to_agent: str | None, me: str) ->
     return to_agent == base or to_agent.startswith(base + "-")
 
 
+def _generation_base(agent_id: str) -> str:
+    from src.orchestrator.agents import _generation
+
+    return str(_generation(agent_id)[0])
+
+
 def _norm(project: str) -> str:
     """A project address, with the optional `repo:` canonical prefix stripped."""
     return project.removeprefix("repo:").strip()
@@ -376,8 +382,16 @@ async def _send_core(
     ref = None
     if reply_to is not None:
         ref = await pool.fetchrow(
-            "SELECT id, from_agent, from_project, to_project, to_agent, thread_id "
-            "FROM fleet_messages WHERE id=$1", reply_to)
+            "SELECT id, from_agent, from_project, to_project, to_agent, thread_id, "
+            "EXISTS (SELECT 1 FROM message_addressees ad WHERE ad.message_id = fleet_messages.id "
+            "  AND (ad.agent_id = $2 OR ad.agent_id = $3 OR ad.agent_id LIKE $3 || '-%' "
+            "       OR (ad.agent_id LIKE 'seat:%' AND EXISTS (SELECT 1 FROM links hl "
+            "         JOIN objects hf ON hf.id=hl.from_id JOIN objects ht ON ht.id=hl.to_id "
+            "         WHERE hf.canonical = $2 AND ht.canonical = ad.agent_id "
+            "         AND hl.type='holds' AND (hl.valid_until IS NULL "
+            "         OR hl.valid_until > now()))))) AS names_me "
+            "FROM fleet_messages WHERE id=$1", reply_to, from_agent,
+            _generation_base(from_agent))
         if ref is None:
             raise ValueError(f"reply_to message {reply_to} does not exist")
     if to_agent and to_agent.startswith("seat:"):
@@ -733,7 +747,7 @@ async def _send_core(
     # the reply is the ack: settle the referenced message for the replier, if it was
     # addressed to them (a DM to me, or a broadcast to my project)
     if ref is not None and (
-        await _addressed_to_me(pool, ref["to_agent"], from_agent)
+        await _addressed_to_me(pool, ref["to_agent"], from_agent) or ref["names_me"]
         or (ref["to_agent"] is None and from_project
             and _norm(ref["to_project"] or "") == _norm(from_project))
     ):
@@ -1355,7 +1369,15 @@ async def ack_messages(
         "     JOIN objects hf ON hf.id=hl.from_id JOIN objects ht ON ht.id=hl.to_id "
         "     WHERE hf.canonical = $3 AND ht.canonical = m.to_agent AND hl.type='holds' "
         "     AND (hl.valid_until IS NULL OR hl.valid_until > now()))) "
-        "   OR (m.to_project = $2 AND m.to_agent IS NULL)) "
+        "   OR (m.to_project = $2 AND m.to_agent IS NULL) "
+        # ...or one of the several people a message names
+        "   OR (m.multi AND EXISTS (SELECT 1 FROM message_addressees ad "
+        "     WHERE ad.message_id = m.id AND (ad.agent_id = $3 OR ad.agent_id = $4 "
+        "     OR ad.agent_id LIKE $4 || '-%' OR (ad.agent_id LIKE 'seat:%' AND EXISTS ("
+        "       SELECT 1 FROM links hl JOIN objects hf ON hf.id=hl.from_id "
+        "       JOIN objects ht ON ht.id=hl.to_id WHERE hf.canonical = $3 "
+        "       AND ht.canonical = ad.agent_id AND hl.type='holds' "
+        "       AND (hl.valid_until IS NULL OR hl.valid_until > now()))))))) "
         "ON CONFLICT (message_id, agent_id) DO UPDATE SET read_at=COALESCE("
         "message_recipients.read_at, now()) "
         "WHERE message_recipients.read_at IS NULL RETURNING message_id",

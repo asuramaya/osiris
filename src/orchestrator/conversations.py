@@ -164,3 +164,44 @@ async def place(
 
 def result_keys(res: dict[str, Any], cid: int) -> dict[str, Any]:
     return {**res, "conversation": cid}
+
+
+async def other_addressees(pool: asyncpg.Pool | asyncpg.Connection,
+                           mid: int) -> list[tuple[int, str]]:
+    """`[(slot, address to wake)]` for everyone a message names after the first. The first is the
+    row's own to_agent; the others are numbered 1, 2... in the order of their keys, which is the
+    same whenever it is asked (a wake is filed under message and slot, so each person has their
+    own once-per-message brake)."""
+    row = await pool.fetchrow("SELECT to_agent, multi FROM fleet_messages WHERE id=$1", mid)
+    if row is None or not row["multi"]:
+        return []
+    first = await person(pool, row["to_agent"]) if row["to_agent"] else None
+    keys = sorted(r["agent_id"] for r in await pool.fetch(
+        "SELECT agent_id FROM message_addressees WHERE message_id=$1", mid)
+        if r["agent_id"] != first)
+    from src.orchestrator.agents import lineage_head
+
+    return [(i + 1, k if not k.startswith("agent:") else await lineage_head(pool, k))
+            for i, k in enumerate(keys)]
+
+
+async def multi_pending(pool: asyncpg.Pool, max_age_secs: int, limit: int = 50
+                        ) -> list[tuple[str, int, str, int]]:
+    """`(address, message, sender, slot)` for the later people a message names who have not yet
+    read it: the backstop sweep's work, since its own query only sees the first."""
+    rows = await pool.fetch(
+        "SELECT id, from_agent FROM fleet_messages WHERE multi AND read_at IS NULL "
+        "AND grade IS DISTINCT FROM 'fyi' "
+        "AND ($1 <= 0 OR created_at > now() - make_interval(secs => $1)) "
+        "ORDER BY id DESC LIMIT $2", max_age_secs, limit)
+    out: list[tuple[str, int, str, int]] = []
+    for r in rows:
+        for slot, address in await other_addressees(pool, r["id"]):
+            base = address.split("-")[0] if address.startswith("agent:") else address
+            if await pool.fetchval(
+                    "SELECT 1 FROM message_recipients WHERE message_id=$1 AND read_at IS NOT NULL "
+                    "AND (agent_id = $2 OR agent_id = $3 OR agent_id LIKE $3 || '-%') LIMIT 1",
+                    r["id"], address, base):
+                continue
+            out.append((address, r["id"], r["from_agent"], slot))
+    return out

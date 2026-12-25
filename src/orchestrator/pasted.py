@@ -44,6 +44,8 @@ MAX_PER_FOLDER = 40
 MAX_PER_MESSAGE = 10
 KEEP_DAYS = 14
 GITIGNORE = b"*\n"
+NAMES = ".names"    # in the folder: a line for each file, the name it was sent with
+NAME_MAX = 200
 
 
 class Refused(Exception):
@@ -196,16 +198,95 @@ def save(cwd: str | Path, blobs: list[bytes], names: list[str] | None = None,
                       f"the most is {MAX_PER_FOLDER}. They are cleared after {KEEP_DAYS} days.")
     made: list[Path] = []
     try:
-        for blob, (kind, ext) in zip(blobs, made_for, strict=True):
+        for blob, name, (kind, ext) in zip(blobs, names, made_for, strict=True):
             path = folder / f"{'p' if kind == 'image' else 'd'}-{secrets.token_hex(12)}.{ext}"
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             made.append(path)
             with os.fdopen(fd, "wb") as fh:
                 fh.write(blob)
+            given = _clean_name(name)
+            if given and kind == "document":
+                _note_name(path, given)
     except OSError:
         remove(made)
         raise Refused("A file could not be written.") from None
     return made
+
+
+def _clean_name(name: str) -> str:
+    """The name a file was sent with: the last part only, without control letters."""
+    last = name.replace("\\", "/").rsplit("/", 1)[-1]
+    return "".join(c for c in last if c.isprintable()).strip()[:NAME_MAX]
+
+
+def _note_name(path: Path, given: str) -> None:
+    """Keep the name beside the file. A name is only for the page's looks: where it cannot be
+    written (a link, a full disk) the file is still sent, without one."""
+    try:
+        fd = os.open(path.parent / NAMES, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW,
+                     0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(f"{path.name}\t{given}\n".encode())
+    except OSError:
+        pass
+
+
+def name_of(path: str | Path) -> str | None:
+    """The name a pasted file was sent with, or None (not ours, no name kept, or not readable)."""
+    p = Path(path)
+    if not NAME.match(p.name) or p.parent.name != FOLDER:
+        return None
+    try:
+        fd = os.open(p.parent / NAMES, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        raw = os.read(fd, 1 << 20)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    found = None
+    for line in raw.decode("utf-8", errors="replace").split("\n"):
+        key, _, given = line.partition("\t")
+        if key == p.name:
+            found = given
+    return _clean_name(found or "") or None
+
+
+def _forget_names(folder: Path) -> None:
+    """Drop the names of files that are gone, so the list never outgrows the folder. The list is
+    read without following a link and written as a new file put in its place, so a link there is
+    left alone and whatever it points at is never touched; anything that is not a plain file is
+    not touched at all."""
+    path = folder / NAMES
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return
+    try:
+        raw = os.read(fd, 1 << 20)
+    except OSError:
+        return
+    finally:
+        os.close(fd)
+    kept = [ln for ln in raw.decode("utf-8", errors="replace").split("\n")
+            if ln and os.path.lexists(folder / ln.partition("\t")[0])]
+    tmp = folder / f".names-{secrets.token_hex(6)}"
+    try:
+        out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(out, "wb") as fh:
+            fh.write("".join(f"{ln}\n" for ln in kept).encode())
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def remove(paths: list[Path]) -> None:
@@ -215,6 +296,7 @@ def remove(paths: list[Path]) -> None:
             st = os.lstat(p)
             if NAME.match(p.name) and p.parent.name == FOLDER and stat.S_ISREG(st.st_mode):
                 os.unlink(p)
+                _forget_names(p.parent)
         except OSError:
             pass
 
@@ -241,6 +323,8 @@ def sweep(cwd: str | Path, now: float | None = None, days: int = KEEP_DAYS) -> i
                 gone += 1
         except OSError:
             continue
+    if gone:
+        _forget_names(folder)
     return gone
 
 

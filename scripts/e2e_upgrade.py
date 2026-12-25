@@ -68,8 +68,8 @@ def step(name: str, fn: Any) -> bool:
 MIGRATION_OK = '''"""A made-up migration standing in for what a pull brings."""
 from alembic import op
 
-revision = "0083"
-down_revision = "0082"
+revision = "{rev}"
+down_revision = "{down}"
 branch_labels = None
 depends_on = None
 
@@ -84,8 +84,8 @@ def downgrade() -> None:
 MIGRATION_BAD = '''"""A made-up migration that fails half way."""
 from alembic import op
 
-revision = "0084"
-down_revision = "0083"
+revision = "{rev}"
+down_revision = "{down}"
 branch_labels = None
 depends_on = None
 
@@ -100,12 +100,21 @@ def downgrade() -> None:
 '''
 
 
+def head_of(root: Path) -> int:
+    """The newest migration number the checkout has, so the made-up ones come after it and can
+    never be the number of a real one."""
+    found = [int(p.name[:4]) for p in (root / "alembic" / "versions").glob("[0-9][0-9][0-9][0-9]_*.py")]
+    return max(found)
+
+
 def main() -> int:
     if not shutil.which("docker") or not shutil.which("uv"):
         print("e2e_upgrade: needs uv and docker installed here")
         return 2
     uv_cache = subprocess.run(["uv", "cache", "dir"], capture_output=True, text=True, check=True).stdout.strip()
     py_dir = subprocess.run(["uv", "python", "dir"], capture_output=True, text=True, check=True).stdout.strip()
+    head = head_of(ROOT)
+    old, good, bad = f"{head:04d}", f"{head + 1:04d}", f"{head + 2:04d}"
     work = Path(tempfile.mkdtemp(prefix="osiris-upgrade-", dir=os.environ.get("TMPDIR")))
     home, code = work / "home", work / "code"
     home.mkdir()
@@ -145,8 +154,8 @@ def main() -> int:
     def install() -> None:
         sh(setup, timeout=600)
         state["pids"] = json.loads((home / ".local/state/osiris/setup.json").read_text())["processes"]
-        if sql("SELECT version_num FROM alembic_version") != "0082":
-            raise RuntimeError("expected the install to start at migration 0082")
+        if sql("SELECT version_num FROM alembic_version") != old:
+            raise RuntimeError(f"expected the install to start at migration {old}")
 
     def write_things() -> None:
         guard = sh(["uv", "run", "--offline", "python", "-c",
@@ -188,15 +197,16 @@ def main() -> int:
             raise RuntimeError("the number of decisions changed")
 
     def pull_good() -> None:
-        (code / "alembic" / "versions" / "0083_upgrade_witness.py").write_text(MIGRATION_OK)
+        (code / "alembic" / "versions" / f"{good}_upgrade_witness.py").write_text(
+            MIGRATION_OK.format(rev=good, down=old))
         commit("a new month")
         out = sh(setup, timeout=600)
         text = out.stdout + out.stderr
-        for need in ("copying the database", "migrated 0082 -> 0083", "stopped mcp", "starting mcp"):
+        for need in ("copying the database", f"migrated {old} -> {good}", "stopped mcp", "starting mcp"):
             if need not in text:
                 raise RuntimeError(f"setup did not say {need!r}: {text[-500:]}")
-        if sql("SELECT version_num FROM alembic_version") != "0083":
-            raise RuntimeError("the database is not at 0083")
+        if sql("SELECT version_num FROM alembic_version") != good:
+            raise RuntimeError(f"the database is not at {good}")
         if sql("SELECT to_regclass('upgrade_witness') IS NOT NULL") != "t":
             raise RuntimeError("the new table is missing")
         new = json.loads((home / ".local/state/osiris/setup.json").read_text())["processes"]
@@ -212,16 +222,17 @@ def main() -> int:
         still_there()
 
     def pull_bad() -> None:
-        (code / "alembic" / "versions" / "0084_bad.py").write_text(MIGRATION_BAD)
+        (code / "alembic" / "versions" / f"{bad}_bad.py").write_text(
+            MIGRATION_BAD.format(rev=bad, down=good))
         commit("a bad pull")
         out = sh(setup, check=False, timeout=600)
         text = out.stdout + out.stderr
         if out.returncode != 1:
             raise RuntimeError(f"expected exit 1, got {out.returncode}: {text[-400:]}")
-        for need in ("one transaction", "0083", "your copy from before is", "pg_restore"):
+        for need in ("one transaction", good, "the copy from before can be put back", "--restore"):
             if need not in text:
                 raise RuntimeError(f"the failure message lacks {need!r}: {text[-600:]}")
-        if sql("SELECT version_num FROM alembic_version") != "0083":
+        if sql("SELECT version_num FROM alembic_version") != good:
             raise RuntimeError("the failed migration moved the database")
         if sql("SELECT to_regclass('upgrade_half_done') IS NOT NULL") != "f":
             raise RuntimeError("the half-done table of the failed migration is still there")
@@ -248,11 +259,11 @@ def main() -> int:
             raise RuntimeError("after the restore the extra decision is still there, or the earlier ones are not")
 
     def repaired() -> None:
-        (code / "alembic" / "versions" / "0084_bad.py").unlink()
+        (code / "alembic" / "versions" / f"{bad}_bad.py").unlink()
         commit("the fix")
         sh(setup, timeout=600)
-        if sql("SELECT version_num FROM alembic_version") != "0083":
-            raise RuntimeError("expected 0083 after the repair")
+        if sql("SELECT version_num FROM alembic_version") != good:
+            raise RuntimeError(f"expected {good} after the repair")
         if not busy(mcp_port):
             raise RuntimeError("the memory server does not answer after the repair")
         still_there()

@@ -124,12 +124,16 @@ def test_helpers_are_conversations_beside_the_agent_and_its_status_stays(chromiu
               HARN.by.j = {recap: {text: 'The gate is <i>half</i> built.', at: '2020-01-01T00:00:00Z'}}; HARN.statusOpen = false;
               const a = strip(main, 'Painting'), b = strip(sub, 'Painting'); delete HARN.by.j.recap; const c = strip(main, 'Painting'), none = strip({job: 'none', about: {name: 'Bo'}}, '');
               return {tabs: words(a), here: here(a), raw: !!a.querySelector('.hd-tabs b, .hd-status i'), status: a.querySelector('.hd-status').textContent, italic: !!a.querySelector('.hd-status em'),
-                      sub: words(b), subHere: here(b), subStatus: !!b.querySelector('.hd-status'), line: c.querySelector('.hd-status em').textContent, none: none.innerHTML};
+                      sub: words(b), subHere: here(b), subStatus: !!b.querySelector('.hd-status'), line: c.querySelector('.hd-status em').textContent, none: none.innerHTML,
+                      files: (() => { const S = filesState('none'); S.tabs = [{path: 'src/<i>.py', own: true}, {path: 'b.py', own: true}]; S.view = S.tabs[1]; FILES.open = 'none';
+                        const d = strip({job: 'none', about: {name: 'Bo'}}, ''), on = here(d); FILES.open = null; S.view = null; const shut = here(strip({job: 'none', about: {name: 'Bo'}}, '')); S.tabs = [];
+                        return [words(d), on, shut, !!d.querySelector('i')]; })()};
             }""")
             await browser.close()
             return got | {"errors": errors}
     for width in (1280, 390):
         got = _run(go(width))
+        assert [w.split("\u00d7")[0].strip() for w in got["files"][0]] == ["Bo", "src/<i>.py".split("/")[1], "b.py"] and got["files"][1:] == ["b.py", "Bo", False]
         assert got["tabs"][:2] == ["Ada", "Reads <b>the</b> tests"] and got["here"] == "Ada" and got["raw"] is False
         assert "npm test" not in " ".join(got["tabs"]) and got["tabs"][-1] == "3 more"          # a command is no conversation
         assert got["status"].startswith("StatusThe gate is <i>half</i> built.") and got["italic"]    # old, and still there
