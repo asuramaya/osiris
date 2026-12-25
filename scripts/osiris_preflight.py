@@ -476,8 +476,10 @@ def drill(newest_dump: str) -> str | None:
                         "-e", "POSTGRES_PASSWORD=osiris", "-e", "POSTGRES_DB=osiris",
                         image], capture_output=True, timeout=60, check=True)
         for _ in range(30):
-            r = subprocess.run(["docker", "exec", name, "pg_isready", "-U", "osiris"],
-                               capture_output=True, timeout=10)
+            # over TCP: the image's first start runs a private server on the socket alone and
+            # stops it again, and a restore begun in those seconds dies with a good dump
+            r = subprocess.run(["docker", "exec", name, "pg_isready", "-h", "127.0.0.1",
+                                "-U", "osiris"], capture_output=True, timeout=10)
             if r.returncode == 0:
                 break
             time.sleep(1)
@@ -493,6 +495,9 @@ def drill(newest_dump: str) -> str | None:
         from scripts.osiris_pitr_drill import _soul_round_trip_check
 
         return _soul_round_trip_check(name)
+    except subprocess.CalledProcessError as e:
+        why = (e.stderr or b"").decode(errors="replace").strip()[-600:]
+        return f"restore drill failed: {e} {why}".rstrip()
     except Exception as e:  # noqa: BLE001
         return f"restore drill failed: {e}"
     finally:

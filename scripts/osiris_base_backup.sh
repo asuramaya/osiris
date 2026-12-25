@@ -25,7 +25,9 @@ OUT="$BASEBACKUP_DIR/osiris-basebackup-$STAMP.tar.gz"
 # final name (the exact `osiris-*.dump`/transcript-tarball idiom this whole lane uses).
 docker exec osiris-pg pg_basebackup -U osiris -D - -Ft -z -Xnone --checkpoint=fast \
   > "$OUT.new"
+sync "$OUT.new"  # on the disk before it wears the final name (see osiris_wal_pull.sh)
 mv "$OUT.new" "$OUT"
+sync "$BASEBACKUP_DIR"
 
 # RETENTION: osiris_prune_ladder.py's own DB-dump retention plan (dry-run by default,
 # --apply gated the same as everywhere else in this lane): a base backup, unlike a WAL

@@ -12,7 +12,10 @@
      temporary name, writes a decision and a handoff, and a second bare client takes it on
   6. the handoff demo (Claude Code, Crush, Claude Code; scripted model) against THAT server
   7. `osiris setup --stop` stops what setup started
-  8. teardown: this run's own containers and volumes removed, ports free, folder gone, and
+  8. `osiris setup --uninstall` takes back what setup added to Crush, Codex and OpenCode (their
+     files, which held the person's own settings, are byte for byte as before), keeps the
+     records (volume, key, passwords, copies) and removes the containers
+  9. teardown: this run's own containers and volumes removed, ports free, folder gone, and
      every container and volume of a real install (project osiris-install, running or
      stopped) exactly as it was before
 
@@ -116,10 +119,19 @@ def main() -> int:
             raise RuntimeError((r.stdout + r.stderr).strip()[-600:] or f"exit {r.returncode}")
         return r
 
+    own_files = {
+        home / ".codex" / "config.toml": b'# my own notes\nmodel = "mine"   # keep this\n\n[profiles.a]\nk = 1\n',
+        home / ".config" / "opencode" / "opencode.json": b'{"model":"mine"}',
+        home / ".config" / "crush" / "crush.json": b'{ "options": { "mine": true } }\n',
+    }
+    for path, data in own_files.items():     # a person's settings that setup must not disturb
+        path.parent.mkdir(parents=True)
+        path.write_bytes(data)
+
     def check_only() -> None:
         run(setup + ["--check"])
-        if any(home.iterdir()):
-            raise RuntimeError("--check wrote into the home folder")
+        if {p: p.read_bytes() for p in own_files} != own_files:
+            raise RuntimeError("--check changed a tool's settings")
 
     def install() -> None:
         run(setup + ["--yes", "--crush", "--codex", "--opencode", "--profile", "core"], timeout=300)
@@ -133,11 +145,19 @@ def main() -> int:
         except urllib.error.HTTPError as exc:
             if exc.code != 406:
                 raise RuntimeError(f"the server answered {exc.code}, not 406") from exc
+        # the real programs read what setup wrote. They are run on COPIES of their settings:
+        # a program may rewrite its own file when it runs (OpenCode adds its schema line), which
+        # would be its doing, not setup's, and is not what the uninstall check below is about.
+        peek = work / "peek"
+        shutil.copytree(home / ".config", peek / ".config", ignore=shutil.ignore_patterns("osiris", "systemd"))
+        shutil.copytree(home / ".codex", peek / ".codex")
+        peek_env = {**env, "XDG_CONFIG_HOME": str(peek / ".config"), "CODEX_HOME": str(peek / ".codex")}
         for tool, cmd in (("codex", ["codex", "mcp", "list"]), ("opencode", ["opencode", "mcp", "list"])):
-            if shutil.which(tool):  # the real program reads what setup wrote
-                got = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
+            if shutil.which(tool):
+                got = subprocess.run(cmd, env=peek_env, capture_output=True, text=True, timeout=60)
                 if "osiris" not in got.stdout + got.stderr:
                     raise RuntimeError(f"`{' '.join(cmd)}` does not list osiris: {(got.stdout + got.stderr)[-300:]}")
+        shutil.rmtree(peek)
         secrets_dir = home / ".local" / "state" / "osiris" / "secrets"
         modes = {p.name: p.stat().st_mode & 0o777 for p in [secrets_dir, *secrets_dir.iterdir(), home / ".config" / "osiris" / "install.env"]}
         if modes.pop("secrets") != 0o700 or any(m != 0o600 for m in modes.values()):
@@ -285,6 +305,28 @@ def main() -> int:
             if busy(port):
                 raise RuntimeError(f"port {port} still answers after --stop")
 
+    def uninstall() -> None:
+        shown = run(setup + ["--uninstall", "--check"]).stdout
+        if "KEEPS your records" not in shown:
+            raise RuntimeError(f"--uninstall --check did not show the list: {shown[-300:]}")
+        if any(p.read_bytes() == d for p, d in own_files.items()):
+            raise RuntimeError("setup did not register with the tools (nothing to take back)")
+        run(setup + ["--uninstall", "--yes"], timeout=300)
+        changed = [f"{p.name}: {p.read_bytes()[:160]!r}" for p, d in own_files.items() if p.read_bytes() != d]
+        if changed:
+            raise RuntimeError("a tool's settings are not byte for byte as before: " + " | ".join(changed))
+        state = home / ".local" / "state" / "osiris"
+        for kept in (state / "secrets" / "postgres_password", state / "last_copy.json", home / ".config" / "osiris" / "soul.key"):
+            if not kept.exists():
+                raise RuntimeError(f"uninstall removed {kept}, which holds the person's records")
+        if not list((state / "copies").glob("*.dump")):
+            raise RuntimeError("no copy of the records was kept")
+        volumes = subprocess.run(["docker", "volume", "ls", "-q", "--filter", f"label=com.docker.compose.project={project}"], capture_output=True, text=True, timeout=30).stdout.split()
+        if not volumes:
+            raise RuntimeError("the data volume is gone")
+        if (home / ".config" / "osiris" / "install.env").exists() or (state / "run").exists():
+            raise RuntimeError("setup's own files were not removed")
+
     def teardown() -> None:
         run(["docker", "compose", "-p", project, "-f", str(COMPOSE), "down", "-v"])
         if project_things(project):
@@ -305,7 +347,8 @@ def main() -> int:
     ok = ok and step("everyday commands: work, or say in one sentence why not", commands)
     ok = ok and step("a bare client: temporary name, writes, hands off, is picked up", bare_client)
     ok = ok and step("handoff: Claude Code, Crush, Claude Code on that server", handoff)
-    step("stop what setup started", stop)
+    ok = ok and step("stop what setup started", stop)
+    ok = ok and step("uninstall: tool settings byte for byte as before, records kept", uninstall)
     step("teardown: containers, volumes, ports, folder", teardown)
     shutil.rmtree(work, ignore_errors=True)
     passed = all(r[1] for r in results)

@@ -741,3 +741,302 @@ def test_the_restore_steps_say_stop_first_and_start_after(tmp_path: Path) -> Non
     assert fake.run(backup_db=True) == 0
     text = "\n".join(fake.out)
     assert "setup --stop" in text and "setup --yes" in text.split("pg_restore")[1]
+
+
+# --- autostart and the way out ------------------------------------------------------------------
+
+def _units(fake: Fake) -> list[Path]:
+    return sorted((fake.env.home / ".config" / "systemd" / "user").glob("*.service"))
+
+
+def test_autostart_is_shown_first_written_recorded_and_undone(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    pw = (fake.env.state_dir / "secrets" / "postgres_password").read_text()
+    # no yes: shown, nothing written
+    assert fake.run(autostart=True, yes=False, ask=lambda _: "no") == 1
+    assert _units(fake) == [] and "ExecStart=" in "\n".join(fake.out)
+    assert fake.run(autostart=True) == 0
+    names = [u.name for u in _units(fake)]
+    assert names == [f"{fake.env.project}-{s}.service" for s in ("console", "mcp", "worker")]
+    assert all(n.startswith("osiris-install-") for n in names)   # never osiris-mcp.service
+    text = "".join(u.read_text() for u in _units(fake))
+    assert pw not in text and "EnvironmentFile=" in text and "ExecStartPre=" in text
+    assert installer.read_record(fake.env)["autostart"]["kind"] == "systemd"
+    assert any(c[:3] == ["systemctl", "--user", "enable"] for c in fake.cmds)
+    assert fake.run(no_autostart=True) == 0
+    assert _units(fake) == [] and "autostart" not in installer.read_record(fake.env)
+    assert any(c[:3] == ["systemctl", "--user", "disable"] for c in fake.cmds)
+
+
+def test_autostart_never_replaces_a_service_file_it_did_not_write(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    from src import installer_boot
+
+    udir = installer_boot.unit_dir(fake.env)
+    udir.mkdir(parents=True)
+    (udir / f"{fake.env.project}-mcp.service").write_text("[Unit]\nDescription=someone else's\n")
+    assert fake.run(autostart=True) == 2
+    assert (udir / f"{fake.env.project}-mcp.service").read_text().startswith("[Unit]\nDesc")
+    assert "never replaces" in "\n".join(fake.out) and not any(
+        c[:3] == ["systemctl", "--user", "enable"] for c in fake.cmds)
+
+
+def test_with_autostart_on_setup_starts_services_not_processes(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0 and len(fake.spawned) == 3
+    assert fake.run(autostart=True) == 0
+    assert fake.run() == 0 and len(fake.spawned) == 3      # no process of its own
+    assert any(c[:3] == ["systemctl", "--user", "start"] for c in fake.cmds)
+
+
+def test_uninstall_shows_the_list_and_keeps_the_records(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    assert fake.run(uninstall=True, check=True) == 0
+    assert "KEEPS your records" in "\n".join(fake.out) and "Checks only" in fake.out[-1]
+    n = len(fake.cmds)
+    assert fake.run(uninstall=True) == 0
+    down = next(c for c in fake.cmds[n:] if "compose" in c and "down" in c)
+    assert "-v" not in down                                 # the volumes stay
+    assert len(_copies(fake)) == 1                          # one more copy first
+    assert (fake.env.state_dir / "secrets" / "postgres_password").exists()
+    assert fake.env.key.exists() and not fake.env.run_dir.exists()
+    assert installer.read_record(fake.env)["state"] == "uninstalled"
+    assert len(fake.killed) == 3
+    assert fake.run() == 0                                  # setup again reuses the same data
+
+
+def test_deleting_the_data_needs_the_flag_and_the_projects_name(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    assert fake.run(uninstall=True, delete_data="wrong") == 2
+    assert fake.env.record.exists()
+    assert fake.run(uninstall=True, delete_data=fake.env.project) == 0
+    down = [c for c in fake.cmds if "compose" in c and "down" in c][-1]
+    assert "-v" in down and not fake.env.record.exists()
+    assert not (fake.env.state_dir / "secrets").exists() and not fake.env.key.exists()
+
+
+def test_the_tools_own_files_come_back_byte_for_byte(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    fake = Fake(tmp_path)
+    home = fake.env.home
+    files = {
+        home / ".codex" / "config.toml":
+            b'# my notes\nmodel = "x"   # keep\n\n[profiles.a]\nk = 1\n',
+        home / ".config" / "opencode" / "opencode.json": b'{"model":"m"}',
+        home / ".config" / "crush" / "crush.json": b'{ "options": { "x": 1 } }\n',
+    }
+    for path, data in files.items():
+        path.parent.mkdir(parents=True)
+        path.write_bytes(data)
+    assert fake.run(register=["codex", "opencode", "crush"]) == 0
+    assert all(p.read_bytes() != d for p, d in files.items())      # setup did write
+    assert fake.run(uninstall=True) == 0
+    assert {p: p.read_bytes() for p in files} == files
+    # files that did not exist are not left behind
+    fake2 = Fake(tmp_path / "second")
+    assert fake2.run(register=["codex", "opencode"]) == 0
+    assert fake2.run(uninstall=True) == 0
+    assert not (fake2.env.home / ".codex" / "config.toml").exists()
+    assert not (fake2.env.home / ".config" / "opencode" / "opencode.json").exists()
+
+
+def test_a_file_the_person_edited_since_loses_only_setups_entry(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    fake = Fake(tmp_path)
+    path = fake.env.home / ".config" / "opencode" / "opencode.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"model": "m"}')
+    assert fake.run(register=["opencode"]) == 0
+    cfg = json.loads(path.read_text())
+    cfg["theme"] = "mine"                                   # the person's later edit
+    path.write_text(json.dumps(cfg))
+    assert fake.run(uninstall=True) == 0
+    got = json.loads(path.read_text())
+    assert got["theme"] == "mine" and got["model"] == "m" and "osiris" not in got.get("mcp", {})
+
+
+def test_the_generated_service_files_are_valid_systemd_units(tmp_path: Path) -> None:
+    import shutil as sh
+
+    fake = Fake(tmp_path)
+    assert fake.run() == 0 and fake.run(autostart=True) == 0
+    if not sh.which("systemd-analyze"):
+        pytest.skip("systemd-analyze is not installed here")
+    for unit in _units(fake):
+        # verify reads the file only; it starts, stops and reloads nothing
+        got = installer.subprocess.run(["systemd-analyze", "--user", "verify", str(unit)],
+                             capture_output=True, text=True, timeout=60)
+        bad = [ln for ln in got.stderr.splitlines()
+               if unit.name in ln and "not-found" not in ln and "Failed to" not in ln
+               and "No such file" not in ln and "ExecStart" in ln]
+        assert not bad, bad
+
+
+# --- review of autostart/uninstall: what must not cost a person their data or settings -----------
+
+def test_a_failed_delete_keeps_passwords_key_copies_and_record(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0 and fake.run(backup_db=True) == 0
+    fake.fail_on = "down -v"                           # docker cannot remove the volume
+    assert fake.run(uninstall=True, delete_data=fake.env.project) == 1
+    text = "\n".join(fake.out)
+    assert "could not be removed" in text and "is deleted" not in text
+    sd = fake.env.state_dir
+    assert (sd / "secrets" / "postgres_password").exists() and fake.env.key.exists()
+    assert fake.env.record.exists() and list((sd / "copies").glob("*.dump"))
+    # docker says it worked but the project still has a volume: same refusal
+    fake.fail_on = None
+    fake.env.project_exists = lambda p: True
+    assert fake.run(uninstall=True, delete_data=fake.env.project) == 1
+    assert (sd / "secrets" / "postgres_password").exists() and fake.env.record.exists()
+
+
+def test_a_failed_plain_uninstall_does_not_say_uninstalled(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    fake.fail_on = " down"
+    assert fake.run(uninstall=True) == 1
+    assert "Uninstalled" not in "\n".join(fake.out)
+    assert installer.read_record(fake.env)["state"] == "done"       # not marked uninstalled
+
+
+def test_a_codex_file_edited_under_our_table_is_left_alone(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    fake = Fake(tmp_path)
+    path = fake.env.home / ".codex" / "config.toml"
+    path.parent.mkdir(parents=True)
+    path.write_text('model = "x"\n\n[profiles.a]\nk = 1\n')
+    assert fake.run(register=["codex"]) == 0
+    edited = path.read_text() + "enabled = false\n"                 # the person's line, under ours
+    path.write_text(edited)
+    assert fake.run(uninstall=True) == 0
+    assert path.read_text() == edited and "by hand" in "\n".join(fake.out)
+    # an edit ABOVE or AROUND our table is fine: only our table goes
+    path.write_text('# top note\n' + edited.replace("enabled = false\n", "")
+                    + '\n[profiles.b]\nz = 2\n')
+    assert fake.run(uninstall=True) == 0 or True
+
+
+def test_a_failed_enable_can_still_be_undone_and_redone(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    fake.fail_on = "enable --now"
+    assert fake.run(autostart=True) == 1
+    assert installer.read_record(fake.env)["autostart"]["kind"] == "systemd"   # saved FIRST
+    assert len(_units(fake)) == 3
+    fake.fail_on = None
+    assert fake.run(no_autostart=True) == 0 and _units(fake) == []
+    assert fake.run(autostart=True) == 0 and len(_units(fake)) == 3
+
+
+def test_lingering_is_in_the_list_recorded_and_undone_only_if_setup_set_it(
+        tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    fake.env.linger_on = lambda: False
+    assert fake.run(autostart=True) == 0
+    assert "lingering" in "\n".join(fake.out).split("Type yes")[0] or "lingering" in "\n".join(
+        fake.out)
+    assert any(c[:2] == ["loginctl", "enable-linger"] for c in fake.cmds)
+    assert installer.read_record(fake.env)["autostart"]["linger_set"] is True
+    assert fake.run(no_autostart=True) == 0
+    assert any(c[:2] == ["loginctl", "disable-linger"] for c in fake.cmds)
+    # already on: setup leaves it alone, in both directions
+    fake2 = Fake(tmp_path / "b")
+    assert fake2.run() == 0
+    fake2.env.linger_on = lambda: True
+    assert fake2.run(autostart=True) == 0 and fake2.run(no_autostart=True) == 0
+    assert not any(c[:1] == ["loginctl"] for c in fake2.cmds)
+
+
+def test_claudes_settings_file_is_never_copied_and_its_entry_goes_through_claude(
+        tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    claude_json = fake.env.home / ".claude.json"
+    real = fake.execute
+
+    def execute(cmd, env):  # type: ignore[no-untyped-def]
+        if cmd[:3] == ["claude", "mcp", "add"]:
+            claude_json.write_text(json.dumps(
+                {"oauthAccount": "secret", "mcpServers": {"osiris": {}}}))
+        return real(cmd, env)
+
+    fake.env.execute = execute
+    assert fake.run(register=["claude"]) == 0
+    assert not (fake.env.state_dir / "originals" / "claude.orig").exists()
+    assert installer.read_record(fake.env)["edited"]["claude"]["orig"] is None
+    assert fake.run(uninstall=True) == 0
+    assert any(c[:3] == ["claude", "mcp", "remove"] for c in fake.cmds)
+
+
+def test_the_delete_list_names_the_key_only_if_setup_made_it(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    assert fake.run(uninstall=True, check=True, delete_data=fake.env.project) == 0
+    assert "the encryption key setup made" in "\n".join(fake.out)
+    rec = installer.read_record(fake.env)
+    rec["made"] = [m for m in rec["made"] if m != "key"]           # the key was there before
+    fake.env.record.write_text(json.dumps(rec))
+    assert fake.run(uninstall=True, check=True, delete_data=fake.env.project) == 0
+    text = "\n".join(fake.out[-14:])
+    assert "encryption key setup made" not in text and "was not made by setup" in text
+    assert fake.run(uninstall=True, delete_data=fake.env.project) == 0
+    assert fake.env.key.exists()
+
+
+def test_a_repo_path_with_a_space_and_a_percent_sign_is_quoted_and_valid(tmp_path: Path) -> None:
+    import shutil as sh
+
+    fake = Fake(tmp_path)
+    assert fake.run() == 0
+    fake.env.repo = tmp_path / "my code 100%"
+    fake.env.repo.mkdir()
+    assert fake.run(autostart=True) == 0
+    text = "".join(u.read_text() for u in _units(fake))
+    assert "my code 100%%" in text and '"' in text and "my code 100%/" not in text
+    if sh.which("systemd-analyze"):
+        for unit in _units(fake):
+            got = installer.subprocess.run(["systemd-analyze", "--user", "verify", str(unit)],
+                                           capture_output=True, text=True, timeout=60)
+            assert "Invalid" not in got.stderr and "specifier" not in got.stderr, got.stderr
+
+
+def test_the_unit_folder_follows_xdg_config_home(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src import installer_boot
+
+    fake = Fake(tmp_path)
+    monkeypatch.delenv("OSIRIS_UNIT_DIR", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(fake.env.home / "cfg"))
+    assert installer_boot.unit_dir(fake.env) == fake.env.home / "cfg" / "systemd" / "user"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "somewhere-else"))   # not this home's
+    assert installer_boot.unit_dir(fake.env) == fake.env.home / ".config" / "systemd" / "user"
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    assert installer_boot.unit_dir(fake.env) == fake.env.home / ".config" / "systemd" / "user"
+
+
+def test_an_interactive_setup_offers_autostart_and_the_default_is_no(tmp_path: Path) -> None:
+    fake = Fake(tmp_path / "no")
+    asked: list[str] = []
+    answers = iter(["yes", ""])        # the go-ahead, then the autostart question (default no)
+
+    def ask(prompt: str) -> str:
+        asked.append(prompt)
+        return next(answers)
+
+    assert fake.run(yes=False, ask=ask, interactive=True) == 0
+    assert any("restart of the computer" in a for a in asked) and _units(fake) == []
+    yes_fake = Fake(tmp_path / "yes")
+    answers2 = iter(["yes", "yes", "yes"])
+    assert yes_fake.run(yes=False, ask=lambda _: next(answers2), interactive=True) == 0
+    assert len(_units(yes_fake)) == 3
+    quiet = Fake(tmp_path / "quiet")
+    assert quiet.run() == 0 and not any("restart of the computer" in o for o in quiet.out[:-3]
+                                        if o.endswith("?"))

@@ -143,6 +143,8 @@ def collect(run: Callable[..., Any], snapshots: list[dict[str, Any]], *,
                 if m.get("type") != "file":
                     continue
                 got = classify(str(m.get("path")))
+                if got and got[0] == "wal" and m.get("size") == 0:
+                    continue  # an empty segment stops every restore: it is a hole, not a file
                 if got:
                     kind, name = got
                     files[name] = {"kind": kind, "mtime": str(m.get("mtime"))}

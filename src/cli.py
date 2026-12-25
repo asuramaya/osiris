@@ -238,7 +238,9 @@ def cmd_setup(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_p
               register: list[str], stop_servers: bool = False,
               profile: str | None = None, project: str | None = None,
               db_port: int | None = None, redis_port: int | None = None,
-              backup_db: bool = False, backup_check: bool = False) -> int:
+              backup_db: bool = False, backup_check: bool = False, autostart: bool = False,
+              no_autostart: bool = False, uninstall: bool = False,
+              delete_data: str | None = None) -> int:
     """osiris setup: the first-time install, checks first (see src/installer.py)."""
     from src import installer
 
@@ -246,7 +248,9 @@ def cmd_setup(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_p
                           console_port=console_port, register=register,
                           stop_servers=stop_servers, profile=profile, project=project,
                           db_port=db_port, redis_port=redis_port, backup_db=backup_db,
-                          backup_check=backup_check)
+                          backup_check=backup_check, autostart=autostart,
+                          no_autostart=no_autostart, uninstall=uninstall,
+                          delete_data=delete_data)
 
 
 # --- attach ----------------------------------------------------------------------------------
@@ -9652,6 +9656,18 @@ def _build_parser() -> argparse.ArgumentParser:
     p_setup.add_argument("--profile", choices=["core", "full"], default=None,
                          help="core (the default for a new install): the memory server "
                               "offers a short list of tools; full: every tool")
+    p_setup.add_argument("--autostart", action="store_true",
+                         help="start the servers again by themselves after a reboot (systemd "
+                              "--user on Linux; shown before it is written)")
+    p_setup.add_argument("--no-autostart", action="store_true",
+                         help="undo --autostart: remove its services")
+    p_setup.add_argument("--uninstall", action="store_true",
+                         help="the way out: stop, take back what setup added to your tools, "
+                              "remove containers; your records are KEPT (--check shows the "
+                              "list without doing it)")
+    p_setup.add_argument("--delete-data", default=None, metavar="PROJECT",
+                         help="with --uninstall: delete the records too; type the project's "
+                              "name")
     p_setup.add_argument("--backup", action="store_true",
                          help="copy the database into setup's own folder (the newest three "
                               "are kept) and print how to put a copy back")
@@ -11028,6 +11044,8 @@ def main(argv: list[str] | None = None) -> int:
             console_port=args.console_port, stop_servers=args.stop, profile=args.profile,
             project=args.project, db_port=args.db_port, redis_port=args.redis_port,
             backup_db=args.backup, backup_check=args.backup_status,
+            autostart=args.autostart, no_autostart=args.no_autostart,
+            uninstall=args.uninstall, delete_data=args.delete_data,
             register=[t for t in ("claude", "crush", "codex", "opencode") if getattr(args, t)])
     if args.command == "deploy":
         return asyncio.run(cmd_deploy())

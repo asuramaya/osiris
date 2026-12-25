@@ -73,6 +73,8 @@ class Env:
     dump: Callable[[str, Path], bool] = field(default=lambda project, path: _dump(project, path))
     # is this migration known to the checked-out code (a file under alembic/versions)?
     known_revision: Callable[[str], bool] = field(default=lambda rev: True)
+    # is lingering already on for this user (the user's services run without a login)?
+    linger_on: Callable[[], bool] = field(default=lambda: _linger_on_now())
     # is the database really taking connections (see _db_ready)
     db_ready: Callable[[str, float], bool] = field(default=lambda u, t: _db_ready(u, t))
     # does Docker hold any container or volume of this compose project (running or not)?
@@ -223,6 +225,17 @@ def _dump(project: str, path: Path) -> bool:
         path.unlink(missing_ok=True)
         return False
     return True
+
+
+def _linger_on_now() -> bool:
+    """True when `loginctl` says lingering is on for this user, or cannot be asked (then setup
+    does not touch it: unknown is never a reason to change a system setting)."""
+    try:
+        got = subprocess.run(["loginctl", "show-user", os.environ.get("USER", ""), "-p",
+                              "Linger", "--value"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return got.returncode != 0 or got.stdout.strip() != "no"
 
 
 def _docker_up() -> bool:
@@ -487,6 +500,15 @@ def _install_env_path(env: Env) -> Path:
     return env.home / ".config" / "osiris" / "install.env"
 
 
+def _write_boot_env_changed(env: Env, mcp_port: int) -> bool:
+    """Write install.env before the services start (they read it); True if it changed."""
+    if env.passwords != "random":
+        return False
+    before = _install_env_path(env).read_bytes() if _install_env_path(env).exists() else None
+    _write_install_env(env, mcp_port)
+    return before != _install_env_path(env).read_bytes()
+
+
 def _write_install_env(env: Env, mcp_port: int) -> None:
     """The file the osiris command reads to find THIS install, so nothing has to be exported
     and no password is printed. Only the person can read it."""
@@ -742,8 +764,13 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     held_before = "migrations" in made
     pending = unknown or current != head
     holds_records = current not in (None,) or held_before
+    boot = rec.get("autostart")
+    by_systemd = isinstance(boot, dict) and boot.get("kind") == "systemd"
+    boot_units = [str(u) for u in boot.get("units", [])] if isinstance(boot, dict) else []
     if pending or code_changed:
         # stop first: whatever is written between the copy and the stop would be missing
+        if by_systemd:
+            env.execute(["systemctl", "--user", "stop", *boot_units], e)
         if _stop_all(env, rec, say):
             say("  ... the servers ran the old code; stopped, so the copy is complete, and "
                 "they start again on the new code below")
@@ -785,7 +812,16 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     procs_raw = rec.get("processes")
     procs: dict[str, object] = dict(procs_raw) if isinstance(procs_raw, dict) else {}
     rec["processes"] = procs
-    for name in PROCESSES:
+    if by_systemd:  # the services start them; setup starts no process of its own
+        say("  ... starting the services (autostart is on)")
+        if _write_boot_env_changed(env, mcp_port):
+            say("  ... the install's address file changed; the services restart")
+        action = "restart" if (pending or code_changed) else "start"
+        if env.execute(["systemctl", "--user", action, *boot_units], e) != 0:
+            say("  FAILED: systemctl could not start the services; see "
+                f"`journalctl --user -u {boot_units[0]}`")
+            return 1
+    for name in ([] if by_systemd else PROCESSES):
         if _ours(env, rec, name):
             say(f"  ... {name} already running")
             continue
@@ -801,7 +837,7 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
         say(f"  FAILED: the console did not answer; see {env.run_dir}/console.log")
         return 1
     time.sleep(env.settle_secs)
-    for name in PROCESSES:
+    for name in ([] if by_systemd else PROCESSES):
         if not _ours(env, rec, name):
             say(f"  FAILED: {name} stopped right after it started; see {env.run_dir}/{name}.log")
             return 1
@@ -820,6 +856,9 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     if not step("reading it back", uv + ["osiris", "search", "installed and can remember"]):
         return 1
     rec["registered"] = register_tools(env, register, mcp_port, say)
+    noted = read_record(env).get("edited")     # what register_tools noted in the file
+    if noted:
+        rec["edited"] = noted
     rec["state"] = "done"
     _save(env, rec)
     say("")
@@ -849,10 +888,16 @@ def stop(env: Env, say: Callable[[str], None] = print) -> int:
     """Stop the processes setup started, each only if it is still the process setup started
     (same number, start time and command line). Containers and data are left alone."""
     rec = read_record(env)
-    if not rec or not isinstance(rec.get("processes"), dict):
+    if not rec or not (isinstance(rec.get("processes"), dict) or rec.get("autostart")):
         say("Setup has not started anything here; nothing to stop.")
         return 0
-    if not _stop_all(env, rec, say):
+    boot = rec.get("autostart")
+    if isinstance(boot, dict) and boot.get("kind") == "systemd":
+        env.execute(["systemctl", "--user", "stop", *[str(u) for u in boot.get("units", [])]],
+                    dict(os.environ))
+        say("  stopped the services (they start again at the next login or boot while "
+            "autostart is on; `uv run osiris setup --no-autostart` turns that off)")
+    elif not _stop_all(env, rec, say):
         say("  nothing of setup's is running (a number that now belongs to something else is "
             "left alone)")
     needs = (f" (it needs OSIRIS_SECRETS_DIR={_secrets_dir(env)} in its environment)"
@@ -895,11 +940,21 @@ CODEX_ADVICE = (
     '[mcp_servers.osiris.tools.<tool>] with approval_mode = "approve" for it.')
 
 
+def codex_entry_text(url: str) -> str:
+    """What setup writes into Codex's config.toml for this server (one table)."""
+    return f'[mcp_servers.osiris]\nurl = "{url}"\n'
+
+
+def opencode_entry(url: str) -> dict[str, str]:
+    """What setup writes under "mcp" -> "osiris" in OpenCode's config."""
+    return {"type": "remote", "url": url}
+
+
 def _register_codex(env: Env, url: str, say: Callable[[str], None]) -> bool:
     import tomllib
 
     path = _codex_path(env)
-    block = f'[mcp_servers.osiris]\nurl = "{url}"\n'
+    block = codex_entry_text(url)
     try:
         text = path.read_text() if path.exists() else ""
         cfg = tomllib.loads(text) if text.strip() else {}
@@ -915,7 +970,11 @@ def _register_codex(env: Env, url: str, say: Callable[[str], None]) -> bool:
         say(f"  ... adding to {path}:")
         for line in block.splitlines():
             say(f"        {line}")
+        from src import installer_boot
+
+        before = path.read_bytes() if path.exists() else None
         _atomic_write(path, text + sep + block)
+        installer_boot.note_edit(env, "codex", path, before)
         return True
     except (OSError, ValueError):  # tomllib.TOMLDecodeError is a ValueError
         say(f"  ... could not safely edit {path}; left untouched. Add this at its end by hand:")
@@ -926,7 +985,7 @@ def _register_codex(env: Env, url: str, say: Callable[[str], None]) -> bool:
 
 def _register_opencode(env: Env, url: str, say: Callable[[str], None]) -> bool:
     path = _opencode_path(env)
-    entry = {"type": "remote", "url": url}
+    entry = opencode_entry(url)
     hand = (f'  ... could not safely edit {path}; left untouched. Add under "mcp" by hand: '
             f'"osiris": {json.dumps(entry)}')
     try:
@@ -943,7 +1002,11 @@ def _register_opencode(env: Env, url: str, say: Callable[[str], None]) -> bool:
             return False
         servers["osiris"] = entry
         say(f'  ... adding to {path}, under "mcp": "osiris": {json.dumps(entry)}')
+        from src import installer_boot
+
+        before = path.read_bytes() if path.exists() else None
         _atomic_write(path, json.dumps(cfg, indent=2) + "\n")
+        installer_boot.note_edit(env, "opencode", path, before)
         return True
     except (OSError, ValueError):  # a file with comments is not plain JSON: never rewrite it
         say(hand)
@@ -964,9 +1027,13 @@ def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
             say("  ... Claude Code already has an 'osiris' entry that setup did not make; "
                 "left alone")
         else:
+            from src import installer_boot
+
+            claude_path = env.home / ".claude.json"
             rc = env.execute(["claude", "mcp", "add", "--scope", "user", "--transport", "http",
                               "osiris", url, "--header", "X-Osiris-Job: ${CLAUDE_JOB_DIR}"], e)
             if rc == 0:
+                installer_boot.note_edit(env, "claude", claude_path, None, keep_copy=False)
                 made.append("claude")
                 say("  ... registered with Claude Code")
     if "crush" in picked and "crush" not in made:
@@ -979,7 +1046,11 @@ def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
                     "left alone")
             else:
                 servers["osiris"] = {"type": "http", "url": url}
+                from src import installer_boot
+
+                before = path.read_bytes() if path.exists() else None
                 _atomic_write(path, json.dumps(cfg, indent=2))
+                installer_boot.note_edit(env, "crush", path, before)
                 made.append("crush")
                 say("  ... registered with Crush")
         except (OSError, ValueError, AttributeError):
@@ -997,7 +1068,9 @@ def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
 def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: int,
          register: Sequence[str], profile: str | None = None, stop_servers: bool = False,
          project: str | None = None, db_port: int | None = None, redis_port: int | None = None,
-         backup_db: bool = False, backup_check: bool = False, env: Env | None = None,
+         backup_db: bool = False, backup_check: bool = False, autostart: bool = False,
+         no_autostart: bool = False, uninstall: bool = False,
+         delete_data: str | None = None, interactive: bool | None = None, env: Env | None = None,
          ask: Callable[[str], str] = input, say: Callable[[str], None] = print) -> int:
     if env is None:
         repo = Path(__file__).resolve().parent.parent
@@ -1008,6 +1081,15 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
     rec = read_record(env)
     # a new install gets its own passwords; one made before keeps working as it is
     env.passwords = str(rec.get("passwords", "default")) if rec else "random"
+    if autostart or no_autostart or uninstall:
+        from src import installer_boot
+
+        if no_autostart:
+            return installer_boot.disable_autostart(env, say)
+        if autostart:
+            return installer_boot.enable_autostart(env, say, offline=offline, yes=yes, ask=ask)
+        return installer_boot.uninstall(env, say, check=check, delete_data=delete_data,
+                                        yes=yes, ask=ask)
     if backup_check:
         return backup_status(env, say)
     if backup_db:
@@ -1060,8 +1142,18 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
         if ask("Type yes to go ahead: ").strip().lower() != "yes":
             say("Nothing was changed.")
             return 1
-    return apply(env, rep, mcp_port=mcp_port, console_port=console_port, offline=offline,
+    code = apply(env, rep, mcp_port=mcp_port, console_port=console_port, offline=offline,
                  register=register, profile=profile, say=say)
+    asked = (sys.stdin.isatty() and not yes) if interactive is None else interactive
+    if code == 0 and asked and not read_record(env).get("autostart"):
+        say("")
+        if ask("Start the servers by themselves after a restart of the computer? "
+               "Type yes to see what that would write (default no): ").strip().lower() in (
+                   "y", "yes"):
+            from src import installer_boot
+
+            return installer_boot.enable_autostart(env, say, offline=offline, yes=False, ask=ask)
+    return code
 
 
 if __name__ == "__main__":  # pragma: no cover

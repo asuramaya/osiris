@@ -101,3 +101,15 @@ ls -1t "$DIR"/osiris-*.dump 2>/dev/null | tail -n +3 | xargs -r rm -- || true
 # (osiris-wal-pull.timer). A full dump of a database this size takes a long time and a lot of IO,
 # and the pull of completed WAL segments out of the container is small, so tying the two to one
 # timer made the cheap, time-critical job wait behind the slow, heavy one.
+
+# A HOLE IN THE ARCHIVED WAL ends every point-in-time restore at that moment, and nothing else
+# notices. A new base backup starts an unbroken run again, so take one now instead of on Sunday.
+HOLES="$("$REPO/.venv/bin/python" "$REPO/scripts/osiris_wal_holes.py" "$VAULT")" && RC=0 || RC=$?
+if [ "$RC" -eq 10 ]; then
+  if bash "$REPO/scripts/osiris_base_backup.sh"; then DONE="A new base backup was taken: from now on every moment can be restored again."
+  else DONE="A new base backup was tried and FAILED: until one is made, no later moment can be restored."; fi
+  "$REPO/.venv/bin/python" "$REPO/scripts/osiris_alarm.py" --from backup \
+    "BACKUP HOLE: archived log files since the last base backup are missing or empty, so a restore to a moment stops there: $HOLES. $DONE The daily full copies are not affected." || true
+elif [ "$RC" -ne 0 ]; then
+  echo "osiris_backup: the check for holes in the archived WAL could not run (exit $RC)" >&2
+fi

@@ -16,19 +16,42 @@ VAULT="${OSIRIS_VAULT:-$HOME/osiris-vault}"
 mkdir -p "$VAULT"
 WAL_VAULT="$VAULT/wal_archive"
 mkdir -p "$WAL_VAULT"
+# WHOLE AND ON THE DISK BEFORE THE ORIGINAL GOES. A copy that is only renamed into place can come
+# back EMPTY after a power cut: on 2026-12-23 three segments were pulled at 03:00:01, their
+# originals deleted, and the machine went down at 03:00:30; the vault kept three files of 0 bytes
+# and no restore could pass them. So a copy is read back, synced (the file, then the folder that
+# names it), and only then is the original removed. A bad copy already in the vault is replaced
+# while the original is still there. Whatever fails leaves the original for the next run.
+good_copy() {
+  [ -s "$1" ] || return 1
+  case "$1" in
+    *.zst|*.zst.tmp) ! command -v zstd >/dev/null 2>&1 || zstd -dcq < "$1" >/dev/null 2>&1 ;;
+  esac
+}
 if docker exec osiris-pg test -d /var/lib/postgresql/data/wal_archive 2>/dev/null; then
+  pulled=()
   while IFS= read -r seg; do
     [ -n "$seg" ] || continue
     # a copy the archive step is still writing: never pull or remove half a segment
     case "$seg" in *.tmp) continue ;; esac
-    if [ ! -e "$WAL_VAULT/$seg" ]; then
-      docker exec osiris-pg cat "/var/lib/postgresql/data/wal_archive/$seg" \
-        > "$WAL_VAULT/$seg.tmp" 2>/dev/null \
-        && mv "$WAL_VAULT/$seg.tmp" "$WAL_VAULT/$seg" \
-        || rm -f "$WAL_VAULT/$seg.tmp"
+    if ! good_copy "$WAL_VAULT/$seg"; then
+      if docker exec osiris-pg cat "/var/lib/postgresql/data/wal_archive/$seg" \
+          > "$WAL_VAULT/$seg.tmp" 2>/dev/null && good_copy "$WAL_VAULT/$seg.tmp"; then
+        mv -f "$WAL_VAULT/$seg.tmp" "$WAL_VAULT/$seg"
+      else
+        rm -f "$WAL_VAULT/$seg.tmp"
+        echo "osiris_wal_pull: $seg did not arrive whole, left in the container" >&2
+        continue
+      fi
     fi
-    # pulled (or already had a copy): safe to prune the in-container staging file
-    [ -e "$WAL_VAULT/$seg" ] \
-      && docker exec osiris-pg rm -f "/var/lib/postgresql/data/wal_archive/$seg" 2>/dev/null || true
+    pulled+=("$seg")
   done < <(docker exec osiris-pg ls -1 /var/lib/postgresql/data/wal_archive 2>/dev/null)
+  if [ "${#pulled[@]}" -gt 0 ]; then
+    if sync "${pulled[@]/#/$WAL_VAULT/}" "$WAL_VAULT"; then
+      docker exec osiris-pg rm -f "${pulled[@]/#//var/lib/postgresql/data/wal_archive/}" \
+        2>/dev/null || true
+    else
+      echo "osiris_wal_pull: the copies could not be written to the disk, nothing removed" >&2
+    fi
+  fi
 fi

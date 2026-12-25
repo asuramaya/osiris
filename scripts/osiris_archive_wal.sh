@@ -32,6 +32,11 @@ DEST="$DEST_DIR/$NAME"
 
 mkdir -p "$DEST_DIR"
 
+# Synced before Postgres is told yes: it may then drop its own copy of the segment, and a file
+# that was only renamed into place can come back empty after a power cut. A sync that fails is a
+# failure (Postgres tries again); an image without the command archives as it did before.
+on_disk() { ! command -v sync >/dev/null 2>&1 || sync "$1"; }
+
 # COMPRESSED AT THE SOURCE: a WAL segment is always 16 MB on disk however little of it holds
 # data, and archive_timeout closes a segment every few minutes even when the database is
 # quiet, so a mostly-empty segment costs a full 16 MB in the container, the vault and every
@@ -71,12 +76,13 @@ fi
 
 if [ "$COMPRESS" = 1 ]; then
   if zstd -q -T1 -3 -f -o "$DEST.zst.tmp" "$SRC" \
-      && zstd -dcq "$DEST.zst.tmp" | cmp -s - "$SRC"; then
+      && zstd -dcq "$DEST.zst.tmp" | cmp -s - "$SRC" && on_disk "$DEST.zst.tmp"; then
     mv "$DEST.zst.tmp" "$DEST.zst"
+    on_disk "$DEST_DIR"
     exit 0
   fi
   rm -f "$DEST.zst.tmp"
   echo "osiris_archive_wal: compressing $NAME failed or did not verify, archiving it raw" >&2
 fi
 
-cp "$SRC" "$DEST.tmp" && mv "$DEST.tmp" "$DEST"
+cp "$SRC" "$DEST.tmp" && on_disk "$DEST.tmp" && mv "$DEST.tmp" "$DEST" && on_disk "$DEST_DIR"

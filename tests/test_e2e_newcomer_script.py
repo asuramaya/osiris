@@ -16,7 +16,7 @@ def test_the_script_parses_and_runs_every_promised_step() -> None:
     promised = [ln for ln in doc.splitlines() if ln.strip()[:2].rstrip(".").isdigit()]
     ran = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
            and getattr(n.func, "id", "") == "step"]
-    assert len(promised) == len(ran) == 8
+    assert len(promised) == len(ran) == 9
 
 
 def test_it_imports_where_the_demo_does() -> None:
