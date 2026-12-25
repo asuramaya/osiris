@@ -34,6 +34,18 @@ import asyncpg
 from src.ontology.schema import object_type
 
 LABEL_CHAIN: tuple[str, ...] = ("name", "title", "summary", "statement", "surface", "handle")
+CORRECTED = "corrected_summary"
+
+
+def summary_sql(oid: str = "o.id") -> str:
+    """SQL for the words of a record as a person should read them: the corrected ones when somebody
+    corrected them, else the first ones. `summary` itself never changes (it is what a record is
+    found again by), so a list that reads it alone shows what turned out to be wrong."""
+    def one(name: str) -> str:
+        return (f"(SELECT cw.value #>> '{{}}' FROM current_assertions cw WHERE cw.object_id={oid} "
+                f"AND cw.name='{name}' ORDER BY cw.confidence DESC, cw.observed_at DESC, "
+                "cw.id DESC LIMIT 1)")
+    return f"COALESCE({one(CORRECTED)}, {one('summary')})"
 
 
 async def fetch_label_props(
@@ -50,7 +62,7 @@ async def fetch_label_props(
         "SELECT DISTINCT ON (object_id, name) object_id, name, value #>> '{}' AS v "
         "FROM current_assertions WHERE object_id = ANY($1::uuid[]) AND name = ANY($2::text[]) "
         "ORDER BY object_id, name, confidence DESC NULLS LAST, observed_at DESC, id DESC",
-        ids, list(LABEL_CHAIN))
+        ids, [*LABEL_CHAIN, CORRECTED])
     out: dict[uuid.UUID, dict[str, Any]] = {}
     for r in rows:
         out.setdefault(r["object_id"], {})[r["name"]] = r["v"]
@@ -84,6 +96,8 @@ def resolve_label(object_type_name: str, props: dict[str, Any], canonical: str) 
     confidence/recency — winning_props/current_assertions), not raw assertion rows.
     Never raises — an object with nothing resolvable gets its canonical, same as today,
     just now via a single declared path instead of six accidental ones."""
+    if str(props.get(CORRECTED) or "").strip():  # corrected words stand in for the first ones
+        props = {**props, "summary": props[CORRECTED]}
     t = object_type(object_type_name)
     subtitle: str | None = None
     if t.subtitle_field:

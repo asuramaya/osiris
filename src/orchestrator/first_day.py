@@ -16,6 +16,7 @@ import asyncpg
 
 from src.installer import FIRST_SENTENCE, connect_lines
 from src.missing import RUN
+from src.ontology.labels import summary_sql
 from src.orchestrator import open_format
 from src.orchestrator.recall import _written_by, recall
 
@@ -25,8 +26,7 @@ LIMITS = {"handoff": 10, "promise": 20, "decision": 40}   # entries read for eac
 _ROWS = """
 WITH x AS (
 SELECT o.id, o.type, p.canonical AS project, f.observed_at AS written_at, f.source_id AS author,
- (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id AND s.name='summary'
-  ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) AS summary,
+ {words} AS summary,
  (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id AND s.name='kind'
   ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) AS kind,
  (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id AND s.name='status'
@@ -63,7 +63,7 @@ FROM g WHERE grp IS NOT NULL
 )
 SELECT * FROM r WHERE n <= CASE grp WHEN 'handoff' THEN $2::int WHEN 'promise' THEN $3::int ELSE $4::int END
 ORDER BY written_at DESC
-"""
+""".replace("{words}", summary_sql())
 
 
 def _took(value: Any) -> str | None:
@@ -177,8 +177,7 @@ async def read_first_day(pool: asyncpg.Pool, *, mcp_url: str, agent: str | None 
         " AND a.name='summary' AND a.source_id=$1))", agent) or 0)
     wanted = [e["replaced_by_id"] for e in entries if e.get("replaced_by_id")]
     names = {str(r["id"]): r["summary"] for r in await pool.fetch(
-        "SELECT o.id, (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id AND s.name='summary' "
-        " ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) AS summary "
+        "SELECT o.id, " + summary_sql() + " AS summary "
         "FROM objects o WHERE o.id::text = ANY($1::text[])", wanted)} if wanted else {}
     short = [w for w in wanted if len(w) < 36]   # old records: only the beginning of the id
     for w in short:
@@ -213,8 +212,7 @@ async def _named(pool: asyncpg.Pool, ids: list[Any]) -> list[dict[str, str]]:
     out = []
     for oid in ids:
         row = await pool.fetchrow(
-            "SELECT o.id, (SELECT s.value #>> '{}' FROM current_assertions s WHERE s.object_id=o.id AND s.name='summary' "
-            " ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1) AS summary FROM objects o "
+            "SELECT o.id, " + summary_sql() + " AS summary FROM objects o "
             "WHERE o.id::text = $1::text OR (length($1::text) < 36 AND o.id::text LIKE $1::text || '%') LIMIT 1", str(oid))
         if row and row["summary"]:
             out.append({"id": str(row["id"])[:8], "uuid": str(row["id"]), "summary": row["summary"]})
@@ -263,7 +261,7 @@ async def read_item(pool: asyncpg.Pool, ref: str) -> dict[str, Any]:
     return {
         "uuid": str(oid),
         "kind": "promise" if is_thread else ("handoff" if took is not None or got.get("is_handoff") == "true" else "decision"),
-        "summary": got.get("summary"), "why": got.get("rationale"), "status": got.get("status"),
+        "summary": got.get("corrected_summary") or got.get("summary"), "why": got.get("rationale"), "status": got.get("status"),
         "program": _program(who), "model": who.get("model"), "at": who.get("at"), "agent": who.get("agent"),
         "from_file": from_file,
         "replaced": await _named(pool, [r["object_id"] for r in replaced]),

@@ -29,8 +29,8 @@ PAGE_MAX = 200
 VALUE_TEXT_MAX = 4000
 LINKS_MAX = 200
 # The properties a title and a text search read, in the order a title prefers them.
-TITLE_NAMES = ("summary", "name", "handle", "description")
-SEARCH_NAMES = ("summary", "rationale", "name", "handle", "description")
+TITLE_NAMES = ("corrected_summary", "summary", "name", "handle", "description")
+SEARCH_NAMES = ("corrected_summary", "summary", "rationale", "name", "handle", "description")
 
 _UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
                       r"[0-9a-fA-F]{12}$")

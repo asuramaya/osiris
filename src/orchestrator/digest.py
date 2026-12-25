@@ -56,6 +56,7 @@ from typing import Any
 
 from src.actions.core import Actions
 from src.config.settings import get_settings
+from src.ontology.labels import summary_sql
 from src.orchestrator.credence import credence_props
 from src.orchestrator.mailbox import OPERATOR_ADDR, unread_count
 from src.orchestrator.monitor import miner_health, set_cursor
@@ -179,7 +180,7 @@ async def _activity(actions: Actions, since: datetime, limit: int = 50) -> list[
     rows = await actions.pool.fetch(
         "SELECT type, agent, summary, at FROM ("
         "  SELECT DISTINCT ON (o.id) o.type AS type, a.source_id AS agent, "
-        "         a.value#>>'{}' AS summary, a.observed_at AS at "
+        f"         {summary_sql()} AS summary, a.observed_at AS at "
         "  FROM objects o JOIN current_assertions a ON a.object_id=o.id AND a.name='summary' "
         "  WHERE o.type IN ('Decision','Thread') AND a.source_id LIKE 'agent:%' "
         "    AND a.evidence_class = 'self_declared' AND a.observed_at >= $1 "

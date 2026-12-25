@@ -149,7 +149,12 @@ from typing import Any
 
 import asyncpg
 
-from src.ontology.labels import disambiguate_labels, fetch_label_props, resolve_label
+from src.ontology.labels import (
+    disambiguate_labels,
+    fetch_label_props,
+    resolve_label,
+    summary_sql,
+)
 from src.ontology.resolution import screen_network
 from src.orchestrator.agents import _generation
 from src.orchestrator.coinvest import coinvestment_ties
@@ -1708,9 +1713,7 @@ async def _fn_echoes(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
         " (SELECT p.canonical FROM links l JOIN objects p ON p.id=l.to_id "
         "   WHERE l.from_id=o.id AND l.type='in_repo' "
         "   AND (l.valid_until IS NULL OR l.valid_until > now()) LIMIT 1) AS project, "
-        " (SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=o.id "
-        "   AND a.name='summary' "
-        "   ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS summary, "
+        f" {summary_sql()} AS summary, "
         " (SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=o.id "
         "   AND a.name='kind' "
         "   ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS kind, "

@@ -49,6 +49,7 @@ from typing import Any
 import asyncpg
 
 from src.actions.core import Actions
+from src.ontology.labels import summary_sql
 from src.orchestrator.phase_clock import PhaseClock
 
 _EC = "self_declared"   # a disposition is a human/seat's word, never the machine's
@@ -139,9 +140,7 @@ async def candidates(
         # Winner-resolution ordering matches test_sql_hygiene's requirement: confidence then
         # recency. Without observed_at a tie on confidence resolves arbitrarily, which is
         # exactly the class of bug that hygiene check exists to catch.
-        " (SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=o.id "
-        "  AND a.name='summary' ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) "
-        "  AS summary "
+        f" {summary_sql()} AS summary "
         "FROM objects o JOIN origin g ON g.object_id=o.id " + scope +
         "WHERE o.type='Thread' AND o.status='active' AND o.merged_into IS NULL " +
         _CANDIDATE_WHERE +

@@ -54,6 +54,7 @@ from src.ingest.transcript_store import identity_reading
 from src.ingest.wikidata import aim as wikidata_aim
 from src.mcp_profile import BEFORE_THE_FULL_TEXT, INSTRUCTIONS
 from src.ontology.catalog import full_catalog
+from src.ontology.labels import summary_sql
 from src.ontology.resolution import (
     consolidate_companies,
     find_cross_base_candidates,
@@ -5227,9 +5228,7 @@ async def _get_thread_list_body(
         return {**result, "threads": [], "total": total, "more": total}
     rows = await pool.fetch(
         "SELECT o.id, o.canonical, o.created_at, "
-        "(SELECT a.value #>> '{}' FROM current_assertions a "
-        " WHERE a.object_id=o.id AND a.name='summary' "
-        " ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS summary, "
+        + summary_sql() + " AS summary, "
         "(SELECT a.value #>> '{}' FROM current_assertions a "
         " WHERE a.object_id=o.id AND a.name='kind' "
         " ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS kind, "
@@ -5421,9 +5420,7 @@ async def list_unfiled_threads(
         return {"threads": [], "total": total, "more": total}
     rows = await pool.fetch(
         "SELECT o.id, o.canonical, o.created_at, "
-        "(SELECT a.value #>> '{}' FROM current_assertions a "
-        " WHERE a.object_id=o.id AND a.name='summary' "
-        " ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS summary, "
+        + summary_sql() + " AS summary, "
         "(SELECT a.value #>> '{}' FROM current_assertions a "
         " WHERE a.object_id=o.id AND a.name='kind' "
         " ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS kind, "
