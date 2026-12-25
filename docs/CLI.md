@@ -252,6 +252,58 @@ word in its reason) puts it back. A person is never touched: only agents. A reco
 fact is refused and left to a person. The default is a dry run that prints the list and the
 refusals; `--execute` folds.
 
+## `osiris export-records PATH` and `osiris import-records PATH`
+
+The open format: decisions, promises and evidence as one plain text file (one JSON record per
+line, versioned, every line and the whole file checksummed), history included, so a person can
+read it and another tool can write it. Export first scans every text for keys, emails, home paths
+and names of people, and refuses (writing nothing) until you choose per kind with
+`--privacy KIND=keep|redact|drop`. Vault, seat tokens, soul content and mail are never included.
+Import checks the whole file first (damaged, cut or newer-version files are refused with a plain
+message), writes through the same write path as everything else, is safe to run twice, and never
+merges people.
+
+What to know before trusting a file:
+- The checksums catch damage, a cut file and casual edits. They are not a signature: someone who
+  rewrites the file can reseal it, so a file proves nothing about who wrote it.
+- Because of that, import treats every claim as a claim. Each imported row is stored with the
+  source `imported(<file id>)/<claimed source>#<claimed grade>@<claimed confidence>`, the grade
+  `imported`, and a confidence no higher than 0.5, so nothing from a file can read as the
+  operator's ruling here. Only listed record types, assertion names and link types are read;
+  everything else is skipped and counted.
+- A file writes only onto records that an import of the SAME file created. A record already here
+  for any other reason is reported as "already here, left alone" and nothing is written to it; an
+  id that matches a record of a different type or name is refused. Joining two histories is not
+  this command.
+- Names that steer the local graph (kind, status, owner, project, is_handoff, retracted,
+  superseded_by and the like) are stored as `claimed_<name>`, so no local reader of a ruling, an
+  open promise or Needs you ever sees them. Only plain text fields (summary, rationale, body,
+  name and similar) keep their names.
+- Imported records are labelled. Search results and recall carry `from_file` ("from a file,
+  claimed by <who>", never the importer as author); orient leaves them out of recent decisions
+  and every open list and adds one line, "N records imported from files; search finds them".
+  `osiris import-records FILE --into PROJECT` files the imported records under that existing
+  project (the importer files them, not the file); without it they belong to no project and the
+  report says how many.
+- Cut on purpose: the links governs, holds, managed_by, ruled_by, succeeds_seat, succeeded_from
+  and acknowledges (they give authority, which is earned here, never read from a file), Seat
+  records, and every Agent field except handle, name, model and patronym (an agent arrives only
+  as the name of who wrote something).
+- The export file and its part file are readable by the owner only (0600), the part is removed if
+  the export stops or is refused, and an existing file is never overwritten without
+  `--overwrite`.
+- An interrupted import leaves what it had written. Run it again and it finishes the rest;
+  a third run changes nothing.
+- Records that are not active (merged, retired) are left out, and the end of the file says how
+  many. Events are not part of version 1: the full assertion history already carries every
+  change.
+- The privacy scan finds patterns, not meaning. It cannot catch a private fact written in
+  ordinary words (a health note, a plan, a nickname), a name that is not stored as a Person
+  record, an address or phone number, an email or key split across lines or encoded, or a
+  secret in a shape it does not know. Read a file before you send it anywhere.
+- Memory: both directions stream line by line. The ids of exported objects are not held;
+  import holds one id per imported object.
+
 ## `osiris migrate [--check]`
 
 Runs migrations from the correct environment: `alembic upgrade head`, run in-process

@@ -1,0 +1,490 @@
+"""The open format: round trip, second import, refusals (real Postgres, never the live graph)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import uuid
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import psycopg
+import pytest
+import pytest_asyncio
+from alembic import command
+from alembic.config import Config
+from psycopg import sql
+from src.actions.core import Actions
+from src.db.pool import create_pool
+from src.orchestrator import open_format as of
+
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+async def _seed(a: Actions, *, with_private: bool = False) -> None:
+    p = await a.create_or_find_object("SoftwareProject", "demo", "test")
+    ag = await a.create_or_find_object("Agent", "agent:one", "test")
+    d = await a.create_or_find_object("Decision", "dec-1", "test")
+    t = await a.create_or_find_object("Thread", "thr-1", "test")
+    r = await a.create_or_find_object("Reference", "ref-1", "test")
+    await a.assert_property(ag, "source_model", "claude-test", "agent:one", T0, 0.9,
+                            evidence_class="self_declared")
+    await a.assert_property(d, "summary", "first words", "agent:one", T0, 0.9)
+    await a.assert_property(d, "summary", "corrected words", "agent:one",
+                            T0 + timedelta(hours=1), 0.9)
+    await a.assert_property(d, "retracted_because", "was wrong", "agent:one",
+                            T0 + timedelta(hours=2), 0.9)
+    await a.assert_property(t, "status", "open", "agent:one", T0, 0.9)
+    await a.assert_property(t, "status", "resolved", "agent:one", T0 + timedelta(days=1), 0.9)
+    await a.assert_property(r, "body", "plain evidence", "agent:one", T0, 0.8,
+                            evidence_class="derived")
+    await a.assert_property(ag, "api_token", "never leaves", "agent:one", T0, 0.9)
+    if with_private:
+        await a.assert_property(r, "caveats", "mail me at someone@example.org", "agent:one",
+                                T0, 0.8)
+    await a.create_link(d, p, "in_repo", "agent:one", T0, 0.9)
+    await a.create_link(d, ag, "authored_by", "agent:one", T0, 0.9)
+    await a.create_link(t, d, "closed_by", "agent:one", T0, 0.9)
+    await a.create_or_find_object("Person", "Somebody Real", "test")
+
+
+@pytest.fixture(scope="session")
+def template_db(pg_dsn: str) -> str:
+    """One migrated, catalog-seeded database, made once per worker; every test copies it."""
+    base = pg_dsn.rsplit("/", 1)[0]
+    name = f"openfmt_tpl_{uuid.uuid4().hex[:8]}"
+    with psycopg.connect(base + "/test", autocommit=True) as c:
+        c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    old = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = base + "/" + name
+    try:
+        command.upgrade(Config("alembic.ini"), "head")
+    finally:
+        if old is not None:
+            os.environ["DATABASE_URL"] = old
+
+    async def seed() -> None:
+        from src.ontology.catalog import seed_catalog
+
+        pool = await create_pool(base + "/" + name)
+        try:
+            await seed_catalog(Actions(pool))
+        finally:
+            await pool.close()
+
+    asyncio.run(seed())
+    return name
+
+
+@pytest_asyncio.fixture
+async def second(pg_dsn: str, template_db: str) -> AsyncIterator[Actions]:
+    """A second, empty database (the 'other machine'), copied from the template."""
+    base = pg_dsn.rsplit("/", 1)[0]
+    name = f"openfmt_{uuid.uuid4().hex[:8]}"
+    with psycopg.connect(base + "/test", autocommit=True) as c:
+        c.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
+            sql.Identifier(name), sql.Identifier(template_db)))
+    pool = await create_pool(base + "/" + name)
+    try:
+        yield Actions(pool)
+    finally:
+        await pool.close()
+
+
+def _records(path: Path) -> list[dict[str, object]]:
+    rows = [json.loads(x) for x in path.read_text().splitlines()]
+    return [{k: v for k, v in r.items() if k != "h"}
+            for r in rows if r["t"] not in ("header", "end")]
+
+
+def _unmark(recs: list[dict[str, object]]) -> list[dict[str, object]]:
+    """A copy as it was claimed: undo the imported-from mark on source, grade, confidence."""
+    out = []
+    for r in recs:
+        r = dict(r)
+        if r["t"] in ("assertion", "link"):
+            c = of.claimed(str(r["source"]))
+            assert c is not None, "an imported row must carry its mark"
+            r["source"], r["grade"], r["confidence"] = c[0], c[1], c[2]
+        if r["t"] == "assertion":
+            r["name"] = str(r["name"]).removeprefix("claimed_")
+        out.append(r)
+    return out
+
+
+def _forge(path: Path, rows: list[dict[str, object]]) -> None:
+    """A well-formed file (checksums right) with whatever content a hostile writer wants."""
+    import hashlib
+
+    head = {"t": "header", "format": of.FORMAT, "version": 1, "types": [], "flags_chosen": {}}
+    lines = [of._seal(dict(x)) for x in [head, *rows]]
+    sha = hashlib.sha256("".join(x["h"] for x in lines).encode()).hexdigest()
+    lines.append(of._seal({"t": "end", "count_before": len(lines), "sha256": sha}))
+    path.write_text("\n".join(of._canon(x) for x in lines) + "\n")
+
+
+async def test_round_trip_equal_and_second_import_changes_nothing(
+        actions: Actions, second: Actions, tmp_path: Path) -> None:
+    await _seed(actions)
+    out = tmp_path / "a.jsonl"
+    counts = await of.export_records(actions.pool, out)
+    assert counts["object"] == 5 and counts["link"] == 3
+    assert counts["withheld"] == 1  # the token-named assertion
+    assert "never leaves" not in out.read_text()
+    rep = await of.import_records(second.pool, out)
+    assert rep.created_objects == 5 and rep.created_links == 3
+    back = tmp_path / "b.jsonl"
+    await of.export_records(second.pool, back)
+    assert _records(out) == _unmark(_records(back))  # equal, history included
+    again = await of.import_records(second.pool, out)
+    assert again.changed() == 0
+    assert again.present_assertions == rep.created_assertions
+    back2 = tmp_path / "c.jsonl"
+    await of.export_records(second.pool, back2)
+    assert _records(back) == _records(back2)
+    # the old words are still there, not only the latest state
+    names = [(r["name"], r["value"]) for r in _records(back) if r["t"] == "assertion"]
+    assert ("summary", "first words") in names and ("summary", "corrected words") in names
+
+
+async def test_private_content_refuses_until_chosen(actions: Actions, tmp_path: Path) -> None:
+    await _seed(actions, with_private=True)
+    await actions.assert_property(
+        await actions.create_or_find_object("Decision", "dec-2", "test"), "summary",
+        "Somebody Real said so, see /home/someone/notes", "agent:one", T0, 0.9)
+    out = tmp_path / "x.jsonl"
+    with pytest.raises(of.PrivacyRefusal) as e:
+        await of.export_records(actions.pool, out)
+    assert {"email", "home_path", "person_name"} <= set(e.value.found)
+    assert not out.exists()
+    await of.export_records(actions.pool, out, privacy={
+        "email": "redact", "home_path": "redact", "person_name": "drop"})
+    text = out.read_text()
+    assert "someone@example.org" not in text and "[redacted:email]" in text
+    assert "/home/someone" not in text and "Somebody Real said" not in text
+
+
+async def test_damaged_and_newer_files_refused(
+        actions: Actions, second: Actions, tmp_path: Path) -> None:
+    await _seed(actions)
+    out = tmp_path / "a.jsonl"
+    await of.export_records(actions.pool, out)
+    lines = out.read_text().splitlines()
+    cases = {
+        "edited": [lines[0], lines[1].replace("object", "objecX", 1)] + lines[2:],
+        "cut": lines[:-1],
+        "removed": lines[:2] + lines[3:],
+        "garbage": lines[:1] + ["{not json"] + lines[2:],
+    }
+    for name, ls in cases.items():
+        bad = tmp_path / f"{name}.jsonl"
+        bad.write_text("\n".join(ls) + "\n")
+        with pytest.raises(of.FormatError):
+            await of.import_records(second.pool, bad)
+    head = json.loads(lines[0])
+    head["version"] = 2
+    head["h"] = of._line_hash(head)
+    newer = tmp_path / "newer.jsonl"
+    newer.write_text("\n".join([of._canon(head)] + lines[1:]) + "\n")
+    with pytest.raises(of.FormatError, match="newer"):
+        await of.import_records(second.pool, newer)
+    assert await second.pool.fetchval("SELECT count(*) FROM objects WHERE type<>'Type'") == 0
+
+
+async def test_person_is_never_merged(actions: Actions, second: Actions, tmp_path: Path) -> None:
+    pid = await actions.create_or_find_object("Person", "Somebody Real", "test")
+    await actions.assert_property(pid, "note", "from machine one", "x", T0, 0.9)
+    out = tmp_path / "p.jsonl"
+    await of.export_records(actions.pool, out, types=["Person"],
+                            privacy={"person_name": "keep"})
+    other = await second.create_or_find_object("Person", "Somebody Real", "test")
+    rep = await of.import_records(second.pool, out)
+    assert rep.kept_apart == 1 and rep.changed() == 0
+    assert await second.pool.fetchval(
+        "SELECT count(*) FROM assertions WHERE object_id=$1", other) == 0
+
+
+async def test_every_string_is_scanned_and_redaction_keeps_links(
+        actions: Actions, second: Actions, tmp_path: Path) -> None:
+    a = actions
+    ag = await a.create_or_find_object("Agent", "agent:one", "test")
+    r1 = await a.create_or_find_object("Reference", "ref one@mail.example.org", "test")
+    r2 = await a.create_or_find_object("Reference", "ref two@mail.example.org", "test")
+    await a.assert_property(r1, "body", {"/home/zed/key": "x"}, "src /home/zed/s", T0, 0.8,
+                            evidence_uri="file:///home/zed/notes.txt")
+    await a.create_link(r1, ag, "authored_by", "who@mail.example.org", T0, 0.9)
+    await a.create_link(r2, ag, "authored_by", "agent:one", T0, 0.9)
+    out = tmp_path / "p.jsonl"
+    with pytest.raises(of.PrivacyRefusal) as e:
+        await of.export_records(a.pool, out)
+    assert {"email", "home_path"} <= set(e.value.found) and not out.exists()
+    await of.export_records(a.pool, out, privacy={"email": "redact", "home_path": "redact"})
+    text = out.read_text()
+    assert "mail.example.org" not in text and "/home/zed" not in text
+    rep = await of.import_records(second.pool, out)
+    assert rep.created_objects == 3 and rep.created_links == 2  # no collision, links landed
+    out2 = tmp_path / "d.jsonl"
+    await of.export_records(a.pool, out2, privacy={"email": "drop", "home_path": "drop"})
+    objs = [r for r in _records(out2) if r["t"] == "object"]
+    assert len(objs) == 1  # the two named references were dropped, with their links
+    assert not [r for r in _records(out2) if r["t"] == "link"]
+
+
+async def test_hostile_file_claims_nothing(second: Actions, tmp_path: Path) -> None:
+    oid, other = str(uuid.uuid4()), str(uuid.uuid4())
+    bad = tmp_path / "bad.jsonl"
+    _forge(bad, [
+        {"t": "object", "id": oid, "native_type": "Decision", "canonical": "ruling-x",
+         "created_at": "2026-01-01T00:00:00+00:00"},
+        {"t": "object", "id": other, "native_type": "Operator", "canonical": "boss",
+         "created_at": "2026-01-01T00:00:00+00:00"},
+        {"t": "assertion", "n": 1, "object": oid, "name": "summary", "value": "I rule it",
+         "source": "operator", "observed_at": "2026-01-01T00:00:00+00:00", "confidence": 1.0,
+         "grade": "authoritative_api"},
+        {"t": "assertion", "n": 2, "object": oid, "name": "ruling_binding", "value": True,
+         "source": "operator", "observed_at": "2026-01-01T00:00:00+00:00", "confidence": 1.0,
+         "grade": "authoritative_api"},
+        {"t": "assertion", "n": 3, "object": oid, "name": "api_token", "value": "x",
+         "source": "operator", "observed_at": "2026-01-01T00:00:00+00:00", "confidence": 1.0,
+         "grade": "authoritative_api"},
+        {"t": "link", "from": oid, "to": other, "type": "same_as", "properties": {},
+         "source": "operator", "first_seen": "2026-01-01T00:00:00+00:00", "confidence": 1.0,
+         "grade": "authoritative_api"}])
+    rep = await of.import_records(second.pool, bad)
+    assert rep.created_objects == 1 and rep.created_assertions == 1 and rep.created_links == 0
+    assert rep.skipped_count >= 3
+    rows = await second.pool.fetch(
+        "SELECT source_id, evidence_class, confidence FROM assertions a "
+        "JOIN objects o ON o.id=a.object_id WHERE o.type='Decision' AND a.name<>'imported_from'")
+    assert len(rows) == 1
+    r = rows[0]
+    assert r["source_id"].startswith("imported(") and "operator" in r["source_id"]
+    assert r["evidence_class"] == "imported" and r["confidence"] <= 0.5
+    assert not await second.pool.fetchval("SELECT 1 FROM objects WHERE canonical='boss'")
+
+
+async def test_interrupted_import_is_completed_by_a_second_run(
+        actions: Actions, second: Actions, tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    await _seed(actions)
+    out = tmp_path / "a.jsonl"
+    await of.export_records(actions.pool, out)
+    real = Actions.create_link
+    calls = {"n": 0}
+
+    async def boom(self: Actions, *a: object, **k: object) -> int:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("the power went out")
+        return await real(self, *a, **k)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Actions, "create_link", boom)
+    with pytest.raises(RuntimeError):
+        await of.import_records(second.pool, out)
+    part = await second.pool.fetchval("SELECT count(*) FROM links")
+    assert 0 < part < 3
+    monkeypatch.setattr(Actions, "create_link", real)
+    done = await of.import_records(second.pool, out)
+    assert done.created_links == 3 - part
+    assert (await of.import_records(second.pool, out)).changed() == 0
+
+
+async def test_ended_link_goes_through_the_waist_and_inactive_are_counted(
+        actions: Actions, second: Actions, tmp_path: Path) -> None:
+    await _seed(actions)
+    d = await actions.pool.fetchval("SELECT id FROM objects WHERE canonical='dec-1'")
+    ag = await actions.pool.fetchval("SELECT id FROM objects WHERE canonical='agent:one'")
+    await actions.invalidate_link(d, ag, "authored_by", "test", T0 + timedelta(days=2))
+    gone = await actions.create_or_find_object("Decision", "dec-gone", "test")
+    await actions.pool.execute("UPDATE objects SET status='merged', merged_into=$2 WHERE id=$1",
+                               gone, d)
+    out = tmp_path / "a.jsonl"
+    counts = await of.export_records(actions.pool, out)
+    assert counts["left_out_not_active"] == {"merged": 1}
+    await of.import_records(second.pool, out)
+    assert await second.pool.fetchval(
+        "SELECT valid_until FROM links WHERE type='authored_by'") is not None
+    assert await second.pool.fetchval(
+        "SELECT count(*) FROM audit_log WHERE action='invalidate_link'") == 1
+
+
+async def test_a_file_cannot_write_onto_a_record_that_is_already_here(
+        actions: Actions, tmp_path: Path) -> None:
+    await _seed(actions)
+    snap_sql = ("SELECT object_id, name, value, source_id, confidence, evidence_class, is_current "
+                "FROM assertions ORDER BY id")
+    before = [tuple(r) for r in await actions.pool.fetch(snap_sql)]
+    links_before = await actions.pool.fetchval("SELECT count(*) FROM links")
+    ids = {r["canonical"]: str(r["id"]) for r in await actions.pool.fetch(
+        "SELECT id, canonical FROM objects WHERE canonical IN ('dec-1','thr-1','agent:one')")}
+    when = "2026-06-01T00:00:00+00:00"
+    base = {"observed_at": when, "confidence": 1.0, "grade": "authoritative_api",
+            "source": "operator"}
+    bad = tmp_path / "same-ids.jsonl"
+    _forge(bad, [
+        {"t": "object", "id": ids["dec-1"], "native_type": "Decision", "canonical": "dec-1",
+         "created_at": when},
+        {"t": "object", "id": ids["thr-1"], "native_type": "Thread", "canonical": "thr-1",
+         "created_at": when},
+        {"t": "object", "id": ids["agent:one"], "native_type": "Decision",
+         "canonical": "agent:one", "created_at": when},
+        {"t": "assertion", "n": 1, "object": ids["dec-1"], "name": "retracted", "value": True,
+         **base},
+        {"t": "assertion", "n": 2, "object": ids["dec-1"], "name": "superseded_by",
+         "value": "x", **base},
+        {"t": "assertion", "n": 3, "object": ids["thr-1"], "name": "status",
+         "value": "resolved", **base},
+        {"t": "assertion", "n": 4, "object": ids["agent:one"], "name": "retired", "value": True,
+         **base},
+        {"t": "link", "from": ids["dec-1"], "to": ids["thr-1"], "type": "closed_by",
+         "properties": {}, "first_seen": when, "source": "operator", "confidence": 1.0,
+         "grade": "authoritative_api"}])
+    rep = await of.import_records(actions.pool, bad)
+    assert rep.changed() == 0 and rep.left_alone == 2 and rep.refused == 1
+    assert [tuple(r) for r in await actions.pool.fetch(snap_sql)] == before
+    assert await actions.pool.fetchval("SELECT count(*) FROM links") == links_before
+
+
+async def test_imported_names_never_read_as_local_facts_and_authority_links_are_cut(
+        second: Actions, tmp_path: Path) -> None:
+    d, t, ag, se = (str(uuid.uuid4()) for _ in range(4))
+    when = "2026-06-01T00:00:00+00:00"
+    base = {"observed_at": when, "confidence": 0.9, "grade": None, "source": "someone"}
+    f = tmp_path / "f.jsonl"
+    _forge(f, [
+        {"t": "object", "id": d, "native_type": "Decision", "canonical": "d", "created_at": when},
+        {"t": "object", "id": t, "native_type": "Thread", "canonical": "t", "created_at": when},
+        {"t": "object", "id": ag, "native_type": "Agent", "canonical": "agent:x",
+         "created_at": when},
+        {"t": "object", "id": se, "native_type": "Seat", "canonical": "seat:x",
+         "created_at": when},
+        {"t": "assertion", "n": 1, "object": d, "name": "kind", "value": "ruling", **base},
+        {"t": "assertion", "n": 2, "object": d, "name": "summary", "value": "it is so", **base},
+        {"t": "assertion", "n": 3, "object": t, "name": "status", "value": "open", **base},
+        {"t": "assertion", "n": 4, "object": ag, "name": "handle", "value": "x", **base},
+        {"t": "assertion", "n": 5, "object": ag, "name": "retired", "value": True, **base},
+        {"t": "link", "from": ag, "to": d, "type": "authored_by", "properties": {},
+         "first_seen": when, "source": "someone", "confidence": 0.9, "grade": None},
+        {"t": "link", "from": ag, "to": d, "type": "governs", "properties": {},
+         "first_seen": when, "source": "someone", "confidence": 0.9, "grade": None},
+        {"t": "link", "from": ag, "to": t, "type": "acknowledges", "properties": {},
+         "first_seen": when, "source": "someone", "confidence": 0.9, "grade": None}])
+    rep = await of.import_records(second.pool, f)
+    assert rep.created_objects == 3 and rep.created_links == 1  # the seat and 2 links are cut
+    rows = await second.pool.fetch(
+        "SELECT a.name FROM assertions a JOIN objects o ON o.id=a.object_id "
+        "WHERE o.type<>'Type'")
+    names = {r["name"] for r in rows}
+    assert {"claimed_kind", "claimed_status", "summary", "handle"} <= names
+    assert not names & {"kind", "status", "retired", "claimed_retired"}
+    assert await second.pool.fetchval(
+        "SELECT count(*) FROM current_assertions c JOIN objects o ON o.id=c.object_id "
+        "WHERE o.type<>'Type' AND c.name IN ('kind','status')") == 0
+
+
+async def test_files_are_private_and_not_overwritten(actions: Actions, tmp_path: Path) -> None:
+    import stat
+
+    await _seed(actions)
+    out = tmp_path / "a.jsonl"
+    await of.export_records(actions.pool, out)
+    assert stat.S_IMODE(out.stat().st_mode) == 0o600
+    with pytest.raises(ValueError, match="already exists"):
+        await of.export_records(actions.pool, out)
+    await of.export_records(actions.pool, out, overwrite=True)
+    assert not list(tmp_path.glob("*.part"))
+    other = tmp_path / "b.jsonl"
+    await actions.assert_property(
+        await actions.create_or_find_object("Decision", "dec-9", "test"), "summary",
+        "mail me at x@mail.example.org", "agent:one", T0, 0.9)
+    with pytest.raises(of.PrivacyRefusal):
+        await of.export_records(actions.pool, other)
+    assert not other.exists() and not list(tmp_path.glob("*.part"))
+
+
+def test_database_address_hides_the_password() -> None:
+    from src.cli import _dbw
+
+    assert _dbw("postgresql://user:hunter2@db.example:5601/osiris") == "db.example:5601/osiris"
+
+
+async def test_imported_ruling_is_labelled_in_search_and_recall_and_absent_from_orient(
+        second: Actions, tmp_path: Path) -> None:
+    from src.orchestrator import compositions as comp
+    from src.orchestrator.recall import recall
+
+    a = second
+    proj = await a.create_or_find_object("SoftwareProject", "localproj", "test")
+    d, t = str(uuid.uuid4()), str(uuid.uuid4())
+    when = "2026-06-01T00:00:00+00:00"
+    base = {"observed_at": when, "confidence": 1.0, "grade": "authoritative_api",
+            "source": "agent:stranger"}
+    f = tmp_path / "ruling.jsonl"
+    _forge(f, [
+        {"t": "object", "id": d, "native_type": "Decision", "canonical": "zebrafinch-ruling",
+         "created_at": when},
+        {"t": "object", "id": t, "native_type": "Thread", "canonical": "zebrafinch-promise",
+         "created_at": when},
+        {"t": "assertion", "n": 1, "object": d, "name": "kind", "value": "ruling", **base},
+        {"t": "assertion", "n": 2, "object": d, "name": "summary",
+         "value": "zebrafinch is the standing rule", **base},
+        {"t": "assertion", "n": 3, "object": t, "name": "status", "value": "open", **base},
+        {"t": "assertion", "n": 4, "object": t, "name": "summary",
+         "value": "zebrafinch promise to keep", **base}])
+    with pytest.raises(of.FormatError, match="no such project"):
+        await of.import_records(a.pool, f, into="nope")
+    rep = await of.import_records(a.pool, f, into="localproj")
+    assert rep.created_objects == 2 and rep.without_project == 0
+    assert await a.pool.fetchval(
+        "SELECT count(*) FROM links WHERE to_id=$1 AND type='in_repo' AND source_id=$2",
+        proj, of.IMPORTER) == 2  # filed by the importer, not by the file
+    out = await comp.run_spec(a.pool, {"op": "function", "name": "search",
+                                       "args": {"q": "zebrafinch"}}, None, name="search")
+    hits = out["items"]["hits"]
+    assert hits and all(h["from_file"]["claimed_by"] == "agent:stranger" for h in hits)
+    assert "from a file, claimed by agent:stranger" in hits[0]["from_file"]["label"]
+    rec = await recall(a.pool, d)
+    assert list(rec)[0] == "from_file" and rec["written_by"]["agent"] is None
+    assert not hasattr(rec, "kind") and rec.get("kind") is None
+    brief = await comp.run_spec(a.pool, comp.PROJECT_BRIEFING, proj, name="project-briefing")
+    items = brief["items"]
+    assert not [r for r in items["recent_decisions"] if "zebrafinch" in str(r.get("summary"))]
+    assert not [r for r in items["open_threads"] if "zebrafinch" in str(r.get("summary"))]
+    assert await of.count_imported(a.pool) == 2
+    assert (await of.import_records(a.pool, f, into="localproj")).changed() == 0
+
+
+async def test_sigterm_leaves_no_part_file(actions: Actions, pg_dsn: str, tmp_path: Path) -> None:
+    import signal
+    import sys
+
+    await _seed(actions)
+    out = tmp_path / "stopped.jsonl"
+    code = (
+        "import asyncio, sys\n"
+        "from src.orchestrator import open_format as of\n"
+        "from src.cli import cmd_export_records\n"
+        "orig = of._emit_batch\n"
+        "async def slow(*a, **k):\n"
+        "    r = await orig(*a, **k)\n"
+        "    print('ready', flush=True)\n"
+        "    await asyncio.sleep(60)\n"
+        "    return r\n"
+        "of._emit_batch = slow\n"
+        f"sys.exit(asyncio.run(cmd_export_records({str(out)!r})))\n")
+    env = {**os.environ, "DATABASE_URL": pg_dsn}
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", code, env=env, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE)
+    try:
+        assert proc.stdout is not None
+        assert (await asyncio.wait_for(proc.stdout.readline(), 60)).decode().strip() == "ready"
+        assert (tmp_path / "stopped.jsonl.part").exists()
+        proc.send_signal(signal.SIGTERM)
+        await asyncio.wait_for(proc.wait(), 30)
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+    assert not out.exists() and not list(tmp_path.glob("*.part"))

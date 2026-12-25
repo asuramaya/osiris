@@ -198,6 +198,18 @@ def resolve_model(
     return explicit or seat_intended or wake_default or None
 
 
+def _mcp_error_line(prefix: str, result: str) -> str:
+    """One plain line for a failed call to the memory server. A server on the small profile
+    refuses the tools it does not offer: say that, not a raw tool-result dump and a hint
+    about systemd that does not apply."""
+    refused = re.search(r"(\w+) is not available in the small profile", result)
+    if refused:
+        return (f"{prefix}: not available on this install, whose memory server runs the small "
+                f"profile (it does not offer '{refused.group(1)}'). It works on a full install.")
+    return (f"{prefix}: {result}. Is the memory server running? `osiris setup --yes` starts it "
+            "again; with systemd: systemctl --user status osiris-mcp")
+
+
 async def _mcp_url() -> str:
     from src.config.settings import get_settings
 
@@ -592,7 +604,7 @@ async def cmd_boot_status(
                     application_name="osiris-cli:boot-status-fleet")
             except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
                 print(f"osiris boot-status --fleet: could not reach postgres at "
-                      f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the "
+                      f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the "
                       "dev instance.", file=sys.stderr)
                 return 1
         try:
@@ -632,7 +644,7 @@ async def cmd_boot_status(
                 settings.database_url, min_size=1, max_size=4,
                 application_name="osiris-cli:boot-status")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris boot-status: could not reach postgres at {settings.database_url}"
+            print(f"osiris boot-status: could not reach postgres at {_dbw(settings.database_url)}"
                   f": {exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -754,7 +766,7 @@ async def cmd_lint(
                 settings.database_url, min_size=1, max_size=4,
                 application_name="osiris-cli:lint")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris lint: could not reach postgres at {settings.database_url}: "
+            print(f"osiris lint: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     if check == "triage":
@@ -846,7 +858,7 @@ async def cmd_graph_export(
                 application_name="osiris-cli:graph-export")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris graph-export: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   f"instance.", file=sys.stderr)
             return 1
     try:
@@ -915,7 +927,7 @@ async def cmd_layout(
                 settings.database_url, min_size=1, max_size=4,
                 application_name="osiris-cli:layout-migrate")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris layout: could not reach postgres at {settings.database_url}: "
+            print(f"osiris layout: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -1055,7 +1067,7 @@ async def cmd_audit(
                 settings.database_url, min_size=1, max_size=4,
                 application_name="osiris-cli:audit")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris audit: could not reach postgres at {settings.database_url}: "
+            print(f"osiris audit: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -1087,7 +1099,7 @@ async def cmd_seed(*, compositions_only: bool, pool: asyncpg.Pool | None = None)
                 settings.database_url, min_size=1, max_size=4,
                 application_name="osiris-cli:seed")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris seed: could not reach postgres at {settings.database_url}: {exc}. "
+            print(f"osiris seed: could not reach postgres at {_dbw(settings.database_url)}: {exc}. "
                   "Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -1297,7 +1309,7 @@ async def cmd_soul_key(
                 application_name="osiris-cli:soul-key")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris soul-key {action}: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the "
                   "dev instance.", file=sys.stderr)
             return 1
     try:
@@ -1659,7 +1671,7 @@ async def cmd_offload_runner(
                 application_name="osiris-cli:offload-runner")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris offload-runner tick: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the "
                   "dev instance.", file=sys.stderr)
             return 1
     try:
@@ -2255,7 +2267,7 @@ async def cmd_launch(
                 settings.database_url, min_size=1, max_size=3,
                 application_name="osiris-cli:launch")
         except Exception as exc:  # noqa: BLE001
-            print(f"osiris launch: could not reach postgres at {settings.database_url}: "
+            print(f"osiris launch: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}.", file=sys.stderr)
             return 1
         from src.orchestrator.settings_service import settings_with_overlay
@@ -2495,7 +2507,7 @@ async def cmd_resume(
                 settings.database_url, min_size=1, max_size=3,
                 application_name="osiris-cli:resume")
         except Exception as exc:  # noqa: BLE001
-            print(f"osiris resume: could not reach postgres at {settings.database_url}: "
+            print(f"osiris resume: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}.", file=sys.stderr)
             return 1
         from src.orchestrator.settings_service import settings_with_overlay
@@ -2548,7 +2560,7 @@ async def cmd_stop(handle: str, *, reason: str = "", as_json: bool = False,
             pool = await create_pool(settings.database_url, min_size=1, max_size=2,
                                      application_name="osiris-cli:stop")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris stop: could not reach postgres at {settings.database_url}: "
+            print(f"osiris stop: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -2594,8 +2606,7 @@ async def cmd_search(query: str, *, limit: int = 15, as_json: bool = False,
     url = await _mcp_url()
     result = await call_mcp_tool(url, "search", {"query": query, "limit": limit})
     if isinstance(result, str):
-        print(f"osiris search: {result}. Is osiris-mcp running? "
-              "Check with: systemctl --user status osiris-mcp", file=sys.stderr)
+        print(_mcp_error_line("osiris search", result), file=sys.stderr)
         return 1
     # search() has no server-side render='text' shape (no single-string form exists to ask
     # for): `--text` falls back to the same human render `--text`-less mode already gives
@@ -2624,8 +2635,7 @@ async def cmd_dossier(object_ref: str, *, want_relationships: bool = False,
     result = await call_mcp_tool(
         url, "dossier", {"object_ref": object_ref, "want_relationships": want_relationships})
     if isinstance(result, str):
-        print(f"osiris dossier: {result}. Is osiris-mcp running? "
-              "(systemctl --user status osiris-mcp)", file=sys.stderr)
+        print(_mcp_error_line("osiris dossier", result), file=sys.stderr)
         return 1
     # dossier() has no server-side render='text' shape: `--text` falls back to the same
     # human render (box included, color-free off a real tty), same as cmd_search's own note.
@@ -2644,8 +2654,7 @@ async def cmd_object_events(object_ref: str, *, event_type: str | None = None,
     result = await call_mcp_tool(
         url, "object_events", {"object_ref": object_ref, "event_type": event_type})
     if isinstance(result, str):
-        print(f"osiris object-events: {result}. Is osiris-mcp running? "
-              "(systemctl --user status osiris-mcp)", file=sys.stderr)
+        print(_mcp_error_line("osiris object-events", result), file=sys.stderr)
         return 1
     render.emit(result, as_json=as_json, title=f"object-events · {object_ref}")
     return 1 if isinstance(result, dict) and result.get("error") else 0
@@ -2661,8 +2670,7 @@ async def cmd_succession_chain(ref: str, *, max_hops: int = 10,
     url = await _mcp_url()
     result = await call_mcp_tool(url, "succession_chain", {"ref": ref, "max_hops": max_hops})
     if isinstance(result, str):
-        print(f"osiris succession-chain: {result}. Is osiris-mcp running? "
-              "(systemctl --user status osiris-mcp)", file=sys.stderr)
+        print(_mcp_error_line("osiris succession-chain", result), file=sys.stderr)
         return 1
     render.emit(result, as_json=as_json, title=f"succession-chain · {ref}")
     return 1 if isinstance(result, dict) and result.get("error") else 0
@@ -2680,8 +2688,7 @@ async def cmd_candidates(*, project: str | None = None, limit: int = 50,
     url = await _mcp_url()
     result = await call_mcp_tool(url, "candidates", {"project": project, "limit": limit})
     if isinstance(result, str):
-        print(f"osiris candidates: {result}. Is osiris-mcp running? "
-              "(systemctl --user status osiris-mcp)", file=sys.stderr)
+        print(_mcp_error_line("osiris candidates", result), file=sys.stderr)
         return 1
     render.emit(result, as_json=as_json, title="candidates")
     return 1 if isinstance(result, dict) and result.get("error") else 0
@@ -2719,8 +2726,7 @@ async def cmd_inspect(
     dossier_result = await call_mcp_tool(
         url, "dossier", {"object_ref": ref, "want_relationships": want_relationships})
     if isinstance(dossier_result, str):
-        print(f"osiris inspect: {dossier_result}. Is osiris-mcp running? "
-              "(systemctl --user status osiris-mcp)", file=sys.stderr)
+        print(_mcp_error_line("osiris inspect", dossier_result), file=sys.stderr)
         return 1
     out["dossier"] = dossier_result
     if isinstance(dossier_result, dict) and dossier_result.get("error"):
@@ -2768,8 +2774,7 @@ async def cmd_digest(*, hours: int | None = None, mark_seen: bool = False,
     result = await call_mcp_tool(
         url, "fleet_digest", {"hours": hours, "mark_seen": mark_seen})
     if isinstance(result, str):
-        print(f"osiris digest: {result}. Is osiris-mcp running? "
-              "(systemctl --user status osiris-mcp)", file=sys.stderr)
+        print(_mcp_error_line("osiris digest", result), file=sys.stderr)
         return 1
     # fleet_digest() has no server-side render='text' shape, same fallback note as
     # cmd_search/cmd_dossier/cmd_show above.
@@ -2830,7 +2835,7 @@ async def cmd_composition(
                     application_name="osiris-cli:composition")
             except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
                 print(f"osiris composition: could not reach postgres at "
-                      f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the "
+                      f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the "
                       "dev instance.", file=sys.stderr)
                 return 1
         try:
@@ -2852,8 +2857,7 @@ async def cmd_composition(
         "subject": subject, "fields": fields, "take": take, "depth": depth, "offset": offset,
     })
     if isinstance(result, str):
-        print(f"osiris composition: {result}. Is osiris-mcp running? "
-              "(systemctl --user status osiris-mcp)", file=sys.stderr)
+        print(_mcp_error_line("osiris composition", result), file=sys.stderr)
         return 1
     render.emit(result, as_json=as_json, title=f"composition {action}")
     return 1 if isinstance(result, dict) and result.get("error") else 0
@@ -2885,7 +2889,7 @@ async def cmd_retire_assertion(
                 application_name="osiris-cli:retire-assertion")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris retire-assertion: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -2929,7 +2933,7 @@ async def cmd_retire_link(
                 application_name="osiris-cli:retire-link")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris retire-link: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -2974,7 +2978,7 @@ async def cmd_cite(
                 settings.database_url, min_size=1, max_size=4,
                 application_name="osiris-cli:cite")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris cite: could not reach postgres at {settings.database_url}: "
+            print(f"osiris cite: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -3021,7 +3025,7 @@ async def cmd_citation(
                 settings.database_url, min_size=1, max_size=2,
                 application_name="osiris-cli:citation")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris citation: could not reach postgres at {settings.database_url}: "
+            print(f"osiris citation: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -3055,8 +3059,7 @@ async def cmd_fleet(*, full: bool, as_json: bool = False) -> int:
         # response for the caller's own `full`.
         result = await call_mcp_tool(url, "fleet", {"full": full})
         if isinstance(result, str):
-            print(f"osiris fleet: {result}. Is osiris-mcp running? "
-                  "(systemctl --user status osiris-mcp)", file=sys.stderr)
+            print(_mcp_error_line("osiris fleet", result), file=sys.stderr)
             return 1
         render.emit(result, as_json=True)
         return 0
@@ -3072,8 +3075,7 @@ async def cmd_fleet(*, full: bool, as_json: bool = False) -> int:
     # which the server can never know.
     result = await call_mcp_tool(url, "fleet", {"full": full})
     if isinstance(result, str):
-        print(f"osiris fleet: {result}. Is osiris-mcp running? "
-              "(systemctl --user status osiris-mcp)", file=sys.stderr)
+        print(_mcp_error_line("osiris fleet", result), file=sys.stderr)
         return 1
     tree = result.get("tree")
     if not isinstance(tree, str):
@@ -3118,8 +3120,7 @@ async def _call_and_emit_text(
                        else {**fallback_params, "render": "text"})
         result = await call_mcp_tool(url, tool, call_params)
     if isinstance(result, str):
-        print(f"{error_prefix}: {result}. Is osiris-mcp running? "
-              "(systemctl --user status osiris-mcp)", file=sys.stderr)
+        print(_mcp_error_line(error_prefix, result), file=sys.stderr)
         return 1
     if text_transform is not None and isinstance(result, dict) \
             and isinstance(result.get("text"), str):
@@ -3202,7 +3203,7 @@ async def cmd_team(*, seat: str | None = None, as_json: bool = False, text: bool
             pool = await create_pool(settings.database_url, min_size=1, max_size=2,
                                      application_name="osiris-cli:team")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris team: could not reach postgres at {settings.database_url}: "
+            print(f"osiris team: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -3375,8 +3376,7 @@ async def cmd_show(ref: str, *, as_json: bool = False, text: bool = False) -> in
     url = await _mcp_url()
     result = await call_mcp_tool(url, "recall", {"ref": ref})
     if isinstance(result, str):
-        print(f"osiris show: {result}. Is osiris-mcp running? "
-              "(systemctl --user status osiris-mcp)", file=sys.stderr)
+        print(_mcp_error_line("osiris show", result), file=sys.stderr)
         return 1
     # recall() has no server-side render='text' shape: same fallback note as cmd_search.
     render.emit(result, as_json=as_json and not text, title=f"show · {ref}")
@@ -4298,7 +4298,7 @@ async def cmd_migrate(
                 settings.database_url, min_size=1, max_size=2,
                 application_name="osiris-cli:migrate")
         except Exception as exc:  # noqa: BLE001
-            print(f"osiris migrate: could not reach postgres at {settings.database_url}: "
+            print(f"osiris migrate: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}.", file=sys.stderr)
             return 1
     try:
@@ -5222,7 +5222,7 @@ async def cmd_merge(
                 settings.database_url, min_size=1, max_size=4,
                 application_name="osiris-cli:merge")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris merge: could not reach postgres at {settings.database_url}: "
+            print(f"osiris merge: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -5301,7 +5301,7 @@ async def cmd_unmerge(
                 settings.database_url, min_size=1, max_size=4,
                 application_name="osiris-cli:unmerge")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris unmerge: could not reach postgres at {settings.database_url}: "
+            print(f"osiris unmerge: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -5352,7 +5352,7 @@ async def cmd_retention(
                 application_name="osiris-cli:retention")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris retention: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -5410,7 +5410,7 @@ async def cmd_charter_for(
                 settings.database_url, min_size=1, max_size=4,
                 application_name="osiris-cli:charter-for")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris charter-for: could not reach postgres at {settings.database_url}: "
+            print(f"osiris charter-for: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -5463,7 +5463,7 @@ async def cmd_settings(
                 settings.database_url, min_size=1, max_size=2,
                 application_name="osiris-cli:settings")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris settings: could not reach postgres at {settings.database_url}: "
+            print(f"osiris settings: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -5562,7 +5562,7 @@ async def cmd_backup_settings(
                 application_name="osiris-cli:backup-settings")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris backup-settings: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -5676,7 +5676,7 @@ async def cmd_backup_status(
                 application_name="osiris-cli:backup-status")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris backup-status: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     args: dict[str, Any] = {}
@@ -5741,7 +5741,7 @@ async def cmd_practices(
                 application_name="osiris-cli:practices")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris practices: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -5822,7 +5822,7 @@ async def cmd_amend_practice(
                 application_name="osiris-cli:amend-practice")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris amend-practice: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     row: dict[str, object] | None = None
@@ -5889,7 +5889,7 @@ async def cmd_annotate_thread(
                 application_name="osiris-cli:annotate-thread")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris annotate-thread: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -5936,7 +5936,7 @@ async def cmd_rematerialize(
                 application_name="osiris-cli:rematerialize")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris rematerialize: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -6000,7 +6000,7 @@ async def cmd_rebuild_transcript(
                 application_name="osiris-cli:rebuild-transcript")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris rebuild-transcript: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -6085,7 +6085,7 @@ async def cmd_amend_decision(
                 application_name="osiris-cli:amend-decision")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris amend-decision: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -6155,7 +6155,7 @@ async def cmd_send(
             pool = await create_pool(settings.database_url, min_size=1, max_size=4,
                                      application_name="osiris-cli:send")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris send: could not reach postgres at {settings.database_url}: "
+            print(f"osiris send: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -6321,7 +6321,7 @@ async def cmd_decide(
             pool = await create_pool(settings.database_url, min_size=1, max_size=4,
                                      application_name="osiris-cli:decide")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris decide: could not reach postgres at {settings.database_url}: "
+            print(f"osiris decide: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -6401,8 +6401,7 @@ async def cmd_settle(
     # agent whose osiris tools are gone settles this way, and the settle gate points it here.
     result = await call_mcp_tool(url, "settle", params, job_dir=os.environ.get("CLAUDE_JOB_DIR"))
     if isinstance(result, str):
-        print(f"osiris settle: {result}. Is osiris-mcp running? "
-              "(check with: systemctl --user status osiris-mcp)", file=sys.stderr)
+        print(_mcp_error_line("osiris settle", result), file=sys.stderr)
         return 1
     if text:
         print(json_mod.dumps(result))
@@ -6444,7 +6443,7 @@ async def cmd_thread(
             pool = await create_pool(settings.database_url, min_size=1, max_size=4,
                                      application_name="osiris-cli:thread")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris thread: could not reach postgres at {settings.database_url}: "
+            print(f"osiris thread: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -6508,7 +6507,7 @@ async def cmd_proposal(
             pool = await create_pool(settings.database_url, min_size=1, max_size=2,
                                      application_name="osiris-cli:proposal")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris proposal: could not reach postgres at {settings.database_url}: "
+            print(f"osiris proposal: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -6564,7 +6563,7 @@ async def cmd_proposals(
             pool = await create_pool(settings.database_url, min_size=1, max_size=2,
                                      application_name="osiris-cli:proposals")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris proposals: could not reach postgres at {settings.database_url}: "
+            print(f"osiris proposals: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -6638,7 +6637,7 @@ async def cmd_rebind_seat(
                 application_name="osiris-cli:rebind-seat")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris rebind-seat: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -6690,7 +6689,7 @@ async def cmd_correct_pin_value(
                 application_name="osiris-cli:correct-pin-value")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris correct-pin-value: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -6771,7 +6770,7 @@ async def cmd_transition_seat_project(
                 application_name="osiris-cli:transition-seat-project")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris transition-seat-project: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -6845,7 +6844,7 @@ async def cmd_heal_seat_anchor(
                 application_name="osiris-cli:heal-seat-anchor")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris heal-seat-anchor: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -6942,7 +6941,7 @@ async def cmd_correct_agent_project(
                 application_name="osiris-cli:correct-agent-project")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris correct-agent-project: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -6989,7 +6988,7 @@ async def cmd_declare_machine_identity(
                 application_name="osiris-cli:declare-machine-identity")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris declare-machine-identity: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -7029,7 +7028,7 @@ async def cmd_reconcile_merge(
                 application_name="osiris-cli:reconcile-merge")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris reconcile-merge: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -7072,7 +7071,7 @@ async def cmd_retire_agent(
                 application_name="osiris-cli:retire-agent")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris retire-agent: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -7112,7 +7111,7 @@ async def cmd_view_fold(*, execute: bool = False, pool: asyncpg.Pool | None = No
                 settings.database_url, min_size=1, max_size=4,
                 application_name="osiris-cli:view-fold")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris view-fold: could not reach postgres at {settings.database_url}: "
+            print(f"osiris view-fold: could not reach postgres at {_dbw(settings.database_url)}: "
                   f"{exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -7122,6 +7121,98 @@ async def cmd_view_fold(*, execute: bool = False, pool: asyncpg.Pool | None = No
             await pool.close()
     print("\n".join(view_fold.lines(out)))
     return 1 if out["failed"] else 0
+
+
+def _dbw(url: str) -> str:
+    """Where a database is, for an error message: host, port and name only. The password in a
+    connection URL never reaches a terminal, a log or a mail."""
+    from urllib.parse import urlsplit
+
+    try:
+        u = urlsplit(url)
+        return f"{u.hostname or 'localhost'}:{u.port or 5432}/{u.path.lstrip('/')}"
+    except ValueError:
+        return "the configured database"
+
+
+async def _records_pool(name: str) -> asyncpg.Pool | None:
+    from src.config.dev_env import apply_dev_fallback
+    from src.config.settings import get_settings
+    from src.db.pool import create_pool
+
+    apply_dev_fallback()
+    settings = get_settings()
+    try:
+        return await create_pool(settings.database_url, min_size=1, max_size=4,
+                                 application_name=f"osiris-cli:{name}")
+    except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
+        print(f"osiris {name}: could not reach postgres at {_dbw(settings.database_url)}: {exc}. "
+              f"Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
+        return None
+
+
+async def cmd_export_records(
+    path: str, *, types: list[str] | None = None, privacy: list[str] | None = None,
+    overwrite: bool = False, pool: asyncpg.Pool | None = None,
+) -> int:
+    """osiris export-records PATH: decisions, promises and evidence as an open-format file
+    (orchestrator/open_format.py). Refuses on likely private content until chosen per kind."""
+    from pathlib import Path
+
+    from src.orchestrator import open_format
+
+    owns_pool = pool is None
+    if pool is None:
+        pool = await _records_pool("export-records")
+        if pool is None:
+            return 1
+    import signal
+
+    def _stop(_sig: int, _frame: object) -> None:
+        raise KeyboardInterrupt  # unwinds the export, which removes its unfinished part file
+
+    old = signal.signal(signal.SIGTERM, _stop)
+    try:
+        out = await open_format.export_records(
+            pool, Path(path), types=types or open_format.DEFAULT_TYPES,
+            privacy=open_format.parse_choices(privacy or []), overwrite=overwrite)
+    except (open_format.PrivacyRefusal, ValueError) as exc:
+        print(f"osiris export-records: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        signal.signal(signal.SIGTERM, old)
+        if owns_pool:
+            await pool.close()
+    print(f"wrote {path}: {out['object']} objects, {out['assertion']} assertions, "
+          f"{out['link']} links; withheld {out['withheld']} by name, dropped {out['dropped']}")
+    return 0
+
+
+async def cmd_import_records(
+    path: str, *, actor: str = "import:open-format", into: str | None = None,
+    pool: asyncpg.Pool | None = None,
+) -> int:
+    """osiris import-records PATH: read an open-format file into THIS graph through the Actions
+    waist. Checked whole first, safe to run twice, never merges."""
+    from pathlib import Path
+
+    from src.orchestrator import open_format
+
+    owns_pool = pool is None
+    if pool is None:
+        pool = await _records_pool("import-records")
+        if pool is None:
+            return 1
+    try:
+        rep = await open_format.import_records(pool, Path(path), actor=actor, into=into)
+    except open_format.FormatError as exc:
+        print(f"osiris import-records: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if owns_pool:
+            await pool.close()
+    print("\n".join(open_format.describe(rep)))
+    return 0
 
 
 async def cmd_fleet_reconcile(
@@ -7148,7 +7239,7 @@ async def cmd_fleet_reconcile(
                 application_name="osiris-cli:fleet-reconcile")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris fleet-reconcile: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -7188,7 +7279,7 @@ async def cmd_fleet_prune(
                 application_name="osiris-cli:fleet-prune")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris fleet-prune: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -7242,7 +7333,7 @@ async def cmd_backfill(
                 application_name="osiris-cli:backfill")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris backfill: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -7301,7 +7392,7 @@ async def cmd_graph_migrate(
                 application_name="osiris-cli:graph-migrate")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris graph-migrate: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -7346,7 +7437,7 @@ async def cmd_heal_seat_transcript(
                 application_name="osiris-cli:heal-seat-transcript")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris heal-seat-transcript: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -7468,7 +7559,7 @@ async def cmd_mint_seat(
                 settings.database_url, min_size=1, max_size=4,
                 application_name="osiris-cli:mint-seat")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris mint-seat: could not reach postgres at {settings.database_url} "
+            print(f"osiris mint-seat: could not reach postgres at {_dbw(settings.database_url)} "
                   f": {exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -7573,7 +7664,7 @@ async def cmd_new(
                 settings.database_url, min_size=1, max_size=4,
                 application_name="osiris-cli:new")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris new: could not reach postgres at {settings.database_url} "
+            print(f"osiris new: could not reach postgres at {_dbw(settings.database_url)} "
                   f": {exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -7679,7 +7770,7 @@ async def cmd_bootstrap(
                 settings.database_url, min_size=1, max_size=4,
                 application_name="osiris-cli:bootstrap")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
-            print(f"osiris bootstrap: could not reach postgres at {settings.database_url} "
+            print(f"osiris bootstrap: could not reach postgres at {_dbw(settings.database_url)} "
                   f": {exc}. Set DATABASE_URL, or start the dev instance.", file=sys.stderr)
             return 1
     try:
@@ -7732,7 +7823,7 @@ async def cmd_attach_seat(
                 application_name="osiris-cli:attach-seat")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris attach-seat: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -7773,7 +7864,7 @@ async def cmd_detach_seat(
                 application_name="osiris-cli:detach-seat")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris detach-seat: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -7819,7 +7910,7 @@ async def cmd_promote(
                 application_name="osiris-cli:promote")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris promote: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -7861,7 +7952,7 @@ async def cmd_vacate_seat(
                 application_name="osiris-cli:vacate-seat")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris vacate-seat: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -7902,7 +7993,7 @@ async def cmd_retire_seat(
                 application_name="osiris-cli:retire-seat")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris retire-seat: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -7944,7 +8035,7 @@ async def cmd_bind_seat_tree(
                 application_name="osiris-cli:bind-seat-tree")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris bind-seat-tree: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -7990,7 +8081,7 @@ async def cmd_rehold(
                 application_name="osiris-cli:rehold")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris rehold: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -8037,7 +8128,7 @@ async def cmd_sweep_seat_disk(
                 application_name="osiris-cli:sweep-seat-disk")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris sweep-seat-disk: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     because_arg = because.strip() or None
@@ -8082,7 +8173,7 @@ async def cmd_sweep_seat_trees(
                 application_name="osiris-cli:sweep-seat-trees")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris sweep-seat-trees: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -8119,7 +8210,7 @@ async def cmd_rename_seat(
                 application_name="osiris-cli:rename-seat")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris rename-seat: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -8161,7 +8252,7 @@ async def cmd_set_seat_attended(
                 application_name="osiris-cli:set-seat-attended")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris set-seat-attended: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -8216,7 +8307,7 @@ async def cmd_reissue_seat_dir(
                 application_name="osiris-cli:reissue-seat-dir")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris reissue-seat-dir: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -8269,7 +8360,7 @@ async def cmd_establish_seat_dir(
                 application_name="osiris-cli:establish-seat-dir")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris establish-seat-dir: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -8313,7 +8404,7 @@ async def cmd_resync_seat_project(
                 application_name="osiris-cli:resync-seat-project")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris resync-seat-project: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -8357,7 +8448,7 @@ async def cmd_reconcile_seat_identity(
                 application_name="osiris-cli:reconcile-seat-identity")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris reconcile-seat-identity: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -8399,7 +8490,7 @@ async def cmd_create_project(
                 application_name="osiris-cli:create-project")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris create-project: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -8455,7 +8546,7 @@ async def cmd_rename_project(
                 application_name="osiris-cli:rename-project")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris rename-project: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -8534,7 +8625,7 @@ async def cmd_set_project_tag(
                 application_name="osiris-cli:set-project-tag")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris set-project-tag: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -8573,7 +8664,7 @@ async def cmd_retire_project(
                 application_name="osiris-cli:retire-project")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris retire-project: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -8615,7 +8706,7 @@ async def cmd_retire_object(
                 application_name="osiris-cli:retire-object")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris retire-object: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -8657,7 +8748,7 @@ async def cmd_fork_project(
                 application_name="osiris-cli:fork-project")
         except Exception as exc:  # noqa: BLE001 - the CLI boundary: report, no raw traceback
             print(f"osiris fork-project: could not reach postgres at "
-                  f"{settings.database_url}: {exc}. Set DATABASE_URL, or start the dev "
+                  f"{_dbw(settings.database_url)}: {exc}. Set DATABASE_URL, or start the dev "
                   "instance.", file=sys.stderr)
             return 1
     try:
@@ -8734,7 +8825,8 @@ COMMANDS, GROUPED BY WHAT YOU'RE TRYING TO DO:
   operate               setup, deploy, migrate, seed, soul-key, restic-key, offload-runner,
                         nas-first-offload, envelope-drill, at-home, repo-thin,
                         time-machine, bootstrap, retention, rematerialize,
-                        rebuild-transcript, fleet-reconcile, view-fold, fleet-prune, backfill,
+                        rebuild-transcript, fleet-reconcile, view-fold, export-records,
+                        import-records, fleet-prune, backfill,
                         graph-migrate, layout
 
 When osiris resume says a session's history is from another Claude account, the session is
@@ -10178,6 +10270,34 @@ def _build_parser() -> argparse.ArgumentParser:
                                    help=f"who is performing this reconcile. Defaults to "
                                         f"{_CONSOLE_ACTOR!r}")
 
+    p_export_records = sub.add_parser(
+        "export-records", description=_d(
+            "Write decisions, promises and evidence to a plain versioned text file (one JSON "
+            "record per line, with checksums), history included. Refuses, and writes nothing, "
+            "when it finds likely private content (keys, emails, home paths, names of people) "
+            "until you choose per kind. Never includes vault, seat tokens, soul content or mail."),
+        epilog="example: osiris export-records out.jsonl\n"
+            "example: osiris export-records out.jsonl --privacy email=redact "
+            "--privacy home_path=drop")
+    p_export_records.add_argument("path", help="the file to write")
+    p_export_records.add_argument("--overwrite", action="store_true",
+                                  help="replace the file if it already exists")
+    p_export_records.add_argument("--types", nargs="+", default=None,
+                                  help="object types to include (default: the core set)")
+    p_export_records.add_argument("--privacy", action="append", default=[],
+                                  metavar="KIND=CHOICE",
+                                  help="key, email, home_path or person_name = keep, redact "
+                                       "or drop")
+    p_import_records = sub.add_parser(
+        "import-records", description=_d(
+            "Read a file written by export-records into this graph, through the same write "
+            "path as everything else. The whole file is checked first: a damaged, cut or newer "
+            "file is refused and nothing is written. Safe to run twice; never merges people."),
+        epilog="example: osiris import-records out.jsonl")
+    p_import_records.add_argument("path", help="the file to read")
+    p_import_records.add_argument("--into", metavar="PROJECT", default=None,
+                                  help="file the imported records under this existing project "
+                                       "(filed by the importer, not by the file)")
     p_view_fold = sub.add_parser(
         "view-fold", description=_d(
             "Fold the agent records that look like another view of a session AND have no "
@@ -10993,6 +11113,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "retire-agent":
         return asyncio.run(cmd_retire_agent(
             args.seat, args.because, override_live=args.override_live, actor=args.actor))
+    if args.command == "export-records":
+        return asyncio.run(cmd_export_records(
+            args.path, types=args.types, privacy=args.privacy, overwrite=args.overwrite))
+    if args.command == "import-records":
+        return asyncio.run(cmd_import_records(args.path, into=args.into))
     if args.command == "view-fold":
         return asyncio.run(cmd_view_fold(execute=args.execute))
     if args.command == "fleet-reconcile":

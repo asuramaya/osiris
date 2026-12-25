@@ -275,6 +275,45 @@ class Actions:
                 )
             return object_id
 
+    async def import_object(
+        self,
+        object_id: uuid.UUID,
+        type_: str,
+        canonical: str,
+        created_at: datetime,
+        actor: str,
+        origin: str | None = None,
+    ) -> bool:
+        """Land an object that was written elsewhere (an open-format import) under its
+        ORIGINAL id and creation time. Idempotent: an id already present is left alone.
+        Returns True only when a row was created. Never merges: a different object that
+        already holds the same (type, canonical) raises ValueError, so the caller decides
+        (the importer keeps the two apart and says so). The create event carries
+        `imported: true` and the file's `imported_from` so the provenance of the row is
+        never lost, and so a later run of the same file may add to it, and no other may."""
+        async with self._tx() as conn:
+            await check_object_type(conn, type_, actions=Actions(self.pool, conn=conn),
+                                    actor=actor)
+            holder = await conn.fetchrow(
+                "SELECT id FROM objects WHERE type=$1 AND canonical=$2", type_, canonical)
+            if holder is not None and holder["id"] != object_id:
+                raise ValueError(f"{type_} {canonical!r} is already held by another object")
+            row = await conn.fetchrow(
+                "INSERT INTO objects (id, type, canonical, created_at) VALUES ($1,$2,$3,$4) "
+                "ON CONFLICT DO NOTHING RETURNING id",
+                object_id, type_, canonical, created_at)
+            if row is None:
+                return False
+            await conn.execute(
+                "INSERT INTO object_events (event_type, object_id, payload, actor) "
+                "VALUES ('create',$1,$2,$3)",
+                object_id, {"type": type_, "canonical": canonical, "imported": True,
+                 "imported_from": origin}, actor)
+            await self._audit(conn, "import_object", actor, None,
+                              {"object_id": str(object_id), "type": type_,
+                               "canonical": canonical})
+            return True
+
     # --- 2. assert_property ----------------------------------------------
 
     async def assert_property(

@@ -110,6 +110,11 @@ async def _full_record(pool: asyncpg.Pool, oid: uuid.UUID, otype: str) -> dict[s
     record: dict[str, Any] = {"id": str(oid)[:8], "canonical": canonical, "type": otype,
                               **{r["name"]: r["value"] for r in rows}}
     record["written_by"] = await _written_by(pool, oid)
+    from src.orchestrator import open_format
+
+    mark = (await open_format.imported_marks(pool, [oid])).get(str(oid))
+    if mark is not None:  # first in the record: this was read from a file, not decided here
+        record = {"from_file": {**mark, "label": open_format.label(mark)}, **record}
     if otype == "Thread":
         from src.orchestrator.capture import thread_notes
         notes = await thread_notes(pool, oid)
@@ -205,6 +210,10 @@ async def _written_by(pool: asyncpg.Pool, oid: uuid.UUID) -> dict[str, Any]:
         "ORDER BY o.type, a.name, a.confidence DESC, a.observed_at DESC, a.id DESC",
         oid, first["source_id"])}
     own = {name: value for (_, name), value in found.items()}
+    if str(first["source_id"]).startswith("imported("):
+        # a file's claim about its author: never the importer, never an agent of this graph
+        return {"agent": None, "harness": None, "model": None,
+                "at": first["observed_at"].isoformat()}
     return {"agent": first["source_id"],
             **({"temporary": True} if is_temporary(first["source_id"]) else {}),
             "harness": own.get("written_harness") or own.get("harness"),

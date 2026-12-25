@@ -38,6 +38,8 @@ from __future__ import annotations
 
 import argparse
 import io
+import os
+import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -74,6 +76,7 @@ from src.cli import (
     cmd_dossier,
     cmd_establish_office,
     cmd_establish_seat_dir,
+    cmd_export_records,
     cmd_fleet,
     cmd_fleet_prune,
     cmd_fleet_reconcile,
@@ -83,6 +86,7 @@ from src.cli import (
     cmd_graph_migrate,
     cmd_heal_seat_anchor,
     cmd_heal_seat_transcript,
+    cmd_import_records,
     cmd_inbox,
     cmd_inspect,
     cmd_launch,
@@ -264,6 +268,10 @@ NO_WRITE_INVOCATIONS: dict[str, Any] = {
     "graph-migrate": lambda a: cmd_graph_migrate(
         "repo_seats_fix", apply=False, actor="operator", pool=a.pool),
     "view-fold": lambda a: cmd_view_fold(execute=False, pool=a.pool),
+    "export-records": lambda a: cmd_export_records(
+        str(Path(tempfile.gettempdir()) / f"records-{os.getpid()}.jsonl"), pool=a.pool),
+    "import-records": lambda a: cmd_import_records(
+        str(Path(tempfile.gettempdir()) / "records-missing.jsonl"), pool=a.pool),
     "fleet-reconcile": lambda a: cmd_fleet_reconcile(
         execute=False, actor="operator", pool=a.pool),
     "fleet-prune": lambda a: cmd_fleet_prune(execute=False, actor="operator", pool=a.pool),

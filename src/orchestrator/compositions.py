@@ -5595,6 +5595,23 @@ async def _fn_upstream_readers(
     return list(groups.values())
 
 
+async def _fn_search_marked(pool: asyncpg.Pool, subject: uuid.UUID | None,
+                            args: dict[str, Any]) -> Any:
+    """search, with `from_file` on every hit whose record was read from a file: the one place
+    the CLI, the MCP tool and the console search all pass through."""
+    out = await _fn_search(pool, subject, args)
+    hits = out.get("hits") if isinstance(out, dict) else None
+    if hits:
+        from src.orchestrator import open_format
+
+        marks = await open_format.imported_marks(pool, [h["id"] for h in hits if h.get("id")])
+        for h in hits:
+            m = marks.get(str(h.get("id")))
+            if m is not None:
+                h["from_file"] = {**m, "label": open_format.label(m)}
+    return out
+
+
 _FUNCTIONS: dict[str, Function] = {
     "backup_status": _fn_backup_status,
     "upstream_readers": _fn_upstream_readers,
@@ -5602,7 +5619,7 @@ _FUNCTIONS: dict[str, Function] = {
     "subject_report": _fn_subject_report,
     "screen_network": _fn_screen,
     "canon": _fn_canon,
-    "search": _fn_search,
+    "search": _fn_search_marked,
     "family": _fn_family,
     "family_drift": _fn_family_drift,
     "portfolio": _fn_portfolio,
@@ -7167,7 +7184,9 @@ PROJECT_BRIEFING: dict[str, Any] = {
                             # ...and never brief a human or agent with the miner's
                             # retracted slop: the janitor sweeps its own output, and the
                             # record keeps every row
-                            {"property": "retracted", "op": "absent"}]},
+                            {"property": "retracted", "op": "absent"},
+                            # a record read from a file is never briefed as one of ours
+                            {"property": "imported_from", "op": "absent"}]},
                         {"op": "traverse", "from": {"op": "subject"}, "direction": "in",
                          "link_type": "in_repo", "hops": 1}]}}}}},
         # the live tensions: held polarities the session inherits (not a verdict). A Tension

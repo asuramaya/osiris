@@ -4661,6 +4661,11 @@ async def _project_briefing(
         "recent_decisions": recent_decisions,
         "tensions": tensions,
     }
+    from src.orchestrator.open_format import count_imported
+
+    n_imported = await count_imported(pool)
+    if n_imported:  # never listed, never a ruling or an open item: one line
+        out["imported_from_files"] = f"{n_imported} records imported from files; search finds them"
     blind_spots = [dict(r) for r in (items.get("blind_spots") or []) if r.get("surface")]
     if blind_spots:  # what this project can't verify from here; absent stays silent
         # The full list used to ride every scoped orient() call regardless of whether the

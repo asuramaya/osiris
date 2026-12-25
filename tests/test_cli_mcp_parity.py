@@ -126,6 +126,10 @@ NO_MCP_EQUIVALENT = {
         "had a conversation, job, mail, seat or links of their own: a dry run lists them, "
         "--execute folds through the existing merge path. Folding an agent is gated to the "
         "operator or the sanctioned rule actor by design, so there is no agent door.",
+    "export-records": "writes a file on the operator's disk and reads the whole graph's text "
+        "to do it; the file leaves the machine, so it is a person's act, never an agent call.",
+    "import-records": "writes many records into the graph from a file; a person points it at a "
+        "file they trust, never an agent call.",
     "time-machine": "the operator's past-moment panel: opens a throwaway database from a backup "
         "and, from the console, restores one item into the live graph. Operator-only by "
         "design (an agent restoring into the live graph is exactly what it refuses); the "
