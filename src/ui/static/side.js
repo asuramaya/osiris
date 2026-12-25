@@ -121,7 +121,7 @@ function sideNote(text, name) {
 function sidePathHtml(st) {
   var b = st.base || st.scope || { kind: 'global' }, now = (st.scope || b).kind, steps = [['global', 'Everything']], project = b.kind === 'project' ? b.id : b.project;
   if (project) steps.push(['project', project]);
-  if (b.kind === 'agent') steps.push(['agent', b.name]);
+  if (b.kind === 'agent') steps.push(['agent', b.name === b.id ? '…' : b.name]);
   return steps.map(function(s) { return '<button type="button" class="sd-step" data-side-level="' + s[0] + '"' + (s[0] === now ? ' aria-current="true"' : '') + '>' + homeText(s[1]) + '</button>'; }).join('<span class="sd-slash" aria-hidden="true">/</span>');
 }
 function sideTabsHtml(st, ctx) {
@@ -245,7 +245,9 @@ function sideHtml(st, ctx, now) {
   if (tab === 'history' && st.scope && st.scope.kind !== 'agent' && st.data.since && st.data.since.since) head = '<p class="sd-kind">Since you last looked, ' + homeText(homeAgo(st.data.since.since, now)) + '</p>';
   var total = tab === 'history' && st.scope && st.scope.kind === 'agent' && st.data.lineage ? st.data.lineage.total || list.length : list.length;
   var from = Math.min(SIDE.starts[SIDE.starts.length - 1] || 0, Math.max(0, list.length - 1)), rows = list.slice(from, from + st.size);
-  var loading = !st.loaded || (tab === 'mail' ? !(part === 'mine' ? st.data.mail : (st.data.letters || {})[part]) : tab === 'work' ? !st.data.work && !st.data.needs : false);
+  // an agent whose name is not read yet has no list to speak of: nothing is said to be empty before it is known
+  var unnamed = !!st.base && st.base.kind === 'agent' && st.base.name === st.base.id && (st.scope || {}).kind === 'agent';
+  var loading = !st.loaded || unnamed || (tab === 'mail' ? !(part === 'mine' ? st.data.mail : (st.data.letters || {})[part]) : tab === 'work' ? !st.data.work && !st.data.needs : false);
   var body = head + extra + (rows.length ? '<ul class="sd-list' + (tab === 'history' && st.scope.kind === 'agent' ? ' sd-line' : '') + '">' + rows.map(function(r) { return sideEntryHtml(r, st, now); }).join('') + '</ul>' : '<p class="home-quiet sd-note" role="status">' + (loading ? 'Loading…' : SIDE_EMPTY[tab] || '') + '</p>') + note;
   return { body: body, from: from, total: total, held: list.length, foot: '', list: true, tab: tab, arrows: arrows };
 }

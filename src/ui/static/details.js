@@ -316,9 +316,14 @@ function detBaseKnown() {
   var row = (HOME_DATA.sessions || []).find(function(s) { return s.id === b.id; }); if (!row) return false;
   var renamed = b.name !== row.name; b.name = row.name; b.project = row.project || null; return renamed;
 }
+// the name is waited for a quarter of a second at a time, not until the next quiet refresh
+function detBaseWait() {
+  clearTimeout(DET.baseTimer); var b = DET.base; if (!b || b.kind !== 'agent' || b.project) return;
+  DET.baseTimer = setTimeout(function() { if (DET.base !== b) return; if (detBaseKnown()) detLoad(); else if (typeof HOME_DATA === 'undefined' || !HOME_DATA) detBaseWait(); }, 250);
+}
 // What is open beside the pane: global, a project or an agent. The pane starts at that level.
 function detScope(kind, id, name) {
-  DET.base = { kind: kind, id: id, name: name || id, project: null }; detBaseKnown();
+  DET.base = { kind: kind, id: id, name: name || id, project: null }; detBaseKnown(); detBaseWait();
   if (typeof SIDE !== 'undefined') { SIDE.part = {}; SIDE.person = null; }
   detReset(DET.base); detPaint(true); detLoad();
 }
@@ -417,4 +422,4 @@ if (typeof document !== 'undefined') {
   });
   setInterval(function() { if (!document.hidden && DET.scope && detHost()) detLoad(); }, 8000);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { openMail, openNeeds, detLoad, detRowsFor, detRank, DET, DET_GROUPS, DET_PILES, detGroupOf, detGroupOfKey, detGroupsOf, detCurrent, detFileHtml, detOneRowEach, detShortAgo, detWho, detSize, detReset };
+if (typeof module !== 'undefined' && module.exports) module.exports = { openMail, openNeeds, detLoad, detRowsFor, detRank, DET, DET_GROUPS, DET_PILES, detGroupOf, detGroupOfKey, detGroupsOf, detCurrent, detFileHtml, detOneRowEach, detShortAgo, detWho, detSize, detReset, detScope };

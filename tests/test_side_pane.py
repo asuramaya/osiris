@@ -101,6 +101,16 @@ def test_the_path_names_the_levels_and_old_addresses_land_on_a_tab() -> None:
     assert got["tabs"] == ["work", "work", "history", "history", "running", "running", "running", "mail", ""]
 
 
+@needs_node
+def test_an_agent_whose_name_is_not_read_yet_is_not_said_to_have_nothing() -> None:
+    got = _js("""D.scope=D.base={kind:'agent',id:'s1',name:'s1',project:null}; D.data={needs:[],work:{items:[]}}; const before=[s.sidePathHtml(D),draw().body];
+      globalThis.HOME_DATA={sessions:[{id:'s1',name:'Ra',project:'osiris'}]}; globalThis.document={getElementById:()=>null}; const asked=[]; globalThis.netJson=(u)=>{asked.push(u);return Promise.resolve({items:[]})};
+      globalThis.HOME_DATA=null; D.base=null; require(process.cwd()+'/src/ui/static/details.js').detScope('agent','s1','s1'); globalThis.HOME_DATA={sessions:[{id:'s1',name:'Ra',project:'osiris'}]};
+      await new Promise(r=>setTimeout(r,700)); return {before,after:s.sidePathHtml(D),asked};""")
+    assert ">s1<" not in got["before"][0] and "Loading" in got["before"][1] and "Nothing is open" not in got["before"][1]
+    assert ">Ra<" in got["after"] and ">osiris<" in got["after"] and any("who=Ra" in u for u in got["asked"])
+
+
 def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_brought_back(chromium_available: bool) -> None:  # noqa: F811
     items = [{"id": f"w{i}", "title": f"Thing number {i} " + "with a few more words " * 6, "pile": "working", "project": "alpha", "who": "Ada", "opened": "2026-12-23T00:00:00Z", "touched": f"2026-12-23T00:00:{59 - i:02d}Z", "can": ["close", "give"]} for i in range(20)]
     asks = [{"source": "thread", "id": "q1", "title": "Which colour?", "project": "alpha", "who": "Ada", "since": "2026-12-23T00:00:00Z", "acts": ["answer", "close"], "label": "Waiting on you"}]
