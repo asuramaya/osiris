@@ -86,8 +86,13 @@ def test_only_a_claude_address_becomes_the_outside_link() -> None:
 
 def test_the_box_is_all_text_with_nothing_around_it() -> None:
     html = str(_js("t.talkBoxHtml({id:'a',name:'Ada',can:['send']},{drafts:{}})"))
-    for gone in ("<label", "<button", "home-hint", "Enter sends"):
+    for gone in ("<label", "home-hint", "Enter sends"):
         assert gone not in html
+    # the one other thing in it: a phone's round Send button, hidden while there is nothing to send
+    # (and not shown at all except on a phone's width: osiris.css)
+    assert html.count("<button") == 1 and 'class="talk-send" aria-label="Send" hidden' in html
+    typed = str(_js("t.talkBoxHtml({id:'a',name:'Ada',can:['send']},{drafts:{a:'hello'}})"))
+    assert 'class="talk-send" aria-label="Send">' in typed
     assert 'rows="1"' in html  # one line, taller only as more is typed
     assert 'aria-label="Message Ada"' in html and "enterkeyhint" in html  # still named and sendable
 

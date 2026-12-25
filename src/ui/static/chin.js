@@ -296,7 +296,7 @@ function chinPaint() {
   var touch = !!window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
   // Settings is in the menu rail on a wide screen; on a phone Backups and Settings sit behind "More" and the two pages take the bar
   var phone = !!window.matchMedia && window.matchMedia('(max-width: 720px)').matches;
-  CHIN.plan = chinModel(CHIN.data, prefs, avail, measure, Date.now(), touch ? 60 : 0, phone ? ['backup', 'settings'] : ['settings']);
+  CHIN.plan = chinModel(CHIN.data, prefs, avail, measure, (typeof netNow === 'function' ? netNow() : Date.now()), touch ? 60 : 0, phone ? ['backup', 'settings'] : ['settings']);
   var html = chinBarHtml(CHIN.plan, !!CHIN.old);
   if (bar.dataset.html !== html) { var had = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.chin; bar.innerHTML = html; bar.dataset.html = html;
     if (had) { var again = bar.querySelector('[data-chin="' + had + '"]'); if (again && bar.contains(document.activeElement) === false) again.focus({ preventScroll: true }); } }
@@ -306,7 +306,7 @@ function chinPaintSheet() {
   var sheet = chinEl('chin-sheet'); if (!sheet || !CHIN.plan) return;
   var focus = document.activeElement && sheet.contains(document.activeElement) ? document.activeElement : null;
   var key = focus && (focus.dataset.chinMove || focus.dataset.chinOn || focus.dataset.chinSize || focus.dataset.chin || focus.dataset.chinGo);
-  sheet.innerHTML = chinSheetHtml(CHIN.plan, Date.now(), CHIN.standIn, CHIN.saveWords || '');
+  sheet.innerHTML = chinSheetHtml(CHIN.plan, (typeof netNow === 'function' ? netNow() : Date.now()), CHIN.standIn, CHIN.saveWords || '');
   if (key) { var sel = ['chinMove', 'chinOn', 'chinSize', 'chin', 'chinGo'].map(function(a) { return '[data-' + a.replace(/[A-Z]/g, function(c) { return '-' + c.toLowerCase(); }) + '="' + key + '"]'; }).join(',');
     var back = sheet.querySelector(sel); if (back && !back.disabled) back.focus({ preventScroll: true }); }
 }

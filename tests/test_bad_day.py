@@ -105,3 +105,34 @@ def test_a_full_disk_is_said_in_plain_words_for_a_read_and_a_write() -> None:
         said = down_words.plain(tool, wrapped)
         assert said is not None and "disk is full" in said and "base/16384" not in said
         assert "docker system df" in said
+
+
+def test_the_disk_warning_comes_under_two_gb_or_five_percent_whichever_is_smaller() -> None:
+    from src.orchestrator.disk_warning import GB, warning
+
+    assert warning(500 * GB, 1000 * GB) is None                 # plenty
+    assert warning(int(1.9 * GB), 1000 * GB) and "nearly full" in str(warning(GB, 1000 * GB))
+    assert warning(int(2.1 * GB), 1000 * GB) is None            # 2 GB is the smaller limit here
+    assert warning(int(4 * GB), 40 * GB) is None               # 5 % of 40 GB is 2 GB: 4 is fine
+    assert warning(int(1.5 * GB), 40 * GB) is not None
+    assert warning(int(0.5 * GB), 8 * GB) is None               # 5 % of 8 GB is 0.4 GB: 0.5 is fine
+    assert warning(int(0.3 * GB), 8 * GB) is not None
+    assert warning(-1, 10 * GB) is None and warning(5, 0) is None   # unreadable: no guess
+    text = str(warning(GB // 2, 1000 * GB))
+    assert "0.5 GB free of 1000 GB" in text and "docker system df" in text
+    assert "50 MB free" in str(warning(50 * 1024 ** 2, 1000 * GB))
+
+
+def test_the_backup_status_line_and_the_first_day_page_carry_the_warning(
+        tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pathlib import Path
+
+    from src import installer
+
+    monkeypatch.setattr("src.orchestrator.disk_warning.current", lambda: "The disk is nearly full.")
+    env = installer.Env(home=Path(tmp_path), repo=Path(tmp_path))
+    said: list[str] = []
+    installer.backup_status(env, said.append)
+    assert said[0] == "The disk is nearly full."
+    js = (Path(__file__).resolve().parent.parent / "src/ui/static/firstday.js").read_text()
+    assert "FIRSTDAY.data.disk" in js and "role=\"alert\"" in js

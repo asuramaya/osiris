@@ -96,7 +96,7 @@ async function mailGet(path) {
 function mailPaintList() {
   var list = mailEl('mail-list'); if (!list) return;
   var had = document.activeElement && list.contains(document.activeElement) ? document.activeElement.dataset.mail : null;
-  var html = mailListHtml(MAIL, Date.now());
+  var html = mailListHtml(MAIL, (typeof netNow === 'function' ? netNow() : Date.now()));
   if (MAIL.listed !== html) { var top = list.scrollTop; list.innerHTML = html; list.scrollTop = top; MAIL.listed = html; }
   if (had) { var b = list.querySelector('[data-mail="' + had + '"]'); if (b) b.focus({ preventScroll: true }); }
   MAIL.host.querySelectorAll('[data-mail-list]').forEach(function(b) { b.setAttribute('aria-pressed', b.dataset.mailList === MAIL.which); });
@@ -111,7 +111,7 @@ function mailPaint(keep) {
   mailEl('mail-head').innerHTML = mailHeadHtml(MAIL);
   var body = mailEl('mail-body'), from = body.scrollHeight - body.scrollTop;
   body.innerHTML = MAIL.writing ? '' : MAIL.failed ? '<p class="home-result bad" role="alert">Could not read this. ' + homeText(MAIL.failed) + '</p><button type="button" class="home-act" data-mail-do="retry">Try again</button>'
-    : MAIL.about ? mailBodyHtml(MAIL.about, Date.now()) : '<p class="home-quiet">' + (MAIL.open ? 'Loading…' : 'Pick a message to read it, or write a new one.') + '</p>';
+    : MAIL.about ? mailBodyHtml(MAIL.about, (typeof netNow === 'function' ? netNow() : Date.now())) : '<p class="home-quiet">' + (MAIL.open ? 'Loading…' : 'Pick a message to read it, or write a new one.') + '</p>';
   body.scrollTop = keep ? body.scrollHeight - from : body.scrollHeight;
   mailPaintBox();
 }

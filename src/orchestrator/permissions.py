@@ -255,7 +255,15 @@ async def answer(
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as fh:
             fh.write(decision)
-        tmp.replace(target)
+        try:
+            os.link(tmp, target)   # the first answer stands: a second window cannot change it
+        except FileExistsError:
+            tmp.unlink(missing_ok=True)
+            first = target.read_text().strip()
+            return {"ok": False, "detail": "That was already answered in another window: "
+                    + ("allowed" if first == "allow" else "not allowed")
+                    + ". Nothing more was passed on."}
+        tmp.unlink(missing_ok=True)
     except OSError as exc:
         tmp.unlink(missing_ok=True)
         return {"ok": False, "detail": f"The answer could not be passed on ({exc}). The "

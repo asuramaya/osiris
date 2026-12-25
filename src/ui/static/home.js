@@ -45,7 +45,8 @@ function homePeriod(saved, now) {
 function homeLook() {
   var saved = null;
   try { saved = JSON.parse(localStorage.getItem(HOME_LOOK_KEY)); } catch (e) { /* first visit */ }
-  var look = homePeriod(saved, Date.now());
+  var look = (typeof NET !== 'undefined' && NET.look) || homePeriod(saved, Date.now());   // the period netget.js already read the home page for
+  if (typeof NET !== 'undefined') NET.look = null;
   try { localStorage.setItem(HOME_LOOK_KEY, JSON.stringify(look)); } catch (e) { /* private window */ }
   HOME_SINCE = look.since;
 }

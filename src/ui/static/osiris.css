@@ -3112,3 +3112,21 @@ code.firstday-line { white-space: nowrap; word-break: normal; overflow-wrap: nor
   .dg-back, .scope-pill { min-height: 40px; min-width: 40px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; }
   .omni-row { align-items: center; }
 }
+
+/* A phone: Enter is a new line and a small round button inside the box sends (only while there is something to send);
+   one way back in the details; the search field fills its bar. */
+.talk-send { display: none; }
+@media (max-width: 720px) and (pointer: coarse) {
+  .crew .talk-send:not([hidden]) { display: grid; place-items: center; position: absolute; right: 6px; bottom: 0; width: 40px; height: 40px; padding: 4px; box-sizing: border-box; border: 4px solid transparent; background: var(--accent); background-clip: padding-box; color: var(--panel); border-radius: 50%; cursor: pointer; }
+  .crew .talk-send:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+  .crew .talk-input { padding-right: 52px; }
+}
+@media (max-width: 720px) {
+  .dg-h .dg-back[data-det-back] { display: none; }
+  .global-search-container.expanded .global-search-box { height: 40px; }
+  .global-search-box input { height: 100%; }
+}
+
+/* A project's name is as long as its owner made it: it is cut with an ellipsis and never runs out of its column. */
+.crew-phead .crew-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crew-phead .crew-name { overflow: hidden; }

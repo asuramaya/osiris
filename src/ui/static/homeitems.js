@@ -135,7 +135,7 @@ function homeitemsHtml(st, d, now) {
   if (!st || !st.scope || st.scope.kind !== 'global') return '';
   if (d === undefined) d = typeof HOME_DATA !== 'undefined' ? HOME_DATA : null;
   if (!d) return '';
-  var html = homeitemsDigestHtml(d, now == null ? Date.now() : now) + homeitemsResumeHtml(d) + homeitemsFirstHtml(d) + homeitemsStartHtml(d, now == null ? Date.now() : now);
+  var html = homeitemsDigestHtml(d, now == null ? (typeof netNow === 'function' ? netNow() : Date.now()) : now) + homeitemsResumeHtml(d) + homeitemsFirstHtml(d) + homeitemsStartHtml(d, now == null ? (typeof netNow === 'function' ? netNow() : Date.now()) : now);
   return html ? '<div class="hi">' + html + '</div>' : '';
 }
 
@@ -144,7 +144,7 @@ function homeitemsHtml(st, d, now) {
 // that are not running, where one is started.
 function homeitemsGroupExtra(key, st, now) {
   if (!st || !st.scope || st.scope.kind !== 'global' || typeof HOME_DATA === 'undefined' || !HOME_DATA) return '';
-  var d = HOME_DATA, at = now == null ? Date.now() : now;
+  var d = HOME_DATA, at = now == null ? (typeof netNow === 'function' ? netNow() : Date.now()) : now;
   var html = key === 'needs' ? homeitemsResumeHtml(d) + homeitemsFirstHtml(d) : key === 'happened' ? homeitemsDigestHtml(d, at) : key === 'running' ? homeitemsStartHtml(d, at) : '';
   return html ? '<div class="hi">' + html + '</div>' : '';
 }

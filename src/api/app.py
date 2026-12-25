@@ -2197,12 +2197,17 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         s = get_settings()
         if await p.fetchval("SELECT EXISTS (SELECT 1 FROM links WHERE type='holds')"):
             return {"small": False}      # one cheap look: a large installation never asks again
-        mark = json.dumps(await graph_watermark(p), sort_keys=True, default=str)
+        from src.orchestrator.disk_warning import current as disk_warning
+
+        full_soon = disk_warning()     # shown at the top; in the stamp, so a page that is
+        #                                already up to date still hears of it
+        mark = json.dumps(await graph_watermark(p), sort_keys=True, default=str) + (
+            f"|{full_soon}" if full_soon else "")
         if stamp == mark:
             return {"unchanged": True}   # nothing written since the page last read: no list query
         got = await read_first_day(
             p, mcp_url=f"http://{s.osiris_mcp_host}:{s.osiris_mcp_port}/mcp", agent=agent)
-        return {**got, "stamp": mark}
+        return {**got, "stamp": mark, **({"disk": full_soon} if full_soon else {})}
 
     @app.get("/resolve")
     async def resolve_ref_route(ref: str, p: asyncpg.Pool = Depends(get_pool)) -> dict[str, str]:

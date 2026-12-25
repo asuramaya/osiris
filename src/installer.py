@@ -930,6 +930,10 @@ def backup_status(env: Env, say: Callable[[str], None] = print) -> int:
     Exit 0 when there is one, 1 when there is none (so a console or a script can ask)."""
     import time as _t
 
+    from src.orchestrator.disk_warning import current as disk_warning
+
+    if (low := disk_warning()) is not None:
+        say(low)            # a copy needs room too: said before anything else
     copies = sorted((env.state_dir / "copies").glob("osiris-*.dump"))
     if not copies:
         say("No copy of your records exists yet. Make one: ./osiris setup --backup")
@@ -1367,6 +1371,27 @@ def load_json_strict(text: str) -> object:
     return json.loads(text, object_pairs_hook=_no_double_keys)
 
 
+def _entry_present(env: Env, tool: str) -> bool:
+    """Is there an `osiris` entry in the program's own file right now? A file that cannot be read
+    (comments in it, half written) says nothing, and then the record stands."""
+    import tomllib
+
+    try:
+        if tool == "claude":
+            return _claude_user_has_osiris(env.home)
+        if tool == "codex":
+            data = tomllib.loads(_codex_path(env).read_text())
+            return "osiris" in (data.get("mcp_servers") or {})
+        path = (env.home / ".config" / "crush" / "crush.json") if tool == "crush" \
+            else _opencode_path(env)
+        servers = json.loads(path.read_text()).get("mcp")
+        return isinstance(servers, dict) and "osiris" in servers
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
 def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
                    say: Callable[[str], None] = print) -> list[str]:
     """Register with the agent tools the person picked. Never replaces an `osiris` entry that
@@ -1375,6 +1400,12 @@ def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
     mine = read_record(env).get("registered")
     mine = mine if isinstance(mine, list) else []
     made: list[str] = list(mine)
+    for tool in picked:
+        if tool in made and not _entry_present(env, tool):
+            # the record says it was connected, but the entry is gone (taken out by hand, or by
+            # the program): connecting again must add it again, not trust the record
+            made.remove(tool)
+            say(f"  ... {tool}: the entry setup added earlier is not there any more; adding it")
     if "claude" in picked and "claude" not in made:
         e = _env_for(env, mcp_port)
         if _claude_user_has_osiris(env.home):
@@ -1420,6 +1451,12 @@ def register_tools(env: Env, picked: Sequence[str], mcp_port: int,
     return made
 
 
+def _say(line: str) -> None:
+    """Setup's own line, flushed at once: through a pipe it would otherwise come after the
+    output of the programs it runs (alembic, the search), out of order."""
+    print(line, flush=True)
+
+
 def _take_run_lock(env: Env) -> int | None:
     """One setup at a time per computer. Two of them write the same record and the same files and
     one crashes half way (seen: two terminals at once, a traceback in the middle of the record).
@@ -1448,7 +1485,8 @@ def _take_run_lock(env: Env) -> int | None:
 
 def main(**kw: Any) -> int:
     """`osiris setup`. Everything that changes something takes the one-at-a-time lock first."""
-    say: Callable[[str], None] = kw.get("say") or print
+    say: Callable[[str], None] = kw.get("say") or _say
+    kw["say"] = say
     env = kw.get("env")
     if env is None:
         repo = Path(__file__).resolve().parent.parent

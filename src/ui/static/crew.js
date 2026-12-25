@@ -133,7 +133,7 @@ function crewAgentHtml(s, live, at, roles) {
   var mine = (live && live.sessions && live.sessions[s.id]) || {}, kids = mine.children || [];
   var running = kids.filter(function(c) { return c.running; }).length, st = mine.status || {}, role = roles && roles[s.id];
   var state = s.state === 'finished' ? (s.open ? 'finished' : 'stopped') : s.state, mark = role && CREW_ROLE[role.role];
-  var needs = crewNeeds(s), at0 = Date.parse(s.at || ''), mins = s.state === 'working' && at0 ? Math.floor((Date.now() - at0) / 60000) : 0;
+  var needs = crewNeeds(s), at0 = Date.parse(s.at || ''), mins = s.state === 'working' && at0 ? Math.floor(((typeof netNow === 'function' ? netNow() : Date.now()) - at0) / 60000) : 0;
   var tip = s.name + (s.generation && s.generation.number ? ', generation ' + s.generation.number : '') + ' (' + (needs ? 'needs you' : CREW_STATE_WORDS[state]) + (mark ? ', ' + mark : '') + ')' + (s.line ? ': ' + s.line : '') +
     (mins >= 1 ? '. This turn has been running ' + (mins >= 60 ? crewCount(Math.floor(mins / 60), 'hour') : crewCount(mins, 'minute')) : '') +
     (st.context != null ? '. Its memory is ' + Math.max(0, Math.min(100, st.context)) + '% full' : '') + (st.mail ? '. ' + crewCount(st.mail, 'unread message') : '') +

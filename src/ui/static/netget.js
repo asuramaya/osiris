@@ -15,12 +15,52 @@
 
 var NET = { retry: [300, 1000, 3000], total: 10000, oldAfter: 60000, good: {}, stamp: {}, failing: {}, wakers: [], at: 0 };
 
+// The phone's clock may be an hour off. The server's own clock comes with every answer (its Date header);
+// the difference, when it is more than two minutes, is kept and every "x minutes ago" is worked out
+// on the server's time: netNow() is the time on the server's clock, Date.now() stays for timers and waits.
+NET.skew = 0;
+function netSkew(res) {
+  try {
+    var said = res && res.headers && typeof res.headers.get === 'function' && res.headers.get('date'), at = said ? Date.parse(said) : NaN;
+    if (!isNaN(at)) { var d = at - Date.now(); NET.skew = Math.abs(d) > 120000 ? d : 0; }
+  } catch (e) { /* no header: the phone's own clock stands */ }
+}
+function netNow() { return Date.now() + NET.skew; }
+
 function netSleep(ms) { return new Promise(function(done) { setTimeout(done, ms); }); }
+
+// The first screen's reads start with the page, beside the scripts, and the first real read of the same address
+// takes the answer already on its way (once; an answer that is not good is read again the usual way). Over a slow
+// link this saves the wait for the last script. `NET.look` is the period homeLook() would work out (home.js).
+var NET_EARLY = {};
+function netEarlyStart() {
+  var now = Date.now(), saved = null, gap = 30 * 60000, day = 24 * 3600000;
+  try { saved = JSON.parse(localStorage.getItem('osiris.home.look')); } catch (e) { /* first visit */ }
+  var look = !saved || !saved.seen ? { since: now - day, seen: now } : { since: now - saved.seen > gap ? saved.seen : saved.since, seen: now };
+  NET.look = look;
+  ['/home/startable', '/home?since=' + encodeURIComponent(new Date(look.since).toISOString()), '/agents/status', '/agents/roles', '/needs', '/permissions', '/console/list', '/global'].forEach(function(u) {
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    NET_EARLY[u] = { at: now, ctl: ctl, res: fetch(u, ctl ? { signal: ctl.signal } : undefined).catch(function() { return null; }) };
+  });
+}
+if (typeof window !== 'undefined' && typeof location !== 'undefined' && /^\/ui\//.test(location.pathname)) { try { netEarlyStart(); } catch (e) { /* the reads start later, as they always did */ } }
 
 async function netFetch(url, init) {
   init = init || {};
   if (String(init.method || 'GET').toUpperCase() !== 'GET') return fetch(url, init); // never repeated
+  var early = NET_EARLY[url];
   var started = Date.now(), last = null;
+  if (early) {   // the early answer has the same time as any read, counted from when it was asked; it is then given up
+    delete NET_EARLY[url];
+    var spare = NET.total - (Date.now() - early.at), clock = null;
+    if (spare > 0) {
+      var got = await Promise.race([early.res, new Promise(function(late) { clock = setTimeout(function() { late('late'); }, spare); })]);
+      clearTimeout(clock);
+      if (got === 'late') { if (early.ctl) early.ctl.abort(); throw new TypeError('The console did not answer.'); }
+      if (got && got.ok) { netSkew(got); return got; }   // it goes on to netJson's own bookkeeping like any good answer
+      started = early.at;              // not good: read again the usual way, with what is left of the time
+    } else if (early.ctl) early.ctl.abort();
+  }
   for (var i = 0; i <= NET.retry.length; i++) {
     var left = NET.total - (Date.now() - started);
     if (left <= 0) break;
@@ -29,7 +69,7 @@ async function netFetch(url, init) {
     if (outer) { if (outer.aborted) { clearTimeout(timer); return fetch(url, init); } outer.addEventListener('abort', onAbort, { once: true }); }
     try {
       var res = await fetch(url, Object.assign({}, init, { signal: ctl.signal }));
-      clearTimeout(timer); return res;
+      clearTimeout(timer); netSkew(res); return res;
     } catch (e) {
       clearTimeout(timer);
       if (outer && outer.aborted) throw e; // the caller itself gave up: not a dropped read
@@ -69,4 +109,4 @@ if (typeof window !== 'undefined') {
   window.addEventListener('focus', netWakeAll);
   document.addEventListener('visibilitychange', function() { if (!document.hidden) netWakeAll(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { netFetch, netJson, netOld, netWake, NET };
+if (typeof module !== 'undefined' && module.exports) module.exports = { netFetch, netJson, netOld, netWake, NET, NET_EARLY, netNow, netSkew };

@@ -6,11 +6,28 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { crewPermHtml, crewActsHtml, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml } = require('./crew.js');
 }
 const TALK_KEY = 'osiris.conversation';
+// What was typed and not sent is kept in this tab (a phone drops a tab it is not looking at and brings it back);
+// it is gone when sent, and never more than 30 of them, 20,000 letters each.
+const TALK_DRAFTS_KEY = 'osiris.drafts';
+function talkDraftsSave() {
+  try {
+    var keep = {}, n = 0;
+    Object.keys(TALK.drafts).forEach(function(k) { var v = TALK.drafts[k]; if (v && String(v).trim() && n < 30) { keep[k] = String(v).slice(0, 20000); n++; } });
+    if (n) sessionStorage.setItem(TALK_DRAFTS_KEY, JSON.stringify(keep)); else sessionStorage.removeItem(TALK_DRAFTS_KEY);
+  } catch (e) { /* a private window keeps nothing */ }
+}
+function talkDraftsLoad() {
+  try {
+    var d = JSON.parse(sessionStorage.getItem(TALK_DRAFTS_KEY));
+    if (d && typeof d === 'object') Object.keys(d).forEach(function(k) { if (typeof d[k] === 'string' && !TALK.drafts[k]) TALK.drafts[k] = d[k]; });
+  } catch (e) { /* nothing kept */ }
+}
 const TALK_STATE = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped' };
 // job: whose conversation is open. items: what is drawn, oldest first. turn: which opening of a
 // conversation is current, so a slow answer to an earlier one is dropped.
 // sub: the helper or command of that session that is open instead. project: a project's work is open.
 const TALK = { job: null, sub: null, project: null, about: null, items: [], older: null, source: null, turn: 0, drafts: {}, pending: null, busy: '', said: null, follow: true };
+talkDraftsLoad();
 
 // ── Text ────────────────────────────────────────────────────────────────────
 // What an agent wrote is Markdown, and may quote anything: HTML in it is shown, never run, a
@@ -306,6 +323,10 @@ function talkHeadHtml(a, line, now, ui) {
     (line && line.model && !wide ? '<span class="det-model"><span class="det-modelname">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</span>' + (line.context != null ? '<span class="det-modelname">, </span>' + pctHtml(line.context, 'det-pct', 'How much of its memory this conversation fills') : '') + '</span>' : '') +
     (wide ? '' : '<button type="button" class="home-act" data-det-toggle aria-pressed="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side">Details</button>') + menu + asking;
 }
+// A touch screen of phone width: Enter writes a new line there, and the round Send button sends.
+function talkPhone() { return !!(window.matchMedia && window.matchMedia('(max-width: 720px) and (pointer: coarse)').matches); }
+function talkHasContent(a, talk) { return !!(a && ((talk.drafts[a.id] || '').trim() || (typeof pasteCount === 'function' && pasteCount(a.id)))); }
+function talkSendMark() { var b = document.querySelector('.talk-send'); if (b) b.hidden = !!TALK.busy || !talkHasContent(TALK.about, TALK); }
 function talkBoxHtml(a, talk) {
   if (!a || talk.project) return '';
   if (talk.sub) return '<p class="home-quiet">' + (talk.sub.kind === 'shell' ? 'This is what a command printed. ' : 'A helper answers only to the agent that started it. ') + '<button type="button" class="crew-link" data-job="' + homeText(talk.job) + '">Go to ' + homeText(a.of) + '</button></p>';
@@ -316,7 +337,9 @@ function talkBoxHtml(a, talk) {
   return said + (talk.busy === 'Starting…' ? '<p class="home-quiet" role="status">Starting ' + homeText(a.name) + '…</p>' : '') +
     '<form class="talk-form"><div id="slash-list" class="slash-list" role="listbox" aria-label="Commands" hidden></div>' + '<div id="paste-host">' + (typeof pasteStripHtml === 'function' ? pasteStripHtml(a.id) : '') + '</div>' +
     '<textarea id="talk-text" class="talk-input" rows="1" enterkeyhint="send" aria-label="Message ' + homeText(a.name) + '" aria-controls="slash-list" aria-expanded="false" aria-autocomplete="list"' +
-    (send ? '' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(talk.drafts[a.id] || '') + '</textarea></form>';
+    (send ? '' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(talk.drafts[a.id] || '') + '</textarea>' +
+    // on a phone the keyboard's Enter is a new line, so this round button sends; it shows only while there is something to send
+    '<button type="submit" class="talk-send" aria-label="Send"' + (talk.busy || !talkHasContent(a, talk) ? ' hidden' : '') + '><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></form>';
 }
 function talkBodyGroups(talk, name, now, a) { return talkBodyGroupParts(talk, name, now, a).join(''); }
 // one string for each group, so a long conversation is patched from the first group that changed, not redrawn whole
@@ -540,15 +563,15 @@ function talkPaint(older) {
   var drawn = !!box.querySelector('details'), was = document.activeElement;
   var typed = was && box.contains(was) && was.tagName === 'TEXTAREA' ? { id: was.id, at: was.selectionStart } : null;
   var place = TALK.follow ? null : talkPlace(box), top = box.scrollTop;
-  var parts = talkBodyParts(TALK, Date.now());
+  var parts = talkBodyParts(TALK, (typeof netNow === 'function' ? netNow() : Date.now()));
   if (parts) talkPatch(box, parts, open, drawn);
-  else { TALK.drawn = null; box.innerHTML = talkBodyHtml(TALK, Date.now()); box.querySelectorAll('details').forEach(function(e) { e.open = drawn ? open.has(e.dataset.key) : e.hasAttribute('data-open'); }); }
+  else { TALK.drawn = null; box.innerHTML = talkBodyHtml(TALK, (typeof netNow === 'function' ? netNow() : Date.now())); box.querySelectorAll('details').forEach(function(e) { e.open = drawn ? open.has(e.dataset.key) : e.hasAttribute('data-open'); }); }
   if (typed) { var back = document.getElementById(typed.id); if (back) { back.focus({ preventScroll: true }); back.setSelectionRange(typed.at, typed.at); } }
   if (!TALK.follow) box.scrollTop = top;
   talkHold(place); talkLatestShow();
 }
 function talkPaintFrame() {
-  var now = Date.now(), list = talkEl('talk-list'); if (!list) return;
+  var now = (typeof netNow === 'function' ? netNow() : Date.now()), list = talkEl('talk-list'); if (!list) return;
   var at = { job: TALK.job, sub: TALK.sub && TALK.sub.id, project: CREW.who ? null : TALK.project }, here = [at.job, at.sub, at.project].join('/');
   var page = list.closest('.talk'); if (page) page.classList.toggle('wide', !!LIST.wide);
   listApplyWidth();
@@ -735,6 +758,22 @@ async function talkOlder() {
   } catch (e) { TALK.olderWait = Date.now() + 5000; if (turn === TALK.turn) { TALK.said = { ok: false, detail: 'Earlier messages could not be read: ' + e.message }; talkPaintBox(); } }
   finally { TALK.reading = false; }
 }
+// A send whose answer never came (the console restarted, the link dropped).
+function talkLost(out) { return /^Could not reach the console|answered with error 5/.test(String((out && out.detail) || '')); }
+// Did these words arrive? true: they are in the conversation; false: the conversation was read and they are not;
+// null: it could not be read (the console may still be starting). Tried over about ten seconds.
+async function talkArrived(job, text, since) {
+  var waits = [1500, 3000, 5000], looked = null;   // not there at the first look is not lost yet: every look is made
+  for (var i = 0; i < waits.length; i++) {
+    await new Promise(function(done) { setTimeout(done, waits[i]); });
+    try {
+      var got = await talkRead(job);
+      looked = got.items.slice(-15).some(function(it) { return (it.kind === 'operator' || it.who === 'you') && String(it.text || '').trim() === text && Date.parse(it.at || '') >= since - 60000; });
+      if (looked) return true;
+    } catch (e) { /* not back yet */ }
+  }
+  return looked;
+}
 async function talkSend() {
   var a = TALK.about, text = a && (TALK.drafts[a.id] || '').trim(), turn = TALK.turn, pics = a && typeof pasteCount === 'function' ? pasteCount(a.id) : 0;
   if ((!text && !pics) || TALK.busy) return;
@@ -747,8 +786,17 @@ async function talkSend() {
     if (turn === TALK.turn) TALK.about = Object.assign({}, TALK.about, { can: ['send'], state: 'idle' });
   }
   TALK.busy = 'Sending…'; if (turn === TALK.turn) talkPaintBox();
+  var sentAt = typeof netNow === 'function' ? netNow() : Date.now();
   var out = pics ? await pasteSend(a.id, text) : await homePost('/home/send', { session: a.id, text: text });
-  if (out.ok) delete TALK.drafts[a.id];  // kept on failure, so nothing typed is ever lost
+  if (!out.ok && !pics && talkLost(out)) {   // the answer was lost, maybe the words were not: look before it can be sent twice
+    if (turn === TALK.turn) { TALK.busy = 'Checking whether it arrived…'; talkPaintBox(); }
+    var arrived = await talkArrived(a.id, text, sentAt);
+    var busy = (turn === TALK.turn && TALK.about ? TALK.about : a).state === 'working';
+    if (arrived === false && busy) arrived = null;   // in the middle of a step an agent takes words in only after it: not seen is not lost
+    if (arrived === true) out = { ok: true };
+    else out = Object.assign({}, out, { detail: out.detail + (arrived === null ? ' It may still have arrived: look in the conversation before sending it again.' : ' It did not arrive; what you wrote is kept.') });
+  }
+  if (out.ok) { delete TALK.drafts[a.id]; talkDraftsSave(); }  // kept on failure, so nothing typed is ever lost
   if (done(out.ok ? null : { ok: false, detail: out.detail || 'It was not delivered.' }) && out.ok) { TALK.pending = text || (pics > 1 ? pics + ' pictures' : 'A picture'); TALK.follow = true; talkPaint(); }
 }
 
@@ -887,17 +935,20 @@ if (typeof document !== 'undefined') {
     talkApplyAddress(a);
   });
   document.addEventListener('click', talkClick);
+  // pressing Send keeps the box focused: losing focus brings the bottom bar back and moves the button from under the finger
+  document.addEventListener('mousedown', function(e) { if (e.target.closest && e.target.closest('.talk-send')) e.preventDefault(); });
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && talkLightboxClose()) { e.preventDefault(); e.stopPropagation(); } }, true);
   document.addEventListener('submit', function(e) { if (e.target.matches('.crew .talk-form')) { e.preventDefault(); talkSend(); } });
-  document.addEventListener('input', function(e) { if (e.target.id === 'talk-text') talkGrow(e.target); if (e.target.id === 'talk-text' && TALK.about) TALK.drafts[TALK.about.id] = e.target.value; });
+  document.addEventListener('input', function(e) { if (e.target.id === 'talk-text') talkGrow(e.target); if (e.target.id === 'talk-text' && TALK.about) { TALK.drafts[TALK.about.id] = e.target.value; talkSendMark(); talkDraftsSave(); } });
   // Enter sends; with Shift, Ctrl, Alt or Command it starts a new line and the box grows
   document.addEventListener('keydown', function(e) {
     if (e.target.id !== 'talk-text' || e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
+    if (talkPhone()) return;   // a phone's Enter is a new line; the Send button sends
     e.preventDefault();
     if (e.ctrlKey || e.metaKey || e.altKey) { if (!TALK.busy) talkType(e.target, '\n'); } else talkSend();
   });
-  // a phone's keyboard may send its Enter as text only
-  document.addEventListener('beforeinput', function(e) { if (e.target.id === 'talk-text' && e.inputType === 'insertLineBreak' && window.matchMedia && matchMedia('(pointer: coarse)').matches) { e.preventDefault(); talkSend(); } });
+  // a keyboard may send its Enter as text only (not on a phone's width, where it is a new line)
+  document.addEventListener('beforeinput', function(e) { if (e.target.id === 'talk-text' && e.inputType === 'insertLineBreak' && window.matchMedia && matchMedia('(pointer: coarse)').matches && !talkPhone()) { e.preventDefault(); talkSend(); } });
   document.addEventListener('keydown', function(e) { if (e.key === 'End' && talkOpenNow() && TALK.job && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || '')) { e.preventDefault(); talkToEnd(); } });
   // a picture is pasted into the box, or dropped anywhere on the conversation
   document.addEventListener('paste', function(e) { if (e.target.id === 'talk-text' && !TALK.busy) pasteTake(e); });

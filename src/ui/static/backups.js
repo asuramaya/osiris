@@ -12,7 +12,7 @@
 // Function, via /compositions/run-spec) and GET /at-home/restore-test. The pure helpers below
 // also run under node (tests/test_backups_page.py).
 
-var BACKUPS_NOW = function () { return Date.now(); };
+var BACKUPS_NOW = function () { return (typeof netNow === 'function' ? netNow() : Date.now()); };
 
 function bkText(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {

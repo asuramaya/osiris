@@ -29,7 +29,7 @@ function pasteLive(key) {
   return list.filter(function(p) { return words.indexOf(pasteMark(p.n)) >= 0; }).sort(function(a, b) { return words.indexOf(pasteMark(a.n)) - words.indexOf(pasteMark(b.n)); });
 }
 function pasteCount(jobId) { return pasteLive(pasteJob(jobId)).length; }
-function pasteRepaint() { var host = typeof document !== 'undefined' && document.getElementById && document.getElementById('paste-host'); if (host) { var html = pasteStripHtml(); if (host.innerHTML !== html && host.dataset.html !== html) { host.innerHTML = html; host.dataset.html = html; } } }
+function pasteRepaint() { var host = typeof document !== 'undefined' && document.getElementById && document.getElementById('paste-host'); if (host) { var html = pasteStripHtml(); if (host.innerHTML !== html && host.dataset.html !== html) { host.innerHTML = html; host.dataset.html = html; } } if (typeof talkSendMark === 'function') talkSendMark(); }
 const PASTE_KEY = 'osiris.pictures';
 function pasteTop(key, n) {   // the highest number sent in this conversation, kept in this browser
   var kept = {}; try { kept = JSON.parse(localStorage.getItem(PASTE_KEY)) || {}; } catch (e) { /* none kept */ }

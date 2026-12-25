@@ -329,3 +329,16 @@ async def test_the_routes_take_the_same_guard_as_the_other_posts(
                await call("get", "/permissions", **{"sec-fetch-site": "cross-site"})]
     assert all(code == 403 for code in refused), refused
     assert called == [FULL, "read"]
+
+
+async def test_two_windows_answering_the_same_question_the_first_answer_stands(
+        actions: Actions, tmp_path: Path) -> None:
+    ask(tmp_path)
+    first = await perm.answer(actions.pool, FULL, "deny", list_sessions=listing(waiting()),
+                              base=tmp_path)
+    second = await perm.answer(actions.pool, FULL, "allow", list_sessions=listing(waiting()),
+                               base=tmp_path)   # the session has not yet taken the first answer
+    assert first["ok"] is True and second["ok"] is False
+    assert "already answered" in second["detail"] and "not allowed" in second["detail"]
+    assert (tmp_path / "answers" / FULL).read_text() == "deny"
+    assert not list((tmp_path / "answers").glob("*.tmp"))

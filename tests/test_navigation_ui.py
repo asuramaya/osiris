@@ -10,6 +10,7 @@ import asyncio
 import json
 import shutil
 import subprocess
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -92,6 +93,8 @@ async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search
     browser = await p.chromium.launch(headless=True)
     ctx = await browser.new_context(viewport={"width": width, "height": 800}, has_touch=width < 500, is_mobile=width < 500)
     page = await ctx.new_page()
+    reads: list[str] = []
+    page.reads = reads   # type: ignore[attr-defined]  # every address asked for, in order
     errors: list[str] = []
     page.on("pageerror", lambda e: errors.append(str(e)))
 
@@ -105,6 +108,7 @@ async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search
         body = json.loads(req.post_data) if req.post_data else None
         if req.method != "GET" or bare.startswith("/home/visit"):
             calls.append((req.method, path, body))
+        reads.append(path)
         if bare.startswith("/ui/"):
             name = bare[4:]
             if name == "space.js":
@@ -147,6 +151,8 @@ async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search
             await r.fulfill(**json_body({"settings": [{"key": "backup_hour", "label": "When backups run", "help": "Backups at night, when this computer is idle", "group": "backups", "type": "bool", "value": True, "default": True, "effect": "immediate", "when": "At once."}, {"key": "backup.thin_weeks", "label": "Keep weekly backups for", "help": "How long the weekly copies are kept.", "group": "backups", "type": "bool", "value": True, "default": True, "effect": "immediate", "when": "At once."}], "groups": [{"key": "backups", "name": "Backups"}], "repairs": []}))
         elif bare == "/find":
             await r.fulfill(**json_body({"threads": [{"id": "0a1b2c3d-0000-4000-8000-0000000000c1", "title": "Old logs thread", "state": "closed", "project": "alpha"}, {"id": "0a1b2c3d-0000-4000-8000-0000000000c2", "title": "Live logs thread", "state": "open", "project": "alpha"}], "decisions": [{"id": "d1", "title": "We keep logs for a year", "project": "alpha"}], "messages": [{"id": 1, "text": "Can I delete the old logs?", "people": ["Ada"], "project": "alpha"}, {"id": 5, "text": "Other logs note", "people": ["Bo"], "project": "beta"}]}))
+        elif bare.endswith("/commands"):
+            await r.fulfill(**json_body({"commands": [{"name": "compact", "about": "Sum up this conversation"}, {"name": "cost", "about": "What it has cost"}]}))
         elif bare.endswith("/conversation"):
             await r.fulfill(**json_body({"items": [], "older": None, "latest": "0", "name": "Ada"}))
         elif bare == "/objects/counts":
@@ -1138,3 +1144,162 @@ def test_on_a_phone_back_from_a_conversation_comes_to_the_list_and_not_out_of_th
     assert got["opened"][0] == got["before"] + 1 and "open=agent" in got["opened"][1], got
     assert got["back"][0].endswith("index.html") and got["back"][1] == "" and got["back"][2] is True, got
     assert not got["errors"], got["errors"]
+
+
+def test_on_a_phone_enter_is_a_new_line_and_a_round_button_inside_the_box_sends(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        out: dict[str, Any] = {}
+        async with async_playwright() as p:
+            for width in (390, 1440):
+                calls: list[tuple[str, str, Any]] = []
+                browser, page, errors = await _console(p, width, calls)
+                await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
+                await page.reload(); await page.wait_for_timeout(2500)
+                await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+                shown = "(() => { const b = document.querySelector('.talk-send'); const r = b && b.getBoundingClientRect(); return b ? [getComputedStyle(b).display !== 'none' && !b.hidden, r.width, r.height] : null; })()"
+                row: dict[str, Any] = {"empty": await page.evaluate(shown)}
+                box = page.locator("#talk-text"); await box.click(); await page.keyboard.type("first line")
+                row["typed"] = await page.evaluate(shown)
+                await page.keyboard.press("Enter"); await page.wait_for_timeout(500)
+                row["after_enter"] = [await box.input_value(), [c for c in calls if c[1].startswith("/home/send")]]
+                if width < 500:
+                    await page.keyboard.type("second line")
+                    inside = await page.evaluate("(() => { const b = document.querySelector('.talk-send').getBoundingClientRect(), t = document.getElementById('talk-text').getBoundingClientRect(); return b.left >= t.left && b.right <= t.right && b.top >= t.top && b.bottom <= t.bottom + 1; })()")
+                    row["inside"] = inside
+                    await page.locator(".talk-send").click(); await page.wait_for_timeout(800)
+                    row["sent"] = [c[2] for c in calls if c[1].startswith("/home/send")]
+                    row["hidden_after"] = await page.evaluate(shown)
+                out[str(width)] = row | {"errors": errors}
+                await browser.close()
+        return out
+
+    got = _run(go())
+    phone, wide = got["390"], got["1440"]
+    assert phone["empty"][0] is False and phone["typed"][0] is True and phone["typed"][1] >= 36 and phone["typed"][2] >= 36
+    assert phone["after_enter"][0] == "first line\n" and phone["after_enter"][1] == [] and phone["inside"] is True
+    assert phone["sent"] and phone["sent"][0]["text"] == "first line\nsecond line" and phone["hidden_after"][0] is False
+    assert wide["typed"][0] is False and wide["after_enter"][1] and wide["after_enter"][1][0][2]["text"] == "first line"
+    assert not phone["errors"] and not wide["errors"]
+
+
+def test_on_a_phone_the_needs_list_has_one_way_back_and_a_wide_page_keeps_both(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        out: dict[str, Any] = {}
+        async with async_playwright() as p:
+            for width in (390, 1440):
+                browser, page, errors = await _console(p, width, [], "?open=global&v=details&f=needs")
+                await page.wait_for_timeout(2500)
+                out[str(width)] = await page.evaluate("(() => { const b = document.querySelector('.dg-back[data-det-back]'); return b ? getComputedStyle(b).display : null; })()")
+                await browser.close()
+        return out
+
+    got = _run(go())
+    assert got["390"] == "none" and got["1440"] not in (None, "none"), got
+
+
+def test_on_a_phone_a_tap_on_a_slash_command_still_fills_the_box(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, [])
+            await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
+            await page.reload(); await page.wait_for_timeout(2500)
+            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+            await page.locator("#talk-text").click(); await page.keyboard.type("/"); await page.wait_for_timeout(500)
+            rows = await page.locator("[data-slash]").count()
+            first = "compact"
+            await page.locator('[data-slash="compact"]').click(); await page.wait_for_timeout(500)
+            out = {"rows": rows, "first": first, "value": await page.locator("#talk-text").input_value(), "errors": errors}
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["rows"] > 0 and got["value"].startswith("/" + got["first"]), got
+    assert not got["errors"], got["errors"]
+
+
+def test_the_first_reads_start_with_the_page_and_the_first_real_read_takes_them(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, [])
+            await page.evaluate("sessionStorage.clear(); localStorage.clear(); history.replaceState({}, '', location.pathname)")
+            page.reads.clear()
+            await page.reload(); await page.wait_for_timeout(2500)
+            out = await page.evaluate("({left: Object.keys(NET_EARLY), look: NET.look, since: typeof HOME_SINCE})")
+            out["since_urls"] = sorted({r for r in page.reads if r.startswith("/home?since=")})
+            out["errors"] = errors
+            await browser.close()
+            return out
+
+    got = _run(go())
+    # every early read was taken by the real one (an address that did not match would be left over, and asked twice)
+    left = [u for u in got["left"] if u.startswith("/home") or u in ("/needs", "/agents/status")]
+    assert left == [], got
+    assert len(got["since_urls"]) == 1 and got["look"] is None and got["since"] == "number", got   # one period, the one netget.js worked out
+    assert not got["errors"], got["errors"]
+
+
+def test_a_send_whose_answer_is_lost_is_not_sent_twice_and_typed_words_survive_a_reload(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        out: dict[str, Any] = {}
+        async with async_playwright() as p:
+            for case in ("arrived", "lost", "busy"):
+                posts: list[Any] = []
+                browser, page, errors = await _console(p, 390, [])
+                await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
+                await page.reload(); await page.wait_for_timeout(2500)
+                sent = {"text": ""}
+
+                async def send(route: Any, _req: Any = None, *, posts: list[Any] = posts, sent: dict[str, str] = sent) -> None:
+                    posts.append(route.request.post_data)
+                    sent["text"] = json.loads(route.request.post_data)["text"]
+                    await route.abort("connectionreset")   # the console went away before it answered
+
+                async def read(route: Any, _req: Any = None, *, sent: dict[str, str] = sent, case: str = case) -> None:
+                    said = [{"id": "9", "kind": "operator", "who": "you", "from": "You", "text": sent["text"], "at": _now_iso()}] if case == "arrived" else []
+                    await route.fulfill(**{"status": 200, "content_type": "application/json", "body": json.dumps({"items": said, "older": None, "latest": "9", "name": "Ada"})})
+
+                await page.route("**/home/send", send)
+                await page.route("**/sessions/*/conversation?*", read)
+                await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+                await page.locator("#talk-text").click(); await page.keyboard.type("do the thing")
+                kept = await page.evaluate("sessionStorage.getItem('osiris.drafts')")
+                if case == "lost":   # an agent between two steps takes words in at once: not seen means not there
+                    await page.evaluate("(() => { let v = TALK.about; Object.defineProperty(TALK, 'about', { get: () => v && Object.assign({}, v, { state: 'idle' }), set: x => { v = x; } }); })()")
+                await page.locator(".talk-send").click()
+                await page.wait_for_timeout(4000 if case == "arrived" else 11500)
+                row = {"posts": len(posts), "kept_before": kept, "draft_after": await page.evaluate("TALK.drafts[TALK.about.id] || ''"),
+                       "said": await page.evaluate("document.getElementById('talk-box').innerText"),
+                       "stored_after": await page.evaluate("sessionStorage.getItem('osiris.drafts')"), "errors": errors}
+                if case == "lost":   # a reload brings the unsent words back
+                    await page.reload(); await page.wait_for_timeout(2500)
+                    if not await page.locator("#talk-text").count():
+                        await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1200)
+                    row["after_reload"] = await page.locator("#talk-text").input_value()
+                out[case] = row
+                await browser.close()
+        return out
+
+    got = _run(go())
+    assert got["arrived"]["posts"] == 1 and got["arrived"]["draft_after"] == "" and got["arrived"]["stored_after"] is None, got
+    assert "do the thing" in got["arrived"]["kept_before"]
+    assert got["lost"]["posts"] == 1 and got["lost"]["draft_after"] == "do the thing", got
+    assert "did not arrive" in got["lost"]["said"] and got["lost"]["after_reload"] == "do the thing", got
+    # in the middle of a step the words show only after it, so nothing claims they are lost
+    assert got["busy"]["posts"] == 1 and got["busy"]["draft_after"] == "do the thing", got
+    assert "did not arrive" not in got["busy"]["said"] and "may still have arrived" in got["busy"]["said"], got
+    assert not any(got[c]["errors"] for c in got)
+
+
+def _now_iso() -> str:
+    from datetime import datetime
+    return datetime.now(UTC).isoformat()
+
+
+def test_a_long_project_name_is_cut_with_an_ellipsis_in_the_list() -> None:
+    css = (_STATIC / "osiris.css").read_text()
+    assert ".crew-phead .crew-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }" in css

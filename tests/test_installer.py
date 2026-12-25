@@ -1521,3 +1521,45 @@ def test_a_second_setup_at_the_same_time_is_told_to_wait_and_a_check_is_not(
 def test_setup_seeds_quietly() -> None:
     assert "--quiet" in installer.seed_command("core")
     assert "--quiet" in installer.seed_command("full")
+
+
+def test_an_entry_taken_out_by_hand_is_added_again_when_connecting_again(tmp_path: Path) -> None:
+    env = _env(tmp_path, tools={"crush"})
+    path = env.home / ".config" / "crush" / "crush.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"mcp": {}}))
+    out: list[str] = []
+    made = installer.register_tools(env, ["crush"], 28790, out.append)
+    assert made == ["crush"] and "osiris" in json.loads(path.read_text())["mcp"]
+    rec = installer.read_record(env)
+    rec["registered"] = made
+    installer._save(env, rec)
+    cfg = json.loads(path.read_text())
+    del cfg["mcp"]["osiris"]                                  # the person took it out
+    path.write_text(json.dumps(cfg))
+    out.clear()
+    again = installer.register_tools(env, ["crush"], 28790, out.append)
+    assert again == ["crush"] and "osiris" in json.loads(path.read_text())["mcp"]
+    assert any("not there any more" in line for line in out)
+    out.clear()                                               # and when it IS there: nothing said
+    installer.register_tools(env, ["crush"], 28790, out.append)
+    assert not any("not there any more" in line for line in out)
+
+
+def test_setups_own_lines_are_flushed_at_once(capsys: pytest.CaptureFixture[str]) -> None:
+    import io
+
+    class _Pipe(io.StringIO):
+        flushes = 0
+
+        def flush(self) -> None:
+            _Pipe.flushes += 1
+
+    pipe = _Pipe()
+    real = installer.sys.stdout
+    installer.sys.stdout = pipe
+    try:
+        installer._say("a line")
+    finally:
+        installer.sys.stdout = real
+    assert pipe.getvalue() == "a line\n" and _Pipe.flushes >= 1

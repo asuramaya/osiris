@@ -186,7 +186,7 @@ function detLaterHtml(r, st) {
     ' <label class="det-day">or a day <input type="date" data-det-day></label> <button type="button" class="home-act" data-det-later="date">Put off</button></div>';
 }
 function detLowerHtml(r, st) {
-  if (r && r.kind === 'lineage' && typeof lineageLower === 'function') return lineageLower(r, st.data.lineage, Date.now());
+  if (r && r.kind === 'lineage' && typeof lineageLower === 'function') return lineageLower(r, st.data.lineage, (typeof netNow === 'function' ? netNow() : Date.now()));
   if (!r) return '';
   if (r.kind === 'needs' && r.raw && r.raw.folded && typeof sugLowerHtml === 'function') return sugLowerHtml(r);   // notes to file, possible duplicates (suggestions.js)
   if (r.kind === 'helper' || r.kind === 'command') {
@@ -197,7 +197,7 @@ function detLowerHtml(r, st) {
   var give = st.giving === r.key ? '<label class="det-give">Give to <input type="text" data-det-giveto value="' + homeText(st.giveTo || '') + '" autocomplete="off"></label> <button type="button" class="home-act" data-det-act="give-go">Give</button> ' : '';
   var ans = st.answering === r.key ? '<form class="det-form" data-det-form><label for="det-answer">Your answer</label><textarea id="det-answer" class="home-text" rows="3" data-det-draft="' + homeText(r.key) + '"' + (st.busy ? ' readonly' : '') + '>' + homeText(st.drafts[r.key] || '') + '</textarea><div class="home-formrow"><button type="submit" class="home-act"' + (st.busy ? ' disabled aria-busy="true"' : '') + '>Send answer</button></div></form>' : '';
   var back = r.kind === 'needs' && r.raw.back_again ? '<p class="home-quiet">Back again: ' + homeText(r.raw.back_again.why) + (r.raw.back_again.was ? ' (it was put off ' + homeText(r.raw.back_again.was) + ')' : '') + '.</p>' : '';
-  return '<div class="det-meta">' + homeText([r.project, detWho(r.who), r.at ? detShortAgo(r.at, Date.now()) : ''].filter(Boolean).join(' · ')) + '</div>' + back +
+  return '<div class="det-meta">' + homeText([r.project, detWho(r.who), r.at ? detShortAgo(r.at, (typeof netNow === 'function' ? netNow() : Date.now())) : ''].filter(Boolean).join(' · ')) + '</div>' + back +
     '<div class="det-text">' + homeText(body) + '</div><div class="det-acts">' + detActsHtml(r, st) + '</div>' + detLaterHtml(r, st) + give + ans +
     (st.said ? '<div class="home-result ' + (st.said.ok ? 'ok' : 'bad') + '" role="' + (st.said.ok ? 'status' : 'alert') + '">' + homeText(st.said.text) + ((st.said.undo || st.said.later) ? ' <button type="button" class="home-act" data-det-undo>Undo</button>' : '') + '</div>' : '') +
     '<div id="det-merge">' + (typeof mergeHtmlFor === 'function' ? mergeHtmlFor('det-merge') : '') + '</div>';
@@ -469,7 +469,7 @@ function detPaint(force) {
   var focusKey = was && host.contains(was) && was.dataset ? (was.dataset.detOpen || was.dataset.detTick || was.dataset.detGroup || was.dataset.detPage) : null;
   var listTop = host.scrollTop;
   var size = detPageSize(host); if (size && size !== DET.size) { DET.size = size; }
-  host.innerHTML = detHtml(DET, detCtx(), Date.now());
+  host.innerHTML = detHtml(DET, detCtx(), (typeof netNow === 'function' ? netNow() : Date.now()));
   host.scrollTop = listTop;
   if (DET.filter === 'mail') detMountMail();
   if (at) {
@@ -569,7 +569,7 @@ function detMountMail(open) {
   var host = document.getElementById('det-mail'); if (!host) return;
   if (typeof OsirisMail !== 'undefined' && OsirisMail && typeof OsirisMail.mount === 'function') { OsirisMail.mount(host, { scope: DET.scope, open: open || (/^m:\d+$/.test(DET.sel || '') ? DET.sel : null) || DET.mailOpen || null, onOpen: detMailOpened }); return; }
   var rows = detRowsFor(Object.assign({}, DET, { filter: 'mail' }), detCtx());
-  host.innerHTML = '<ul class="dr-list">' + rows.slice(0, 30).map(function(r) { return detRowHtml(r, DET, Date.now()); }).join('') + '</ul>';
+  host.innerHTML = '<ul class="dr-list">' + rows.slice(0, 30).map(function(r) { return detRowHtml(r, DET, (typeof netNow === 'function' ? netNow() : Date.now())); }).join('') + '</ul>';
 }
 function detKeys(e) {
   if (e.key === 'Escape' && DET.file && !(e.target.matches && e.target.matches('textarea, input'))) { DET.file = null; detPaint(true); return; } // a file read from the chat closes from anywhere

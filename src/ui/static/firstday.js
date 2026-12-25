@@ -18,7 +18,7 @@ function firstdayCopy(text, clipboard, bySelection) {
 }
 function firstdayAgo(iso) {
   var t = Date.parse(iso); if (isNaN(t)) return '';
-  var s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  var s = Math.max(0, Math.round(((typeof netNow === 'function' ? netNow() : Date.now()) - t) / 1000));
   if (s < 60) return 'now';
   if (s < 3600) return Math.floor(s / 60) + ' min ago';
   if (s < 86400) return Math.floor(s / 3600) + ' h ago';
@@ -113,7 +113,8 @@ function firstdayConnectHtml() {
 }
 function firstdayPanelHtml() {
   if (!firstdayOn()) return '';
-  return '<div class="firstday-panel">' + firstdayInnerHtml() + '</div>';
+  var low = FIRSTDAY.data && FIRSTDAY.data.disk;   // the disk is nearly full: said before anything else
+  return '<div class="firstday-panel">' + (low ? '<p class="home-result bad" role="alert">' + homeText(low) + '</p>' : '') + firstdayInnerHtml() + '</div>';
 }
 function firstdayInnerHtml() {
   var d = FIRSTDAY.data;

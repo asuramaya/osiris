@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """The one way the console reads (netget.js): a GET that throws is tried again quietly, the last
 good answer stays and is never replaced by 'could not be read', a POST is never repeated."""
 
@@ -69,3 +70,36 @@ def test_the_page_loads_the_helper_before_the_scripts_that_read() -> None:
     assert page.index("/ui/netget.js") < page.index("/ui/osiris.js")
     crew = (_STATIC / "crew.js").read_text()
     assert "return netJson(path)" in crew and "netWake(" in crew
+
+
+@needs_node
+def test_an_early_read_that_never_answers_is_given_up_like_any_read_and_the_page_goes_on() -> None:
+    out = _js("""(async()=>{
+n.NET.total=300; let aborted=false;
+const ctl={abort(){aborted=true}, signal:null};
+n.NET_EARLY['/z']={at:Date.now(), ctl, res:new Promise(()=>{})};          // an early read on a choked link
+let said=null, t0=Date.now(); try{ await n.netJson('/z'); }catch(e){ said=e.message; }
+const took=Date.now()-t0;
+// a good one passes through the same bookkeeping as any good answer
+n.NET_EARLY['/w']={at:Date.now(), ctl, res:Promise.resolve(ok({k:1}))};
+const good=await n.netJson('/w'); const kept=n.NET.good['/w'];
+// one that answered badly is read again the usual way
+n.NET_EARLY['/v']={at:Date.now(), ctl, res:Promise.resolve(ok({},500))}; let calls=0; global.fetch=async()=>{calls++; return ok({again:1})};
+const again=await n.netJson('/v');
+process.stdout.write(JSON.stringify({said,aborted,fast:took<1500,good,kept,again,calls}));})()""")
+    assert out["aborted"] is True and out["fast"] is True and "did not answer" in str(out["said"])
+    assert out["good"] == {"k": 1} and out["kept"] == {"k": 1}
+    assert out["again"] == {"again": 1} and out["calls"] == 1
+
+
+@needs_node
+def test_a_phone_clock_an_hour_off_is_corrected_from_the_servers_date_header() -> None:
+    out = _js("""(async()=>{
+const hour=3600000, server=new Date(Date.now()-hour).toUTCString();     // the phone is an hour ahead of the server
+global.fetch=async()=>({ok:true,status:200,headers:{get:(k)=>k==='date'?server:null},json:async()=>({a:1})});
+await n.netJson('/clock');
+const off=n.netNow()-Date.now();
+global.fetch=async()=>({ok:true,status:200,headers:{get:(k)=>k==='date'?new Date().toUTCString():null},json:async()=>({a:1})});
+await n.netJson('/clock2');                                              // a clock that is right: no correction
+process.stdout.write(JSON.stringify({off, right:n.NET.skew}));})()""")
+    assert abs(float(str(out["off"])) + 3600000) < 3000 and out["right"] == 0
