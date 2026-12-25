@@ -484,3 +484,21 @@ def test_a_single_old_file_goes_and_a_future_date_does_not_keep_a_folder_for_eve
     assert c.old_tree_bytes(log, now - 2 * c.DAY) is not None
     assert c.old_tree_bytes(folder, now - 2 * c.DAY) is None  # really written just now
     assert c.old_tree_bytes(folder, now + 2 * c.DAY) is not None  # two days on, no longer
+
+
+def test_another_projects_scratch_is_kept_longer_and_named_when_it_goes(tmp_path: Path) -> None:
+    root = tmp_path / "scratch"
+    for name in ("pt-12", "osiris-test-seats-1-ab", "model_seed", "ancient_seed"):
+        (root / name).mkdir(parents=True)
+        (root / name / "f").write_text("x")
+    # the disk's own time cannot be set back, so the clock is moved forward instead
+    report = c.Report(apply=True)
+    c.plan_scratch([(root, False)], now=time.time() + 5 * c.DAY, max_age_days=2.0, apply=True,
+                   cwds=[], report=report)
+    assert sorted(p.name for p in root.iterdir()) == ["ancient_seed", "model_seed"]
+    assert "other project" not in c.render(report)
+    late = c.Report(apply=True)
+    c.plan_scratch([(root, False)], now=time.time() + 15 * c.DAY, max_age_days=2.0, apply=True,
+                   cwds=[], report=late)
+    assert list(root.iterdir()) == []
+    assert f"other project's scratch: {root / 'model_seed'}" in c.render(late)

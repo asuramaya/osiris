@@ -8,6 +8,8 @@ class Settings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    # "full": the whole server. "core": nine tools only (src/mcp_profile.py). Off by default.
+    osiris_mcp_profile: str = "full"
     database_url: str = "postgresql://osiris:osiris@127.0.0.1:5432/osiris"
     redis_url: str = "redis://127.0.0.1:6379/0"
     # Single static operator identity, fills the actor role an SSO layer would provide.

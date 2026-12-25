@@ -52,6 +52,7 @@ class Env:
     ident: Callable[[int], str | None] = field(default=lambda pid: _ident(pid))
     kill_group: Callable[[int], None] = field(default=lambda pid: _kill_group(pid))
     settle_secs: float = 3.0
+    platform: str = sys.platform
 
     @property
     def state_dir(self) -> Path:
@@ -68,6 +69,10 @@ class Env:
     @property
     def run_dir(self) -> Path:
         return self.state_dir / "run"
+
+
+def _system_name(platform: str) -> str:
+    return {"darwin": "macOS", "win32": "Windows"}.get(platform, platform)
 
 
 def _port_busy(port: int) -> bool:
@@ -154,11 +159,20 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
     checks.append(Check("uv", env.which("uv") is not None,
                         "found" if env.which("uv") else
                         "uv is not installed: https://docs.astral.sh/uv/", blocker=True))
-    docker_ok = env.which("docker") is not None and env.docker_up()
+    linux = env.platform.startswith("linux")
+    checks.append(Check("system", linux,
+                        "Linux" if linux else
+                        f"setup runs on Linux so far and this is {_system_name(env.platform)}; "
+                        "install by hand with docs/INSTALL.md", blocker=True))
+    has_docker = env.which("docker") is not None
+    docker_ok = has_docker and env.docker_up()
     checks.append(Check("docker", docker_ok,
                         "running" if docker_ok else
-                        "Docker is not installed or not running (setup needs it for the "
-                        "database and Redis)", blocker=True))
+                        "Docker is installed but not running; start it and run setup again"
+                        if has_docker else
+                        "Docker is not installed; setup starts the database in Docker and "
+                        "nothing else yet. Install Docker, or install by hand with "
+                        "docs/INSTALL.md using your own PostgreSQL and Redis", blocker=True))
     port("database", DB_PORT)
     port("redis", REDIS_PORT)
     port("memory server", mcp_port)
@@ -541,8 +555,9 @@ def main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: 
     rep = inspect(env, mcp_port=mcp_port, console_port=console_port, offline=offline)
     say(render(rep))
     if rep.blocked:
+        why = next((c.detail for c in rep.checks if c.blocker and not c.ok), "")
         say("")
-        say("Setup stops here; nothing was changed.")
+        say(f"Setup stops here and changed nothing. {why}".rstrip())
         return 2
     if check:
         say("")

@@ -60,7 +60,8 @@ def _wait_port(port: int, proc: subprocess.Popen[bytes], log: Path, secs: float 
 
 
 @contextlib.contextmanager
-def throwaway_stack(keep_files: bool = False) -> Iterator[Stack]:
+def throwaway_stack(keep_files: bool = False, **server_env: str) -> Iterator[Stack]:
+    """`server_env` is added to the memory server's own environment (OSIRIS_MCP_PROFILE=core)."""
     from cryptography.fernet import Fernet
     from tests.host_containers import free_port, start_postgres, start_redis
 
@@ -77,7 +78,8 @@ def throwaway_stack(keep_files: bool = False) -> Iterator[Stack]:
         env = stack.env(
             DATABASE_URL=dsn, REDIS_URL=redis_url, OSIRIS_MCP_TRANSPORT="streamable-http",
             OSIRIS_MCP_PORT=str(stack.port), OSIRIS_EMBED_PROVIDER="none",
-            OSIRIS_EXTRACT_PROVIDER="none", OSIRIS_SOUL_KEY=Fernet.generate_key().decode())
+            OSIRIS_EXTRACT_PROVIDER="none", OSIRIS_SOUL_KEY=Fernet.generate_key().decode(),
+            **server_env)
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=ROOT, env=env,
                        check=True, capture_output=True)
         # the step every real install runs once: the saved views

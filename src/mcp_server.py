@@ -197,6 +197,12 @@ def _action_const(name: str) -> dict[str, Any]:
     return {"type": "string", "const": name}
 
 
+def _handoff_marked(kind: str, flagged: bool) -> bool:
+    """Does this decision carry the handoff marker? Yes when flagged, and, in the small profile,
+    whenever its kind is 'handoff': one way to write one, in record_decision and in settle."""
+    return flagged or (kind == "handoff" and mcp.profile == "core")
+
+
 class BoundedMCP(FastMCP):
     """FastMCP with a size limit: every tool result passes the response budget on its way out.
 
@@ -207,7 +213,19 @@ class BoundedMCP(FastMCP):
     and that any trim is announced.
     """
 
+    # "full": every tool. "core": the small profile (src/mcp_profile.py). Set once at start.
+    profile: str = "full"
+
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        if self.profile == "core":
+            from src.mcp_profile import is_core
+
+            if not is_core(name):
+                raise ValueError(f"{name} is not available in the small profile")
+            from src.mcp_profile import real_name, shape_arguments
+
+            name = real_name(name)
+            arguments = shape_arguments(name, arguments)
         ctx = self.get_context()
         await _nudge_tool_list_refresh(ctx)
         _ensure_tool_stats_flush_task()
@@ -234,6 +252,10 @@ class BoundedMCP(FastMCP):
                     result["context"] = note
             tool = self._tool_manager.get_tool(name)
             assert tool is not None  # call_tool already raised if the name were unknown
+            if self.profile == "core":
+                from src.mcp_profile import shape_result
+
+                result = shape_result(name, result)
             bounded = fit(result, tool=name)
             result_bytes = _response_byte_size(bounded)
             return tool.fn_metadata.convert_result(bounded)
@@ -273,6 +295,10 @@ class BoundedMCP(FastMCP):
         as-is (not the same zero-risk shape: a strict client's validation could
         legitimately depend on them, unlike a title no client reads)."""
         tools = [t for t in await super().list_tools() if not (t.meta or {}).get("deprecated")]
+        if self.profile == "core":
+            from src.mcp_profile import core_view
+
+            return core_view(tools)
         return [t.model_copy(update={
             "inputSchema": (_HAND_BUILT_SCHEMAS[t.name] if t.name in _HAND_BUILT_SCHEMAS
                             else _strip_redundant_titles(t.inputSchema)),
@@ -9747,6 +9773,9 @@ async def record_decision(
     except ValueError as e:  # e.g. a path-shaped repo: refuse clean, no traceback
         return {"error": str(e)}
     await provenance.stamp_possible_upstream(Actions(pool), written_object_id=d, source_id=actor)
+    if _handoff_marked(kind, False):
+        await Actions(pool).assert_property(d, "is_handoff", "true", actor, datetime.now(UTC), 0.9,
+                                            evidence_class="self_declared")
     # RESULT DIET: `summary` is NOT echoed back, since the caller supplied it this same
     # turn, so echoing it verbatim is pure duplication. `resolved_thread(s)` below still
     # echoes ITS OWN summary (the closed THREAD's words, not this call's) because that's
@@ -11887,8 +11916,10 @@ async def settle(
         item_repo = _rd["repo"]
         repo_defaulted = _rd["repo_defaulted"]
         try:
+            kind_given = item.pop("kind", "ruling")
+            is_handoff = _handoff_marked(kind_given, is_handoff)
             did = await capture.record_decision(
-                Actions(pool), summary, kind=item.pop("kind", "ruling"),
+                Actions(pool), summary, kind=kind_given,
                 rationale=item.pop("rationale", None), repo=item_repo,
                 resolves=item.pop("resolves", None), source=actor,
                 repo_evidence_class=(EvidenceClass.DIRECT_OBSERVATION.value
@@ -13021,6 +13052,9 @@ def main() -> None:
     (one always-on process on host:port, one shared pool); default `stdio` = one server for
     this session (the classic per-agent subprocess). The systemd `osiris-mcp` unit sets http."""
     s = get_settings()
+    from src.mcp_profile import check_profile
+
+    mcp.profile = check_profile(s.osiris_mcp_profile)
     transport = s.osiris_mcp_transport
     if transport in ("streamable-http", "sse"):
         mcp.settings.host = s.osiris_mcp_host

@@ -268,3 +268,21 @@ def test_a_linked_crush_config_stays_a_link(tmp_path: Path) -> None:
     link.symlink_to(kept)
     installer.register_tools(env, ["crush"], 28790, lambda _: None)
     assert link.is_symlink() and "28790" in kept.read_text()
+
+
+def test_a_mac_or_a_machine_without_docker_gets_one_clear_refusal(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    mac = _env(tmp_path / "a")
+    mac.platform = "darwin"
+    out: list[str] = []
+    assert installer.main(check=False, yes=True, offline=False, mcp_port=28790,
+                          console_port=28011, register=[], env=mac, say=out.append) == 2
+    last = out[-1]
+    assert "changed nothing" in last and "macOS" in last and "docs/INSTALL.md" in last
+    (tmp_path / "b").mkdir()
+    bare = _env(tmp_path / "b")
+    bare.which = lambda n: "/bin/uv" if n == "uv" else None
+    out = []
+    assert installer.main(check=False, yes=True, offline=False, mcp_port=28790,
+                          console_port=28011, register=[], env=bare, say=out.append) == 2
+    assert "Docker is not installed" in out[-1] and not bare.state_dir.exists()

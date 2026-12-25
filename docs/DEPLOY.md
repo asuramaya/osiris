@@ -441,7 +441,8 @@ A watch that pages a real operator needs guards a demo doesn't:
   ever removed them. `osiris-cleanup.timer` (daily, installed by `osiris deploy` with the other
   timers) runs `scripts/osiris_cleanup.py --apply`, which removes: entries under
   `/var/tmp/osiris-scratch` and `pt-<pid>` test directories in `/var/tmp` and `/tmp` whose newest
-  file is older than two days and that no running process is working inside; merged, clean
+  file is older than two days and that no running process is working inside (what Osiris did not
+  name itself, such as another project's temporary files, is kept 14 days and listed by name); merged, clean
   worker worktrees under `.claude/worktrees/` that have been idle three days, with their merged
   branches (a generated `.venv` or tool cache is not work; any other uncommitted or untracked
   file keeps the worktree); and Docker's dangling images, build cache older than a week, and

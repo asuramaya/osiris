@@ -8,7 +8,8 @@ This guide takes you from an empty environment to a running Osiris instance with
 
 ## Fastest: one command
 
-With Docker running and `uv` installed, from the clone:
+On Linux, with Docker running and `uv` installed, from the clone (on a Mac, or without
+Docker, `osiris setup` stops with one line and changes nothing: follow the sections below):
 
 ```bash
 uv run osiris setup --check   # looks only, changes nothing, prints the plan and downloads

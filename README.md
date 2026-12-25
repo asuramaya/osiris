@@ -7,11 +7,64 @@
 [![Python](https://img.shields.io/badge/Python-3.12%2B_uv-3776AB.svg?style=flat-square&logo=python&logoColor=white)](https://python.org)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-orange.svg?style=flat-square)](LICENSE)
 
-Osiris is a self-hosted memory and coordination graph for AI agents. It turns
-reasoning, decisions, loose ends, inter-agent messages, and public entity records into
-durable, queryable graph memory that survives context windows, compactions, and
-restarts. It runs as one Postgres-backed service, reachable from any harness over the
-Model Context Protocol.
+Osiris keeps a record of decisions, promises, handoffs and evidence that outlives the
+session that made them. Every entry says who wrote it, why, and how sure they were, and the
+next agent, human or program, picks up exactly where the last one stopped. Any agent program
+that speaks the Model Context Protocol can read and write it, so Claude Code can leave work
+for Crush and Crush for Claude Code through one small server on your own machine.
+
+## Try it
+
+On Linux with Docker and [`uv`](https://docs.astral.sh/uv/):
+
+```bash
+git clone https://github.com/asuramaya/osiris.git
+cd osiris
+uv sync                        # downloads the packages, about 630 MB
+uv run osiris setup --check    # looks only: what is installed, what would be written and downloaded
+uv run osiris setup            # asks for a typed yes, then starts the database and the server
+```
+
+`setup` checks first and changes nothing until you type yes. It leaves anything it did not
+make alone, picks up where it stopped if you run it again, and `uv run osiris setup --stop`
+stops what it started. On a Mac, or without Docker, it stops with one line and the
+[manual steps](docs/INSTALL.md) apply.
+
+## What it looks like
+
+Three sessions in one project folder, each a real program started fresh: Claude Code, then
+Crush, then Claude Code again. Only the model is scripted (it runs on the same computer and
+needs no key); the programs, their connections to the server and their permission checks are
+real.
+
+1. **Claude Code** decides that export files are named by the UTC day, with the reason (two
+   offices overwrote each other's file), promises to write the export command, and leaves a
+   handoff.
+2. **Crush** starts with nothing in its head, reads the handoff, the promise and the
+   decision with its reason, writes `export-20260105.csv`, closes the promise, records its own
+   decision, makes a new promise and leaves a handoff.
+3. **Claude Code**, new session, reads Crush's handoff and closes the last promise.
+
+```
+decision           claude-code: Export files are named by the UTC day, as export-YYYYMMDD.csv
+promise  resolved  claude-code: Write the export command
+handoff            claude-code: the file naming is decided, the export command is not written yet
+decision           crush: The export command writes export-20260105.csv and refuses to overwrite an existing file
+promise  resolved  crush: Document the export command in the readme
+handoff            crush: the export command writes export-20260105.csv, only the readme is left
+```
+
+Run it yourself: `python scripts/demo_handoff.py` (throwaway database and home folder, your
+real memory is never touched).
+
+## What it does not do
+
+- It does not run on a Mac or Windows yet, or without Docker, through `setup`.
+- It does not start by itself after you restart the computer: run `osiris setup --yes` again.
+- It does not sync between machines.
+- It does not include a model or an agent. It remembers for the ones you bring.
+- Claude Code and Crush are the two programs shown working. Others that speak the protocol
+  should connect the same way; they are not tried here.
 
 ## Why this exists
 
@@ -50,7 +103,7 @@ a small set of operators (select, traverse, collect, aggregate, and others) inst
 raw SQL. See `docs/COMPOSER.md` for the full vocabulary and the design it's grounded
 in.
 
-## Install
+## Install by hand
 
 Prerequisites: Python 3.12+ (managed with [`uv`](https://docs.astral.sh/uv/)),
 PostgreSQL 16+ with `pg_trgm`, and Redis 7+.

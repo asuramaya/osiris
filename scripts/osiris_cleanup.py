@@ -10,8 +10,10 @@ WHAT IT WILL NEVER TOUCH (each rule is enforced where the deletion happens, not 
 things it remembers to skip):
 - Scratch: only entries whose newest file is older than the age limit AND where no running
   process has its working directory inside; only names this house creates (`pt-<pid>` test
-  directories, and anything under /var/tmp/osiris-scratch); never a symlink target; never the
-  scratch root itself; never a path that does not resolve inside its root.
+  directories, `osiris-*` and `pitr-drill-*` under /var/tmp/osiris-scratch). Other sessions use
+  that folder too: anything else in it is kept 14 days and named in the report when it goes.
+  Never a symlink target; never the scratch root itself; never a path that does not
+  resolve inside its root.
 - Worktrees: only worktrees under `.claude/worktrees/` (never the main checkout), whose branch
   is fully merged into origin/main, with a clean tree (no modified or untracked file), idle past
   the limit, with no process inside. The branch is deleted with `git branch -d`, which itself
@@ -50,6 +52,9 @@ REPO = Path.home() / "code" / "osiris"
 WORKTREES_DIR = REPO / ".claude" / "worktrees"
 DAY = 86400.0
 DEFAULT_SCRATCH_DAYS = 2.0
+# The scratch folder is also the temporary folder of other projects' sessions on this machine.
+# What Osiris did not name itself gets this long, and is listed by name when it goes.
+DEFAULT_FOREIGN_DAYS = 14.0
 DEFAULT_WORKTREE_DAYS = 3.0
 DEFAULT_BUILD_CACHE_DAYS = 7.0
 
@@ -59,6 +64,7 @@ _GENERATED = frozenset({".venv", ".mypy_cache", ".pytest_cache", ".ruff_cache", 
 # The timer allows 60 minutes (deploy/osiris-cleanup.service); stop well before it, by choice.
 DEFAULT_MAX_MINUTES = 40.0
 _PT_NAME = re.compile(r"^pt-\d+$")
+_OURS = re.compile(r"^(pt-\d+|osiris-.+|pitr-drill-\d+)$")
 _ANON_VOLUME = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -182,13 +188,13 @@ def _safe_remove(path: Path, root: Path) -> None:
 def plan_scratch(
     roots: list[tuple[Path, bool]], *, now: float, max_age_days: float, apply: bool,
     cwds: list[Path], report: Report, stop_at: float | None = None,
+    foreign_days: float = DEFAULT_FOREIGN_DAYS,
     clock: Callable[[], float] = time.monotonic,
 ) -> None:
     """Past `stop_at` (on `clock`) no further entry is begun: what is left waits for the next
     run, and the report says how much. `roots`: (directory, only_pt_names). For the scratch
     root every entry is a candidate; for /var/tmp and /tmp only `pt-<pid>` test
     directories are (those parents hold other people's files too)."""
-    limit = max_age_days * DAY
     for root, only_pt in roots:
         try:
             entries = sorted(root.iterdir())
@@ -204,7 +210,9 @@ def plan_scratch(
             try:
                 if entry.is_symlink():
                     continue
-                size = old_tree_bytes(entry, now - limit)
+                ours = _OURS.match(entry.name) is not None
+                days = max_age_days if ours else max(max_age_days, foreign_days)
+                size = old_tree_bytes(entry, now - days * DAY)
             except OSError:
                 continue
             if size is None:
@@ -212,7 +220,7 @@ def plan_scratch(
             if _inside(entry, cwds):
                 report.skipped.append(f"{entry}: a running process is working inside it")
                 continue
-            act = Action("scratch", str(entry), size)
+            act = Action("scratch" if ours else "other-scratch", str(entry), size)
             if apply:
                 try:
                     _safe_remove(entry, root)
@@ -520,6 +528,8 @@ def render(report: Report) -> str:
     failed = [a for a in report.actions if report.apply and not a.done]
     for a in failed:
         lines.append(f"  could not remove {a.kind} {a.target}: {a.note or 'unknown'}")
+    lines += [f"  other project's scratch: {a.target}" for a in report.actions
+              if a.kind == "other-scratch" and a not in failed]
     lines += [f"  {x}" for x in report.skipped if "time is up" in x]
     lines.append(f"  {verb}: {_human(report.freed())}; left alone: {len(report.skipped)}")
     return "\n".join(lines)
