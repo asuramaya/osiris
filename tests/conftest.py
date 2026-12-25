@@ -379,6 +379,10 @@ _TEST_OFFICE_ROOT = Path(tempfile.mkdtemp(prefix=f"osiris-test-seats-{os.getpid(
 os.environ["OSIRIS_OFFICE_ROOT"] = str(_TEST_OFFICE_ROOT)
 # in-process test clients use made-up one-word host names; see src/api/read_guard.py
 os.environ["OSIRIS_TEST_ANY_HOST"] = "1"
+# No test may reach the memory server that runs on this machine: a command under test that calls
+# it would read the live graph (four did, unnoticed, until the server could say which database it
+# serves). Port 1 refuses at once; a test that needs a server starts its own and sets this itself.
+os.environ["OSIRIS_MCP_PORT"] = "1"
 
 # SOUL-STORE ENCRYPTION TEST KEY, FIXED: every soul_store write/read now goes through
 # src.ingest.soul_crypto.get_soul_key(), whose real fallback ladder (OS keyring, then

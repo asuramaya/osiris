@@ -405,6 +405,9 @@ NEEDS_SAFE_INVOCATION: dict[str, str] = {
     "smoke": "needs a live osiris-mcp pool + real chrome routes per its own docstring "
              "(\"8 chrome routes + the live mcp pool\"), a different, heavier infra "
              "assumption than the plain MCP search/fleet calls above",
+    "setup": "starts containers and background processes on the machine and writes the "
+             "encryption key; its checks and plan are covered in tests/test_installer.py "
+             "on a fake machine",
     "deploy": "11 injectable callables (git_status/restart/chaos gate/etc), every one "
               "defaulting to the REAL side-effecting callable (own body read): "
               "assembling a full fake set here risks missing one and running a real "

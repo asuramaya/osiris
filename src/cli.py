@@ -220,6 +220,18 @@ async def _mcp_url() -> str:
     return url
 
 
+# --- setup ------------------------------------------------------------------------------------
+
+def cmd_setup(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port: int,
+              register: list[str], stop_servers: bool = False) -> int:
+    """osiris setup: the first-time install, checks first (see src/installer.py)."""
+    from src import installer
+
+    return installer.main(check=check, yes=yes, offline=offline, mcp_port=mcp_port,
+                          console_port=console_port, register=register,
+                          stop_servers=stop_servers)
+
+
 # --- attach ----------------------------------------------------------------------------------
 
 async def cmd_attach(handle: str, *, manager: ManagerCall = _default_manager) -> int:
@@ -8718,7 +8730,7 @@ COMMANDS, GROUPED BY WHAT YOU'RE TRYING TO DO:
                         retire-assertion, retire-link, retire-object, cite,
                         declare-machine-identity, correct-agent-house (deprecated alias
                         for correct-agent-project, one release only)
-  operate               deploy, migrate, seed, soul-key, restic-key, offload-runner,
+  operate               setup, deploy, migrate, seed, soul-key, restic-key, offload-runner,
                         nas-first-offload, envelope-drill, at-home, repo-thin,
                         time-machine, bootstrap, retention, rematerialize,
                         rebuild-transcript, fleet-reconcile, view-fold, fleet-prune, backfill,
@@ -9518,6 +9530,31 @@ def _build_parser() -> argparse.ArgumentParser:
                                epilog="example: osiris migrate --check")
     p_migrate.add_argument("--check", action="store_true",
                            help="report a pending revision without applying it")
+
+    p_setup = sub.add_parser("setup", description=_d(
+        "First-time install on your own machine, one command. Checks first and changes "
+        "nothing, prints the plan with every path it would write and every download with "
+        "its size, and acts only on a typed yes or --yes. Run it again to repair what it "
+        "made. It never touches an Osiris, database or agent-tool entry it did not create. "
+        "--check does only the checks."),
+        epilog="example: osiris setup --check")
+    p_setup.add_argument("--check", action="store_true",
+                         help="only the checks; change nothing")
+    p_setup.add_argument("--stop", action="store_true",
+                         help="stop the servers setup started (each only if it is still the "
+                              "same process); the database keeps running")
+    p_setup.add_argument("--yes", action="store_true",
+                         help="go ahead without the typed yes")
+    p_setup.add_argument("--offline", action="store_true",
+                         help="download nothing: stop if something would have to be fetched")
+    p_setup.add_argument("--mcp-port", type=int, default=8790,
+                         help="port for the memory server (default 8790)")
+    p_setup.add_argument("--console-port", type=int, default=8011,
+                         help="port for the console (default 8011)")
+    p_setup.add_argument("--claude", action="store_true",
+                         help="also register the memory server with Claude Code")
+    p_setup.add_argument("--crush", action="store_true",
+                         help="also register the memory server with Crush")
 
     sub.add_parser("deploy", description=_d("Run the full deploy sequence as one command: "
                                "check for a dirty tree, migrate, restart, run the smoke "
@@ -10838,6 +10875,11 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(cmd_citation(args.ref, args.agent, as_json=args.as_json))
     if args.command == "migrate":
         return asyncio.run(cmd_migrate(check=args.check))
+    if args.command == "setup":
+        return cmd_setup(
+            check=args.check, yes=args.yes, offline=args.offline, mcp_port=args.mcp_port,
+            console_port=args.console_port, stop_servers=args.stop,
+            register=[t for t in ("claude", "crush") if getattr(args, t)])
     if args.command == "deploy":
         return asyncio.run(cmd_deploy())
     if args.command == "merge":

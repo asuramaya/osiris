@@ -91,6 +91,8 @@ NO_MCP_EQUIVALENT = {
         "per-object ref at all, a pure CLI-side aggregator over four wire calls, by "
         "design, not a new tool.",
     "deploy": "operator devops act, an agent should not restart shared services",
+    "setup": "first-time install of the machine itself, before any memory server exists "
+             "for a tool to call",
     "migrate": "operator devops act, an agent should not run schema migrations",
     "graph-migrate": "DRAWING THE WHOLE GRAPH : "
         "built to a CLI-only spec (`osiris migrate <name> [--dry-run]`, the dispatch's "

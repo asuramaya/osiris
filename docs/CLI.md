@@ -271,6 +271,20 @@ and exits clean; a pending revision runs `upgrade head` and reports what it appl
 (`0037..0038 applied`); a failed upgrade is reported honestly and exits nonzero, never
 a raw traceback.
 
+## `osiris setup`
+
+The first-time install as one command, for someone with a clean clone and Docker. `osiris
+setup --check` only looks: it reports what is installed, which ports are free, whether an
+Osiris is already here, and prints the plan (every path it would write and every download,
+with rounded sizes). `osiris setup` asks for a typed `yes` (or take `--yes`) and then
+starts PostgreSQL and Redis from `deploy/compose.install.yml`, makes the encryption key,
+migrates and seeds, starts the memory server, worker and console as ordinary background
+processes (no systemd), records a first decision and reads it back. `--offline` downloads
+nothing and stops if something would have to be fetched. `--claude` and `--crush` register
+the memory server with that tool, only when you ask. A second run repairs what setup made;
+an Osiris, database or tool entry it did not make is reported and left alone. `--stop` stops the servers setup started, each only if it is still the same process. Exit
+code 2 means it stopped before changing anything.
+
 ## `osiris deploy`
 
 The deploy process as one guarded command. It replaces a manual `systemctl --user

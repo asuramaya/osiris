@@ -6,6 +6,26 @@ This guide takes you from an empty environment to a running Osiris instance with
 
 ---
 
+## Fastest: one command
+
+With Docker running and `uv` installed, from the clone:
+
+```bash
+uv run osiris setup --check   # looks only, changes nothing, prints the plan and downloads
+uv run osiris setup           # asks for a typed yes, then does the plan
+```
+
+It starts the database and Redis (`deploy/compose.install.yml`), makes the key, migrates,
+starts the memory server, worker and console, and records a first decision. Run it again to
+repair. Add `--claude` or `--crush` to register the memory server with that tool, and
+`--offline` to download nothing. It leaves an Osiris, database or tool entry it did not make
+alone. A run that stops half way is picked up by running it again. After a restart of the
+computer nothing starts by itself: run `uv run osiris setup --yes` again, which only starts
+what stopped. `uv run osiris setup --stop` stops the servers it started. The sections below
+do the same by hand.
+
+---
+
 ## 1. Prerequisites
 
 - **OS**: Linux or macOS
@@ -252,7 +272,8 @@ database and Redis), `~/.config/osiris/` (the encryption key), two small folders
 and, if you used systemd, the unit files. Take the program away and keep what you wrote:
 
 ```bash
-# 1. Stop what you started (by hand, or with systemd)
+# 1. Stop what you started. If `osiris setup` started them:  uv run osiris setup --stop
+#    (it stops each one only if it is still the process setup started). With systemd:
 systemctl --user disable --now osiris-mcp.socket osiris-mcp osiris-worker osiris-pulse osiris-console osiris-manager
 rm ~/.config/systemd/user/osiris-*.service ~/.config/systemd/user/osiris-*.socket
 systemctl --user daemon-reload
