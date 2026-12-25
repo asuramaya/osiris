@@ -353,11 +353,15 @@ def test_static_check_only_two_sites_write_the_supersedes_column() -> None:
             column_text = window[:values_at] if values_at != -1 else window
             if _re.search(r"\bsupersedes\b", column_text):
                 sites.append(f"{path}:{src.count(chr(10), 0, m.start()) + 1}")
-    assert len(sites) == 2, (
-        f"expected exactly assert_property + supersede_assertion, found {sites!r}, a new "
+    assert len(sites) == 3, (
+        f"expected assert_property + supersede_assertion + import_facts, found {sites!r}, a new "
         "site must flip is_current in the SAME transaction as its INSERT, per this file's "
-        "own two precedents, before it's added to this allowlist")
+        "own precedents, before it's added to this allowlist")
     assert all(s.startswith("src/actions/core.py:") for s in sites)
+    # the third, the batch import, flips the superseded rows in its own transaction too
+    core = pathlib.Path("src/actions/core.py").read_text()
+    body = core[core.index("async def import_facts"):core.index("async def import_links")]
+    assert "UPDATE assertions SET is_current=false" in body
 
 
 async def test_contract_assert_property_leaves_zero_stale_flags(

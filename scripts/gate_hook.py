@@ -251,6 +251,10 @@ _ALWAYS_INCLUDED_STATIC_SCANNERS: frozenset[str] = frozenset({
     "tests/test_sql_hygiene.py",
     "tests/test_inbox_catalog.py",
     "tests/test_actions.py::test_static_check_only_two_sites_write_the_supersedes_column",
+    # reads every module's SQL; a reader added to handoffs.py broke it and three gates missed it
+    "tests/test_current_order.py::test_no_reader_picks_a_current_value_by_observed_at_alone",
+    "tests/test_assert_property_one_write.py::test_no_code_reads_the_assert_property_audit_rows",
+    "tests/test_plain_words.py",
 }) | _RATCHET_LINTS
 
 # THE INSTRUMENT FIX (after three consecutive TIMED-OUT-TWICE

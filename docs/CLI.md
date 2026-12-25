@@ -263,6 +263,50 @@ Import checks the whole file first (damaged, cut or newer-version files are refu
 message), writes through the same write path as everything else, is safe to run twice, and never
 merges people.
 
+### The file, line by line (version 1)
+
+A file is UTF-8 text, one JSON object per line, no blank lines that matter. Every object has `t`
+(its kind) and `h` (its checksum). Order: one `header`, then `object`, `assertion` and `link`
+lines, then one `end`. Nothing may follow `end`.
+
+How to write and check a line, for anyone without Osiris:
+- Serialise the object WITHOUT its `h` as JSON with keys sorted, no spaces after `,` or `:`, and
+  non-ASCII characters written as they are (not `\uXXXX`). `h` is the lowercase hex SHA-256 of
+  those UTF-8 bytes. Numbers are written the shortest way that reads back the same (`0.9`, `1`,
+  `1e-07`); a value that cannot be read back identically must not be in the file.
+- `header`: `format` is `osiris-open-format`, `version` is `1` (a reader that sees a larger number
+  must refuse), `exported_at`, `types` (the object types asked for), `flags_chosen` (what the
+  writer was told to do about each kind of private text it found: keep, redact or drop), `note`.
+- `end`: `count_before` is how many lines precede it (the header included); `sha256` is the
+  SHA-256 of the `h` values of those lines, as the hex text, joined in order with nothing between;
+  the rest (`found`, `dropped`, `withheld`, `unlisted`, `left_out_not_active`, `scan_blind`) says
+  what the writer left out and what its privacy scan could not see.
+- `object`: `id` (a UUID), `native_type` (Decision, Thread, Reference, Commit, SoftwareProject,
+  Agent and so on), `record` (the plain kind: `decision`, `promise`, `evidence`, `project`,
+  `agent`), `canonical` (its name), `created_at` (ISO 8601).
+- `assertion`: one fact about one object, in the order it was learned: `object` (the id), `name`,
+  `value` (any JSON), `source` (who or what wrote it), `observed_at`, `confidence` (0 to 1),
+  `grade` (how it was obtained, or null), `evidence_uri`, `evidence_sha256`, `n` (its number
+  within the object), `supersedes` (the `n` it replaced, or null), `current` (whether the writer
+  still held it as the current value).
+- `link`: `from` and `to` (object ids), `type`, `properties`, `source`, `first_seen`,
+  `valid_until` (null while the link stands), `confidence`, `grade`.
+
+How to read the facts: an object's value for a name is the assertion with the highest
+`confidence`, ties broken by the later `observed_at`, then by the later line. Earlier assertions
+are history, not errors; keep them. A decision's text is its `summary`; its `kind` is the value
+of `kind`. A handoff is a decision whose `kind` is `handoff` or whose `is_handoff` is true. A
+promise is a Thread; it is open while its `status` is `open`. Who wrote it: the `source` of the
+first `summary`. A file written by an import into another graph prefixes the names `kind`,
+`status`, `is_handoff` and others with `claimed_` and writes sources as
+`imported(<12 hex>)/<claimed source>#<claimed grade>@<claimed confidence>`; that is the claim
+being passed on, not a ruling made where the file now sits.
+
+A reader must refuse the whole file, saying why, when any of these holds: not UTF-8 or not
+JSON per line; first line is not a `header` of this format; version above 1; a line whose `h`
+does not match; no `end` or lines after it; `count_before` or `sha256` wrong. A file that has
+been refused has proved nothing about its content.
+
 What to know before trusting a file:
 - The checksums catch damage, a cut file and casual edits. They are not a signature: someone who
   rewrites the file can reseal it, so a file proves nothing about who wrote it.
@@ -297,12 +341,23 @@ What to know before trusting a file:
 - Records that are not active (merged, retired) are left out, and the end of the file says how
   many. Events are not part of version 1: the full assertion history already carries every
   change.
-- The privacy scan finds patterns, not meaning. It cannot catch a private fact written in
-  ordinary words (a health note, a plan, a nickname), a name that is not stored as a Person
-  record, an address or phone number, an email or key split across lines or encoded, or a
-  secret in a shape it does not know. Read a file before you send it anywhere.
+- The privacy scan finds shapes, not meaning, and the file says so in its closing line
+  (`scan_blind`). It looks for: keys and tokens of the common kinds (including a label such as
+  `password is ...` or `"api_key": "..."`), a password inside a web address, email addresses
+  (also written `name [at] host`, `name at host dot org`, `%40`, or cut by a line break or an
+  invisible character), phone numbers with a leading plus, card numbers, home paths, base64
+  that decodes to any of these, and the names of Person records held here. It cannot see: a
+  person named in an ordinary sentence who is not a Person record, street addresses, phone
+  numbers without a plus, account and identity numbers, private facts in plain words, a secret
+  of a shape it does not know or a long random string with no label, anything encoded another
+  way (hex, compression), or a thing split across two records. Read a file before you send it
+  anywhere.
+- `scripts/read_open_format.py FILE` reads and checks a file with the Python standard library
+  alone (it imports nothing from Osiris) and prints decisions, open promises and handoffs with
+  who wrote them, plus the writer's own list of what its scan could not see.
 - Memory: both directions stream line by line. The ids of exported objects are not held;
-  import holds one id per imported object.
+  import holds one id per imported object. Import writes in batches (500 records with their facts,
+  500 links per transaction) and fires no live events, so it is not one query per row.
 
 ## `osiris migrate [--check]`
 

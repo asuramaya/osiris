@@ -15,6 +15,7 @@ Embodies the resolved rulings:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import uuid
 from collections.abc import AsyncIterator
@@ -313,6 +314,143 @@ class Actions:
                               {"object_id": str(object_id), "type": type_,
                                "canonical": canonical})
             return True
+
+    async def import_objects(
+        self,
+        rows: list[tuple[uuid.UUID, str, str, datetime]],
+        actor: str,
+        origin: str | None = None,
+    ) -> int:
+        """`import_object` for a batch, one transaction: (id, type, canonical, created_at)
+        rows the caller has already checked are free (no row here holds the id or the name).
+        Rows that raced in since are left alone. Returns how many were created. One audit row
+        for the batch; one create event per object, as before."""
+        if not rows:
+            return 0
+        async with self._tx() as conn:
+            for typ in {r[1] for r in rows}:
+                await check_object_type(conn, typ, actions=Actions(self.pool, conn=conn),
+                                        actor=actor)
+            made = await conn.fetch(
+                "INSERT INTO objects (id, type, canonical, created_at) "
+                "SELECT * FROM unnest($1::uuid[], $2::text[], $3::text[], $4::timestamptz[]) "
+                "ON CONFLICT DO NOTHING RETURNING id, type, canonical",
+                [r[0] for r in rows], [r[1] for r in rows], [r[2] for r in rows],
+                [r[3] for r in rows])
+            if made:
+                await conn.executemany(
+                    "INSERT INTO object_events (event_type, object_id, payload, actor) "
+                    "VALUES ('create',$1,$2,$3)",
+                    [(m["id"], {"type": m["type"], "canonical": m["canonical"],
+                                "imported": True, "imported_from": origin}, actor)
+                     for m in made])
+                await self._audit(conn, "import_objects", actor, None,
+                                  {"created": len(made), "imported_from": origin})
+            return len(made)
+
+    async def import_facts(
+        self,
+        chunk: list[tuple[uuid.UUID, list[dict[str, Any]]]],
+        actor: str,
+    ) -> tuple[int, int]:
+        """`assert_property` for the facts of several objects, one transaction. Each fact is
+        {name, value, source, observed_at, confidence, evidence_class, evidence_uri,
+        evidence_sha256}, in the order they were learned. Same rules as assert_property: a
+        fact is superseded only by a later one from the SAME source, a fact identical to the
+        current one is no change, and one already there (same name, source, time and value)
+        is skipped, so a second run adds nothing. Returns (created, already there). Writes one
+        audit row for the batch and no outbox rows: an import is not a live event to watch."""
+        created = present = 0
+        if not chunk:
+            return 0, 0
+        async with self._tx() as conn:
+            oids = sorted({oid for oid, _ in chunk}, key=str)
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtext(x)) FROM unnest($1::text[]) x",
+                [f"import:{o}" for o in oids])
+            have: set[tuple[Any, ...]] = set()
+            current: dict[tuple[Any, ...], tuple[int, str, float, str | None]] = {}
+            for r in await conn.fetch(
+                    "SELECT id, object_id, name, source_id, observed_at, value, confidence, "
+                    "evidence_class, is_current FROM assertions WHERE object_id = ANY($1)",
+                    oids):
+                enc = json.dumps(r["value"], sort_keys=True)
+                have.add((r["object_id"], r["name"], r["source_id"], r["observed_at"], enc))
+                if r["is_current"]:
+                    current[(r["object_id"], r["name"], r["source_id"])] = (
+                        r["id"], enc, float(r["confidence"]), r["evidence_class"])
+            flips: list[int] = []
+            for oid, facts in chunk:
+                for f in facts:
+                    enc = json.dumps(f["value"], sort_keys=True)
+                    if (oid, f["name"], f["source"], f["observed_at"], enc) in have:
+                        present += 1
+                        continue
+                    triple = (oid, f["name"], f["source"])
+                    prior = current.get(triple)
+                    if (prior is not None and prior[1] == enc
+                            and abs(prior[2] - float(f["confidence"])) < 1e-6
+                            and prior[3] == f["evidence_class"]):
+                        present += 1
+                        continue
+                    new_id = cast(int, await conn.fetchval(
+                        "INSERT INTO assertions "
+                        "(object_id,name,value,source_id,evidence_uri,evidence_sha256,"
+                        " observed_at,confidence,supersedes,evidence_class) "
+                        "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
+                        oid, f["name"], f["value"], f["source"], f.get("evidence_uri"),
+                        f.get("evidence_sha256"), f["observed_at"], f["confidence"],
+                        prior[0] if prior else None, f["evidence_class"]))
+                    if prior is not None:
+                        flips.append(prior[0])
+                    current[triple] = (new_id, enc, float(f["confidence"]),
+                                       f["evidence_class"])
+                    have.add((oid, f["name"], f["source"], f["observed_at"], enc))
+                    created += 1
+            if flips:
+                await conn.execute(
+                    "UPDATE assertions SET is_current=false WHERE id = ANY($1::bigint[])", flips)
+            if created:
+                await self._audit(conn, "import_facts", actor, None,
+                                  {"objects": len(oids), "created": created})
+        return created, present
+
+    async def import_links(
+        self,
+        rows: list[dict[str, Any]],
+        actor: str,
+    ) -> tuple[int, int]:
+        """`create_link` for a batch, one transaction. Each row is {from_id, to_id, type,
+        source, first_seen, confidence, evidence_class, properties, valid_until}. A link that
+        ended in the file is written with its `valid_until` in the same insert, so a link that
+        was ended and later made again stays two links, one ended and one live, and an
+        interruption cannot leave an ended one standing. A link already there (same ends, type,
+        source and first_seen) is skipped. Returns (created, already there); the audit row
+        counts how many were written already ended."""
+        if not rows:
+            return 0, 0
+        created = ended = 0
+        async with self._tx() as conn:
+            for typ in {r["type"] for r in rows}:
+                await check_link_type(conn, typ, actions=Actions(self.pool, conn=conn),
+                                      actor=actor)
+            for r in rows:
+                got = await conn.fetchval(
+                    "INSERT INTO links (from_id,to_id,type,properties,source_id,first_seen,"
+                    "last_seen,confidence,evidence_class,valid_until) "
+                    "SELECT $1,$2,$3,$4,$5,$6,$6,$7,$8,$9 WHERE NOT EXISTS ("
+                    "  SELECT 1 FROM links WHERE from_id=$1 AND to_id=$2 AND type=$3 "
+                    "  AND source_id=$5 AND first_seen=$6) RETURNING id",
+                    r["from_id"], r["to_id"], r["type"], r.get("properties") or {},
+                    r["source"], r["first_seen"], r["confidence"], r["evidence_class"],
+                    r.get("valid_until"))
+                if got is not None:
+                    created += 1
+                    ended += int(r.get("valid_until") is not None)
+            if created:
+                await self._audit(conn, "import_links", actor, None,
+                                  {"created": created, "ended": ended})
+        return created, len(rows) - created
 
     # --- 2. assert_property ----------------------------------------------
 

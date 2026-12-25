@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import uuid
@@ -141,6 +142,10 @@ async def test_round_trip_equal_and_second_import_changes_nothing(
     again = await of.import_records(second.pool, out)
     assert again.changed() == 0
     assert again.present_assertions == rep.created_assertions
+    # the batch writer flips what it supersedes: no stale 'current' flag on the receiving side
+    assert await second.pool.fetchval(
+        "SELECT count(*) FROM assertions a JOIN assertions s ON s.supersedes=a.id "
+        "WHERE a.is_current") == 0
     back2 = tmp_path / "c.jsonl"
     await of.export_records(second.pool, back2)
     assert _records(back) == _records(back2)
@@ -253,7 +258,8 @@ async def test_hostile_file_claims_nothing(second: Actions, tmp_path: Path) -> N
          "source": "operator", "first_seen": "2026-01-01T00:00:00+00:00", "confidence": 1.0,
          "grade": "authoritative_api"}])
     rep = await of.import_records(second.pool, bad)
-    assert rep.created_objects == 1 and rep.created_assertions == 1 and rep.created_links == 0
+    assert rep.created_objects == 1 and rep.created_links == 0
+    assert rep.created_assertions == 2  # the one claim, and the importer's own imported_from mark
     assert rep.skipped_count >= 3
     rows = await second.pool.fetch(
         "SELECT source_id, evidence_class, confidence FROM assertions a "
@@ -271,23 +277,21 @@ async def test_interrupted_import_is_completed_by_a_second_run(
     await _seed(actions)
     out = tmp_path / "a.jsonl"
     await of.export_records(actions.pool, out)
-    real = Actions.create_link
+    real = Actions.import_links
     calls = {"n": 0}
 
-    async def boom(self: Actions, *a: object, **k: object) -> int:
+    async def boom(self: Actions, *a: object, **k: object) -> tuple[int, int]:
         calls["n"] += 1
-        if calls["n"] == 2:
-            raise RuntimeError("the power went out")
-        return await real(self, *a, **k)  # type: ignore[arg-type]
+        raise RuntimeError("the power went out")
 
-    monkeypatch.setattr(Actions, "create_link", boom)
+    monkeypatch.setattr(Actions, "import_links", boom)
     with pytest.raises(RuntimeError):
         await of.import_records(second.pool, out)
-    part = await second.pool.fetchval("SELECT count(*) FROM links")
-    assert 0 < part < 3
-    monkeypatch.setattr(Actions, "create_link", real)
+    assert await second.pool.fetchval("SELECT count(*) FROM links") == 0
+    assert await second.pool.fetchval("SELECT count(*) FROM objects WHERE type<>'Type'") >= 5
+    monkeypatch.setattr(Actions, "import_links", real)
     done = await of.import_records(second.pool, out)
-    assert done.created_links == 3 - part
+    assert done.created_links == 3 and done.created_objects == 0
     assert (await of.import_records(second.pool, out)).changed() == 0
 
 
@@ -306,8 +310,9 @@ async def test_ended_link_goes_through_the_waist_and_inactive_are_counted(
     await of.import_records(second.pool, out)
     assert await second.pool.fetchval(
         "SELECT valid_until FROM links WHERE type='authored_by'") is not None
-    assert await second.pool.fetchval(
-        "SELECT count(*) FROM audit_log WHERE action='invalidate_link'") == 1
+    audit = await second.pool.fetchval(
+        "SELECT payload FROM audit_log WHERE action='import_links'")
+    assert audit["ended"] == 1  # the ending is written with the link and noted in its audit row
 
 
 async def test_a_file_cannot_write_onto_a_record_that_is_already_here(
@@ -489,3 +494,116 @@ async def test_sigterm_leaves_no_part_file(actions: Actions, pg_dsn: str, tmp_pa
         if proc.returncode is None:
             proc.kill()
     assert not out.exists() and not list(tmp_path.glob("*.part"))
+
+
+_CAUGHT = {
+    "key": ["use sk_" + "live_4eC39HqLyjWDarjtT1zdp7dc now", "AI" + "zaSyA-1234567890abcdefghijklmnopqrstu",
+            "glp" + "at-abcdefghij0123456789", "Authorization: Bearer abcdef0123456789abcdef0123456789",
+            '{"api_key": "abcdef0123456789abcdef"}', "the password is correct-horse-battery",
+            "secret=a1b2c3d4e5f60718293a4b5c6d7e8f90", "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabcdefghijklmnopqrstuvwxyz0123456789ABCD x"],
+    "url_password": ["clone https://deploy:s3cretPass@git.example.net/repo.git"],
+    "email": ["reach me at jane.doe@\nexample.org", "jane.doe [at] example.org",
+              "jane dot doe at example dot org", "jane.doe%40example.org",
+              "jane.doe\u200b@example.org"],
+    "encoded": [base64.b64encode(b"sk-abcdefghijklmnopqrstuvwxyz0123").decode(),
+                base64.b64encode(b"write to jane.doe@example.org please").decode()],
+    "phone": ["call +1 415 555 0134 tonight"],
+    "number": ["card 4111 1111 1111 1111"],
+    "home_path": [r"C:\Users\jdoe\Documents"],
+}
+_MISSED_ON_PURPOSE = [  # the scan cannot see these; the file says so (SCAN_BLIND)
+    "Maria Gonzalez called about the invoice", "she lives at 12 Elm Street, Springfield",
+    "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "she was ill for a month last spring"]
+_NOT_PRIVATE = [
+    "Keep the ledger plain text", "fixed in 3f5ff4833f5ff4833f5ff4833f5ff4833f5ff483",
+    "7b3e1c0e-9f4a-4c1d-8a55-0123456789ab", "version 2026.12.25 of the 4 parts, 100 percent",
+    "the build took 12 minutes and 30 seconds on 8 workers", "see docs/CLI.md line 255"]
+
+
+def test_privacy_scan_catches_the_shapes_it_claims_and_nothing_ordinary() -> None:
+    for kind, samples in _CAUGHT.items():
+        for text in samples:
+            sc = of._Scanner([], {})
+            sc.text(text.encode().decode("unicode_escape") if "\\\\" in text else text)
+            assert kind in sc.found, (kind, text)
+    for text in _MISSED_ON_PURPOSE + _NOT_PRIVATE:
+        sc = of._Scanner([], {})
+        sc.text(text)
+        assert not sc.found, text
+    assert len(of.SCAN_BLIND) >= 5
+
+
+async def test_the_end_of_the_file_says_what_the_scan_cannot_see(
+        actions: Actions, tmp_path: Path) -> None:
+    await _seed(actions)
+    out = tmp_path / "a.jsonl"
+    await of.export_records(actions.pool, out)
+    end = json.loads(out.read_text().splitlines()[-1])
+    assert end["scan_blind"] == list(of.SCAN_BLIND)
+
+
+@pytest.mark.parametrize("ended_first", [True, False])
+async def test_a_link_ended_and_made_again_stays_alive(
+        second: Actions, tmp_path: Path, ended_first: bool) -> None:
+    a_id, b_id = str(uuid.uuid4()), str(uuid.uuid4())
+    t1, t2 = "2026-03-01T00:00:00+00:00", "2026-04-01T00:00:00+00:00"
+    obj = [{"t": "object", "id": a_id, "native_type": "Decision", "canonical": "da",
+            "created_at": t1},
+           {"t": "object", "id": b_id, "native_type": "Decision", "canonical": "db",
+            "created_at": t1}]
+    old = {"t": "link", "from": a_id, "to": b_id, "type": "cites", "properties": {},
+           "source": "x", "first_seen": t1, "valid_until": "2026-03-15T00:00:00+00:00",
+           "confidence": 0.9, "grade": None}
+    new = {**old, "first_seen": t2, "valid_until": None}
+    f = tmp_path / "links.jsonl"
+    _forge(f, [*obj, *([old, new] if ended_first else [new, old])])
+    rep = await of.import_records(second.pool, f)
+    assert rep.created_links == 2
+    rows = await second.pool.fetch(
+        "SELECT valid_until FROM links WHERE type='cites' ORDER BY first_seen")
+    assert rows[0]["valid_until"] is not None and rows[1]["valid_until"] is None
+    assert (await of.import_records(second.pool, f)).changed() == 0
+    rows2 = await second.pool.fetch(
+        "SELECT valid_until FROM links WHERE type='cites' ORDER BY first_seen")
+    assert [r["valid_until"] for r in rows2] == [r["valid_until"] for r in rows]
+
+
+async def test_filing_links_carry_the_real_date_and_are_not_doubled(
+        second: Actions, tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    proj = await second.create_or_find_object("SoftwareProject", "filedproj", "test")
+    d = str(uuid.uuid4())
+    f = tmp_path / "d.jsonl"
+    _forge(f, [{"t": "object", "id": d, "native_type": "Decision", "canonical": "dd",
+                "created_at": "2026-03-01T00:00:00+00:00"}])
+    before = datetime.now(UTC)
+    await of.import_records(second.pool, f, into="filedproj")
+    seen = await second.pool.fetchval(
+        "SELECT first_seen FROM links WHERE to_id=$1 AND source_id=$2", proj, of.IMPORTER)
+    assert seen >= before  # now, not a made-up date
+    # a file imported by the older code left a filing link with another date: no second one
+    await second.pool.execute(
+        "UPDATE links SET first_seen='2000-01-01' WHERE to_id=$1", proj)
+    await of.import_records(second.pool, f, into="filedproj")
+    assert await second.pool.fetchval(
+        "SELECT count(*) FROM links WHERE to_id=$1 AND source_id=$2", proj, of.IMPORTER) == 1
+
+
+def test_a_plain_space_never_joins_two_sentences_but_a_line_break_does() -> None:
+    plain = ["The token: this is written by the operator later",
+             "password: ask the operator for it", "Please ask @seshat. Next we deploy"]
+    for text in plain:
+        sc = of._Scanner([], {"key": "redact", "email": "redact"})
+        out, _ = sc.text(text)
+        assert not sc.found and out == text, text
+    sc = of._Scanner([], {"key": "redact", "email": "redact"})
+    out, _ = sc.text("before sk-abcdefghij\n   klmnopqrstuvwxyz0123 after, mail jane.doe@\n"
+                     "  example.org end")
+    assert out == "before [redacted:key] after, mail [redacted:email] end"  # only the span
+    assert sc.found == {"key": 1, "email": 1}
+    sc2 = of._Scanner([], {"number": "redact", "encoded": "redact"})
+    out2, _ = sc2.text("pay 4111 1111 1111 1111 now " + base64.b64encode(
+        b"sk-abcdefghijklmnopqrstuvwxyz0123").decode() + " ok")
+    assert out2 == "pay [redacted:number] now [redacted:encoded] ok"

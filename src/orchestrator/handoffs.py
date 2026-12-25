@@ -89,7 +89,7 @@ async def picked_up_in(
         " WHERE l.to_id=$1 AND l.type='in_repo' "
         " AND (l.valid_until IS NULL OR l.valid_until > now()) "
         " ORDER BY o.id, a.confidence DESC, a.observed_at DESC, a.id DESC) t "
-        "ORDER BY observed_at DESC LIMIT $3", project, PICKED_UP, limit)
+        "ORDER BY observed_at DESC, id DESC LIMIT $3", project, PICKED_UP, limit)
     out: dict[str, dict[str, Any]] = {}
     for r in rows:
         took = json.loads(r["took"]) if isinstance(r["took"], str) else dict(r["took"])
@@ -110,9 +110,10 @@ WITH open_ones AS (
     WHERE o.status='active' AND o.type IN ('Decision', 'Thread')
       AND EXISTS (SELECT 1 FROM links l WHERE l.from_id=o.id AND l.to_id=$1 AND l.type='in_repo'
                   AND (l.valid_until IS NULL OR l.valid_until > now()))
-      -- a decision a later one replaced, or one that was withdrawn, is no handoff to take on
+      -- a decision a later one replaced, or one that was withdrawn, is no handoff to take on;
+      -- an emptied mark is one taken back
       AND NOT EXISTS (SELECT 1 FROM current_assertions s WHERE s.object_id=o.id
-                      AND s.name IN ('superseded_by', 'retracted'))
+                      AND s.name IN ('superseded_by', 'retracted') AND s.value #>> '{}' <> '')
       -- a promise that was closed keeps its marker: only an open one counts
       AND (o.type <> 'Thread' OR COALESCE((SELECT s.value #>> '{}' FROM current_assertions s
                   WHERE s.object_id=o.id AND s.name='status'

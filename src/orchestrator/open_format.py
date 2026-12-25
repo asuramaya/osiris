@@ -22,6 +22,7 @@ apart. Imported text is stored as data and never interpreted.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -109,13 +110,57 @@ NEVER_NAMES = re.compile(
 # What the scan looks for, per kind. Kinds are what the caller chooses about.
 SCANS: dict[str, re.Pattern[str]] = {
     "key": re.compile(
-        r"sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abp]-[A-Za-z0-9-]{10,}"
-        r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+        r"sk-[A-Za-z0-9_-]{16,}|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}"
+        r"|gh[pousr]_[A-Za-z0-9]{20,}|xox[abp]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}"
+        r"|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{30,}"
+        r"|-----BEGIN [A-Z ]*(?:PRIVATE KEY|CERTIFICATE|PGP)[A-Z ]*-----"
+        r"|ssh-(?:rsa|ed25519|dss) AAAA[A-Za-z0-9+/=]{40,}"
         r"|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}"
-        r"|(?i:(?:api[_-]?key|secret|token|passw(?:or)?d)\s*[:=]\s*['\"]?[A-Za-z0-9_\-/+=]{12,})"),
-    "email": re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"),
+        r"|(?i:bearer\s+[A-Za-z0-9._~+/=-]{20,})"
+        r"|(?i:(?:api[_-]?key|secret|token|passw(?:or)?d)['\"]?\s*[:=]\s*['\"]?"
+        r"[A-Za-z0-9_\-/+=.]{12,})"
+        r"|(?i:passw(?:or)?d\s+(?:is|was|=)\s+\S{6,})"),
+    "url_password": re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@"),
+    "email": re.compile(
+        r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"
+        r"|[A-Za-z0-9._%+-]+\s*(?:\[at\]|\(at\)|%40)\s*[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*"
+        r"\.[A-Za-z]{2,}"
+        r"|(?i:\b[a-z0-9._-]+ at [a-z0-9-]+(?: dot [a-z0-9-]+)+\b)"),
+    "phone": re.compile(r"(?<![\w+])\+\d{1,3}[\s.-]?\(?\d{1,4}\)?(?:[\s.-]?\d{2,4}){2,4}\b"),
     "home_path": re.compile(r"(?:/home|/Users)/[^/\s\"']+|C:\\Users\\[^\\\s\"']+"),
 }
+# Taken out before the patterns look again, so text cut by a line break (with the indentation
+# around it) or hidden by an invisible character is read as one piece. A plain space inside a
+# line is never taken out: two sentences are not one address.
+_CUT = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff]+|[ \t]*\r?\n[ \t]*")
+_CARD = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
+_B64 = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")
+def _join(v: str) -> tuple[str, list[int]]:
+    """v with line breaks and invisible characters taken out, and for each character of the
+    result the index it had in v."""
+    out: list[str] = []
+    back: list[int] = []
+    at = 0
+    for m in _CUT.finditer(v):
+        out.append(v[at:m.start()])
+        back += range(at, m.start())
+        at = m.end()
+    out.append(v[at:])
+    back += range(at, len(v))
+    return "".join(out), back
+
+
+# What the scan cannot see. Written into the file's end marker so nobody trusts it more than it
+# deserves: it looks for shapes, and a private thing in an ordinary shape has none.
+SCAN_BLIND = (
+    "names of people written in ordinary sentences, unless the person is stored as a Person "
+    "record here",
+    "street addresses, account and identity numbers, phone numbers without a leading plus",
+    "private facts in ordinary words (health, money, plans, relationships, nicknames)",
+    "secrets of a shape the scan does not know, and long random strings with no label",
+    "anything encoded other than base64 (hex, compression, ciphers), or split across records",
+    "personal details in what a link points to, or in files and pictures the file only names",
+)
 CHOICES = ("keep", "redact", "drop")
 MAX_LINE = 4_000_000  # one record this big is not a record; refuse before parsing
 
@@ -181,18 +226,59 @@ class _Scanner:
             yield "person_name", self._people
 
     def text(self, v: str) -> tuple[str, bool]:
-        """One string: (the text to write, whether to drop its record). Counts what it finds."""
-        drop = False
+        """One string: (the text to write, whether to drop its record). Counts what it finds;
+        redaction replaces only the span that was found, in the original text."""
+        hits: list[tuple[int, int, str]] = []  # (start, end, kind) in the original
         for kind, pat in self._patterns():
-            hits = pat.findall(v)
-            if not hits:
+            hits += [(m.start(), m.end(), kind) for m in pat.finditer(v)]
+        raw = list(hits)
+        # the same patterns over the text with line breaks and invisible characters taken out:
+        # finds an address or key that one of them cut in two. Only a find that really spans such
+        # a cut counts, and one the plain pass already found is not counted twice.
+        joined, back = _join(v)
+        if len(joined) != len(v):
+            for kind in ("key", "email", "url_password", "phone"):
+                for m in SCANS[kind].finditer(joined):
+                    start, end = back[m.start()], back[m.end() - 1] + 1
+                    if v[start:end] == joined[m.start():m.end()]:
+                        continue  # no cut inside it: the plain pass has it
+                    if any(k == kind and s < end and start < e for s, e, k in raw):
+                        continue
+                    hits.append((start, end, kind))
+        # card numbers: thirteen to nineteen digits that pass the Luhn check
+        for m in _CARD.finditer(v):
+            digits = [int(c) for c in m.group(0) if c.isdigit()]
+            if 13 <= len(digits) <= 19 and sum(
+                    (d * 2 - 9 if d * 2 > 9 else d * 2) if i % 2 else d
+                    for i, d in enumerate(reversed(digits))) % 10 == 0:
+                hits.append((m.start(), m.start() + len(m.group(0).rstrip(" -")), "number"))
+        # base64 hiding any of the above: the token is the span
+        for m in _B64.finditer(v):
+            tok = m.group(0)
+            try:
+                text = base64.b64decode(tok + "=" * (-len(tok) % 4), altchars=b"-_",
+                                        validate=True).decode("utf-8")
+            except ValueError:
                 continue
-            self.found[kind] = self.found.get(kind, 0) + len(hits)
+            if any(SCANS[k].search(text) for k in ("key", "email", "url_password", "home_path")):
+                hits.append((m.start(), m.end(), "encoded"))
+        drop = False
+        cuts: list[tuple[int, int, str]] = []
+        for start, end, kind in hits:
+            self.found[kind] = self.found.get(kind, 0) + 1
             choice = self.choices.get(kind)
             if choice == "drop":
                 drop = True
             elif choice == "redact":
-                v = pat.sub(f"[redacted:{kind}]", v)
+                cuts.append((start, end, kind))
+        if cuts:
+            out, at = [], 0
+            for start, end, kind in sorted(cuts):
+                if start < at:
+                    continue  # inside a span already redacted
+                out += [v[at:start], f"[redacted:{kind}]"]
+                at = end
+            v = "".join(out) + v[at:]
         return v, drop
 
     def value(self, v: Any) -> tuple[Any, bool]:
@@ -359,7 +445,8 @@ async def export_records(
             raise PrivacyRefusal(unresolved)
         counts = {k: out.kinds.get(k, 0) for k in ("object", "assertion", "link")}
         report = {"found": dict(scan.found), "dropped": scan.dropped, "withheld": withheld,
-                  "unlisted": unlisted, "left_out_not_active": left_out}
+                  "unlisted": unlisted, "left_out_not_active": left_out,
+                  "scan_blind": list(SCAN_BLIND)}
         out.finish(report)
     except BaseException:
         out.abandon()
@@ -569,15 +656,156 @@ class ImportReport:
             self.skipped.append(why)
 
 
+BATCH = 500  # records written per transaction
+
+
+class _Importer:
+    """One import run. The file is read once, line by line; records are written in batches
+    (500 objects with their facts, 500 links) through the Actions waist, so a hundred thousand
+    records cost a few hundred transactions, not a few million."""
+
+    def __init__(self, pool: asyncpg.Pool, origin: str, actor: str,
+                 project: uuid.UUID | None) -> None:
+        self.pool, self.origin, self.actor, self.project = pool, origin, actor, project
+        self.a = Actions(pool)
+        self.rep = ImportReport()
+        self.idmap: dict[str, uuid.UUID] = {}
+        self.types: dict[str, str] = {}
+        self.apart: set[str] = set()
+        self.filing: list[uuid.UUID] = []
+        self.objs: list[dict[str, Any]] = []
+        self.facts: dict[str, list[dict[str, Any]]] = {}
+        self.links: list[dict[str, Any]] = []
+
+    async def objects(self) -> None:
+        rows, self.objs = self.objs, []
+        if not rows:
+            return
+        rep = self.rep
+        ids = [uuid.UUID(r["id"]) for r in rows]
+        here = {str(r["id"]): r for r in await self.pool.fetch(
+            "SELECT id, type, canonical FROM objects WHERE id = ANY($1::uuid[])", ids)}
+        ours = {str(r["object_id"]) for r in await self.pool.fetch(
+            "SELECT object_id FROM object_events WHERE object_id = ANY($1::uuid[]) "
+            "AND event_type='create' AND payload->>'imported_from'=$2", ids, self.origin)}
+        holders = {(r["type"], r["canonical"]) for r in await self.pool.fetch(
+            "SELECT type, canonical FROM objects WHERE (type, canonical) IN "
+            "(SELECT * FROM unnest($1::text[], $2::text[]))",
+            [str(r["native_type"]) for r in rows], [str(r["canonical"]) for r in rows])}
+        fresh: list[tuple[uuid.UUID, str, str, datetime]] = []
+        taken: set[tuple[str, str]] = set()
+        for row in rows:
+            typ, canon = str(row["native_type"]), str(row["canonical"])
+            if typ not in IMPORT_TYPES or NEVER_TYPES.search(typ):
+                rep.skip(f"object of type {typ!r}: not an importable type")
+                self.apart.add(row["id"])
+                continue
+            if row["id"] in here:
+                h = here[row["id"]]
+                if (h["type"], h["canonical"]) != (typ, canon):
+                    rep.refused += 1
+                    rep.skip(f"{typ} {canon!r}: that id is here as a different record")
+                    self.apart.add(row["id"])
+                elif row["id"] not in ours:
+                    # already here for another reason: nothing from a file is written onto it
+                    rep.left_alone += 1
+                    rep.skip(f"{typ} {canon!r}: already here, left alone")
+                    self.apart.add(row["id"])
+                else:
+                    rep.present_objects += 1
+                    self._take(row, typ)
+            elif (typ, canon) in holders or (typ, canon) in taken:
+                # someone else holds that name here. Never merge: the two stay apart.
+                rep.kept_apart += 1
+                self.apart.add(row["id"])
+                rep.skip(f"{typ} {canon!r}: a different record already holds the name")
+            else:
+                taken.add((typ, canon))
+                fresh.append((uuid.UUID(row["id"]), typ, canon,
+                              _when(row["created_at"]) or datetime.now(UTC)))
+                self._take(row, typ)
+        rep.created_objects += await self.a.import_objects(fresh, self.actor, self.origin)
+        # the importer's own marks: where it came from, and (threads) a status that is
+        # never 'open', which every wall that defaults a missing status would read as open
+        for row in rows:
+            if row["id"] in self.idmap:
+                when0 = _when(row["created_at"]) or datetime.now(UTC)
+                mark = [self._fact("imported_from", self.origin, IMPORTER, when0,
+                                   IMPORTED_CONFIDENCE_CAP)]
+                if self.types[row["id"]] == "Thread":
+                    mark.append(self._fact("status", "imported", IMPORTER, when0,
+                                           IMPORTED_CONFIDENCE_CAP))
+                self.facts.setdefault(row["id"], [])[:0] = mark
+
+    def _take(self, row: dict[str, Any], typ: str) -> None:
+        self.idmap[row["id"]] = uuid.UUID(row["id"])
+        self.types[row["id"]] = typ
+        if typ in ("Decision", "Thread", "Reference", "Commit", "Artifact", "Evaluation"):
+            self.filing.append(self.idmap[row["id"]])
+
+    @staticmethod
+    def _fact(name: str, value: Any, source: str, when: datetime, conf: float,
+              uri: str | None = None, sha: str | None = None) -> dict[str, Any]:
+        return {"name": name, "value": value, "source": source, "observed_at": when,
+                "confidence": min(conf, IMPORTED_CONFIDENCE_CAP), "evidence_class": IMPORTED_CLASS,
+                "evidence_uri": uri, "evidence_sha256": sha}
+
+    def assertion(self, row: dict[str, Any]) -> None:
+        if row["object"] not in self.idmap:
+            return
+        name = str(row["name"])
+        if NEVER_NAMES.search(name) or not name_allowed(name, self.types.get(row["object"])):
+            self.rep.skip(f"assertion {name!r}: not an importable name")
+            return
+        conf = float(row["confidence"])
+        self.facts.setdefault(row["object"], []).append(self._fact(
+            stored_name(name), row["value"],
+            imported_source(self.origin, str(row["source"]), row.get("grade"), conf),
+            _when(row["observed_at"]) or datetime.now(UTC), conf,
+            row.get("evidence_uri"), row.get("evidence_sha256")))
+
+    async def flush_facts(self) -> None:
+        pending, self.facts = self.facts, {}
+        chunk = [(self.idmap[k], v) for k, v in pending.items() if k in self.idmap]
+        for i in range(0, len(chunk), 100):
+            made, there = await self.a.import_facts(chunk[i:i + 100], self.actor)
+            self.rep.created_assertions += made
+            self.rep.present_assertions += there
+
+    def link(self, row: dict[str, Any]) -> None:
+        if row["from"] not in self.idmap or row["to"] not in self.idmap:
+            if row["from"] in self.apart or row["to"] in self.apart:
+                self.rep.skip(f"link {row['type']}: an end was not imported")
+            return
+        if row["type"] not in LINK_TYPES:
+            self.rep.skip(f"link {row['type']!r}: not an importable link type")
+            return
+        conf = float(row["confidence"])
+        props = row.get("properties")
+        self.links.append({
+            "from_id": self.idmap[row["from"]], "to_id": self.idmap[row["to"]],
+            "type": str(row["type"]), "properties": props if isinstance(props, dict) else {},
+            "source": imported_source(self.origin, str(row["source"]), row.get("grade"), conf),
+            "first_seen": _when(row["first_seen"]) or datetime.now(UTC),
+            "confidence": min(conf, IMPORTED_CONFIDENCE_CAP), "evidence_class": IMPORTED_CLASS,
+            "valid_until": _when(row.get("valid_until"))})
+
+    async def flush_links(self) -> None:
+        rows, self.links = self.links, []
+        if not rows:
+            return
+        made, there = await self.a.import_links(rows, self.actor)
+        self.rep.created_links += made
+        self.rep.present_links += there
+
+
 async def import_records(
     pool: asyncpg.Pool, path: Path, *, actor: str = IMPORTER, into: str | None = None,
 ) -> ImportReport:
-    """Validate the whole file (streaming), then write through the Actions waist, streaming.
-    Safe to run twice; an interrupted run leaves a part and the next run completes it.
-    Everything it writes is marked as imported: the file's claims are kept as claims."""
+    """Validate the whole file (streaming), then write through the Actions waist, streaming
+    and in batches. Safe to run twice; an interrupted run leaves a part and the next run
+    completes it. Everything it writes is marked as imported: the file's claims stay claims."""
     origin = file_origin(path)  # reads the whole file once, writes nothing
-    rep = ImportReport()
-    a = Actions(pool)
     project: uuid.UUID | None = None
     if into is not None:
         project = await pool.fetchval(
@@ -585,134 +813,53 @@ async def import_records(
             "AND status='active'", into)
         if project is None:
             raise FormatError(f"--into {into!r}: no such project here; nothing was imported")
-    filing: list[uuid.UUID] = []
-    idmap: dict[str, uuid.UUID] = {}
-    types: dict[str, str] = {}
-    apart: set[str] = set()
+    run = _Importer(pool, origin, actor, project)
     for row in _iter_checked(path):
-        t = row["t"]
-        if t == "object":
-            oid = uuid.UUID(row["id"])
-            typ, canon = str(row["native_type"]), str(row["canonical"])
-            if typ not in IMPORT_TYPES or NEVER_TYPES.search(typ):
-                rep.skip(f"object of type {typ!r}: not an importable type")
-                apart.add(row["id"])
-                continue
-            here = await pool.fetchrow("SELECT type, canonical FROM objects WHERE id=$1", oid)
-            if here is not None:
-                apart.add(row["id"])
-                if (here["type"], here["canonical"]) != (typ, canon):
-                    rep.refused += 1
-                    rep.skip(f"{typ} {canon!r}: that id is here as a different record")
-                    continue
-                ours = await pool.fetchval(
-                    "SELECT 1 FROM object_events WHERE object_id=$1 AND event_type='create' "
-                    "AND payload->>'imported_from'=$2", oid, origin)
-                if not ours:
-                    # already here for another reason: nothing from a file is written onto it
-                    rep.left_alone += 1
-                    rep.skip(f"{typ} {canon!r}: already here, left alone")
-                    continue
-                apart.discard(row["id"])
-            try:
-                made = await a.import_object(
-                    oid, typ, canon, _when(row["created_at"]) or datetime.now(UTC), actor,
-                    origin=origin)
-            except ValueError:
-                # someone else holds that name here. Never merge: the two stay apart and the
-                # file's history is not copied onto a stranger.
-                rep.kept_apart += 1
-                apart.add(row["id"])
-                rep.skip(f"{typ} {canon!r}: a different record already holds the name")
-                continue
-            types[row["id"]] = typ
-            when0 = _when(row["created_at"]) or datetime.now(UTC)
-            await a.assert_property(oid, "imported_from", origin, IMPORTER, when0,
-                                    IMPORTED_CONFIDENCE_CAP, evidence_class=IMPORTED_CLASS,
-                                    actor=actor, _fast=False)
-            if typ in ("Decision", "Thread", "Reference", "Commit", "Artifact", "Evaluation"):
-                filing.append(oid)
-            if typ == "Thread":
-                # a thread with no status reads as open to every wall that defaults it, so
-                # the importer states one of its own: never 'open', never 'resolved'
-                await a.assert_property(oid, "status", "imported", IMPORTER, when0,
-                                        IMPORTED_CONFIDENCE_CAP, evidence_class=IMPORTED_CLASS,
-                                        actor=actor, _fast=False)
-            idmap[row["id"]] = oid
-            rep.created_objects += int(made)
-            rep.present_objects += int(not made)
-        elif t == "assertion":
-            if row["object"] not in idmap:
-                continue
-            name = str(row["name"])
-            if NEVER_NAMES.search(name) or not name_allowed(name, types.get(row["object"])):
-                rep.skip(f"assertion {name!r}: not an importable name")
-                continue
-            oid = idmap[row["object"]]
-            name = stored_name(name)
-            when = _when(row["observed_at"]) or datetime.now(UTC)
-            conf = float(row["confidence"])
-            src = imported_source(origin, str(row["source"]), row.get("grade"), conf)
-            exists = await pool.fetchval(
-                "SELECT 1 FROM assertions WHERE object_id=$1 AND name=$2 AND source_id=$3 "
-                "AND observed_at=$4 AND value=$5::jsonb LIMIT 1",
-                oid, name, src, when, row["value"])
-            if exists:
-                rep.present_assertions += 1
-                continue
-            await a.assert_property(
-                oid, name, row["value"], src, when, min(conf, IMPORTED_CONFIDENCE_CAP),
-                evidence_uri=row.get("evidence_uri"), evidence_sha256=row.get("evidence_sha256"),
-                evidence_class=IMPORTED_CLASS, actor=actor, _fast=False)
-            rep.created_assertions += 1
-        elif t == "link":
-            if row["from"] not in idmap or row["to"] not in idmap:
-                if row["from"] in apart or row["to"] in apart:
-                    rep.skip(f"link {row['type']}: an end was not imported")
-                continue
-            if row["type"] not in LINK_TYPES:
-                rep.skip(f"link {row['type']!r}: not an importable link type")
-                continue
-            f, to = idmap[row["from"]], idmap[row["to"]]
-            first = _when(row["first_seen"]) or datetime.now(UTC)
-            conf = float(row["confidence"])
-            src = imported_source(origin, str(row["source"]), row.get("grade"), conf)
-            exists = await pool.fetchval(
-                "SELECT 1 FROM links WHERE from_id=$1 AND to_id=$2 AND type=$3 AND source_id=$4 "
-                "AND first_seen=$5 LIMIT 1", f, to, row["type"], src, first)
-            if exists:
-                rep.present_links += 1
-                continue
-            active_before = await pool.fetchval(
-                "SELECT count(*) FROM links WHERE from_id=$1 AND to_id=$2 AND type=$3 "
-                "AND valid_until IS NULL", f, to, row["type"])
-            props = row.get("properties")
-            await a.create_link(
-                f, to, str(row["type"]), src, first, min(conf, IMPORTED_CONFIDENCE_CAP),
-                properties=props if isinstance(props, dict) else {},
-                evidence_class=IMPORTED_CLASS, actor=actor)
-            if row.get("valid_until") and not active_before:
-                # through the waist: an event, and only when the triple holds nothing else
-                # active here (never end a link a local writer made)
-                await a.invalidate_link(f, to, str(row["type"]), actor,
-                                        _when(row["valid_until"]) or datetime.now(UTC),
-                                        reason=f"ended in the imported file {origin}")
-            rep.created_links += 1
+        kind = row["t"]
+        if kind == "object":
+            if run.facts:  # the previous batch's facts are complete once a new object starts
+                await run.flush_facts()
+            run.objs.append(row)
+            if len(run.objs) >= BATCH:
+                await run.objects()
+        elif kind == "assertion":
+            if run.objs:
+                await run.objects()
+            run.assertion(row)
+        elif kind == "link":
+            if run.objs:
+                await run.objects()
+            if run.facts:
+                await run.flush_facts()
+            run.link(row)
+            if len(run.links) >= BATCH:
+                await run.flush_links()
+    if run.objs:
+        await run.objects()
+    await run.flush_facts()
+    await run.flush_links()
+    a = run.a
+    rep = run.rep
     if project is not None:
-        for oid in filing:  # filed by the importer, never by the file
-            if not await pool.fetchval(
-                    "SELECT 1 FROM links WHERE from_id=$1 AND to_id=$2 AND type='in_repo' "
-                    "AND source_id=$3 LIMIT 1", oid, project, IMPORTER):
-                await a.create_link(oid, project, "in_repo", IMPORTER, datetime.now(UTC),
-                                    IMPORTED_CONFIDENCE_CAP, evidence_class=IMPORTED_CLASS,
-                                    actor=actor)
-    rep.without_project = 0 if project is not None else len(filing)
-    # one record per file, carrying how many records it brought: what orient counts
-    if not idmap:
+        for i in range(0, len(run.filing), BATCH):
+            part = run.filing[i:i + BATCH]
+            filed = {r["from_id"] for r in await pool.fetch(
+                "SELECT from_id FROM links WHERE type='in_repo' AND to_id=$1 AND source_id=$2 "
+                "AND from_id = ANY($3::uuid[])", project, IMPORTER, part)}
+            now = datetime.now(UTC)  # the time it was filed, not a made-up one
+            await a.import_links([{
+                "from_id": oid, "to_id": project, "type": "in_repo", "source": IMPORTER,
+                "first_seen": now, "confidence": IMPORTED_CONFIDENCE_CAP,
+                "evidence_class": IMPORTED_CLASS, "properties": {}}
+                for oid in part if oid not in filed], actor)
+    rep.without_project = 0 if project is not None else len(run.filing)
+    if not run.idmap:
         return rep
+    # one record per file, carrying how many records it brought: what orient counts
     fid = await a.create_or_find_object("Reference", f"file-import:{origin}", actor)
-    await a.assert_property(fid, "records_imported", len(idmap), IMPORTER, datetime.now(UTC),
-                            IMPORTED_CONFIDENCE_CAP, evidence_class=IMPORTED_CLASS, actor=actor)
+    await a.assert_property(fid, "records_imported", len(run.idmap), IMPORTER,
+                            datetime.now(UTC), IMPORTED_CONFIDENCE_CAP,
+                            evidence_class=IMPORTED_CLASS, actor=actor)
     return rep
 
 

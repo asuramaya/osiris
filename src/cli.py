@@ -7187,6 +7187,7 @@ async def cmd_export_records(
             await pool.close()
     print(f"wrote {path}: {out['object']} objects, {out['assertion']} assertions, "
           f"{out['link']} links; withheld {out['withheld']} by name, dropped {out['dropped']}")
+    print("the privacy scan cannot see: " + "; ".join(open_format.SCAN_BLIND))
     return 0
 
 
