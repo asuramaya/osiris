@@ -1,19 +1,23 @@
 /* Pictures and documents in the message box: a file is pasted, dropped or picked, shown small with a way to take it out, and
  * goes with the message to a running session. The console saves it in the session's own folder and puts its path in the message
  * (POST /sessions/<job>/picture; the rules are in orchestrator/pasted.py).
- * The pictures and documents of a message stand as a row of small thumbnails above the words, in the box while writing
- * (each with a quiet x to take it out) and in the sent message; the words themselves hold no mark and no link. Each file has
- * a number (pictures and documents are counted apart, and numbers go on through a conversation), and what is SENT to the agent
- * names them: {image 3} or {document 1}, in the order of the row, first in the message, then the words; the console adds the list
- * of paths. So "image 3" is one picture for the person and the agent alike.
+ * The files of a message stand as a row of small thumbnails above the words (each with a quiet x), and each has a name in the
+ * words: "Image 3" or "Document 1", really typed into the box at the caret, with a normal space after it. Nothing is drawn in
+ * its place: a layer above the box only COLOURS those same letters (blue, underlined), so width, line breaks and the caret are
+ * the box's own. Only the name of a file that is in the row counts; a person's own "Image 9" with no such file stays plain.
+ * Taking a file out of the row takes its name out of the words; deleting the name leaves the file in the row.
+ * Numbers go on through a conversation (pictures and documents counted apart). When sent, the names of the row's files become
+ * {image 3} or {document 1} where they stand, and the files the words do not name go first in the message; the console adds the
+ * list of paths. So "image 3" is one picture for the person and the agent alike, and the agent learns where each was meant.
  *
- * This file is the whole of it, so the message box only has to call it in three places:
- *   pasteStripHtml(jobId)        html for the strip above the text field: a refusal in words, and the pictures with a button each
- *   pasteTake(event[, jobId])    for a paste, a drop or a file input's change: takes the pictures in it, true when the event held
+ * This file is the whole of it, so the message box only has to call it in a few places:
+ *   pasteStripHtml(jobId)        html for the strip above the text field: a refusal in words, and the files with a button each
+ *   pasteTake(event[, jobId])    for a paste, a drop or a file input's change: takes the files in it, true when the event held
  *                                files (it has then said yes or no itself); jobId defaults to the open conversation
- *   pasteSend(jobId, text)       sends the words and the pictures together: resolves {ok, detail}; the pictures are cleared on ok
- *   pasteCount(jobId)            how many wait (so a message of pictures alone can be sent)
+ *   pasteSend(jobId, text)       sends the words and the files together: resolves {ok, detail}; the files are cleared on ok
+ *   pasteCount(jobId)            how many wait (so a message of files alone can be sent)
  *   pasteChoose(jobId)           opens the file picker
+ *   pasteMirror(box)             colours the names in the box (called when the box is drawn; the input handlers are here)
  * The strip is drawn again in its own place (#paste-host), never the box, so typing and undo are left alone. */
 const PASTE = { by: {}, said: {}, kinds: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], max: 8 * 1024 * 1024, most: 10, n: 0 };
 // What a file is taken for, by what the browser says it is and its name; the console decides again by what is in it.
@@ -32,11 +36,72 @@ function pasteKindOf(f) {
 function pasteWord(kind) { return kind === 'document' ? 'document' : 'image'; }
 function pasteMark(kind, n) { return '{' + pasteWord(kind) + ' ' + n + '}'; }
 
+// ── The names in the words ──
+function pasteBox(key) { return typeof document !== 'undefined' && document.getElementById && key === pasteJob() ? document.getElementById('talk-text') : null; }
+function pasteWords(key) { var t = pasteBox(key); return t ? t.value : (typeof TALK !== 'undefined' && TALK.drafts ? TALK.drafts[key] || '' : ''); }
+// where the words name a file that is in the row: [{at, end, kind, n, p}]
+function pasteNames(key, words) {
+  var out = [], re = /(^|[^\w])((Image|Document) (\d+))(?!\w)/g, m, list = PASTE.by[key] || [];
+  while ((m = re.exec(words))) {
+    var kind = m[3] === 'Document' ? 'document' : 'image', p = list.find(function(x) { return x.kind === kind && String(x.n) === m[4]; });
+    if (p) out.push({ at: m.index + m[1].length, end: m.index + m[0].length, kind: kind, n: m[4], p: p });
+  }
+  return out;
+}
+function pasteMirrorHtml(key, words) {
+  var html = '', at = 0;
+  pasteNames(key, words).forEach(function(m) { html += homeText(words.slice(at, m.at)) + '<mark class="talk-mark" data-kind="' + m.kind + '" data-n="' + m.n + '">' + homeText(words.slice(m.at, m.end)) + '</mark>'; at = m.end; });
+  return html + homeText(words.slice(at)) + '\u200b';   // the last line of the box has a height of its own
+}
+// The layer above the box: the same words, in the box's own letters, transparent but for the names, which are coloured.
+function pasteMirror(t) {
+  t = t || (typeof document !== 'undefined' && document.getElementById && document.getElementById('talk-text')); if (!t || !t.parentNode || !t.parentNode.querySelector) return;
+  var field = t.parentNode, mirror = field.querySelector('.talk-mirror'), key = pasteJob(); if (!mirror) return;
+  var on = pasteNames(key, t.value).length > 0;
+  field.classList.toggle('has-marks', on);
+  if (!on) { mirror.textContent = ''; mirror.dataset.html = ''; return; }
+  var html = pasteMirrorHtml(key, t.value);
+  if (mirror.dataset.html !== html) { mirror.innerHTML = html; mirror.dataset.html = html; }
+  mirror.style.paddingRight = (parseFloat(getComputedStyle(t).paddingRight) || 0) + Math.max(0, t.offsetWidth - t.clientWidth) + 'px';   // the box's scroll bar takes the same width
+  mirror.scrollTop = t.scrollTop;
+}
+// the name under a point of the screen, or null
+function pasteMarkAt(t, x, y) {
+  var mirror = t.parentNode && t.parentNode.querySelector && t.parentNode.querySelector('.talk-mirror'); if (!mirror || !t.parentNode.classList.contains('has-marks')) return null;
+  var hit = Array.from(mirror.querySelectorAll('.talk-mark')).find(function(el) {
+    return Array.from(el.getClientRects()).some(function(r) { return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
+  });
+  return hit ? { kind: hit.dataset.kind, n: hit.dataset.n } : null;
+}
+// Words put in or taken out of the box as if typed, so Ctrl+Z takes them back; without a box in the draft.
+function pasteEdit(key, from, to, words) {
+  var t = pasteBox(key);
+  if (!t) { if (typeof TALK !== 'undefined' && TALK.drafts) { var w = TALK.drafts[key] || ''; TALK.drafts[key] = w.slice(0, from) + words + w.slice(to); } return; }
+  t.focus({ preventScroll: true }); t.setSelectionRange(from, to);
+  if (!(words ? document.execCommand && document.execCommand('insertText', false, words) : document.execCommand && document.execCommand('delete'))) { t.setRangeText(words, from, to, 'end'); t.dispatchEvent(new Event('input', { bubbles: true })); }
+}
+// Puts the names in the words where the caret is, a normal space between them and the words around.
+function pasteInsert(key, names) {
+  var t = pasteBox(key), words = pasteWords(key), from = t ? t.selectionStart : words.length, to = t ? t.selectionEnd : words.length;
+  var before = words.slice(0, from), after = words.slice(to);
+  pasteEdit(key, from, to, (/\S$/.test(before) ? ' ' : '') + names.join(' ') + (/^\s/.test(after) ? '' : ' '));
+  if (t && t.selectionEnd === t.value.length) t.scrollTop = t.scrollHeight;
+}
+// Takes the names of a file out of the words, and the one space that stood beside each.
+function pasteUnname(key, p) {
+  var words = pasteWords(key);
+  pasteNames(key, words).filter(function(m) { return m.p === p; }).reverse().forEach(function(m) {
+    var from = m.at, to = m.end, w = pasteWords(key);
+    if (w.charAt(to) === ' ') to++; else if (from > 0 && w.charAt(from - 1) === ' ') from--;
+    pasteEdit(key, from, to, '');
+  });
+}
+
 function pasteJob(jobId) { return jobId || (typeof TALK !== 'undefined' && TALK.about && TALK.about.id) || ''; }
 // the files waiting for this conversation, in the order they were added
 function pasteLive(key) { return (PASTE.by[key] || []).slice(); }
 function pasteCount(jobId) { return pasteLive(pasteJob(jobId)).length; }
-function pasteRepaint() { var host = typeof document !== 'undefined' && document.getElementById && document.getElementById('paste-host'); if (host) { var html = pasteStripHtml(); if (host.innerHTML !== html && host.dataset.html !== html) { host.innerHTML = html; host.dataset.html = html; } } if (typeof talkSendMark === 'function') talkSendMark(); }
+function pasteRepaint() { var host = typeof document !== 'undefined' && document.getElementById && document.getElementById('paste-host'); if (host) { var html = pasteStripHtml(); if (host.innerHTML !== html && host.dataset.html !== html) { host.innerHTML = html; host.dataset.html = html; } } pasteMirror(); if (typeof talkSendMark === 'function') talkSendMark(); }
 const PASTE_KEY = 'osiris.pictures';
 function pasteTop(key, n, kind) {   // the highest number sent in this conversation, kept in this browser (pictures and documents apart)
   var kept = {}, at = kind === 'document' ? key + '#document' : key; try { kept = JSON.parse(localStorage.getItem(PASTE_KEY)) || {}; } catch (e) { /* none kept */ }
@@ -57,9 +122,10 @@ function pasteAdd(files, jobId) {
     else if (!kind) why = 'Only pictures (png, jpeg, gif, webp), PDF and plain text files (text, Markdown, CSV, JSON, source code) can be sent.';
     else if (f.size > PASTE.max) why = (kind === 'image' ? 'A picture' : 'A file') + ' is over 8 MB.';
     else if (have + took.length >= PASTE.most) why = 'At most ' + PASTE.most + ' files go in one message.';
-    else { var n = pasteNext(id, kind); list.push({ id: 'pic' + (++PASTE.n), kind: kind, n: n, file: f, name: String(f.name || ''), size: f.size || 0, url: kind === 'image' ? URL.createObjectURL(f) : '' }); took.push(n); }
+    else { var n = pasteNext(id, kind); list.push({ id: 'pic' + (++PASTE.n), kind: kind, n: n, file: f, name: String(f.name || ''), size: f.size || 0, url: kind === 'image' ? URL.createObjectURL(f) : '' }); took.push(pasteLabel({ kind: kind, n: n })); }
   });
   if (why) PASTE.said[id] = why; else delete PASTE.said[id];
+  if (took.length) pasteInsert(id, took);
   pasteRepaint();
   return took.length > 0;
 }
@@ -86,11 +152,12 @@ function pasteChoose(jobId) {
 function pasteRemove(id, jobId) {
   var key = pasteJob(jobId), list = PASTE.by[key] || [], at = list.findIndex(function(p) { return p.id === id; });
   if (at >= 0) {
+    pasteUnname(key, list[at]);
     var p = list.splice(at, 1)[0], t = typeof document !== 'undefined' && document.getElementById ? document.getElementById('talk-text') : null;
     try { if (p.url) URL.revokeObjectURL(p.url); } catch (e) { /* gone already */ }
     if (t && t.focus) t.focus({ preventScroll: true });
   }
-  delete PASTE.said[key]; pasteRepaint();
+  delete PASTE.said[key]; pasteRepaint(); pasteMirror();
 }
 function pasteClear(jobId) {
   var key = pasteJob(jobId); (PASTE.by[key] || []).forEach(function(p) { try { if (p.url) URL.revokeObjectURL(p.url); } catch (e) { /* gone already */ } });
@@ -135,9 +202,15 @@ function pasteReadOne(file) {
 async function pasteSend(jobId, text, opts) {
   var key = pasteJob(jobId), list = pasteLive(key);
   if (!list.length) return { ok: false, detail: 'There is no file here.' };
-  // what the agent gets: the marks of the row, in its order, then the words (the person's own words are never touched)
-  var said = String(text || '').trim(), marks = list.map(function(p) { return pasteMark(p.kind, p.n); }).join(' ');
-  text = marks + (said ? '\n' + said : '');
+  // what the agent gets: each name of a file of the row in the words becomes its mark where it stands; the files the words do not
+  // name go first (the person's own "Image 9" with no such file is never touched)
+  var said = String(text || '').trim(), named = {};
+  said = said.replace(/(^|[^\w])(Image|Document) (\d+)(?!\w)/g, function(all, lead, word, n) {
+    var kind = word === 'Document' ? 'document' : 'image', p = list.find(function(x) { return x.kind === kind && String(x.n) === n; });
+    if (!p) return all; named[p.id] = true; return lead + pasteMark(p.kind, p.n);
+  });
+  var first = list.filter(function(p) { return !named[p.id]; }).map(function(p) { return pasteMark(p.kind, p.n); }).join(' ');
+  text = first + (first && said ? '\n' : '') + said;
   var out;
   try { out = await homePost('/sessions/' + encodeURIComponent(key) + '/picture', { text: text || '', numbers: list.map(function(p) { return p.n; }), kinds: list.map(function(p) { return p.kind; }), names: list.map(function(p) { return p.name || ''; }), pictures: await Promise.all(list.map(function(p) { return pasteReadOne(p.file); })), allow_keys: !!(opts && opts.allowKeys) }); }
   catch (e) { out = { ok: false, detail: (e && e.message) || 'A file could not be read.' }; }
@@ -150,5 +223,22 @@ if (typeof document !== 'undefined') {
     var o = e.target.closest && e.target.closest('[data-paste-open]');
     if (o) { var p = (PASTE.by[o.dataset.pasteJob] || []).find(function(x) { return x.id === o.dataset.pasteOpen; }); if (p) pasteOpen(o.dataset.pasteJob, p.kind, p.n, o); }
   });
+  document.addEventListener('input', function(e) { if (e.target.id === 'talk-text') pasteMirror(e.target); });
+  document.addEventListener('scroll', function(e) { if (e.target && e.target.id === 'talk-text') pasteMirror(e.target); }, true);
+  if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', function() { pasteMirror(); });
+  // a click or a tap on "Image 3" opens it where it is; a drag over it is a selection and opens nothing
+  document.addEventListener('click', function(e) {
+    var t = e.target; if (!t || t.id !== 'talk-text') return;
+    var hit = pasteMarkAt(t, e.clientX, e.clientY); if (!hit) return;
+    var m = pasteNames(pasteJob(), t.value).find(function(x) { return x.kind === hit.kind && String(x.n) === String(hit.n) && t.selectionStart >= x.at && t.selectionEnd <= x.end; });
+    if (m) pasteOpen(pasteJob(), hit.kind, hit.n, t);   // a caret in the name, or the name itself selected; a drag across more is a selection
+  });
+  document.addEventListener('mousemove', function(e) { var t = e.target; if (t && t.id === 'talk-text') t.style.cursor = pasteMarkAt(t, e.clientX, e.clientY) ? 'pointer' : ''; });
+  // a name goes in one press of Backspace (the caret just behind it) or Delete (just before it), like one letter, and Ctrl+Z brings it back
+  document.addEventListener('keydown', function(e) {
+    var t = e.target; if (t.id !== 'talk-text' || (e.key !== 'Backspace' && e.key !== 'Delete') || t.readOnly || t.selectionStart !== t.selectionEnd || e.ctrlKey || e.metaKey || e.altKey) return;
+    var at = t.selectionStart, m = pasteNames(pasteJob(), t.value).find(function(x) { return e.key === 'Backspace' ? x.end === at : x.at === at; });
+    if (m) { e.preventDefault(); pasteEdit(pasteJob(), m.at, m.end, ''); }
+  });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { PASTE, pasteKindOf, pasteRemove, pasteStripHtml, pasteTake, pasteSend, pasteCount, pasteChoose, pasteAdd, pasteClear };
+if (typeof module !== 'undefined' && module.exports) module.exports = { PASTE, pasteKindOf, pasteNames, pasteMirrorHtml, pasteMirror, pasteMarkAt, pasteRemove, pasteStripHtml, pasteTake, pasteSend, pasteCount, pasteChoose, pasteAdd, pasteClear };

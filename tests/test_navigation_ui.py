@@ -1455,8 +1455,11 @@ def test_pictures_stand_as_a_row_of_thumbnails_above_the_words_in_the_box_and_in
                   t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
                   const d2 = new DataTransfer(); d2.items.add(f('three.png', 'image/png')); d2.items.add(new File(['hello'], 'notes.txt', { type: 'text/plain' }));
                   document.querySelector('.talk-box').dispatchEvent(new DragEvent('drop', { dataTransfer: d2, bubbles: true, cancelable: true }));
-                  return { value: t.value, thumbs: document.querySelectorAll('.paste-pic').length, mirror: !!document.querySelector('.talk-mirror'), marks: /\\{(image|document) \\d+\\}/.test(document.querySelector('.talk-box').innerText) }; }""")
-                await page.locator("#talk-text").fill("Look at this, and Image 2 in my own words.")
+                  return { value: t.value, thumbs: document.querySelectorAll('.paste-pic').length, mirror: !!document.querySelector('.talk-field.has-marks .talk-mark'), marks: /\\{(image|document) \\d+\\}/.test(document.querySelector('.talk-box').innerText) }; }""")
+                await page.locator("#talk-text").fill("Look at Image 3 now, and Image 9 in my own words.")
+                # the layer holds the very same letters in the box's own metrics, so a name has the box's width, line breaks and caret
+                row["layer"] = await page.evaluate("""() => { const t = document.getElementById('talk-text'), m = document.querySelector('.talk-mirror'), k = m.querySelector('.talk-mark'), a = getComputedStyle(t), b = getComputedStyle(m), c = getComputedStyle(k);
+                  return { same: m.textContent.replace('\\u200b', '') === t.value, names: Array.from(m.querySelectorAll('.talk-mark')).map(e => e.textContent), box: ['fontSize', 'lineHeight', 'letterSpacing', 'wordSpacing', 'fontFamily', 'paddingLeft', 'paddingTop'].map(p => a[p]), layer: ['fontSize', 'lineHeight', 'letterSpacing', 'wordSpacing', 'fontFamily', 'paddingLeft', 'paddingTop'].map(p => b[p]), mark: [c.fontSize, c.paddingLeft, c.paddingRight, c.marginLeft, c.fontFamily, c.letterSpacing], width: [t.clientWidth, m.clientWidth], pointer: b.pointerEvents }; }""")
                 await page.locator(".paste-pic").nth(1).locator(".paste-x").click(); await page.wait_for_timeout(300)   # the middle one: a tap must hold at 390 too
                 row["left"] = await page.evaluate("[document.querySelectorAll('.paste-pic').length, PASTE.by[TALK.about.id].map(p => p.kind[0] + p.n)]")
                 if width < 500:
@@ -1487,11 +1490,14 @@ def test_pictures_stand_as_a_row_of_thumbnails_above_the_words_in_the_box_and_in
 
     got = _run(go())
     for width, row in got.items():
-        assert row["added"]["value"] == "" and row["added"]["thumbs"] == 4 and row["added"]["mirror"] is False and row["added"]["marks"] is False, (width, row)
+        assert row["added"]["value"].split() == ["Image", "1", "Image", "2", "Image", "3", "Document", "1"] and row["added"]["thumbs"] == 4 and row["added"]["mirror"] is True and row["added"]["marks"] is False, (width, row)   # the names are in the words, and coloured
+        lay = row["layer"]
+        assert lay["same"] is True and lay["names"] == ["Image 3"] and lay["box"] == lay["layer"] and lay["width"][0] == lay["width"][1] and lay["pointer"] == "none", (width, lay)
+        assert lay["mark"][0] == lay["box"][0] and lay["mark"][1:4] == ["0px", "0px", "0px"] and lay["mark"][4] == lay["box"][4] and lay["mark"][5] == lay["box"][2], (width, lay)   # no chip, no padding, no other size
         assert row["left"][0] == 3 and row["left"][1] == ["i1", "i3", "d1"], (width, row)                      # the middle one is out; numbers are not reused
-        assert len(row["posted"]) == 1 and row["posted"][0]["text"] == "{image 1} {image 3} {document 1}\nLook at this, and Image 2 in my own words.", (width, row)
+        assert len(row["posted"]) == 1 and row["posted"][0]["text"] == "{image 1} {document 1}\nLook at {image 3} now, and Image 9 in my own words.", (width, row)
         assert row["posted"][0]["numbers"] == [1, 3, 1] and row["after_send"] == [0, ""], (width, row)
-        assert row["shown"]["thumbs"] == [2, 2] and row["shown"]["links"] == 0, (width, row)
+        assert row["shown"]["thumbs"] == [2, 2] and row["shown"]["links"] == 4, (width, row)
         assert "{image" not in row["shown"]["text"] and "{document" not in row["shown"]["text"], (width, row)
         assert row["gone"] == ["Image 1 is not there any more", "Image 1 is not there any more", "Image 2 is not there any more"], (width, row)   # a missing file is said in words, in its place
         assert "the new way, Image 2 is mine" in row["shown"]["text"] and "compare Image 1 with Image 2 now" in row["shown"]["text"], (width, row)   # a person's own "Image 2" stays; an old message keeps the plain name inside its sentence

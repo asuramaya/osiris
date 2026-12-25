@@ -205,13 +205,27 @@ def test_a_done_piece_of_work_can_be_reopened_a_put_off_brought_back_and_a_note_
 def test_a_question_answered_somewhere_else_is_not_answered_again_and_the_words_are_kept() -> None:
     got = _run("""
       const posts=[]; global.homePost=async(p,b)=>{posts.push([p,b]); return {ok:true};};
-      const ta={value:'My answer',dataset:{key:'request:5'}}, els={'ov-answer':ta}; global.document={getElementById:(i)=>els[i]||null,addEventListener(){},hidden:false};
+      const ta={value:'My answer',dataset:{key:'session:s1'}}, els={'ov-answer':ta}; global.document={getElementById:(i)=>els[i]||null,addEventListener(){},hidden:false};
       global.TALK={project:'*'}; global.CREW={who:false}; global.matchMedia=()=>({matches:false});
-      const r=need('request','5','mailed','p'); o.OV.needs=[r]; o.OV.cur='request:5'; o.OV.drafts['request:5']='My answer';
+      const r=need('session','s1','Ra needs your input','p',{session:'s1',acts:['send']}); o.OV.needs=[r]; o.OV.cur='session:s1'; o.OV.drafts['session:s1']='My answer';
       global.netJson=async()=>({items:[]});          // the next reading no longer has it: it was answered in another window
       await o.ovAnswer();
       return {posts, text:ta.value, drafts:o.OV.drafts, busy:o.OV.busy};""")
-    assert got["posts"] == [] and got["text"] == "My answer" and got["drafts"] == {"request:5": "My answer"} and got["busy"] is False
+    assert got["posts"] == [] and got["text"] == "My answer" and got["drafts"] == {"session:s1": "My answer"} and got["busy"] is False
+
+
+@needs_node
+def test_a_mailed_request_goes_to_the_server_which_gives_the_first_answer_back_in_plain_sight() -> None:
+    got = _run("""
+      const posts=[]; global.homePost=async(p,b)=>{posts.push([p,b]); return {ok:false,detail:'It was already answered: Yes, keep the stall.'};};
+      const ta={value:'No, drop the stall.',dataset:{key:'request:5'}}, els={'ov-answer':ta}; global.document={getElementById:(i)=>els[i]||null,addEventListener(){},hidden:false};
+      global.TALK={project:'*'}; global.CREW={who:false}; global.matchMedia=()=>({matches:false});
+      const r=need('request','5','mailed','p'); o.OV.needs=[]; o.OV.seen['request:5']=r; o.OV.cur='request:5'; o.OV.drafts['request:5']='No, drop the stall.';   // gone from the list: answered in another window
+      global.netJson=async()=>({items:[]});
+      await o.ovAnswer();
+      return {posts, said:o.OV.said['request:5'], text:ta.value};""")
+    assert got["posts"] == [["/home/answer", {"request": 5, "text": "No, drop the stall."}]]
+    assert got["said"] == {"ok": False, "text": "It was already answered: Yes, keep the stall."} and got["text"] == "No, drop the stall."
 
 
 @needs_node

@@ -104,7 +104,11 @@ SELECT op.id::text AS id, op.created_at,
     AND a.observed_at > ans.at AND COALESCE(a.source_id, '') <> $4
     AND (a.name LIKE 'note:%' OR a.name IN ('status','summary','corrected_summary','owner'))
     AND COALESCE(a.source_id, '') <> ALL($2::text[])
-    AND COALESCE(a.source_id, '') NOT LIKE ALL($3::text[])) AS others_after_answer
+    AND COALESCE(a.source_id, '') NOT LIKE ALL($3::text[]))
+  OR EXISTS (SELECT 1 FROM current_assertions am JOIN fleet_messages m
+      ON m.reply_to = (am.value #>> '{{}}')::bigint
+    WHERE am.object_id=op.id AND am.name='answer_mail' AND ans.at IS NOT NULL
+      AND am.observed_at >= ans.at - interval '5 seconds') AS others_after_answer
 FROM op
 LEFT JOIN LATERAL (
   SELECT max(a.observed_at) AS at FROM current_assertions a
@@ -437,21 +441,28 @@ async def _answer(pool: asyncpg.Pool, acts: Any, tid: str, text: str) -> tuple[b
                                          source=OPERATOR)), ""
     if not await annotate_thread(acts, tid, f"The operator answered: {text}", source=OPERATOR):
         return False, ""
-    if await _tell_owner(pool, owner, tid, text):
+    told = await _tell_owner(pool, owner, tid, text)
+    if told is not None:
+        # which letter told the owner, kept on the thread: a reply to it is the owner reacting
+        await acts.assert_property(uuid.UUID(tid), "answer_mail", str(told), OPERATOR,
+                                   datetime.now(UTC), 1.0, evidence_class="self_declared")
         return True, ""
     return True, NOBODY_TOLD
 
 
-async def _tell_owner(pool: asyncpg.Pool, owner: str, tid: str, text: str) -> bool:
-    """Mail the answer to the owner; False when it could not be sent. The note on the thread is
-    the record either way."""
+async def _tell_owner(pool: asyncpg.Pool, owner: str, tid: str, text: str) -> int | None:
+    """Mail the answer to the owner; the letter's number, or None when it could not be sent. The
+    note on the thread is the record either way. A seat is addressed as the seat it is
+    (`seat:<id>` is its stored address); a bare name is tried as a name.
+    """
     from src.orchestrator.mailbox import OPERATOR_ADDR, send_message
 
-    try:
-        await send_message(pool, from_agent=OPERATOR_ADDR, from_project=None,
-                           to_agent=owner.removeprefix("seat:"),
-                           body=f"The operator answered a thread of yours ({tid[:8]}): {text}",
-                           grade="fyi")
-    except (ValueError, asyncpg.PostgresError):
-        return False
-    return True
+    body = f"The operator answered a thread of yours ({tid[:8]}): {text}"
+    for to in dict.fromkeys([owner, owner.removeprefix("seat:")]):
+        try:
+            sent = await send_message(pool, from_agent=OPERATOR_ADDR, from_project=None,
+                                      to_agent=to, body=body, grade="fyi")
+        except (ValueError, asyncpg.PostgresError):
+            continue
+        return int(sent["id"]) if isinstance(sent, dict) and sent.get("id") is not None else 0
+    return None

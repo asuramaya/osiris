@@ -114,3 +114,33 @@ async def test_done_says_the_operator_closed_it_and_adds_their_words(actions: Ac
         "SELECT object_id, a.value #>> '{}' AS v FROM current_assertions a "
         "WHERE a.name='resolved_because' AND a.object_id = ANY($1::uuid[])", [uuid.UUID(one), uuid.UUID(two)])}
     assert got == {one: "Closed by the operator.", two: "Closed by the operator. All done, thanks."}
+
+
+async def test_a_seat_owner_is_told_by_letter_and_its_reply_to_that_letter_brings_the_work_back(
+        actions: Actions) -> None:
+    from datetime import UTC, datetime
+
+    seat = await actions.create_or_find_object("Seat", "seat:oven-baker", "test")
+    await actions.assert_property(seat, "handle", "oven", "test", datetime.now(UTC), 0.9,
+                                  evidence_class="self_declared")
+    tid = await _thread(actions, "Operator: should the racks be washed on Sunday?", owner="seat:oven-baker")
+    out = await work_mod.act(actions.pool, [tid], "answer", text="Sunday.")
+    assert out["done"] == [tid] and "notes" not in out                    # the owner was told: nothing to say
+    letter = await actions.pool.fetchrow(
+        "SELECT id, to_agent FROM fleet_messages WHERE body LIKE '%thread of yours%' ORDER BY id DESC LIMIT 1")
+    assert letter is not None and letter["to_agent"] == "seat:oven-baker"
+    assert tid not in await _questions(actions)
+    # the seat answers by mail, not by a note on the thread: that is a reaction too
+    await send_message(actions.pool, from_agent="agent:12345678", from_project="here",
+                       to_project=OPERATOR_ADDR, body="Sunday it is.", reply_to=int(letter["id"]))
+    assert tid in await _questions(actions)
+
+
+async def test_an_owner_nobody_can_write_to_is_said_and_only_a_note_brings_the_work_back(
+        actions: Actions) -> None:
+    tid = await _thread(actions, "Operator: which colour for the van?", owner="no-such-agent")
+    out = await work_mod.act(actions.pool, [tid], "answer", text="Blue.")
+    assert out["done"] == [tid] and out["notes"] == {tid: "Noted, but nobody could be told."}
+    assert tid not in await _questions(actions)
+    assert await annotate_thread(actions, tid, "Seen.", source="agent:someone")
+    assert tid in await _questions(actions)

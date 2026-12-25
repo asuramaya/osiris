@@ -43,24 +43,26 @@ def test_pictures_are_taken_shown_removed_and_sent_with_the_words() -> None:
 
 
 @needs_node
-def test_the_row_is_the_list_the_words_hold_no_mark_and_the_marks_go_first_in_the_order_of_the_row() -> None:
+def test_a_file_has_its_name_in_the_words_which_go_out_as_marks_where_they_stand_and_the_unnamed_go_first() -> None:
     got = _run("""
       const f=(name)=>({name,type:'image/png',size:10});
-      global.TALK={drafts:{},about:{id:'j1'},job:'j1',items:[]}; global.talkPicsKnown=()=>({4:'/x'});
-      p.pasteAdd([f('a.png'),f('b.png'),f('c.png')],'j2');   // another agent's box
-      TALK.job='j3'; TALK.about.id='j3'; global.document={getElementById:()=>null};
-      p.pasteAdd([f('d.png')],'j3');                          // the conversation already has image 4
-      const drafts={...TALK.drafts}, strip0=p.pasteStripHtml('j2');
-      const middle=p.PASTE.by.j2[1].id; p.pasteRemove(middle,'j2');   // take the middle one out
-      TALK.drafts.j2='anything the person types, even {image 9} or Image 2 of their own';   // words never take a picture out
-      const n=p.pasteCount('j2'), strip=p.pasteStripHtml('j2');
+      global.TALK={drafts:{j2:'see '},about:{id:'j2'},job:'j2',items:[]}; global.talkPicsKnown=()=>TALK.job==="j3"?{4:"/x"}:{}; global.document={getElementById:()=>null};
+      p.pasteAdd([f('a.png'),f('b.png'),f('c.png')],'j2');
+      const added=TALK.drafts.j2;                                   // typed in at the end, one normal space between and after
+      const middle=p.PASTE.by.j2[1].id; p.pasteRemove(middle,'j2');   // the x takes its name out of the words too
+      const removed=TALK.drafts.j2, strip=p.pasteStripHtml('j2');
+      const mirror=p.pasteMirrorHtml('j2','compare Image 3 with Image 1, Image 2 and Image 9 of my own');
+      const names=p.pasteNames('j2','Image 3, an Image 9 and Image 1x and (Image 1)').map(m=>[m.kind,m.n,m.at,m.end]);
+      TALK.drafts.j2='compare Image 3 with {image 4} and Image 9 of my own and Image 2';   // Image 1 is in the row but not named
       await p.pasteSend('j2',TALK.drafts.j2);
-      return {drafts,n,strip0,strip,numberOfThree:p.PASTE.by.j3[0].n,sent};""")
-    assert got["drafts"] == {}                                                       # nothing is written into the words
-    assert got["n"] == 2 and "image 1" in got["strip"] and "image 3" in got["strip"] and "image 2" not in got["strip"] and got["numberOfThree"] == 5
-    assert "{image" not in got["strip0"] and "<span>image" not in got["strip0"]       # no mark and no caption: thumbnails
+      TALK.job='j3'; TALK.about.id='j3'; p.pasteAdd([f('d.png')],'j3');   // the conversation already has image 4
+      return {added,removed,strip,mirror,names,numberOfThree:p.PASTE.by.j3[0].n,sent};""")
+    assert got["added"] == "see Image 1 Image 2 Image 3 " and got["removed"] == "see Image 1 Image 3 "
+    assert "image 2" not in got["strip"] and got["numberOfThree"] == 5
+    assert got["mirror"] == 'compare <mark class="talk-mark" data-kind="image" data-n="3">Image 3</mark> with <mark class="talk-mark" data-kind="image" data-n="1">Image 1</mark>, Image 2 and Image 9 of my own\u200b'   # only the files in the row are coloured
+    assert got["names"] == [["image", "3", 0, 7], ["image", "1", 38, 45]]                 # a name stands apart from other letters, "Image 1x" is not one
     body = got["sent"][0][1]
-    assert body["numbers"] == [1, 3] and body["text"] == "{image 1} {image 3}\nanything the person types, even {image 9} or Image 2 of their own"
+    assert body["numbers"] == [1, 3] and body["text"] == "{image 1}\ncompare {image 3} with {image 4} and Image 9 of my own and Image 2"   # the unnamed file first; the person's own words never touched
 
 
 @needs_node
@@ -76,21 +78,21 @@ def test_the_conversation_shows_a_picture_as_a_thumbnail_above_the_words_and_an_
               "const agent=c.talkLinkPaths('<p>in {image 3} and {image 9}</p><pre>{image 3}</pre>');"
               "process.stdout.write(JSON.stringify({mine,old,fake,agent}))")
     got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
-    assert got["mine"].startswith('<div class="talk-thumbs">') and got["mine"].endswith("</div>look &lt;b&gt; Image 3 here") and "operator pasted" not in got["mine"]
-    assert got["mine"].count("<img") == 1 and "{image 3}" not in got["mine"] and "talk-picref" not in got["mine"]      # a thumbnail above the words, no link and no bracket in them
+    assert got["mine"].startswith('<div class="talk-thumbs">') and "</div>look &lt;b&gt; <button" in got["mine"] and got["mine"].endswith(">Image 3</button> here") and "operator pasted" not in got["mine"]
+    assert got["mine"].count("<img") == 1 and "{image 3}" not in got["mine"] and got["mine"].count("talk-picref") == 1      # a thumbnail above the words and the same blue link at its place in them
     assert got["old"].startswith('<div class="talk-thumbs">') and got["old"].endswith("</div>hi") and got["old"].count("<img") == 1
     assert "<img" not in got["fake"] and "/etc/passwd" in got["fake"]
     assert got["agent"].count("talk-picref") == 1 and "{image 9}" in got["agent"] and "<pre>{image 3}</pre>" in got["agent"]
 
 
 @needs_node
-def test_a_picture_added_writes_nothing_into_the_box_and_a_refused_one_says_why() -> None:
+def test_a_picture_added_puts_its_name_at_the_caret_and_a_refused_one_says_why() -> None:
     got = _run("""
       const f=(name,type)=>({name,type:type||'image/png',size:10});
       global.TALK={drafts:{j1:'my words'},about:{id:'j1'},job:'j1',items:[]}; global.document={getElementById:()=>null};
       p.pasteAdd([f('a.png'),f('b.zip','application/zip')],'j1');
       return {words:TALK.drafts.j1, n:p.pasteCount('j1'), strip:p.pasteStripHtml('j1')};""")
-    assert got["words"] == "my words" and got["n"] == 1 and "Only pictures" in got["strip"] and "talk-mark" not in got["strip"]
+    assert got["words"] == "my words Image 1 " and got["n"] == 1 and "Only pictures" in got["strip"] and "talk-mark" not in got["strip"]
 
 
 @needs_node
@@ -134,7 +136,7 @@ def test_the_conversation_shows_documents_as_thumbnails_and_reads_old_messages_t
     assert got["known"] == {"1": pic, "d1": pdf, "d2": txt}
     assert [(p["kind"], p["n"]) for p in got["parsed"]["pics"]] == [("image", "1"), ("document", "1"), ("document", "2")] and got["parsed"]["text"] == "look {image 1}, read {document 1} and {document 2}"
     mine = got["mine"]
-    assert mine.startswith('<div class="talk-thumbs">') and mine.count("<img") == 1 and "operator attached" not in mine and mine.endswith("</div>look Image 1, read Document 1 and Document 2")   # thumbnails above the words; one named inside the sentence keeps its plain name
+    assert mine.startswith('<div class="talk-thumbs">') and mine.count("<img") == 1 and "operator attached" not in mine and "</div>look <button" in mine and mine.count("talk-picref") == 3 and "{image" not in mine and "{document" not in mine   # thumbnails above the words and each mark a blue link at its place
     assert "download" in mine and "file?download=1" in mine and "<b>PDF</b><span>Document 1</span>" in mine and "A PDF" in mine      # a PDF is only ever saved
     assert f'data-talk-path="{txt}"' in mine and "<b>MD</b><span>Document 2</span>" in mine                                           # a text file opens in the file viewer
     assert "<b>MD</b><span>Document 1</span>" in got["only"] and got["only"].endswith("</div>here")

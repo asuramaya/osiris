@@ -137,8 +137,9 @@ function talkPicHtml(n, small, path, kind) {
   return '<button type="button" class="' + (small ? 'talk-picref' : 'talk-img talk-pic') + '" data-talk-img="' + u + '" aria-label="Enlarge ' + name.toLowerCase() + '">' + (small ? name : '<img src="' + u + '" alt="' + name.toLowerCase() + '" loading="lazy">' + (n ? '<span>' + name + '</span>' : '')) + '</button>';
 }
 // What the operator wrote. Pictures and documents stand as a row of small thumbnails above the words, in the order the message
-// named them (those it did not name follow); the marks {image n} and {document n} are not shown: those that open the
-// message are left out, one inside a sentence (older messages) reads as the plain words Image n. A mark of a file this page cannot show stays what it is: words. A person's own "Image 2" is only words.
+// named them (those it did not name follow); each mark {image n} or {document n} in the words, at its place, is the same blue
+// link "Image n" the box shows, old messages too, also at the start. A mark of a file this page cannot show stays what it is:
+// words. A person's own "Image 2" is only words.
 function talkThumbHtml(p) {
   var path = p.path, kind = p.kind === 'document' ? 'document' : 'image', name = talkPicName(p.n, kind);
   if (kind === 'image') { var u = homeText(talkRawUrl(path)); return '<button type="button" class="talk-thumb" data-talk-img="' + u + '" aria-label="Enlarge ' + name.toLowerCase() + '"><img src="' + u + '" alt="' + homeText(name) + '" loading="lazy"></button>'; }
@@ -148,15 +149,16 @@ function talkThumbHtml(p) {
 }
 function talkMineHtml(text) {
   var got = talkPasted(text); if (!got.pics.length || !talkFilesHere()) return homeText(text);
-  var words = got.text, order = [], left = got.pics.slice();
-  var re = /\{(image|document) (\d+)\}/g, m;
-  while ((m = re.exec(got.text))) { var at = left.findIndex(function(p) { return p.kind === m[1] && p.n === m[2]; }); if (at >= 0) order.push(left.splice(at, 1)[0]); }
+  var order = [], left = got.pics.slice(), re = /\{(image|document) (\d+)\}/g, m, words = got.text.replace(/^\s+|\s+$/g, ''), html = '', at = 0;
+  var find = function(list, kind, n) { return list.findIndex(function(p) { return p.kind === kind && p.n === n; }); };
+  while ((m = re.exec(words))) { var i = find(left, m[1], m[2]); if (i >= 0) order.push(left.splice(i, 1)[0]); }
   order = order.concat(left);
-  var mine = function(all, kind, n) { return order.some(function(p) { return p.kind === kind && p.n === n; }); };
-  words = words.replace(/^(\s*\{(?:image|document) \d+\})+/, function(run) { return run.replace(re, function(all, kind, n) { return mine(all, kind, n) ? ' ' : all; }); });
-  words = words.replace(re, function(all, kind, n) { return mine(all, kind, n) ? talkPicName(n, kind) : all; });   // named inside a sentence: the plain word, or the sentence breaks
-  words = words.replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/[ \t]{2,}/g, ' ').replace(/^\s+|\s+$/g, '');
-  return '<div class="talk-thumbs">' + order.map(talkThumbHtml).join('') + '</div>' + homeText(words);
+  re.lastIndex = 0;
+  while ((m = re.exec(words))) {
+    var k = find(order, m[1], m[2]), link = k >= 0 ? talkPicHtml(order[k].n, true, order[k].path, order[k].kind) : '';
+    html += homeText(words.slice(at, m.index)) + (link || homeText(m[0])); at = m.index + m[0].length;
+  }
+  return '<div class="talk-thumbs">' + order.map(talkThumbHtml).join('') + '</div>' + html + homeText(words.slice(at));
 }
 function talkFilesHere() { return typeof TALK !== 'undefined' && !!TALK.job && typeof detOpenFile === 'function' && typeof document !== 'undefined' && !!document.getElementById('det-host'); }
 function talkRawUrl(path) { return '/sessions/' + encodeURIComponent((typeof TALK !== 'undefined' && TALK.job) || '') + '/file?raw=1&path=' + encodeURIComponent(path); }
@@ -337,7 +339,7 @@ function talkBoxHtml(a, talk) {
   return said + (talk.busy === 'Starting…' ? '<p class="home-quiet" role="status">Starting ' + homeText(a.name) + '…</p>' : '') +
     '<form class="talk-form"><div id="slash-list" class="slash-list" role="listbox" aria-label="Commands" hidden></div>' + '<div id="paste-host">' + (typeof pasteStripHtml === 'function' ? pasteStripHtml(a.id) : '') + '</div>' +
     '<div class="talk-field"><textarea id="talk-text" class="talk-input" rows="1" enterkeyhint="send" aria-label="Message ' + homeText(a.name) + '" aria-controls="slash-list" aria-expanded="false" aria-autocomplete="list"' +
-    (send ? '' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(talk.drafts[a.id] || '') + '</textarea></div>' +
+    (send ? '' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(talk.drafts[a.id] || '') + '</textarea><div class="talk-mirror" aria-hidden="true"></div></div>' +
     // on a phone the keyboard's Enter is a new line, so this round button sends; it shows only while there is something to send
     '<button type="submit" class="talk-send" aria-label="Send"' + (talk.busy || !talkHasContent(a, talk) ? ' hidden' : '') + '><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></form>';
 }
@@ -667,7 +669,7 @@ function talkPaintBox(focus) {
   var t = talkEl('talk-text');
   // on a touch screen the keyboard would cover half the page unasked
   if (focus && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) focus = false;
-  talkGrow(t);
+  talkGrow(t); if (typeof pasteMirror === 'function') pasteMirror(t);
   if (t && typeof slashPaint === 'function') setTimeout(slashPaint, 0);
   if (t && (focus || had != null)) { t.focus({ preventScroll: true }); if (had != null) t.setSelectionRange(had, had); }
 }

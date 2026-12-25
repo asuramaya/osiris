@@ -154,7 +154,7 @@ function ovCardPaint(qs, scope, sessions, now) {
   ovSet('ov-qmeta', ovMetaHtml(n, sessions, now));
   ovSet('ov-qtitle', ovEsc(words.title));
   ovSet('ov-qbody', ovEsc(words.body) + (words.more ? ' <button type="button" class="ov-word" data-ov="read">Read all</button>' : ''));
-  var said = n.away ? { ok: false, text: 'This was answered or put off somewhere else. What you wrote is kept; Leave it to go on.' } : OV.said[key];
+  var said = OV.said[key] || (n.away ? { ok: false, text: 'This was answered or put off somewhere else. What you wrote is kept; Leave it to go on.' } : null);
   ovSet('ov-qsaid', said ? '<span class="' + (said.ok ? 'ok' : 'bad') + '">' + ovEsc(said.text) + '</span>' : (OV.busy ? 'Sending…' : ''));
   ovSet('ov-qfoot', ovFootHtml(n, at, qs.length));
   ovSet('ov-qlater', ovLaterHtml());
@@ -241,14 +241,20 @@ function ovFlash(text, undo) { OV.flash = { text: text, undo: undo || null }; cl
 function ovWords2(n, text) { return n.source === 'session' && /^[\/!#]/.test(text) ? 'Answer: ' + text : text; }
 async function ovAnswer() {
   var c = ovCurrent(), n = c.n;
-  if (!n) { var gone = OV.cur && OV.seen[OV.cur]; if (gone) { OV.said[OV.cur] = { ok: false, text: 'This is not open any more, so nothing was sent. What you wrote is kept.' }; overviewPaint(); } return; }
+  if (!n) {
+    var gone = OV.cur && OV.seen[OV.cur];
+    // a mailed request that left the list is still sent: the server alone knows whether it was answered, and says what the answer was
+    if (gone && gone.source === 'request') n = gone;
+    else { if (gone) { OV.said[OV.cur] = { ok: false, text: 'This is not open any more, so nothing was sent. What you wrote is kept.' }; overviewPaint(); } return; }
+  }
   if (OV.busy) return;
   var key = ovKey(n), ta = document.getElementById('ov-answer'), text = ta ? ta.value.trim() : '';
   if (!text) { OV.said[key] = { ok: false, text: 'Write an answer first.' }; overviewPaint(); return; }
   OV.busy = true; delete OV.said[key]; overviewPaint();
   // read the list once more first: what was answered or put off in another window is not answered twice
-  OV.at = 0; await ovLoad(true);
-  if (!ovQuestions(OV.needs, { kind: 'global' }, OV.gone).some(function(x) { return ovKey(x) === key; })) {
+  // (a mailed request is not checked here: the server refuses a second answer and gives the first back)
+  if (n.source !== 'request') { OV.at = 0; await ovLoad(true); }
+  if (n.source !== 'request' && !ovQuestions(OV.needs, { kind: 'global' }, OV.gone).some(function(x) { return ovKey(x) === key; })) {
     OV.busy = false; overviewPaint(); return;   // it is not a question any more: the card stays with the words (overviewPaint says so)
   }
   var out, words = ovWords2(n, text);
