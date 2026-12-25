@@ -60,8 +60,10 @@ git clone https://github.com/asuramaya/osiris.git
 cd osiris
 uv sync
 
-# Point at your database and apply migrations
-export DATABASE_URL="postgresql://osiris:osiris@127.0.0.1:5432/osiris"
+# Start PostgreSQL and Redis (stock images, ports 15432 and 16379), point at them
+docker compose -f deploy/compose.install.yml up -d
+export DATABASE_URL="postgresql://osiris:osiris@127.0.0.1:15432/osiris"
+export REDIS_URL="redis://127.0.0.1:16379/0"
 uv run alembic upgrade head
 uv run python -m src.init   # seed catalog types and design canon
 

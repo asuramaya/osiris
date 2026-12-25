@@ -37,24 +37,14 @@ uv sync
 ### Option A: Docker (Fastest)
 
 ```bash
-# Start PostgreSQL 16 and Redis 7
-docker run -d --name osiris-pg \
-  -e POSTGRES_USER=osiris \
-  -e POSTGRES_PASSWORD=osiris \
-  -e POSTGRES_DB=osiris \
-  -p 127.0.0.1:5432:5432 \
-  postgres:16
-# Optional, for a long-lived box only: deploy/pg builds postgres:16 plus pg_repack
-# (`docker build -t osiris-pg:16-repack deploy/pg`, it downloads packages). Osiris runs
-# without it on the stock image above.
+# Start PostgreSQL 16 and Redis 7 (stock images, own volumes, ports 15432 and 16379)
+docker compose -f deploy/compose.install.yml up -d
 
-docker run -d --name osiris-redis \
-  -p 127.0.0.1:6379:6379 \
-  redis:7
-
-export DATABASE_URL="postgresql://osiris:osiris@127.0.0.1:5432/osiris"
-export REDIS_URL="redis://127.0.0.1:6379/0"
+export DATABASE_URL="postgresql://osiris:osiris@127.0.0.1:15432/osiris"
+export REDIS_URL="redis://127.0.0.1:16379/0"
 ```
+
+`docker-compose.yml` in the repo root is the operator's own box and not for new installs.
 
 ### Option B: Existing PostgreSQL & Redis
 Export your connection strings:
@@ -271,7 +261,7 @@ systemctl --user daemon-reload
 claude mcp remove osiris --scope user
 
 # 3. Stop the containers, but do not remove them: the decisions live in the database volume
-docker stop osiris-pg osiris-redis
+docker compose -f deploy/compose.install.yml stop
 
 # 4. Delete the clone
 rm -rf ./osiris
@@ -279,5 +269,5 @@ rm -rf ./osiris
 
 Starting the same containers again brings every decision back. **Keep
 `~/.config/osiris/soul.key`**: stored session transcripts are encrypted with it, and
-without it they cannot be read. Only when you want everything gone: `docker rm -v
-osiris-pg osiris-redis` deletes the data, then delete `~/.config/osiris/`.
+without it they cannot be read. Only when you want everything gone: `docker compose -f
+deploy/compose.install.yml down -v` deletes the data, then delete `~/.config/osiris/`.

@@ -202,7 +202,22 @@ async def _mcp_url() -> str:
     from src.config.settings import get_settings
 
     s = get_settings()
-    return f"http://{s.osiris_mcp_host}:{s.osiris_mcp_port}/mcp"
+    url = f"http://{s.osiris_mcp_host}:{s.osiris_mcp_port}/mcp"
+    # Two doors, one memory: refuse (one line) when this command's own database and the
+    # server it is about to call are different Osiris installs.
+    from src.instance_id import guard, instance_id
+
+    async def _mine() -> str:
+        import asyncpg
+
+        conn = await asyncpg.connect(s.database_url, timeout=3)
+        try:
+            return await instance_id(conn)
+        finally:
+            await conn.close()
+
+    await guard(url, _mine)
+    return url
 
 
 # --- attach ----------------------------------------------------------------------------------

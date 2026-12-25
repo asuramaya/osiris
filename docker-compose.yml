@@ -1,3 +1,6 @@
+# NOT FOR NEW INSTALLS. This file describes the operator's own running box: its volume
+# names, image and ports are pinned to that machine. Starting it elsewhere can clash with,
+# or attach to, the wrong data. A new install uses deploy/compose.install.yml.
 # Self-hosted runtime — single machine, single operator. All services bind to
 # 127.0.0.1 only (no public ingress; this box IS prod). The AGE graph extension
 # is added when the projection is populated (post-Phase-1); vanilla postgres:16 for now.

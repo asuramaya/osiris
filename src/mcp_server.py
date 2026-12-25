@@ -12504,6 +12504,22 @@ async def succession_route(request: Any) -> Any:
         return JSONResponse({"error": str(e)[:200]}, status_code=500)
 
 
+@mcp.custom_route("/instance", methods=["GET"])
+async def instance_route(request: Any) -> Any:
+    """Which Osiris is this: the id of the database this server runs on, read from the
+    database itself and never its address. The `osiris` command line compares it with its own
+    and refuses when they differ (a trial on other ports must not read someone else's memory).
+    Names nothing but two opaque numbers/words; localhost-only like its neighbours."""
+    from starlette.responses import JSONResponse
+
+    from src.instance_id import instance_id
+
+    try:
+        return JSONResponse({"instance": await instance_id(await _pool_get())})
+    except Exception as e:  # noqa: BLE001, a missing answer means no comparison, never a block
+        return JSONResponse({"error": str(e)[:200]}, status_code=500)
+
+
 @mcp.custom_route("/heartbeat", methods=["POST"])
 async def heartbeat_route(request: Any) -> Any:
     """Server-side half of the statusline heartbeat: every rendering session used to fork a
