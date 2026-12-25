@@ -47,7 +47,9 @@ def test_your_words_and_tool_output_are_plain_text() -> None:
     assert "&lt;i&gt;x&lt;/i&gt; **y**" in you
     step = _item("2", "tool", name="Ran", summary="<u>", detail="<a>", ok=False)
     assert "<u>" not in (html := _js(f"t.talkBodyHtml({{items:[{json.dumps(step)}]}},0)"))
-    assert "failed" in html and "&lt;a&gt;" in html
+    assert "failed" in html and "<a>" not in html       # closed: its text is drawn when it is opened
+    body = _js(f"require({json.dumps(str(_STATIC / 'steps.js'))}).stepsBodyHtml({json.dumps(step)})")
+    assert "&lt;a&gt;" in body and "<a>" not in body
 
 
 def test_steps_in_a_row_are_one_line_and_words_stand_alone() -> None:

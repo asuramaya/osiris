@@ -2751,14 +2751,43 @@ p.chin-sub { padding-left: 0; }
 
 /* ---- the calmer chat ---- */
 .talk-stretch { margin: 0 0 12px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.talk-stretch > summary { cursor: pointer; padding: 3px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
-.talk-stretch > summary:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
-.talk-stretch.live > summary { color: var(--text); border-color: var(--border-focus); }
+.talk-stretch > summary, .st > summary, .st-early > summary { cursor: pointer; padding: 3px 0; }
+.talk-stretch > summary:hover, .st > summary:hover, .st-early > summary:hover { color: var(--text); }
+.talk-stretch > summary:focus-visible, .st > summary:focus-visible, .st-early > summary:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+details.talk-stretch > .st, details.st-early > .st { margin-left: 14px; }
+.talk-stretch.live { border-left: 2px solid var(--border-focus); padding-left: 10px; }
+.st > summary, .st-head { display: flex; gap: 8px; align-items: baseline; list-style: none; padding: 3px 0; }
+.st > summary::-webkit-details-marker { display: none; }
+.st > summary::before { content: ""; flex: none; align-self: center; border: 4px solid transparent; border-left-color: var(--muted); border-right-width: 0; transition: transform .12s; }
+.st[open] > summary::before { transform: rotate(90deg); }
+.st .talk-step-name { flex: none; white-space: nowrap; }
+.st-what { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-side { margin-left: auto; flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.st-plus { color: var(--green); } .st-minus { color: var(--danger-text); }
+.st-body { margin: 2px 0 10px; }
+.st-term, .df { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); overflow: hidden; margin: 0 0 8px; }
+.st-term { font: 12.5px/1.5 var(--font-mono); color: var(--text); }
+.st-cmd { background: var(--panel2); padding: 8px 12px; } .st-cmd .st-l:first-child::before { content: "$ "; color: var(--muted); }
+.st-out { padding: 8px 12px; }
+.st-l { white-space: pre-wrap; overflow-wrap: anywhere; }
+.st-quiet { margin: 0; padding: 6px 12px; color: var(--muted); font: 12.5px/1.5 var(--font-sans, inherit); }
+.st-all { display: block; margin: 4px 0; padding: 2px 0; border: 0; background: none; color: var(--blue); font: 12.5px var(--font-sans, inherit); cursor: pointer; }
+.st-all:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.df-h { display: flex; gap: 10px; padding: 6px 12px; background: var(--panel2); font-size: 12.5px; } .df-h .talk-path { min-width: 0; overflow-wrap: anywhere; } .df-c { margin-left: auto; flex: none; }
+.df-b { font: 12.5px/1.5 var(--font-mono); color: var(--text); overflow-x: auto; padding: 4px 0; } .df-b .st-all { margin-left: 12px; }
+.df-l { display: flex; min-width: max-content; } .df-n { flex: none; width: 48px; padding-right: 10px; text-align: right; color: var(--faint); user-select: none; } .df-t { white-space: pre; padding-right: 12px; }
+.df-l.add { background: rgb(var(--green-rgb) / .13); } .df-l.del { background: color-mix(in srgb, var(--danger-text) 13%, transparent); }
+.df-gap { padding-left: 24px; color: var(--faint); }
+.st-tick { font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) {
+  .df-n { width: 34px; padding-right: 6px; }
+  .crew .talk-stretch > summary, .crew .st > summary, .crew .st-early > summary { display: flex; justify-content: flex-start; align-items: center; min-width: 0; }
+}
 .talk-clock { color: var(--faint); margin-right: 4px; }
 .talk-live-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--green); animation: talkPulse 1.4s ease-in-out infinite; }
 @keyframes talkPulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .talk-live-dot { animation: none; } }
-.talk-working { margin: 6px 0 10px; padding-left: 10px; border-left: 2px solid var(--border2); color: var(--text); font-size: 13.5px; }
+.talk-working { margin: 6px 0 12px; color: var(--text); }
 .talk-auto { margin: 4px 0; }
 .talk-new { display: flex; align-items: center; gap: 8px; margin: 14px 0; color: var(--blue); font-size: 12px; }
 .talk-new::before, .talk-new::after { content: ""; flex: 1; height: 1px; background: var(--blue); opacity: .5; }

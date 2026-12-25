@@ -2423,7 +2423,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                         ran = run_outcome(commands.pop(call, ""), body["ok"], body["text"])
                         body = {"id": call, "tool": {"ok": body["ok"], "detail": conversation._cut(
                             f"{waiting.pop(call)}\n\n{body['text']}" if call in waiting
-                            else body["text"]), **({"test": ran} if ran else {})}}
+                            else body["text"]), "ended": body.get("ended"),
+                            "view": body.get("view", {}), **({"test": ran} if ran else {})}}
                     yield (f"id: {resume}\nevent: {kind}\n"
                            f"data: {_json.dumps(body, ensure_ascii=False)}\n\n")
                 quiet = 0 if events else quiet + 1

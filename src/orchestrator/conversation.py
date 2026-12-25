@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from src.orchestrator.kinds import classify, files_of, run_outcome
+from src.orchestrator.step_view import call_view, result_view
 
 PROJECTS = Path.home() / ".claude" / "projects"
 CHUNK = 256 * 1024
@@ -406,6 +407,7 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
     items: list[dict[str, Any]] = []
     results: dict[str, dict[str, Any]] = {}
     synthetic = msg.get("model") == "<synthetic>"
+    alone = sum(b.get("type") == "tool_result" for b in _blocks(msg.get("content"))) == 1
     for i, block in enumerate(_blocks(msg.get("content"))):
         btype = block.get("type")
         if kind == "assistant":
@@ -422,6 +424,7 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
                               "who": "tool", "text": "",
                               "tool": {"name": name, "raw": raw_name, "summary": summary,
                                        "detail": detail, "ok": None,
+                                       "view": call_view(raw_name, block.get("input")),
                                        "files": files_of(raw_name, block.get("input")),
                                        "command": str((block.get("input") or {}).get("command")
                                                       or "") if raw_name == "Bash" else ""}})
@@ -434,9 +437,12 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
                                   "text": "", "tool": None, "images": found})
             elif btype == "tool_result":
                 shown = _image_refs(_blocks(block.get("content")), f"{offset}.{i}", True)
+                said_back = _result_text(block.get("content"))
                 results[str(block.get("tool_use_id") or "")] = {
-                    "ok": not block.get("is_error"),
-                    "text": _result_text(block.get("content")),
+                    "ok": not block.get("is_error"), "text": said_back, "ended": at,
+                    # the harness's own record stands once on the line: with several results on
+                    # it nobody can say whose it is
+                    "view": result_view(obj.get("toolUseResult") if alone else None, said_back),
                     **({"images": shown} if shown else {})}
             elif btype == "text" and str(block.get("text") or "").strip():
                 text = str(block["text"])
@@ -465,6 +471,8 @@ def _fold(item: dict[str, Any], result: dict[str, Any]) -> None:
     tool = item["tool"]
     tool["ok"] = result["ok"]
     text = result["text"]
+    tool["view"] = {**tool.get("view", {}), **result.get("view", {})}
+    tool["ended"] = result.get("ended")
     tool["detail"] = _cut(f"{tool['detail']}\n\n{text}" if text else tool["detail"])
     if result.get("images"):
         tool["images"] = result["images"]

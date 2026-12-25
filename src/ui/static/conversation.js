@@ -3,6 +3,7 @@
  * (src/orchestrator/conversation.py); words go out through POST /home/send, as on Home. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homeCan, homePost, pctLevel, pctHtml } = require('./home.js');
+  var { talkFacts, talkStretches, talkStretchHtml, talkStepHtml, talkPartHtml, talkNoteHtml, talkWorkingLine } = require('./steps.js');
   var { crewPermHtml, crewActsHtml, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml } = require('./crew.js');
 }
 const TALK_KEY = 'osiris.conversation';
@@ -155,56 +156,8 @@ function talkGroups(items) {
 // ── The calmer chat ─────────────────────────────────────────────────────────
 // The server says what each item is (kind). Everything between two real messages is one quiet line;
 // what the operator wrote, the answer, a question to the operator and a failure are never folded.
-const TALK_SAYS = { operator: 1, peer: 1, answer: 1, question: 1, failure: 1 };
 function talkClock(iso) {
   var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-function talkSpan(a, b) {
-  var s = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 1000));
-  return isNaN(s) ? '' : s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : Math.floor(s / 3600) + ' h ' + Math.round((s % 3600) / 60) + ' min';
-}
-// Only what the transcript proves: steps counted, files only from writes, tests only from their own summary.
-function talkFacts(items) {
-  var f = { steps: 0, failed: 0, files: {}, ran: 0, passed: 0, testFailed: 0, auto: 0, from: null, to: null };
-  items.forEach(function(i) {
-    if (i.at) { if (!f.from) f.from = i.at; f.to = i.at; }
-    if (i.kind === 'automatic') f.auto++;
-    if (i.kind !== 'step') return;
-    f.steps++;
-    var t = i.tool || {};
-    if (t.ok === false) f.failed++;
-    (t.files || []).forEach(function(x) { f.files[x] = 1; });
-    if (t.test) { f.ran++; f.passed += t.test.passed; f.testFailed += t.test.failed; }
-  });
-  f.nfiles = Object.keys(f.files).length;
-  return f;
-}
-function talkStretchLine(f, live, last) {
-  var bits = [];
-  if (live) bits.push('<span class="talk-live-dot" aria-hidden="true"></span>Now: ' + (function() { var t = (last && last.tool) || {}; // a command is its own words; the others say what they touch
-      return t.name === 'Command' && t.summary ? homeText(t.summary) : homeText(t.name || 'working') + (t.summary ? ' ' + homeText(t.summary) : ''); })());
-  else if (f.from && f.to && f.from !== f.to) bits.push('Worked ' + talkSpan(f.from, f.to));
-  else bits.push('Worked');
-  if (f.steps) bits.push(f.steps + (f.steps === 1 ? ' step' : ' steps'));
-  if (f.nfiles) bits.push(f.nfiles + (f.nfiles === 1 ? ' file changed' : ' files changed'));
-  if (f.ran) bits.push(f.testFailed ? 'tests failed (' + f.testFailed + ')' : 'tests passed (' + f.passed + ')');
-  if (f.failed) bits.push('<span class="talk-step-state failed">' + f.failed + ' failed</span>');
-  if (f.auto) bits.push(f.auto + (f.auto === 1 ? ' automatic message' : ' automatic messages'));
-  return bits.join(' · ');
-}
-// running: the agent is on this turn now, so its notes while it works are shown; once the answer is
-// there they fold into the line with the rest.
-function talkStretches(items, running) {
-  var out = [], cur = null;
-  items.forEach(function(it) {
-    if (it.kind === 'condensed') { cur = null; out.push({ kind: 'condensed', id: it.id, items: [it] }); return; }
-    if (TALK_SAYS[it.kind]) { cur = null; out.push({ kind: 'say', id: it.id, items: [it] }); return; }
-    if (!cur) { cur = { kind: 'stretch', id: it.id, items: [] }; out.push(cur); }
-    cur.items.push(it);
-  });
-  var last = out[out.length - 1];
-  if (running && last && last.kind === 'stretch') last.live = true;
-  return out;
 }
 // The agent's memory was condensed: a quiet line, with what it held before and after in plain numbers
 function talkCondensedHtml(it, name) {
@@ -212,18 +165,6 @@ function talkCondensedHtml(it, name) {
   var size = typeof c.before === 'number' && typeof c.after === 'number' ? ' It held about ' + k(c.before) + ' tokens before and about ' + k(c.after) + ' after.' : '';
   var words = talkClock(it.at) + ' ' + name + ' condensed its memory' + (c.by === 'you' ? ' (asked to).' : ' (it ran full).') + size;
   return '<div class="talk-condensed" role="separator" data-item="' + homeText(it.id) + '" aria-label="' + homeText(name + ' condensed its memory') + '"><span>' + homeText(words) + '</span></div>';
-}
-function talkPartHtml(it) {
-  if (it.kind === 'step') return talkStepHtml(it);
-  if (it.kind === 'automatic') return '<pre class="talk-auto" data-item="' + homeText(it.id) + '">' + homeText(it.text) + '</pre>';
-  return '<div class="talk-working" data-item="' + homeText(it.id) + '">' + talkMarkdown(it.text) + '</div>';
-}
-function talkStretchHtml(g, now) {
-  var f = talkFacts(g.items), last = g.items.slice().reverse().find(function(i) { return i.kind === 'step'; });
-  var line = '<span class="talk-clock">' + homeText(talkClock(g.items[0].at)) + '</span> ' + talkStretchLine(f, g.live, last);
-  // notes written while it works are shown only while this turn is running
-  var notes = g.live ? g.items.filter(function(i) { return i.kind === 'note'; }).map(function(i) { return '<div class="talk-working" data-item="' + homeText(i.id) + '">' + talkMarkdown(i.text) + '</div>'; }).join('') : '';
-  return '<details class="talk-stretch' + (g.live ? ' live' : '') + '" data-key="t' + homeText(g.id) + '"><summary>' + line + '</summary>' + g.items.map(talkPartHtml).join('') + '</details>' + notes;
 }
 function talkSayHtml(g, name, now, you) {
   var it = g.items[0], mine = it.kind === 'operator', peer = it.kind === 'peer';
@@ -251,12 +192,6 @@ function talkImagesHtml(images) {
     return '<button type="button" class="talk-img" data-talk-img="' + homeText(u) + '" aria-label="Enlarge this picture"><img src="' + homeText(u) + '" alt="A picture in this conversation" loading="lazy"></button>';
   }).join('') + '</div>';
 }
-function talkStepHtml(it) {
-  var t = it.tool || {}, state = t.ok === false ? 'failed' : t.ok == null ? 'running' : '';
-  var line = '<span class="talk-step-name">' + homeText(t.name) + '</span> ' + homeText(t.summary) +
-    (state ? ' <span class="talk-step-state ' + state + '">' + (state === 'failed' ? 'failed' : 'running…') + '</span>' : '');
-  return t.detail ? '<details data-key="s' + homeText(it.id) + '" data-item="' + homeText(it.id) + '"><summary>' + line + '</summary><pre>' + homeText(t.detail) + '</pre>' + talkImagesHtml(t.images) + '</details>' : '<div class="talk-step" data-item="' + homeText(it.id) + '">' + line + talkImagesHtml(t.images) + '</div>';
-}
 function talkGroupHtml(g, name, now, you) {
   var first = g.items[0], when = '<span class="talk-when">' + homeAgo(first.at, now) + '</span>';
   if (g.kind === 'tool') {
@@ -282,7 +217,7 @@ function talkMerge(items, fresh) {
   fresh.forEach(function(i) {
     if (i.id in at) {
       var was = out[at[i.id]];
-      var tool = i.tool && Object.assign({}, was.tool, i.tool), had = (was.tool || {}).detail;
+      var tool = i.tool && Object.assign({}, was.tool, i.tool, was.tool && was.tool.view ? { view: Object.assign({}, was.tool.view, i.tool.view) } : {}), had = (was.tool || {}).detail;
       // a step begun before the page opened gets its result alone: keep the command above it
       if (tool && had && tool.detail && tool.detail.indexOf(had) !== 0) tool.detail = had + '\n\n' + tool.detail;
       out[at[i.id]] = Object.assign({}, was, i, tool ? { tool: tool } : {});
@@ -362,7 +297,7 @@ function talkGroupMemo(talk, g, name, now, a) {
   var key = [TALK.job, TALK.sub && TALK.sub.id].join('/'), memo = TALK.memo && TALK.memo.key === key ? TALK.memo : (TALK.memo = { key: key, by: {} });
   var sig = [Math.floor(now / 60000), name, a && a.of, g.kind, g.live ? 1 : 0, Object.keys(talk.pics || {}).length].join('|'), had = memo.by[g.id];
   if (had && had.sig === sig && had.items.length === g.items.length && had.items.every(function(it, k) { return it === g.items[k]; })) return had.html;
-  var html = g.kind === 'stretch' ? talkStretchHtml(g, now) : g.kind === 'condensed' ? talkCondensedHtml(g.items[0], name) : talkSayHtml(g, name, now, a && a.of);
+  var html = g.kind === 'stretch' ? talkStretchHtml(g) : g.kind === 'note' ? talkNoteHtml(g.items[0]) : g.kind === 'condensed' ? talkCondensedHtml(g.items[0], name) : talkSayHtml(g, name, now, a && a.of);
   if ((memo.n = (memo.n || 0) + 1) > 6000) { memo.by = {}; memo.n = 1; }   // a bound, for a conversation that goes on for days
   memo.by[g.id] = { sig: sig, items: g.items.slice(), html: html };
   return html;
@@ -375,13 +310,6 @@ function talkBodyParts(talk, now) {
     .concat(talkBodyGroupParts(talk, name, now, a),
       [(talk.job && !talk.sub ? crewPermHtml(CREW, talk.job) : '') + (talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">delivered, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
        (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '') + talkWorkingLine(talk, name)]);
-}
-// An agent at work with nothing live on the page yet (it has read your message, or finished a line and is on to the next)
-// says so, quietly and not aloud: no step or note stands open at the end.
-function talkWorkingLine(talk, name) {
-  var a = talk.about, last = talk.items[talk.items.length - 1];
-  if (!a || a.state !== 'working' || talk.sub || !last || last.kind === 'step' || last.kind === 'note' || last.kind === 'question') return '';
-  return '<p class="home-quiet talk-writing" role="presentation"><span class="talk-live-dot" aria-hidden="true"></span>' + homeText(name) + ' is working on it.</p>';
 }
 // Patch the body: a group whose html is unchanged is left alone (and keeps its folds, scroll and selection);
 // only groups that changed are replaced.
@@ -985,4 +913,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('drop', function(e) { mark(false); if (drops(e)) { e.preventDefault(); if (!TALK.busy) pasteTake(e); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { TALK, TALK_LOOKS, talkArrived, talkPasted, talkPicsKnown, talkMineHtml, openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyParts, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { TALK, talkWorkingLine, talkStepHtml, TALK_LOOKS, talkArrived, talkPasted, talkPicsKnown, talkMineHtml, openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyParts, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };

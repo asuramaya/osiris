@@ -65,7 +65,8 @@ def test_a_place_in_a_conversation_has_an_address_and_every_kind_of_line_can_be_
     talk = (_STATIC / "conversation.js").read_text()
     for part in ("at: q.get('at')", "q.set('at', here.at)", "async function talkGoTo(", "TALK.want = a.at", "querySelectorAll('[data-item]')", "up.open = true"):
         assert part in talk, part
-    assert talk.count('data-item="') >= 5     # says, steps, notes, automatic messages
+    steps = (_STATIC / "steps.js").read_text()
+    assert (talk + steps).count('data-item="') >= 5     # says, steps, notes, automatic messages
 
 
 def test_the_phone_header_is_one_row_and_a_new_answer_is_one_polite_line_for_a_screen_reader() -> None:

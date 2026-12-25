@@ -1338,3 +1338,38 @@ def test_a_long_conversation_works_out_and_draws_only_what_changed(chromium_avai
     assert got["between"], got                                       # two changes: what stands between them is not written again
     assert got["same"] and got["newest"] and got["oldest"] and got["nodes"] == 501, got   # nothing hidden, the old nodes are the same nodes
     assert not got["errors"], got["errors"]
+
+
+def test_steps_open_where_they_stand_and_fold_in_place_when_words_follow(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, [])
+            await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
+            await page.reload(); await page.wait_for_timeout(2000)
+            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1200)
+            out = await page.evaluate("""async () => {
+              const at = new Date(Date.now() - 65000).toISOString(), wait = (ms) => new Promise(r => setTimeout(r, ms));
+              const box = document.getElementById('talk-body'), say = (id, kind, text) => ({ id, kind, who: kind === 'operator' ? 'you' : 'agent', text, at });
+              const cmd = (id, ok) => ({ id, kind: 'step', who: 'tool', text: '', at, tool: { name: 'Command', summary: 'a rather long description of what command ' + id + ' is there for', ok, ended: ok == null ? null : new Date().toISOString(), detail: '',
+                view: Object.assign({ kind: 'command', command: 'make ' + id }, ok == null ? {} : { output: Array.from({ length: 40 }, (_, n) => id + ' line ' + n).join('\\n'), diffs: [{ path: '/w/a.py', added: 1, removed: 0, hunks: [{ old: 4, new: 4, lines: [' x', '+y'] }] }] }) } });
+              TALK.about = Object.assign({}, TALK.about, { state: 'working' }); TALK.older = null; TALK.follow = true;
+              TALK.items = [say('1', 'operator', 'please'), say('2', 'note', 'First I look.'), cmd('a', true), cmd('b', null)]; talkPaint(); await wait(1200);
+              const live = { order: [...box.querySelectorAll('[data-item]')].map(e => e.dataset.item), open: box.querySelectorAll('.st.now').length, tick: box.querySelector('.st.now .st-tick').textContent, last: box.lastElementChild.textContent, wide: box.scrollWidth > box.clientWidth };
+              TALK.items = talkMerge(TALK.items, [cmd('b', true), say('3', 'note', 'Then I write.')]); talkPaint(); await wait(200);
+              const after = { order: [...box.querySelectorAll('[data-item]')].map(e => e.dataset.item), open: box.querySelectorAll('.st.now').length };
+              const block = box.querySelector('details.talk-stretch'); block.open = true; const row = block.querySelector('details.st'); const empty = !row.querySelector('.st-body').firstChild; row.open = true; await wait(200);
+              const more = row.querySelector('.st-out [data-st-all]'), rest = row.querySelector('.st-out .st-rest'), hid = rest.hidden; more.click();
+              const body = row.textContent; TALK.items = talkMerge(TALK.items, [say('4', 'answer', 'Done.')]); talkPaint(); await wait(100);
+              return { live, after, empty, hid, shown: !rest.hidden, body, kept: row.isConnected && row.open, line: row.querySelector('.talk-path').dataset.line }; }""")
+            out["errors"] = errors
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["live"]["order"] == ["1", "2", "a", "b"] and got["live"]["open"] == 1, got["live"]
+    assert got["live"]["tick"].startswith("1 min") and "Ada is working" in got["live"]["last"] and not got["live"]["wide"], got["live"]
+    assert got["after"]["order"] == ["1", "2", "a", "b", "3"] and got["after"]["open"] == 0, got["after"]
+    assert got["empty"] and got["hid"] and got["shown"] and "a line 0" in got["body"] and "a line 39" in got["body"]
+    assert got["kept"] and got["line"] == "5"                     # new words leave an opened step alone
+    assert not got["errors"], got["errors"]

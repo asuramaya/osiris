@@ -25,7 +25,8 @@ def _js(script: str) -> Any:
     code = (f"const t=require({json.dumps(str(_STATIC / 'conversation.js'))});"
             f"globalThis.marked=require({json.dumps(str(_STATIC / 'vendor' / 'marked.min.js'))});"
             f"(async()=>{{{script}}})().then(r=>process.stdout.write(JSON.stringify(r)))")
-    done = subprocess.run([_NODE, "-e", code], capture_output=True, text=True, timeout=30, check=True)
+    done = subprocess.run([_NODE, "-e", code], capture_output=True, text=True, timeout=30, check=True,
+                          cwd=_STATIC)
     return json.loads(done.stdout)
 
 
@@ -38,27 +39,58 @@ const items=[it('1','operator','00'),it('2','note','01'),step('3','02',{files:['
 
 
 @needs_node
-def test_everything_between_two_real_messages_is_one_line_with_only_proven_numbers() -> None:
-    got = _js(_ITEMS + "const g=t.talkStretches(items.slice(0,7),false); return {kinds:g.map(x=>x.kind), line:t.talkStretchHtml(g[1],Date.now())};")
-    assert got["kinds"] == ["say", "stretch", "say"]   # operator, one stretch, the answer
-    line = got["line"]
-    assert "Worked 5 min" in line and "3 steps" in line and "1 file changed" in line
+def test_words_and_steps_stand_in_the_order_they_happened_and_steps_between_two_texts_are_one_block() -> None:
+    got = _js(_ITEMS + "const g=t.talkStretches(items.slice(0,7),false); return {kinds:g.map(x=>x.kind), ids:g.flatMap(x=>x.items.map(i=>i.id)), line:t.talkStretchHtml(g[2])};")
+    assert got["kinds"] == ["say", "note", "stretch", "say"] and got["ids"] == ["1", "2", "3", "4", "5", "6", "7"]
+    line = got["line"].split("</summary>")[0]
+    assert "3 commands" in line and "1 file changed" in line and "4 min" in line
     assert "tests passed (61)" in line and "1 failed" in line and "1 automatic message" in line
-    assert "note text" not in line.split("</summary>")[0]
 
 
 @needs_node
 def test_nothing_is_guessed_no_tests_means_no_test_words_and_no_writes_means_no_files() -> None:
-    line = _js(_ITEMS + "const g=t.talkStretches([step('a','00'),step('b','01')],false); return t.talkStretchHtml(g[0],Date.now());")
-    assert "2 steps" in line and "file" not in line.split("</summary>")[0] and "test" not in line.split("</summary>")[0]
+    line = _js(_ITEMS + "const g=t.talkStretches([step('a','00'),step('b','01')],false); return t.talkStretchHtml(g[0]);").split("</summary>")[0]
+    assert "2 commands" in line and "file" not in line and "test" not in line
+
+
+_RUN = _ITEMS + """
+const cmd=(id,at,ok,extra)=>step(id,at,Object.assign({ok:ok,ended:ok==null?null:'2026-12-24T10:'+at+':09Z',view:{kind:'command',command:'make '+id,output:ok==null?undefined:'out of '+id}},extra||{}));
+const run=[it('1','operator','00'),it('2','note','01')].concat(Array.from({length:9},(_,n)=>cmd('c'+n,'0'+n,true)),[cmd('last','09',null)]);
+"""
 
 
 @needs_node
-def test_working_words_show_only_while_the_turn_runs_and_the_line_says_what_it_does_now() -> None:
-    got = _js(_ITEMS + "const g=t.talkStretches(items.slice(7),true); return t.talkStretchHtml(g[1],Date.now());")
-    assert "Now: run it" in got and "note text" in got   # the note is shown while it works
-    done = _js(_ITEMS + "const g=t.talkStretches(items.slice(7).concat([it('11','answer','11')]),false); return g.map(x=>x.kind)+'|'+t.talkStretchHtml(g[1],Date.now());")
-    assert done.startswith("say,stretch,say|") and "talk-working" in done.split("</summary>")[1] and "Now:" not in done
+def test_while_a_block_runs_its_newest_step_is_open_and_older_ones_are_rows() -> None:
+    html = _js(_RUN + "const g=t.talkStretches(run,true); return t.talkStretchHtml(g[2]);")
+    assert 'class="talk-stretch live"' in html and "Before this: 4 commands" in html
+    assert html.count('class="st now"') == 1 and "make last" in html and "running…" in html
+    assert "out of c8" not in html                      # a closed step holds no body until it is opened
+    # words follow: the same steps, at the same place, on one line
+    done = _js(_RUN + "run[run.length-1]=cmd('last','09',true); const g=t.talkStretches(run.concat([it('n','note','10')]),true); return [g.map(x=>x.kind), t.talkStretchHtml(g[2])];")
+    assert done[0] == ["say", "note", "stretch", "note"]
+    assert done[1].startswith('<details class="talk-stretch"') and "10 commands" in done[1] and "st now" not in done[1]
+
+
+@needs_node
+def test_one_line_at_the_end_says_it_is_working_and_nothing_does_when_it_is_not() -> None:
+    got = _js(_RUN + "const at=(state,items)=>t.talkWorkingLine({items,about:{state},sub:null},'Ada');"
+              "return [at('working',run),at('idle',run),at('working',[it('1','operator','00'),it('q','question','01')])];")
+    assert "Ada is working" in got[0] and 'data-since="2026-12-24T10:00:00Z"' in got[0] and got[1] == "" and got[2] == ""
+
+
+@needs_node
+def test_a_result_is_laid_over_the_call_it_belongs_to() -> None:
+    got = _js(_RUN + "const m=t.talkMerge([cmd('x','01',null)],[{id:'x',tool:{ok:true,view:{output:'done'}}}])[0].tool; return m;")
+    assert got["view"] == {"kind": "command", "command": "make x", "output": "done"} and got["ok"] is True
+
+
+@needs_node
+def test_a_change_is_drawn_with_its_line_numbers_and_what_is_not_shown_is_said() -> None:
+    html = _js("const s=require('./steps.js'); return s.stepsDiffHtml({path:'/home/x/code/app/<b>.py',added:1,removed:1,more:7,hunks:[{old:10,new:10,lines:[' same','-a < b','+a > b']}]});")
+    assert 'data-line="11"' in html and "<b>" not in html and "a &lt; b" in html and "7 more lines" in html
+    assert html.count('class="df-l add"') == 1 and html.count('class="df-l del"') == 1
+    hidden = _js("const s=require('./steps.js'); return s.stepsDiffHtml({path:'/x/.env',added:2,removed:0,hunks:[],why:'Its name says it holds a key.'});")
+    assert "not shown here" in hidden
 
 
 @needs_node
