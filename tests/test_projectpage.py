@@ -70,3 +70,20 @@ def test_the_same_words_sent_one_by_one_to_several_agents_stand_once_and_days_ar
     assert got["n"] == 3                                                          # that one, the other thing, the same words a day later
     assert got["days"] == 2 and got["labels"] == ["Yesterday", "Today"]            # a thin line with the date between days
     assert got["follow"] is True                                                  # a page opens at the newest
+
+
+@needs_node
+def test_half_written_words_and_whom_they_go_to_stay_with_their_project_and_nothing_goes_out_while_one_opens() -> None:
+    got = _run("""
+      let ta=null; const box={dataset:{},set innerHTML(h){const m=/data-project="([^"]*)"/.exec(h); ta={dataset:{project:m[1]},value:'',focus(){},setSelectionRange(){}}; box.html=h;}};
+      const line={}; global.document={activeElement:null,getElementById:i=>i==='talk-box'?box:i==='pp-say'?ta:i==='pp-line'?line:null};
+      const sent=[]; global.homePost=async(u,b)=>{sent.push(b);return {ok:false}}; global.TALK={project:'shed'};
+      const P=r.PP; P.project='shed'; P.ready=true; P.id=1; P.items=[M(1,'You',['Bo'],'x')]; r.ppBox(); ta.value='half a word for Bo';
+      TALK.project='barn'; r.ppDraftKeep(); P.to=null; P.items=[]; P.ready=false; P.project=''; r.ppBox();
+      const barn=[ta.dataset.project,ta.value,/Bo/.test(box.html)]; ta.value='for the barn'; await r.ppSend(); const early=sent.length, why=line.innerHTML;
+      TALK.project='shed'; P.project='shed'; P.ready=true; P.items=[M(1,'You',['Bo'],'x')]; r.ppBox(); const back=ta.value; await r.ppSend();
+      return {barn,early,why,back,sent,drafts:P.drafts};""")
+    assert got["barn"] == ["barn", "", False]                                   # neither the words nor the addressee came along
+    assert got["early"] == 0 and "still opening" in got["why"]
+    assert got["back"] == "half a word for Bo" and got["sent"][0]["project"] == "shed" and got["sent"][0]["people"] == ["Bo"]
+    assert got["drafts"]["barn"] == "for the barn"

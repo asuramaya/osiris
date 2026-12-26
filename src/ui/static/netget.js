@@ -10,10 +10,12 @@
 //   netFetch(url, init)  a drop-in for fetch(): the same Response; GETs are retried as above
 //   netJson(url, init)   netFetch + the JSON; keeps the last good answer per url and gives it back when
 //                        every try failed (throws only when there never was one, or on a real 4xx)
+//                        two that ask for one address within NET.join ms, with nothing written in between, share
+//                        one request
 //   netOld(url)          true when the data last given for url is older than a minute and fresh reads fail
 //   netWake(fn)          fn is called at once on window focus, on returning to the tab and on "online"
 
-var NET = { retry: [300, 1000, 3000], total: 10000, oldAfter: 60000, good: {}, stamp: {}, failing: {}, wakers: [], at: 0 };
+var NET = { retry: [300, 1000, 3000], total: 10000, oldAfter: 60000, good: {}, stamp: {}, failing: {}, wakers: [], at: 0, going: {}, wrote: 0, join: 400, most: 200 };
 
 // The phone's clock may be an hour off. The server's own clock comes with every answer (its Date header);
 // the difference, when it is more than two minutes, is kept and every "x minutes ago" is worked out
@@ -92,12 +94,27 @@ async function netFetch(url, init) {
   throw last || new TypeError('The console did not answer.');
 }
 
+// The answer of one request for all who ask at almost the same moment: {ok, status, text}. Each reads the words for itself,
+// so what one does to its copy is not seen by the other.
+function netShared(url) {
+  var on = NET.going[url];
+  if (on && on.wrote === NET.wrote && Date.now() - on.at < NET.join) return on.res;
+  on = NET.going[url] = { at: Date.now(), wrote: NET.wrote, res: netFetch(url).then(async function(res) {
+    return { ok: res.ok, status: res.status, text: typeof res.text === 'function' ? await res.text() : JSON.stringify(await res.json()) }; }) };
+  var over = function() { if (NET.going[url] === on) delete NET.going[url]; };
+  on.res.then(over, over); return on.res;
+}
+function netKeep(url, out) {
+  if (!Object.prototype.hasOwnProperty.call(NET.good, url)) { var all = Object.keys(NET.good); if (all.length >= NET.most) { delete NET.good[all[0]]; delete NET.stamp[all[0]]; delete NET.failing[all[0]]; } }
+  NET.good[url] = out;
+}
+
 async function netJson(url, init) {
   var failed = null, out = null;
   try {
-    var res = await netFetch(url, init);
-    try { out = await res.json(); } catch (e) { out = null; }
-    if (res.ok && out !== null) { NET.good[url] = out; NET.stamp[url] = Date.now(); NET.failing[url] = false; return out; }
+    var res = init ? await netFetch(url, init) : await netShared(url);
+    try { out = init ? await res.json() : JSON.parse(res.text); } catch (e) { out = null; }
+    if (res.ok && out !== null) { netKeep(url, out); NET.stamp[url] = Date.now(); NET.failing[url] = false; return out; }
     if (res.status < 500) { // a real answer (4xx): said as it is, never hidden behind an older one
       throw new Error((out && typeof out.detail === 'string' && out.detail) || (out && typeof out.error === 'string' && out.error) || 'The console answered with error ' + res.status + '.');
     }

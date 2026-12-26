@@ -233,6 +233,22 @@ async def canonical_agent(pool: asyncpg.Pool, agent_id: str) -> str:
     return current
 
 
+async def canonical_agents(
+    pool: asyncpg.Pool | asyncpg.Connection, agent_ids: list[str],
+) -> dict[str, str]:
+    """`canonical_agent` for many labels in one query, by the same rules and the same bound."""
+    rows = await pool.fetch(
+        "WITH RECURSIVE chain AS ("
+        " SELECT a AS label, a AS now, 0 AS step FROM unnest($1::text[]) a "
+        " UNION ALL "
+        " SELECT c.label, w.canonical, c.step + 1 FROM chain c "
+        " JOIN objects o ON o.canonical = c.now AND o.status = 'merged' "
+        " JOIN objects w ON w.id = o.merged_into WHERE c.step < 10) "
+        "SELECT DISTINCT ON (label) label, now FROM chain ORDER BY label, step DESC",
+        list(dict.fromkeys(agent_ids)))
+    return {str(r["label"]): str(r["now"]) for r in rows}
+
+
 async def _reversible_moved_links(
     pool: asyncpg.Pool, *, dupe_id: uuid.UUID, into_id: uuid.UUID, link_type: str,
     from_dupe: bool,

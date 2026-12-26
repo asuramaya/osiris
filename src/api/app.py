@@ -3031,7 +3031,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
-        return await permissions.read()
+        # never an answer from before: only those who ask while it is being read share the reading
+        return await request.app.state.warm.cached(  # type: ignore[no-any-return]
+            "permissions", permissions.read, ttl=0.0)
 
     @app.post("/permissions/answer", response_model=None)
     async def permissions_answer_route(
@@ -3195,14 +3197,16 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
+        async def read() -> dict[str, Any]:
+            who = agent
+            if who and not who.startswith(("agent:", "seat:")):
+                who = await _name_to_address(p, who)
+            return await cr.list_conversations(p, _names(), level=level, project=project,
+                                               agent=who, q=q, before=before, limit=limit)
+
         try:
-            if agent and not agent.startswith(("agent:", "seat:")):
-                agent = await _name_to_address(p, agent)
             return await request.app.state.warm.cached(  # type: ignore[no-any-return]
-                ("conversations", level, project, agent, q, before, limit),
-                lambda: cr.list_conversations(p, _names(), level=level, project=project,
-                                              agent=agent, q=q, before=before, limit=limit),
-                ttl=5.0)
+                ("conversations", level, project, agent, q, before, limit), read, ttl=5.0)
         except ValueError as exc:
             return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
 
@@ -3322,11 +3326,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         if pile is not None and pile not in {k for k, _ in work.PILES}:
             return JSONResponse({"ok": False, "detail": "That is not one of the piles."},
                                 status_code=400)
-        # the list and the details both ask, every few seconds, for the same piles
-        return await request.app.state.warm.cached(  # type: ignore[no-any-return]
-            ("work", project, pile, limit, before, who),
-            lambda: work.read_work(p, project=project, pile=pile, limit=limit, before=before,
-                                   who=who), ttl=5.0)
+        # one reading of all open threads, kept ready while anybody looks, serves every project,
+        # pile and owner: moving from one to the next asks the database only for the headlines
+        items = await request.app.state.warm.get("work-items", lambda: work.read_items(p))
+        return await work.read_work(p, project=project, pile=pile, limit=limit, before=before,
+                                    who=who, items=items)
 
     @app.get("/console/list", response_model=None)
     async def console_list_read_route(

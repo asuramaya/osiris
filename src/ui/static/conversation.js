@@ -697,7 +697,7 @@ async function openAddress(a) {
 }
 function talkEl(id) { return document.getElementById(id); }
 function talkOpenNow() { return typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'conversations'; }
-function talkClose() { if (typeof convoClose === 'function') convoClose(true); if (typeof fileClose === 'function') fileClose(true); talkKeepPlace(); if (TALK.reads) TALK.reads.abort(); TALK.reads = new AbortController(); if (TALK.source) { TALK.source.close(); TALK.source = null; } TALK.turn++; }
+function talkClose() { if (typeof convoClose === 'function') convoClose(true); if (typeof fileClose === 'function') fileClose(true); talkKeepPlace(); heldChatKeep(TALK); heldLeave(); if (TALK.reads) TALK.reads.abort(); TALK.reads = new AbortController(); if (TALK.source) { TALK.source.close(); TALK.source = null; } TALK.turn++; }
 function talkSessions() { return (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.sessions) || []; }
 
 // Where the reader is: the first items in view and how far each stands from the top. Several, because the
@@ -872,6 +872,7 @@ function talkHelper(mark) { return TALK.sub && TALK.sub.kind === 'helper' ? mark
 // every read of a conversation goes through the one helper that survives a dropped network
 function talkNet(url, init) { return typeof netFetch === 'function' ? netFetch(url, init) : fetch(url, init); }
 async function talkRead(job, before) {
+  if (!before && typeof heldAsk === 'function' && !talkHelper('&')) return JSON.parse(await heldAsk(heldChatUrl(job), HELD.page));   // shared with a read ahead of it
   var res = await talkNet('/sessions/' + encodeURIComponent(job) + '/conversation?limit=60' + (before ? '&before=' + encodeURIComponent(before) : '') + talkHelper('&'), { signal: TALK.reads.signal });
   var out = null; try { out = await res.json(); } catch (e) { /* not JSON */ }
   if (!res.ok || !out || !Array.isArray(out.items)) throw new Error((out && typeof out.detail === 'string' && out.detail) || 'The console answered with error ' + res.status + '.');
@@ -881,7 +882,7 @@ async function talkOpen(job, focus, sub) {
   // a command is never a page: its agent opens, with the command open in place (inplace.js)
   if (sub && sub.kind === 'shell') { if (typeof inplaceCmdShow === 'function') inplaceCmdShow(job, sub.id); sub = null; }
   talkClose();
-  var turn = TALK.turn;
+  var turn = TALK.turn, kept = sub ? null : heldChatGet(job);   // seen before: it stands at once, and what is new is joined
   var row = talkSessions().find(function(s) { return s.id === job; });
   if (sub) { // a helper or a command of this session: its name comes from the tree
     var kids = CREW.live && CREW.live.sessions[job] ? CREW.live.sessions[job].children : [], kid = kids.find(function(c) { return c.id === sub.id; }) || {}, owner = row ? row.name : '';
@@ -889,7 +890,7 @@ async function talkOpen(job, focus, sub) {
   }
   // going between an agent and one of its helpers leaves the right side where it is (the Running tab it was pressed from)
   var stays = DET.base && DET.base.kind === 'agent' && DET.base.id === job && (sub || TALK.sub);
-  Object.assign(TALK, { at: TALK.job === job ? TALK.at : null, job: job, sub: sub || null, project: null, about: row || null, items: [], older: null, pending: null, busy: '', said: null, follow: true });
+  Object.assign(TALK, { at: TALK.job === job ? TALK.at : null, job: job, sub: sub || null, project: null, about: row || (kept && kept.about) || null, items: [], older: null, reading: false, pending: null, busy: '', said: null, follow: true });
   // the words are asked for before anything beside them, and how far you had read at the same moment
   var reading = null, looked = null;
   reading = talkRead(job); reading.catch(function() { /* said below */ });
@@ -897,25 +898,32 @@ async function talkOpen(job, focus, sub) {
   if (!stays) detScope('agent', job, row ? row.name : job);
   try { sessionStorage.setItem(TALK_KEY, job); } catch (e) { /* a reload then asks again */ }
   talkPicking(false); talkPaintFrame(); talkPaintBox(); talkAddressPush();
-  var body = talkEl('talk-body'); if (body) body.innerHTML = '<p class="home-quiet">Loading…</p>';
+  var body = talkEl('talk-body'); if (body) body.innerHTML = kept ? '' : '<p class="home-quiet">Loading…</p>';
+  if (kept) {
+    var left = TALK.places && TALK.places[job];
+    Object.assign(TALK, { items: kept.items, older: kept.older, looked: kept.looked, follow: !left, unseen: false, reading: true });   // reading: nothing older is asked for until the two are joined
+    talkPaint(); if (left && !TALK.want) talkHold(left);
+  }
   try {
     var got = await reading;
     if (turn !== TALK.turn) return;
     TALK.tries = 0; TALK.about = Object.assign({}, got, { items: null }, row || {});
-    TALK.items = got.items; TALK.older = got.older; TALK.helperInfo = got.helper_info || null; if (TALK.sub && !TALK.about.of && TALK.helperInfo && TALK.helperInfo.parent) { TALK.about.of = TALK.helperInfo.parent; } if (TALK.sub && TALK.sub.kind === 'helper') setTimeout(talkHelperWatch, 0);
-    TALK.looked = null; var at = await looked; if (turn === TALK.turn) TALK.looked = at;
+    if (kept) TALK.reading = false;
+    Object.assign(TALK, kept ? heldChatJoin(TALK, kept.whole, got) : { items: got.items, older: got.older }); TALK.helperInfo = got.helper_info || null; if (TALK.sub && !TALK.about.of && TALK.helperInfo && TALK.helperInfo.parent) { TALK.about.of = TALK.helperInfo.parent; } if (TALK.sub && TALK.sub.kind === 'helper') setTimeout(talkHelperWatch, 0);
+    if (!kept) TALK.looked = null; var at = await looked; if (turn === TALK.turn) TALK.looked = at;
     if (turn !== TALK.turn) return;
     var place = !sub && TALK.places && TALK.places[job];
-    TALK.follow = !place; TALK.unseen = false;
+    if (!kept) { TALK.follow = !place; TALK.unseen = false; }
     talkPaintFrame(); talkPaintBox(focus); talkPaint();
     talkListen(job, got.latest, turn);
-    if (place && !TALK.want) talkBackTo(place, turn);
+    if (place && !TALK.want && (!kept || !talkStand(body, place))) talkBackTo(place, turn);
     if (TALK.want) { var want = TALK.want; TALK.want = null; talkGoTo(want); }
   } catch (e) {
     if (turn !== TALK.turn || !body) return;
     // it tries again by itself, with a growing pause, and says so in one quiet line
     TALK.tries = (TALK.tries || 0) + 1; var wait = Math.min(60, 2 * Math.pow(2, TALK.tries - 1));
-    body.innerHTML = '<p class="home-quiet" role="status">Could not read this conversation (' + homeText(String(e.message).replace(/Failed to fetch/i, 'the console did not answer')) + '). Trying again in ' + wait + ' s. <button type="button" class="home-act" data-talk="retry">Try now</button></p>';
+    if (kept) { TALK.reading = false; TALK.said = { ok: false, detail: 'What is new here could not be read. Trying again in ' + wait + ' s.' }; talkPaintBox(); }
+    else body.innerHTML = '<p class="home-quiet" role="status">Could not read this conversation (' + homeText(String(e.message).replace(/Failed to fetch/i, 'the console did not answer')) + '). Trying again in ' + wait + ' s. <button type="button" class="home-act" data-talk="retry">Try now</button></p>';
     clearTimeout(TALK.retryTimer); TALK.retryTimer = setTimeout(function() { if (turn === TALK.turn && talkOpenNow()) talkOpen(job, false, TALK.sub); }, wait * 1000);
   }
 }

@@ -75,7 +75,10 @@ async function homeRead() {
 // One POST. Never throws: whatever happens comes back as {ok, detail} so the page can show it.
 async function homePost(path, body) {
   try {
+    if (typeof NET !== 'undefined') NET.wrote++;   // what is being read now may be from before this: nobody else joins it
     var res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (typeof NET !== 'undefined') NET.wrote++;
+    if (typeof heldForget === 'function') heldForget('/work');   // a thread closed or given away is not shown from before
     var out = null;
     try { out = await res.json(); } catch (e) { /* not JSON */ }
     if (!out || typeof out !== 'object') return { ok: false, detail: 'The console answered with error ' + res.status + '.' };

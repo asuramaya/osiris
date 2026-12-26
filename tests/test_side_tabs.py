@@ -125,3 +125,30 @@ def test_on_a_phone_the_tabs_are_40_px_the_status_is_92_and_nothing_runs_off_the
     assert not got["errors"], got["errors"]
     m = got["m"]
     assert m["names"] == _TABS and m["h"] >= 40 and m["x"] == 20 and m["sh"] == 92 and m["over"] <= 0 and m["side"], m
+
+
+def test_a_count_and_its_word_and_an_arrow_and_its_name_have_a_gap_on_the_drawn_page(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1500, calls)
+            await page.evaluate("openDetails('project:alpha', 'work', null)")
+            await _until(page, "!!DET.data && !!document.querySelector('#det-host .sd-tab')")
+            await page.evaluate("""(() => { const now = new Date().toISOString();
+              DET.data.work = { items: [0, 1, 2].map(i => ({ id: 'x' + i, title: 'Piece ' + i, pile: 'working', project: 'alpha', who: 'Ra', opened: now, touched: now, can: [] })) };
+              DET.data.needs = []; SIDE.part.work = 'working'; detPaint(true); })()""")
+            await _until(page, "!!document.querySelector('#det-host .sd-part b') && !!document.querySelector('#det-host .sd-gn')")
+            out = {"errors": errors, "gaps": await page.evaluate("""(() => {
+              const left = n => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().left; };
+              const counts = [...document.querySelectorAll('#det-host .sd-part')].map(b => { const n = b.querySelector('b'), t = [...b.childNodes].find(c => c.nodeType === 3 && c.textContent.trim());
+                const r = document.createRange(); r.selectNodeContents(n); const e = r.getBoundingClientRect().right; return Math.round((left(t) - e) * 10) / 10; });
+              const arrows = [...document.querySelectorAll('#det-host .sd-gn')].map(g => { const t = [...g.childNodes].find(c => c.nodeType === 3 && c.textContent.trim()); return Math.round((left(t) - g.getBoundingClientRect().left) * 10) / 10; });
+              return { counts, arrows }; })()""")}
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["gaps"]["counts"] and min(got["gaps"]["counts"]) >= 3, got      # "1 going on", not "1going on"
+    assert got["gaps"]["arrows"] and min(got["gaps"]["arrows"]) >= 12, got     # the arrow, a gap, then the name

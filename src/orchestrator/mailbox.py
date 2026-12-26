@@ -952,11 +952,16 @@ async def _name_to_address(pool: asyncpg.Pool, name: str) -> str:
         return name
     from src.actions.core import Actions
     from src.orchestrator.agents import resolve_seat
-    from src.orchestrator.seats import seat_holder_ineligible
+    from src.orchestrator.seats import binding_of_handle, seat_holder_ineligible
 
     why = await seat_holder_ineligible(pool, name)
     if why is not None:
         raise ValueError(f"undeliverable: {why}, refusing rather than guessing.")
+    # a seat of that name with a holder is the address, whether or not anybody is at work in it:
+    # resolve_seat says the same and also counts every live session on the machine to tell
+    # which, and nobody asks that here
+    if (bound := await binding_of_handle(pool, name)) is not None:
+        return str(bound["seat_id"])
     got = await resolve_seat(Actions(pool), name)
     if got["agent"] is None:
         raise ValueError(f"no agent named '{name}', check the name or use the agent id")

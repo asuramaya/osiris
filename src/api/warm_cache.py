@@ -131,6 +131,8 @@ class WarmCache:
 # answer away: opening Backups or the Map, or any page visit, made the next /home, /global and
 # /needs cold.
 READ_ONLY_POSTS = ("/compositions/run-spec", "/home/visit", "/objects/batch", "/graph/stream/")
+# how far the operator has read in a conversation: an open one says so every 15 seconds
+READ_ONLY_ENDS = "/looked"
 
 
 class ClearOnWrite:
@@ -142,7 +144,8 @@ class ClearOnWrite:
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if (scope["type"] != "http" or scope["method"] in ("GET", "HEAD", "OPTIONS")
-                or str(scope.get("path", "")).startswith(READ_ONLY_POSTS)):
+                or str(scope.get("path", "")).startswith(READ_ONLY_POSTS)
+                or str(scope.get("path", "")).endswith(READ_ONLY_ENDS)):
             await self.app(scope, receive, send)
             return
 

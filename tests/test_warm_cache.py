@@ -104,12 +104,16 @@ async def test_a_write_clears_what_the_pages_were_showing(
         return {"n": await app.state.warm.get("k", work)}
 
     @app.post("/write")
+    @app.post("/sessions/{job}/looked")
     async def write() -> dict[str, bool]:
         return {"ok": True}
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                  base_url="http://127.0.0.1:8011") as c:
         assert (await c.get("/read")).json() == {"n": 1}
+        assert (await c.get("/read")).json() == {"n": 1}
+        # an open conversation notes every few seconds how far it was read: that changes no page
+        assert (await c.post("/sessions/one/looked")).status_code == 200
         assert (await c.get("/read")).json() == {"n": 1}
         assert (await c.post("/write")).status_code == 200
         assert (await c.get("/read")).json() == {"n": 2}

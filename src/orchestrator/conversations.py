@@ -24,6 +24,7 @@ conversation's number, so the two can never be mistaken for each other.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from typing import Any
 
 import asyncpg
@@ -46,7 +47,7 @@ async def keys_of(pool: asyncpg.Pool | asyncpg.Connection,
     gets a seat later is found under that seat, and one that lost its seat keeps the seat it last
     held. Seats, the operator and programs are themselves."""
     from src.orchestrator.agents import _generation
-    from src.orchestrator.folds import canonical_agent
+    from src.orchestrator.folds import canonical_agents
 
     agents = [a for a in addresses if a.startswith("agent:")]
     holds = await pool.fetch(
@@ -56,14 +57,29 @@ async def keys_of(pool: asyncpg.Pool | asyncpg.Connection,
         "JOIN objects t ON t.id=l.to_id AND t.type='Seat' WHERE l.type='holds'"
     ) if agents else []
     out = {a: a for a in addresses if not a.startswith("agent:")}
+    # sorted by holder, so a line's holdings are found by search and not by going through all of
+    # them for every agent; and who was merged into whom is asked once for everybody
+    holds = sorted(holds, key=lambda r: str(r["holder"]))
+    held = [str(r["holder"]) for r in holds]
+
+    def by(holder: str) -> list[asyncpg.Record]:
+        return holds[bisect_left(held, holder):bisect_right(held, holder)]
+
+    seatless = []
     for a in agents:
         base = _generation(a)[0]
-        mine = [r for r in holds if r["holder"] in (a, base) or r["holder"].startswith(base + "-")]
-        exact = [r for r in mine if r["holder"] == a]
+        # every generation of the line: base + "-" and whatever follows it ("." comes after "-")
+        mine = by(a) or [
+            *by(base), *holds[bisect_left(held, base + "-"):bisect_left(held, base + ".")]]
         # a seat held now wins, else the seat last held: a person who lost a seat keeps it
-        pick = max(exact or mine, key=lambda r: (r["now"], r["since"], r["holder"]), default=None)
-        out[a] = str(pick["seat"]) if pick is not None else _generation(
-            await canonical_agent(pool, a))[0]
+        pick = max(mine, key=lambda r: (r["now"], r["since"], r["holder"]), default=None)
+        if pick is not None:
+            out[a] = str(pick["seat"])
+        else:
+            seatless.append(a)
+    if seatless:
+        living = await canonical_agents(pool, seatless)
+        out.update({a: _generation(living[a])[0] for a in seatless})
     return out
 
 

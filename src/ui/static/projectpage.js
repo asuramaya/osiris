@@ -8,7 +8,7 @@
  *
  * From GET /projects/{name}/conversation (the number) and GET /conversations/{number} (the messages). overview.js calls
  * projectPaint() when a project is on show, in place of its own flow. */
-const PP = { project: '', id: 0, items: [], older: null, total: 0, name: {}, ready: false, busy: false, pick: null, to: null, draft: '', said: null, timer: 0, sig: '', loading: false, at: 0, follow: true, user: false };
+const PP = { project: '', id: 0, items: [], older: null, total: 0, name: {}, ready: false, busy: false, pick: null, to: null, drafts: {}, said: null, timer: 0, sig: '', loading: false, at: 0, follow: true, user: false };
 const PP_SAME_MIN = 5;   // the same words from one sender within this many minutes are one message to several
 const PP_SHORT = 600;   // a message of the operator's is shown whole up to here, longer ones keep their first words in sight
 
@@ -83,40 +83,45 @@ async function ppRead(project) {
   PP.loading = false; PP.at = Date.now(); projectPaint(true);
 }
 async function ppOlder() {
-  if (!PP.older || PP.loading) return; PP.loading = true;
+  if (!PP.older || PP.loading || !ppStands()) return; PP.loading = true;
   var flow = document.getElementById('talk-body'), from = flow ? flow.scrollHeight - flow.scrollTop : 0;
   try { var c = await netJson('/conversations/' + PP.id + '?limit=40&before=' + PP.older); PP.items = c.items.concat(PP.items); PP.older = c.older; } catch (e) { /* the next scroll asks again */ }
-  PP.loading = false; projectPaint(true); if (flow) flow.scrollTop = flow.scrollHeight - from;
+  PP.loading = false; projectPaint(true); if (flow && ppStands()) flow.scrollTop = flow.scrollHeight - from;
 }
 
 // ── Drawing ─────────────────────────────────────────────────────────────────
+// The middle is shared with the agents' conversations: what this page does later (after a wait or an answer) it does only while it still stands there.
+function ppStands() { return typeof TALK !== 'undefined' && !!TALK.project && TALK.project === PP.project && !!document.getElementById('pp'); }
 function projectPaint(force) {
   var box = document.getElementById('talk-body'); if (!box || typeof TALK === 'undefined' || !TALK.project || TALK.project === '*') return;
-  if (PP.project !== TALK.project) { PP.items = []; PP.ready = false; PP.id = 0; PP.project = ''; ppRead(TALK.project); box.innerHTML = '<p class="home-quiet" role="status">Opening…</p>'; ppBox(); return; }
+  if (PP.project !== TALK.project) { ppDraftKeep(); PP.to = null; PP.pick = null; PP.items = []; PP.ready = false; PP.id = 0; PP.project = ''; ppRead(TALK.project); box.innerHTML = '<p class="home-quiet" role="status">Opening…</p>'; ppBox(); return; }
   var now = typeof netNow === 'function' ? netNow() : Date.now();
   var html = '<div class="pp" id="pp"><p class="pp-top" id="pp-top">' + (PP.older ? '' : '') + '</p>' + ppFlowHtml(PP.items, now) + '</div>';
   var sig = html + '|' + PP.pick, low = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   if (sig !== PP.sig || force) { var was = box.scrollHeight - box.scrollTop; box.innerHTML = html; PP.sig = sig; box.scrollTop = PP.follow || low ? box.scrollHeight : box.scrollHeight - was; }
   ppWatch(box);
-  if (PP.follow) [0, 150, 600, 1500].forEach(function(ms) { setTimeout(function() { if (PP.follow) box.scrollTop = box.scrollHeight; }, ms); });   // while heights settle
+  if (PP.follow) [0, 150, 600, 1500].forEach(function(ms) { setTimeout(function() { if (PP.follow && ppStands()) box.scrollTop = box.scrollHeight; }, ms); });   // while heights settle
   ppBox();
   if (Date.now() - PP.at > 8000 && !PP.loading && PP.ready) ppRead(PP.project);   // the newest are read again as the page stays open
 }
 // A chat opens at the newest and stays there while lists and heights settle, until the reader scrolls up.
 function ppWatch(box) {
   if (box.dataset.ppWatch) return; box.dataset.ppWatch = '1';
-  var letGo = function() { PP.user = true; setTimeout(function() { PP.follow = box.scrollHeight - box.scrollTop - box.clientHeight < 40; }, 60); };
+  var letGo = function() { PP.user = true; setTimeout(function() { if (ppStands()) PP.follow = box.scrollHeight - box.scrollTop - box.clientHeight < 40; }, 60); };
   ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function(k) { box.addEventListener(k, letGo, { passive: true }); });
 }
+// What is half written belongs to its project: the box is marked with the project it was drawn for, and
+// neither its words nor whom they go to are ever carried into another project.
+function ppDraftKeep() { var ta = document.getElementById('pp-say'); if (ta) PP.drafts[ta.dataset.project] = ta.value; }
 function ppBox() {
   var host = document.getElementById('talk-box'); if (!host) return;
-  var names = ppNames(PP.items), to = PP.to || ppDefaultTo(PP.items, names), picked = PP.pick != null ? PP.items.find(function(m) { return m.id === PP.pick; }) : null;
-  var shape = [PP.project, names.join(','), to.join(','), PP.pick].join('|');
+  ppDraftKeep(); var here = TALK.project || PP.project, names = ppNames(PP.items), to = PP.to || ppDefaultTo(PP.items, names), picked = PP.pick != null ? PP.items.find(function(m) { return m.id === PP.pick; }) : null;
+  var shape = [here, names.join(','), to.join(','), PP.pick].join('|');
   if (host.dataset.pp === shape && document.getElementById('pp-say')) return;
-  var had = document.activeElement && document.activeElement.id === 'pp-say', keep = document.getElementById('pp-say') ? document.getElementById('pp-say').value : PP.draft; host.dataset.pp = shape;
+  var had = document.activeElement && document.activeElement.id === 'pp-say', keep = PP.drafts[here]; host.dataset.pp = shape;
   var chips = picked ? '<p class="pp-to-line">Answering <b>' + ppEsc(picked.from) + '</b> <button type="button" class="ov-x" data-pp="unpick" aria-label="Stop answering" title="Stop answering">×</button></p>' :
     '<p class="pp-to-line">To ' + names.map(function(n) { return '<button type="button" class="rm-chip" data-pp="to" data-name="' + ppEsc(n) + '" aria-pressed="' + (to.indexOf(n) >= 0) + '">' + ppEsc(n) + '</button>'; }).join('') + '<button type="button" class="rm-chip" data-pp="to" data-name="*" aria-pressed="' + (to.length === 0) + '">Everyone</button></p>';
-  host.innerHTML = chips + '<form class="talk-form" data-pp-form><div class="talk-field"><textarea id="pp-say" class="talk-input" rows="1" aria-label="Message ' + ppEsc(PP.project) + '" placeholder="' + (picked ? 'Answer ' + ppEsc(picked.from) : 'Message ' + ppEsc(PP.project)) + '"></textarea></div></form><p class="ov-line" id="pp-line" role="status"></p>';
+  host.innerHTML = chips + '<form class="talk-form" data-pp-form><div class="talk-field"><textarea id="pp-say" data-project="' + ppEsc(here) + '" class="talk-input" rows="1" aria-label="Message ' + ppEsc(here) + '" placeholder="' + (picked ? 'Answer ' + ppEsc(picked.from) : 'Message ' + ppEsc(here)) + '"></textarea></div></form><p class="ov-line" id="pp-line" role="status"></p>';
   var ta = document.getElementById('pp-say'); ta.value = keep || ''; if (had) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); }
 }
 function ppSay(ok, text) { PP.said = { ok: ok, text: text }; var el = document.getElementById('pp-line'); if (el) el.innerHTML = '<span class="' + (ok ? 'ok' : 'bad') + '">' + ppEsc(text) + '</span>'; }
@@ -124,13 +129,18 @@ function ppSay(ok, text) { PP.said = { ok: ok, text: text }; var el = document.g
 // ── Writing ─────────────────────────────────────────────────────────────────
 async function ppSend() {
   var ta = document.getElementById('pp-say'), text = ta ? ta.value.trim() : ''; if (PP.busy) return; if (!text) return ppSay(false, 'Write something first.');
+  var project = ta.dataset.project;
+  if (!PP.ready || PP.project !== project) return ppSay(false, 'This project is still opening. Send again in a moment.');
   var names = ppNames(PP.items), to = PP.to || ppDefaultTo(PP.items, names), out;
   var at = /(^|[\s(])@([\w-]+)/g, m, named = []; while ((m = at.exec(text))) { var hit = names.filter(function(n) { return n.toLowerCase() === m[2].toLowerCase(); })[0]; if (hit) named.push(hit); }
   PP.busy = true;
   if (PP.pick != null) { var ask = PP.items.find(function(x) { return x.id === PP.pick; }); out = await homePost('/conversations/' + PP.id + '/write', { text: text, to: [], answers: [PP.pick], thread: ask ? ask.thread : undefined }); }
-  else out = await homePost('/conversations', { title: '', people: named.length ? named : to, text: text, project: PP.project, everyone: true });
+  else out = await homePost('/conversations', { title: '', people: named.length ? named : to, text: text, project: project, everyone: true });
   PP.busy = false;
-  if (out.ok) { ta.value = ''; PP.draft = ''; PP.pick = null; PP.sig = ''; await ppRead(PP.project); ppSay(true, 'Sent.'); return; }
+  var there = PP.project === project && TALK.project === project;   // one may have gone to another project meanwhile
+  if (out.ok && !there) { delete PP.drafts[project]; return; }
+  if (!there) return;
+  if (out.ok) { var now = document.getElementById('pp-say'); if (now) now.value = ''; delete PP.drafts[project]; PP.pick = null; PP.sig = ''; await ppRead(PP.project); ppSay(true, 'Sent.'); return; }
   ppSay(false, 'Not sent. ' + (out.detail || 'The console did not say why.'));   // the words stay in the box
 }
 if (typeof document !== 'undefined') {
@@ -139,13 +149,13 @@ if (typeof document !== 'undefined') {
     if (d.pp === 'pick') { PP.pick = PP.pick === Number(d.id) ? null : Number(d.id); PP.sig = ''; projectPaint(true); var ta = document.getElementById('pp-say'); if (ta) ta.focus({ preventScroll: true }); }
     else if (d.pp === 'unpick') { PP.pick = null; PP.sig = ''; projectPaint(true); }
     else if (d.pp === 'open') { PP.open[Number(d.id)] = true; PP.sig = ''; projectPaint(true); }
-    else if (d.pp === 'to') { var names = ppNames(PP.items), cur = PP.to || ppDefaultTo(PP.items, names); PP.to = d.name === '*' ? [] : cur.indexOf(d.name) >= 0 ? cur.filter(function(n) { return n !== d.name; }) : cur.concat(d.name); PP.draft = (document.getElementById('pp-say') || {}).value || ''; projectPaint(true); }
+    else if (d.pp === 'to') { var names = ppNames(PP.items), cur = PP.to || ppDefaultTo(PP.items, names); PP.to = d.name === '*' ? [] : cur.indexOf(d.name) >= 0 ? cur.filter(function(n) { return n !== d.name; }) : cur.concat(d.name); projectPaint(true); }
   });
   document.addEventListener('submit', function(e) { if (e.target.matches && e.target.matches('[data-pp-form]')) { e.preventDefault(); ppSend(); } });
-  document.addEventListener('input', function(e) { if (e.target.id === 'pp-say') PP.draft = e.target.value; });
+  document.addEventListener('input', function(e) { if (e.target.id === 'pp-say') ppDraftKeep(); });
   document.addEventListener('keydown', function(e) { if (e.target.id === 'pp-say' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !(typeof talkPhone === 'function' && talkPhone())) { e.preventDefault(); ppSend(); } });
   document.addEventListener('toggle', function(e) { var id = e.target.dataset && e.target.dataset.ppId; if (id) PP.open[Number(id)] = e.target.open; }, true);
-  document.addEventListener('scroll', function(e) { if (e.target && e.target.id === 'talk-body' && PP.project && PP.user && !PP.follow && e.target.scrollTop < 120) ppOlder(); }, true);
+  document.addEventListener('scroll', function(e) { if (e.target && e.target.id === 'talk-body' && ppStands() && PP.user && !PP.follow && e.target.scrollTop < 120) ppOlder(); }, true);
 }
 PP.open = {};
-if (typeof module !== 'undefined' && module.exports) module.exports = { PP, ppJoined, ppDay, ppThreads, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout };
+if (typeof module !== 'undefined' && module.exports) module.exports = { PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout };

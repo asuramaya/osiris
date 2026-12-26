@@ -239,14 +239,9 @@ def _can(pile: str, kind: str | None) -> list[str]:
     return acts
 
 
-async def read_work(
-    pool: asyncpg.Pool, *, project: str | None = None, pile: str | None = None,
-    limit: int = DEFAULT_LIMIT, before: str | None = None, now: datetime | None = None,
-    who: str | None = None,
-) -> dict[str, Any]:
-    """The Work page: pile counts, project counts, one page of items, and `older`. Read only.
-    Counts of piles respect the project filter and counts of projects respect the pile filter, so
-    each list shows what picking it would give. `who` keeps one owner's, by the name shown."""
+async def read_items(pool: asyncpg.Pool, now: datetime | None = None) -> list[dict[str, Any]]:
+    """Every open thread of every project with its pile, its owner and what can be done with it.
+    The same for every filter of `read_work`, so it is read once for all of them."""
     now = now or datetime.now(UTC)
     names_live = await _live(pool, now)
     rows = [dict(r) for r in await pool.fetch(
@@ -264,6 +259,20 @@ async def read_work(
             "touched": (row.get("touched") or row["created_at"]).isoformat(),
             "automatic": bool(row.get("automatic")), "default_owner": why == _BY_DEFAULT,
             "can": _can(which, kind)})
+    return items
+
+
+async def read_work(
+    pool: asyncpg.Pool, *, project: str | None = None, pile: str | None = None,
+    limit: int = DEFAULT_LIMIT, before: str | None = None, now: datetime | None = None,
+    who: str | None = None, items: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """The Work page: pile counts, project counts, one page of items, and `older`. Read only.
+    Counts of piles respect the project filter and counts of projects respect the pile filter, so
+    each list shows what picking it would give. `who` keeps one owner's, by the name shown.
+    `items`: what `read_items` gave, where the caller keeps one reading for every filter."""
+    if items is None:
+        items = await read_items(pool, now)
     if who is not None:
         items = [i for i in items if i["who"].lower() == who.lower()]
     in_project = [i for i in items if project is None or i["project"] == project]
@@ -292,7 +301,7 @@ async def read_work(
     except ValueError:
         start = 0
     size = max(1, min(limit, MAX_LIMIT))
-    page = shown[start:start + size]
+    page = [dict(i) for i in shown[start:start + size]]   # the reading itself stays as it was
     said = await headline.of(pool, [i["id"] for i in page])
     for i in page:
         i["headline"] = said.get(i["id"])
