@@ -89,12 +89,14 @@ function pasteInsert(key, names) {
 }
 // Takes the names of a file out of the words, and the one space that stood beside each.
 function pasteUnname(key, p) {
-  var words = pasteWords(key);
+  var words = pasteWords(key), t = pasteBox(key), caret = t ? t.selectionStart : null;   // the typing mark stays where it was, moved by what went out before it
   pasteNames(key, words).filter(function(m) { return m.p === p; }).reverse().forEach(function(m) {
     var from = m.at, to = m.end, w = pasteWords(key);
     if (w.charAt(to) === ' ') to++; else if (from > 0 && w.charAt(from - 1) === ' ') from--;
+    if (caret != null) caret = caret >= to ? caret - (to - from) : caret > from ? from : caret;
     pasteEdit(key, from, to, '');
   });
+  if (t && caret != null && t.setSelectionRange) t.setSelectionRange(Math.min(caret, t.value.length), Math.min(caret, t.value.length));
 }
 
 function pasteJob(jobId) { return jobId || (typeof TALK !== 'undefined' && TALK.about && TALK.about.id) || ''; }

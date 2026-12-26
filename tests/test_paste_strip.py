@@ -166,3 +166,22 @@ def test_the_conversation_shows_documents_as_thumbnails_and_reads_old_messages_t
     assert "<b>MD</b><span>Document 1</span>" in got["only"] and got["only"].endswith("</div>here")
     assert "/etc/passwd" in got["lie"] and "<button" not in got["lie"] and "<button" not in got["wrong"]        # a path of another kind or place is only words
     assert got["agent"].count("talk-picref") == 2 and "{document 9}" in got["agent"]
+
+
+@needs_node
+def test_taking_a_file_out_keeps_the_typing_mark_where_it_was() -> None:
+    got = _run("""
+      const f=(name)=>({name,type:'image/png',size:10});
+      const box={value:'',selectionStart:0,selectionEnd:0,focus(){},dispatchEvent(){},
+        setSelectionRange(a,b){this.selectionStart=a;this.selectionEnd=b},
+        setRangeText(w,a,b){this.value=this.value.slice(0,a)+w+this.value.slice(b);this.selectionStart=this.selectionEnd=a+w.length}};
+      global.document={getElementById:(id)=>id==='talk-text'?box:null}; global.TALK={drafts:{},about:{id:'j9'},job:'j9',items:[]};
+      p.pasteAdd([f('a.png')],'j9'); box.value=box.value+'between '; box.selectionStart=box.selectionEnd=box.value.length;
+      p.pasteAdd([f('b.png')],'j9'); box.value=box.value+'after'; box.selectionStart=box.selectionEnd=box.value.length;
+      const before={v:box.value,c:box.selectionStart}; const second=p.PASTE.by.j9[1].id; p.pasteRemove(second,'j9');
+      const gone={v:box.value,c:box.selectionStart,end:box.value.length};
+      const first=p.PASTE.by.j9[0].id; box.selectionStart=box.selectionEnd=3; p.pasteRemove(first,'j9');
+      return {before,gone,later:{v:box.value,c:box.selectionStart}};""")
+    assert got["before"]["v"] == "Image 1 between Image 2 after" and got["gone"]["v"] == "Image 1 between after"
+    assert got["gone"]["c"] == got["gone"]["end"]     # the mark was at the end of "after": it is still at the end
+    assert got["later"]["v"] == "between after" and got["later"]["c"] == 0   # inside the name taken out: it goes to where the name stood
