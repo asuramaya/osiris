@@ -1487,7 +1487,7 @@ def test_the_foot_of_a_working_conversation_is_patched_where_it_stands_and_nothi
     assert not got["errors"], got["errors"]
 
 
-def test_the_status_is_four_lines_at_most_on_the_right_and_a_press_shows_all_of_it(chromium_available: bool) -> None:
+def test_the_status_is_three_lines_at_most_at_the_foot_of_the_right_and_a_press_shows_all_of_it(chromium_available: bool) -> None:
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
         async with async_playwright() as p:
@@ -1509,7 +1509,7 @@ def test_the_status_is_four_lines_at_most_on_the_right_and_a_press_shows_all_of_
             return out
 
     got = _run(go())
-    assert got["lines"] == 4 and got["italic"] == "italic" and got["openLines"] > 2, got      # four lines at most, in italics; the whole text on a press
+    assert got["lines"] == 3 and got["italic"] == "italic" and got["openLines"] > 2, got      # three lines at most (the band is 92 px), in italics; the whole text on a press
     assert "linear-gradient" in got["mask"], got                                                   # the words go out under the band's edge, not cut half through
     assert not got["errors"], got["errors"]
 

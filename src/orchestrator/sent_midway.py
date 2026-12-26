@@ -25,6 +25,8 @@ from collections.abc import Callable, Iterable
 from datetime import datetime
 from typing import Any
 
+from src.orchestrator.said_between import plain
+
 Item = dict[str, Any]
 Parse = Callable[[int, bytes | None], tuple[list[Item], dict[str, dict[str, Any]]]]
 # the two records of one sending may differ by a few thousandths of a second
@@ -43,7 +45,7 @@ def _when(at: Any) -> float | None:
 
 
 def _words(text: Any) -> str:
-    return " ".join(_BASH.sub("", str(text or "")).split())
+    return " ".join(_BASH.sub("", plain(str(text or ""))).split())
 
 
 def about_queue(raw: bytes | None) -> bool:
@@ -153,7 +155,8 @@ class Midway:
                 out.append(("item", {**got, "midway": {}}))
                 continue
             read = it.get("read") or self.reads.pop(_words(got["text"]), None)
-            whole = {**it, **{k: got[k] for k in ("who", "text", "images", "from") if k in got},
+            says = ("who", "text", "images", "from", "title", "helper")
+            whole = {**it, **{k: got[k] for k in says if k in got},
                      "alias": got["id"], "midway": {"read": read} if read else {}}
             out.append(("update", public(whole)))
         return out

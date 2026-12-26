@@ -54,7 +54,7 @@ function talkStretchLine(f) {
   return bits.join(' · ');
 }
 // Blocks in the order things happened. running: the agent is on this turn now, so its newest block is live.
-const TALK_SAYS = { operator: 1, peer: 1, answer: 1, question: 1, failure: 1 };
+const TALK_SAYS = { operator: 1, peer: 1, sent: 1, files: 1, answer: 1, question: 1, failure: 1 };
 function talkStretches(items, running) {
   var out = [], cur = null, begun = false;
   items.forEach(function(it) {

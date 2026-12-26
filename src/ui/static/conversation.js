@@ -6,6 +6,7 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { harnessModeHtml, harnessTailHtml } = require('./harness.js');
   var { talkFacts, talkStretches, talkStretchHtml, talkStepHtml, talkPartHtml, talkNoteHtml, talkWorkingLine } = require('./steps.js');
   var { ownOrder, ownMerge, ownFateHtml } = require('./ownwords.js');
+  var { saidHtml } = require('./said.js');
   var { crewPermHtml, crewActsHtml, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml } = require('./crew.js');
 }
 const TALK_KEY = 'osiris.conversation';
@@ -224,16 +225,17 @@ function talkCondensedHtml(it, name) {
   return '<div class="talk-condensed" role="separator" data-item="' + homeText(it.id) + '" aria-label="' + homeText(name + ' condensed its memory') + '"><span>' + homeText(words) + '</span></div>';
 }
 function talkSayHtml(g, name, now, you) {
-  var it = g.items[0], mine = it.kind === 'operator', peer = it.kind === 'peer';
+  var it = g.items[0], mine = it.kind === 'operator', own = saidHtml(it);
+  if (own) return own;
   var when = '<span class="talk-when" title="' + homeText(new Date(it.at).toLocaleString()) + '">' + homeText(talkClock(it.at)) + ' · ' + homeText(homeAgo(it.at, now)) + '</span>';
   var tag = it.kind === 'question' ? ' question' : it.kind === 'failure' ? ' failure' : '';
-  var head = mine ? homeText(you || 'You') : peer ? homeText(it.from || 'An agent') + ' <span class="talk-agentmark">agent</span>' : it.kind === 'question' ? 'Question for you from ' + homeText(name) : it.kind === 'failure' ? 'It stopped' : homeText(name);
+  var head = mine ? homeText(you || 'You') : it.kind === 'question' ? 'Question for you from ' + homeText(name) : it.kind === 'failure' ? 'It stopped' : homeText(name);
   if (it.kind === 'question') {
     var t = it.tool || {};
     return '<article class="talk-turn agent' + tag + '"><header>' + head + ' ' + when + '</header><div class="talk-plain">' + homeText(t.summary || t.detail || '') + '</div></article>';
   }
-  return '<article class="talk-turn ' + (mine ? 'you' : peer ? 'agent peer' : 'agent') + tag + '" data-item="' + homeText(it.id) + '"' + (it.kind === 'failure' ? ' role="alert"' : '') + '><header>' + head + ' ' + when + '</header>' +
-    (mine || peer ? (it.text ? '<div class="talk-plain">' + (mine ? talkMineHtml(it.text) : homeText(it.text)) + '</div>' : '') : talkMarkdown(it.text)) + talkImagesHtml(it.images) + (mine ? ownFateHtml(it) : '') + '</article>';
+  return '<article class="talk-turn ' + (mine ? 'you' : 'agent') + tag + '" data-item="' + homeText(it.id) + '"' + (it.kind === 'failure' ? ' role="alert"' : '') + '><header>' + head + ' ' + when + '</header>' +
+    (mine ? (it.text ? '<div class="talk-plain">' + talkMineHtml(it.text) + '</div>' : '') : talkMarkdown(it.text)) + talkImagesHtml(it.images) + (mine ? ownFateHtml(it) : '') + '</article>';
 }
 // Where the operator last looked: a thin line, and the chat opens there.
 function talkNewLine(items, looked) {
@@ -286,7 +288,7 @@ function talkMerge(items, fresh) {
   for (var n = out.length - 1; n >= 0; n--) {
     if (out[n].midway) continue;   // sent in the middle of the turn: it ends none
     if (out[n].kind === 'operator' || out[n].kind === 'peer' || out[n].kind === 'turn') break;
-    if (out[n].kind === 'step' || out[n].kind === 'question') step = true;
+    if (out[n].kind === 'step' || out[n].kind === 'question' || out[n].kind === 'sent' || out[n].kind === 'files') step = true;
     else if (step && out[n].kind === 'answer') out[n] = Object.assign({}, out[n], { kind: 'note' });
   }
   return out;
@@ -598,7 +600,7 @@ function talkPatch(box, parts, open, drawn) {
   counts = counts.concat(C.slice(P.length - q));
   // Out of view a message is not drawn and only has a guessed height, so what came in above would push the text
   // about. Each new one is drawn once, for two frames: the browser then knows its height and keeps it.
-  fresh.forEach(function(n) { n.style.contentVisibility = 'visible'; talkColourWatch(n); });
+  fresh.forEach(function(n) { n.style.contentVisibility = 'visible'; talkColourWatch(n); saidWatch(n); });
   requestAnimationFrame(function() { requestAnimationFrame(function() { fresh.forEach(function(n) { n.style.contentVisibility = ''; }); }); });
   TALK.drawn = { job: TALK.job, sub: TALK.sub && TALK.sub.id, parts: parts, counts: counts, first: box.firstChild, last: box.lastChild };
   if (typeof stepsTick === 'function') stepsTick();   // a clock made new says its time at once, not a second later

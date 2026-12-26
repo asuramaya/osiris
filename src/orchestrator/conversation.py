@@ -20,7 +20,9 @@ from itertools import takewhile
 from pathlib import Path
 from typing import Any
 
+from src.orchestrator import said_between
 from src.orchestrator.kinds import classify, files_of, run_outcome
+from src.orchestrator.said_between import PEER_MARK as PEER_MARK
 from src.orchestrator.sent_midway import Midway, about_queue, find_back, settle
 from src.orchestrator.step_view import call_view, result_view
 
@@ -298,11 +300,6 @@ def command_line(command: Any) -> str:
     return ""
 
 
-# What the console puts in front of words another agent sent a session; the reader sees the
-# agent's name instead (home_actions.peer_words writes it, this reads it back)
-PEER_MARK = re.compile(r"^\(from ([^,()\n]{1,60}), an agent, not the operator\) ")
-
-
 _COMMAND_SAID = re.compile(
     r"\s*<local-command-std(?:out|err)>(.*?)</local-command-std(?:out|err)>\s*", re.S)
 _TERMINAL = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -524,8 +521,9 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
                 name, summary = tool_summary(str(block.get("name") or ""), block.get("input"))
                 detail = _cut(_call_detail(str(block.get("name") or ""), block.get("input")))
                 raw_name = str(block.get("name") or "")
+                said_to = said_between.outgoing(raw_name, block.get("input"), f"{offset}.{i}")
                 items.append({"id": str(block.get("id") or f"{offset}.{i}"), "at": at,
-                              "who": "tool", "text": "",
+                              "who": "tool", "text": "", **(said_to or {}),
                               "tool": {"name": name, "raw": raw_name, "summary": summary,
                                        "detail": detail, "ok": None,
                                        "view": call_view(raw_name, block.get("input")),
@@ -546,14 +544,16 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
                     "ok": not block.get("is_error"), "text": said_back, "ended": at,
                     # the harness's own record stands once on the line: with several results on
                     # it nobody can say whose it is
-                    "view": result_view(obj.get("toolUseResult") if alone else None, said_back),
+                    "view": result_view(obj.get("toolUseResult") if alone else None, said_back)
+                    | said_between.answered(obj.get("toolUseResult") if alone else None,
+                                            said_back),
                     **({"images": shown} if shown else {})}
             elif btype == "text" and str(block.get("text") or "").strip():
                 text = str(block["text"])
-                peer = PEER_MARK.match(text)
-                if peer:    # an agent spoke through the console: never shown as the operator
-                    items.append({"id": f"{offset}.{i}", "at": at, "who": "peer",
-                                  "from": peer.group(1), "text": text[peer.end():], "tool": None})
+                peer = said_between.received(text, obj.get("origin"))
+                if peer:    # another agent's words: never shown as the operator's or a notice
+                    items.append({"id": f"{offset}.{i}", "at": at, "who": "peer", **peer,
+                                  "tool": None})
                     continue
                 said = command_answer(text)
                 if said is not None:
@@ -581,14 +581,13 @@ def _queued(offset: int, obj: dict[str, Any], intent: str) -> list[dict[str, Any
     text = "\n".join(str(b["text"]) for b in blocks if b.get("type") == "text" and b.get("text"))
     images = [ref for i, b in enumerate(blocks)
               for ref in _image_refs([b], f"{offset}.{i}", False)]
-    peer = PEER_MARK.match(text)
-    text = command_words(text) or text
+    peer = said_between.received(text, got.get("origin")) or {}
+    text = peer.get("text") or command_words(text) or text
     who = "peer" if peer else _who_typed(text, intent, {**obj, "origin": got.get("origin")})
     if who == "note" or not (text.strip() or images):
         return []
     return [{"id": f"{offset}.0", "at": got.get("timestamp") or obj.get("timestamp"), "who": who,
-             "text": text[peer.end():] if peer else text, "tool": None,
-             **({"from": peer.group(1)} if peer else {}),
+             "text": text, "tool": None, **peer,
              **({"images": images} if images else {})}]
 
 
@@ -599,7 +598,8 @@ def follow_queue(path: Path, intent: str, helper: bool) -> Midway:
         return find_back(near, follow, text, sent)
 
     follow = Midway(lambda off, raw: parse_line(off, raw, intent, helper),
-                    lambda text: "peer" if PEER_MARK.match(text) else _who_typed(text, intent, {}),
+                    lambda text: "peer" if said_between.received(text) else _who_typed(
+                        text, intent, {}),
                     back)
     return follow
 

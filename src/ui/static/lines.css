@@ -1,0 +1,37 @@
+/* The shared pieces of the lists: one line that opens, one small coloured word, one plain row.
+   Every list in the console is made of these three, so a title, a left edge, a size and a spacing are the same
+   everywhere and nothing moves when a tab or a level changes. Text sizes are 12, 13 and 14 only; a press target is
+   at least 32 px. There is no bar at the left of anything: a state is a small word, never a stripe. */
+
+/* 1. A title line that opens: an arrow, a title that is cut with an ellipsis only after its words are all it has, and a
+      small note at the right. The title stays in sight when it is open. Use as <details class="rm-line"><summary>...</summary>
+      <div class="rm-body">...</div></details>, with <span class="rm-t"> and <span class="rm-m"> inside the summary. */
+.rm-line { margin: 0; }
+.rm-line > summary { display: flex; align-items: baseline; gap: 8px; min-height: 32px; padding: 6px 8px; border-radius: 6px; list-style: none; cursor: pointer; font-size: 14px; color: var(--muted); }
+.rm-line > summary::-webkit-details-marker { display: none; }
+.rm-line > summary::before { content: ""; flex: none; align-self: center; border: 4px solid transparent; border-left-color: var(--muted); border-right-width: 0; transition: transform .12s; }
+.rm-line[open] > summary::before { transform: rotate(90deg); }
+.rm-line > summary:hover { background: var(--chip); }
+.rm-line > summary:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.rm-line > .rm-body { margin: 2px 0 6px 20px; }
+.rm-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.rm-m { margin-left: auto; flex: none; padding-left: 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* 2. A small coloured word: Question, Failed, Done, Working. It stands before the title or beside the name. */
+.rm-word { flex: none; font-size: 13px; font-weight: 600; color: var(--muted); }
+.rm-word.ask { color: var(--amber); }
+.rm-word.fail { color: var(--danger-text); }
+.rm-word.done { color: var(--green); }
+.rm-word.go { color: var(--blue); }
+.rm-word.wait { color: var(--purple); }
+
+/* 3. A plain row: the title, the note at the right, a second quiet line under it when there is one. */
+.rm-row { display: block; box-sizing: border-box; width: 100%; min-height: 32px; margin: 0; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.rm-row:hover { background: var(--chip); }
+.rm-row:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.rm-row[aria-current="true"] { background: var(--panel2); }
+.rm-l { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.rm-l > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--text); }
+.rm-sub { display: block; margin-top: 1px; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (pointer: coarse) { .rm-line > summary, .rm-row { min-height: 40px; } }
+@media (prefers-reduced-motion: reduce) { .rm-line > summary::before { transition: none; } }

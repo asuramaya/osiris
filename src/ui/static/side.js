@@ -7,7 +7,7 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   // on the page these are the other files' own names; a test gets them here
   Object.assign(globalThis, require('./home.js'), require('./details.js'), require('./lineage.js'));
 }
-const SIDE_TABS = [['files', 'Files'], ['work', 'Work'], ['mail', 'Mail'], ['running', 'Running'], ['history', 'History']];
+const SIDE_TABS = [['files', 'Files'], ['work', 'Work'], ['mail', 'Messages'], ['running', 'Running'], ['history', 'History']];
 // the parts of a tab, in the order they stand; an empty part is not drawn
 const SIDE_PARTS = {
   work: [['yours', 'for you'], ['working', 'going on'], ['waiting', 'waiting'], ['finished', 'maybe done'], ['off', 'put off']],
@@ -18,11 +18,11 @@ const SIDE_PARTS = {
 const SIDE = { open: {}, older: {}, undo: null, part: {}, starts: [0], shown: 0, at: '', person: null, drawn: {}, files: null, filesJob: '', tabbed: '' };
 
 function sideTabOf(f) { return f === 'needs' ? 'work' : f === 'happened' || f === 'lineage' ? 'history' : f === 'helpers' || f === 'commands' ? 'running' : SIDE_TABS.some(function(t) { return t[0] === f; }) ? f : ''; }
-function sideTab(st) { var t = sideTabAsked(st); return t === 'files' && (st.scope || {}).kind === 'global' ? 'work' : t; }
+function sideTab(st) { return sideTabAsked(st); }
 function sideTabAsked(st) { return sideTabOf(st.filter) || sideTabOf(detGroupOfKey(st.sel)) || 'work'; }
-// a project's files are the worktrees its agents work in
-function sideHasFiles(st) { return typeof filesMount === 'function' && !!st.scope && (st.scope.kind === 'project' || st.scope.kind === 'agent' && typeof TALK !== 'undefined' && !!TALK.job && TALK.job === st.scope.id); }
-function sideTabs(st) { return SIDE_TABS.filter(function(t) { return t[0] !== 'files' || sideHasFiles(st); }); }
+// The same five tabs, in the same order, at every level, so a tab never moves. Files: for an agent its folder, for a project the
+// worktrees its agents work in, for everything each project's folders.
+function sideTabs() { return SIDE_TABS; }
 
 // Messages are conversations (convos.js) where the server has them, else the letters by person.
 function sideConvos() { return typeof CONVOS !== 'undefined' && CONVOS.on === true; }
@@ -252,14 +252,18 @@ function sideNote(text, name) {
 // The Status stands at the top of the right side, above every tab: the agent's own summary in italics with its age, or the one line of
 // what it does. The path to this place is said once, in the head of the middle; here is only what is going on.
 function sideStatusHtml(st) {
-  var sc = st.scope || {}; if (sc.kind !== 'agent' || typeof harnessStatusHtml !== 'function') return '';
-  var rows = typeof talkSessions === 'function' ? talkSessions() : [], one = rows.find(function(r) { return r.id === sc.id; });
-  return harnessStatusHtml(sc.id, '', one);
+  var sc = st.scope || {}, rows = typeof talkSessions === 'function' ? talkSessions() : [];
+  if (sc.kind === 'agent') { var one = rows.find(function(r) { return r.id === sc.id; }); return typeof harnessStatusHtml === 'function' ? harnessStatusHtml(sc.id, '', one) : ''; }
+  // everything and a project: one sentence of how many work and how many ask something of you
+  var here = rows.filter(function(r) { return (sc.kind !== 'project' || r.project === sc.id) && !(typeof listGone === 'function' && listGone(r)); });
+  var asks = here.filter(function(r) { return typeof crewNeeds === 'function' && crewNeeds(r); }).length, working = here.filter(function(r) { return r.state === 'working' || r.state === 'running'; }).length;
+  var line = !here.length ? 'Nobody is running here.' : sideCount(working, 'agent') + ' ' + (working === 1 ? 'works' : 'work') + (asks ? ', ' + asks + ' ' + (asks === 1 ? 'asks' : 'ask') + ' something of you' : ', nobody waits for you') + '.';
+  return '<div class="hd-status hd-said"><b>Status</b><em>' + homeText(line) + '</em></div>';
 }
 function sideTabsHtml(st, ctx) {
   var on = sideTab(st), yours = st.data && st.data.needs ? sideRows(st, ctx, 'needs').filter(function(r) { return !r.raw.automatic; }).length : 0, mail = sideUnread(st);
   return sideTabs(st).map(function(t) {
-    var n = t[0] === 'work' ? yours : t[0] === 'mail' ? mail : t[0] === 'running' && ctx ? sideRunning(st, ctx).runN : 0, name = t[0] === 'mail' && sideConvos() ? 'Messages' : t[1];
+    var n = t[0] === 'work' ? yours : t[0] === 'mail' ? mail : t[0] === 'running' && ctx ? sideRunning(st, ctx).runN : 0, name = t[1];
     return '<button type="button" role="tab" class="sd-tab" data-side-tab="' + t[0] + '" aria-selected="' + (t[0] === on) + '" tabindex="' + (t[0] === on ? 0 : -1) + '">' + name + (n ? '<span class="sd-n" aria-label="' + n + (t[0] === 'work' ? ' for you' : t[0] === 'running' ? ' running' : ' new') + '">' + n + '</span>' : '') + '</button>';
   }).join('');
 }
@@ -417,7 +421,7 @@ function sideFootHtml(st, d, shown) {
 // ── On the page ─────────────────────────────────────────────────────────────
 function sideFrame(host) {
   if (host.querySelector('.sd')) return;
-  host.innerHTML = '<div class="sd"><div class="sd-status"></div><div class="sd-tabs" role="tablist" aria-label="What to show"></div><div class="sd-body" role="tabpanel"></div><div class="sd-files"></div><div id="det-mail" class="det-mailhost"></div><div class="sd-foot"></div></div>';
+  host.innerHTML = '<div class="sd"><div class="sd-tabs" role="tablist" aria-label="What to show"></div><div class="sd-body" role="tabpanel"></div><div class="sd-files"></div><div id="det-mail" class="det-mailhost"></div><div class="sd-foot"></div><div class="sd-status"></div></div>';
   SIDE.drawn = {}; SIDE.files = null; SIDE.filesJob = '';
 }
 // only what changed is written, so a quiet refresh moves nothing and takes no focus
@@ -450,7 +454,22 @@ function sidePaint(host, force) {
 }
 function sideNameOf(el) { var d = el.dataset || {}; return el.id ? '#' + el.id : d.detOpen ? '[data-det-open="' + CSS.escape(d.detOpen) + '"]' : d.sidePerson ? '[data-side-person="' + CSS.escape(d.sidePerson) + '"]' : d.sidePart ? '[data-side-part="' + d.sidePart + '"]' : d.detAct ? '[data-det-act="' + d.detAct + '"]' : el.hasAttribute('data-det-giveto') ? '[data-det-giveto]' : ''; }
 function sideGrow(t) { if (t && t.scrollHeight) { t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight) + 'px'; } }
+// Everything: each project, one line that opens onto its worktrees (read when it is opened)
+function sideProjects(ctx) {
+  var seen = {}; (ctx.sessions || []).concat(ctx.startable || []).forEach(function(a) { if (a && a.project) seen[a.project] = true; });
+  return Object.keys(seen).sort(function(a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; });
+}
+function sideMountAll(host) {
+  var box = host.querySelector('.sd-files'), names = sideProjects(detCtx()), key = 'all:' + names.join('\u0000'); if (SIDE.files && SIDE.filesJob === key) return;
+  if (SIDE.files && SIDE.files.destroy) SIDE.files.destroy();
+  var mounted = {};
+  box.innerHTML = names.length ? names.map(function(n) { return '<details class="rm-line" data-all-project="' + homeText(n) + '"><summary><span class="rm-t">' + homeText(n) + '</span></summary><div class="rm-body"></div></details>'; }).join('') : '<p class="home-quiet sd-note">No project has an agent yet.</p>';
+  var open = function(e) { var d = e.target; if (!d.dataset || d.dataset.allProject == null || !d.open || mounted[d.dataset.allProject]) return; mounted[d.dataset.allProject] = filesTreesMount(d.querySelector('.rm-body'), d.dataset.allProject); };
+  box.addEventListener('toggle', open, true);
+  SIDE.files = { destroy: function() { box.removeEventListener('toggle', open, true); Object.keys(mounted).forEach(function(k) { if (mounted[k] && mounted[k].destroy) mounted[k].destroy(); }); } }; SIDE.filesJob = key;
+}
 function sideMountFiles(host) {
+  if (DET.scope.kind === 'global') { sideMountAll(host); return; }
   var box = host.querySelector('.sd-files'), project = DET.scope.kind === 'project', job = (project ? 'project:' : '') + DET.scope.id; if (SIDE.files && SIDE.filesJob === job) return;
   if (SIDE.files && SIDE.files.destroy) SIDE.files.destroy();
   SIDE.files = project ? filesTreesMount(box, DET.scope.id) : filesMount(box, job); SIDE.filesJob = job;

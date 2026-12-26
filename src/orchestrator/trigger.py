@@ -5978,6 +5978,9 @@ async def _spawn_claude(
             await _spawn_claude_bg(repo, prompt=prompt, resume_session=resume_session)
             return
         except OSError as exc:
+            if await asyncio.to_thread(session_record.is_held, resume_session):
+                _log.warning("trigger: %s was not woken: %s", resume_session[:8], exc)
+                return      # it runs: a turn beside it would write the same conversation twice
             _log.warning("trigger: %s could not be continued in place (%s): one turn instead",
                          resume_session[:8], exc)
     env = os.environ.copy()
@@ -6240,7 +6243,16 @@ async def _spawn_claude_bg(
     # either way) but cheap and harmless to keep scrubbed.
     env.pop("CLAUDE_JOB_DIR", None)
     if resume_session and session_record.continues_in_place(resume_session, model):
-        # its record holds the options it was started with; any option here would start a copy
+        # its record holds the options it was started with; any option here would start a copy,
+        # and so would continuing one that runs: that one is given the words instead
+        if not await session_record.let_go(resume_session):
+            from src.ingest.harness import claude_daemon
+
+            job = await claude_daemon.job_for({resume_session, resume_session[:8]})
+            if job is not None and prompt and await claude_daemon.reply(job, prompt):
+                return resume_session[:8]
+            raise SpawnRefused(f"session {resume_session[:8]} is running already and did not "
+                               "take the message: nothing was started")
         return await _run_bg(["claude", "--bg", "--resume", resume_session,
                               *(["--", prompt] if prompt else [])], repo, env, name)
     cmd = ["claude", "--bg"]

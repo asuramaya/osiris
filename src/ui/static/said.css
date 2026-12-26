@@ -1,0 +1,29 @@
+/* Messages between agents and the files an agent sent, in a conversation (said.js) */
+.said { margin: 0 0 12px; overflow-wrap: anywhere; }
+.said-line { display: flex; gap: 8px; align-items: baseline; padding: 7px 0; font-size: 13px; color: var(--muted); }
+summary.said-line { cursor: pointer; list-style: none; }
+summary.said-line::-webkit-details-marker { display: none; }
+/* the arrow stands left of the words, as it does before a step */
+summary.said-line::before { content: ""; flex: none; align-self: center; margin-left: -12px; border: 4px solid transparent; border-left-color: var(--muted); border-right-width: 0; transition: transform .12s; }
+.said[open] > summary.said-line::before { transform: rotate(90deg); }
+summary.said-line:hover .said-title { text-decoration: underline; text-underline-offset: 2px; }
+summary.said-line:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; border-radius: 6px; }
+.said-who { flex: none; max-width: 40%; font-weight: 600; color: var(--text-strong); }
+.said-to { flex: none; max-width: 40%; }
+.said-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.said[open] > .said-line .said-title, div.said > .said-line .said-title { white-space: normal; }
+.said-when { flex: none; margin-left: auto; font-size: 12px; }
+.said-body { margin: 2px 0 14px; }
+.said-body > :last-child { margin-bottom: 0; }
+.said-sent > .said-line { padding: 0 0 3px; }
+.said-size { color: var(--muted); font-size: 12px; font-weight: 400; }
+.said-pics, .said-files { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 4px 0; }
+.said-files { flex-direction: column; gap: 0; font-size: 13px; }
+.said-file { padding: 7px 0; }
+.said-pic { margin: 0; }
+.said-vids { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 190px)); gap: 12px; align-items: start; margin: 8px 0; }
+.said-vid { margin: 0; min-width: 0; }
+.said-vid video { display: block; width: 100%; aspect-ratio: 9 / 14; object-fit: contain; border: 1px solid var(--border); border-radius: 8px; background: var(--panel2); }
+.said-vid figcaption { margin-top: 4px; font-size: 12px; color: var(--text); }
+@media (max-width: 720px) { .said-title { white-space: normal; } .said-vids { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); } }
+@media (prefers-reduced-motion: reduce) { summary.said-line::before { transition: none; } }

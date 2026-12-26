@@ -2958,7 +2958,6 @@ button.dg-name:hover { color: var(--text-strong); }
 .dr-mark { font-size: 11px; }
 @media (max-width: 720px) { .talk-head [data-det-toggle] { display: none; } }
 .talk-agentmark { color: var(--muted); font-size: 11px; }
-.talk-turn.peer { border-left: 2px solid var(--border2); padding-left: 10px; }
 .chin-old { align-self: center; margin-right: 6px; padding: 0 6px; border: 1px solid var(--amber); border-radius: 8px; color: var(--amber); font-size: 11px; text-transform: uppercase; letter-spacing: .4px; }
 .home-act[aria-pressed="true"] { border-color: var(--border-focus); background: var(--chip); }
 .talk-imgs { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin: 4px 0; }
@@ -3220,9 +3219,12 @@ button.hd-seg:focus-visible, .hd-icon:focus-visible, .hd-model .model-btn:focus-
 .sd { flex: 1; min-height: 0; min-width: 0; height: 100%; display: flex; flex-direction: column; font-size: 13px; color: var(--text); background: var(--panel); padding-top: 14px; box-sizing: border-box; }
 .sd *, .sd *::before { box-sizing: border-box; }
 .sd button { font: inherit; }
-.sd-status { flex: none; padding: 0 20px 4px; min-width: 0; }
-.sd-status:empty { display: none; }
-.sd-status .hd-status { padding: 2px 0 8px; align-items: flex-start; }
+/* The Status stands at the foot of the right side, at one height at every level, so the tabs above it never move. */
+.sd-status { flex: none; box-sizing: border-box; height: 92px; padding: 8px 20px; min-width: 0; overflow-y: auto; border-top: 1px solid var(--border); }
+.sd-status .hd-status { padding: 0; align-items: flex-start; font-size: 14px; }
+.sd-status .hd-status em { -webkit-line-clamp: 3; line-clamp: 3; }
+.sd-status .hd-status[aria-expanded="true"] em { max-height: none; overflow: visible; }
+.sd-status .hd-said { cursor: default; }
 .sd-slash { opacity: .45; }
 .sd-tabs { flex: none; display: flex; gap: 20px; padding: 0 20px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
 .sd-tab { flex: none; padding: 6px 0 10px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--muted); cursor: pointer; }

@@ -7,9 +7,10 @@ under a new id. Osiris used to pass options and, to avoid the copy, ran `claude 
 removes the record and the whole folder: the agent's files were lost, it left every list until the
 new one stood, and emptying a large folder took minutes, longer than the wait of the caller.
 
-So: a session that has a record is continued in place (`continues_in_place`). Only where its saved
-options really must change is the record cleared, and then the files are set aside first and put
-back (`clear_keeping_files`); a folder whose files cannot be set aside is not cleared at all."""
+So: a session that has a record is continued in place (`continues_in_place`, after `let_go`). Only
+where its saved options really must change is the record cleared, and then the files are set aside
+first and put back (`clear_keeping_files`); a folder whose files cannot be set aside is not
+cleared at all."""
 from __future__ import annotations
 
 import asyncio
@@ -72,6 +73,27 @@ def continues_in_place(session_id: str, model: str | None = None) -> bool:
         return False
     saved = saved_model(record)
     return model is None or saved is None or _same_model(model, saved)
+
+
+def is_held(session_id: str) -> bool:
+    """Whether Claude Code's service still holds this session as running, by its own roster.
+    After a stop it lets go a moment later, though every list already says it ended; a session
+    continued in that moment would be started as a copy."""
+    try:
+        got = json.loads((jobs_root().parent / "daemon" / "roster.json").read_text())
+        workers, boss = got["workers"], int(got["supervisorPid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return session_id[:8] in workers and Path(f"/proc/{boss}").exists()
+
+
+async def let_go(session_id: str, *, wait: float = 6.0, step: float = 0.2) -> bool:
+    """Wait until the session is not held any more. False: it is simply running."""
+    for _ in range(max(1, int(wait / step))):
+        if not await asyncio.to_thread(is_held, session_id):
+            return True
+        await asyncio.sleep(step)
+    return False
 
 
 def _set_aside(key: str) -> bool:

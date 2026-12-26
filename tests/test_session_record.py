@@ -189,3 +189,62 @@ async def test_the_sweep_takes_the_newest_ask_and_never_waits_behind_settled_one
     rows = [r for r in await trigger._dms_with_unread(pool, 900, [new])
             if r[0] == "agent:sweep-g1"]
     assert [r[1] for r in rows] == [old]
+
+
+def hold(home: Path, held: bool) -> None:
+    import os
+
+    roster = home / ".claude" / "daemon" / "roster.json"
+    roster.parent.mkdir(parents=True, exist_ok=True)
+    roster.write_text(json.dumps({"supervisorPid": os.getpid(),
+                                  "workers": {SID[:8]: {}} if held else {}}))
+
+
+async def test_a_session_just_stopped_is_waited_for_and_then_continued(
+        home: Path, ran: list[list[str]]) -> None:
+    record(home)
+    hold(home, True)
+    going = asyncio.create_task(
+        trigger._spawn_claude_bg(str(home), prompt="mail", resume_session=SID))
+    await asyncio.sleep(0.3)
+    assert ran == []                                            # it would have been a copy
+    hold(home, False)
+    assert await going == "abcd1234" and ran[0][:4] == ["claude", "--bg", "--resume", SID]
+
+
+async def test_a_running_session_is_given_the_words_and_never_copied(
+        home: Path, ran: list[list[str]], monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.ingest.harness import claude_daemon
+
+    record(home)
+    hold(home, True)
+    said: list[str] = []
+    takes = True
+
+    async def job_for(ids: set[str]) -> dict[str, str]:
+        return {"short": SID[:8]}
+
+    async def reply(job: object, text: str) -> bool:
+        said.append(text)
+        return takes
+
+    async def running(*_: object, **__: object) -> bool:
+        return False
+
+    monkeypatch.setattr(claude_daemon, "job_for", job_for)
+    monkeypatch.setattr(claude_daemon, "reply", reply)
+    monkeypatch.setattr(sr, "let_go", running)
+    assert await trigger._spawn_claude_bg(str(home), prompt="mail", resume_session=SID)
+    takes = False
+    with pytest.raises(trigger.SpawnRefused):
+        await trigger._spawn_claude_bg(str(home), prompt="again", resume_session=SID)
+    await trigger._spawn_claude(str(home), "third", resume_session=SID)
+    assert said == ["mail", "again", "third"] and ran == []     # and no second process either
+
+
+def test_a_roster_of_a_service_that_is_gone_holds_nothing(home: Path) -> None:
+    hold(home, True)
+    assert sr.is_held(SID)
+    roster = home / ".claude" / "daemon" / "roster.json"
+    roster.write_text(json.dumps({"supervisorPid": 2**22 + 7, "workers": {SID[:8]: {}}}))
+    assert not sr.is_held(SID)

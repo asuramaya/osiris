@@ -2727,6 +2727,48 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return JSONResponse({"ok": True, **out}, headers={"X-Content-Type-Options": "nosniff",
                                                           "Cache-Control": "private, no-store"})
 
+    @app.get("/sessions/{job}/sent", response_model=None)
+    async def session_sent_route(
+        job: str, request: Request, ref: str, helper: str | None = None,
+    ) -> Any:
+        """One picture or video the agent sent the person, by the place of the call that sent it
+        (orchestrator/sent_files.py has the rules). A video comes in parts (Range). Read only,
+        this console only."""
+        from src.orchestrator import chat_files, sent_files
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        found = await _conversation_of(job, helper)
+        if isinstance(found, JSONResponse):
+            return found
+        state, transcript = found
+        cwd = Path(str(state["cwd"])) if isinstance(state.get("cwd"), str) else None
+        got = await asyncio.to_thread(
+            sent_files.open_sent, transcript, ref, cwd=cwd, helper=helper is not None)
+        if isinstance(got, str):
+            return JSONResponse({"ok": False, "detail": got}, status_code=404,
+                                headers={"X-Content-Type-Options": "nosniff"})
+        headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
+                   "Content-Security-Policy": chat_files.SVG_POLICY, "ETag": got.tag,
+                   "Cross-Origin-Resource-Policy": "same-origin", "Accept-Ranges": "bytes",
+                   "Content-Encoding": "identity",    # packed again, a part would not fit its range
+                   "Content-Disposition": "inline"}
+        asked = request.headers.get("range")
+        if request.headers.get("if-range", got.tag) != got.tag:
+            asked = None                    # the file changed since: from the beginning again
+        part = sent_files.part(asked, got.size)
+        if part is False:
+            got.file.close()
+            return Response(status_code=416, headers=headers | {
+                "Content-Range": f"bytes */{got.size}"})
+        first, last = part if isinstance(part, tuple) else (0, got.size - 1)
+        headers["Content-Length"] = str(last - first + 1)
+        if isinstance(part, tuple):
+            headers["Content-Range"] = f"bytes {first}-{last}/{got.size}"
+        return StreamingResponse(
+            sent_files.read(got, first, last), media_type=got.mime, headers=headers,
+            status_code=206 if isinstance(part, tuple) else 200)
+
     @app.get("/sessions/{job}/image", response_model=None)
     async def session_image_route(
         job: str, request: Request, ref: str, helper: str | None = None,
