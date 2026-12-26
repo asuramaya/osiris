@@ -34,14 +34,15 @@ need becomes a Function, not a new op.
 
 `select`'s `where` tests a property with `eq`, `contains`, `matches_all` (every word
 present, in any order), `lt`, `gt`, `present` or `absent`. The same test is shared by
-lenses and watch evaluation. `aggregate` takes up to three `group_by` dimensions
-(`{property, type}`) and a metric (`count`, `sum`, `avg`, `min`, `max`, `cardinality`).
+lenses and watch evaluation. `aggregate` takes up to three `group_by` property names and a metric
+`{type, field}`, where `type` is `count`, `sum`, `avg`, `min`, `max` or `cardinality`.
 Value transforms for `collect` are a small named registry (`identity`, `country`, `lower`).
 
 ## Limits
 
 - `traverse` follows at most 3 hops.
 - `aggregate` takes at most 3 `group_by` dimensions.
+- `group` nests at most 3 levels.
 - The op set stays closed.
 
 ## What it does not do
@@ -55,7 +56,7 @@ Value transforms for `collect` are a small named registry (`identity`, `country`
 
 ## Read-models
 
-Every opinionated read-model is a composition. `discrepancy` is a pure op-tree. Others
+Every opinionated read-model is a composition. `operational-vs-disclosed-geography` is a pure op-tree. Others
 keep their precision in a registered Function: `coinvest` (merge-aware grouping
 and a platform-degree filter), `subject_report` (a computed evidence tier),
 `screen_network` (fuzzy and shared-identifier watchlist match), and the Functions behind

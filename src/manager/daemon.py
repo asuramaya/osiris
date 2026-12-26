@@ -1,5 +1,5 @@
 """osiris-manager, THE SACRED PROC (constitution #2, ruling `f1803b4a`; availability doctrine
-`2ceb7ba0`). See `docs/SPEC-agent-manager.md` §1 (doctrines), §4.0, §4.4, §4.8.
+`2ceb7ba0`). See `ARCHITECTURE.md` section 9.
 
 v1 is a SKELETON: it owns ADOPTION + VISIBILITY + THE SCREAM. It does not yet summon seats
 (that is wave 2), every body it can ever act on in this version was summoned by something

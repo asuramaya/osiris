@@ -1,44 +1,11 @@
 # Responsible use
 
-Osiris has two faces (see [`README.md`](README.md)). Pointed at **your own work** (repos,
-decisions, commits) it is project memory and raises none of the concerns below. Pointed at
-the **public record** it produces claims about real people and organizations — and *that*
-is powerful and dual-use: the same engine that exposes a fraud can be pointed at someone
-for harassment. **This document governs the public-record face.** Read it before you use it
-that way.
+Osiris has two uses. Pointed at **your own work** (projects, decisions, commits) it is project memory
+and raises none of the concerns below. Pointed at the **public record** it produces claims about real
+people and organizations, and that is powerful in both directions: what exposes a fraud can also be
+used to harass someone. This page is about that second use. Read it before you use Osiris that way.
 
-## No hands over your systems (both faces)
-
-Osiris reads and *tells*; it does not act **on your systems**. It will not write to your
-repositories, commit, send, or automate a mutation of any system you own. It produces a
-sourced finding; a human — or Claude with a shell, or `git` — applies it. This is a
-deliberate boundary, not a missing feature: an autonomous mutator you must supervise is the
-opposite of a tool you can trust, so acting stays with hands that already have authority. See
-[`ROADMAP.md`](ROADMAP.md#deliberately-not-done-and-why).
-
-### The one exception, declared
-
-There is exactly one thing Osiris can do that looks like acting, and we will not bury it in
-the word "never".
-
-**With the wake trigger enabled, Osiris can start a Claude session in one of your repos** —
-a headless `claude -p` — when that project has unread fleet mail. It summons a mind; it does
-not become one. The session it summons has only the tools you granted it (by default, Osiris's
-own MCP surface: no shell, no file writes).
-
-**It ships off** (`OSIRIS_TRIGGER_ENABLED=false`), it is capped by *lifetime attempts per
-message* and not merely by rate, and every wake is recorded in `agent_wakes`.
-
-We are explicit about this because we got it wrong once and it is instructive: one unread
-letter spawned **79 sessions in 18 hours** on an abandoned project — every wake behaving
-correctly, each one politely declining to answer a letter that was not its own, and thereby
-summoning its replacement. Nothing malfunctioned; the *composition* of correct parts was a
-loop. The full incident is in [`README.md`](README.md#one-hand-the-wake-trigger).
-
-A tool whose entire thesis is provenance does not get to hide its own worst incident. If the
-trade is not one you want: leave the trigger off. Everything else works without it.
-
-## Intended use (the public-record face)
+## Intended use
 
 Osiris is for **authorized investigation, journalism, due diligence, compliance, and
 research** on the public record. It is *not* for stalking, harassment, doxxing, or
@@ -47,26 +14,34 @@ building a profile of a private individual to intimidate or endanger them.
 If you publish or act on what Osiris surfaces, **you are responsible for verifying it.**
 Osiris surfaces and *sources* the public record; it does not adjudicate truth.
 
-## Two structural safeguards (and why they matter legally)
+## Two safeguards
 
-1. **Only public data.** Osiris federates open, published sources. It exposes nothing that
-   was not already public. Every claim it emits is traceable to its source — which is the
-   journalist's defense and yours. The provenance kernel exists so that a claim can survive
-   a defamation challenge; that only works if you read claims *with* their provenance and
-   confidence, and verify before publishing.
-2. **Keyless by design = pointed at entities, not persons.** Because Osiris uses no paid
-   data brokers and no private feeds, it structurally cannot reach private-person data. It
-   federates the open *entity* commons — companies, filings, sanctioned parties, wallets —
-   not your neighbour. This is a safety feature, not only a limitation. Do not bolt on
-   data-broker or surveillance sources to defeat it.
+1. **Only public data.** Osiris reads open, published sources and shows nothing that was not already
+   public. Every claim can be traced to its source, so it can be checked, defended or withdrawn. That
+   only works if you read claims together with their source and confidence, and verify before you
+   publish.
+2. **Open sources, no data brokers.** Almost every source needs no key (Etherscan does). They are
+   aimed at companies, filings, sanctions and wallets, but public records name private people too. Do
+   not use it to profile them, and do not add data-broker or surveillance sources.
 
 ## Accuracy is not optional
 
-The deliverable has known data-quality noise (entity-resolution variants, geographic
-inference edge cases — see [`ROADMAP.md`](ROADMAP.md#known-noise)). Provenance makes errors
+The results contain mistakes: the same company under two spellings, a place guessed wrongly. Knowing
+where a claim came from makes errors
 **auditable, not absent.** Read the evidence tiers and the sources. A claim graded
 *speculative* or *co-occurrence* is a lead to verify, not a fact to publish. A merge you
 didn't confirm is a hypothesis. Treating Osiris output as ground truth is misuse.
+
+## What it does on your computer
+
+Osiris does not change your repositories by itself. On your click in the console it saves, creates or
+renames a file in an agent's folder, and it starts, stops or restarts an agent. What an agent then
+does is governed by that agent program's own permissions.
+
+**Waking an agent for mail.** With `OSIRIS_TRIGGER_ENABLED=true` (off by default) Osiris may start or
+resume a Claude session in a project that has unread mail. It is limited for each project and by a
+lifetime number of attempts for each message, and every wake is recorded in the table `agent_wakes`.
+If you do not want that, leave it off; everything else works without it.
 
 ## Data-source licenses (read before commercial use)
 

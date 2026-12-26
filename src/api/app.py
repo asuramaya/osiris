@@ -861,8 +861,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         object_id: uuid.UUID, p: asyncpg.Pool = Depends(get_pool)
     ) -> dict[str, str]:
         """'This is me' for the developer persona. The resolver unifies dev identities that
-        share a name/handle (asuramaya ↔ asuramaya), but CAN'T infer that a real name and a
-        handle are the same person (hector ↔ asuramaya share no key). That's a human call.
+        share a name/handle (ada ↔ ada), but CAN'T infer that a real name and a
+        handle are the same person ("Ada Lovelace" ↔ ada1815 share no key). That's a human call.
         The first claim TAGS a Person as the canonical operator identity ('self'); a later
         claim MERGES that identity into the self, so you unify across repos by asserting it.
         Merge is event-sourced + reversible; the loser's commits re-attribute to the winner."""

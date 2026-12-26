@@ -1,23 +1,40 @@
 <!-- topic: operations -->
 
-# Backup, the vault, and offload targets
+# Backups
 
-Osiris keeps its own durable record on two layers: the vault, a local copy on the machine
-running Osiris that is always there, and offload targets, copies of that same data sent
-somewhere else that may or may not be reachable at any given moment. An offload target might
-be a USB drive that's only plugged in sometimes, or a network drive only visible on the home
-network. This page covers both, plus the `osiris backup-status`/`osiris backup-settings`
-commands that read and write them.
+**Installed with `./osiris setup`? You need only this:**
+
+```bash
+./osiris setup --backup          # make a copy
+./osiris setup --backup-status   # is there a copy, and how old
+./osiris setup --restore FILE    # put one back
+```
+
+Nothing makes copies on a schedule in such an install. Do not run `osiris deploy` there: it is for the
+layout in [`TEAM.md`](TEAM.md). The details of the three commands are in
+[`CLI.md`](CLI.md#osiris-setup).
+
+**The rest of this page is for that team layout**, with Postgres in a container called `osiris-pg`. Its
+backups run on timers and have two layers:
+
+- the **vault**, a folder on the same machine that is always there, and
+- **offload targets**, copies of the vault somewhere else: a USB drive, a NAS, a cloud store. They may be
+  out of reach at times.
+
+Words used below: a **dump** is the whole database in one file; the **write-ahead log** is Postgres's
+record of every change since; a **base backup** is a copy of the database's files that the log can be
+played onto, to reach any moment since; **restic** is the program that keeps encrypted, repeated-content
+copies (install it for any offload target, a local drive too); the **desk** is the list of what waits
+for you in the console.
 
 ## The vault
 
-Everything below writes into `$OSIRIS_VAULT` (default `~/osiris-vault`), on a schedule, with
-no manual action required once the underlying services are installed (`osiris deploy` ships
-them all):
+Everything below writes into `$OSIRIS_VAULT` (default `~/osiris-vault`), on a schedule, without
+anything to do by hand once `osiris deploy` has installed the timers:
 
 | What | Schedule | Unit |
 |------|----------|------|
-| Postgres dump (`pg_dump -Fc`, compressed custom format) | daily at 04:30 | `osiris-backup.timer` |
+| Postgres dump (`pg_dump -Fc -Z0`: custom format, not compressed, so that restic can store repeats cheaply) | daily at 04:30 | `osiris-backup.timer` |
 | Write-ahead log pull (completed segments from the database container into the vault) | every 15 minutes | `osiris-wal-pull.timer` |
 | Weekly base backup (`pg_basebackup`, for point-in-time recovery) | Sunday 02:00 | `osiris-base-backup.timer` |
 | Prune schedule: mail the dry-run plan | every day 15:00 (only if there is something to remove) | `osiris-prune-manifest.timer` |
@@ -28,35 +45,37 @@ them all):
 | Bounded restore test of off-box repositories (see below) | hourly, runs only when due | `osiris-restore-drill.timer` |
 | Repository history thinning plan (plans and tells the desk, never deletes) | Sunday 04:10 | `osiris-repo-thin.timer` |
 | Check that each recovery key still opens (see [KEYS.md](KEYS.md)) | every day 09:20 | `osiris-envelope-check.timer` |
-| Time Machine drill (reads the NAS only, never applies a restore) | every day 11:20 | `osiris-time-machine-drill.timer` |
+| Time Machine drill (reads the NAS only, never applies a restore) | looks every day at 11:20, runs about once a month | `osiris-time-machine-drill.timer` |
 
 Each day's plan is applied at 14:00 the next day unless its notice is dimmed. The weekly restore
 drill also applies the plan when it passes, on purpose: retention of write-ahead log segments
 anchors on the newest base backup that has passed the drill.
 
-These timers are installed by `osiris deploy`. `osiris setup` installs none of them, so an install
-made by setup has no scheduled backups until you deploy or set up your own.
-
 Each dump also refreshes a full copy of the repository's version history into the vault, and
-a local cache of the last 4 dumps stays in `backups/` for fast access without touching the
+a local cache of the last 2 dumps stays in `backups/` for fast access without touching the
 vault. Completed write-ahead log segments are compressed (zstd, verified against the source)
 as the database archives them, then pulled out of the database container's own archive
 directory into `$OSIRIS_VAULT/wal_archive` once safely captured. A segment is a full 16 MB on
 disk however little of it holds data, and the database closes one at least every five
-minutes, so compressing at the source is what keeps the archive small. Segments archived
-before compression existed stay raw, and recovery reads either form.
+minutes, so compressing at the source is what keeps the archive small. Recovery reads
+compressed and plain segments.
 
-### The prune schedule
+### What is kept
 
-A classic thinning schedule, applied identically to dumps (in both `backups/` and the
-vault) and to `<vault>/basebackups/`:
+Until a base backup has passed the weekly restore drill, dumps and base backups thin like this: all of
+them for 48 hours, one a day up to 30 days, one a week up to a year, then one a month.
 
-- **Last 48 hours**: every dump survives whole, nothing thinned.
-- **48 hours to 30 days**: thins to one per calendar day.
-- **30 days to 1 year**: thins to one per calendar week.
-- **Beyond 1 year**: thins to one per calendar month, forever.
+Once one has passed:
 
-Within any bucket, the newest survives. A dry run is the default. Nothing is deleted on a schedule
+- **Dumps in the vault**: all from the last 24 hours, one a day up to 3 days, then none. A dump newer
+  than the verified base backup is always kept.
+- **Base backups**: the newest verified one and everything newer, with the write-ahead log from its start.
+- **Dumps in `backups/`**: one older than 24 hours goes once the vault holds it.
+
+If an offload target is set up, no file leaves the vault until an offload that began after the file was
+written has succeeded.
+
+A dry run is the default. Nothing is deleted on a schedule
 without a human's word given in advance: the daily plan is mailed to the desk as a decision to
 review, and the apply step deletes only if that plan is at least 20 hours old, was never marked
 stale and its checks are clear. Marking the plan stale (or dimming its notice) before 14:00 is how
@@ -95,10 +114,6 @@ no network call ever made. It has to start with a scheme restic actually underst
 `b2:`, `sftp:`, `rest:`, `rest:http:`, `rest:https:`, `swift:`, `azure:`, `gs:`, `rclone:`)
 or be a plain local or relative path. A malformed address is refused before it's ever saved,
 well before the runner would try and fail against it.
-
-`offload_targets` is the current, canonical shape. It replaces an older field kept readable
-for one more release but no longer written to by new code: a machine with only the old field
-set gets `offload_targets` filled in automatically when read.
 
 ## The opportunistic offload runner
 
@@ -166,7 +181,7 @@ A single live health check covering everything above, in one call:
 ```json
 {
   "as_of": "...",
-  "timers": [ /* 5 entries: dumps, base backups, prune plan, prune apply, preflight,
+  "timers": [ /* 6 entries: dumps, WAL pull, base backups, prune plan, prune apply, preflight,
                 each with its shipped schedule, any manual override, and live service state */ ],
   "vault": { "dumps": {"count": N, "newest_at": "...", "newest_size_bytes": N},
              "base_backups": {"count": N, "newest_at": "..."},
@@ -181,7 +196,7 @@ A single live health check covering everything above, in one call:
 
 Each section degrades independently to a plain error notice on its own failure. A vault
 that's unreachable doesn't blank the timer or prune sections too. This is the same
-information the console's Settings pane shows in its Backup and Offload section, called
+information the console's Backups page shows, called
 directly here so the command line can override `--vault`/`--backups` for a test or a
 non-standard setup.
 
@@ -192,9 +207,6 @@ either direct administrator permission or a standing rule naming `'backup_settin
 always needs `--because` (a bare write with no stated reason is refused).
 
 ```bash
-# change the vault location
-osiris backup-settings write --vault-path /mnt/backup-vault --because "moved to the new NAS mount"
-
 # add a local, intermittent target (a large external drive)
 osiris backup-settings write \
   --offload-add big-drive --offload-kind local --offload-target /mnt/big-drive/osiris \
@@ -229,11 +241,11 @@ and `--offbox-repositories` is deprecated in favor of the `--offload-*` flags ab
 nothing due almost always and costs a few file reads. For each present target that has a
 successful offload, a restore test runs straight after the first one, then every 7 days
 (retrying no sooner than 6 hours after a failure). The test is BOUNDED, so it can run on a
-laptop without moving gigabytes: a `restic check` with a read-data subset (2% of the stored
-data re-hashed), the header of the newest database dump streamed out and checked, and a
+laptop without moving gigabytes: a `restic check` with a read-data subset (2 GB of the stored
+data, picked at random, re-hashed), the header of the newest database dump streamed out and checked, and a
 restore of the recovery file plus a few small files (preferring transcripts, a different
 random few each time) with `--verify`, which re-hashes every restored file against the
-repository, and a size check. The whole test has a 10-minute budget and the pass a hard stop,
+repository, and a size check. The whole test has a budget of about 15 minutes and the pass a hard stop,
 and the unit runs at low priority. A repository with no snapshots, a damaged one, or a dump
 that does not look like a dump all fail. Results feed the setup stepper.
 
@@ -339,11 +351,8 @@ Two checks exist, and they check different things:
   newest base backup in the vault, and marks the base backup verified when it passes.
   `osiris backup-status` shows whether its timer is active.
 
-## The Settings pane (Backup and Offload section)
+## In the console
 
-The console's Settings pane, opened from the command palette or the header's gear icon, has
-a Backup and Offload section combining an editable offload-targets panel with a read-only
-view of `osiris backup-status`: a timers table flagging any schedule that's been changed in
-settings but not yet redeployed, and a targets table showing kind, presence, last successful
-offload, and last error. See [`REFERENCE.md`](REFERENCE.md#the-consoles-settings-pane) for
-the full pane layout.
+The Backups page, in the left menu, shows whether your work is backed up, when last, where the copies
+are and whether they can be restored. Schedules and warnings are in Settings, Backups. See
+[`REFERENCE.md`](REFERENCE.md#the-consoles-settings-pane).

@@ -147,7 +147,7 @@ def disambiguate_labels(items: list[tuple[str, str, str]],
     bug this fixes: three SoftwareProject rows whose full labels differ
     ("…REPOS/coinbase-onchain" vs "-agent" vs "-web") but are textually IDENTICAL for
     their first `width` characters, so a naive truncation collapses all three to
-    "/home/asuramaya/code/REPOS/c…" — collision happens at the DISPLAY width, not
+    "/home/me/code/REPOS/c…" — collision happens at the DISPLAY width, not
     necessarily on the full string, so grouping must key on the truncated prefix, not
     on full-string equality.
 

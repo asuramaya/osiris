@@ -3521,7 +3521,7 @@ async def _house_tag(pool: asyncpg.Pool, house: str | None, project: str | None 
     """The window's [TAG] prefix, used in the primary naming convention (e.g. "[OS] handle").
     An explicit `window_tag` assertion on the resolving SoftwareProject wins when one exists
     (set via `project(action='set_tag')`, an explicitly declared code, e.g. "MH" for
-    monsterhouse instead of the derived "MO"); otherwise a simple short code (osiris to OS)
+    sunflower instead of the derived "SU"); otherwise a simple short code (osiris to OS)
     is derived fresh from the label's own first two letters, same as always.
 
     Never falls back to "OS": a house is optional, and a single-repo seat carries none. An

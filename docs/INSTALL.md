@@ -31,7 +31,7 @@ Register the memory server with your tool by adding `--claude`, `--codex`, `--op
 | `./osiris setup --stop` | stops the servers it started; the database keeps running |
 | `./osiris setup --autostart` | starts the servers by themselves after a reboot (undo: `--no-autostart`) |
 | `./osiris setup --with-worker` | also starts Redis and the background worker |
-| `./osiris setup --profile full` | offers every tool; a new install offers a short list |
+| `./osiris setup --profile full` | at the first install only: offers every tool instead of the short list |
 | `./osiris setup --offline` | downloads nothing, and stops if something is missing |
 | `./osiris setup --backup` | copies your records into setup's own folder, the newest three are kept |
 | `./osiris setup --backup-status` | says whether a copy exists and how old it is |
@@ -57,7 +57,7 @@ The rest of this page does the same by hand.
 ## 1. Prerequisites
 
 - **System**: Linux or macOS
-- **Python**: 3.12 or newer, managed with [`uv`](https://docs.astral.sh/uv/)
+- **Python**: 3.12 (not 3.13), which [`uv`](https://docs.astral.sh/uv/) fetches for you
 - **Database**: PostgreSQL 16 with `pg_trgm`
 - **Queue**: Redis 7, needed by the background worker
 - **An agent tool**: Claude Code, Codex, OpenCode, Crush, Cursor, the DeepSeek harness, or any

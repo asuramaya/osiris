@@ -28,6 +28,9 @@ uv run mypy --strict src
 uv run pytest
 ```
 
+`scripts/check_all.sh` runs all three. The same checks on GitHub are started by hand; they do not run
+by themselves on a pull request.
+
 While you work, run only the test files you touch, for example `uv run pytest tests/test_home.py`.
 The whole set takes long.
 

@@ -269,7 +269,7 @@ async def set_project_window_tag(
     `_window_name`): today that prefix is a PURE DERIVATION, the first two letters of
     `house`, else of the governed project, else nothing, recomputed fresh at every
     launch/resume with no way to declare a different one. `set_tag` closes that gap: an
-    explicit code (e.g. "MH" for monsterhouse instead of the derived "MO") that
+    explicit code (e.g. "SF" for sunflower instead of the derived "SU") that
     `_house_tag` now checks FIRST, before ever deriving.
 
     Anchored on the SoftwareProject `project` resolves to, via `_resolve_project_ref`, the
@@ -1314,7 +1314,7 @@ async def casefold_auto_merge_candidates(
     atomic-or-refused five-thing move); every write this function can ever cause is
     `normalize_project_casing`'s, never a re-derivation of fold/rename/pin logic here.
 
-    THE DISCRIMINATION THAT MUST BE MADE EXPLICITLY: "coldspot/kast/rotten-apple may NOT
+    THE DISCRIMINATION THAT MUST BE MADE EXPLICITLY: "three named projects may NOT
     be case duplicates; do not fold those." Measured live against the triage buckets
     (SoftwareProject/active, 58 objects): those three ARE `duplicate_suspect`, but each
     pair is a PATH-SHAPED canonical colliding with a BARE one on basename alone
@@ -1405,7 +1405,7 @@ async def remote_url_duplicate_candidates(
     """CONSERVATIVE FIRST CUT: the population `duplicate_suspect` leaves after the
     casefold pass, SAME-BASENAME SoftwareProject pairs that are NOT case-fold duplicates (the
     casefold pass's own full-canonical grouping already excludes them). Measured live:
-    exactly 3 SoftwareProject groups (rotten-apple 3-way, coldspot 2-way, kast 2-way),
+    exactly 3 SoftwareProject groups (one 3-way, two 2-way),
     all a path-shaped local clone sharing a basename with a bare, heavily-linked
     canonical, the same path-shaped-mint disease guarded against elsewhere, structurally
     distinct from the case-fold question.

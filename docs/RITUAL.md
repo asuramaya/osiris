@@ -1,106 +1,67 @@
 <!-- topic: ritual -->
 
-# The Agent Lifecycle Ritual
+# How an agent works with Osiris
 
-In an autonomous agent workflow, context windows are transient. Sessions end due to compactions, crashes, or user tab closures.
+A session ends when its context is compacted, when it crashes, or when somebody closes it. What was
+only in its context is gone then. What was written to Osiris is there for the next one. So an agent
+does five things:
 
-**What is not in the graph does not exist.** A fact reasoned about only inside an unpersisted context window is permanently lost when that context vanishes. This document defines the operational discipline that guarantees continuity across sessions, agent generations, and harness boundaries.
+1. **Mount.** Say who it is: `mount(cwd=..., job_dir=...)`. It then gets its own name, its seat and
+   what earlier sessions left.
+2. **Look.** Read what waits: `get_status()` and `get_mail()`, or `orient(cwd=...)` for the whole
+   picture.
+3. **Ask before deciding.** Look for what was settled before: `search(query)` or `recall(ref)`.
+4. **Write as it goes.** Record a decision or a promise the moment it is made.
+5. **Settle.** Before the context ends, write down what is not written yet.
 
----
+A small install (`osiris setup`) offers a short list of tools: `mount`, `orient`, `record_decision`,
+`open_thread`, `thread`, `recall`, `search`, `acknowledge`, `send`, `inbox` and `settle`. The others
+named on this page come with the full list.
 
-## The Five-Step Lifecycle Cycle
+## Writing as you go
 
-```
-  ┌─────────────────────────────────────────────────────────────┐
-  │ 1. MOUNT: Bind session anchor & seat identity              │
-  │    mount(cwd, job_dir)                                     │
-  └──────────────────────────────┬──────────────────────────────┘
-                                 │
-  ┌──────────────────────────────▼──────────────────────────────┐
-  │ 2. GLANCE: Check unread mail, obligations, and fleet pulse  │
-  │    get_status() · get_mail()                                │
-  └──────────────────────────────┬──────────────────────────────┘
-                                 │
-  ┌──────────────────────────────▼──────────────────────────────┐
-  │ 3. RECALL: Query graph knowledge & prior rulings            │
-  │    graph_search(query) · consult_canon(query)               │
-  └──────────────────────────────┬──────────────────────────────┘
-                                 │
-  ┌──────────────────────────────▼──────────────────────────────┐
-  │ 4. CAPTURE: Record architectural rulings & open obligations │
-  │    record_decision(...) · open_thread(...) · thread(action='resolve')  └──────────────────────────────┬──────────────────────────────┘
-                                 │
-  ┌──────────────────────────────▼──────────────────────────────┐
-  │ 5. SETTLE: Brain-dump pending state before context boundary │
-  │    settle(decisions=[...], threads_resolve=[...])           │
-  └─────────────────────────────────────────────────────────────┘
-```
+**`record_decision`**, when something is decided or turned down:
 
----
+- `rationale` says why; `kind` is `ruling`, `reset`, `override`, `rejection` or `choice`.
+- `grounds=["ref:<slug>"]` names what it rests on.
+- `supersedes="decision:<id>"` replaces an older decision, which stays readable.
+- `resolves=["thread:<id>"]` closes the questions it answers.
+- The answer lists earlier decisions that look related.
 
-## 1. Write Back As You Go (Continuous Capture)
+**`open_thread`**, when something is left to do or to ask:
 
-Never defer recording decisions to the end of a session. Call the write tool the moment a decision is made:
+- `kind="obligation"`: a promise somebody owes. It needs a mounted caller.
+- `kind="task"`: ordinary work.
+- `kind="question"`: something a person or another agent must answer.
+- `owner` is `"operator"` (the person) or a seat. An obligation without an owner goes to the caller's
+  own seat; the other kinds may have none.
 
-### A. `record_decision`
-Call the moment an architectural choice, ruling, invariant, or deliberate rejection is reached:
-- Cites grounds (`grounds=["ref:<slug>"]`).
-- Supersedes outdated rulings (`supersedes=["decision:<uuid>"]`).
-- Closes answered threads in the same atomic act (`resolves=["thread:<uuid>"]`).
-- Automatically checks for prior art across the graph.
+**`thread(ref, action="resolve")`**, when it is done. `artifact` names the proof: a commit
+(`commit:<hash>`), a decision (`decision:<id>`) or a place in a file.
 
-### B. `open_thread(kind='obligation')`
-Call the moment an owed task, follow-up duty, or blocking question is identified:
-- `kind='obligation'`: A duty someone owes. It needs a mounted caller.
-- `kind='task'`: Ordinary tracked work item.
-- `kind='question'`: Open question requiring human or peer clarification.
-- `kind` is required. `owner` is `"operator"` or a seat; an obligation with no owner goes to the caller's own seat, and other threads may stay unowned.
+## Reading without filling the context
 
-### C. `thread(ref, action='resolve')`
-Call the moment work is completed or an obligation is mooted:
-- `artifact`: A verifiable commit hash (`commit:<hash>`), decision ID (`decision:<uuid>`), or file:line pointer.
-- Records the closure in the graph.
+- **`get_status()`**: who you are, how much mail waits, how the others stand. A few lines.
+- **`search(query)`**: finds records by words and by meaning. **`graph_search(query, project?, lineage?,
+  max_depth?)`** also returns records linked within `max_depth` steps (0 unless you say otherwise).
+- **`threads()`**: your open threads. **`get_object_list(object_type, project)`** pages through a
+  project's recent threads or decisions.
+- **`recall(ref)`**: one record in full.
+- **`consult_canon(query)`**: the shared reference library.
 
----
+## Settling
 
-## 2. Granular Retrieval vs Monolithic Briefings
+`settle()` without arguments only looks: it lists promises still open, whether a handoff exists and,
+with `repo_path`, uncommitted changes. Then
+`settle(decisions=[...], threads_open=[...], threads_resolve=[...])` writes each item. One that fails
+comes back in `rejected`, and the others are still written. The session is ready to end when the answer
+says `complete: true`.
 
-Avoid context-window bloat by using bounded, high-efficiency tools:
+**The handoff.** Put `is_handoff: true` on the decision that says how things stand. The next session is
+shown it first, in full, and picks it up with `ack_handoff(ref=...)` (`acknowledge` in a small install).
 
-- **`get_status()`**: A short summary of your identity, mail counts, and fleet pulse, in place of a large briefing.
-- **`graph_search(query, project?, lineage?, max_depth?)`**: Performs lexical + semantic search with 1–3 hop graph traversal rather than reading whole files.
-- **`threads()`** lists your open threads; **`get_object_list(object_type)`** pages through a project's recent threads or decisions.
-- **`consult_canon(query)`**: Recalls solved architecture patterns from the shared reference library.
+## Several agents in one project
 
----
-
-## 3. `settle()`: The Pre-Compaction Seal
-
-Before a context boundary or session close:
-
-1. **Surface Status** (`settle()` with no arguments):
-   - Reads open obligations owned by this agent or project.
-   - Checks for uncommitted changes in the working tree (with `repo_path`).
-2. **Execute Dump** (`settle(decisions=[...], threads_open=[...], threads_resolve=[...])`):
-   - Atomically records all pending rulings.
-   - Wires closure edges between decisions and resolved threads.
-   - Confirms that `complete: true` is reached with no rejected items.
-
-### The Structured Handoff (`is_handoff: true`)
-When concluding a major phase or handing off to a future generation, mark the summary decision with `is_handoff: true`.
-- Mints a structured, typed handoff property on the graph.
-- Successor sessions will immediately see this handoff at full fidelity upon mounting.
-- Successors retire the handoff by acknowledging receipt (`ack_handoff(ref=<id>)`).
-
----
-
-## 4. Multi-Agent Coordination & Collision Prevention
-
-When multiple agents or seats operate concurrently in the same workspace or project:
-
-1. **Check Working Tree & Claim Lanes**:
-   - Inspect open threads to ensure another agent is not already leasing the same files.
-2. **Announce Irreversible or Broad Changes**:
-   - Send a broadcast (`send(to="<project>", body="...")`) or DM before modifying shared infrastructure.
-3. **Stage Only Exact Files**:
-   - Never run blanket `git add .`; stage only the specific files you have modified.
+1. Look at the open threads first, so that two agents do not work on the same files.
+2. Say so before a wide change: `send(to="<project>", body="...")`.
+3. Commit only the files you changed, never everything at once.

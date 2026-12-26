@@ -6,7 +6,7 @@ Create Date: 2026-07-09
 
 The mailbox was a single-reader work-queue: reading a project's inbox LEASED the message on
 fleet_messages itself, so the FIRST agent to read hid it from every other agent in the project.
-Two co-located agents (handlingtheloop ux + engine, one dir) could not both see a conversation.
+Two co-located agents (one project, one dir) could not both see a conversation.
 
 Two additions turn it into group-chat + DM:
   * to_agent — a message addressed to a specific agent (a DM). NULL = a project BROADCAST (the

@@ -1,6 +1,6 @@
 """Anchor-and-pivot frontier policy: what the cascade is allowed to expand.
 
-The old cascade fanned out on everything, so a single weak seed ("hector") and
+The old cascade fanned out on everything, so a single weak seed ("maria") and
 greedy snippet mining produced dozens of stranger accounts. The fix: only expand
 a node that has a real reason to exist in the subject's graph. The signal is the
 node's *inbound links*: "why is this connected to the subject?", not its own

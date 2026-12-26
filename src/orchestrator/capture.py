@@ -1192,7 +1192,7 @@ async def resolve_reference_orphans(
     56 real Reference orphans carries a bare topic (`history`, `design`, `ops`, or one
     genuinely test-shaped outlier `sekhmet-bootstrap-smoke-history` whose own prefix
     matches no live project); the project-prefixed population (`heinrich-history`,
-    `decepticons-history`, `monsterhouse-history`, ...) was already linked before this
+    `decepticons-history`, `other-history`, ...) was already linked before this
     lane exists (36 of 38 measured live; `resolve_agent_orphans`'s own history shows a
     zero-mint run is not a broken resolver, it is what "we already checked" looks like).
     A bare topic carries no project-identifying signal in its own data at all, `source_id`
@@ -2056,7 +2056,7 @@ async def backfill_decided_in(
 
 # A cross-house find: `link_repo` find-or-created a
 # SoftwareProject from any caller-supplied `repo` string, with zero validation: pass
-# "ballgem" and it resolves; pass "/home/asuramaya/code/ballgem" and it silently mints a
+# "ballgem" and it resolves; pass "/home/me/code/ballgem" and it silently mints a
 # second, bogus project, because the caller (and the graph) have no way to tell a project
 # name from a path to one. Every legitimate minting path in this codebase (gitlog.py's
 # `ingest_repo`, sessions.py's `_repo_from_cwd`, neighborhoods.py's `census_trees`) derives

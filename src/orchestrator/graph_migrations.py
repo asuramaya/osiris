@@ -1415,7 +1415,7 @@ async def migrate_self_fold_links(
     """Restore the links a project lost by being folded into itself. `fold_project` compared the
     two names it was given, not the two projects, so folding a renamed project's old name into its
     new one ended every link to it and then failed, leaving nothing in their place
-    (repo:handlingtheloop, 2026-09-18: 2,930 links). The fold now refuses; this puts back what it
+    (one project, 2026-09-18: 2,930 links). The fold now refuses; this puts back what it
     ended.
 
     Recognised by what only that fault leaves behind: links of several kinds, `in_repo` among

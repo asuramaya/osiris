@@ -3,7 +3,7 @@
 normalizes every open obligation's owner onto a durable seat or the literal 'operator'
 at the moment it runs, but it is a one-time Alembic migration, so obligations opened or
 re-owned AFTER 0059 applied are never re-swept. graph_lint(check='unresolvable-owner')
-found 14 residue rows, all owner='rotten-apple' (a peer-governed project with no manager
+found 14 residue rows, all one owner value (a peer-governed project with no manager
 on record, so this resolves to the literal 'operator', not a fold case), plus a 15th
 open obligation carrying no owner at all.
 
@@ -13,7 +13,7 @@ reassignment. Documented idempotent in RESULT, not row count: a re-run mints a f
 same-value assertion confirming "still true at T2" rather than a skip, which is the
 same rule assert_property already enforces everywhere else.
 
-`--skip-project` (rotten-apple's own peer_of/managed_by contradiction between its two
+`--skip-project` (that project's own peer_of/managed_by contradiction between its two
 governing seats is that project's own data defect, for the operator to fix, not ours
 to touch here: no resolver patch, no --apply on it) excludes matching projects from
 what --apply actually writes/folds, repeatable. The GENUINELY unowned row (no repo at

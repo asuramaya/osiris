@@ -9419,10 +9419,10 @@ def _build_parser() -> argparse.ArgumentParser:
                                "no --bg support")
 
     p_resume = sub.add_parser("resume", description=_d(
-        "Continue a seat's most recent session as a single, one-shot turn: it runs the "
-        "given message and exits, never shows up in `claude agents`, and can be "
-        "reached again by sending it mail. Refuses if there's nothing resumable, and "
-        "never falls back to starting a fresh session; use `osiris launch` for that."),
+        "Continue a seat's most recent session in the background: it is listed by "
+        "`claude agents`, and waits when its turn is over. Refuses if there's nothing "
+        "resumable, and never falls back to starting a fresh session; use `osiris launch` "
+        "for that."),
                               epilog="example: osiris resume Atlas")
     p_resume.add_argument("handle", help="the seat's handle to resume")
     p_resume.add_argument("--model", default=None,
@@ -10668,7 +10668,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "the new session opens with a note saying it was rebuilt by osiris and listing "
             "anything that was folded rather than carried as a turn."),
         epilog="example: osiris rebuild-transcript 4ffb15db --to crush "
-               "--into ~/code/handlingtheloop")
+               "--into ~/code/my-project")
     p_rebuild.add_argument("anchor_sid", help="the 8-char anchor of the stored session")
     p_rebuild.add_argument("--to", required=True, choices=["crush", "claude", "dsh"],
                            help="the harness to write the new session for")
@@ -10796,8 +10796,8 @@ def _build_parser() -> argparse.ArgumentParser:
             "console entry point onto the same underlying function the seat tool's "
             "promote action wraps. Managers cannot promote on a worker's behalf; "
             "this has to be self-managed."),
-        epilog="example: osiris promote nebbercracker jenny chowder dustin "
-              "--because \"nebbercracker leads monsterhouse now\"")
+        epilog="example: osiris promote ada ben cleo dora "
+              "--because \"ada leads the project now\"")
     p_promote.add_argument("target", help="the seat becoming the manager")
     p_promote.add_argument("workers", nargs="+", help="the seat(s) gaining this manager")
     p_promote.add_argument("--because", required=True, help="why this promotion is real")
@@ -11013,7 +11013,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "(1-4 uppercase letters shown instead of the derived default). The "
             "console entry point onto the same underlying function the project tool's "
             "set_tag action wraps."),
-        epilog="example: osiris set-project-tag monsterhouse MH \"operator's own code\"")
+        epilog="example: osiris set-project-tag my-project MP \"operator's own code\"")
     p_set_project_tag.add_argument("project", help="the project's own name/canonical")
     p_set_project_tag.add_argument("tag", help="1-4 uppercase letters, exactly as wanted")
     p_set_project_tag.add_argument("because", help="why this tag is being declared")

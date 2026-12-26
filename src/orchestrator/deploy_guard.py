@@ -986,7 +986,7 @@ def _resolve_path(p: Path) -> Path:
 
 async def venv_import_hygiene(repo_root: Path) -> str:
     """THE VENV-DRIFT SPECIMEN (confirmed 2026-08-18):
-    `/home/asuramaya/code/osiris/.venv`'s editable-install pointer
+    `~/code/osiris/.venv`'s editable-install pointer
     (`_editable_impl_osiris.pth`, a raw directory string Python's site-packages loader
     resolves `src.*` imports through) had pointed at a different worktree instead of
     self-referencing this repo since 2026-08-11 17:26, over a week. Every daemon sharing

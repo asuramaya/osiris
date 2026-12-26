@@ -137,7 +137,7 @@ async def bootstrap_project(
     whatever label first minted it. Re-running this against a project since renamed (its
     canonical stays `repo:<old>` forever, `rename_project`'s own law) would mint a fresh
     stub under the new label instead of finding the real object, the exact twin-project
-    shape live specimens (`repo:handlingtheloop` beside `repo:xxit`) already produced.
+    shape live specimens (`repo:new-name` beside `repo:old-name`) already produced.
     `_resolve_repo` (capture.py, the same choke point `create_project`/`_mint_or_find_repo`
     already trust) is tried first; only a genuine zero-match mints."""
     project, log_specs, essays = _plan(path, project)

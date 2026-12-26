@@ -548,7 +548,7 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
     weak_ids: set[Any] = set()  # hits that match only SOME of the words, below a strict hit
     if len(rows) < limit and (len(words) > 1 or also) and plain_bag:
         # PROGRESSIVE RELAXATION: websearch
-        # semantics AND every term, so a keyword BAG ('Hector background skills experience
+        # semantics AND every term, so a keyword BAG ('Ada background skills experience
         # projects') needs all of them in ONE document, zero by construction, and the
         # docstring promises bags work. When strict-AND finds nothing and the query is a
         # plain multi-word bag, retry as ANY-term, RARITY-WEIGHTED:
@@ -1861,7 +1861,7 @@ async def _fn_census(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
     re-deriving its SQL a second time; this entry point exists so a session with no direct DB
     access can still read it, not to replace the module that computes it.
 
-    NOT the monsterhouse tree walk: that obligation needs an actual ingest
+    NOT a project's tree walk: that obligation needs an actual ingest
     pass (close_by_commits against a live git tree), not a population count, a
     genuinely different shape of work this entry point does not attempt to cover."""
     kind = args.get("kind")
@@ -1961,7 +1961,7 @@ async def project_identity_census(pool: asyncpg.Pool) -> dict[str, Any]:
     `in_repo`/`works_in`/`governs` it, the mint-time resolve-by-name fixes this same
     ruling built elsewhere exist precisely so nothing NEW joins this population) whose
     own name or canonical matches ANOTHER active project's name or canonical. The live
-    specimens (repo:handlingtheloop, repo:ByeByte) were both exactly this: an empty
+    specimens were both exactly this: an empty
     stub sitting beside the real, already-referenced object under a DIFFERENT canonical
     (repo:xxit/repo:bytebye) that had simply been renamed since the stub minted. This
     census is for what already happened before this ruling's other fixes landed:

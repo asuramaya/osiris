@@ -121,7 +121,7 @@ def decode_claude_project_name(slug: str) -> str:
     """Decode a Claude Code project slug (~/.claude/projects/<slug>/) into canonical project name.
 
     Prevents naive rsplit('-', 1) from butchering hyphenated project names like:
-    - '-home-asuramaya-code-rotten-apple' -> 'rotten-apple' (NOT 'apple')
+    - '-home-me-code-green-apple' -> 'green-apple' (NOT 'apple')
     - '-home-asuramaya-code-like-us' -> 'like-us' (NOT 'us')
     - '-home-asuramaya-code-dealer-to-fb' -> 'dealer-to-fb' (NOT 'fb')
     - '-home-asuramaya-code-osiris--claude-worktrees-imhotep' -> 'osiris'

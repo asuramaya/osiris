@@ -59,8 +59,8 @@ osiris soul-key enroll-recovery     # a FIDO2 security key: PIN and a touch
 osiris soul-key verify-recovery     # optional: proves recovery works, changes nothing
 ```
 
-Losing the key with no recovery path makes every stored transcript unreadable. `status` warns while
-fewer than two recovery paths are enrolled.
+Losing the key with no recovery path makes every stored transcript unreadable. `osiris soul-key
+envelope list` shows how many recipients can open it; have at least two.
 
 ## The recovery envelope
 
@@ -73,7 +73,7 @@ osiris soul-key envelope list                 # who the key is sealed to
 osiris soul-key envelope check                # look the file over, opens nothing
 osiris soul-key envelope add-key  [--label L] # seal to one more security key
 osiris soul-key envelope add-code [--label L] # seal to a recovery code, shown once on screen
-osiris soul-key envelope remove  --recipient ID   # never the last recipient or the last key
+osiris soul-key envelope remove  --recipient ID   # never the last one; the last security key only with --allow-no-hardware
 osiris soul-key envelope verify  --recipient ID   # prove one recipient opens it
 osiris envelope-drill                         # prove every recipient opens it
 ```
@@ -98,7 +98,9 @@ osiris soul-key rotate --finish    # destroy the old key, only if nothing is lef
 ```
 
 `--finish` refuses unless a fresh check finds zero rows under the old key and zero broken rows.
-Enroll recovery again afterwards: the old recovery file refers to the old key.
+Then enroll recovery again: the old recovery file holds the old key. `enroll-recovery` refuses while
+that file exists, so first move `~/.config/osiris/soul.key.recovery.json` aside, enroll, and add your
+other recipients again with `envelope add-key` or `envelope add-code`.
 
 ## Recovering on a new machine
 
@@ -130,17 +132,17 @@ osiris soul-key <status|init|rotate|reseal|restore-drill|enroll-recovery|verify-
 | `init` | mint the first key by hand; refuses if one exists. `--restart` restarts the services after; `--quiet` prints one line |
 | `rotate` | see above |
 | `reseal` | move the key onto this machine's TPM after joining the `tss` group |
-| `enroll-recovery`, `verify-recovery`, `recover`, `envelope ...` | recovery, at a terminal only |
+| `enroll-recovery`, `verify-recovery`, `recover`, `envelope ...` | recovery; asks for your PIN and touch |
 | `restore-drill` | prove that an off-box backup repository restores; `--repo-url URL` drills one, `--full` restores the whole latest snapshot (can move gigabytes) |
 
 Other flags: `--path P`, `--backend host-cred|host+tpm2|file` (`init` and `recover`),
 `--owner USER` (`init`, for a service account), `--print-recovery` (`init`, `rotate`: also print a
 one-time secret), `--json` (one machine-readable line).
 
-`enroll-recovery`, `verify-recovery`, `recover` and `envelope` are command-line only and are never
-offered to agents or over the network: they need your hands on a PIN and a touch. `status`, `init`,
-`rotate` and `restore-drill` are also reachable from the console, which listens on this machine
-only.
+No memory tool offers any of these actions to an agent. `enroll-recovery`, `verify-recovery`, `recover`
+and `envelope` ask for your PIN and a touch, or for a recovery code. The console, which listens on this
+machine only, offers `status`, `init`, `rotate`, `restore-drill`, enrolling, recovering and the
+envelope.
 
 ## Encryption of old rows, and compression
 
@@ -169,7 +171,7 @@ so rotating one never changes the other.
 
 `osiris deploy` creates it when missing and adopts an existing one without replacing it.
 `enroll-recovery` also wraps it into the recovery envelope, so one recovery brings back both;
-enroll again after rotating the soul key. There is no `rotate` for this password.
+enroll again after rotating the soul key (see above). There is no `rotate` for this password.
 
 ```bash
 osiris restic-key init      # mint it by hand; refuses if one exists

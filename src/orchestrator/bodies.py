@@ -302,7 +302,7 @@ def _load_receipt(path: Path) -> dict[str, Any] | None:
 class _Waitable(Protocol):
     """What `_LiveBody.dissolve()` actually touches on `proc`: `.returncode` and an awaitable
     `.wait()`. `asyncio.subprocess.Process` satisfies this structurally (the ordinary case, set
-    by `summon()`); re-adoption (see `docs/SPEC-agent-manager.md`) supplies a
+    by `summon()`); re-adoption (see `src/manager/daemon.py`) supplies a
     systemctl-polling stand-in for a scope whose child handle belonged to a now-dead manager
     process. This is never a second implementation of the metering logic itself, only of the
     one thing `proc` needs to answer when nothing here is that process's parent."""

@@ -3160,7 +3160,7 @@ async def _resolve_or_mint_project(actions: Actions, project: str, actor: str) -
     reason `_seat_lineage_ancestor` already does - "analyst:operator" and "console" are
     exactly as much "not a repository" as "operator" is.
 
-    The rename stub (live specimen: a project renamed from "xxit" to "handlingtheloop",
+    The rename stub (live specimen: a project renamed from "old-name" to "new-name",
     where the canonical stays repo:xxit forever and only the `name` property changes, per
     rename_project's own rule): a canonical-only lookup goes blind to that new name the
     instant it's declared, so the very next mount whose pin already reads the new label

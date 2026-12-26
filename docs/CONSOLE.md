@@ -7,6 +7,13 @@ on your own computer. It has two pages (Agents and Map) and two that open over t
 (Backups and Settings). Everything on screen is in plain words; nothing here needs a
 terminal except where it says so.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/console-dark.png">
+  <img src="images/console-light.png" alt="The console: agents by project on the left, a conversation with one of them in the middle, the project's open work on the right">
+</picture>
+
+*Made-up agents and words; the page is the real one.*
+
 ## The frame
 
 - **The rail** on the left names the pages: Agents, Map, then (after a rule) Backups and
@@ -15,8 +22,8 @@ terminal except where it says so.
   (or `/` when you are not typing) opens it. `Esc` closes it.
 - **The bar at the foot** is a row of small facts, each a button: agents working and
   idle, what needs you, unread messages, how much of your Claude plan is used, the last
-  backup, and Settings. Press one to go there. Its size (automatic, icons or words) is
-  set under Appearance in Settings.
+  backup, and Settings. Press one to go there. Its size (automatic, icons or words)
+  and what it shows are chosen in the Status sheet: press the plan figure to open it.
 - **Light and dark** follow your device, or you choose under Appearance.
 
 ## Agents
@@ -59,20 +66,20 @@ shows the newest conversations.
 
 Messages are mail between you, agents and projects. Two people have one conversation for
 good; each exchange in it is a thread that folds when answered and is answered where it
-stands. What programs wrote on their own is one quiet row for each project. At the
-everything level the Mail tab on the right shows the same: With you, Between agents,
-Automatic.
+stands. What programs wrote on their own is one quiet row for each project. The
+Messages tab on the right holds the same conversations in groups: open, for you, older, finished and
+automatic.
 
 ## The right side
 
-Five tabs, at three levels (everything, a project, an agent). The tab stays when you change
+Up to five tabs, at three levels (everything, a project, an agent). The tab stays when you change
 level.
 
 | Tab | Holds |
 |-----|-------|
-| Files | the agent's folder and its changes (agent level only) |
+| Files | the folder and its changes (an agent or a project; not at the everything level) |
 | Work | for you, going on, waiting, maybe done, put off |
-| Mail | With you, Between agents, Automatic |
+| Messages | open, for you, older, finished, automatic |
 | Running | helpers and commands, each with its time; a finished one has a cross, Clear finished puts them all away, and Undo brings them back |
 | History | what happened, newest first, as one timeline |
 
@@ -94,9 +101,10 @@ chooses which). Folders you open stay open.
 - **Search** in the tab finds words inside files.
 - **New file or folder, rename (`F2`)** are in the tab's tools.
 - **Change, File and History.** A change in the chat opens as a tab: Change shows what differs,
-  File shows the whole file, History shows its earlier saved versions. Pressing a line in Change
+  File shows the whole file, History lists the commits that changed it (only in a git repository). Pressing a line in Change
   opens the file at that line.
-- **Editing.** A file opens in a code editor that colours the language. You can only edit
+- **Editing.** A file opens to read, with its language coloured. Press Edit to change it and Save (or
+  `Ctrl+S`) to keep it. You can only edit
   a file that exists, is text, is under 1 MB and is inside the agent's folder.
 
 | Key | Does |
@@ -112,7 +120,7 @@ chooses which). Folders you open stay open.
 
 Words typed but not saved are kept if you move away. If the agent changed the file
 meanwhile, the note says so and Save asks which text to keep. While the agent is
-working in that file the editor says "NAME is working here".
+working, the editor says "NAME is working here".
 
 ## Map
 
@@ -126,7 +134,7 @@ Opens over the current page. Sections: The copies (where your work is copied to)
 points (what you could go back to, and proof that it works), Tidy-up of old copies (a plan
 waits for your approval before anything is removed), Keys and recovery codes (nothing
 secret is shown), and What waits on you at home. Every step has a button here except
-two that need a terminal, such as checking a recovery key by touch.
+two that need a terminal: checking a recovery key by touch, and the rebuild probe.
 
 ## Settings
 

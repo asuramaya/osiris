@@ -6,7 +6,7 @@ there never exists. The harness keeps that choice in `~/.claude.json` under
 `projects[<path>].hasTrustDialogAccepted`.
 
 The rule, measured on the installed harness with fresh directories under a trusted
-`/home/asuramaya/code` (entries read before and after; the harness wrote none):
+`/home/me/code` (entries read before and after; the harness wrote none):
 
   * a directory that is NOT inside a git repository is trusted when it or ANY ancestor has
     `hasTrustDialogAccepted: true` (plain dir, dir with `.claude/settings.local.json`, dir
@@ -19,7 +19,7 @@ The rule, measured on the installed harness with fresh directories under a trust
     repo is trusted, as is any subdirectory of a trusted worktree.
 
 An earlier version of this module applied the first rule to every directory, so it called
-`/home/asuramaya/code/handlingtheloop` (a git repository with no entry of its own) trusted
+`/home/me/code/some-project` (a git repository with no entry of its own) trusted
 while the harness refused it.
 
 Trust is the operator's to grant: by running `claude` once in the directory and accepting the

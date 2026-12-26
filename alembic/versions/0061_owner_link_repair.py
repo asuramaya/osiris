@@ -21,7 +21,7 @@ stranded gets its one more touch:
     writes as of main 548421f): resolve to osiris's own coordinating seat.
   - agent:deckard / agent:d00dbe16 (4 rows, malformed, no live seat behind either):
     now fall through to their project's coordinator instead of stopping cold.
-rotten-apple's 15 (Ptah/Ra, no coordinator -- a genuine management conflict, not a data
+one project's 15 (two peers, no coordinator -- a genuine management conflict, not a data
 bug) and compacttest's 1 (an expected, deliberately-retired test seat) are left
 untouched by design; both stay on the operator's desk, not this migration's.
 

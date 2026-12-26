@@ -123,6 +123,33 @@ async def test_soul_key_rotate_begin_then_finish_round_trips(
     assert not legacy_path.exists()
 
 
+async def test_soul_key_rotate_run_again_moves_rows_written_under_the_old_key(
+    tmp_path, actions: Actions,
+) -> None:
+    """A service that was not restarted yet still writes under the old key. The second run moves
+    those rows and makes no new key; before, it refused, and `--finish` could never go through."""
+    key_file = tmp_path / "soul.key"
+    key_file.write_bytes(Fernet.generate_key())
+    old = Fernet(key_file.read_bytes())
+    begin = await soul_key.soul_key_rotate(actions.pool, path=str(key_file))
+    assert "error" not in begin
+    new_key = key_file.read_bytes()
+    await actions.pool.execute(
+        "INSERT INTO soul_lines (harness, anchor_sid, line_idx, raw_line, line_hash) "
+        "VALUES ('claude-code', 'late', 0, $1, 'x')", old.encrypt(b"a late line"))
+    refused = await soul_key.soul_key_rotate(actions.pool, path=str(key_file), finish=True)
+    assert "still under the old key" in refused["error"]
+
+    again = await soul_key.soul_key_rotate(actions.pool, path=str(key_file))
+    assert again["resumed"] is True and again["census"]["hot_rewrapped"] == 1
+    assert key_file.read_bytes() == new_key
+    line = await actions.pool.fetchval(
+        "SELECT raw_line FROM soul_lines WHERE anchor_sid='late'")
+    assert Fernet(new_key).decrypt(bytes(line)) == b"a late line"
+    assert "error" not in await soul_key.soul_key_rotate(
+        actions.pool, path=str(key_file), finish=True)
+
+
 async def test_soul_key_restore_drill_refuses_with_no_repo_configured(actions: Actions) -> None:
     out = await soul_key.soul_key_restore_drill(actions.pool)
     assert "error" in out

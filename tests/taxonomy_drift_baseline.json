@@ -4,7 +4,6 @@
   "docs/CLI.md": 11,
   "docs/CROSS_HARNESS.md": 1,
   "docs/REFERENCE.md": 4,
-  "docs/SPEC-agent-manager.md": 2,
   "src/cli.py": 76,
   "src/mcp_server.py": 41,
   "src/orchestrator/graph_layout.py": 31,

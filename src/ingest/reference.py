@@ -453,7 +453,7 @@ async def backfill_bootstrap_orphan_references(
     canonical starts with `ref:<name>-` for an EXISTING active SoftwareProject `<name>`,
     recovering a fact the canonical itself still encodes (`bootstrap_project`'s own
     `topic=f"{project}-{topic}"` naming), never inventing one. Longest project name wins
-    on a prefix collision, so e.g. a project "monster" can never steal a "monsterhouse-"
+    on a prefix collision, so e.g. a project "sun" can never steal a "sunflower-"
     canonical.
 
     DELIBERATELY EXCLUDED, not silently skipped, reported in `unmatched` instead: any

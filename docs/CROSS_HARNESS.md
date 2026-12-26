@@ -1,50 +1,18 @@
-# Cross-Harness Operation
+# One memory for several agent programs
 
-Osiris is an "MCP for memory" graph: a harness-agnostic persistence layer that any
-MCP-compatible agent can read from and write to. This document covers the contract
-between Osiris and the agent harness (Claude Code, DSH, Crush, Cursor, etc.).
+Any agent program that speaks the Model Context Protocol (MCP) can read and write the same Osiris:
+Claude Code, Crush, OpenCode, Codex, the DeepSeek Harness (DSH) and others. This page shows how to
+connect each one, and then what a program and Osiris owe each other.
 
-## Architecture
+Words used here: an agent **mounts** when it tells Osiris who it is; the **anchor** is the path that
+stays the same when a session resumes, so the same agent is recognized; a **lineage** is one agent
+through all its sessions; a **seat** is a lasting place with a name and a job that one agent after
+another fills.
 
-```
-Agent (any MCP client) ←→ [MCP streamable-http] ←→ Osiris MCP Server (:8790 by default)
-                                                       ↕
-                                              Postgres, event-sourced graph
-                                              Redis, queues / token buckets
-```
+## Connecting a program
 
-The Osiris MCP server is a Python FastMCP process, on port 8790 unless configured
-(`osiris_mcp_port`). It:
-- Exposes its tools over MCP streamable HTTP (and over stdio when run as a per-session process)
-- Runs as a systemd user service (`osiris-mcp.service`) or, after `osiris setup`, as an ordinary background process
-- Shares ONE database pool for the whole fleet (bounded connections)
-- Has NO persistent in-memory state (identity survives server bounces via `agent_mounts` table)
-
-## Identity / Mount
-
-To attribute writes to YOUR agent (instead of the anonymous `session` bucket):
-
-```
-mount(cwd="/path/to/project", job_dir="<durable-anchor-path>")
-```
-
-The `job_dir` is harness-specific:
-- **Claude Code**: `~/.claude/jobs/<id>` (the CLAUDE_JOB_DIR)
-- **DSH**: auto-detected from the workspace slug in `~/.dsh/sessions/<slug>/`
-- **Crush and OpenCode**: nothing to pass. Both save a tool call to their own database before
-  running it, so the session whose `mount` call has no answer yet is the one asking. Two
-  sessions asking in the same folder at the same moment are refused, never guessed between.
-  After a server restart they keep their identity, with or without mounting again
-- **Codex**: nothing to pass. It names its session and its model on every call, so it keeps its
-  identity through a server restart, also when the server cannot read its files
-- **Other harnesses**: pass an absolute path that is unique to the session and stays the same
-  when it resumes. Without one, `mount` is refused and writes stay anonymous.
-  In the small profile (`OSIRIS_MCP_PROFILE=core`) such a program gets a temporary identity for
-  its connection instead, named `agent:temp-<program>-<number>`. It may record, open and close
-  promises, and leave or pick up a project's handoff. It has no mail and no seat
-
-Mounting with a known anchor RE-ATTACHES you to your previous identity (agent id, seat,
-lineage). Mounting for the first time MINTS a new agent.
+**Connecting Claude Code:** `./osiris setup --claude` adds the entry, or by hand:
+`claude mcp add --transport http --scope user osiris http://127.0.0.1:8790/mcp`.
 
 **Connecting Crush:** add this to the project's `crush.json`, or to
 `~/.config/crush/crush.json` for every project.
@@ -91,6 +59,54 @@ approval_mode = "approve"
 Without that limit Codex keeps about 12,000 characters of an answer and drops the middle, and
 `orient` in a busy project is longer than that.
 
+**Connecting DSH:** merge `deploy/dsh-osiris-preset.yml` into
+`~/.dsh/profiles/web/cordis.patch.yml`. Optionally, `dsh-plugin/install.sh /path/to/deepseek-harness
+~/.dsh/profiles/web` adds a plugin that registers each session when it starts and releases it when it
+ends; run it again after every update of the harness ([`dsh-plugin/README.md`](../dsh-plugin/README.md)).
+If the tools vanish after a restart of the memory server, restart the DSH host.
+
+## Architecture
+
+```
+Agent (any MCP client) ←→ [MCP streamable-http] ←→ Osiris MCP Server (:8790 by default)
+                                                       ↕
+                                              Postgres, event-sourced graph
+                                              Redis, queues / token buckets
+```
+
+The Osiris MCP server is a Python FastMCP process, on port 8790 unless configured
+(`osiris_mcp_port`). It:
+- Exposes its tools over MCP streamable HTTP (and over stdio when run as a per-session process)
+- Runs as a systemd user service (`osiris-mcp.service`) or, after `osiris setup`, as an ordinary background process
+- Shares ONE database pool for the whole fleet (bounded connections)
+- Has NO persistent in-memory state (identity survives server bounces via `agent_mounts` table)
+
+## Identity / Mount
+
+To attribute writes to YOUR agent (instead of the anonymous `session` bucket):
+
+```
+mount(cwd="/path/to/project", job_dir="<durable-anchor-path>")
+```
+
+The `job_dir` is harness-specific:
+- **Claude Code**: `~/.claude/jobs/<id>` (the CLAUDE_JOB_DIR)
+- **DSH**: auto-detected from the workspace slug in `~/.dsh/sessions/<slug>/`
+- **Crush and OpenCode**: nothing to pass. Both save a tool call to their own database before
+  running it, so the session whose `mount` call has no answer yet is the one asking. Two
+  sessions asking in the same folder at the same moment are refused, never guessed between.
+  After a server restart they keep their identity, with or without mounting again
+- **Codex**: nothing to pass. It names its session and its model on every call, so it keeps its
+  identity through a server restart, also when the server cannot read its files
+- **Other harnesses**: pass an absolute path that is unique to the session and stays the same
+  when it resumes. Without one, `mount` is refused and writes stay anonymous.
+  In the small profile (`OSIRIS_MCP_PROFILE=core`) such a program gets a temporary identity for
+  its connection instead, named `agent:temp-<program>-<number>`. It may record, open and close
+  promises, and leave or pick up a project's handoff. It has no mail and no seat
+
+Mounting with a known anchor RE-ATTACHES you to your previous identity (agent id, seat,
+lineage). Mounting for the first time MINTS a new agent.
+
 Every decision and thread keeps the program and model that wrote it; `recall` shows them as
 `written_by`. The model is the one running at that moment, read from the program's own record;
 where that proves nothing it says `unknown`.
@@ -114,7 +130,7 @@ Rather than relying on the `orient()` briefing, which is long, use the small too
 |---|---|
 | `get_status()` | Identity, mail and fleet pulse in a few lines |
 | `threads()` | Your open threads, one line each |
-| `get_object_list(object_type, project?, limit?, offset?)` | Recent threads or decisions of a project, paginated |
+| `get_object_list(object_type, project, limit?, offset?)` | Recent threads or decisions of a project, paginated |
 | `get_mail()` | Unread count and asks |
 | `graph_search(query, project?, lineage?, max_depth?, limit?)` | Graph-aware search |
 | `search(query)` | Full-text search (any scope) |
@@ -129,30 +145,6 @@ Rather than relying on the `orient()` briefing, which is long, use the small too
 The search engine runs four passes in sequence: strict FTS → OR-relaxation → trigram (typo tolerance)
 → semantic (local static embeddings, model2vec, no GPU, no API key). Results are fused
 by reciprocal rank with grade × recency weighting.
-
-## DSH Integration
-
-The `cordis.patch.yml` overlay in the DSH profile (`~/.dsh/profiles/web/`) connects DSH
-to Osiris. A ready preset is `deploy/dsh-osiris-preset.yml`:
-
-```yaml
-- insert:
-    - id: memory-osiris
-      name: '@deepseek-ai/dsh-mcp-client'
-      config:
-        serverName: osiris
-        transport: streamable-http
-        url: 'http://127.0.0.1:8790/mcp'
-        reconnect:
-          enabled: true
-          initialDelayMs: 300
-          maxDelayMs: 5000
-          maxAttempts: 30
-```
-
-Known limitation: the MCP SDK's `StreamableHTTPClientTransport` may cache stale session
-IDs across server restarts. If tools become unavailable, touch the patch file (triggers HMR)
-or restart the Host.
 
 ## Harness Adapter Interface
 
@@ -181,11 +173,11 @@ The most important write tool for cross-harness continuity:
 ```
 record_decision(
     summary="SHORT TITLE",
-    kind="decision|ruling|choice",
+    kind="ruling",             # or reset, override, rejection, choice
     rationale="Full reasoning...",
     repo="project-name",
     resolves=["thread:<id>"],  # if this answers an open thread
-    supersedes=["decision:<id>"],  # if this corrects a prior decision
+    supersedes="decision:<id>",  # if this corrects a prior decision
 )
 ```
 
@@ -194,8 +186,8 @@ This is how the graph accumulates institutional memory across sessions, agents, 
 ## Universal Command Layer
 
 Every slash command maps to a documented MCP tool. Harnesses without a slash command
-system call the MCP tool directly; harnesses with one (Claude Code, DSH) register thin
-wrappers.
+system call the MCP tool directly; in Claude Code thin wrappers are
+registered.
 
 | Claude Code Slash | MCP Tool | Purpose |
 |---|---|---|
@@ -211,13 +203,3 @@ wrappers.
 
 The slash-command files are in `commands/`. The rest of the tools (`mount`, `inbox`,
 `graph_search`, and so on) are called directly.
-
-For DSH: all MCP tools are available directly as mcp__osiris__<tool>. No separate
-slash command registration needed -- the tool IS the command.
-
-## Lifecycle Plugin
-
-The `dsh-plugin/osiris-bridge/` plugin (installed with `dsh-plugin/install.sh`, see
-`dsh-plugin/README.md`) replaces Claude Code's subprocess hooks with in-process event
-listeners. It mounts the session when it starts and releases the mount when it ends, and reaches
-the server over HTTP. Every leg fails open: if Osiris is down, the harness carries on.

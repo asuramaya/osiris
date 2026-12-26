@@ -90,6 +90,13 @@ another folder only finds it by searching.
 
 ## The console
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/console-dark.png">
+  <img src="docs/images/console-light.png" alt="The console: agents by project on the left, a conversation with one of them in the middle, the project's open work on the right">
+</picture>
+
+*Made-up agents and words; the page is the real one.*
+
 The console is a page in your browser, at http://127.0.0.1:8011/ui/. If your agents are Claude Code
 sessions that run in the background, you can work with them from there and leave the terminal closed:
 
@@ -103,14 +110,15 @@ sessions that run in the background, you can work with them from there and leave
 It shows and changes only what is on your own computer. The guide is
 [`docs/CONSOLE.md`](docs/CONSOLE.md).
 
-## What it looks like
+## A handoff you can watch
 
-`./osiris run python scripts/demo_handoff.py` plays three sessions in a throwaway folder and database:
+`uv run python scripts/demo_handoff.py` plays three sessions in a throwaway folder and database:
 Claude Code decides how export files are named and promises the export command; Crush starts
 with nothing in its head, reads that, writes the file, closes the promise and leaves a handoff;
 a new Claude Code session reads Crush's handoff and closes the last promise. The programs and
 their connections are real; only the model is scripted, so it needs no key and your own memory
-is never touched. It needs Claude Code, Crush and Docker installed. Add `--with codex` or
+is never touched. It needs Claude Code, Crush and Docker
+installed, and downloads the developer packages (several hundred MB). Add `--with codex` or
 `--with opencode` to play Codex or OpenCode in Crush's place: each of the four has been run
 that way here, with a scripted model, reading the handoff another program left, writing one decision and closing one
 promise, checked in the database and not in the program's own words.
@@ -151,8 +159,12 @@ After a restart of the computer nothing runs until you run `./osiris setup --yes
 
 To leave: `./osiris setup --uninstall` (add `--check` to see the list first) stops
 everything, puts your tools' settings back exactly as they were, removes the containers and
-**keeps your records**, saying where they are. Deleting them too takes
-`--delete-data <project name>`, typed.
+**keeps your records**, saying where they are. Deleting them too takes one more word,
+the name of the install, which `./osiris setup --uninstall --check` prints:
+
+```bash
+./osiris setup --uninstall --delete-data osiris-install
+```
 
 ## What we measured
 
@@ -175,4 +187,5 @@ sessions read about twice as much text with it.
 [`docs/CLI.md`](docs/CLI.md) (every command) · [`docs/BACKUP.md`](docs/BACKUP.md) ·
 [Running it for a whole team of agents](docs/TEAM.md) ·
 [the ideas behind it](docs/OVERVIEW.md) · [`ARCHITECTURE.md`](ARCHITECTURE.md) ·
-[`LICENSE`](LICENSE) (AGPL-3.0)
+[`SECURITY.md`](SECURITY.md) · [`ROADMAP.md`](ROADMAP.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) ·
+[using it on public records](RESPONSIBLE_USE.md) · [`LICENSE`](LICENSE) (AGPL-3.0)

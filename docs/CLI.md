@@ -1,61 +1,92 @@
 <!-- topic: operations -->
 
-# The `osiris` CLI
+# The `osiris` command
 
-This CLI and the MCP tool surface are the only two supported ways to operate this
-system: the MCP tools for an agent, this CLI for a human at a terminal. Deploy tooling
-is meant to be a first-class step, not a raw asyncpg heredoc; graph navigation is meant
-to be a complete, cheap CLI/MCP surface, not something you fall back to raw SQL for.
-Neither entry point is ever a hand-rolled `python -c` script or a raw `psql` session.
-If a task needs one of those, that's a gap in this surface, not something to route
-around.
+There are three ways to use Osiris: the tools an agent calls, the [web console](CONSOLE.md), and this
+command in a terminal. If a job seems to need a raw `psql` session or a script against the live
+database, that is a gap in these three; please report it.
 
-Installed via `uv sync`: `pyproject.toml`'s `[project.scripts]` entry makes `osiris` a
-real console-script in `.venv/bin/`, not something you run with `python -m` from a
-specific directory. Every subcommand below works from any directory, including outside
-the repository. Where a command does care about a specific checkout (`osiris deploy`,
-see below), that's because the operation is inherently about that checkout, the same
-way `git status` only means something once you're inside a repo. This is not the
-working-directory bug this CLI otherwise avoids: see `src/config/dev_env.py`. A bare
-invocation with no `DATABASE_URL` exported targets the real development instance,
-never a silent, wrong production default.
+After a small install use `./osiris` in the clone. After `uv sync` the command is `.venv/bin/osiris`.
+It works from any folder; `osiris deploy` alone is about one checkout.
 
-Every subcommand follows the same principle: an error names the next step. A dead
-daemon says which unit to check; an ambiguous handle lists the candidates; a refusal
-says what to fix. None of them print a raw Python traceback for a condition the CLI
-can see coming.
+**Which database.** Without `DATABASE_URL`, a command uses the install that `osiris setup` made
+(`~/.config/osiris/install.env`). Next it tries the development database, only on a machine with a
+deployed copy in `~/.local/share/osiris/deployed`. Otherwise it stops and says to run `osiris setup`.
 
-Running `osiris` with no arguments prints a helpful entry point instead of an error
-dump: it shows the newcomer path as two copy-pasteable lines, groups every command by
-what you're trying to do rather than alphabetically, and states plainly that there is
-no separate project-creation command beyond `osiris new` itself. The exit code stays
-`2` (a real usage condition, no command was given); only the text changed. Every
-subcommand's own `--help` ends with at least one worked, realistic invocation.
+**Help.** `osiris` alone prints the commands grouped by what you want to do. On a small install that is
+a short list, and `osiris --help --all` shows every one. Each command's `--help` ends with an example.
+An error names the next step.
 
-The two commands worth memorizing: `osiris new <handle>` then `osiris launch
-<handle>`, enough to get a working, independent instance running. See `osiris new`
-below; everything else on this page is discoverable when you need it, not something to
-hold in memory in advance.
+**`--actor`** is `console` unless you say otherwise: what you type in a terminal counts as your own word.
+Name somebody else only to record that they did it.
 
-`--actor` defaults to `console` (one of the operator-actor sentinels in
-`src.orchestrator.seats._OPERATOR_ACTORS`) on every command below that also exists as
-an MCP tool. A raw terminal call already carries operator authority by construction:
-there's no MCP round-trip and no borrowed agent identity, so typing `--actor` by hand
-normally adds no information. Pass it explicitly only to attribute an action to
-someone or something else.
+## The everyday commands
 
-Consistency with the MCP surface is an enforced invariant, not just a convention:
-`tests/test_cli_mcp_parity.py` walks both the argparse structure here and the live MCP
-tool registry, and fails the test suite if any shared command's name or parameters
-drift apart without an explicit, reasoned allowlist entry. If you're renaming or
-re-parameterizing a command below, that test, not this file, is what catches it first.
+| Command | Does |
+|---|---|
+| `osiris setup` | installs, repairs, copies, restores, uninstalls ([below](#osiris-setup)) |
+| `osiris decide "..." --rationale "..." --repo NAME` | records a decision |
+| `osiris search "..."` | finds records |
+| `osiris show REF` | shows one record |
+| `osiris threads` | lists open work |
+| `osiris thread REF --because "..."` | closes one |
+| `osiris export-records PATH`, `import-records PATH` | your records as a readable file ([below](#osiris-export-records-path-and-osiris-import-records-path)) |
+
+For a team of agents, two more: `osiris new <handle>` makes a place for an agent, `osiris launch
+<handle>` starts one in it. A **seat** is that place: a name and a job that one agent after another
+fills. Its **office** (or seat folder) is the folder with its instructions, and a **pin** is the small
+`.osiris` file that says which project a folder belongs to.
+
+## `osiris setup`
+
+Installs Osiris on a computer with Docker, and looks after that install.
+
+| Command | Does |
+|---|---|
+| `setup --check` | only looks: what is there, which ports are free, every file it would write and every download with its size |
+| `setup` | shows the same plan, asks for a typed `yes` (or takes `--yes`), then installs. Run again, it repairs what it made |
+| `setup --claude`, `--crush`, `--codex`, `--opencode` | adds the memory server to that program's settings, and only then. The plan shows the file and the change first; a file that cannot be edited safely is left alone and the line to add is printed |
+| `setup --profile core\|full` | a short list of tools (the default) or every tool. Chosen at the first install, not changed later |
+| `setup --with-worker` | also starts Redis and the background worker. Without them background jobs are off, and what needs them says so |
+| `setup --offline` | downloads nothing, and stops if something is missing |
+| `setup --mcp-port`, `--console-port`, `--db-port`, `--redis-port` | other ports than 8790, 8011, 15432 and 16379 |
+| `setup --project NAME` | the name of the install (`osiris-install`); another name makes a second, separate one |
+| `setup --stop` | stops the servers it started, each only if it is still the same process |
+| `setup --autostart`, `--no-autostart` | starts them after a reboot, or no longer. Three user services of systemd, nothing as root. On a Mac a LaunchAgent is written, untried |
+
+It never touches an Osiris, a database or a settings entry it did not make. It does one of these things
+at a time. Without a terminal, whatever asks for a typed `yes` changes nothing and says to add `--yes`.
+Exit code 2 means it stopped before changing anything.
+
+**Copies.** `setup --backup` copies the database to `~/.local/state/osiris/copies/`, with its size and
+checksum in a note beside it, and prints the command that puts it back. The newest three are kept.
+`setup --backup-status` says whether there is a copy and how old it is. The encryption key is not in the
+copy: keep it elsewhere too.
+
+**Putting a copy back.** `setup --restore FILE` puts back all of it or none. It checks the file, copies
+what is there now, stops the servers, restores into a new database, checks that it is whole and brings
+it to this version. Only then do the two databases change names. If anything goes wrong before that, your
+records stay as they were and the exit code is 1. What was there stays as
+`osiris_before_restore_<time>` until the next restore or an uninstall.
+
+> Put back only copies you made yourself. A file made by somebody else can run its own code with full
+> rights over the database. Setup stops at functions, triggers, rules and the like that a database of
+> that version does not have, and names them; `--accept-code` goes on if you put them there. That check
+> does not make a stranger's copy safe. For records from other people use `import-records`.
+
+**New code.** After you pull, `setup --yes` copies the database if migrations wait, stops the servers,
+migrates and starts them again. If a migration fails, the database stays as it was, the servers stay
+stopped and the message names the copy.
+
+**Leaving.** `setup --uninstall` stops the servers, takes back exactly what it added to your programs,
+removes autostart and the containers, writes one more copy and **keeps your records**, saying where they
+are. `--check` shows the list first. `--delete-data PROJECT`, with the name of the install typed, deletes
+the records too.
 
 ## `osiris new <handle> [path] [--project P] [--model M] [--actor <who>]`
 
-One of the two commands worth memorizing: it founds an independent, self-managed project
-from memory, without notes. It founds a self-managed seat: a seat with no `managed_by`
-edge at all, never a flag but the absence of that edge. It uses the same steps `mint-seat`
-does.
+Makes a seat that answers to nobody else (it has no `managed_by` link), in the same steps as
+`mint-seat`.
 
 One call does all of the following: create the code workspace directory if it doesn't
 exist (`path`, defaulting to `~/code/<handle>`; no git repo required, since a seat's
@@ -123,9 +154,7 @@ it by hand, deliberately.
 
 ## `osiris seed [--compositions-only]`
 
-`src/init.py`'s seeder as a first-class deploy step: adding a new default
-composition, or re-rooming an existing one, is never a raw `asyncpg` heredoc against
-the live database again. `--compositions-only` seeds and rooms `DEFAULT_COMPOSITIONS`
+Puts the built-in saved views (compositions) into the database. `--compositions-only` seeds and rooms `DEFAULT_COMPOSITIONS`
 and skips the slow, one-time design-canon ingest (repo-relative doc paths that only
 make sense on a fresh install); bare `osiris seed` runs the full process. Idempotent
 either way: a second run never duplicates a composition or a room, it only heals
@@ -133,40 +162,23 @@ forward.
 
 ## `osiris launch <handle> [--model] [--fresh] [--verbose] [--debug]`
 
-Gives a seat a running process. **Default mode: `claude --bg`**, the harness's own
-background-session surface. Every process this creates is visible in the operator's
-own `claude agents` list by construction. Identity is established on the session's
-first turn (a boot prompt telling it to `mount()` then `claim_name(handle)`, the same
-proven adoption path a human follows into a fresh office), since a `--bg` process has
-no channel for stamping an identity through environment variables.
+Gives a seat a running process. **By default it runs `claude --bg`**, so every process it
+creates is in your own `claude agents` list. The seat's identity is bound before the process starts; its
+first prompt tells it to `mount()` and then read `inbox()`.
 
-**`--debug` keeps the original PTY-broker mode alive** as an explicit fallback: the
-manager daemon's `pty_spawn` operation, called directly, attachable via `osiris attach
-<handle>`, for an incident, or when `claude --bg` isn't available. It is no longer the
-default; the harness-native mode's own process is not attachable this way (it has no
-PTY osiris ever opened), so reach for `--debug` specifically when you need an
-interactive terminal on the fresh process.
+**`--debug`** starts it in a terminal held by the manager daemon instead, which `osiris attach <handle>`
+can open. Use it when you need that terminal, or when `claude --bg` is not available. A process started
+the default way cannot be attached to.
 
-Both modes call `trigger.py`'s `launch_seat()` directly, with `operator_authorized=True`:
-that function's own docstring is explicit that no MCP-invoked caller can ever set this
-flag, since it's a seat-to-seat function normally gated by a `managed_by` graph edge, but
-a human driving this CLI already acts as an out-of-band authority, the same trust
-boundary `src.manager.attach` already stands in for. One implementation, two entry
-points, never two separately drifting copies of the spawn logic. The seat-lookup guard (unknown handle,
-ambiguous handle, no `anchor_cwd`) and the bounded post-spawn confirmation poll both stay
-CLI-side on purpose in either mode, see `_cmd_launch_harness`'s and `_cmd_launch_pty`'s
-own docstrings for why.
+The model is `--model`, then the seat's `intended_model`, then the model its last holder ran on, then
+the configured default. An agent can launch only the seats it manages; you, at a terminal, any.
 
-Both modes share the same model precedence (`--model` flag, then the target seat's own
-stamped `intended_model`, then an economy default for a low-stakes wake) and the same
-bounded-poll honesty discipline, never a bare `launched: true`:
+Either way it reports only what it has checked:
 
 - **`--debug` (PTY) mode**: polls for a few seconds (bounded, never an indefinite
   wait) for two facts: whether the window is actually alive, and whether a fresh
   process has mounted at the office and self-reported which model it's running. If
-  those two disagree, the receipt reports a mismatch and names both models, a known
-  bug class now caught mechanically instead of requiring a human to re-derive it from
-  `whois()`/`dossier()` by hand.
+  those two disagree, the answer says so and names both models.
 - **Default (`--bg`) mode**: polls `claude agents --json` (bounded, same discipline)
   for the spawned process to appear, then reports it confirmed, with a pointer to find
   it in `claude agents` under the reported handle, plus the harness's own session id
@@ -237,6 +249,9 @@ fact is refused and left to a person. The default is a dry run that prints the l
 refusals; `--execute` folds.
 
 ## `osiris export-records PATH` and `osiris import-records PATH`
+
+`export-records` takes `--types T ...` to choose the kinds of record and `--overwrite` to replace an
+existing file.
 
 The open format: decisions, promises and evidence as one plain text file (one JSON record per
 line, versioned, every line and the whole file checksummed), history included, so a person can
@@ -364,29 +379,16 @@ and exits clean; a pending revision runs `upgrade head` and reports what it appl
 (`0037..0038 applied`); a failed upgrade is reported honestly and exits nonzero, never
 a raw traceback.
 
-## `osiris setup`
-
-The first-time install as one command, for someone with a clean clone and Docker. `osiris
-setup --check` only looks: it reports what is installed, which ports are free, whether an
-Osiris is already here, and prints the plan (every path it would write and every download,
-with rounded sizes). `osiris setup` asks for a typed `yes` (or take `--yes`) and then
-starts PostgreSQL from `deploy/compose.install.yml`, makes the encryption key,
-migrates and seeds, starts the memory server and console as ordinary background
-processes (no systemd; no Redis and no worker unless you pass `--with-worker`: with the
-queue address (REDIS_URL) empty, background jobs are off and what needs the worker answers in
-one sentence; a queue address that is set but does not answer still fails as before), records a first decision and reads it back. `--offline` downloads
-nothing and stops if something would have to be fetched. `--profile core` (the default for a new install) starts the memory server with a short list of tools, `--profile full` with every tool; the choice is recorded and kept on repair. `--claude`, `--crush`, `--codex` and `--opencode` register
-the memory server with that tool, only when you ask: the plan shows the file and the change first, the file is replaced atomically with the rest of it kept (a link stays a link), a file that cannot be edited safely (invalid TOML, a JSON file with comments) is left untouched and the line to add is printed. For Codex, setup also prints advice, never written: `tool_output_token_limit = 40000` at the top of its config, so a long answer is not cut in the middle. A second run repairs what setup made;
-an Osiris, database or tool entry it did not make is reported and left alone. `--backup` copies the database into setup's own folder (`~/.local/state/osiris/copies/`, the newest three are kept) with its size and checksum in a note beside it, and prints the command that puts it back; the encryption key is not in the copy, keep it elsewhere too. `--restore FILE` puts a copy back, all of it or none: it checks the file, copies what is there now, stops the servers, restores into a new database, checks that it is whole and migrates it to this version, and only then changes the names of the two, in one step. If anything goes wrong before that, the records stay as they were, one sentence says so and the exit code is 1. If the database stops answering during that step, it says that the outcome is not known yet and how to look, and keeps the copy it made. Only put back copies you made yourself: a file made by somebody else can run its own code with full rights over the database; records from other people come in with `import-records`. The empty tables come first, then the rows: functions, checks, defaults, computed columns, domains, casts, operators, foreign servers and columns of another type that a database of the copy's own version does not have stop the restore before a row is loaded, and triggers, rules, views, indexes and publications before the copy is used, each by name; a subscription to another database is left out and said (a file made by hand can still run commands of its own while it is read, so this does not make a stranger's copy fit to restore); if you put them there yourself, `--accept-code` goes on (`--yes` alone does not). Sessions seen shortly before the copy was made are not shown as present, and the last lines say whether the key here opens the stored session text. What was there before stays as the database `osiris_before_restore_<time>` until the next restore or an uninstall. Of the copies made before an upgrade the newest two are kept, and of those made before a restore too, apart from the three. After you pull new code, `osiris setup --yes` again copies the database first (only when it holds records and migrations are pending), stops the servers that run the old code, migrates and starts them on the new code; if a migration fails the database stays at the revision it had (an upgrade run is one transaction), the servers stay stopped and the message names the copy. `--autostart` starts the servers again by themselves after a reboot (three user services of systemd, named after the project, shown before they are written, nothing needing root; on a Mac a LaunchAgent file is written and is untried); `--no-autostart` removes them. `--uninstall` is the way out: it stops the servers, takes back exactly what setup added to Claude Code, Crush, Codex and OpenCode (byte for byte when the file is still what setup wrote), removes autostart and the containers, writes one more copy, and KEEPS your records (data volume, key, passwords, copies), saying where they are; `--check` shows the list without doing it; `--delete-data PROJECT` (the project's name typed) deletes the records too. Setup does one of these at a time: two of them in one call are refused. Without a terminal, whatever asks for a typed yes changes nothing and says to add `--yes`. `--stop` stops the servers setup started, each only if it is still the same process. Exit
-code 2 means it stopped before changing anything.
-
 ## `osiris deploy`
 
 The deploy process as one guarded command, replacing a hand-typed restart of the
 services followed by a smoke run. The services import straight from the working tree, so
 a half-written edit must never be restarted into them.
 
-Six steps, always in this order:
+For the layout in [`TEAM.md`](TEAM.md) only; an install made by `osiris setup` is updated with
+`osiris setup --yes`.
+
+Eight steps, always in this order:
 
 1. **The dirty-tree guard.** Any tracked file under `src/` with an uncommitted change
    (staged or not, everything but a brand-new untracked file, which nothing imports
@@ -397,14 +399,17 @@ Six steps, always in this order:
    compared against the latest migration on disk. A match prints `migrations: up to date`
    and goes on. A pending revision runs and prints what it applied; a failed upgrade
    refuses the whole deploy, nothing restarts. New code never runs against an old schema.
-3. **Restart** `osiris-mcp`, `osiris-worker`, `osiris-console` (`systemctl --user
-   restart`).
-4. **Smoke test**, per-surface (the same probe `osiris smoke` runs).
-5. **The composition count check, verified by comparison, never assumed.** The
+3. **Prepare.** Installs the unit files, makes missing keys, and waits up to 15 minutes for a running
+   database dump.
+4. **Restart** every service in `deploy/user/`: boot-heal, console, manager, mcp, pulse and worker.
+5. **Check and record.** Waits for the console and the memory server, refuses to record the deploy if a
+   check fails, then records the commit.
+6. **Smoke test**, the same probe `osiris smoke` runs.
+7. **The composition count check.** The
    database's actual composition count is compared against `DEFAULT_COMPOSITIONS`'s
    own length; a shortfall prints exactly what to run (`osiris seed`) rather than
    leaving you to guess whether it happened.
-6. **The deploy snapshot.** Only on a green deploy (smoke came back clean, a real
+8. **The deploy snapshot.** Only on a green deploy (smoke came back clean, a real
    HEAD was recorded): pins `~/.local/bin/osiris` at a worktree checked out to the
    deployed commit (`scripts/update_deploy_snapshot.sh`), separate from the main
    checkout; see
@@ -417,8 +422,7 @@ Six steps, always in this order:
 Not every change is gated by a restart, and `osiris deploy` says so plainly rather
 than implying a hold protects everything:
 
-- **Restart-deployed**: the long-running services (`osiris-mcp`, `osiris-worker`,
-  `osiris-console`) import straight from the working tree at process start. A held,
+- **Restart-deployed**: the long-running services import straight from the working tree at process start. A held,
   uncommitted change here is genuinely inert until the next restart; the dirty-tree
   guard above is what makes that hold meaningful.
 - **Commit-deployed**: a `Type=oneshot` systemd timer (`osiris-preflight`,
@@ -447,7 +451,7 @@ session currently has mounted. It's never needed when folding your own project, 
 requires `--because` alongside it, naming why the guard is being overridden.
 
 **Renamed from `fold-project`.** `osiris fold-project <dupe> <into> --evidence <text>`
-still works with the same arguments (SoftwareProject only). It is a hidden alias that
+still works with the same arguments (SoftwareProject only). It is an older name that
 prints a one-line pointer to `merge`.
 
 ## `osiris unmerge <dupe> --because <text> [--actor <who>] [--execute]`
@@ -537,9 +541,8 @@ the exact `launch(target=...)` call to start it next.
 
 ## `osiris backfill <target> [--apply] [--because R] [--only-bases ID,...] [--limit N] [--newest-first]`
 
-The command-line equivalent of one of eight repair targets (identity/provenance
-backfills), calling the same `orchestrator.backfill.run_backfill` that the `backfill`
-MCP tool and the UI's Repairs panel call. Dry run is the default for every target;
+Runs one of the repair targets listed by `osiris backfill --help`, the same ones as the `backfill` tool
+and the console's Repairs panel. Dry run is the default for every target;
 `--apply` writes and requires `--because`.
 
 ## `osiris composition <list|run|run-spec|save> [name] [--spec JSON] [--kind K] [--subject S] [--fields F ...] [--take N] [--depth N] [--offset N] [--actor <who>] [--json]`
@@ -553,8 +556,8 @@ fourth mode straight onto `compositions.run_spec` for an ephemeral, never-saved 
 
 ## `osiris backup-settings <get|write> [--vault-path P] [--timer UNIT=ONCALENDAR]... [--offload-add NAME --offload-kind local|restic --offload-target PATH_OR_URL --offload-schedule ONCALENDAR [--offload-mountpoint P] [--offload-disabled]] [--offload-remove NAME] [--timer-schedules JSON] [--offbox-repositories JSON] [--because R] [--ruling REF]`
 
-Reads or writes the backup configuration: the vault path, the five backup timer
-schedules, and offload targets. `write` requires `--because`.
+Reads or writes the backup configuration: where `backup-status` looks for the
+vault (the backups themselves use `OSIRIS_VAULT`), the six backup timer schedules, and offload targets. `write` requires `--because`.
 
 `--vault-path` must always resolve to a location on this machine: validated as
 absolute, existing, and writable, and refused outright if it doesn't resolve onto a
@@ -581,17 +584,15 @@ directly rather than through the generic composition command, since no other pat
 passes through its own `--vault`/`--backups` path overrides. `--vault`/`--backups`
 override the production paths, for a test or a non-standard setup.
 
-## `osiris soul-key <status|init|rotate|restore-drill|enroll-recovery|verify-recovery|recover|reseal> [flags]`
+## `osiris soul-key <status|init|rotate|restore-drill|enroll-recovery|verify-recovery|recover|reseal|envelope> [flags]`
 
 Inspect, rotate, or recover the soul-store encryption key, check that recovery works, and
 drill an off-box backup's own restorability. The key itself is created by `osiris deploy`
 when missing; `init` is the manual door. `status` is instant (it reads the background
 encryption job's progress; `--exact` does the slow full count). Full mechanism, custody ladder, every flag, and exact
 terminal output for each action: [`KEYS.md`](KEYS.md#everyday-operation).
-`status`/`init`/`rotate`/`restore-drill` are also exposed over the console's own
-network routes (reachable only from the local machine). `enroll-recovery`/`verify-recovery`/`recover`
-stay command-line only by design: no action here is ever exposed to an automated
-agent. `reseal` moves an existing key onto the machine's TPM once your user has joined
+No memory tool offers any of this to an agent. The console, on this machine only, offers most of it in
+the browser. `reseal` moves an existing key onto the machine's TPM once your user has joined
 the `tss` group; the key itself does not change (the worker also does this by itself).
 
 ```
@@ -642,14 +643,12 @@ the backup password does not exist (a deploy creates it). See
 
 ## `scripts/osiris_prune_ladder.py [--manifest | --apply-if-clear | --apply]`: the retention schedule
 
-Not an `osiris` subcommand yet: a standalone script, run by hand or by a weekly pair
-of scheduled tasks. Thins the database dump population in `backups/` and the vault,
+Not an `osiris` subcommand yet: a standalone script, run by hand or by a daily pair
+of timers. Thins the database dump population in `backups/` and the vault,
 plus the vault's own base backups, write-ahead log archive, and transcript chains,
-using a classic thinning pattern: every survivor inside 48 hours stays whole, 48 hours
-to 30 days thins to one per day, 30 days to a year thins to one per week, and beyond
-that thins to one per month. A dry run is always the default: a bare invocation only
+by the rules in [`BACKUP.md`](BACKUP.md#what-is-kept). A dry run is always the default: a bare invocation only
 prints what would be removed, `--apply` actually deletes what it just printed, and the
-weekly pair instead uses `--manifest` (sends the identical dry run for review) then,
+daily pair instead uses `--manifest` (sends the identical dry run for review) then,
 about 20 hours later, `--apply-if-clear` (applies only if that plan is still marked
 current, meaning it was given in advance and not since marked stale). This is a
 distinct mechanism from `osiris retention` (which thins database tables and has its
@@ -694,7 +693,7 @@ ones. Most act on the record directly and take `--json` when they read.
 
 | Group | Commands | Does |
 |-------|----------|------|
-| Start and end a session | `resume`, `stop` | `resume` continues a seat's last session for one turn; `stop` ends a seat's live process |
+| Start and end a session | `resume`, `stop` | `resume` continues a seat's last session in the background; `stop` ends a seat's live process |
 | Read the record | `status`, `show`, `search`, `dossier`, `object-events`, `succession-chain`, `inspect`, `candidates`, `threads`, `inbox`, `desk`, `roster`, `backlog`, `team`, `practices`, `citation` | one record, a list, or the mailbox, as at a terminal instead of through the tools |
 | Write the record | `send`, `decide`, `thread`, `cite`, `proposal`, `settings`, `declare-machine-identity` | send mail, record a decision, resolve a thread, cite a transcript, judge one proposal, change a setting |
 | Retire | `retire-agent`, `retire-assertion`, `retire-link`, `retire-object`, `retire-project`, `retire-seat`, `vacate-seat` | take a record out of use without deleting it |
@@ -703,13 +702,3 @@ ones. Most act on the record directly and take `--json` when they read.
 | Check the system | `lint`, `audit`, `boot-status`, `context-pct-log`, `graph-export`, `graph-migrate`, `layout` | integrity checks and repair jobs on the graph |
 | Memory and transcripts | `bootstrap`, `rematerialize`, `rebuild-transcript`, `retention` | bring a project's notes in, rebuild a session's file, thin old rows |
 | Backup and recovery | `at-home`, `envelope-drill`, `nas-first-offload`, `repo-thin`, `time-machine` | what waits for you in person, key and restore drills, offload and thin the backup repository, open a past moment in a throwaway database |
-
-## Why this CLI exists
-
-`osiris` is one of exactly two ways into this system, the other is the MCP tool
-surface an agent uses. Both exist so that "how do I do X" always has a documented,
-honest, idempotent answer instead of a hand-rolled one-off. If you find yourself
-reaching for a raw `psql` session, a bare `systemctl` invocation, or a `python -c`
-heredoc against the live database, stop: that's a gap in this surface, not a reason to
-route around it. See [`../ARCHITECTURE.md`](../ARCHITECTURE.md) for how the graph
-itself is structured, and report any gap you find.

@@ -20,7 +20,7 @@ Thread is (migration_0060.py's own EXPIRY law). Two routes feed one shared guard
         - repo:khnum-launch-acceptance-4 carries an active Decision in_repo (itself likely
           another same-run test artifact, but this sweep never guesses past its own guard)
         - repo:realrepo carries two active `governs` edges
-        - repo:deepseek-harness's own on_disk_path (/home/asuramaya/code/dsh/deepseek-
+        - repo:deepseek-harness's own on_disk_path (~/code/dsh/deepseek-
           harness) is STILL PRESENT on disk, not stale, contradicting the dispatch's own
           characterization of it as disk-census-gone
       repo:dbghusk/repo:dbgsurv/repo:realrepo already match route (1) (actor='test' at

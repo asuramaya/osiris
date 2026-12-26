@@ -193,7 +193,8 @@ async def soul_key_rotate(
     """Two steps. Without `finish`: `soul_crypto.soul_key_rotate_begin` mints a new
     key and parks the old one, then this runs `soul_store.rewrap_soul_lines_key` for
     real (`dry_run=False`) using the two keys `begin` just handed back, so every row
-    that exists RIGHT NOW moves onto the new primary in the same call. With
+    that exists RIGHT NOW moves onto the new primary in the same call. Run again while that
+    rotation is open, it makes no new key and moves the rows written since. With
     `finish`: refuses unless a rotation is in flight, refuses unless a FRESH
     dry-run re-wrap census comes back clean (zero rewrapped, zero broken, a
     not-yet-restarted daemon may still be writing under the old key), then calls
@@ -228,6 +229,17 @@ async def soul_key_rotate(
                              "soul-key rotate` (without --finish) to sweep them "
                              "before finishing", "census": census}
         return soul_crypto.soul_key_rotate_finish(path=path)
+    if status["rotation_in_flight"]:
+        # the second run: the key was already changed, so only the rows a not yet restarted
+        # service wrote under the old key are moved; no new key is made
+        resolved = Path(status["path"])
+        census = await rewrap_soul_lines_key(
+            pool,
+            new_fernet=Fernet(soul_crypto.read_key_bytes_at(  # noqa: ASYNC240
+                resolved, explicit=path is not None)),
+            old_fernet=Fernet(soul_crypto.read_legacy_key_bytes(resolved)),  # noqa: ASYNC240
+            dry_run=False)
+        return {"path": str(resolved), "resumed": True, "census": census}
     begin = soul_crypto.soul_key_rotate_begin(path=path, print_recovery=print_recovery)
     if "error" in begin:
         return begin

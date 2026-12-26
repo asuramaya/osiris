@@ -1,4 +1,4 @@
-"""THE PTY BROKER — tmux-with-a-graph, minus the graph (SPEC-agent-manager.md §2, §4.5).
+"""THE PTY BROKER — tmux-with-a-graph, minus the graph (ARCHITECTURE.md section 9).
 
 Phase 1's daemon (`osiris-manager`, not yet built — this module depends on NOTHING under
 `src/manager/` besides the stdlib, so wave 2 can import it whole) will hold one `PtyBroker` for

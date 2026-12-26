@@ -1,5 +1,5 @@
-# Osiris manager (the sacred proc) — systemd USER unit. See docs/SPEC-agent-manager.md
-# §1 doctrine 3 (`2ceb7ba0`) and §4.0/§4.8, and src/manager/daemon.py's module docstring.
+# Osiris manager (the sacred proc) — systemd USER unit. See ARCHITECTURE.md
+# section 9 and src/manager/daemon.py's module docstring.
 #
 # What this is: the daemon that owns lifecycle for bodies (constitution #2, `f1803b4a` —
 # HANDS, ADMITTED AND GOVERNED). It holds HANDLES, never children: every body runs in its

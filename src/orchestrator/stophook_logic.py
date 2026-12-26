@@ -85,10 +85,10 @@ async def owned_obligations(
     peer-governed project's own obligations (owner_normalization.py's own
     `_coordinating_seat_for_project`: no manager on record resolves to the literal
     'operator') still count here for EVERY governing seat's own `project` figure
-    regardless of whether that resolution has actually been applied. rotten-apple's own 11
+    regardless of whether that resolution has actually been applied. one project's own 11
     rows were deliberately excluded from the one migration run that would have retitled
     them, since that was judged to be that project's own data defect, not this codebase's
-    to touch, so they remain genuinely, literally owner='rotten-apple' today, and this
+    to touch, so they remain genuinely, literally owner=that project today, and this
     counts them by that literal string, not a hypothetical resolved one."""
     owners = await owner_refs(conn, agent_id)
     row = await conn.fetchrow(

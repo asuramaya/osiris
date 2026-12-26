@@ -5,37 +5,6 @@
 For somebody who runs Osiris as a lasting service for many agents on one computer. A first install
 needs none of this: see [`INSTALL.md`](INSTALL.md).
 
----
-
-## The DeepSeek harness (DSH)
-
-#### 1. Add the memory server
-
-In your DSH profile, for example `~/.dsh/profiles/web/cordis.patch.yml`:
-
-```yaml
-plugins:
-  "@deepseek-ai/dsh-mcp-client":
-    servers:
-      osiris:
-        type: streamable-http
-        url: http://127.0.0.1:8790/mcp
-```
-
-#### 2. Optional: the DSH plugin
-
-The plugin registers each session with Osiris by itself and saves its state before the context is
-compacted. Install it into your own checkout of the harness, and run this again after every update
-of the harness:
-
-```bash
-dsh-plugin/install.sh /path/to/deepseek-harness ~/.dsh/profiles/web
-```
-
-Give both paths. `dsh-plugin/README.md` says what the script changes.
-
----
-
 ## Systemd service files (Production / Local Daemon)
 
 The files in `deploy/user/` are user services. They expect:

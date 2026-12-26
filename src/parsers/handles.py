@@ -14,7 +14,7 @@ from src.parsers.base import EvidenceClass, InputObject, ParseResult, TargetRef
 from src.parsers.evidence import emit, link
 
 # Common first names / generic mailbox words have no discriminating power as a
-# handle — enumerating "hector" or "info" just surfaces strangers. We skip them
+# handle — enumerating "maria" or "info" just surfaces strangers. We skip them
 # as derived seeds (the distinctive part of an address is what's worth crawling).
 _COMMON_HANDLES: frozenset[str] = frozenset({
     # generic mailbox locals

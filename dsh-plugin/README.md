@@ -1,22 +1,11 @@
-# DSH integration — the Osiris bridge
+# The DSH plugin
 
-`osiris-bridge/` is the source of truth for the Cordis plugin that mounts a DSH
-(DeepSeek Harness) session into Osiris. It is checked in **here**, in the repo we own,
-and *installed into* the harness — never authored there.
+`osiris-bridge/` is a plugin for the DeepSeek Harness (DSH). It registers each DSH session with Osiris
+when it starts and releases it when it ends.
 
-## Why it lives here and not in the harness
-
-The plugin must sit inside the harness's own pnpm workspace to resolve its peer
-dependencies (`cordis`, `dsh-agent`, `dsh-tools`, `dsh-session-persistence`, …). But
-that harness — `~/code/dsh/deepseek-harness` — is a **vendored clone of
-`github.com/deepseek-ai/deepseek-harness`**. We cannot commit to it.
-
-So for two days the entire integration existed as an untracked directory plus ten
-uncommitted edits to tracked upstream files, held together by a hand-made symlink. A
-single `git clean -fdx`, branch switch, or `git pull --rebase` would have destroyed all
-of it, silently, with no copy anywhere. That was task **#194**.
-
-The fix is directional: **osiris is the origin, the harness is a derived target.**
+The plugin must sit inside the harness's own workspace to build, and that is somebody else's
+repository. So this copy is the original, and `install.sh` puts it into your checkout of the harness
+(by default `~/code/deepseek-harness`).
 
 ## Install
 
@@ -29,8 +18,8 @@ copies the nine sources, applies `harness-overlay.patch`, links + builds through
 declares the profile dependency, and probes `/automount`.
 
 Then merge `deploy/dsh-osiris-preset.yml` into `~/.dsh/profiles/web/cordis.patch.yml`
-and **restart DSH** — HMR does not reliably pick up a newly registered plugin, which is
-why the live patch file accumulated `# hmr kick` comments.
+and **restart DSH** — HMR does not reliably pick up a newly registered plugin, so a
+restart is the sure way.
 
 ## The two moving parts
 
@@ -58,10 +47,3 @@ Regenerate with `git -C <harness> diff > dsh-plugin/harness-overlay.patch`.
 - **No compaction-succession mint** — a DSH compacted session arrives with a new id.
 - **Depth > 0 (subagents) automount but never bind**; they ride the parent's connection.
 - `/stop` is not wired to `agent/turn-stopping`.
-
-## Superseded
-
-`@deepseek-ai/dsh-osiris-lifecycle` (was `dsh-plugin/{package.json,src,lib}`) is retired
-as of 2026-08-25. It reached Osiris through a guessed `ctx.mcp` service behind `as any`
-casts, hardcoded an absolute path to the harness's `tsc` in its build script, and had no
-anchor resolution, no `/automount`, and no whisper. It is in git history if ever needed.

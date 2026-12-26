@@ -2,7 +2,10 @@
 
 # Deployment
 
-How Osiris runs as a lasting service: its processes, how new code goes live, and what to watch.
+How Osiris runs as a lasting service: its processes, how new code goes live, and what to watch. This is
+for the layout in [`TEAM.md`](TEAM.md): the clone at `~/code/osiris`, Postgres on port 5601 and Redis on
+6396. If you installed with `./osiris setup`, update with `./osiris setup --yes` and leave
+`osiris deploy` alone.
 For a first install see [`INSTALL.md`](INSTALL.md), for the user services
 [`TEAM.md`](TEAM.md#systemd-service-files-production--local-daemon).
 
@@ -79,7 +82,8 @@ For a separate service account there are system services in `deploy/`, with the 
 ```bash
 sudo useradd -r -s /usr/sbin/nologin osiris
 sudo install -d -o osiris /opt/osiris /var/lib/osiris/artifacts /etc/osiris
-sudo cp deploy/osiris.env.example /etc/osiris/osiris.env   # then edit it
+sudo cp deploy/osiris.env.example /etc/osiris/osiris.env   # then edit it, and uncomment
+                                                           # OSIRIS_SOUL_KEY_FILE=/etc/osiris/soul.key
 # put the clone into /opt/osiris, run `uv sync` there, then with DATABASE_URL set
 # `uv run alembic upgrade head` and `uv run python -m src.init`
 
@@ -173,6 +177,8 @@ docker compose -f deploy/docker-compose.full.yml --profile satellite up -d   # a
 
 Without the compose plugin, `deploy/up.sh` starts the databases as containers and the console and
 worker as plain processes. `deploy/down.sh` stops them and keeps the data.
+`up.sh` is for the first start only: afterwards start the databases with
+`docker start osiris-pg osiris-redis`, and the console and worker by hand.
 
 ## Claude Code session hooks running on a different machine
 

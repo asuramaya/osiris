@@ -128,7 +128,7 @@ async def ingest_files(
     RESOLVES BY NAME BEFORE MINTING (fixing a project-identity-drift bug): the git
     toplevel's own basename only works as a stable canonical-forming key while the on-disk
     folder itself is never renamed. The moment it is renamed (the case that surfaced this: a
-    repo still `repo:xxit` in the graph after being renamed to `handlingtheloop` both on
+    repo still `repo:old-name` in the graph after being renamed to `new-name` both on
     disk and via `rename_project`), a fresh ingest here would derive the NEW basename and
     mint a stub duplicate under it rather than finding the real, already-`repo:xxit` object.
     `_resolve_repo` (capture.py, the same lookup `create_project`/`_mint_or_find_repo`
