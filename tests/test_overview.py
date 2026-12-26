@@ -53,16 +53,6 @@ def test_only_what_an_agent_asked_is_a_question() -> None:
 
 
 @needs_node
-def test_a_tile_says_in_one_plain_sentence_what_is_counted() -> None:
-    got = _run("""
-      const s=(state,extra)=>Object.assign({id:'x'+Math.random(),name:'A',state,open:true},extra||{});
-      return {none:o.ovSentence([]), stopped:o.ovSentence([s('finished',{open:false})]), one:o.ovSentence([s('working')]), all:o.ovSentence([s('working'),s('working')]),
-              mixed:o.ovSentence([s('working'),s('working'),s('waiting'),s('idle')]), waits:o.ovSentence([s('waiting')]), idle:o.ovSentence([s('finished')])};""")
-    assert got == {"none": "Nobody is running here.", "stopped": "Nobody is running here.", "one": "1 agent runs, working.", "all": "2 agents run, all working.",
-                   "mixed": "4 agents run: 2 working, 1 waiting for you, 1 idle.", "waits": "1 agent runs, waiting for you.", "idle": "1 agent runs, idle."}
-
-
-@needs_node
 def test_a_running_agents_own_words_are_the_question_and_a_long_text_is_cut() -> None:
     got = _run("""
       const run=o.ovWords(need('session','s1','Cupid needs your input','network',{text:'Is the power light on hyper-home lit? If it is, take a photo of the screen first.'}));
@@ -74,35 +64,6 @@ def test_a_running_agents_own_words_are_the_question_and_a_long_text_is_cut() ->
     assert got["mail"]["title"] == "Cupid: the servers went dark again" and got["mail"]["more"] is True and got["mail"]["len"] <= 521
     assert got["thread"] == {"title": "Operator word on the timer", "body": "The whole text of it", "more": False}
     assert got["same"]["body"] == ""
-
-
-@needs_node
-def test_the_work_line_counts_every_open_pile_and_the_agent_lines_carry_the_state_and_memory() -> None:
-    got = _run("""
-      const work={piles:[{key:'yours',count:3},{key:'working',count:20},{key:'waiting',count:4},{key:'finished',count:1},{key:'old',count:1}]};
-      const ag=(name,state,line)=>({id:name.toLowerCase(),name,state,open:true,project:'osiris',line,at:'2026-12-24T00:00:00Z'});
-      const live={sessions:{thoth:{status:{context:64}},ada:{status:{context:81}}}};
-      const html=o.ovAgentsHtml([ag('Ada','idle','Reading <b>files'),ag('Thoth','working','Answering')],live,Date.now());
-      return {n:o.ovWorkCount(work), none:o.ovWorkHtml('osiris',{piles:[]}), line:o.ovWorkHtml('osiris',work), html};""")
-    assert got["n"] == 29 and got["none"] == "" and "29 open pieces of work" in got["line"] and 'data-ov="work"' in got["line"] and 'data-id="osiris"' in got["line"]
-    html = got["html"]
-    assert html.index("Thoth") < html.index("Ada")                         # working before idle
-    assert 'data-job="thoth"' in html and ">64%<" in html and ">81%<" in html and "waiting for you" not in html
-    assert "Reading &lt;b>files" in html and "<b>" not in html
-
-
-@needs_node
-def test_a_tile_per_project_names_the_questions_and_the_agents() -> None:
-    got = _run("""
-      const s=(name,project,state)=>({id:name,name,project,state,open:true,at:'2026-12-24T00:00:00Z'});
-      const sessions=[s('Ada','a','working'),s('Bo','a','idle'),s('Cy','b','working'),s('Di','c','finished')]; sessions[3].open=false;
-      const qs=[need('thread','1','q','c'),need('thread','2','q','c'),need('thread','3','q','a')];
-      const ps=o.ovProjects(sessions,qs);
-      return {names:ps.map(p=>p.name), html:o.ovTilesHtml(ps), empty:o.ovTilesHtml([])};""")
-    assert got["names"] == ["a", "c", "b"]                                   # a question for you first (then who runs), then the ones that only run
-    assert "2 for you" in got["html"] and "1 for you" in got["html"] and 'data-crew="project" data-id="c"' in got["html"]
-    assert "2 agents run: 1 working, 1 idle." in got["html"] and "Nobody is running here." in got["html"]
-    assert "No project has an agent yet." in got["empty"]
 
 
 @needs_node
@@ -168,7 +129,7 @@ def test_a_list_mark_and_an_operator_label_are_not_part_of_the_question_and_the_
               plain:o.ovPlain('  - * Why?'), same:w('Only a title','Only a title'), said:w('Ignored', 'The plain sentence. More.', {headline:'The plain sentence.'}), lower:w('operator: pick a date','')};""")
     assert got["dash"] == {"title": "The stove needs a decision", "body": "now or later", "more": False}
     assert got["op"] == {"title": "Which flour do we keep?", "body": "The offers differ.", "more": False}
-    assert got["plain"] == "Why?" and got["same"]["body"] == "" and got["said"]["title"] == "The plain sentence." and got["lower"]["title"] == "Pick a date"
+    assert got["plain"] == "Why?" and got["same"]["body"] == "" and got["said"] == {"title": "", "body": "The plain sentence. More.", "more": False} and got["lower"]["title"] == "Pick a date"
 
 
 @needs_node
@@ -241,7 +202,48 @@ def test_the_right_side_drops_a_list_mark_before_a_question_and_keeps_its_parts_
     assert ".sd-part { padding: 2px 0; border: 0; background: none; color: var(--muted); cursor: pointer; white-space: nowrap; }" in css
 
 
+_PAGE = """global.TALK={project:'*'}; global.CREW={who:false}; global.netNow=()=>Date.parse('2026-12-25T12:00:00Z');
+const sess=[{id:'s1',name:'Ada',project:'osiris'}];"""
+
+
 @needs_node
-def test_the_count_of_open_work_leaves_out_what_programs_wrote_as_the_side_does() -> None:
-    got = _run("""return {n:o.ovWorkCount({piles:[{key:'yours',count:5,automatic:2},{key:'working',count:3,automatic:0},{key:'old',count:4,automatic:4}]}), none:o.ovWorkCount(null)};""")
-    assert got["n"] == 6 and got["none"] is None
+def test_what_needs_you_stands_as_messages_the_oldest_first_and_a_headline_that_repeats_the_text_is_not_shown_beside_it() -> None:
+    got = _run(_PAGE + """
+      const a=need('thread','a','Look at the table of the many things that were found in the old box and so on…','osiris',{text:'Look at the table of the many things that were found in the old box and so on and then decide what to do about them.',who:'Ada',since:'2026-12-20T00:00:00Z',acts:['answer','close']});
+      const b=need('session','s1','Ada needs your input','osiris',{session:'s1',text:'May I go on?',since:'2026-12-24T00:00:00Z',acts:['send']});
+      const order=o.ovAsc([b,a]).map(n=>n.id);
+      o.OV.cur='session:s1';
+      return {order, one:o.ovMsgHtml(a,{kind:'project',id:'osiris'},sess,Date.now()), two:o.ovMsgHtml(b,{kind:'global'},sess,Date.now())};""")
+    assert got["order"] == ["a", "s1"]                                                # newest at the foot
+    one, two = got["one"], got["two"]
+    assert 'class="ov-t"' not in one and one.count("Look at the table") == 1            # the same sentence does not stand twice
+    assert "talk-turn agent question" in one and ">Later<" in one and ">It is done<" in one and "1 day ago" not in one.split("<header>")[0]
+    assert "<header>Ada <span" in two and "osiris · " in two and " picked" in two and 'aria-current="true"' in two and ">It is done<" not in two
+    assert "1 of" not in one and "ov-card" not in one
+
+
+@needs_node
+def test_pressing_a_message_picks_it_and_the_box_says_who_is_answered() -> None:
+    got = _run(_PAGE + """
+      const host={dataset:{},innerHTML:'',querySelector:()=>({hidden:true})}, ta={value:'',dataset:{},focus(){},setSelectionRange(){}}; let after=false;
+      global.matchMedia=()=>({matches:false});
+      global.document={getElementById:(i)=>i==='talk-box'?host:i==='ov-answer'?(host.innerHTML?ta:null):null,querySelector:()=>({hidden:true}),addEventListener(){},activeElement:null};
+      const n=need('session','s1','Ada needs your input','osiris',{session:'s1',text:'May I go on?',acts:['send']});
+      o.ovBoxPaint({kind:'project',id:'osiris'},null,sess); const none=host.innerHTML;
+      o.ovBoxPaint({kind:'project',id:'osiris'},n,sess); const picked=host.innerHTML;
+      o.ovBoxPaint({kind:'global'},null,sess); const wide=host.innerHTML;
+      return {none,picked,wide};""")
+    assert 'placeholder="Message osiris"' in got["none"] and "Answering" not in got["none"] and "talk-input" in got["none"] and "talk-form" in got["none"]
+    assert "Answering <b>Ada</b>" in got["picked"] and 'aria-label="Stop answering Ada"' in got["picked"] and 'placeholder="Answer Ada"' in got["picked"]
+    assert "@name" in got["wide"]
+
+
+@needs_node
+def test_when_nothing_waits_the_flow_shows_the_projects_own_messages_in_turns_and_global_its_newest_conversations() -> None:
+    got = _run(_PAGE + """
+      const at=(m)=>'2026-12-25T11:'+m+':00Z';
+      const turns=o.ovTurnsHtml([{from:'Ada',text:'First.',at:at('10')},{from:'Ada',text:'Second.',at:at('20')},{from:'Bo',text:'Third.',at:at('30')},{from:'Bo',text:'a notice',at:at('31'),event:true}],Date.now());
+      const recent=o.ovRecentHtml([{id:7,title:'About tea',kind:'private',people:['Ada','Bo'],last:{from:'Ada',text:'Is the tea ready?',at:at('40')}},{id:8,kind:'notices',last:{from:'cron',text:'x',at:at('41'),event:true}}],Date.now());
+      return {turns,recent};""")
+    assert got["turns"].count("<article") == 2 and got["turns"].index("Ada") < got["turns"].index("Bo") and "a notice" not in got["turns"]
+    assert got["recent"].count("<article") == 1 and 'data-convo="7"' in got["recent"] and "Is the tea ready?" in got["recent"]

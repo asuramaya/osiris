@@ -950,3 +950,23 @@ async def test_words_typed_under_a_thread_go_into_that_thread_and_one_thread_rea
     alone = await cr.read_conversation(p, Names(), cid, thread=two["id"])
     assert [i["text"] for i in alone["items"]] == [
         "May the door be blue?", "blue is fine", "and a white frame"]
+
+
+async def test_the_title_of_a_pair_is_its_two_people_whoever_was_copied_or_joined_in(
+    actions: Actions,
+) -> None:
+    p = actions.pool
+    await _name(p, "agent:aaa", "alpha")
+    await _name(p, "agent:bbb", "beta")
+    await _name(p, "agent:ccc", "gamma")
+    first = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                               body="Is the shed ready?", grade="ask")
+    cid = first["conversation"]
+    # a third was brought in by an old joined conversation and read one of the messages
+    await conv.add_people(p, cid, ["agent:ccc"])
+    await p.execute("INSERT INTO message_recipients (message_id, agent_id) VALUES ($1, 'agent:ccc') "
+                    "ON CONFLICT DO NOTHING", first["id"])
+    got = await cr.read_conversation(p, Names(), cid)
+    assert got["people"] == ["Alpha", "Beta"]
+    listed = [i for i in (await cr.list_conversations(p, Names()))["items"] if i["id"] == cid][0]
+    assert listed["people"] == ["Alpha", "Beta"]

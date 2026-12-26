@@ -183,7 +183,7 @@ async def _aggregate(pool: asyncpg.Pool, cids: list[int], q: str | None, project
                  bool_or($3::text IS NULL OR body ILIKE $3) AS found
           FROM k WHERE cid = ANY($1::bigint[]) GROUP BY cid)
         SELECT t.*, c.title, (c.pair IS NOT NULL OR c.kind IN ('project', 'notices'))
-                 AS standing, c.kind, c.state, c.work, c.project AS cproject,
+                 AS standing, c.pair, c.kind, c.state, c.work, c.project AS cproject,
                (SELECT array_agg(p.agent_id) FROM conversation_people p
                  WHERE p.conversation_id = t.id) AS members,
                l.body, l.created_at, l.from_agent, l.event AS last_event
@@ -304,7 +304,8 @@ async def list_conversations(
     for r in page:
         heard = [*r["senders"], *r["readers"], *(r["members"] or [])]
         seats = [key[a] for a in heard if a]
-        people = _people(names, seats)
+        # a standing conversation of two is those two, whoever was copied or joined in later
+        people = _people(names, r["pair"].split("|")) if r["pair"] else _people(names, seats)
         items.append({
             "id": r["id"], "title": titles[r["id"]], "kind": r["kind"] or "private",
             "project": r["cproject"] or (r["projects"] or [None])[0], "state": r["state"] or "open",
@@ -424,7 +425,8 @@ async def read_conversation(
     members = [r["agent_id"] for r in await pool.fetch(
         "SELECT agent_id FROM conversation_people WHERE conversation_id=$1", cid)]
     key.update(await keys_of(pool, set(members)))
-    people = _people(names, [key[a] for a in [*every, *members] if a])
+    people = (_people(names, head["pair"].split("|")) if head and head["pair"]
+              else _people(names, [key[a] for a in [*every, *members] if a]))
     answered = {r["reply_to"] for r in rows if r["reply_to"]}
     more: dict[int, list[str]] = {}
     for r in await pool.fetch(
