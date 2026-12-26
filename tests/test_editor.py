@@ -263,3 +263,32 @@ def test_alt_z_still_wraps_after_going_to_another_file_and_back(chromium_availab
     (before, after, gutter), errors = _run(go())
     assert (before, after) == (False, True) and errors == []
     assert gutter != "rgb(247, 247, 247)", "the strip of line numbers has the console's colour, not the editor's own white"
+
+
+def test_the_answer_to_a_newer_file_touches_only_the_tab_it_was_given_in_and_a_new_head_gets_its_buttons(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> tuple[list[str], bool, list[str]]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            state = _state()
+            browser, page, errors = await _page(p, state)
+            await page.evaluate(START)
+            await page.wait_for_selector(".CodeMirror", timeout=20000)
+            state["conflict"] = {"text": "newer by the agent\n", "hash": "h1"}
+            for name in ("", "b.py"):
+                if name:
+                    await page.evaluate("fileEditor(document.querySelector('.fv-body'), (window.W = { own: true, path: 'b.py', tree: '', draft: null }), 'j1')")
+                await page.click(".ed-edit"); await page.click(".CodeMirror-code"); await page.keyboard.type("mine ")
+                await page.keyboard.press("Control+s")
+                await page.wait_for_selector("[data-ed=mine]", timeout=20000)
+            state["conflict"] = None
+            posted = len(page.posts)
+            await page.click("[data-ed=mine]")                       # in b.py: the first file is not saved over with it
+            await page.wait_for_function("W.draft === null", timeout=20000)
+            paths = [x["path"] for x in page.posts[posted:]]
+            await page.evaluate("(() => { const t = document.querySelector('.fv-tools'), n = document.createElement('span'); n.className = 'fv-tools'; t.replaceWith(n); })()")
+            await page.click(".CodeMirror-code"); await page.keyboard.type("x")
+            back = bool(await page.query_selector(".fv-tools .ed-save:not([disabled])"))
+            await browser.close()
+            return paths, back, errors
+    paths, back, errors = _run(go())
+    assert paths == ["b.py"] and back is True and errors == []

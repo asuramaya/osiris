@@ -117,7 +117,7 @@ def test_a_pdf_and_a_text_file_are_documents_counted_apart_and_a_web_page_is_nev
 
 
 @needs_node
-def test_a_document_is_called_by_its_real_name_and_a_picture_by_its_number() -> None:
+def test_a_document_says_its_number_in_the_words_and_its_real_name_on_the_card() -> None:
     assert _NODE is not None
     pic, pdf, txt = ("/w/.osiris-pasted/" + x for x in ("p-" + "a" * 24 + ".png", "d-" + "b" * 24 + ".pdf", "d-" + "c" * 24 + ".md"))
     text = f"look {{image 1}}, {{document 1}}, {{document 2}}\n\nPictures the operator pasted:\n- {{image 1}}: {pic}\n\nDocuments the operator attached:\n- {{document 1}}: {pdf}\n- {{document 2}}: {txt}"
@@ -129,9 +129,10 @@ def test_a_document_is_called_by_its_real_name_and_a_picture_by_its_number() -> 
               "process.stdout.write(JSON.stringify({mine,agent,old,cut:[c.talkCutName('short.md',20),c.talkCutName('a'.repeat(50)+'.tar.gz',20),c.talkCutName('b'.repeat(50),20),c.talkCutName('\\u{1F600}'.repeat(30)+'.pdf',10)]}))")
     got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
     mine = got["mine"]
-    assert mine.count(f'title="{long}. A PDF: it is saved to your computer"') == 2 and "Document 1" not in mine and "document 1" not in mine
+    assert mine.count(f'title="{long}. A PDF: it is saved to your computer"') == 2
+    assert ">Document 1</a>" in mine and ">Document 2</button>" in mine and "document 1" not in mine.replace("(document 1", "")   # the words say "Document 1" as the box did
     words = re.findall(">([^<>]*\u2026[^<>]*[.]pdf)<", mine)
-    assert [len(w) for w in words] == [20, 36] and all(w.startswith("minutes") and long.endswith(w.split("\u2026")[1]) for w in words)
+    assert [len(w) for w in words] == [20] and all(w.startswith("minutes") and long.endswith(w.split("\u2026")[1]) for w in words)   # the card beside keeps the real name
     assert mine.count("&lt;b&gt;plan&lt;/b&gt;.md") >= 4 and "<b>plan" not in mine            # a name is text
     assert "cat.png" not in mine and ">Image 1<" in mine                                       # a picture keeps its number
     assert "&lt;b&gt;plan&lt;/b&gt;.md" in got["agent"] and "not this" not in got["agent"] and ">Image 1<" in got["agent"]

@@ -142,7 +142,7 @@ function talkPicHtml(n, small, path, kind) {
   path = path || (typeof TALK !== 'undefined' && TALK.pics && TALK.pics[(kind === 'document' ? 'd' : '') + n]); if (!path || !talkFilesHere()) return '';
   var name = talkPicName(n, kind);
   if (kind === 'document') {
-    var pdf = /\.pdf$/i.test(path), given = talkGiven(path), full = homeText(given || name.toLowerCase()), text = homeText(given ? talkCutName(given, 36) : name);   // a text file opens in the file viewer; a PDF is only saved, the page never opens it
+    var pdf = /\.pdf$/i.test(path), given = talkGiven(path), full = homeText(given || name.toLowerCase()), text = homeText(n ? name : given ? talkCutName(given, 36) : name);   // the words say "Document 1" as they said it in the box (the real name is in its tooltip and on the card beside it); a text file opens in the file viewer; a PDF is only saved, the page never opens it
     return pdf ? '<a class="talk-picref" download href="/sessions/' + encodeURIComponent((typeof TALK !== 'undefined' && TALK.job) || '') + '/file?download=1&amp;path=' + encodeURIComponent(path) + '" title="' + (given ? full + '. ' : '') + 'A PDF: it is saved to your computer" aria-label="Save ' + full + ', a PDF">' + text + '</a>'
       : '<button type="button" class="talk-picref" data-talk-path="' + homeText(path) + '"' + (given ? ' title="' + full + '"' : '') + ' aria-label="Open ' + full + '">' + text + '</button>';
   }
@@ -342,7 +342,23 @@ function talkStripHtml(talk, ui, session) {
     shown.map(function(c) { return tab('data-crew="helper" data-of="' + homeText(talk.job) + '" data-id="' + homeText(c.id) + '"', c.name, c.id === on && !reading, '<i class="home-dot ' + (c.waiting || c.state === 'waiting' ? 'waiting' : c.running ? 'working' : 'finished') + '" aria-label="' + (c.running ? 'running' : 'finished') + '"></i>'); }).join('') +
     (done.length ? '<button type="button" class="hd-tab hd-donetab" data-done aria-expanded="' + !!talk.done + '" aria-controls="hd-done"><span>Finished ' + done.length + '</span></button>' : '') + files + '</nav>' +
     (done.length && talk.done ? talkDoneHtml(talk.job, done, typeof netNow === 'function' ? netNow() : Date.now()) : '') : '';
-  return tabs + (talk.sub || typeof harnessStatusHtml !== 'function' ? '' : harnessStatusHtml(talk.job, session && session.line));
+  return tabs + (talk.sub && talk.sub.kind === 'helper' ? talkHelperHeadHtml(talk, helpers.concat(done).find(function(c) { return c.id === on; }), name) : talk.sub || typeof harnessStatusHtml !== 'function' ? '' : harnessStatusHtml(talk.job, session && session.line));
+}
+// A helper's conversation opens like an agent's: what it was asked at the top (the first lines, the rest unfolds), then how it stands: its model,
+// the words it has used, whether it runs, how long, and the way back to the agent that started it. Nothing is said that its record does not say.
+function talkTokens(n) { return n >= 1000000 ? (n / 1000000).toFixed(1) + 'M' : n >= 10000 ? Math.round(n / 1000) + 'k' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n); }
+function talkHelperHeadHtml(talk, kid, parent) {
+  var i = talk.helperInfo; if (!i) return '';
+  var now = typeof netNow === 'function' ? netNow() : Date.now(), running = !!(kid && kid.running), waiting = !!(kid && (kid.waiting || kid.state === 'waiting'));
+  var from = (kid && kid.started || i.started) * 1000, to = running || waiting ? now : ((kid && kid.ended) || i.last || 0) * 1000;
+  var long = from && to >= from && typeof sideLong === 'function' ? sideLong(new Date(from).toISOString(), new Date(to).toISOString()) : '';
+  var state = waiting ? 'Waiting' : running ? 'Running' : 'Finished';
+  var facts = [i.model ? (typeof crewModel === 'function' ? crewModel(i.model) : i.model) : '', i.tokens ? talkTokens(i.tokens) + ' tokens' : '', long ? (running || waiting ? long + ' so far' : 'ran ' + long) : ''].filter(Boolean);
+  var task = String(i.task || '').trim(), cut = task.split('\n'), short = cut[0].length > 220 ? cut[0].slice(0, 217) + '\u2026' : cut[0], rest = task.length > short.length;
+  return '<section class="hd-helper" aria-label="About this helper"><div class="hd-hrow"><button type="button" class="crew-link hd-back" data-job="' + homeText(talk.job) + '" title="Back to ' + homeText(parent || 'its agent') + '">\u2039 ' + homeText(parent || 'Back') + '</button>' +
+    '<span class="hd-hstate ' + (waiting ? 'waiting' : running ? 'working' : 'finished') + '">' + homeText(state) + '</span></div>' +
+    (task ? '<div class="hd-task"><span class="hd-tl">Asked</span> ' + (rest ? '<details><summary>' + homeText(short) + '</summary><div>' + homeText(task) + '</div></details>' : homeText(short)) + '</div>' : '') +
+    '<p class="hd-facts">' + facts.map(function(f) { return '<span>' + homeText(f) + '</span>'; }).join('') + '</p></section>';
 }
 function talkToolsHtml(a, line, ui) {
   if (!a || TALK.project || TALK.sub) return '';
@@ -362,9 +378,60 @@ function talkToolsHtml(a, line, ui) {
 function talkPhone() { return !!(window.matchMedia && window.matchMedia('(max-width: 720px) and (pointer: coarse)').matches); }
 function talkHasContent(a, talk) { return !!(a && ((talk.drafts[a.id] || '').trim() || (typeof pasteCount === 'function' && pasteCount(a.id)))); }
 function talkSendMark() { var b = document.querySelector('.talk-send'); if (b) b.hidden = !!TALK.busy || !talkHasContent(TALK.about, TALK); }
+// Words to a helper. The harness has no door to a helper except the agent that started it, so the box says so and the words go to
+// that agent, marked as the operator's and as meant for the helper; below them stands how far each got, as the two records show it:
+// handed to the agent, passed on to the helper (the agent's SendMessage), answered (the helper's next reply). Never more than that.
+const TALK_HANDED_KEY = 'osiris.helperSaid';
+function talkHandedRead() { try { return JSON.parse(localStorage.getItem(TALK_HANDED_KEY)) || {}; } catch (e) { return {}; } }
+function talkHandedOf(job, helper, talk) { talk = talk || TALK; talk.handed = talk.handed || talkHandedRead(); return talk.handed[job + '/' + helper] || []; }
+function talkHandedSave() { try { var all = TALK.handed || {}, keys = Object.keys(all); keys.slice(0, Math.max(0, keys.length - 40)).forEach(function(k) { delete all[k]; }); localStorage.setItem(TALK_HANDED_KEY, JSON.stringify(all)); } catch (e) { /* private window: kept while this page is open */ } }
+function talkHandedState(m, parent, helper, now) {
+  var ago = function(at) { return typeof homeAgo === 'function' ? homeAgo(new Date(at * 1000).toISOString(), now) : ''; };
+  return m.answered ? 'Answered ' + ago(m.answered) : m.passed ? 'Passed on to the helper ' + ago(m.passed) + ', not answered yet' : 'Handed to ' + parent + ' ' + ago(m.at) + ', not yet passed on';
+}
+function talkHelperBoxHtml(a, talk) {
+  var parent = a.of || a.name || 'its agent', helper = talk.sub.id, sent = talkHandedOf(talk.job, helper, talk), now = typeof netNow === 'function' ? netNow() : Date.now(), draft = talk.drafts['h:' + helper] || '';
+  a = (typeof talkSessions === 'function' && talkSessions().find(function(s) { return s.id === talk.job; })) || a;   // the agent's own row says whether it can be written to
+  var can = homeCan(a, 'send'), wake = !can && homeCan(a, 'resume'), way = (talk.helperInfo && talk.helperInfo.way) || [], said = talk.helperSaid ? '<p class="home-result bad" role="alert">' + homeText(talk.helperSaid) + '</p>' : '';
+  var trail = sent.slice(-4).map(function(m) { var s = m.answered ? 'answered' : m.passed ? 'passed' : 'handed'; return '<p class="hd-hmsg ' + s + '"><span class="hd-hwords">' + homeText(m.text.length > 160 ? m.text.slice(0, 157) + '\u2026' : m.text) + '</span><em>' + homeText(talkHandedState(m, parent, helper, now)) + '</em></p>'; }).join('');
+  var through = way.length ? ', through ' + way.map(function(w) { return w.name; }).join(', then ') + ',' : '';
+  var state = wake ? parent + ' is not running. Sending starts it again, and it passes your words on once it is back.' : a.state === 'working' ? parent + ' is in the middle of a turn: it reads this after its current step.' : '';
+  return '<div class="hd-hsent">' + trail + '</div>' + said + (can || wake
+    ? '<form class="hd-hbox" data-helper-form><div class="hd-hnote">' + homeText(parent + ' passes this on' + through + ' to the helper.') + ' <details class="hd-hmore"><summary>How</summary>A helper can only be reached by the agent that started it. Your words go to ' + homeText(parent) + ', marked as yours and as meant for this helper, and ' + homeText(parent) + ' is asked to pass them on word for word. Below, you see how far each one got: handed over, passed on, answered.' + (way.length ? ' This helper was started by another helper, so they are passed down that way.' : '') + '</details></div>' + (state ? '<p class="hd-hnote hd-hstate-note">' + homeText(state) + '</p>' : '') +
+      '<div class="hd-hfield"><textarea id="helper-say" rows="1" aria-label="Write to this helper, through ' + homeText(parent) + '" placeholder="Message this helper, through ' + homeText(parent) + '">' + homeText(draft) + '</textarea><button type="submit" class="talk-send" aria-label="Send to ' + homeText(parent) + '"' + (talk.helperBusy ? ' disabled' : '') + '>\u2191</button></div></form>'
+    : '<p class="home-quiet">' + homeText(parent) + ' is open in a window of its own, so this helper can only be read here. <button type="button" class="crew-link" data-job="' + homeText(talk.job) + '">Go to ' + homeText(parent) + '</button></p>');
+}
+async function talkHelperSay() {
+  var t = document.getElementById('helper-say'), sub = TALK.sub; if (!t || !sub || sub.kind !== 'helper' || TALK.helperBusy) return;
+  var text = t.value.trim(); if (!text) return;
+  var job = TALK.job, helper = sub.id; TALK.helperBusy = true; TALK.helperSaid = '';
+  if (!homeCan(TALK.about, 'send')) {   // as for a normal agent: sending starts it again
+    var woke = await homePost('/home/resume', { sessions: [job] }), first = (woke.results || [])[0] || woke;
+    if (!first.ok) { TALK.helperBusy = false; TALK.helperSaid = 'Not sent. ' + (first.detail || 'It could not be started.'); if (TALK.job === job) talkPaintBox(true); return; }
+    TALK.about = Object.assign({}, TALK.about, { can: ['send'], state: 'idle' });
+  }
+  var out = await homePost('/sessions/' + encodeURIComponent(job) + '/helper/' + encodeURIComponent(helper) + '/say', { text: text });
+  TALK.helperBusy = false;
+  if (out && out.ok) { var list = talkHandedOf(job, helper); list.push({ text: text, at: out.at || Date.now() / 1000, passed: null, answered: null }); TALK.handed[job + '/' + helper] = list; delete TALK.drafts['h:' + helper]; talkHandedSave(); talkHelperWatch(); }
+  else TALK.helperSaid = 'Not sent. ' + ((out && out.detail) || 'The console did not say why.');   // the words stay in the box
+  if (TALK.job === job && TALK.sub && TALK.sub.id === helper) talkPaintBox(true);
+}
+// While words to this helper are not answered, the two records are read again every few seconds
+async function talkHelperWatch() {
+  clearTimeout(TALK.helperTimer); var sub = TALK.sub, job = TALK.job; if (!sub || sub.kind !== 'helper') return;
+  var list = talkHandedOf(job, sub.id), open = list.filter(function(m) { return !m.answered; }); if (!open.length) return;
+  for (var m of open) {
+    try { var got = await netJson('/sessions/' + encodeURIComponent(job) + '/helper/' + encodeURIComponent(sub.id) + '/handoff?since=' + encodeURIComponent(m.at)); if (got.passed) m.passed = got.passed; if (got.answered) m.answered = got.answered; } catch (e) { /* the old state stays */ }
+  }
+  talkHandedSave();
+  if (TALK.job === job && TALK.sub && TALK.sub.id === sub.id) { if (!document.activeElement || document.activeElement.id !== 'helper-say') talkPaintBox(false); else talkHelperTrail(); }
+  if (list.some(function(x) { return !x.answered; })) TALK.helperTimer = setTimeout(talkHelperWatch, 5000);
+}
+function talkHelperTrail() { var h = document.querySelector('.hd-hsent'); if (!h || !TALK.sub) return; var tmp = document.createElement('div'); tmp.innerHTML = talkHelperBoxHtml(TALK.about, TALK); var n = tmp.querySelector('.hd-hsent'); if (n) h.innerHTML = n.innerHTML; }
 function talkBoxHtml(a, talk) {
   if (!a || talk.project) return '';
-  if (talk.sub) return '<p class="home-quiet">' + (talk.sub.kind === 'shell' ? 'This is what a command printed. ' : 'A helper answers only to the agent that started it. ') + '<button type="button" class="crew-link" data-job="' + homeText(talk.job) + '">Go to ' + homeText(a.of) + '</button></p>';
+  if (talk.sub && talk.sub.kind === 'helper') return talkHelperBoxHtml(a, talk);
+  if (talk.sub) return '<p class="home-quiet">This is what a command printed. <button type="button" class="crew-link" data-job="' + homeText(talk.job) + '">Go to ' + homeText(a.of) + '</button></p>';
   var send = homeCan(a, 'send'), resume = homeCan(a, 'resume');
   var said = talk.said ? '<div class="home-result ' + (talk.said.ok ? 'ok' : 'bad') + '" role="' + (talk.said.ok ? 'status' : 'alert') + '">' + homeText(talk.said.detail) + (talk.said.ask === 'keys' ? ' <button type="button" class="home-act" data-talk-send-anyway>Send anyway</button>' : '') + '</div>' : '';
   if (!send && !resume) return said + '<p class="home-quiet">This session is open in a window of its own, so it can only be read here.</p>';
@@ -761,7 +828,9 @@ function talkGrow(t) {
 function talkPaintBox(focus) {
   var box = talkEl('talk-box'); if (!box) return;
   var had = document.activeElement && document.activeElement.id === 'talk-text' ? document.activeElement.selectionStart : null;
+  var hadHelper = document.activeElement && document.activeElement.id === 'helper-say' ? document.activeElement.selectionStart : null;
   box.innerHTML = talkBoxHtml(TALK.about, TALK);
+  var hs = talkEl('helper-say'); if (hs) { talkGrow(hs); if (focus && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || hadHelper != null) { hs.focus({ preventScroll: true }); var at = hadHelper != null ? hadHelper : hs.value.length; hs.setSelectionRange(at, at); } }
   var t = talkEl('talk-text');
   // on a touch screen the keyboard would cover half the page unasked
   if (focus && window.matchMedia && window.matchMedia('(pointer: coarse)').matches) focus = false;
@@ -809,7 +878,7 @@ async function talkOpen(job, focus, sub) {
     var got = await talkRead(job);
     if (turn !== TALK.turn) return;
     TALK.tries = 0; TALK.about = Object.assign({}, got, { items: null }, row || {});
-    TALK.items = got.items; TALK.older = got.older;
+    TALK.items = got.items; TALK.older = got.older; TALK.helperInfo = got.helper_info || null; if (TALK.sub && TALK.sub.kind === 'helper') setTimeout(talkHelperWatch, 0);
     TALK.looked = null; try { TALK.looked = (await (await talkNet('/sessions/' + encodeURIComponent(job) + '/looked')).json()).at; } catch (e) { /* no mark: open at the end */ }
     if (turn !== TALK.turn) return;
     var place = !sub && TALK.places && TALK.places[job];
@@ -1000,7 +1069,7 @@ function talkClick(e) {
 // From anywhere in the console: open this session's conversation.
 async function openConversation(job) {
   try { sessionStorage.setItem(TALK_KEY, job); } catch (e) { /* private window */ }
-  TALK.job = job; TALK.sub = null; TALK.project = null;
+  TALK.job = job; TALK.sub = null; TALK.project = null; TALK.helperInfo = null;
   if (typeof closeOverlay === 'function') closeOverlay(true);
   // Agents already drawn is kept as it is: the agent is opened in it, not drawn again
   if (talkOpenNow() && talkEl('talk-list')) { talkOpen(job, true); return; }
@@ -1120,7 +1189,9 @@ if (typeof document !== 'undefined') {
   // pressing Send, or the x of a picture, keeps the box focused: losing focus brings the bottom bar back and moves it from under the finger
   document.addEventListener('mousedown', function(e) { if (e.target.closest && e.target.closest('.talk-send, .paste-x')) e.preventDefault(); });
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && talkLightboxClose()) { e.preventDefault(); e.stopPropagation(); } }, true);
-  document.addEventListener('submit', function(e) { if (e.target.matches('.crew .talk-form')) { e.preventDefault(); talkSend(); } });
+  document.addEventListener('submit', function(e) { if (e.target.matches('.crew .talk-form')) { e.preventDefault(); talkSend(); } else if (e.target.matches('[data-helper-form]')) { e.preventDefault(); talkHelperSay(); } });
+  document.addEventListener('keydown', function(e) { if (e.target.id === 'helper-say' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !talkPhone()) { e.preventDefault(); talkHelperSay(); } });
+  document.addEventListener('input', function(e) { if (e.target.id === 'helper-say' && TALK.sub) { TALK.drafts['h:' + TALK.sub.id] = e.target.value; TALK.helperSaid = ''; talkGrow(e.target); } });
   document.addEventListener('input', function(e) { if (e.target.id === 'talk-text') talkGrow(e.target); if (e.target.id === 'talk-text' && TALK.about) { TALK.drafts[TALK.about.id] = e.target.value; talkSendMark(); talkDraftsSave(); } });
   // Enter sends; with Shift, Ctrl, Alt or Command it starts a new line and the box grows
   document.addEventListener('keydown', function(e) {
@@ -1141,4 +1212,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('drop', function(e) { mark(false); if (drops(e)) { e.preventDefault(); if (!TALK.busy) pasteTake(e); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { TALK, talkWorkingLine, talkStepHtml, TALK_LOOKS, talkArrived, talkPasted, talkPicsKnown, talkNamesKnown, talkCutName, talkPicHtml, talkMineHtml, openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyParts, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { TALK, talkHelperBoxHtml, talkHandedState, talkHelperHeadHtml, talkTokens, talkWorkingLine, talkStepHtml, TALK_LOOKS, talkArrived, talkPasted, talkPicsKnown, talkNamesKnown, talkCutName, talkPicHtml, talkMineHtml, openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyParts, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };

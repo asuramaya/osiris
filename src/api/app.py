@@ -2329,7 +2329,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     ) -> dict[str, Any] | JSONResponse:
         """One page of a session's conversation, newest page first (orchestrator/conversation.py
         has the shape). Private: this machine, this console only."""
-        from src.orchestrator import conversation, pasted
+        from src.orchestrator import agent_status, conversation, pasted
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
@@ -2346,7 +2346,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             intent=str(state.get("intent") or ""), helper=helper is not None)
         page["items"] = await asyncio.to_thread(pasted.with_names, page["items"])
         head = await conversation.header(p, job, state)
-        return {**head, **page}
+        about = (await asyncio.to_thread(agent_status.helper_facts, state, helper)
+                 if helper else None)
+        return {**head, **page, **({"helper_info": about} if about else {})}
 
     @app.post("/find/conversations", response_model=None)
     async def find_conversations_route(
@@ -2377,6 +2379,46 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 talk_search.search_piece, body.q, body.next, run=body.run, cancelled=gone)
         finally:
             watcher.cancel()
+
+    @app.post("/sessions/{job}/helper/{helper}/say", response_model=None)
+    async def helper_say_route(
+        job: str, helper: str, request: Request, body: HelperSayBody,
+    ) -> dict[str, Any] | JSONResponse:
+        """The operator writes to a helper. The harness has no door to a helper but the agent that
+        started it, so the words go to that agent, marked as the operator's and as meant for the
+        helper, and it is asked to pass them on. Never claims more than the hand-over."""
+        import time
+
+        from src.orchestrator import agent_status, conversation
+        from src.orchestrator.home_actions import send
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        state = await asyncio.to_thread(conversation.find_job, job)
+        found = (await asyncio.to_thread(agent_status.helper_transcript, state, helper)
+                 if state is not None else None)
+        if state is None or found is None:
+            return JSONResponse({"ok": False, "detail": "There is no such helper."},
+                                status_code=404)
+        way = await asyncio.to_thread(agent_status.helper_way, state, helper)
+        at = time.time()
+        ok, detail = await send(job, agent_status.helper_words(found[1], helper, body.text, way))
+        return {"ok": ok, "detail": detail, "at": at}
+
+    @app.get("/sessions/{job}/helper/{helper}/handoff", response_model=None)
+    async def helper_handoff_route(
+        job: str, helper: str, request: Request, since: float = 0,
+    ) -> dict[str, Any] | JSONResponse:
+        """Where words to a helper stand, read from the two records (agent_status.py)."""
+        from src.orchestrator import agent_status, conversation
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        state = await asyncio.to_thread(conversation.find_job, job)
+        if state is None:
+            return JSONResponse({"ok": False, "detail": "There is no such session."},
+                                status_code=404)
+        return await asyncio.to_thread(agent_status.helper_handoff, state, helper, since)
 
     @app.get("/sessions/{job}/conversation/stream", response_model=None)
     async def session_conversation_stream(
@@ -3835,6 +3877,10 @@ class SoulKeyRecoverFromBrowserBody(BaseModel):
 
 class HomeResumeBody(BaseModel):
     sessions: list[str]
+
+
+class HelperSayBody(BaseModel):
+    text: str
 
 
 class HomeSendBody(BaseModel):

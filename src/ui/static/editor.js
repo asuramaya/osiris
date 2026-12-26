@@ -96,7 +96,7 @@ function fileEditor(host, v, job) {
   }).catch(function() { /* the editor is not there: the file is shown as it was */ });
 }
 function editorStart(host, v, job, data, mode) {
-  var tools = host.closest('#fileview') ? host.closest('#fileview').querySelector('.fv-tools') : null, state = { base: data.hash, disk: data.text, newer: null, saving: false, editing: false };
+  var toolsEl = function() { var f = host.closest('#fileview'); return f ? f.querySelector('.fv-tools') : null; }, state = { base: data.hash, disk: data.text, newer: null, saving: false, editing: false };
   v.editing = true; host.innerHTML = '<div class="ed-note" hidden></div><div class="ed-host"></div>';
   var shell = host.querySelector('.ed-host'), note = host.querySelector('.ed-note');
   var ed = editorMake(shell, { text: data.text, mode: mode, wrap: editorWrapOn(), readOnly: true, onSave: function() { save(); } });
@@ -105,10 +105,11 @@ function editorStart(host, v, job, data, mode) {
   else v.draft = null;
   var kept_said = false;
   var keep = function() { if (!editorDraftSave(job, v, state.base) && !kept_said && v.draft != null) { kept_said = true; say('Your words could not be kept in this browser tab (its storage is full). They stay here until you save or close the tab.', 'warn'); } };
-  ed.onChange(function() { v.draft = ed.get() === state.disk ? null : ed.get(); keep(); paint(); });
+  ed.onChange(function() { var was = v.draft == null; v.draft = ed.get() === state.disk ? null : ed.get(); keep(); paint(); if (was !== (v.draft == null)) told(); });
   function say(html, kind) { note.hidden = !html; note.className = 'ed-note' + (kind ? ' ' + kind : ''); note.innerHTML = html || ''; }
+  function told() { if (typeof fileTold === 'function') fileTold(); }   // the dot on the tab
   function paint() {
-    if (!tools) return;
+    var tools = shell.isConnected ? toolsEl() : null; if (!tools) return;   // found again each time: the head may have been drawn anew, or belong to another tab by now
     var name = editorWho();
     var html = '<button type="button" class="fv-copy ed-edit" aria-pressed="' + state.editing + '">' + (state.editing ? 'Editing' : 'Edit') + '</button>' +
       '<button type="button" class="fv-copy ed-wrap" aria-pressed="' + editorWrapOn() + '" title="Wrap long lines (Alt+Z)">Wrap</button>' +
@@ -116,6 +117,7 @@ function editorStart(host, v, job, data, mode) {
       (v.draft != null ? '<span class="ed-dot" title="Not saved yet" aria-label="Not saved yet">●</span>' : '') +
       (name ? '<span class="ed-who">' + homeText(name) + ' is working here</span>' : '');
     if (tools.dataset.html !== html || !tools.firstChild) { tools.innerHTML = html; tools.dataset.html = html; }   // written only when it differs: a rewrite takes the focus off a button
+    tools.onclick = toolsClick;
   }
   function setEditing(on) { state.editing = on; ed.readOnly(!on); if (on) ed.focus(); paint(); }
   function setWrap(on) { editorWrapSet(on); ed.wrap(on); paint(); }
@@ -131,21 +133,21 @@ function editorStart(host, v, job, data, mode) {
     var text = ed.get(); state.saving = true; paint();
     editorPost(job, { path: v.path, text: text, base: state.base, tree: v.tree || '' }).then(function(d) {
       state.saving = false;
-      if (d.ok) { state.base = d.hash; state.disk = text; state.newer = null; var now = ed.get(); v.draft = now === text ? null : now; keep(); say(v.draft == null ? 'Saved.' : 'Saved up to where you stopped; what you typed since is not saved yet.', 'ok'); setTimeout(function() { if (note.textContent === 'Saved.') say(''); }, 2500); }
+      if (d.ok) { state.base = d.hash; state.disk = text; state.newer = null; var now = ed.get(); v.draft = now === text ? null : now; keep(); told(); say(v.draft == null ? 'Saved.' : 'Saved up to where you stopped; what you typed since is not saved yet.', 'ok'); setTimeout(function() { if (note.textContent === 'Saved.') say(''); }, 2500); }
       else if (d.conflict && typeof d.text === 'string') newer(d.text, d.hash);
       else say(homeText(d.detail || 'It could not be saved.'), 'bad');
       paint();
     }, function() { state.saving = false; say('It could not be saved: the console did not answer. Your words are still here.', 'bad'); paint(); });
   }
-  host.addEventListener('click', function(e) {
+  note.addEventListener('click', function(e) {   // the note, not `host`: the next tab is drawn into the same host and must not press this one's buttons
     var b = e.target.closest && e.target.closest('[data-ed]'); if (!b || !state.newer) return;
-    if (b.dataset.ed === 'load') { ed.set(state.newer.text); state.disk = state.newer.text; state.base = state.newer.hash; v.draft = null; editorDraftSave(job, v, state.base); say(''); state.newer = null; paint(); }
+    if (b.dataset.ed === 'load') { ed.set(state.newer.text); state.disk = state.newer.text; state.base = state.newer.hash; v.draft = null; editorDraftSave(job, v, state.base); say(''); state.newer = null; paint(); told(); }
     if (b.dataset.ed === 'mine') { state.base = state.newer.hash; state.newer = null; say(''); save(); }
   });
-  if (tools) tools.onclick = function(e) {
+  function toolsClick(e) {
     var b = e.target.closest && e.target.closest('button'); if (!b) return;
     if (b.classList.contains('ed-edit')) setEditing(!state.editing); else if (b.classList.contains('ed-wrap')) setWrap(!editorWrapOn()); else if (b.classList.contains('ed-save')) save();
-  };
+  }
   // `shell`, not `host`: every tab is drawn into the same host, so an old tab would go on listening beside the new one
   // Alt+Z wraps or unwraps, wherever the focus is in the open file
   var key = function(e) {

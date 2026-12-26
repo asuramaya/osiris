@@ -184,6 +184,177 @@ def helper_transcript(
     return path, home._short(told.get("description") or told.get("agentType") or "Helper", 90)
 
 
+_ROW_KIND = re.compile(rb'"type"\s*:\s*"(user|assistant)"')
+# what the harness itself puts before the words a fork was given
+_FORK_TALK = re.compile(
+    r"\A<fork-boilerplate>.*?</fork-boilerplate>\s*(?:Your directive:\s*)?", re.S)
+_FACTS_READ = 24 * 1024 * 1024   # a helper's file is read up to here for its facts, never more
+
+
+def helper_facts(
+    state: dict[str, Any], helper: str, projects: Path | None = None,
+) -> dict[str, Any] | None:
+    """What the page says about one helper at the top of its conversation: {id, name, task, model,
+    tokens, started, last, finished, depth, parent}. `task` is what its starter asked it, whole
+    (the page folds it). `tokens` are the words it read and wrote that were new each time, not
+    what was read again from memory. The page knows from the live list whether it runs now.
+    Nothing is guessed: what its file does not say is None."""
+    found = helper_transcript(state, helper, projects)
+    if found is None:
+        return None
+    path, name = found
+    told = _json(path.with_name(f"agent-{helper}.meta.json")) or {}
+    task: str | None = None
+    model: str | None = None
+    first = last = None
+    used = 0
+    seen = 0
+    try:
+        with path.open("rb") as fh:
+            for raw in fh:
+                seen += len(raw)
+                if seen > _FACTS_READ:
+                    break
+                if first is None and b'"timestamp"' in raw:
+                    try:
+                        first = home._when(json.loads(raw).get("timestamp"))
+                    except (ValueError, AttributeError):
+                        first = None
+                kind = _ROW_KIND.search(raw)
+                is_user, is_reply = bool(kind and kind.group(1) == b"user"), bool(
+                    kind and kind.group(1) == b"assistant")
+                if not (is_user or is_reply):
+                    continue
+                try:
+                    row = json.loads(raw)
+                except ValueError:
+                    continue
+                when = home._when(row.get("timestamp"))
+                if when is not None:
+                    last = when
+                said = row.get("message")
+                msg: dict[str, Any] = said if isinstance(said, dict) else {}
+                if is_user and task is None and not row.get("toolUseResult"):
+                    body = msg.get("content")
+                    if isinstance(body, list):
+                        body = " ".join(str(b.get("text") or "") for b in body
+                                        if isinstance(b, dict) and b.get("type") == "text")
+                    if isinstance(body, str) and body.strip():
+                        task = _FORK_TALK.sub("", body.strip()).strip()[:4000]
+                if is_reply:
+                    model = str(msg.get("model") or model or "") or None
+                    use: dict[str, Any] = msg["usage"] if isinstance(msg.get("usage"), dict) else {}
+                    for key in ("input_tokens", "output_tokens", "cache_creation_input_tokens"):
+                        v = use.get(key)
+                        if isinstance(v, int | float) and not isinstance(v, bool):
+                            used += int(v)
+    except OSError:
+        return None
+    parent = re.sub(r"^\[[^\]]*\]\s*", "", str(state.get("name") or "")).strip()
+    return {"id": helper, "name": name, "task": task or None,
+            "model": model or (str(told.get("model")) if told.get("model") else None),
+            "tokens": used or None, "started": first.timestamp() if first else None,
+            "last": last.timestamp() if last else None, "finished": bool(told.get("finished")),
+            "depth": told.get("spawnDepth") if isinstance(told.get("spawnDepth"), int) else None,
+            "way": helper_way(state, helper, projects),
+            "parent": parent or None}
+
+
+def helper_way(
+    state: dict[str, Any], helper: str, projects: Path | None = None,
+) -> list[dict[str, str]]:
+    """The helpers between the session at the top and this one, from the top down: a helper started
+    by a helper has that helper as its parent, and only the session at the top can be written to."""
+    folder = _helpers_dir(state, projects)
+    way: list[dict[str, str]] = []
+    if folder is None:
+        return way
+    here, seen = helper, {helper}
+    for _ in range(6):
+        told = _json(folder / f"agent-{here}.meta.json") or {}
+        up = str(told.get("parentAgentId") or "")
+        if not up or up in seen or not _TASK.match(up):
+            break
+        seen.add(up)
+        above = _json(folder / f"agent-{up}.meta.json") or {}
+        way.insert(0, {"id": up, "name": home._short(
+            above.get("description") or above.get("agentType") or "Helper", 90)})
+        here = up
+    return way
+
+
+def helper_words(name: str, helper: str, text: str, way: list[dict[str, str]] | None = None) -> str:
+    """What the agent that started a helper is told when the operator writes to the helper: what
+    the operator wrote, whole, marked as the operator's and as meant for that helper. The harness
+    has no door to a helper but its starter's SendMessage, so the starter is asked to pass it on."""
+    down = ""
+    if way:
+        names = ", then ".join(f'"{w["name"]}" (id {w["id"]})' for w in way)
+        down = (f" It is not your own helper but one further down: the way is {names}, then the "
+                "helper itself. Pass it down that way, each passing it on with SendMessage.")
+    return (f'The operator wrote to the helper "{name}" (id {helper}).{down} Pass it on with '
+            f"SendMessage to that helper, as what the operator wrote, unchanged:\n\n{text.strip()}")
+
+
+def _rows_after(path: Path, since: float, *, tail: int = 4 * 1024 * 1024) -> list[dict[str, Any]]:
+    """The rows of a transcript written after `since`, from its last `tail` bytes."""
+    try:
+        with path.open("rb") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, size - tail))
+            raw = fh.read()
+    except OSError:
+        return []
+    out: list[dict[str, Any]] = []
+    for line in raw.split(b"\n")[1 if size > tail else 0:]:
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        when = home._when(row.get("timestamp")) if isinstance(row, dict) else None
+        if when is not None and when.timestamp() > since:
+            out.append(row)
+    return out
+
+
+def helper_handoff(
+    state: dict[str, Any], helper: str, since: float, projects: Path | None = None,
+) -> dict[str, float | None]:
+    """Where what the operator wrote to a helper stands, from the two records and nothing else:
+    `passed` is when its starter called SendMessage to this helper after `since`, `answered` is the
+    helper's own next reply after that. None where the records do not show it (yet)."""
+    found = helper_transcript(state, helper, projects)
+    way = helper_way(state, helper, projects) if found is not None else []
+    above = helper_transcript(state, way[-1]["id"], projects) if way else None
+    # the last pass is made by its own starter: the session, or the helper just above it
+    parent = above[0] if above else None if way else conversation.find_transcript(state, projects)
+    if found is None or parent is None:
+        return {"passed": None, "answered": None}
+    passed: float | None = None
+    for row in _rows_after(parent, since):
+        said = row.get("message")
+        msg: dict[str, Any] = said if isinstance(said, dict) else {}
+        body = msg.get("content")
+        for block in body if isinstance(body, list) else []:
+            if (isinstance(block, dict) and block.get("type") == "tool_use"
+                    and block.get("name") == "SendMessage"
+                    and isinstance(block.get("input"), dict)
+                    and str(block["input"].get("to") or "") == helper):
+                when = home._when(row.get("timestamp"))
+                if when is not None and passed is None:
+                    passed = when.timestamp()
+    answered: float | None = None
+    if passed is not None:
+        for row in _rows_after(found[0], passed):
+            if row.get("type") == "assistant":
+                when = home._when(row.get("timestamp"))
+                if when is not None:
+                    answered = when.timestamp()
+    return {"passed": passed, "answered": answered}
+
+
 def shell_output(
     state: dict[str, Any], shell: str, root: Path | None = None,
 ) -> dict[str, Any] | None:

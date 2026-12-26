@@ -136,6 +136,11 @@ async function detGet(path) {
 }
 function detProjectQuery(sc) { return sc.kind === 'project' ? 'project=' + encodeURIComponent(sc.id) : sc.kind === 'agent' ? 'who=' + encodeURIComponent(sc.name || sc.id) : ''; }
 // Each answer is drawn when it arrives, so a slow one never holds the others back.
+// What the console says when it cannot read, in plain words where it is a case that is nothing to fix
+function detPlainError(message) {
+  var m = /no agent named '([^']+)'/.exec(String(message || ''));
+  return m ? m[1] + ' has no seat yet, so there is no work, mail or history of its to show here.' : '';
+}
 async function detLoad() {
   var turn = ++DET.turn, sc = DET.scope; if (!sc) return;
   var q = detProjectQuery(sc), failed = null, paths = [];
@@ -160,7 +165,7 @@ async function detLoad() {
   if (failed) {
     // it tries again by itself, with a growing pause, and says so in one quiet line
     var wait = Math.min(10, 2 * Math.pow(2, DET.tries || 0)); DET.tries = (DET.tries || 0) + 1;
-    DET.error = ((failed && failed.message) || 'It could not be read.').replace(/Failed to fetch/i, 'The console did not answer').replace(/\.?$/, '.') + ' Trying again in ' + wait + ' s.'; DET.loaded = true;
+    DET.error = detPlainError((failed && failed.message) || 'It could not be read.') || ((failed && failed.message) || 'It could not be read.').replace(/Failed to fetch/i, 'The console did not answer').replace(/\.?$/, '.') + ' Trying again in ' + wait + ' s.'; DET.loaded = true;
     clearTimeout(DET.retryTimer); DET.retryTimer = setTimeout(function() { if (DET.scope) detLoad(); }, wait * 1000);
     detPaint(); return;
   }
@@ -365,4 +370,4 @@ if (typeof document !== 'undefined') {
   });
   setInterval(function() { if (!document.hidden && DET.scope && detHost()) detLoad(); }, 8000);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { openMail, openNeeds, detLoad, detRowsFor, detRank, DET, DET_GROUPS, DET_PILES, detGroupOf, detGroupOfKey, detGroupsOf, detCurrent, detOneRowEach, detShortAgo, detWho, detReset, detScope };
+if (typeof module !== 'undefined' && module.exports) module.exports = { detPlainError, openMail, openNeeds, detLoad, detRowsFor, detRank, DET, DET_GROUPS, DET_PILES, detGroupOf, detGroupOfKey, detGroupsOf, detCurrent, detOneRowEach, detShortAgo, detWho, detReset, detScope };

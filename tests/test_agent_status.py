@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """What each session has going on (agent_status.py) and the page that shows it: numbers come from
 the files Claude Code and the status line keep, nothing is claimed that they do not say, and only
 a session's own helpers and commands can be read."""
@@ -140,7 +141,9 @@ def test_the_tree_has_every_project_agent_helper_and_who_can_be_started() -> Non
     assert "Its memory is 90% full. 1 helper or command running" in page
     for glyph in ("crew-run", "crew-num", "crew-role", "ring", "\u25c6", "\u25c7", "\u2691"):
         assert glyph not in page.replace("String", ""), glyph
-    assert 'data-crew="helper"' not in page and 'class="crew-count"' not in page
+    assert 'class="crew-count"' not in page
+    # a helper that runs stands under its agent, as a row of its own, and it is the one that is open
+    assert page.count('data-crew="helper"') == 1 and 'data-of="j1" data-id="h1" aria-current="true"' in page
     assert 'class="crew-caret"' in page and 'aria-expanded="true"' in page
     assert 'aria-current="true"' not in page.split("crew-agent", 1)[0]
     # agents that are not running stand in their place, dimmed, with Start: no "not running" fold
@@ -241,3 +244,154 @@ def test_every_helper_that_is_not_running_says_when_it_ended(tmp_path: Path) -> 
     # the harness panel passes them on as they are
     from src.orchestrator import harness_panel
     assert "ended" in harness_panel.read(job, None, projects=tmp_path / "projects")["helpers"][0]
+
+
+def test_what_the_page_says_at_the_top_of_a_helpers_conversation_comes_from_its_own_file(
+        tmp_path: Path) -> None:
+    job = _session(tmp_path, [])
+    helpers = tmp_path / "projects" / "yard" / SID / "subagents"
+    (helpers / "agent-cc33.meta.json").write_text(json.dumps(
+        {"description": "Count the rows", "finished": True, "spawnDepth": 2, "model": "haiku"}))
+    rows = [
+        {"type": "user", "timestamp": "2026-12-26T10:00:00.000Z",
+         "message": {"role": "user", "content": "<fork-boilerplate>\nYou are a worker.\n</fork-boilerplate>\n\n"
+                     "Your directive: Count the rows of the table and say how many."}},
+        {"type": "assistant", "timestamp": "2026-12-26T10:00:05.000Z", "message": {
+            "role": "assistant", "model": "claude-haiku-5-5", "content": [],
+            "usage": {"input_tokens": 100, "output_tokens": 20, "cache_creation_input_tokens": 30,
+                      "cache_read_input_tokens": 9000}}},
+        {"type": "user", "timestamp": "2026-12-26T10:00:06.000Z", "toolUseResult": {},
+         "message": {"role": "user", "content": [{"type": "tool_result", "content": "ok"}]}},
+        {"type": "assistant", "timestamp": "2026-12-26T10:00:40.000Z", "message": {
+            "role": "assistant", "model": "claude-haiku-5-5", "content": [],
+            "usage": {"input_tokens": 10, "output_tokens": 5}}},
+    ]
+    (helpers / "agent-cc33.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    job["name"] = "[OS] Ada"
+    got = st.helper_facts(job, "cc33", tmp_path / "projects")
+    assert got is not None
+    assert got["task"] == "Count the rows of the table and say how many."
+    assert got["model"] == "claude-haiku-5-5" and got["name"] == "Count the rows"
+    # what was new each time, not what was read again
+    assert got["tokens"] == 165 and got["finished"] is True and got["depth"] == 2
+    assert got["parent"] == "Ada" and got["last"] - got["started"] == 40
+    where = tmp_path / "projects"
+    assert st.helper_facts(job, "../x", where) is None
+    assert st.helper_facts(job, "zz99", where) is None
+
+
+@needs_node
+def test_a_helper_opens_with_what_it_was_asked_how_it_stands_and_the_way_back_and_runs_under_its_agent() -> None:
+    assert _NODE is not None
+    script = (
+        f"const c=require({json.dumps(str(_STATIC / 'conversation.js'))});"
+        "global.crewModel=id=>id.replace(/^claude-/,'');global.sideLong=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/60000)+' min';global.netNow=()=>Date.parse('2026-12-26T10:10:00Z');"
+        "const talk={job:'j1',sub:{kind:'helper',id:'h1'},helperInfo:{name:'Count <rows>',task:'Count the <rows>.\\nThen say how many.',model:'claude-haiku-5-5',tokens:12400,started:Date.parse('2026-12-26T10:00:00Z')/1000,last:Date.parse('2026-12-26T10:04:00Z')/1000}};"
+        "const run=c.talkHelperHeadHtml(talk,{id:'h1',running:true,started:Date.parse('2026-12-26T10:00:00Z')/1000},'Ada');"
+        "const done=c.talkHelperHeadHtml(talk,{id:'h1',running:false,ended:Date.parse('2026-12-26T10:04:00Z')/1000},'Ada');"
+        "const none=c.talkHelperHeadHtml({sub:{kind:'helper',id:'h1'},helperInfo:null},null,'Ada');"
+        "process.stdout.write(JSON.stringify({run,done,none,tok:[c.talkTokens(950),c.talkTokens(1500),c.talkTokens(12400),c.talkTokens(2500000)]}))")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    run, done = got["run"], got["done"]
+    assert "Back to Ada" in run and 'data-job="j1"' in run and "<rows>" not in run   # the way back; what was asked is text
+    assert "Count the &lt;rows&gt;." in run and "Then say how many." in run and "<details>" in run                     # asked, the rest unfolds
+    assert "haiku-5-5" in run and "12k tokens" in run and "10 min so far" in run and "hd-hstate working" in run
+    assert "ran 4 min" in done and "hd-hstate finished" in done and "so far" not in done
+    assert got["none"] == "" and got["tok"] == ["950", "1.5k", "12k", "2.5M"]
+
+
+def test_words_to_a_helper_stand_handed_over_then_passed_on_then_answered_by_the_records_alone(
+        tmp_path: Path) -> None:
+    job = _session(tmp_path, [])
+    where = tmp_path / "projects"
+    parent = where / "yard" / f"{SID}.jsonl"
+    helper = where / "yard" / SID / "subagents" / "agent-aa11.jsonl"
+    words = st.helper_words("Read aa11", "aa11", "  Use the second file.  ")
+    assert 'Read aa11" (id aa11)' in words and "SendMessage" in words and words.endswith("Use the second file.")
+    t = 1798200000.0
+
+    def iso(at: float) -> str:
+        from datetime import UTC, datetime
+        return datetime.fromtimestamp(at, UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    def call(to: str, at: float) -> str:
+        return json.dumps({"type": "assistant", "timestamp": iso(at), "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "name": "SendMessage", "input": {"to": to, "message": "x"}}]}})
+
+    assert st.helper_handoff(job, "aa11", t, where) == {"passed": None, "answered": None}
+    parent.write_text("{}\n" + call("aa11", t - 60) + "\n" + call("bb22", t + 5) + "\n")
+    assert st.helper_handoff(job, "aa11", t, where)["passed"] is None          # before, or to another helper
+    parent.write_text(parent.read_text() + call("aa11", t + 10) + "\n")
+    got = st.helper_handoff(job, "aa11", t, where)
+    assert got["passed"] == t + 10 and got["answered"] is None                   # passed on, not yet answered
+    with helper.open("a") as fh:
+        fh.write(json.dumps({"type": "assistant", "timestamp": iso(t + 30),
+                             "message": {"role": "assistant", "content": []}}) + "\n")
+    assert st.helper_handoff(job, "aa11", t, where) == {"passed": t + 10, "answered": t + 30}
+    assert st.helper_handoff(job, "../x", t, where) == {"passed": None, "answered": None}
+    # a helper started by a helper: its own starter's record says when it was passed on, not the session's
+    (helper.parent / "agent-bb22.meta.json").write_text(json.dumps({"description": "Above"}))
+    above = helper.parent / "agent-bb22.jsonl"
+    above.write_text("{}\n")
+    (helper.parent / "agent-aa11.meta.json").write_text(json.dumps({"description": "Read aa11", "parentAgentId": "bb22"}))
+    assert st.helper_handoff(job, "aa11", t, where)["passed"] is None
+    above.write_text("{}\n" + call("aa11", t + 20) + "\n")
+    assert st.helper_handoff(job, "aa11", t, where) == {"passed": t + 20, "answered": t + 30}
+
+
+@needs_node
+def test_the_box_of_a_helper_says_whom_the_words_go_to_and_never_claims_more_than_the_records_show() -> None:
+    assert _NODE is not None
+    script = (
+        f"const c=require({json.dumps(str(_STATIC / 'conversation.js'))});"
+        "global.homeCan=(a,w)=>(a.can||[]).includes(w);global.netNow=()=>Date.parse('2026-12-26T10:10:00Z');"
+        "const a={id:'j1',of:'Ada <x>',can:['send']}, T=(extra)=>Object.assign({job:'j1',sub:{kind:'helper',id:'h1'},drafts:{},handed:{'j1/h1':[]}},extra||{});"
+        "const at=Date.parse('2026-12-26T10:08:00Z')/1000;"
+        "const none=c.talkHelperBoxHtml(a,T({drafts:{'h:h1':'my <words>'}}));"
+        "const h=c.talkHelperBoxHtml(a,T({handed:{'j1/h1':[{text:'Use <b>the second</b> file',at,passed:null,answered:null}]}}));"
+        "const p=c.talkHelperBoxHtml(a,T({handed:{'j1/h1':[{text:'x',at,passed:at+10,answered:null}]}}));"
+        "const d=c.talkHelperBoxHtml(a,T({handed:{'j1/h1':[{text:'x',at,passed:at+10,answered:at+40}]}}));"
+        "const off=c.talkHelperBoxHtml({id:'j1',of:'Ada',can:[]},T());"
+        "const busy=c.talkHelperBoxHtml(Object.assign({},a,{state:'working'}),T());"
+        "const wake=c.talkHelperBoxHtml({id:'j1',of:'Ada',can:['resume']},T());"
+        "const deep=c.talkHelperBoxHtml({id:'j1',of:'Ada',can:['send']},T({helperInfo:{way:[{id:'b1',name:'Ben the checker'},{id:'c1',name:'Cy'}]}}));"
+        "const bad=c.talkHelperBoxHtml(a,T({helperSaid:'Not sent. That session is not running. Resume it first.'}));"
+        "process.stdout.write(JSON.stringify({none,h,p,d,off,bad,busy,wake,deep}))")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    assert "Ada &lt;x&gt; passes this on to the helper." in got["none"] and "<summary>How</summary>" in got["none"]   # one short line, the rest under a press
+    assert "Your words go to Ada &lt;x&gt;, marked as yours and as meant for this helper" in got["none"]
+    assert "in the middle of a turn" not in got["none"] and "is not running" not in got["none"]
+    assert "is in the middle of a turn: it reads this after its current step." in got["busy"] and "<textarea" in got["busy"]
+    assert "Ada is not running. Sending starts it again, and it passes your words on once it is back." in got["wake"] and "<textarea" in got["wake"]
+    assert "Ada passes this on, through Ben the checker, then Cy, to the helper." in got["deep"] and "passed down that way" in got["deep"]
+    assert ">my &lt;words&gt;</textarea>" in got["none"] and "<b>" not in got["none"]          # the draft is kept, as text
+    assert "Handed to Ada &lt;x&gt; 2 minutes ago, not yet passed on" in got["h"] and "Use &lt;b&gt;the second&lt;/b&gt; file" in got["h"]
+    assert "Passed on to the helper 2 minutes ago, not answered yet" in got["p"] and "Answered " not in got["p"] and "Handed to" not in got["p"]
+    assert "Answered " in got["d"] and "not answered" not in got["d"]
+    assert "is open in a window of its own" in got["off"] and "<textarea" not in got["off"]   # nothing to send to: no box that pretends
+    assert "Not sent. That session is not running." in got["bad"] and 'role="alert"' in got["bad"]
+
+
+def test_the_words_to_a_helper_are_inside_a_sentence_so_they_can_never_be_a_command_and_name_the_way_down(
+        tmp_path: Path) -> None:
+    for text in ("/clear", "!rm -rf x", "# heading", "/model opus"):
+        words = st.helper_words("Read aa11", "aa11", text)
+        assert words.startswith("The operator wrote to the helper") and words.endswith(text)
+    job = _session(tmp_path, [])
+    helpers = tmp_path / "projects" / "yard" / SID / "subagents"
+    (helpers / "agent-aa11.meta.json").write_text(json.dumps({"description": "Read aa11", "parentAgentId": "bb22"}))
+    (helpers / "agent-bb22.meta.json").write_text(json.dumps({"description": "Check the rows", "parentAgentId": "aa11"}))   # a loop ends
+    way = st.helper_way(job, "aa11", tmp_path / "projects")
+    assert [w["id"] for w in way] == ["bb22"] and way[0]["name"] == "Check the rows"
+    words = st.helper_words("Read aa11", "aa11", "go", way)
+    assert 'the way is "Check the rows" (id bb22), then the helper itself' in words and "SendMessage" in words
+    assert st.helper_way(job, "../x", tmp_path / "projects") == []
+
+
+@needs_node
+def test_a_session_with_no_seat_is_said_in_calm_words_not_as_a_name_to_check() -> None:
+    assert _NODE is not None
+    script = (f"const d=require({json.dumps(str(_STATIC / 'details.js'))});"
+              "process.stdout.write(JSON.stringify([d.detPlainError(\"no agent named 'Ada', check the name or use the agent id\"), d.detPlainError('Failed to fetch')]))")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    assert got == ["Ada has no seat yet, so there is no work, mail or history of its to show here.", ""]

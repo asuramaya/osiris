@@ -130,10 +130,11 @@ def test_a_lost_yes_is_not_said_to_have_arrived_because_an_earlier_yes_did() -> 
     assert _arrived([old_yes, agent], None) is True          # nothing stood before: any is this one
 
 
-def test_a_helpers_or_commands_view_has_no_box_so_its_owners_draft_never_shows_there() -> None:
+def test_a_commands_view_has_no_box_and_a_helpers_has_its_own_so_its_owners_draft_never_shows_there() -> None:
     for kind in ("helper", "shell"):
         html = str(_js("t.talkBoxHtml({id:'a',name:'Ada',can:['send']},"
                        f"{{drafts:{{a:'text for Ada'}},sub:{{kind:'{kind}',id:'h1'}}}})"))
-        assert "<textarea" not in html and "text for Ada" not in html and "talk-send" not in html, kind
+        assert "text for Ada" not in html, kind
+        assert ("helper-say" in html) is (kind == "helper") and ("<textarea" in html) is (kind == "helper"), kind
     own = str(_js("t.talkBoxHtml({id:'a',name:'Ada',can:['send']},{drafts:{a:'text for Ada'}})"))
     assert "text for Ada" in own and "<textarea" in own   # its own view still holds it

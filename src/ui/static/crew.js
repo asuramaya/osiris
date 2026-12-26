@@ -144,7 +144,14 @@ function crewAgentHtml(s, live, at, roles) {
     '<span class="crew-init" aria-hidden="true">' + homeText((CREW.ini && CREW.ini[s.name]) || s.name.charAt(0).toUpperCase()) + '</span><span class="crew-nm">' + homeText(s.name) + '</span>' + (st.context != null ? pctHtml(Math.max(0, Math.min(100, st.context)), 'crew-ctx') : '') +
     (needs ? '<span class="crew-right" aria-hidden="true">' + CREW_NEEDS + '</span>' : '') + '</button>' +
     '<button type="button" class="crew-more-btn" data-list="menu" data-key="' + homeText(s.id) + '" aria-label="More for ' + homeText(s.name) + '" aria-expanded="' + (LIST.menu === s.id) + '" title="More">\u22EF</button>' +
-    (LIST.menu === s.id ? crewMenuHtml(s) : '') + '</div>';
+    (LIST.menu === s.id ? crewMenuHtml(s) : '') + '</div>' + crewHelperRowsHtml(s, kids, at);
+}
+// A helper that runs stands under its agent while it runs, and opens as a conversation of its own.
+function crewHelperRowsHtml(s, kids, at) {
+  return kids.filter(function(c) { return c.kind === 'helper' && c.running; }).map(function(c) {
+    return '<div class="crew-helperrow"><button type="button" class="talk-pick crew-row crew-sub" data-crew="helper" data-of="' + homeText(s.id) + '" data-id="' + homeText(c.id) + '"' + (at.job === s.id && at.sub === c.id ? ' aria-current="true"' : '') +
+      ' title="' + homeText(c.name + ' (a helper of ' + s.name + ', running)') + '"><i class="home-dot working" aria-hidden="true"></i><span class="crew-nm">' + homeText(c.name) + '</span></button></div>';
+  }).join('');
 }
 // Workers stand under their leader; the rest keep their order.
 function crewOrder(live, roles) {
