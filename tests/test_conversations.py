@@ -247,13 +247,13 @@ async def test_the_operator_writes_asks_notes_and_ends_a_conversation(actions: A
     cid = a["conversation"]
     names = Names()
     assert (await cr.list_conversations(p, names))["items"][0]["unread_for_you"] == 1
-    ok, _ = await cw.write_into(p, cid, "yes, go on", [])   # a note: calls nobody
-    assert ok
+    ok, _, more = await cw.write_into(p, cid, "yes, go on", [])   # no name: it answers the ask
+    assert ok and more["told"] == ["An unnamed agent"]
     assert (await cr.list_conversations(p, names))["items"][0]["unread_for_you"] == 0
     one = await cr.read_conversation(p, names, cid)
     assert one["items"][-1]["you"] if "you" in one["items"][-1] else True
-    assert one["items"][-1]["from"] == "You" and one["items"][-1]["to"] == ["Everyone"]
-    ok, why = await cw.write_into(p, 999, "nobody home", [])
+    assert one["items"][-1]["from"] == "You" and one["items"][-1]["to"] == ["An unnamed agent"]
+    ok, why, _ = await cw.write_into(p, 999, "nobody home", [])
     assert not ok and "no such conversation" in why
 
 
@@ -266,7 +266,7 @@ async def test_an_old_exchange_reads_and_takes_a_reply_from_the_operator(actions
     assert old < conv.FIRST_CONVERSATION
     read = await cr.read_conversation(p, names, old)
     assert read is not None and read["old"] and read["items"][0]["text"] == "old mail"
-    ok, why = await cw.write_into(p, old, "a word", [])
+    ok, why, _ = await cw.write_into(p, old, "a word", [])
     assert ok, why
     again = await cr.read_conversation(p, names, old)
     assert [i["text"] for i in again["items"]] == ["old mail", "a word"]
@@ -318,7 +318,7 @@ async def test_the_console_routes_list_read_start_write_and_end(actions: Actions
         assert (await c.get("/conversations/999")).status_code == 404
         assert (await c.get("/conversations?level=agent")).status_code == 400
         w = await c.post(f"/conversations/{a['conversation']}/write", json={"text": "yes"})
-        assert w.status_code == 200 and w.json() == {"ok": True}
+        assert w.status_code == 200 and w.json()["ok"] is True and w.json()["told"] == ["Alpha"]
         none = await c.post("/conversations", json={"title": "", "people": ["x"], "text": "hi"})
         assert none.status_code == 400 and none.json()["ok"] is False
         s = await c.post(f"/conversations/{a['conversation']}/state", json={"state": "finished"})
@@ -334,16 +334,17 @@ async def test_the_console_routes_list_read_start_write_and_end(actions: Actions
 async def test_the_operator_writes_to_everyone_in_a_project(actions: Actions) -> None:
     p = actions.pool
     await _seed(p, "wide")
-    await _name(p, "agent:wide-a", "Ada")
-    ok, _, cid = await cw.start(p, "", [], "read this when you can", "wide", everyone=True)
-    assert ok and cid is not None
-    ok, _, again = await cw.start(p, "", ["Ada"], "and you, please answer", "wide", everyone=True)
+    await _name(p, "agent:seed-wide", "Ada")
+    ok, _, cid, more = await cw.start(p, "", [], "read this when you can", "wide", everyone=True)
+    assert ok and cid is not None and more["told"] == ["Ada"]   # at work there without a seat
+    assert "read this when you can" in await _inbox_of(p, "agent:seed-wide")
+    ok, _, again, _ = await cw.start(p, "", ["Ada"], "and you, please answer", "wide", everyone=True)
     assert ok and again == cid                                # one conversation, not a second
     row = await p.fetchrow("SELECT kind, project FROM conversations WHERE id=$1", cid)
     assert (row["kind"], row["project"]) == ("project", "wide")
     waits = (await cr.waiting_for(p, Names(), [cid]))[cid]
     assert len(waits) == 1 and waits[0]["asks"] == 1          # the first calls nobody, the second only the one named
-    ok, why, none = await cw.start(p, "", [], "hello", "no-such-project", everyone=True)
+    ok, why, none, _ = await cw.start(p, "", [], "hello", "no-such-project", everyone=True)
     assert not ok and none is None and "no such project" in why.lower()
 
 
@@ -537,3 +538,175 @@ async def test_a_filter_meets_a_conversation_by_its_real_last_message_on_every_p
     full = await cr.list_conversations(p, names, level="all", q="needle", limit=100)
     assert [i["id"] for i in full["items"]] == got_q
     assert len(set(got_q)) == len(got_q) == 8
+
+
+# ---- words of the operator always reach somebody ---------------------------------------------
+
+
+async def _inbox_of(p, agent: str) -> list[str]:
+    return [m["body"] for m in await read_inbox(p, "x", reader_agent=agent, lease_secs=0)]
+
+
+async def test_words_without_a_name_answer_the_open_ask_of_each_asker_and_settle_it(
+    actions: Actions,
+) -> None:
+    p = actions.pool
+    await _name(p, "agent:aaa", "alpha")
+    await _name(p, "agent:bbb", "beta")
+    one = await send_message(p, from_agent="agent:aaa", from_project="x", to_project="operator",
+                             body="first?", grade="ask", headline="May I go on")
+    cid = one["conversation"]
+    two = await send_message(p, from_agent="agent:bbb", from_project="x", to_project="operator",
+                             body="and me?", grade="ask", conversation=cid)
+    assert two["conversation"] == cid
+    ok, why, more = await cw.write_into(p, cid, "yes to both", [], names=Names())
+    assert ok, why
+    assert sorted(more["told"]) == ["Alpha", "Beta"]
+    assert "yes to both" in await _inbox_of(p, "agent:aaa")      # a real addressee reads it
+    assert "yes to both" in await _inbox_of(p, "agent:bbb")
+    assert (await cr.list_conversations(p, Names()))["items"][0]["unread_for_you"] == 0
+    assert await cr.waiting_for(p, Names(), [cid]) == {}
+
+
+async def test_a_question_stays_open_when_the_words_went_to_somebody_else(actions: Actions) -> None:
+    p = actions.pool
+    await _name(p, "agent:aaa", "alpha")
+    await _name(p, "agent:bbb", "beta")
+    one = await send_message(p, from_agent="agent:aaa", from_project="x", to_project="operator",
+                             body="may I?", grade="ask", headline="May I go on")
+    cid = one["conversation"]
+    ok, why, more = await cw.write_into(p, cid, "what do you think?", ["Beta"], names=Names())
+    assert ok and more["told"] == ["Beta"], why
+    unread = (await cr.list_conversations(p, Names()))["items"][0]["unread_for_you"]
+    assert unread == 1                                        # alpha still waits for the operator
+    ok, _, more = await cw.write_into(p, cid, "yes, go on", [], names=Names())
+    assert ok and more["told"] == ["Alpha"]
+    assert (await cr.list_conversations(p, Names()))["items"][0]["unread_for_you"] == 0
+
+
+async def test_words_without_a_name_and_nobody_waiting_are_read_by_everyone_in_it_and_wake_nobody(
+    actions: Actions,
+) -> None:
+    p = actions.pool
+    a = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                           body="between us", title="The two of us")
+    ok, why, more = await cw.write_into(p, a["conversation"], "a word for both", [])
+    assert ok, why
+    assert len(more["told"]) == 2
+    box = await read_inbox(p, "x", reader_agent="agent:bbb", lease_secs=0)
+    assert [m["body"] for m in box if m["body"] == "a word for both"] and \
+        [m["grade"] for m in box if m["body"] == "a word for both"] == ["fyi"]
+    assert "a word for both" in await _inbox_of(p, "agent:aaa")
+
+
+async def test_a_project_conversation_reaches_every_seat_of_the_project_that_has_a_holder(
+    actions: Actions,
+) -> None:
+    from src.orchestrator.seats import bind_holder, ensure_seat
+    p = actions.pool
+    await _seed(p, "wide")
+    from datetime import UTC, datetime
+    project = await actions.create_or_find_object("SoftwareProject", "repo:wide", actor="test")
+
+    async def govern(seat: str) -> None:
+        oid = await actions.create_or_find_object("Seat", seat, actor="test")
+        await actions.create_link(oid, project, "governs", "test", datetime.now(UTC), 0.9,
+                                  evidence_class="self_declared", actor="test")
+
+    for handle, agent in (("one", "agent:h1"), ("two", "agent:h2")):
+        made = await ensure_seat(actions, house="wide", handle=handle, source="test")
+        seat = made.get("seat_id") or made["canonical"]
+        await actions.create_or_find_object("Agent", agent, actor="test")
+        await bind_holder(actions, seat_id=seat, agent_id=agent, source="test")
+        await govern(seat)
+    empty = await ensure_seat(actions, house="wide", handle="vacant", source="test")
+    await govern(empty.get("seat_id") or empty["canonical"])      # governs, but has no holder
+    standing = await send_message(p, from_agent="agent:h1", from_project="wide", to_project="wide",
+                                  body="hello all")
+    ok, why, more = await cw.write_into(p, standing["conversation"], "to the whole project", [])
+    assert ok, why
+    assert sorted(more["told"]) == ["An unnamed agent", "One", "Two"]  # the one at work without a seat too, not the seat nobody holds
+    assert "to the whole project" in await _inbox_of(p, "agent:h2")
+    ok, why, started, more = await cw.start(p, "All hands", [], "a new start for all", "wide",
+                                            everyone=True, names=Names())
+    assert ok, why
+    assert started and sorted(more["told"]) == ["An unnamed agent", "One", "Two"]
+    assert "a new start for all" in await _inbox_of(p, "agent:h1")
+
+
+async def test_nothing_is_stored_when_nobody_would_read_it(actions: Actions) -> None:
+    p = actions.pool
+    note = await p.fetchval(
+        "INSERT INTO fleet_messages (from_agent, body) VALUES ('operator','alone') RETURNING id")
+    cid = await conv.of_message(p, note, "operator")
+    before = await p.fetchval("SELECT count(*) FROM fleet_messages")
+    ok, why, more = await cw.write_into(p, cid, "is anyone there", [])
+    assert not ok and "Nobody" in why and more == {}
+    assert await p.fetchval("SELECT count(*) FROM fleet_messages") == before
+
+
+async def test_a_name_that_is_nobody_is_refused_in_a_sentence_and_a_new_person_is_added(
+    actions: Actions,
+) -> None:
+    p = actions.pool
+    await _name(p, "agent:aaa", "alpha")
+    await _name(p, "agent:bbb", "beta")
+    a = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:ccc",
+                           body="hello", title="Three")
+    ok, why, _ = await cw.write_into(p, a["conversation"], "hi", ["Ghost"])
+    assert not ok and why == "There is nobody called Ghost."
+    ok, why, more = await cw.write_into(p, a["conversation"], "come and see", ["agent:bbb"],
+                                        names=Names())
+    assert ok, why
+    assert more["told"] == ["Beta"] and more["added"] == ["Beta"]
+    assert "come and see" in await _inbox_of(p, "agent:bbb")
+    ok, _, again = await cw.write_into(p, a["conversation"], "once more", ["Beta"], names=Names())
+    assert ok and "added" not in again          # already in it
+    # start and write take the same forms of a name
+    ok, why, cid, _ = await cw.start(p, "Two of us", ["Ghost"], "hi", None)
+    assert not ok and why == "There is nobody called Ghost." and cid is None
+    ok, why, cid, more = await cw.start(p, "Two of us", ["Beta"], "hello beta", None,
+                                        names=Names())
+    assert ok and cid and more["told"] == ["Beta"]
+
+
+async def test_the_same_start_twice_gives_back_the_first_conversation(actions: Actions) -> None:
+    p = actions.pool
+    ok, _, first, _ = await cw.start(p, "A plan for the week", ["agent:bbb"], "the plan", None)
+    ok2, _, second, _ = await cw.start(p, "A plan for the week", ["agent:bbb"], "the plan", None)
+    assert ok and ok2 and first == second
+    assert await p.fetchval("SELECT count(*) FROM conversations WHERE title='A plan for the week'") == 1
+
+
+async def test_start_for_everyone_in_a_project_and_a_number_past_the_range(actions: Actions) -> None:
+    import httpx
+    from src.api.app import create_app, get_pool
+    p = actions.pool
+    ok, why, cid, _ = await cw.start(p, "To the whole project", [], "all hands", "nowhere",
+                                     everyone=True)
+    assert not ok and "no such project" in why and cid is None
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: p
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
+                                 base_url="http://127.0.0.1:8011") as c:
+        big = 10**30
+        assert (await c.get(f"/conversations/{big}")).status_code == 404
+        assert (await c.post(f"/conversations/{big}/write", json={"text": "x"})).status_code == 404
+        assert (await c.post(f"/conversations/{big}/state", json={"state": "open"})).status_code == 404
+        assert (await c.post(f"/conversations/{big}/done", json={})).status_code == 404
+
+
+async def test_each_ask_says_who_still_owes_an_answer_to_that_message(actions: Actions) -> None:
+    p = actions.pool
+    await _name(p, "agent:aaa", "alpha")
+    await _name(p, "agent:bbb", "beta")
+    one = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                             body="first?", grade="ask", title="Two asks")
+    two = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                             body="second?", grade="ask", conversation=one["conversation"])
+    await send_message(p, from_agent="agent:bbb", from_project="x", to_agent="agent:aaa",
+                       body="about the first", reply_to=one["id"])
+    got = await cr.read_conversation(p, Names(), one["conversation"])
+    by = {i["id"]: i for i in got["items"]}
+    assert by[one["id"]]["open_for"] == [] and by[two["id"]]["open_for"] == ["Beta"]
+    assert "open_for" not in got["items"][-1]       # not an ask

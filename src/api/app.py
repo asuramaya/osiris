@@ -2977,7 +2977,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
-        found = await cr.read_conversation(p, _names(), cid, before=before, limit=limit)
+        found = await cr.read_conversation(p, _names(), cid, before=before, limit=limit) \
+            if cid <= _MAX_NUMBER else None
         return found or JSONResponse({"ok": False, "detail": "There is no such conversation."},
                                      status_code=404)
 
@@ -2990,11 +2991,12 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request)) is not None:
             return denied
-        ok, detail, cid = await cw.start(
-            p, body.title, body.people, body.text, body.project, everyone=body.everyone)
+        ok, detail, cid, more = await cw.start(
+            p, body.title, body.people, body.text, body.project, everyone=body.everyone,
+            names=_names())
         if not ok:
             return JSONResponse({"ok": False, "detail": detail}, status_code=400)
-        return {"ok": True, "id": cid}
+        return {"ok": True, "id": cid, **more}
 
     @app.post("/conversations/{cid}/write", response_model=None)
     async def conversation_write_route(
@@ -3006,10 +3008,13 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request)) is not None:
             return denied
-        ok, detail = await cw.write_into(p, cid, body.text, body.to)
+        if cid > _MAX_NUMBER:
+            return JSONResponse({"ok": False, "detail": "There is no such conversation."},
+                                status_code=404)
+        ok, detail, more = await cw.write_into(p, cid, body.text, body.to, names=_names())
         if not ok:
             return JSONResponse({"ok": False, "detail": detail}, status_code=400)
-        return {"ok": True}
+        return {"ok": True, **more}
 
     @app.post("/conversations/{cid}/state", response_model=None)
     async def conversation_state_route(
@@ -3021,6 +3026,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request)) is not None:
             return denied
+        if cid > _MAX_NUMBER:
+            return JSONResponse({"ok": False, "detail": "There is no such conversation."},
+                                status_code=404)
         ok, detail = await cw.set_state(p, cid, body.state)
         if not ok:
             return JSONResponse({"ok": False, "detail": detail}, status_code=400)
@@ -3035,6 +3043,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request)) is not None:
             return denied
+        if cid > _MAX_NUMBER:
+            return JSONResponse({"ok": False, "detail": "There is no such conversation."},
+                                status_code=404)
         return {"ok": True, "settled": await cw.done(p, cid)}
 
     @app.get("/work", response_model=None)
@@ -3761,6 +3772,9 @@ class MessageSendBody(BaseModel):
     exchange: int | None = None
 
 
+_MAX_NUMBER = 2**62     # a number past this is no conversation (and would not fit the database)
+
+
 class ConversationWriteBody(BaseModel):
     text: str
     to: list[str] = []
@@ -3768,7 +3782,7 @@ class ConversationWriteBody(BaseModel):
 
 class ConversationStartBody(BaseModel):
     title: str
-    people: list[str]
+    people: list[str] = []
     text: str
     project: str | None = None
     everyone: bool = False

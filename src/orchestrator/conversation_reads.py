@@ -86,14 +86,21 @@ async def waiting_for(
     pool: asyncpg.Pool, names: Names, cids: list[int],
 ) -> dict[int, list[dict[str, Any]]]:
     """Who each conversation waits for, by the rules in the module's first lines."""
+    return (await waiting_detail(pool, names, cids))[0]
+
+
+async def waiting_detail(
+    pool: asyncpg.Pool, names: Names, cids: list[int],
+) -> tuple[dict[int, list[dict[str, Any]]], dict[int, list[str]]]:
+    """`waiting_for`, and for each ask the names who still owe an answer to that very message."""
     if not cids:
-        return {}
+        return {}, {}
     cte, args = await kcte(pool, cids)
     askers = [r["cid"] for r in await pool.fetch(
         f"{cte} SELECT DISTINCT cid FROM k WHERE cid = ANY($1::bigint[]) AND grade = 'ask' "
         f"AND NOT event AND created_at > now() - interval '{WAIT_DAYS} days'", *args)]
     if not askers:
-        return {}
+        return {}, {}
     cte, args = await kcte(pool, askers)
     msgs = await pool.fetch(
         f"{cte} SELECT id, cid, from_agent, to_agent, to_project, multi, grade, event, reply_to, "
@@ -101,7 +108,7 @@ async def waiting_for(
         f"AND created_at > now() - interval '{WAIT_DAYS} days' ORDER BY id",
         *args)
     if not msgs:
-        return {}
+        return {}, {}
     ids = [r["id"] for r in msgs if r["grade"] == "ask"]
     extra = await pool.fetch(
         "SELECT message_id, agent_id FROM message_addressees WHERE message_id = ANY($1::bigint[])",
@@ -122,6 +129,7 @@ async def waiting_for(
         seen_by.setdefault((r["message_id"], key[r["agent_id"]]), r["read_at"])
 
     open_asks: dict[int, dict[str, list[dict[str, Any]]]] = {}
+    by_id = {m["id"]: m for m in msgs}
     for m in msgs:
         mine = open_asks.setdefault(m["cid"], {})
         who = key[m["from_agent"]]
@@ -130,7 +138,12 @@ async def waiting_for(
             hit = [a for a in owed if a["id"] == m["reply_to"]]
             mine[who] = [a for a in owed if a not in hit] if hit else (
                 [] if len(owed) == 1 else owed)
-        if m["grade"] == "ask" and not m["moot_at"]:
+        # an answer to an ask (a reply to a message that asked its writer) is not itself a wait
+        ref = by_id.get(m["reply_to"]) if m["reply_to"] else None
+        answers = ref is not None and ref["grade"] == "ask" and (
+            (ref["to_agent"] and key[ref["to_agent"]] == who)
+            or (ref["to_project"] == OPERATOR_ADDR and who == OPERATOR_ADDR))
+        if m["grade"] == "ask" and not m["moot_at"] and not answers:
             if m["multi"]:
                 to = more.get(m["id"], [])
             elif m["to_agent"]:
@@ -143,6 +156,7 @@ async def waiting_for(
                 if p != who:
                     mine.setdefault(p, []).append({"id": m["id"], "at": m["created_at"]})
     out: dict[int, list[dict[str, Any]]] = {}
+    open_for: dict[int, list[str]] = {}
     for cid, by_person in open_asks.items():
         if state.get(cid) == "finished":
             continue
@@ -151,12 +165,14 @@ async def waiting_for(
             if not asks:
                 continue
             first = asks[0]
+            for a in asks:
+                open_for.setdefault(a["id"], []).append(names.of(p))
             out.setdefault(cid, []).append({
                 "person": names.of(p), "since": first["at"].isoformat(), "message": first["id"],
                 "asks": len(asks),
                 **({"seen": s.isoformat()} if (s := seen_by.get((first["id"], p), None))
                    and p != OPERATOR_ADDR else {})})
-    return out
+    return out, open_for
 
 
 async def _titles(pool: asyncpg.Pool, rows: list[Any]) -> dict[int, str]:
@@ -383,7 +399,8 @@ async def read_conversation(
     head = (await pool.fetchrow("SELECT * FROM conversations WHERE id=$1", cid))
     every = {r["from_agent"] for r in page} | {r["to_agent"] for r in page if r["to_agent"]}
     key = await keys_of(pool, every)
-    wait = (await waiting_for(pool, names, [cid])).get(cid, [])
+    waiting, open_for = await waiting_detail(pool, names, [cid])
+    wait = waiting.get(cid, [])
     titles = await _titles(pool, [{
         "id": cid, "title": head["title"] if head else None,
         "standing": bool(head and (head["pair"] or head["kind"] == "project"))}])
@@ -407,6 +424,7 @@ async def read_conversation(
             "to": [names.of(a) for a in (more.get(m["id"]) or [m["to_agent"] or m["to_project"]])],
             "text": m["body"], **({"headline": m["headline"]} if m["headline"] else {}),
             "at": m["created_at"].isoformat(), "ask": m["grade"] == "ask", "event": m["event"],
+            **({"open_for": open_for.get(m["id"], [])} if m["grade"] == "ask" else {}),
             "you": m["from_agent"] == OPERATOR_ADDR, "reply_to": m["reply_to"],
             "answered": m["id"] in answered,
         } for m in reversed(page)],

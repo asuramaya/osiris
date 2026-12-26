@@ -73,11 +73,11 @@ function convoWords(text, people) {
   return html.replace(new RegExp('(^|[\\s(])@(' + names.join('|') + ')(?![\\w-])', 'gi'), '$1<span class="rm-at">@$2</span>');
 }
 function convoNamed(text, people) { return (people || []).filter(function(n) { return n !== 'You' && new RegExp('(^|[\\s(])@' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])', 'i').test(text); }); }
+// The label under an ask comes from the server's open_for (who it still waits for); without it, no label at all.
 function convoStateHtml(m, c, now) {
-  if (!m.ask) return '';
-  var waits = (c.waiting || []).filter(function(w) { return String(w.message) === String(m.id); });
-  if (!waits.length) return '<p class="rm-state ok">Answered</p>';
-  return '<p class="rm-state">' + homeText(waits.map(function(w) { return (w.person === 'You' ? 'You were' : w.person + ' was') + ' asked' + (w.seen ? ', seen but not answered' : ''); }).join('. ') + ', ' + homeAgo(m.at, now)) + '</p>';
+  if (!m.ask || !Array.isArray(m.open_for)) return '';
+  if (!m.open_for.length) return '<p class="rm-state ok">Answered</p>';
+  return '<p class="rm-state">' + homeText('Waits for ' + convoNames(m.open_for.map(function(n) { return n === 'You' ? 'you' : n; }), 3) + ', asked ' + homeAgo(m.at, now)) + '</p>';
 }
 // Whose words stand on the right, as in any messaging app: yours; where you are not in it and two talk, the one whose
 // page is open, else the second of the two. In a larger one without you everybody stands on the left.
@@ -124,11 +124,31 @@ function convoHeadHtml(c) {
   return '<button type="button" class="hd-icon" data-convo-do="close" aria-label="Close this conversation" title="Close (Esc)">‹</button><div class="rm-h"><h2 id="rm-title">' + homeText(t) + '</h2><p>' + homeText([c.project && c.kind !== 'project' ? c.project : '', others === t ? '' : others, c.kind === 'private' && c.people && c.people.indexOf('You') < 0 ? 'private' : ''].filter(Boolean).join(' · ')) +
     (waits ? ' · <span' + (/\byou\b/.test(waits) ? ' class="sd-amber"' : '') + '>' + homeText(waits.replace(/^W/, 'w')) + '</span>' : '') + (c.state === 'finished' ? ' · finished' : '') + '</p></div>' + end;
 }
-// Who will be called by what is written: said before it is sent, so nobody is woken by surprise.
-function convoCallHtml(text, c) {
-  var named = convoNamed(text, c.people), others = (c.people || []).filter(function(n) { return n !== 'You'; });
-  if (c.kind === 'private' && others.length === 1) return homeText(others[0] + ' gets this.');
-  return homeText(named.length ? convoNames(named) + (named.length === 1 ? ' is' : ' are') + ' called; the others can read it.' : 'Everyone here can read it, nobody is called. Name one with @ to call them.');
+// Who gets what is written, said before it is sent: the people named with @ (also somebody who is not in it yet, who is added),
+// else those who wait for you, else the one other person, else everyone in it. A name nobody has, or words no one would get,
+// are not sent: the line says so and the words stay. fresh: a new conversation, where the words go to all in it.
+function convoWho(text, c, all, fresh) {
+  var t = String(text || ''), members = (c.people || []).filter(function(n) { return n !== 'You'; }), out = { ok: true, to: [], added: [], line: '' };
+  if (!t.trim()) return out;
+  var named = convoNamed(t, c.people), lower = function(n) { return n.toLowerCase(); }, known = members.concat((all || []).map(function(p) { return p.name; }));
+  var bad = [], re = /(^|[\s(])@([\w-]+)(?![\w-]|[\/.:]\w)/g, m;   // @types/node is code, not a name
+  while ((m = re.exec(t))) {
+    var tok = m[2].replace(/-+$/, ''), hit = known.filter(function(n) { return lower(n) === lower(tok); })[0];
+    if (!hit) { if (bad.indexOf(tok) < 0) bad.push(tok); }
+    else if (hit && members.indexOf(hit) < 0 && out.added.indexOf(hit) < 0) out.added.push(hit);
+  }
+  if (bad.length) { out.ok = false; out.line = 'There is nobody called ' + bad.join(' or ') + '.'; return out; }
+  out.to = named.concat(out.added);
+  if (out.to.length) { out.line = 'Goes to ' + convoNames(out.to, 6).replace(/, ([^,]*)$/, ' and $1') + (out.added.length ? '. ' + convoNames(out.added, 6).replace(/, ([^,]*)$/, ' and $1') + ' will be added.' : ''); return out; }
+  // no name: the server decides by the same rule (names is then empty, so nobody owes an answer they were not asked for)
+  var and = function(list) { return convoNames(list, 6).replace(/, ([^,]*)$/, ' and $1'); }, askers = [];
+  if (!fresh) (c.items || []).forEach(function(x) { if (x.ask && (x.open_for || []).indexOf('You') >= 0 && members.indexOf(String(x.from)) >= 0 && askers.indexOf(String(x.from)) < 0) askers.push(String(x.from)); });
+  if (askers.length) { out.line = 'Answers ' + and(askers); return out; }
+  if (!fresh && (c.waiting || []).some(function(w) { return w.person === 'You'; })) { out.line = 'Answers whoever waits for you'; return out; }
+  if (c.kind === 'project') { out.line = 'Goes to everyone in ' + (c.project || 'the project'); return out; }
+  if (members.length === 1 || (fresh && members.length)) { out.to = members; out.line = 'Goes to ' + and(members); return out; }
+  if (members.length) { out.line = 'Goes to everyone here'; return out; }
+  out.ok = false; out.line = 'Nobody is in this conversation. Name who it is for with @.'; return out;
 }
 function convoNamesHtml(text, caret, c) {
   var m = /(?:^|[\s(])@([\w-]*)$/.exec(String(text).slice(0, caret)); if (!m) return '';
@@ -140,7 +160,7 @@ function convoNamesHtml(text, caret, c) {
 // With whom (the project of the level you are on first, and everyone in it as one choice), what it is about, and the words.
 function convoFresh(sc) { return { with: sc && sc.kind === 'agent' && sc.name ? [sc.name] : [], everyone: '', about: '', home: sc ? sc.kind === 'project' ? sc.id : sc.project || '' : '' }; }
 function convoFreshAs(f, all) {   // as a conversation, so the line that says who is called reads the same
-  return { kind: f.everyone ? 'project' : 'private', people: f.everyone ? (all || []).filter(function(p) { return p.project === f.everyone; }).map(function(p) { return p.name; }) : f.with };
+  return { kind: f.everyone ? 'project' : 'private', project: f.everyone || '', people: f.everyone ? (all || []).filter(function(p) { return p.project === f.everyone; }).map(function(p) { return p.name; }) : f.with };
 }
 function convoFreshHtml(f, all, wrong, live) {   // live: the projects where agents run now; the others are one press away
   var by = {}; (all || []).forEach(function(p) { if (p.project) (by[p.project] = by[p.project] || []).push(p.name); });
@@ -154,8 +174,8 @@ function convoFreshHtml(f, all, wrong, live) {   // live: the projects where age
     (f.everyone ? '<p class="home-quiet">This goes into the one conversation of everyone in ' + homeText(f.everyone) + '.</p>' : '') + (far ? '<button type="button" class="sd-act" data-convo-pick="wide" data-who="">' + far + (far === 1 ? ' more project' : ' more projects') + '</button>' : '') + '</div>';
 }
 function convoFreshCall(f, text, all) {
-  if (f.everyone) return text.trim() ? convoCallHtml(text, convoFreshAs(f, all)) : '';
-  return f.with.length ? homeText(convoNames(f.with) + (f.with.length === 1 ? ' is' : ' are') + ' called.') : '';
+  if (f.everyone) return text.trim() ? convoWho(text, convoFreshAs(f, all), all, true) : null;
+  return f.with.length && text.trim() ? convoWho(text, convoFreshAs(f, all), all, true) : null;
 }
 
 // ── On the page ─────────────────────────────────────────────────────────────
@@ -165,14 +185,14 @@ function convoFrame() {
   var chat = document.querySelector('.talk-chat'); if (!chat) return null;
   var el = document.getElementById('convo'); if (el) return el;
   el = document.createElement('section'); el.id = 'convo'; el.className = 'rm'; el.setAttribute('aria-labelledby', 'rm-title'); el.tabIndex = -1;
-  el.innerHTML = '<header class="rm-head"></header><div class="rm-flow" tabindex="0" aria-label="Messages"></div><form class="rm-box" data-convo-form><div class="rm-names"></div><div class="rm-field"><textarea id="rm-write" rows="1" aria-label="Write here" placeholder="Write here"></textarea><button type="submit" class="ov-send" aria-label="Send" title="Send (Enter)">↑</button></div><p class="rm-call" role="status"></p></form>';
+  el.innerHTML = '<header class="rm-head"></header><div class="rm-flow" tabindex="0" aria-label="Messages"></div><form class="rm-box" data-convo-form><div class="rm-names"></div><p class="rm-fin" hidden></p><div class="rm-field"><textarea id="rm-write" rows="1" aria-label="Write here" placeholder="Write here"></textarea><button type="submit" class="ov-send" aria-label="Send" title="Send (Enter)">↑</button></div><p class="rm-call" role="status"></p></form>';
   chat.appendChild(el); CONVOS.sig = {}; return el;
 }
 function convoPaint(end) {
   if (!CONVOS.open || !convoFrame()) return;
   var c = CONVOS.data, now = typeof netNow === 'function' ? netNow() : Date.now(), flow = convoEl('.rm-flow'), box = convoEl('#rm-write');
   if (CONVOS.open === 'new') {
-    var f = CONVOS.fresh; convoEl('.rm-box').hidden = false;
+    var f = CONVOS.fresh; convoEl('.rm-box').hidden = false; convoEl('.rm-fin').hidden = true;
     convoPut('.rm-head', '<button type="button" class="hd-icon" data-convo-do="close" aria-label="Close" title="Close (Esc)">‹</button><div class="rm-h"><h2 id="rm-title">New conversation</h2></div>');
     var about = document.getElementById('rm-about'), had = about && about === document.activeElement, on = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.convoPick ? [document.activeElement.dataset.convoPick, document.activeElement.dataset.who] : null;
     if (convoPut('.rm-flow', convoFreshHtml(f, CONVOS.all, CONVOS.error, (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.sessions || []).map(function(s) { return s.project; })))) {
@@ -185,7 +205,7 @@ function convoPaint(end) {
   if (!c) { convoPut('.rm-head', '<button type="button" class="hd-icon" data-convo-do="close" aria-label="Close this conversation">‹</button><div class="rm-h"><h2 id="rm-title">' + (CONVOS.error ? 'This conversation could not be read' : 'Opening…') + '</h2></div>'); convoPut('.rm-flow', CONVOS.error ? '<p class="home-quiet" role="alert">' + homeText(CONVOS.error) + ' <button type="button" class="sd-act" data-convo-do="again">Try again</button></p>' : ''); convoEl('.rm-box').hidden = true; return; }
   convoEl('.rm-box').hidden = false;
   var low = flow.scrollHeight - flow.scrollTop - flow.clientHeight < 60, picked = String(getSelection() || '') && flow.contains(getSelection().anchorNode);
-  convoPut('.rm-head', convoHeadHtml(c));
+  convoPut('.rm-head', convoHeadHtml(c)); var fin = convoEl('.rm-fin'); if (fin) { fin.hidden = c.state !== 'finished'; fin.textContent = c.state === 'finished' ? 'Finished. Writing opens it again.' : ''; }
   if (!picked && convoPut('.rm-flow', convoFlowHtml(c, now)) && (end || low)) flow.scrollTop = flow.scrollHeight;
   if (document.activeElement !== box && box.value !== (CONVOS.drafts[CONVOS.open] || '')) box.value = CONVOS.drafts[CONVOS.open] || '';
   box.readOnly = CONVOS.busy; convoType();
@@ -194,7 +214,9 @@ function convoType() {
   var fresh = CONVOS.open === 'new' ? CONVOS.fresh : null, box = convoEl('#rm-write'), c = fresh ? convoFreshAs(fresh, CONVOS.all) : CONVOS.data; if (!box || !c) return;
   if (typeof sideGrow === 'function') sideGrow(box);
   convoPut('.rm-names', document.activeElement === box ? convoNamesHtml(box.value, box.selectionStart, c) : '');
-  convoPut('.rm-call', CONVOS.said ? '<span class="' + (CONVOS.said.ok ? '' : 'rm-bad') + '">' + homeText(CONVOS.said.text) + '</span>' : CONVOS.busy ? 'Sending…' : fresh ? convoFreshCall(fresh, box.value, CONVOS.all) : box.value.trim() ? convoCallHtml(box.value, c) : '');
+  var who = CONVOS.said || CONVOS.busy ? null : fresh ? convoFreshCall(fresh, box.value, CONVOS.all) : box.value.trim() ? convoWho(box.value, c, CONVOS.all) : null;
+  var line = CONVOS.said ? CONVOS.said : who && who.line ? { ok: who.ok, text: who.line } : null;
+  convoPut('.rm-call', line ? '<span class="' + (line.ok ? '' : 'rm-bad') + '" title="' + homeText(line.text) + '">' + homeText(line.text) + '</span>' : CONVOS.busy ? 'Sending…' : '');
 }
 async function convoRead(end) {
   var id = CONVOS.open, turn = ++CONVOS.turn; if (!id || id === 'new') return;
@@ -210,7 +232,7 @@ function convoOpen(id) {
   if (typeof fileClose === 'function') fileClose(true);   // one thing at a time stands in the middle
   id = String(id); CONVOS.back = document.activeElement && document.activeElement.closest('[data-convo]') ? id : null;
   CONVOS.open = id; CONVOS.data = null; CONVOS.error = ''; CONVOS.said = null; CONVOS.busy = false; CONVOS.unfolded = {};
-  if (id === 'new') { CONVOS.fresh = convoFresh(DET.scope); if (convoFrame()) convoEl('.rm-flow').scrollTop = 0; convosAll(); }
+  if (id === 'new') { CONVOS.fresh = convoFresh(DET.scope); if (convoFrame()) convoEl('.rm-flow').scrollTop = 0; convosAll(); } else if (!CONVOS.all) convosAll();
   if (typeof matchMedia === 'function' && matchMedia('(max-width: 720px)').matches) { DET.userOpen = false; if (typeof detLayout === 'function') detLayout(); }   // a phone shows one thing at a time
   convoPaint(); var el = document.getElementById('convo'); if (el) el.focus({ preventScroll: true });
   if (typeof detPaint === 'function') detPaint(true); if (typeof talkAddressPush === 'function') talkAddressPush();
@@ -234,13 +256,15 @@ async function convoOlder() {
 }
 async function convosAll() {   // who there is to write to
   try { CONVOS.all = (await netJson('/messages/people')).people; CONVOS.error = ''; } catch (e) { CONVOS.error = 'Who there is could not be read. ' + ((e && e.message) || ''); }
-  if (CONVOS.open === 'new') convoPaint();
+  if (CONVOS.open === 'new') convoPaint(); else if (CONVOS.open) convoType();
 }
 async function convoStart() {
   var f = CONVOS.fresh, box = convoEl('#rm-write'), text = box.value.trim(), miss = !f.everyone && !f.with.length ? 'Pick who it is with.' : !f.everyone && !f.about.trim() ? 'Say what it is about.' : !text ? 'Write something first.' : '';
   if (CONVOS.busy) return; if (miss) { CONVOS.said = { ok: false, text: miss }; convoType(); if (/about/.test(miss)) document.getElementById('rm-about').focus(); return; }
+  var who = convoWho(text, convoFreshAs(f, CONVOS.all), CONVOS.all, true);
+  if (!who.ok) { CONVOS.said = { ok: false, text: who.line }; convoType(); return; }
   CONVOS.busy = true; CONVOS.said = null; convoPaint();
-  var out = await homePost('/conversations', { title: f.everyone ? '' : f.about.trim(), people: f.everyone ? convoNamed(text, convoFreshAs(f, CONVOS.all).people) : f.with, text: text, project: f.everyone || f.home || null, everyone: !!f.everyone });
+  var out = await homePost('/conversations', { title: f.everyone ? '' : f.about.trim(), people: f.everyone ? convoNamed(text, convoFreshAs(f, CONVOS.all).people).concat(who.added) : f.with.concat(who.added), text: text, project: f.everyone || f.home || null, everyone: !!f.everyone });
   CONVOS.busy = false;
   if (out.ok) { delete CONVOS.drafts.new; convosAgain(); if (CONVOS.open === 'new') convoOpen(out.id); return; }
   if (CONVOS.open === 'new') { CONVOS.said = { ok: false, text: 'Not sent. ' + (out.detail || 'The console did not say why.') }; convoPaint(); }   // the words stay
@@ -256,11 +280,12 @@ async function convoSend() {
   if (CONVOS.open === 'new') return convoStart();
   var id = CONVOS.open, box = convoEl('#rm-write'), c = CONVOS.data, text = box ? box.value.trim() : ''; if (!c || CONVOS.busy) return;
   if (!text) { CONVOS.said = { ok: false, text: 'Write something first.' }; convoType(); return; }
+  var who = convoWho(text, c, CONVOS.all);
+  if (!who.ok) { CONVOS.said = { ok: false, text: who.line }; convoType(); return; }   // not sent: the words stay in the box
   CONVOS.busy = true; CONVOS.said = null; convoPaint();
-  var others = c.people.filter(function(n) { return n !== 'You'; }), to = convoNamed(text, c.people); if (!to.length && c.kind === 'private' && others.length === 1) to = others;
-  var out = await homePost('/conversations/' + encodeURIComponent(id) + '/write', { text: text, to: to });
+  var out = await homePost('/conversations/' + encodeURIComponent(id) + '/write', { text: text, to: who.to });
   CONVOS.busy = false;
-  if (out.ok) { delete CONVOS.drafts[id]; if (CONVOS.open === id) { box.value = ''; CONVOS.said = null; await convoRead(true); box.focus(); } if (DET.scope) { try { await convosLoad(DET.scope); } catch (e) { /* the next quiet read shows it */ } detPaint(); } return; }
+  if (out.ok) { delete CONVOS.drafts[id]; if (CONVOS.open === id) { box.value = ''; CONVOS.said = Array.isArray(out.told) && out.told.length ? { ok: true, text: 'Went to ' + convoNames(out.told, 6).replace(/, ([^,]*)$/, ' and $1') + (Array.isArray(out.added) && out.added.length ? '. ' + convoNames(out.added, 6).replace(/, ([^,]*)$/, ' and $1') + (out.added.length === 1 ? ' was added.' : ' were added.') : '.') } : null; await convoRead(true); box.focus(); } if (DET.scope) { try { await convosLoad(DET.scope); } catch (e) { /* the next quiet read shows it */ } detPaint(); } return; }
   if (CONVOS.open === id) { CONVOS.said = { ok: false, text: 'Not sent. ' + (out.detail || 'The console did not say why.') }; convoPaint(); }   // the words stay in the box
 }
 if (typeof document !== 'undefined') {
@@ -285,4 +310,4 @@ if (typeof document !== 'undefined') {
     if (e.target.id === 'rm-write' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !phone) { e.preventDefault(); convoSend(); }
   }, true);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { CONVOS, CONVO_PARTS, convosPath, convosBy, convoTitle, convoWaits, convoEntryHtml, convoRuns, convoSay, convoNotice, convoWords, convoNamed, convoRight, convoDay, convoMsgHtml, convoFlowHtml, convoHeadHtml, convoCallHtml, convoNamesHtml, convosLoad, convoFresh, convoFreshHtml, convoFreshCall };
+if (typeof module !== 'undefined' && module.exports) module.exports = { CONVOS, CONVO_PARTS, convosPath, convosBy, convoTitle, convoWaits, convoEntryHtml, convoRuns, convoSay, convoNotice, convoWords, convoNamed, convoRight, convoDay, convoMsgHtml, convoFlowHtml, convoHeadHtml, convoWho, convoNamesHtml, convosLoad, convoFresh, convoFreshHtml, convoFreshCall };

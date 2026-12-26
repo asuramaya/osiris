@@ -469,7 +469,7 @@ if (typeof document !== 'undefined') {
     if (!tab || !job0) return;
     if (tab.dataset.fvTab) { fileTab(job0, tab.dataset.fvTab); return; }
     fileCloseTab(job0, tab.dataset.fvX);
-    var to = document.getElementById('fileview') || document.querySelector('#talk-strip button') || document.querySelector('.talk-chat textarea') || document.getElementById('fx-changes'); if (to) to.focus({ preventScroll: true });
+    var to = document.getElementById('fileview'); if (to) to.focus({ preventScroll: true }); else fileLeave(job0, FILES.from);
   });
   document.addEventListener('click', function(e) {
     var t = e.target.closest && e.target.closest('#fileview [data-fv-close], #fileview [data-fv-mode], #fileview [data-fv-again], #fileview [data-fv-page], #fileview [data-fv-go], #fileview [data-fv-copy]'); if (!t || !FILES.open) return;

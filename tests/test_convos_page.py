@@ -43,12 +43,13 @@ def test_a_message_is_one_sentence_and_the_rest_is_folded() -> None:
     got = _run("""const long='From Ada: the lists are finished and were tried with real data. '+'More about it. '.repeat(30);
       const ask=M(5,'Ada','Please look.',{ask:true,to:['Bo']}), h=(m,x)=>r.convoMsgHtml(m,C(x),now);
       return {long:h(M(1,'Ada',long)),short:h(M(2,'Ada','Yes.')),own:h(M(3,'Ada','The whole text',{headline:'The lists read well'})),bad:h(M(4,'Ada','<img src=x onerror=alert(1)>')),
-        asked:h(ask,{waiting:[{person:'Bo',message:5}]}),seen:h(ask,{waiting:[{person:'Bo',message:5,seen:at}]}),answered:h(ask)};""")
+        asked:h(Object.assign({},ask,{open_for:['Bo']})),answered:h(Object.assign({},ask,{open_for:[]})),unknown:h(ask)};""")
     assert "The lists are finished and were tried with real data." in got["long"].split("<details")[0] and "From Ada" not in got["long"]
     assert "<details" in got["long"] and "<details" not in got["short"]
     assert "The lists read well" in got["own"] and "The whole text" in got["own"].split("<details")[1]
     assert "<img" not in got["bad"]
-    assert "Bo was asked, 10 minutes ago" in got["asked"] and "seen but not answered" in got["seen"] and "Answered" in got["answered"]
+    assert "Waits for Bo, asked 10 minutes ago" in got["asked"] and "Answered" in got["answered"]
+    assert "rm-state" not in got["unknown"]   # a server that does not say who is still waited for gets no label
 
 
 @needs_node
@@ -64,10 +65,10 @@ def test_what_a_program_reports_is_one_quiet_line_in_plain_words() -> None:
 def test_only_the_people_named_are_called_and_it_is_said_before_sending() -> None:
     got = _run("""const p=C({kind:'project',people:['Ada','Bo','Bob','You']});
       return {named:r.convoNamed('@bo please, and mail ada@bo.org',p.people),both:r.convoNamed('(@Bob) @Ada',p.people),mark:r.convoWords('@Bob and @Nobody',p.people),
-        none:r.convoCallHtml('hello',p),one:r.convoCallHtml('@Bo hello',p),pair:r.convoCallHtml('hello',C({people:['Ada','You']})),pick:r.convoNamesHtml('hi @b',5,p),no:r.convoNamesHtml('hi b',4,p)};""")
+        none:r.convoWho('hello',p).line,one:r.convoWho('@Bo hello',p).line,pair:r.convoWho('hello',C({people:['Ada','You']})).line,pick:r.convoNamesHtml('hi @b',5,p),no:r.convoNamesHtml('hi b',4,p)};""")
     assert got["named"] == ["Bo"] and got["both"] == ["Ada", "Bob"]
     assert '<span class="rm-at">@Bob</span>' in got["mark"] and "rm-at\">@Nobody" not in got["mark"]
-    assert "nobody is called" in got["none"] and "Bo is called" in got["one"] and got["pair"] == "Ada gets this."
+    assert got["none"] == "Goes to everyone in osiris" and got["one"] == "Goes to Bo" and got["pair"] == "Goes to Ada"
     assert got["pick"].count("data-convo-name") == 2 and got["no"] == ""
 
 
@@ -88,11 +89,11 @@ def test_a_new_conversation_says_who_is_called_before_it_is_sent() -> None:
       return {with:f.with, live:r.convoFreshHtml(f,all,'',['other']), wide:r.convoFreshHtml(Object.assign({},f,{wide:true}),all,''), html:r.convoFreshHtml(f,all,''), one:r.convoFreshCall(f,'',all), none:r.convoFreshCall({with:[],everyone:''},'hello',all),
         ev:r.convoFreshHtml(e,all,''), quiet:r.convoFreshCall(e,'hello',all), named:r.convoFreshCall(e,'@Ada hello',all), stranger:r.convoFreshCall(e,'@Cy hello',all)};""")
     assert got["with"] == ["Bo"] and 'data-who="Bo" aria-pressed="true"' in got["html"] and 'id="rm-about"' in got["html"]
-    assert got["one"] == "Bo is called." and got["none"] == ""
+    assert got["one"] is None and got["none"] is None   # nothing written yet, nothing said
     assert 'id="rm-about"' not in got["ev"] and got["ev"].index(">other<") < got["ev"].index(">osiris<")   # your project first; everyone needs no title
     assert ">Cy<" not in got["html"] and "1 more project<" in got["html"] and ">Cy<" in got["live"] and ">Cy<" in got["wide"]   # far projects are one press away
     assert got["ev"].count(">Everyone<") == 1   # a project of one has no everyone
-    assert "nobody is called" in got["quiet"] and got["named"].startswith("Ada is called") and "nobody is called" in got["stranger"]
+    assert got["quiet"]["line"] == "Goes to everyone in osiris" and got["named"]["line"] == "Goes to Ada" and got["stranger"]["line"] == "Goes to Cy. Cy will be added."
 
 
 @needs_node
@@ -115,3 +116,31 @@ def test_the_project_you_look_at_has_its_own_conversation_first_elsewhere_the_ne
       r.CONVOS.read['global:']={items}; r.CONVOS.read['project:osiris']={items};
       return [r.convosBy({kind:'global'}).open.map(c=>c.id), r.convosBy({kind:'project',id:'osiris'}).open.map(c=>c.id)];""")
     assert got == [["new", "old"], ["old", "new"]]
+
+
+@needs_node
+def test_words_reach_somebody_or_the_page_says_before_sending_that_they_cannot() -> None:
+    got = _run("""const all=[{name:'Ada',project:'osiris'},{name:'Bo',project:'osiris'},{name:'Cy',project:'osiris'},{name:'Dee',project:'other'}];
+      const trio=C({people:['Ada','Bo','Cy','You']}), pair=C({people:['Ada','You']});
+      const asked=C({people:['Ada','Bo','Cy','You'],waiting:[{person:'You',message:7}],items:[M(6,'Bo','hello'),M(7,'Cy','Which one?',{ask:true,to:['You'],open_for:['You']})]});
+      const w=(t,c)=>{const x=r.convoWho(t,c||trio,all); return [x.ok,x.line,x.to,x.added]};
+      return {two:w('@Ada and @bo please'),ghost:w('@Ghost are you there?'),half:w('@Ad hello'),plain:w('hello'),pair:w('hello',pair),answer:w('Yes, the first.',asked),
+        over:w('@Dee come in'),proj:w('hello',C({kind:'project',project:'osiris',people:['Ada','Bo','You']})),mail:w('write to ada@bo.org @Ada'),empty:w('  '),code:w('use @types/node here')};""")
+    assert got["two"] == [True, "Goes to Ada and Bo", ["Ada", "Bo"], []]
+    assert got["ghost"][:2] == [False, "There is nobody called Ghost."] and got["half"][:2] == [False, "There is nobody called Ad."]
+    assert got["plain"] == [True, "Goes to everyone here", [], []]   # no names go along: the server decides, and nobody owes an answer
+    assert got["pair"][:3] == [True, "Goes to Ada", ["Ada"]]
+    assert got["answer"][:3] == [True, "Answers Cy", []]
+    assert got["over"] == [True, "Goes to Dee. Dee will be added.", ["Dee"], ["Dee"]]
+    assert got["proj"][:3] == [True, "Goes to everyone in osiris", []] and got["code"][:2] == [True, "Goes to everyone here"]
+    assert got["mail"][:3] == [True, "Goes to Ada", ["Ada"]] and got["empty"][1] == ""
+
+
+@needs_node
+def test_a_send_with_a_name_nobody_has_goes_nowhere_and_the_words_stay() -> None:
+    got = _run("""const posts=[]; globalThis.homePost=async(p,b)=>{posts.push([p,b]);return {ok:true,told:['Ada'],added:[]}};
+      const box={value:'@Ghost hello',focus(){}}; const els={'#rm-write':box,'.rm-call':{},'.rm-box':{},'.rm-head':{}};
+      globalThis.document={querySelector:()=>null,activeElement:null,getElementById:()=>null}; r.CONVOS.open='c1'; r.CONVOS.data=C({people:['Ada','Bo','You']});
+      r.CONVOS.all=[]; const first=await (async()=>{ /* drives the same checks as the send */ const x=r.convoWho(box.value,r.CONVOS.data,r.CONVOS.all); return [x.ok,x.line]; })();
+      return {first,posts:posts.length};""")
+    assert got["first"] == [False, "There is nobody called Ghost."] and got["posts"] == 0

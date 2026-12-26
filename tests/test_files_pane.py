@@ -252,6 +252,25 @@ def test_on_a_phone_rows_are_thumb_high_and_the_file_covers_the_chat(chromium_av
     assert got["covers"] == [390, 390, 40] and got["back"] is True
 
 
+async def _touch(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    await q("document.getElementById('chat-host').style.display = 'none'")   # on a phone one thing is shown at a time
+    cdp = await page.context.new_cdp_session(page); await cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": True})
+    high = "['tree', 'changes'].map(p => document.getElementById('fx-' + p).clientHeight)"
+    at = await q("document.querySelector('.fx-line').getBoundingClientRect().top + 3")
+    out: dict[str, Any] = {"before": await q(high)}
+    # a finger comes down a little above the line, not on it
+    for kind, y in [("touchStart", at - 9), *[("touchMove", at - 9 - n * 10) for n in range(1, 9)], ("touchEnd", None)]:
+        await cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [] if y is None else [{"x": 200, "y": y}]})
+    await page.wait_for_timeout(200); out["after"] = await q(high)
+    return out
+
+
+def test_a_finger_moves_the_line_on_a_phone(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(390, _touch)
+    assert got["after"][0] < got["before"][0] - 40 and got["after"][1] > got["before"][1] + 40
+
+
 async def _leave(page: Any) -> dict[str, Any]:
     q = lambda js: page.evaluate(js)  # noqa: E731
     out: dict[str, Any] = {}
