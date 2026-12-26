@@ -169,12 +169,13 @@ class ClaudeAdapter:
         self, *, repo: str, session_id: str, prompt: str | None = None,
         model: str | None = None, allowed_tools: str | None = None,
     ) -> dict[str, Any]:
+        from src.orchestrator.session_record import continues_in_place
         from src.orchestrator.trigger import _clear_stale_stopped_record, _spawn_claude_bg
 
-        # Pre-emptive stale-record clear (mirrors resume_seat/_cmd_resume_harness
-        # exactly): a leftover harness "stopped" record turns `--bg --resume` into a
-        # silent copy rather than a genuine continuation.
-        await _clear_stale_stopped_record(session_id)
+        # By its own record where it has one; a model that must change clears that record
+        # first, or `--bg --resume` with an option would start a copy.
+        if not continues_in_place(session_id, model):
+            await _clear_stale_stopped_record(session_id)
         await _spawn_claude_bg(repo, model=model, prompt=prompt, allowed_tools=allowed_tools,
                                resume_session=session_id)
         return {"resumed": True, "repo": repo, "session_id": session_id}
@@ -202,7 +203,7 @@ class ClaudeAdapter:
     async def stop(
         self, *, session_id: str | None = None, pid: int | None = None,
     ) -> dict[str, Any]:
-        from src.orchestrator.trigger import _clear_stale_stopped_record, _real_kill_pid
+        from src.orchestrator.trigger import _real_kill_pid
 
         if session_id is None and pid is None:
             return {"error": "adapter 'claude' stop needs session_id or pid"}
@@ -221,8 +222,7 @@ class ClaudeAdapter:
         except OSError as exc:
             return {"error": f"adapter 'claude' stop failed to exec: {exc}, and no pid "
                              "was given for a SIGTERM fallback"}
-        if ok:
-            await _clear_stale_stopped_record(session_id)
+        if ok:      # its record stays: it is continued by it, and its files stay
             return {"stopped": True, "session_id": session_id}
         return {"error": f"claude stop {session_id!r} exited non-zero and no pid was given "
                          "for a SIGTERM fallback"}

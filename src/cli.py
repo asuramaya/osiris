@@ -2359,11 +2359,10 @@ async def _cmd_resume_harness(
     stays reachable by `claude attach`, and is visible to the roster that previously
     could never see it.
 
-    CLEARS A STALE STOPPED RECORD BEFORE SPAWNING (mirrors `resume_seat`'s own identical
-    fix, trigger.py): `claude rm <sid[:8]>` runs right before `resume_spawn`, pre-empting
-    the copy quirk (a leftover harness "stopped" record turning `--bg --resume` into a
-    copy) instead of only detecting and adopting one after it already happened. The
-    post-spawn NOTE below stays as the safety net."""
+    CONTINUES BY THE SESSION'S OWN RECORD where there is one (session_record.py): half a
+    second, the same id, its files and its place in every list kept. Only a model that must
+    change clears the record first, with the files set aside and put back. The post-spawn
+    NOTE below stays as the safety net."""
     from src.orchestrator.agents import _generation
     from src.orchestrator.seats import seat_receipt
     from src.orchestrator.trigger import (
@@ -2463,9 +2462,17 @@ async def _cmd_resume_harness(
             spawn=launch_spawn or _spawn_claude_bg, agents_json=agents_json, message=brief,
             verbose=verbose, fresh=True)
     from src.actions.core import Actions
+    from src.orchestrator import session_record
     from src.orchestrator.trigger import seat_resumed
 
-    cleared = await clear_stale_record(resumed_session_id[:8])
+    # The model it must run on: the one asked for or the seat's own, never the house default,
+    # which would change a sleeping agent's model by the way.
+    must = model or facts["intended_model"] or None
+    cleared = False
+    if session_record.continues_in_place(resumed_session_id, must):
+        resolved_model = must
+    else:
+        cleared = await clear_stale_record(resumed_session_id[:8])
     spawn_started = time.time()
     project = facts.get("house")
     seat = {"holder": str(holder), "seat_id": facts["seat_id"], "cwd": spawn_cwd,
@@ -6273,6 +6280,15 @@ async def cmd_send(
                     for slot, more in await other_addressees(pool, res["id"]):
                         await dispatch_dm(pool, addressee=more, msg_id=res["id"], sender=actor,
                                           slot=slot, settings=dispatch_settings)
+                    if out["dispatch"].get("mode") == "trigger-dark":
+                        # this is only what THIS shell knows: the switch is set for the services
+                        await pool.execute(
+                            "UPDATE fleet_messages SET dispatch_mode='handed-to-service' "
+                            "WHERE id=$1", res["id"])
+                        out["dispatch"] = {
+                            "mode": "handed-to-service",
+                            "detail": "the background service wakes them within a minute, if "
+                                      "waking agents is switched on"}
                 except Exception as exc:  # noqa: BLE001 - the send already committed; confess
                     out["dispatch"] = {"mode": "deferred",
                                        "detail": f"immediate dispatch failed ({exc}). "

@@ -172,8 +172,7 @@ async def _next(pool: asyncpg.Pool, seat: str | None, who: str, model: str) -> d
         evidence_class=_EC)
     return {"ok": True, "detail": (
         f"Next time {who} is started or continued from here, it runs on {model}. It keeps its "
-        "current model until then. A start caused by incoming mail uses the computer's default "
-        "model instead.")}
+        "current model until then, also when mail wakes it.")}
 
 
 async def _now(
@@ -203,8 +202,17 @@ async def _now(
         return {"ok": False, "detail": said}
     if seat is not None:
         return await _continue_seat(pool, seat, who, model, resume)
-    code, said = await run(["rm", sid])
-    if code != 0:
+    from src.orchestrator.session_record import clear_keeping_files
+
+    said = ""
+
+    async def rm(key: str) -> bool:
+        nonlocal said
+        code, said = await run(["rm", key])
+        return code == 0
+
+    # another model is another saved option, so the record goes; the agent's files stay
+    if not await clear_keeping_files(sid, remove=rm):
         return {"ok": False, "stopped": True, "detail": (
             f"{who} is now STOPPED: Claude Code would not clear it to continue "
             f"({said or 'it gave no reason'}). Its conversation is kept. Start it again from "

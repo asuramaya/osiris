@@ -42,6 +42,7 @@ from src.ingest.sessions import (
     resume_verdict,
     transcripts_with_prefix,
 )
+from src.orchestrator import session_record
 from src.orchestrator.bodies import BodyProvider, LocalProvider
 from src.orchestrator.ceiling import may_spend
 from src.orchestrator.mailbox import OPERATOR_ADDR, send_message
@@ -675,7 +676,7 @@ def _window_for(windows: list[dict[str, Any]], anchor_sids: set[str]) -> str | N
 async def _dms_with_unread(
     pool: asyncpg.Pool, lease_secs: int, skip_ids: Sequence[int] = (), max_age_secs: int = 0,
 ) -> list[tuple[str, int, str | None]]:
-    """(addressee, oldest deliverable DM id, sender) for every agent with unsettled DM mail.
+    """(addressee, newest deliverable DM id, sender) for every agent with unsettled DM mail.
     Each row feeds dispatch_dm (the background-session adapter): deliver to a mid-turn
     addressee, poke an open manager window, resume the backgrounded session. There is no mint
     lane: a freshly spawned copy is not the addressee, and a private message must never be
@@ -697,6 +698,9 @@ async def _dms_with_unread(
         "SELECT DISTINCT ON (m.to_agent) m.to_agent, m.id, m.from_agent FROM fleet_messages m "
         "WHERE m.to_agent IS NOT NULL AND m.to_agent <> $1 AND m.read_at IS NULL "
         "AND m.grade IS DISTINCT FROM 'fyi' AND m.id <> ALL($3::bigint[]) "
+        # 'settled' is final and written on the message: without this line each start of the
+        # service re-read the settled ones, one a tick for each agent, before any new ask
+        "AND m.dispatch_mode IS DISTINCT FROM 'settled' "
         "AND ($4 <= 0 OR m.created_at > now() - make_interval(secs => $4)) "
         "AND NOT EXISTS (SELECT 1 FROM message_recipients r WHERE r.message_id=m.id "
         "  AND r.agent_id=m.to_agent AND r.read_at IS NOT NULL) "
@@ -708,7 +712,9 @@ async def _dms_with_unread(
         # and starve every newer ask behind it, including one that was told 'mid-turn'.
         "AND COALESCE((SELECT w.mode FROM agent_wakes w WHERE w.message_id=m.id "
         "  ORDER BY w.woke_at DESC LIMIT 1), '') NOT IN ('dm-reply', 'dm-resume', 'dm-poke') "
-        "ORDER BY m.to_agent, m.created_at", OPERATOR_ADDR, lease_secs, list(skip_ids),
+        # the newest first: whoever is woken reads the whole box, so an old ask that nobody
+        # settles must not hold back the one just sent
+        "ORDER BY m.to_agent, m.created_at DESC", OPERATOR_ADDR, lease_secs, list(skip_ids),
         max_age_secs)
     return [(r["to_agent"], r["id"], r["from_agent"]) for r in rows]
 
@@ -5257,7 +5263,13 @@ async def resume_seat(
             pool, from_agent=caller, from_project=await project_of(pool, caller),
             to_agent=target_seat, body=message, grade="ask")
         resume_brief_id = sent.get("id")
-    if await clear_stale_record(session_id[:8]):
+    # the model it must run on: the one asked for or the seat's own, never the house default
+    must = model or facts.get("intended_model") or None
+    if session_record.continues_in_place(session_id, must):
+        argv_model = must or session_record.saved_model(
+            session_record.read_record(session_id) or {}) or argv_model
+        resume_log.append(f"{session_id[:8]} is continued by its own record")
+    elif await clear_stale_record(session_id[:8]):
         resume_log.append(f"cleared a stale stopped record for {session_id[:8]} before "
                           "spawning: pre-empting the copy quirk, not just adopting it")
     # Seated before it starts, so its first greeting already finds it; and seated again under
@@ -5336,52 +5348,29 @@ async def _real_kill_pid(pid: int, job_dir_key: str | None) -> None:
         except OSError:
             stopped = False
         if stopped:
-            # Then remove the stopped record: `claude stop` leaves a "stopped"
-            # background record, and `claude --bg --resume <id>` against a session
-            # that still has any record "starts a copy and says so" (the harness's own
-            # --bg help text): a new session id, a fresh transcript, disconnected from
-            # the intended continuation. This was observed repeatedly until the record
-            # was removed; with it removed, `--bg --resume` continued under its own id.
-            await _clear_stale_stopped_record(job_dir_key)
+            # The record stays: the agent keeps its place in every list, its files stay, and
+            # `claude --bg --resume <id>` continues it by that record (session_record.py).
             return
     import signal
     os.kill(pid, signal.SIGTERM)
 
 
-async def _clear_stale_stopped_record(job_dir_key: str) -> bool:
-    """`claude rm <id>`, best-effort, factored out of `_real_kill_pid`'s own post-stop
-    cleanup so `resume_seat`/`_cmd_resume_harness` can run the same removal
-    pre-emptively, right before spawning, instead of only after a stop. Any stale
-    "stopped" background record left on file (a prior `claude stop`, or a body that
-    exited on its own before this house's stop-fix landed) makes `claude --bg --resume
-    <id>` "start a copy and say so" (the harness's own --bg help text): a new session
-    id and a fresh transcript, disconnected from the intended continuation. `claude
-    rm` "deletes a background session and its worktree", the record, never the
-    transcript, so clearing it first pre-empts the copy rather than merely adopting
-    one after the harness has already minted it.
+async def _clear_stale_stopped_record(job_dir_key: str, *, put_back: bool = True) -> bool:
+    """`claude rm <id>` with the agent's own files set aside and put back (session_record.py).
+    Needed only where a session cannot be continued by its record: its saved options must change,
+    or the agent is retired (`put_back=False`: the files stay where they were set aside). Returns
+    whether a record was there and is gone; best-effort, never gates what follows. A missing
+    `claude` program is the same False."""
+    async def rm(key: str) -> bool:
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "claude", "rm", key,
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        except OSError:
+            return False
+        return await proc.wait() == 0
 
-    Returns whether a record actually existed and was cleared (rm exit 0). This is
-    informational only and never gates the spawn that follows: a failed/no-op rm
-    (nothing was there to clear) leaves exactly the pre-fix state, and
-    `_adopt_resumed_body`'s own post-spawn copy detection still catches anything this
-    pre-emptive clear missed.
-
-    Injectable so no test ever spawns a real subprocess.
-
-    Tolerates a missing binary: retire_agent's own "best-effort, never blocks the
-    retirement itself" claim was false on a box with no `claude` at all, since
-    create_subprocess_exec's own FileNotFoundError propagated uncaught through every
-    caller, crashing an otherwise-harmless third-party agent retirement. A harness
-    that genuinely isn't installed has no stopped-record to clear by construction, so
-    this degrades to the same "nothing was there" False every other no-op path
-    already returns, never a raised exception."""
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "claude", "rm", job_dir_key,
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-    except OSError:
-        return False
-    return await proc.wait() == 0
+    return await session_record.clear_keeping_files(job_dir_key, remove=rm, put_back=put_back)
 
 
 # The human's own address, reused from the mailbox rather than invented here: one
@@ -5982,6 +5971,15 @@ async def _spawn_claude(
                    "no subprocess spawned (job_dir=%s, resume_session=%s)",
                    repo, job_dir, resume_session)
         return
+    if resume_session and session_record.continues_in_place(resume_session):
+        # the agent is in the list of background sessions: woken there it stays in the list and
+        # on its own model, instead of running one turn that nobody can see
+        try:
+            await _spawn_claude_bg(repo, prompt=prompt, resume_session=resume_session)
+            return
+        except OSError as exc:
+            _log.warning("trigger: %s could not be continued in place (%s): one turn instead",
+                         resume_session[:8], exc)
     env = os.environ.copy()
     # The spawner's own anchor must never leak into a child: an inherited
     # CLAUDE_JOB_DIR hands the wake the spawner's identity. A child's anchor is the
@@ -6241,6 +6239,10 @@ async def _spawn_claude_bg(
     # into the child. Inert for --bg today (env vars don't reach the claimed spare
     # either way) but cheap and harmless to keep scrubbed.
     env.pop("CLAUDE_JOB_DIR", None)
+    if resume_session and session_record.continues_in_place(resume_session, model):
+        # its record holds the options it was started with; any option here would start a copy
+        return await _run_bg(["claude", "--bg", "--resume", resume_session,
+                              *(["--", prompt] if prompt else [])], repo, env, name)
     cmd = ["claude", "--bg"]
     if resume_session:
         cmd += ["--resume", resume_session]
@@ -6260,6 +6262,11 @@ async def _spawn_claude_bg(
         cmd += ["--settings", hook_settings]
     if prompt:
         cmd += ["--", prompt]  # `--`: --allowedTools takes every value up to it
+    return await _run_bg(cmd, repo, env, name)
+
+
+async def _run_bg(cmd: list[str], repo: str, env: dict[str, str], name: str | None) -> str | None:
+    """Run one `claude --bg` command and read the harness's answer: the session's short id."""
     proc = await asyncio.create_subprocess_exec(
         *outside_our_service(), *cmd, cwd=repo, env=env, start_new_session=True,
         stdin=asyncio.subprocess.DEVNULL,

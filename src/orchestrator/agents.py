@@ -744,7 +744,7 @@ async def retire_agent(
     cleared = []
     for job_dir in job_dirs:
         job_dir_key = Path(job_dir).name
-        if await _clear_stale_stopped_record(job_dir_key):
+        if await _clear_stale_stopped_record(job_dir_key, put_back=False):
             cleared.append(job_dir_key)
     if cleared:
         out["stale_records_cleared"] = cleared

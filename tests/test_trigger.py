@@ -2039,11 +2039,13 @@ async def test_an_old_ask_behind_an_old_fyi_stays_pull_only_and_a_fresh_one_is_r
     unbounded = await trigger_module._dms_with_unread(actions.pool, 900, (), 0)
 
     assert [m for _, m, _ in bounded] == [int(fresh["id"])]
-    assert [m for _, m, _ in unbounded] == [int(old_ask["id"])]  # 0 means no bound
+    assert [m for _, m, _ in unbounded] == [int(fresh["id"])]  # the newest goes first
     await actions.pool.execute(
         "UPDATE fleet_messages SET read_at = now() WHERE id=$1", int(fresh["id"]))
     assert await trigger_module._dms_with_unread(
         actions.pool, 900, (), 3 * day) == []  # nothing recent left: nothing to chase
+    left = await trigger_module._dms_with_unread(actions.pool, 900, (), 0)
+    assert [m for _, m, _ in left] == [int(old_ask["id"])]     # 0 means no bound
 
 
 async def test_a_message_the_sweep_found_settled_is_skipped_for_an_hour_then_rechecked(
@@ -2052,10 +2054,10 @@ async def test_a_message_the_sweep_found_settled_is_skipped_for_an_hour_then_rec
     """A verdict that cannot undo (settled by the addressee's lineage) is not re-dispatched every
     tick, and does not hold the addressee's slot; after the recheck window it is looked at
     again, and a worker restart (an empty cache) looks at everything."""
-    first = await send_message(actions.pool, from_agent="agent:sender", from_project="other",
-                               to_agent="agent:abcd1234", body="settled by a successor")
     second = await send_message(actions.pool, from_agent="agent:sender", from_project="other",
                                 to_agent="agent:abcd1234", body="a real one")
+    first = await send_message(actions.pool, from_agent="agent:sender", from_project="other",
+                               to_agent="agent:abcd1234", body="settled by a successor")
     trigger_module._SETTLED_SEEN.clear()
 
     assert [m for _, m, _ in await trigger_module._dms_with_unread(actions.pool, 900)] == [
@@ -7708,9 +7710,9 @@ async def test_real_kill_pid_prefers_claude_stop_when_a_harness_id_is_known(
 
     await trigger_module._real_kill_pid(4242, "wgjobkey5")
 
-    # stop, THEN rm the stopped record (2026-09-03: a record left on file makes the next
-    # `--bg --resume` start a copy instead of continuing the session)
-    assert calls == [["claude", "stop", "wgjobkey5"], ["claude", "rm", "wgjobkey5"]]
+    # and nothing is removed: the record is what the session is continued by, and removing it
+    # deletes the files the agent left (session_record.py)
+    assert calls == [["claude", "stop", "wgjobkey5"]]
     assert killed == []  # claude stop succeeded, SIGTERM must never also fire
 
 
