@@ -758,29 +758,18 @@ version = "0.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
-    { name = "arq" },
     { name = "asyncpg" },
     { name = "cryptography" },
     { name = "fastapi" },
-    { name = "fido2" },
     { name = "httpx" },
     { name = "jinja2" },
-    { name = "keyring" },
     { name = "mcp" },
-    { name = "model2vec" },
     { name = "numpy" },
-    { name = "phonenumbers" },
-    { name = "playwright" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "pydantic-settings" },
-    { name = "python-igraph" },
     { name = "pyyaml" },
-    { name = "redis" },
-    { name = "reportlab" },
-    { name = "scipy" },
     { name = "uvicorn", extra = ["standard"] },
-    { name = "zstandard" },
 ]
 
 [package.dev-dependencies]
@@ -795,33 +784,35 @@ dev = [
     { name = "testcontainers" },
     { name = "types-pyyaml" },
 ]
+full = [
+    { name = "arq" },
+    { name = "fido2" },
+    { name = "keyring" },
+    { name = "model2vec" },
+    { name = "phonenumbers" },
+    { name = "playwright" },
+    { name = "python-igraph" },
+    { name = "redis" },
+    { name = "reportlab" },
+    { name = "scipy" },
+    { name = "zstandard" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.14" },
-    { name = "arq", specifier = ">=0.26" },
     { name = "asyncpg", specifier = ">=0.30" },
     { name = "cryptography", specifier = ">=48.0.0" },
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "fido2", specifier = ">=2.2.1" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "jinja2", specifier = ">=3.1.6" },
-    { name = "keyring", specifier = ">=25.7.0" },
     { name = "mcp", specifier = ">=1.28.1" },
-    { name = "model2vec", specifier = ">=0.5" },
     { name = "numpy", specifier = ">=1.26" },
-    { name = "phonenumbers", specifier = ">=9.0.31" },
-    { name = "playwright", specifier = ">=1.60.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pydantic", specifier = ">=2.10" },
     { name = "pydantic-settings", specifier = ">=2.6" },
-    { name = "python-igraph", specifier = ">=1.0.0" },
     { name = "pyyaml", specifier = ">=6.0" },
-    { name = "redis", specifier = ">=5.2" },
-    { name = "reportlab", specifier = ">=4.5.1" },
-    { name = "scipy", specifier = ">=1.18.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
-    { name = "zstandard", specifier = ">=0.23" },
 ]
 
 [package.metadata.requires-dev]
@@ -835,6 +826,19 @@ dev = [
     { name = "ruff", specifier = ">=0.8" },
     { name = "testcontainers", extras = ["postgres"], specifier = ">=4.8" },
     { name = "types-pyyaml", specifier = ">=6.0" },
+]
+full = [
+    { name = "arq", specifier = ">=0.26" },
+    { name = "fido2", specifier = ">=2.2.1" },
+    { name = "keyring", specifier = ">=25.7.0" },
+    { name = "model2vec", specifier = ">=0.5" },
+    { name = "phonenumbers", specifier = ">=9.0.31" },
+    { name = "playwright", specifier = ">=1.60.0" },
+    { name = "python-igraph", specifier = ">=1.0.0" },
+    { name = "redis", specifier = ">=5.2" },
+    { name = "reportlab", specifier = ">=4.5.1" },
+    { name = "scipy", specifier = ">=1.18.1" },
+    { name = "zstandard", specifier = ">=0.23" },
 ]
 
 [[package]]

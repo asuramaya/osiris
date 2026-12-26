@@ -158,6 +158,7 @@ from typing import Any
 
 import asyncpg
 
+from src.missing import MissingPackage
 from src.ontology.link_classes import link_class
 from src.orchestrator.capture import CONTESTED_SQL
 from src.orchestrator.filing import projects_of
@@ -1235,6 +1236,7 @@ class SnapshotCache:
         self.builds = 0
         self.skipped = 0          # refresher rounds that found nothing written since the last build
         self._built_tip: int | None = None
+        self._told_missing = False      # a package of the full install is absent: said once
         self._really_built_at = 0.0
         self.persist_path = persist_path
         self._restored = False
@@ -1320,7 +1322,9 @@ class SnapshotCache:
         while not stop.is_set():
             try:
                 tip = await self._tip(pool) if self._data is not None else None
-                if (tip is not None and tip == self._built_tip
+                if self._told_missing:
+                    pass        # the package arrives with a restart; nothing to build until then
+                elif (tip is not None and tip == self._built_tip
                         and self._clock() - self._really_built_at < LONGEST_UNBUILT_SECS
                         and (self._inflight is None or self._inflight.done())):
                     # nothing was written since the last build: it is as current as a new one
@@ -1331,6 +1335,13 @@ class SnapshotCache:
                     self.skipped += 1
                 else:
                     await self._start_build(pool)
+            except MissingPackage as exc:
+                # a small install has no graph library: the map is not drawn there, which is a
+                # fact about the install and not a failure. Said once; a page that asks for the
+                # map gets the sentence.
+                if not self._told_missing:
+                    self._told_missing = True
+                    _log.info("the map is not drawn in this install: %s", exc)
             except Exception:  # noqa: BLE001 - a failed warm-up must not take the console down
                 _log.warning("graph snapshot refresh failed", exc_info=True)
             with contextlib.suppress(TimeoutError):
@@ -1338,6 +1349,8 @@ class SnapshotCache:
 
 
 def _log_failed_refresh(task: asyncio.Task[bytes]) -> None:
+    if not task.cancelled() and isinstance(task.exception(), MissingPackage):
+        return    # said once by the refresher; the page that asks gets the sentence
     if not task.cancelled() and task.exception() is not None:
         _log.warning("graph snapshot refresh failed; serving the previous one",
                      exc_info=task.exception())

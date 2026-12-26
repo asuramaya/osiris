@@ -1589,3 +1589,36 @@ async def test_the_snapshot_is_compressed_once_per_snapshot_and_reads_the_same(
     assert one.headers["content-encoding"] == "gzip" and one.headers["vary"] == "Accept-Encoding"
     assert one.content == plain.content == two.content     # the client unpacks it to the same bytes
     assert len(packs) == 1                                  # one compression for the two requests
+
+
+async def test_a_missing_package_stops_the_refresher_building_and_is_said_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import asyncio
+    import logging
+
+    from src.missing import MissingPackage
+
+    clock = _Clock()
+    tried: list[int] = []
+
+    async def _build(pool: Any) -> bytes:
+        tried.append(1)
+        raise MissingPackage("Placing the map by community needs the package igraph, which only "
+                             "the full install has.")
+
+    cache = _cache(_build, clock, refresh_secs=0.01)
+    stop = asyncio.Event()
+    with caplog.at_level(logging.INFO):
+        task = asyncio.create_task(cache.run_refresher(object(), stop))
+        for _ in range(300):
+            await asyncio.sleep(0.01)
+            if len(tried) >= 1 and cache._told_missing:
+                break
+        await asyncio.sleep(0.2)            # many more rounds
+        stop.set()
+        await asyncio.wait_for(task, timeout=2)
+    assert len(tried) == 1                   # not tried again every round
+    said = [r for r in caplog.records if "not drawn" in r.getMessage()]
+    assert len(said) == 1 and said[0].levelno == logging.INFO and said[0].exc_info is None
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]

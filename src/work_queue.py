@@ -9,10 +9,11 @@ from __future__ import annotations
 import json
 import logging
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from arq import create_pool
-from arq.connections import ArqRedis, RedisSettings
+if TYPE_CHECKING:     # the package is in the `full` group: a small install does not have it
+    from arq.connections import ArqRedis
+
 
 # The name an unreadable job is given. No such function exists, so the worker logs one line
 # ("function ... not found") and removes the job.
@@ -59,6 +60,9 @@ def unpack(raw: bytes) -> dict[str, Any]:
 
 
 async def queue_pool(redis_url: str) -> ArqRedis:
+    from arq import create_pool
+    from arq.connections import RedisSettings
+
     return await create_pool(RedisSettings.from_dsn(redis_url),
                              job_serializer=pack, job_deserializer=unpack)
 

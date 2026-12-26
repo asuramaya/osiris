@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import asyncpg
-import redis.asyncio as aioredis
+
+if TYPE_CHECKING:     # the package is in the `full` group: a small install does not have it
+    import redis.asyncio as aioredis
 
 DEFAULT_BUDGETS: dict[str, Any] = {
     "rate_credits": 200,

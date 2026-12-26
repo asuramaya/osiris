@@ -35,7 +35,9 @@ COMPOSE_SECURE = "deploy/compose.install.secure.yml"
 PROJECT = "osiris-install"
 MODEL_CACHE = "models--minishlab--potion-base-8M"
 # Sizes a person should expect on first install, rounded; shown as "about".
-SIZES_MB = {"packages": 630, "python": 110, "postgres": 170, "redis": 50, "model": 60}
+# packages: the whole set (a worker, or every tool) as `uv sync` brings it; small: what a small
+# install downloads, the wheels of the 49 packages in uv.lock it needs (44.9 MB, summed there)
+SIZES_MB = {"packages": 630, "small": 45, "python": 110, "postgres": 170, "redis": 50, "model": 60}
 
 
 @dataclass
@@ -582,7 +584,8 @@ def inspect(env: Env, *, mcp_port: int, console_port: int,
 
     downloads: list[tuple[str, int]] = []
     if not (env.repo / ".venv").exists():
-        downloads.append(("Python packages (uv sync)", SIZES_MB["packages"]))
+        small = bool(group_flags(env.worker, profile))
+        downloads.append(("Python packages (uv sync)", SIZES_MB["small" if small else "packages"]))
     if not env.python312():
         downloads.append(("a Python 3.12 interpreter", SIZES_MB["python"]))
     if docker_ok:

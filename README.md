@@ -20,8 +20,8 @@ Measured on one Linux machine, so read every number as "about":
 
 | What | How much |
 |---|---|
-| Disk | 1.3 GB: 0.7 GB of packages, 0.6 GB for the database's Docker image |
-| Download, once | about 210 MB of packages (an estimate), 170 MB for the database image |
+| Disk | 0.8 GB: 0.2 GB of packages, 0.6 GB for the database's Docker image |
+| Download, once | about 45 MB of packages (summed from the lock), 170 MB for the database image |
 | Memory, running | 0.3 GB in all |
 | Programs running | the memory server and the console (two small Python programs) |
 | Containers running | the database |

@@ -8,24 +8,28 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
     "asyncpg>=0.30",          # async runtime DB driver (no sync drivers in app code)
-    "arq>=0.26",              # async worker pool
-    "redis>=5.2",             # queues, token buckets, pub/sub for UI feed
     "httpx>=0.28",            # async HTTP for connectors
     "pydantic>=2.10",
     "pydantic-settings>=2.6",
     "pyyaml>=6.0",            # helper manifests
     "alembic>=1.14",          # migrations
     "psycopg[binary]>=3.2",   # sync driver — MIGRATIONS ONLY, never app runtime
-    "playwright>=1.60.0",
     "cryptography>=48.0.0",
-    "keyring>=25.7.0",
-    "reportlab>=4.5.1",
-    "phonenumbers>=9.0.31",
     "mcp>=1.28.1",
-    "model2vec>=0.5",     # local static embeddings — the semantic search door (no GPU, no key)
     "numpy>=1.26",        # cosine over the cached vector matrix (semantics.py)
     "jinja2>=3.1.6",       # THE INBOX (task #71) — the sole renderer for src/api/inbox/render.py;
     # already resolved transitively (model2vec) at this exact version
+]
+
+[dependency-groups]
+full = [
+    "arq>=0.26",              # async worker pool
+    "redis>=5.2",             # queues, token buckets, pub/sub for UI feed
+    "playwright>=1.60.0",
+    "keyring>=25.7.0",
+    "reportlab>=4.5.1",
+    "phonenumbers>=9.0.31",
+    "model2vec>=0.5",     # local static embeddings — the semantic search door (no GPU, no key)
     "python-igraph>=1.0.0",
     "scipy>=1.18.1",       # THE DECLUMP REWRITE (operator's word 2026-09-18) — cKDTree
     # pair search replaces graph_layout._declump's own spatial-hash
@@ -35,8 +39,6 @@ dependencies = [
     # enrollment (soul_crypto.py); installed version 2.2.1
     "zstandard>=0.23",
 ]
-
-[dependency-groups]
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
@@ -136,6 +138,9 @@ faulthandler_timeout = 120
 
 [tool.uv]
 package = true
+# what runs on our machine stays the default; a small install is the explicit choice
+# (`uv sync --no-default-groups`, which ./osiris does for a small install)
+default-groups = ["full", "dev"]
 
 # task #69 (ruling 45b074bf): the `osiris` console-script — CWD/PYTHONPATH must never matter
 # for the operator (the exact class 3e96c10e's cousin closes). `packages = ["src"]` installs

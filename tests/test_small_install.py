@@ -65,7 +65,8 @@ def test_no_module_imports_a_full_only_package_at_module_level() -> None:
 
 
 def test_the_memory_server_the_console_setup_and_the_command_import_without_them() -> None:
-    code = BLOCKER % (list(FULL_ONLY),) + (
+    # redis and arq are in the full group too: only the worker and its helpers use them
+    code = BLOCKER % ([*FULL_ONLY, "redis", "arq"],) + (
         "import src.mcp_server, src.api.app, src.installer, src.cli, src.installer_boot\n"
         "import src.orchestrator.graph_layout, src.orchestrator.graph_physics\n"
         "import src.orchestrator.semantics, src.connectors.registry, src.dissemination.brief\n"
