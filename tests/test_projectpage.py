@@ -139,3 +139,13 @@ def test_a_project_that_cannot_be_read_says_so_and_waits_and_late_answers_stay_o
       Date.now=real; return {early,says,later,barn:P.items.map(m=>m.id)};""")
     assert got["early"] == 1 and "could not be read" in got["says"]     # it was asked every 12 ms before
     assert got["later"] == 2 and got["barn"] == [20]
+
+
+def test_one_line_at_the_top_says_who_does_what_in_the_project_and_a_name_opens_that_agent() -> None:
+    got = _run("""
+      const S=(id,name,state,project,line,x)=>Object.assign({id,name,state,project,line,open:true},x||{});
+      const list=[S('a','Ada','working','Shed','Cutting the reels'), S('b','Bo','waiting','shed','Needs a word'), S('c','Cy','finished','shed','Done'),
+        S('d','Di','working','barn','Elsewhere'), S('e','Ed','idle','repo:shed','',{open:true}), S('f','Fy','stopped','shed','')];
+      return {names:r.ppCrew(list,'shed').map(s=>s.name), html:r.ppCrewHtml(list,'shed'), none:r.ppCrewHtml(list,'quay')};""")
+    assert got["names"] == ["Ada", "Bo", "Ed"]                       # at work, waiting or idle here; not finished, stopped or elsewhere
+    assert 'data-job="a"' in got["html"] and "Cutting the reels" in got["html"] and "waits: Needs a word" in got["html"] and got["none"] == ""

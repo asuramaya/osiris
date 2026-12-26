@@ -115,8 +115,8 @@ machine that lost everything, copy the recovery file from a backup destination (
 `osiris-recovery/` folder beside each target) and run
 `osiris soul-key recover --recovery-file PATH`. It refuses if a key already exists.
 
-Enrolling and recovering with a security key are also offered in the console's Settings, in the Key
-section. A browser only allows security keys on a secure page, and plain HTTP counts as secure only
+Enrolling and recovering with a security key are also offered in the console's Backups page, under
+"Keys and recovery codes". A browser only allows security keys on a secure page, and plain HTTP counts as secure only
 for the name `localhost`, so open the console at `http://localhost:8011` for that. The console says
 so when you do not.
 
@@ -178,8 +178,9 @@ osiris restic-key init      # mint it by hand; refuses if one exists
 osiris restic-key status    # method and presence, never the password
 ```
 
-## The Settings pane (Key section)
+## The Backups page (keys and recovery codes)
 
-The console's Settings has a Key section with the key's status (present, method, age, recovery
-paths) and buttons for the actions above. See [REFERENCE.md](REFERENCE.md#the-consoles-settings-pane)
+The console's Backups page has a "Keys and recovery codes" part with the key's status (present, method, age,
+recovery paths) and buttons for the actions above. See [CONSOLE.md](CONSOLE.md#backups) and
+[REFERENCE.md](REFERENCE.md#the-consoles-settings-pane)
 and [DEPLOY.md](DEPLOY.md).

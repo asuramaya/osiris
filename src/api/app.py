@@ -14,7 +14,6 @@ go through actions/services.
 from __future__ import annotations
 
 import asyncio
-import gzip
 import hashlib
 import json as _json
 import logging
@@ -87,6 +86,9 @@ from src.work_queue import NO_WORKER, optional_queue_pool, queue_wanted
 
 _HELPERS_DIR = Path(__file__).resolve().parent.parent.parent / "helpers"
 _UI_DIR = Path(__file__).resolve().parent.parent / "ui" / "static"
+# how old Claude Code's list of what runs may be for a page's side parts, in seconds: Home, which
+# every open console keeps asking for, reads it anew every four seconds and a little
+LIST_LATELY = 6.0
 
 
 class TalkSearchBody(BaseModel):
@@ -164,6 +166,16 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                     started = time.monotonic()
                     await c.get(path)
                     _log.info("primed %s in %.2f s", path, time.monotonic() - started)
+                # the pages one goes to first: the projects somebody works in, one after another
+                rows = (await c.get("/home")).json().get("sessions") or []
+                for name in list(dict.fromkeys(r["project"] for r in rows if r.get("project")))[:8]:
+                    started = time.monotonic()
+                    await c.get("/conversations", params={
+                        "level": "project", "project": name, "limit": 100})
+                    got = await c.get(f"/projects/{quote(name, safe='')}/conversation")
+                    if got.status_code == 200:
+                        await c.get(f"/conversations/{got.json()['id']}", params={"limit": 40})
+                    _log.info("primed %s in %.2f s", name, time.monotonic() - started)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - priming is a courtesy, never a reason not to serve
@@ -273,13 +285,18 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     app.state.warm = WarmCache()
     app.add_middleware(ClearOnWrite)
 
-    async def _listed() -> list[dict[str, Any]]:
+    async def _listed(ttl: float = 2.0) -> list[dict[str, Any]]:
         """Claude Code's own list of what runs. Asking starts a program (0.13 s of processor time,
         seconds on a busy computer), so readers within two seconds share one asking."""
         from src.orchestrator.trigger import _claude_agents_json_strict
 
         return await app.state.warm.cached(  # type: ignore[no-any-return]
-            "claude-agents", _claude_agents_json_strict, ttl=2.0)
+            "claude-agents", _claude_agents_json_strict, ttl=ttl)
+
+    async def _listed_lately() -> list[dict[str, Any]]:
+        """The same list for a page's side parts: while a console is open Home asks for it every
+        few seconds, so they read Home's and start no program of their own."""
+        return await _listed(LIST_LATELY)
 
     async def _warm_home(pool: asyncpg.Pool, since: datetime | None = None) -> dict[str, Any]:
         """Home's answer, from the one reading everybody shares: the part that is the same for every
@@ -600,12 +617,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         if "gzip" in request.headers.get("accept-encoding", ""):
             # 13 MB of typed arrays, 3.8 MB compressed. The middleware would compress it again on
             # every request (0.4 s of the server's loop each time); it is compressed once per
-            # snapshot, off the loop, and the same bytes go to everyone who asks.
-            kept = getattr(request.app.state, "snapshot_gz", None)
-            if kept is None or kept[0] is not data:
-                packed = await asyncio.to_thread(gzip.compress, data, 6)
-                kept = request.app.state.snapshot_gz = (data, packed)
-            return Response(content=kept[1], media_type="application/octet-stream",
+            # snapshot, when it is built, and the same bytes go to everyone who asks.
+            packed = await _snapshot_cache(request.app).packed(data)
+            return Response(content=packed, media_type="application/octet-stream",
                             headers={**headers, "Content-Encoding": "gzip"})
         return Response(content=data, media_type="application/octet-stream", headers=headers)
 
@@ -2264,7 +2278,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return await request.app.state.warm.get(  # type: ignore[no-any-return]
                 "needs", lambda: read_needs(p, children=False, home=_warm_home))
 
-        got = await request.app.state.warm.get("global", lambda: read_global(p, needs=needs))
+        got = await request.app.state.warm.get("global", lambda: read_global(
+            p, needs=needs, list_sessions=_listed_lately))
         # which build is running now, from memory: an open tab older than this offers to reload
         return {**got, "build": request.app.state.build}
 
@@ -2838,14 +2853,14 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         and its generation on its seat: {number, rests_on_offset, seat, agent}, or null when the
         session never mounted or its agent never held a seat."""
         from src.orchestrator import agent_status
-        from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
+        from src.orchestrator.trigger import HarnessListUnreadable
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
         async def read() -> dict[str, Any]:
             try:
                 running = {str(r.get("id") or str(r.get("sessionId"))[:8])
-                           for r in await _claude_agents_json_strict()}
+                           for r in await _listed_lately()}
             except HarnessListUnreadable:
                 running = None
             out = await asyncio.to_thread(agent_status.read_status, running)
@@ -2970,7 +2985,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         """What the program this session runs in can tell about it: mode, helpers, tasks, recap,
         effort (orchestrator/harness_panel.py has the shape). A part not known is missing."""
         from src.orchestrator import agent_mode, conversation, harness_panel
-        from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
+        from src.orchestrator.trigger import HarnessListUnreadable
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
@@ -2979,8 +2994,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return JSONResponse({"ok": False, "detail": "There is no such session."},
                                 status_code=404)
         try:
-            rows = await request.app.state.warm.cached(
-                "harness-list", _claude_agents_json_strict, ttl=4.0)
+            rows = await _listed_lately()
         except HarnessListUnreadable:
             rows = []
         row = next((r for r in rows if r.get("id") == job), None)

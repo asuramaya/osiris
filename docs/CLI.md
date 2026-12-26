@@ -223,9 +223,8 @@ proposal (it already minted a link: retire the link), on one still proposed, and
 expired one.
 
 Every decision goes through the existing `proposal` accept/reject action, so the audit
-trail and the refusals are unchanged. The console's Settings, Operator Desk shows the
-same list with Accept, Reject and Accept all buttons (acting on the proposal's own ref),
-and an Undo beside each rejection made on that page. `--verbose` adds the type, miner,
+trail and the refusals are unchanged. The console shows the same suggestions in its
+Work tab, where each one can be accepted, rejected or put off (acting on the proposal's own ref). `--verbose` adds the type, miner,
 lapse date and ref; `--json` prints the list for a script.
 
 ## `osiris fleet [--full]`

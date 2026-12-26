@@ -141,6 +141,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gzip
 import json
 import logging
 import math
@@ -1230,6 +1231,7 @@ class SnapshotCache:
         self._build = build or fetch_snapshot
         self._clock = clock
         self._data: bytes | None = None
+        self._packed: tuple[bytes, bytes] | None = None     # (snapshot, the same compressed)
         self._built_at = 0.0
         self._inflight: asyncio.Task[bytes] | None = None
         self._inflight_started = 0.0
@@ -1252,9 +1254,22 @@ class SnapshotCache:
             _read_snapshot_file, self.persist_path, self.max_stale_secs)
         if found is None or self._data is not None:
             return False
-        self._data, age = found
+        data, age = found
+        await self.packed(data)
+        if self._data is not None:      # one was built meanwhile, and is the newer one
+            return False
+        self._data = data
         self._built_at = self._clock() - age
         return True
+
+    async def packed(self, data: bytes) -> bytes:
+        """The snapshot compressed: once per snapshot and off the loop, and as soon as there is
+        one. It takes most of a second, which the first to open the map after every new snapshot
+        used to wait for."""
+        kept = self._packed
+        if kept is None or kept[0] is not data:
+            kept = self._packed = (data, await asyncio.to_thread(gzip.compress, data, 6))
+        return kept[1]
 
     def age(self) -> float | None:
         return None if self._data is None else self._clock() - self._built_at
@@ -1276,6 +1291,7 @@ class SnapshotCache:
     async def _run_build(self, pool: asyncpg.Pool) -> bytes:
         tip = await self._tip(pool)     # read BEFORE the build: a write during it counts next time
         data = await self._build(pool)
+        await self.packed(data)        # the one before is served until this one is ready to go
         self._data, self._built_at, self._built_tip = data, self._clock(), tip
         self._really_built_at = self._built_at
         self.builds += 1

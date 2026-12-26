@@ -93,9 +93,9 @@ def test_base_edge_layer_hides_edges_touching_an_invisible_node() -> None:
     # own per-instance flag: an edge touching a project-hidden node must not still draw.
     assert "hiddenProjects.has(nd.project)" in body
     assert "pathReachable.has(nd.id)" in body
-    build_body = _SPACE_JS.split("function buildEdgeLines(nodes, edgeList)", 1)[1][:2300]
-    assert "nodeVisible(byId.get(e.source))" in build_body
-    assert "nodeVisible(byId.get(e.target))" in build_body
+    build_body = _SPACE_JS.split("function buildEdgeLines(nodes, edgeList)", 1)[1][:3200]
+    assert "nodeVisible(na) && nodeVisible(nb)" in build_body
+    assert "const na = byId.get(e.source), nb = byId.get(e.target);" in build_body
 
 
 # --- (e): one search (header omnibox), type filters share the visibility flag -------------

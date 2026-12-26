@@ -49,6 +49,9 @@ def test_the_first_answers_are_asked_for_the_moment_the_server_answers() -> None
     prime = src.split("async def _prime(app: FastAPI) -> None:", 1)[1][:900]
     assert "asyncio.sleep(0.1)" in prime and '"/global", "/home"' in prime
     assert "prime = asyncio.create_task(_prime(app))" in src
+    # then the pages one goes to first, with the very requests the page makes
+    pages = src.split("async def _prime(app: FastAPI) -> None:", 1)[1].split("lifespan", 1)[0]
+    assert '"limit": 100' in pages and '"limit": 40' in pages and "[:8]" in pages
 
 
 async def test_a_conversation_takes_its_agent_from_the_kept_home_and_starts_no_program(

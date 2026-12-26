@@ -118,8 +118,11 @@ async def known_project(pool: asyncpg.Pool, name: str | None) -> str | None:
 
 
 async def standing(pool: asyncpg.Pool, project: str, who: str) -> int:
-    """A project's one conversation for everyone in it."""
+    """A project's one conversation for everyone in it. It is looked up first: the page asks for it
+    at every visit, and an upsert writes the row each time and waits for whoever holds it."""
     cid = await pool.fetchval(
+        "SELECT id FROM conversations WHERE project = $1 AND kind = 'project'", project)
+    cid = cid or await pool.fetchval(
         "INSERT INTO conversations (project, kind, created_by) VALUES ($1,'project',$2) "
         "ON CONFLICT (project) WHERE kind = 'project' DO UPDATE SET project = excluded.project "
         "RETURNING id", project, who)
@@ -130,6 +133,8 @@ async def notices_of(pool: asyncpg.Pool, project: str | None) -> int:
     """A project's one quiet list of what programs wrote: notices never make a conversation each."""
     where = (project or "osiris").removeprefix("repo:")
     cid = await pool.fetchval(
+        "SELECT id FROM conversations WHERE project = $1 AND kind = 'notices'", where)
+    cid = cid or await pool.fetchval(
         "INSERT INTO conversations (project, kind, created_by) VALUES ($1,'notices','programs') "
         "ON CONFLICT (project) WHERE kind = 'notices' DO UPDATE SET project = excluded.project "
         "RETURNING id", where)

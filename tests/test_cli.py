@@ -6396,6 +6396,43 @@ async def test_cmd_send_honors_the_operators_stored_trigger_toggle_over_a_bare_e
     assert seen_settings["osiris_trigger_enabled"] is True
 
 
+async def test_an_fyi_is_told_it_does_not_wake_and_an_ask_is_handed_to_the_service(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An fyi never wakes an agent (the sweep leaves every fyi out), so its receipt must not say
+    that a background service wakes them within a minute: that was said to a sender whose
+    note then sat unread for hours. An ask in the same state still says it."""
+    import io
+    from contextlib import redirect_stdout
+
+    from src.orchestrator import mounts
+
+    await mounts.save_mount(actions.pool, job_dir="/j/clifyi", agent_id="agent:clifyirecv",
+                            project="clifyihouse", cwd="/x", model=None, session_key=None)
+
+    async def _dark(pool: object, **_kw: object) -> dict[str, str]:
+        return {"mode": "trigger-dark", "detail": "the trigger is dark (osiris_trigger_enabled=0)"}
+
+    monkeypatch.setattr("src.orchestrator.trigger.dispatch_dm", _dark)
+    got: dict[str, dict[str, Any]] = {}
+    for grade in ("fyi", "ask"):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            assert await cmd_send(f"a {grade}", to_agent="agent:clifyirecv", grade=grade,
+                                  actor="agent:clifyisender", pool=actions.pool,
+                                  as_json=True) == 0
+        got[grade] = json.loads(buf.getvalue())
+    assert got["fyi"]["dispatch"]["mode"] == "queued-fyi"
+    said = got["fyi"]["dispatch"]["detail"]
+    assert "does not wake" in said and "within a minute" not in said
+    assert "--grade ask" in said    # and how to wake them instead
+    assert got["ask"]["dispatch"]["mode"] == "handed-to-service"
+    modes = {r["id"]: r["dispatch_mode"] for r in await actions.pool.fetch(
+        "SELECT id, dispatch_mode FROM fleet_messages WHERE id = ANY($1::bigint[])",
+        [got["fyi"]["sent"], got["ask"]["sent"]])}
+    assert modes == {got["fyi"]["sent"]: "queued-fyi", got["ask"]["sent"]: "handed-to-service"}
+
+
 async def test_cmd_send_refuses_an_unknown_project(actions: Actions) -> None:
     import io
     from contextlib import redirect_stderr

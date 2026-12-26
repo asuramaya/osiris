@@ -168,8 +168,9 @@ def test_zoom_scrubs_the_axis_to_the_current_visible_time_window() -> None:
     body = _SPACE_JS.split("function syncStorylineAxis()", 1)[1][:800]
     assert "if (!storylineActive) return;" in body
     assert "buildStorylineAxis(at(visLeft), at(visRight));" in body
-    for call_site in ('updateFrustum();\n    rescaleForZoom();\n    syncRibbonResolve();\n'
-                       '    syncStorylineAxis();\n    syncCommunityVisibility();\n    markDirty();',
+    for call_site in ('updateFrustum();\n    rescaleForZoom();\n    linesOnce(() => { '
+                       'syncRibbonResolve(); syncStorylineAxis(); syncCommunityVisibility(); });\n'
+                       '    markDirty();',
                        'rescaleForZoom();\n    syncRibbonResolve();\n    syncStorylineAxis();\n'
                        '    syncCommunityVisibility();'):
         assert call_site in _SPACE_JS

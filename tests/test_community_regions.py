@@ -115,8 +115,8 @@ def test_sync_community_visibility_only_rebuilds_when_something_actually_changed
 
 def test_sync_community_visibility_is_wired_into_both_zoom_and_fit() -> None:
     for call_site in (
-        "syncRibbonResolve();\n    syncStorylineAxis();\n    syncCommunityVisibility();\n"
-        "    markDirty();",
+        "linesOnce(() => { syncRibbonResolve(); syncStorylineAxis(); syncCommunityVisibility(); "
+        "});\n    markDirty();",
         "syncRibbonResolve();\n    syncStorylineAxis();\n    syncCommunityVisibility();\n"
         "    const t2 = window.__spaceWheelTiming",
     ):

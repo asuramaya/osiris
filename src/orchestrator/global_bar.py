@@ -65,12 +65,14 @@ def _hours(seconds: int | None) -> str:
     return f"{round(seconds / 86400)} days"
 
 
-async def agents_part() -> dict[str, Any]:
+async def agents_part(
+    list_sessions: Callable[[], Awaitable[list[dict[str, Any]]]] | None = None,
+) -> dict[str, Any]:
     """How many agents are working and how many are idle, from Claude Code's own list."""
     from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
 
     try:
-        listed = await _claude_agents_json_strict()
+        listed = await (list_sessions or _claude_agents_json_strict)()
     except HarnessListUnreadable as exc:
         raise Unreadable("Claude Code's list of running agents could not be read.") from exc
     working = sum(1 for r in listed if r.get("status") == "busy")
@@ -263,6 +265,7 @@ async def never_set_up(pool: asyncpg.Pool) -> bool:
 async def read_global(
     pool: asyncpg.Pool, *, needs: Callable[[], Awaitable[dict[str, Any]]],
     now: datetime | None = None,
+    list_sessions: Callable[[], Awaitable[list[dict[str, Any]]]] | None = None,
 ) -> dict[str, Any]:
     """Every part of the bar, each on its own. A part that cannot be read (or is too slow) is left
     out and named in `unreadable`; `problems` holds what must always be seen (a service down, a
@@ -287,7 +290,7 @@ async def read_global(
     fresh = await never_set_up(pool)
     names = ("agents", "needs_you", "unread", "plan", "backup", "offload", "services")
     results = await asyncio.gather(
-        run(agents_part), run(lambda: needs_you_part(needs), NEEDS_LIMIT),
+        run(lambda: agents_part(list_sessions)), run(lambda: needs_you_part(needs), NEEDS_LIMIT),
         run(lambda: unread_part(pool)),
         run(lambda: sync(lambda: plan_part(absent_ok=fresh))),
         run(lambda: sync(lambda: backup_part(now=now, absent_ok=fresh))),

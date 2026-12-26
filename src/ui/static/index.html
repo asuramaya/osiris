@@ -15,7 +15,7 @@
 <link rel="stylesheet" href="/ui/lines.css" />
 <link rel="stylesheet" href="/ui/projectpage.css" />
 <link rel="stylesheet" href="/ui/inplace.css" />
-<link rel="stylesheet" href="/ui/projectpage.css" />
+<link rel="stylesheet" href="/ui/globalpage.css" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
 <script src="/ui/vendor/marked.min.js"></script>
 <style>
@@ -235,6 +235,7 @@
 <script src="/ui/editor.js"></script>
 <script src="/ui/paste.js"></script>
 <script src="/ui/lines.js"></script>
+<script src="/ui/globalpage.js"></script>
 <script src="/ui/overview.js"></script>
 <script src="/ui/convos.js"></script>
 <script src="/ui/titles.js"></script>
@@ -248,7 +249,20 @@
   // Built when the map is first opened, not with every page: the whole graph is dozens of large
   // reads, and they kept a page that only shows agents waiting for its own.
   // An install that cannot draw the map says so before (mapNever), and is then never asked for one.
-  window.osirisMapStart = () => window.__spaceReady = window.__spaceReady || mapNever().then((never) => never ? null : import("/ui/space.js").then(({ initSpace }) => initSpace({
+  // Its files are asked for together, not one after the other has named the next: when the pointer rests on
+  // Map, or at the latest when it is opened. The graph itself is read only then, while the files still come.
+  window.osirisMapAhead = () => {
+    if (window.osirisMapFiles) return; window.osirisMapFiles = true;
+    ["space.js", "connections.js", "spacewords.js", "vendor/three.module.js", "vendor/three.core.js"].forEach((f) => {
+      const l = document.createElement("link"); l.rel = "modulepreload"; l.href = "/ui/" + f; document.head.append(l);
+    });
+  };
+  heldAhead('[data-surface="browse"], [data-tab="browse"]', () => { if (!window.OsirisSpace && !mapNo()) osirisMapAhead(); });
+  const mapRead = () => {
+    osirisMapAhead(); window.osirisMapRead = fetch("/graph/stream"); window.osirisMapRead.catch(() => { /* said by the one who waits for it */ });
+    return null;
+  };
+  window.osirisMapStart = () => window.__spaceReady = window.__spaceReady || mapNever().then((never) => never ? null : mapRead() || import("/ui/space.js").then(({ initSpace }) => initSpace({
     status: document.getElementById("space-status-line"),
     onFocus: (id) => { if (window.onSpaceFocus) window.onSpaceFocus(id); },
   })).then((api) => { window.OsirisSpace = api; if (window.onSpaceReady) window.onSpaceReady(); return api; }))

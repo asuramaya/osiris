@@ -102,7 +102,7 @@ def test_hidden_high_degree_badge_edges_draw_as_ordinary_lines() -> None:
     assert "if (lm && e.target === lm.id) {" in body
     assert "if (!highDegreeBadgesHiddenByLens) return false;" in body
     assert "return !hiddenEdgeClasses.has(e.edgeClass) && !hiddenEdgeTypes.has(e.type) &&\n" \
-        "          nodeVisible(byId.get(e.source)) && nodeVisible(byId.get(e.target));" in body
+        "          nodeVisible(na) && nodeVisible(nb);" in body
 
 
 # --- URL hash: read once at load, written after every toggle, round-trips -----------------

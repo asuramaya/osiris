@@ -214,3 +214,17 @@ Object.assign(D,{scope:{kind:'project',id:'osiris'},whole:true,data:{needs:[{id:
 d.detReset({kind:'global'});d.detReset({kind:'project',id:'osiris'});
 return {keys:Object.keys(D.data).sort(),work:D.data.work.items.map(i=>i.id)};""")
     assert got["work"] == ["a"] and "needs" not in got["keys"] and "mail" not in got["keys"] and "putOff" not in got["keys"] and "letters" not in got["keys"], got
+
+
+@needs_node
+def test_the_status_never_shows_only_the_beginning_of_the_words_shown_a_moment_ago() -> None:
+    got = _run("""
+const h=require(HARNESS);
+const row=(line)=>({state:'working',line,at:'2026-12-26T10:00:00Z'});
+const first=h.harnessSays('j1','',row('Osiris mail from Thoth, answering the walk'));
+const cut=h.harnessSays('j1','',row('Osiri'));
+const next=h.harnessSays('j1','',row('Running a script'));
+const lone=h.harnessSays('j2','',row('O'));
+return {first:first.text,cut:cut.text,next:next.text,lone:lone.text};""".replace("HARNESS", json.dumps(str(_STATIC / "harness.js"))))
+    assert got == {"first": "Osiris mail from Thoth, answering the walk", "cut": "Osiris mail from Thoth, answering the walk",
+                   "next": "Running a script", "lone": ""}

@@ -1,0 +1,6 @@
+/* Global: what finished or failed since the person last looked (globalpage.js). Lines are the shared kind in lines.css. */
+.gl { margin: 14px 0 6px; }
+.gl-head { margin: 0 0 4px; padding: 0 8px; font-size: 13px; color: var(--muted); }
+.gl-who { flex: none; font-weight: 500; color: var(--text); font-size: 14px; }
+.gl .rm-body p { margin: 4px 0; font-size: 14px; color: var(--text); }
+.gl .rm-body code { font-size: 13px; }

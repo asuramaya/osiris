@@ -30,8 +30,9 @@ def test_project_fill_types_are_the_five_membership_link_types() -> None:
 
 
 def test_build_edge_lines_never_draws_a_project_fill_type_as_a_line() -> None:
-    body = _SPACE_JS.split("function buildEdgeLines(nodes, edgeList)", 1)[1][:1200]
-    assert "if (PROJECT_FILL_TYPES.has(e.type)) return false;" in body
+    body = _SPACE_JS.split("function buildEdgeLines(nodes, edgeList)", 1)[1][:3200]
+    skipped = body.index("if (PROJECT_FILL_TYPES.has(e.type)) continue;")
+    assert skipped < body.index("visible.push(e)")
 
 
 def test_project_fills_draw_every_project_as_a_region_behind_everything() -> None:

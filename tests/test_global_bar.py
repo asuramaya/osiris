@@ -119,14 +119,14 @@ async def test_the_needs_you_number_is_the_one_figure() -> None:
 async def test_an_unreadable_part_is_named_and_left_out_never_zero(
     actions: Actions, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def broken() -> dict[str, Any]:
+    async def broken(_list: Any = None) -> dict[str, Any]:
         raise RuntimeError("no")
 
     async def slow() -> list[dict[str, str]]:
         await asyncio.sleep(5)
         return []
 
-    async def agents() -> dict[str, Any]:
+    async def agents(_list: Any = None) -> dict[str, Any]:
         return {"working": 2, "idle": 1}
 
     async def needs() -> dict[str, Any]:
@@ -309,6 +309,37 @@ async def test_the_polled_routes_read_once_for_readers_in_the_same_seconds(
                      headers={"origin": "http://127.0.0.1:8011"})   # a write forgets everything
         await c.get("/agents/roles")
         assert seen == 2
+    await app.state.warm.close()
+
+
+async def test_the_pages_side_parts_read_homes_list_and_start_no_program_of_their_own(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.api.app import create_app, get_pool
+    from src.orchestrator import conversation, trigger
+
+    monkeypatch.delenv("OSIRIS_TEST_ANY_HOST", raising=False)
+    asked = 0
+
+    async def listed(**kw: Any) -> list[dict[str, Any]]:
+        nonlocal asked
+        asked += 1
+        return [{"id": "aaaaaaaa", "sessionId": "aaaaaaaa-1", "pid": 1, "status": "busy"}]
+
+    monkeypatch.setattr(trigger, "_claude_agents_json_strict", listed)
+    monkeypatch.setattr(conversation, "find_job", lambda job: {"sessionId": "aaaaaaaa-1"})
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
+                                 base_url="http://127.0.0.1:8011", timeout=60) as c:
+        for path in ("/home", "/sessions/aaaaaaaa/harness", "/agents/status", "/global"):
+            assert (await c.get(path)).status_code == 200, path
+        assert (await c.get("/global")).json()["working"] == 1
+        assert asked == 1
+        await c.post("/console/list", json={"list": {"sort": "name"}},
+                     headers={"origin": "http://127.0.0.1:8011"})   # after a change it is asked anew
+        await c.get("/sessions/aaaaaaaa/harness")
+        assert asked == 2
     await app.state.warm.close()
 
 

@@ -1,4 +1,6 @@
 /* A project's page: what was said, in time order. No bar at the left of anything: a state is a small word. */
+/* the whole page is one child of the chat box: a guessed height for it would lose the place */
+.talk-body > .pp { content-visibility: visible; contain-intrinsic-size: none; }
 .pp { display: flex; flex-direction: column; gap: 4px; min-height: 100%; justify-content: flex-end; }
 .pp-msg { margin: 8px 0; padding: 8px 10px; border-radius: 8px; }
 .pp-msg.picked { background: var(--panel2); }
@@ -15,3 +17,13 @@
 @media (max-width: 720px) { .pp-re { margin-left: 8px; } }
 .pp-day { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; font-size: 12px; color: var(--muted); }
 .pp-day::before, .pp-day::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+
+/* who does what now: one line at the top of a project, a name opens that agent */
+.pp-top { display: flex; flex-wrap: wrap; gap: 0 14px; margin: 0; font-size: 13px; color: var(--muted); }
+.pp-top:empty { display: none; }
+.pp-one { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; max-width: 100%; }
+.pp-agent { min-height: 32px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+.pp-agent:hover { background: var(--chip); }
+.pp-agent:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.pp-doing { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (pointer: coarse) { .pp-agent { min-height: 40px; } }

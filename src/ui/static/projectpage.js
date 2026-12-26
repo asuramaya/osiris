@@ -71,6 +71,18 @@ function ppDefaultTo(items, names) {
 }
 function ppNames(items) { var s = {}; (items || []).forEach(function(m) { if (m.from !== 'You') s[m.from] = 1; (m.to || []).forEach(function(n) { if (n !== 'You' && !/^Everyone/.test(n)) s[n] = 1; }); }); return Object.keys(s).sort(); }
 
+// One line at the top: who is doing what in the project now, from the sessions the console lists. Each name opens that agent.
+function ppCrew(sessions, project) {
+  var here = String(project || '').toLowerCase().replace(/^repo:/, '');
+  return (sessions || []).filter(function(s) { return s && s.name && String(s.project || '').toLowerCase().replace(/^repo:/, '') === here && (s.state === 'working' || s.state === 'waiting' || (s.state === 'idle' && s.open)); });
+}
+function ppCrewHtml(sessions, project) {
+  var who = ppCrew(sessions, project); if (!who.length) return '';
+  return who.map(function(s) {
+    var what = s.state === 'waiting' ? 'waits' + (s.line ? ': ' + s.line : '') : s.state === 'idle' ? 'idle' : (s.line || 'at work');
+    return '<span class="pp-one"><button type="button" class="pp-agent" data-job="' + ppEsc(s.id) + '">' + ppEsc(s.name) + '</button><span class="pp-doing">' + ppEsc(what) + '</span></span>';
+  }).join('');
+}
 // ── Reading ─────────────────────────────────────────────────────────────────
 // A project seen before stands at once from what was held, then is read again quietly (held.js). The number of a project's
 // conversation never changes, so it is asked once and kept in PP.ids. What was held never says that somebody still waits.
@@ -126,6 +138,20 @@ async function ppOlder() {
 // ── Drawing ─────────────────────────────────────────────────────────────────
 // The middle is shared with the agents' conversations: what this page does later (after a wait or an answer) it does only while it still stands there.
 function ppStands() { return typeof TALK !== 'undefined' && !!TALK.project && TALK.project === PP.project && !!document.getElementById('pp'); }
+// The lines in view and how far each stands from the top; and how far they have moved since: the middle one of them,
+// since a thread with a new answer goes to the foot alone.
+function ppLines(box) { return Array.from(box.querySelectorAll('.pp > .pp-msg, .pp > .pp-line')); }
+function ppLineId(l) { return l.dataset.ppId || l.id; }
+function ppSpot(box) {
+  var b = box.getBoundingClientRect(), seen = [];
+  ppLines(box).some(function(l) { var r = l.getBoundingClientRect(); if (r.bottom > b.top + 1 && r.top < b.bottom) seen.push({ id: ppLineId(l), top: r.top - b.top }); return r.top >= b.bottom || seen.length > 11; });
+  return seen;
+}
+function ppMoved(box, spot) {
+  var at = {}, top = box.getBoundingClientRect().top; ppLines(box).forEach(function(l) { at[ppLineId(l)] = l; });
+  var by = spot.filter(function(s) { return at[s.id]; }).map(function(s) { return at[s.id].getBoundingClientRect().top - top - s.top; }).sort(function(x, y) { return x - y; });
+  return by.length ? by[(by.length - 1) >> 1] : null;
+}
 function projectPaint(force) {
   var box = document.getElementById('talk-body'); if (!box || typeof TALK === 'undefined' || !TALK.project || TALK.project === '*') return;
   if (PP.project !== TALK.project) {
@@ -135,9 +161,15 @@ function projectPaint(force) {
     ppRead(want); if (!PP.ready) box.innerHTML = '<p class="home-quiet" role="status">Opening…</p>'; ppBox(); return;
   }
   var now = typeof netNow === 'function' ? netNow() : Date.now();
-  var html = '<div class="pp" id="pp"><p class="pp-top" id="pp-top">' + (PP.older ? '' : '') + '</p>' + ppFlowHtml(PP.items, now) + '</div>';
+  var html = '<div class="pp" id="pp"><p class="pp-top" id="pp-top">' + ppCrewHtml(typeof talkSessions === 'function' ? talkSessions() : [], PP.project) + '</p>' + ppFlowHtml(PP.items, now) + '</div>';
   var sig = html + '|' + PP.pick, low = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-  if (sig !== PP.sig || force) { var was = box.scrollHeight - box.scrollTop; box.innerHTML = html; PP.sig = sig; box.scrollTop = PP.follow || low ? box.scrollHeight : PP.top != null ? PP.top : box.scrollHeight - was; PP.top = null; }
+  if (sig !== PP.sig || force) {
+    var was = box.scrollHeight - box.scrollTop, stood = box.scrollTop, spot = PP.follow || low || PP.top != null ? null : ppSpot(box);
+    box.innerHTML = html; PP.sig = sig;
+    if (spot) box.scrollTop = stood;
+    var by = spot && ppMoved(box, spot);   // what comes in below or above leaves the lines being read where they are
+    box.scrollTop = PP.follow || low ? box.scrollHeight : PP.top != null ? PP.top : by != null ? box.scrollTop + by : box.scrollHeight - was; PP.top = null;
+  }
   ppWatch(box);
   if (PP.follow) [0, 150, 600, 1500].forEach(function(ms) { setTimeout(function() { if (PP.follow && ppStands()) box.scrollTop = box.scrollHeight; }, ms); });   // while heights settle
   ppBox();
@@ -146,7 +178,9 @@ function projectPaint(force) {
 // A chat opens at the newest and stays there while lists and heights settle, until the reader scrolls up.
 function ppWatch(box) {
   if (box.dataset.ppWatch) return; box.dataset.ppWatch = '1';
-  var letGo = function() { PP.user = true; setTimeout(function() { if (ppStands()) PP.follow = box.scrollHeight - box.scrollTop - box.clientHeight < 40; }, 60); };
+  var letGo = function() { PP.user = true; setTimeout(function() { if (!ppStands()) return; PP.follow = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    // a short page is at its top before that is known, and then nothing scrolls any more: the older ones are read from here
+    if (box.scrollTop < 120 && (!PP.follow || box.scrollHeight <= box.clientHeight)) ppOlder(); }, 60); };
   ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function(k) { box.addEventListener(k, letGo, { passive: true }); });
 }
 // What is half written belongs to its project: the box is marked with the project it was drawn for, and
@@ -203,4 +237,4 @@ if (typeof heldAhead === 'function') heldAhead('.crew-name[data-crew="project"]'
   var g = await ask('/projects/' + encodeURIComponent(el.dataset.id) + '/conversation'); PP.ids[el.dataset.id] = g.id;
   await ask('/conversations/' + g.id + '?limit=40');
 });
-if (typeof module !== 'undefined' && module.exports) module.exports = { projectPaint, ppOlder, ppRead, ppLeave, ppCalm, PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppLast, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout };
+if (typeof module !== 'undefined' && module.exports) module.exports = { projectPaint, ppSpot, ppMoved, ppOlder, ppCrew, ppCrewHtml, ppRead, ppLeave, ppCalm, PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppLast, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout };

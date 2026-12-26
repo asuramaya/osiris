@@ -11,6 +11,7 @@ import httpx
 import pytest
 from src.actions.core import Actions
 from src.orchestrator import conversation_reads as cr
+from src.orchestrator import conversations as conv
 from src.orchestrator import permissions, work
 from src.orchestrator.capture import open_thread
 from src.orchestrator.conversations import keys_of
@@ -146,7 +147,7 @@ async def test_the_threads_of_a_long_conversation_are_its_newest_and_counted_who
     got = await cr.read_conversation(p, Names(), cid, limit=5)
     assert got is not None
     assert [(t["id"], t["count"]) for t in got["threads"]] == [(roots[0], 1101), (roots[2], 1)]
-    assert got["total"] == 1103 and len(got["items"]) == 5 and got["older"] == got["items"][0]["id"]
+    assert "total" not in got and len(got["items"]) == 5 and got["older"] == got["items"][0]["id"]
 
 
 async def test_a_name_is_an_address_without_counting_the_live_sessions(actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -210,3 +211,50 @@ async def test_permission_questions_are_read_together_and_never_from_before(acti
         got = await asyncio.gather(*(c.get("/permissions") for _ in range(4)))
         assert len(runs) == 1 and {r.text for r in got} == {got[0].text}
         assert (await c.get("/permissions")).json()["asking"] == [2]
+
+
+async def test_who_has_seen_it_is_read_for_the_open_questions_alone(actions: Actions) -> None:
+    """A question to a whole project has hundreds of readers, and most questions were answered long
+    ago: their readers were all read, and each of them looked up, to say who one still waits for."""
+    p = actions.pool
+    cid = await conv.standing(p, "wide", "console")
+
+    async def say(who: str, to: str | None, reply: int | None = None, ask: bool = True) -> int:
+        return int(await p.fetchval(
+            "INSERT INTO fleet_messages (from_agent, to_agent, to_project, body, grade, reply_to, "
+            "conversation_id) VALUES ($1,$2,$3,'x',$4,$5,$6) RETURNING id", who, to,
+            None if to else "wide", "ask" if ask else "fyi", reply, cid))
+
+    one, two = "agent:0000000a", "agent:0000000b"
+    everyone, answered, still = await say(one, None), await say(one, two), await say(one, two)
+    await say(two, one, reply=answered, ask=False)
+    await p.execute(
+        "INSERT INTO message_recipients (message_id, agent_id, read_at) SELECT m, a, now() "
+        "FROM unnest($1::bigint[]) m, unnest($2::text[]) a", [everyone, answered, still],
+        [two, *(f"agent:{i:08x}" for i in range(100, 140))])
+    asked: list[list[int]] = []
+
+    class Spy:
+        async def fetch(self, sql: str, *args: Any) -> Any:
+            if "message_recipients" in sql:
+                asked.append(args[0])
+            return await p.fetch(sql, *args)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(p, name)
+
+    waiting, open_for = await cr.waiting_detail(Spy(), await Names().load(p), [cid])  # type: ignore[arg-type]
+    assert asked == [[still]] and list(open_for) == [still]
+    (only,) = waiting[cid]
+    assert only["message"] == still and only["asks"] == 1 and only["seen"]
+
+
+async def test_asking_for_a_projects_number_writes_nothing_once_it_is_there(
+        actions: Actions) -> None:
+    p = actions.pool
+    for ask in (lambda: conv.standing(p, "calm", "console"), lambda: conv.notices_of(p, "calm")):
+        cid = await ask()
+        before = await p.fetchval("SELECT xmin::text FROM conversations WHERE id=$1", cid)
+        assert await ask() == cid
+        assert await p.fetchval(
+            "SELECT xmin::text FROM conversations WHERE id=$1", cid) == before

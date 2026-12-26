@@ -6280,7 +6280,18 @@ async def cmd_send(
                     for slot, more in await other_addressees(pool, res["id"]):
                         await dispatch_dm(pool, addressee=more, msg_id=res["id"], sender=actor,
                                           slot=slot, settings=dispatch_settings)
-                    if out["dispatch"].get("mode") == "trigger-dark":
+                    if out["dispatch"].get("mode") == "trigger-dark" and grade == "fyi":
+                        # an fyi never wakes anyone, switch or no switch: the sender is told
+                        # that, not that a service will wake them
+                        await pool.execute(
+                            "UPDATE fleet_messages SET dispatch_mode='queued-fyi' WHERE id=$1",
+                            res["id"])
+                        out["dispatch"] = {
+                            "mode": "queued-fyi",
+                            "detail": "an fyi does not wake them: it waits until they next "
+                                      "look at their mail. To wake an idle or stopped agent, "
+                                      "send it as an ask (--grade ask)"}
+                    elif out["dispatch"].get("mode") == "trigger-dark":
                         # this is only what THIS shell knows: the switch is set for the services
                         await pool.execute(
                             "UPDATE fleet_messages SET dispatch_mode='handed-to-service' "

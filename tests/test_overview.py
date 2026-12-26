@@ -46,9 +46,9 @@ def test_only_what_an_agent_asked_is_a_question() -> None:
       ];
       const all=o.ovQuestions(items,{kind:'global'}), here=o.ovQuestions(items,{kind:'project',id:'osiris'});
       return {all:all.map(n=>n.id), here:here.map(n=>n.id), gone:o.ovQuestions(items,{kind:'global'},{'request:5':1}).map(n=>n.id)};""")
-    # a running agent first, then what was mailed or waits, then a failure; notes and "yours by default" are no questions
-    assert got["all"] == ["s1", "5", "t1", "f1"] or got["all"] == ["s1", "t1", "5", "f1"]
-    assert got["here"] == ["s1", "5", "f1"] and "5" not in got["gone"]
+    # a running agent first, then what was mailed or waits; a failure is a line of its own (globalpage.js); notes and "yours by default" are no questions
+    assert got["all"] == ["s1", "5", "t1"] or got["all"] == ["s1", "t1", "5"]
+    assert got["here"] == ["s1", "5"] and "5" not in got["gone"]
     assert "t2" not in got["all"] and "n" not in got["all"] and "d" not in got["all"]
 
 
@@ -236,21 +236,3 @@ def test_pressing_a_message_picks_it_and_the_box_says_who_is_answered() -> None:
     assert 'placeholder="Message osiris"' in got["none"] and "Answering" not in got["none"] and "talk-input" in got["none"] and "talk-form" in got["none"]
     assert "Answering <b>Ada</b>" in got["picked"] and 'aria-label="Stop answering Ada"' in got["picked"] and 'placeholder="Answer Ada"' in got["picked"]
     assert "@name" in got["wide"]
-
-
-@needs_node
-def test_when_nothing_waits_the_flow_shows_the_newest_conversations_and_programs_notices_are_no_content() -> None:
-    got = _run(_PAGE + """
-      const at=(m)=>'2026-12-25T11:'+m+':00Z';
-      const C=(id,x)=>Object.assign({id,title:'',kind:'private',project:'osiris',people:['Ada','Bo'],count:3,events:0,last:{from:'Ada',text:'Is the tea ready?',at:at('40')}},x);
-      const items=[C(11,{last:{from:'Bo',text:'Second one.',at:at('50')}}), C(7,{title:'About tea'}),   // as the server gives them: the newest first
-        
-        C(8,{kind:'project',count:4,events:4,last:{from:'cron',text:'retention: nothing removed',at:at('41'),event:true}}),   // the project's own conversation holds only program notices
-        C(9,{kind:'notices'}), C(10,{count:2,events:2,last:{from:'Bo',text:'a stop notice',at:at('42')}})];
-      const recent=o.ovRecentHtml(items,Date.now()), none=o.ovRecentHtml([C(8,{kind:'project',count:4,events:4,last:{from:'cron',text:'x',at:at('41'),event:true}})],Date.now());
-      return {recent,none,kept:o.ovContent(items).map(c=>c.id)};""")
-    assert got["kept"] == [11, 7] and got["recent"].count("<article") == 2 and 'data-convo="7"' in got["recent"] and "Is the tea ready?" in got["recent"]
-    assert got["recent"].index("Is the tea ready?") < got["recent"].index("Second one.")      # the newest at the foot
-    assert "retention" not in got["recent"] and "stop notice" not in got["recent"] and got["none"] == ""
-    src = (_STATIC / "overview.js").read_text()
-    assert src.index("ovRecentHtml(talk.list, now)") < src.index("Nothing waits for you here.")   # the small line stands at the foot, under them

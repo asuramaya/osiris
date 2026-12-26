@@ -16,7 +16,7 @@ let SELECTED_ENTITY_TYPES = new Set(), ENTITY_SEARCH_QUERY = '', ENTITY_VIEW_MOD
 let TABLE_SORT_COL = 'date', TABLE_SORT_DIR = 'desc', EXPANDED_ROWS = new Set();
 let SYNCING = false, CONSOLE_REV = 0, SHOW_AGENTS = false, SCOPE_FILTER = '';
 let TRUE_COUNTS = null; // uncapped per-type census from /objects/counts, null until loaded
-let OBJECTS_LIMIT = 1500, OBJECTS_HAS_MORE = false, OBJECTS_LOADING_MORE = false;
+let OBJECTS_LIMIT = 1500, OBJECTS_HAS_MORE = false, OBJECTS_LOADING_MORE = false, OBJECTS_REFETCHING = false;
 
 // A short message is said in the status bar (chin.js) for a few seconds.
 function setStatus(s, ms) {
@@ -443,7 +443,8 @@ function renderEntityToolbar() {
   const filterActive = SELECTED_ENTITY_TYPES.size > 0 || !!(ENTITY_SEARCH_QUERY || '').trim();
   const trueTotal = focused ? space.pathReachable.size
     : filterActive ? SET.length : (TRUE_COUNTS ? Math.max(0, TRUE_COUNTS.total - ((TRUE_COUNTS.by_type || {}).Type || 0)) : SET.length);
-  if ($('entity-total-num')) $('entity-total-num').textContent = trueTotal.toLocaleString();
+  const totalWords = OBJECTS_REFETCHING ? '\u2026' : trueTotal.toLocaleString();
+  if ($('entity-total-num')) $('entity-total-num').textContent = totalWords;
   // Two numbers, each with its own meaning, said in words: what the list holds, and how many things the
   // map draws (the map also draws the agents, which the list leaves out unless asked).
   const onMap = space && space.idToNode ? space.idToNode.filter(n => n.type !== 'Type').length : 0;
@@ -455,7 +456,7 @@ function renderEntityToolbar() {
   // only the kinds a person can use are offered as buttons (see MAP_KINDS); the rest still count in All and in the table
   const availableTypes = Object.keys(typeCounts).filter(t => MAP_KINDS[t]).sort((a,b)=>{const ai=priorityOrder.indexOf(a),bi=priorityOrder.indexOf(b);if(ai!==-1&&bi!==-1)return ai-bi;if(ai!==-1)return-1;if(bi!==-1)return 1;return(typeCounts[b]||0)-(typeCounts[a]||0);});
   const isAllOn = SELECTED_ENTITY_TYPES.size === 0, nav = $('entity-type-pills'); if (!nav) return;
-  nav.innerHTML = '<button class="tax-tab' + (isAllOn ? ' on' : '') + '" onclick="toggleEntityType(\'All\')"><span class="tax-title">ALL</span><span class="tax-count">' + total.toLocaleString() + '</span></button>' + availableTypes.map(t => {
+  nav.innerHTML = '<button class="tax-tab' + (isAllOn ? ' on' : '') + '" onclick="toggleEntityType(\'All\')"><span class="tax-title">ALL</span><span class="tax-count">' + (OBJECTS_REFETCHING ? '\u2026' : total.toLocaleString()) + '</span></button>' + availableTypes.map(t => {
     const count = typeCounts[t] || 0, sel = (!isAllOn && SELECTED_ENTITY_TYPES.has(t)) ? ' on' : '';
     const dl = (t === 'Thread' && typeof firstdayOn === 'function' && firstdayOn()) ? 'Promises' : MAP_KINDS[t];   // the page says Promise
     return '<button class="tax-tab' + sel + '" onclick="toggleEntityType(\'' + t + '\')"><span class="tax-title">' + esc(dl) + '</span><span class="tax-count">' + count.toLocaleString() + '</span></button>';
@@ -468,9 +469,10 @@ function renderEntityToolbar() {
 // was already loaded. All three read the SAME SELECTED_ENTITY_TYPES: one selection, three
 // consumers, never a second notion of "what's currently filtered."
 let ENTITY_FILTER_DEBOUNCE = null;
+// While the chosen kind is being read the counts say so ("…"), not "0 listed": nothing is known yet, which is not nothing.
 async function refetchFilteredObjectSet() {
-  SET = [];
-  await loadObjectSet();
+  SET = []; OBJECTS_REFETCHING = true; renderEntityExplorer();
+  try { await loadObjectSet(); } finally { OBJECTS_REFETCHING = false; }
   renderEntityExplorer();
 }
 function toggleEntityType(t) {

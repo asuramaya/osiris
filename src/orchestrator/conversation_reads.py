@@ -91,13 +91,9 @@ async def waiting_detail(
         *args)
     if not msgs:
         return {}, {}
-    ids = [r["id"] for r in msgs if r["grade"] == "ask"]
     extra = await pool.fetch(
         "SELECT message_id, agent_id FROM message_addressees WHERE message_id = ANY($1::bigint[])",
-        ids)
-    seen = await pool.fetch(
-        "SELECT message_id, agent_id, read_at FROM message_recipients "
-        "WHERE message_id = ANY($1::bigint[]) AND read_at IS NOT NULL", ids)
+        [r["id"] for r in msgs if r["grade"] == "ask" and r["multi"]])
     got = await pool.fetch(
         "SELECT id, state, kind FROM conversations WHERE id = ANY($1::bigint[])", cids)
     state = {r["id"]: r["state"] for r in got}
@@ -105,25 +101,22 @@ async def waiting_detail(
     # in an old conversation of two, any word does
     loose = {r["id"] for r in got if r["kind"] == "private"}
     every = {r["from_agent"] for r in msgs} | {r["to_agent"] for r in msgs if r["to_agent"]}
-    every |= {r["agent_id"] for r in extra} | {r["agent_id"] for r in seen}
+    every |= {r["agent_id"] for r in extra}
     key = await keys_of(pool, every)
     more: dict[int, list[str]] = {}
     for r in extra:
         more.setdefault(r["message_id"], []).append(key[r["agent_id"]])
-    seen_by: dict[tuple[int, str], Any] = {}
-    for r in seen:
-        seen_by.setdefault((r["message_id"], key[r["agent_id"]]), r["read_at"])
 
-    open_asks: dict[int, dict[str, list[dict[str, Any]]]] = {}
+    # what each person still owes, by the number of the message that asked
+    open_asks: dict[int, dict[str, dict[int, dict[str, Any]]]] = {}
     by_id = {m["id"]: m for m in msgs}
     for m in msgs:
         mine = open_asks.setdefault(m["cid"], {})
         who = key[m["from_agent"]]
-        owed = mine.get(who, [])
-        if owed:
-            hit = [a for a in owed if a["id"] == m["reply_to"]]
-            mine[who] = [a for a in owed if a not in hit] if hit else (
-                [] if len(owed) == 1 and m["cid"] in loose else owed)
+        owed = mine.get(who)
+        if owed and owed.pop(m["reply_to"], None) is None \
+                and len(owed) == 1 and m["cid"] in loose:
+            owed.clear()
         # an answer to an ask (a reply to a message that asked its writer) is not itself a wait
         ref = by_id.get(m["reply_to"]) if m["reply_to"] else None
         answers = ref is not None and ref["grade"] == "ask" and (
@@ -140,14 +133,26 @@ async def waiting_detail(
                 to = []   # a message to a whole project asks no one by name
             for p in to:
                 if p != who:
-                    mine.setdefault(p, []).append({"id": m["id"], "at": m["created_at"]})
+                    mine.setdefault(p, {})[m["id"]] = {"id": m["id"], "at": m["created_at"]}
+    # who has seen it is read for what is still open alone: a question to a whole project has
+    # hundreds of readers, and most were answered long ago
+    seen = await pool.fetch(
+        "SELECT message_id, agent_id, read_at FROM message_recipients "
+        "WHERE message_id = ANY($1::bigint[]) AND read_at IS NOT NULL",
+        list({i for by in open_asks.values() for owed in by.values() for i in owed}))
+    if new := {r["agent_id"] for r in seen} - key.keys():
+        key |= await keys_of(pool, new)
+    seen_by: dict[tuple[int, str], Any] = {}
+    for r in seen:
+        seen_by.setdefault((r["message_id"], key[r["agent_id"]]), r["read_at"])
     out: dict[int, list[dict[str, Any]]] = {}
     open_for: dict[int, list[str]] = {}
     for cid, by_person in open_asks.items():
         if state.get(cid) == "finished":
             continue
-        for p, asks in by_person.items():
-            asks = [a for a in asks if not (p == OPERATOR_ADDR and (a["id"], p) in seen_by)]
+        for p, owes in by_person.items():
+            asks = [a for a in owes.values()
+                    if not (p == OPERATOR_ADDR and (a["id"], p) in seen_by)]
             if not asks:
                 continue
             first = asks[0]
@@ -512,7 +517,5 @@ async def read_conversation(
             "answered": m["id"] in answered,
         } for m in reversed(page)],
         "older": page[-1]["id"] if len(rows) > limit else None,
-        "total": int(await pool.fetchval(
-            f"{cte} SELECT count(*) FROM k WHERE cid = ($1::bigint[])[1] AND NOT event", *args)),
     }
 

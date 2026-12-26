@@ -54,7 +54,9 @@ edge of the list, or use `Left` / `Right` on it, to change its width.
   It changes on a click, here and nowhere else. Only the program the agent runs in can
   honour it, and the box says when a change is waiting.
 - **Status** says in one or two lines what the agent does now, or what it waits for. It stands at
-  the top of the right side, and beside the path when the right side is closed.
+  the foot of the right side, always the same height, so the tabs above it never move; beside the path
+  when the right side is closed. For everything or a project it says how many agents work and how many
+  ask something of you.
 
 ### A project, and everything
 
@@ -72,19 +74,20 @@ automatic.
 
 ## The right side
 
-Up to five tabs, at three levels (everything, a project, an agent). The tab stays when you change
-level.
+Five tabs, the same ones in the same order at three levels (everything, a project, an agent). The tab
+stays when you change level, and nothing on the right side moves when you do.
 
 | Tab | Holds |
 |-----|-------|
-| Files | the folder and its changes (an agent or a project; not at the everything level) |
+| Files | the folder and its changes; for a project its worktrees, for everything each project as a line that opens onto its folders |
 | Work | for you, going on, waiting, maybe done, put off |
 | Messages | open, for you, older, finished, automatic |
 | Running | helpers and commands, each with its time; a finished one has a cross, Clear finished puts them all away, and Undo brings them back |
 | History | what happened, newest first, as one timeline |
 
-A long list shows what fits; arrows turn the page. Press an entry and it takes the place
-of the list, and you answer it there. `Esc` goes back. On the right side's edge, `Left` /
+A long list is read in as you scroll: there are no pages and no "more" buttons, and the place you were at
+is kept. Work's groups stand open whole; a press on a group's name folds it. Press an entry and it takes
+the place of the list, and you answer it there. `Esc` goes back. On the right side's edge, `Left` /
 `Right` change its width.
 
 A helper opens in the middle as a conversation of its own: what it was asked, how it stands, and a

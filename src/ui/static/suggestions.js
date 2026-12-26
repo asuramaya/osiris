@@ -43,8 +43,8 @@ function sugScoped(needs, scope) {
   return (needs || []).map(function(n0) {
     var n = sugFill(n0);
     if (!n || !n.folded || kind === 'global') return n;
-    if (kind === 'project' && n.children_pending) { sugLoad(n.source); return null; }   // its notes are read, then it appears
-    if (kind !== 'project') return null;
+    // only a count is known: a project shows no row for it, and arriving on a page never reads the words
+    if (kind !== 'project' || n.children_pending) return null;
     var kids = (n.children || []).filter(function(c) { return c.project && String(c.project).toLowerCase() === String(scope.id).toLowerCase(); });
     return kids.length ? Object.assign({}, n, { children: kids, title: sugFoldedTitle(n.source, kids.length) }) : null;
   }).filter(Boolean);

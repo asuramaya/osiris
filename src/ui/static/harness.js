@@ -41,7 +41,17 @@ function harnessTasksHtml(job) {
 // What the Status says of a session (row: as the list of sessions has it): what it does now, or what it waits for and from whom.
 // Its own summary is written when it stops, so it counts only while the session rests and nothing was done since: at work, or while
 // it waits for you, the summary is of before. Without a row only the summary is known.
-function harnessSays(job, line, row) {
+// A line that is only the beginning of the words shown a moment ago (an agent's words reach the console while they are still being
+// written: "Osiri" for "Osiris mail ...") is not shown; the last whole words stay until the whole new ones are there.
+const HARN_HELD = {};
+function harnessWhole(job, said) {
+  var held = HARN_HELD[job], now = String(said.text || '');
+  if (held && now && now.length < held.length && held.toLowerCase().indexOf(now.toLowerCase()) === 0) return { text: held, at: said.at };
+  if (!held && now.length <= 2) return { text: '', at: null };
+  HARN_HELD[job] = now; return said;
+}
+function harnessSays(job, line, row) { return harnessWhole(job, harnessSaysRaw(job, line, row)); }
+function harnessSaysRaw(job, line, row) {
   var r = harnessOf(job).recap, text = (row && (row.whole || row.line)) || line || '', since = r && row && row.at ? Date.parse(r.at) >= Date.parse(row.at) : true;
   if (row && row.needs && !row.quiet && (row.state === 'waiting' || row.state === 'stopped') && text) return { text: 'Waits for you: ' + text, at: null };
   if (r && r.text && !(row && (row.quiet || row.state === 'working' || (!since && text)))) return { text: r.text, at: r.at };
@@ -113,4 +123,4 @@ if (typeof document !== 'undefined') document.addEventListener('click', function
   if (!e.target.closest || !e.target.closest('[data-hd-status]') || String(getSelection() || '')) return;
   HARN.statusOpen = !HARN.statusOpen; if (typeof talkPaintFrame === 'function') talkPaintFrame(); if (typeof detPaint === 'function') detPaint(true);
 });
-if (typeof module !== 'undefined' && module.exports) module.exports = { HARN, harnessModeHtml, harnessTasksHtml, harnessStatusHtml, harnessSays, harnessTailHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { HARN_HELD, HARN, harnessModeHtml, harnessTasksHtml, harnessStatusHtml, harnessSays, harnessTailHtml };

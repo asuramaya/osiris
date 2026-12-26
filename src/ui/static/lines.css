@@ -82,7 +82,13 @@ body:has(#overlay:not([hidden])) #entity-taxonomy-bar, body:has(#overlay:not([hi
 .crew-gcount, .crew-unread { position: relative; }
 .crew-gcount::after, .crew-unread::after { content: ""; position: absolute; inset: -6px -4px; }
 .st-all { display: flex; align-items: center; min-height: 32px; padding: 0; }
-.ov-word { min-width: 32px; padding-left: 4px; padding-right: 4px; }
+.ov-word { min-width: 32px; padding: 0 12px; border-radius: 6px; background: var(--chip); color: var(--text); }   /* a quiet button: a soft ground, the one look */
+.ov-msg p .ov-word { margin: 0; }
+.ov-word:hover, .ov-word[aria-expanded="true"] { background: var(--chip-hover); color: var(--text-strong); }
 .nav-btn { min-width: 32px; }
-.sd-tab { min-width: 32px; text-align: center; }
+.sd-tab { min-width: 32px; text-align: left; }
 .crew-ghead { padding-left: 8px; padding-right: 8px; }   /* Global stands on the same left edge as the project names under it */
+
+/* The words of the files tree stand on the same edge as the words of the other tabs (20 px in). */
+.sd-files .fx-row { gap: 0; }
+.sd-files .fx-caret { width: 12px; }

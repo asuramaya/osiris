@@ -216,7 +216,9 @@ function decodeSnapshot(buf) {
 // what a node is called on this page: an install with no seats says its agents by program and project, a promise as a promise (firstday.js)
 function nodeLabel(type, label) { return typeof firstdayLabelFor === 'function' ? firstdayLabelFor(type, label) : label; }
 async function readSnapshot(fresh) {
-  const res = await fetch("/graph/stream" + (fresh ? "?fresh=1" : ""));
+  // the first one was already asked for when the map was opened (index.html), while this file was still loading
+  const early = fresh ? null : window.osirisMapRead; window.osirisMapRead = null;
+  const res = await (early || fetch("/graph/stream" + (fresh ? "?fresh=1" : "")));
   // anything else than a snapshot (a refusal, a page of a proxy) is never read as one. 501: this
   // install cannot draw the map, and the server says why in a sentence for the reader.
   if (!res.ok || !(res.headers.get("content-type") || "").startsWith("application/octet-stream")) {
@@ -621,14 +623,22 @@ export async function initSpace(container) {
   renderer.domElement.addEventListener("webglcontextrestored", () => {
     setStatus("Graphics context restored. Rebuilding…");
     if (idToNode.length) {
-      buildScene(idToNode, edges);
-      fitToNodes(idToNode);
+      linesOnce(() => { buildScene(idToNode, edges); fitToNodes(idToNode); });
       setStatus(`${countWords(realCount(idToNode), edges.length)} (recovered)`);
     }
     resume();
   }, false);
 
   let mesh = null, pickMesh = null, edgeLines = null, ribbonLines = null;
+  // opening the Map builds the scene, then frames it, and each of those may ask for the lines
+  // anew: inside linesOnce they are built one time, at its end, from what is true by then
+  let linesHeld = false, linesAsked = false;
+  function linesOnce(work) {
+    if (linesHeld) { work(); return; }
+    linesHeld = true; linesAsked = false;
+    try { work(); } finally { linesHeld = false; }
+    if (linesAsked) buildEdgeLines(idToNode, edges);
+  }
   let meshUniforms = null, pickUniforms = null;
   let visibleAttr = null;
   let idToNode = [];
@@ -1327,15 +1337,15 @@ export async function initSpace(container) {
   // density scale, an earlier cross-group Bezier bundling) is gone: one universal rule,
   // straight lines, nodeVisible on both ends, same at every zoom.
   function buildEdgeLines(nodes, edgeList) {
+    if (linesHeld) { linesAsked = true; return; }
     if (edgeLines) { scene.remove(edgeLines); edgeLines.geometry.dispose(); edgeLines.material.dispose(); edgeLines = null; }
-    const byId = new Map(nodes.map((nd) => [nd.id, nd]));
+    const byId = nodes === idToNode ? idById : new Map(nodes.map((nd) => [nd.id, nd]));
     // THE DRAWING TIP: project-fill types never draw as individual lines at all (the fill is
     // the claim); a high-degree target's own incoming edges of its own type fold into that
     // node's badge count instead of a spoke; a cross-project edge of any other type is
     // represented once, either as a ribbon (its own key not yet in ribbonsResolvedKeys) or
     // individually (its own ribbon has resolved), never both, per "nothing drawn twice."
-    const visible = edgeList.filter((e) => {
-      if (PROJECT_FILL_TYPES.has(e.type)) return false;
+    const drawn = (e, na, nb) => {
       const lm = highDegreeTargets[e.type];
       // THE LENS PANEL: hiding the badge falls through to an ordinary line, never
       // to the project/community ribbon logic below (a high-degree type's edges were never
@@ -1344,9 +1354,8 @@ export async function initSpace(container) {
       if (lm && e.target === lm.id) {
         if (!highDegreeBadgesHiddenByLens) return false;
         return !hiddenEdgeClasses.has(e.edgeClass) && !hiddenEdgeTypes.has(e.type) &&
-          nodeVisible(byId.get(e.source)) && nodeVisible(byId.get(e.target));
+          nodeVisible(na) && nodeVisible(nb);
       }
-      const na = byId.get(e.source), nb = byId.get(e.target);
       if (na && nb && na.project !== nb.project &&
         projectFillByName.has(na.project) && projectFillByName.has(nb.project)) {
         const a = na.project <= nb.project ? na.project : nb.project;
@@ -1364,16 +1373,22 @@ export async function initSpace(container) {
         if (!communityRibbonsResolvedKeys.has(`${ca}|${cb}|${e.type}`)) return false;
       }
       return !hiddenEdgeClasses.has(e.edgeClass) && !hiddenEdgeTypes.has(e.type) &&
-        nodeVisible(byId.get(e.source)) && nodeVisible(byId.get(e.target));
-    });
+        nodeVisible(na) && nodeVisible(nb);
+    };
+    // there are hundreds of thousands: the two ends of each are looked up once
+    const visible = [], ends = [];
+    for (const e of edgeList) {
+      if (PROJECT_FILL_TYPES.has(e.type)) continue;
+      const na = byId.get(e.source), nb = byId.get(e.target);
+      if (na && nb && drawn(e, na, nb)) { visible.push(e); ends.push(na, nb); }
+    }
     const positions = new Float32Array(visible.length * 6);
     const otherPositions = new Float32Array(visible.length * 6);
     const edgeColors = new Float32Array(visible.length * 6);
     const ec = new THREE.Color();
     let vi = 0;
-    for (const e of visible) {
-      const na = byId.get(e.source), nb = byId.get(e.target);
-      if (!na || !nb) continue;
+    for (let i = 0; i < visible.length; i++) {
+      const e = visible[i], na = ends[2 * i], nb = ends[2 * i + 1];
       // colour-coded by relationship type: no link-type palette exists server-side, so a
       // stable hash-to-hue keeps a given edge type the same colour across reloads without
       // inventing new server state.
@@ -1490,6 +1505,15 @@ export async function initSpace(container) {
     legendBtn.addEventListener("click", () => { legendPanel.hidden = !legendPanel.hidden; });
   }
 
+  // a node's colour by its type: the colour's words are read once for a type, not for every node
+  function typeColorReader() {
+    const read = new Map();
+    return (type) => {
+      let c = read.get(type);
+      if (!c) read.set(type, c = new THREE.Color(typeColors.get(type) || "#6e7681"));
+      return c;
+    };
+  }
   function buildScene(nodes, edges) {
     disposeCurrent();
     idToNode = nodes;
@@ -1525,6 +1549,7 @@ export async function initSpace(container) {
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
     const idColor = new THREE.Color();
+    const colorOf = typeColorReader();
     for (let i = 0; i < n; i++) {
       const nd = nodes[i];
       nd.radiusPx = nodeScreenPx(nd);
@@ -1540,7 +1565,7 @@ export async function initSpace(container) {
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
       pickMesh.setMatrixAt(i, dummy.matrix);
-      color.set(typeColors.get(nd.type) || "#6e7681");
+      color.copy(colorOf(nd.type));
       mesh.instanceColor.setXYZ(i, color.r, color.g, color.b);
       const id = i + 1;
       idColor.setRGB((id & 0xff) / 255, ((id >> 8) & 0xff) / 255, ((id >> 16) & 0xff) / 255);
@@ -1633,7 +1658,7 @@ export async function initSpace(container) {
   function applyDim() {
     if (!mesh) return;
     updatePeriodBar();
-    const color = new THREE.Color();
+    const color = new THREE.Color(), colorOf = typeColorReader();
     const focused = !!pathFocusId;
     const selectionOn = !!selectedId && idById.has(selectedId);
     for (let i = 0; i < idToNode.length; i++) {
@@ -1645,7 +1670,7 @@ export async function initSpace(container) {
       visibleAttr.setX(i, (typeHidden || projectHidden || focusHidden) ? 0 : 1);
       if (!focused && periodSince != null && nd.radiusPx < PERIOD_MIN_PX &&
           visibleAttr.getX(i) && !outsidePeriod(nd)) visibleAttr.setX(i, PERIOD_MIN_PX / nd.radiusPx);
-      color.set(typeColors.get(nd.type) || "#6e7681");
+      color.copy(colorOf(nd.type));
       if (focused && nd.id === pathFocusId) color.set("#58a6ff");
       else if (nd.id === selectedId) color.set("#58a6ff");
       else if (outsidePeriod(nd)) color.multiplyScalar(PERIOD_DIM);
@@ -1788,14 +1813,11 @@ export async function initSpace(container) {
     // much-too-zoomed-out view (measured live: osiris at 67 wpp). Trim the outermost 1% on
     // each axis before framing; still the real bbox, just not held hostage by a few stray
     // points.
-    const xs = [], ys = [];
-    for (const nd of list) {
-      if (nd.x == null || nd.y == null) continue;
-      xs.push(nd.x); ys.push(nd.y);
-    }
-    if (!xs.length) return;
-    xs.sort((a, b) => a - b);
-    ys.sort((a, b) => a - b);
+    const placed = list.filter((nd) => nd.x != null && nd.y != null);
+    if (!placed.length) return;
+    // numbers in an array of numbers: sorted without calling back for every pair
+    const xs = Float64Array.from(placed, (nd) => nd.x).sort();
+    const ys = Float64Array.from(placed, (nd) => nd.y).sort();
     const lo = Math.floor(xs.length * 0.01);
     const hi = Math.max(lo, Math.ceil(xs.length * 0.99) - 1);
     const minX = xs[lo], maxX = xs[hi], minY = ys[lo], maxY = ys[hi];
@@ -1812,9 +1834,7 @@ export async function initSpace(container) {
     maxViewSize = Math.max(span * 2, 200);
     updateFrustum();
     rescaleForZoom();
-    syncRibbonResolve();
-    syncStorylineAxis();
-    syncCommunityVisibility();
+    linesOnce(() => { syncRibbonResolve(); syncStorylineAxis(); syncCommunityVisibility(); });
     markDirty();
   }
 
@@ -1829,8 +1849,7 @@ export async function initSpace(container) {
   applyLensStateFromHash(); // before the first buildScene/fitToNodes so the initial render already reflects a shared link
   buildProjectFillModel(projectAggregates, edges);
   buildCommunityModel(communityAggregates);
-  buildScene(nodes, edges);
-  fitToNodes(nodes);
+  linesOnce(() => { buildScene(nodes, edges); fitToNodes(nodes); });
   setStatus(countWords(realCount(nodes), edges.length));
   updateEmptyOverlay(nodes.length);
   levelBadge.hidden = true;

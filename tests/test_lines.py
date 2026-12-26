@@ -72,3 +72,19 @@ def test_no_coloured_bar_stands_at_the_left_of_anything() -> None:
     assert not bars, bars
     for name in ("conversation.js", "steps.js", "crew.js", "osiris.js", "suggestions.js", "side.js", "convos.js"):
         assert not re.search(r"border-left:\s*[2-9]px", (_STATIC / name).read_text()), name
+
+
+def test_the_map_says_it_is_reading_while_a_chosen_kind_loads_and_not_zero_listed() -> None:
+    js = (_STATIC / "console.js").read_text()
+    body = js.split("async function refetchFilteredObjectSet()", 1)[1].split("\n}\n", 1)[0]
+    assert "OBJECTS_REFETCHING = true" in body and "finally { OBJECTS_REFETCHING = false; }" in body
+    assert js.count("OBJECTS_REFETCHING ?") == 2      # the total beside "listed" and the number on the ALL pill
+
+
+def test_no_text_in_the_stylesheets_is_smaller_than_11_px_and_the_files_tree_shares_the_left_edge() -> None:
+    for sheet in sorted(_STATIC.glob("*.css")):
+        css = re.sub(r"/\*.*?\*/", "", sheet.read_text(), flags=re.S)
+        small = [s for s in re.findall(r"font(?:-size)?:\s*(?:[a-z-]+\s+)*([0-9.]+)px", css) if float(s) < 11]
+        assert not small, (sheet.name, small)
+    rooms = (_STATIC / "lines.css").read_text()
+    assert ".sd-files .fx-caret { width: 12px; }" in rooms      # 8 px of the row and 12 of the arrow: the words stand 20 px in, as in the other tabs

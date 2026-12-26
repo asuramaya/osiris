@@ -31,6 +31,15 @@ def things(n: int) -> str:
     return "wrote nothing of its own" if n == 0 else f"wrote {n} thing{'s' if n != 1 else ''}"
 
 
+async def _seats(pool: asyncpg.Pool, ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """{agent record: the name of the seat it holds, or held last}."""
+    return {r["agent"]: r["handle"] for r in await pool.fetch(
+        "SELECT DISTINCT ON (l.from_id) l.from_id AS agent, h.value #>> '{}' AS handle "
+        "FROM links l JOIN current_assertions h ON h.object_id=l.to_id AND h.name='handle' "
+        "WHERE l.type='holds' AND l.from_id = ANY($1::uuid[]) "
+        "ORDER BY l.from_id, (l.valid_until IS NULL) DESC, l.first_seen DESC", ids)}
+
+
 async def agents(pool: asyncpg.Pool, canonicals: list[str]) -> dict[str, dict[str, Any]]:
     """Facts for agent records, by canonical: who, project, model, began, last, wrote."""
     if not canonicals:
@@ -46,11 +55,7 @@ async def agents(pool: asyncpg.Pool, canonicals: list[str]) -> dict[str, dict[st
             "('handle','name','project','source_model','cwd') "
             "ORDER BY a.object_id, a.name, a.confidence DESC, a.observed_at DESC, a.id DESC", ids):
         props.setdefault(r["object_id"], {})[r["name"]] = r["v"]
-    seats = {r["agent"]: r["handle"] for r in await pool.fetch(
-        "SELECT DISTINCT ON (l.from_id) l.from_id AS agent, h.value #>> '{}' AS handle "
-        "FROM links l JOIN current_assertions h ON h.object_id=l.to_id AND h.name='handle' "
-        "WHERE l.type='holds' AND l.from_id = ANY($1::uuid[]) "
-        "ORDER BY l.from_id, (l.valid_until IS NULL) DESC, l.first_seen DESC", ids)}
+    seats = await _seats(pool, ids)
     works = {r["agent"]: r["project"] for r in await pool.fetch(
         "SELECT DISTINCT ON (l.from_id) l.from_id AS agent, t.canonical AS project FROM links l "
         "JOIN objects t ON t.id=l.to_id WHERE l.type='works_in' AND l.from_id = ANY($1::uuid[]) "
@@ -138,23 +143,32 @@ def group_of(reasons: dict[str, Any], score: float) -> str | None:
     return None
 
 
-async def souls_named(pool: asyncpg.Pool, signals: list[str], skip: set[str]) -> list[str]:
-    """The names of the agents a 'check by hand' signal lists, in words (never an id)."""
-    roots = [m for s in signals for m in SOUL.findall(str(s))]
-    out: list[str] = []
-    for root in dict.fromkeys(roots):
-        if any(root == k or k.startswith(root + "-") for k in skip):
-            continue
-        row = await pool.fetchrow(
-            "SELECT o.id, o.canonical FROM objects o WHERE o.type='Agent' AND "
-            "(o.canonical=$1 OR o.canonical LIKE $1 || '-%') ORDER BY o.created_at DESC LIMIT 1",
-            root)
-        who = None
-        if row:
-            f = (await agents(pool, [row["canonical"]])).get(row["canonical"]) or {}
-            who = f.get("who")
-        out.append(who or "an agent with no name")
-    return list(dict.fromkeys(out))
+def souls_in(signals: list[str], skip: set[str]) -> list[str]:
+    """The agents a 'check by hand' signal lists, once each, without the pair's own two."""
+    roots = dict.fromkeys(m for s in signals for m in SOUL.findall(str(s)))
+    return [r for r in roots if not any(r == k or k.startswith(r + "-") for k in skip)]
+
+
+async def names_of(pool: asyncpg.Pool, roots: list[str]) -> dict[str, str]:
+    """{root: name} for every agent listed on the page, all in one read: the name its newest
+    generation goes by (its seat's first, then its own). One without a name is left out."""
+    if not roots:
+        return {}
+    # '.' is the letter after '-', so the two bounds hold exactly what begins with "root-"
+    newest = {r["root"]: r["id"] for r in await pool.fetch(
+        "SELECT w.root, n.id FROM unnest($1::text[]) AS w(root) CROSS JOIN LATERAL ("
+        " SELECT id FROM (SELECT id, created_at FROM objects "
+        "  WHERE type='Agent' AND canonical = w.root "
+        "  UNION ALL SELECT id, created_at FROM objects WHERE type='Agent' "
+        "  AND canonical ~>=~ (w.root || '-') AND canonical ~<~ (w.root || '.')) g "
+        " ORDER BY created_at DESC LIMIT 1) n", list(dict.fromkeys(roots)))}
+    ids = list(set(newest.values()))
+    own = {r["object_id"]: r["who"] for r in await pool.fetch(
+        "SELECT DISTINCT ON (a.object_id) a.object_id, a.value #>> '{}' AS who "
+        "FROM current_assertions a WHERE a.object_id = ANY($1::uuid[]) AND a.name='handle' "
+        "ORDER BY a.object_id, a.confidence DESC, a.observed_at DESC, a.id DESC", ids)}
+    seats = await _seats(pool, ids)
+    return {root: who for root, oid in newest.items() if (who := seats.get(oid) or own.get(oid))}
 
 
 def check_sentence(project: str | None, cwd: str | None, names: list[str]) -> str:

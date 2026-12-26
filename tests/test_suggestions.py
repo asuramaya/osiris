@@ -271,6 +271,57 @@ async def test_the_pairs_come_in_groups_by_their_reason_and_check_by_hand_says_w
     assert out[0]["check"] == "" and out[2]["check"] == ""
 
 
+async def test_the_names_of_all_agents_to_check_are_one_read_however_many_pairs_there_are(
+        actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each agent a pair listed was once read by itself, with a count of all it ever wrote."""
+    from src.orchestrator import duplicate_words as dw
+
+    for i, handle in enumerate(("Chowder", "Atlas", None)):
+        await _agent(actions, f"agent:7806f81{i}", handle="An older name")
+        await _agent(actions, f"agent:7806f81{i}-ii", handle=handle)
+    # the root and one of its generations lead to the same agent: both are called by its name
+    assert await dw.names_of(actions.pool, ["agent:7806f810", "agent:7806f810-ii"]) == {
+        "agent:7806f810": "Chowder", "agent:7806f810-ii": "Chowder"}
+    roster = "[agent:7806f810 (governs), agent:7806f811 (governs), agent:7806f812 (governs)]"
+    for i in range(4):
+        a = await _agent(actions, f"agent:3333000{i}")
+        b = await _agent(actions, f"agent:4444000{i}")
+        await _pair(actions, a, b, {
+            "kind": "agent-fold", "class": "charter-match", "dupe": f"agent:3333000{i}",
+            "into": f"agent:4444000{i}", "signals": [f"the charter names {roster}"]}, 0.6)
+    asked = {"names": 0, "facts": 0}
+    names, facts = dw.names_of, dw.agents
+
+    async def count_names(*a: Any) -> dict[str, str]:
+        asked["names"] += 1
+        return await names(*a)
+
+    async def count_facts(*a: Any) -> dict[str, dict[str, Any]]:
+        asked["facts"] += 1
+        return await facts(*a)
+
+    monkeypatch.setattr(dw, "names_of", count_names)
+    monkeypatch.setattr(dw, "agents", count_facts)
+    out = await suggestions.read_duplicates(actions.pool)
+    assert asked == {"names": 1, "facts": 1}
+    assert len(out) == 4 and all(
+        "work: Chowder, Atlas, an agent with no name." in d["check"] for d in out)
+
+
+async def test_opening_one_row_never_reads_the_other(
+        actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
+    await _seed(actions)
+
+    async def other(_pool: Any) -> list[dict[str, Any]]:
+        raise AssertionError("the other row was read")
+
+    with monkeypatch.context() as m:
+        m.setattr(suggestions, "read_duplicates", other)
+        assert len((await needs.read_folded(actions.pool, "notes"))["row"]["children"]) == 2
+    monkeypatch.setattr(suggestions, "read_notes", other)
+    assert len((await needs.read_folded(actions.pool, "duplicates"))["row"]["children"]) == 2
+
+
 def test_an_internal_name_is_never_taken_for_a_plain_one() -> None:
     from src.orchestrator import duplicate_words as dw
 
@@ -332,10 +383,14 @@ def test_the_page_reads_a_rows_words_when_it_opens_and_keeps_them_a_minute() -> 
         return
     static = Path(__file__).resolve().parents[1] / "src" / "ui" / "static"
     script = """
-global.homeText=(s)=>String(s); const s=require('./suggestions.js');
+global.homeText=(s)=>String(s); const asked=[];
+global.netJson=(p)=>{ asked.push(p); return Promise.resolve({}); };
+const s=require('./suggestions.js');
 const row={source:'notes',folded:true,title:'2 notes to file',children:[],
   children_pending:true,count:2};
 const before=s.sugFill(row);
+const arrive=s.sugScoped([row],{kind:'project',id:'osiris'}).length, early=asked.length;
+s.sugLowerHtml({raw:row}); const opened=asked.slice(); delete s.SUGKIDS.notes;
 s.SUGKIDS.notes={at:Date.now(), row:{title:'2 notes to file',
   children:[{id:'a',project:'osiris'},{id:'b',project:null}]}};
 const after=s.sugFill(row);
@@ -345,11 +400,12 @@ s.SUGKIDS.notes.at=Date.now()-61000; const stale=s.sugFill(row);
 process.stdout.write(JSON.stringify({before:before.children_pending,
   after:after.children.length, afterPending:after.children_pending,
   project:project.map(n=>n.children.length), agent:agent.length,
-  stale:stale.children_pending}));
+  stale:stale.children_pending, arrive:arrive, early:early, opened:opened}));
 """
     done = subprocess.run([node, "-e", script], cwd=static, capture_output=True, text=True,
                           timeout=30)
     assert done.returncode == 0, done.stderr[-400:]
     out = json.loads(done.stdout)
     assert out == {"before": True, "after": 2, "afterPending": False, "project": [1], "agent": 0,
-                   "stale": True}
+                   "stale": True, "arrive": 0, "early": 0,
+                   "opened": ["/needs/children?kind=notes"]}

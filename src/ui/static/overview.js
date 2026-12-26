@@ -20,7 +20,7 @@
  *   overviewPaint()   draws or patches the page into #talk-body and #talk-box; called from talkPaint and talkPaintFrame
  *   overviewOpen()    a page was opened: read the questions
  */
-const OV = { flash: null, seen: {}, needs: null, at: 0, reading: false, cur: null, drafts: {}, said: {}, busy: false, text: {}, gone: {}, later: null, sig: {}, shell: '', timer: 0, loadErr: '', talk: {}, line: null, wrote: false };
+const OV = { flash: null, seen: {}, needs: null, at: 0, reading: false, cur: null, drafts: {}, said: {}, busy: false, text: {}, gone: {}, later: null, sig: {}, shell: '', timer: 0, loadErr: '', line: null, wrote: false };
 
 function ovEsc(s) { return typeof homeText === 'function' ? homeText(s) : String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
 function ovCut(text, n) { var t = String(text || '').replace(/\s+/g, ' ').trim(); return t.length <= n ? t : t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…'; }
@@ -37,7 +37,7 @@ function ovKey(n) { return n.source + ':' + n.id; }
 // ── What counts as a question ───────────────────────────────────────────────
 function ovIsQuestion(n) {
   if (!n || n.default_owner || n.folded || n.automatic) return false;
-  return n.source !== 'notes' && n.source !== 'duplicates';
+  return n.source !== 'notes' && n.source !== 'duplicates' && n.source !== 'failure';   // a failure is a line of its own (globalpage.js)
 }
 function ovRank(n) { return n.source === 'session' ? 0 : n.source === 'failure' || n.source === 'seat' ? 2 : 1; }
 // the questions for the page's own scope, the ones that block an agent first, the newest first among equals
@@ -55,7 +55,7 @@ function ovStateOf(s) { return ovWaits(s) ? 'waiting' : s.state === 'finished' ?
 // ── Reading ─────────────────────────────────────────────────────────────────
 // The list was read, here or by the Work tab at the right (details.js): the card and the tiles count from it.
 function ovTook(items) {
-  OV.needs = items; OV.at = Date.now(); OV.loadErr = '';
+  OV.needs = items; OV.at = Date.now(); OV.loadErr = ''; OV.fresh = true;
   Object.keys(OV.gone).forEach(function(k) { if (!items.some(function(n) { return ovKey(n) === k; }) || Date.now() - OV.gone[k] > 120000) delete OV.gone[k]; });
 }
 async function ovLoad(force) {
@@ -63,11 +63,10 @@ async function ovLoad(force) {
   OV.reading = true;
   try { var got = typeof needsRead === 'function' ? await needsRead() : await netJson('/needs'); if (typeof needsRead !== 'function') ovTook(got.items || []); }
   catch (e) { OV.loadErr = 'The questions could not be read just now.'; }
-  try { await ovTalkLoad(); } catch (e) { /* the messages stay as they were */ }
   OV.reading = false; overviewPaint();
 }
 function overviewOpen() {
-  OV.cur = null; OV.later = null; OV.shell = ''; OV.sig = {}; OV.line = null;
+  OV.looked = typeof glLooked === 'function' ? glLooked() : 0; OV.marked = false; OV.fresh = false; OV.cur = null; OV.later = null; OV.shell = ''; OV.sig = {}; OV.line = null;
   clearInterval(OV.timer); OV.timer = setInterval(function() { if (typeof TALK !== 'undefined' && TALK.project && !CREW.who && !document.hidden) ovLoad(); }, 15000);
   ovLoad(true);
 }
@@ -124,6 +123,7 @@ function ovMsgHtml(n, scope, sessions, now) {
   var key = ovKey(n), words = ovWords(n, OV.text[key]), who = ovWho(n, sessions), picked = OV.cur === key, can = (n.acts || []), said = OV.said[key];
   var where = scope.kind === 'global' && n.project && n.project !== 'No project' ? n.project + ' · ' : '';
   var acts = n.away ? '<button type="button" class="ov-word" data-ov="leave">Leave it</button>' :
+    (ovCan(n) ? '<button type="button" class="ov-word" data-ov="answer" data-key="' + ovEsc(key) + '" aria-pressed="' + picked + '">Answer</button><button type="button" class="ov-word" data-ov="decide" data-key="' + ovEsc(key) + '">You decide</button>' : '') +
     '<button type="button" class="ov-word" data-ov="later" data-key="' + ovEsc(key) + '" aria-expanded="' + (OV.later === key) + '">Later</button>' +
     (can.indexOf('close') >= 0 ? '<button type="button" class="ov-word" data-ov="done" data-key="' + ovEsc(key) + '">It is done</button>' : '') +
     (n.session ? '<button type="button" class="ov-word" data-ov="conversation" data-id="' + ovEsc(n.session) + '">Open conversation</button>' : '');
@@ -135,23 +135,6 @@ function ovMsgHtml(n, scope, sessions, now) {
     (words.title ? '<p class="ov-t">' + ovEsc(words.title) + '</p>' : '') + (words.body ? '<p>' + ovEsc(words.body) + (words.more ? ' <button type="button" class="ov-word" data-ov="read">Read all</button>' : '') + '</p>' : '') +
     (line ? '<p class="ov-said ' + (n.away || (said && !said.ok) ? 'bad' : '') + '" role="status">' + ovEsc(line) + '</p>' : '') +
     '<div class="ov-acts">' + acts + '</div>' + later + '</article>';
-}
-// What programs wrote is not content: a list of notices, or a conversation of nothing else, never stands among the messages.
-function ovContent(items) { return (items || []).filter(function(c) { return c.kind !== 'notices' && c.last && c.last.text && !c.last.event && !(c.count && c.events === c.count); }); }
-// Nothing waiting: the newest conversations (of the project, or all), one message from each, the newest at the foot, pressed to open.
-function ovRecentHtml(items, now) {
-  return ovContent(items).slice(0, 8).reverse().map(function(c) {
-    var title = typeof convoTitle === 'function' ? convoTitle(c) : c.title || '';
-    return '<article class="talk-turn agent ov-msg" data-convo="' + ovEsc(String(c.id)) + '" tabindex="0" aria-label="' + ovEsc(title) + ': press to open"><header>' + ovEsc(c.last.from || '') + ' <span class="talk-when">' + ovEsc((title ? title + ' · ' : '') + ovAgo(c.last.at, now)) + '</span></header><p>' + ovEsc(ovCut(ovPlain(c.last.text), 300)) + '</p></article>';
-  }).join('');
-}
-async function ovTalkLoad() {
-  var scope = ovScope(), key = scope.kind + ':' + (scope.id || ''), got = OV.talk[key];
-  if (got && Date.now() - got.at < 8000) return;
-  OV.talk[key] = Object.assign({}, got || {}, { at: Date.now() });
-  if (scope.kind === 'global') { var l = await netJson('/conversations?level=all&limit=30'); OV.talk[key].list = l.items || []; return; }
-  var list = await netJson('/conversations?level=project&project=' + encodeURIComponent(scope.id) + '&limit=30');
-  OV.talk[key].list = (list.items || []).filter(function(c) { return !c.project || c.project === scope.id; });
 }
 
 // ── The box ─────────────────────────────────────────────────────────────────
@@ -189,16 +172,21 @@ function overviewPaint() {
   if (OV.shell !== shell || !document.getElementById('ov')) {
     OV.shell = shell; OV.sig = {}; OV.cur = null; OV.later = null; OV.line = null; box.innerHTML = '<div class="ov ov-' + scope.kind + '" id="ov"><div id="ov-flow"></div><p class="ov-flash" id="ov-flash" role="status"></p></div>'; box.scrollTop = box.scrollHeight;
   }
-  var qs = ovQuestions(OV.needs, scope, OV.gone);
+  // Coming back to Global, what was read before stands at once for what finished; what waits for you is never shown from before: it may be answered since.
+  var held = scope.kind === 'global' && OV.needs !== null && !OV.fresh, qs = held ? [] : ovQuestions(OV.needs, scope, OV.gone);
   qs.forEach(function(n) { OV.seen[ovKey(n)] = n; });
   // a question that went away while its answer was being written (answered or put off somewhere else) stays on show with the words
   if (OV.cur && !qs.some(function(n) { return ovKey(n) === OV.cur; }) && (OV.drafts[OV.cur] || '').trim() && OV.seen[OV.cur] && !OV.left) qs = [Object.assign({}, OV.seen[OV.cur], { away: true })].concat(qs);
   else if (OV.cur && !qs.some(function(n) { return ovKey(n) === OV.cur; })) { OV.cur = null; OV.later = null; }
   OV.left = false;
-  var low = box.scrollHeight - box.scrollTop - box.clientHeight < 80, html, talk = OV.talk[shell] || {};
+  var low = box.scrollHeight - box.scrollTop - box.clientHeight < 80, html;
   if (qs.length) html = ovAsc(qs).map(function(n) { return ovMsgHtml(n, scope, sessions, now); }).join('');
   else if (OV.needs === null) html = '<p class="home-quiet" role="status">' + ovEsc(OV.loadErr || 'Reading the questions…') + '</p>';
-  else html = ovRecentHtml(talk.list, now) + '<p class="home-quiet ov-none" role="status">' + (scope.kind === 'project' ? 'Nothing waits for you here.' : 'Nothing waits for you.') + '</p>';
+  else html = '';
+  if (scope.kind === 'global' && OV.needs !== null && typeof glHtml === 'function') {
+    html += (qs.length ? '' : held ? '<p class="home-quiet" role="status">Looking for what waits for you…</p>' : '<p class="home-quiet ov-none" role="status">Nothing waits for you.</p>') + glHtml(held ? [] : OV.needs, sessions, OV.looked, now);
+    if (!OV.marked) { OV.marked = true; glLook(Date.now()); }
+  }
   var picked = qs.find(function(n) { return ovKey(n) === OV.cur; }) || null;
   var focus = document.activeElement && document.activeElement.closest && document.activeElement.closest('#ov-flow') ? document.activeElement.dataset.key : null;
   if (OV.sig['ov-flow'] !== html) { ovSet('ov-flow', html); if (low || !OV.drawn) box.scrollTop = box.scrollHeight; OV.drawn = true; if (focus) { var again = box.querySelector('[data-key="' + CSS.escape(focus) + '"][data-ov="pick"]'); if (again) again.focus({ preventScroll: true }); } }
@@ -266,6 +254,13 @@ async function ovAnswer() {
   OV.said[key] = { ok: false, text: ovWhy(out, 'It was refused.') };   // the words stay in the field
   overviewPaint();
 }
+// "You decide": the answer is those words, sent as an answer in one press.
+async function ovDecide(key) {
+  if (OV.busy) return;
+  OV.cur = key; OV.later = null; OV.line = null; OV.drafts[key] = 'You decide.'; overviewPaint();
+  var ta = document.getElementById('ov-answer'); if (ta) ta.value = 'You decide.';
+  await ovAnswer();
+}
 async function ovLater(when, key) {
   var c = ovCurrent(), n = key ? c.qs.find(function(x) { return ovKey(x) === key; }) : c.n; if (!n || OV.busy) return;
   var tz = 'UTC'; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (x) { /* keep UTC */ }
@@ -314,7 +309,7 @@ async function ovWrite() {
   OV.busy = true; OV.line = null; ovLinePaint();
   var out = await homePost('/conversations', { title: '', people: who.to, text: text, project: project, everyone: true });
   OV.busy = false;
-  if (out.ok) { delete OV.drafts[key]; if (ta) { ta.value = ''; var b = document.querySelector('#talk-box .talk-send'); if (b) b.hidden = true; } OV.talk = {}; OV.sig['ov-flow'] = null; ovFlash('Sent.'); try { await ovTalkLoad(); } catch (e) { /* the next reading shows it */ } overviewPaint(); return; }
+  if (out.ok) { delete OV.drafts[key]; if (ta) { ta.value = ''; var b = document.querySelector('#talk-box .talk-send'); if (b) b.hidden = true; } OV.sig['ov-flow'] = null; ovFlash('Sent.'); overviewPaint(); return; }
   say(false, 'Not sent. ' + (out.detail || 'The console did not say why.'));   // the words stay in the box
 }
 function ovSendNow() { var c = ovCurrent(); if (c.n || (OV.cur && OV.seen[OV.cur])) ovAnswer(); else ovWrite(); }
@@ -324,6 +319,8 @@ function ovClick(e) {
   if (what === 'pick') { if (onButton || (getSelection && String(getSelection()))) return; ovPick(t.dataset.key); return; }
   if (what === 'unpick') { OV.cur = null; OV.later = null; OV.line = null; overviewPaint(); }
   else if (what === 'later') { OV.later = OV.later === t.dataset.key ? null : t.dataset.key; overviewPaint(); }
+  else if (what === 'answer') ovPick(t.dataset.key);
+  else if (what === 'decide') ovDecide(t.dataset.key);
   else if (what === 'when') ovLater(t.dataset.when, t.dataset.key);
   else if (what === 'done') ovDone(t.dataset.key);
   else if (what === 'undo') ovUndo();
@@ -350,4 +347,4 @@ if (typeof document !== 'undefined') {
     e.preventDefault(); ovSendNow();
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { OV, ovPlain, ovWords2, ovWhy, ovUndo, ovDone, ovAnswer, ovLater, ovIsQuestion, ovQuestions, ovWords, ovWho, ovCan, ovMsgHtml, ovRecentHtml, ovContent, ovAsc, ovPick, ovWrite, ovBoxPaint, ovCurrent };
+if (typeof module !== 'undefined' && module.exports) module.exports = { OV, overviewPaint, ovPlain, ovWords2, ovWhy, ovUndo, ovDone, ovAnswer, ovLater, ovIsQuestion, ovQuestions, ovWords, ovWho, ovCan, ovMsgHtml, ovAsc, ovPick, ovDecide, ovWrite, ovBoxPaint, ovCurrent };

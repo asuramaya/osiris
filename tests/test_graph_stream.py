@@ -1083,8 +1083,8 @@ async def test_an_old_snapshot_is_served_at_once_while_one_rebuild_runs() -> Non
 
     assert data == b"v1" and age == 120.0 and again == b"v1"
     gate.set()
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
+    assert cache._inflight is not None
+    await cache._inflight       # built and compressed
     fresh, fresh_age = await cache.get(object())
     assert fresh == b"v2" and fresh_age == 0.0
     assert cache.builds == 2  # the two stale requests shared ONE rebuild
@@ -1580,7 +1580,7 @@ async def test_the_snapshot_is_compressed_once_per_snapshot_and_reads_the_same(
         packs.append(1)
         return real(data, level)
 
-    monkeypatch.setattr("src.api.app.gzip.compress", counted)
+    monkeypatch.setattr("src.orchestrator.graph_stream.gzip.compress", counted)
     plain = await client.get("/graph/stream", headers={"accept-encoding": "identity"})
     one = await client.get("/graph/stream", headers={"accept-encoding": "gzip"})
     two = await client.get("/graph/stream", headers={"accept-encoding": "gzip"})
@@ -1622,3 +1622,32 @@ async def test_a_missing_package_stops_the_refresher_building_and_is_said_once(
     said = [r for r in caplog.records if "not drawn" in r.getMessage()]
     assert len(said) == 1 and said[0].levelno == logging.INFO and said[0].exc_info is None
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+async def test_a_snapshot_is_compressed_when_it_is_built_and_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first to open the map after every new snapshot waited most of a second for it."""
+    import gzip
+
+    from src.orchestrator import graph_stream as gs
+
+    packs: list[bytes] = []
+    real = gzip.compress
+
+    def compress(data: bytes, level: int = 9) -> bytes:
+        packs.append(data)
+        return real(data, level)
+
+    monkeypatch.setattr(gs.gzip, "compress", compress)
+    made = iter((b"one" * 500, b"two" * 500))
+
+    async def build(_pool: Any) -> bytes:
+        return next(made)
+
+    cache = gs.SnapshotCache(build=build)
+    data, _age = await cache.get(None)  # type: ignore[arg-type]
+    assert packs == [data]                                  # before anybody asked for it so
+    assert gzip.decompress(await cache.packed(data)) == data and packs == [data]
+    newer, _age = await cache.get(None, fresh=True)  # type: ignore[arg-type]
+    assert packs == [data, newer] and gzip.decompress(await cache.packed(newer)) == newer

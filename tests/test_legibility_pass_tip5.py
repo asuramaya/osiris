@@ -134,8 +134,9 @@ def test_point_opacity_was_raised_now_that_tone_mapping_owns_the_saturation_cap(
 # --- rule 2: an edge draws only when both ends are visible, no structural-hop exception ----
 
 def test_base_edge_layer_requires_both_ends_visible_no_exception() -> None:
-    body = _SPACE_JS.split("function buildEdgeLines(nodes, edgeList)", 1)[1][:2300]
-    assert "nodeVisible(byId.get(e.source)) && nodeVisible(byId.get(e.target))" in body
+    body = _SPACE_JS.split("function buildEdgeLines(nodes, edgeList)", 1)[1][:3200]
+    # every way a line is let through asks for both of its ends
+    assert body.count("nodeVisible(na) && nodeVisible(nb)") == 2
 
 
 def test_edge_alpha_floor_is_the_new_006_not_the_old_004() -> None:
@@ -369,8 +370,9 @@ def test_fit_trims_the_outermost_percentile_not_the_exact_min_max_bbox() -> None
     # confirmed live: 87.8 wpp (whole graph, unfiltered) -> 11.0 wpp (osiris-only,
     # percentile-trimmed), cluster genuinely fills the view.
     body = _SPACE_JS.split("function fitToNodes(list)", 1)[1][:900]
-    assert "xs.sort((a, b) => a - b);" in body
-    assert "ys.sort((a, b) => a - b);" in body
+    # an array of numbers sorts by value; a plain array without a comparison would sort as words
+    assert "const xs = Float64Array.from(placed, (nd) => nd.x).sort();" in body
+    assert "const ys = Float64Array.from(placed, (nd) => nd.y).sort();" in body
     assert "const lo = Math.floor(xs.length * 0.01);" in body
     assert "const hi = Math.max(lo, Math.ceil(xs.length * 0.99) - 1);" in body
 

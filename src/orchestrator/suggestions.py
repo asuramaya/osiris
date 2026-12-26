@@ -10,7 +10,6 @@ person's own click. Read only.
 """
 from __future__ import annotations
 
-import uuid
 from typing import Any
 
 import asyncpg
@@ -57,16 +56,6 @@ def note_sentence(p: dict[str, Any]) -> str:
     return what + (f", because {why[0].lower() + why[1:]}." if why else ".")
 
 
-async def _label(pool: asyncpg.Pool, oid: uuid.UUID) -> dict[str, str]:
-    from src.ontology.labels import fetch_label_props, resolve_label
-
-    r = await pool.fetchrow("SELECT type, canonical FROM objects WHERE id=$1", oid)
-    if r is None:
-        return {"label": "a record that is gone", "type": "record"}
-    props = (await fetch_label_props(pool, [oid])).get(oid, {})
-    return {"label": resolve_label(r["type"], props, r["canonical"]).label, "type": r["type"]}
-
-
 async def read_notes(pool: asyncpg.Pool) -> list[dict[str, Any]]:
     from src.orchestrator.proposal_queue import pending
 
@@ -86,6 +75,7 @@ async def read_duplicates(pool: asyncpg.Pool) -> list[dict[str, Any]]:
     import json
 
     from src.api.merge_words import plain_reason
+    from src.ontology.labels import fetch_label_props, resolve_label
     from src.ontology.resolution import review_tray
     from src.orchestrator import duplicate_words as dw
 
@@ -98,9 +88,18 @@ async def read_duplicates(pool: asyncpg.Pool) -> list[dict[str, Any]]:
         "SELECT id, type, canonical, created_at FROM objects WHERE id = ANY($1::uuid[])", ids)}
     agent_names = [info[i]["canonical"] for i in ids if i in info and info[i]["type"] == "Agent"]
     facts = await dw.agents(pool, agent_names)
+    others = [i for i in ids if i in info and info[i]["type"] != "Agent"]
+    labels = await fetch_label_props(pool, others)
+    # the agents each check-by-hand pair lists: gathered first, so all their names are one read
+    why = {c["id"]: coerce(c["reasons"]) or {} for c in tray}
+    listed = {c["id"]: dw.souls_in(
+        why[c["id"]].get("signals") or [],
+        {str(why[c["id"]].get("dupe")), str(why[c["id"]].get("into"))})
+        for c in tray if dw.group_of(why[c["id"]], float(c["score"])) == "check"}
+    called = await dw.names_of(pool, [r for roots in listed.values() for r in roots])
     out = []
     for c in tray:
-        reasons = coerce(c["reasons"]) or {}
+        reasons = why[c["id"]]
         sides = []
         for oid in (c["a_id"], c["b_id"]):
             o = info.get(oid)
@@ -109,9 +108,9 @@ async def read_duplicates(pool: asyncpg.Pool) -> list[dict[str, Any]]:
             elif o["type"] == "Agent":
                 sides.append(dw.agent_side(str(oid), o["canonical"], facts.get(o["canonical"])))
             else:
-                lab = await _label(pool, oid)
-                sides.append(dw.plain_side(str(oid), kind_words(lab["type"]), lab["label"],
-                                           lab["type"], o["created_at"]))
+                label = resolve_label(o["type"], labels.get(oid, {}), o["canonical"]).label
+                sides.append(dw.plain_side(str(oid), kind_words(o["type"]), label,
+                                           o["type"], o["created_at"]))
         a, b = sides
         reason = plain_reason(reasons, float(c["score"]))
         if dw.is_internal(reason):
@@ -121,8 +120,8 @@ async def read_duplicates(pool: asyncpg.Pool) -> list[dict[str, Any]]:
         if group == "check":
             dupe = reasons.get("dupe") or ""
             f = facts.get(dupe) or {}
-            names = await dw.souls_named(pool, reasons.get("signals") or [],
-                                         {str(reasons.get("dupe")), str(reasons.get("into"))})
+            names = list(dict.fromkeys(
+                called.get(r, "an agent with no name") for r in listed[c["id"]]))
             check = dw.check_sentence(f.get("project"), f.get("cwd"), names)
         out.append({
             "source": DUPLICATE, "id": str(c["id"]), "candidate": int(c["id"]),

@@ -171,8 +171,8 @@ async def read_folded(pool: asyncpg.Pool, kind: str) -> dict[str, Any]:
 
     state = await later.read_state(pool)
     off: list[dict[str, Any]] = []
-    rows = await _suggestion_rows(pool, state, datetime.now(UTC), off, True)
-    row = next((r for r in rows if r["source"] == kind), None)
+    rows = await _suggestion_rows(pool, state, datetime.now(UTC), off, True, only=kind)
+    row = rows[0] if rows else None
     if row is not None:
         row |= {"headline": None, "automatic": True}
         row["decide"] = {"ok": False, "why": "These are the miner's and the matcher's, not an "
@@ -182,7 +182,7 @@ async def read_folded(pool: asyncpg.Pool, kind: str) -> dict[str, Any]:
 
 async def _suggestion_rows(
     pool: asyncpg.Pool, state: dict[str, dict[str, Any]], now: datetime,
-    put_off: list[dict[str, Any]], children: bool = True,
+    put_off: list[dict[str, Any]], children: bool = True, only: str | None = None,
 ) -> list[dict[str, Any]]:
     """The two folded rows (notes to file, possible duplicates), each only when something is
     left to judge. A child put off leaves its row and is listed with the others put off. A
@@ -196,6 +196,8 @@ async def _suggestion_rows(
     rows: list[dict[str, Any]] = []
     for kind, read in ((suggestions.NOTE, suggestions.read_notes),
                        (suggestions.DUPLICATE, suggestions.read_duplicates)):
+        if only not in (None, f"{kind}s"):      # the other row is not read to be thrown away
+            continue
         if not children:
             try:
                 n = await suggestions.count_waiting(pool, kind, state)

@@ -235,3 +235,20 @@ def test_global_stands_on_the_same_left_edge_as_the_project_names_under_it(chrom
     got = _run(go())
     assert not got["errors"], got["errors"]
     assert got["at"][0] == got["at"][1], got
+
+
+def test_later_and_it_is_done_look_like_the_other_quiet_buttons(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1500, calls)
+            out = {"errors": errors, "look": await page.evaluate("""(() => { const b = document.createElement('button'); b.className = 'ov-word'; b.textContent = 'Later'; document.body.appendChild(b);
+              const s = getComputedStyle(b), r = b.getBoundingClientRect(); const out = { ground: s.backgroundColor, radius: s.borderRadius, h: Math.round(r.height), w: Math.round(r.width), border: s.borderTopWidth }; b.remove(); return out; })()""")}
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    look = got["look"]
+    assert look["ground"] != "rgba(0, 0, 0, 0)" and look["radius"] == "6px" and look["border"] == "0px" and look["h"] >= 32 and look["w"] >= 32, look

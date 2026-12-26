@@ -197,3 +197,26 @@ def test_captions_of_a_kind_step_down_instead_of_overlapping() -> None:
     assert body.index("captionY(") < body.index("taken.push(")
     reserve = _body("function reserveCounts() {")
     assert "dy: b.shift" in reserve  # and names keep off it where it ended up
+
+
+def test_opening_the_map_builds_its_lines_once_whatever_asks_for_them() -> None:
+    held = "  function linesOnce(work) {" + _body("  function linesOnce(work) {") + "\n  }\n"
+    got = _node("""
+      let linesHeld = false, linesAsked = false, built = [], idToNode = ["now"], edges = [];
+      function buildEdgeLines(nodes) {
+        if (linesHeld) { linesAsked = true; return; }
+        built.push(nodes[0]);
+      }
+      """ + held + """
+      const out = {};
+      linesOnce(() => { idToNode = ["old"]; buildEdgeLines(idToNode);
+        linesOnce(() => { buildEdgeLines(idToNode); }); idToNode = ["new"]; });
+      out.once = built; built = [];
+      linesOnce(() => {}); out.unasked = built.length;
+      // after a failure inside, the next one still builds
+      try { linesOnce(() => { throw new Error("x"); }); } catch (e) { out.failed = true; }
+      buildEdgeLines(["after"]); out.after = built;
+      process.stdout.write(JSON.stringify(out));
+    """, None)
+    assert got == {"once": ["new"], "unasked": 0, "failed": True, "after": ["after"]}
+    assert "linesOnce(() => { buildScene(nodes, edges); fitToNodes(nodes); });" in _JS
