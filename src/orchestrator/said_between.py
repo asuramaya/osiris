@@ -176,6 +176,8 @@ def answered(done: Any, text: str) -> dict[str, Any]:
         to = _GENERATION.sub("", seat) if isinstance(seat, str) else _to(said.get("to"))
         if said.get("sent") and to:
             view["sent_to"] = to
+        if isinstance(said.get("sent"), int):
+            view["sent_id"] = said["sent"]
         if said.get("success") is False or (said.get("error") and not said.get("sent")):
             view["refused"] = True
     return view

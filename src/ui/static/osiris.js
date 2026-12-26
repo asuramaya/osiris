@@ -1156,7 +1156,7 @@ const Osiris = (() => {
     if (!slot || !(o.type === "Agent" || o.type === "Seat" || o.type === "SoftwareProject")) return;
     try {
       const since = new Date(Date.now() - 864e5).toISOString();
-      const home = await fetch(`/home?since=${encodeURIComponent(since)}`).then((r) => JSON_OR_THROW(r, "Home could not be read"));
+      const home = await fetch(o.type === "SoftwareProject" ? `/home?since=${encodeURIComponent(since)}` : "/home?happened=no").then((r) => JSON_OR_THROW(r, "Home could not be read"));
       if (stale()) return;
       if (o.type === "SoftwareProject") {
         const name = projectDisplayName(o.canonical), row = (home.happened || []).find((r) => r.project === name);

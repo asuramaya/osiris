@@ -252,3 +252,76 @@ def test_later_and_it_is_done_look_like_the_other_quiet_buttons(chromium_availab
     assert not got["errors"], got["errors"]
     look = got["look"]
     assert look["ground"] != "rgba(0, 0, 0, 0)" and look["radius"] == "6px" and look["border"] == "0px" and look["h"] >= 32 and look["w"] >= 32, look
+
+
+def test_on_a_phone_the_table_of_backup_places_is_a_card_for_each_place_and_nothing_is_cut(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, calls)
+            out = {"errors": errors, "m": await page.evaluate("""(() => {
+              OFFLOAD_ROWS = [{ name: 'nas', kind: 'restic', path_or_url: 'sftp:truenas.example:/volume/backups/osiris-long-name', expected_mountpoint: null, schedule: 'daily', enabled: true, presence: null }];
+              const host = document.createElement('div'); host.id = 'probe'; host.innerHTML = renderOffloadPanelHtml(); document.body.appendChild(host);
+              const r = e => e.getBoundingClientRect(), table = host.querySelector('table'), url = host.querySelector('#off-url-0'), kind = host.querySelector('#off-kind-0');
+              const out = { table: Math.round(r(table).right), url: Math.round(r(url).right), vw: innerWidth, urlH: Math.round(r(url).height), kindH: Math.round(r(kind).height), head: getComputedStyle(host.querySelector('thead')).display,
+                label: getComputedStyle(url.closest('td'), '::before').content };
+              host.remove(); return out; })()""")}
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    m = got["m"]
+    assert m["table"] <= m["vw"] and m["url"] <= m["vw"] and m["head"] == "none" and m["urlH"] >= 40 and m["kindH"] >= 40 and "Location" in m["label"], m
+
+
+def test_on_a_phone_the_status_hint_does_not_take_the_room_of_the_agents_name(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, calls)
+            out = {"errors": errors, "display": await page.evaluate("""(() => { const m = document.createElement('div'); m.className = 'talk-main det-shut'; m.innerHTML = '<button class="hd-statushint">Status</button>';
+              document.body.appendChild(m); const d = getComputedStyle(m.firstChild).display; m.remove(); return d; })()""")}
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["display"] == "none", got
+
+
+def test_on_a_phone_the_last_step_of_the_path_keeps_room_for_its_own_name(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, calls)
+            out = {"errors": errors, "m": await page.evaluate("""(() => { const host = document.createElement('div'); host.style.cssText = 'position:fixed;top:0;left:40px;width:270px;z-index:99'; const s = (t) => '<button class="hd-step">' + t + '</button>';
+              host.innerHTML = '<h2 class="det-name hd-path">' + s('Everything') + '<span class="sd-slash">/</span>' + s('monsterhouse') + '<span class="sd-slash">/</span>' + s('Nebbercracker') + '<span class="sd-slash">/</span><span class="hd-here">Research biometrics risk versus reward</span></h2>';
+              document.body.appendChild(host); const r = e => Math.round(e.getBoundingClientRect().width), here = host.querySelector('.hd-here');
+              const out = { here: r(here), first: getComputedStyle(host.querySelector('.hd-step')).display, steps: [...host.querySelectorAll('.hd-step')].map(r) }; host.remove(); return out; })()""")}
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["m"]["here"] >= 80 and got["m"]["first"] == "none", got
+
+
+def test_the_choosers_and_folds_on_backups_and_settings_are_at_least_32_px_high(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1500, calls)
+            out = {"errors": errors, "h": await page.evaluate("""(() => { const o = document.getElementById('overlay'); o.hidden = false; const b = document.getElementById('overlay-body');
+              b.innerHTML = '<select><option>Local drive</option></select><details><summary>Copy now</summary>x</details><input type="text">';
+              const h = [...b.querySelectorAll('select, summary, input')].map(e => Math.round(e.getBoundingClientRect().height)); b.innerHTML = ''; o.hidden = true; return h; })()""")}
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert len(got["h"]) == 3 and min(got["h"]) >= 32, got

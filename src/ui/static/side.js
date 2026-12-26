@@ -378,7 +378,7 @@ function sideCurrent(st, ctx) {
   if (cur && cur.kind === 'command' && typeof inplaceCmdShow === 'function') { st.sel = null; inplaceCmdShow(cur.raw.job, cur.raw.id); return null; }   // an old address of a command opens it in its list
   return cur;
 }
-var SIDE_EMPTY = { work: 'Nothing is open here.', mail: 'No letters here.', running: 'Nothing is running here.', history: 'Nothing to tell yet.' };
+var SIDE_EMPTY = { work: 'Nothing is open here.', mail: 'No messages here.', running: 'Nothing is running here.', history: 'Nothing to tell yet.' };
 // The middle of the pane and its foot: { body, foot, list: entries may be cut to what fits }
 function sideHtml(st, ctx, now) {
   var tab = sideTab(st), note = st.error ? '<p class="home-quiet sd-note" role="status">' + homeText(st.error) + ' <button type="button" class="sd-act" data-det-retry>Try now</button></p>' : st.old ? '<p class="home-quiet sd-note">This is older than a minute: the console did not answer just now.</p>' : '';

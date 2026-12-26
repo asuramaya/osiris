@@ -107,7 +107,7 @@ def test_after_an_answer_the_card_and_the_work_tab_count_the_same(chromium_avail
             await r.fulfill(status=200, content_type="application/json", body=json.dumps(out))
 
         async with async_playwright() as p:
-            browser, page, errors = await _console(p, 1500, [], "?open=project%3Aalpha&v=details&f=work")
+            browser, page, errors = await _console(p, 1500, [], "?open=global&v=details&f=work")
             await page.route("**/work**", route); await page.route("**/needs**", route)
             await page.evaluate("detLoad()"); await page.evaluate("ovLoad(true)")
             await page.wait_for_selector("#ov .ov-msg"); await _until(page, "/^1 for you/.test((document.querySelector('[data-side-part=yours]') || {}).textContent)")

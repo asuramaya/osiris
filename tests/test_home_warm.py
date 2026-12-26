@@ -42,12 +42,41 @@ async def test_home_and_the_needs_list_share_one_cold_reading(
     assert reads["happened"] == 1, reads
 
 
+async def test_the_list_and_what_waits_never_count_what_happened(
+    actions: Actions, monkeypatch: Any,
+) -> None:
+    """The count took 120 to 560 ms, for every open page every eight seconds, shown by neither."""
+    async def core(pool: Any, **_k: Any) -> dict[str, Any]:
+        return {"sessions": [{"id": "a"}], "unsure": False, "needs_you": [], "older_requests": 0,
+                "owed": None, "now": "2026-12-24T00:00:00+00:00"}
+
+    counted = 0
+
+    async def done(pool: Any, since: Any) -> list[Any]:
+        nonlocal counted
+        counted += 1
+        return []
+
+    monkeypatch.setattr(home_mod, "read_home_core", core)
+    monkeypatch.setattr(home_mod, "happened", done)
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1)),
+            base_url="http://127.0.0.1:8011", timeout=30) as c:
+        got = (await c.get("/home?happened=no")).json()
+        assert (await c.get("/needs")).status_code == 200
+        assert got["sessions"] == [{"id": "a"}] and "happened" not in got and counted == 0
+        assert (await c.get("/home")).json()["happened"] == [] and counted == 1
+    await app.state.warm.close()
+
+
 def test_the_first_answers_are_asked_for_the_moment_the_server_answers() -> None:
     from pathlib import Path
 
     src = (Path(__file__).resolve().parents[1] / "src" / "api" / "app.py").read_text()
     prime = src.split("async def _prime(app: FastAPI) -> None:", 1)[1][:900]
-    assert "asyncio.sleep(0.1)" in prime and '"/global", "/home"' in prime
+    assert "asyncio.sleep(0.1)" in prime and '"/global", "/home?happened=no"' in prime
     assert "prime = asyncio.create_task(_prime(app))" in src
     # then the pages one goes to first, with the very requests the page makes
     pages = src.split("async def _prime(app: FastAPI) -> None:", 1)[1].split("lifespan", 1)[0]

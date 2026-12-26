@@ -40,6 +40,7 @@ function saidLineHtml(it) {
   var who = out ? '<span class="said-to">to ' + homeText(it.to || view.sent_to || 'an agent') + '</span>'
     : '<span class="said-who">' + homeText(it.from || 'An agent') + '</span> <span class="said-to">' + (it.helper ? 'helper' : 'agent') + '</span>';
   var line = who + ' <span class="said-title">' + homeText(title) + '</span>' + (failed ? ' <span class="talk-step-state failed">not sent</span>' : '') + ' ' + saidWhen(it.at);
+  if (it.not_delivered) line += ' <span class="said-nd" title="It was not opened after five minutes. The line goes when it is read.">Not delivered yet: ' + homeText(it.not_delivered) + '</span>';
   var why = failed && view.output ? '<p class="st-quiet">' + homeText(view.output) + '</p>' : '';
   var pics = typeof talkImagesHtml === 'function' ? talkImagesHtml(it.images) : '';
   if (text.trim() === title && !pics && !why) return '<div class="said" data-item="' + id + '"><div class="said-line">' + line + '</div></div>';   // the title is all of it

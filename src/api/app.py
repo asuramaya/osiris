@@ -161,13 +161,13 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             async with httpx.AsyncClient(
                     transport=transport, base_url="http://127.0.0.1:8011", timeout=90,
                     headers={"origin": "http://127.0.0.1:8011"}) as c:
-                for path in ("/global", "/home", "/agents/status", "/agents/roles",
+                for path in ("/global", "/home?happened=no", "/agents/status", "/agents/roles",
                              "/console/list"):
                     started = time.monotonic()
                     await c.get(path)
                     _log.info("primed %s in %.2f s", path, time.monotonic() - started)
                 # the pages one goes to first: the projects somebody works in, one after another
-                rows = (await c.get("/home")).json().get("sessions") or []
+                rows = (await c.get("/home?happened=no")).json().get("sessions") or []
                 for name in list(dict.fromkeys(r["project"] for r in rows if r.get("project")))[:8]:
                     started = time.monotonic()
                     await c.get("/conversations", params={
@@ -298,7 +298,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         few seconds, so they read Home's and start no program of their own."""
         return await _listed(LIST_LATELY)
 
-    async def _warm_home(pool: asyncpg.Pool, since: datetime | None = None) -> dict[str, Any]:
+    async def _warm_home(
+        pool: asyncpg.Pool, since: datetime | None = None, *, with_happened: bool = True,
+    ) -> dict[str, Any]:
         """Home's answer, from the one reading everybody shares: the part that is the same for every
         reader is kept ready (see warm_cache.py), `happened` is the reader's own. The /home route
         and the "needs you" list both read Home through this, so a cold start does the work once,
@@ -306,6 +308,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         from src.orchestrator.home import happened, join_home, look_since, read_home_core
 
         warm = app.state.warm
+        if not with_happened:   # counting it takes a hundred times as long as all the rest
+            return dict(await warm.get(
+                "home-core", lambda: read_home_core(pool, list_sessions=_listed)))
         start = look_since(since, datetime.now(UTC))
         if since is None:   # no reader's own time: one minute for everyone, so they share a reading
             start = start.replace(second=0, microsecond=0)
@@ -316,7 +321,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             warm.cached(key, lambda: happened(pool, start), 5.0))
         return join_home(core, start, done)
 
-    app.state.read_home = _warm_home
+    async def _kept_home(pool: asyncpg.Pool) -> dict[str, Any]:
+        return await _warm_home(pool, with_happened=False)
+
+    app.state.read_home = _kept_home
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -2195,11 +2203,13 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     # ---- the shared console cursor (real-time Claude/front sync) -------------
     @app.get("/home", response_model=None)
     async def home_route(
-        request: Request, since: datetime | None = None, p: asyncpg.Pool = Depends(get_pool)
+        request: Request, since: datetime | None = None, happened: bool = True,
+        p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any] | JSONResponse:
         """Running sessions, what is stopped until the operator acts, and what happened since
         `since` (see orchestrator/home.py). Read-only, and private: this console on this
-        machine only, since it carries what agents say and what is waiting on the operator."""
+        machine only, since it carries what agents say and what is waiting on the operator.
+        `happened=no` leaves out what happened: the agent list shows none of it."""
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
         if since is not None and since.tzinfo is None:
@@ -2207,7 +2217,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         # read every few seconds by every open tab: the part that is the same for every reader is
         # kept ready once for all of them (see warm_cache.py), so a reader with a 'since' of their
         # own (what they have not seen yet) does not make it cold; only `happened` is theirs
-        return await _warm_home(p, since)
+        return await _warm_home(p, since, with_happened=happened)
 
     @app.get("/first-day")
     async def first_day_route(
@@ -2276,7 +2286,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         async def needs() -> dict[str, Any]:
             # the one "needs you" figure, kept ready for every reader (see needs.py)
             return await request.app.state.warm.get(  # type: ignore[no-any-return]
-                "needs", lambda: read_needs(p, children=False, home=_warm_home))
+                "needs", lambda: read_needs(p, children=False, home=_kept_home))
 
         got = await request.app.state.warm.get("global", lambda: read_global(
             p, needs=needs, list_sessions=_listed_lately))
@@ -2382,6 +2392,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         page, head = await asyncio.gather(asyncio.to_thread(read), described())
         about = (await asyncio.to_thread(agent_status.helper_facts, state, helper)
                  if helper else None)
+        await _mark_not_delivered(p, page["items"])
         return {**head, **page, **({"helper_info": about} if about else {})}
 
     @app.post("/find/conversations", response_model=None)
@@ -2561,7 +2572,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         from src.orchestrator import conversation, session_files
 
         try:
-            rows = (await _warm_home(request.app.state.pool))["sessions"]
+            rows = (await _kept_home(request.app.state.pool))["sessions"]
         except Exception:  # noqa: BLE001 - who else works there is a nicety, the list is not
             rows = []
         names = {str(r["id"]): str(r["name"]) for r in rows}
@@ -2599,7 +2610,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return denied
 
         async def read() -> dict[str, Any]:
-            rows = (await _warm_home(request.app.state.pool))["sessions"]
+            rows = (await _kept_home(request.app.state.pool))["sessions"]
             return await _worktrees(
                 request, [str(r["id"]) for r in rows if r["project"] == project])
 
@@ -3401,7 +3412,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         # one reading for the list, the bar and the details; the notes and the possible duplicates
         # come as their counts (children_pending) and are read when a row is opened: /needs/children
         return await request.app.state.warm.get(  # type: ignore[no-any-return]
-            "needs", lambda: read_needs(p, children=False, home=_warm_home))
+            "needs", lambda: read_needs(p, children=False, home=_kept_home))
 
     @app.get("/needs/children", response_model=None)
     async def needs_children_route(
@@ -4035,6 +4046,22 @@ class SoulKeyRecoverFromBrowserBody(BaseModel):
 
 class HomeResumeBody(BaseModel):
     sessions: list[str]
+
+
+async def _mark_not_delivered(pool: asyncpg.Pool, items: list[dict[str, Any]]) -> None:
+    """Under a message this agent sent to another that has not been opened after five minutes: the
+    reason, in plain words ("Not delivered yet: ..."). It goes by itself once the mail is read."""
+    sent = {int(i["tool"]["view"]["sent_id"]): i for i in items
+            if isinstance((((i.get("tool") or {}).get("view")) or {}).get("sent_id"), int)}
+    if not sent:
+        return
+    try:
+        from src.orchestrator import undelivered
+
+        for ident, reason in (await undelivered.lines(pool, list(sent))).items():
+            sent[ident]["not_delivered"] = reason
+    except Exception:  # noqa: BLE001 - a line the page can do without never fails the page
+        pass
 
 
 class HelperSayBody(BaseModel):

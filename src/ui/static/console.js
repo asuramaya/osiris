@@ -112,7 +112,6 @@ async function switchSurface(surface) {
     mapHintHide();
     showPanel();
     if (window.OsirisSpace) window.OsirisSpace.pause();
-    if (typeof homeLook === 'function') homeLook(); // the last look, for "since you last looked"
     // Agents already drawn is kept as it is (its place, its half-written words)
     if (was !== 'conversations' || !document.getElementById('talk-list') || (typeof TALK !== 'undefined' && !TALK.ready)) await renderConversations();
     if (was === 'browse' && !stepping && typeof talkAddressPush === 'function') talkAddressPush();   // coming back from the Map: the address says what is open again
@@ -1136,15 +1135,15 @@ function offloadRowHtml(t, i) {
     return '<option value="' + k + '"' + (t.kind === k ? ' selected' : '') + '>' + offloadKindLabel(k) + '</option>';
   }).join('');
   return '<tr>' +
-    '<td><input id="off-name-' + i + '" value="' + esc(t.name || '') + '" style="width:110px" /></td>' +
-    '<td><select id="off-kind-' + i + '" onchange="renderOffloadPanel_refreshRow(' + i + ')">' + kindOpts + '</select></td>' +
-    '<td><input id="off-url-' + i + '" value="' + esc(t.path_or_url || '') + '" style="width:320px" ' +
+    '<td data-label="Name"><input id="off-name-' + i + '" value="' + esc(t.name || '') + '" style="width:110px" /></td>' +
+    '<td data-label="Type"><select id="off-kind-' + i + '" onchange="renderOffloadPanel_refreshRow(' + i + ')">' + kindOpts + '</select></td>' +
+    '<td data-label="Location"><input id="off-url-' + i + '" value="' + esc(t.path_or_url || '') + '" style="width:320px" ' +
     'placeholder="Folder path, or repository address" title="' + esc(t.path_or_url || '') + '" /></td>' +
-    '<td><input id="off-mount-' + i + '" value="' + esc(t.expected_mountpoint || '') + '" style="width:150px" ' +
+    '<td data-label="Expected folder"><input id="off-mount-' + i + '" value="' + esc(t.expected_mountpoint || '') + '" style="width:150px" ' +
     (t.kind === 'local' ? 'placeholder="Expected folder"' : 'placeholder="(not used)" disabled') + ' /></td>' +
-    '<td><input id="off-sched-' + i + '" value="' + esc(t.schedule || '') + '" style="width:110px" placeholder="e.g. daily" /></td>' +
-    '<td><input type="checkbox" id="off-enabled-' + i + '"' + (t.enabled ? ' checked' : '') + ' /></td>' +
-    '<td>' + offloadPresenceCell(t) + '</td>' +
+    '<td data-label="Schedule"><input id="off-sched-' + i + '" value="' + esc(t.schedule || '') + '" style="width:110px" placeholder="e.g. daily" /></td>' +
+    '<td data-label="Enabled"><input type="checkbox" id="off-enabled-' + i + '"' + (t.enabled ? ' checked' : '') + ' /></td>' +
+    '<td data-label="Status">' + offloadPresenceCell(t) + '</td>' +
     '<td><button class="iconbtn" onclick="removeOffloadRow(' + i + ')">Remove</button></td></tr>';
 }
 function renderOffloadPanel_refreshRow(i) {

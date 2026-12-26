@@ -13,7 +13,14 @@ const PP_SAME_MIN = 5;   // the same words from one sender within this many minu
 const PP_SHORT = 600;   // a message of the operator's is shown whole up to here, longer ones keep their first words in sight
 
 function ppEsc(s) { return typeof homeText === 'function' ? homeText(s) : String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
-function ppMd(t) { return typeof talkMarkdown === 'function' ? talkMarkdown(t) : '<p>' + ppEsc(t) + '</p>'; }
+// The same words are drawn again and again (every paint, every return to a project): their markdown is made once.
+const PP_MD = new Map();
+function ppMd(t) {
+  var key = String(t); if (PP_MD.has(key)) { var had = PP_MD.get(key); PP_MD.delete(key); PP_MD.set(key, had); return had; }
+  var out = typeof talkMarkdown === 'function' ? talkMarkdown(key) : '<p>' + ppEsc(key) + '</p>';
+  PP_MD.set(key, out); if (PP_MD.size > 600) PP_MD.delete(PP_MD.keys().next().value);
+  return out;
+}
 function ppFirst(m, names) { return typeof lineTitle === 'function' ? lineTitle(m.headline || m.text, names || PP.names) : String(m.headline || m.text || '').split('\n')[0].slice(0, 140); }
 function ppToWords(m) { var to = (m.to || []).filter(function(n) { return !/^Everyone/.test(n); }); return to.length ? 'to ' + to.map(function(n) { return n === 'You' ? 'you' : n; }).join(', ') : ''; }
 function ppAbout(m) { return m.from === 'You' || (m.to || []).indexOf('You') >= 0; }   // said to or by the operator
@@ -56,11 +63,32 @@ function ppLineHtml(t, now) {
   return '<details class="rm-line pp-line" data-pp-id="' + ppEsc(String(m.id)) + '"' + open + '><summary><b class="pp-who">' + ppEsc(m.from) + '</b><span class="pp-to">' + ppEsc(ppToWords(m)) + '</span><span class="rm-t">' + ppEsc(ppFirst(m)) + '</span><span class="rm-m">' + ppEsc((n ? n + (n === 1 ? ' reply' : ' replies') + ', newest from ' + ppLast(t).from + ' · ' : '') + ppWhen(ppLast(t).at, now)) + '</span></summary><div class="rm-body">' +
     ppMd(m.text) + t.replies.map(function(r) { return '<div class="pp-re"><b>' + ppEsc(r.from) + '</b> <span class="talk-when">' + ppEsc(ppWhen(r.at, now)) + '</span>' + ppMd(r.text) + '</div>'; }).join('') + '</div></details>';
 }
+// Lines between the same agents that follow each other, within a few hours of one another on one day, stand as one line that
+// opens to every one of them (each opens in turn to its text and its replies). Nothing is left out; the first line is the title.
+const PP_RUN_GAP = 3 * 3600000;
+function ppPair(m) { var s = {}; [m.from].concat(m.to || []).forEach(function(n) { if (n && !/^Everyone/.test(n)) s[String(n).toLowerCase()] = String(n); }); return Object.keys(s).sort().join('|'); }
+function ppRuns(threads, now) {
+  var out = [];
+  threads.forEach(function(t) {
+    if (ppAbout(t.m) || t.replies.some(ppAbout)) { out.push({ one: t }); return; }
+    var key = ppPair(t.m), prev = out[out.length - 1], at = Date.parse(ppLast(t).at);
+    var last = prev && prev.list ? prev.list[prev.list.length - 1] : null;
+    if (last && prev.key === key && key.indexOf('|') > 0 && at - Date.parse(ppLast(last).at) <= PP_RUN_GAP && ppDay(ppLast(last).at, now) === ppDay(ppLast(t).at, now)) prev.list.push(t);
+    else out.push({ key: key, list: [t] });
+  });
+  return out;
+}
+function ppRunHtml(list, now) {
+  var first = list[0], last = ppLast(list[list.length - 1]), n = list.reduce(function(a, t) { return a + 1 + t.replies.length; }, 0), open = PP.open[-first.m.id] ? ' open' : '';
+  var who = ppPair(first.m).split('|').map(function(k) { return [first.m.from].concat(first.m.to || []).filter(function(x) { return String(x).toLowerCase() === k; })[0] || k; }).join(' and ');
+  return '<details class="rm-line pp-line pp-run" data-pp-id="-' + ppEsc(String(first.m.id)) + '"' + open + '><summary><b class="pp-who">' + ppEsc(who) + '</b><span class="rm-t">' + ppEsc(ppFirst(first.m)) + '</span><span class="rm-m">' +
+    ppEsc(n + ' messages, newest from ' + last.from + ' · ' + ppWhen(last.at, now)) + '</span></summary><div class="rm-body">' + list.map(function(t) { return ppLineHtml(t, now); }).join('') + '</div></details>';
+}
 function ppFlowHtml(items, now) {
   PP.names = ppNames(items);
-  var day = '', out = ppThreads(items).map(function(t) {
-    var d = ppDay(ppLast(t).at, now), line = d !== day ? '<p class="pp-day"><span>' + ppEsc(d) + '</span></p>' : ''; day = d;   // a thin line with the date between days
-    return line + (ppAbout(t.m) || t.replies.some(ppAbout) ? ppFullHtml(t, now) : ppLineHtml(t, now));
+  var day = '', out = ppRuns(ppThreads(items), now).map(function(r) {
+    var end = r.one ? ppLast(r.one) : ppLast(r.list[r.list.length - 1]), d = ppDay(end.at, now), line = d !== day ? '<p class="pp-day"><span>' + ppEsc(d) + '</span></p>' : ''; day = d;   // a thin line with the date between days
+    return line + (r.one ? ppFullHtml(r.one, now) : r.list.length > 1 ? ppRunHtml(r.list, now) : ppLineHtml(r.list[0], now));
   }).join('');
   return out || '<p class="home-quiet">Nothing has been said in this project yet.</p>';
 }
@@ -69,7 +97,9 @@ function ppDefaultTo(items, names) {
   for (var i = (items || []).length - 1; i >= 0; i--) { var m = items[i]; if (m.from === 'You' && (m.to || []).length) { var t = m.to.filter(function(n) { return names.indexOf(n) >= 0; }); if (t.length) return t; } }
   return [];
 }
-function ppNames(items) { var s = {}; (items || []).forEach(function(m) { if (m.from !== 'You') s[m.from] = 1; (m.to || []).forEach(function(n) { if (n !== 'You' && !/^Everyone/.test(n)) s[n] = 1; }); }); return Object.keys(s).sort(); }
+// The agents the box can write to: those with a name. An agent without a name cannot be asked for, so it is left out.
+function ppReachable(n) { return !!n && n !== 'You' && !/^Everyone/.test(n) && !/without a name|^An unnamed/i.test(n); }
+function ppNames(items) { var s = {}; (items || []).forEach(function(m) { if (ppReachable(m.from)) s[m.from] = 1; (m.to || []).forEach(function(n) { if (ppReachable(n)) s[n] = 1; }); }); return Object.keys(s).sort(); }
 
 // One line at the top: who is doing what in the project now, from the sessions the console lists. Each name opens that agent.
 function ppCrew(sessions, project) {
@@ -98,7 +128,7 @@ function ppNumber(project) {
 function ppLeave(box) {
   if (!PP.project || !PP.ready || !PP.items.length) return;
   var here = document.getElementById('pp');
-  PP.seen[PP.project] = { items: PP.items.slice(-200), older: PP.items.length > 200 ? PP.items[Math.max(0, PP.items.length - 200)].id : PP.older, total: PP.total, follow: PP.follow, top: here && box ? box.scrollTop : null };
+  PP.seen[PP.project] = { items: PP.items.slice(-80), older: PP.items.length > 80 ? PP.items[PP.items.length - 80].id : PP.older, total: PP.total, follow: PP.follow, top: here && box ? box.scrollTop : null };
 }
 function ppTake(c, project, held) {
   if (PP.project !== project) return;
@@ -193,7 +223,7 @@ function ppBox() {
   if (host.dataset.pp === shape && document.getElementById('pp-say')) return;
   var had = document.activeElement && document.activeElement.id === 'pp-say', keep = PP.drafts[here]; host.dataset.pp = shape;
   var chips = picked ? '<p class="pp-to-line">Answering <b>' + ppEsc(picked.from) + '</b> <button type="button" class="ov-x" data-pp="unpick" aria-label="Stop answering" title="Stop answering">×</button></p>' :
-    '<p class="pp-to-line">To ' + names.map(function(n) { return '<button type="button" class="rm-chip" data-pp="to" data-name="' + ppEsc(n) + '" aria-pressed="' + (to.indexOf(n) >= 0) + '">' + ppEsc(n) + '</button>'; }).join('') + '<button type="button" class="rm-chip" data-pp="to" data-name="*" aria-pressed="' + (to.length === 0) + '">Everyone</button></p>';
+    names.length < 2 ? '' : '<p class="pp-to-line">To ' + names.map(function(n) { return '<button type="button" class="rm-chip" data-pp="to" data-name="' + ppEsc(n) + '" aria-pressed="' + (to.indexOf(n) >= 0) + '">' + ppEsc(n) + '</button>'; }).join('') + '<button type="button" class="rm-chip" data-pp="to" data-name="*" aria-pressed="' + (to.length === 0) + '">Everyone</button></p>';
   host.innerHTML = chips + '<form class="talk-form" data-pp-form><div class="talk-field"><textarea id="pp-say" data-project="' + ppEsc(here) + '" class="talk-input" rows="1" aria-label="Message ' + ppEsc(here) + '" placeholder="' + (picked ? 'Answer ' + ppEsc(picked.from) : 'Message ' + ppEsc(here)) + '"></textarea></div></form><p class="ov-line" id="pp-line" role="status"></p>';
   var ta = document.getElementById('pp-say'); ta.value = keep || ''; if (had) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); }
 }
@@ -205,6 +235,7 @@ async function ppSend() {
   var project = ta.dataset.project;
   if (!PP.ready || PP.project !== project) return ppSay(false, 'This project is still opening. Send again in a moment.');
   var names = ppNames(PP.items), to = PP.to || ppDefaultTo(PP.items, names), out;
+  if (!to.length && names.length === 1) to = names;   // one agent here: nobody to choose
   var at = /(^|[\s(])@([\w-]+)/g, m, named = []; while ((m = at.exec(text))) { var hit = names.filter(function(n) { return n.toLowerCase() === m[2].toLowerCase(); })[0]; if (hit) named.push(hit); }
   PP.busy = true;
   if (PP.pick != null) { var ask = PP.items.find(function(x) { return x.id === PP.pick; }); out = await homePost('/conversations/' + PP.id + '/write', { text: text, to: [], answers: [PP.pick], thread: ask ? ask.thread : undefined }); }
@@ -237,4 +268,4 @@ if (typeof heldAhead === 'function') heldAhead('.crew-name[data-crew="project"]'
   var g = await ask('/projects/' + encodeURIComponent(el.dataset.id) + '/conversation'); PP.ids[el.dataset.id] = g.id;
   await ask('/conversations/' + g.id + '?limit=40');
 });
-if (typeof module !== 'undefined' && module.exports) module.exports = { projectPaint, ppSpot, ppMoved, ppOlder, ppCrew, ppCrewHtml, ppRead, ppLeave, ppCalm, PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppLast, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout };
+if (typeof module !== 'undefined' && module.exports) module.exports = { projectPaint, ppSpot, ppMoved, ppOlder, ppCrew, ppCrewHtml, ppRead, ppLeave, ppCalm, PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppLast, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout, ppReachable, ppRuns, ppRunHtml };

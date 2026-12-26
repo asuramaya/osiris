@@ -6284,7 +6284,8 @@ async def cmd_send(
                         # an fyi never wakes anyone, switch or no switch: the sender is told
                         # that, not that a service will wake them
                         await pool.execute(
-                            "UPDATE fleet_messages SET dispatch_mode='queued-fyi' WHERE id=$1",
+                            "UPDATE fleet_messages SET dispatch_mode='queued-fyi', "
+                            "dispatch_detail='an fyi does not wake them' WHERE id=$1",
                             res["id"])
                         out["dispatch"] = {
                             "mode": "queued-fyi",
@@ -6294,7 +6295,8 @@ async def cmd_send(
                     elif out["dispatch"].get("mode") == "trigger-dark":
                         # this is only what THIS shell knows: the switch is set for the services
                         await pool.execute(
-                            "UPDATE fleet_messages SET dispatch_mode='handed-to-service' "
+                            "UPDATE fleet_messages SET dispatch_mode='handed-to-service', "
+                            "dispatch_detail='the wake service has not tried yet' "
                             "WHERE id=$1", res["id"])
                         out["dispatch"] = {
                             "mode": "handed-to-service",

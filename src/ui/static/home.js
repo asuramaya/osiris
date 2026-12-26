@@ -1,12 +1,12 @@
 /* The poller and the small helpers the page shares. Home, as a page, is gone: Agents and Details hold
  * what it showed (see homeitems.js). What is here is what other things use: the poll that keeps HOME_DATA
  * fresh (homeLoad, homeTick, homeStart; it feeds the agent list, the bar, the search and the map's rings),
- * the last-look mark (homeLook, homePeriod), the helpers (homeText, homeAgo, homeSince, homeCount, homeCan,
+ * the helpers (homeText, homeAgo, homeSince, homeCount, homeCan,
  * homePost, homeCopy, homeOnMap), and the first page that opens when the console starts. The server side of
  * the numbers is src/orchestrator/home.py. */
-const HOME_LOOK_KEY = 'osiris.home.look';
+const HOME_URL = '/home?happened=no';   // the list shows who runs and what waits, not what happened
 const HOME_POLL_MS = 8000, HOME_POLL_AWAY_MS = 32000; // on Agents, and on any other page
-let HOME_TIMER = null, HOME_READ = 0, HOME_DATA = null, HOME_SINCE = null;
+let HOME_TIMER = null, HOME_READ = 0, HOME_DATA = null;
 
 function homeText(t) {
   return String(t == null ? '' : t).replace(/[&<>"']/g, function(c) {
@@ -35,21 +35,6 @@ function homeCount(n, one, many) { return n + ' ' + (n === 1 ? one : many || one
 
 function homeCan(item, what) { return Array.isArray(item.can) && item.can.indexOf(what) >= 0; }
 
-// What counts as new is everything since the last visit. A visit lasts until Home has gone
-// unopened for half an hour, so glancing away and back does not empty the list.
-function homePeriod(saved, now) {
-  var gap = 30 * 60000, day = 24 * 3600000;
-  if (!saved || !saved.seen) return { since: now - day, seen: now };
-  return { since: now - saved.seen > gap ? saved.seen : saved.since, seen: now };
-}
-function homeLook() {
-  var saved = null;
-  try { saved = JSON.parse(localStorage.getItem(HOME_LOOK_KEY)); } catch (e) { /* first visit */ }
-  var look = (typeof NET !== 'undefined' && NET.look) || homePeriod(saved, Date.now());   // the period netget.js already read the home page for
-  if (typeof NET !== 'undefined') NET.look = null;
-  try { localStorage.setItem(HOME_LOOK_KEY, JSON.stringify(look)); } catch (e) { /* private window */ }
-  HOME_SINCE = look.since;
-}
 // The first reading is one for everybody who asks while it is under way (the list and the page both do at the start).
 var HOME_FIRST = null;
 function homeLoad() {
@@ -62,7 +47,7 @@ async function homeRead() {
   // used to wait for the first, and the first screen waited for both
   var get = typeof netFetch === 'function' ? netFetch : fetch, prevStartable = (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable) || null;
   var startable = get('/home/startable').then(function(st) { return st.ok ? st.json() : null; }).catch(function() { return null; });
-  var res = await get('/home?since=' + encodeURIComponent(new Date(HOME_SINCE || Date.now() - 864e5).toISOString()));
+  var res = await get(HOME_URL);
   if (!res.ok) throw new Error('error ' + res.status);
   HOME_DATA = await res.json();
   // agents that are not running: a failure here never takes the page down with it
@@ -123,4 +108,4 @@ if (typeof document !== 'undefined') {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', homeFirstPage); else homeFirstPage();
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { pctLevel, pctHtml, pctWords, homeLook, homeText, homeCan, homeCount, homeSince, homePeriod, homeAgo, homePost };
+if (typeof module !== 'undefined' && module.exports) module.exports = { pctLevel, pctHtml, pctWords, homeText, homeCan, homeCount, homeSince, homeAgo, homePost };

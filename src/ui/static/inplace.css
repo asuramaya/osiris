@@ -28,3 +28,4 @@
 /* what a helper was asked: a few lines, and a button for the rest */
 .ip-task:not(.ip-open) { max-height: 8.5em; overflow: hidden; }
 .ip-more { display: block; min-height: 32px; margin: 0 0 10px; font-size: 13px; }
+.said-nd { color: var(--amber); font-size: 12px; }

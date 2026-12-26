@@ -2403,7 +2403,7 @@ async def dispatch_dm(
     pool: asyncpg.Pool, *, addressee: str, msg_id: int, sender: str | None, slot: int = 0,
     settings: Settings | None = None, spawn: Any = None, windows: Any = None,
     poke: Any = None, jobs: Any = None, nudge: Any = None, agents_json: Any = None,
-    fresh_spawn: Any = None, sleep: Any = None,
+    fresh_spawn: Any = None, sleep: Any = None, renudge: bool = False,
 ) -> dict[str, str]:
     """Thin wrapper around `_dispatch_dm_body`: persists the verdict it returns onto the
     message before handing it back, one write site instead of duplicating it onto every
@@ -2435,7 +2435,7 @@ async def dispatch_dm(
                 pool, addressee=addressee, msg_id=msg_id, sender=sender, settings=settings,
                 spawn=spawn, windows=windows, poke=poke, jobs=jobs, nudge=nudge,
                 agents_json=agents_json, fresh_spawn=fresh_spawn, sleep=sleep,
-                spawn_gate=spawn_gate)
+                spawn_gate=spawn_gate, renudge=renudge)
     except SpawnInProgress:
         return _SPAWN_BUSY_MODE(key or addressee)
     finally:
@@ -2451,10 +2451,11 @@ async def dispatch_dm(
     # written; any other is written when it changed or its stamp is five minutes old. The sweep
     # used to rewrite every unsettled message's row on every tick (~150 UPDATEs per 30 s).
     await pool.execute(
-        "UPDATE fleet_messages SET dispatch_mode=$1, dispatch_mode_at=now() WHERE id=$2 "
+        "UPDATE fleet_messages SET dispatch_mode=$1, dispatch_mode_at=now(), "
+        "dispatch_detail=$3 WHERE id=$2 "
         "AND ($1 = 'queued-wake-in-flight' OR dispatch_mode IS DISTINCT FROM $1 "
         "     OR dispatch_mode_at IS NULL OR dispatch_mode_at < now() - interval '5 minutes')",
-        result["mode"], msg_id)
+        result["mode"], msg_id, str(result.get("detail") or "")[:300] or None)
     return result
 
 
@@ -2463,7 +2464,7 @@ async def _dispatch_dm_body(
     settings: Settings | None = None, spawn: Any = None, windows: Any = None,
     poke: Any = None, jobs: Any = None, nudge: Any = None, agents_json: Any = None,
     fresh_spawn: Any = None, sleep: Any = None,
-    spawn_gate: Callable[[], Awaitable[None]] | None = None,
+    spawn_gate: Callable[[], Awaitable[None]] | None = None, renudge: bool = False,
 ) -> dict[str, str]:
     """Dispatch one DM: the whole delivery grammar in one function, shared verbatim by
     send()'s immediate leg and the worker tick's backstop sweep (two callers, one rule: the
@@ -2584,7 +2585,9 @@ async def _dispatch_dm_body(
                 "detail": "already settled by the addressee's lineage: the deliverable "
                           "query lags on cross-generation read-state; nothing to wake"}
     # The rate brakes, cheapest first
-    if await _last_wake_mode_msg(pool, _wk(msg_id)) in ("dm-reply", "dm-resume", "dm-poke"):
+    # `renudge`: the words did not arrive, so the one wake is tried again (undelivered.py)
+    if not renudge and await _last_wake_mode_msg(pool, _wk(msg_id)) in (
+            "dm-reply", "dm-resume", "dm-poke"):
         return {"mode": "skipped-once-per-message",
                 "detail": "this message already got its one wake and did not settle: "
                           "never looped; it stays readable in the box"}
@@ -6690,6 +6693,19 @@ async def trigger_mail_tick(
             report["poke_only_held"] += 1  # The resume arm is dark: held, same book.
         else:  # skipped-*, braked, pull-only, refused
             report["skipped"] += 1
+    # Mail that was handed over and did not arrive (undelivered.py): a nudge the harness took
+    # and nobody opened is sent again (at most twice more), and an ask still unread after five
+    # minutes is said so, once, to its sender with the plain reason.
+    from src.orchestrator import undelivered
+
+    if st.osiris_trigger_enabled:
+        for agent_id, msg_id, sender in await undelivered.renudge_candidates(pool):
+            d = await dispatch_dm(pool, addressee=agent_id, msg_id=msg_id, sender=sender,
+                                  settings=st, spawn=spawn, windows=windows, poke=poke,
+                                  renudge=True)
+            if d["mode"] in ("nudged", "nudged-live-holder", "resumed", "poked"):
+                report["renudged"] = report.get("renudged", 0) + 1
+    report["told"] = (await undelivered.sweep(pool))["told"]
     # the later people a message names: the query above sees only its first addressee
     if st.osiris_trigger_enabled:
         from src.orchestrator.conversations import multi_pending

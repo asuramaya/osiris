@@ -88,3 +88,8 @@ def test_no_text_in_the_stylesheets_is_smaller_than_11_px_and_the_files_tree_sha
         assert not small, (sheet.name, small)
     rooms = (_STATIC / "lines.css").read_text()
     assert ".sd-files .fx-caret { width: 12px; }" in rooms      # 8 px of the row and 12 of the arrow: the words stand 20 px in, as in the other tabs
+
+
+def test_the_empty_messages_tab_says_messages_not_letters() -> None:
+    side = (_STATIC / "side.js").read_text()
+    assert "No messages here." in side and "No letters here" not in side

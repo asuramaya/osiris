@@ -1298,8 +1298,8 @@ def test_the_first_reads_start_with_the_page_and_the_first_real_read_takes_them(
             await page.evaluate("sessionStorage.clear(); localStorage.clear(); history.replaceState({}, '', location.pathname)")
             page.reads.clear()
             await page.reload(); await _until(page, "!!HOME_DATA && Object.keys(NET_EARLY).filter(u => u.startsWith('/home') || u === '/needs' || u === '/agents/status').length === 0")
-            out = await page.evaluate("({left: Object.keys(NET_EARLY), look: NET.look, since: typeof HOME_SINCE})")
-            out["since_urls"] = sorted({r for r in page.reads if r.startswith("/home?since=")})
+            out = await page.evaluate("({left: Object.keys(NET_EARLY)})")
+            out["home"] = [r for r in page.reads if r.split("?")[0] == "/home"]
             out["errors"] = errors
             await browser.close()
             return out
@@ -1308,7 +1308,8 @@ def test_the_first_reads_start_with_the_page_and_the_first_real_read_takes_them(
     # every early read was taken by the real one (an address that did not match would be left over, and asked twice)
     left = [u for u in got["left"] if u.startswith("/home") or u in ("/needs", "/agents/status")]
     assert left == [], got
-    assert len(got["since_urls"]) == 1 and got["look"] is None and got["since"] == "number", got   # one period, the one netget.js worked out
+    # the list never waits for the count of what happened, which it does not show
+    assert set(got["home"]) == {"/home?happened=no"}, got
     assert not got["errors"], got["errors"]
 
 

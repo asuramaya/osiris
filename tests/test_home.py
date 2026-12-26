@@ -163,17 +163,6 @@ def test_what_agents_write_is_escaped_before_it_is_drawn() -> None:
     assert _js("h.homeText(null)") == "" and _js("h.homeText(7)") == "7"
 
 
-@needs_node
-def test_a_glance_away_does_not_empty_the_list_of_what_is_new() -> None:
-    minute = 60000
-    first = _js("h.homePeriod(null, 1e12)")
-    assert first == {"since": 1e12 - 86400000, "seen": 1e12}
-    soon = _js(f"h.homePeriod({{since: 5, seen: 1e12}}, 1e12 + {10 * minute})")
-    assert soon["since"] == 5
-    later = _js(f"h.homePeriod({{since: 5, seen: 1e12}}, 1e12 + {31 * minute})")
-    assert later["since"] == 1e12
-
-
 def _run(script: str) -> Any:
     assert _NODE is not None
     done = subprocess.run(

@@ -42,17 +42,14 @@ function netSleep(ms) { return new Promise(function(done) { setTimeout(done, ms)
 
 // The first screen's reads start with the page, beside the scripts, and the first real read of the same address
 // takes the answer already on its way (once; an answer that is not good is read again the usual way). Over a slow
-// link this saves the wait for the last script. `NET.look` is the period homeLook() would work out (home.js).
+// link this saves the wait for the last script.
 var NET_EARLY = {};
 function netEarlyStart() {
-  var now = Date.now(), saved = null, gap = 30 * 60000, day = 24 * 3600000;
-  try { saved = JSON.parse(localStorage.getItem('osiris.home.look')); } catch (e) { /* first visit */ }
-  var look = !saved || !saved.seen ? { since: now - day, seen: now } : { since: now - saved.seen > gap ? saved.seen : saved.since, seen: now };
-  NET.look = look;
+  var now = Date.now();
   // an address that names an agent is opened for its conversation: that is asked for first of all
   var open = null; try { open = new URLSearchParams(location.search); } catch (e) { /* no address to read */ }
   var job = open && !open.get('sub') && (/^agent:([\w-]+)$/.exec(open.get('open') || '') || [])[1], talk = job ? ['/sessions/' + job + '/conversation?limit=60', '/sessions/' + job + '/looked'] : [];
-  talk.concat(['/home/startable', '/home?since=' + encodeURIComponent(new Date(look.since).toISOString()), '/agents/status', '/agents/roles', '/needs', '/permissions', '/console/list', '/global']).forEach(function(u) {
+  talk.concat(['/home?happened=no', '/console/list', '/home/startable', '/agents/status', '/agents/roles', '/needs', '/permissions', '/global']).forEach(function(u) {
     var ctl = typeof AbortController === 'function' ? new AbortController() : null;
     NET_EARLY[u] = { at: now, ctl: ctl, res: fetch(u, ctl ? { signal: ctl.signal } : undefined).catch(function() { return null; }) };
   });

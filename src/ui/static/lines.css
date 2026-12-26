@@ -92,3 +92,32 @@ body:has(#overlay:not([hidden])) #entity-taxonomy-bar, body:has(#overlay:not([hi
 /* The words of the files tree stand on the same edge as the words of the other tabs (20 px in). */
 .sd-files .fx-row { gap: 0; }
 .sd-files .fx-caret { width: 12px; }
+
+/* On a phone the table of backup places is one card for each place: the label of each field above it, nothing cut at the right. */
+@media (max-width: 720px) {
+  .ee-form-scroll { overflow-x: visible; }
+  .ee-table.ee-form, .ee-table.ee-form tbody, .ee-table.ee-form tr, .ee-table.ee-form td { display: block; width: 100%; box-sizing: border-box; }
+  .ee-table.ee-form thead { display: none; }
+  .ee-table.ee-form tr { padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .ee-table.ee-form td { min-width: 0; border: 0; padding: 4px 0; white-space: normal; }
+  .ee-table.ee-form td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; font-size: 12px; color: var(--muted); }
+  .ee-table.ee-form td:first-child { min-width: 0; }
+  .ee-table.ee-form td input:not([type="checkbox"]), .ee-table.ee-form td select { width: 100% !important; min-height: 40px; box-sizing: border-box; }
+  .ee-table.ee-form td button { min-height: 40px; }
+}
+
+/* On a phone the head keeps its room for the names: the hint that the Status stands beside the path is left out (Details has it). */
+@media (max-width: 720px) { .talk-main.det-shut .hd-statushint { display: none; } }
+
+/* On a phone the path keeps its room for where you are: the first step (Everything) goes to the arrow at the left, the other steps
+   shorten with dots, and the last one, bold, keeps at least six letters' room. */
+@media (max-width: 720px) {
+  .hd-path > .hd-step:first-child, .hd-path > .hd-step:first-child + .sd-slash { display: none; }
+  .hd-path > .hd-step { flex: 0 1 auto; min-width: 0; max-width: 7em; overflow: hidden; text-overflow: ellipsis; }
+  .hd-path > .hd-here { flex: 1 1 0; min-width: 6em; }
+}
+
+/* On Backups and Settings every chooser, fold and field is at least 32 px high (40 on a phone). */
+.overlay select, .overlay summary, .overlay input:not([type="checkbox"]):not([type="radio"]) { box-sizing: border-box; min-height: 32px; }
+.overlay summary { display: flex; align-items: center; }
+@media (max-width: 720px), (pointer: coarse) { .overlay select, .overlay summary, .overlay input:not([type="checkbox"]):not([type="radio"]) { min-height: 40px; } }
