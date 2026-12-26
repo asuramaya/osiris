@@ -13,7 +13,7 @@ from typing import Any
 import asyncpg
 
 from src.orchestrator import conversations as conv
-from src.orchestrator.conversation_reads import keys_of
+from src.orchestrator.conversations import keys_of
 from src.orchestrator.mailbox import OPERATOR_ADDR
 
 # what an agent's own hooks sent in its name before a notice was marked as one
@@ -43,12 +43,20 @@ async def file_old_mail(pool: asyncpg.Pool, *, batch: int = BATCH) -> dict[str, 
     key = await keys_of(pool, every)
     pairs: dict[tuple[str, str], int] = {}
     wide: dict[str, int] = {}
+    notes: dict[str, int] = {}
     ids: list[int] = []
     cids: list[int] = []
     events: list[bool] = []
     for r in rows:
         me = key[r["from_agent"]]
         cid = gone_on.get(r["ex"])
+        notice = is_notice(r["from_agent"], r["body"])
+        if cid is None and notice:
+            where = r["from_project"] or (
+                r["to_project"] if r["to_project"] != OPERATOR_ADDR else None)
+            if str(where) not in notes:
+                notes[str(where)] = await conv.notices_of(pool, where)
+            cid = notes[str(where)]
         if cid is None and r["to_agent"] is None and r["to_project"] not in (None, OPERATOR_ADDR):
             project = str(r["to_project"])
             if project not in wide:
@@ -63,7 +71,7 @@ async def file_old_mail(pool: asyncpg.Pool, *, batch: int = BATCH) -> dict[str, 
             cid = pairs[two]
         ids.append(r["id"])
         cids.append(cid)
-        events.append(is_notice(r["from_agent"], r["body"]))
+        events.append(notice)
     for i in range(0, len(ids), batch):
         await pool.execute(
             "UPDATE fleet_messages m SET conversation_id = v.cid, event = m.event OR v.event "

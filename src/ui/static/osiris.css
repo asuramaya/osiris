@@ -3547,6 +3547,25 @@ button.sd-open { cursor: pointer; }
 .rm-last { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; line-height: 1.42; overflow-wrap: anywhere; }
 @media (max-width: 720px) { .rm-flow { padding: 16px; } .rm-head { padding: 8px 12px; } .rm-box { padding: 0 12px 10px; } .rm-ev { padding-left: 0; } .rm-field textarea { font-size: 16px; } }
 .rm-bad { color: var(--danger-text); }
+/* Threads of a conversation: an open one stands open, an answered one is one line that opens on a press */
+.rm-thread { margin: 0 0 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+.rm-thread.open { border-color: color-mix(in srgb, var(--amber) 45%, var(--border)); }
+.rm-thh { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; box-sizing: border-box; padding: 8px 12px; font: inherit; text-align: left; color: var(--text); background: none; border: 0; border-radius: 10px; cursor: pointer; }
+.rm-thh:hover, .rm-thh:focus-visible { background: var(--panel2); }
+.rm-thc { flex: none; width: 12px; font-size: 12px; color: var(--muted); }
+.rm-tht { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.rm-tht b { font-size: 14px; line-height: 1.35; font-weight: 650; color: var(--text-strong); overflow-wrap: anywhere; }
+.rm-thread.done .rm-tht b { font-weight: 550; }
+.rm-thm { font-size: 12px; line-height: 17px; color: var(--muted); }
+.rm-thw { flex: none; font-size: 13px; color: var(--amber); }
+.rm-thb { padding: 6px 14px 12px; }
+.rm-thb .rm-turn:last-of-type { margin-bottom: 10px; }
+.rm-tbox { margin-top: 4px; }
+.rm-tbox .rm-field textarea { min-height: 36px; padding: 8px 46px 7px 12px; font-size: 14px; border-radius: 10px; }
+.rm-tbox .ov-send { right: 2px; bottom: 2px; width: 32px; height: 32px; font-size: 14px; }
+.rm-tcall { height: 18px; margin: 4px 2px 0; font-size: 12px; line-height: 18px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rm-quiet .rm-top b, .rm-quiet .rm-last { color: var(--muted); font-weight: 500; }
+@media (max-width: 720px) { .rm-thh { min-height: 40px; } .rm-thb { padding: 4px 10px 10px; } .rm-tbox .rm-field textarea { font-size: 16px; } }
 /* Pictures and documents of a message: a row of small thumbnails above its words, sent or being written (paste.css has the row in the box) */
 .talk-thumbs { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin: 0 0 6px; }
 .talk-thumbs:last-child { margin-bottom: 0; }

@@ -16,9 +16,11 @@ from src.orchestrator.messages import _WAITS, Names, together
 NOTE_WINDOW_SECS = 600
 
 
-async def _settle_mine(pool: asyncpg.Pool, cid: int, told: set[str] | None = None) -> int:
+async def _settle_mine(pool: asyncpg.Pool, cid: int, told: set[str] | None = None,
+                       within: set[int] | None = None) -> int:
     """What the conversation still asks of the operator is dealt with. With `told` (the people the
-    reply went to) a question of an agent who is not among them stays open."""
+    reply went to) a question of an agent who is not among them stays open. With `within` (the
+    messages of one thread) nothing outside it is dealt with."""
     from src.orchestrator import conversations as conv
 
     cte, args = await kcte(pool, [cid])
@@ -26,6 +28,8 @@ async def _settle_mine(pool: asyncpg.Pool, cid: int, told: set[str] | None = Non
     for r in await pool.fetch(
             f"{cte} SELECT m.id, m.grade, m.from_agent FROM k m "
             f"WHERE m.cid = ($1::bigint[])[1] AND {_WAITS}", *args):
+        if within is not None and r["id"] not in within:
+            continue
         if (told is not None and r["grade"] == "ask" and r["from_agent"].startswith("agent:")
                 and await conv.person(pool, r["from_agent"]) not in told):
             continue
@@ -104,19 +108,24 @@ async def _open_asks(pool: asyncpg.Pool, cid: int) -> list[Any]:
 async def write_into(
     pool: asyncpg.Pool, cid: int, text: str, to: list[str] | None = None,
     names: Names | None = None, everyone: bool = False, answers: list[int] | None = None,
+    thread: int | None = None,
 ) -> tuple[bool, str, dict[str, Any]]:
     """The operator writes into a conversation, and the words always reach somebody or are not
     stored at all. With names in `to` it is an ask to them (and they are added to the conversation
     if they were not in it). With none: if people in it wait for the operator it is the answer to
     the newest open ask of each, which settles them; else it is read by everyone in it, who are
     not woken (`everyone` says so outright, also while somebody waits). A question of somebody who
-    is not told stays open. The third part says who was told, and who was added."""
+    is not told stays open. With a `thread` the words are typed under that exchange: they answer
+    only its open asks, or with none open they are a reply to its last message, to the other
+    person. The third part says who was told, and who was added."""
     from src.orchestrator import conversations as conv
+    from src.orchestrator.conversation_reads import resolve
     from src.orchestrator.home_actions import _bad
 
     names = names or Names()
     if (wrong := _bad(text)) is not None:
         return False, wrong, {}
+    cid = await resolve(pool, cid) if cid >= conv.FIRST_CONVERSATION else cid
     row = await pool.fetchrow("SELECT state FROM conversations WHERE id = $1", cid)
     cte, args = await kcte(pool, [cid])
     if row is None and not await pool.fetchval(
@@ -133,6 +142,7 @@ async def write_into(
     await names.load(pool)
     told: list[str] = []
     added: list[str] = []
+    mine_ids: set[int] | None = None
     if addresses:
         before = set(await pool.fetchval(
             "SELECT coalesce(array_agg(agent_id), '{}') FROM conversation_people "
@@ -147,6 +157,17 @@ async def write_into(
         added = together([names.of(k) for k in dict.fromkeys(keys) if k not in before])
     else:
         asks = [] if everyone else await _open_asks(pool, cid)
+        last: Any = None
+        if thread is not None and not everyone:
+            mine_ids = {r["id"] for r in await pool.fetch(
+                "SELECT id FROM fleet_messages WHERE coalesce(thread_id, id) = $1", thread)}
+            asks = [r for r in asks if r["id"] in mine_ids]
+            last = await pool.fetchrow(
+                "SELECT id, from_agent, to_agent FROM fleet_messages WHERE conversation_id = $1 "
+                "AND coalesce(thread_id, id) = $2 AND NOT event ORDER BY id DESC LIMIT 1",
+                cid, thread)
+            if last is None:
+                return False, "There is no such thread in this conversation.", {}
         if answers is not None and not everyone:
             # the page said which questions these words answer: no other is answered; if all of
             # those were answered meanwhile, the words are not sent as something else
@@ -173,6 +194,19 @@ async def write_into(
                 except ValueError:
                     continue
                 told.append(await conv.person(pool, asker))
+        elif last is not None:
+            other = last["to_agent"] if last["from_agent"] == OPERATOR_ADDR else last["from_agent"]
+            if other and other != OPERATOR_ADDR:
+                key = await conv.person(pool, other)
+                from src.orchestrator.agents import lineage_head
+                where = key if key.startswith("seat:") else await lineage_head(pool, other)
+                try:
+                    await send_message(pool, from_agent=OPERATOR_ADDR, from_project=None,
+                                       to_agent=where, body=body, reply_to=last["id"],
+                                       grade="ask", conversation=cid)
+                except ValueError as exc:
+                    return False, "That could not be sent: " + str(exc).split(",")[0] + ".", {}
+                told.append(key)
         else:
             readers = await members_of(pool, cid)
             if readers:
@@ -187,7 +221,8 @@ async def write_into(
     if row is not None and row["state"] == "finished":
         await pool.execute("UPDATE conversations SET state='open', finished_at=NULL WHERE id=$1",
                            cid)
-    await _settle_mine(pool, cid, set() if everyone and not addresses else set(told))
+    await _settle_mine(pool, cid, set() if everyone and not addresses else set(told),
+                       within=mine_ids)
     return True, "Sent.", {"told": together([names.of(k) for k in dict.fromkeys(told)]),
                            **({"added": added} if added else {})}
 
@@ -238,8 +273,11 @@ async def start(
 
 
 async def set_state(pool: asyncpg.Pool, cid: int, state: str) -> tuple[bool, str]:
+    from src.orchestrator.conversation_reads import resolve
+
     if state not in ("open", "finished"):
         return False, "A conversation is open or finished."
+    cid = await resolve(pool, cid) if cid >= 1_000_000_000 else cid
     if cid < 1_000_000_000:
         cte, args = await kcte(pool, [cid])
         if not await pool.fetchval(

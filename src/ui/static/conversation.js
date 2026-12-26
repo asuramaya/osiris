@@ -389,9 +389,11 @@ function talkHandedState(m, parent, helper, now) {
   var ago = function(at) { return typeof homeAgo === 'function' ? homeAgo(new Date(at * 1000).toISOString(), now) : ''; };
   return m.answered ? 'Answered ' + ago(m.answered) : m.passed ? 'Passed on to the helper ' + ago(m.passed) + ', not answered yet' : 'Handed to ' + parent + ' ' + ago(m.at) + ', not yet passed on';
 }
+// A helper's own row can do nothing: whether it can be written to is its agent's to say, by the agent's own row
+function talkOwner(talk) { return (typeof talkSessions === 'function' && talkSessions().find(function(s) { return s.id === talk.job; })) || talk.about || {}; }
 function talkHelperBoxHtml(a, talk) {
   var parent = a.of || a.name || 'its agent', helper = talk.sub.id, sent = talkHandedOf(talk.job, helper, talk), now = typeof netNow === 'function' ? netNow() : Date.now(), draft = talk.drafts['h:' + helper] || '';
-  a = (typeof talkSessions === 'function' && talkSessions().find(function(s) { return s.id === talk.job; })) || a;   // the agent's own row says whether it can be written to
+  a = talkOwner({ job: talk.job, about: a });
   var can = homeCan(a, 'send'), wake = !can && homeCan(a, 'resume'), way = (talk.helperInfo && talk.helperInfo.way) || [], said = talk.helperSaid ? '<p class="home-result bad" role="alert">' + homeText(talk.helperSaid) + '</p>' : '';
   var trail = sent.slice(-4).map(function(m) { var s = m.answered ? 'answered' : m.passed ? 'passed' : 'handed'; return '<p class="hd-hmsg ' + s + '"><span class="hd-hwords">' + homeText(m.text.length > 160 ? m.text.slice(0, 157) + '\u2026' : m.text) + '</span><em>' + homeText(talkHandedState(m, parent, helper, now)) + '</em></p>'; }).join('');
   var through = way.length ? ', through ' + way.map(function(w) { return w.name; }).join(', then ') + ',' : '';
@@ -405,7 +407,7 @@ async function talkHelperSay() {
   var t = document.getElementById('helper-say'), sub = TALK.sub; if (!t || !sub || sub.kind !== 'helper' || TALK.helperBusy) return;
   var text = t.value.trim(); if (!text) return;
   var job = TALK.job, helper = sub.id; TALK.helperBusy = true; TALK.helperSaid = '';
-  if (!homeCan(TALK.about, 'send')) {   // as for a normal agent: sending starts it again
+  if (!homeCan(talkOwner(TALK), 'send')) {   // as for a normal agent: sending starts it again
     var woke = await homePost('/home/resume', { sessions: [job] }), first = (woke.results || [])[0] || woke;
     if (!first.ok) { TALK.helperBusy = false; TALK.helperSaid = 'Not sent. ' + (first.detail || 'It could not be started.'); if (TALK.job === job) talkPaintBox(true); return; }
     TALK.about = Object.assign({}, TALK.about, { can: ['send'], state: 'idle' });
@@ -865,8 +867,8 @@ async function talkOpen(job, focus, sub) {
   var turn = TALK.turn;
   var row = talkSessions().find(function(s) { return s.id === job; });
   if (sub) { // a helper or a command of this session: its name comes from the tree
-    var kids = CREW.live && CREW.live.sessions[job] ? CREW.live.sessions[job].children : [], kid = kids.find(function(c) { return c.id === sub.id; }) || {}, owner = row ? row.name : 'the agent';
-    row = { id: job, name: kid.name || (sub.kind === 'shell' ? 'Command' : 'Helper'), state: kid.running ? 'working' : 'finished', project: (sub.kind === 'shell' ? 'Command of ' : 'Helper of ') + owner, of: owner, can: [], url: '', object: null };
+    var kids = CREW.live && CREW.live.sessions[job] ? CREW.live.sessions[job].children : [], kid = kids.find(function(c) { return c.id === sub.id; }) || {}, owner = row ? row.name : '';
+    row = { id: job, name: kid.name || (sub.kind === 'shell' ? 'Command' : 'Helper'), state: kid.running ? 'working' : 'finished', project: (sub.kind === 'shell' ? 'Command of ' : 'Helper of ') + (owner || 'its agent'), of: owner, can: [], url: '', object: null };
   }
   detScope(sub ? 'agent' : 'agent', job, row ? row.name : job);
   Object.assign(TALK, { at: TALK.job === job ? TALK.at : null, job: job, sub: sub || null, project: null, about: row || null, items: [], older: null, pending: null, busy: '', said: null, follow: true });
@@ -878,7 +880,7 @@ async function talkOpen(job, focus, sub) {
     var got = await talkRead(job);
     if (turn !== TALK.turn) return;
     TALK.tries = 0; TALK.about = Object.assign({}, got, { items: null }, row || {});
-    TALK.items = got.items; TALK.older = got.older; TALK.helperInfo = got.helper_info || null; if (TALK.sub && TALK.sub.kind === 'helper') setTimeout(talkHelperWatch, 0);
+    TALK.items = got.items; TALK.older = got.older; TALK.helperInfo = got.helper_info || null; if (TALK.sub && !TALK.about.of && TALK.helperInfo && TALK.helperInfo.parent) { TALK.about.of = TALK.helperInfo.parent; TALK.about.project = 'Helper of ' + TALK.helperInfo.parent; } if (TALK.sub && TALK.sub.kind === 'helper') setTimeout(talkHelperWatch, 0);
     TALK.looked = null; try { TALK.looked = (await (await talkNet('/sessions/' + encodeURIComponent(job) + '/looked')).json()).at; } catch (e) { /* no mark: open at the end */ }
     if (turn !== TALK.turn) return;
     var place = !sub && TALK.places && TALK.places[job];
@@ -1212,4 +1214,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('drop', function(e) { mark(false); if (drops(e)) { e.preventDefault(); if (!TALK.busy) pasteTake(e); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { TALK, talkHelperBoxHtml, talkHandedState, talkHelperHeadHtml, talkTokens, talkWorkingLine, talkStepHtml, TALK_LOOKS, talkArrived, talkPasted, talkPicsKnown, talkNamesKnown, talkCutName, talkPicHtml, talkMineHtml, openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyParts, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { TALK, talkHelperSay, talkHelperBoxHtml, talkHandedState, talkHelperHeadHtml, talkTokens, talkWorkingLine, talkStepHtml, TALK_LOOKS, talkArrived, talkPasted, talkPicsKnown, talkNamesKnown, talkCutName, talkPicHtml, talkMineHtml, openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyParts, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };

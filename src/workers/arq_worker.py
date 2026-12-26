@@ -168,6 +168,16 @@ async def _file_old_mail(pool: Any) -> None:
         return
     if got["messages"]:
         _log.info(summary(got))
+    # conversations that are the same two people (or only programs) are joined, once; run again it
+    # finds nothing. No message is changed, and `unmerge` puts one back.
+    from src.orchestrator import conversation_merge
+    try:
+        joined = await conversation_merge.merge(pool, dry_run=False)
+    except Exception:
+        _log.exception("double conversations were not joined; they stay as they are")
+        return
+    if joined["moved"] or joined["rekeyed"]:
+        _log.info(conversation_merge.summary(joined))
 
 
 async def startup(ctx: dict[str, Any]) -> None:

@@ -3086,14 +3086,16 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     @app.get("/conversations/{cid}", response_model=None)
     async def conversation_read_route(
         cid: int, request: Request, before: int | None = None, limit: int = 40,
-        p: asyncpg.Pool = Depends(get_pool),
+        thread: int | None = None, p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any] | JSONResponse:
-        """One conversation, oldest message first. Reading it settles nothing."""
+        """One conversation, oldest message first (or one of its threads). Reading settles
+        nothing."""
         from src.orchestrator import conversation_reads as cr
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
-        found = await cr.read_conversation(p, _names(), cid, before=before, limit=limit) \
+        found = await cr.read_conversation(p, _names(), cid, before=before, limit=limit,
+                                          thread=thread) \
             if cid <= _MAX_NUMBER else None
         return found or JSONResponse({"ok": False, "detail": "There is no such conversation."},
                                      status_code=404)
@@ -3128,7 +3130,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return JSONResponse({"ok": False, "detail": "There is no such conversation."},
                                 status_code=404)
         ok, detail, more = await cw.write_into(
-            p, cid, body.text, body.to, names=_names(), answers=body.answers)
+            p, cid, body.text, body.to, names=_names(), answers=body.answers,
+            thread=body.thread)
         if not ok:
             return JSONResponse({"ok": False, "detail": detail}, status_code=400)
         return {"ok": True, **more}
@@ -3903,6 +3906,7 @@ class ConversationWriteBody(BaseModel):
     text: str
     to: list[str] = []
     answers: list[int] | None = None   # the questions the page said these words answer
+    thread: int | None = None   # the exchange these words are typed under
 
 
 class ConversationStartBody(BaseModel):

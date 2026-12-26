@@ -395,3 +395,22 @@ def test_a_session_with_no_seat_is_said_in_calm_words_not_as_a_name_to_check() -
               "process.stdout.write(JSON.stringify([d.detPlainError(\"no agent named 'Ada', check the name or use the agent id\"), d.detPlainError('Failed to fetch')]))")
     got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
     assert got == ["Ada has no seat yet, so there is no work, mail or history of its to show here.", ""]
+
+
+@needs_node
+def test_words_to_a_helper_of_a_running_agent_are_sent_and_no_running_agent_is_started_again() -> None:
+    """The helper's own row can do nothing; whether its agent can be written to stands in the agent's row."""
+    assert _NODE is not None
+    script = (
+        f"const c=require({json.dumps(str(_STATIC / 'conversation.js'))});"
+        "global.window={};global.localStorage={setItem(){},getItem(){return null}};"
+        "const field={id:'helper-say',value:'Trial',style:{},closest(){return null}};"
+        "global.document={getElementById:i=>i==='helper-say'?field:null,querySelector:()=>null,addEventListener(){},activeElement:null};"
+        "global.setInterval=()=>0;global.setTimeout=()=>0;const calls=[];"
+        "global.fetch=async(u)=>{calls.push(String(u));return {ok:true,status:200,json:async()=>({ok:true,at:1}),text:async()=>'{\"ok\":true,\"at\":1}'}};"
+        "global.HOME_DATA={sessions:[{id:'j1',name:'Ada',can:['send']}]};"
+        "Object.assign(c.TALK,{job:'j1',sub:{kind:'helper',id:'h1'},about:{id:'j1',can:[],of:'Ada'},drafts:{},handed:{}});"
+        "(async()=>{await c.talkHelperSay();process.stdout.write(JSON.stringify({calls,said:c.TALK.helperSaid,kept:(c.TALK.handed['j1/h1']||[]).length}));process.exit(0)})()")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    assert not any("resume" in u for u in got["calls"]), got
+    assert any("/sessions/j1/helper/h1/say" in u for u in got["calls"]) and got["said"] == "" and got["kept"] == 1

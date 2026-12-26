@@ -165,3 +165,55 @@ def test_the_page_names_the_questions_its_words_answer_so_a_second_answer_is_ref
       const quiet=C({people:['Ada','Bo','You']}), vague=C({people:['Ada','Bo','You'],waiting:[{person:'You',message:7}]});
       const u=(x)=>x===undefined?'server decides':x; return {a:u(r.convoWho('Yes.',asked).answers),q:u(r.convoWho('Note.',quiet).answers),v:u(r.convoWho('Yes.',vague).answers),named:u(r.convoWho('@Ada hi',asked).answers)};""")
     assert got["a"] == [7] and got["q"] == [] and got["v"] == "server decides" and got["named"] == "server decides"
+
+
+_TH = """const T=(id,x)=>Object.assign({id,first:'First '+id,by:'Ada',count:2,ask:true,state:'answered',waiting:[],at,last_at:at},x);
+const P=(x)=>C(Object.assign({threads:[],items:[]},x));"""
+
+
+@needs_node
+def test_programs_notices_are_one_quiet_row_at_the_end_that_never_counts() -> None:
+    got = _run("""r.CONVOS.read['global:']={items:[C({id:'n1',kind:'notices',project:'osiris',unread_for_you:5,waiting:[{person:'You',message:1}],last:{from:'cron',text:'retention: nothing removed',at:'2026-12-25T11:59:00Z',event:true}}),
+        C({id:'a',last:{from:'Ada',text:'x',at:'2026-12-25T10:00:00Z'}})]};
+      const by=r.convosBy({kind:'global'}), html=r.convoEntryHtml(by.open[1],now);
+      return {open:by.open.map(c=>c.id),you:by.you.length,html,title:r.convoTitle(by.open[1])};""")
+    assert got["open"] == ["a", "n1"] and got["you"] == 0 and got["title"] == "Notices"
+    assert "rm-quiet" in got["html"] and "new for you" not in got["html"] and "sd-amber" not in got["html"]
+
+
+@needs_node
+def test_a_thread_that_waits_stands_open_and_an_answered_one_is_a_line_that_opens_on_a_press() -> None:
+    got = _run(_TH + """
+      const c=P({threads:[T(9,{state:'open',waiting:['Bo'],ask:true}),T(8),T(7),T(6,{count:5})],
+        items:[M(9,'Ada','Open one?',{ask:true,thread:9,open_for:['Bo']}),M(8,'Ada','Eight',{thread:8}),M(7,'Ada','Seven',{thread:7}),M(6,'Ada','Six',{thread:6})]});
+      const first=r.convoThreadsHtml(c,now); r.CONVOS.topen[7]=true; const pressed=r.convoThreadsHtml(c,now); r.CONVOS.topen={};
+      return {first,pressed,sections:(first.match(/<section/g)||[]).length};""")
+    first = got["first"]
+    assert got["sections"] == 4
+    assert "Waits for Bo" in first and first.index("First 6") < first.index("First 7") < first.index("First 9")   # oldest at the top, the newest at the foot
+    assert first.count("data-convo-tform") == 2                  # the open one and the second newest; 7 and 6 are lines
+    assert 'data-thread="7" data-open="false"' in first and "<textarea" in got["pressed"] and got["pressed"].count("data-convo-tform") == 3
+    assert "5 messages" in first and "Ada" in first
+
+
+@needs_node
+def test_the_page_stops_at_the_newest_threads_and_older_come_on_a_press() -> None:
+    got = _run(_TH + """
+      const th=[]; for (let i=20;i>=1;i--) th.push(T(i)); const c=P({threads:th});
+      const a=r.convoThreadsHtml(c,now); r.CONVOS.tshown+=10; const b=r.convoThreadsHtml(c,now); r.CONVOS.tshown=8;
+      return {a:(a.match(/<section/g)||[]).length,b:(b.match(/<section/g)||[]).length,button:/Earlier threads \\((\\d+)\\)/.exec(a)[1]};""")
+    assert got == {"a": 8, "b": 18, "button": "12"}
+
+
+@needs_node
+def test_the_foot_of_the_page_starts_a_new_thread_and_never_answers_one_that_waits() -> None:
+    got = _run(_TH + """
+      const asks=[M(4,'Bo','May I?',{ask:true,thread:4,open_for:['You']})];
+      const one=P({people:['Bo','You'],threads:[T(4,{state:'open',waiting:['You']})],items:asks});
+      const all=P({kind:'project',project:'osiris',people:['Ada','Bo','You'],threads:[T(4,{state:'open',waiting:['You']})],items:asks});
+      const old=C({people:['Bo','You'],items:asks});
+      return {one:r.convoNewWho('hello',one,[]),all:r.convoNewWho('hello',all,[]),old:r.convoWho('hello',old,[]),named:r.convoNewWho('@Bo hello',one,[]).to};""")
+    assert got["one"]["to"] == ["Bo"] and got["one"].get("answers") is None and "new thread" in got["one"]["line"]
+    assert got["all"]["answers"] == [] and got["all"]["to"] == []
+    assert got["old"]["answers"] == [4]                      # without threads the old rule stands
+    assert got["named"] == ["Bo"]

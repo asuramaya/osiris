@@ -38,19 +38,38 @@ _CITES = re.compile(
     r"|(?<![\w/])#(\d{3,9}))\b", re.I)
 
 
-async def person(pool: asyncpg.Pool | asyncpg.Connection, address: str) -> str:
-    """The key a person is kept under: the seat they hold, else the root of their lineage."""
-    if address == OPERATOR_ADDR or address.startswith("seat:"):
-        return address
+async def keys_of(pool: asyncpg.Pool | asyncpg.Connection,
+                  addresses: set[str]) -> dict[str, str]:
+    """`{address: the person it is}`, the ONE place a person's key is worked out. An agent is the
+    seat it holds (the newest holder's, when several generations of its line hold one), else the
+    root of its lineage after any merge, so every generation is the same person and an agent that
+    gets a seat later is found under that seat, and one that lost its seat keeps the seat it last
+    held. Seats, the operator and programs are themselves."""
     from src.orchestrator.agents import _generation
-    from src.orchestrator.seats import held_seat
+    from src.orchestrator.folds import canonical_agent
 
-    if address.startswith("agent:"):
-        held = await held_seat(pool, address)
-        if held is not None:
-            return str(held["seat_id"])
-        return _generation(address)[0]
-    return address  # a program's name ("cron:...") is its own person
+    agents = [a for a in addresses if a.startswith("agent:")]
+    holds = await pool.fetch(
+        "SELECT h.canonical AS holder, t.canonical AS seat, l.first_seen AS since, "
+        "(l.valid_until IS NULL OR l.valid_until > now()) AS now FROM links l "
+        "JOIN objects h ON h.id=l.from_id AND h.type='Agent' "
+        "JOIN objects t ON t.id=l.to_id AND t.type='Seat' WHERE l.type='holds'"
+    ) if agents else []
+    out = {a: a for a in addresses if not a.startswith("agent:")}
+    for a in agents:
+        base = _generation(a)[0]
+        mine = [r for r in holds if r["holder"] in (a, base) or r["holder"].startswith(base + "-")]
+        exact = [r for r in mine if r["holder"] == a]
+        # a seat held now wins, else the seat last held: a person who lost a seat keeps it
+        pick = max(exact or mine, key=lambda r: (r["now"], r["since"], r["holder"]), default=None)
+        out[a] = str(pick["seat"]) if pick is not None else _generation(
+            await canonical_agent(pool, a))[0]
+    return out
+
+
+async def person(pool: asyncpg.Pool | asyncpg.Connection, address: str) -> str:
+    """The key a person is kept under (see `keys_of`)."""
+    return (await keys_of(pool, {address}))[address]
 
 
 def cited(body: str) -> list[int]:
@@ -73,6 +92,16 @@ async def standing(pool: asyncpg.Pool, project: str, who: str) -> int:
         "INSERT INTO conversations (project, kind, created_by) VALUES ($1,'project',$2) "
         "ON CONFLICT (project) WHERE kind = 'project' DO UPDATE SET project = excluded.project "
         "RETURNING id", project, who)
+    return int(cid)
+
+
+async def notices_of(pool: asyncpg.Pool, project: str | None) -> int:
+    """A project's one quiet list of what programs wrote: notices never make a conversation each."""
+    where = (project or "osiris").removeprefix("repo:")
+    cid = await pool.fetchval(
+        "INSERT INTO conversations (project, kind, created_by) VALUES ($1,'notices','programs') "
+        "ON CONFLICT (project) WHERE kind = 'notices' DO UPDATE SET project = excluded.project "
+        "RETURNING id", where)
     return int(cid)
 
 
@@ -141,6 +170,8 @@ async def place(
                 cid = await of_message(pool, n, me)
                 break
     project = to_project if to_project and to_project != OPERATOR_ADDR else from_project
+    if cid is None and event and not title:
+        cid = await notices_of(pool, project)       # what a program wrote: one quiet list
     if cid is None and title:
         cid = int(await pool.fetchval(
             "INSERT INTO conversations (title, project, kind, created_by) "
