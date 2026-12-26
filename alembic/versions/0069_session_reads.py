@@ -1,6 +1,4 @@
-"""session_reads: a durable per-agent read-set log (PROVENANCE PIECE 1, thread
-bc6a5d455da2's sibling wave — thread da545039f2ba, ruling bb3e4422 "provenance by
-channel, not by text").
+"""session_reads: a durable per-agent read-set log.
 
 The MCP server stamps one row here every time a session reads an id through a
 tracked door (inbox lease/peek, recall, dossier, search/graph_search hit,

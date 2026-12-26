@@ -15,7 +15,7 @@ class Settings(BaseSettings):
         env_file=(".env", str(Path.home() / ".config" / "osiris" / "install.env")),
         extra="ignore")
 
-    # "full": the whole server. "core": nine tools only (src/mcp_profile.py). Off by default.
+    # "full": the whole server. "core": eleven tools only (src/mcp_profile.py). Off by default.
     osiris_mcp_profile: str = "full"
     database_url: str = "postgresql://osiris:osiris@127.0.0.1:5432/osiris"
     redis_url: str = "redis://127.0.0.1:6379/0"

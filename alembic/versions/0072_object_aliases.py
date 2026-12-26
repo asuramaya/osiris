@@ -1,6 +1,4 @@
 """object_aliases: a renamed project's OLD canonical stays resolvable forever
-(operator ruling "A RENAME MIGRATES THE CANONICAL TOO", grounds 488ae750/b5663511,
-Thoth DM 12786)
 
 Revision ID: 0072
 Revises: 0071

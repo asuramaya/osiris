@@ -1,5 +1,4 @@
-"""thread_closure_edges' resolved_by arm reads its strength from SOURCE, not just edge type
-(Thoth DM 2958/2975, thread 13725dbb — the closure-backfill design).
+"""thread_closure_edges' resolved_by arm reads its strength from SOURCE, not just edge type.
 
 THE GAP: strength was hardcoded per edge TYPE — resolved_by/answers always 'strong',
 closed_by always 'weak'. That conflated two independent questions: what KIND of link this

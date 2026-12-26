@@ -1,6 +1,4 @@
-"""fleet_messages.prior_art — the read-side hop of prior-art surfacing (obligation
-a6198075, operator's own critique: "why does 'read the graph before rederiving' have
-to be a mail instruction, why is that not architecture?")
+"""fleet_messages.prior_art — the read-side hop of prior-art surfacing
 
 Prior-art surfacing (record_decision/record_practice, thread 44635c42/ruling 1e6d7367)
 only ever fired at WRITE time — nothing fired when a task was DISPATCHED or RECEIVED,

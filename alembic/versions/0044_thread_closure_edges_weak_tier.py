@@ -1,9 +1,9 @@
-"""thread_closure_edges gains its weak tier — `closed_by` (Thread -> Agent), landed by
-Khnum's Phase 1a (commit 23c5991, decision cb38d922): resolve_thread() now mints exactly
+"""thread_closure_edges gains its weak tier — `closed_by`, landed by
+an earlier change: resolve_thread() now mints exactly
 one closure edge per close — `resolved_by` when `artifact` resolves to a Commit/Decision
 (unchanged, strong), else `closed_by` to the resolving agent (new, weak) — so a close with
 no citable artifact, the majority of resolve_thread() calls and the single largest source
-of cb38d922's 408 untraceable closures, now leaves a traversable edge too.
+of the 408 untraceable closures, now leaves a traversable edge too.
 
 THIS IS EXACTLY THE ONE-LINE EXTENSION 0043's own docstring named as the whole point of
 building the view as a UNION ALL of typed arms instead of an opaque join: one more arm,

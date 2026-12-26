@@ -1,4 +1,4 @@
-"""the organized desk — bands, dim annotations (operator direction, 2026-07-11)
+"""the organized desk — bands, dim annotations
 
 Revision ID: 0026
 Revises: 0025

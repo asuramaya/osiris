@@ -291,9 +291,29 @@ def _python312() -> bool:
     return _probe(["uv", "python", "find", "3.12", "--offline"])
 
 
+QUIET_LOG = "OSIRIS_SETUP_LOG"     # in a step's environment: write what it prints to this file
+
+
 def _run(cmd: Sequence[str], env: dict[str, str]) -> int:
+    log = env.get(QUIET_LOG)
+    if log:
+        clean = {k: v for k, v in env.items() if k != QUIET_LOG}
+        with open(log, "ab") as fh:
+            # unbounded-wait-ok: an install step (migrations) runs as long as it needs
+            got = subprocess.run(list(cmd), env=clean, stdout=fh, stderr=subprocess.STDOUT)
+            return got.returncode
     # unbounded-wait-ok: an install step (package sync, migrations) runs as long as it needs
     return subprocess.run(list(cmd), env=env).returncode
+
+
+def migration_steps(env: Env, current: object) -> int:
+    """How many migrations the database still has to take: those numbered after its version."""
+    here = int(current) if isinstance(current, str) and current.isdigit() else 0
+    folder = env.repo / "alembic" / "versions"
+    try:
+        return sum(1 for p in folder.glob("[0-9][0-9][0-9][0-9]_*.py") if int(p.name[:4]) > here)
+    except OSError:
+        return 0
 
 
 @dataclass
@@ -1012,9 +1032,22 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
             made.append(what)
         _save(env, rec)
 
-    def step(label: str, cmd: Sequence[str]) -> bool:
+    def step(label: str, cmd: Sequence[str], log: Path | None = None) -> bool:
+        """Run one step. With `log`, what it prints goes to that file and only its last lines are
+        shown, and only if it fails."""
         say(f"  ... {label}")
-        if env.execute(cmd, e) != 0:
+        if log is not None:
+            _private_dir(log.parent)
+            log.write_bytes(b"")
+        quiet = {**e, QUIET_LOG: str(log)} if log is not None else e
+        if env.execute(cmd, quiet) != 0:
+            if log is not None:
+                lines = log.read_text(errors="replace").splitlines()
+                tail = [ln for ln in lines if ln.strip()][-12:]
+                say("  The last lines it printed:")
+                for ln in tail:
+                    say(f"    {ln}")
+                say(f"  The whole of it is in {log}")
             say(f"  FAILED: {label}. Nothing after it was run; fix that and run setup again, "
                 "it picks up where this stopped.")
             return False
@@ -1083,7 +1116,9 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
         rec["last_copy"] = str(copy)
         _save(env, rec)
     before = current if current not in (None, UNKNOWN) else "none known"
-    if not step("applying migrations", uv + ["alembic", "upgrade", "head"]):
+    steps = migration_steps(env, current)
+    if not step(f"preparing the database ({steps} steps)" if steps else "checking the database",
+                uv + ["alembic", "upgrade", "head"], log=env.run_dir / "migrate.log"):
         say("  The database changes of one upgrade run in one transaction, so a failed run "
             f"leaves the database at the revision it had before ({before}). "
             "The servers are stopped. Fix the cause and run setup again; until then the code you "

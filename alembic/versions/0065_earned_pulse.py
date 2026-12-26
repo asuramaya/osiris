@@ -1,5 +1,4 @@
-"""agent_mounts.earned_pulse_at — a durable, provenance-bearing pulse (THE EARNED-PULSE
-COLUMN, decisions 04c1b4b4/687cba9d/813bcb14, thread 870d7391, operator ruling 2026-09-11).
+"""agent_mounts.earned_pulse_at — a durable, provenance-bearing pulse.
 
 THE GAP THIS CLOSES: 0028 (provisional mounts) made `last_seen` nullable so a whisper seat
 could exist without a pulse — but the "earned vs granted" distinction it introduced stayed

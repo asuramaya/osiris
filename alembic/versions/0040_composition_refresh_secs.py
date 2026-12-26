@@ -1,4 +1,4 @@
-"""compositions learn how often they want to be alive — refresh_secs (ruling cf9286b2)
+"""compositions learn how often they want to be alive — refresh_secs
 
 Revision ID: 0040
 Revises: 0039

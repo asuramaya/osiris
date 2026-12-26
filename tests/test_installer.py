@@ -1629,3 +1629,34 @@ def test_the_setup_lock_is_one_whatever_the_temporary_folder_is(
     assert installer._take_run_lock(fake.env) is None
     assert held is not None
     os.close(held)
+
+
+def test_the_database_steps_are_one_line_and_a_failure_shows_the_last_lines(tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    versions = fake.env.repo / "alembic" / "versions"
+    versions.mkdir(parents=True)
+    for n in range(1, 6):
+        (versions / f"{n:04d}_step.py").write_text("")
+    inner = fake.env.execute
+
+    def noisy(cmd, e):  # type: ignore[no-untyped-def]
+        log = e.get("OSIRIS_SETUP_LOG")
+        if log and "alembic" in cmd:             # what alembic prints goes where setup asked
+            with open(log, "a") as fh:
+                for n in range(1, 21):
+                    fh.write(f"INFO  [alembic] Running upgrade {n - 1:04d} -> {n:04d}, step {n}\n")
+                if fake.fail_on:
+                    fh.write("sqlalchemy.exc.ProgrammingError: relation does not exist\n")
+        return inner(cmd, e)
+
+    fake.env.execute = noisy
+    fake.state = ("0002", "0005")
+    assert fake.run() == 0
+    text = "\n".join(fake.out)
+    assert "preparing the database (3 steps)" in text and "Running upgrade" not in text
+    fake.rev, fake.state, fake.fail_on = "r2", ("0002", "0005"), "alembic upgrade"
+    assert fake.run() == 1
+    text = "\n".join(fake.out)
+    assert "The last lines it printed:" in text and "relation does not exist" in text
+    assert text.count("Running upgrade") == 11 and "migrate.log" in text
+    assert (fake.env.run_dir / "migrate.log").read_text().count("Running upgrade") == 20

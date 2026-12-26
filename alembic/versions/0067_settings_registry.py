@@ -1,5 +1,4 @@
-"""settings — THE SETTINGS MENU's own substrate (ruling be1b2e47, operator 2026-09-12;
-thread f4498ab304e4 piece 1, Thoth's GO mail 10040), generalizing backup_settings' own
+"""settings — THE SETTINGS MENU's own substrate, generalizing backup_settings' own
 singleton-table shape (migration 0066) into ONE table every future knob writes into.
 
 WHY NOT ANOTHER SINGLETON TABLE PER KNOB: backup_settings/console_state each needed their

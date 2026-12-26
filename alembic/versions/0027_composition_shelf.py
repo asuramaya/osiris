@@ -1,4 +1,4 @@
-"""compositions learn to say what they are — description + section (ruling 923c380f)
+"""compositions learn to say what they are — description + section
 
 Revision ID: 0027
 Revises: 0026

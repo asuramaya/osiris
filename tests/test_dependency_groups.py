@@ -35,3 +35,17 @@ def test_the_lock_agrees_with_the_project_file() -> None:
     block = lock[lock.index('name = "osiris"\nversion'):]
     group = block[block.index("full = [\n"):block.index("]\n", block.index("full = [\n"))]
     assert all(f'name = "{n}"' in group for n in IMPORTS)
+
+
+def test_what_setup_prints_of_a_migration_names_no_agent_no_quote_and_no_record_number() -> None:
+    """A newcomer sees the first paragraph of each migration's docstring; it is plain words."""
+    import ast
+
+    bad = re.compile(r"Thoth|Khnum|Ptah|Seshat|Sekhmet|Imhotep|\bRa\b|DM \d|\bmsg\b|"
+                     r"(?:thread|decision|ruling) [0-9a-f]{6}|task #\d+|\"[^\"]{25,}\"")
+    found = []
+    for path in sorted((ROOT / "alembic" / "versions").glob("[0-9]*.py")):
+        doc = ast.get_docstring(ast.parse(path.read_text())) or ""
+        for hit in bad.findall(doc.split("\n\n")[0]):
+            found.append(f"{path.name}: {hit}")
+    assert not found, found

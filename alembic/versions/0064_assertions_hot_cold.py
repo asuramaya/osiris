@@ -1,5 +1,4 @@
-"""assertions hot/cold split -- THE EVENT LOG COLD PARTITION (dispatch wave 12, THE VAULT
-BUILD): the assertions table, 3.1GB and append-only, moves its bulk out of the hot path
+"""assertions hot/cold split -- THE EVENT LOG COLD PARTITION: the assertions table, 3.1GB and append-only, moves its bulk out of the hot path
 behind an umbrella view that keeps every existing caller working unchanged.
 
 THE CHOICE (A vs B, both investigated before writing this): NATIVE Postgres declarative

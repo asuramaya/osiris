@@ -734,9 +734,21 @@ async def _fn_search(pool: asyncpg.Pool, subject: uuid.UUID | None, args: dict[s
                         "best-covered first"} if relaxed and not fuzzy else {}),
             **({"note": "exact matches found nothing: these are spelling-tolerant "
                         "(trigram) matches"} if fuzzy else {}),
-            **({"note": "no hits: logged, the zero-hit rate is watched"} if not hits else {}),
+            **({"note": _no_hits_note()} if not hits else {}),
             **({"note": "typo search timed out; try fewer or exact words"}
                if typo_timed_out else {})}
+
+
+def _no_hits_note() -> str:
+    """Why nothing was found, in one sentence. An install without the search model finds by the
+    words themselves only, and says so with the command that adds the rest."""
+    from src.missing import full_command
+    from src.orchestrator import semantics
+
+    if semantics.resolve_embedder() is None:
+        return ("no hits for these words. This install finds only the words themselves, not what "
+                f"they mean; add searching by meaning with `{full_command()}`.")
+    return "no hits: logged, the zero-hit rate is watched"
 
 
 # THE RARITY-WEIGHTED RELAXATION: the ANY-term retry's rank is the sum

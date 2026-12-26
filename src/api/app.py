@@ -2019,8 +2019,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         """Return the first-run stepper's ordered step list: what's done, what's
         missing, what needs attention, and which step to act on next. Several seconds of
         process and file reads, so done once and kept ready (see warm_cache.py)."""
-        return await request.app.state.warm.get(  # type: ignore[no-any-return]
-            "readiness", lambda: _readiness_steps(p))
+        from src.missing import capabilities
+
+        got = await request.app.state.warm.get("readiness", lambda: _readiness_steps(p))
+        # what this install can do, yes or no each, so the page offers only what can work
+        return {**got, "can": capabilities(get_settings().redis_url)}
 
     async def _readiness_steps(p: asyncpg.Pool) -> dict[str, Any]:
         from src.orchestrator.backup_settings import get_backup_settings

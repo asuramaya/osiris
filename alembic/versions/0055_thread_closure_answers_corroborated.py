@@ -1,5 +1,5 @@
 """thread_closure_edges' answers arm requires SAME-SOURCE status='resolved' corroboration —
-the mint_bears_on conflation fix (Thoth DM 6230/6234, decision 36cbec2f).
+the mint_bears_on conflation fix.
 
 THE INVARIANT THIS VIEW WAS BUILT ON (0043's own docstring, now FALSE): "`answers`
 (Decision -> Thread): record_decision(resolves=...) mints this in the same transaction as

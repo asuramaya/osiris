@@ -1,5 +1,4 @@
-"""mcp_tool_stats.response_bytes — the byte-per-call column context diet round 3 needs
-(Thoth DM 7667, off decision 32b0c88f).
+"""mcp_tool_stats.response_bytes — the byte-per-call column context diet round 3 needs.
 
 Round 2 (dossier/roster opt-ins) had to substitute live-representative measurement for
 the dispatch's own literal ask — a true 24h bytes-per-call log — because this table

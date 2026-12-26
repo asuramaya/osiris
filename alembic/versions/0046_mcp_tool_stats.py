@@ -1,5 +1,4 @@
-"""mcp_tool_stats — per-tool call telemetry for the MCP surface (task #167, dispatch msg
-4029/4034)
+"""mcp_tool_stats — per-tool call telemetry for the MCP surface
 
 Revision ID: 0046
 Revises: 0045

@@ -25,21 +25,24 @@ async def test_the_default_is_the_whole_server_and_the_profile_is_off() -> None:
     assert len(names) > 60 and {mcp_profile.real_name(n) for n in mcp_profile.CORE} <= names     # every core tool is a real tool of the full server
 
 
-async def test_core_lists_nine_tools_each_with_its_own_short_wording(core: object) -> None:
+async def test_core_lists_eleven_tools_each_with_its_own_short_wording(core: object) -> None:
     tools = await srv.mcp.list_tools()
-    assert sorted(t.name for t in tools) == sorted(mcp_profile.CORE) and len(tools) == 9
+    assert sorted(t.name for t in tools) == sorted(mcp_profile.CORE) and len(tools) == 11
     for t in tools:
         assert t.description and len(t.description) < 700
         assert t.inputSchema["type"] == "object" and "title" not in json.dumps(t.inputSchema.get("properties", {}))
     schema = {t.name: t.inputSchema for t in tools}
     assert set(schema["record_decision"]["properties"]) == {"summary", "kind", "rationale", "grounds", "supersedes", "repo"}
-    assert "inbox" not in schema and "send" not in schema and set(schema["acknowledge"]["properties"]) == {"ref"}   # mail stays in the full server
+    assert set(schema["acknowledge"]["properties"]) == {"ref"}
+    # an agent here can write and read mail: the console offers messages, so the tools must be there
+    assert set(schema["send"]["properties"]) == {"body", "to_agent", "to", "reply_to", "grade", "topic"} and schema["send"]["required"] == ["body"]
+    assert set(schema["inbox"]["properties"]) == {"ack", "conversations", "conversation"}
     assert "ONLY what the person" in next(t.description for t in tools if t.name == "record_decision")   # an agent's own choice is a 'choice'
     assert schema["record_decision"]["required"] == ["summary"] and schema["mount"]["required"] == ["cwd"]
 
 
 async def test_core_refuses_every_other_tool_by_name_and_full_answers_again(core: object) -> None:
-    for other in ("seat", "inbox", "send", "ack_handoff"):      # even the real name of acknowledge is not offered
+    for other in ("seat", "fleet", "ack_handoff"):      # even the real name of acknowledge is not offered
         with pytest.raises(ValueError, match="not available in the small profile"):
             await srv.mcp.call_tool(other, {})
     srv.mcp.profile = "full"
@@ -97,6 +100,35 @@ async def test_the_core_tools_carry_a_decision_a_promise_and_a_handoff_end_to_en
         assert "Use plain files" in found
         read = json.dumps(await srv.orient(), default=str)
         assert "Try Crush" in read or "Handoff" in read
+    finally:
+        srv._pool = saved
+
+
+async def test_an_agent_in_the_small_profile_writes_and_reads_mail_and_settles_it(
+    actions: object, tmp_path: object, core: object,
+) -> None:
+    from pathlib import Path
+
+    saved = srv._pool
+    srv._pool = actions.pool  # type: ignore[attr-defined]
+    try:
+        root = Path(str(tmp_path))
+        for n in ("a", "b"):
+            (root / n).mkdir()
+        ja, jb = str(root / "jobs" / "aaaa1111"), str(root / "jobs" / "bbbb2222")
+        other = await srv.mount(cwd=str(root / "b"), job_dir=str(root / "jobs" / "bbbb2222"))
+        await srv.mount(cwd=str(root / "a"), job_dir=str(root / "jobs" / "aaaa1111"))
+        sent = await srv.send(body="Can you read the shed plan?", to_agent=other["agent"], grade="ask", session_anchor=ja)
+        assert "sent" in sent, sent
+        assert sent["conversation"] and sent["dm_to"] == other["agent"]
+        await srv.mount(cwd=str(root / "b"), job_dir=str(root / "jobs" / "bbbb2222"))
+        box = await srv.inbox(session_anchor=jb)
+        assert [m["body"] for m in box["messages"]] == ["Can you read the shed plan?"]
+        answered = await srv.send(body="Yes, it is fine.", reply_to=box["messages"][0]["id"], session_anchor=jb)
+        assert answered["sent"] and answered["conversation"] == sent["conversation"]
+        opened = await srv.inbox(conversation=sent["conversation"], session_anchor=jb)
+        assert [i["text"] for i in opened["items"]] == ["Can you read the shed plan?", "Yes, it is fine."]
+        assert (await srv.inbox(conversations=True, session_anchor=jb))["items"][0]["id"] == sent["conversation"]
     finally:
         srv._pool = saved
 

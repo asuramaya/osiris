@@ -1,4 +1,4 @@
-"""mcp_tool_stats.caller — which AGENT, not just which tool (task #170, Thoth msg 4279)
+"""mcp_tool_stats.caller — which AGENT, not just which tool
 
 mcp_tool_stats (0046) answers "which tool is expensive" but has no caller column — it
 cannot distinguish 5 calls from 5 different agents from 5 calls from one busy agent, so

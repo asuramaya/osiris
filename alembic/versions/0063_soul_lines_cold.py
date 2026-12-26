@@ -1,6 +1,5 @@
-"""The soul store's cold tier (thread 78efd46d, wave 12 item 2, operator ruling via
-decision 64ec1905: "memory gets tiers not deletion (soul store cold tier one compressed
-row per session after 30 days unread)").
+"""The soul store's cold tier: memory gets tiers, not deletion (one compressed row per
+session after 30 days unread).
 
 soul_lines holds one row per raw JSONL line, forever — correct for a hot/recently-touched
 session, but a session nobody has read or resumed in 30+ days pays the same per-line

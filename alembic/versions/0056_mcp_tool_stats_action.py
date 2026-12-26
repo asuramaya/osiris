@@ -1,5 +1,4 @@
-"""mcp_tool_stats.action — per-ACTION attribution under an object-type dispatcher (task
-#202, Thoth msg 7039/7040/7059)
+"""mcp_tool_stats.action — per-ACTION attribution under an object-type dispatcher
 
 The #202 seat dispatcher (403a744) folded 24 standalone tools into `seat(action=...)`
 — tool_traffic() still ranks by bare tool_name alone, so every one of those 30 actions

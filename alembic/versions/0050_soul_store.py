@@ -1,4 +1,4 @@
-"""The soul store, piece 1 — verbatim ingest + hash chain (task #51, ruling 62dc6397).
+"""The soul store, piece 1 — verbatim ingest + hash chain.
 
 Osiris eats transcripts twice, now for two different reasons. harness_sessions/
 harness_turns (0032) is a DERIVED, disposable index of per-turn FACTS (role, model,

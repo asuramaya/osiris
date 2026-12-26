@@ -82,7 +82,7 @@ def _program(who: dict[str, Any]) -> str:
         return "Osiris setup"
     if who.get("harness"):
         return str(who["harness"]).replace("-", " ").title()
-    return "an unknown program"
+    return "a new program"
 
 
 BACKUP_COMMAND = f"{RUN} setup --backup"

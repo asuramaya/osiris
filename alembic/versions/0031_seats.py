@@ -1,4 +1,4 @@
-"""The identity core's hot half (ruling 5cef856b) — attach tokens + the seat binding.
+"""The identity core's hot half — attach tokens + the seat binding.
 
 Two pieces of PLAIN TABLE state beside the event-sourced kernel, deliberately:
 

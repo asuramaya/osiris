@@ -1,4 +1,4 @@
-"""The overhead lens — neo's eye, ported onto the transcript store (task #34).
+"""The overhead lens — neo's eye, ported onto the transcript store.
 
 The ancestor (github.com/asuramaya/neo, "what's hiding inside your ~/.claude folder")
 measured what the HARNESS itself costs: system-reminder injections, the hidden channels

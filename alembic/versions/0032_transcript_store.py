@@ -1,4 +1,4 @@
-"""Harness-agnostic transcript store (ruling be741d3e, 2026-07-18).
+"""Harness-agnostic transcript store.
 
 Osiris ate transcripts N×M: every reader (identity, swap-detect, cost, miner backfill)
 spoke the harness's NATIVE format directly. A non-Claude mind mounting — the first glm

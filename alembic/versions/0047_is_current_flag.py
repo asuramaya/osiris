@@ -1,5 +1,4 @@
 """is_current — a maintained flag replacing current_assertions' per-read anti-join
-(thread 2a280e07, decision b25fb381: the volume that batching cannot touch)
 
 Decision b25fb381 measured this live on today's corpus: once a caller's object batch
 isn't small relative to the corpus (exactly what orient()'s own already-merged _table

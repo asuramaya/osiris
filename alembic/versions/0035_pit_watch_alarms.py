@@ -1,4 +1,4 @@
-"""pit_watch_alarms — the pair-heartbeat's own ledger (Pit Watch Stage B, thread 449bf55d)
+"""pit_watch_alarms — the pair-heartbeat's own ledger
 
 For each managed_by pair, a tick alarms on an ask-graded DM unread beyond the mail lease
 window while its addressee is not mid-turn. Append-only, deriving current state by

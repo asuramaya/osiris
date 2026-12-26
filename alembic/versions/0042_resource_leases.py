@@ -1,4 +1,4 @@
-"""resource_leases — task #103/#119, an exact-key resource lock (ruling 6a811488's fix:
+"""resource_leases — an exact-key resource lock.
 
 worktrees kill MECHANICAL collision on the git index; this kills SEMANTIC collision on
 everything else a fleet of agents can still step on at once — a file path, the docker

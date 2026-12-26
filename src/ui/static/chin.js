@@ -199,15 +199,16 @@ function chinSheetHtml(m, now, standIn, saveWords) {
   var list = [];
   m.problems.forEach(function(x) { list.push('<li class="chin-row chin-row-problem"><span class="chin-glyph" aria-hidden="true">\u26A0</span><span>Problem: ' + homeText(x.words) + '</span></li>'); });
   CHIN_ITEMS.forEach(function(i) {
-    if ((m.absent || []).indexOf(i.key) >= 0) return;
-    var f = m.forms[i.key], say = f.say, extra = '';
+    var never = (m.absent || []).indexOf(i.key) >= 0;
+    if (never && i.key !== 'backup') return;       // the way to Backups stays: on a phone this is the only one, and there a first backup is set up
+    var f = m.forms[i.key], say = never ? 'Nothing is backed up yet.' : f.say, extra = '';
     if (i.key === 'plan' && m.facts.plan) {
       var pl = m.facts.plan, bits = [];
       if (pl.five_hour != null) bits.push('5 hours: ' + pl.five_hour + '% used' + (pl.five_hour_resets ? ', resets ' + chinClock(pl.five_hour_resets) + ' (' + chinIn(pl.five_hour_resets, now) + ')' : ', reset time not known'));
       if (pl.seven_day != null) bits.push('7 days: ' + pl.seven_day + '% used' + (pl.seven_day_resets ? ', resets ' + chinClock(pl.seven_day_resets) + ' (' + chinIn(pl.seven_day_resets, now) + ')' : ', reset time not known'));
       say = 'Your Claude plan, all agents together.'; extra = '<ul class="chin-sub">' + bits.map(function(b) { return '<li>' + pctWords(homeText(b)) + '</li>'; }).join('') + '</ul>';
     }
-    if (i.key === 'backup') {
+    if (i.key === 'backup' && !never) {
       var o = m.facts.offload, bits2 = [];
       if (m.facts.backup && m.facts.backup.detail) bits2.push(m.facts.backup.detail);
       if (o) bits2.push(o.at ? 'The last copy off this computer was ' + o.age + '.' : 'There is no copy off this computer yet.');

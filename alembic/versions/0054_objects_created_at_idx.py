@@ -1,5 +1,4 @@
-"""objects: a created_at-ordered index, for the console's browse surface (#196, Thoth msg
-5600). Measured, not assumed: the objects table (31,189 rows today) carries exactly three
+"""objects: a created_at-ordered index, for the console's browse surface. Measured, not assumed: the objects table (31,189 rows today) carries exactly three
 indexes — objects_pkey, objects_type_canonical_key (type, canonical), objects_type_idx
 (type alone) — and NONE order by created_at. /objects (src/api/app.py) already does
 `ORDER BY created_at DESC` per type via a window function, and the browse surface's own

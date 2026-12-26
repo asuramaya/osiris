@@ -1,6 +1,5 @@
-"""harness_messages — recovered cross-session SendMessage exchanges (task #181, thread
-5cd49217's own sibling, Thoth DM 5320). Ptah measured that during a routing defect he and
-Ra sent 3 messages through Osiris and ~24 through the harness's own cross-session socket
+"""harness_messages — recovered cross-session SendMessage exchanges. It was measured that during a routing defect two agents
+sent 3 messages through Osiris and ~24 through the harness's own cross-session socket
 (the SendMessage tool) — 90% of a day's reasoning existed only in two jsonl files, outside
 every graph query, outside orient(), outside search(). The soul store (0050) already keeps
 those files byte-exact; this table is the RECOVERY side — SendMessage tool_use blocks

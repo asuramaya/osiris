@@ -1,4 +1,4 @@
-"""The telemetry reader — neo's second instrument, ported (task #35).
+"""The telemetry reader — neo's second instrument, ported.
 
 Claude Code retains failed-to-send telemetry on disk (~/.claude/telemetry/
 1p_failed_events.*.json) — event names, session ids, device id, model, platform, CLI

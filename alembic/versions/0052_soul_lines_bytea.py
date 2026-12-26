@@ -1,4 +1,4 @@
-"""soul_lines.raw_line becomes bytea — the NUL-byte gap (thread 173cbf11, Thoth DM 5350).
+"""soul_lines.raw_line becomes bytea — the NUL-byte gap.
 
 Confirmed live during task #181's Ptah/Ra recovery: SoulStore.ingest_path's own
 `executemany` raised `asyncpg.exceptions.CharacterNotInRepertoireError` ("invalid byte

@@ -1,5 +1,4 @@
-"""triggers: a UNIQUE constraint on helper_id (thread <console-startup-blocks-on-backup>,
-Thoth mail 10214) — the substrate `project_triggers`'s new DELETE+UPSERT rebuild (replacing
+"""triggers: a UNIQUE constraint on helper_id — the substrate `project_triggers`'s new DELETE+UPSERT rebuild (replacing
 TRUNCATE, which needed ACCESS EXCLUSIVE and blocked console startup behind a concurrent
 pg_dump's own lock on this table) needs to target with `ON CONFLICT (helper_id)`.
 

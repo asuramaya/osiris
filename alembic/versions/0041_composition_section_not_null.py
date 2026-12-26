@@ -1,4 +1,4 @@
-"""compositions.section becomes NOT NULL — the missing "must be sectioned" invariant (task #94)
+"""compositions.section becomes NOT NULL — the missing "must be sectioned" invariant
 
 Revision ID: 0041
 Revises: 0040

@@ -1,9 +1,6 @@
-"""harness_messages: key recovery on the SEAT, never job_dir fragments (decision d394c5f7,
-Thoth's ruling DM 5383). 0051's `from_agent`/`to_resolved` both leaned on
-`agent_mounts.job_dir` fragment-matching — confirmed live (task #181's Ptah/Ra recovery)
-this is FALSE for any long-lived seat: `job_dir` persists across `claude --resume`/
-compaction while a seat's own occupant (its `holds` link) can change mid-thread (Ptah's
-own case). The durable key is the SEAT, resolved from `soul_sessions.source_path`'s own
+"""harness_messages: key recovery on the SEAT, never job_dir fragments. 0051's `from_agent`/`to_resolved` both leaned on
+`agent_mounts.job_dir` fragment-matching — confirmed live, this is FALSE for any long-lived seat: `job_dir` persists across `claude --resume`/
+compaction while a seat's own occupant (its `holds` link) can change mid-thread. The durable key is the SEAT, resolved from `soul_sessions.source_path`'s own
 office-directory slug (Claude Code dashes the session's cwd into its project-directory
 name; once a seat has gone through `establish_office`, that cwd is literally
 `~/.osiris/seats/<handle>/...`, so the slug survives resume/compaction/identity-swap in a

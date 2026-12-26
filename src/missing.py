@@ -42,6 +42,24 @@ def sentence(package: str, what: str) -> str:
             f"Add it with `{full_command()}` and run the command again.")
 
 
+def capabilities(redis_url: str = "") -> dict[str, bool]:
+    """What this install can do, as plain yes or no, for a page that must not offer what cannot
+    work: the map (the graph library), a security key (the keys library), the background worker
+    (its queue library, and an address for the queue), and search by meaning (the search model).
+    A look for the package, never an import."""
+    import importlib.util
+
+    def has(name: str) -> bool:
+        try:
+            return importlib.util.find_spec(name) is not None
+        except (ImportError, ValueError):
+            return False
+
+    return {"map": has("igraph"), "security_key": has("fido2"),
+            "worker": has("arq") and redis_url.strip().lower() not in ("", "off", "none"),
+            "meaning_search": has("model2vec")}
+
+
 def need(package: str, what: str) -> Any:
     """Import `package`, or raise MissingPackage with one sentence about `what` needs it."""
     try:

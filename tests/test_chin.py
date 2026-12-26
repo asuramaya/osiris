@@ -228,6 +228,20 @@ def test_a_late_copy_off_this_computer_is_a_problem_and_is_said_in_the_sheet() -
     assert gone["problems"] == []                        # unreadable is said, not guessed
 
 
+def test_the_way_to_backups_stays_in_the_sheet_when_nothing_was_ever_backed_up() -> None:
+    """On a phone the sheet is the only way to Backups, and that is where a first one is set up."""
+    never = {k: v for k, v in GOOD.items() if k not in ("backup", "plan")} | {
+        "absent": ["backup", "offload", "plan"]}
+    sheet = js("c.chinSheetHtml(c.chinModel(d,null,300,meas,Date.now(),0),Date.now(),false,'')",
+               d=never)
+    assert "Nothing is backed up yet." in sheet and 'data-chin-go="backups"' in sheet
+    assert sheet.index('data-chin-go="backups"') < sheet.index('data-chin-go="settings"')
+    assert "could not be read" not in sheet and "Your Claude plan" not in sheet
+    # the bar itself still leaves out what was never set up
+    m = model(never, 1500)
+    assert "backup" not in m["shown"] and m["problems"] == []
+
+
 def test_the_stand_in_gives_no_smaller_number_that_looks_true_and_a_good_answer_stays() -> None:
     """Right after a deploy /global was not ready and the bar was made from Home: '5 need you'
     where the truth was 14 (Home knows only the live prompts), and 'Backup could not be read'."""

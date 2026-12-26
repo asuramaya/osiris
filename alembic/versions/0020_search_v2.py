@@ -1,4 +1,4 @@
-"""search v2 — the FTS engine's index + the misses log (rung 1, thread 0deaec4f)
+"""search v2 — the FTS engine's index + the misses log
 
 Revision ID: 0020
 Revises: 0019

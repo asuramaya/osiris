@@ -422,3 +422,26 @@ async def test_the_typo_route_gives_up_after_its_budget_and_says_so(
                     EvidenceClass.SELF_DECLARED.value)
     again = await _search(actions, "laptop")
     assert again["hits"]  # the pool and the search both still work
+
+
+async def test_a_search_without_a_hit_says_when_this_install_does_not_search_by_meaning(
+    actions: Actions,
+) -> None:
+    from src.orchestrator import semantics
+
+    class _Fake:
+        name = "fake"
+
+        async def embed(self, texts: list[str]) -> list[list[float]]:
+            return [[0.0] for _ in texts]
+
+    try:
+        semantics.set_embedder_for_tests(None)
+        none = await _search(actions, "quantum bagels", caller="agent:tester")
+        assert none["hits"] == [] and "not what they mean" in none["note"]
+        assert "`" in none["note"] and "searching by meaning" in none["note"]
+        semantics.set_embedder_for_tests(_Fake())  # type: ignore[arg-type]
+        has = await _search(actions, "quantum bagels", caller="agent:tester")
+        assert "not what they mean" not in has.get("note", "")
+    finally:
+        semantics.set_embedder_for_tests(None)

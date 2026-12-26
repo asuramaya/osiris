@@ -1,5 +1,4 @@
 """dispatch_mode: persist dispatch_dm's own per-attempt verdict on the message
-(WAVE 27 BUG 3, Thoth DM 11799/11853, thread bc517864)
 
 Revision ID: 0071
 Revises: 0070

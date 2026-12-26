@@ -1,14 +1,14 @@
 # ruff: noqa: E501
-"""The small profile of the Osiris MCP server: nine tools, worded for a model new to Osiris.
+"""The small profile of the Osiris MCP server: eleven tools, worded for a model new to Osiris.
 Off by default (setting `osiris_mcp_profile`, env OSIRIS_MCP_PROFILE, "full" or "core").
 
 It is a view, not a second server: the same functions answer, the same graph is written. The profile only
-(1) lists these nine tools to a client, each with its own short description and only the parameters a
+(1) lists these eleven tools to a client, each with its own short description and only the parameters a
 newcomer needs, and (2) refuses any other tool by name. With the setting at "full" nothing here runs.
 
-The record types the nine tools cover: Project, Agent, Decision (kind ruling, finding or handoff), Promise
+The record types the tools cover: Project, Agent, Decision (kind ruling, finding or handoff), Promise
 (an open thread: obligation, question or task) and Evidence (the `grounds` of a decision). Real use of the
-whole server over a week, from `tool_traffic`, picked the nine: see the decision recorded with this change.
+whole server over a week, from `tool_traffic`, picked the first nine, and a small install's agents need mail too (send, inbox): see the decision recorded with this change.
 """
 from __future__ import annotations
 
@@ -83,7 +83,7 @@ def _lift_handoffs(name: str, result: Any) -> Any:
 
 
 KINDS = {"record_decision": ("ruling", "choice", "finding", "handoff"), "open_thread": ("obligation", "question", "task")}
-NEEDS_MOUNT = ("orient", "record_decision", "open_thread", "thread", "settle", "acknowledge")
+NEEDS_MOUNT = ("orient", "record_decision", "open_thread", "thread", "settle", "acknowledge", "send", "inbox")
 NOT_MOUNTED = "Osiris does not know your project yet. Call orient with cwd set to its folder, then try again."
 
 
@@ -151,6 +151,7 @@ _KEEP = {
     "record_decision": ("id", "kind", "similar_earlier", "reused_existing_decision"),
     "open_thread": ("id", "summary", "status", "similar_earlier", "already_open", "owner_note", "reopened"),
     "settle": ("complete", "accepted", "missing", "open_promises", "rejected", "rejected_note", "what_it_means"),
+    "send": ("sent", "conversation", "dm_to", "seat", "to", "dedup", "warning", "headline_note"),
 }
 # what settle says of each item it wrote
 _ROW = ("id", "is_handoff", "summary", "owner_note", "not_linked", "reopened", "ignored", "did_you_mean")
@@ -209,7 +210,7 @@ def _plain_error(name: str, result: dict[str, Any]) -> dict[str, Any]:
 
 def shape_result(name: str, result: Any) -> Any:
     """What the core profile changes in what a tool answers: only the keys listed in _KEEP get through, only
-    the things the nine tools have are named, and each mistake names the tool to call next."""
+    the things the tools have are named, and each mistake names the tool to call next."""
     if not isinstance(result, dict):
         return result
     if "error" in result:
@@ -292,7 +293,7 @@ def _items(about: str, props: dict[str, dict[str, Any]], required: str) -> dict[
 
 
 # What a model is told before it has loaded one tool: a program may show it only the tools' names, so this text alone
-# says WHEN to call them. It names the nine only; the full server's text names many the small profile refuses.
+# says WHEN to call them. It names these tools only; the full server's text names many the small profile refuses.
 INSTRUCTIONS = (
     "Someone before you may have left where to go on in this project, and whoever comes after you sees only what you "
     "leave here: not this conversation, not your last reply. Osiris keeps it. Two calls are enough.\n"
@@ -389,6 +390,20 @@ CORE: dict[str, tuple[str, dict[str, Any]]] = {
         "Take on a handoff at once, so it stops showing as waiting. Only needed when others work here at the same time: "
         "settle does it when you stop. Any agent working in the same project may do it.",
         _obj({"ref": _s("The id of the handoff, as orient or recall gave it.")}, ["ref"])),
+    "send": (
+        "Write to another agent (to_agent) or to everyone in a project (to), or to the person you work for (to='operator'). "
+        "grade 'ask' if you need an answer, else 'fyi'. Answer a message with reply_to=<its id>.",
+        _obj({"body": _s("The message."),
+              "to_agent": _s("An agent's name or id."), "to": _s("A project's name, or 'operator'."),
+              "reply_to": {"type": "integer", "description": "The id of the message you answer."},
+              "grade": _s("'ask' or 'fyi'."),
+              "topic": _s("To start a conversation: one plain sentence naming it. Optional.")}, ["body"])),
+    "inbox": (
+        "Read the messages left for you. Settle each one: answer it with send(reply_to=<id>), or ack=[ids] to say you saw it. "
+        "conversations=true lists your conversations; conversation=<id> opens one.",
+        _obj({"ack": {"type": "array", "items": {"type": "integer"}, "description": "Ids of messages to settle without answering."},
+              "conversations": {"type": "boolean", "description": "List your conversations."},
+              "conversation": {"type": "integer", "description": "Open this conversation."}})),
     "settle": (
         "Before you stop: leave what only you know, in one call. With no arguments it only reports what is missing.",
         _obj({"decisions": _items("What the person told you, what you decided or learned, and one handoff.", {
@@ -410,7 +425,7 @@ def is_core(name: str) -> bool:
 
 
 def core_view(tools: list[Any]) -> list[Any]:
-    """The listing a client in the core profile sees: only the nine, with their own wording and parameters."""
+    """The listing a client in the core profile sees: only these, with their own wording and parameters."""
     out: list[Any] = []
     real = {t.name: t for t in tools}
     for name, spec in CORE.items():

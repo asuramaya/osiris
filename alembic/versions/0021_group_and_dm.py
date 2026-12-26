@@ -1,4 +1,4 @@
-"""fleet mail becomes group-chat + DM — per-recipient read state (thread 6fa9791d)
+"""fleet mail becomes group-chat + DM — per-recipient read state
 
 Revision ID: 0021
 Revises: 0020

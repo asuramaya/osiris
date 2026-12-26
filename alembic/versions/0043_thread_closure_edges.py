@@ -1,5 +1,4 @@
-"""thread_closure_edges — derive a thread's closure from topology, not a property (Phase 2,
-Thoth DM 2508, decision cb38d922).
+"""thread_closure_edges — derive a thread's closure from topology, not a property.
 
 THE PRECEDENT: 0001's own `current_assertions` view buries a superseded assertion by the
 EXISTENCE of the row that supersedes it — no status column, nothing to forget, nothing that

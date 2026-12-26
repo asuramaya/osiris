@@ -274,3 +274,17 @@ def test_the_page_does_not_believe_a_note_about_a_copy_that_is_gone(tmp_path: An
     assert backup_state(tmp_path)["exists"] is False      # the note is there, the copy is not
     (folder / "copies" / "osiris-20261225-010000.dump").write_text("x")
     assert backup_state(tmp_path)["exists"] is True
+
+
+async def test_a_program_that_has_not_named_itself_is_a_new_program_and_is_counted(actions: Actions) -> None:
+    from src.orchestrator.first_day import _program, programs_recent
+
+    await seed_default_compositions(actions.pool)
+    assert _program({"agent": "agent:dd000001"}) == "a new program"
+    assert _program({"agent": "agent:setup"}) == "Osiris setup"
+    assert _program({"agent": "agent:dd000001", "harness": "claude-code"}) == "Claude Code"
+    ctx = _as("agent:dd000001", client="")          # a client that sent no name
+    await srv.record_decision(summary="Paint the shed green", kind="choice", rationale="It matches.", repo="widget", ctx=ctx)
+    got = await read_first_day(actions.pool, mcp_url=URL)
+    assert got["decisions"][0]["program"] == "a new program"
+    assert await programs_recent(actions.pool) == 1         # it counts, as itself

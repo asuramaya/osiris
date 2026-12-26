@@ -1,5 +1,4 @@
-"""backup_settings — the backup config panel's write half (Wave 21, operator's word
-2026-09-11, thread f04cce36 piece 3)
+"""backup_settings — the backup config panel's write half
 
 The scope report (annotated on f04cce36) found this whole domain has no config layer at
 all today: every setting is a literal baked into a systemd unit file or a Python default-

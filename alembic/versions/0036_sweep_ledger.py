@@ -1,5 +1,4 @@
-"""sweep_ledger — per-enqueue completion tracking for the death rite's doorbell (Finding A,
-thread 5177057a; Thoth's design approval, DM 1326).
+"""sweep_ledger — per-enqueue completion tracking for the death rite's doorbell.
 
 PreCompact -> sweep_route only ever ENQUEUED an async arq job with no confirmation it ran.
 The existing fallback (B7, the orphan reaper) catches a transcript that never got ANY
