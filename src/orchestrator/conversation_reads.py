@@ -19,7 +19,7 @@ import asyncpg
 
 from src.orchestrator.conversations import FIRST_CONVERSATION
 from src.orchestrator.mailbox import OPERATOR_ADDR
-from src.orchestrator.messages import _WAITS, Names, _first_line, _like
+from src.orchestrator.messages import _WAITS, UNNAMED, Names, _first_line, _like
 
 # every message with the number of the conversation it is read in: its own, else the one an old
 # exchange continues in, else the exchange itself. Always asked for a few conversations at a time
@@ -231,7 +231,7 @@ def _people(names: Names, who: list[str]) -> list[str]:
     folk = [w for w in who if w.startswith(("agent:", "seat:")) or w == OPERATOR_ADDR]
     called = list(dict.fromkeys(names.of(w) for w in (folk if len(folk) > 1 else who)))
     called = [n for n in called if not n.startswith("Everyone")]
-    return [n for n in called if n != "An unnamed agent"] or called
+    return [n for n in called if n != UNNAMED] or called
 
 
 async def list_conversations(

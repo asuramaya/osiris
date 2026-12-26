@@ -144,3 +144,24 @@ def test_a_send_with_a_name_nobody_has_goes_nowhere_and_the_words_stay() -> None
       r.CONVOS.all=[]; const first=await (async()=>{ /* drives the same checks as the send */ const x=r.convoWho(box.value,r.CONVOS.data,r.CONVOS.all); return [x.ok,x.line]; })();
       return {first,posts:posts.length};""")
     assert got["first"] == [False, "There is nobody called Ghost."] and got["posts"] == 0
+
+
+@needs_node
+def test_after_an_answer_the_lists_are_read_again_at_once_and_a_failed_read_leaves_the_old() -> None:
+    got = _run("""const calls=[]; globalThis.DET={scope:{kind:'project',id:'osiris'}}; globalThis.CREW={countedAt:5};
+      globalThis.detLoad=async()=>{calls.push('side')}; globalThis.ovLoad=async(f)=>{calls.push('overview'+f); throw new Error('down')};
+      globalThis.chinRead=async()=>{calls.push('bar')}; globalThis.crewTick=async()=>{calls.push('count'+CREW.countedAt)};
+      let threw=false; try { await r.convoReread(); } catch(e) { threw=true; }
+      return {calls:calls.sort(),threw};""")
+    assert got["threw"] is False   # one read that fails does not stop the others
+    assert got["calls"] == ["bar", "count0", "overviewtrue", "side"]
+    src = (_STATIC / "convos.js").read_text()
+    assert "convoReread();" in src.split("async function convoSend()")[1]   # a sent message is followed by the rereads
+
+
+@needs_node
+def test_the_page_names_the_questions_its_words_answer_so_a_second_answer_is_refused() -> None:
+    got = _run("""const asked=C({people:['Ada','Bo','You'],waiting:[{person:'You',message:7}],items:[M(7,'Ada','Which?',{ask:true,open_for:['You']}),M(8,'Bo','Done.',{ask:true,open_for:[]})]});
+      const quiet=C({people:['Ada','Bo','You']}), vague=C({people:['Ada','Bo','You'],waiting:[{person:'You',message:7}]});
+      const u=(x)=>x===undefined?'server decides':x; return {a:u(r.convoWho('Yes.',asked).answers),q:u(r.convoWho('Note.',quiet).answers),v:u(r.convoWho('Yes.',vague).answers),named:u(r.convoWho('@Ada hi',asked).answers)};""")
+    assert got["a"] == [7] and got["q"] == [] and got["v"] == "server decides" and got["named"] == "server decides"

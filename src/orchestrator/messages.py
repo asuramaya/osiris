@@ -7,6 +7,7 @@ An exchange is every message under one first message. Each is in exactly one lis
 Reading here changes nothing; an exchange is settled only by an answer or by saying it is done."""
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -48,6 +49,7 @@ class Names:
     def __init__(self) -> None:
         self._at = float("-inf")
         self._by: dict[str, str] = {}
+        self._seatless: dict[str, str] = {}   # a seatless agent line: its session name, its project
 
     async def load(self, pool: asyncpg.Pool) -> Names:
         if time.monotonic() - self._at > _NAMES_FOR:
@@ -67,7 +69,8 @@ class Names:
                 if r["name"]:
                     by[r["who"]] = r["name"]
                     by[_line(r["who"])] = r["name"]
-            self._by, self._at = by, time.monotonic()
+            self._by, self._seatless = by, await _seatless_names(pool, by)
+            self._at = time.monotonic()
         return self
 
     def of(self, address: str | None) -> str:
@@ -80,12 +83,55 @@ class Names:
             return name[:1].upper() + name[1:]
         kind, _, rest = address.partition(":")
         if kind == "agent":
-            return "An unnamed agent"
+            return self._seatless.get(_line(address)) or UNNAMED
         if kind == "seat":
             return "An unnamed seat"
         if rest:
             return rest.replace("_heartbeat", "").replace("_", " ").replace("-", " ").capitalize()
         return f"Everyone in {address}"
+
+
+UNNAMED = "An agent without a name"
+
+
+def together(names: list[str], *, mid: bool = True) -> list[str]:
+    """Names for saying who: those of one person each, agents that have no name at all as one
+    entry at the end ("an agent without a name", "2 agents without a name"). `mid`: it stands
+    inside a sentence, so it starts small."""
+    known = list(dict.fromkeys(n for n in names if n != UNNAMED))
+    n = sum(1 for x in names if x == UNNAMED)
+    if not n:
+        return known
+    one = "agent without a name" if n == 1 else f"{n} agents without a name"
+    phrase = ("an " if n == 1 else "") + one
+    return [*known, phrase if mid else phrase[:1].upper() + phrase[1:]]
+
+
+async def _seatless_names(pool: asyncpg.Pool, named: dict[str, str]) -> dict[str, str]:
+    """What the list of agents calls an agent that has no handle: what its session is called,
+    and its project ("Fixing the lists in osiris"). Without either it has no name here."""
+    import json
+    from pathlib import Path
+
+    rows = await pool.fetch(
+        "SELECT agent_id, project, job_dir FROM agent_mounts WHERE agent_id LIKE 'agent:%' "
+        "AND job_dir LIKE '%/.claude/jobs/%' ORDER BY last_seen")
+    out: dict[str, str] = {}
+    for r in rows:
+        line = _line(r["agent_id"])
+        if line in named:
+            continue
+        try:
+            said = json.loads((Path(r["job_dir"]) / "state.json").read_text()).get("name")
+        except (OSError, ValueError, AttributeError):
+            said = None
+        words = re.sub(r"^\[[^\]]*\]\s*", "", str(said or "")).strip()
+        if not words or words == Path(r["job_dir"]).name:
+            out.pop(line, None)
+            continue
+        words = words[:48].rsplit(" ", 1)[0] if len(words) > 48 else words
+        out[line] = words[:1].upper() + words[1:] + (f" in {r['project']}" if r["project"] else "")
+    return out
 
 
 def _line(address: str) -> str:

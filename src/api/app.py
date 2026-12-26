@@ -3014,7 +3014,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         if cid > _MAX_NUMBER:
             return JSONResponse({"ok": False, "detail": "There is no such conversation."},
                                 status_code=404)
-        ok, detail, more = await cw.write_into(p, cid, body.text, body.to, names=_names())
+        ok, detail, more = await cw.write_into(
+            p, cid, body.text, body.to, names=_names(), answers=body.answers)
         if not ok:
             return JSONResponse({"ok": False, "detail": detail}, status_code=400)
         return {"ok": True, **more}
@@ -3781,6 +3782,7 @@ _MAX_NUMBER = 2**62     # a number past this is no conversation (and would not f
 class ConversationWriteBody(BaseModel):
     text: str
     to: list[str] = []
+    answers: list[int] | None = None   # the questions the page said these words answer
 
 
 class ConversationStartBody(BaseModel):

@@ -141,10 +141,13 @@ function convoWho(text, c, all, fresh) {
   out.to = named.concat(out.added);
   if (out.to.length) { out.line = 'Goes to ' + convoNames(out.to, 6).replace(/, ([^,]*)$/, ' and $1') + (out.added.length ? '. ' + convoNames(out.added, 6).replace(/, ([^,]*)$/, ' and $1') + ' will be added.' : ''); return out; }
   // no name: the server decides by the same rule (names is then empty, so nobody owes an answer they were not asked for)
-  var and = function(list) { return convoNames(list, 6).replace(/, ([^,]*)$/, ' and $1'); }, askers = [];
-  if (!fresh) (c.items || []).forEach(function(x) { if (x.ask && (x.open_for || []).indexOf('You') >= 0 && members.indexOf(String(x.from)) >= 0 && askers.indexOf(String(x.from)) < 0) askers.push(String(x.from)); });
-  if (askers.length) { out.line = 'Answers ' + and(askers); return out; }
+  // `answers` are the questions the line says it answers: the server answers those, and says so if somebody did already;
+  // an empty list is a note that answers nothing; undefined leaves it to the server (questions older than what is loaded)
+  var and = function(list) { return convoNames(list, 6).replace(/, ([^,]*)$/, ' and $1'); }, askers = [], asks = [];
+  if (!fresh) (c.items || []).forEach(function(x) { if (x.ask && (x.open_for || []).indexOf('You') >= 0 && members.indexOf(String(x.from)) >= 0) { asks.push(x.id); if (askers.indexOf(String(x.from)) < 0) askers.push(String(x.from)); } });
+  if (askers.length) { out.answers = asks; out.line = 'Answers ' + and(askers); return out; }
   if (!fresh && (c.waiting || []).some(function(w) { return w.person === 'You'; })) { out.line = 'Answers whoever waits for you'; return out; }
+  if (!fresh) out.answers = [];
   if (c.kind === 'project') { out.line = 'Goes to everyone in ' + (c.project || 'the project'); return out; }
   if (members.length === 1 || (fresh && members.length)) { out.to = members; out.line = 'Goes to ' + and(members); return out; }
   if (members.length) { out.line = 'Goes to everyone here'; return out; }
@@ -276,6 +279,16 @@ async function convoState(state) {
   if (CONVOS.open === id) { CONVOS.said = out.ok ? null : { ok: false, text: 'That did not work. ' + (out.detail || '') }; await convoRead(); }
   if (out.ok) convosAgain();
 }
+// What an answer settled is read again from the server at once, nothing is guessed on the page: the list of what needs you,
+// the open work, the questions of the overview and the count on the bar. A read that fails leaves what stood there.
+async function convoReread() {
+  var calls = [];
+  if (typeof detLoad === 'function' && typeof DET !== 'undefined' && DET.scope) calls.push(detLoad);
+  if (typeof ovLoad === 'function') calls.push(function() { return ovLoad(true); });
+  if (typeof chinRead === 'function') calls.push(function() { return typeof CHIN !== 'undefined' && CHIN.reading ? new Promise(function(done) { setTimeout(done, 600); }).then(chinRead) : chinRead(); });
+  if (typeof crewTick === 'function') calls.push(function() { if (typeof CREW !== 'undefined') CREW.countedAt = 0; return crewTick(); });
+  await Promise.all(calls.map(function(f) { try { return Promise.resolve(f()).catch(function() { /* the old number stays */ }); } catch (e) { return null; } }));
+}
 async function convoSend() {
   if (CONVOS.open === 'new') return convoStart();
   var id = CONVOS.open, box = convoEl('#rm-write'), c = CONVOS.data, text = box ? box.value.trim() : ''; if (!c || CONVOS.busy) return;
@@ -283,10 +296,10 @@ async function convoSend() {
   var who = convoWho(text, c, CONVOS.all);
   if (!who.ok) { CONVOS.said = { ok: false, text: who.line }; convoType(); return; }   // not sent: the words stay in the box
   CONVOS.busy = true; CONVOS.said = null; convoPaint();
-  var out = await homePost('/conversations/' + encodeURIComponent(id) + '/write', { text: text, to: who.to });
+  var out = await homePost('/conversations/' + encodeURIComponent(id) + '/write', Object.assign({ text: text, to: who.to }, who.answers ? { answers: who.answers } : {}));
   CONVOS.busy = false;
-  if (out.ok) { delete CONVOS.drafts[id]; if (CONVOS.open === id) { box.value = ''; CONVOS.said = Array.isArray(out.told) && out.told.length ? { ok: true, text: 'Went to ' + convoNames(out.told, 6).replace(/, ([^,]*)$/, ' and $1') + (Array.isArray(out.added) && out.added.length ? '. ' + convoNames(out.added, 6).replace(/, ([^,]*)$/, ' and $1') + (out.added.length === 1 ? ' was added.' : ' were added.') : '.') } : null; await convoRead(true); box.focus(); } if (DET.scope) { try { await convosLoad(DET.scope); } catch (e) { /* the next quiet read shows it */ } detPaint(); } return; }
-  if (CONVOS.open === id) { CONVOS.said = { ok: false, text: 'Not sent. ' + (out.detail || 'The console did not say why.') }; convoPaint(); }   // the words stay in the box
+  if (out.ok) { delete CONVOS.drafts[id]; if (CONVOS.open === id) { box.value = ''; CONVOS.said = Array.isArray(out.told) && out.told.length ? { ok: true, text: 'Went to ' + convoNames(out.told, 6).replace(/, ([^,]*)$/, ' and $1') + (Array.isArray(out.added) && out.added.length ? '. ' + convoNames(out.added, 6).replace(/, ([^,]*)$/, ' and $1') + (out.added.length === 1 ? ' was added.' : ' were added.') : '.') } : null; await convoRead(true); box.focus(); } if (DET.scope) { try { await convosLoad(DET.scope); } catch (e) { /* the next quiet read shows it */ } detPaint(); } convoReread(); return; }
+  if (CONVOS.open === id) { CONVOS.said = { ok: false, text: 'Not sent. ' + (out.detail || 'The console did not say why.') }; convoPaint(); convoRead(); convoReread(); }   // the words stay in the box; what changed meanwhile is read
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('click', function(e) {
@@ -310,4 +323,4 @@ if (typeof document !== 'undefined') {
     if (e.target.id === 'rm-write' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !phone) { e.preventDefault(); convoSend(); }
   }, true);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { CONVOS, CONVO_PARTS, convosPath, convosBy, convoTitle, convoWaits, convoEntryHtml, convoRuns, convoSay, convoNotice, convoWords, convoNamed, convoRight, convoDay, convoMsgHtml, convoFlowHtml, convoHeadHtml, convoWho, convoNamesHtml, convosLoad, convoFresh, convoFreshHtml, convoFreshCall };
+if (typeof module !== 'undefined' && module.exports) module.exports = { CONVOS, CONVO_PARTS, convosPath, convosBy, convoTitle, convoWaits, convoEntryHtml, convoRuns, convoSay, convoNotice, convoWords, convoNamed, convoRight, convoDay, convoMsgHtml, convoFlowHtml, convoHeadHtml, convoWho, convoReread, convoNamesHtml, convosLoad, convoFresh, convoFreshHtml, convoFreshCall };

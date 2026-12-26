@@ -248,11 +248,11 @@ async def test_the_operator_writes_asks_notes_and_ends_a_conversation(actions: A
     names = Names()
     assert (await cr.list_conversations(p, names))["items"][0]["unread_for_you"] == 1
     ok, _, more = await cw.write_into(p, cid, "yes, go on", [])   # no name: it answers the ask
-    assert ok and more["told"] == ["An unnamed agent"]
+    assert ok and more["told"] == ["an agent without a name"]
     assert (await cr.list_conversations(p, names))["items"][0]["unread_for_you"] == 0
     one = await cr.read_conversation(p, names, cid)
     assert one["items"][-1]["you"] if "you" in one["items"][-1] else True
-    assert one["items"][-1]["from"] == "You" and one["items"][-1]["to"] == ["An unnamed agent"]
+    assert one["items"][-1]["from"] == "You" and one["items"][-1]["to"] == ["An agent without a name"]
     ok, why, _ = await cw.write_into(p, 999, "nobody home", [])
     assert not ok and "no such conversation" in why
 
@@ -592,7 +592,7 @@ async def test_words_without_a_name_and_nobody_waiting_are_read_by_everyone_in_i
                            body="between us", title="The two of us")
     ok, why, more = await cw.write_into(p, a["conversation"], "a word for both", [])
     assert ok, why
-    assert len(more["told"]) == 2
+    assert more["told"] == ["2 agents without a name"]
     box = await read_inbox(p, "x", reader_agent="agent:bbb", lease_secs=0)
     assert [m["body"] for m in box if m["body"] == "a word for both"] and \
         [m["grade"] for m in box if m["body"] == "a word for both"] == ["fyi"]
@@ -625,12 +625,12 @@ async def test_a_project_conversation_reaches_every_seat_of_the_project_that_has
                                   body="hello all")
     ok, why, more = await cw.write_into(p, standing["conversation"], "to the whole project", [])
     assert ok, why
-    assert sorted(more["told"]) == ["An unnamed agent", "One", "Two"]  # the one at work without a seat too, not the seat nobody holds
+    assert sorted(more["told"]) == ["One", "Two", "an agent without a name"]  # the one at work without a seat too, not the seat nobody holds
     assert "to the whole project" in await _inbox_of(p, "agent:h2")
     ok, why, started, more = await cw.start(p, "All hands", [], "a new start for all", "wide",
                                             everyone=True, names=Names())
     assert ok, why
-    assert started and sorted(more["told"]) == ["An unnamed agent", "One", "Two"]
+    assert started and sorted(more["told"]) == ["One", "Two", "an agent without a name"]
     assert "a new start for all" in await _inbox_of(p, "agent:h1")
 
 
@@ -710,3 +710,56 @@ async def test_each_ask_says_who_still_owes_an_answer_to_that_message(actions: A
     by = {i["id"]: i for i in got["items"]}
     assert by[one["id"]]["open_for"] == [] and by[two["id"]]["open_for"] == ["Beta"]
     assert "open_for" not in got["items"][-1]       # not an ask
+
+
+async def test_an_agent_without_a_seat_goes_by_the_name_the_list_shows_else_it_has_none(
+    actions: Actions, tmp_path,
+) -> None:
+    import json
+
+    from src.orchestrator import mounts
+    p = actions.pool
+    for key, said in (("a", "[x] fixing the lists"), ("b", None), ("c", None)):
+        job = tmp_path / ".claude" / "jobs" / f"job{key}"
+        job.mkdir(parents=True)
+        if said:
+            (job / "state.json").write_text(json.dumps({"name": said}))
+        await mounts.save_mount(p, job_dir=str(job), agent_id=f"agent:seed-{key}", project="bread",
+                                cwd="/test", model=None, session_key=None)
+    ok, _, _, more = await cw.start(p, "", [], "the shop opens at nine", "bread", everyone=True)
+    assert ok and more["told"] == ["Fixing the lists in bread", "2 agents without a name"]
+    one = await cw.start(p, "", [], "again", "bread", everyone=True)
+    assert one[0] and "2 agents without a name" in one[3]["told"]
+
+
+def test_agents_with_no_name_at_all_are_counted_not_repeated() -> None:
+    from src.orchestrator.messages import UNNAMED, together
+    assert together(["Ada", UNNAMED]) == ["Ada", "an agent without a name"]
+    assert together([UNNAMED, "Ada", UNNAMED, UNNAMED]) == ["Ada", "3 agents without a name"]
+    assert together([UNNAMED], mid=False) == ["An agent without a name"] and together(["Ada", "Ada"]) == ["Ada"]
+
+
+async def test_a_second_answer_from_a_page_that_did_not_know_is_refused_not_sent_as_a_note(
+    actions: Actions,
+) -> None:
+    p = actions.pool
+    await _name(p, "agent:aaa", "alpha")
+    await _name(p, "agent:bbb", "beta")
+    one = await send_message(p, from_agent="agent:aaa", from_project="x", to_project="operator",
+                             body="may I?", grade="ask", headline="May I go on")
+    cid = one["conversation"]
+    ok, why, _ = await cw.write_into(p, cid, "yes, go on", [], names=Names(), answers=[one["id"]])
+    assert ok, why
+    # another window had answered; this page still said "Answers Alpha"
+    ok, why, more = await cw.write_into(p, cid, "no, wait", [], names=Names(), answers=[one["id"]])
+    assert not ok and why.startswith("It was already answered: yes, go on") and more == {}
+    assert "no, wait" not in await _inbox_of(p, "agent:aaa") + await _inbox_of(p, "agent:bbb")
+    # a page that saw no question sends a note, even if one came meanwhile: that stays open
+    two = await send_message(p, from_agent="agent:aaa", from_project="x", to_project="operator",
+                             body="and now?", grade="ask", conversation=cid)
+    ok, _, more = await cw.write_into(p, cid, "just so you know", [], names=Names(), answers=[])
+    assert ok and more["told"] == ["Alpha"]   # read by the one in it
+    assert [r["id"] for r in await cw._open_asks(p, cid)] == [two["id"]]   # the question stays open
+    # one that is still open is answered, and only that one
+    ok, _, more = await cw.write_into(p, cid, "this one", [], names=Names(), answers=[two["id"]])
+    assert ok and more["told"] == ["Alpha"]

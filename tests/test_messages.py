@@ -72,7 +72,7 @@ async def test_an_agent_goes_by_its_seats_name_in_every_generation(actions: Acti
 
     assert names.of("agent:aaaa1111") == names.of("agent:aaaa1111-iii") == names.of(seat) == "Ada"
     assert names.of("cron:obligation_hygiene_heartbeat") == "Obligation hygiene"
-    assert names.of("agent:cccc3333") == "An unnamed agent"
+    assert names.of("agent:cccc3333") == "An agent without a name"
     assert names.of("alpha") == "Everyone in alpha"
 
 

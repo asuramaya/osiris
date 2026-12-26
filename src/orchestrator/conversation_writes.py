@@ -11,7 +11,7 @@ from src.orchestrator.mailbox import (
     ack_messages,
     send_message,
 )
-from src.orchestrator.messages import _WAITS, Names
+from src.orchestrator.messages import _WAITS, Names, together
 
 NOTE_WINDOW_SECS = 600
 
@@ -103,7 +103,7 @@ async def _open_asks(pool: asyncpg.Pool, cid: int) -> list[Any]:
 
 async def write_into(
     pool: asyncpg.Pool, cid: int, text: str, to: list[str] | None = None,
-    names: Names | None = None, everyone: bool = False,
+    names: Names | None = None, everyone: bool = False, answers: list[int] | None = None,
 ) -> tuple[bool, str, dict[str, Any]]:
     """The operator writes into a conversation, and the words always reach somebody or are not
     stored at all. With names in `to` it is an ask to them (and they are added to the conversation
@@ -125,6 +125,8 @@ async def write_into(
     addresses, why = await resolve_names(pool, to or [])
     if why:
         return False, why, {}
+    if answers is not None and not answers and not addresses:
+        everyone = True   # the page saw no question: a note; one that came meanwhile stays open
     if cid < conv.FIRST_CONVERSATION:   # an old exchange becomes a conversation when written to
         cid = await conv.of_exchange(pool, cid, OPERATOR_ADDR)
     body = text.strip()
@@ -142,9 +144,20 @@ async def write_into(
             return False, "That could not be sent: " + str(exc).split(",")[0] + ".", {}
         keys = [await conv.person(pool, a) for a in addresses]
         told = keys
-        added = [names.of(k) for k in dict.fromkeys(keys) if k not in before]
+        added = together([names.of(k) for k in dict.fromkeys(keys) if k not in before])
     else:
         asks = [] if everyone else await _open_asks(pool, cid)
+        if answers is not None and not everyone:
+            # the page said which questions these words answer: no other is answered; if all of
+            # those were answered meanwhile, the words are not sent as something else
+            mine = [r for r in asks if r["id"] in set(answers)]
+            if answers and not mine:
+                said = await pool.fetchval(
+                    "SELECT body FROM fleet_messages WHERE reply_to = ANY($1::bigint[]) "
+                    "AND from_agent = $2 ORDER BY id LIMIT 1", answers, OPERATOR_ADDR)
+                return False, "It was already answered" + (
+                    ": " + " ".join(str(said).split())[:80] if said else "."), {}
+            asks = mine
         newest: dict[str, int] = {}
         for r in asks:       # newest first: the first of each asker is its newest open ask
             newest.setdefault(r["from_agent"], r["id"])
@@ -175,7 +188,7 @@ async def write_into(
         await pool.execute("UPDATE conversations SET state='open', finished_at=NULL WHERE id=$1",
                            cid)
     await _settle_mine(pool, cid, set() if everyone and not addresses else set(told))
-    return True, "Sent.", {"told": [names.of(k) for k in dict.fromkeys(told)],
+    return True, "Sent.", {"told": together([names.of(k) for k in dict.fromkeys(told)]),
                            **({"added": added} if added else {})}
 
 
@@ -220,7 +233,7 @@ async def start(
     cid = int(res["conversation"])
     if project:
         await pool.execute("UPDATE conversations SET project=$2 WHERE id=$1", cid, project)
-    told = [names.of(await conv.person(pool, a)) for a in dict.fromkeys(addresses)]
+    told = together([names.of(await conv.person(pool, a)) for a in dict.fromkeys(addresses)])
     return True, "Started.", cid, {"told": told}
 
 
