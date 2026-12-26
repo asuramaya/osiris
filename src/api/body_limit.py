@@ -21,6 +21,12 @@ LARGER: dict[str, int] = {
     "/graph/stream/objects": 8 * MB,        # the ids of every object the map has in view
     "/cases/": 16 * MB,                     # case intake: a whole document or a pasted export
 }
+# routes of one session, by how their path ends: what a person sends from the message box or saves
+# in the editor. Each route checks its own, exact measures; this only lets the body reach it.
+SESSION_LARGER: dict[str, int] = {
+    "/picture": 128 * MB,                   # ten pictures or documents of 8 MB, in base64
+    "/files/save": 5 * MB,                  # one text file of up to 4 MB
+}
 WRITING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 Scope = MutableMapping[str, Any]
@@ -32,6 +38,10 @@ def limit_for(path: str) -> int:
     for prefix, size in LARGER.items():
         if path == prefix or (prefix.endswith("/") and path.startswith(prefix)):
             return size
+    if path.startswith("/sessions/"):
+        for end, size in SESSION_LARGER.items():
+            if path.endswith(end):
+                return size
     return DEFAULT_LIMIT
 
 

@@ -228,3 +228,25 @@ def test_the_limits_and_their_reasons() -> None:
     assert body_limit.limit_for("/cases/abc/intake") == 16 * 1024 * 1024
     assert body_limit.limit_for("/casesfoo") == 1024 * 1024
     assert "up to 1 MB" in body_limit.words(1024 * 1024)
+
+
+def test_the_general_limit_lets_through_what_a_session_route_itself_allows() -> None:
+    from src.api import file_save, pictures
+
+    assert body_limit.limit_for("/sessions/abc/picture") >= pictures.BODY_MAX
+    assert body_limit.limit_for("/sessions/abc/files/save") >= file_save.BODY_MAX
+    assert body_limit.limit_for("/sessions/abc/say") == 1024 * 1024
+    assert body_limit.limit_for("/settings/picture") == 1024 * 1024
+
+
+async def test_a_screenshot_over_one_megabyte_reaches_the_picture_route(actions: Actions) -> None:
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    body = json.dumps({"text": "look", "pictures": ["A" * (3 * 1024 * 1024)], "names": ["a.png"]})
+    async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
+            base_url="http://127.0.0.1:8011") as c:
+        got = await c.post("/sessions/no-such-session/picture", content=body, headers={
+            "content-type": "application/json", "origin": "http://127.0.0.1:8011",
+            "sec-fetch-site": "same-origin"})
+    assert got.status_code == 404, got.text        # the route itself answered, not the limit

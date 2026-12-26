@@ -204,6 +204,7 @@ async def answer(pool: asyncpg.Pool, request: int, text: str, *,
     if the session that asked has ended, and the request leaves the desk. A request that has its
     answer takes no second one, unless `more` says it is a further word on purpose; "you decide"
     is not an answer yet, so a real one may follow it."""
+    from src.db.session_lock import session_lock_connection
     from src.orchestrator.decide import DECIDE_TEXT, TAKE_BACK_TEXT
     from src.orchestrator.mailbox import OPERATOR_ADDR, ack_messages, send_message
 
@@ -219,7 +220,7 @@ async def answer(pool: asyncpg.Pool, request: int, text: str, *,
     # One answer to one request, also when two windows send at the same moment: the check and the
     # write happen under one lock on the request (held by a connection of its own), so the second
     # one finds the first answer and gives it back instead of writing another.
-    async with pool.acquire() as lock:
+    async with session_lock_connection(pool) as lock:
         await lock.execute("SELECT pg_advisory_lock(hashtext('answer-request'), $1::int)", request)
         try:
             said_so_far = [] if more else [str(r["body"]) for r in await pool.fetch(
