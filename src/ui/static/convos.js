@@ -9,6 +9,7 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   Object.assign(globalThis, require('./home.js'), require('./side.js'));
 }
 const CONVO_PARTS = [['open', 'open'], ['you', 'for you'], ['older', 'older'], ['finished', 'finished'], ['auto', 'automatic']];
+const CONVO_PAIR_QUIET_DAYS = 14;   // a pair of projects that has said nothing for this long is left out of the list (search still finds it)
 const CONVO_OPEN_DAYS = 3;   // open: somebody is waited for, or somebody spoke in the last three days; the rest is older and is never counted
 // on: does the server have conversations (null: not asked yet). read: the list by level. open: the one in the middle.
 const CONVOS = { on: null, read: {}, open: null, data: null, error: '', drafts: {}, to: {}, busy: false, said: null, turn: 0, timer: 0, fresh: null, all: null, sig: {}, unfolded: {}, back: null, topen: {}, tshown: 8, tmsgs: {}, tasked: {}, tsaid: null };
@@ -28,11 +29,11 @@ function convoWaitsForYou(c) { return !!c.unread_for_you || (c.waiting || []).so
 function convosBy(sc) {
   var got = CONVOS.read[convosKey(sc)], out = { open: [], you: [], older: [], finished: [], auto: [] }, now = typeof netNow === 'function' ? netNow() : Date.now();
   var notes = [];   // what programs wrote: one quiet row per project, at the end, never counted and never needing you
-  ((got && got.items) || []).forEach(function(c) { if (c.kind === 'notices') { notes.push(c); return; } if (c.count && c.events === c.count) { out.auto.push(c); return; } out[c.state === 'finished' ? 'finished' : convoIsOpen(c, now) ? 'open' : 'older'].push(c); if (c.state !== 'finished' && convoWaitsForYou(c)) out.you.push(c); });
+  ((got && got.items) || []).forEach(function(c) { if (c.kind === 'notices') { notes.push(c); return; } if (c.kind === 'pair' && !convoWaitsForYou(c) && c.last && c.last.at && now - Date.parse(c.last.at) > CONVO_PAIR_QUIET_DAYS * 864e5) return; if (c.count && c.events === c.count) { out.auto.push(c); return; } out[c.state === 'finished' ? 'finished' : convoIsOpen(c, now) ? 'open' : 'older'].push(c); if (c.state !== 'finished' && convoWaitsForYou(c)) out.you.push(c); });
   // on a project's page the convo of everyone in it stands first; everywhere, the one that spoke last
   var own = function(c) { return sc && sc.kind === 'project' && c.kind === 'project' && c.project === sc.id; };
   out.older.sort(function(a, b) { return String((b.last || {}).at || '').localeCompare(String((a.last || {}).at || '')); });
-  out.open.sort(function(a, b) { return own(b) - own(a) || String((b.last || {}).at || '').localeCompare(String((a.last || {}).at || '')); });
+  out.open.sort(function(a, b) { return convoWaitsForYou(b) - convoWaitsForYou(a) || own(b) - own(a) || String((b.last || {}).at || '').localeCompare(String((a.last || {}).at || '')); });
   notes.sort(function(a, b) { return String((b.last || {}).at || '').localeCompare(String((a.last || {}).at || '')); });
   out.open = out.open.concat(notes); return out;
 }
@@ -40,7 +41,8 @@ function convoIsOpen(c, now) { return (c.waiting || []).length > 0 || !!c.unread
 // what the number at the top counts: the questions that wait for you, not the conversations they are in
 function convoYouCount(c) { return c.waits_for_you != null ? c.waits_for_you : convoWaitsForYou(c) ? 1 : 0; }
 function convosCount(sc) { return convosBy(sc).you.reduce(function(n, c) { return n + Math.max(1, convoYouCount(c)); }, 0); }
-function convoTitle(c) { return c.kind === 'notices' ? 'Notices' : c.kind === 'project' ? c.project + ', everyone' : c.title || convoNames(c.people); }
+// A project is called by its name, a pair of projects by both names in the one order they are kept in
+function convoTitle(c) { return c.kind === 'notices' ? 'Notices' : c.kind === 'project' ? c.project : c.kind === 'pair' && c.pair ? c.pair.split('|').join(' and ') : c.title || convoNames(c.people); }
 function convoNames(names, most) { names = names || []; most = most || 4; return names.slice(0, most).join(', ') + (names.length > most ? ' and ' + (names.length - most) + ' more' : ''); }
 // "Waits for Ada", in amber when it is you
 function convoWaits(c) {
@@ -303,6 +305,8 @@ async function convoRead(end) {
   convoPaint(end);
 }
 function convoOpen(id) {
+  var own = null; Object.keys(CONVOS.read).forEach(function(k) { ((CONVOS.read[k] || {}).items || []).forEach(function(c) { if (String(c.id) === String(id)) own = c; }); });
+  if (own && own.kind === 'project' && typeof talkOpenProject === 'function') { convoClose(true); talkOpenProject(own.project); return; }   // a project is its own page
   if (typeof fileClose === 'function') fileClose(true);   // one thing at a time stands in the middle
   id = String(id); CONVOS.back = document.activeElement && document.activeElement.closest('[data-convo]') ? id : null;
   CONVOS.open = id; CONVOS.data = null; CONVOS.error = ''; CONVOS.said = null; CONVOS.busy = false; CONVOS.unfolded = {}; CONVOS.topen = {}; CONVOS.tshown = 8; CONVOS.tmsgs = {}; CONVOS.tasked = {}; CONVOS.tsaid = null;

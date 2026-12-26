@@ -91,8 +91,12 @@ async def waiting_detail(
     seen = await pool.fetch(
         "SELECT message_id, agent_id, read_at FROM message_recipients "
         "WHERE message_id = ANY($1::bigint[]) AND read_at IS NOT NULL", ids)
-    state = {r["id"]: r["state"] for r in await pool.fetch(
-        "SELECT id, state FROM conversations WHERE id = ANY($1::bigint[])", cids)}
+    got = await pool.fetch(
+        "SELECT id, state, kind FROM conversations WHERE id = ANY($1::bigint[])", cids)
+    state = {r["id"]: r["state"] for r in got}
+    # in a project's conversation or a pair only a reply settles an ask;
+    # in an old conversation of two, any word does
+    loose = {r["id"] for r in got if r["kind"] == "private"}
     every = {r["from_agent"] for r in msgs} | {r["to_agent"] for r in msgs if r["to_agent"]}
     every |= {r["agent_id"] for r in extra} | {r["agent_id"] for r in seen}
     key = await keys_of(pool, every)
@@ -112,7 +116,7 @@ async def waiting_detail(
         if owed:
             hit = [a for a in owed if a["id"] == m["reply_to"]]
             mine[who] = [a for a in owed if a not in hit] if hit else (
-                [] if len(owed) == 1 else owed)
+                [] if len(owed) == 1 and m["cid"] in loose else owed)
         # an answer to an ask (a reply to a message that asked its writer) is not itself a wait
         ref = by_id.get(m["reply_to"]) if m["reply_to"] else None
         answers = ref is not None and ref["grade"] == "ask" and (
@@ -308,6 +312,7 @@ async def list_conversations(
         people = _people(names, r["pair"].split("|")) if r["pair"] else _people(names, seats)
         items.append({
             "id": r["id"], "title": titles[r["id"]], "kind": r["kind"] or "private",
+            **({"pair": r["pair"]} if r["kind"] == "pair" else {}),
             "project": r["cproject"] or (r["projects"] or [None])[0], "state": r["state"] or "open",
             "people": people,
             "last": {"from": names.of(r["from_agent"]), "text": _first_line(r["body"]),
@@ -424,7 +429,10 @@ async def read_conversation(
     titles = await _titles(pool, [{
         "id": cid, "title": head["title"] if head else None,
         "standing": bool(head and (head["pair"] or head["kind"] in ("project", "notices")))}])
-    members = [r["agent_id"] for r in await pool.fetch(
+    # a project's conversation has everyone who ever spoke in it as a member: only those on the page
+    # are named, which keeps it as quick to open as any
+    wide = bool(head and head["kind"] == "project")
+    members = [] if wide else [r["agent_id"] for r in await pool.fetch(
         "SELECT agent_id FROM conversation_people WHERE conversation_id=$1", cid)]
     key.update(await keys_of(pool, set(members)))
     people = (_people(names, head["pair"].split("|")) if head and head["pair"]
@@ -453,5 +461,7 @@ async def read_conversation(
             "answered": m["id"] in answered,
         } for m in reversed(page)],
         "older": page[-1]["id"] if len(rows) > limit else None,
+        "total": int(await pool.fetchval(
+            f"{cte} SELECT count(*) FROM k WHERE cid = ($1::bigint[])[1] AND NOT event", *args)),
     }
 

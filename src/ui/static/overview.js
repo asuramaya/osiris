@@ -184,6 +184,7 @@ function overviewPaint() {
   if (typeof document === 'undefined' || typeof TALK === 'undefined' || !TALK.project || (typeof CREW !== 'undefined' && CREW.who)) return;
   var box = document.getElementById('talk-body'); if (!box) return;
   var scope = ovScope(), sessions = typeof talkSessions === 'function' ? talkSessions() : [], now = typeof netNow === 'function' ? netNow() : Date.now();
+  if (scope.kind === 'project' && typeof projectPaint === 'function') { OV.shell = ''; projectPaint(); return; }   // a project is its conversation (projectpage.js)
   var shell = scope.kind + ':' + (scope.id || '');
   if (OV.shell !== shell || !document.getElementById('ov')) {
     OV.shell = shell; OV.sig = {}; OV.cur = null; OV.later = null; OV.line = null; box.innerHTML = '<div class="ov ov-' + scope.kind + '" id="ov"><div id="ov-flow"></div><p class="ov-flash" id="ov-flash" role="status"></p></div>'; box.scrollTop = box.scrollHeight;

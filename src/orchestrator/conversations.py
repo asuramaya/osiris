@@ -116,6 +116,71 @@ async def pair_of(pool: asyncpg.Pool, a: str, b: str, project: str | None) -> in
     return int(cid)
 
 
+async def project_of(pool: asyncpg.Pool | asyncpg.Connection, address: str | None) -> str | None:
+    """The project an agent works in (where it last mounted), or a seat's project (the one it
+    governs). None when nothing says."""
+    if not address or address == OPERATOR_ADDR:
+        return None
+    if address.startswith("seat:"):
+        row = await pool.fetchval(
+            "SELECT split_part(t.canonical, ':', 2) FROM objects s "
+            "JOIN links g ON g.from_id = s.id AND g.type = 'governs' "
+            "AND (g.valid_until IS NULL OR g.valid_until > now()) "
+            "JOIN objects t ON t.id = g.to_id WHERE s.canonical = $1 LIMIT 1", address)
+        return str(row) if row else None
+    root = re.sub(r"-[a-z0-9]+$", "", address)
+    row = await pool.fetchval(
+        "SELECT project FROM agent_mounts WHERE (agent_id = $1 OR agent_id LIKE $2) "
+        "AND project IS NOT NULL ORDER BY last_seen DESC LIMIT 1", address, root + "-%")
+    return str(row) if row else None
+
+
+async def pair_of_projects(pool: asyncpg.Pool, a: str, b: str) -> int:
+    """The one conversation for good between two projects, the names always in the same order."""
+    key = "|".join(sorted((a, b)))
+    cid = await pool.fetchval(
+        "INSERT INTO conversations (pair, kind, created_by) VALUES ($1,'pair','projects') "
+        "ON CONFLICT (pair) WHERE pair IS NOT NULL DO UPDATE SET pair = excluded.pair "
+        "RETURNING id", key)
+    return int(cid)
+
+
+def _canon(project: str | None) -> str | None:
+    """A project's name as one spelling: no repo: prefix, no capitals."""
+    if not project:
+        return None
+    return project.removeprefix("repo:").strip().lower() or None
+
+
+async def destination(
+    pool: asyncpg.Pool, *, me: str, sender: str, others: list[str], from_project: str | None,
+    to_project: str | None, to_agent: str | None,
+) -> tuple[int, str | None]:
+    """Where a new message goes, by plain rules: what the operator and an agent say to each other
+    is in that agent's project conversation; talk inside a project is in that project's;
+    talk between two
+    projects is in their pair. Returns the conversation and its project."""
+    operator = OPERATOR_ADDR in (me, *others) or to_project == OPERATOR_ADDR
+    sp = _canon(await project_of(pool, me) if me.startswith("seat:") else None) \
+        or _canon(from_project if from_project and from_project != OPERATOR_ADDR else None) \
+        or _canon(await project_of(pool, sender))
+    if operator:
+        mine = next((a for a in [sender, *others, to_agent] if a and a != OPERATOR_ADDR), None)
+        home = sp or _canon(await project_of(pool, mine))
+        project = home or "osiris"
+        return await standing(pool, project, me), project
+    if to_project:
+        target = _canon(to_project) or to_project
+        if sp and sp != target:
+            return await pair_of_projects(pool, sp, target), None
+        return await standing(pool, target, me), target
+    rp = _canon(await project_of(pool, (others[0] if others else None) or to_agent))
+    if sp and rp and sp != rp:
+        return await pair_of_projects(pool, sp, rp), None
+    project = sp or rp or "osiris"
+    return await standing(pool, project, me), project
+
+
 async def of_exchange(pool: asyncpg.Pool, exchange: int, who: str) -> int:
     """The conversation an old exchange continues in, made the first time a new message joins it."""
     cid = await pool.fetchval(
@@ -169,17 +234,17 @@ async def place(
             if me in there and (not to_whom or to_whom[0] in there):
                 cid = await of_message(pool, n, me)
                 break
-    project = to_project if to_project and to_project != OPERATOR_ADDR else from_project
     if cid is None and event and not title:
+        project = to_project if to_project and to_project != OPERATOR_ADDR else from_project
         cid = await notices_of(pool, project)       # what a program wrote: one quiet list
-    if cid is None and title:
-        cid = int(await pool.fetchval(
-            "INSERT INTO conversations (title, project, kind, created_by) "
-            "VALUES ($1,$2,'private',$3) RETURNING id", title.strip()[:110], project, me))
-    if cid is None and to_project and to_project != OPERATOR_ADDR:
-        cid = await standing(pool, to_project, me)
     if cid is None:
-        cid = await pair_of(pool, me, to_whom[0] if to_whom else me, project)
+        cid, _ = await destination(
+            pool, me=me, sender=sender, others=to_whom, from_project=from_project,
+            to_project=to_project, to_agent=to_agent)
+    if title:     # a topic is words on the first message, never a conversation of its own
+        await pool.execute(
+            "UPDATE fleet_messages SET headline = coalesce(headline, $2) WHERE id = $1",
+            mid, title.strip()[:110])
     await add_people(pool, cid, [me, *others])
     multi = len(others) > 1
     await pool.execute(

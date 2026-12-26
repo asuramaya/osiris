@@ -984,7 +984,7 @@ def _matter_words(text: str) -> set[str]:
 
 
 async def same_matter(pool: asyncpg.Pool, cid: int | None, msg_id: int, sender: str, body: str,
-                      reply_to: int | None) -> dict[str, Any] | None:
+                      reply_to: int | None, to_agent: str | None = None) -> dict[str, Any] | None:
     """A new message (no reply_to) between people who already have a still-unanswered ask in
     their conversation about the same matter: the thread to add to instead, or None. Same matter
     means the words are mostly shared (a quarter of those used) or the same mail number is cited.
@@ -993,14 +993,17 @@ async def same_matter(pool: asyncpg.Pool, cid: int | None, msg_id: int, sender: 
         return None
     try:
         kind = await pool.fetchval("SELECT kind FROM conversations WHERE id=$1", cid)
-        if kind != "private":
+        if kind not in ("private", "project", "pair") or not to_agent:
             return None
         rows = await pool.fetch(
             "SELECT m.id, m.body, m.headline FROM fleet_messages m WHERE m.conversation_id = $1 "
             "AND m.id < $2 AND m.reply_to IS NULL AND m.grade = 'ask' AND NOT m.event "
-            "AND m.created_at > now() - interval '14 days' AND NOT EXISTS ("
+            "AND m.created_at > now() - interval '14 days' AND ("
+            "(m.from_agent = $3 AND m.to_agent = $4) OR (m.from_agent = $4 AND m.to_agent = $3)) "
+            "AND NOT EXISTS ("
             "  SELECT 1 FROM fleet_messages r WHERE r.thread_id = m.id "
-            "  AND r.from_agent <> m.from_agent) ORDER BY m.id DESC LIMIT 30", cid, msg_id)
+            "  AND r.from_agent <> m.from_agent) ORDER BY m.id DESC LIMIT 30", cid, msg_id, sender,
+            to_agent)
         mine = _matter_words(body)
         cited = set(re.findall(r"\b\d{5}\b", body or ""))
         for r in rows:
@@ -1069,7 +1072,8 @@ async def send_message(
             raise
         _log.exception("message %s was sent but not put in a conversation", res["id"])
         return res
-    same = await same_matter(pool, cid, res["id"], from_agent, kw["body"], kw.get("reply_to"))
+    same = await same_matter(pool, cid, res["id"], from_agent, kw["body"], kw.get("reply_to"),
+                             kw.get("to_agent"))
     return {**res, "conversation": cid, **({"people_named": named} if len(named) > 1 else {}),
             **({"same_matter": same} if same else {})}
 

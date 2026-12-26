@@ -41,7 +41,7 @@ async def file_old_mail(pool: asyncpg.Pool, *, batch: int = BATCH) -> dict[str, 
         "SELECT exchange_id, id FROM conversations WHERE exchange_id IS NOT NULL")}
     every = {r["from_agent"] for r in rows} | {r["to_agent"] for r in rows if r["to_agent"]}
     key = await keys_of(pool, every)
-    pairs: dict[tuple[str, str], int] = {}
+    pairs: dict[tuple[str | None, ...], int] = {}
     wide: dict[str, int] = {}
     notes: dict[str, int] = {}
     ids: list[int] = []
@@ -65,10 +65,13 @@ async def file_old_mail(pool: asyncpg.Pool, *, batch: int = BATCH) -> dict[str, 
         if cid is None:
             other = key[r["to_agent"]] if r["to_agent"] else (
                 OPERATOR_ADDR if r["to_project"] == OPERATOR_ADDR else me)
-            two = (min(me, other), max(me, other))
-            if two not in pairs:
-                pairs[two] = await conv.pair_of(pool, me, other, r["from_project"])
-            cid = pairs[two]
+            sig = (me, other, r["from_project"], r["to_project"])
+            if sig not in pairs:
+                pairs[sig], _ = await conv.destination(
+                    pool, me=me, sender=r["from_agent"], others=[other],
+                    from_project=r["from_project"], to_project=r["to_project"],
+                    to_agent=r["to_agent"])
+            cid = pairs[sig]
         ids.append(r["id"])
         cids.append(cid)
         events.append(notice)

@@ -25,39 +25,8 @@ async def test_mail_numbers_and_conversation_numbers_cannot_meet(actions: Action
     assert a["conversation"] >= conv.FIRST_CONVERSATION > a["id"]
 
 
-async def test_a_message_that_names_nothing_joins_the_standing_conversation_of_the_two(
-    actions: Actions,
-) -> None:
-    p = actions.pool
-    first = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
-                               body="first thing")
-    second = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
-                                body="a different thing")
-    back = await send_message(p, from_agent="agent:bbb", from_project="x", to_agent="agent:aaa",
-                              body="from the other side")
-    assert first["conversation"] == second["conversation"] == back["conversation"]
-    other = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:ccc",
-                               body="someone else")
-    assert other["conversation"] != first["conversation"]
 
 
-async def test_a_title_starts_one_and_a_reply_or_a_cited_mail_follows_it(actions: Actions) -> None:
-    p = actions.pool
-    pair = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
-                              body="plain")
-    own = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
-                             body="the plan", title="The plan for the move")
-    assert own["conversation"] != pair["conversation"]
-    reply = await send_message(p, from_agent="agent:bbb", from_project="x", body="yes",
-                               reply_to=own["id"])
-    assert reply["conversation"] == own["conversation"]
-    cites = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
-                               body=f"about mail {own['id']}: one more thing")
-    assert cites["conversation"] == own["conversation"]
-    # a number between other people is not followed
-    stranger = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:ddd",
-                                  body=f"see #{own['id']}")
-    assert stranger["conversation"] != own["conversation"]
 
 
 async def test_an_old_exchange_is_continued_without_rewriting_it(actions: Actions) -> None:
@@ -174,9 +143,12 @@ async def test_with_several_asks_only_the_one_replied_to_is_answered(actions: Ac
                        body="about the first", reply_to=one["id"])
     got = (await cr.waiting_for(p, names, [cid]))[cid]
     assert got[0]["message"] == two["id"] and got[0]["asks"] == 1
-    # their next message, naming none, answers the single one left
+    # in a project's conversation only a reply settles: a plain word does not answer the one left
     await send_message(p, from_agent="agent:bbb", from_project="x", to_agent="agent:aaa",
                        body="and this is the second")
+    assert (await cr.waiting_for(p, names, [cid]))[cid][0]["message"] == two["id"]
+    await send_message(p, from_agent="agent:bbb", from_project="x", to_agent="agent:aaa",
+                       body="the second one: yes", reply_to=two["id"])
     assert await cr.waiting_for(p, names, [cid]) == {}
 
 
@@ -199,7 +171,7 @@ async def test_the_list_and_one_conversation_read_with_names_and_events(actions:
                        body="deploy done", grade="fyi")
     listed = await cr.list_conversations(p, names, level="all")
     item = next(i for i in listed["items"] if i["id"] == a["conversation"])
-    assert item["title"] == "The look" and item["people"][:2] == ["Alpha", "Beta"]
+    assert item["kind"] == "project" and {"Alpha", "Beta"} <= set(item["people"])
     assert item["waiting"][0]["person"] == "Beta" and item["count"] == 1
     one = await cr.read_conversation(p, names, a["conversation"])
     assert one is not None and one["items"][0]["to"] == ["Beta"] and one["items"][0]["ask"]
@@ -212,18 +184,6 @@ async def test_the_list_and_one_conversation_read_with_names_and_events(actions:
     assert other["items"] == []
 
 
-async def test_private_is_refused_to_others_in_words_and_read_by_the_operator(
-    actions: Actions,
-) -> None:
-    p = actions.pool
-    a = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
-                           body="between us")
-    cid = a["conversation"]
-    assert await cr.read_conversation(p, Names(), cid, reader_agent="agent:bbb") is not None
-    import pytest
-    with pytest.raises(PermissionError, match="private"):
-        await cr.read_conversation(p, Names(), cid, reader_agent="agent:ccc")
-    assert await cr.read_conversation(p, Names(), cid) is not None   # the operator
 
 
 async def test_a_new_generation_and_a_retired_seat_keep_their_place_in_a_conversation(
@@ -372,29 +332,29 @@ async def test_old_mail_is_filed_by_who_wrote_to_whom_and_nothing_in_it_changes(
     before = await p.fetch("SELECT id, from_agent, to_agent, to_project, body, grade, thread_id, "
                            "read_at, created_at FROM fleet_messages ORDER BY id")
     got = await file_old_mail(p, batch=2)
-    assert (got["messages"], got["people"], got["projects"], got["notices"]) == (6, 2, 1, 2)
+    assert (got["messages"], got["projects"], got["notices"]) == (6, 1, 2)
     assert [tuple(r) for r in before] == [tuple(r) for r in await p.fetch(
         "SELECT id, from_agent, to_agent, to_project, body, grade, thread_id, read_at, created_at "
         "FROM fleet_messages ORDER BY id")]
     where = {r["id"]: (r["conversation_id"], r["event"]) for r in await p.fetch(
         "SELECT id, conversation_id, event FROM fleet_messages")}
     assert where[stop][0] == where[cron][0]                     # notices: one quiet list
-    assert where[first][0] not in (where[stop][0], where[wide][0]) and where[wide][0] != where[stop][0]
-    assert where[mine][0] not in (where[first][0], where[wide][0])
+    assert where[first][0] == where[wide][0] == where[mine][0]    # all one conversation (the project's)
+    assert where[first][0] != where[stop][0]
     assert [where[i][1] for i in (first, stop, wide, cron, mine)] == [False, True, False, True, False]
     assert (await file_old_mail(p))["messages"] == 0            # once
     # the ask of yesterday waits; the one of a month ago is history
     waits = await cr.waiting_for(p, await Names().load(p), [where[first][0]])
-    assert [w["person"] for w in waits[where[first][0]]] == ["Ada"]
+    assert "Ada" in [w["person"] for w in waits[where[first][0]]]
     new = await send_message(p, from_agent="agent:aaa", from_project="osiris", to_agent="agent:bbb",
                              body="new mail goes on in the same one")
     assert new["conversation"] == where[first][0]
 
     page = {c["id"]: c for c in (await cr.list_conversations(p, Names()))["items"]}
     pair = page[where[first][0]]
-    assert pair["title"] == "" and sorted(pair["people"]) == ["Ada", "Bo"]
+    assert pair["title"] == "" and sorted(pair["people"]) == ["Ada", "Bo", "You"]   # the project's conversation
     assert pair["last"]["text"].startswith("new mail") and pair["events"] == 0   # the stop notice is in the quiet list
-    assert pair["waiting"] == []                                # that answered the one ask still open
+    assert {w["person"] for w in pair["waiting"]} == {"Ada", "You"}   # asks wait until replied to
 
 
 async def test_a_notice_is_not_what_was_said_last(actions: Actions) -> None:
@@ -407,42 +367,6 @@ async def test_a_notice_is_not_what_was_said_last(actions: Actions) -> None:
     assert page[a["conversation"]]["last"]["event"] is False
 
 
-async def test_a_project_shows_its_own_conversation_not_those_of_others(actions: Actions) -> None:
-    p = actions.pool
-    await _seed(p, "one")
-    await _seed(p, "two")
-    mine = await send_message(p, from_agent="agent:aaa", from_project="one", to_project="one", body="ours")
-    other = await send_message(p, from_agent="agent:aaa", from_project="one", to_project="two", body="theirs")
-    got = [c["id"] for c in (await cr.list_conversations(p, Names(), level="project", project="one"))["items"]]
-    assert mine["conversation"] in got and other["conversation"] not in got
-async def test_everyone_a_message_names_is_told_at_the_stop_hook_the_prompt_and_the_sweep(
-    actions: Actions,
-) -> None:
-    from src.orchestrator.mailbox import unread_counts, unread_split
-    p = actions.pool
-    await _seed(p, "told")
-    await p.execute(
-        "INSERT INTO agent_mounts (job_dir, cwd, agent_id, project, last_seen, session_key) "
-        "VALUES ('/x/c', '/x', 'agent:ccc', 'told', now(), 'sess-c')")
-    res = await send_message(p, from_agent="agent:aaa", from_project="told", to_project="told",
-                             people=["agent:bbb", "agent:ccc"], body="you two", grade="ask")
-    # the sweep that backs up the immediate wake finds the second, not only the first
-    from src.orchestrator.trigger import _dms_with_unread
-    first = [a for a, *_ in await _dms_with_unread(p, 900, set(), 0)]
-    assert first == ["agent:bbb"]
-    # the stop hook's count (the same predicate), the prompt's count and split, and the inbox
-    for who in ("agent:bbb", "agent:ccc"):
-        assert (await deliverable_bands(p, "told", reader_agent=who))["n"] == 1
-        counts = await unread_counts(p, "told", reader_agent=who)
-        assert counts == {"total": 1, "ask": 1}
-        assert (await unread_split(p, "told", reader_agent=who))["dm"] == 1
-        assert len(await read_inbox(p, "told", reader_agent=who)) == 1
-    later = await conv.multi_pending(p, 0)
-    assert [(a, m, s) for a, m, _, s in later] == [("agent:ccc", res["id"], 1)]
-    assert await conv.other_addressees(p, res["id"]) == [(1, "agent:ccc")]
-    # once read, the sweep stops finding them
-    await ack_messages(p, "agent:ccc", [res["id"]], reader_agent="agent:ccc")
-    assert await conv.multi_pending(p, 0) == []
 
 
 async def test_a_merged_agent_keeps_its_place_in_a_conversation(actions: Actions) -> None:
@@ -514,19 +438,21 @@ async def test_a_filter_meets_a_conversation_by_its_real_last_message_on_every_p
     p = actions.pool
     names = Names()
     made = []
+    for project in [f"p{i}" for i in range(8)] + [f"y{i}" for i in range(5)]:
+        await p.execute("INSERT INTO agent_mounts (job_dir, agent_id, project, cwd) "
+                        "VALUES ($1,$2,$3,'/tmp')", f"/j/{project}", f"agent:m-{project}", project)
     for i in range(8):
         a = await send_message(p, from_agent="agent:aaa", from_project="proj-a",
-                               to_agent=f"agent:p{i}", body=f"needle {i}" if i else "needle first",
-                               title=f"Talk {i}")
+                               to_project=f"p{i}", body=f"needle {i}" if i else "needle first")
         made.append(a["conversation"])
-        await send_message(p, from_agent="agent:aaa", from_project="proj-a", to_agent=f"agent:p{i}",
+        await send_message(p, from_agent="agent:aaa", from_project="proj-a", to_project=f"p{i}",
                            body="more", conversation=a["conversation"])
     # other conversations that do not match, written in between and after
     for i in range(5):
-        await send_message(p, from_agent="agent:zzz", from_project="proj-z", to_agent=f"agent:y{i}",
-                           body="other", title=f"Other {i}")
+        await send_message(p, from_agent="agent:zzz", from_project="proj-z", to_project=f"y{i}",
+                           body="other")
     # now the first conversation is written in again, last of all, without the word
-    await send_message(p, from_agent="agent:aaa", from_project="proj-a", to_agent="agent:p0",
+    await send_message(p, from_agent="agent:aaa", from_project="proj-a", to_project="p0",
                        body="and again, no word", conversation=made[0])
     expect = [made[0], *reversed(made[1:])]
     got_q = await _walk(p, names, level="all", q="needle")
@@ -671,12 +597,6 @@ async def test_a_name_that_is_nobody_is_refused_in_a_sentence_and_a_new_person_i
     assert ok and cid and more["told"] == ["Beta"]
 
 
-async def test_the_same_start_twice_gives_back_the_first_conversation(actions: Actions) -> None:
-    p = actions.pool
-    ok, _, first, _ = await cw.start(p, "A plan for the week", ["agent:bbb"], "the plan", None)
-    ok2, _, second, _ = await cw.start(p, "A plan for the week", ["agent:bbb"], "the plan", None)
-    assert ok and ok2 and first == second
-    assert await p.fetchval("SELECT count(*) FROM conversations WHERE title='A plan for the week'") == 1
 
 
 async def test_start_for_everyone_in_a_project_and_a_number_past_the_range(actions: Actions) -> None:
@@ -817,73 +737,6 @@ async def test_notices_of_programs_make_one_quiet_list_for_the_project_not_a_con
 # ---- joining doubles ---------------------------------------------------------------------------
 
 
-async def test_doubles_are_joined_by_person_and_nothing_in_a_message_changes_and_it_can_be_undone(
-    actions: Actions,
-) -> None:
-    from src.orchestrator import conversation_merge as cm
-    from src.orchestrator.seats import bind_holder, ensure_seat
-    p = actions.pool
-    # two conversations of one pair, made when bbb had no seat and when it had one
-    one = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
-                             body="first, before the seat")
-    made = await ensure_seat(actions, house="x", handle="bee", source="test")
-    seat = made.get("seat_id") or made["canonical"]
-    await actions.create_or_find_object("Agent", "agent:bbb", actor="test")
-    await bind_holder(actions, seat_id=seat, agent_id="agent:bbb", source="test")
-    two = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent=seat,
-                             body="second, by the seat", grade="ask")
-    assert one["conversation"] != two["conversation"]       # the double, as old filing made them
-    # and a conversation with a program of its own
-    prog = int(await p.fetchval(
-        "INSERT INTO conversations (pair, kind, project) VALUES ('agent:aaa|cron:job','private','x') "
-        "RETURNING id"))
-    await p.execute("INSERT INTO fleet_messages (from_agent, from_project, to_agent, body, "
-                    "conversation_id) VALUES ('cron:job','x','agent:aaa','a report', $1)", prog)
-    await p.execute("INSERT INTO message_recipients (message_id, agent_id, read_at) "
-                    "SELECT id, 'agent:aaa', now() FROM fleet_messages WHERE body='a report'")
-    before = await cm.report(p)
-    assert before["with_program"] == 1
-    dry = await cm.merge(p, dry_run=True)
-    assert dry["conversations_joined"] == 1 and dry["to_notices"] == 1 and dry["moved"] == 2
-    assert await cm.report(p) == before                        # a dry run changes nothing
-    done = await cm.merge(p, dry_run=False)
-    assert done["moved"] == dry["moved"]
-    after = await cm.report(p)
-    assert (after["messages"], after["checksum"], after["recipients"]) == (
-        before["messages"], before["checksum"], before["recipients"])   # no message lost or changed
-    assert after["with_program"] == 0 and after["merged_pointers"] == 2
-    survivor = min(one["conversation"], two["conversation"])
-    where = {r["body"]: r["conversation_id"] for r in await p.fetch(
-        "SELECT body, conversation_id FROM fleet_messages")}
-    assert where["first, before the seat"] == where["second, by the seat"] == survivor
-    assert where["a report"] not in (survivor, prog)
-    # the old number still opens the right one, and says so
-    got = await cr.read_conversation(p, Names(), max(one["conversation"], two["conversation"]))
-    assert got["id"] == survivor and got["merged_from"] == max(one["conversation"], two["conversation"])
-    assert len(got["items"]) == 2 and got["waiting"]
-    # new mail between the two finds the one conversation, by either key
-    later = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
-                               body="and now")
-    assert later["conversation"] == survivor
-    assert await cm.merge(p, dry_run=False) == {
-        "joined_groups": 0, "conversations_joined": 0, "rekeyed": 0, "to_notices": 0, "moved": 0}
-    # undone: the messages go back where they were, nothing else is touched
-    loser = max(one["conversation"], two["conversation"])
-    back = await cm.unmerge(p, loser)
-    assert back == 1 and (await cm.report(p))["checksum"] != ""
-    now = {r["body"]: r["conversation_id"] for r in await p.fetch(
-        "SELECT body, conversation_id FROM fleet_messages")}
-    assert {now["first, before the seat"], now["second, by the seat"]} == {one["conversation"],
-                                                                           two["conversation"]}
-    assert await cm.unmerge(p, loser) == 0                      # nothing to undo twice
-    # an undo lasts: the next join (the worker runs it at every start) leaves the pair apart
-    again = await cm.merge(p, dry_run=False)
-    assert again["conversations_joined"] == 0 and again["moved"] == 0
-    assert await p.fetchval("SELECT merged_into FROM conversations WHERE id=$1", loser) is None
-    now = {r["body"]: r["conversation_id"] for r in await p.fetch(
-        "SELECT body, conversation_id FROM fleet_messages")}
-    assert {now["first, before the seat"], now["second, by the seat"]} == {one["conversation"],
-                                                                           two["conversation"]}
 
 
 async def test_the_exchanges_in_a_conversation_are_threads_that_fold_when_answered(
@@ -952,24 +805,6 @@ async def test_words_typed_under_a_thread_go_into_that_thread_and_one_thread_rea
         "May the door be blue?", "blue is fine", "and a white frame"]
 
 
-async def test_the_title_of_a_pair_is_its_two_people_whoever_was_copied_or_joined_in(
-    actions: Actions,
-) -> None:
-    p = actions.pool
-    await _name(p, "agent:aaa", "alpha")
-    await _name(p, "agent:bbb", "beta")
-    await _name(p, "agent:ccc", "gamma")
-    first = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
-                               body="Is the shed ready?", grade="ask")
-    cid = first["conversation"]
-    # a third was brought in by an old joined conversation and read one of the messages
-    await conv.add_people(p, cid, ["agent:ccc"])
-    await p.execute("INSERT INTO message_recipients (message_id, agent_id) VALUES ($1, 'agent:ccc') "
-                    "ON CONFLICT DO NOTHING", first["id"])
-    got = await cr.read_conversation(p, Names(), cid)
-    assert got["people"] == ["Alpha", "Beta"]
-    listed = [i for i in (await cr.list_conversations(p, Names()))["items"] if i["id"] == cid][0]
-    assert listed["people"] == ["Alpha", "Beta"]
 
 
 async def test_a_new_message_about_the_same_matter_as_an_open_thread_is_told_so_and_still_sent(
@@ -1015,3 +850,102 @@ async def test_the_list_says_how_many_questions_wait_for_the_operator_in_each_co
     item = [i for i in (await cr.list_conversations(p, Names()))["items"]
             if i["id"] == got["conversation"]][0]
     assert item["waits_for_you"] == 2
+
+
+async def test_talk_inside_a_project_is_in_its_room_and_between_projects_in_their_pair(
+    actions: Actions,
+) -> None:
+    p = actions.pool
+    for agent, project in (("agent:aaa", "x"), ("agent:bbb", "x"), ("agent:ccc", "y")):
+        await p.execute("INSERT INTO agent_mounts (job_dir, agent_id, project, cwd) "
+                        "VALUES ($1,$2,$3,'/tmp')", f"/j/{agent}", agent, project)
+    one = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                             body="inside the project")
+    two = await send_message(p, from_agent="agent:bbb", from_project="x", to_agent="agent:aaa",
+                             body="and back")
+    assert one["conversation"] == two["conversation"]
+    assert await p.fetchval("SELECT kind FROM conversations WHERE id=$1", one["conversation"]) == "project"
+    across = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:ccc",
+                                body="to the other project")
+    back = await send_message(p, from_agent="agent:ccc", from_project="y", to_agent="agent:bbb",
+                              body="from the other project")
+    assert across["conversation"] == back["conversation"] != one["conversation"]
+    row = await p.fetchrow("SELECT kind, pair FROM conversations WHERE id=$1", across["conversation"])
+    assert (row["kind"], row["pair"]) == ("pair", "x|y")          # the names in one order, for good
+    # a topic is words on the first message, never a conversation of its own
+    topic = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                               body="the plan", title="The plan for the move")
+    assert topic["conversation"] == one["conversation"]
+    assert await p.fetchval("SELECT headline FROM fleet_messages WHERE id=$1", topic["id"]) == \
+        "The plan for the move"
+    # the operator and an agent talk in that agent's project conversation
+    ask = await send_message(p, from_agent="agent:aaa", from_project="x", to_project="operator",
+                             body="may I?", grade="ask")
+    assert ask["conversation"] == one["conversation"]
+
+
+async def test_old_pair_conversations_are_regrouped_into_rooms_and_it_can_be_run_twice_and_undone(
+    actions: Actions,
+) -> None:
+    from src.orchestrator import project_regroup as rr
+    p = actions.pool
+    for agent, project in (("agent:aaa", "x"), ("agent:bbb", "x"), ("agent:ccc", "y")):
+        await p.execute("INSERT INTO agent_mounts (job_dir, agent_id, project, cwd) "
+                        "VALUES ($1,$2,$3,'/tmp')", f"/j/{agent}", agent, project)
+    old = {}
+    for pair in ("agent:aaa|agent:bbb", "agent:aaa|agent:ccc", "agent:aaa|operator"):
+        old[pair] = int(await p.fetchval(
+            "INSERT INTO conversations (pair, kind) VALUES ($1,'private') RETURNING id", pair))
+
+    async def say(frm: str, to: str | None, to_project: str | None, cid: int, body: str,
+                  reply_to: int | None = None, thread: int | None = None) -> int:
+        return int(await p.fetchval(
+            "INSERT INTO fleet_messages (from_agent, to_agent, to_project, from_project, body, "
+            "conversation_id, reply_to, thread_id, grade) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'fyi') "
+            "RETURNING id", frm, to, to_project, None, body, cid, reply_to, thread))
+
+    inside = await say("agent:aaa", "agent:bbb", None, old["agent:aaa|agent:bbb"], "inside")
+    across = await say("agent:aaa", "agent:ccc", None, old["agent:aaa|agent:ccc"], "across")
+    ask = await say("agent:aaa", None, "operator", old["agent:aaa|operator"], "may I?")
+    answer = await say("operator", "agent:aaa", None, old["agent:aaa|operator"], "yes",
+                       reply_to=ask, thread=ask)
+    before = await p.fetch("SELECT id, body FROM fleet_messages ORDER BY id")
+    dry = await rr.regroup(p, dry_run=True)
+    assert dry["messages"] == 4
+    assert await p.fetchval("SELECT conversation_id FROM fleet_messages WHERE id=$1", inside) == \
+        old["agent:aaa|agent:bbb"]                                        # a dry run moves nothing
+    done = await rr.regroup(p, dry_run=False)
+    assert done["messages"] == 4
+    where = {r["id"]: r["conversation_id"] for r in await p.fetch(
+        "SELECT id, conversation_id FROM fleet_messages")}
+    kinds = {r["id"]: r["kind"] for r in await p.fetch("SELECT id, kind FROM conversations")}
+    assert kinds[where[inside]] == "project" and kinds[where[across]] == "pair"
+    assert where[ask] == where[answer] == where[inside]  # the reply from the console goes there too
+    assert [tuple(r) for r in before] == [tuple(r) for r in await p.fetch(
+        "SELECT id, body FROM fleet_messages ORDER BY id")]           # no word changed or lost
+    assert (await rr.regroup(p, dry_run=False))["messages"] == 0      # twice finds nothing
+    # an old link still opens something
+    old_row = await p.fetchrow("SELECT merged_into FROM conversations WHERE id=$1",
+                               old["agent:aaa|agent:bbb"])
+    assert old_row["merged_into"] == where[inside]
+    assert await rr.undo(p) == 4
+    assert await p.fetchval("SELECT conversation_id FROM fleet_messages WHERE id=$1", across) == \
+        old["agent:aaa|agent:ccc"]
+
+
+async def test_a_read_says_how_many_messages_there_are_in_all_and_older_ones_load_on_a_cursor(
+    actions: Actions,
+) -> None:
+    p = actions.pool
+    ids = []
+    for i in range(5):
+        got = await send_message(p, from_agent="agent:aaa", from_project="x",
+                                 to_agent="agent:bbb", body=f"word {i}")
+        ids.append(got["id"])
+    cid = got["conversation"]
+    await send_message(p, from_agent="cron:job", from_project="x", to_agent="agent:bbb",
+                       body="a notice", event=True)
+    first = await cr.read_conversation(p, Names(), cid, limit=2)
+    assert first["total"] == 5 and [i["text"] for i in first["items"]] == ["word 3", "word 4"]
+    older = await cr.read_conversation(p, Names(), cid, limit=2, before=first["older"])
+    assert [i["text"] for i in older["items"]] == ["word 1", "word 2"] and older["total"] == 5

@@ -1,0 +1,72 @@
+# ruff: noqa: E501
+"""A project's page (projectpage.js): what was said in the project in time order, what the person at the console says and is asked, in
+full with a small word, agent talk as one title line that opens, one message to several agents once, replies under their
+first message, and a box that says to whom it goes."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+_STATIC = Path(__file__).parent.parent / "src" / "ui" / "static"
+_NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(_NODE is None, reason="node not available in this environment")
+_PRE = """global.homeText=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+global.homeAgo=()=>'1 h ago'; const r=require(@@);
+const M=(id,from,to,text,x)=>Object.assign({id,from,to,text,at:'2026-12-25T10:00:00Z',ask:false,event:false,thread:id,reply_to:null},x||{});"""
+
+
+def _run(script: str) -> Any:
+    assert _NODE is not None
+    pre = _PRE.replace("@@", json.dumps(str(_STATIC / "projectpage.js")))
+    done = subprocess.run([_NODE, "-e", f"{pre}(async()=>{{{script}}})().then(x=>process.stdout.write(JSON.stringify(x)))"],
+                          capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(done.stdout)
+
+
+@needs_node
+def test_what_is_said_to_the_console_stands_whole_with_a_word_and_agent_talk_is_one_line_that_opens() -> None:
+    got = _run("""
+      const items=[M(1,'Ada',['Bo','Cy','Di','Ed'],'Please read the shed plan. It is long and has many parts.'),
+        M(2,'Bo',['Ada'],'Read it, it is fine.',{thread:1,reply_to:1}),
+        M(3,'Cy',['You'],'May the door be blue? The paint is cheap.',{ask:true,open_for:['You']}),
+        M(4,'You',['Cy'],'Yes, blue.',{thread:3,reply_to:3}), M(5,'cron',['Ada'],'a notice',{event:true})];
+      return {html:r.ppFlowHtml(items,Date.now()), threads:r.ppThreads(items).map(t=>[t.m.id,t.replies.length])};""")
+    html = got["html"]
+    assert got["threads"] == [[1, 1], [3, 1]]                                   # replies sit under their first message, notices are none
+    assert html.count("<details") == 1 and "to Bo, Cy, Di, Ed" in html          # one message to four agents stands once
+    assert 'class="rm-word ask">Question<' in html and "May the door be blue?" in html and "Yes, blue." in html
+    assert "1 reply" in html and "Please read the shed plan." in html           # the title line, the whole text inside
+    assert html.index("details") < html.index("Question")                       # time order
+
+
+@needs_node
+def test_the_box_goes_to_the_one_last_written_to_else_everyone_and_a_title_skips_the_greeting() -> None:
+    got = _run("""
+      const items=[M(1,'You',['Bo'],'first'),M(2,'You',['Ada','Cy'],'second'),M(3,'Bo',['You'],'back')];
+      const names=r.ppNames(items);
+      return {names, last:r.ppDefaultTo(items,names), none:r.ppDefaultTo([M(9,'Bo',['Ada'],'x')],['Ada','Bo']),
+              t1:r.ppFirst({text:'From Ada. The roof is done and checked. Next.'}), t2:r.ppFirst({text:'The operator asks: May the shed be red? More.'})};""")
+    assert got["names"] == ["Ada", "Bo", "Cy"] and got["last"] == ["Ada", "Cy"] and got["none"] == []
+    assert got["t1"] == "The roof is done and checked." and got["t2"] == "May the shed be red?"
+
+
+@needs_node
+def test_the_same_words_sent_one_by_one_to_several_agents_stand_once_and_days_are_told_apart() -> None:
+    got = _run("""
+      const at=(m)=>'2026-12-25T10:'+m+':00Z', day2='2026-12-26T09:00:00Z';
+      const items=[M(1,'Ada',['Bo'],'When this wraps up, tell me.',{at:at('01')}), M(2,'Ada',['Cy'],'When this wraps up, tell me.',{at:at('02')}),
+        M(3,'Ada',['Di'],'When this wraps up, tell me.',{at:at('03')}), M(4,'Bo',['Ada'],'Will do.',{at:at('05'),thread:1,reply_to:1}),
+        M(5,'Cy',['Ada'],'Me too.',{at:at('06'),thread:2,reply_to:2}),
+        M(7,'Ada',['Bo'],'Another thing.',{at:at('04')}), M(6,'Ada',['Bo'],'When this wraps up, tell me.',{at:day2})];
+      const t=r.ppThreads(items), html=r.ppFlowHtml(items,Date.parse('2026-12-26T12:00:00Z'));
+      return {n:t.length, first:{to:t[0].m.to,replies:t[0].replies.map(x=>x.id)}, days:(html.match(/class="pp-day"/g)||[]).length,
+              labels:[...html.matchAll(/class="pp-day"><span>([^<]*)</g)].map(m=>m[1]), follow:r.PP.follow};""")
+    assert got["first"] == {"to": ["Bo", "Cy", "Di"], "replies": [4, 5]}          # one line to three, the replies of all beneath
+    assert got["n"] == 3                                                          # that one, the other thing, the same words a day later
+    assert got["days"] == 2 and got["labels"] == ["Yesterday", "Today"]            # a thin line with the date between days
+    assert got["follow"] is True                                                  # a page opens at the newest

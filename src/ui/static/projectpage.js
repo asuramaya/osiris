@@ -1,0 +1,151 @@
+/* A project's page: everything said in the project, in time order, like a chat.
+ *
+ * What was said to or by the operator stands in full: a question carries a small word, "Question"; what agents say to
+ * each other is one title line that opens to the whole text and its replies; one message to several agents stands
+ * once, "to A, B, C". A topic is the replies under its first message. The newest stand at the foot; older ones are
+ * read as the page is scrolled up (no pager). The box at the foot says to whom it goes, and that is changed by a press
+ * or by @name; with a question picked, it answers that question.
+ *
+ * From GET /projects/{name}/conversation (the number) and GET /conversations/{number} (the messages). overview.js calls
+ * projectPaint() when a project is on show, in place of its own flow. */
+const PP = { project: '', id: 0, items: [], older: null, total: 0, name: {}, ready: false, busy: false, pick: null, to: null, draft: '', said: null, timer: 0, sig: '', loading: false, at: 0, follow: true, user: false };
+const PP_SAME_MIN = 5;   // the same words from one sender within this many minutes are one message to several
+const PP_SHORT = 600;   // a message of the operator's is shown whole up to here, longer ones keep their first words in sight
+
+function ppEsc(s) { return typeof homeText === 'function' ? homeText(s) : String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
+function ppMd(t) { return typeof talkMarkdown === 'function' ? talkMarkdown(t) : '<p>' + ppEsc(t) + '</p>'; }
+function ppFirst(m) {
+  var t = String(m.headline || m.text || '').replace(/^[-*#>\s]+/, '').replace(/\s+/g, ' ').replace(/^(?:From \w+[.,:]?\s+|The operator asks:\s*)/i, '');   // a greeting is no title
+  var cut = /^(.{12,140}?[.?!])(\s|$)/.exec(t); return cut ? cut[1] : t.length > 140 ? t.slice(0, 137).replace(/\s+\S*$/, '') + '…' : t; }
+function ppToWords(m) { var to = (m.to || []).filter(function(n) { return !/^Everyone/.test(n); }); return to.length ? 'to ' + to.map(function(n) { return n === 'You' ? 'you' : n; }).join(', ') : ''; }
+function ppAbout(m) { return m.from === 'You' || (m.to || []).indexOf('You') >= 0; }   // said to or by the operator
+function ppWhen(at, now) { return typeof homeAgo === 'function' ? homeAgo(at, now) : String(at || ''); }
+
+// The roots in time order, each with the replies under it. A reply whose first message is not loaded stands as its own.
+function ppThreads(items) {
+  var roots = [], by = {};
+  (items || []).forEach(function(m) { if (m.event) return; var root = m.thread != null && m.thread !== m.id ? by[m.thread] : null; if (root) root.replies.push(m); else { var r = { m: m, replies: [] }; by[m.id] = r; roots.push(r); } });
+  return ppJoined(roots);
+}
+// The same words sent one by one to several agents stand once, "to A, B, C", with every reply beneath. The data is left alone.
+function ppJoined(roots) {
+  var out = [];
+  roots.forEach(function(r) {
+    var key = r.m.from + '|' + String(r.m.text || '').trim(), at = Date.parse(r.m.at), same = null;
+    for (var i = out.length - 1; i >= 0 && !same; i--) { var o = out[i]; if (o.key === key && Math.abs(at - o.at) <= PP_SAME_MIN * 60000) same = o; else if (at - o.at > PP_SAME_MIN * 60000) break; }
+    if (same) { same.r.m = Object.assign({}, same.r.m, { to: same.r.m.to.concat((r.m.to || []).filter(function(n) { return same.r.m.to.indexOf(n) < 0; })) }); same.r.replies = same.r.replies.concat(r.replies).sort(function(a, b) { return Number(a.id) - Number(b.id); }); }
+    else out.push({ key: key, at: at, r: r });
+  });
+  return out.map(function(o) { return o.r; });
+}
+function ppDay(at, now) {
+  var d = new Date(at), n = new Date(now), day = function(x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); }, gone = Math.round((day(n) - day(d)) / 864e5);
+  return gone === 0 ? 'Today' : gone === 1 ? 'Yesterday' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: d.getFullYear() === n.getFullYear() ? undefined : 'numeric' });
+}
+function ppWord(m) { return m.ask && (m.open_for || []).indexOf('You') >= 0 ? '<span class="rm-word ask">Question</span>' : ''; }
+function ppFullHtml(t, now) {
+  var m = t.m, key = ppEsc(String(m.id)), picked = PP.pick === m.id, q = m.ask && (m.open_for || []).indexOf('You') >= 0;
+  var body = String(m.text || ''), head = (m.headline && body.indexOf(m.headline) !== 0 ? '<p class="pp-t">' + ppEsc(m.headline) + '</p>' : '');
+  var shown = body.length > PP_SHORT && !PP.open[m.id] ? ppMd(body.slice(0, PP_SHORT).replace(/\s+\S*$/, '') + '…') + '<button type="button" class="pp-more" data-pp="open" data-id="' + key + '">Read all</button>' : ppMd(body);
+  return '<article class="talk-turn ' + (m.from === 'You' ? 'you' : 'agent') + ' pp-msg' + (picked ? ' picked' : '') + '" id="pp-' + key + '"><header>' + ppEsc(m.from) + ' <span class="talk-when">' + ppEsc([ppToWords(m), ppWhen(m.at, now)].filter(Boolean).join(' · ')) + '</span> ' + ppWord(m) + '</header>' + head + shown +
+    t.replies.map(function(r) { return '<div class="pp-re"><b>' + ppEsc(r.from) + '</b> <span class="talk-when">' + ppEsc(ppWhen(r.at, now)) + '</span>' + ppMd(r.text) + '</div>'; }).join('') +
+    (q ? '<div class="pp-acts"><button type="button" class="ov-word" data-pp="pick" data-id="' + key + '" aria-pressed="' + picked + '">' + (picked ? 'Answering' : 'Answer') + '</button></div>' : '') + '</article>';
+}
+function ppLineHtml(t, now) {
+  var m = t.m, n = t.replies.length, open = PP.open[m.id] ? ' open' : '';
+  return '<details class="rm-line pp-line" data-pp-id="' + ppEsc(String(m.id)) + '"' + open + '><summary><b class="pp-who">' + ppEsc(m.from) + '</b><span class="pp-to">' + ppEsc(ppToWords(m)) + '</span><span class="rm-t">' + ppEsc(ppFirst(m)) + '</span><span class="rm-m">' + ppEsc((n ? n + (n === 1 ? ' reply · ' : ' replies · ') : '') + ppWhen(m.at, now)) + '</span></summary><div class="rm-body">' +
+    ppMd(m.text) + t.replies.map(function(r) { return '<div class="pp-re"><b>' + ppEsc(r.from) + '</b> <span class="talk-when">' + ppEsc(ppWhen(r.at, now)) + '</span>' + ppMd(r.text) + '</div>'; }).join('') + '</div></details>';
+}
+function ppFlowHtml(items, now) {
+  var day = '', out = ppThreads(items).map(function(t) {
+    var d = ppDay(t.m.at, now), line = d !== day ? '<p class="pp-day"><span>' + ppEsc(d) + '</span></p>' : ''; day = d;   // a thin line with the date between days
+    return line + (ppAbout(t.m) || t.replies.some(ppAbout) ? ppFullHtml(t, now) : ppLineHtml(t, now));
+  }).join('');
+  return out || '<p class="home-quiet">Nothing has been said in this project yet.</p>';
+}
+// Who the box writes to: the one last written to here, else everyone in the project. `names` are the agents of the project.
+function ppDefaultTo(items, names) {
+  for (var i = (items || []).length - 1; i >= 0; i--) { var m = items[i]; if (m.from === 'You' && (m.to || []).length) { var t = m.to.filter(function(n) { return names.indexOf(n) >= 0; }); if (t.length) return t; } }
+  return [];
+}
+function ppNames(items) { var s = {}; (items || []).forEach(function(m) { if (m.from !== 'You') s[m.from] = 1; (m.to || []).forEach(function(n) { if (n !== 'You' && !/^Everyone/.test(n)) s[n] = 1; }); }); return Object.keys(s).sort(); }
+
+// ── Reading ─────────────────────────────────────────────────────────────────
+async function ppRead(project) {
+  if (PP.loading) return; PP.loading = true;
+  try {
+    if (PP.project !== project || !PP.id) { var got = await netJson('/projects/' + encodeURIComponent(project) + '/conversation'); PP.id = got.id; PP.project = project; PP.items = []; PP.older = null; PP.to = null; PP.pick = null; PP.open = {}; PP.ready = false; PP.follow = true; PP.user = false; }
+    var c = await netJson('/conversations/' + PP.id + '?limit=40'), had = PP.items.length ? String(PP.items[0].id) : null;
+    // what was read further up stays; the newest page replaces the foot
+    var first = c.items.length ? c.items[0].id : null, keep = PP.items.filter(function(m) { return first == null || m.id < first; });
+    PP.items = keep.concat(c.items); if (!PP.ready || !keep.length) PP.older = c.older; PP.total = c.total; PP.ready = true;
+  } catch (e) { PP.said = { ok: false, text: 'This project could not be read just now.' }; }
+  PP.loading = false; PP.at = Date.now(); projectPaint(true);
+}
+async function ppOlder() {
+  if (!PP.older || PP.loading) return; PP.loading = true;
+  var flow = document.getElementById('talk-body'), from = flow ? flow.scrollHeight - flow.scrollTop : 0;
+  try { var c = await netJson('/conversations/' + PP.id + '?limit=40&before=' + PP.older); PP.items = c.items.concat(PP.items); PP.older = c.older; } catch (e) { /* the next scroll asks again */ }
+  PP.loading = false; projectPaint(true); if (flow) flow.scrollTop = flow.scrollHeight - from;
+}
+
+// ── Drawing ─────────────────────────────────────────────────────────────────
+function projectPaint(force) {
+  var box = document.getElementById('talk-body'); if (!box || typeof TALK === 'undefined' || !TALK.project || TALK.project === '*') return;
+  if (PP.project !== TALK.project) { PP.items = []; PP.ready = false; PP.id = 0; PP.project = ''; ppRead(TALK.project); box.innerHTML = '<p class="home-quiet" role="status">Opening…</p>'; ppBox(); return; }
+  var now = typeof netNow === 'function' ? netNow() : Date.now();
+  var html = '<div class="pp" id="pp"><p class="pp-top" id="pp-top">' + (PP.older ? '' : '') + '</p>' + ppFlowHtml(PP.items, now) + '</div>';
+  var sig = html + '|' + PP.pick, low = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  if (sig !== PP.sig || force) { var was = box.scrollHeight - box.scrollTop; box.innerHTML = html; PP.sig = sig; box.scrollTop = PP.follow || low ? box.scrollHeight : box.scrollHeight - was; }
+  ppWatch(box);
+  if (PP.follow) [0, 150, 600, 1500].forEach(function(ms) { setTimeout(function() { if (PP.follow) box.scrollTop = box.scrollHeight; }, ms); });   // while heights settle
+  ppBox();
+  if (Date.now() - PP.at > 8000 && !PP.loading && PP.ready) ppRead(PP.project);   // the newest are read again as the page stays open
+}
+// A chat opens at the newest and stays there while lists and heights settle, until the reader scrolls up.
+function ppWatch(box) {
+  if (box.dataset.ppWatch) return; box.dataset.ppWatch = '1';
+  var letGo = function() { PP.user = true; setTimeout(function() { PP.follow = box.scrollHeight - box.scrollTop - box.clientHeight < 40; }, 60); };
+  ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function(k) { box.addEventListener(k, letGo, { passive: true }); });
+}
+function ppBox() {
+  var host = document.getElementById('talk-box'); if (!host) return;
+  var names = ppNames(PP.items), to = PP.to || ppDefaultTo(PP.items, names), picked = PP.pick != null ? PP.items.find(function(m) { return m.id === PP.pick; }) : null;
+  var shape = [PP.project, names.join(','), to.join(','), PP.pick].join('|');
+  if (host.dataset.pp === shape && document.getElementById('pp-say')) return;
+  var had = document.activeElement && document.activeElement.id === 'pp-say', keep = document.getElementById('pp-say') ? document.getElementById('pp-say').value : PP.draft; host.dataset.pp = shape;
+  var chips = picked ? '<p class="pp-to-line">Answering <b>' + ppEsc(picked.from) + '</b> <button type="button" class="ov-x" data-pp="unpick" aria-label="Stop answering" title="Stop answering">×</button></p>' :
+    '<p class="pp-to-line">To ' + names.map(function(n) { return '<button type="button" class="rm-chip" data-pp="to" data-name="' + ppEsc(n) + '" aria-pressed="' + (to.indexOf(n) >= 0) + '">' + ppEsc(n) + '</button>'; }).join('') + '<button type="button" class="rm-chip" data-pp="to" data-name="*" aria-pressed="' + (to.length === 0) + '">Everyone</button></p>';
+  host.innerHTML = chips + '<form class="talk-form" data-pp-form><div class="talk-field"><textarea id="pp-say" class="talk-input" rows="1" aria-label="Message ' + ppEsc(PP.project) + '" placeholder="' + (picked ? 'Answer ' + ppEsc(picked.from) : 'Message ' + ppEsc(PP.project)) + '"></textarea></div></form><p class="ov-line" id="pp-line" role="status"></p>';
+  var ta = document.getElementById('pp-say'); ta.value = keep || ''; if (had) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); }
+}
+function ppSay(ok, text) { PP.said = { ok: ok, text: text }; var el = document.getElementById('pp-line'); if (el) el.innerHTML = '<span class="' + (ok ? 'ok' : 'bad') + '">' + ppEsc(text) + '</span>'; }
+
+// ── Writing ─────────────────────────────────────────────────────────────────
+async function ppSend() {
+  var ta = document.getElementById('pp-say'), text = ta ? ta.value.trim() : ''; if (PP.busy) return; if (!text) return ppSay(false, 'Write something first.');
+  var names = ppNames(PP.items), to = PP.to || ppDefaultTo(PP.items, names), out;
+  var at = /(^|[\s(])@([\w-]+)/g, m, named = []; while ((m = at.exec(text))) { var hit = names.filter(function(n) { return n.toLowerCase() === m[2].toLowerCase(); })[0]; if (hit) named.push(hit); }
+  PP.busy = true;
+  if (PP.pick != null) { var ask = PP.items.find(function(x) { return x.id === PP.pick; }); out = await homePost('/conversations/' + PP.id + '/write', { text: text, to: [], answers: [PP.pick], thread: ask ? ask.thread : undefined }); }
+  else out = await homePost('/conversations', { title: '', people: named.length ? named : to, text: text, project: PP.project, everyone: true });
+  PP.busy = false;
+  if (out.ok) { ta.value = ''; PP.draft = ''; PP.pick = null; PP.sig = ''; await ppRead(PP.project); ppSay(true, 'Sent.'); return; }
+  ppSay(false, 'Not sent. ' + (out.detail || 'The console did not say why.'));   // the words stay in the box
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', function(e) {
+    var b = e.target.closest && e.target.closest('[data-pp]'); if (!b) return; var d = b.dataset;
+    if (d.pp === 'pick') { PP.pick = PP.pick === Number(d.id) ? null : Number(d.id); PP.sig = ''; projectPaint(true); var ta = document.getElementById('pp-say'); if (ta) ta.focus({ preventScroll: true }); }
+    else if (d.pp === 'unpick') { PP.pick = null; PP.sig = ''; projectPaint(true); }
+    else if (d.pp === 'open') { PP.open[Number(d.id)] = true; PP.sig = ''; projectPaint(true); }
+    else if (d.pp === 'to') { var names = ppNames(PP.items), cur = PP.to || ppDefaultTo(PP.items, names); PP.to = d.name === '*' ? [] : cur.indexOf(d.name) >= 0 ? cur.filter(function(n) { return n !== d.name; }) : cur.concat(d.name); PP.draft = (document.getElementById('pp-say') || {}).value || ''; projectPaint(true); }
+  });
+  document.addEventListener('submit', function(e) { if (e.target.matches && e.target.matches('[data-pp-form]')) { e.preventDefault(); ppSend(); } });
+  document.addEventListener('input', function(e) { if (e.target.id === 'pp-say') PP.draft = e.target.value; });
+  document.addEventListener('keydown', function(e) { if (e.target.id === 'pp-say' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !(typeof talkPhone === 'function' && talkPhone())) { e.preventDefault(); ppSend(); } });
+  document.addEventListener('toggle', function(e) { var id = e.target.dataset && e.target.dataset.ppId; if (id) PP.open[Number(id)] = e.target.open; }, true);
+  document.addEventListener('scroll', function(e) { if (e.target && e.target.id === 'talk-body' && PP.project && PP.user && !PP.follow && e.target.scrollTop < 120) ppOlder(); }, true);
+}
+PP.open = {};
+if (typeof module !== 'undefined' && module.exports) module.exports = { PP, ppJoined, ppDay, ppThreads, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout };

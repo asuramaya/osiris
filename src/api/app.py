@@ -3206,6 +3206,22 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         except ValueError as exc:
             return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
 
+    @app.get("/projects/{name}/conversation", response_model=None)
+    async def project_conversation_route(
+        name: str, request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The number of a project's conversation (made when it is first asked for)."""
+        from src.orchestrator import conversations as conv
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        project = conv._canon(name)
+        if not project or not await p.fetchval(
+                "SELECT 1 FROM agent_mounts WHERE lower(project) = $1 LIMIT 1", project):
+            return JSONResponse({"ok": False, "detail": "There is no such project."},
+                                status_code=404)
+        return {"id": await conv.standing(p, project, "console"), "project": project}
+
     @app.get("/conversations/{cid}", response_model=None)
     async def conversation_read_route(
         cid: int, request: Request, before: int | None = None, limit: int = 40,

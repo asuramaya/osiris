@@ -31,10 +31,10 @@ def _run(script: str) -> Any:
 def test_the_list_puts_the_projects_convo_first_and_says_who_is_waited_for() -> None:
     got = _run("""const sc={kind:'project',id:'osiris'}; r.CONVOS.read['project:osiris']={items:[C({id:'a',last:{from:'Ada',text:'x',at:'2026-12-25T11:59:00Z'}}),
         C({id:'b',waiting:[{person:'You',message:1}]}),C({id:'c',state:'finished',unread_for_you:3}),C({id:'d',kind:'project',title:null})]};
-      const by=r.convosBy(sc); return {open:by.open.map(c=>c.id),you:by.you.map(c=>c.id),done:by.finished.map(c=>c.id),title:r.convoTitle(by.open[0]),
+      const by=r.convosBy(sc); return {open:by.open.map(c=>c.id),you:by.you.map(c=>c.id),done:by.finished.map(c=>c.id),title:r.convoTitle(by.open[1]),
         waits:[r.convoWaits(C({waiting:[{person:'Bo',message:1},{person:'Bo',message:2}]})),r.convoWaits(by.you[0]),r.convoWaits(C())],row:r.convoEntryHtml(by.you[0],now)};""")
-    assert got["open"] == ["d", "a", "b"] and got["you"] == ["b"] and got["done"] == ["c"]
-    assert got["title"] == "osiris, everyone" and got["waits"] == ["Waits for Bo", "Waits for you", ""]
+    assert got["open"] == ["b", "d", "a"] and got["you"] == ["b"] and got["done"] == ["c"]
+    assert got["title"] == "osiris" and got["waits"] == ["Waits for Bo", "Waits for you", ""]
     assert "sd-amber" in got["row"] and "Ada: Done." in got["row"]
 
 
@@ -230,7 +230,7 @@ def test_a_conversation_is_open_while_somebody_is_waited_for_or_was_spoken_in_la
         C({id:'fin',state:'finished',last:L('2026-12-25T11:00:00Z')}),
         C({id:'n1',kind:'notices',last:{from:'cron',text:'x',at:'2026-10-01T00:00:00Z',event:true}})]};
       const by=r.convosBy({kind:'global'}); return {open:by.open.map(c=>c.id),older:by.older.map(c=>c.id),you:by.you.map(c=>c.id),fin:by.finished.map(c=>c.id)};""")
-    assert got == {"open": ["new", "waits", "n1"], "older": ["edge"], "you": ["waits"], "fin": ["fin"]}   # the notices row stands last
+    assert got == {"open": ["waits", "new", "n1"], "older": ["edge"], "you": ["waits"], "fin": ["fin"]}   # the notices row stands last
 
 
 @needs_node
@@ -243,3 +243,18 @@ def test_the_row_of_two_people_does_not_repeat_who_spoke_the_number_counts_quest
     assert "Ada: " not in got["pair"] and "The roof is done." in got["pair"]            # the title names the two already
     assert "Ada: The roof" in got["titled"] and "Ada: Hello all." in got["three"]       # a titled or larger one keeps the name
     assert got["n"] == 4 and got["proj"] is False and got["one"] is True                # 3 questions + 1, not 2 conversations
+
+
+@needs_node
+def test_the_list_is_projects_and_pairs_called_by_their_names_and_a_quiet_pair_is_left_out() -> None:
+    got = _run("""const L=(t)=>({from:'Ada',text:'x',at:t});
+      r.CONVOS.read['global:']={items:[
+        C({id:'p',kind:'project',project:'orchard',title:'',last:L('2026-12-25T10:00:00Z')}),
+        C({id:'a',kind:'pair',pair:'orchard|ferry',title:'',last:L('2026-12-24T10:00:00Z')}),
+        C({id:'q',kind:'pair',pair:'ferry|harbour',title:'',last:L('2026-12-01T10:00:00Z')}),
+        C({id:'w',kind:'pair',pair:'harbour|orchard',title:'',last:L('2026-11-01T10:00:00Z'),waiting:[{person:'You',message:1}]})]};
+      const by=r.convosBy({kind:'global'}), all=by.open.concat(by.older);
+      return {ids:all.map(c=>c.id), titles:all.map(r.convoTitle)};""")
+    assert "q" not in got["ids"]                                             # nothing said for two weeks: not listed
+    assert got["ids"][0] == "w"                                              # what waits for you stands on top, however old
+    assert "orchard" in got["titles"] and "orchard and ferry" in got["titles"] and "harbour and orchard" in got["titles"]
