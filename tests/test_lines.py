@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """The shared pieces of the lists (lines.css): a line that opens, a small word, a plain row.
 
 They are the one way a list is drawn. What they promise is held here: the stylesheet is
@@ -35,3 +36,39 @@ def test_lines_draws_no_stripe_at_the_left() -> None:
 def test_every_press_target_is_at_least_32_px() -> None:
     heights = [int(h) for h in re.findall(r"min-height:\s*(\d+)px", _BODY)]
     assert heights and min(heights) >= 32
+
+
+def test_a_cut_list_is_read_in_by_itself_when_its_end_comes_into_view() -> None:
+    import shutil
+    import subprocess
+
+    import pytest
+
+    if shutil.which("node") is None:
+        pytest.skip("node not available")
+    js = (_STATIC / "lines.js").read_text()
+    src = js + """
+      const seen = []; let cb;
+      global.IntersectionObserver = class {
+        constructor(f) { cb = f; } observe(e) { seen.push(e); } unobserve() {} disconnect() {}
+      };
+      global.MutationObserver = class { observe() {} };
+      global.requestAnimationFrame = f => 0;
+      const root = { querySelectorAll: () => [pressed] };
+      let clicks = 0; const pressed = { disabled: false, isConnected: true, click() { clicks++; } };
+      global.document = { body: {}, querySelectorAll: () => [pressed] };
+      linesStart(); linesScan(); linesScan();
+      cb([{ target: pressed, isIntersecting: false }]); const before = clicks;
+      cb([{ target: pressed, isIntersecting: true }]);
+      console.log(JSON.stringify({ watched: seen.length, before, after: clicks }));
+    """
+    out = subprocess.run(["node", "-e", src], capture_output=True, text=True, timeout=30, check=True).stdout
+    assert '"watched":1' in out and '"before":0' in out and '"after":1' in out, out
+
+
+def test_no_coloured_bar_stands_at_the_left_of_anything() -> None:
+    css = re.sub(r"/\*.*?\*/", "", (_STATIC / "osiris.css").read_text(), flags=re.S)
+    bars = re.findall(r"[^{}]*\{[^{}]*(?:border-left:\s*[2-9]px[^;}]*|box-shadow:\s*inset\s+[1-9]px\s+0\s+0[^;}]*)", css)
+    assert not bars, bars
+    for name in ("conversation.js", "steps.js", "crew.js", "osiris.js", "suggestions.js", "side.js", "convos.js"):
+        assert not re.search(r"border-left:\s*[2-9]px", (_STATIC / name).read_text()), name

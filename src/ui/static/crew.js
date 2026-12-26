@@ -99,7 +99,7 @@ function crewPermHtml(ui, session) {
   var p = (ui && ui.perm) || {}, out = '';
   (p.asking || []).filter(function(a) { return a.session === session; }).forEach(function(a) {
     var id = homeText(a.id), busy = ui.busy && ui.busy['perm:' + a.id], said = ui.said && ui.said['perm:' + a.id], off = busy ? ' disabled' : '';
-    out += '<div class="crew-perm" role="group" aria-label="' + homeText(a.agent) + ' is asking permission"><p class="crew-perm-q">' + homeText(a.sentence) + '</p>' +
+    out += '<div class="crew-perm" role="group" aria-label="' + homeText(a.agent) + ' is asking permission"><p class="crew-perm-q"><span class="rm-word ask">Permission</span> ' + homeText(a.sentence) + '</p>' +
       '<p class="crew-perm-label">Exactly what:</p><pre>' + homeText(a.detail) + '</pre>' +
       '<button type="button" class="home-act" data-crew="allow" data-id="' + id + '"' + off + '>Allow this once</button> ' +
       '<button type="button" class="home-act" data-crew="deny" data-id="' + id + '"' + off + '>Do not allow</button>' +

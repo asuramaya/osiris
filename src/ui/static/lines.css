@@ -35,3 +35,36 @@
 .rm-sub { display: block; margin-top: 1px; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (pointer: coarse) { .rm-line > summary, .rm-row { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) { .rm-line > summary::before { transition: none; } }
+
+/* The right side is made of these: every entry of every tab (files, work, messages, running, history) has one shape, one left edge
+   (the tabs, the part words and the rows all start 20 px in), one title size (14), one note size (13) and one spacing, so nothing
+   shifts when a tab or a level changes. A long list scrolls and is read in as its end comes into view: no pages, no "more". */
+.sd-body { padding: 12px 12px 8px; }
+.sd-it { margin: 0; border-radius: 6px; }
+.sd-open { gap: 8px; min-height: 32px; padding: 7px 8px; border-radius: 6px; }
+.sd-t { font-size: 14px; line-height: 1.4; -webkit-line-clamp: 2; line-clamp: 2; }
+.sd-mid small { margin-top: 1px; font-size: 13px; line-height: 1.4; }
+.sd-mid b { font-weight: 500; font-size: 14px; color: var(--text); }
+.sd-r { font-size: 13px; }
+.sd-run1 > .sd-open { padding: 7px 8px; min-height: 32px; }
+.sd-gen { margin: 0; padding-left: 0; }
+.sd-gen::before, .sd-gen::after { content: none; }
+.sd-gen > .sd-open { padding: 7px 8px; }
+.sd-did { margin-left: 0; }
+.sd-did .sd-t { font-size: 14px; }
+.sd-parts { padding: 0 8px; gap: 0 14px; font-size: 13px; }
+.sd-part { display: inline-flex; align-items: center; min-height: 32px; }
+.sd-bar { margin: 0 8px 8px; }
+.sd-sub, .sd-prog, .sd-kind, .sd-with { margin-left: 8px; margin-right: 8px; }
+.sd-sub, .sd-prog { font-size: 13px; }
+.sd-prog ul { padding-left: 16px; }
+.sd-grp > button { margin-top: 4px; border-bottom: 0; font-size: 14px; font-weight: 500; color: var(--muted); }
+.sd-grp > button:hover { color: var(--text); }
+.sd-read, .sd-do { padding-left: 8px; padding-right: 8px; }
+.sd-end { padding: 10px 8px; font-size: 13px; color: var(--muted); }
+.sd-foot { min-height: 40px; padding: 4px 20px; font-size: 13px; }
+.sd-foot:empty { display: none; }
+
+/* The line at the end of a cut list: it is read in by itself when it comes into view, so it looks like a quiet note, not a button. */
+[data-auto-more] { display: block; box-sizing: border-box; min-height: 32px; margin: 0; padding: 8px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; text-align: left; cursor: default; }
+[data-auto-more]:hover { background: none; color: var(--muted); }

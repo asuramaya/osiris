@@ -150,6 +150,9 @@ class Midway:
         items, _ = self.parse(offset, raw)
         out: list[tuple[str, Item]] = []
         for got in items:
+            if got["who"] not in ("you", "peer"):
+                out.append(("item", got))        # a notice: nobody sent it
+                continue
             it = self._found(offset, _words(got["text"]), _when(got["at"]))
             if it is None:               # its sending is nowhere: it stands where it was read
                 out.append(("item", {**got, "midway": {}}))

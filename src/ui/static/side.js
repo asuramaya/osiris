@@ -14,8 +14,8 @@ const SIDE_PARTS = {
   mail: [['mine', 'With you'], ['agents', 'Between agents'], ['auto', 'Automatic']],
   running: [['on', 'helpers and commands'], ['start', 'not running']],
 };
-// part: the chosen part by tab. starts: where each page turned so far began. shown: how many entries the page held.
-const SIDE = { open: {}, older: {}, undo: null, part: {}, starts: [0], shown: 0, at: '', person: null, drawn: {}, files: null, filesJob: '', tabbed: '' };
+// part: the chosen part by tab. limit: how many entries are drawn so far (more is drawn as the end of the list comes into view).
+const SIDE = { open: {}, undo: null, part: {}, limit: 40, watch: null, at: '', person: null, drawn: {}, files: null, filesJob: '', tabbed: '' };
 
 function sideTabOf(f) { return f === 'needs' ? 'work' : f === 'happened' || f === 'lineage' ? 'history' : f === 'helpers' || f === 'commands' ? 'running' : SIDE_TABS.some(function(t) { return t[0] === f; }) ? f : ''; }
 function sideTab(st) { return sideTabAsked(st); }
@@ -117,15 +117,13 @@ function sidePart(st, tab, lists) {
   return first ? first[0] : parts[0][0];
 }
 // The entries of the open tab, in the order of the pages.
-// Going on and waiting are read at one glance: grouped by who it is with (an agent, or a project, or nobody yet), each group one line with its
-// number and its newest three; the rest of a group is one press away, and what nobody touched for 14 days is one line at the end.
-const SIDE_OLD_DAYS = 14, SIDE_GROUP_SHOWS = 1;
+// Going on and waiting are grouped by who it is with (an agent, or a project, or nobody yet): each group is one line with its number, open
+// and whole; the list loads further as it is scrolled.
+const SIDE_OLD_DAYS = 14;
 function sideGroup(part, rows) {
   if (part !== 'waiting' && part !== 'working') return rows;
-  var now = typeof netNow === 'function' ? netNow() : Date.now(), cut = now - SIDE_OLD_DAYS * 864e5, groups = {}, order = [], old = [];
+  var groups = {}, order = [];
   rows.forEach(function(r) {
-    var at = Date.parse((r.raw && (r.raw.touched || r.raw.opened)) || r.at || '') || 0;
-    if (at && at < cut) { old.push(r); return; }
     var who = part === 'waiting' && r.nobody ? 'nobody yet' : detWho(r.who || (r.raw && r.raw.who) || '') || (part === 'waiting' ? r.project : '') || 'nobody yet';
     if (!groups[who]) { groups[who] = []; order.push(who); }
     groups[who].push(r);
@@ -135,16 +133,10 @@ function sideGroup(part, rows) {
   order.sort(function(a, b) { return (a === 'nobody yet') - (b === 'nobody yet') || newest(b) - newest(a); });
   var out = [];
   order.forEach(function(who) {
-    var key = 'g:' + part + ':' + who, list = groups[who], open = !!SIDE.open[key];
+    var key = 'g:' + part + ':' + who, list = groups[who], open = SIDE.open[key] !== false;   // a group stands open and whole; a press folds it
     out.push({ key: key, kind: 'group', title: who, count: list.length, open: open, raw: {} });
-    (open ? list : list.slice(0, SIDE_GROUP_SHOWS)).forEach(function(r) { out.push(r); });
-    if (!open && list.length > SIDE_GROUP_SHOWS) out.push({ key: key + ':more', kind: 'more', group: key, count: list.length - SIDE_GROUP_SHOWS, raw: {} });
+    if (open) list.forEach(function(r) { out.push(r); });
   });
-  if (old.length) {
-    var okey = 'o:' + part, shown = !!SIDE.older[okey];
-    out.push({ key: okey, kind: 'older', count: old.length, open: shown, raw: {} });
-    if (shown) old.forEach(function(r) { out.push(r); });
-  }
   return out;
 }
 function sideList(st, ctx) {
@@ -300,11 +292,9 @@ function sideEntryHtml(r, st, now) {
   }
   if (r.kind === 'prog') {   // programs, one quiet folded line for the day
     var when = sideDayWord(r.day, now);
-    return '<li class="sd-it sd-prog"><details><summary>' + homeText(when + ': programs wrote ' + sideCount(r.items.length, 'thing')) + '</summary><ul>' + r.items.slice(0, 40).map(function(t) { return '<li>' + homeText(t) + '</li>'; }).join('') + (r.items.length > 40 ? '<li>' + (r.items.length - 40) + ' more</li>' : '') + '</ul></details></li>';
+    return '<li class="sd-it sd-prog"><details><summary>' + homeText(when + ': programs wrote ' + sideCount(r.items.length, 'thing')) + '</summary><ul>' + r.items.map(function(t) { return '<li>' + homeText(t) + '</li>'; }).join('') + '</ul></details></li>';
   }
   if (r.kind === 'group') return '<li class="sd-grp"><button type="button" data-side-open="' + homeText(r.key) + '" aria-expanded="' + r.open + '"><span class="sd-gn">' + homeText(r.title) + '</span><b>' + r.count + '</b></button></li>';
-  if (r.kind === 'more') return '<li class="sd-more"><button type="button" data-side-open="' + homeText(r.group) + '">' + r.count + ' more</button></li>';
-  if (r.kind === 'older') return '<li class="sd-more sd-older"><button type="button" data-side-older="' + homeText(r.key) + '" aria-expanded="' + r.open + '">' + r.count + ' older' + (r.open ? ', hide them' : '') + '</button></li>';
   if (r.kind === 'heading') return '<li class="sd-sub"><span>' + (r.cleared ? r.cleared + ' cleared' : homeText(r.title) + ' <b>' + r.count + '</b>') + '</span>' + (r.cleared ? '<button type="button" class="sd-act" data-side-undo>Undo</button>' : '') + (r.count ? '<button type="button" class="sd-act" data-side-clear-all>Clear finished</button>' : '') + '</li>';
   if (r.kind === 'helper' || r.kind === 'command') {   // one row: state, name, how long, the model small; a press opens it in the middle, a finished one has a cross
     var from = raw.started, to = r.running ? now / 1000 : raw.ended, long = from && to && to >= from ? sideLong(new Date(from * 1000).toISOString(), new Date(to * 1000).toISOString()) : '';
@@ -403,19 +393,18 @@ function sideHtml(st, ctx, now) {
   if (tab === 'running' && ctx.unlisted && st.scope && st.scope.kind !== 'agent') extra = '<p class="home-quiet warn">The agents that are not running could not be listed.</p>';
   if (tab === 'history' && st.scope && st.scope.kind !== 'agent' && st.data.since && st.data.since.since) head = '<p class="sd-kind">Since you last looked, ' + homeText(homeAgo(st.data.since.since, now)) + '</p>';
   var total = tab === 'history' && st.scope && st.scope.kind === 'agent' && st.data.lineage ? st.data.lineage.total || list.length : list.length;
-  var from = Math.min(SIDE.starts[SIDE.starts.length - 1] || 0, Math.max(0, list.length - 1)), rows = list.slice(from, from + st.size);
+  var rows = list.slice(0, SIDE.limit), more = rows.length < list.length || (tab === 'history' && st.scope && st.scope.kind === 'agent' && !!(st.data.lineage && st.data.lineage.more));
   // an agent whose name is not read yet has no list to speak of: nothing is said to be empty before it is known
   var unnamed = !!st.base && st.base.kind === 'agent' && st.base.name === st.base.id && (st.scope || {}).kind === 'agent';
   var loading = !st.loaded || unnamed || (tab === 'mail' ? (sideConvos() ? !CONVOS.read[convosKey(st.scope)] : typeof CONVOS !== 'undefined' && CONVOS.on === null) || !sideConvos() && !(part === 'mine' ? st.data.mail : (st.data.letters || {})[part]) : tab === 'work' ? !st.data.work && !st.data.needs : false);
-  var body = head + extra + (rows.length ? '<ul class="sd-list' + (tab === 'history' && st.scope.kind === 'agent' ? ' sd-line' : '') + (tab === 'work' ? ' sd-glance' : '') + '">' + rows.map(function(r) { return sideEntryHtml(r, st, now); }).join('') + '</ul>' : '<p class="home-quiet sd-note" role="status">' + (loading ? 'Loading…' : SIDE_EMPTY[tab] || '') + '</p>') + note;
-  return { body: body, from: from, total: total, held: list.length, foot: '', list: true, tab: tab, arrows: arrows };
+  var body = head + extra + (rows.length ? '<ul class="sd-list' + (tab === 'history' && st.scope.kind === 'agent' ? ' sd-line' : '') + (tab === 'work' ? ' sd-glance' : '') + '">' + rows.map(function(r) { return sideEntryHtml(r, st, now); }).join('') + '</ul>' + (more ? '<div class="sd-end" role="status">Loading…</div>' : '') : '<p class="home-quiet sd-note" role="status">' + (loading ? 'Loading…' : SIDE_EMPTY[tab] || '') + '</p>') + note;
+  return { body: body, total: total, held: list.length, foot: '', list: true, tab: tab, more: more };
 }
 // The line under a list: which of how many, and the two arrows. `shown` is what fitted.
-function sideFootHtml(st, d, shown) {
+function sideFootHtml(st, d) {
   if (d.open) return d.foot;
-  var last = d.from + shown, what = d.tab === 'mail' && sideConvos() ? '' : d.tab === 'mail' && !SIDE.person ? (d.total === 1 ? ' person' : ' people') : d.tab === 'history' && st.scope && st.scope.kind === 'agent' ? ' generations' : '';
   var write = d.tab === 'mail' ? '<button type="button" class="sd-act" data-side-write>' + (sideConvos() ? 'New conversation' : 'New message') + '</button>' : '';
-  return (st.said ? sideSaidHtml(st) : '') + (d.total ? '<span>' + (shown < d.total ? (d.from + 1) + ' to ' + last + ' of ' + d.total + what : what ? d.total + what : '') + '</span>' : '') + '<span class="sd-gap"></span>' + write + (shown < d.total ? d.arrows(d.from > 0, last < d.total) : '');
+  return st.said || write ? (st.said ? sideSaidHtml(st) : '') + '<span class="sd-gap"></span>' + write : '';
 }
 
 // ── On the page ─────────────────────────────────────────────────────────────
@@ -430,7 +419,7 @@ function sidePaint(host, force) {
   sideFrame(host);
   var ctx = detCtx(), now = typeof netNow === 'function' ? netNow() : Date.now(), tab = sideTab(DET), body = host.querySelector('.sd-body'), was = document.activeElement;
   var place = [tab, (DET.scope || {}).kind, (DET.scope || {}).id, SIDE.part[tab] || '', SIDE.person || ''].join('|');
-  if (place !== SIDE.at) { SIDE.at = place; SIDE.starts = [0]; }
+  if (place !== SIDE.at) { SIDE.at = place; SIDE.limit = SIDE_STEP; }
   sidePut(host, '.sd-status', sideStatusHtml(DET)); sidePut(host, '.sd-tabs', sideTabsHtml(DET, ctx));
   var files = tab === 'files', letter = tab === 'mail' && typeof OsirisMail !== 'undefined' && (/^m:\d+$/.test(DET.sel || '') || OsirisMail.state.writing);
   host.querySelector('.sd').dataset.view = files ? 'files' : letter ? 'letter' : 'list';
@@ -439,18 +428,31 @@ function sidePaint(host, force) {
   // a half-written answer is never repainted away
   var typing = was && body.contains(was) && /^(TEXTAREA|INPUT|SELECT)$/.test(was.tagName); if (typing && !force && !DET.busy) return;
   if (!force && body.querySelector('details[open]') && !DET.sel) return;
-  DET.size = Math.max(3, Math.min(14, Math.floor(body.clientHeight / 44) || 8));
   var d = sideHtml(DET, ctx, now), hold = was && body.contains(was) ? sideNameOf(was) : '', caret = typing ? was.selectionStart : null, top = (body.querySelector('.sd-read') || {}).scrollTop || 0;
-  var fits = DET.size + ':' + body.clientHeight + ':' + body.clientWidth, same = SIDE.fits === fits && SIDE.drawn['.sd-body'] === d.body; SIDE.fits = fits;
+  var same = SIDE.drawn['.sd-body'] === d.body, keep = body.scrollTop;
   if (!same) {
     SIDE.drawn['.sd-body'] = null; sidePut(host, '.sd-body', d.body);
     var read = body.querySelector('.sd-read'); if (read && SIDE.reading === DET.sel) read.scrollTop = top; SIDE.reading = DET.sel;
-    // what does not fit goes to the next page: nothing is cut and nothing scrolls
-    if (d.list) { var li = Array.from(body.querySelectorAll('.sd-list > li')); while (li.length > 1 && body.scrollHeight > body.clientHeight + 1) li.pop().remove(); SIDE.shown = li.length; }
+    if (d.list) body.scrollTop = keep;   // the place is kept while more is read in
   }
-  sidePut(host, '.sd-foot', sideFootHtml(DET, d, SIDE.shown)); SIDE.last = d;
+  sideWatch(body, d);
+  sidePut(host, '.sd-foot', sideFootHtml(DET, d)); SIDE.last = d;
   if (hold && !same) { var back = body.querySelector(hold); if (back) { back.focus({ preventScroll: true }); if (caret != null) try { back.setSelectionRange(caret, caret); } catch (e) { /* not text */ } } }
   sideGrow(body.querySelector('#det-answer'));
+}
+// More of a long list is drawn when its end comes into view: no pages, no "more" buttons.
+const SIDE_STEP = 40;
+function sideWatch(body, d) {
+  if (SIDE.watch) { SIDE.watch.disconnect(); SIDE.watch = null; }
+  var end = body.querySelector('.sd-end'); if (!end || typeof IntersectionObserver === 'undefined') return;
+  SIDE.watch = new IntersectionObserver(function(hits) {
+    if (!hits.some(function(h) { return h.isIntersecting; })) return;
+    SIDE.watch.disconnect(); SIDE.watch = null;
+    var held = d.held;
+    if (SIDE.limit >= held && DET.data.lineage && DET.data.lineage.more && d.tab === 'history') { detLineageMore(DET.data.lineage.next_before).then(function() { SIDE.limit += SIDE_STEP; detPaint(true); }); return; }
+    SIDE.limit += SIDE_STEP; detPaint(true);
+  }, { root: body, rootMargin: '120px' });
+  SIDE.watch.observe(end);
 }
 function sideNameOf(el) { var d = el.dataset || {}; return el.id ? '#' + el.id : d.detOpen ? '[data-det-open="' + CSS.escape(d.detOpen) + '"]' : d.sidePerson ? '[data-side-person="' + CSS.escape(d.sidePerson) + '"]' : d.sidePart ? '[data-side-part="' + d.sidePart + '"]' : d.detAct ? '[data-det-act="' + d.detAct + '"]' : el.hasAttribute('data-det-giveto') ? '[data-det-giveto]' : ''; }
 function sideGrow(t) { if (t && t.scrollHeight) { t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight) + 'px'; } }
@@ -494,12 +496,6 @@ async function sideTurn(by) {
   if (d.open) {
     var list = sideList(DET, detCtx()), at = list.findIndex(function(r) { return r.key === DET.sel; }), to = list[at + by]; if (to) detOpenRow(to.key); return;
   }
-  if (by < 0) { if (SIDE.starts.length > 1) SIDE.starts.pop(); }
-  else {
-    var next = d.from + SIDE.shown;
-    if (next + DET.size > d.held && next < d.total && DET.data.lineage && DET.data.lineage.more && d.tab === 'history') await detLineageMore(DET.data.lineage.next_before);
-    if (next < sideList(DET, detCtx()).length) SIDE.starts.push(next);
-  }
   detPaint(true);
 }
 function sideClick(e) {
@@ -514,8 +510,7 @@ function sideClick(e) {
     if (one && one.items.length === 1) { detMailOpened(one.items[0].id); detPaint(true); return; }
     SIDE.person = d.sidePerson || null; detPaint(true);
   }
-  else if (d.sideOpen) { SIDE.open[d.sideOpen] = !SIDE.open[d.sideOpen]; detPaint(true); }
-  else if (d.sideOlder) { SIDE.older[d.sideOlder] = !SIDE.older[d.sideOlder]; detPaint(true); }
+  else if (d.sideOpen) { SIDE.open[d.sideOpen] = SIDE.open[d.sideOpen] === false; detPaint(true); }
   else if (d.sideClear) { sideClear([d.sideClear.split('\u0000')]); detPaint(true); }
   else if (t.hasAttribute('data-side-undo')) { sideUndo(); detPaint(true); }
   else if (t.hasAttribute('data-side-clear-all')) { sideClear(sideRunning(DET, typeof detCtx === 'function' ? detCtx() : {}).done.map(function(r) { return [r.raw.job, r.raw.id]; })); detPaint(true); }

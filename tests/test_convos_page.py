@@ -198,12 +198,12 @@ def test_a_thread_that_waits_stands_open_and_an_answered_one_is_a_line_that_open
 
 
 @needs_node
-def test_the_page_stops_at_the_newest_threads_and_older_come_on_a_press() -> None:
+def test_the_page_draws_the_newest_threads_and_older_are_read_in_when_its_end_is_in_view() -> None:
     got = _run(_TH + """
       const th=[]; for (let i=20;i>=1;i--) th.push(T(i)); const c=P({threads:th});
       const a=r.convoThreadsHtml(c,now); r.CONVOS.tshown+=10; const b=r.convoThreadsHtml(c,now); r.CONVOS.tshown=8;
-      return {a:(a.match(/<section/g)||[]).length,b:(b.match(/<section/g)||[]).length,button:/Earlier threads \\((\\d+)\\)/.exec(a)[1]};""")
-    assert got == {"a": 8, "b": 18, "button": "12"}
+      return {a:(a.match(/<section/g)||[]).length,b:(b.match(/<section/g)||[]).length,button:/data-auto-more data-convo-do="threads-more">([^<]*)</.exec(a)[1], auto:(a.match(/data-auto-more/g)||[]).length, plain:/Earlier threads|[0-9]+ more/.test(a)};""")
+    assert got == {"a": 8, "b": 18, "button": "Reading earlier threads…", "auto": 1, "plain": False}
 
 
 @needs_node

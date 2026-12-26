@@ -88,7 +88,7 @@ def test_hostile_words_from_the_server_are_escaped() -> None:
 
 
 def test_the_foot_says_the_earlier_line_once_and_pages_with_a_real_button() -> None:
-    assert "Show older generations" in js("c.lineageFoot(r)", r=READ)
+    assert "Reading older generations" in js("c.lineageFoot(r)", r=READ)
     assert 'data-lineage-more="139"' in js("c.lineageFoot(r)", r=READ)
     last = {**READ, "more": False, "next_before": None,
             "earlier": {"count": 52, "words": "52 earlier generations, no record here"}}

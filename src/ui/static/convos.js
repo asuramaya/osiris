@@ -160,7 +160,7 @@ function convoThreadHtml(c, t, rank, now) {
 function convoThreadsHtml(c, now) {
   var shown = c.threads.slice(0, CONVOS.tshown), hidden = c.threads.length - shown.length, notices = (c.items || []).filter(function(m) { return m.event; });
   var blocks = shown.map(function(t, i) { return convoThreadHtml(c, t, i, now); }).reverse();
-  return (hidden > 0 ? '<button type="button" class="sd-act rm-older" data-convo-do="threads-more">Earlier threads (' + hidden + ')</button>' : '') +
+  return (hidden > 0 ? '<button type="button" class="sd-act rm-older" data-auto-more data-convo-do="threads-more">Reading earlier threads…</button>' : '') +
     (notices.length ? '<details class="rm-ev" data-convo-more="ev"' + (CONVOS.unfolded.ev ? ' open' : '') + '><summary>' + notices.length + (notices.length === 1 ? ' automatic notice' : ' automatic notices') + '</summary>' + notices.map(function(e) { return '<p>' + homeText(convoNotice(e.text)) + '</p>'; }).join('') + '</details>' : '') + blocks.join('');
 }
 function convoHeadHtml(c) {

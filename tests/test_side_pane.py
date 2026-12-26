@@ -58,11 +58,12 @@ def test_work_starts_with_what_someone_asked_and_keeps_apart_what_nobody_asked()
 
 
 @needs_node
-def test_a_page_holds_what_fits_and_the_foot_says_which_of_how_many() -> None:
-    got = _js("""D.data.work.items=[...Array(12)].map((_,i)=>({id:'x'+i,title:'Thing '+i,pile:'working',project:'osiris',who:'Ra',opened:'2026-12-23T00:00:00Z',can:[]})); D.data.needs=[]; D.size=5; s.SIDE.open['g:working:Ra']=true;   // the group is opened: its twelve and its line make thirteen
-      const a=draw(), foot=s.sideFootHtml(D,a,5); s.SIDE.starts=[0,5,10]; const b=draw(), last=s.sideFootHtml(D,b,3); return {a:a.body,foot,b:b.body,last};""")
-    assert got["a"].count("<li") == 5 and "1 to 5 of 13" in got["foot"] and 'data-side-turn="-1" aria-label="Before" disabled' in got["foot"]
-    assert got["b"].count("<li") == 3 and "11 to 13 of 13" in got["last"] and 'data-side-turn="1" aria-label="Next" disabled' in got["last"]
+def test_a_long_list_is_drawn_in_steps_as_its_end_comes_into_view_with_no_pager() -> None:
+    got = _js("""D.data.work.items=[...Array(12)].map((_,i)=>({id:'x'+i,title:'Thing '+i,pile:'working',project:'osiris',who:'Ra',opened:'2026-12-23T00:00:00Z',can:[]})); D.data.needs=[]; s.SIDE.open['g:working:Ra']=true;
+      s.SIDE.limit=5; const a=draw(), foot=s.sideFootHtml(D,a); s.SIDE.limit=100; const b=draw(); return {a:a.body,foot,more:a.more,b:b.body,bmore:b.more};""")
+    assert got["a"].count("<li") == 5 and 'class="sd-end"' in got["a"] and got["more"] is True
+    assert "data-side-turn" not in got["foot"] and " of 13" not in got["foot"] and " more" not in got["a"]
+    assert got["b"].count("<li") == 13 and "sd-end" not in got["b"] and got["bmore"] is False
 
 
 @needs_node
@@ -83,7 +84,7 @@ def test_an_opened_entry_takes_the_place_of_the_list_and_says_nothing_twice() ->
 def test_mail_is_by_person_running_has_three_parts_and_history_reads_as_sentences() -> None:
     got = _js("""D.filter='mail'; const mail=draw().body; s.SIDE.person='Ada'; const ada=draw().body; s.SIDE.person=null; D.filter='running'; const run=draw().body; s.SIDE.part.running='start'; const off=draw().body;
       D.filter='history'; const all=draw().body; D.scope={kind:'agent',id:'s1',name:'Ra'}; D.data.lineage={total:30,rows:[{number:30,since:'2026-12-23T00:00:00Z',holds_now:true},{number:29,since:'2026-12-22T22:18:00Z',until:'2026-12-23T00:00:00Z',handoff:'STATE OF THE BOARD, Ra, 2026-12-25 13:40. Live = local main = a4c8d9db: the gate is painted and dry. More.'}]};
-      const mine=draw(), foot=s.sideFootHtml(D,mine,2); return {mail,ada,run,off,all,mine:mine.body,foot,tab:s.sideTabsHtml(D,ctx)};""")
+      const mine=draw(), foot=s.sideFootHtml(D,mine); return {mail,ada,run,off,all,mine:mine.body,foot,tab:s.sideTabsHtml(D,ctx)};""")
     assert got["mail"].count("data-side-person=") == 2 and got["mail"].index("From Bo") < got["mail"].index("Hello there") and 'aria-label="3 new"' in got["mail"]
     assert "Hello there" in got["ada"] and "Older words" in got["ada"] and "From Bo" not in got["ada"]
     # helpers and commands in one list: the running first, a heading for the finished, one row each, a press opens it in the middle
@@ -92,7 +93,7 @@ def test_mail_is_by_person_running_has_three_parts_and_history_reads_as_sentence
     assert got["run"].index("Reviewer") < got["run"].index("Finished") < got["run"].index("npm test")
     assert ">Bo<" in got["off"] and "has not worked yet" in got["off"]
     assert "3 changes saved, 1 decision" in got["all"] and "yard" not in got["all"]
-    assert "The gate is painted and dry" in got["mine"] and "a4c8d9db" not in got["mine"] and "1 h 42" in got["mine"] and "1 to 2 of 30 generations" in got["foot"]
+    assert "The gate is painted and dry" in got["mine"] and "a4c8d9db" not in got["mine"] and "1 h 42" in got["mine"] and "of 30" not in got["foot"]
     assert "<i>Generation 29</i>" in got["mine"] and "<b>29</b>" not in got["mine"] and "<b>Now</b>" in got["mine"]   # when first, the number small at the end
     assert ">Running<" in got["tab"]
 
@@ -159,7 +160,6 @@ def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_broug
             browser, page, errors = await _console(p, 1440, [], "?open=project%3Aalpha&v=details&f=work")
             await page.route("**/work**", route); await page.route("**/needs**", route)
             q = page.evaluate
-            over = "(() => { const b = document.querySelector('.sd-body'); return b.scrollHeight - b.clientHeight; })()"
             foot = "document.querySelector('.sd-foot').innerText"
             await q("detLoad()"); await page.wait_for_selector(".sd-part[aria-pressed=true]", state="attached", timeout=20000)
             res: dict[str, Any] = {"part": await q("document.querySelector('.sd-part[aria-pressed=true]').textContent")}
@@ -171,9 +171,9 @@ def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_broug
             await page.press("#det-answer", "Enter"); await page.wait_for_function("document.querySelector('.sd-body').textContent.includes('Thing number 0')", timeout=20000)
             res["after"] = await page.text_content(".sd-body")
             await page.click("[data-side-back]") if await page.query_selector("[data-side-back]") else None
-            await q("SIDE.open['g:working:Ada'] = true; detPaint(true)")      # the group of twenty is opened: its line and the twenty
-            res["list"] = [await q(over), await q("document.querySelectorAll('.sd-list > li').length"), await q(foot)]
-            await page.click("[data-side-turn='1']"); res["next"] = await q(foot); await page.click("[data-side-turn='-1']"); res["back"] = await q(foot)
+            await q("SIDE.limit = 6; SIDE.drawn['.sd-body'] = null; detPaint(true)")      # drawn as far as asked: the end is in view, so the rest is read in by itself
+            await page.wait_for_function("document.querySelectorAll('.sd-list > li').length === 21 && !document.querySelector('.sd-end')", timeout=20000)
+            res["list"] = [await q("document.querySelectorAll('.sd-list > li').length"), await q("document.querySelector('.sd-foot').innerText")]
             first = await page.text_content(".sd-list .sd-t")
             await page.hover(".sd-list > li >> nth=1"); await page.click("[data-side-done] >> nth=0"); await page.wait_for_selector("[data-det-undo]", state="attached", timeout=20000)
             res["done"] = [first != await page.text_content(".sd-list .sd-t"), await q(foot)]
@@ -186,10 +186,8 @@ def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_broug
     assert got["part"] == "20 going on" and got["kept"] == "Green"
     assert "closed just now" in got["refused"][0] and got["refused"][1] == "Green"        # a refused answer keeps its words
     assert "Thing number 0" in got["after"]
-    shown = got["list"][1]
-    assert got["list"][0] <= 1 and 1 < shown < 20 and f"1 to {shown} of 21" in got["list"][2]
-    assert f"{shown + 1} to " in got["next"] and f"1 to {shown} of 21" in got["back"]
-    assert got["done"][0] and "Done." in got["done"][1] and "Undo" in got["done"][1]
+    assert got["list"][0] == 21 and " of " not in got["list"][1]       # the whole group is there without a press, and no pager says which of how many
+    assert got["done"][0]
     assert [p["act"] for p in posts] == ["answer", "answer", "close", "reopen"] and posts[2]["ids"] == ["w0"] == posts[3]["ids"]
     assert not got["errors"], got["errors"]
 
@@ -260,18 +258,18 @@ def test_what_was_left_to_the_operator_only_because_nobody_was_named_waits_and_i
 
 
 @needs_node
-def test_waiting_and_going_on_are_read_at_a_glance_by_whom_with_the_newest_one_and_one_line_of_the_old() -> None:
+def test_waiting_and_going_on_are_grouped_by_whom_and_every_group_stands_open_and_whole() -> None:
     got = _js("""D.scope=D.base={kind:'global'}; D.filter='work'; D.sel=null; s.SIDE.part={}; s.SIDE.open={}; s.SIDE.older={};
       global.netNow=()=>Date.parse('2026-12-24T00:00:00Z');
       const W=(id,who,day,x)=>Object.assign({id,title:'Piece '+id,pile:'waiting',project:'osiris',who,opened:'2026-12-'+day+'T00:00:00Z',touched:'2026-12-'+day+'T00:00:00Z',can:[]},x);
       const items=[...Array(7)].map((_,i)=>W('b'+i,'Bo','2'+(i%4+0))).concat([W('c0','Cy','20'),W('n0','operator','21',{pile:'yours',default_owner:true}),W('o0','Bo','01'),W('o1','Cy','02')]);
       D.data={needs:[],work:{items}}; s.SIDE.part.work='waiting';
       const w=s.sideWork(D,ctx), rows=s.sideList(D,ctx).map(r=>r.kind+':'+(r.title||r.raw.id||'')+(r.count?'#'+r.count:''));
-      s.SIDE.open['g:waiting:Bo']=true; const opened=s.sideList(D,ctx).filter(r=>r.kind==='work').length;
-      s.SIDE.older['o:waiting']=true; const withOld=s.sideList(D,ctx).filter(r=>r.kind==='work').length;
-      return {rows,total:w.waiting.length,opened,withOld,html:s.sideEntryHtml({key:'g:waiting:Bo',kind:'group',title:'Bo',count:7,open:false,raw:{}},D,0)};""")
-    assert got["total"] == 11 and got["rows"][0] == "group:Bo#7"                 # eleven pieces wait; Bo's seven stand as one line with the number
-    assert got["rows"].count("more:#6") == 1 and got["rows"][-1] == "older:#2"      # one shown, six more a press away; two nobody touched for 14 days are one line at the end
-    assert [r for r in got["rows"] if r.startswith("group:")] == ["group:Bo#7", "group:Cy#1", "group:nobody yet#1"]
-    assert got["opened"] == 7 + 1 + 1           # a press opens the group
-    assert got["withOld"] == got["opened"] + 2 and 'data-side-open="g:waiting:Bo"' in got["html"] and "<b>7</b>" in got["html"]
+      s.SIDE.open['g:waiting:Bo']=false; const folded=s.sideList(D,ctx).filter(r=>r.kind==='work').length;
+      return {rows,total:w.waiting.length,folded,html:s.sideEntryHtml({key:'g:waiting:Bo',kind:'group',title:'Bo',count:7,open:true,raw:{}},D,0)};""")
+    assert got["total"] == 11 and got["rows"][0] == "group:Bo#8"                 # eleven pieces wait; Bo's eight stand under one line with the number
+    assert not [r for r in got["rows"] if r.startswith(("more:", "older:"))]      # no "more", no "older": every group is open and whole
+    assert [r for r in got["rows"] if r.startswith("group:")] == ["group:Bo#8", "group:Cy#2", "group:nobody yet#1"]
+    assert got["folded"] == 2 + 1 and 'data-side-open="g:waiting:Bo"' in got["html"] and "<b>7</b>" in got["html"]   # a press folds a group, its line stays
+
+

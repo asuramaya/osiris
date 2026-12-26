@@ -2,9 +2,10 @@
 
 The page names none of them by path: it gives the place of the call in the conversation
 (`<line>.<block>.<file>`), and only a file that this very call names, and that really was sent, is
-read. Every rule of chat_files.py holds: the real path is judged, with every link followed, and
-keys, sign-ins and the like stay closed whatever the call says. What a file is, is judged by its
-first bytes. A video is read piece by piece from an open file, never whole.
+read. The rules of chat_files.py hold, with one place more (said_between.sent_forbidden): the real
+path is judged, with every link followed, and keys, sign-ins and the like stay closed whatever the
+call says. What a file is, is judged by its first bytes. A video is read piece by piece from an
+open file, never whole.
 """
 from __future__ import annotations
 
@@ -19,8 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from src.orchestrator import conversation
-from src.orchestrator.chat_files import IMAGE_MAX, _kind_of_image, _open_regular, forbidden
-from src.orchestrator.said_between import outgoing
+from src.orchestrator.chat_files import IMAGE_MAX, _kind_of_image, _open_regular
+from src.orchestrator.said_between import outgoing, sent_forbidden
 
 # An answer to "from here to the end" is at most this long; the browser asks for the next piece
 # when it needs it. What is loaded before play is pressed is bounded by this too.
@@ -97,7 +98,7 @@ def open_sent(transcript: Path, ref: str, *, cwd: Path | None, helper: bool = Fa
         written = cwd / written
     norm = Path(os.path.normpath(written))
     real = Path(os.path.realpath(norm))
-    why = forbidden(real, home, root) or forbidden(norm, home, root)
+    why = sent_forbidden(real, home, root) or sent_forbidden(norm, home, root)
     if why is not None:
         return why
     opened = _open_regular(real)

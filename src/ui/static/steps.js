@@ -54,7 +54,7 @@ function talkStretchLine(f) {
   return bits.join(' · ');
 }
 // Blocks in the order things happened. running: the agent is on this turn now, so its newest block is live.
-const TALK_SAYS = { operator: 1, peer: 1, sent: 1, files: 1, answer: 1, question: 1, failure: 1 };
+const TALK_SAYS = { operator: 1, peer: 1, sent: 1, files: 1, plain: 1, answer: 1, question: 1, failure: 1 };
 function talkStretches(items, running) {
   var out = [], cur = null, begun = false;
   items.forEach(function(it) {
@@ -187,7 +187,7 @@ function stepsOpenHtml(it) {
 }
 function talkPartHtml(it) {
   if (it.kind === 'step') return talkStepHtml(it);
-  return '<details class="st" data-key="a' + homeText(it.id) + '" data-item="' + homeText(it.id) + '"><summary><span class="talk-step-name">Automatic message</span></summary><pre class="talk-auto">' + homeText(it.text) + '</pre></details>';
+  return '<details class="st" data-key="a' + homeText(it.id) + '" data-item="' + homeText(it.id) + '"><summary><span class="talk-step-name">Automatic message</span> <span class="st-what">' + (typeof saidNoteTitle === 'function' ? homeText(saidNoteTitle(it.text)) : '') + '</span></summary><pre class="talk-auto">' + homeText(it.text) + '</pre></details>';
 }
 function talkStretchHtml(g) {
   var id = homeText(g.id);

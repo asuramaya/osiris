@@ -13,6 +13,8 @@ has to produce items ({who, text, tool, at}) and this gives each a kind:
   note       what an agent wrote while it worked, before its answer
   step       one thing it did (a tool call, with files and a test result when they are known)
   automatic  a notice of the system: hooks, finished background work, mail wakes
+  recap      what the harness summed up while the person was away: the last line of the chat
+  plain      a line of a kind nobody here knows, named (line_kinds.py)
   question   a question put to the operator (never folded)
   failure    something that stopped the work (never folded)
 
@@ -25,7 +27,7 @@ import re
 from typing import Any
 
 KINDS = ("operator", "turn", "peer", "sent", "files", "condensed", "answer", "note",
-         "step", "automatic", "question", "failure")
+         "step", "automatic", "recap", "plain", "question", "failure")
 # a call that puts a question to the operator and waits for the answer
 QUESTION_CALLS = {"AskUserQuestion", "ExitPlanMode"}
 # calls that write a file: the one thing a stretch may truthfully say "changed"
@@ -89,6 +91,8 @@ def classify(items: list[dict[str, Any]], continues: str | None = None) -> None:
             item["kind"] = "peer"
         elif who == "note":
             item["kind"] = "automatic"
+        elif who in ("recap", "plain"):
+            item["kind"] = who
         elif item.get("failure"):
             item["kind"] = "failure"
         elif who == "tool":
@@ -96,6 +100,6 @@ def classify(items: list[dict[str, Any]], continues: str | None = None) -> None:
                 "question" if tool.get("raw") in QUESTION_CALLS else "step")
         else:
             item["kind"] = "text"
-        if item["kind"] not in ("operator", "peer", "condensed"):
+        if item["kind"] not in ("operator", "peer", "condensed", "recap", "plain"):
             turn.append(item)
     close(continues)

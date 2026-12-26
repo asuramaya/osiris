@@ -20,7 +20,7 @@ from itertools import takewhile
 from pathlib import Path
 from typing import Any
 
-from src.orchestrator import said_between
+from src.orchestrator import line_kinds, said_between
 from src.orchestrator.kinds import classify, files_of, run_outcome
 from src.orchestrator.said_between import PEER_MARK as PEER_MARK
 from src.orchestrator.sent_midway import Midway, about_queue, find_back, settle
@@ -485,7 +485,7 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
     if not isinstance(obj, dict) or (obj.get("isSidechain") and not helper):
         return [], {}
     kind = obj.get("type")
-    if kind == "attachment":
+    if line_kinds.name_of(obj) == "attachment/queued_command":
         return _queued(offset, obj, intent), {}
     if kind == "system" and obj.get("subtype") == "compact_boundary":
         # the agent's memory was condensed here: its own line, with what it held before and after
@@ -501,7 +501,7 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
         # so it and its answer stand on lines of their own
         kind, msg = "user", {"content": obj.get("content")}
     if kind not in ("user", "assistant"):
-        return [], {}
+        return line_kinds.item(offset, obj), {}
     if not isinstance(msg, dict):
         return [], {}
     at = obj.get("timestamp")
@@ -511,7 +511,10 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
     alone = sum(b.get("type") == "tool_result" for b in _blocks(msg.get("content"))) == 1
     for i, block in enumerate(_blocks(msg.get("content"))):
         btype = block.get("type")
-        if kind == "assistant":
+        if btype not in line_kinds.BLOCKS:
+            items.append({"id": f"{offset}.{i}", "at": at, "who": "plain", "tool": None,
+                          "text": line_kinds.unknown(f"{kind}/{btype}")})
+        elif kind == "assistant":
             if btype == "text" and str(block.get("text") or "").strip() and (
                     not synthetic or obj.get("isApiErrorMessage") or obj.get("error")):
                 items.append({"id": f"{offset}.{i}", "at": at, "who": "agent",
@@ -572,10 +575,9 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
 
 def _queued(offset: int, obj: dict[str, Any], intent: str) -> list[dict[str, Any]]:
     """The message an agent was handed in the middle of a turn: the person's own words and
-    pictures, without what the harness puts around them. Notices of the system give nothing."""
+    pictures, without what the harness puts around them. A notice of the system is one here too."""
     got = obj.get("attachment")
-    if not isinstance(got, dict) or got.get("type") != "queued_command" or (
-            got.get("commandMode") != "prompt"):
+    if not isinstance(got, dict):
         return []
     blocks = _blocks(got.get("prompt"))
     text = "\n".join(str(b["text"]) for b in blocks if b.get("type") == "text" and b.get("text"))
@@ -583,8 +585,9 @@ def _queued(offset: int, obj: dict[str, Any], intent: str) -> list[dict[str, Any
               for ref in _image_refs([b], f"{offset}.{i}", False)]
     peer = said_between.received(text, got.get("origin")) or {}
     text = peer.get("text") or command_words(text) or text
-    who = "peer" if peer else _who_typed(text, intent, {**obj, "origin": got.get("origin")})
-    if who == "note" or not (text.strip() or images):
+    who = "peer" if peer else "note" if got.get("commandMode") != "prompt" else _who_typed(
+        text, intent, {**obj, "origin": got.get("origin")})
+    if not (text.strip() or images):
         return []
     return [{"id": f"{offset}.0", "at": got.get("timestamp") or obj.get("timestamp"), "who": who,
              "text": text, "tool": None, **peer,
@@ -678,7 +681,7 @@ def read_page(
         oldest = off
         if its or about_queue(raw):
             lines.append((off, raw))
-            count += len(its)
+            count += sum(i["who"] not in ("plain", "recap") for i in its)
         if count >= limit:
             break
     items = _in_order(path, lines, end, follow_queue(path, intent, helper))
@@ -688,6 +691,7 @@ def read_page(
     for it in items:
         if it["who"] == "tool" and it["id"] in results:
             _fold(it, results[it["id"]])
+    items = line_kinds.once(items, before is None)
     classify_said(items, _turn_goes_on(path, end, intent, helper))
     return {"items": items, "older": str(oldest) if oldest > 0 and count >= limit else None,
             "latest": str(latest)}

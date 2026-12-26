@@ -648,7 +648,7 @@ function objectSetFooterHtml() {
   var total = TRUE_COUNTS ? TRUE_COUNTS.total : null;
   var loadedText = 'Showing ' + SET.length.toLocaleString() + (total != null ? ' of ' + total.toLocaleString() : '') + ' in the list';
   var btn = OBJECTS_HAS_MORE
-    ? '<button class="iconbtn" style="margin-left:10px" onclick="loadMoreObjects()"' + (OBJECTS_LOADING_MORE ? ' disabled' : '') + '>' + (OBJECTS_LOADING_MORE ? 'Loading…' : 'Load More') + '</button>'
+    ? '<button class="iconbtn" data-auto-more style="margin-left:10px" onclick="loadMoreObjects()"' + (OBJECTS_LOADING_MORE ? ' disabled' : '') + '>Reading more…</button>'
     : '';
   return '<div class="o-faint" style="padding:12px;text-align:center">' + esc(loadedText) + btn + '</div>';
 }

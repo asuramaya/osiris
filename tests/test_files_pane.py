@@ -159,6 +159,7 @@ def test_the_arrow_keys_walk_open_and_fold_the_tree_and_enter_opens_the_file(chr
 async def _large(page: Any) -> dict[str, Any]:
     q = lambda js: page.evaluate(js)  # noqa: E731
     await page.click("[data-fp-folder='docs']"); await page.wait_for_function("filesState('job1').dirs.docs")
+    await q("LINES.io.disconnect(); LINES.io = null")   # this test presses the line itself; by itself it is read in when seen (test_lines.py)
     await q("document.getElementById('fx-tree').scrollTop = 203 * 26"); await page.wait_for_selector("[data-fx-rest='docs']")
     rest = await q("[document.querySelector('#fx-tree .fx-all').offsetHeight, document.querySelector('[data-fx-rest]').textContent]")
     await page.click("[data-fx-rest='docs']"); await page.evaluate("document.getElementById('fx-tree').scrollTop = 0")
@@ -178,7 +179,7 @@ async def _large(page: Any) -> dict[str, Any]:
 
 def test_thousands_of_files_are_drawn_by_the_screenful_and_nothing_jumps_when_read_again(chromium_available: bool) -> None:  # noqa: F811
     got = _go(1280, _large)
-    assert got["rest"] == [204 * 26, "Show 2800 more"]      # a folder of thousands does not bury the others
+    assert got["rest"] == [204 * 26, "Reading 2800 more…"]      # a folder of thousands does not bury the others
     assert got["all"] == 3003 * 26 and got["drawn"] < 80
     assert [int(n[4:-3]) for n in got["sorted"]] == list(range(int(got["sorted"][0][4:-3]), int(got["sorted"][0][4:-3]) + 3))   # 2 before 10
     assert got["read"] == [".", "docs"] and got["same"] is True and got["on"][0] == got["on"][1] and got["again"] == 40000

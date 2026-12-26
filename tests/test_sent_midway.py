@@ -128,7 +128,7 @@ def test_notices_and_wake_ups_are_nobodys_words(tmp_path: Path) -> None:
     notice = "<task-notification>\n<task-id>b1</task-id>\n</task-notification>"
     f = _file(tmp_path, WORK, _queue("enqueue", 5, notice), _queue("remove", 6, notice, reason="absorbed_mid_turn"), _taken(5, notice, commandMode="task-notification"),
               _queue("enqueue", 7, "keep going"), _said("user", 7, "keep going", isMeta=True))
-    assert [i["kind"] for i in conv.read_page(f)["items"]] == ["operator", "step", "automatic"]
+    assert [i["kind"] for i in conv.read_page(f)["items"]] == ["operator", "step", "automatic", "automatic"]   # both stand, folded
 
 
 @pytest.mark.parametrize("tail", [MID, LATE])

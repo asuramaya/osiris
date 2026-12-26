@@ -47,7 +47,7 @@ function lineageFoot(read) {
   if (!read) return '';
   var out = [];
   if (read.earlier) out.push('<p class="home-quiet">' + homeText(read.earlier.words) + '.</p>');
-  if (read.more) out.push('<button type="button" class="home-act" data-lineage-more="' + homeText(read.next_before) + '">Show older generations</button>');
+  if (read.more) out.push('<button type="button" class="home-act" data-auto-more data-lineage-more="' + homeText(read.next_before) + '">Reading older generations…</button>');
   if (read.rests_on_offset && !read.earlier) out.push('<p class="home-quiet">These numbers count from a known starting point.</p>');
   return out.join('');
 }

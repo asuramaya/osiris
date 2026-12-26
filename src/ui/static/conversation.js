@@ -6,7 +6,7 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { harnessModeHtml, harnessTailHtml } = require('./harness.js');
   var { talkFacts, talkStretches, talkStretchHtml, talkStepHtml, talkPartHtml, talkNoteHtml, talkWorkingLine } = require('./steps.js');
   var { ownOrder, ownMerge, ownFateHtml } = require('./ownwords.js');
-  var { saidHtml } = require('./said.js');
+  var { saidHtml, saidKeep, saidRecapHtml } = require('./said.js');
   var { crewPermHtml, crewActsHtml, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml } = require('./crew.js');
 }
 const TALK_KEY = 'osiris.conversation';
@@ -229,7 +229,7 @@ function talkSayHtml(g, name, now, you) {
   if (own) return own;
   var when = '<span class="talk-when" title="' + homeText(new Date(it.at).toLocaleString()) + '">' + homeText(talkClock(it.at)) + ' · ' + homeText(homeAgo(it.at, now)) + '</span>';
   var tag = it.kind === 'question' ? ' question' : it.kind === 'failure' ? ' failure' : '';
-  var head = mine ? homeText(you || 'You') : it.kind === 'question' ? 'Question for you from ' + homeText(name) : it.kind === 'failure' ? 'It stopped' : homeText(name);
+  var head = mine ? homeText(you || 'You') : it.kind === 'question' ? homeText(name) + ' <span class="rm-word ask">Question for you</span>' : it.kind === 'failure' ? homeText(name) + ' <span class="rm-word fail">Failed</span>' : homeText(name);
   if (it.kind === 'question') {
     var t = it.tool || {};
     return '<article class="talk-turn agent' + tag + '"><header>' + head + ' ' + when + '</header><div class="talk-plain">' + homeText(t.summary || t.detail || '') + '</div></article>';
@@ -476,7 +476,7 @@ function talkBodyGroups(talk, name, now, a) { return talkBodyGroupParts(talk, na
 // one string for each group, so a long conversation is patched from the first group that changed, not redrawn whole
 function talkBodyGroupParts(talk, name, now, a) {
   if (!talk.items.some(function(i) { return i.kind; })) return talkGroups(talk.items).map(function(g) { return talkGroupHtml(g, name, now, a && a.of); });
-  var all = ownOrder(talk.items), items = all.filter(function(i) { return i.kind !== 'turn'; }), here = all.filter(function(i) { return !(i.midway && i.midway.waiting); }), last = here[here.length - 1], running = !!(a && a.state === 'working' && last && last.kind !== 'answer') || (last && (last.kind === 'step' || last.kind === 'note'));
+  var all = saidKeep(ownOrder(talk.items)), items = all.filter(function(i) { return i.kind !== 'turn'; }), here = all.filter(function(i) { return !(i.midway && i.midway.waiting); }), last = here[here.length - 1], running = !!(a && a.state === 'working' && last && last.kind !== 'answer') || (last && (last.kind === 'step' || last.kind === 'note'));
   var groups = talkStretches(all, running), mark = talkNewLine(items, talk.looked), seen = 0, out = [];
   groups.forEach(function(g) {
     var html = '';
@@ -505,7 +505,7 @@ function talkBodyParts(talk, now) {
   return [talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '']
     .concat(talkBodyGroupParts(talk, name, now, a),
       [(talk.job && !talk.sub ? crewPermHtml(CREW, talk.job) : '') + (talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">delivered, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
-       (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '') + harnessTailHtml(talk) + talkWorkingLine(talk, name)]);
+       (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '') + saidRecapHtml(talk.items) + harnessTailHtml(talk) + talkWorkingLine(talk, name)]);
 }
 // Patch the body: a group whose html is unchanged is left alone (and keeps its folds, scroll and selection);
 // only groups that changed are replaced.

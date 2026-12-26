@@ -37,7 +37,7 @@ function mailListHtml(mail, now) {
   var items = mailInScope(typeof detOneRowEach === 'function' ? detOneRowEach(mail.items) : mail.items, mail.scope);   // one row for one conversation
   if (mail.loaded === false && !items.length) return '<p class="home-quiet">Loading…</p>';
   return items.map(function(m) { return mailRowHtml(m, mail.open, now); }).join('') +
-    (mail.older ? '<button type="button" class="home-act mail-more" data-mail-do="more">Show older</button>' : '') +
+    (mail.older ? '<button type="button" class="home-act mail-more" data-auto-more data-mail-do="more">Reading older messages…</button>' : '') +
     (items.length ? '' : '<p class="home-quiet">' + empty + '</p>');
 }
 function mailBodyHtml(a, now) {

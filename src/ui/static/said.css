@@ -21,9 +21,11 @@ summary.said-line:focus-visible { outline: 2px solid var(--border-focus); outlin
 .said-files { flex-direction: column; gap: 0; font-size: 13px; }
 .said-file { padding: 7px 0; }
 .said-pic { margin: 0; }
-.said-vids { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 190px)); gap: 12px; align-items: start; margin: 8px 0; }
+.said-vids { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; align-items: start; margin: 8px 0; }
 .said-vid { margin: 0; min-width: 0; }
 .said-vid video { display: block; width: 100%; aspect-ratio: 9 / 14; object-fit: contain; border: 1px solid var(--border); border-radius: 8px; background: var(--panel2); }
 .said-vid figcaption { margin-top: 4px; font-size: 12px; color: var(--text); }
 @media (max-width: 720px) { .said-title { white-space: normal; } .said-vids { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); } }
 @media (prefers-reduced-motion: reduce) { summary.said-line::before { transition: none; } }
+.said-recap, .said-plain { margin: 0 0 12px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.said-recap { font-style: italic; }

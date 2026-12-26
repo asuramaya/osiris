@@ -135,11 +135,21 @@ def outgoing(name: str, args: Any, ref: str) -> dict[str, Any] | None:
             "title": summary or title_of(text)}
 
 
+def sent_forbidden(path: Path, home: Path, root: Path | None = None) -> str | None:
+    """Why a picture or video that was sent is not shown: the rules of the file viewer, with one
+    place opened. An agent works in a folder of its own under ~/.osiris/seats and sends what it
+    made there; that folder is judged as a home is, so keys and sign-ins inside stay closed."""
+    seats = home / ".osiris" / "seats"
+    if seats in path.parents and path.parent != seats:
+        return forbidden(path, seats / path.relative_to(seats).parts[0], root)
+    return forbidden(path, home, root)
+
+
 def _file(path: str, ref: str) -> dict[str, Any]:
     low = path.lower()
     kind = "picture" if low.endswith(PICTURES) else "video" if low.endswith(VIDEOS) else "file"
     try:
-        why = forbidden(Path(path), Path.home())
+        why = (forbidden if kind == "file" else sent_forbidden)(Path(path), Path.home())
     except (OSError, ValueError):
         why = "Its path cannot be read."
     return {"name": path.rstrip("/").rsplit("/", 1)[-1] or path, "path": path, "kind": kind,

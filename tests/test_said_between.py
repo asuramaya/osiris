@@ -213,12 +213,32 @@ def test_every_closed_place_stays_closed_also_behind_a_link(sender: Sender) -> N
     git = sender.put("proj/.git/g.mp4", MP4)
     it = sender.send(*closed, str(link), str(sender.proj / ".." / ".ssh" / "a.mp4"))
     assert all(isinstance(sender.open(f["ref"]), str) for f in it["files"])
-    assert sf.forbidden(Path(git), sender.home) == sf.forbidden(Path(git), sender.home, sender.proj)   # the same rule as the file viewer, no other
+    assert sb.sent_forbidden(Path(git), sender.home, sender.proj) == sb.forbidden(Path(git), sender.home, sender.proj)   # the same rule as the file viewer
     pipe = sender.home / "p.mp4"
     os.mkfifo(pipe)
     assert "ordinary file" in str(sender.open(sender.send(str(pipe))["files"][0]["ref"]))
     ok = sender.put(".claude/jobs/j/tmp/x.mp4", MP4)
     assert isinstance(sender.open(sender.send(ok)["files"][0]["ref"]), sf.Sent)
+
+
+def test_from_a_seat_folder_only_pictures_and_videos_and_no_key(sender: Sender, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.orchestrator import chat_files
+
+    seat = ".osiris/seats/ada/"
+    good = [sender.put(seat + "notes/a.png", PNG), sender.put(seat + "b.mp4", MP4)]
+    bad = [sender.put(seat + n, d) for n, d in (("c.txt", b"words"), ("d.png", b"words"), ("e.mp4", b"%PDF-1.4"), ("f.pdf", b"%PDF-1.4"), ("my_token.png", PNG), (".ssh/g.png", PNG), (".env/h.mp4", MP4))]
+    bad += [sender.put(".osiris/vault/i.png", PNG), sender.put(".osiris/j.png", PNG), sender.put(".osiris/seats/k.png", PNG)]
+    link = sender.home / seat / "l.png"
+    link.symlink_to(sender.put(".ssh/m.png", PNG))
+    out = sender.home / seat / "n.png"
+    out.symlink_to(bad[-3])
+    monkeypatch.setattr(Path, "home", lambda: sender.home)
+    it = sender.send(*good, *bad, str(link), str(out), str(sender.home / seat / ".." / ".." / "j.png"))
+    assert [isinstance(sender.open(f["ref"]), sf.Sent) for f in it["files"]] == [True, True] + [False] * (len(it["files"]) - 2)
+    shown = {f["name"]: "why" not in f for f in it["files"]}
+    assert shown["a.png"] and shown["b.mp4"] and not shown["c.txt"] and not shown["f.pdf"] and not shown["my_token.png"]
+    # the file viewer opens none of them, as before
+    assert chat_files.read_file(good[0], cwd=sender.proj, transcript=sender.path, home=sender.home)["kind"] == "not_shown"
 
 
 @pytest.mark.parametrize("asked, want", [
@@ -301,6 +321,12 @@ def test_in_the_page_videos_stand_side_by_side_and_load_nothing_until_they_are_n
             await line.click()
             out["open"] = await page.evaluate("document.querySelector('[data-item=p]').open")
             out["wide"] = await page.evaluate("document.getElementById('talk-body').scrollWidth <= document.getElementById('talk-body').clientWidth")
+            # four upright videos: one row where the chat is wide, never one alone under three
+            out["row"] = await page.evaluate("""() => { const d = document.querySelector('[data-item=near] .said-vids').cloneNode(false);
+              for (let n = 0; n < 4; n++) d.insertAdjacentHTML('beforeend', '<figure class="said-vid"><video></video></figure>');
+              document.querySelector('[data-item=near]').append(d);
+              const top = [...d.children].map(f => Math.round(f.getBoundingClientRect().top)), w = d.firstChild.getBoundingClientRect().width;
+              d.remove(); return [top.filter(t => t === top[0]).length, w]; }""")
             out["errors"] = errors
             await browser.close()
             return out
@@ -309,3 +335,4 @@ def test_in_the_page_videos_stand_side_by_side_and_load_nothing_until_they_are_n
     assert got["asked"] == ["9.0.0", "9.0.1", "9.0.9"] and got["paused"] is True and got["same"] is True
     assert len(set(got["tops"])) == 1 and "cannot be played" in got["lost"] and "c9.0.9.webm" in got["lost"]
     assert got["height"] >= 28 and got["open"] is True and got["wide"] is True
+    assert got["row"][0] == (4 if width > 1000 else 2) and got["row"][1] >= 130, got["row"]

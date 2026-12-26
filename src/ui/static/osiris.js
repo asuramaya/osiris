@@ -1076,7 +1076,7 @@ const Osiris = (() => {
         (closed ? `<button type="button" class="dp-btn" data-reopen>Reopen</button>` : "") +
         `<span data-conversation></span>`;
       html = `<div class="dp" data-object="${escA(o.id)}">
-        <header class="dp-head" style="border-left:3px solid ${m.c};padding-left:10px">
+        <header class="dp-head">
           <h2 class="dp-title">${esc(title)}</h2>${whoToWhom(o, groups)}
           <div class="dp-quiet">${quietLine(o, groups, links && links.self && links.self.at)}</div>
           <div class="dp-live" data-live></div>

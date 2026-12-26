@@ -11,8 +11,29 @@ function saidWhen(iso) {
 // The text of an agent is Markdown, as its answers are; without the reader it is plain.
 function saidWords(text) { return typeof talkMarkdown === 'function' ? talkMarkdown(text) : '<div class="talk-plain">' + homeText(text) + '</div>'; }
 function saidFailed(it) { var t = it.tool || {}; return t.ok === false || !!(t.view || {}).refused; }
+// What an automatic message is about, on its one line: its own summary, or its first line without tags
+function saidNoteTitle(text) {
+  var own = /<summary>([\s\S]*?)<\/summary>/.exec(text || '');
+  return (own ? own[1] : String(text || '').replace(/<[^>\n]*>/g, '')).split('\n').map(function(l) { return l.trim(); }).filter(Boolean)[0] || '';
+}
+// The recap is drawn at the end, not among the words; a kind of line nobody knows is named once.
+function saidKeep(items) {
+  var seen = {};
+  return items.some(function(i) { return i.kind === 'recap' || i.kind === 'plain'; }) ? items.filter(function(i) { return i.kind === 'plain' ? !seen[i.text] && (seen[i.text] = true) : i.kind !== 'recap'; }) : items;
+}
+// It sums up what stands above it: once somebody says something more, it is about something older and is not shown.
+function saidRecapHtml(items) {
+  for (var n = items.length - 1; n >= 0; n--) {
+    var i = items[n]; if (i.kind === 'recap') return '<p class="said-recap" data-item="' + homeText(i.id) + '" title="' + homeText(new Date(i.at).toLocaleString()) + '">Recap: ' + homeText(i.text) + '</p>';
+    if (i.kind !== 'automatic' && i.kind !== 'plain' && i.kind !== 'condensed') return '';
+  }
+  return '';
+}
 // '' for an item that is drawn elsewhere
-function saidHtml(it) { return it.kind === 'peer' || it.kind === 'sent' ? saidLineHtml(it) : it.kind === 'files' ? saidFilesHtml(it) : ''; }
+function saidHtml(it) {
+  if (it.kind === 'plain') return '<p class="said-plain" data-item="' + homeText(it.id) + '">' + homeText(it.text) + '</p>';
+  return it.kind === 'peer' || it.kind === 'sent' ? saidLineHtml(it) : it.kind === 'files' ? saidFilesHtml(it) : '';
+}
 function saidLineHtml(it) {
   var out = it.kind === 'sent', view = (it.tool || {}).view || {}, failed = out && saidFailed(it), id = homeText(it.id), text = it.text || '';
   var title = it.title || text.split('\n')[0] || ((it.images || []).length ? 'A picture' : '');
@@ -72,4 +93,4 @@ if (typeof document !== 'undefined') {
     if (e.target.closest && e.target.closest('.said-vid')) document.querySelectorAll('.said-vid video').forEach(function(v) { if (v !== e.target) v.pause(); });
   }, true);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { saidHtml, saidSize };
+if (typeof module !== 'undefined' && module.exports) module.exports = { saidHtml, saidKeep, saidNoteTitle, saidRecapHtml, saidSize };
