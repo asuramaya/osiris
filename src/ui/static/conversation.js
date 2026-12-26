@@ -591,6 +591,7 @@ function talkPatch(box, parts, open, drawn) {
   // about. Each new one is drawn once, for two frames: the browser then knows its height and keeps it.
   fresh.forEach(function(n) { n.style.contentVisibility = 'visible'; talkColourWatch(n); saidWatch(n); });
   requestAnimationFrame(function() { requestAnimationFrame(function() { fresh.forEach(function(n) { n.style.contentVisibility = ''; }); }); });
+  if (typeof inplaceFold === 'function') setTimeout(inplaceFold, 0);
   TALK.drawn = { job: TALK.job, sub: TALK.sub && TALK.sub.id, parts: parts, counts: counts, first: box.firstChild, last: box.lastChild };
   if (typeof stepsTick === 'function') stepsTick();   // a clock made new says its time at once, not a second later
   fresh.forEach(function(n) {
@@ -883,9 +884,9 @@ async function talkOpen(job, focus, sub) {
   if (sub && sub.kind === 'shell') { if (typeof inplaceCmdShow === 'function') inplaceCmdShow(job, sub.id); sub = null; }
   talkClose();
   var turn = TALK.turn, kept = sub ? null : heldChatGet(job);   // seen before: it stands at once, and what is new is joined
-  var row = talkSessions().find(function(s) { return s.id === job; });
+  var row = talkSessions().find(function(s) { return s.id === job; }), owner = row ? row.name : '';
   if (sub) { // a helper or a command of this session: its name comes from the tree
-    var kids = CREW.live && CREW.live.sessions[job] ? CREW.live.sessions[job].children : [], kid = kids.find(function(c) { return c.id === sub.id; }) || {}, owner = row ? row.name : '';
+    var kids = CREW.live && CREW.live.sessions[job] ? CREW.live.sessions[job].children : [], kid = kids.find(function(c) { return c.id === sub.id; }) || {};
     row = { id: job, name: kid.name || 'Helper', state: kid.running ? 'working' : 'finished', project: row ? row.project : '', of: owner, can: [], url: '', object: null };
   }
   // going between an agent and one of its helpers leaves the right side where it is (the Running tab it was pressed from)
@@ -895,7 +896,7 @@ async function talkOpen(job, focus, sub) {
   var reading = null, looked = null;
   reading = talkRead(job); reading.catch(function() { /* said below */ });
   looked = talkNet('/sessions/' + encodeURIComponent(job) + '/looked').then(function(r) { return r.json(); }).then(function(d) { return d.at; }).catch(function() { return null; });   // no mark: open at the end
-  if (!stays) detScope('agent', job, row ? row.name : job);
+  if (!stays) detScope('agent', job, sub ? (owner || job) : row ? row.name : job);   // the side of a helper asks for the agent it belongs to
   try { sessionStorage.setItem(TALK_KEY, job); } catch (e) { /* a reload then asks again */ }
   talkPicking(false); talkPaintFrame(); talkPaintBox(); talkAddressPush();
   var body = talkEl('talk-body'); if (body) body.innerHTML = kept ? '' : '<p class="home-quiet">Loading…</p>';

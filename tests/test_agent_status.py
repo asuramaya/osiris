@@ -163,7 +163,7 @@ def test_a_projects_work_can_be_acted_on_only_as_the_server_allows() -> None:
     page = _js(f"c.crewWorkHtml({json.dumps(work)},{json.dumps(ui)},0)")
     assert 'data-act="close"' in page and 'data-act="keep"' not in page
     assert ">Mari</textarea>" in page
-    assert "Closed by someone else" in page and "<i>" not in page and "2 more" in page
+    assert "Closed by someone else" in page and "<i>" not in page and "more are" not in page   # the pile counts the row it shows and points nowhere
     assert "Old" not in page
     names = ["claude-opus-5-6", "claude-haiku-4-5-20251001", "claude-opus-5-6[1m]"]
     assert _js(f"{json.dumps(names)}.map(c.crewModel)") == ["Opus 5.6", "Haiku 4.5", "Opus 5.6"]

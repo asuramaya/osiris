@@ -154,7 +154,18 @@ function detGroupOf(f) { return typeof sideTabOf === 'function' ? sideTabOf(f) :
 function detOpenFile(path, line) { if (typeof fileOpen === 'function' && typeof TALK !== 'undefined' && TALK.job) fileOpen(TALK.job, path, { line: line, from: 'chat' }); }
 function detShowText(name, text, size) { if (typeof fileOpen === 'function' && typeof TALK !== 'undefined' && TALK.job) fileOpen(TALK.job, name, { text: String(text), size: size, from: 'chat' }); }
 // ── Reading ─────────────────────────────────────────────────────────────────
-async function detGet(path) {
+// Each thing is asked once per change of page: a read of the same address that is under way, or that ended a moment ago, is the answer to a
+// second asker too (the pane, the list of agents and the page in the middle all ask for /needs). Anything done on the page empties it.
+const DETMEMO = { at: {}, got: {}, ttl: 2500 };
+function detForget() { DETMEMO.at = {}; DETMEMO.got = {}; }
+function detGet(path) {
+  var now = Date.now(), hit = DETMEMO.got[path];
+  if (hit && now - DETMEMO.at[path] < DETMEMO.ttl) return hit;
+  var p = detRead(path); DETMEMO.at[path] = now; DETMEMO.got[path] = p;
+  p.then(null, function() { if (DETMEMO.got[path] === p) { delete DETMEMO.got[path]; delete DETMEMO.at[path]; } });
+  return p;
+}
+async function detRead(path) {
   // one helper reads for the whole console: a dropped network is tried again quietly, and the last good answer stands in
   if (typeof netJson === 'function') return netJson(path);
   var res = await fetch(path), out = null;
@@ -175,9 +186,12 @@ async function detLoad(quiet) {
   var sc = DET.scope; if (!sc) return;
   // an agent whose name is not known yet: its lists are asked for by name, so they wait for the first reading of Home (detBaseWait)
   if (sc.kind === 'agent' && sc.name === sc.id && typeof HOME_DATA !== 'undefined' && !HOME_DATA && typeof homeLoad === 'function') return;
-  var turn = ++DET.turn, tab = typeof sideTab === 'function' ? sideTab(DET) : '';
+  if (quiet !== true && DET.whole) detForget();   // asked for again after something was done: nothing held back stands in
+  var turn = ++DET.turn, tab = typeof sideTab === 'function' ? sideTab(DET) : 'work';
   // a whole reading that is overtaken by a quiet one is owed: the quiet one is then a whole one
-  var all = quiet !== true || !DET.whole || !!DET.due || (DET.beat = (DET.beat || 0) + 1) % 4 === 0, on = function(t) { return all || tab === t; }, talks = typeof sideConvos === 'function' && sideConvos();
+  // only the open tab reads its list; the number on the Messages tab comes from one read of its own, the number on Work from /needs
+  var whole = quiet !== true || !DET.whole || !!DET.due, beat = !whole && (DET.beat = (DET.beat || 0) + 1) % 4 === 0, all = whole || beat, on = function(t) { return tab === t || (t === 'work' && tab === 'history'); }, talks = typeof sideConvos === 'function' && sideConvos();
+  var count = all && (!DET.data || !DET.data.counted || beat);   // the Messages number, read again every fourth time
   if (all) DET.due = true;
   var q = detProjectQuery(sc), failed = null, paths = [];
   // counted from nought each time (a reading that was overtaken never reports back), and only until
@@ -191,9 +205,9 @@ async function detLoad(quiet) {
   DET.data = DET.data || {};
   await Promise.all([
     all ? one('/needs', function() { /* needsRead has handed it out */ }, needsRead) : null,
-    !on('work') && tab !== 'history' ? null : one('/work?limit=500' + (q ? '&' + q : ''), function(g) { DET.data.work = g; }),
-    !all && (tab !== 'mail' || talks) ? null : one('/messages?which=mine&limit=100' + (sc.kind === 'project' ? '&project=' + encodeURIComponent(sc.id) : ''), function(g) { DET.data.mail = g; }),
-    on('mail') && typeof convosLoad === 'function' ? convosLoad(sc).then(function() { if (turn === DET.turn) detPaint(); }, function(e) { if (turn === DET.turn) failed = failed || e; }) : null,
+    !on('work') ? null : one('/work?limit=500' + (q ? '&' + q : ''), function(g) { DET.data.work = g; }),
+    talks || !(tab === 'mail' || count) ? null : one('/messages?which=mine&limit=100' + (sc.kind === 'project' ? '&project=' + encodeURIComponent(sc.id) : ''), function(g) { DET.data.mail = g; }),
+    (on('mail') || count) && typeof convosLoad === 'function' ? convosLoad(sc).then(function() { if (turn === DET.turn) detPaint(); }, function(e) { if (turn === DET.turn) failed = failed || e; }) : null,
     !on('history') ? null : one('/needs/since' + (DET.since ? '?since=' + encodeURIComponent(DET.since) : ''), function(g) { DET.data.since = g; }),
   ]);
   if (turn !== DET.turn) return;
@@ -205,7 +219,7 @@ async function detLoad(quiet) {
     clearTimeout(DET.retryTimer); DET.retryTimer = setTimeout(function() { if (DET.scope) detLoad(); }, wait * 1000);
     detPaint(); return;
   }
-  DET.error = ''; DET.tries = 0; DET.whole = true; DET.due = false; clearTimeout(DET.retryTimer);
+  DET.error = ''; DET.tries = 0; DET.whole = true; DET.due = false; DET.data.counted = true; clearTimeout(DET.retryTimer);
   if (on('history') || !DET.data.lineage) DET.data.lineage = await detLineage(sc);
   if (turn !== DET.turn) return;
   if (DET.want) { var w = DET.want; DET.want = null; detWant(w); if (w.i) return; }
@@ -295,9 +309,23 @@ function openNeeds() {
 function detHost() { return typeof document !== 'undefined' ? document.getElementById('det-host') : null; }
 function detPaint(force) { if (detBaseKnown()) { detLoad(); return; } var host = detHost(); if (host && DET.scope && typeof sidePaint === 'function') sidePaint(host, force); }
 // Another level or another place: nothing of the one before is shown for it.
+// What was read for a place a moment ago is shown at once when one comes back to it, and read again quietly.
+const DETSEEN = { by: {}, keep: 90000 };
+// What is shown at once from the copy of a place: never what waits for the person (a question or a permission may have been answered
+// meanwhile), never the letters; those come only with the fresh read.
+function detKept(data) {
+  var out = Object.assign({}, data, { counted: false });
+  delete out.needs; delete out.putOff; delete out.mail; delete out.letters;
+  if (out.work && Array.isArray(out.work.items)) out.work = Object.assign({}, out.work, { items: out.work.items.filter(function(i) { return i.pile !== 'yours' && !(i.can || []).some(function(c) { return c === 'answer'; }); }) });
+  return out;
+}
+function detPlace(scope) { return scope ? scope.kind + ':' + (scope.id || '') : ''; }
 function detReset(scope) {
+  var now = Date.now(), before = DET.scope && DET.data && DET.whole ? detPlace(DET.scope) : '';
+  if (before) DETSEEN.by[before] = { at: now, data: DET.data };
+  var back = DETSEEN.by[detPlace(scope)], fresh = !!back && now - back.at < DETSEEN.keep;
   DET.scope = scope;
-  Object.assign(DET, { data: {}, pending: 0, whole: false, old: false, sel: null, said: null, giving: null, laterFor: null, moreOpen: null, error: '', loaded: false, filed: false, filter: '' });
+  Object.assign(DET, { data: fresh ? detKept(back.data) : {}, pending: 0, whole: false, old: false, sel: null, said: null, giving: null, laterFor: null, moreOpen: null, error: '', loaded: fresh, filed: false, filter: '' });
 }
 // An agent opened before the list of agents was read has no name or project yet: they are filled in when the list is there.
 function detBaseKnown() {
@@ -406,4 +434,4 @@ if (typeof document !== 'undefined') {
   });
   setInterval(function() { if (!document.hidden && DET.scope && detHost()) detLoad(true); }, 8000);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { detWorkState, NEEDS, needsRead, detPlainError, openMail, openNeeds, detLoad, detRowsFor, detRank, DET, DET_GROUPS, DET_PILES, detGroupOf, detGroupOfKey, detGroupsOf, detCurrent, detOneRowEach, detShortAgo, detWho, detReset, detScope };
+if (typeof module !== 'undefined' && module.exports) module.exports = { detReset, detForget, DETMEMO, detWorkState, NEEDS, needsRead, detPlainError, openMail, openNeeds, detLoad, detRowsFor, detRank, DET, DET_GROUPS, DET_PILES, detGroupOf, detGroupOfKey, detGroupsOf, detCurrent, detOneRowEach, detShortAgo, detWho, detReset, detScope };

@@ -22,7 +22,7 @@ function convosPath(sc, before) {
 }
 async function convosLoad(sc) {
   if (!sc || CONVOS.on === false || (sc.kind === 'agent' && sc.name === sc.id)) return;   // an agent whose name is not read yet is asked for later
-  try { CONVOS.read[convosKey(sc)] = await netJson(convosPath(sc)); CONVOS.on = true; }
+  try { CONVOS.read[convosKey(sc)] = await (typeof detGet === 'function' ? detGet(convosPath(sc)) : netJson(convosPath(sc))); CONVOS.on = true; }
   catch (e) { if (CONVOS.on === null && /404|not found/i.test((e && e.message) || '')) CONVOS.on = false; else throw e; }
 }
 function convoWaitsForYou(c) { return !!c.unread_for_you || (c.waiting || []).some(function(w) { return w.person === 'You' && !w.seen; }); }
@@ -49,7 +49,7 @@ function convoWaits(c) {
   var w = (c.waiting || []).map(function(x) { return x.person; }).filter(function(n, i, all) { return all.indexOf(n) === i; });
   return w.length ? 'Waits for ' + convoNames(w.map(function(n) { return n === 'You' ? 'you' : n; }), 3) : '';
 }
-function convoOneLine(text) { return sideSplit(String(text || '').replace(/^[-*#>\s]+/, ''))[0]; }
+function convoOneLine(text) { var t = String(text || '').replace(/^[-*#>\s]+/, ''); return sideSplit(typeof lineTitle === 'function' && !/\n/.test(t.trim()) ? lineTitle(t) : t)[0]; }
 // The name stands beside the words: "From Ada:" or "Ada to Bo:" before them says it again.
 function convoSay(text, from) {
   var t = String(text || '').replace(/^[-*#>\s]+/, ''), n = String(from || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); if (!n) return t;

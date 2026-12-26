@@ -73,6 +73,9 @@ async def regroup(pool: asyncpg.Pool, *, dry_run: bool = True) -> dict[str, int]
     if dry_run or not todo:
         return out
     ids = list(todo)
+    # the pointers of before are taken once, on the very first run; a later first look at them would
+    # take today's pointers for the former ones
+    first = not await pool.fetchval("SELECT count(*) FROM message_moves")
     for at in range(0, len(ids), 2000):
         chunk = ids[at:at + 2000]
         dests = [todo[i] for i in chunk]
@@ -93,12 +96,20 @@ async def regroup(pool: asyncpg.Pool, *, dry_run: bool = True) -> dict[str, int]
         "SELECT DISTINCT m.conversation_id, m.from_agent FROM fleet_messages m "
         "WHERE m.conversation_id = ANY($1::bigint[]) AND m.from_agent LIKE 'agent:%' "
         "ON CONFLICT DO NOTHING", list(set(todo.values())))
-    await point_old_ones(pool)
+    await point_old_ones(pool, snapshot=first)
+    out["former_pointers_held"] = int(await pool.fetchval(
+        "SELECT count(*) FROM conversation_pointers") > 0)
     return out
 
 
-async def point_old_ones(pool: asyncpg.Pool) -> None:
+async def point_old_ones(pool: asyncpg.Pool, *, snapshot: bool = True) -> None:
     """An old conversation with nothing left in it opens the one that took most of its messages."""
+    # what each old conversation pointed at before (nothing, or an earlier join), kept once for undo
+    if snapshot:
+        await pool.execute(
+            "INSERT INTO conversation_pointers (conversation_id, was_merged_into) "
+            "SELECT id, merged_into FROM conversations WHERE kind = 'private' "
+            "ON CONFLICT (conversation_id) DO NOTHING")
     await pool.execute(
         "UPDATE conversations c SET merged_into = m.to_c, merged_at = coalesce(c.merged_at, now()) "
         "FROM (SELECT from_conversation AS f, "
@@ -118,24 +129,54 @@ async def undo(pool: asyncpg.Pool) -> int:
     n = await pool.execute(
         "UPDATE fleet_messages m SET conversation_id = v.from_conversation FROM message_moves v "
         "WHERE m.id = v.message_id AND v.from_conversation IS NOT NULL")
+    # every old conversation points where it did before: nothing, or the join of the earlier merge;
+    # where those were not kept (a first run before they were) the pointers are left alone
     await pool.execute(
-        "UPDATE conversations c SET merged_into = NULL FROM (SELECT DISTINCT from_conversation f "
-        "FROM message_moves WHERE from_conversation IS NOT NULL) v "
-        "WHERE c.id = v.f AND c.kind = 'private' AND c.merged_note IS NULL")
+        "UPDATE conversations c SET merged_into = p.was_merged_into FROM conversation_pointers p "
+        "WHERE c.id = p.conversation_id")
+    await pool.execute("DELETE FROM conversation_pointers")
     await pool.execute("DELETE FROM message_moves")
     return int(str(n).rsplit(" ", 1)[-1])
 
 
+async def pointers_from(pool: asyncpg.Pool, path: str) -> int:
+    """Fill the former pointers from a copy taken before the first run: a file of `id,merged_into`
+    lines (merged_into empty where the conversation pointed nowhere)."""
+    import asyncio
+    import csv
+    from pathlib import Path
+
+    text = await asyncio.to_thread(Path(path).read_text)
+    rows: list[tuple[int, int | None]] = []
+    for line in csv.reader(text.splitlines()):
+        if line and line[0].strip().isdigit():
+            was = int(line[1]) if len(line) > 1 and line[1].strip() else None
+            rows.append((int(line[0]), was))
+    await pool.execute(
+        "INSERT INTO conversation_pointers (conversation_id, was_merged_into) "
+        "SELECT * FROM unnest($1::bigint[], $2::bigint[]) "
+        "ON CONFLICT (conversation_id) DO UPDATE SET was_merged_into = excluded.was_merged_into",
+        [r[0] for r in rows], [r[1] for r in rows])
+    return len(rows)
+
+
 async def _main(args: list[str]) -> int:
-    """`python -m src.orchestrator.project_regroup [--apply | --undo]`: counts by default."""
+    """`python -m src.orchestrator.project_regroup [--apply | --undo | --pointers-from FILE.csv]`:
+    counts by default."""
     import json
 
     from src.config.settings import get_settings
 
     pool = await asyncpg.create_pool(get_settings().database_url, min_size=1, max_size=4)
     try:
-        if "--undo" in args:
+        if "--pointers-from" in args:
+            path = args[args.index("--pointers-from") + 1]
+            print(f"kept {await pointers_from(pool, path)} former pointers from {path}")
+        elif "--undo" in args:
+            held = await pool.fetchval("SELECT count(*) FROM conversation_pointers") > 0
             print(f"put back {await undo(pool)} messages")
+            if not held:
+                print("the former pointers of the first run are not held here: left as they are")
         else:
             print(json.dumps(await regroup(pool, dry_run="--apply" not in args)))
     finally:

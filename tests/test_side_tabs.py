@@ -152,3 +152,35 @@ def test_a_count_and_its_word_and_an_arrow_and_its_name_have_a_gap_on_the_drawn_
     assert not got["errors"], got["errors"]
     assert got["gaps"]["counts"] and min(got["gaps"]["counts"]) >= 3, got      # "1 going on", not "1going on"
     assert got["gaps"]["arrows"] and min(got["gaps"]["arrows"]) >= 12, got     # the arrow, a gap, then the name
+
+
+def test_a_change_of_page_asks_for_the_needs_the_open_tab_and_one_number_and_each_only_once(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1500, calls)
+            await page.evaluate("openDetails('global', 'work', null)")
+            await _until(page, "!!DET.whole")
+            await page.wait_for_timeout(500)
+            await page.evaluate("openDetails('project:alpha', 'work', null)")
+            await _until(page, "!!DET.whole && DET.scope.kind === 'project'")
+            await page.wait_for_timeout(1500)   # the first changes find out what the server has; the next one is the steady case
+            mark = len(page.reads)
+            await page.evaluate("openDetails('global', 'work', null)")
+            await _until(page, "!!DET.whole && DET.scope.kind === 'global'")
+            await page.wait_for_timeout(1500)
+            out = {"errors": errors, "reads": [u.split("?")[0] for u in page.reads[mark:]]}
+            mark = len(page.reads)
+            await page.evaluate("sideGo('history')")
+            await page.wait_for_timeout(1500)
+            out["history"] = [u.split("?")[0] for u in page.reads[mark:]]
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    reads = got["reads"]
+    assert reads.count("/needs") <= 1 and reads.count("/work") <= 1, reads                 # each thing once per change of page
+    assert "/needs/since" not in reads and reads.count("/messages") + reads.count("/conversations") <= 1, reads   # the other tabs' lists are not read: only the open tab's and one number
+    assert "/needs/since" in got["history"], got["history"]                                # a tab that is opened is read then

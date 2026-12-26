@@ -436,7 +436,8 @@ def helper_handoff(
 def shell_output(
     state: dict[str, Any], shell: str, root: Path | None = None,
 ) -> dict[str, Any] | None:
-    """The end of what one background command printed: {id, name, command, running, text, cut}.
+    """The end of what one background command printed: {id, name, command, running, text, cut,
+    readable}; `readable` is False while it runs and nothing of it can be read yet.
     None when this session has no such command or its output is gone."""
     sid, root = str(state.get("sessionId") or ""), root or SHELLS
     if not conversation._SESSION_ID.match(sid) or not _TASK.match(shell):
@@ -457,5 +458,13 @@ def shell_output(
         label = str((item or {}).get("label") or "")
         return {"id": shell, "name": home._step_of(label) if label else "Command",
                 "command": label[:2000], "running": item is not None and not item.get("doneAt"),
-                "text": _ANSI.sub("", raw.decode(errors="replace")), "cut": size > OUTPUT_LIMIT}
+                "text": _ANSI.sub("", raw.decode(errors="replace")), "cut": size > OUTPUT_LIMIT,
+                "readable": True}
+    if item is not None and not item.get("doneAt"):
+        # a command that runs in the foreground has no output to read before it ends: said so,
+        # not left to look like an answer that has not come yet
+        label = str(item.get("label") or "")
+        return {"id": shell, "name": home._step_of(label) if label else "Command",
+                "command": label[:2000], "running": True, "text": "", "cut": False,
+                "readable": False}
     return None

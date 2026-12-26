@@ -16,13 +16,13 @@ _STATIC = Path(__file__).parent.parent / "src" / "ui" / "static"
 _NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(_NODE is None, reason="node not available in this environment")
 _PRE = """global.homeText=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
-global.homeAgo=()=>'1 h ago'; const r=require(@@);
+global.homeAgo=()=>'1 h ago'; global.lineTitle=require(@T).lineTitle; const r=require(@@);
 const M=(id,from,to,text,x)=>Object.assign({id,from,to,text,at:'2026-12-25T10:00:00Z',ask:false,event:false,thread:id,reply_to:null},x||{});"""
 
 
 def _run(script: str) -> Any:
     assert _NODE is not None
-    pre = _PRE.replace("@@", json.dumps(str(_STATIC / "projectpage.js")))
+    pre = _PRE.replace("@T", json.dumps(str(_STATIC / "titles.js"))).replace("@@", json.dumps(str(_STATIC / "projectpage.js")))
     done = subprocess.run([_NODE, "-e", f"{pre}(async()=>{{{script}}})().then(x=>process.stdout.write(JSON.stringify(x)))"],
                           capture_output=True, text=True, timeout=30, check=True)
     return json.loads(done.stdout)
@@ -62,7 +62,7 @@ def test_the_same_words_sent_one_by_one_to_several_agents_stand_once_and_days_ar
       const items=[M(1,'Ada',['Bo'],'When this wraps up, tell me.',{at:at('01')}), M(2,'Ada',['Cy'],'When this wraps up, tell me.',{at:at('02')}),
         M(3,'Ada',['Di'],'When this wraps up, tell me.',{at:at('03')}), M(4,'Bo',['Ada'],'Will do.',{at:at('05'),thread:1,reply_to:1}),
         M(5,'Cy',['Ada'],'Me too.',{at:at('06'),thread:2,reply_to:2}),
-        M(7,'Ada',['Bo'],'Another thing.',{at:at('04')}), M(6,'Ada',['Bo'],'When this wraps up, tell me.',{at:day2})];
+        M(6,'Ada',['Bo'],'Another thing.',{at:at('04')}), M(7,'Ada',['Bo'],'When this wraps up, tell me.',{at:day2})];
       const t=r.ppThreads(items), html=r.ppFlowHtml(items,Date.parse('2026-12-26T12:00:00Z'));
       return {n:t.length, first:{to:t[0].m.to,replies:t[0].replies.map(x=>x.id)}, days:(html.match(/class="pp-day"/g)||[]).length,
               labels:[...html.matchAll(/class="pp-day"><span>([^<]*)</g)].map(m=>m[1]), follow:r.PP.follow};""")
@@ -87,3 +87,13 @@ def test_half_written_words_and_whom_they_go_to_stay_with_their_project_and_noth
     assert got["early"] == 0 and "still opening" in got["why"]
     assert got["back"] == "half a word for Bo" and got["sent"][0]["project"] == "shed" and got["sent"][0]["people"] == ["Bo"]
     assert got["drafts"]["barn"] == "for the barn"
+
+
+@needs_node
+def test_a_thread_stands_where_its_last_word_was_said_with_who_spoke_last() -> None:
+    got = _run("""
+      const items=[M(1,'Ada',['Bo'],'An old question about the shed.'), M(2,'Cy',['Di'],'A new matter entirely, started later.'),
+        M(3,'Bo',['Ada'],'The answer comes an hour later.',{thread:1,reply_to:1})];
+      const t=r.ppThreads(items), html=r.ppFlowHtml(items,Date.now());
+      return {order:t.map(x=>x.m.id), last:r.ppLast(t[1]).from, line:/1 reply, newest from (\\w+)/.exec(html)};""")
+    assert got["order"] == [2, 1] and got["last"] == "Bo" and got["line"][1] == "Bo"   # the answered one is at the foot

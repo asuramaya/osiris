@@ -114,18 +114,18 @@ def test_the_address_says_what_is_open_and_the_page_never_names_a_harness() -> N
 
 
 @needs_node
-def test_an_overtaken_reading_is_not_waited_for_and_a_refresh_says_nothing() -> None:
-    """'Loading more' once stayed for ever: a refresh overtook the first reading, whose requests
-    were counted and never counted back."""
+def test_a_second_reading_shares_the_requests_of_the_first_and_a_refresh_says_nothing() -> None:
+    """'Loading more' once stayed for ever: a refresh overtook the first reading, whose requests were counted and
+    never counted back. Now the second asker takes the answers of the first: each thing is asked once."""
     got = _run("""
 const waiting=[];globalThis.document={querySelector:()=>null,getElementById:()=>null};
 globalThis.netJson=()=>new Promise(ok=>waiting.push(ok));
 Object.assign(D,{scope:{kind:'global'},data:{},pending:0,whole:false,loaded:false});
-const a=d.detLoad(),b=d.detLoad();const both=D.pending;
-waiting.slice(0,4).forEach(ok=>ok({items:[]}));await a;const overtaken=D.pending;
-waiting.slice(4).forEach(ok=>ok({items:[]}));await b;const done=D.pending;
-d.detLoad();return {both,overtaken,done,refresh:D.pending,whole:D.whole};""")
-    assert got == {"both": 4, "overtaken": 4, "done": 0, "refresh": 0, "whole": True}
+d.detForget();
+const a=d.detLoad(),b=d.detLoad();const both=D.pending, asked=waiting.length;
+waiting.forEach(ok=>ok({items:[]}));await a;await b;const done=D.pending;
+d.detLoad();return {both,asked,done,refresh:D.pending,whole:D.whole};""")
+    assert got == {"both": 3, "asked": 3, "done": 0, "refresh": 0, "whole": True}      # three reads for two askers: the needs, the open tab's list, the Messages number
 
 
 @needs_node
@@ -151,20 +151,20 @@ def test_a_letter_is_folded_only_when_nothing_is_lost() -> None:
 
 
 @needs_node
-def test_a_quiet_refresh_reads_what_the_open_tab_shows_and_the_rest_every_fourth_time() -> None:
+def test_a_quiet_refresh_reads_what_the_open_tab_shows_and_the_messages_number_every_fourth_time() -> None:
     got = _run("""
 let asked=[];globalThis.document={querySelector:()=>null,getElementById:()=>null};
 globalThis.sideTab=()=>'work';
 globalThis.netJson=async u=>{asked.push(u.split('?')[0]);return {items:[]};};
 Object.assign(D,{scope:{kind:'global'},data:{},pending:0,whole:false,loaded:false,due:false,beat:0});
-const rounds=[];await d.detLoad(true);rounds.push(asked);
-for(let i=0;i<4;i++){asked=[];await d.detLoad(true);rounds.push(asked);}
-asked=[];const whole=d.detLoad();asked=[];await d.detLoad(true);await whole;rounds.push(asked);
+d.detForget();const rounds=[];await d.detLoad(true);rounds.push(asked);
+for(let i=0;i<4;i++){asked=[];d.detForget();await d.detLoad(true);rounds.push(asked);}
+asked=[];d.detForget();const whole=d.detLoad();const started=asked.slice();asked=[];await d.detLoad(true);await whole;rounds.push(started,asked);
 return rounds;""")
-    whole = ["/needs", "/work", "/messages", "/needs/since"]
-    assert got[0] == whole                                 # nothing was read yet: all of it
+    whole = ["/needs", "/work", "/messages"]
+    assert got[0] == whole                                 # nothing was read yet: the needs, the open tab, the number of the Messages tab (never the History)
     assert got[1:5] == [["/work"], ["/work"], ["/work"], whole]
-    assert got[5] == whole                                 # it overtook a whole reading, so it is one
+    assert got[5] == ["/needs", "/work"] and got[6] == []   # the number was read already (it is read again every fourth time)               # a quiet one that overtakes a whole reading asks for nothing again: it takes the answers of the first
 
 
 @needs_node
@@ -177,4 +177,40 @@ Object.assign(D,{scope:{kind:'agent',id:'ab12',name:'ab12'},data:{},whole:false,
 await d.detLoad();const before=asked.length;
 globalThis.HOME_DATA={sessions:[]};D.scope.name='Ada';await d.detLoad();
 return {before,after:asked.filter(u=>u.includes('ab12')).length,asked:asked.length};""")
-    assert got == {"before": 0, "after": 0, "asked": 4}
+    assert got == {"before": 0, "after": 0, "asked": 3}
+
+
+@needs_node
+def test_a_project_page_pile_counts_the_rows_it_shows_and_points_nowhere() -> None:
+    got = _run("""
+const c=require(CREW);
+const item=(id)=>({id,title:'Piece '+id,pile:'working',project:'osiris',who:'Ra',opened:'2026-12-23T00:00:00Z',touched:'2026-12-23T00:00:00Z',can:[]});
+const work={piles:[{key:'working',name:'Going on',count:9}],items:[item('a'),item('b')]};
+const html=c.crewWorkHtml(work,{undo:null,busy:{},said:{},open:{}},Date.parse('2026-12-24T00:00:00Z'));
+return {more:/more are|under Needs you/.test(html),rows:(html.match(/<li/g)||[]).length,head:/Going on <span class="talk-when">(\\d+)</.exec(html)};""".replace("CREW", json.dumps(str(_STATIC / "crew.js"))))
+    assert got["more"] is False and got["rows"] == 2 and got["head"][1] == "2", got
+
+
+@needs_node
+def test_coming_back_to_a_place_shows_at_once_what_was_read_there() -> None:
+    got = _run("""
+globalThis.document={querySelector:()=>null,getElementById:()=>null};
+Object.assign(D,{scope:{kind:'project',id:'osiris'},data:{work:{items:[{id:'w1'}]},counted:true},whole:true});
+d.detReset({kind:'global'});const away={work:D.data.work||null,loaded:D.loaded,whole:D.whole};
+d.detReset({kind:'project',id:'osiris'});const back={work:D.data.work,loaded:D.loaded,whole:D.whole,counted:D.data.counted};
+return {away,back};""")
+    assert got["away"] == {"work": None, "loaded": False, "whole": False}                  # a place not seen before has nothing to show
+    assert got["back"]["work"]["items"][0]["id"] == "w1" and got["back"]["loaded"] is True   # a place seen a moment ago shows what was read, and is read again
+    assert got["back"]["whole"] is False and got["back"]["counted"] is False
+
+
+@needs_node
+def test_a_place_shown_at_once_never_shows_what_waits_for_the_person_as_still_open() -> None:
+    got = _run("""
+globalThis.document={querySelector:()=>null,getElementById:()=>null};
+const item=(id,pile,can)=>({id,pile,can:can||[]});
+Object.assign(D,{scope:{kind:'project',id:'osiris'},whole:true,data:{needs:[{id:'q1'}],putOff:[{id:'p1'}],mail:{waiting:2,items:[{id:1}]},letters:{agents:{items:[]}},
+  work:{items:[item('a','working'),item('b','yours'),item('c','waiting',['answer'])]}}});
+d.detReset({kind:'global'});d.detReset({kind:'project',id:'osiris'});
+return {keys:Object.keys(D.data).sort(),work:D.data.work.items.map(i=>i.id)};""")
+    assert got["work"] == ["a"] and "needs" not in got["keys"] and "mail" not in got["keys"] and "putOff" not in got["keys"] and "letters" not in got["keys"], got

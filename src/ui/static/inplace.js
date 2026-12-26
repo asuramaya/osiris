@@ -13,7 +13,7 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homePost } = require('./home.js');
 }
-const INPLACE = { open: {}, out: {}, said: {}, busy: {}, timer: 0 };
+const INPLACE = { open: {}, out: {}, said: {}, busy: {}, task: {}, timer: 0 };
 const INPLACE_POLL_MS = 3000, INPLACE_KEEP_S = 3600;
 
 function inplaceKids(job) { return (typeof CREW !== 'undefined' && CREW.live && CREW.live.sessions && CREW.live.sessions[job] && CREW.live.sessions[job].children) || []; }
@@ -25,6 +25,13 @@ function inplaceShells(job) {
     if (c.kind !== 'shell') return false;
     return c.running || ((!c.ended || now - c.ended < INPLACE_KEEP_S) && !(typeof sideClearedHas === 'function' && sideClearedHas(job, c.id)));
   });
+}
+// A command that runs in the foreground is already a running step of the chat, once: the strip above the box shows only what has no
+// running step in sight (a command sent to the background).
+function inplaceStepInSight(job, kid) {
+  if (typeof TALK === 'undefined' || TALK.job !== job || !Array.isArray(TALK.items) || !kid.running) return false;
+  var line = function(t) { return String(t || '').trim().split('\n')[0].slice(0, 200); }, mine = line(kid.command);
+  return !!mine && TALK.items.some(function(i) { var t = i.tool; return t && t.raw === 'Bash' && t.ok == null && line(t.command) === mine; });
 }
 function inplaceLong(kid) {
   var now = inplaceNow(), from = kid.started, to = kid.running ? now / 1000 : kid.ended;
@@ -53,7 +60,7 @@ function inplaceCmdHtml(kid, job, o) {
 // brings more text moves nothing else and the reader's place in the output stays.
 function inplaceFill(root) {
   (root || document).querySelectorAll('[data-cmd-out]').forEach(function(pre) {
-    var o = INPLACE.out[pre.dataset.cmdOut] || {}, text = o.error ? o.error : o.text == null ? 'Loading\u2026' : o.text.trim() ? o.text : (o.running ? 'It has not printed anything yet.' : 'It printed nothing.');
+    var o = INPLACE.out[pre.dataset.cmdOut] || {}, text = o.error ? o.error : o.text == null ? 'No output yet.' : o.text.trim() ? o.text : o.readable === false ? 'It runs in the foreground: what it prints can be read when it ends.' : (o.running ? 'No output yet.' : 'It printed nothing.');
     if (pre.textContent === text) return;
     var stuck = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
     pre.textContent = text; if (stuck) pre.scrollTop = pre.scrollHeight;
@@ -61,7 +68,7 @@ function inplaceFill(root) {
 }
 // The line of commands above the message box of an agent's chat
 function inplaceStripHtml(job) {
-  var list = job ? inplaceShells(job) : []; if (!list.length) return '';
+  var list = job ? inplaceShells(job).filter(function(k) { return !inplaceStepInSight(job, k); }) : []; if (!list.length) return '';
   return '<section class="rm-strip" aria-label="Commands">' + list.map(function(k) { return inplaceCmdHtml(k, job); }).join('') + '</section>';
 }
 function inplaceStripPaint() {
@@ -73,7 +80,7 @@ function inplaceStripPaint() {
 async function inplaceFetch(job, id) {
   try {
     var got = await netJson('/sessions/' + encodeURIComponent(job) + '/shells/' + encodeURIComponent(id));
-    INPLACE.out[id] = { text: String(got.text || ''), running: !!got.running, command: got.command || '', cut: !!got.cut };
+    INPLACE.out[id] = { text: String(got.text || ''), running: !!got.running, command: got.command || '', cut: !!got.cut, readable: got.readable !== false };
   } catch (e) { INPLACE.out[id] = { error: 'That output is no longer there.', running: false }; }
   inplaceFill(document);
 }
@@ -150,6 +157,20 @@ function inplaceAboutSync() {
   if (kid && kid.name && a.name !== kid.name) next.name = kid.name;
   if (Object.keys(next).length) TALK.about = Object.assign({}, a, next);
 }
+// What a helper was asked is its first message and can be long: it stands as a few lines with a button that opens the whole of it
+// (nothing is folded away without its button in sight). The report at the foot stands whole.
+function inplaceFold() {
+  var box = document.getElementById('talk-body');
+  if (!box || typeof TALK === 'undefined' || !TALK.sub || TALK.sub.kind !== 'helper') return;
+  var first = box.querySelector('.talk-turn, .said-line'); if (!first) return;
+  // only the first message is ever folded: a repaint may hand its marks to another
+  box.querySelectorAll('.ip-task').forEach(function(e) { if (e !== first) { e.classList.remove('ip-task', 'ip-open'); var m = e.nextElementSibling; if (m && m.classList.contains('ip-more')) m.remove(); } });
+  var key = TALK.sub.id, open = !!INPLACE.task[key], next = first.nextElementSibling, has = next && next.classList.contains('ip-more');
+  first.classList.add('ip-task'); first.classList.toggle('ip-open', open);
+  if (!open && first.scrollHeight <= first.clientHeight + 4) { first.classList.remove('ip-task'); if (has) next.remove(); return; }
+  if (!has) { var b = document.createElement('button'); b.type = 'button'; b.className = 'ip-more crew-link'; b.dataset.inplaceTask = key; first.after(b); next = b; }
+  next.textContent = open ? 'Show less of what it was asked' : 'Show all of what it was asked';
+}
 // A helper's box is repainted when it ends or starts again while it is open
 function inplaceBoxWatch() {
   if (typeof TALK === 'undefined' || !TALK.sub || TALK.sub.kind !== 'helper') { INPLACE.boxKey = ''; return; }
@@ -160,6 +181,8 @@ function inplaceBoxWatch() {
 
 if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('click', function(e) {
+    var more = e.target && e.target.closest ? e.target.closest('[data-inplace-task]') : null;
+    if (more) { e.preventDefault(); INPLACE.task[more.dataset.inplaceTask] = !INPLACE.task[more.dataset.inplaceTask]; inplaceFold(); return; }
     var t = e.target && e.target.closest ? e.target.closest('[data-inplace-cmd], [data-inplace-stop], [data-inplace-go]') : null; if (!t) return;
     e.preventDefault();
     if (t.dataset.inplaceCmd) inplaceCmdToggle(t.dataset.of, t.dataset.inplaceCmd);
@@ -167,4 +190,4 @@ if (typeof document !== 'undefined' && document.addEventListener) {
     else if (t.dataset.inplaceGo && typeof talkOpen === 'function') { if (typeof switchSurface === 'function' && typeof talkOpenNow === 'function' && !talkOpenNow()) switchSurface('conversations').then(function() { talkOpen(t.dataset.inplaceGo, true); }); else talkOpen(t.dataset.inplaceGo, true); }
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { INPLACE, inplaceStripPaint, inplaceShells, inplaceCmdHtml, inplaceFill, inplaceStripHtml, inplaceCmdToggle, inplaceCmdShow, inplaceCmdStop, inplaceFetch, inplaceHelperEnded, inplaceHelperLine, inplaceEndedHtml, inplacePathSteps, inplaceBoxWatch, inplaceAboutSync, inplaceLong };
+if (typeof module !== 'undefined' && module.exports) module.exports = { INPLACE, inplaceFold, inplaceStripPaint, inplaceShells, inplaceCmdHtml, inplaceFill, inplaceStripHtml, inplaceCmdToggle, inplaceCmdShow, inplaceCmdStop, inplaceFetch, inplaceHelperEnded, inplaceHelperLine, inplaceEndedHtml, inplacePathSteps, inplaceBoxWatch, inplaceAboutSync, inplaceLong };

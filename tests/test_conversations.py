@@ -2,6 +2,8 @@
 # ruff: noqa: E501
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from src.actions.core import Actions
 from src.orchestrator import conversations as conv
@@ -904,6 +906,9 @@ async def test_old_pair_conversations_are_regrouped_into_rooms_and_it_can_be_run
             "conversation_id, reply_to, thread_id, grade) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'fyi') "
             "RETURNING id", frm, to, to_project, None, body, cid, reply_to, thread))
 
+    earlier = old["agent:aaa|operator"]
+    await p.execute("UPDATE conversations SET merged_into=$2 WHERE id=$1",
+                    old["agent:aaa|agent:bbb"], earlier)      # joined by an earlier merge
     inside = await say("agent:aaa", "agent:bbb", None, old["agent:aaa|agent:bbb"], "inside")
     across = await say("agent:aaa", "agent:ccc", None, old["agent:aaa|agent:ccc"], "across")
     ask = await say("agent:aaa", None, "operator", old["agent:aaa|operator"], "may I?")
@@ -929,6 +934,11 @@ async def test_old_pair_conversations_are_regrouped_into_rooms_and_it_can_be_run
                                old["agent:aaa|agent:bbb"])
     assert old_row["merged_into"] == where[inside]
     assert await rr.undo(p) == 4
+    # every old conversation points where it did before: here the one that already pointed somewhere
+    assert await p.fetchval("SELECT merged_into FROM conversations WHERE id=$1",
+                            old["agent:aaa|agent:bbb"]) == earlier
+    assert await p.fetchval("SELECT merged_into FROM conversations WHERE id=$1",
+                            old["agent:aaa|agent:ccc"]) is None
     assert await p.fetchval("SELECT conversation_id FROM fleet_messages WHERE id=$1", across) == \
         old["agent:aaa|agent:ccc"]
 
@@ -949,3 +959,31 @@ async def test_a_read_says_how_many_messages_there_are_in_all_and_older_ones_loa
     assert first["total"] == 5 and [i["text"] for i in first["items"]] == ["word 3", "word 4"]
     older = await cr.read_conversation(p, Names(), cid, limit=2, before=first["older"])
     assert [i["text"] for i in older["items"]] == ["word 1", "word 2"] and older["total"] == 5
+
+
+async def test_former_pointers_are_not_taken_after_the_first_run_and_can_be_filled_from_a_copy(
+    actions: Actions, tmp_path: Any,
+) -> None:
+    from src.orchestrator import project_regroup as rr
+    p = actions.pool
+    old = int(await p.fetchval("INSERT INTO conversations (pair, kind) VALUES "
+                               "('agent:aaa|agent:bbb','private') RETURNING id"))
+    gone = int(await p.fetchval("INSERT INTO conversations (pair, kind) VALUES "
+                                "('agent:aaa|agent:ccc','private') RETURNING id"))
+    await p.execute("INSERT INTO message_moves (message_id, from_conversation, to_conversation) "
+                    "VALUES (1, $1, $1)", old)             # a first run happened before the pointers were kept
+    await p.execute("INSERT INTO fleet_messages (from_agent, to_agent, body, conversation_id) "
+                    "VALUES ('agent:aaa','agent:bbb','late',$1)", old)
+    await rr.regroup(p, dry_run=False)
+    assert await p.fetchval("SELECT count(*) FROM conversation_pointers") == 0   # nothing taken late
+    # an undo then leaves the pointers as they are
+    await p.execute("UPDATE conversations SET merged_into=$2 WHERE id=$1", gone, old)
+    await rr.undo(p)
+    assert await p.fetchval("SELECT merged_into FROM conversations WHERE id=$1", gone) == old
+    # the true ones, filled from a copy of before the first run (id, merged_into)
+    csv = tmp_path / "before.csv"
+    csv.write_text(f"id,merged_into\n{gone},\n{old},{gone}\n")
+    assert await rr.pointers_from(p, str(csv)) == 2
+    await rr.undo(p)
+    assert await p.fetchval("SELECT merged_into FROM conversations WHERE id=$1", gone) is None
+    assert await p.fetchval("SELECT merged_into FROM conversations WHERE id=$1", old) == gone

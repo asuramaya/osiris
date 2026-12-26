@@ -25,3 +25,6 @@
 .rm-end .crew-link { min-height: 32px; font-size: 13px; }
 /* the Running tab holds its lines as they come: no pages */
 .sd-body.sd-scroll { overflow-y: auto; }
+/* what a helper was asked: a few lines, and a button for the rest */
+.ip-task:not(.ip-open) { max-height: 8.5em; overflow: hidden; }
+.ip-more { display: block; min-height: 32px; margin: 0 0 10px; font-size: 13px; }

@@ -268,10 +268,10 @@ function crewWorkHtml(work, ui, now) {
   var undo = ui.undo ? '<div class="home-result ok" role="status">' + homeText(ui.undo.text) + (ui.undo.id ? ' <button type="button" class="home-act" data-crew="undo">Undo</button>' : '') + '</div>' : '';
   var piles = CREW_PILES.map(function(k) {
     var p = work.piles.find(function(x) { return x.key === k; }), rows = work.items.filter(function(i) { var w = detWorkState(i); return !w.hidden && w.state === k; }), n = crewPileCount(work, k);
-    if (!p || !n) return '';
-    p = Object.assign({}, p, { count: n });
+    if (!p || !n || !rows.length) return '';   // the pile says how many stand in it; what waits for you is asked and answered where it stands, not pointed at
+    p = Object.assign({}, p, { count: rows.length });
     return '<details class="crew-pile" data-key="pile:' + k + '"' + (k === 'yours' ? ' data-open' : '') + '><summary>' + homeText(p.name) + ' <span class="talk-when">' + p.count + '</span></summary><ul class="crew-items">' +
-      rows.map(function(i) { return crewItemHtml(i, ui, now, work.items); }).join('') + '</ul>' + (rows.length < p.count ? '<p class="home-quiet">' + (p.count - rows.length) + ' more are <button type="button" class="crew-link" data-crew="needs">under Needs you in Details</button>.</p>' : '') + '</details>';
+      rows.map(function(i) { return crewItemHtml(i, ui, now, work.items); }).join('') + '</ul>' + '</details>';
   }).join('');
   return '<div id="crew-merge">' + (typeof mergeHtmlFor === 'function' ? mergeHtmlFor('crew-merge') : '') + '</div>' + undo + (piles || '<p class="home-quiet">Nothing is open here.</p>');
 }

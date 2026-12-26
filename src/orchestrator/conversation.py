@@ -520,6 +520,12 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
                 items.append({"id": f"{offset}.{i}", "at": at, "who": "agent",
                               "text": str(block["text"]), "tool": None,
                               **({"failure": True} if synthetic else {})})
+            elif btype == "tool_use" and helper and block.get("name") == "SubagentHandback" and \
+                    str((block.get("input") or {}).get("message") or "").strip():
+                # a helper hands its answer in by this call, not in plain text: the report is
+                # what one opens a helper for, so it stands as the helper's own last words
+                items.append({"id": f"{offset}.{i}", "at": at, "who": "agent", "tool": None,
+                              "text": str(block["input"]["message"]), "report": True})
             elif btype == "tool_use":
                 name, summary = tool_summary(str(block.get("name") or ""), block.get("input"))
                 detail = _cut(_call_detail(str(block.get("name") or ""), block.get("input")))

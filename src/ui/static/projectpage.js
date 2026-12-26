@@ -14,9 +14,7 @@ const PP_SHORT = 600;   // a message of the operator's is shown whole up to here
 
 function ppEsc(s) { return typeof homeText === 'function' ? homeText(s) : String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
 function ppMd(t) { return typeof talkMarkdown === 'function' ? talkMarkdown(t) : '<p>' + ppEsc(t) + '</p>'; }
-function ppFirst(m) {
-  var t = String(m.headline || m.text || '').replace(/^[-*#>\s]+/, '').replace(/\s+/g, ' ').replace(/^(?:From \w+[.,:]?\s+|The operator asks:\s*)/i, '');   // a greeting is no title
-  var cut = /^(.{12,140}?[.?!])(\s|$)/.exec(t); return cut ? cut[1] : t.length > 140 ? t.slice(0, 137).replace(/\s+\S*$/, '') + '…' : t; }
+function ppFirst(m, names) { return typeof lineTitle === 'function' ? lineTitle(m.headline || m.text, names || PP.names) : String(m.headline || m.text || '').split('\n')[0].slice(0, 140); }
 function ppToWords(m) { var to = (m.to || []).filter(function(n) { return !/^Everyone/.test(n); }); return to.length ? 'to ' + to.map(function(n) { return n === 'You' ? 'you' : n; }).join(', ') : ''; }
 function ppAbout(m) { return m.from === 'You' || (m.to || []).indexOf('You') >= 0; }   // said to or by the operator
 function ppWhen(at, now) { return typeof homeAgo === 'function' ? homeAgo(at, now) : String(at || ''); }
@@ -25,8 +23,10 @@ function ppWhen(at, now) { return typeof homeAgo === 'function' ? homeAgo(at, no
 function ppThreads(items) {
   var roots = [], by = {};
   (items || []).forEach(function(m) { if (m.event) return; var root = m.thread != null && m.thread !== m.id ? by[m.thread] : null; if (root) root.replies.push(m); else { var r = { m: m, replies: [] }; by[m.id] = r; roots.push(r); } });
-  return ppJoined(roots);
+  // a thread stands where its last word was said, so an answer to an old message is at the foot
+  return ppJoined(roots).sort(function(a, b) { return ppLast(a).id - ppLast(b).id; });
 }
+function ppLast(t) { return t.replies.length ? t.replies.reduce(function(m, r) { return r.id > m.id ? r : m; }, t.m) : t.m; }
 // The same words sent one by one to several agents stand once, "to A, B, C", with every reply beneath. The data is left alone.
 function ppJoined(roots) {
   var out = [];
@@ -53,12 +53,13 @@ function ppFullHtml(t, now) {
 }
 function ppLineHtml(t, now) {
   var m = t.m, n = t.replies.length, open = PP.open[m.id] ? ' open' : '';
-  return '<details class="rm-line pp-line" data-pp-id="' + ppEsc(String(m.id)) + '"' + open + '><summary><b class="pp-who">' + ppEsc(m.from) + '</b><span class="pp-to">' + ppEsc(ppToWords(m)) + '</span><span class="rm-t">' + ppEsc(ppFirst(m)) + '</span><span class="rm-m">' + ppEsc((n ? n + (n === 1 ? ' reply · ' : ' replies · ') : '') + ppWhen(m.at, now)) + '</span></summary><div class="rm-body">' +
+  return '<details class="rm-line pp-line" data-pp-id="' + ppEsc(String(m.id)) + '"' + open + '><summary><b class="pp-who">' + ppEsc(m.from) + '</b><span class="pp-to">' + ppEsc(ppToWords(m)) + '</span><span class="rm-t">' + ppEsc(ppFirst(m)) + '</span><span class="rm-m">' + ppEsc((n ? n + (n === 1 ? ' reply' : ' replies') + ', newest from ' + ppLast(t).from + ' · ' : '') + ppWhen(ppLast(t).at, now)) + '</span></summary><div class="rm-body">' +
     ppMd(m.text) + t.replies.map(function(r) { return '<div class="pp-re"><b>' + ppEsc(r.from) + '</b> <span class="talk-when">' + ppEsc(ppWhen(r.at, now)) + '</span>' + ppMd(r.text) + '</div>'; }).join('') + '</div></details>';
 }
 function ppFlowHtml(items, now) {
+  PP.names = ppNames(items);
   var day = '', out = ppThreads(items).map(function(t) {
-    var d = ppDay(t.m.at, now), line = d !== day ? '<p class="pp-day"><span>' + ppEsc(d) + '</span></p>' : ''; day = d;   // a thin line with the date between days
+    var d = ppDay(ppLast(t).at, now), line = d !== day ? '<p class="pp-day"><span>' + ppEsc(d) + '</span></p>' : ''; day = d;   // a thin line with the date between days
     return line + (ppAbout(t.m) || t.replies.some(ppAbout) ? ppFullHtml(t, now) : ppLineHtml(t, now));
   }).join('');
   return out || '<p class="home-quiet">Nothing has been said in this project yet.</p>';
@@ -158,4 +159,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('scroll', function(e) { if (e.target && e.target.id === 'talk-body' && ppStands() && PP.user && !PP.follow && e.target.scrollTop < 120) ppOlder(); }, true);
 }
 PP.open = {};
-if (typeof module !== 'undefined' && module.exports) module.exports = { PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout };
+if (typeof module !== 'undefined' && module.exports) module.exports = { PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppLast, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout };

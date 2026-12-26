@@ -153,3 +153,44 @@ def test_the_running_tab_opens_a_command_in_its_line_goes_without_pages_and_drop
     assert 'data-inplace-stop="a"' in got["open"] and 'data-cmd-out="a"' in got["open"]
     assert got["cur"] is None and got["sel"] is None and got["opened"] is True    # an old address of a command opens it in its line, never a page
     assert got["held"] == 3 and "Back to the list" not in got["foot"]             # three lines (a, heading, b), no pager
+
+
+def test_a_helpers_answer_by_the_handback_call_stands_as_its_own_last_words() -> None:
+    line = json.dumps({"type": "assistant", "timestamp": "2026-12-26T10:00:00Z", "isSidechain": True, "message": {"content": [
+        {"type": "tool_use", "id": "t1", "name": "SubagentHandback", "input": {"message": "## Answer\n\n1. It is safe."}}]}}).encode()
+    items, _ = conversation.parse_line(5, line, helper=True)
+    assert len(items) == 1 and items[0]["who"] == "agent" and items[0]["text"].startswith("## Answer") and items[0]["report"] is True and items[0]["tool"] is None
+    mine, _ = conversation.parse_line(5, line, helper=False)                      # in an agent's own record the call is not a report
+    assert mine == []
+    empty = json.dumps({"type": "assistant", "isSidechain": True, "message": {"content": [
+        {"type": "tool_use", "id": "t2", "name": "SubagentHandback", "input": {"message": "  "}}]}}).encode()
+    again, _ = conversation.parse_line(6, empty, helper=True)
+    assert again and again[0]["who"] == "tool"                                      # an empty hand-back stays an ordinary step
+
+
+def test_a_running_command_with_no_output_file_says_it_cannot_be_read_yet_and_a_finished_one_without_is_gone(tmp_path: Path) -> None:
+    sid = "0a1b2c3d-0000-4000-8000-00000000abcd"
+    state = {"sessionId": sid, "fan": [{"id": "fg1", "kind": "shell", "label": "pytest -q tests"},
+                                       {"id": "done1", "kind": "shell", "label": "ls", "doneAt": 5}]}
+    run = agent_status.shell_output(state, "fg1", tmp_path)
+    assert run is not None and run["running"] is True and run["readable"] is False and run["text"] == "" and run["command"] == "pytest -q tests"
+    assert agent_status.shell_output(state, "done1", tmp_path) is None                  # finished and gone: no such output
+    out = tmp_path / "x" / sid / "tasks"
+    out.mkdir(parents=True)
+    (out / "fg1.output").write_text("tick 1\n")
+    seen = agent_status.shell_output(state, "fg1", tmp_path)
+    assert seen is not None and seen["readable"] is True and seen["text"] == "tick 1\n"
+
+
+@needs_node
+def test_the_strip_leaves_out_a_command_that_is_a_running_step_of_the_chat_and_the_words_of_an_empty_output() -> None:
+    got = _node(
+        "global.CREW={live:{sessions:{j1:{children:[{id:'fg',kind:'shell',name:'Tests',running:true,started:t0,command:'pytest -q\\nmore'},{id:'bg',kind:'shell',name:'Watch',running:true,started:t0,command:'tail -f log'}]}}}};"
+        "global.TALK=c.TALK;Object.assign(c.TALK,{job:'j1',items:[{id:'a',tool:{raw:'Bash',ok:null,command:'pytest -q\\nmore'}},{id:'b',tool:{raw:'Bash',ok:true,command:'tail -f log'}}]});"
+        "const strip=r.inplaceStripHtml('j1');c.TALK.items=[];const both=r.inplaceStripHtml('j1');"
+        "const pre=(id,o)=>{r.INPLACE.out[id]=o;const el={dataset:{cmdOut:id},textContent:'',scrollTop:0,clientHeight:1,scrollHeight:1};global.document.querySelectorAll=()=>[el];r.inplaceFill(document);return el.textContent};"
+        "process.stdout.write(JSON.stringify({strip,both,none:pre('x',{}),empty:pre('y',{text:'',running:true,readable:true}),fg:pre('z',{text:'',running:true,readable:false}),fin:pre('w',{text:'',running:false,readable:true})}))")
+    assert 'data-cmd="bg"' in got["strip"] and 'data-cmd="fg"' not in got["strip"]    # the one with a running step in the chat stands there once
+    assert 'data-cmd="fg"' in got["both"] and 'data-cmd="bg"' in got["both"]          # with no step in sight both are listed
+    assert got["none"] == "No output yet." and got["empty"] == "No output yet."
+    assert "runs in the foreground" in got["fg"] and "when it ends" in got["fg"] and got["fin"] == "It printed nothing."
