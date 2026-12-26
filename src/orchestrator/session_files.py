@@ -531,14 +531,16 @@ def _shown(place: Place, rows: list[dict[str, Any]], own: dict[str, dict[str, An
 def commits(state: dict[str, Any], transcript: Path | None, skip: int = 0, *,
             home: Path | None = None) -> dict[str, Any]:
     """The answer of GET /sessions/{job}/files/commits: {commits: [{id, title, who, when}], more},
-    newest first, of the branch it works on. A name, never an address."""
+    newest first, of the branch it works on. A name, never an address; one too long to show whole
+    is empty."""
     place = place_of(state, transcript, home)
     if isinstance(place, str) or place.git is None:
         return {"commits": [], "more": False}
     said = place.git.output("log", "-z", f"-n{COMMITS + 1}", f"--skip={max(0, skip)}",
                             "--no-show-signature", "--format=%H%n%an%n%cI%n%s", "HEAD", "--")
     rows = [c.split("\n", 3) for c in _said(_text(said or b"")).split("\0") if c]
-    return {"commits": [{"id": r[0], "who": r[1][:80], "when": r[2], "title": r[3][:TITLE_LONG]}
+    return {"commits": [{"id": r[0], "who": r[1] if len(r[1]) <= TITLE_LONG else "",
+                         "when": r[2], "title": r[3][:TITLE_LONG]}
                         for r in rows[:COMMITS] if len(r) == 4], "more": len(rows) > COMMITS}
 
 

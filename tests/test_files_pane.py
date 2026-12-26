@@ -335,6 +335,10 @@ async def _commits(page: Any) -> dict[str, Any]:
     await page.focus("#fx-changes"); await q("filesState('job1').at.changes = 'old/gone.txt'")
     await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowRight"); await page.wait_for_selector("[data-fx-of]")
     out["files"] = await q("[...document.querySelectorAll('[data-fx-of]')].map(r => r.textContent)")
+    seen = "(() => { const b = document.querySelector('.fx-by').getBoundingClientRect(), w = document.querySelector('.fx-who').getBoundingClientRect(); return w.top < b.bottom - 1 && w.right <= b.right + 1; })()"
+    out["told"] = await q("document.querySelector('[data-fx-commit]').title")
+    out["by"] = [await q("document.querySelector('.fx-by').textContent"), await q(seen)]
+    await q("() => { filesState('job1').commits.list[0].who = 'architect of infinity '.repeat(6); window.__files.paint(); }"); out["by"].append(await q(seen))
     await page.keyboard.press("ArrowRight"); SAID.clear(); await page.keyboard.press("Enter"); await page.wait_for_selector("#fileview .df-line.add")
     out["asked"] = [s for s in SAID if s.startswith("diff")]
     out["head"] = await q("[document.querySelector('.fv-path').title, document.querySelector('.fv-size').textContent]")
@@ -351,7 +355,9 @@ async def _commits(page: Any) -> dict[str, Any]:
 
 def test_under_the_changes_stand_the_last_commits_each_opening_to_its_files(chromium_available: bool) -> None:  # noqa: F811
     got = _go(1280, _commits)
-    assert got["rows"][3] == "Commits" and got["rows"][4].startswith("Work number 1Ada")
+    assert got["rows"][3] == "Commits" and got["rows"][4].startswith("Work number 1") and "Ada" not in got["rows"][4]   # the row has the time, the title who
+    assert got["told"].startswith("Work number 1, Ada, ") and "2026" in got["told"]
+    assert got["by"][0].endswith("Ada") and "2026" in got["by"][0] and got["by"][1:] == [True, False]   # whole, or not at all
     assert got["files"] == ["cli.pysrc+4\u22121M", "page7.mddocs+9A"]
     assert got["asked"] == ["diff " + COMMITS[0]["id"]] and got["head"] == ["src/cli.py", "Work number 1"] and got["on"] == [True]
     assert got["tabs"] == [["cli.py", False], ["cli.py", True]] and got["folded"] == 0
@@ -371,3 +377,45 @@ def test_what_the_server_says_about_a_finished_folder_a_gone_one_and_no_git_is_s
     assert "Everything is committed." in got["joined"] and "2 not named" in got["joined"]
     assert got["gone"] == "The folder it worked in is gone."
     assert "Not under git" in got["nogit"]
+
+
+async def _quiet(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    names = [".pytest_cache", "__pycache__", "node_modules", ".venv", ".github", ".claude", "admin", "core", "fleet"]
+    await page.evaluate("""n => { const S = filesState('job1'); S.dirs['.'] = {entries: n.map(name => ({name, kind: 'folder'})).concat([{name: '.gitignore', kind: 'file'}, {name: 'cache', kind: 'file'}])};
+      S.dirs.core = {entries: [{name: '__pycache__', kind: 'folder'}, {name: 'a.py', kind: 'file'}]}; window.__files.paint(); }""", names)
+    out: dict[str, Any] = {"first": await q(NAMES)}
+    await q("() => { filesState('job1').open.core = true; window.__files.paint(); }"); out["inside"] = await q(NAMES)
+    await page.focus("#fx-tree"); await page.keyboard.press("End"); await page.keyboard.press("Enter"); out["all"] = await q(NAMES)
+    await page.click("[data-fx-quiet]"); out["again"] = await q(NAMES)
+    out["high"] = await q("document.querySelector('[data-fx-quiet]').offsetHeight")
+    await page.fill("#fp-q", "app"); await page.wait_for_function("filesState('job1').found"); out["finding"] = await q("!!document.querySelector('[data-fx-quiet]')")
+    return out
+
+
+def test_caches_and_packages_are_left_out_of_the_tree_until_asked_for(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1280, _quiet)
+    files = [".gitignore", "cache"]
+    assert got["first"] == ["admin", ".claude", "core", "fleet", ".github", *files, "Show 4 hidden"]   # a dot does not count
+    assert got["inside"] == ["admin", ".claude", "core", "a.py", "fleet", ".github", *files, "Show 5 hidden"] == got["again"]
+    assert got["all"] == ["__pycache__", "admin", ".claude", "core", "__pycache__", "a.py", "fleet", ".github", "node_modules", ".pytest_cache", ".venv", *files, "Hide 5 hidden"]
+    assert got["high"] == 26 and got["finding"] is False
+
+
+async def _called(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    stored, long = "/w/gate/.osiris-pasted/d-" + "a" * 24 + ".csv", "Minutes of the <b>long</b> meeting about the bridge and the river, last version.csv"
+    async def sent(r: Any) -> None:
+        await r.fulfill(status=200, content_type="application/json", body=json.dumps(_file(stored) | {"path": stored, "given_name": long}))
+    await page.route("**/sessions/job1/file?*osiris-pasted*", sent)
+    await page.evaluate("p => fileOpen('job1', p, {})", stored); await page.wait_for_function("filesState('job1').view.called")
+    await page.wait_for_selector("#fileview .df-line")
+    return {"tab": await q("filesTabs('job1').map(t => [t.name, t.path])[0]"), "head": await q("[document.querySelector('.fv-path').title, document.querySelector('.fv-path').textContent]"),
+            "read": await q("filesTabsHtml('job1').replace(/data-fv-[a-z]+=\"[^\"]*\"/g, '') + document.querySelector('.fv-head').outerHTML"), "long": long}
+
+
+def test_a_sent_document_is_called_by_its_own_name_in_its_tab_and_above_it(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1280, _called)
+    assert got["tab"][1] == got["long"] and got["tab"][0].startswith("Minutes of") and got["tab"][0].endswith("sion.csv") and len(got["tab"][0]) == 28
+    assert got["head"][0] == got["long"] and got["head"][1].endswith("sion.csv")
+    assert "aaaa" not in got["read"] and "osiris-pasted" not in got["read"] and "<b>" not in got["read"]   # the stored name is read nowhere

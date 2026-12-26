@@ -446,6 +446,12 @@ def test_the_part_not_committed_the_commits_and_what_each_did(w: World) -> None:
                                                               ("start", "Ada")]
     assert log["more"] is False and "example.com" not in json.dumps(log)
     second, first = (c["id"] for c in log["commits"])
+    # a name is whole or not there
+    for name in ("architect of " + "infinity " * 12 + "x", "n" * 300):
+        w.git("-c", f"user.name={name}", "commit", "-q", "--allow-empty", "-m", "named")
+        who = sf.commits(w.state, w.log, home=w.home)["commits"][0]["who"]
+        assert who == (name if len(name) < 200 else "")
+        w.git("reset", "-q", "--soft", "HEAD~1")
     files = sf.commit_files(w.state, w.log, second, home=w.home)
     assert files is not None and [r["path"] for r in files["changed"]] == ["a.txt"]
     assert files["hidden"] == 1 and ".env" not in json.dumps(files)

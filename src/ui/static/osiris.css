@@ -3341,8 +3341,11 @@ button.sd-open { cursor: pointer; }
 #fx-changes .fx-row[data-fp-open] .fx-name { flex-shrink: 0; max-width: 70%; }
 .fx-part { cursor: default; padding-left: 28px; color: var(--muted); border-top: 1px solid var(--border); }
 .fx-part:hover { background: none; }
-.fx-who { flex: none; max-width: 90px; overflow: hidden; text-overflow: ellipsis; margin-left: auto; padding-left: 8px; color: var(--muted); }
-.fx-when { flex: none; min-width: 28px; padding-left: 8px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fx-by { flex: 1; min-width: 0; height: 100%; overflow: hidden; display: flex; flex-flow: row-reverse wrap; justify-content: flex-end; align-content: flex-start; }
+.fx-by > span { flex: none; height: 100%; display: flex; align-items: center; }
+.fx-who:not(:empty) { padding-right: 12px; }
+.fx-quiet { color: var(--muted); }
+.fx-when { flex: none; margin-left: auto; min-width: 28px; padding-left: 8px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 .fx-row.other .fx-name { opacity: .75; }
 .mM { color: var(--amber); } .mA { color: var(--green); } .mD { color: var(--danger-text); } .mR { color: var(--blue); }
 .fx-name.mD { text-decoration: line-through; }
