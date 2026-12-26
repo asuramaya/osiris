@@ -239,3 +239,9 @@ def test_the_right_side_drops_a_list_mark_before_a_question_and_keeps_its_parts_
     css = (_STATIC / "osiris.css").read_text()
     assert "replace(/^\\s*(?:[-*\\u2022\\u2013\\u2014]\\s+)+/, '')" in side
     assert ".sd-part { padding: 2px 0; border: 0; background: none; color: var(--muted); cursor: pointer; white-space: nowrap; }" in css
+
+
+@needs_node
+def test_the_count_of_open_work_leaves_out_what_programs_wrote_as_the_side_does() -> None:
+    got = _run("""return {n:o.ovWorkCount({piles:[{key:'yours',count:5,automatic:2},{key:'working',count:3,automatic:0},{key:'old',count:4,automatic:4}]}), none:o.ovWorkCount(null)};""")
+    assert got["n"] == 6 and got["none"] is None

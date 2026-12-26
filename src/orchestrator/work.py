@@ -39,11 +39,11 @@ OPERATOR = "analyst:operator"
 NOBODY_TOLD = "Noted, but nobody could be told."
 
 PILES = (
-    ("yours", "Left for you"),
-    ("working", "Being worked on"),
-    ("waiting", "Waiting for someone"),
-    ("finished", "Check if done"),
-    ("old", "Old, nobody owns it"),
+    ("yours", "For you"),
+    ("working", "Going on"),
+    ("waiting", "Waiting"),
+    ("finished", "Maybe done"),
+    ("old", "Unassigned"),
 )
 _PILE_KEYS = {k for k, _ in PILES}
 NO_PROJECT = "No project"

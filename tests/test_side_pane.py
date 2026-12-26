@@ -54,7 +54,7 @@ def test_work_starts_with_what_someone_asked_and_keeps_apart_what_nobody_asked()
     assert "May I restart the box?" in got["first"] and "needs your input" not in got["first"]   # its own words, not the state
     assert "Nobody was asked this" not in got["first"] and "Nobody was asked this" in got["old"]
     assert 'aria-label="2 for you">2<' in got["tabs"] and 'aria-label="9 new">9<' in got["tabs"]
-    assert "finished" not in got["first"] and "to check" not in got["first"]                       # an empty part is not drawn
+    assert "finished" not in got["first"] and "maybe done" not in got["first"]                       # an empty part is not drawn
 
 
 @needs_node
@@ -90,6 +90,7 @@ def test_mail_is_by_person_running_has_three_parts_and_history_reads_as_sentence
     assert ">Bo<" in got["off"] and "has not worked yet" in got["off"]
     assert "3 changes saved, 1 decision" in got["all"] and "yard" not in got["all"]
     assert "The gate is painted and dry" in got["mine"] and "a4c8d9db" not in got["mine"] and "1 h 42" in got["mine"] and "1 to 2 of 30 generations" in got["foot"]
+    assert "<i>Generation 29</i>" in got["mine"] and "<b>29</b>" not in got["mine"] and "<b>Now</b>" in got["mine"]   # when first, the number small at the end
     assert ">Running<" in got["tab"]
 
 
@@ -212,3 +213,45 @@ def test_the_path_marks_the_level_the_pane_is_on_and_only_the_pane_moves() -> No
     pick = lambda html, level: ('data-side-level="' + level + '" aria-current="true"') in html   # noqa: E731
     assert pick(got["project"], "project") and not pick(got["project"], "global")
     assert pick(got["everything"], "global") and not pick(got["everything"], "project")
+
+
+@needs_node
+def test_a_generation_row_begins_with_when_then_the_work_and_ends_with_its_small_number() -> None:
+    got = _js("""const now=Date.parse('2026-12-26T00:30:00');
+      const note=(t)=>s.sideNote(t,'Ra');
+      return {when:[s.sideWhen(new Date(2026,11,26,0,10).toISOString(),now), s.sideWhen(new Date(2026,11,25,17,39).toISOString(),now), s.sideWhen(new Date(2026,11,20,8,5).toISOString(),now)],
+        a:note("G185, 25 Dec 2026: 9132352b (no speaker labels in the judge's prompt, off) is read and waits for gate 56 to land, the next."),
+        b:note("G182, 25 Dec 2026: the judge's own lines are built and tipped (617f4912, mail 25766), waiting for a reader."),
+        c:note('G180, 25 Dec 2026, evening: all four asks answered in 25692, waiting for the owner'), d:note('MACHINE-MINTED FALLBACK HANDOFF: no complete settle before compaction (session 86cdfb53)'), e:s.sideNote('LXXIII: pg_repack work for Ada, DM 16785','Bo')};""")
+    assert got["when"][0].startswith("Today ") and got["when"][1].startswith("Yesterday ") and got["when"][2].startswith("20 Dec, ")
+    assert got["a"].startswith("No speaker labels in the judge's prompt") and "9132352b" not in got["a"] and "G185" not in got["a"] and "Dec" not in got["a"]
+    assert got["b"] == "The judge's own lines are built and tipped, waiting for a reader"
+    assert "25692" not in got["c"] and got["c"].startswith("All four asks answered") and got["d"] == ""
+    assert got["e"] == "Pg_repack work for Ada"
+    css = (_STATIC / "osiris.css").read_text()
+    assert ".sd-gen small.sd-gentext { display: flex;" in css   # else the clamp of `.sd-gen small` wins and the number sticks to the words
+
+
+@needs_node
+def test_each_count_has_the_colour_of_its_part_of_the_bar_and_a_zero_is_not_shown() -> None:
+    got = _js("""const L={yours:[1,2],working:[1],waiting:[],finished:[1,2,3],old:[],auto:[],off:[]};
+      return {html:s.sidePartsHtml('work','working',L)};""")
+    h = got["html"]
+    for part in ("yours", "working", "finished"):
+        assert f'<i class="{part}' in h and f'<b class="{part}">' in h   # the segment and its count share the part's name, and so its colour
+    assert "waiting" not in h and "<b>0</b>" not in h and "<b class=\"old\"" not in h   # nothing is shown for a part that holds nothing
+    css = (_STATIC / "osiris.css").read_text()
+    assert ".sd-part b.yours { color: var(--amber)" in css and ".sd-bar i.yours { background: var(--amber)" in css
+
+
+@needs_node
+def test_the_work_words_are_the_same_everywhere_and_what_programs_wrote_is_not_counted() -> None:
+    from src.orchestrator.work import PILES
+    got = _js("""const L={yours:[1],working:[1,2],waiting:[1],finished:[1],old:[1],auto:[1,2,3],off:[1]};
+      return {html:s.sidePartsHtml('work','yours',L), parts:s.SIDE_PARTS.work.map(p=>p[1]), piles:require(@@).DET_PILES.map(p=>p[1])};""".replace("@@", json.dumps(str(_STATIC / "details.js"))))
+    assert got["parts"][:5] == ["for you", "going on", "waiting", "maybe done", "unassigned"] and "put off" in got["parts"]
+    assert [p[1].lower() for p in PILES] == got["parts"][:5] and [p.lower() for p in got["piles"]] == got["parts"][:5]   # page, lists and server say the same
+    h = got["html"]
+    assert h.count('<i class="') == 6 and '<i class="auto' not in h              # the bar holds the counted parts, 6 of them with "put off"
+    assert "<b class=\"auto\"" not in h and ">3<" not in h and "written by programs</button>" in h and "sd-quiet" in h   # no number for what programs wrote, one quiet way in
+    assert "nobody's" not in h and "to check" not in h and "automatic" not in h

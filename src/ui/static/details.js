@@ -7,7 +7,7 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homePost } = require('./home.js');
 }
 const DET_GROUPS = [['needs', 'Needs you'], ['work', 'Work'], ['mail', 'Mail'], ['running', 'Running'], ['happened', 'Happened'], ['lineage', 'Lineage']];
-const DET_PILES = [['yours', 'Left for you', '●'], ['working', 'Being worked on', '▶'], ['waiting', 'Waiting for someone', '…'], ['finished', 'Check if done', '✓'], ['old', 'Old, nobody owns it', '○']];
+const DET_PILES = [['yours', 'For you', '●'], ['working', 'Going on', '▶'], ['waiting', 'Waiting', '…'], ['finished', 'Maybe done', '✓'], ['old', 'Unassigned', '○']];
 // scope: {kind: global|project|agent, id, name}. base: the scope of what is open
 // beside the pane (scope may be a level above it). sel: the open row's key.
 // data: what was read, by filter. said: what the last act answered. text: full text of a row, by key.

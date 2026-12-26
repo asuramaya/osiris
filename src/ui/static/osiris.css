@@ -3223,8 +3223,13 @@ button.hd-seg:focus-visible, .hd-icon:focus-visible, .hd-model .model-btn:focus-
 .sd-arrow:disabled { opacity: .3; cursor: default; }
 .sd-bar { flex: none; display: flex; gap: 3px; height: 6px; margin-bottom: 10px; }
 .sd-bar i { flex: 1 1 0; min-width: 6px; border-radius: 3px; background: var(--border2); }
-.sd-bar i.on { background: var(--blue); }
-.sd-bar i.yours.on { background: var(--amber); }
+/* Each part has its colour, in the bar and on its count; the part that is shown is full, the others are dim. */
+.sd-bar i { opacity: .4; } .sd-bar i.on { opacity: 1; }
+.sd-bar i.yours { background: var(--amber); } .sd-bar i.working { background: var(--blue); } .sd-bar i.waiting { background: var(--purple); }
+.sd-bar i.finished { background: var(--green); } .sd-bar i.old, .sd-bar i.off { background: var(--muted); }
+.sd-part b.yours { color: var(--amber); } .sd-part b.working { color: var(--blue); } .sd-part b.waiting { color: var(--purple); }
+.sd-part b.finished { color: var(--green); } .sd-part b.old, .sd-part b.off { color: var(--muted); }
+.sd-part.sd-quiet { opacity: .8; }
 .sd-parts { flex: none; display: flex; flex-wrap: wrap; gap: 2px 12px; margin-bottom: 8px; font-size: 12.5px; }
 .sd-part { padding: 2px 0; border: 0; background: none; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .sd-part b { font-weight: inherit; font-variant-numeric: tabular-nums; }
@@ -3267,6 +3272,9 @@ button.sd-open { cursor: pointer; }
 .sd-gen::before { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: 1px; background: var(--border2); }
 .sd-gen:first-child::before { top: 19px; }
 .sd-gen::after { content: ""; position: absolute; left: 0; top: 16px; width: 9px; height: 9px; border-radius: 50%; background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--muted); }
+.sd-gen small.sd-gentext { display: flex; gap: 10px; align-items: baseline; }
+.sd-gentext span { flex: 1; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sd-gentext i { flex: none; font-style: normal; font-size: 11px; color: var(--muted); opacity: .8; }
 .sd-gen.now::after { background: var(--green); box-shadow: none; }
 .sd-gen > .sd-open { padding: 9px 12px 9px 8px; }
 .sd-gen small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

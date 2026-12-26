@@ -10,7 +10,7 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
 const SIDE_TABS = [['files', 'Files'], ['work', 'Work'], ['mail', 'Mail'], ['running', 'Running'], ['history', 'History']];
 // the parts of a tab, in the order they stand; an empty part is not drawn
 const SIDE_PARTS = {
-  work: [['yours', 'yours'], ['working', 'going on'], ['waiting', 'waiting'], ['finished', 'to check'], ['old', "nobody's"], ['auto', 'automatic'], ['off', 'put off']],
+  work: [['yours', 'for you'], ['working', 'going on'], ['waiting', 'waiting'], ['finished', 'maybe done'], ['old', 'unassigned'], ['auto', 'written by programs'], ['off', 'put off']],
   mail: [['mine', 'With you'], ['agents', 'Between agents'], ['auto', 'Automatic']],
   running: [['on', 'running'], ['done', 'finished'], ['start', 'not running']],
 };
@@ -28,12 +28,12 @@ function sideConvoPart(st) { var own = SIDE.part.mail, by = convosBy(st.scope); 
 // ── What each tab holds ─────────────────────────────────────────────────────
 function sideRows(st, ctx, filter) { return detRowsFor(Object.assign({}, st, { filter: filter, filed: false }), ctx); }
 // Work: what waits for the operator (asked by someone), and the open pieces of work by how they stand. A piece that
-// is the operator's only because nobody else was named stands under "nobody's": nobody asked anything.
-// What a program wrote stands apart, under "automatic", and is not counted as waiting for anyone.
+// is the operator's only because nobody else was named stands under "unassigned": nobody asked anything.
+// What a program wrote stands apart ("written by programs"): it is not counted, in the bar or on a number, and not as waiting for anyone.
 function sideWork(st, ctx) {
   var needs = sideRows(st, ctx, 'needs'), asked = {}, out = { yours: [], working: [], waiting: [], finished: [], old: [], auto: [], off: [] };
   needs.forEach(function(r) { if (r.raw.source === 'thread') asked[r.raw.id] = true; (r.raw.automatic ? out.auto : out.yours).push(r); });
-  // what was put off stands under "put off" only: it is not asked now, and it is not nobody's either
+  // what was put off stands under "put off" only: it is not asked now, and it is not unassigned either
   var offIds = {}; ((st.data && st.data.putOff) || []).forEach(function(i) { offIds[i.id] = true; });
   sideRows(st, ctx, 'work').forEach(function(r) { if (!asked[r.raw.id] && !offIds[r.raw.id]) (r.raw.automatic ? out.auto : out[r.pile === 'yours' ? 'old' : r.pile] || out.working).push(r); });
   out.off = ((st.data && st.data.putOff) || []).map(function(i) { return { key: 'n:' + i.source + ':' + i.id, kind: 'off', title: i.headline || i.title, project: i.project, who: i.who, raw: i }; });
@@ -94,6 +94,13 @@ function sideLong(from, to) {
   var m = Math.round((Date.parse(to) - Date.parse(from)) / 60000); if (!isFinite(m) || m < 0) return '';
   return m < 1 ? 'under a minute' : m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + String(m % 60).padStart(2, '0') : '') : sideCount(Math.floor(m / 1440), 'day');
 }
+// When something began, as a person says it: "Today 5:39 PM", "Yesterday 11:02 AM", "25 Dec, 8:15 PM".
+function sideWhen(iso, now) {
+  var d = new Date(iso), n = new Date(now); if (isNaN(d.getTime())) return '';
+  var day = function(x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); }, gone = Math.round((day(n) - day(d)) / 864e5);
+  var clock = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  return (gone === 0 ? 'Today' : gone === 1 ? 'Yesterday' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ',') + ' ' + clock;
+}
 // A long text cut where its first thought ends: the first part is the heading, the rest is read under it, nothing twice.
 function sideSplit(text) {
   var t = String(text || '').trim(), line = t.split('\n')[0], end = -1;
@@ -117,11 +124,24 @@ function sideWhere(st, who, project) {
   var k = st.scope && st.scope.kind; return (k === 'agent' ? [] : k === 'project' ? [who] : [who, project]).filter(function(x, i, a) { return x && a.indexOf(x) === i; });
 }
 // The first thing a generation's note says, without what such notes begin with: a heading, a name, dates, the version that ran.
-const SIDE_NOTE_HEAD = /^(?:[\s,.:;()=\u2014-]+|(?:STATE OF THE BOARD|HANDOFF|SETTLED?)\b|\d{4}-\d\d-\d\d|\d\d?:\d\d(?:\s*UTC)?|agent:[\w-]+|[0-9a-f]{8}-[ivxlc]+\b|(?:night of|noon|evening|morning|night|generation \d+|as of)\b|(?:live|main|local main|agents-page(?: head)?|head)\s*(?:=|is\b)\s*|agents-page head\s+|[0-9a-f]{7,9}\b|\((?:smoke [a-z]+|m\d+[^)]*)\))/i;
+const SIDE_NOTE_HEAD = /^(?:[\s,.:;()=\u2014-]+|[IVXLC]{2,}\s*:|(?:STATE OF THE BOARD|HANDOFF|SETTLED?)\b|\d{4}-\d\d-\d\d|\d\d?:\d\d(?:\s*UTC)?|agent:[\w-]+|[0-9a-f]{8}-[ivxlc]+\b|(?:night of|noon|evening|morning|night|generation \d+|as of)\b|(?:live|main|local main|agents-page(?: head)?|head)\s*(?:=|is\b)\s*|agents-page head\s+|[0-9a-f]{7,9}\b|\((?:smoke [a-z]+|m\d+[^)]*)\))/i;
+// What a note should not show the operator: ids, commit hashes, generation tags, mail numbers, dates and dashes.
+function sidePlain(text) {
+  var t = String(text || '');
+  t = t.replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\s*\(([^()]*)\)/gi, '$1')   // a hash with what it was in brackets is what it was
+    .replace(/\bagent:[\w-]+/gi, '').replace(/\bseat:[\w-]+/gi, '').replace(/\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/gi, '')
+    .replace(/\bG\d{1,4}\b\s*[,:]?/g, '').replace(/\b\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?Z?)?\b/g, '')
+    .replace(/\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?(?:\s+\d{4})?\s*[,:]?/gi, '')
+    .replace(/\(\s*(?:(?:mail|message|msg|thread|request|decision|session)s?\s+)?#?\d{3,6}\s*\)/gi, '').replace(/\b(?:mail|message|msg|DM|thread|request|decision|session)s?\s+#?\d{3,6}\b/gi, '')
+    .replace(/\b(?:in|by|see|via|from)\s+#?\d{4,6}\b/gi, '').replace(/\bsession\b(?=\s*[,;)]|\s*$)/gi, '').replace(/\(\s*[,;:]?\s*\)/g, '').replace(/\(\s*[,;:]\s*/g, '(')
+    .replace(/\s+([,;:.)])/g, '$1').replace(/([(,;:])\s*(?=[,;:])/g, '$1').replace(/\s+/g, ' ').trim();
+  return t.replace(/^[\s,.:;]+/, '');
+}
 function sideNote(text, name) {
-  var t = String(text || '').replace(/\s+/g, ' ').trim(), was;
+  if (/^MACHINE-MINTED/i.test(String(text || '').trim())) return '';   // written by the system, not by the agent
+  var t = sidePlain(String(text || '').replace(/\s+/g, ' ').trim()), was;
   do { was = t; t = t.replace(SIDE_NOTE_HEAD, ''); if (name && t.slice(0, name.length).toLowerCase() === String(name).toLowerCase() && /^[\s,.:()]/.test(t.charAt(name.length))) t = t.slice(name.length); } while (t !== was);
-  var m = /^.{20,150}?[.;](?=\s|$)/.exec(t); t = m ? m[0].replace(/[;.]$/, '') : t.length > 150 ? t.slice(0, 147) + '…' : t;
+  var m = /^.{20,150}?[.;](?=\s|$)/.exec(t); t = m ? m[0].replace(/[;.]$/, '') : t.length > 150 ? t.slice(0, 147) + '…' : t.replace(/[\s,;:]+$/, '');
   if ((t.match(/\)/g) || []).length > (t.match(/\(/g) || []).length) t = t.replace(/\)/, '');
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
@@ -149,9 +169,13 @@ function sideUnread(st) {
 }
 function sidePartsHtml(tab, part, lists) {
   var parts = SIDE_PARTS[tab].filter(function(p) { return !lists || (lists[p[0]] && lists[p[0]].length); }); if (!parts.length) return '';
-  var bar = tab !== 'work' ? '' : '<div class="sd-bar" aria-hidden="true">' + parts.filter(function(p) { return p[0] !== 'off'; }).map(function(p) { return '<i class="' + p[0] + (p[0] === part ? ' on' : '') + '" style="flex-grow:' + lists[p[0]].length + '"></i>'; }).join('') + '</div>';
+  // what programs wrote is not counted, in the bar or on a number; it is one quiet button away, and only where there is some
+  var quiet = tab === 'work' ? parts.filter(function(p) { return p[0] === 'auto'; }) : [];
+  if (tab === 'work') parts = parts.filter(function(p) { return p[0] !== 'auto'; });
+  var bar = tab !== 'work' ? '' : '<div class="sd-bar" aria-hidden="true">' + parts.map(function(p) { return '<i class="' + p[0] + (p[0] === part ? ' on' : '') + '" style="flex-grow:' + lists[p[0]].length + '"></i>'; }).join('') + '</div>';
   return bar + '<div class="sd-parts" role="group" aria-label="Which ones">' + parts.map(function(p) {
-    return '<button type="button" class="sd-part" data-side-part="' + p[0] + '" aria-pressed="' + (p[0] === part) + '">' + (lists ? '<b>' + lists[p[0]].length + '</b> ' : '') + p[1] + '</button>'; }).join('') + '</div>';
+    return '<button type="button" class="sd-part" data-side-part="' + p[0] + '" aria-pressed="' + (p[0] === part) + '">' + (lists ? '<b' + (tab === 'work' ? ' class="' + p[0] + '"' : '') + '>' + lists[p[0]].length + '</b> ' : '') + p[1] + '</button>'; }).join('') +
+    quiet.map(function(p) { return '<button type="button" class="sd-part sd-quiet" data-side-part="' + p[0] + '" aria-pressed="' + (p[0] === part) + '">' + p[1] + '</button>'; }).join('') + '</div>';
 }
 function sideHue(name) { var h = 0; String(name).split('').forEach(function(c) { h = (h * 31 + c.charCodeAt(0)) % 6; }); return h; }
 function sideEntryHtml(r, st, now) {
@@ -170,9 +194,10 @@ function sideEntryHtml(r, st, now) {
       '<small>' + homeText([r.kind === 'helper' ? 'Helper' : 'Command'].concat(sideWhere(st, r.who, r.project)).join(' · ')) + (r.command && r.generic ? '<code>' + homeText(r.command.replace(/\s+/g, ' ').slice(0, 140)) + '</code>' : '') + '</small></span></button></li>';
   }
   if (r.kind === 'start') return '<li class="sd-it"><button type="button" class="sd-open"' + open + '><span class="sd-mid"><span class="sd-t">' + homeText(r.title) + '</span><small>' + homeText([(st.scope || {}).kind === 'global' ? r.project : '', r.at ? 'last worked ' + homeAgo(r.at, now) : 'has not worked yet'].filter(Boolean).join(' · ')) + '</small></span></button></li>';
-  if (r.kind === 'lineage') {
-    var note = sideNote(raw.handoff, (st.scope || {}).name), how = raw.holds_now ? 'Working now' : raw.wrote_anything === false ? 'Left nothing behind' : 'Left no note';
-    return '<li class="sd-it sd-gen' + (raw.holds_now ? ' now' : '') + '"><button type="button" class="sd-open"' + open + '><span class="sd-mid"><span class="sd-runhead"><b>' + homeText(raw.number) + '</b><em>' + (raw.holds_now ? 'now' : homeText(sideLong(raw.since, raw.until))) + '</em></span><small>' + homeText(note || how) + '</small></span></button></li>';
+  if (r.kind === 'lineage') {   // when it worked first, then what it worked on; the generation's number is small at the end
+    var note = sideNote(raw.handoff, (st.scope || {}).name), made = /^MACHINE-MINTED/i.test(String(raw.handoff || '').trim());
+    var how = raw.holds_now ? 'Working now' : made ? 'Ended without a note of its own' : raw.wrote_anything === false ? 'Left nothing behind' : 'Left no note';
+    return '<li class="sd-it sd-gen' + (raw.holds_now ? ' now' : '') + '"><button type="button" class="sd-open"' + open + '><span class="sd-mid"><span class="sd-runhead"><b>' + homeText(raw.holds_now ? 'Now' : sideWhen(raw.since, now)) + '</b><em>' + (raw.holds_now ? homeText(sideLong(raw.since, new Date(now).toISOString())) + ' so far' : homeText(sideLong(raw.since, raw.until))) + '</em></span><small class="sd-gentext"><span>' + homeText(note || how) + '</span><i>Generation ' + homeText(raw.number) + '</i></small></span></button></li>';
   }
   if (r.kind === 'happened') return '<li class="sd-it"><div class="sd-open"><span class="sd-mid"><span class="sd-t">' + homeText((st.scope || {}).kind === 'project' ? 'Since you last looked' : r.title) + '</span><small>' +
     homeText([raw.commits && sideCount(raw.commits, 'change saved', 'changes saved'), raw.decisions && sideCount(raw.decisions, 'decision'), raw.closed && sideCount(raw.closed, 'piece of work finished', 'pieces of work finished')].filter(Boolean).join(', ')) + '</small></span></div></li>';
@@ -222,7 +247,7 @@ function sideOpenHtml(r, st, ctx, now) {
   if (raw.folded && typeof sugLowerHtml === 'function') return '<div class="sd-read">' + sugLowerHtml(r) + '</div>';
   var ask = sideAsk(r), whole = t && !t.error && t.text ? t.text : raw.source === 'session' || raw.source === 'request' ? raw.text || r.title : r.title;
   if (raw.source === 'request') whole = whole.replace(/^[A-Za-z][\w-]{1,24}: /, '');
-  var cut = raw.headline ? [raw.headline, whole === raw.headline ? '' : whole] : sideSplit(whole), stand = { yours: 'For you', working: 'Going on', waiting: 'Waiting', finished: 'To check', old: "Nobody's yet" }, holder = sideHolder(r, ctx);
+  var cut = raw.headline ? [raw.headline, whole === raw.headline ? '' : whole] : sideSplit(whole), stand = { yours: 'For you', working: 'Going on', waiting: 'Waiting', finished: 'Maybe done', old: 'Unassigned' }, holder = sideHolder(r, ctx);
   var answers = r.kind === 'needs' && ((raw.acts || []).indexOf('answer') >= 0 || raw.source === 'session' || raw.source === 'request'), hint = answers ? 'Answer' + (ask.who ? ' ' + ask.who : '') : holder ? 'Tell ' + holder.name + ' something about this' : '';
   var kind = [r.kind === 'needs' ? 'For you' : stand[r.pile] || 'Open'].concat(sideWhere(st, detWho(ask.who), r.project), r.at ? 'opened ' + homeAgo(r.opened || r.at, now) : '').filter(Boolean).join(' · ');
   return '<div class="sd-read"><p class="sd-kind">' + homeText(kind) + '</p>' + (raw.back_again ? '<p class="home-quiet">Back again: ' + homeText(raw.back_again.why) + (raw.back_again.was ? ' (it was put off ' + homeText(raw.back_again.was) + ')' : '') + '.</p>' : '') +
@@ -375,4 +400,4 @@ if (typeof document !== 'undefined') {
   });
   window.addEventListener('resize', function() { if (DET.scope && detHost()) detPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { SIDE, sideGo, sideHue, sideShort, SIDE_TABS, sideTabOf, sideTab, sideWork, sideRunning, sidePeople, sideList, sideCurrent, sideSplit, sideAsk, sideNote, sideLong, sidePathHtml, sideTabsHtml, sideHtml, sideFootHtml, sideOpenHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { SIDE, sideGo, sideHue, sideShort, SIDE_TABS, SIDE_PARTS, sideTabOf, sideTab, sideWork, sideRunning, sidePeople, sideList, sideCurrent, sideSplit, sideAsk, sideNote, sidePartsHtml, sidePlain, sideWhen, sideLong, sidePathHtml, sideTabsHtml, sideHtml, sideFootHtml, sideOpenHtml };

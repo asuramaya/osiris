@@ -194,7 +194,8 @@ function ovAgentsHtml(agents, live, now) {
       '<span class="ov-al">' + ovEsc(ovCut(s.line || '', 80)) + '</span><span class="ov-aw">' + ovEsc(s.at && typeof homeAgo === 'function' ? homeAgo(s.at, now).replace(' ago', '') : '') + '</span></button></li>';
   }).join('') + '</ul>';
 }
-function ovWorkCount(work) { return work && Array.isArray(work.piles) ? work.piles.reduce(function(t, p) { return t + (p.count || 0); }, 0) : null; }
+// what programs wrote is not counted, as in the side's bar
+function ovWorkCount(work) { return work && Array.isArray(work.piles) ? work.piles.reduce(function(t, p) { return t + Math.max(0, (p.count || 0) - (p.automatic || 0)); }, 0) : null; }
 function ovWorkHtml(project, work) {
   var n = ovWorkCount(work); if (n == null || !n) return '';
   return '<button type="button" class="ov-work" data-ov="work" data-id="' + ovEsc(project) + '">' + n + (n === 1 ? ' open piece of work' : ' open pieces of work') + '<span class="ov-more" aria-hidden="true">›</span></button>';
@@ -326,4 +327,4 @@ if (typeof document !== 'undefined') {
     e.preventDefault(); ovAnswer();
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { OV, ovPlain, ovWords2, ovWhy, ovUndo, ovDone, ovAnswer, ovLater, ovDone, ovIsQuestion, ovQuestions, ovSentence, ovWords, ovProjects, ovTilesHtml, ovAgentsHtml, ovWorkCount, ovWorkHtml, ovFootHtml, ovMetaHtml, ovWho, ovCan };
+if (typeof module !== 'undefined' && module.exports) module.exports = { OV, ovWorkCount, ovPlain, ovWords2, ovWhy, ovUndo, ovDone, ovAnswer, ovLater, ovDone, ovIsQuestion, ovQuestions, ovSentence, ovWords, ovProjects, ovTilesHtml, ovAgentsHtml, ovWorkCount, ovWorkHtml, ovFootHtml, ovMetaHtml, ovWho, ovCan };
