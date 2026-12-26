@@ -49,3 +49,48 @@ def test_the_first_answers_are_asked_for_the_moment_the_server_answers() -> None
     prime = src.split("async def _prime(app: FastAPI) -> None:", 1)[1][:900]
     assert "asyncio.sleep(0.1)" in prime and '"/global", "/home"' in prime
     assert "prime = asyncio.create_task(_prime(app))" in src
+
+
+async def test_a_conversation_takes_its_agent_from_the_kept_home_and_starts_no_program(
+    actions: Actions, monkeypatch: Any, tmp_path: Any,
+) -> None:
+    """Naming the agent once started Claude Code's own list for every opening of a conversation,
+    which took seconds on a busy computer while the words were already read."""
+    from src.orchestrator import conversation, trigger
+
+    lists = 0
+    here = tmp_path / "t.jsonl"
+    here.write_text("")
+
+    async def listed() -> list[dict[str, Any]]:
+        nonlocal lists
+        lists += 1
+        return []
+
+    async def core(pool: Any, **_k: Any) -> dict[str, Any]:
+        return {"sessions": [{"id": "ab12cd34", "name": "Ada", "state": "idle"}], "unsure": False,
+                "needs_you": [], "older_requests": 0, "owed": None,
+                "now": "2026-12-24T00:00:00+00:00"}
+
+    async def done(pool: Any, since: Any) -> list[Any]:
+        return []
+
+    monkeypatch.setattr(trigger, "_claude_agents_json_strict", listed)
+    monkeypatch.setattr(home_mod, "read_home_core", core)
+    monkeypatch.setattr(home_mod, "happened", done)
+    monkeypatch.setattr(conversation, "find_job", lambda job, *_a: {"name": "old name"})
+    monkeypatch.setattr(conversation, "find_transcript", lambda state, *_a: here)
+    monkeypatch.setattr(conversation, "read_page", lambda path, **_k: {"items": [], "older": None})
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1)),
+            base_url="http://127.0.0.1:8011", headers={"origin": "http://127.0.0.1:8011"},
+            timeout=30) as c:
+        cold = await c.get("/sessions/ab12cd34/conversation")
+        asked = lists
+        await c.get("/home")
+        warm = [await c.get("/sessions/ab12cd34/conversation") for _ in range(3)]
+    assert cold.status_code == 200 and asked == 1      # nothing kept yet: it is asked for once
+    assert [w.json()["name"] for w in warm] == ["Ada"] * 3
+    assert lists == 1                                  # and never again while Home is kept

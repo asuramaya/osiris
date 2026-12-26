@@ -1,311 +1,183 @@
 <!-- topic: operations -->
 
-# Keys: the soul-store encryption key and the restic password
+# Keys: the soul key and the backup password
 
-Osiris holds two secrets at rest, both under the same custody mechanism and the same
-`osiris <verb>-key <action>` command shape, but protecting two different things:
+Osiris keeps two secrets at rest. They are managed the same way (`osiris <name>-key <action>`) and
+protect different things.
 
 | Secret | Protects | Command |
-|--------|----------|------|
-| **soul key** | every transcript line ever ingested (`soul_lines`/`soul_lines_cold`), encrypted at rest | `osiris soul-key ...` |
-| **restic password** | the restic repository's own encryption, for off-box backup targets | `osiris restic-key ...` |
-
-Neither is ever a plaintext file on disk by default. Both are sealed as a systemd user
-credential (`systemd-creds`) and only ever decrypted in memory, either by systemd itself
-before the relevant process even starts, or on demand by the command line. Read this page
-before you run `osiris soul-key init` for the first time. It explains what each command
-does, what it refuses, and what to expect on screen.
+|--------|----------|---------|
+| **soul key** | every stored transcript line, encrypted at rest | `osiris soul-key ...` |
+| **backup password** | the restic repositories of off-box backups | `osiris restic-key ...` |
 
 ## What the soul key protects
 
-The soul store is an infinite-retention, byte-verbatim archive of every raw transcript line
-any connected agent harness has ever written: two Postgres tables, `soul_lines` (one row
-per line) and `soul_lines_cold` (a compacted, compressed fold of older lines). The soul key
-encrypts the stored content column in each, using Fernet, a standard symmetric encryption
-scheme. Even someone who can read the Postgres data directory directly cannot read a
-transcript without this key.
+The soul store holds every raw transcript line any connected agent program has written, in two
+tables: `soul_lines` and `soul_lines_cold` (older lines, compacted). The content column is
+encrypted with Fernet, a standard symmetric scheme, so reading the database files alone does not
+reveal a transcript.
 
-The MCP server and the background worker each resolve the key once, at their own startup.
-A missing key does not stop either service from starting: that is a deliberate, disclosed
-choice (see "What happens with no key" below), not a silent gap.
+The memory server and the worker read the key once, when they start. **If there is no key, both
+refuse to start** and name the fix (`osiris soul-key init`). A key given in the environment
+variable `OSIRIS_SOUL_KEY` takes precedence; it is meant for tests and emergencies.
 
-## The custody ladder
+## Where the key is kept
 
-`osiris soul-key init` picks a storage method automatically, in this order, unless you
-override it with `--backend`:
+`osiris soul-key init` chooses the first method that works, or you force one with `--backend`:
 
-1. **`host+tpm2`**: a `systemd-creds` credential bound to this machine's own host key and
-   its TPM2 security chip, the strongest option. Only available once you have joined the
-   `tss` Linux group (`sudo usermod -aG tss $USER`, then log out and back in). `init` prints
-   that instruction when it applies, rather than running it for you. Once you are back in
-   after joining, osiris moves an existing `host-cred` key onto the TPM by itself (the key
-   does not change, so no data is re-encrypted and recovery still works), or run
-   `osiris soul-key reseal` to do it right away. `rotate` keeps the old storage method.
-2. **`host-cred`**: the same `systemd-creds` mechanism, bound to the host key alone, with no
-   TPM2 involved. This is what a fresh machine gets by default.
-3. **`file`**: a plain file on disk, with restrictive file permissions. Only chosen
-   automatically on a machine with no `systemd-creds` support at all. You can also force it
-   explicitly (`--backend file`) for a deployment that doesn't use systemd. This is the
-   older, weaker shape. Prefer letting `init` choose automatically unless you have a
-   specific reason not to.
-
-Where the pieces actually live, for the default per-user deployment shape with no explicit
-`--path`:
+1. **`host+tpm2`**: a `systemd-creds` credential bound to this machine and its TPM2 chip. It needs
+   your user in the `tss` group (`sudo usermod -aG tss $USER`, then log in again). `init` prints this
+   hint instead of running it. Once you are in the group, an existing `host-cred` key is moved onto
+   the chip by itself, or at once with `osiris soul-key reseal`. The key does not change, so nothing
+   is re-encrypted.
+2. **`host-cred`**: the same credential bound to the machine alone. This is the default on a
+   machine with systemd.
+3. **`file`**: a file only you can read. Used on a machine without systemd, and by `osiris setup`
+   (it runs `soul-key init --backend file`).
 
 | File | What it is |
 |------|-----------|
-| `~/.config/credstore.encrypted/soul.key` | the sealed key itself (`host-cred`/`host+tpm2` backends) |
-| `~/.config/osiris/soul.key` | the plaintext key (`file` backend only) |
-| `~/.config/osiris/soul.key.meta.json` | records which backend sealed the key, never the key bytes |
-| `~/.config/osiris/soul.key.legacy` | present only while a rotation is in progress (the old key, set aside) |
-| `~/.config/osiris/soul.key.recovery.json` | the recovery data from a Security Key enrollment, once you have made one. Safe to back up: reading it needs your physical Security Key and its PIN |
+| `~/.config/credstore.encrypted/soul.key` | the sealed key (`host-cred`, `host+tpm2`) |
+| `~/.config/osiris/soul.key` | the key itself (`file` only) |
+| `~/.config/osiris/soul.key.meta.json` | which method sealed it; never the key |
+| `~/.config/osiris/soul.key.legacy` | the old key, only while a rotation is under way |
+| `~/.config/osiris/soul.key.recovery.json` | the recovery envelope (see below) |
 
-`~/.config/osiris/soul.key` is a logical name used to derive the paths above. Under the
-`host-cred`/`host+tpm2` methods, the key itself never lives at that path at all; it lives
-sealed under `credstore.encrypted/`.
+The units load the credential with `ImportCredential=soul.key`, so a service gets the key in memory
+before it starts. `--path` overrides where the key file is looked for.
 
 ## First install
 
-Nothing to run for the key itself. `osiris deploy` creates the encryption key and the backup
-password whenever they are missing, before it restarts the services (so the restart picks the
-key up), and does nothing on a box that already has them. Deploy as the user the services
-run as, not as root. A background job in the worker then encrypts any rows that were written
-before the key existed, in small throttled batches, resuming after any restart;
-`osiris soul-key status` shows its progress. The only step that needs a person is enrolling
-your security key (PIN and a touch):
+Nothing to do for the key. `osiris deploy` creates the soul key and the backup password when they
+are missing, before it restarts services (run it as the user the services run as, not root). The
+worker then encrypts, in small throttled batches, any rows written before there was a key;
+`osiris soul-key status` shows its progress. The one step that needs a person is the recovery
+envelope:
 
 ```bash
-osiris soul-key enroll-recovery
-osiris soul-key verify-recovery     # optional, proves it works and changes nothing
+osiris soul-key enroll-recovery     # a FIDO2 security key: PIN and a touch
+osiris soul-key verify-recovery     # optional: proves recovery works, changes nothing
 ```
 
-`osiris soul-key init` stays as the manual and debugging door. It mints a fresh key, seals it under the automatically chosen method, and prints a
-reminder that the MCP server and worker won't see the new key until they restart. Pass
-`--restart` to have it restart them for you. It refuses outright if a key already exists at
-the resolved path (`osiris soul-key rotate` is the command for replacing a live one, never
-`init` again).
+Losing the key with no recovery path makes every stored transcript unreadable. `status` warns while
+fewer than two recovery paths are enrolled.
 
-`enroll-recovery` (the same enrollment also protects the backup password, see below) links a discoverable credential on your plugged-in FIDO2 Security Key:
-plug it in, run the command, and it prompts for your PIN and a physical touch. It writes the
-recovery file listed above and refuses if one already exists already (re-enrolling is an
-explicit remove-then-redo, never a silent overwrite). `osiris soul-key status` warns
-whenever one or fewer recovery paths are enrolled. Losing the live key with zero recovery
-paths makes every stored transcript permanently unreadable.
+## The recovery envelope
 
-Both services already carry the configuration this needs, installed automatically by
-`osiris deploy`. There is nothing to hand-edit here. The configuration tolerates a missing
-credential at service start. This is exactly what makes the order above possible at all: if
-the service refused to start without a key, you could never run `osiris soul-key init`
-through the already-deployed console to create one in the first place.
+`soul.key.recovery.json` holds the soul key (and the backup password) wrapped so that any one of
+several recipients can open it. A recipient is a FIDO2 security key (PIN and touch) or a recovery
+code written down once and kept offline. Losing one recipient never locks the store.
 
-## What happens with no key
+```bash
+osiris soul-key envelope list                 # who the key is sealed to
+osiris soul-key envelope check                # look the file over, opens nothing
+osiris soul-key envelope add-key  [--label L] # seal to one more security key
+osiris soul-key envelope add-code [--label L] # seal to a recovery code, shown once on screen
+osiris soul-key envelope remove  --recipient ID   # never the last recipient or the last key
+osiris soul-key envelope verify  --recipient ID   # prove one recipient opens it
+osiris envelope-drill                         # prove every recipient opens it
+```
 
-If neither service has a key yet, they start anyway and log a clear warning explaining that
-new transcript rows are being written unencrypted and naming the exact fix. Every new
-transcript row written in this state is stored as plain text, not encrypted. The warning
-fires once per process, not once per row, so a busy ingest loop doesn't flood the log, and
-the same message names the exact fix. This is a deliberate choice: refusing to start at all
-would create a chicken-and-egg problem, since minting the key normally means running the
-command line through the already-running console, which needs the service up first. Run
-`osiris soul-key init` and restart both services as soon as you see this warning. Nothing
-about the unencrypted window is silent or hidden.
+Only you can open a recipient, at a terminal. A daily check puts a line on the desk when a
+recipient has not been proven lately.
 
-### The recovery file leaves the machine by itself
-
-Losing the machine must not lose the only copy of the recovery file (and the backup password
-inside it), so the offload runner copies it off-box on every tick: into the vault, and as a
-plain file beside every present backup target (see
-[BACKUP.md](BACKUP.md#the-opportunistic-offload-runner)). Storing it there is safe: only your
-security key and its PIN can open it. `osiris soul-key status` shows how many destinations
-hold the current file (`recovery.off_box_copies`); a copy of an older enrollment does not
-count, and is refreshed on the next run.
+The recovery file is not secret to copy: opening it needs your security key and PIN, or the code.
+The offload runner copies it off the machine on every tick, into the vault and beside every present
+backup target (see [BACKUP.md](BACKUP.md#the-opportunistic-offload-runner)).
+`osiris soul-key status` shows how many places hold the current file (`recovery.off_box_copies`).
 
 ## Rotating the key
 
-Rotation is two steps on purpose, because a live process can keep a key cached in its own
-memory across a restart:
+Rotation takes two steps because a running process caches the key until it restarts:
 
 ```bash
-osiris soul-key rotate            # step 1: mint the new key, re-encrypt every row that exists right now
-# restart the MCP server and worker so they pick up the new primary key
-osiris soul-key rotate            # re-run (safe to repeat) to sweep any rows written between mint and restart
-osiris soul-key rotate --finish   # step 2: destroy the old key, once nothing is left under it
+osiris soul-key rotate             # mint a new key, re-encrypt every row that exists now
+# restart the memory server and the worker
+osiris soul-key rotate             # run again (safe) to sweep rows written in between
+osiris soul-key rotate --finish    # destroy the old key, only if nothing is left under it
 ```
 
-The first `rotate` mints a fresh key under the same storage method the old one used, sets
-the old key aside, and immediately re-encrypts every row that already exists in the
-database onto the new key. Anything either process writes before its own restart still
-encrypts under the old key, cached in its own memory. That's safe, since the old key stays
-valid to decrypt until `--finish` runs, which is why the command tells you to restart both
-services and re-run it. `--finish` refuses unless a fresh check comes back completely clean:
-zero rows still under the old key, zero broken rows. Only then does it delete the old key
-for good. Re-run `enroll-recovery` afterward too. The old recovery file still refers to the
-old key and stops being useful once `--finish` runs.
+`--finish` refuses unless a fresh check finds zero rows under the old key and zero broken rows.
+Enroll recovery again afterwards: the old recovery file refers to the old key.
 
-## Recovering onto a new machine
-
-If you are standing up a new machine and want to reuse an existing Security Key enrollment,
-rather than starting a brand new key from scratch:
+## Recovering on a new machine
 
 ```bash
 osiris soul-key recover
 ```
 
-This reads the recovery file, prompts for the same Security Key's PIN and a touch, and
-unwraps the key. Before trusting anything, it checks the recovered key's own fingerprint
-against the one recorded in the recovery file. A mismatch refuses outright, since this is
-treated as a real problem, not a retryable glitch. On success it seals the key under the new
-machine's own host credential, and the backup password with it when the recovery file
-carries one. On a machine that lost everything, take the plain copy from a backup
-destination and run `osiris soul-key recover --recovery-file PATH`; it places the file
-where the recovery file normally lives and recovers from it. It refuses if a key already exists at the target path: `recover` is for a
-machine with none, and `rotate` is the command once you already have a live key. To check
-that recovery works without replacing anything, use `osiris soul-key verify-recovery`: same
-PIN and touch, same unwrap and fingerprint check, then it stops and records a receipt that
-the setup stepper shows. It also tells you whether the recovered key still matches the live
-one (it will not after a rotation until you enroll again).
+reads the recovery file, asks for your security key (PIN and touch), checks the
+recovered key against the fingerprint stored in the file (a mismatch stops it) and seals the key
+under the new machine's own credential, with the backup password if the file carries one. On a
+machine that lost everything, copy the recovery file from a backup destination (the
+`osiris-recovery/` folder beside each target) and run
+`osiris soul-key recover --recovery-file PATH`. It refuses if a key already exists.
 
-There is also a browser-based enrollment and recovery path, reached from the console's
-Settings pane, in the Key section (see below). Both the command-line and browser paths are
-explicitly noted in their own source code as not yet exercised against real Security Key
-hardware. They are built and tested against the underlying standards and libraries, but a
-genuine end-to-end enroll-and-recover cycle against your own physical key is still owed
-before either is fully trusted.
-
-### Why the browser flow must run at `http://localhost:8011`
-
-The browser standard behind Security Key support only treats a page as secure over plain
-HTTP for the literal hostname `localhost`. The address `127.0.0.1:8011` does not qualify,
-even though it points at the same machine. The console has to be opened at a hostname
-matching its own configuration, or the browser refuses the operation with an unclear error.
-The console checks this itself before ever attempting the operation and shows a clear
-message instead, naming the exact address to use.
-
-If you ever see that message, simply reopen the console at `http://localhost:8011`. Same
-server, same port. Only the hostname in the address bar changes.
+Enrolling and recovering with a security key are also offered in the console's Settings, in the Key
+section. A browser only allows security keys on a secure page, and plain HTTP counts as secure only
+for the name `localhost`, so open the console at `http://localhost:8011` for that. The console says
+so when you do not.
 
 ## Everyday operation
 
 ```
-osiris soul-key <status|init|rotate|restore-drill|enroll-recovery|verify-recovery|recover> [flags]
+osiris soul-key <status|init|rotate|reseal|restore-drill|enroll-recovery|verify-recovery|recover|envelope> [flags]
 ```
 
 | Action | Does |
 |--------|------|
-| `status` | storage method, key age, whether a rotation is in progress, enrolled recovery paths and whether they are stale, the last recovery check, and the background encryption progress (rows done and remaining, rate, time left). Instant. `--exact` counts the still-plain rows exactly instead (decrypts every row; can take minutes). Never the key bytes |
-| `init` | mint the first key by hand (refuses if one already exists). A deploy does this automatically |
-| `verify-recovery` | prove the Security Key recovery works (PIN and touch) without changing anything, and record a receipt. Command-line only |
-| `enroll-recovery` | link the live key to a FIDO2 Security Key (PIN and touch). Command-line only, never over the network API |
-| `recover` | restore a key from a Security Key enrollment onto a machine with no live key yet. Command-line only, never over the network API |
-| `rotate` | mint a new key and re-encrypt every row onto it. `--finish` once the result is clean |
-| `restore-drill` | prove that an off-box backup repository actually restores. Runs the bounded test (repository check with a read-data subset, the newest dump's header, a verified restore of a few small files; the same one the scheduled test runs) against every configured off-box backup URL, or one named target via `--repo-url`. `--full` restores the whole latest snapshot instead |
+| `status` | storage method, key age, rotation state, recovery paths and whether they are current, the last recovery check, and the progress of background encryption and compression. Instant. `--exact` counts the still-plain rows exactly (decrypts every row; can take minutes). Never prints the key |
+| `init` | mint the first key by hand; refuses if one exists. `--restart` restarts the services after; `--quiet` prints one line |
+| `rotate` | see above |
+| `reseal` | move the key onto this machine's TPM after joining the `tss` group |
+| `enroll-recovery`, `verify-recovery`, `recover`, `envelope ...` | recovery, at a terminal only |
+| `restore-drill` | prove that an off-box backup repository restores; `--repo-url URL` drills one, `--full` restores the whole latest snapshot (can move gigabytes) |
 
-Flags: `--recovery-file PATH` applies to `recover` only (see below). `--path P` overrides the automatically resolved key file location. `--backend
-host-cred|host+tpm2|file` applies to `init`/`recover` only. `--owner USER` applies to `init`
-only, for a deployment running as a system account with no natural file owner of its own.
-`--restart` applies to `init` only, and restarts both services right after minting.
-`--print-recovery` applies to `init`/`rotate`, and also prints the older one-time printed
-secret, off by default now that Security Key recovery is the primary path. `--json` prints
-one compact, machine-readable line for every action.
+Other flags: `--path P`, `--backend host-cred|host+tpm2|file` (`init` and `recover`),
+`--owner USER` (`init`, for a service account), `--print-recovery` (`init`, `rotate`: also print a
+one-time secret), `--json` (one machine-readable line).
 
-`enroll-recovery` and `recover` are deliberately command-line only, since both need your own
-hands on a physical PIN and touch, right there in the terminal, and no action under
-`soul-key` is ever exposed to an automated agent. Minting, rotating, or recovering this key
-from an automated call is exactly what this design exists to refuse.
-`status`/`init`/`rotate`/`restore-drill` are also exposed through the console's own network
-routes, since the console only ever listens on the local machine.
+`enroll-recovery`, `verify-recovery`, `recover` and `envelope` are command-line only and are never
+offered to agents or over the network: they need your hands on a PIN and a touch. `status`, `init`,
+`rotate` and `restore-drill` are also reachable from the console, which listens on this machine
+only.
 
-### Migrating old plaintext rows
+## Encryption of old rows, and compression
 
-This is automatic. Whenever a key exists and plain-text rows remain, the worker encrypts them
-in the background: bounded slices every 30 seconds, at most half of the time spent on the
-database so live ingest is never starved, resuming from a saved position after a restart.
-`osiris soul-key status` reports the progress (`encryption`: state, rows done and remaining,
-rate, estimated time left) from a small record the job keeps, so it answers instantly.
+When a key exists and plain rows remain, the worker encrypts them in the background: bounded
+slices every 30 seconds, at most half the time on the database, resuming after a restart.
 
-The manual door still exists for a one-off census or an immediate run:
+A line is compressed (zstd) before it is encrypted, inside the encryption, in a versioned envelope
+(`ZS1`); a second form (`ZS2`) uses a dictionary trained on the store's own lines once it holds
+5,000 of them, and the dictionary is itself stored encrypted. Plain, `ZS1` and `ZS2` lines are read
+by the same code. The worker re-encodes old lines in the background; `status` shows `compression`.
+Rows the current key cannot open are skipped and counted, never changed, and each update compares
+the stored bytes first, so a rotation or a live write is never overwritten.
 
-```bash
-uv run python scripts/osiris_encrypt_soul_lines.py         # dry run
-uv run python scripts/osiris_encrypt_soul_lines.py --apply  # actually re-write the rows
-```
-
-Both are safe to run at any time, including in the middle of a deploy against a process that
-is still actively writing new rows.
-
-### Compression of stored transcript lines
-
-An encrypted line cannot be compressed, so each transcript line is compressed (zstd, level 3)
-**before** it is encrypted. The compressed form sits inside the encryption in a small versioned
-envelope (`ZS1`), so a line stored the old way and a line stored the new way are told apart from
-the decrypted bytes alone, and both are read by the same code. A line shorter than 256 bytes, or
-one that does not shrink, is stored as it always was.
-
-New lines are compressed as they are written. The lines already in the database are re-encoded by
-the worker in the background, a few hundred at a time at no more than half duty, resumable after a
-restart and visible in `osiris soul-key status` under `compression` (rows done and remaining, bytes
-before and after, the ratio). Rows the current key cannot open are skipped and counted, never
-altered, and every update is a compare-and-swap on the exact stored bytes, so a key rotation or a
-live write is never overwritten.
-
-A second, smaller form uses a trained dictionary (`ZS2`). Transcript lines are short and their
-keys repeat on every line, so zstd with a dictionary learned from a sample of the real lines
-stores them in roughly a third of the original space, against about a half without one. The worker
-trains the dictionary once, when the store holds enough lines (5,000), before it starts the
-re-encode, so the existing rows go straight to the best form. The dictionary is derived from
-private text, so it is stored encrypted (`soul_dicts`), re-sealed with the lines when the key
-rotates, and held decrypted only in memory; each line names its dictionary, so an older one stays
-readable as long as any line uses it. Plain, `ZS1` and `ZS2` lines all open through the same code.
-`OSIRIS_SOUL_DICT_DISABLED=1` keeps new lines in the plain `ZS1` form. A dictionary the worker
-cannot find fails the read loudly, never with garbage.
-
-Two things to know:
-
-- **The disk file shrinks later.** Dumps and every backup shrink as soon as rows are re-encoded
-  (they hold live rows only). The table's own file shrinks at the next `VACUUM FULL` or
-  `pg_repack`, which is a deliberate, scheduled step and not part of this pass.
-- **It is forward-only.** Once a row holds the envelope, a build without the reader cannot read
-  it, so a rollback to an older release has to stop the re-encode first. Set
-  `OSIRIS_SOUL_RECOMPRESS_DISABLED=1` in the worker's environment to stop new slices; nothing is
-  lost, the pass resumes from its saved position.
+- The table's file on disk shrinks at the next `VACUUM FULL` or `pg_repack`, not during this pass.
+- It is one-way: a build without the reader cannot read a re-encoded row. To stop new slices before a
+  rollback set `OSIRIS_SOUL_RECOMPRESS_DISABLED=1` in the worker's environment; to keep new lines in
+  the plain form set `OSIRIS_SOUL_DICT_DISABLED=1`.
 
 ## The restic password
 
-`osiris restic-key <status|init> [flags]` manages the second credential under the exact same
-storage ladder (`host+tpm2`/`host-cred`/`file`, defaulting to
-`~/.config/credstore.encrypted/restic.password`), but it protects something entirely
-different: the restic repository's own encryption for off-box backup targets (see
-[BACKUP.md](BACKUP.md)), not the soul store. It is a completely separate secret. Losing or
-rotating one never touches the other.
+`osiris restic-key <status|init>` manages the second secret under the same three storage methods
+(sealed credential `~/.config/credstore.encrypted/restic.password`, or a file with `--backend
+file`; `--path P` overrides). It protects the restic repositories of off-box backups
+([BACKUP.md](BACKUP.md)), nothing else. It is a random passphrase, never derived from the soul key,
+so rotating one never changes the other.
 
-The password is created automatically by `osiris deploy` when it is missing (an existing
-one is adopted, never replaced, so existing repositories keep working). It is a random
-passphrase, never derived from the soul key, so rotating the soul key never changes it.
-
-It is recovered with the soul key: `enroll-recovery` also wraps the backup password into the
-same recovery file, under the soul key that file protects, so one PIN-and-touch recovery
-brings back both, with no second touch. If you rotate the soul key, enroll recovery again
-afterwards to refresh that wrap (`verify-recovery` tells you when it is out of date).
-
-This is a deliberately smaller command than `soul-key`: only `status` and `init` exist
-today, and there is no `rotate` for the password itself. Rotating a restic password needs a
-separate pass against the live repository, which is future work and not yet built.
+`osiris deploy` creates it when missing and adopts an existing one without replacing it.
+`enroll-recovery` also wraps it into the recovery envelope, so one recovery brings back both;
+enroll again after rotating the soul key. There is no `rotate` for this password.
 
 ```bash
-osiris restic-key init      # mint the password by hand (refuses if one already exists)
-osiris restic-key status    # storage method and presence facts, never the password itself
+osiris restic-key init      # mint it by hand; refuses if one exists
+osiris restic-key status    # method and presence, never the password
 ```
-
-Flags: `--path P` overrides the default `~/.config/osiris/restic.password`. `--backend
-host-cred|host+tpm2|file` applies to `init` only. `--json` prints one compact line.
 
 ## The Settings pane (Key section)
 
-The console's Settings pane, opened from the command palette or the gear icon in the
-header, has a Key section showing your soul key's live status: whether one is present, its
-storage method, path, age, and recovery paths, with buttons for Init, Rotate, Restore-drill,
-and the two Security Key actions described above. "Add a recovery method with a security
-key" only appears when a key exists with zero recovery paths enrolled. "Recover using a
-security key" only appears when no key exists yet. See [REFERENCE.md](REFERENCE.md#the-consoles-settings-pane)
-for the full pane layout and every section, and [DEPLOY.md](DEPLOY.md) (the "Soul-store
-encryption" section) for how this custody mechanism fits into the wider deployment picture.
+The console's Settings has a Key section with the key's status (present, method, age, recovery
+paths) and buttons for the actions above. See [REFERENCE.md](REFERENCE.md#the-consoles-settings-pane)
+and [DEPLOY.md](DEPLOY.md).

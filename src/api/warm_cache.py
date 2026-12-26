@@ -80,6 +80,12 @@ class WarmCache:
             raise entry.error   # the keeper has been failing for a long time: say so
         return entry.value
 
+    def ready(self, key: Hashable) -> Any:
+        """The kept answer as it is at this moment, or None: never waits, starts nothing."""
+        entry = self._entries.get(key)
+        return None if entry is None or entry.value is _NONE or (
+            time.monotonic() - entry.at > 4 * self.fresh) else entry.value
+
     async def _keep(
         self, key: Hashable, entry: _Entry, compute: Callable[[], Awaitable[Any]],
     ) -> None:

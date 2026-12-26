@@ -43,9 +43,13 @@ def _one(row: dict[str, Any] | None, job: dict[str, Any], listed: bool = True) -
 @pytest.mark.parametrize(("row", "job", "state", "line"), [
     ({"status": "busy", "state": "working"}, _job("working", detail="running tests"),
      "working", "running tests"),
-    # just given a message: the saved status still says blocked and holds that message
-    ({"status": "busy", "state": "working"}, _job("blocked", detail="fix the map"),
-     "working", "Answering: fix the map"),
+    # at work again: the saved status is still the question or the wait of the turn before
+    ({"status": "busy", "state": "working"}, _job("blocked", detail="Should I build it?"),
+     "working", ""),
+    ({"status": "busy"}, _job("done", detail="all is sent"), "working", ""),
+    # a message it was given is not a status
+    ({"status": "idle"}, _job("blocked", detail="<pasted_content id=1> a key"), "waiting", ""),
+    ({"status": "idle"}, _job("blocked", detail="Summary: 1. Primary Request"), "waiting", ""),
     ({"status": "busy"}, _job("blocked", detail="┌─ osiris mail · DM #1 ───\n│ from : jenny (x)"),
      "working", "Reading mail from jenny"),
     ({"status": "idle", "state": "blocked"}, _job("blocked", needs="pick a colour"),

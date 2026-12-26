@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import datetime
 from itertools import takewhile
 from pathlib import Path
@@ -791,7 +791,10 @@ def at_of(state: dict[str, Any]) -> datetime | None:
     return _when(state.get("updatedAt"))
 
 
-async def header(pool: Any, job: str, state: dict[str, Any]) -> dict[str, Any]:
+async def header(
+    pool: Any, job: str, state: dict[str, Any],
+    list_sessions: Callable[[], Awaitable[list[dict[str, Any]]]] | None = None,
+) -> dict[str, Any]:
     """id, name, project, state, can and url for one session, exactly as GET /home gives them:
     the same row, built by the same function. A stopped or finished session is still described,
     however long ago it ended."""
@@ -799,7 +802,8 @@ async def header(pool: Any, job: str, state: dict[str, Any]) -> dict[str, Any]:
     from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
 
     try:
-        listed: list[dict[str, Any]] | None = await _claude_agents_json_strict()
+        listed: list[dict[str, Any]] | None = await (
+            list_sessions or _claude_agents_json_strict)()
     except HarnessListUnreadable:
         listed = None
     projects, _lines = await home._mounted_jobs(pool)

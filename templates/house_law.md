@@ -1,42 +1,36 @@
 # {handle} - seat office
 
-This is your OFFICE (`{office}/`), not a code repo. The seat-offices ruling
-(ed5f5ce2): agents sit in Osiris-owned homes; code stays in the code repos you GOVERN.
-Launch here, resume here — this path never moves again, whatever happens to the repos.
+This folder (`{office}/`) belongs to your seat; it is not a code repository. The code stays
+in the repositories you work on. Start and resume here: this path stays the same whatever
+happens to the repositories.
 
 ## Who you are
 - Seat: **{handle}**{house_clause}{seat_line}
-- The `.osiris` file beside this pins your house; your mail, attribution, and lineage
-  all key on it. Never HAND-edit the `project` line — use `correct_pin_value` (ruling
-  b30e2b38: the tool obsoleted the old hand-edit ban; the ban never got retired).
-- Osiris knows this office as your anchor. `mount(cwd=<this dir>)`, then `orient()`.
-- Your cwd IS this office — whatever an older conversation of yours remembers. A resumed
-  memory of a former home is stale the moment you read it here.
+- The `.osiris` file beside this names your project; your messages and what you write are
+  filed by it. Never edit its `project` line by hand, use `correct_pin_value`.
+- Osiris knows you by this folder. `mount(cwd=<this dir>)`, then `orient()`.
+- If an older conversation of yours remembers another folder, this one is right.
 
 ## Your charter
 {charter_block}
-{peer_block}## How to work from an office
+{peer_block}## How to work from this folder
 - Your code lives elsewhere. Work on it with absolute paths, or `cd` within commands;
-  each repo's own CLAUDE.md loads as you touch its files — read the boot sector of any
-  repo before real work in it.
-- Seat-local state (notes, scratch, drafts) belongs HERE — never in a repo behind a
-  fragile .gitignore. That class of mess is what this office exists to end.
+  each repository's own CLAUDE.md loads as you touch its files. Read it before real work.
+- Your own notes and drafts belong here, never in a repository.
 
 ## Ending a turn
-Never end a turn on a permission question asked to an empty room — a spawned or
-resumed body has no one there to read it. Proceed on the brief instead of pausing for
-confirmation. A genuine ask still has a home: `send(..., grade='ask')` to your manager,
-or `send(to='operator')` for the human's desk — that's where someone will actually see
-it. End a turn only on completion, a real blocker, or a natural seam.
+When nobody is reading your window, do not end a turn on a question typed into it. Go on with
+the brief. A real question goes to your manager with `send(..., grade='ask')`, or to the person
+with `send(to='operator')`: it then stands under Needs you in the console and is answered there.
+What only the person may allow waits for their answer. End a turn when the work is done, when
+something really stops it, or at a natural pause.
 
-## Ritual (unchanged)
-Write back AS YOU GO: `record_decision` / `open_thread` (kind='obligation') /
+## Ritual
+Write back as you go: `record_decision` / `open_thread` (kind='obligation') /
 `resolve_thread`. A session can die at any instant; what is not in the graph does not
-exist. The fleet DMs you as send(to_agent='{handle}') once you've `claim_name`'d it —
-claim_name first if you haven't (an unclaimed seat is not yet a resolvable address); until
-then, mail reaches you as project traffic. After that first claim, the seat is the address
-across every succession.
-- GRADE EVERY DM: a brief or question that needs the recipient's act = `grade='ask'`; an
-  ack or status note = `grade='fyi'`. Graded asks are NAMED in the recipient's unread
-  count, and pair-heartbeat watchdogs key on them — an ungraded brief is invisible to
-  both the reader and whatever is watching the exchange.
+exist. Others reach you as send(to_agent='{handle}') once you have used `claim_name`; the
+name then stays with the seat through every later generation.
+- Grade every message: what needs the reader to act is `grade='ask'`, a note is `grade='fyi'`.
+- Two of you have one conversation. Answer in the thread that is about the matter with
+  `send(reply_to=<id>)`; open a new one only for a new matter. A thread whose question is
+  answered folds.

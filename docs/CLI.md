@@ -52,14 +52,10 @@ re-parameterizing a command below, that test, not this file, is what catches it 
 
 ## `osiris new <handle> [path] [--project P] [--model M] [--actor <who>]`
 
-One of the two commands worth memorizing: this lets a person found an independent,
-self-managed project from memory, without notes. It founds a self-managed seat: a Seat
-with no `managed_by` edge at all, ever, not a flag but the literal absence of that
-edge. (This mirrors how self-managed seats have actually come into being in practice:
-self-claimed, then given an identity office, then, once live, self-declaring their own
-`governs` edge, with no minting agent and no manager ever involved.) It composes the
-same primitives `mint-seat` does (`ensure_seat`, the office scaffold) rather than
-reimplementing them; see `mintseat.found_seat`.
+One of the two commands worth memorizing: it founds an independent, self-managed project
+from memory, without notes. It founds a self-managed seat: a seat with no `managed_by`
+edge at all, never a flag but the absence of that edge. It uses the same steps `mint-seat`
+does.
 
 One call does all of the following: create the code workspace directory if it doesn't
 exist (`path`, defaulting to `~/code/<handle>`; no git repo required, since a seat's
@@ -72,30 +68,22 @@ the repositories they govern); and bind the workspace to the new seat so `osiris
 launch` spawns into the code, never the identity office. It prints the exact `osiris
 launch <handle>` line, so the second command never needs remembering either.
 
-**Does not create a `governs` edge.** In practice, self-managed seats have come to
-life through self-claim, then an identity office, then, once actually live, a
-self-issued charter; inventing a `governs` fact on an unlaunched seat's behalf would go
-beyond what this command has standing to assert. The scaffolded `CLAUDE.md` already
-tells a fresh, self-managed seat that its first act is `charter(repos=[...])` naming
-its own project, in its own voice, once live.
+**Does not create a `governs` edge.** Inventing a `governs` fact for a seat that has not
+launched would go beyond what this command has standing to assert. The scaffolded
+`CLAUDE.md` tells a fresh seat that its first act is to declare its own charter naming its
+own project, once live.
 
 Idempotent: a handle that already names a living, already self-managed seat converges
 (fills in whatever's missing, mints nothing new); a handle already managed by someone
 else refuses (`osiris new` founds independence, it does not strip an existing
 manager); a near-miss handle refuses the same way `mint-seat`'s own fresh path does.
 
-**Not on the MCP surface, deliberately, and not an inconsistency with the rule above
-that CLI and MCP commands stay in sync:** the MCP-only `walk_in` command is for a mind
-that already exists, naming itself, a self-act. `osiris new` is an operator founding a
-seat for a mind that does not exist yet, then launching into it. Different actor,
-different precondition, different moment: two genuinely different actions can carry
-two different names without breaking the "one action, one name" rule.
+**Not on the MCP surface, on purpose.** `osiris new` is an operator founding a seat for a
+mind that does not exist yet, then launching into it.
 
 ## `osiris attach <handle>`
 
-Attach to a seat's live PTY session: the interactive replacement for the raw
-`.venv/bin/python -m src.manager.attach "[OS] <handle>"` invocation this CLI retired.
-Give it the bare handle (case-insensitive); it asks the manager daemon
+Attach to a seat's live PTY session (one started with `launch --debug`). Give it the bare handle (case-insensitive); it asks the manager daemon
 (`osiris-manager`, over its control socket) for the live session roster and matches
 your handle against the window name's own `[TAG] Handle` convention, so you never need
 to know that convention exists.
@@ -117,13 +105,12 @@ The deploy-time liveness probe used by the deploy process: two independent probe
 neither silencing the other. Every named chrome route (`/` and the console page `/ui/`)
 is walked directly over HTTP, and a real round-trip is made through
 `osiris-mcp`'s own `smoke` tool, proving the connection pool a live agent actually gets
-rather than a throwaway one spun up just to answer this call (a real bug once shipped
-past more than 1600 green unit tests this way). Silent except for one line when
+rather than a throwaway one spun up just to answer this call. Silent except for one line when
 everything is green; on any regression, it prints the failing surfaces by name.
 
 Run this any time you want to know whether the system is actually up, and always
-right after a restart: static checks (ruff, mypy, pytest) can't catch an
-event-loop-lifecycle bug; only a real post-boot probe can.
+right after a restart: only a real post-boot probe catches a fault that shows up only
+once the services run.
 
 **`--chaos`**: a crash-replay test. Kills the mcp/worker processes hard, fires a burst
 of concurrent session-end activity, restarts, then checks that the system's invariants
@@ -151,8 +138,7 @@ background-session surface. Every process this creates is visible in the operato
 own `claude agents` list by construction. Identity is established on the session's
 first turn (a boot prompt telling it to `mount()` then `claim_name(handle)`, the same
 proven adoption path a human follows into a fresh office), since a `--bg` process has
-no channel for env-var identity stamping (confirmed live: see `_spawn_claude_bg`'s own
-docstring for the full explanation).
+no channel for stamping an identity through environment variables.
 
 **`--debug` keeps the original PTY-broker mode alive** as an explicit fallback: the
 manager daemon's `pty_spawn` operation, called directly, attachable via `osiris attach
@@ -166,8 +152,7 @@ that function's own docstring is explicit that no MCP-invoked caller can ever se
 flag, since it's a seat-to-seat function normally gated by a `managed_by` graph edge, but
 a human driving this CLI already acts as an out-of-band authority, the same trust
 boundary `src.manager.attach` already stands in for. One implementation, two entry
-points, never two separately drifting copies of the spawn logic ("UNIFY LAUNCH": the
-harness-native mode first, then the PTY mode). The seat-lookup guard (unknown handle,
+points, never two separately drifting copies of the spawn logic. The seat-lookup guard (unknown handle,
 ambiguous handle, no `anchor_cwd`) and the bounded post-spawn confirmation poll both stay
 CLI-side on purpose in either mode, see `_cmd_launch_harness`'s and `_cmd_launch_pty`'s
 own docstrings for why.
@@ -195,7 +180,7 @@ session ids, why a step was skipped, and any old-transcript note are behind `--v
 
 **A seat with an earlier session is continued, not shadowed.** When the seat has a
 session `osiris resume` could continue (same candidate walk and identity gate), launch
-continues it (`claude --bg --resume`, verified live on Claude Code 2.1.316) and says so
+continues it (`claude --bg --resume`) and says so
 in one line. `--fresh` starts a new session on purpose. `osiris resume` speaks in the
 same voice: one line on success, one line and one next step on a refusal (nothing to
 resume, a session it cannot confirm is the seat's own, another account's history,
@@ -215,8 +200,7 @@ filed, where the miner would file it, and the signal. Then `osiris proposals acc
 3c2d1`, `reject 3c2d1` (add `--reason '...'`; the miner reads it back), or `accept all`.
 An id never changes when other proposals are judged, so a command can only land on the
 proposal it names; a bare number, an id that matches nothing, or one that matches several
-acts on nothing. (The first version numbered the rows 1..n, and accepting one renumbered
-the rest: a second command meant for one proposal rejected another.)
+acts on nothing.
 
 `osiris proposals reopen <id> --reason '...'` puts a REJECTED proposal back to proposed
 when the operator confirms the rejection was a mistake. Same supersession path as the
@@ -242,7 +226,7 @@ open the console's `/fleet` page from a terminal that has no browser.
 
 ## `osiris view-fold [--execute]`
 
-The rule the operator approved on 2026-12-24 for the agent records that "look like another view
+The rule for the agent records that "look like another view
 of the same session". A record is folded only if ALL FIVE facts hold, each checked fresh: no
 transcript for its session, no job state file, no mail sent or received, no seat ever held, and no
 links beyond its birth bookkeeping (the project it works in, who it acts for, who it succeeded).
@@ -367,15 +351,11 @@ What to know before trusting a file:
 
 ## `osiris migrate [--check]`
 
-Runs migrations from the correct environment: `alembic upgrade head`, run in-process
-via alembic's own command API, never a subprocess `alembic` command. That distinction
-is the whole point: a bare `alembic upgrade head` typed at a shell connects to the
-production-shaped `5432` default, because `alembic/env.py` reads `DATABASE_URL` and
-nothing set the development fallback first in that shell, exactly the failure mode
-this CLI is built to prevent. Running it in-process means `apply_dev_fallback()` (the
-same call every database-backed subcommand makes) has already set
-`os.environ["DATABASE_URL"]` before alembic's own env.py ever reads it: no manual
-step, nothing for a human to get wrong.
+Runs migrations from the right environment: `alembic upgrade head`, in-process through
+alembic's own command API, never a subprocess. A bare `alembic upgrade head` typed at a shell
+connects to the production-shaped default port, because `alembic/env.py` reads `DATABASE_URL`
+and nothing set the development fallback first. Running it in-process means the same
+fallback every database-backed subcommand uses is already applied.
 
 `--check` reports a pending revision without applying it, useful for a human who wants
 to know, or for `osiris deploy`'s own gate below, which uses the identical comparison
@@ -402,36 +382,21 @@ code 2 means it stopped before changing anything.
 
 ## `osiris deploy`
 
-The deploy process as one guarded command. It replaces a manual `systemctl --user
-restart osiris-mcp osiris-worker osiris-console && python scripts/osiris_smoke.py`
-sequence, after a near miss: a deploy was once held because a file under `src/`
-carried another agent's uncommitted work-in-progress, and the three services import
-straight from the working tree; only a manually run `git status`, done at exactly the
-right moment, caught it before a restart would have shipped a half-written edit.
+The deploy process as one guarded command, replacing a hand-typed restart of the
+services followed by a smoke run. The services import straight from the working tree, so
+a half-written edit must never be restarted into them.
 
 Six steps, always in this order:
 
 1. **The dirty-tree guard.** Any tracked file under `src/` with an uncommitted change
    (staged or not, everything but a brand-new untracked file, which nothing imports
    yet) refuses the deploy outright, naming every file. It does not guess whose work
-   it is, since that's a fragile heuristic that could as easily misattribute as help;
-   instead it points you at checking for any broadcast naming the file before
-   assuming it's abandoned. This refusal is the correct behavior, not an
-   inconvenience: a deploy is always recoverable by the operator (commit or stash,
-   then re-run), which is exactly why refusing rather than restarting anyway is the
-   safe default here, unlike a guard on a live-serving path, where a refusal has its
-   own cost.
-2. **The migration gate, before anything restarts.** The database's
-   `alembic_version` is compared against the latest migration's revision id on disk;
-   a match prints `migrations: up to date` and proceeds. A pending revision runs it
-   (the same `osiris migrate` machinery) and prints what it applied; a failed upgrade
-   refuses the whole deploy outright, nothing restarts, nothing is left
-   half-migrated. This closes a real near miss: a deploy once restarted `osiris-mcp`
-   onto code expecting a column the database didn't have yet, and only reported the
-   pending migration afterward, a window where new code ran against the old schema,
-   surviving only because those particular writes happened to be fail-open. A deploy
-   is now atomic from the schema's point of view: the restart simply never happens
-   until the schema underneath it is current, or the deploy refuses and says why.
+   it is: check whether anyone has said the file is theirs before treating it as
+   abandoned. Commit or stash, then run again.
+2. **The migration gate, before anything restarts.** The database's `alembic_version` is
+   compared against the latest migration on disk. A match prints `migrations: up to date`
+   and goes on. A pending revision runs and prints what it applied; a failed upgrade
+   refuses the whole deploy, nothing restarts. New code never runs against an old schema.
 3. **Restart** `osiris-mcp`, `osiris-worker`, `osiris-console` (`systemctl --user
    restart`).
 4. **Smoke test**, per-surface (the same probe `osiris smoke` runs).
@@ -443,7 +408,7 @@ Six steps, always in this order:
    HEAD was recorded): pins `~/.local/bin/osiris` at a worktree checked out to the
    deployed commit (`scripts/update_deploy_snapshot.sh`), separate from the main
    checkout; see
-   [`DEPLOY.md`](DEPLOY.md#the-deploy-snapshot-localbinosiris-never-runs-a-gates-candidate-tree)
+   [`DEPLOY.md`](DEPLOY.md#the-deploy-snapshot-localbinosiris-never-runs-a-test-candidates-tree)
    for why. This step never runs on a smoke failure; the checkout keeps running
    `osiris deploy` itself either way, only the operator-facing shortcut moves.
 
@@ -468,12 +433,9 @@ than implying a hold protects everything:
 
 ## `osiris merge <dupe> <into> --evidence <text> [--actor <who>] [--force --because <text>]`
 
-The command-line equivalent of `orchestrator.merge.merge`, the same underlying
-function the `merge` MCP tool wraps, with no softened checks. Type is read off
-`dupe`'s own form (`agent:...`/`seat:...`/else defaults to `SoftwareProject`); every
-refusal the original merge verbs had is reachable unchanged. This exists for a live
-client whose deferred-tool index is stale after a deploy, or a worker whose sandbox
-restricts it to an installed entrypoint and refuses a raw `DATABASE_URL` script. The
+The command-line equivalent of `orchestrator.merge.merge`, the function the `merge` MCP
+tool wraps, with the same checks. Type is read off `dupe`'s own form
+(`agent:...`/`seat:...`/else `SoftwareProject`). The
 merge event and `same_as` link (the same receipt surfaces the MCP wrapper prints, for
 SoftwareProject merges only, matching the MCP tool's own conditional) are queried and
 printed here too, so both entry points onto this function return the same receipt,
@@ -484,12 +446,9 @@ case that guard exists to catch: folding a project a *different* lineage's live
 session currently has mounted. It's never needed when folding your own project, and
 requires `--because` alongside it, naming why the guard is being overridden.
 
-**Renamed from `fold-project`.** `fold_project` was retired as an MCP tool in favor of
-`merge`/`unmerge` for findability, and the CLI had kept the old name: two parts of the
-same system using different words for one action. `osiris fold-project <dupe> <into>
---evidence <text>` still works, identical arguments, SoftwareProject-only: a hidden,
-deprecated alias that prints a one-line pointer to `merge` on every call. It's never
-advertised in the front-door listing, but it's never silently broken either.
+**Renamed from `fold-project`.** `osiris fold-project <dupe> <into> --evidence <text>`
+still works with the same arguments (SoftwareProject only). It is a hidden alias that
+prints a one-line pointer to `merge`.
 
 ## `osiris unmerge <dupe> --because <text> [--actor <who>] [--execute]`
 
@@ -497,9 +456,7 @@ The command-line equivalent of `orchestrator.merge.unmerge`, the same function t
 `unmerge` MCP tool wraps. Reverses a wrongful `merge`; type is read off `dupe`'s own
 form, same rule as `merge`. **Dry run is the default**, matching the MCP tool's own
 convention exactly: without `--execute` this only prints the reversal plan (nothing
-written); review it, then re-run with `--execute` to apply it. Built alongside
-`merge`'s own CLI rename, since the two verbs are a pair on the MCP side and had no
-reason to stay asymmetric here.
+written); review it, then re-run with `--execute` to apply it.
 
 ## `osiris rehold <seat> --agent <agent:id> --because <text> [--override-live] [--apply] [--actor <who>]`
 
@@ -538,30 +495,22 @@ The command-line equivalent of `capture.annotate_thread`, the same function the
 short-id prefix, or summary substring, regardless of the thread's own
 open/resolved/deferred status.
 
-This was a known gap before it was built: `charter-for`'s own docstring already
-listed this command (alongside `amend-decision`) as sharing `fold-project`'s shape,
-shipped, deployed, and invisible to a fleet client whose deferred-tool index was
-frozen, but only `fold-project`/`charter-for`/`amend-practice` had a command-line
-equivalent built. It calls the orchestrator function directly with an explicit
-`--actor`, the same reason those three do: a real loss of provenance otherwise, not a
-generic "session" bucket.
+It calls the orchestrator function directly with an explicit `--actor`, so the record
+names who wrote the note rather than a generic "session" bucket.
 
 ## `osiris amend-decision <ref> <addendum> [--actor <who>]`
 
-The other half of that same pair: the command-line equivalent of
-`capture.amend_decision`. Appends reasoning to a live decision as understanding
+The command-line equivalent of `capture.amend_decision`. Appends reasoning to a live decision as understanding
 develops, without superseding it; `summary`/`rationale`/`kind` are never touched.
 Refuses when `ref` resolves to a decision already superseded (amend the successor
 instead, or use `record_decision(supersedes=...)` for an actual correction).
 
 ## `osiris mint-seat <handle> [--manager <seat>] [--project] [--model] [--actor] [--adopt] [--force]`
 
-The command-line equivalent of `mintseat.mint_seat`, a different shape of gap than
-the commands above: those exist because a client's tool index can go stale; this one
-exists because the `mint_seat` MCP tool has no `manager` parameter at all. It infers
-the manager from the calling agent's own held seat (the calling seat is always the
-manager; minting into someone else's organization is deliberately a console-only
-action). A raw terminal has no mounted agent identity to infer from.
+The command-line equivalent of `mintseat.mint_seat`. The `mint_seat` MCP tool has no
+`manager` parameter: the calling seat is always the manager, and minting into someone
+else's organization is a console-only action. A raw terminal has no mounted agent
+identity to infer from, so this command does it from the current directory.
 
 **`--manager` is inferred, not required**: omit it and this command looks for the sole
 existing seat in the current directory's own pinned project and uses it. Zero or
@@ -581,15 +530,10 @@ One call does all of it: `ensure_seat` plus the seat-directory scaffold (directo
 that already names a living seat is adopted (fill-missing-only), never duplicated;
 `--adopt` states that intent explicitly (refuses on no match rather than silently
 minting fresh), `--force` is the only way past a near-miss handle refusal. Both are
-deliberate console-only options, stated explicitly in `mint_seat`'s own MCP docstring:
-an agent caller can never reach them, on purpose, since an ordinary coordinator's mint
-never needs to refuse-instead-of-adopt or force past a safety guard. The receipt
+console-only options: an agent caller cannot reach them. The receipt
 prints `mint_seat`'s own occupancy-aware next step: if the seat is vacant, it names
 the exact `launch(target=...)` call to start it next.
 
-This closes a real gap: before this command existed, standing up a brand-new seat
-from a terminal had no path but a hand-rolled `python -c` heredoc against the live
-database, exactly what this CLI is built to prevent.
 
 ## `osiris backfill <target> [--apply] [--because R] [--only-bases ID,...] [--limit N] [--newest-first]`
 
@@ -742,6 +686,23 @@ verb's own keyword arguments (`[{"summary": "...", "is_handoff": true}]` records
 handoff decision, for instance), the same convention as `osiris composition run-spec`'s
 own `--spec`. Built so `scripts/osiris_hook.py`'s PreCompact fallback has a real
 subcommand to record a machine-generated handoff decision through.
+
+## Every other command
+
+Each of these has its own `--help` with a worked example. The sections above cover the longer
+ones. Most act on the record directly and take `--json` when they read.
+
+| Group | Commands | Does |
+|-------|----------|------|
+| Start and end a session | `resume`, `stop` | `resume` continues a seat's last session for one turn; `stop` ends a seat's live process |
+| Read the record | `status`, `show`, `search`, `dossier`, `object-events`, `succession-chain`, `inspect`, `candidates`, `threads`, `inbox`, `desk`, `roster`, `backlog`, `team`, `practices`, `citation` | one record, a list, or the mailbox, as at a terminal instead of through the tools |
+| Write the record | `send`, `decide`, `thread`, `cite`, `proposal`, `settings`, `declare-machine-identity` | send mail, record a decision, resolve a thread, cite a transcript, judge one proposal, change a setting |
+| Retire | `retire-agent`, `retire-assertion`, `retire-link`, `retire-object`, `retire-project`, `retire-seat`, `vacate-seat` | take a record out of use without deleting it |
+| Seats | `attach-seat`, `detach-seat`, `promote`, `bind-seat-tree`, `rebind-seat`, `rename-seat`, `set-seat-attended`, `reissue-seat-dir`, `establish-seat-dir`, `heal-seat-anchor`, `heal-seat-transcript`, `correct-pin-value`, `transition-seat-project`, `resync-seat-project`, `reconcile-seat-identity`, `sweep-seat-disk`, `sweep-seat-trees` | create, move, repair and tidy seats and their folders; `reissue-office` and `establish-office` are older names for two of them |
+| Projects and agents | `create-project`, `rename-project`, `set-project-tag`, `fork-project`, `correct-agent-project`, `reconcile-merge`, `fleet-reconcile`, `fleet-prune` | create and rename projects, repair agent records, fold stale agents; `correct-agent-house` is the older name of `correct-agent-project` |
+| Check the system | `lint`, `audit`, `boot-status`, `context-pct-log`, `graph-export`, `graph-migrate`, `layout` | integrity checks and repair jobs on the graph |
+| Memory and transcripts | `bootstrap`, `rematerialize`, `rebuild-transcript`, `retention` | bring a project's notes in, rebuild a session's file, thin old rows |
+| Backup and recovery | `at-home`, `envelope-drill`, `nas-first-offload`, `repo-thin`, `time-machine` | what waits for you in person, key and restore drills, offload and thin the backup repository, open a past moment in a throwaway database |
 
 ## Why this CLI exists
 

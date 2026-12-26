@@ -64,6 +64,13 @@ def capabilities(redis_url: str = "") -> dict[str, bool]:
                 Path.home() / ".local" / "state" / "osiris" / "setup.json").is_file()}
 
 
+def meaning_not_ready() -> str:
+    """The one calm sentence for search by meaning when its model is not on this computer: what
+    is the matter and the command that fixes it (setup asks before it downloads anything)."""
+    return ("Search by meaning is not ready: its model is not on this computer yet. "
+            f"`{RUN} setup --with-worker` gets it (setup asks before it downloads).")
+
+
 def no_map() -> str | None:
     """Why this install cannot draw the map, for a reader; None where it can. A page is told
     before it asks for the map, because a browser writes every refused request to its console."""

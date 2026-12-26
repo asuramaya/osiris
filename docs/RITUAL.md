@@ -28,8 +28,7 @@ In an autonomous agent workflow, context windows are transient. Sessions end due
                                  │
   ┌──────────────────────────────▼──────────────────────────────┐
   │ 4. CAPTURE: Record architectural rulings & open obligations │
-  │    record_decision(...) · open_thread(...) · resolve_thread(...)
-  └──────────────────────────────┬──────────────────────────────┘
+  │    record_decision(...) · open_thread(...) · thread(action='resolve')  └──────────────────────────────┬──────────────────────────────┘
                                  │
   ┌──────────────────────────────▼──────────────────────────────┐
   │ 5. SETTLE: Brain-dump pending state before context boundary │
@@ -41,7 +40,7 @@ In an autonomous agent workflow, context windows are transient. Sessions end due
 
 ## 1. Write Back As You Go (Continuous Capture)
 
-Never defer recording decisions to the end of a session. Call the appropriate write tool the moment a determination is made:
+Never defer recording decisions to the end of a session. Call the write tool the moment a decision is made:
 
 ### A. `record_decision`
 Call the moment an architectural choice, ruling, invariant, or deliberate rejection is reached:
@@ -52,15 +51,15 @@ Call the moment an architectural choice, ruling, invariant, or deliberate reject
 
 ### B. `open_thread(kind='obligation')`
 Call the moment an owed task, follow-up duty, or blocking question is identified:
-- `kind='obligation'`: Promotes a loose end into owed work on the project's task board.
+- `kind='obligation'`: A duty someone owes. It needs a mounted caller.
 - `kind='task'`: Ordinary tracked work item.
 - `kind='question'`: Open question requiring human or peer clarification.
-- `owner`: Stamped with `"operator"`, a seat handle, or unowned for any agent to pick up.
+- `kind` is required. `owner` is `"operator"` or a seat; an obligation with no owner goes to the caller's own seat, and other threads may stay unowned.
 
-### C. `resolve_thread`
+### C. `thread(ref, action='resolve')`
 Call the moment work is completed or an obligation is mooted:
 - `artifact`: A verifiable commit hash (`commit:<hash>`), decision ID (`decision:<uuid>`), or file:line pointer.
-- Mentions and wires the closure edge directly in the graph.
+- Records the closure in the graph.
 
 ---
 
@@ -68,9 +67,9 @@ Call the moment work is completed or an obligation is mooted:
 
 Avoid context-window bloat by using bounded, high-efficiency tools:
 
-- **`get_status()`**: Replaces large briefing dumps with a ~360 character summary of your identity, mail counts, and fleet pulse.
+- **`get_status()`**: A short summary of your identity, mail counts, and fleet pulse, in place of a large briefing.
 - **`graph_search(query, project?, lineage?, max_depth?)`**: Performs lexical + semantic search with 1–3 hop graph traversal rather than reading whole files.
-- **`get_decision_list()` & `get_thread_list()`**: Paginated inspection of project state.
+- **`threads()`** lists your open threads; **`get_object_list(object_type)`** pages through a project's recent threads or decisions.
 - **`consult_canon(query)`**: Recalls solved architecture patterns from the shared reference library.
 
 ---
@@ -81,7 +80,7 @@ Before a context boundary or session close:
 
 1. **Surface Status** (`settle()` with no arguments):
    - Reads open obligations owned by this agent or project.
-   - Verifies whether uncommitted git changes exist in the active working tree.
+   - Checks for uncommitted changes in the working tree (with `repo_path`).
 2. **Execute Dump** (`settle(decisions=[...], threads_open=[...], threads_resolve=[...])`):
    - Atomically records all pending rulings.
    - Wires closure edges between decisions and resolved threads.

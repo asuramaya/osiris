@@ -745,9 +745,15 @@ def _no_hits_note() -> str:
     from src.missing import full_command
     from src.orchestrator import semantics
 
-    if semantics.resolve_embedder() is None:
+    embedder = semantics.resolve_embedder()
+    if embedder is None:
         return ("no hits for these words. This install finds only the words themselves, not what "
                 f"they mean; add searching by meaning with `{full_command()}`.")
+    if isinstance(embedder, semantics.Model2VecEmbedder) and \
+            semantics.local_model_dir(embedder.model) is None:
+        from src.missing import meaning_not_ready
+
+        return "no hits for these words. " + meaning_not_ready()
     return "no hits: logged, the zero-hit rate is watched"
 
 

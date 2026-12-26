@@ -273,6 +273,14 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     app.state.warm = WarmCache()
     app.add_middleware(ClearOnWrite)
 
+    async def _listed() -> list[dict[str, Any]]:
+        """Claude Code's own list of what runs. Asking starts a program (0.13 s of processor time,
+        seconds on a busy computer), so readers within two seconds share one asking."""
+        from src.orchestrator.trigger import _claude_agents_json_strict
+
+        return await app.state.warm.cached(  # type: ignore[no-any-return]
+            "claude-agents", _claude_agents_json_strict, ttl=2.0)
+
     async def _warm_home(pool: asyncpg.Pool, since: datetime | None = None) -> dict[str, Any]:
         """Home's answer, from the one reading everybody shares: the part that is the same for every
         reader is kept ready (see warm_cache.py), `happened` is the reader's own. The /home route
@@ -287,7 +295,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         key = ("happened", start.isoformat())
         # the two readings do not wait on one another (cold, each takes most of a second)
         core, done = await asyncio.gather(
-            warm.get("home-core", lambda: read_home_core(pool)),
+            warm.get("home-core", lambda: read_home_core(pool, list_sessions=_listed)),
             warm.cached(key, lambda: happened(pool, start), 5.0))
         return join_home(core, start, done)
 
@@ -2341,11 +2349,22 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             cursor = conversation.parse_cursor(before)
         except ValueError as exc:
             return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
-        page = await asyncio.to_thread(
-            conversation.read_page, path, before=cursor, limit=limit,
-            intent=str(state.get("intent") or ""), helper=helper is not None)
-        page["items"] = await asyncio.to_thread(pasted.with_names, page["items"])
-        head = await conversation.header(p, job, state)
+
+        def read() -> dict[str, Any]:
+            page = conversation.read_page(
+                path, before=cursor, limit=limit, intent=str(state.get("intent") or ""),
+                helper=helper is not None)
+            return page | {"items": pasted.with_names(page["items"])}
+
+        async def described() -> dict[str, Any]:
+            """The same row Home has, from the reading that is kept ready: the words of the
+            conversation do not wait for a list of all sessions that was read a moment ago."""
+            home = request.app.state.warm.ready("home-core")
+            row = next((s for s in (home or {}).get("sessions", []) if s["id"] == job), None)
+            return conversation.describe(state, row) if row else await conversation.header(
+                p, job, state, _listed)
+
+        page, head = await asyncio.gather(asyncio.to_thread(read), described())
         about = (await asyncio.to_thread(agent_status.helper_facts, state, helper)
                  if helper else None)
         return {**head, **page, **({"helper_info": about} if about else {})}
@@ -2400,9 +2419,13 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         if state is None or found is None:
             return JSONResponse({"ok": False, "detail": "There is no such helper."},
                                 status_code=404)
+        if not body.stop and not body.text.strip():
+            return JSONResponse({"ok": False, "detail": "There is nothing to send."},
+                                status_code=400)
         way = await asyncio.to_thread(agent_status.helper_way, state, helper)
         at = time.time()
-        ok, detail = await send(job, agent_status.helper_words(found[1], helper, body.text, way))
+        ok, detail = await send(job, agent_status.helper_words(
+            found[1], helper, body.text, way, stop=body.stop))
         return {"ok": ok, "detail": detail, "at": at}
 
     @app.get("/sessions/{job}/helper/{helper}/handoff", response_model=None)
@@ -2609,6 +2632,21 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             job, request, lambda s, t: session_files.commit_files(s, t, commit, tree=tree))
         return got if got is not None else JSONResponse(
             {"ok": False, "detail": "That commit is not part of this work."}, status_code=404)
+
+    @app.get("/sessions/{job}/files/history", response_model=None)
+    async def session_file_history_route(
+        job: str, request: Request, path: str, skip: int = 0, tree: str = "",
+    ) -> Any:
+        """The commits that touched one file of that folder, newest first, also by the names it
+        had before."""
+        from src.orchestrator import file_history
+
+        got = await _files_answer(
+            job, request, lambda s, t: file_history.history(
+                s, t, path, min(skip, 100_000), tree=tree))
+        return got if got is not None else JSONResponse(
+            {"ok": False, "detail": "That file is not in the folder this agent works in."},
+            status_code=404)
 
     @app.get("/sessions/{job}/files/diff", response_model=None)
     async def session_files_diff_route(
@@ -3901,7 +3939,8 @@ class HomeResumeBody(BaseModel):
 
 
 class HelperSayBody(BaseModel):
-    text: str
+    text: str = ""
+    stop: bool = False   # a click on Stop: no words, the agent is asked to stop it
 
 
 class HomeSendBody(BaseModel):

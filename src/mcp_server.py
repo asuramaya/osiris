@@ -6638,6 +6638,7 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
         "sent": res["id"], "from": actor,
         **({"conversation": res["conversation"]} if res.get("conversation") else {}),
         **({"thread": res["thread_id"]} if res["thread_id"] is not None else {}),
+        **({"same_matter": res["same_matter"]} if res.get("same_matter") else {}),
         **({"dedup": "identical recent message already queued, not re-posted"}
            if res["dedup"] else {}),
         **({"threads_stamped": res["threads_stamped"]} if res.get("threads_stamped") else {}),

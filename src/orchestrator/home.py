@@ -24,6 +24,7 @@ VISITS = Path.home() / ".osiris" / "console-visits.jsonl"
 ENDED_FOR = timedelta(hours=24)
 REQUEST_FOR = timedelta(days=REQUEST_DAYS)
 LOOK_BACK = timedelta(days=7)
+LINE_FRESH = timedelta(minutes=5)   # how long a session's own status line is taken for "now"
 
 _NAME_TAG = re.compile(r"^\[[^\]]*\]\s*")
 _MAIL = re.compile(r"┌─ osiris mail.*?from\s*:\s*([\w.-]+)", re.S)
@@ -182,23 +183,42 @@ def plain_status(detail: str) -> str:
     return text
 
 
-def _line_of(state: str, job: dict[str, Any]) -> str:
-    """One line on what the session is doing, in its own words."""
+# a message the session was given, held where its status line stands until it writes the next one
+_GIVEN = re.compile(r"\s*(?:<|\(from |Summary: 1\.|You are \S+ [^,]*,? ?agent:|"
+                    r"A private Osiris DM|This is \w+, not the operator)")
+
+
+def _of_before(state: str, job: dict[str, Any]) -> bool:
+    """Is it at work while its status line is still the one of the turn before?"""
+    return state == "working" and str(job.get("state") or "working") != "working"
+
+
+def _tells_little(state: str, job: dict[str, Any], now: datetime) -> bool:
+    """Is it at work and its line is of before, too old, or only names a kind of command?"""
+    if state != "working":
+        return False
+    at = _when(job.get("updatedAt"))
+    return (_of_before(state, job) or (at is not None and now - at > LINE_FRESH)
+            or plain_status(str(job.get("detail") or "")) in GENERIC_STEPS | {""})
+
+
+def _line_of(state: str, job: dict[str, Any], doing: str = "", limit: int = 160) -> str:
+    """One line on what the session does now, or what it waits for, in its own words. `doing` is
+    what its transcript says of the turn that goes on (doing_now.py), if the line tells little."""
     result = job.get("output")
     if state == "finished" and isinstance(result, dict) and result.get("result"):
-        return _short(result["result"])
+        return _short(result["result"], limit)
     needs = str(job.get("needs") or "")
     if state in ("waiting", "stopped") and needs:
-        return _short(needs)
+        return _short(needs, limit)
     detail = str(job.get("detail") or "")
+    if doing or (_of_before(state, job) and not _MAIL.search(detail)):
+        return _short(doing, limit)
     if mail := _MAIL.search(detail):
         return f"Reading mail from {mail.group(1)}"
-    if detail in ("", "stopped"):
+    if detail in ("", "stopped") or _GIVEN.match(detail):
         return ""
-    detail = plain_status(detail)
-    # a session that has just been given a message still shows that message as its status
-    return f"Answering: {_short(detail)}" if (state, job.get("state")) == (
-        "working", "blocked") else _short(detail)
+    return _short(plain_status(detail), limit)
 
 
 def _short(text: Any, limit: int = 160) -> str:
@@ -209,10 +229,12 @@ def _short(text: Any, limit: int = 160) -> str:
 def sessions(
     listed: list[dict[str, Any]] | None, jobs: dict[str, dict[str, Any]],
     projects: dict[str, str], now: datetime, agents: dict[str, str] | None = None,
+    doing: Callable[[dict[str, Any]], str] | None = None,
 ) -> list[dict[str, Any]]:
     """Every running session, then those that ended lately. `listed` is Claude Code's own list
     of running sessions, or None when it could not be read: the state files alone cannot tell a
-    running session from one that died, so each is then marked by its file and `unsure`."""
+    running session from one that died, so each is then marked by its file and `unsure`. `doing`
+    reads what a session at work does, asked only where its own line tells little of it."""
     running = {str(r.get("id") or str(r.get("sessionId"))[:8]): r for r in listed or []}
     out = []
     for job_id in {*jobs, *running}:
@@ -231,11 +253,15 @@ def sessions(
         quiet = quiet_wait(job.get("needs") or job.get("detail"), at, now) \
             if state in ("waiting", "stopped") else None
         cwd = str(job.get("cwd") or (row or {}).get("cwd") or "")
+        now_at = doing(job) if doing is not None and _tells_little(
+            state, job, now) else ""
+        line = quiet["words"] if quiet else _line_of(state, job, now_at)
+        whole = line if quiet else _line_of(state, job, now_at, 1000)
         out.append({
             "id": job_id, "session": job_id, "object": (agents or {}).get(job_id),
             "name": _NAME_TAG.sub("", name).capitalize(), "state": state,
             "project": projects.get(job_id) or Path(cwd).name or "elsewhere",
-            "line": quiet["words"] if quiet else _line_of(state, job),
+            "line": line, **({"whole": whole} if whole != line else {}),
             "needs": bool(job.get("needs")), "quiet": quiet,
             "at": at.isoformat() if at else None,
             # the session still runs (a finished turn, not a closed session): the list keeps it
@@ -492,6 +518,7 @@ async def read_home_core(
 ) -> dict[str, Any]:
     """The same for every reader: the sessions, what needs the operator, what is owed. Kept ready
     once for all of them (see the /home route), where `happened` is read per reader."""
+    from src.orchestrator import doing_now
     from src.orchestrator.agents import _generation
     from src.orchestrator.mailbox import read_desk
     from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
@@ -509,7 +536,7 @@ async def read_home_core(
         listing(), asyncio.to_thread(read_jobs, jobs_root), _mounted_jobs(pool),
         read_desk(pool), failures())
     agents = await agents_read
-    rows = sessions(listed, jobs, projects, now, agents)
+    rows = await asyncio.to_thread(sessions, listed, jobs, projects, now, agents, doing_now.of)
     senders = [str(c["from"]) for band in ("needs_decision", "needs_hands")
                for c in desk.get(band, []) if str(c["from"]).startswith("agent:")]
     items, older = needs_you(rows, desk, failed, now, await retired_senders(pool, senders))

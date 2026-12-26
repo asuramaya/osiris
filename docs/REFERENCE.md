@@ -238,40 +238,26 @@ surfaces (MCP + API) read this.
 Data-source licenses (notably OpenSanctions **CC-BY-NC**) are in
 [`../RESPONSIBLE_USE.md`](../RESPONSIBLE_USE.md).
 
-## MCP tools: the original OSINT/entity-graph set (18 of the full tool count)
+## MCP tools
 
-`src/mcp_server.py` has grown well past these 18 since they were first documented
-here: this table covers only the original entity-graph capability set (collect,
-analyze, and the identity-hygiene tools below), not the fleet-coordination tools
-(seat, agent, orient, send, thread, and the rest) that were added later. For the
-full, currently-live tool list, connect any MCP client to the server (its own
-`tools/list` protocol call is always in sync with the code, unlike a hand-maintained
-table) or use the console.
+`src/mcp_server.py` is the AI surface. Its own `tools/list` call is always in sync with
+the code, so use that (or the console) for the full list. The tools fall into these groups:
 
-Each accepts a UUID **or** a name. Run: `uv run python -m src.mcp_server` (stdio).
+| Group | Examples | Does |
+|-------|----------|------|
+| Orient | `mount`, `orient`, `get_status`, `suggest_sources` | register a session, read where things stand, get the playbook for an object |
+| Read the graph | `search`, `graph_search`, `recall`, `dossier`, `object_events`, `list_assertions` | find objects and read their facts, history and the named relationship network |
+| Write records | `record_decision`, `open_thread`, `thread`, `amend_decision`, `settle` | write down decisions and open work, and close a session cleanly |
+| Coordinate | `send`, `inbox`, `get_mail`, `wake`, `launch`, `resume`, `roster`, `team` | mail between agents, start and wake sessions, see who is working |
+| Hygiene | `consolidate`, `merge`, `unmerge`, `retire`, `retire_object`, `graph_lint` | re-type and merge duplicates, retire records, check the graph |
+| Settings | `settings`, `backup_settings` | read and change the settings registry and backup settings |
 
-| Tool | Kind | Does |
-|------|------|------|
-| `suggest_sources` | orient | the playbook for an object: what to collect/analyze next |
-| `search` | orient | find objects by name substring |
-| `aim_entity` | collect | Wikidata entity + relationships + official social accounts |
-| `ingest_form_d` | collect | SEC Form D financing: officers, amounts, feeder SPVs |
-| `expand_operator` | collect | every Form D mentioning a repeat-player, giving their portfolio |
-| `lookup_lei` | collect | GLEIF LEI + jurisdiction + ownership parents |
-| `verify_bc_entity` | collect | BC corporate registry (the entity + its corporate family) |
-| `ingest_trials` | collect | ClinicalTrials.gov: status, sites, investigators |
-| `ingest_litigation` | collect | CourtListener: dockets, parties, judges |
-| `trace_wallet` | collect | Etherscan EVM trace: counterparties, balance, token flow |
-| `expand_clinical_site` | collect | the other sponsors at a clinical facility |
-| `consolidate` | hygiene | re-type mistyped entities + resolve cross-base merges + collapse variants |
-| `dossier` | analyze | identity + named relationship network (JSON) |
-| `discrepancy` | analyze | operational geography the disclosed home omits |
-| `coinvestment` | analyze | co-investment ties (platform-filtered) |
-| `screen_wallet` | analyze | is this address / a counterparty an OFAC-listed wallet? |
-| `screen_financing_network` | analyze | is anyone in the financing network on a watchlist? |
-| `dossier_report` | output | the provenance-annotated Markdown dossier (the deliverable) |
+Each tool that takes an object accepts a UUID or a name. Run the server with
+`python -m src.mcp_server`: it speaks stdio by default, and with
+`OSIRIS_MCP_TRANSPORT=streamable-http` it runs as one shared server on the configured
+host and port.
 
-See [`../samples/`](../samples/) for real `dossier_report` + evidence outputs.
+See [`../samples/`](../samples/) for real `dossier_report` and evidence outputs.
 
 ## The narrow waist (`src/actions/core.py`)
 
@@ -290,76 +276,81 @@ via an atomic partial-unique index on `helper_runs`; mutations flow to a durable
 
 ## The console's Settings pane
 
-Open it from the command palette (`Ctrl+K`, then *Settings*) or the gear icon in the
-console's own header. One pane, five sections, each loaded independently: one section
-failing to load never blanks the other four.
+Open it from the search box (`Ctrl+K`, then *Settings*), the gear in the rail, or the
+Settings button in the bar at the foot. One pane with a menu on the left. Each section is
+loaded on its own, so one failing never blanks the others.
 
-| Section | Shows | Backed by |
-|---------|-------|-----------|
-| **Key** | soul-key status (present, storage method, path, age, recovery paths) plus Init, Rotate, Restore-drill, Recover, and Enroll-recovery buttons | see [`KEYS.md`](KEYS.md) |
-| **Backup & Offload** | the editable offload-targets panel plus a read-only view of backup status (timers, targets, presence, last successful offload) | see [`BACKUP.md`](BACKUP.md) |
-| **Readiness** | a hands-on-the-hardware checklist, described below | several read-only routes |
-| **Registry** | every registered setting, readable and writable | `GET /settings`, `POST /settings` |
-| **Operator Desk** | items grouped by urgency (needs a decision, blocked on a process, informational, your own queue, dismissed), each with an acknowledge action, and a reply box on the decision group; a fold-candidates group with a copy-pasteable merge command and a reject action (merges are never run automatically from this interface) | `GET /operator/desk`, `POST /operator/desk/reply`, `GET /merge-candidates` |
+| Section | Shows |
+|---------|-------|
+| **Appearance** | light, dark or the device's own; the size of the bar at the foot |
+| **This computer** | the running version and whether an update is ready but not running; the set-up checklist (what is done and what is not, with the reason) |
+| **Agents and mail** | when mail may wake an agent, and how often |
+| **Background jobs** | what Osiris does by itself on a schedule |
+| **Filing suggestions** | how many suggestions you are asked to judge |
+| **Backups** | how much is kept, when backups run, when you are warned (the copies themselves are on the Backups page) |
+| **Map** | how the map is laid out |
+| **Outside services** | keys for services Osiris reads from |
+| **Services** | memory, connections and addresses of Osiris's own programs |
+| **Troubleshooting** | measuring tools; they slow Osiris down while on |
 
-The Readiness section covers the physical computer Osiris actually runs on. Each row shows a
-status light and a short detail line: a filled green circle means confirmed working, a
-faint hollow circle means confirmed not working, and a question mark means nothing has
-checked it live.
+An install with no agents hides the groups that have nothing to act on. Every setting has
+a plain name and a help line (from `src/config/settings_words.py`; a test fails if a
+registered setting has no words). A change is typed, then saved with its own button. A
+setting marked risky, or one that holds a secret, asks "Why are you changing this?" and
+keeps the answer with the change. A secret is never shown; the field says only whether it
+is set.
 
-Rows shown: whether the soul key is present, whether the restic credential is present, one
-row per `local` offload target asking whether it's mounted (shown as unknown only when the
-target has no expected mount point to check), one row per `restic` offload target asking
-whether it's reachable (always shown as unknown, since reachability is never probed live;
-watch the last successful offload time in the Backup & Offload section instead), and one row
-confirming that the running code matches what was last deployed. See
-[`DEPLOY.md`](DEPLOY.md#the-deploy-snapshot-localbinosiris-never-runs-a-test-candidates-tree)
-for what that last check compares.
+The checklist in This computer is read-only. A row is a filled circle when confirmed
+working, a hollow one when confirmed not working, and a question mark when nothing has
+checked it live. It covers the soul key, the restic credential, each local offload
+target's mount, and whether the running code matches what was last deployed (see
+[`DEPLOY.md`](DEPLOY.md#the-deploy-snapshot-localbinosiris-never-runs-a-test-candidates-tree)).
+A repair offered there is first run as a dry run, and applied only after you confirm.
 
-### REST API routes (operator console, local machine only)
+### Console routes
 
-Every route below is a bare path on the console's own web application, with no shared
-prefix. The console only ever listens on the local machine, so none of these are reachable
-from anywhere else, and none of them are exposed to an automated agent.
+These are bare paths on the console's own web application. The console listens on the
+local machine only, and none of them is offered to an automated agent.
 
 | Route | Method | Does |
 |-------|--------|------|
-| `/soul-key/status` | GET | soul-key status facts, never key bytes |
-| `/soul-key/init` | POST | mint the first soul key (`{owner?, path?, backend?, print_recovery?, restart?}`) |
-| `/soul-key/rotate` | POST | rotate the soul key (`{finish?, print_recovery?}`) |
-| `/soul-key/restore-drill` | POST | run the off-box restore drill (`{repo_url?}`) |
-| `/soul-key/recovery-material` | POST | step 1 of browser-based Security Key enrollment. Issues single-use key material, held server-side for at most 60 seconds |
-| `/soul-key/recovery-material/complete` | POST | step 2. Writes the recovery data the browser just prepared |
-| `/soul-key/recovery-blob` | GET | read the non-secret wrapped recovery data, to start a browser recovery |
-| `/soul-key/recover-from-browser` | POST | complete recovery after the browser unwraps the key locally |
-| `/restic-key/status` | GET | restic-password status facts, never the password |
-| `/restic-key/init` | POST | mint the restic password (`{backend?}`) |
-| `/deploy-status` | GET | `{running_sha, deploy_snapshot_sha, in_sync}`, comparing the running process against the pinned deployment snapshot |
-| `/backup-settings` | GET / POST | read/write the backup configuration, see [`BACKUP.md`](BACKUP.md) |
-| `/offload-runner/tick` | POST | run one offload attempt by hand against every enabled target, same as `osiris offload-runner tick` |
-| `/settings` | GET / POST | read/write the general settings registry |
+| `/settings` | GET / POST | GET: every setting with its words, value, groups and repairs. POST `{key, value, because?}`: change one |
+| `/backfill` | POST | `{target, dry_run, because?}`: a repair, dry run first |
+| `/deploy-status` | GET | `{running_sha, deploy_snapshot_sha, in_sync}` |
+| `/readiness` | GET | the set-up checklist |
+| `/backup-settings` | GET / POST | backup configuration, see [`BACKUP.md`](BACKUP.md) |
+| `/offload-runner/tick` | POST | one offload attempt now, same as `osiris offload-runner tick` |
+| `/soul-key/status`, `/restic-key/status` | GET | key facts, never key bytes or the password |
+| `/soul-key/init`, `/soul-key/rotate`, `/soul-key/restore-drill`, `/restic-key/init` | POST | mint, rotate, drill, mint (the Backups page's buttons) |
+| `/soul-key/recovery-material`, `.../complete`, `/soul-key/recovery-blob`, `/soul-key/recover-from-browser` | POST / GET | enroll and recover with a security key from the browser, see [`KEYS.md`](KEYS.md) |
+| `/soul-key/envelope/*`, `/soul-key/at-home`, `/soul-key/encrypt-existing`, `/at-home/*` | GET / POST | recipients of the key, the plaintext copy, the restore test, the NAS pairing: the Backups page |
+| `/merge-candidates` | GET / POST | things that look like one, to judge |
 
 ## Repo map
 
 ```
 src/
   actions/        the kernel: event-sourced Actions API (the narrow waist)
-  ontology/       canonicalize · entity_type (Person↔Org) · resolution (ER, cross-base, screening)
-  parsers/        evidence taxonomy + per-source parsers
-  ingest/         the federators (one module per open base) + their CLIs
-  orchestrator/   sources (the playbook) · cascade · router · ratelimit · budgets ·
-                  dossier · discrepancy · coinvest · enrich · monitor (the watch) ·
-                  watchers (source pullers) · compose (doc→lead) · satellite (placeful)
-  dissemination/  dossier_report (the Markdown deliverable) · brief (PDF)
-  connectors/     network seams (http clients, store, browser/leases [experimental])
-  api/            FastAPI app (the human surface)
-  workers/        Arq worker: enqueued jobs (expand_case_job) + crons (cascade drain,
-                  watch evaluate/tick, stale-run reaper). Fault-isolated from the API.
+  ontology/       the schema catalog, canonicalize, entity_type (Person/Org), resolution
+  parsers/        evidence taxonomy and per-source parsers
+  ingest/         the federators (one module per open base) and their CLIs
+  orchestrator/   sources (the playbook), cascade, router, ratelimit, budgets, dossier,
+                  discrepancy, coinvest, enrich, monitor, watchers, compose, satellite,
+                  and the console's server-side logic
+  dissemination/  dossier_report (the Markdown deliverable), brief (PDF)
+  connectors/     network seams (http clients, store, browser and leases [experimental])
+  api/            FastAPI app (the console's server)
+  ui/static/      the console's pages (plain JavaScript and CSS)
+  workers/        Arq worker: enqueued jobs and crons, fault-isolated from the API
+  manager/        the session manager (daemon, client, attach)
+  config/         settings and the settings registry
+  db/             connection pools, Redis, locks
   mcp_server.py   the MCP server (the AI surface)
+  cli.py          the osiris command line
   lab/            offline frontier-policy research [experimental]
-alembic/          migrations (sync psycopg)
+alembic/          migrations
 helpers/          footprint helper manifests (YAML)
-deploy/           systemd units (api/worker) + env example; see docs/DEPLOY.md
-tests/            pytest-asyncio + testcontainers (real Postgres/Redis)
-samples/          real generated dossiers + evidence exports
+deploy/           systemd units, compose files and scripts; see DEPLOY.md
+tests/            pytest-asyncio and testcontainers (real Postgres and Redis)
+samples/          real generated dossiers and evidence exports
 ```

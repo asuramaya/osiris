@@ -972,6 +972,51 @@ def _cut_at_word(text: str, limit: int) -> str:
     return (head or cut).rstrip(" ,;:.-") + "\u2026"
 
 
+SAME_MATTER_SHARE = 0.25      # of the words two texts use, at least this much is shared
+_MATTER_STOP = frozenset(
+    "the and for with that this from have has had not but are was were you your our will would "
+    "should can does did its into about all any more also just than then there their "
+    "they them".split())
+
+
+def _matter_words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]{4,}", (text or "").lower()) if w not in _MATTER_STOP}
+
+
+async def same_matter(pool: asyncpg.Pool, cid: int | None, msg_id: int, sender: str, body: str,
+                      reply_to: int | None) -> dict[str, Any] | None:
+    """A new message (no reply_to) between people who already have a still-unanswered ask in
+    their conversation about the same matter: the thread to add to instead, or None. Same matter
+    means the words are mostly shared (a quarter of those used) or the same mail number is cited.
+    Only advice for the sender: the message is sent and filed exactly as it was."""
+    if reply_to is not None or cid is None or not sender.startswith("agent:"):
+        return None
+    try:
+        kind = await pool.fetchval("SELECT kind FROM conversations WHERE id=$1", cid)
+        if kind != "private":
+            return None
+        rows = await pool.fetch(
+            "SELECT m.id, m.body, m.headline FROM fleet_messages m WHERE m.conversation_id = $1 "
+            "AND m.id < $2 AND m.reply_to IS NULL AND m.grade = 'ask' AND NOT m.event "
+            "AND m.created_at > now() - interval '14 days' AND NOT EXISTS ("
+            "  SELECT 1 FROM fleet_messages r WHERE r.thread_id = m.id "
+            "  AND r.from_agent <> m.from_agent) ORDER BY m.id DESC LIMIT 30", cid, msg_id)
+        mine = _matter_words(body)
+        cited = set(re.findall(r"\b\d{5}\b", body or ""))
+        for r in rows:
+            theirs = _matter_words(r["body"])
+            share = len(mine & theirs) / max(1, len(mine | theirs))
+            if share >= SAME_MATTER_SHARE or str(r["id"]) in cited:
+                first = (r["headline"] or " ".join(str(r["body"]).split()))[:110]
+                return {"thread": r["id"], "first": first, "note": (
+                    f"This looks like the same matter as your open thread (mail {r['id']}: "
+                    f"{first}). It was sent as a new thread; send with reply_to={r['id']} to add "
+                    "to that one instead.")}
+    except Exception:  # noqa: BLE001 - advice only: a failed look never fails a send
+        _log.debug("same_matter look failed", exc_info=True)
+    return None
+
+
 async def send_message(
     pool: asyncpg.Pool, *, conversation: int | None = None, people: list[str] | None = None,
     title: str | None = None, event: bool = False, **kw: Any,
@@ -1024,7 +1069,9 @@ async def send_message(
             raise
         _log.exception("message %s was sent but not put in a conversation", res["id"])
         return res
-    return {**res, "conversation": cid, **({"people_named": named} if len(named) > 1 else {})}
+    same = await same_matter(pool, cid, res["id"], from_agent, kw["body"], kw.get("reply_to"))
+    return {**res, "conversation": cid, **({"people_named": named} if len(named) > 1 else {}),
+            **({"same_matter": same} if same else {})}
 
 
 async def unread_count(

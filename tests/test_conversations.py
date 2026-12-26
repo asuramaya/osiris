@@ -970,3 +970,48 @@ async def test_the_title_of_a_pair_is_its_two_people_whoever_was_copied_or_joine
     assert got["people"] == ["Alpha", "Beta"]
     listed = [i for i in (await cr.list_conversations(p, Names()))["items"] if i["id"] == cid][0]
     assert listed["people"] == ["Alpha", "Beta"]
+
+
+async def test_a_new_message_about_the_same_matter_as_an_open_thread_is_told_so_and_still_sent(
+    actions: Actions,
+) -> None:
+    p = actions.pool
+    first = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                               body="Please check the shed plan for the roof and the door sizes",
+                               grade="ask")
+    assert "same_matter" not in first                              # nothing open before it
+    again = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                               body="The shed plan, roof and door sizes: did you look at it yet?",
+                               grade="ask")
+    assert again["same_matter"]["thread"] == first["id"]
+    assert f"reply_to={first['id']}" in again["same_matter"]["note"]
+    assert again["conversation"] == first["conversation"]         # sent and filed as it was
+    assert await p.fetchval("SELECT reply_to FROM fleet_messages WHERE id=$1", again["id"]) is None
+    other = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                               body="Lunch on Friday? The new place opens at noon", grade="ask")
+    assert "same_matter" not in other                              # a different matter
+    cited = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                               body=f"About mail {first['id']}: nothing else", grade="ask")
+    if first["id"] >= 10000:                                       # a cited five-digit mail number
+        assert cited["same_matter"]["thread"] == first["id"]
+    reply = await send_message(p, from_agent="agent:bbb", from_project="x", to_agent="agent:aaa",
+                               body="The shed plan roof and door sizes are fine",
+                               reply_to=first["id"])
+    assert "same_matter" not in reply                              # a reply adds to its thread
+    # once answered the thread is no longer open: the same words later are a new matter
+    later = await send_message(p, from_agent="agent:aaa", from_project="x", to_agent="agent:bbb",
+                               body="Shed plan, roof and door sizes: one more thing", grade="ask")
+    assert later["same_matter"]["thread"] != first["id"]
+
+
+async def test_the_list_says_how_many_questions_wait_for_the_operator_in_each_conversation(
+    actions: Actions,
+) -> None:
+    p = actions.pool
+    await send_message(p, from_agent="agent:aaa", from_project="x", to_project="operator",
+                       body="May the shed be red?", grade="ask")
+    got = await send_message(p, from_agent="agent:aaa", from_project="x", to_project="operator",
+                             body="May the door be blue?", grade="ask")
+    item = [i for i in (await cr.list_conversations(p, Names()))["items"]
+            if i["id"] == got["conversation"]][0]
+    assert item["waits_for_you"] == 2

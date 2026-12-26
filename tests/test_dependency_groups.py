@@ -7,6 +7,8 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text())
 FULL = PYPROJECT["dependency-groups"]["full"]
@@ -49,3 +51,36 @@ def test_what_setup_prints_of_a_migration_names_no_agent_no_quote_and_no_record_
         for hit in bad.findall(doc.split("\n\n")[0]):
             found.append(f"{path.name}: {hit}")
     assert not found, found
+
+
+def test_search_by_meaning_says_calmly_it_is_not_ready_and_which_command_gets_the_model(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    import asyncio
+    import logging
+
+    from src import missing
+    from src.orchestrator import compositions, semantics
+    from src.workers import arq_worker
+
+    sentence = missing.meaning_not_ready()
+    assert "not ready" in sentence and "setup --with-worker" in sentence
+    # the model is not on the machine and cannot be fetched: the note says so
+    embedder = semantics.Model2VecEmbedder("some/model")
+    monkeypatch.setattr(semantics, "resolve_embedder", lambda: embedder)
+    monkeypatch.setattr(semantics, "local_model_dir", lambda model: None)
+    assert "not ready" in compositions._no_hits_note()
+    # the worker: one plain line once, never the library's error
+    def refuse(model: str) -> str:
+        raise OSError("LocalEntryNotFoundError: cannot find the files in the local cache")
+
+    monkeypatch.setattr(semantics, "fetch_model", refuse)
+    monkeypatch.setattr(arq_worker, "_told_model_missing", False)
+    from types import SimpleNamespace
+
+    ctx = {"cascade": SimpleNamespace(actions=SimpleNamespace(pool=None))}
+    with caplog.at_level(logging.INFO):
+        for _ in range(3):
+            assert asyncio.run(arq_worker.embed_pass(ctx)) == 0  # unbounded-wait-ok: a stub
+    said = [r.getMessage() for r in caplog.records if "not ready" in r.getMessage()]
+    assert len(said) == 1 and "LocalEntryNotFound" not in caplog.text

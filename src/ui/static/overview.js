@@ -136,20 +136,11 @@ function ovMsgHtml(n, scope, sessions, now) {
     (line ? '<p class="ov-said ' + (n.away || (said && !said.ok) ? 'bad' : '') + '" role="status">' + ovEsc(line) + '</p>' : '') +
     '<div class="ov-acts">' + acts + '</div>' + later + '</article>';
 }
-// The newest messages of what the project says among itself, in turns of one speaker each, when nothing waits for you.
-function ovTurnsHtml(items, now) {
-  var out = [], turn = null, md = function(t) { return typeof talkMarkdown === 'function' ? talkMarkdown(t) : '<p>' + ovEsc(t) + '</p>'; };
-  var end = function() { if (turn) out.push('<article class="talk-turn agent"><header>' + ovEsc(turn.from) + ' <span class="talk-when">' + ovEsc(ovAgo(turn.at, now)) + '</span></header>' + turn.html.join('') + '</article>'); turn = null; };
-  (items || []).forEach(function(m) {
-    if (m.event) return; var from = String(m.from || '');
-    if (!turn || turn.from !== from || Date.parse(m.at) - Date.parse(turn.last) > 3600000) { end(); turn = { from: from, at: m.at, last: m.at, html: [] }; }
-    turn.last = m.at; turn.html.push(md(ovCut(ovPlain(m.headline || m.text), 700)));
-  });
-  end(); return out.join('');
-}
-// Global, nothing waiting: the newest conversations, one message from each, pressed to open.
+// What programs wrote is not content: a list of notices, or a conversation of nothing else, never stands among the messages.
+function ovContent(items) { return (items || []).filter(function(c) { return c.kind !== 'notices' && c.last && c.last.text && !c.last.event && !(c.count && c.events === c.count); }); }
+// Nothing waiting: the newest conversations (of the project, or all), one message from each, the newest at the foot, pressed to open.
 function ovRecentHtml(items, now) {
-  return (items || []).filter(function(c) { return c.kind !== 'notices' && c.last && c.last.text && !c.last.event; }).slice(0, 8).reverse().map(function(c) {
+  return ovContent(items).slice(0, 8).reverse().map(function(c) {
     var title = typeof convoTitle === 'function' ? convoTitle(c) : c.title || '';
     return '<article class="talk-turn agent ov-msg" data-convo="' + ovEsc(String(c.id)) + '" tabindex="0" aria-label="' + ovEsc(title) + ': press to open"><header>' + ovEsc(c.last.from || '') + ' <span class="talk-when">' + ovEsc((title ? title + ' · ' : '') + ovAgo(c.last.at, now)) + '</span></header><p>' + ovEsc(ovCut(ovPlain(c.last.text), 300)) + '</p></article>';
   }).join('');
@@ -159,8 +150,8 @@ async function ovTalkLoad() {
   if (got && Date.now() - got.at < 8000) return;
   OV.talk[key] = Object.assign({}, got || {}, { at: Date.now() });
   if (scope.kind === 'global') { var l = await netJson('/conversations?level=all&limit=30'); OV.talk[key].list = l.items || []; return; }
-  var list = await netJson('/conversations?level=project&project=' + encodeURIComponent(scope.id) + '&limit=30'), own = (list.items || []).filter(function(c) { return c.kind === 'project' && c.project === scope.id; })[0];
-  OV.talk[key].items = own ? (await netJson('/conversations/' + encodeURIComponent(own.id) + '?limit=12')).items || [] : [];
+  var list = await netJson('/conversations?level=project&project=' + encodeURIComponent(scope.id) + '&limit=30');
+  OV.talk[key].list = (list.items || []).filter(function(c) { return !c.project || c.project === scope.id; });
 }
 
 // ── The box ─────────────────────────────────────────────────────────────────
@@ -206,7 +197,7 @@ function overviewPaint() {
   var low = box.scrollHeight - box.scrollTop - box.clientHeight < 80, html, talk = OV.talk[shell] || {};
   if (qs.length) html = ovAsc(qs).map(function(n) { return ovMsgHtml(n, scope, sessions, now); }).join('');
   else if (OV.needs === null) html = '<p class="home-quiet" role="status">' + ovEsc(OV.loadErr || 'Reading the questions…') + '</p>';
-  else html = '<p class="home-quiet" role="status">' + (scope.kind === 'project' ? 'Nothing waits for you here.' : 'Nothing waits for you.') + '</p>' + (scope.kind === 'project' ? ovTurnsHtml(talk.items, now) : ovRecentHtml(talk.list, now));
+  else html = ovRecentHtml(talk.list, now) + '<p class="home-quiet ov-none" role="status">' + (scope.kind === 'project' ? 'Nothing waits for you here.' : 'Nothing waits for you.') + '</p>';
   var picked = qs.find(function(n) { return ovKey(n) === OV.cur; }) || null;
   var focus = document.activeElement && document.activeElement.closest && document.activeElement.closest('#ov-flow') ? document.activeElement.dataset.key : null;
   if (OV.sig['ov-flow'] !== html) { ovSet('ov-flow', html); if (low || !OV.drawn) box.scrollTop = box.scrollHeight; OV.drawn = true; if (focus) { var again = box.querySelector('[data-key="' + CSS.escape(focus) + '"][data-ov="pick"]'); if (again) again.focus({ preventScroll: true }); } }
@@ -358,4 +349,4 @@ if (typeof document !== 'undefined') {
     e.preventDefault(); ovSendNow();
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { OV, ovPlain, ovWords2, ovWhy, ovUndo, ovDone, ovAnswer, ovLater, ovIsQuestion, ovQuestions, ovWords, ovWho, ovCan, ovMsgHtml, ovTurnsHtml, ovRecentHtml, ovAsc, ovPick, ovWrite, ovBoxPaint, ovCurrent };
+if (typeof module !== 'undefined' && module.exports) module.exports = { OV, ovPlain, ovWords2, ovWhy, ovUndo, ovDone, ovAnswer, ovLater, ovIsQuestion, ovQuestions, ovWords, ovWho, ovCan, ovMsgHtml, ovRecentHtml, ovContent, ovAsc, ovPick, ovWrite, ovBoxPaint, ovCurrent };

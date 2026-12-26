@@ -47,7 +47,10 @@ function netEarlyStart() {
   try { saved = JSON.parse(localStorage.getItem('osiris.home.look')); } catch (e) { /* first visit */ }
   var look = !saved || !saved.seen ? { since: now - day, seen: now } : { since: now - saved.seen > gap ? saved.seen : saved.since, seen: now };
   NET.look = look;
-  ['/home/startable', '/home?since=' + encodeURIComponent(new Date(look.since).toISOString()), '/agents/status', '/agents/roles', '/needs', '/permissions', '/console/list', '/global'].forEach(function(u) {
+  // an address that names an agent is opened for its conversation: that is asked for first of all
+  var open = null; try { open = new URLSearchParams(location.search); } catch (e) { /* no address to read */ }
+  var job = open && !open.get('sub') && (/^agent:([\w-]+)$/.exec(open.get('open') || '') || [])[1], talk = job ? ['/sessions/' + job + '/conversation?limit=60', '/sessions/' + job + '/looked'] : [];
+  talk.concat(['/home/startable', '/home?since=' + encodeURIComponent(new Date(look.since).toISOString()), '/agents/status', '/agents/roles', '/needs', '/permissions', '/console/list', '/global']).forEach(function(u) {
     var ctl = typeof AbortController === 'function' ? new AbortController() : null;
     NET_EARLY[u] = { at: now, ctl: ctl, res: fetch(u, ctl ? { signal: ctl.signal } : undefined).catch(function() { return null; }) };
   });

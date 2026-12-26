@@ -1,65 +1,12 @@
 # Osiris: the longer story
 
-The first page is [`../README.md`](../README.md). This page keeps the rest of what the front page used to say: the ideas behind the design and the operator's own first-run steps (a hardware security key and an off-box backup target, which a new install does not need).
+How to install it and what it costs is on the first page, [`../README.md`](../README.md). This page holds the ideas behind the design, and the steps for somebody who runs Osiris as a lasting service: a hardware security key and a backup on another machine, which a new install does not need.
 
 Osiris keeps a record of decisions, promises, handoffs and evidence that outlives the
 session that made them. Every entry says who wrote it, why, and how sure they were, and the
 next agent, human or program, picks up exactly where the last one stopped. Any agent program
 that speaks the Model Context Protocol can read and write it, so Claude Code can leave work
 for Crush and Crush for Claude Code through one small server on your own machine.
-
-## Try it
-
-On Linux with Docker and [`uv`](https://docs.astral.sh/uv/):
-
-```bash
-git clone https://github.com/asuramaya/osiris.git
-cd osiris
-uv sync                        # downloads the packages, about 630 MB
-./osiris setup --check    # looks only: what is installed, what would be written and downloaded
-./osiris setup            # asks for a typed yes, then starts the database and the server
-```
-
-`setup` checks first and changes nothing until you type yes. It leaves anything it did not
-make alone, picks up where it stopped if you run it again, and `./osiris setup --stop`
-stops what it started. On a Mac, or without Docker, it stops with one line and the
-[manual steps](docs/INSTALL.md) apply.
-
-## What it looks like
-
-Three sessions in one project folder, each a real program started fresh: Claude Code, then
-Crush, then Claude Code again. Only the model is scripted (it runs on the same computer and
-needs no key); the programs, their connections to the server and their permission checks are
-real.
-
-1. **Claude Code** decides that export files are named by the UTC day, with the reason (two
-   teams overwrote each other's file), promises to write the export command, and leaves a
-   handoff.
-2. **Crush** starts with nothing in its head, reads the handoff, the promise and the
-   decision with its reason, writes `export-20260105.csv`, closes the promise, records its own
-   decision, makes a new promise and leaves a handoff.
-3. **Claude Code**, new session, reads Crush's handoff and closes the last promise.
-
-```
-decision           claude-code: Export files are named by the UTC day, as export-YYYYMMDD.csv
-promise  resolved  claude-code: Write the export command
-handoff            claude-code: the file naming is decided, the export command is not written yet
-decision           crush: The export command writes export-20260105.csv and refuses to overwrite an existing file
-promise  resolved  crush: Document the export command in the readme
-handoff            crush: the export command writes export-20260105.csv, only the readme is left
-```
-
-Run it yourself: `python scripts/demo_handoff.py` (throwaway database and home folder, your
-real memory is never touched).
-
-## What it does not do
-
-- It does not run on a Mac or Windows yet, or without Docker, through `setup`.
-- It does not start by itself after you restart the computer: run `osiris setup --yes` again.
-- It does not sync between machines.
-- It does not include a model or an agent. It remembers for the ones you bring.
-- Claude Code and Crush are the two programs shown working. Others that speak the protocol
-  should connect the same way; they are not tried here.
 
 ## Why this exists
 
@@ -125,7 +72,7 @@ uv run uvicorn --factory src.api.app:create_app --port 8011            # console
 ```
 
 For systemd units, Docker Compose, and every option in full, see
-[`docs/INSTALL.md`](docs/INSTALL.md).
+[`docs/INSTALL.md`](INSTALL.md).
 
 ## First run
 
@@ -150,9 +97,8 @@ osiris offload-runner tick          # run one offload by hand to confirm it reac
 osiris soul-key restore-drill       # prove the backup actually restores, not just that it accepted one
 ```
 
-The console's Settings pane (open it from the header's gear icon, or the command
-palette) is the ongoing dashboard for both. Full detail: [`docs/KEYS.md`](docs/KEYS.md)
-and [`docs/BACKUP.md`](docs/BACKUP.md).
+Both are watched in the console, under Backups and Settings. Full detail: [`docs/KEYS.md`](KEYS.md)
+and [`docs/BACKUP.md`](BACKUP.md).
 
 **Start your first project.** The two commands worth remembering:
 
@@ -168,27 +114,28 @@ to do.
 
 ## The console and the CLI
 
-The console is a browser UI at `http://127.0.0.1:8011/ui/`: browse the graph, read and
-send mail, run saved compositions, and manage settings, keys, and backups from one
-place.
+The console is a page at `http://127.0.0.1:8011/ui/`. It is the place to work with your agents:
+their conversations, the messages between them, the files of their projects, open work, the map
+of the graph, settings and backups. See [`CONSOLE.md`](CONSOLE.md).
 
 The CLI (`osiris`) and the MCP tool surface are the two supported ways to operate
 Osiris: the CLI for a human at a terminal, MCP tools for an agent. Every read command
-takes `--json` for scripting. See [`docs/CLI.md`](docs/CLI.md) for the full reference.
+takes `--json` for scripting. See [`docs/CLI.md`](CLI.md) for the full reference.
 
 ## Documentation
 
-- [`docs/INSTALL.md`](docs/INSTALL.md): full install and systemd setup
-- [`docs/CLI.md`](docs/CLI.md): the `osiris` command reference
-- [`docs/KEYS.md`](docs/KEYS.md): the encryption key and backup credential
-- [`docs/BACKUP.md`](docs/BACKUP.md): backup schedules and off-box offload targets
-- [`docs/DEPLOY.md`](docs/DEPLOY.md): production deploy and daemon management
-- [`docs/CROSS_HARNESS.md`](docs/CROSS_HARNESS.md): connecting other agent harnesses
-- [`docs/COMPOSER.md`](docs/COMPOSER.md): the composition query language
-- [`docs/RITUAL.md`](docs/RITUAL.md): the agent read/write conventions
-- [`ARCHITECTURE.md`](ARCHITECTURE.md): system design
-- [`docs/REFERENCE.md`](docs/REFERENCE.md): the data model, generated from the code
-- [`ROADMAP.md`](ROADMAP.md): what's built and what's next
+- [`docs/CONSOLE.md`](CONSOLE.md): the web console
+- [`docs/INSTALL.md`](INSTALL.md): full install and systemd setup
+- [`docs/CLI.md`](CLI.md): the `osiris` command reference
+- [`docs/KEYS.md`](KEYS.md): the encryption key and backup credential
+- [`docs/BACKUP.md`](BACKUP.md): backup schedules and off-box offload targets
+- [`docs/DEPLOY.md`](DEPLOY.md): production deploy and daemon management
+- [`docs/CROSS_HARNESS.md`](CROSS_HARNESS.md): connecting other agent harnesses
+- [`docs/COMPOSER.md`](COMPOSER.md): the composition query language
+- [`docs/RITUAL.md`](RITUAL.md): the agent read/write conventions
+- [`ARCHITECTURE.md`](../ARCHITECTURE.md): system design
+- [`docs/REFERENCE.md`](REFERENCE.md): the data model, generated from the code
+- [`ROADMAP.md`](../ROADMAP.md): what's built and what's next
 
 ## Constitution
 
@@ -205,12 +152,12 @@ A short list of invariants this system holds to:
 ## License
 
 Osiris is free software licensed under the
-**[GNU Affero General Public License v3.0](LICENSE)**. AGPL-3.0 is a network-copyleft
+**[GNU Affero General Public License v3.0](../LICENSE)**. AGPL-3.0 is a network-copyleft
 license: if you run a modified Osiris as a service other people use over a network,
 you must offer them the corresponding source.
 
 For guidelines on responsible use and keyless public entity collection, see
-[`RESPONSIBLE_USE.md`](RESPONSIBLE_USE.md).
+[`RESPONSIBLE_USE.md`](../RESPONSIBLE_USE.md).
 
 Third-party assets vendored under `src/ui/static/vendor/` and `src/api/inbox/static/`
 keep their own upstream licenses (MIT, per the headers preserved in each file).

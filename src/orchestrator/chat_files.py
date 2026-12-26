@@ -19,6 +19,7 @@ The answer: {kind, ...}. `kind` is one of image, text, folder, missing, not_show
 from __future__ import annotations
 
 import fnmatch
+import functools
 import os
 import re
 import stat
@@ -75,6 +76,13 @@ def _under(path: Path, base: Path) -> bool:
     return path == base or base in path.parents
 
 
+@functools.lru_cache(maxsize=8192)
+def _secret_name(low: str) -> bool:
+    """Does this file or folder name (lower case) say that it holds a secret? One page of a
+    conversation asks for the same few hundred names thousands of times."""
+    return any(fnmatch.fnmatchcase(low, pat) for pat in _NAMES)
+
+
 def forbidden(real: Path, home: Path, root: Path | None = None) -> str | None:
     """Why this real path is never shown, in plain words; None when nothing forbids it. The
     project's own folder name is not judged, only what is inside it."""
@@ -98,8 +106,7 @@ def forbidden(real: Path, home: Path, root: Path | None = None) -> str | None:
     judged = real.relative_to(root).parts if root is not None and _under(
         real, root) else real.parts
     for part in judged:
-        low = part.lower()
-        if any(fnmatch.fnmatch(low, pat) for pat in _NAMES):
+        if _secret_name(part.lower()):
             return "Its name says it holds a key, a password or other secrets."
     return None
 

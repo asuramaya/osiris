@@ -38,10 +38,19 @@ function harnessTasksHtml(job) {
     left.concat(tasks.filter(function(t) { return t.state === 'done'; }).slice(-8)).map(function(t) { return '<li class="' + t.state + '"><span>' + homeText(t.name) + '</span>' + (word[t.state] ? ' <em>' + word[t.state] + '</em>' : '') + '</li>'; }).join('') + '</ol>' + (done > 8 ? '<p class="home-quiet">' + (done - 8) + ' more are done.</p>' : '') + '</details>';
 }
 // The status: a summary in the agent's own words, set in italics so it is not read as something it just said.
-function harnessStatusHtml(job, line) {
-  // always in the same place, under the name: its own summary with its age, or, where it has written none, its one line of what it does
-  var r = harnessOf(job).recap, text = r && r.text ? r.text : line || ''; if (!text) return '';
-  var open = !!HARN.statusOpen, age = r && r.text && r.at && typeof homeAgo === 'function' ? homeAgo(r.at, typeof netNow === 'function' ? netNow() : Date.now()) : '';
+// What the Status says of a session (row: as the list of sessions has it): what it does now, or what it waits for and from whom.
+// Its own summary is written when it stops, so it counts only while the session rests and nothing was done since: at work, or while
+// it waits for you, the summary is of before. Without a row only the summary is known.
+function harnessSays(job, line, row) {
+  var r = harnessOf(job).recap, text = (row && (row.whole || row.line)) || line || '', since = r && row && row.at ? Date.parse(r.at) >= Date.parse(row.at) : true;
+  if (row && row.needs && !row.quiet && (row.state === 'waiting' || row.state === 'stopped') && text) return { text: 'Waits for you: ' + text, at: null };
+  if (r && r.text && !(row && (row.quiet || row.state === 'working' || (!since && text)))) return { text: r.text, at: r.at };
+  return { text: text, at: null };
+}
+function harnessStatusHtml(job, line, row) {
+  // always in the same place, at the top of the right side, with the age of a summary
+  var r = harnessSays(job, line, row), text = r.text; if (!text) return '';
+  var open = !!HARN.statusOpen, age = r.at && typeof homeAgo === 'function' ? homeAgo(r.at, typeof netNow === 'function' ? netNow() : Date.now()) : '';
   return '<button type="button" class="hd-status" data-hd-status aria-expanded="' + open + '" title="' + (open ? 'Show less' : 'Show all of it') + '"><b>Status</b><em>' + homeText(text.charAt(0).toUpperCase() + text.slice(1)) + '</em>' + (age ? '<span>' + homeText(age) + '</span>' : '') + '</button>';
 }
 function harnessTailHtml(talk) { return talk.job && !talk.sub && !talk.project ? harnessTasksHtml(talk.job) : ''; }
@@ -104,4 +113,4 @@ if (typeof document !== 'undefined') document.addEventListener('click', function
   if (!e.target.closest || !e.target.closest('[data-hd-status]') || String(getSelection() || '')) return;
   HARN.statusOpen = !HARN.statusOpen; if (typeof talkPaintFrame === 'function') talkPaintFrame(); if (typeof detPaint === 'function') detPaint(true);
 });
-if (typeof module !== 'undefined' && module.exports) module.exports = { HARN, harnessModeHtml, harnessTasksHtml, harnessStatusHtml, harnessTailHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { HARN, harnessModeHtml, harnessTasksHtml, harnessStatusHtml, harnessSays, harnessTailHtml };

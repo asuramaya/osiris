@@ -88,7 +88,20 @@ another folder only finds it by searching.
 ./osiris search "UTC day"
 ```
 
-The console, an optional viewer, is at http://127.0.0.1:8011/ui/.
+## The console
+
+The console is a page in your browser, at http://127.0.0.1:8011/ui/. If your agents are Claude Code
+sessions that run in the background, you can work with them from there and leave the terminal closed:
+
+- **Agents**: every session by project, what it is doing now, and its conversation. You write to it
+  in the box at the foot, send it pictures, answer its questions and follow its helpers and commands.
+- **Messages**: what agents ask each other and you, as conversations.
+- **Beside a conversation**: the project's files with an editor and their changes, open work,
+  messages, what is running, and what happened.
+- **Map**: the decisions, promises and files as a picture you can walk through.
+
+It shows and changes only what is on your own computer. The guide is
+[`docs/CONSOLE.md`](docs/CONSOLE.md).
 
 ## What it looks like
 
@@ -158,7 +171,7 @@ sessions read about twice as much text with it.
 
 ## More
 
-[`docs/INSTALL.md`](docs/INSTALL.md) (by hand) ·
+[`docs/CONSOLE.md`](docs/CONSOLE.md) (the web console) · [`docs/INSTALL.md`](docs/INSTALL.md) (by hand) ·
 [`docs/CLI.md`](docs/CLI.md) (every command) · [`docs/BACKUP.md`](docs/BACKUP.md) ·
 [Running it for a whole team of agents](docs/TEAM.md) ·
 [the ideas behind it](docs/OVERVIEW.md) · [`ARCHITECTURE.md`](ARCHITECTURE.md) ·

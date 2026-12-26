@@ -787,6 +787,9 @@ async def _escalate_poison_sweep(ctx: dict[str, Any], row: Any) -> None:
         "UPDATE sweep_ledger SET completed_at = now() WHERE id = $1", row["id"])
 
 
+_told_model_missing = False
+
+
 async def embed_pass(ctx: dict[str, Any]) -> int:
     """The semantic index's backfill walk (max-level ruling a0cfcca1): embed every
     searchable winner text whose hash moved, drop vectors of inactive objects. The hash
@@ -805,7 +808,13 @@ async def embed_pass(ctx: dict[str, Any]) -> int:
         try:
             await asyncio.wait_for(asyncio.to_thread(fetch_model, embedder.model), 120.0)
         except Exception as exc:  # noqa: BLE001 - offline or slow: the route stays closed
-            _log.warning("embed model fetch failed: %r", exc)
+            global _told_model_missing
+            if not _told_model_missing:     # one plain line, once, not the library's error
+                from src.missing import meaning_not_ready
+
+                _told_model_missing = True
+                _log.info("%s", meaning_not_ready())
+            _log.debug("embed model fetch failed: %r", exc)
             return 0
     try:
         report = await embed_backfill(actions.pool, embedder)

@@ -148,3 +148,33 @@ def test_a_letter_is_folded_only_when_nothing_is_lost() -> None:
     assert [r["id"] for r in got["folded"]] == [2]
     assert got["folded"][0]["also"] == [1] and got["folded"][0]["waiting"] == 13
     assert (got["asks"], got["later"], got["other"], got["thread"]) == (2, 2, 2, 2)
+
+
+@needs_node
+def test_a_quiet_refresh_reads_what_the_open_tab_shows_and_the_rest_every_fourth_time() -> None:
+    got = _run("""
+let asked=[];globalThis.document={querySelector:()=>null,getElementById:()=>null};
+globalThis.sideTab=()=>'work';
+globalThis.netJson=async u=>{asked.push(u.split('?')[0]);return {items:[]};};
+Object.assign(D,{scope:{kind:'global'},data:{},pending:0,whole:false,loaded:false,due:false,beat:0});
+const rounds=[];await d.detLoad(true);rounds.push(asked);
+for(let i=0;i<4;i++){asked=[];await d.detLoad(true);rounds.push(asked);}
+asked=[];const whole=d.detLoad();asked=[];await d.detLoad(true);await whole;rounds.push(asked);
+return rounds;""")
+    whole = ["/needs", "/work", "/messages", "/needs/since"]
+    assert got[0] == whole                                 # nothing was read yet: all of it
+    assert got[1:5] == [["/work"], ["/work"], ["/work"], whole]
+    assert got[5] == whole                                 # it overtook a whole reading, so it is one
+
+
+@needs_node
+def test_an_agent_whose_name_is_not_read_yet_is_not_asked_about_by_its_number() -> None:
+    got = _run("""
+const asked=[];globalThis.document={querySelector:()=>null,getElementById:()=>null};
+globalThis.homeLoad=()=>{};globalThis.HOME_DATA=null;
+globalThis.netJson=async u=>{asked.push(u);return {items:[]};};
+Object.assign(D,{scope:{kind:'agent',id:'ab12',name:'ab12'},data:{},whole:false,loaded:false});
+await d.detLoad();const before=asked.length;
+globalThis.HOME_DATA={sessions:[]};D.scope.name='Ada';await d.detLoad();
+return {before,after:asked.filter(u=>u.includes('ab12')).length,asked:asked.length};""")
+    assert got == {"before": 0, "after": 0, "asked": 4}

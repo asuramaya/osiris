@@ -169,8 +169,16 @@ function detPlainError(message) {
   var m = /no agent named '([^']+)'/.exec(String(message || ''));
   return m ? m[1] + ' has no seat yet, so there is no work, mail or history of its to show here.' : '';
 }
-async function detLoad() {
-  var turn = ++DET.turn, sc = DET.scope; if (!sc) return;
+// quiet: the refresh every few seconds. It reads what the open tab shows; the other tabs' lists (their numbers) every fourth
+// time, and what needs you is read with the list of agents anyway. A tab that is opened is read at once (sideGo).
+async function detLoad(quiet) {
+  var sc = DET.scope; if (!sc) return;
+  // an agent whose name is not known yet: its lists are asked for by name, so they wait for the first reading of Home (detBaseWait)
+  if (sc.kind === 'agent' && sc.name === sc.id && typeof HOME_DATA !== 'undefined' && !HOME_DATA && typeof homeLoad === 'function') return;
+  var turn = ++DET.turn, tab = typeof sideTab === 'function' ? sideTab(DET) : '';
+  // a whole reading that is overtaken by a quiet one is owed: the quiet one is then a whole one
+  var all = quiet !== true || !DET.whole || !!DET.due || (DET.beat = (DET.beat || 0) + 1) % 4 === 0, on = function(t) { return all || tab === t; }, talks = typeof sideConvos === 'function' && sideConvos();
+  if (all) DET.due = true;
   var q = detProjectQuery(sc), failed = null, paths = [];
   // counted from nought each time (a reading that was overtaken never reports back), and only until
   // everything was read once: a quiet refresh says nothing
@@ -182,11 +190,11 @@ async function detLoad() {
   };
   DET.data = DET.data || {};
   await Promise.all([
-    one('/needs', function() { /* needsRead has handed it out */ }, needsRead),
-    one('/work?limit=500' + (q ? '&' + q : ''), function(g) { DET.data.work = g; }),
-    one('/messages?which=mine&limit=100' + (sc.kind === 'project' ? '&project=' + encodeURIComponent(sc.id) : ''), function(g) { DET.data.mail = g; }),
-    typeof convosLoad === 'function' ? convosLoad(sc).then(function() { if (turn === DET.turn) detPaint(); }, function(e) { if (turn === DET.turn) failed = failed || e; }) : null,
-    one('/needs/since' + (DET.since ? '?since=' + encodeURIComponent(DET.since) : ''), function(g) { DET.data.since = g; }),
+    all ? one('/needs', function() { /* needsRead has handed it out */ }, needsRead) : null,
+    !on('work') && tab !== 'history' ? null : one('/work?limit=500' + (q ? '&' + q : ''), function(g) { DET.data.work = g; }),
+    !all && (tab !== 'mail' || talks) ? null : one('/messages?which=mine&limit=100' + (sc.kind === 'project' ? '&project=' + encodeURIComponent(sc.id) : ''), function(g) { DET.data.mail = g; }),
+    on('mail') && typeof convosLoad === 'function' ? convosLoad(sc).then(function() { if (turn === DET.turn) detPaint(); }, function(e) { if (turn === DET.turn) failed = failed || e; }) : null,
+    !on('history') ? null : one('/needs/since' + (DET.since ? '?since=' + encodeURIComponent(DET.since) : ''), function(g) { DET.data.since = g; }),
   ]);
   if (turn !== DET.turn) return;
   DET.old = typeof netOld === 'function' && paths.some(function(u) { return netOld(u); });
@@ -197,8 +205,8 @@ async function detLoad() {
     clearTimeout(DET.retryTimer); DET.retryTimer = setTimeout(function() { if (DET.scope) detLoad(); }, wait * 1000);
     detPaint(); return;
   }
-  DET.error = ''; DET.tries = 0; DET.whole = true; clearTimeout(DET.retryTimer);
-  DET.data.lineage = await detLineage(sc);
+  DET.error = ''; DET.tries = 0; DET.whole = true; DET.due = false; clearTimeout(DET.retryTimer);
+  if (on('history') || !DET.data.lineage) DET.data.lineage = await detLineage(sc);
   if (turn !== DET.turn) return;
   if (DET.want) { var w = DET.want; DET.want = null; detWant(w); if (w.i) return; }
   detPaint();
@@ -300,7 +308,7 @@ function detBaseKnown() {
 // the name is waited for a quarter of a second at a time, not until the next quiet refresh
 function detBaseWait() {
   clearTimeout(DET.baseTimer); var b = DET.base; if (!b || b.kind !== 'agent' || b.project) return;
-  DET.baseTimer = setTimeout(function() { if (DET.base !== b) return; if (detBaseKnown()) detLoad(); else if (typeof HOME_DATA === 'undefined' || !HOME_DATA) detBaseWait(); }, 250);
+  DET.baseTimer = setTimeout(function() { if (DET.base !== b) return; if (detBaseKnown() || (!DET.whole && typeof HOME_DATA !== 'undefined' && HOME_DATA)) detLoad(); else if (typeof HOME_DATA === 'undefined' || !HOME_DATA) detBaseWait(); }, 250);
 }
 // What is open beside the pane: global, a project or an agent. The pane starts at that level.
 function detScope(kind, id, name) {
@@ -396,6 +404,6 @@ if (typeof document !== 'undefined') {
     e.preventDefault(); var r = detCurrent(), text = (DET.drafts[DET.sel] || '').trim();
     if (r && text) detAct(e.target.dataset.tell ? 'tell' : 'answer', e.target.dataset.tell ? { text: text, session: e.target.dataset.tell } : { text: text });
   });
-  setInterval(function() { if (!document.hidden && DET.scope && detHost()) detLoad(); }, 8000);
+  setInterval(function() { if (!document.hidden && DET.scope && detHost()) detLoad(true); }, 8000);
 }
 if (typeof module !== 'undefined' && module.exports) module.exports = { detWorkState, NEEDS, needsRead, detPlainError, openMail, openNeeds, detLoad, detRowsFor, detRank, DET, DET_GROUPS, DET_PILES, detGroupOf, detGroupOfKey, detGroupsOf, detCurrent, detOneRowEach, detShortAgo, detWho, detReset, detScope };

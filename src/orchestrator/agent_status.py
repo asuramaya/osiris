@@ -126,10 +126,18 @@ def _helper_did(path: Path, mtime: float) -> str | None:
     return text
 
 
+def _meta_parent(told: dict[str, Any] | None) -> str | None:
+    """The helper that started this helper, when one did (a helper of a helper), else None."""
+    up = (told or {}).get("parentAgentId")
+    return str(up) if isinstance(up, str) and _TASK.match(up) else None
+
+
 def _meta_model(told: dict[str, Any] | None) -> str | None:
     """The model a helper was started on, as its own record names it ("haiku"), or None."""
     model = (told or {}).get("model")
-    return str(model)[:40] if isinstance(model, str) and model else None
+    if not isinstance(model, str) or not model or model == "inherit":   # says nothing
+        return None
+    return str(model)[:40]
 
 
 def children(
@@ -170,7 +178,9 @@ def children(
     folder = _helpers_dir(state, projects)
     for ident, row in out.items():
         if row["kind"] == "helper" and folder is not None:
-            row["model"] = _meta_model(_json(folder / f"agent-{ident}.meta.json"))
+            told_here = _json(folder / f"agent-{ident}.meta.json")
+            row["model"] = _meta_model(told_here)
+            row["parent"] = _meta_parent(told_here)
     ended: list[tuple[float, dict[str, Any]]] = []
     try:
         metas = list(folder.glob("agent-*.meta.json")) if folder else []
@@ -191,7 +201,7 @@ def children(
         began = _first_time(meta.with_name(f"agent-{ident}.jsonl"))
         ended.append((last, {"id": ident, "kind": "helper", "running": False, "started": began,
                              "ended": last, "name": name, "command": None,
-                             "model": _meta_model(told),
+                             "model": _meta_model(told), "parent": _meta_parent(told),
                              "did": _helper_did(meta.with_name(f"agent-{ident}.jsonl"), last)}))
     ended.sort(key=lambda e: -e[0])
     rows = [*out.values(), *(e for _, e in ended[:_HELPERS])]
@@ -307,7 +317,7 @@ def helper_facts(
         return None
     parent = re.sub(r"^\[[^\]]*\]\s*", "", str(state.get("name") or "")).strip()
     return {"id": helper, "name": name, "task": task or None,
-            "model": model or (str(told.get("model")) if told.get("model") else None),
+            "model": model or _meta_model(told),
             "tokens": used or None, "started": first.timestamp() if first else None,
             "last": last.timestamp() if last else None, "finished": bool(told.get("finished")),
             "depth": told.get("spawnDepth") if isinstance(told.get("spawnDepth"), int) else None,
@@ -338,7 +348,10 @@ def helper_way(
     return way
 
 
-def helper_words(name: str, helper: str, text: str, way: list[dict[str, str]] | None = None) -> str:
+def helper_words(
+    name: str, helper: str, text: str, way: list[dict[str, str]] | None = None,
+    *, stop: bool = False,
+) -> str:
     """What the agent that started a helper is told when the operator writes to the helper: what
     the operator wrote, whole, marked as the operator's and as meant for that helper. The harness
     has no door to a helper but its starter's SendMessage, so the starter is asked to pass it on."""
@@ -347,6 +360,10 @@ def helper_words(name: str, helper: str, text: str, way: list[dict[str, str]] | 
         names = ", then ".join(f'"{w["name"]}" (id {w["id"]})' for w in way)
         down = (f" It is not your own helper but one further down: the way is {names}, then the "
                 "helper itself. Pass it down that way, each passing it on with SendMessage.")
+    if stop:   # the click on Stop: the agent is asked to stop it
+        return (f'The operator asks you to stop the helper "{name}" (id {helper}).{down} '
+                "Stop it now: with TaskStop if it is a background task, else with SendMessage "
+                "asking it to end at once. Do not start it again.")
     return (f'The operator wrote to the helper "{name}" (id {helper}).{down} Pass it on with '
             f"SendMessage to that helper, as what the operator wrote, unchanged:\n\n{text.strip()}")
 

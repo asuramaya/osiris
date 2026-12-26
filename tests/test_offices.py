@@ -113,7 +113,7 @@ async def test_establish_office_the_whole_ceremony(
     assert "house **butlerhouse**" in orders
     assert "never formally declared" in orders          # no governs links yet: instruct
     assert "not yet seated" in orders                   # unbound lineage: the on-ramp note
-    assert "GRADE EVERY DM" in orders                    # every seat born knowing this now
+    assert "Grade every message" in orders                    # every seat born knowing this now
     assert (office / ".osiris").read_text().startswith('project = "butlerhouse"')
     # a fresh office also gets a live-state scratchpad (the charter file) beside its
     # standing orders
@@ -303,7 +303,7 @@ async def test_establish_office_renders_peer_addendum_when_peered(
     assert "Two-tier decisions" in orders and "Mutual hold" in orders
     # the surrounding sections are untouched: one blank line on either side, same as
     # the unpeered rendering's own spacing
-    assert "## How to work from an office" in orders
+    assert "## How to work from this folder" in orders
 
 
 async def test_establish_office_renders_no_peer_addendum_when_unpeered(

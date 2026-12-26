@@ -260,12 +260,12 @@ async def test_compile_managed_body_worker_has_gates_coordinator_does_not(
         office="/tmp/cbboss", seat_line=" — durable identity `y`.",
         charter_block="You govern: none.", peer_block="\n", role="coordinator")
 
-    assert "Gates before any commit" in worker_body
+    assert "Checks before you hand in" in worker_body
     assert "The review loop" in worker_body
     assert "Your role: WORKER" in worker_body
-    assert "Gates before any commit" not in coord_body
+    assert "Checks before you hand in" not in coord_body
     assert "Your role: COORDINATOR" in coord_body
-    assert "The desk pattern" in coord_body
+    assert "How work reaches you" in coord_body
 
 
 # ═══ "## Your team": promote writes the bond down, this writes it up ═══

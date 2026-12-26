@@ -16,7 +16,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-HARNESS="${1:-/home/asuramaya/code/dsh/deepseek-harness}"
+HARNESS="${1:-$HOME/code/deepseek-harness}"
 PROFILE="${2:-$HOME/.dsh/profiles/web}"
 PKG_DIR="$HARNESS/packages/experimental/osiris-bridge"
 PKG_NAME="@deepseek-ai/dsh-experimental-osiris-bridge"

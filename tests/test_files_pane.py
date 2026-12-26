@@ -57,7 +57,12 @@ async def _stub(page: Any) -> None:
             body = {"commits": COMMITS[at:at + 20], "more": at + 20 < len(COMMITS)}
         elif "/files/commits/" in path:
             body = {"changed": [{"path": "src/cli.py", "state": "changed", "added": 4, "removed": 1}, {"path": "docs/page7.md", "state": "new", "added": 9, "removed": 0}], "more": 0, "hidden": 0}
+        elif path.endswith("/files/history"):
+            at = int(q.get("skip", "0"))
+            SAID.append(f"history {want} {at}")
+            body = {"commits": [c | ({"path": "src/old.py"} if c["id"].endswith("019") else {}) for c in COMMITS[at:at + 20]], "more": at + 20 < len(COMMITS), "next": at + 20, "hidden": 1, "part": False} if want == "src/api/app.py" else {"commits": [], "more": False, "next": 0, "hidden": 0, "part": False}
         elif path.endswith("/files/diff"):
+            SAID.append("of " + want)
             SAID.append("diff " + q.get("commit", ""))
             body = DIFF
         elif path.endswith("/job1/file"):
@@ -247,8 +252,8 @@ def test_a_file_opens_in_the_middle_with_its_change_and_the_list_stays(chromium_
     got = _go(1280, _middle)
     assert got["inside"] == "chat-host" and got["list"] == [3, "src/api/app.py"]
     assert got["diff"] == ["ctx", "del", "add"] and got["sideways"] is True
-    assert got["switch"] == ["Change:true", "File:false"] and got["file"] == ["1", "2", "3"]
-    assert got["chat"] == {"title": "src/cli.py", "hit": "2", "sw": False, "own": True, "focus": "fileview"}
+    assert got["switch"] == ["Change:true", "File:false", "History:false"] and got["file"] == ["1", "2", "3"]
+    assert got["chat"] == {"title": "src/cli.py", "hit": "2", "sw": True, "own": True, "focus": "fileview"}
     assert got["outside"] == ["/w/other.py", False]
     assert got["given"] == ["<b>not sent</b>", False, False]      # shown as text, and there is no path to copy
     assert got["tabs"] == [["app.py", False], ["cli.py", False], ["note.txt", True]] and got["next"] == [["app.py", False], ["cli.py", True]]
@@ -534,7 +539,7 @@ async def _draft(page: Any) -> dict[str, Any]:
 def test_an_editor_takes_over_a_text_file_and_words_not_saved_are_not_lost(chromium_available: bool) -> None:  # noqa: F811
     got = _go(1500, _draft)
     assert got["kept"] == got["again"] == "my words" and got["tabs"] == [[True, False]]
-    assert got["saved"] == [2, True, "my words"] and got["in_change"] == [False, False]
+    assert got["saved"] == [3, True, "my words"] and got["in_change"] == [False, False]
     assert got["asked"] == [True] and got["left"] == 1      # the first click asks, the second closes
     assert got["handed"][0][:2] == ["README.md", "job1"] and "fv-body" in got["handed"][0][2]
 
@@ -634,7 +639,7 @@ async def _chat(page: Any) -> dict[str, Any]:
 def test_a_change_in_the_chat_opens_in_the_tab_of_its_file_and_leads_back(chromium_available: bool) -> None:  # noqa: F811
     got = _go(1500, _chat)
     assert got["line"] == "2 files changed +3 \u22121"       # a step that failed changed nothing
-    assert got["one"] == ["src/cli.py", "Changed in the chat", True, ["true", "false"]]
+    assert got["one"] == ["src/cli.py", "Changed in the chat", True, ["true", "false", "false"]]
     assert got["lines"] == ["line one", "\u2212old", "+new"] and got["short"] == 3
     assert got["file"] == ["line one", "line two", "line three"] and got["hit"] == "line two" and got["both"]
     assert got["back"] == [["e1"], False, 1] and got["same"] == [1, False]
@@ -718,6 +723,39 @@ def test_words_are_found_in_the_files_and_a_press_opens_the_line(chromium_availa
     assert got["key"] == ["w:src/api/app.py", 1] and got["entered"] == ["tests/test_app.py", 3]
     assert got["none"] == ["No file by that name.", "In the text", "No file holds these words."]
     assert got["one"] == ["No file by that name."] and got["asked"] == []
+
+
+async def _history(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    out: dict[str, Any] = {}
+    rows = "document.querySelectorAll('.fv-commit').length"
+    await q("fileOpen('job1', 'src/api/app.py', {own: true, mode: 'change', from: 'list'})"); await page.wait_for_selector("#fileview .df-line.add")
+    out["switch"] = await q("[...document.querySelectorAll('.fp-switch button')].map(b => [b.textContent, b.closest('.fp-switch').offsetHeight])")
+    SAID.clear(); await page.click("[data-fv-mode=history]"); await page.wait_for_selector(".fv-commit")
+    out["first"] = await q("[" + rows + ", [...document.querySelectorAll('.fv-commit')][0].innerText.split('\\n').slice(1), document.querySelector('.fv-commit').offsetHeight, document.activeElement.textContent, fileHere().pm, !!document.querySelector('.df-code')]")
+    await page.focus("[data-fv-hist=more]"); await page.keyboard.press("Enter"); await page.wait_for_function(rows + " === 25"); out["more"] = await q("[document.activeElement.dataset.fvHist, !!document.querySelector('[data-fv-hist=more]'), document.querySelector('.fv-hist').parentNode.innerText.includes('2 not named')]")
+    # a press shows what that commit did to the file, by the name it had there, in the same tab
+    await page.focus("[data-fv-hist='24']"); await page.keyboard.press("Enter"); await page.wait_for_selector(".fv-part .df-line.add")
+    out["did"] = await q("[document.querySelector('.fv-didsay').innerText.includes('then called src/old.py'), document.querySelector('.fv-didsay b').textContent, document.activeElement.dataset.fvHist, filesState('job1').tabs.length]")
+    out["asked"] = [x for x in SAID if x.startswith(("history", "diff", "of "))]
+    await page.keyboard.press("Enter"); await page.wait_for_selector(".fv-commit"); out["back"] = await q("[document.activeElement.dataset.fvHist, " + rows + "]")
+    await page.click("[data-fv-mode=file]"); await page.wait_for_selector("#fileview .df-line"); out["file"] = await q("[document.querySelectorAll('.fv-commit').length, fileHere().pm]")
+    # one no commit knows, one that is not of the folder, and a folder without git
+    await q("fileOpen('job1', 'README.md', {own: true, mode: 'history'})"); await page.wait_for_function("document.querySelector('.fv-body').innerText.includes('No commit')")
+    await q("fileOpen('job1', '/w/other.py')"); await page.wait_for_selector("#fileview .df-line"); out["other"] = await q("!!document.querySelector('.fp-switch')")
+    out["nogit"] = await q("(() => { const S = filesState('job1'), v = S.tabs.find(t => t.path === 'README.md'); S.info.git = false; return [fileHasHistory(S, v), fileShows(S, v)]; })()")
+    out["bad"] = await q("[filesHistoryHtml({path: 'a', hist: {list: [], error: '<b>no</b>'}}), filesHistoryHtml({path: 'a', hist: {list: [{id: '1', title: '<i>x</i>', who: '<u>', when: ''}]}})].some(h => /<(b|i|u)>/.test(h))")
+    return out
+
+
+def test_the_history_of_a_file_is_the_third_view_and_a_commit_opens_in_the_same_tab(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1500, _history)
+    assert got["switch"] == [["Change", 32], ["File", 32], ["History", 32]]
+    assert got["first"] == [20, ["Ada", "Work number 1"], 32, "History", "history", False]
+    assert got["more"] == ["20", False, True] and got["back"] == ["24", 25]
+    assert got["did"] == [True, "Work number 25", "list", 1]
+    assert got["asked"] == ["history src/api/app.py 0", "history src/api/app.py 20", "of src/old.py", "diff " + COMMITS[24]["id"]]
+    assert got["file"] == [0, None] and got["other"] is False and got["nogit"] == [False, "file"] and got["bad"] is False
 
 
 async def _quick(page: Any) -> dict[str, Any]:

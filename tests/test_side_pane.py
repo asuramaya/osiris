@@ -34,7 +34,7 @@ D.data={needs:[
   need('thread','t2','Which colour should it be?','osiris',{who:'Ada',label:'Waiting on you',acts:['answer','close','give','keep']}),
   need('session','s1','Ra needs your input','osiris',{label:'Waiting',session:'s1',text:'May I restart the box?',acts:['send']})],
  work:{items:[
-  {id:'t1',title:'Nobody was asked this',pile:'yours',project:'osiris',who:null,opened:'2026-12-01T00:00:00Z',can:['close']},
+  {id:'t1',title:'Nobody was asked this',pile:'yours',project:'osiris',who:null,opened:'2026-12-20T00:00:00Z',can:['close']},
   {id:'t2',title:'Which colour should it be?',pile:'yours',project:'osiris',who:'Ada',opened:'2026-12-01T00:00:00Z',can:['close']},
   {id:'w1',title:'Paint the gate',pile:'working',project:'osiris',who:'Ra',opened:'2026-12-23T00:00:00Z',can:['close','give','keep']},
   {id:'w2',title:'Order <b>paint</b>',pile:'waiting',project:'yard',who:'Bo',opened:'2026-12-23T00:00:00Z',can:['close']}]},
@@ -59,10 +59,10 @@ def test_work_starts_with_what_someone_asked_and_keeps_apart_what_nobody_asked()
 
 @needs_node
 def test_a_page_holds_what_fits_and_the_foot_says_which_of_how_many() -> None:
-    got = _js("""D.data.work.items=[...Array(12)].map((_,i)=>({id:'x'+i,title:'Thing '+i,pile:'working',project:'osiris',who:'Ra',opened:'2026-12-23T00:00:00Z',can:[]})); D.data.needs=[]; D.size=5;
-      const a=draw(), foot=s.sideFootHtml(D,a,5); s.SIDE.starts=[0,5,10]; const b=draw(), last=s.sideFootHtml(D,b,2); return {a:a.body,foot,b:b.body,last};""")
-    assert got["a"].count("<li") == 5 and "1 to 5 of 12" in got["foot"] and 'data-side-turn="-1" aria-label="Before" disabled' in got["foot"]
-    assert got["b"].count("<li") == 2 and "11 to 12 of 12" in got["last"] and 'data-side-turn="1" aria-label="Next" disabled' in got["last"]
+    got = _js("""D.data.work.items=[...Array(12)].map((_,i)=>({id:'x'+i,title:'Thing '+i,pile:'working',project:'osiris',who:'Ra',opened:'2026-12-23T00:00:00Z',can:[]})); D.data.needs=[]; D.size=5; s.SIDE.open['g:working:Ra']=true;   // the group is opened: its twelve and its line make thirteen
+      const a=draw(), foot=s.sideFootHtml(D,a,5); s.SIDE.starts=[0,5,10]; const b=draw(), last=s.sideFootHtml(D,b,3); return {a:a.body,foot,b:b.body,last};""")
+    assert got["a"].count("<li") == 5 and "1 to 5 of 13" in got["foot"] and 'data-side-turn="-1" aria-label="Before" disabled' in got["foot"]
+    assert got["b"].count("<li") == 3 and "11 to 13 of 13" in got["last"] and 'data-side-turn="1" aria-label="Next" disabled' in got["last"]
 
 
 @needs_node
@@ -171,10 +171,11 @@ def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_broug
             await page.press("#det-answer", "Enter"); await page.wait_for_function("document.querySelector('.sd-body').textContent.includes('Thing number 0')", timeout=20000)
             res["after"] = await page.text_content(".sd-body")
             await page.click("[data-side-back]") if await page.query_selector("[data-side-back]") else None
+            await q("SIDE.open['g:working:Ada'] = true; detPaint(true)")      # the group of twenty is opened: its line and the twenty
             res["list"] = [await q(over), await q("document.querySelectorAll('.sd-list > li').length"), await q(foot)]
             await page.click("[data-side-turn='1']"); res["next"] = await q(foot); await page.click("[data-side-turn='-1']"); res["back"] = await q(foot)
             first = await page.text_content(".sd-list .sd-t")
-            await page.hover(".sd-list > li"); await page.click("[data-side-done] >> nth=0"); await page.wait_for_selector("[data-det-undo]", state="attached", timeout=20000)
+            await page.hover(".sd-list > li >> nth=1"); await page.click("[data-side-done] >> nth=0"); await page.wait_for_selector("[data-det-undo]", state="attached", timeout=20000)
             res["done"] = [first != await page.text_content(".sd-list .sd-t"), await q(foot)]
             await page.click("[data-det-undo]"); await page.wait_for_function("!document.querySelector('[data-det-undo]')", timeout=20000)
             res["scope"] = await q("[location.search, DET.scope.kind]")
@@ -186,8 +187,8 @@ def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_broug
     assert "closed just now" in got["refused"][0] and got["refused"][1] == "Green"        # a refused answer keeps its words
     assert "Thing number 0" in got["after"]
     shown = got["list"][1]
-    assert got["list"][0] <= 1 and 1 < shown < 20 and f"1 to {shown} of 20" in got["list"][2]
-    assert f"{shown + 1} to " in got["next"] and f"1 to {shown} of 20" in got["back"]
+    assert got["list"][0] <= 1 and 1 < shown < 20 and f"1 to {shown} of 21" in got["list"][2]
+    assert f"{shown + 1} to " in got["next"] and f"1 to {shown} of 21" in got["back"]
     assert got["done"][0] and "Done." in got["done"][1] and "Undo" in got["done"][1]
     assert [p["act"] for p in posts] == ["answer", "answer", "close", "reopen"] and posts[2]["ids"] == ["w0"] == posts[3]["ids"]
     assert not got["errors"], got["errors"]
@@ -256,3 +257,21 @@ def test_what_was_left_to_the_operator_only_because_nobody_was_named_waits_and_i
       return {yours:ids('yours'),waiting:ids('waiting'),nobody:w.waiting.map(r=>!!r.nobody),tab:s.sideTabsHtml(D,ctx)};""")
     assert got["yours"] == ["asked"] and got["waiting"] == ["left", "mine", "stale"] and got["nobody"] == [True, False, True]   # the program's one is in none
     assert 'aria-label="1 for you"' in got["tab"]                                                 # the number on the tab is what is asked of the operator
+
+
+@needs_node
+def test_waiting_and_going_on_are_read_at_a_glance_by_whom_with_the_newest_one_and_one_line_of_the_old() -> None:
+    got = _js("""D.scope=D.base={kind:'global'}; D.filter='work'; D.sel=null; s.SIDE.part={}; s.SIDE.open={}; s.SIDE.older={};
+      global.netNow=()=>Date.parse('2026-12-24T00:00:00Z');
+      const W=(id,who,day,x)=>Object.assign({id,title:'Piece '+id,pile:'waiting',project:'osiris',who,opened:'2026-12-'+day+'T00:00:00Z',touched:'2026-12-'+day+'T00:00:00Z',can:[]},x);
+      const items=[...Array(7)].map((_,i)=>W('b'+i,'Bo','2'+(i%4+0))).concat([W('c0','Cy','20'),W('n0','operator','21',{pile:'yours',default_owner:true}),W('o0','Bo','01'),W('o1','Cy','02')]);
+      D.data={needs:[],work:{items}}; s.SIDE.part.work='waiting';
+      const w=s.sideWork(D,ctx), rows=s.sideList(D,ctx).map(r=>r.kind+':'+(r.title||r.raw.id||'')+(r.count?'#'+r.count:''));
+      s.SIDE.open['g:waiting:Bo']=true; const opened=s.sideList(D,ctx).filter(r=>r.kind==='work').length;
+      s.SIDE.older['o:waiting']=true; const withOld=s.sideList(D,ctx).filter(r=>r.kind==='work').length;
+      return {rows,total:w.waiting.length,opened,withOld,html:s.sideEntryHtml({key:'g:waiting:Bo',kind:'group',title:'Bo',count:7,open:false,raw:{}},D,0)};""")
+    assert got["total"] == 11 and got["rows"][0] == "group:Bo#7"                 # eleven pieces wait; Bo's seven stand as one line with the number
+    assert got["rows"].count("more:#6") == 1 and got["rows"][-1] == "older:#2"      # one shown, six more a press away; two nobody touched for 14 days are one line at the end
+    assert [r for r in got["rows"] if r.startswith("group:")] == ["group:Bo#7", "group:Cy#1", "group:nobody yet#1"]
+    assert got["opened"] == 7 + 1 + 1           # a press opens the group
+    assert got["withOld"] == got["opened"] + 2 and 'data-side-open="g:waiting:Bo"' in got["html"] and "<b>7</b>" in got["html"]

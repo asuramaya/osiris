@@ -2,9 +2,10 @@
 
 # SPEC: Osiris as Terminal / Agent Manager (mind, body, and interface layers)
 
-**Status:** Design locked, revision 2. A design session on 2026-07-14 settled every question
-left open in revision 1: hands, substrate, availability, sequencing, the interface's container,
-and the long-term goal. Implementation starts at Phase 0, end to end.
+**Status:** the design record of the manager daemon (`src/manager/`), written before it was built.
+The daemon, its terminals and identity at process start exist. The unified interface of section 5
+became the web console ([`CONSOLE.md`](CONSOLE.md)). The microVM backend of section 6 was not
+built. Read the code for what is true today; this file explains why it is so.
 
 **Authority:** this file is the implementation blueprint. The reasoning behind each choice lives
 in the project's decision graph, indexed in §9; read that record (`consult_canon` / `search`)

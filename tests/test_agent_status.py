@@ -293,7 +293,7 @@ def test_a_helper_opens_with_what_it_was_asked_how_it_stands_and_the_way_back_an
         "process.stdout.write(JSON.stringify({run,done,none,tok:[c.talkTokens(950),c.talkTokens(1500),c.talkTokens(12400),c.talkTokens(2500000)]}))")
     got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
     run, done = got["run"], got["done"]
-    assert "Back to Ada" in run and 'data-job="j1"' in run and "<rows>" not in run   # the way back; what was asked is text
+    assert "hd-back" not in run and "Back to" not in run and "<rows>" not in run   # one way back only: the tab in the strip; what was asked is text
     assert "Count the &lt;rows&gt;." in run and "Then say how many." in run and "<details>" in run                     # asked, the rest unfolds
     assert "haiku-5-5" in run and "12k tokens" in run and "10 min so far" in run and "hd-hstate working" in run
     assert "ran 4 min" in done and "hd-hstate finished" in done and "so far" not in done
@@ -362,7 +362,7 @@ def test_the_box_of_a_helper_says_whom_the_words_go_to_and_never_claims_more_tha
     assert "Your words go to Ada &lt;x&gt;, marked as yours and as meant for this helper" in got["none"]
     assert "in the middle of a turn" not in got["none"] and "is not running" not in got["none"]
     assert "is in the middle of a turn: it reads this after its current step." in got["busy"] and "<textarea" in got["busy"]
-    assert "Ada is not running. Sending starts it again, and it passes your words on once it is back." in got["wake"] and "<textarea" in got["wake"]
+    assert "Ada is not running. Sending starts it again." in got["wake"] and "<textarea" in got["wake"]
     assert "Ada passes this on, through Ben the checker, then Cy, to the helper." in got["deep"] and "passed down that way" in got["deep"]
     assert ">my &lt;words&gt;</textarea>" in got["none"] and "<b>" not in got["none"]          # the draft is kept, as text
     assert "Handed to Ada &lt;x&gt; 2 minutes ago, not yet passed on" in got["h"] and "Use &lt;b&gt;the second&lt;/b&gt; file" in got["h"]
@@ -436,7 +436,7 @@ def test_helpers_and_commands_live_in_the_running_tab_and_a_cleared_finished_one
     got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
     assert got["run"] == 1 and got["doneBefore"] == ["b", "c", "s1"]     # one runs; the one that ended over a day ago hides by itself
     assert got["html"].count('class="sd-x"') == 3 and "haiku" in got["html"] and "ran 10 min" in got["html"] and got["html"].index("Part a") < got["html"].index("Finished")
-    assert got["one"] == ["c", "s1"] and got["after"] == 0 and got["afterOn"] == 1 and got["kept"] == ["j"]   # a cross hides one, "Clear finished" the rest, only running ones remain
+    assert got["one"] == ["c", "s1"] and got["after"] == 0 and got["afterOn"] == 2 and got["kept"] == ["j"]   # a cross hides one, "Clear finished" the rest, only running ones remain (and the heading that says how many were cleared, with Undo)
     assert 'aria-label="1 running"' in got["tabs"]                          # the number on the tab counts the running ones only
 
 
@@ -510,7 +510,7 @@ def test_a_command_opens_in_the_middle_with_its_state_how_long_and_the_way_back(
         "process.stdout.write(JSON.stringify({strip:c.talkStripHtml(talk,ui,null)}))")
     got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)["strip"]
     assert 'data-crew="shell"' in got and 'data-helper-x="s1"' in got and "Close this command" in got           # its tab, with a cross
-    assert "Back to Ada" in got and "hd-hstate finished" in got and "ran 4 min" in got and "pytest -q tests" in got and "second line" not in got
+    assert "Back to" not in got and "hd-hstate finished" in got and "ran 4 min" in got and "pytest -q tests" in got and "second line" not in got
 
 
 @needs_node
@@ -564,3 +564,75 @@ def test_history_stands_in_one_timeline_helpers_under_their_agent_and_programs_o
     assert got["prog"] == [["2026-12-26", ["Heartbeat", "Sweep"]]]      # only this project's programs, only what programs wrote
     assert "<details>" in got["html"] and "programs wrote 2 things" in got["html"] and "Heartbeat" in got["html"] and "Real work" not in got["html"]
     assert 'data-crew="helper"' in got["did"] and "Four rows." in got["did"] and "ran 20 min" in got["did"]
+
+
+def test_a_helper_started_by_another_helper_says_so_in_its_row(tmp_path: Path) -> None:
+    job = _session(tmp_path, [])
+    helpers = tmp_path / "projects" / "yard" / SID / "subagents"
+    (helpers / "agent-aa11.meta.json").write_text(json.dumps({"description": "Read aa11", "parentAgentId": "bb22"}))
+    got = {c["id"]: c for c in st.children(job, running=False, projects=tmp_path / "projects", now=NOW)}
+    assert got["aa11"]["parent"] == "bb22"
+
+
+def test_a_helper_whose_model_is_only_inherit_shows_no_model(tmp_path: Path) -> None:
+    assert st._meta_model({"model": "inherit"}) is None and st._meta_model({"model": "haiku"}) == "haiku"
+    job = _session(tmp_path, [])
+    helpers = tmp_path / "projects" / "yard" / SID / "subagents"
+    (helpers / "agent-aa11.meta.json").write_text(json.dumps({"description": "Read aa11", "model": "inherit"}))
+    got = {c["id"]: c for c in st.children(job, running=False, projects=tmp_path / "projects", now=NOW)}
+    assert got["aa11"]["model"] is None
+
+
+def test_the_words_of_the_stop_button_ask_the_agent_to_stop_that_helper_and_carry_no_text() -> None:
+    words = st.helper_words("Read aa11", "aa11", "", stop=True)
+    assert "asks you to stop the helper" in words and "(id aa11)" in words and "TaskStop" in words
+    way = [{"id": "bb22", "name": "Check the rows"}]
+    assert 'the way is "Check the rows" (id bb22)' in st.helper_words("Read aa11", "aa11", "", way, stop=True)
+
+
+@needs_node
+def test_stop_stands_in_the_head_of_a_running_helper_only_when_its_agent_can_be_written_to_and_sends_no_words() -> None:
+    assert _NODE is not None
+    script = (
+        f"const c=require({json.dumps(str(_STATIC / 'conversation.js'))});"
+        "global.window={};global.localStorage={setItem(){},getItem(){return null}};"
+        "global.document={getElementById:()=>null,querySelector:()=>null,addEventListener(){},activeElement:null};"
+        "global.setInterval=()=>0;global.setTimeout=()=>0;const calls=[];"
+        "global.fetch=async(u,o)=>{calls.push([String(u),o&&o.body]);return {ok:true,status:200,json:async()=>({ok:true,at:1}),text:async()=>'{\"ok\":true,\"at\":1}'}};"
+        "global.crewModel=id=>id;global.sideLong=()=>'1 min';"
+        "const info={name:'x',task:'t',started:1,last:2};"
+        "global.HOME_DATA={sessions:[{id:'j1',name:'Ada',can:['send']}]};"
+        "Object.assign(c.TALK,{job:'j1',sub:{kind:'helper',id:'h1'},about:{id:'j1',can:[],of:'Ada'},drafts:{},handed:{},helperInfo:info});"
+        "const run=c.talkHelperHeadHtml(c.TALK,{id:'h1',running:true},'Ada'), done=c.talkHelperHeadHtml(c.TALK,{id:'h1',running:false},'Ada');"
+        "global.HOME_DATA={sessions:[{id:'j1',name:'Ada',can:[]}]};c.TALK.about={id:'j1',can:[]};"
+        "const ended=c.talkHelperHeadHtml(c.TALK,{id:'h1',running:true},'Ada');"
+        "global.HOME_DATA={sessions:[{id:'j1',name:'Ada',can:['send']}]};c.TALK.about={id:'j1',can:[],of:'Ada'};"
+        "(async()=>{await c.talkHelperStop();process.stdout.write(JSON.stringify({run,done,ended,calls,kept:(c.TALK.handed['j1/h1']||[]).map(m=>m.text)}));process.exit(0)})()")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    assert "data-helper-stop" in got["run"] and "data-helper-stop" not in got["done"] and "data-helper-stop" not in got["ended"]
+    assert len(got["calls"]) == 1 and got["calls"][0][0].endswith("/sessions/j1/helper/h1/say") and json.loads(got["calls"][0][1]) == {"stop": True}
+    assert got["kept"] == ["Stop this helper"]                                  # it stands in the trail with the same three states
+
+
+@needs_node
+def test_clear_finished_can_be_taken_back_until_the_tab_is_left_and_a_helper_of_a_helper_stands_under_its_starter() -> None:
+    assert _NODE is not None
+    script = (
+        f"const s=require({json.dumps(str(_STATIC / 'side.js'))});"
+        "const store={};global.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v}};"
+        "const now=Date.parse('2026-12-26T12:00:00Z');global.netNow=()=>now;global.document={getElementById:()=>null};"
+        "const kid=(id,x)=>Object.assign({id,kind:'helper',name:'Part '+id,running:false,started:now/1000-900,ended:now/1000-300},x);"
+        "const kids=[kid('r1',{running:true,ended:null}),kid('r2',{running:true,ended:null,parent:'r3'}),kid('r3',{running:true,ended:null}),kid('d1',{}),kid('d2',{parent:'d1'}),kid('d0',{})];"
+        "const ctx={live:{sessions:{j:{children:kids}}},sessions:[{id:'j',name:'Ada',project:'yard',can:['send']}],startable:[]};"
+        "const st={scope:{kind:'agent',id:'j',name:'Ada'},base:{kind:'agent',id:'j',name:'Ada'},data:{},filter:'running',loaded:true};"
+        "const order=s.sideRunning(st,ctx).on.filter(r=>r.raw&&r.raw.id).map(r=>r.raw.id);"
+        "s.sideClear(s.sideRunning(st,ctx).done.map(r=>[r.raw.job,r.raw.id]));"
+        "const gone=s.sideRunning(st,ctx), goneHtml=gone.on.filter(r=>r.kind==='heading').map(r=>s.sideEntryHtml(r,st,now)).join('');"
+        "s.sideUndo(); const back=s.sideRunning(st,ctx);"
+        "s.sideClear([['j','d0']]); s.sideGo&&0; s.SIDE.undo=null; const left=s.sideRunning(st,ctx).done.map(r=>r.raw.id);"
+        "process.stdout.write(JSON.stringify({order,goneDone:gone.done.length,goneHtml,backDone:back.done.map(r=>r.raw.id),left}))")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    assert got["order"] == ["r1", "r3", "r2", "d1", "d2", "d0"]                  # the nested one stands right under the one that started it
+    assert got["goneDone"] == 0 and "3 cleared" in got["goneHtml"] and "data-side-undo" in got["goneHtml"] and "data-side-clear-all" not in got["goneHtml"]
+    assert got["backDone"] == ["d1", "d2", "d0"]                                  # Undo brings back exactly what was cleared
+    assert got["left"] == ["d1", "d2"]                                            # once the tab is left there is no Undo, the clear stays

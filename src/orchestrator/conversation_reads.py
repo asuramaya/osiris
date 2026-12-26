@@ -313,6 +313,8 @@ async def list_conversations(
             "last": {"from": names.of(r["from_agent"]), "text": _first_line(r["body"]),
                      "at": r["created_at"].isoformat(), "event": r["last_event"]},
             "waiting": wait.get(r["id"], []), "count": r["count"], "events": r["events"],
+            "waits_for_you": sum(w.get("asks", 1) for w in wait.get(r["id"], [])
+                                 if w["person"] == "You"),
             "unread_for_you": r["unread"],
             "old": r["id"] < FIRST_CONVERSATION,
         })

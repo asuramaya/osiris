@@ -239,11 +239,18 @@ def test_pressing_a_message_picks_it_and_the_box_says_who_is_answered() -> None:
 
 
 @needs_node
-def test_when_nothing_waits_the_flow_shows_the_projects_own_messages_in_turns_and_global_its_newest_conversations() -> None:
+def test_when_nothing_waits_the_flow_shows_the_newest_conversations_and_programs_notices_are_no_content() -> None:
     got = _run(_PAGE + """
       const at=(m)=>'2026-12-25T11:'+m+':00Z';
-      const turns=o.ovTurnsHtml([{from:'Ada',text:'First.',at:at('10')},{from:'Ada',text:'Second.',at:at('20')},{from:'Bo',text:'Third.',at:at('30')},{from:'Bo',text:'a notice',at:at('31'),event:true}],Date.now());
-      const recent=o.ovRecentHtml([{id:7,title:'About tea',kind:'private',people:['Ada','Bo'],last:{from:'Ada',text:'Is the tea ready?',at:at('40')}},{id:8,kind:'notices',last:{from:'cron',text:'x',at:at('41'),event:true}}],Date.now());
-      return {turns,recent};""")
-    assert got["turns"].count("<article") == 2 and got["turns"].index("Ada") < got["turns"].index("Bo") and "a notice" not in got["turns"]
-    assert got["recent"].count("<article") == 1 and 'data-convo="7"' in got["recent"] and "Is the tea ready?" in got["recent"]
+      const C=(id,x)=>Object.assign({id,title:'',kind:'private',project:'osiris',people:['Ada','Bo'],count:3,events:0,last:{from:'Ada',text:'Is the tea ready?',at:at('40')}},x);
+      const items=[C(11,{last:{from:'Bo',text:'Second one.',at:at('50')}}), C(7,{title:'About tea'}),   // as the server gives them: the newest first
+        
+        C(8,{kind:'project',count:4,events:4,last:{from:'cron',text:'retention: nothing removed',at:at('41'),event:true}}),   // the project's own conversation holds only program notices
+        C(9,{kind:'notices'}), C(10,{count:2,events:2,last:{from:'Bo',text:'a stop notice',at:at('42')}})];
+      const recent=o.ovRecentHtml(items,Date.now()), none=o.ovRecentHtml([C(8,{kind:'project',count:4,events:4,last:{from:'cron',text:'x',at:at('41'),event:true}})],Date.now());
+      return {recent,none,kept:o.ovContent(items).map(c=>c.id)};""")
+    assert got["kept"] == [11, 7] and got["recent"].count("<article") == 2 and 'data-convo="7"' in got["recent"] and "Is the tea ready?" in got["recent"]
+    assert got["recent"].index("Is the tea ready?") < got["recent"].index("Second one.")      # the newest at the foot
+    assert "retention" not in got["recent"] and "stop notice" not in got["recent"] and got["none"] == ""
+    src = (_STATIC / "overview.js").read_text()
+    assert src.index("ovRecentHtml(talk.list, now)") < src.index("Nothing waits for you here.")   # the small line stands at the foot, under them

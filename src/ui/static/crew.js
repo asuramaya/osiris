@@ -289,7 +289,7 @@ async function crewGet(path) { return netJson(path); }
 // Runs while the page is open. A failed read keeps the last answer on screen.
 async function crewTick() {
   if (CREW.reading) return;
-  CREW.reading = true;
+  CREW.reading = true; CREW.at = Date.now();
   try {
     CREW.live = await crewGet('/agents/status');
     // the roles change when a seat is made or renamed, not by the minute: every fourth time is enough
@@ -380,7 +380,7 @@ if (typeof document !== 'undefined') {
   document.addEventListener('pointerdown', function(e) { shut(e.target); }, true);
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && shut(null)) e.stopPropagation(); }, true);
   document.addEventListener('change', function(e) { var id = e.target.dataset && e.target.dataset.crewMw; if (id) (CREW.mw = CREW.mw || {})[id] = e.target.value; });
-  setInterval(function() { if (!document.hidden && talkOpenNow()) crewTick(); }, CREW_TICK_MS);
+  setInterval(function() { if (!document.hidden && talkOpenNow() && Date.now() - (CREW.at || 0) > CREW_TICK_MS + 1000) crewTick(); }, CREW_TICK_MS);   // each reading of Home asks for it; this is for when none came
   netWake(function() { if (talkOpenNow()) crewTick(); }); // focus or back online: read at once
   document.addEventListener('submit', function(e) {
     if (!e.target.matches('.crew-form')) return;

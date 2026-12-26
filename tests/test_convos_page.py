@@ -14,7 +14,7 @@ import pytest
 _STATIC = Path(__file__).parent.parent / "src" / "ui" / "static"
 _NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(_NODE is None, reason="node not available in this environment")
-_PRE = """const r=require(@@); const now=Date.parse('2026-12-25T12:00:00Z'), at='2026-12-25T11:50:00Z';
+_PRE = """const r=require(@@); const now=Date.parse('2026-12-25T12:00:00Z'), at='2026-12-25T11:50:00Z'; globalThis.netNow=()=>now;
 const C=(x)=>Object.assign({id:'c1',title:'Lists that read well',kind:'private',project:'osiris',people:['Ada','Bo'],state:'open',waiting:[],items:[],last:{from:'Ada',text:'Done.',at},unread_for_you:0},x);
 const M=(id,from,text,x)=>Object.assign({id,from,to:[],text,at,ask:false,event:false},x);"""
 
@@ -112,7 +112,7 @@ def test_what_only_programs_wrote_stands_apart() -> None:
 
 @needs_node
 def test_the_project_you_look_at_has_its_own_conversation_first_elsewhere_the_newest_is() -> None:
-    got = _run("""const L=(t)=>({from:'Ada',text:'x',at:t}), items=[C({id:'old',kind:'project',project:'osiris',last:L('2026-10-01T00:00:00Z')}),C({id:'new',last:L('2026-12-25T00:00:00Z')})];
+    got = _run("""const L=(t)=>({from:'Ada',text:'x',at:t}), items=[C({id:'old',kind:'project',project:'osiris',last:L('2026-12-23T00:00:00Z')}),C({id:'new',last:L('2026-12-25T00:00:00Z')})];
       r.CONVOS.read['global:']={items}; r.CONVOS.read['project:osiris']={items};
       return [r.convosBy({kind:'global'}).open.map(c=>c.id), r.convosBy({kind:'project',id:'osiris'}).open.map(c=>c.id)];""")
     assert got == [["new", "old"], ["old", "new"]]
@@ -190,10 +190,11 @@ def test_a_thread_that_waits_stands_open_and_an_answered_one_is_a_line_that_open
       return {first,pressed,sections:(first.match(/<section/g)||[]).length};""")
     first = got["first"]
     assert got["sections"] == 4
-    assert "Waits for Bo" in first and first.index("First 6") < first.index("First 7") < first.index("First 9")   # oldest at the top, the newest at the foot
-    assert first.count("data-convo-tform") == 2                  # the open one and the second newest; 7 and 6 are lines
-    assert 'data-thread="7" data-open="false"' in first and "<textarea" in got["pressed"] and got["pressed"].count("data-convo-tform") == 3
+    assert "Waits for Bo" in first and first.index('data-thread="6"') < first.index('data-thread="7"') < first.index('data-thread="9"')   # oldest at the top, the newest at the foot
+    assert first.count("data-convo-tform") == 1                  # one under what waits or the newest; the others are read, not written under
+    assert 'data-thread="7" data-open="false"' in first and got["pressed"].count("data-convo-tform") == 1
     assert "5 messages" in first and "Ada" in first
+    assert "First 6" in first and "First 9" not in first          # an open one says its topic by its first message, not twice
 
 
 @needs_node
@@ -214,6 +215,31 @@ def test_the_foot_of_the_page_starts_a_new_thread_and_never_answers_one_that_wai
       const old=C({people:['Bo','You'],items:asks});
       return {one:r.convoNewWho('hello',one,[]),all:r.convoNewWho('hello',all,[]),old:r.convoWho('hello',old,[]),named:r.convoNewWho('@Bo hello',one,[]).to};""")
     assert got["one"]["to"] == ["Bo"] and got["one"].get("answers") is None and "new thread" in got["one"]["line"]
-    assert got["all"]["answers"] == [] and got["all"]["to"] == []
+    assert got["all"]["answers"] == [4]                      # a project has no threads: its plain flow answers as before
     assert got["old"]["answers"] == [4]                      # without threads the old rule stands
     assert got["named"] == ["Bo"]
+
+
+@needs_node
+def test_a_conversation_is_open_while_somebody_is_waited_for_or_was_spoken_in_lately_the_rest_is_older() -> None:
+    got = _run("""const L=(t)=>({from:'Ada',text:'x',at:t});
+      r.CONVOS.read['global:']={items:[
+        C({id:'new',last:L('2026-12-24T12:00:01Z')}),                                   // spoken in a moment under three days ago
+        C({id:'edge',last:L('2026-12-22T11:00:00Z')}),                                  // more than three days ago
+        C({id:'waits',last:L('2026-11-01T00:00:00Z'),waiting:[{person:'You',message:1}]}),   // old, but somebody is waited for
+        C({id:'fin',state:'finished',last:L('2026-12-25T11:00:00Z')}),
+        C({id:'n1',kind:'notices',last:{from:'cron',text:'x',at:'2026-10-01T00:00:00Z',event:true}})]};
+      const by=r.convosBy({kind:'global'}); return {open:by.open.map(c=>c.id),older:by.older.map(c=>c.id),you:by.you.map(c=>c.id),fin:by.finished.map(c=>c.id)};""")
+    assert got == {"open": ["new", "waits", "n1"], "older": ["edge"], "you": ["waits"], "fin": ["fin"]}   # the notices row stands last
+
+
+@needs_node
+def test_the_row_of_two_people_does_not_repeat_who_spoke_the_number_counts_questions_and_a_project_has_no_threads() -> None:
+    got = _run("""const pair=C({id:'p',people:['Ada','Bo'],title:'',last:{from:'Ada',text:'The roof is done.',at}}), titled=C({id:'t',title:'Roof',last:{from:'Ada',text:'The roof is done.',at}});
+      const three=C({id:'g',title:'',people:['Ada','Bo','Cy'],last:{from:'Ada',text:'Hello all.',at}});
+      r.CONVOS.read['global:']={items:[C({id:'a',waits_for_you:3,waiting:[{person:'You',message:1}]}),C({id:'b',waiting:[{person:'You',message:2}]}),C({id:'c'})]};
+      const proj=C({kind:'project',threads:[{id:1,count:1,first:'x',state:'open',waiting:[]}]}), one=C({threads:[{id:1,count:1,first:'x',state:'open',waiting:[]}]});
+      return {pair:r.convoEntryHtml(pair,now), titled:r.convoEntryHtml(titled,now), three:r.convoEntryHtml(three,now), n:r.convosCount({kind:'global'}), proj:r.convoThreaded(proj), one:r.convoThreaded(one)};""")
+    assert "Ada: " not in got["pair"] and "The roof is done." in got["pair"]            # the title names the two already
+    assert "Ada: The roof" in got["titled"] and "Ada: Hello all." in got["three"]       # a titled or larger one keeps the name
+    assert got["n"] == 4 and got["proj"] is False and got["one"] is True                # 3 questions + 1, not 2 conversations

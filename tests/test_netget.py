@@ -117,3 +117,20 @@ const hour=3600000; global.fetch=async()=>answer(new Date(Date.now()-hour).toUTC
 const withAge=n.NET.skew;                                                                  // one that says it came from a cache
 process.stdout.write(JSON.stringify({stale, withAge}));})()""")
     assert out["stale"] == 0 and out["withAge"] == 0
+
+
+@needs_node
+def test_an_address_that_names_an_agent_asks_for_its_conversation_before_anything_else() -> None:
+    def early(search: str) -> list[str]:
+        done = subprocess.run(["node", "-e", "const asked=[],on={addEventListener(){}};global.window=on;global.addEventListener=on.addEventListener;global.document=on;"
+                               f"global.location={{pathname:'/ui/index.html',search:{json.dumps(search)}}};"
+                               "global.localStorage={getItem:()=>null,setItem(){}};global.fetch=async u=>{asked.push(u);return {ok:true}};"
+                               "require('./netget.js');process.stdout.write(JSON.stringify(asked));process.exit(0)"],
+                              cwd=_STATIC, capture_output=True, text=True, timeout=60, check=True)
+        return json.loads(done.stdout)  # type: ignore[no-any-return]
+
+    named = early("?open=agent:ab12cd34&v=details")
+    assert named[:2] == ["/sessions/ab12cd34/conversation?limit=60", "/sessions/ab12cd34/looked"]
+    assert len(named) == len(set(named)) == 10
+    for other in ("", "?open=project:osiris", "?open=agent:ab12cd34&sub=helper:1", "?open=agent:../x"):
+        assert not [u for u in early(other) if u.startswith("/sessions/")], other

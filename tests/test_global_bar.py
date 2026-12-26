@@ -353,7 +353,9 @@ async def test_home_is_the_same_answer_whether_read_whole_or_in_its_two_parts(
     assert got["since"] == whole["since"] and got["happened"] == whole["happened"]
     assert len(got["sessions"]) == len(whole["sessions"])   # live sessions move between two reads
     assert other.json()["since"] != got["since"]       # a reader's own 'since' is theirs
-    assert app.state.warm.computed <= 3                # one kept 'home-core' served both readers
+    # one kept 'home-core' served both readers: it, the list of what runs it was made from, and
+    # each reader's own part
+    assert app.state.warm.computed <= 4
     await app.state.warm.close()
 
 

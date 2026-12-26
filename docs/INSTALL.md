@@ -2,46 +2,68 @@
 
 # Installation & Setup
 
-This guide takes you from an empty environment to a running Osiris instance with active agent connections across DeepSeek Harness, Claude Code, and other MCP-enabled environments.
+From a fresh clone to a running Osiris that your agent tool talks to.
 
 ---
 
 ## Fastest: one command
 
-On Linux, with Docker running and `uv` installed, from the clone (on a Mac, or without
-Docker, `./osiris setup` stops with one line and changes nothing: follow the sections below):
+This works on Linux with Docker running and `uv` installed. On a Mac, or without Docker, it stops
+with one line and changes nothing: use the steps below instead.
 
 ```bash
-./osiris setup --check   # looks only, changes nothing, prints the plan and downloads
-./osiris setup           # asks for a typed yes, then does the plan
+git clone https://github.com/asuramaya/osiris.git
+cd osiris
+./osiris setup --check   # prints the plan and the downloads, does none of it
+./osiris setup           # shows the plan, asks for a typed yes, then does it
 ```
 
-It starts the database (`deploy/compose.install.yml`), makes the key, migrates, starts the
-memory server and the console, and records a first decision. A small install has no Redis and no
-worker: nothing a newcomer does goes through them (the worker mines finished sessions and does
-housekeeping, see docs/CLI.md). `--with-worker` also starts Redis and the worker. Run it again to
-repair. Add `--claude`, `--crush`, `--codex` or `--opencode` to register the memory server with that tool, and
-`--offline` to download nothing. It leaves an Osiris, database or tool entry it did not make
-alone. A run that stops half way is picked up by running it again. After a restart of the
-computer nothing starts by itself: run `./osiris setup --yes` again, which only starts
-what stopped. `./osiris setup --stop` stops the servers it started. After you pull new code, run `./osiris setup --yes` again: it copies the database first, migrates and restarts the servers on the new code. `./osiris setup --backup` keeps a copy of your records, and `./osiris setup --restore FILE` puts one back, all of it or none: what was there before stays as a second database until the next restore (keep `~/.config/osiris/soul.key` somewhere else too, the copy does not hold it). `./osiris setup --autostart` makes the servers start again by themselves after a reboot (undo: `--no-autostart`). The way out is `./osiris setup --uninstall` (add `--check` to only see the list): it keeps your records and says where they are. If you register Codex, OpenCode or Crush, setup keeps a private copy (readable only by you) of the settings file it changed in `~/.local/state/osiris/originals/`, so the uninstall can put the file back exactly; those files can hold model keys, so know that the copy exists. `--uninstall` removes it. Claude Code's settings file is never copied (it holds sign-in data): its entry is taken back through `claude mcp remove`. The sections below
-do the same by hand.
+It starts the database, makes the encryption key, prepares the tables, starts the memory server
+and the console, and records a first decision. It leaves alone any Osiris, database or tool entry
+it did not make. If a run stops half way, run it again.
+
+Register the memory server with your tool by adding `--claude`, `--codex`, `--opencode` or
+`--crush`.
+
+| Command | What it does |
+|---|---|
+| `./osiris setup --yes` | starts what stopped, repairs, and after you pull new code copies the database, migrates and restarts |
+| `./osiris setup --stop` | stops the servers it started; the database keeps running |
+| `./osiris setup --autostart` | starts the servers by themselves after a reboot (undo: `--no-autostart`) |
+| `./osiris setup --with-worker` | also starts Redis and the background worker |
+| `./osiris setup --profile full` | offers every tool; a new install offers a short list |
+| `./osiris setup --offline` | downloads nothing, and stops if something is missing |
+| `./osiris setup --backup` | copies your records into setup's own folder, the newest three are kept |
+| `./osiris setup --backup-status` | says whether a copy exists and how old it is |
+| `./osiris setup --restore FILE` | puts a copy back, all of it or none; what was there stays beside it until the next restore |
+| `./osiris setup --uninstall` | the way out; your records are kept (`--check` shows the list first) |
+
+Good to know:
+
+- The first `./osiris` command, `--check` too, lets `uv` install the Python packages into the clone.
+- Without `--autostart` nothing starts by itself after a reboot. Run `./osiris setup --yes`.
+- The worker reads finished sessions and does housekeeping. A small install runs without it.
+- Keep a copy of `~/.config/osiris/soul.key` somewhere else. The backup does not hold it, and
+  stored session transcripts cannot be read without it.
+- Restore only copies you made yourself. A copy made by somebody else can run its own code.
+- For Codex, OpenCode and Crush, setup keeps a private copy of the settings file it changed in
+  `~/.local/state/osiris/originals/`, so that uninstall can put it back. Such a file can hold model
+  keys. Uninstall removes the copy. Claude Code's settings file is not copied.
+
+The rest of this page does the same by hand.
 
 ---
 
 ## 1. Prerequisites
 
-- **OS**: Linux or macOS
-- **Python**: 3.12+ (managed with [`uv`](https://docs.astral.sh/uv/))
-- **Database**: PostgreSQL 16+ (with `pg_trgm` and optional `pgvector`)
-- **Cache/Queue**: Redis 7+
-- **Agent Harnesses** (one or more):
-  - [DeepSeek Harness (DSH)](https://github.com/deepseek-ai)
-  - Claude Code
-  - Cursor, Windsurf, OpenDevin, or any standard MCP client
-- **Test-suite only** (not needed to run the service, only for `uv run pytest`):
-  - Node.js: `test_js_syntax.py` shells out to `node --check` on the static UI's `.js` files
-  - `zstd`: `test_dsh_adapter.py` builds its fixtures via a real `zstd`-compressed session
+- **System**: Linux or macOS
+- **Python**: 3.12 or newer, managed with [`uv`](https://docs.astral.sh/uv/)
+- **Database**: PostgreSQL 16 with `pg_trgm`
+- **Queue**: Redis 7, needed by the background worker
+- **An agent tool**: Claude Code, Codex, OpenCode, Crush, Cursor, the DeepSeek harness, or any
+  other MCP client
+
+What the test suite needs is in [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 
 ---
 
@@ -57,20 +79,19 @@ uv sync
 
 ## 3. Database & Redis Setup
 
-### Option A: Docker (Fastest)
+### Option A: Docker
 
 ```bash
-# Start PostgreSQL 16 and Redis 7 (stock images, own volumes, ports 15432 and 16379)
+# PostgreSQL 16 and Redis 7, own volumes, reachable from this computer only
 docker compose -f deploy/compose.install.yml up -d
 
 export DATABASE_URL="postgresql://osiris:osiris@127.0.0.1:15432/osiris"
 export REDIS_URL="redis://127.0.0.1:16379/0"
 ```
 
-`docker-compose.yml` in the repo root is the operator's own box and not for new installs.
+Do not use the `docker-compose.yml` in the root of the repository. It is not for new installs.
 
 ### Option B: Existing PostgreSQL & Redis
-Export your connection strings:
 
 ```bash
 export DATABASE_URL="postgresql://<user>:<password>@127.0.0.1:<port>/<dbname>"
@@ -81,51 +102,53 @@ export REDIS_URL="redis://127.0.0.1:<port>/0"
 
 ## 4. Database Migrations & Initial Seeding
 
-Every command below reads `DATABASE_URL` (and `REDIS_URL`) from your shell. The `osiris`
-command is not on your PATH after `uv sync`: run it as `uv run osiris ...` from the clone,
-or activate the environment with `source .venv/bin/activate`. If you start the memory
-server on a port other than 8790, export `OSIRIS_MCP_PORT=<port>` in the same shell before
-you run any `osiris` command, or the command talks to port 8790.
-
-Run database schema migrations and seed default ontology catalog types and design canon:
+Every command below reads `DATABASE_URL` and `REDIS_URL` from your shell. `uv sync` does not put
+`osiris` on your PATH: write `uv run osiris ...` in the clone.
 
 ```bash
-# Apply all Alembic migrations
-uv run alembic upgrade head
-
-# Seed catalog types, default rooms, compositions, and design references
-uv run python -m src.init
+uv run alembic upgrade head     # make the tables
+uv run python -m src.init       # types, saved views and design references
 ```
 
 ---
 
 ## 5. Starting the Core Services
 
-The memory server refuses to start without its encryption key (it protects stored session
-transcripts). With systemd, `uv run osiris deploy` (see TEAM.md) creates it. Running by hand, create it
-once first, as the user that runs the services:
+The memory server does not start without its encryption key, which protects stored session
+transcripts. Make it once, as the user who runs the services:
 
 ```bash
-uv run osiris soul-key init --backend file   # writes ~/.config/osiris/soul.key, mode 600
+uv run osiris soul-key init --backend file   # writes ~/.config/osiris/soul.key, readable by you only
 ```
 
-Run these services directly or manage them via systemd (see [Step 7](#7-systemd-service-management)):
+Then start the services, each in its own terminal with the two exports from step 3:
 
 ```bash
-# 1. Start the persistent FastMCP server (default port 8790)
+# 1. The memory server, port 8790
 OSIRIS_MCP_TRANSPORT=streamable-http uv run python -m src.mcp_server
 
-# 2. Start the background worker (queue drain, lease cleanup, and digests)
+# 2. The background worker
 uv run arq src.workers.arq_worker.WorkerSettings
 
-# 3. (Optional) Start the human-facing FastAPI console (default port 8011)
+# 3. Optional: the console for people, port 8011
 uv run uvicorn --factory src.api.app:create_app --host 127.0.0.1 --port 8011
 ```
 
+For another port, set `OSIRIS_MCP_PORT=<port>` for the server and in every shell where you run
+`osiris`. To keep the services running with systemd, see
+[`TEAM.md`](TEAM.md#systemd-service-files-production--local-daemon).
+
 ### Verifying Service Health
-- **First record**: `uv run osiris decide "Use plain files" --rationale "my first decision" --repo demo --actor agent:me`, then `uv run osiris search "plain files"` finds it again.
-- **Console**: `curl -s http://127.0.0.1:8011/health` → `{"status":"ok"}`
-- **MCP Server**: `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8790/mcp` → `406` (406 indicates the streamable HTTP endpoint is active and awaiting client handshake).
+
+- **Console**: `curl -s http://127.0.0.1:8011/health` answers `{"status":"ok"}`.
+- **Memory server**: `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8790/mcp` answers
+  `406`. That is right: it waits for an MCP client.
+- **A first record**: write one, then find it again.
+
+```bash
+uv run osiris decide "Use plain files" --rationale "my first decision" --repo demo --actor agent:me
+uv run osiris search "plain files"
+```
 
 ---
 
@@ -133,31 +156,23 @@ uv run uvicorn --factory src.api.app:create_app --host 127.0.0.1 --port 8011
 
 ### A. Other harnesses and the team setup
 
-The DeepSeek harness plugin, the systemd service files and the recovery key and off-box backup targets moved to [`TEAM.md`](TEAM.md) ("Running it for a whole team of agents").
+`./osiris setup --codex`, `--opencode` and `--crush` register those tools. For the DeepSeek
+harness, systemd, the recovery key and backup targets see [`TEAM.md`](TEAM.md).
 
 ### B. Claude Code
-
-Add Osiris to your Claude Code user config:
 
 ```bash
 claude mcp add --scope user --transport http osiris http://127.0.0.1:8790/mcp \
   --header 'X-Osiris-Job: ${CLAUDE_JOB_DIR}'
 ```
 
-`uv run osiris deploy` then approves the server once for every directory (it adds `osiris` to
-`enabledMcpjsonServers` in `~/.claude/settings.json`, keeping every other setting), so Claude
-Code stops asking you to approve it again for each new git worktree or repo. Re-running is a
-no-op, and a settings file it cannot safely merge is left untouched and reported.
-`python -m src.orchestrator.onboard` writes no per-repo `.mcp.json` once the user-scope registration above exists
-(pass `--repo-pinned` to write one anyway).
-
-Or add to project-specific `.mcp.json` (without the user-scope registration above):
+Or for one project only, in its `.mcp.json`:
 
 ```json
 {
   "mcpServers": {
     "osiris": {
-      "type": "streamable-http",
+      "type": "http",
       "url": "http://127.0.0.1:8790/mcp",
       "headers": {
         "X-Osiris-Job": "${CLAUDE_JOB_DIR}"
@@ -167,11 +182,7 @@ Or add to project-specific `.mcp.json` (without the user-scope registration abov
 }
 ```
 
----
-
 ### C. Cursor & Windsurf
-
-In Cursor/Windsurf MCP configuration:
 
 ```json
 {
@@ -187,29 +198,32 @@ In Cursor/Windsurf MCP configuration:
 
 ## 7. Uninstall (your data stays)
 
-Osiris puts files in these places only: the clone, the two containers (or your own
-database and Redis), `~/.config/osiris/` (the encryption key), two small folders
-`~/.osiris/` and `~/.local/state/osiris/`, your agent tool's own settings (the connection),
-and, if you used systemd, the unit files. Take the program away and keep what you wrote:
+If `./osiris setup` made the install, use `./osiris setup --uninstall`. It keeps your records and
+says where they are.
+
+By hand:
 
 ```bash
-# 1. Stop what you started. If `./osiris setup` started them:  ./osiris setup --stop
-#    (it stops each one only if it is still the process setup started). With systemd:
-systemctl --user disable --now osiris-mcp.socket osiris-mcp osiris-worker osiris-pulse osiris-console osiris-manager
-rm ~/.config/systemd/user/osiris-*.service ~/.config/systemd/user/osiris-*.socket
+# 1. Stop the services: end the terminals, or with systemd:
+systemctl --user disable --now osiris-mcp.socket osiris-mcp osiris-worker osiris-pulse \
+  osiris-console osiris-manager osiris-boot-heal
+systemctl --user list-unit-files 'osiris-*.timer'   # disable each timer listed here too
+rm ~/.config/systemd/user/osiris-*
 systemctl --user daemon-reload
 
-# 2. Forget the connection in your agent tools
+# 2. Remove the connection from your agent tool
 claude mcp remove osiris --scope user
 
-# 3. Stop the containers, but do not remove them: the decisions live in the database volume
+# 3. Stop the containers without removing them: your records are in the database volume
 docker compose -f deploy/compose.install.yml stop
-
-# 4. Delete the clone
-rm -rf ./osiris
 ```
 
-Starting the same containers again brings every decision back. **Keep
-`~/.config/osiris/soul.key`**: stored session transcripts are encrypted with it, and
-without it they cannot be read. Only when you want everything gone: `docker compose -f
-deploy/compose.install.yml down -v` deletes the data, then delete `~/.config/osiris/`.
+Then delete the clone. Osiris also keeps files in `~/.config/osiris/` (the encryption key),
+`~/.osiris/` and `~/.local/state/osiris/`. After `osiris deploy` there are also
+`~/.local/share/osiris/` and the link `~/.local/bin/osiris`.
+
+Starting the same containers again brings every record back. **Keep `~/.config/osiris/soul.key`**:
+without it the stored session transcripts cannot be read.
+
+To delete the records too, run `docker compose -f deploy/compose.install.yml down -v` before you
+delete the clone, and then delete `~/.config/osiris/`.

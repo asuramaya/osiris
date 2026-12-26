@@ -15,7 +15,7 @@ const SIDE_PARTS = {
   running: [['on', 'helpers and commands'], ['start', 'not running']],
 };
 // part: the chosen part by tab. starts: where each page turned so far began. shown: how many entries the page held.
-const SIDE = { part: {}, starts: [0], shown: 0, at: '', person: null, drawn: {}, files: null, filesJob: '', tabbed: '' };
+const SIDE = { open: {}, older: {}, undo: null, part: {}, starts: [0], shown: 0, at: '', person: null, drawn: {}, files: null, filesJob: '', tabbed: '' };
 
 function sideTabOf(f) { return f === 'needs' ? 'work' : f === 'happened' || f === 'lineage' ? 'history' : f === 'helpers' || f === 'commands' ? 'running' : SIDE_TABS.some(function(t) { return t[0] === f; }) ? f : ''; }
 function sideTab(st) { var t = sideTabAsked(st); return t === 'files' && (st.scope || {}).kind === 'global' ? 'work' : t; }
@@ -63,14 +63,30 @@ function sideClearedHas(job, id) { var all = sideClearedRead(); return !!(all[jo
 function sideClear(pairs) {
   var all = sideClearedRead(), at = Date.now() / 1000;
   pairs.forEach(function(p) { (all[p[0]] = all[p[0]] || {})[p[1]] = at; });
+  SIDE.undo = (SIDE.undo || []).concat(pairs);   // taken back by Undo, until the tab is left
   Object.keys(all).forEach(function(j) { Object.keys(all[j]).forEach(function(i) { if (at - all[j][i] > 8 * 86400) delete all[j][i]; }); if (!Object.keys(all[j]).length) delete all[j]; });
   try { localStorage.setItem(SIDE_CLEARED, JSON.stringify(all)); } catch (e) { /* private window: kept while this page is open */ }
 }
+// A helper that another helper started stands right under it, when both are in the same list
+function sideNest(rows) {
+  var ids = {}; rows.forEach(function(r) { ids[r.raw.id] = true; });
+  var kids = {}, top = [];
+  rows.forEach(function(r) { var up = r.raw.parent; if (up && up !== r.raw.id && ids[up]) (kids[up] = kids[up] || []).push(r); else top.push(r); });
+  var out = [], put = function(r, depth) { out.push(r); (kids[r.raw.id] || []).forEach(function(k) { if (depth < 6) put(k, depth + 1); }); };
+  top.forEach(function(r) { put(r, 0); });
+  return out.length === rows.length ? out : rows;
+}
+function sideUndo() {
+  var all = sideClearedRead(); (SIDE.undo || []).forEach(function(p) { if (all[p[0]]) { delete all[p[0]][p[1]]; if (!Object.keys(all[p[0]]).length) delete all[p[0]]; } });
+  try { localStorage.setItem(SIDE_CLEARED, JSON.stringify(all)); } catch (e) { /* private window */ }
+  SIDE.undo = null;
+}
 function sideRunning(st, ctx) {
   var all = sideRows(st, ctx, 'running'), sc = st.scope || {}, now = typeof netNow === 'function' ? netNow() : Date.now();
-  var live = all.filter(function(r) { return r.running; });
-  var done = all.filter(function(r) { return !r.running && !sideClearedHas(r.raw.job, r.raw.id) && !(r.raw.ended && now - r.raw.ended * 1000 > 864e5); });
-  var out = { on: live.concat(done.length ? [{ key: 'h:finished', kind: 'heading', title: 'Finished', count: done.length }] : [], done), runN: live.length, done: done, start: [] };
+  var live = sideNest(all.filter(function(r) { return r.running; }));
+  var done = sideNest(all.filter(function(r) { return !r.running && !sideClearedHas(r.raw.job, r.raw.id) && !(r.raw.ended && now - r.raw.ended * 1000 > 864e5); }));
+  var undo = (SIDE.undo || []).length, head = done.length || undo ? [{ key: 'h:finished', kind: 'heading', title: 'Finished', count: done.length, cleared: undo }] : [];
+  var out = { on: live.concat(head, done), runN: live.length, done: done, start: [] };
   if (sc.kind !== 'agent') out.start = (ctx.startable || []).filter(function(a) { return sc.kind === 'global' || a.project === sc.id; }).map(function(a) { return { key: 's:' + a.id, kind: 'start', title: a.name, project: a.project, at: a.last_worked, raw: a }; });
   return out;
 }
@@ -101,9 +117,39 @@ function sidePart(st, tab, lists) {
   return first ? first[0] : parts[0][0];
 }
 // The entries of the open tab, in the order of the pages.
+// Going on and waiting are read at one glance: grouped by who it is with (an agent, or a project, or nobody yet), each group one line with its
+// number and its newest three; the rest of a group is one press away, and what nobody touched for 14 days is one line at the end.
+const SIDE_OLD_DAYS = 14, SIDE_GROUP_SHOWS = 1;
+function sideGroup(part, rows) {
+  if (part !== 'waiting' && part !== 'working') return rows;
+  var now = typeof netNow === 'function' ? netNow() : Date.now(), cut = now - SIDE_OLD_DAYS * 864e5, groups = {}, order = [], old = [];
+  rows.forEach(function(r) {
+    var at = Date.parse((r.raw && (r.raw.touched || r.raw.opened)) || r.at || '') || 0;
+    if (at && at < cut) { old.push(r); return; }
+    var who = part === 'waiting' && r.nobody ? 'nobody yet' : detWho(r.who || (r.raw && r.raw.who) || '') || (part === 'waiting' ? r.project : '') || 'nobody yet';
+    if (!groups[who]) { groups[who] = []; order.push(who); }
+    groups[who].push(r);
+  });
+  // the group that moved last first, and the pieces nobody has taken last
+  var newest = function(who) { return Math.max.apply(null, groups[who].map(function(r) { return Date.parse((r.raw && (r.raw.touched || r.raw.opened)) || r.at || '') || 0; })); };
+  order.sort(function(a, b) { return (a === 'nobody yet') - (b === 'nobody yet') || newest(b) - newest(a); });
+  var out = [];
+  order.forEach(function(who) {
+    var key = 'g:' + part + ':' + who, list = groups[who], open = !!SIDE.open[key];
+    out.push({ key: key, kind: 'group', title: who, count: list.length, open: open, raw: {} });
+    (open ? list : list.slice(0, SIDE_GROUP_SHOWS)).forEach(function(r) { out.push(r); });
+    if (!open && list.length > SIDE_GROUP_SHOWS) out.push({ key: key + ':more', kind: 'more', group: key, count: list.length - SIDE_GROUP_SHOWS, raw: {} });
+  });
+  if (old.length) {
+    var okey = 'o:' + part, shown = !!SIDE.older[okey];
+    out.push({ key: okey, kind: 'older', count: old.length, open: shown, raw: {} });
+    if (shown) old.forEach(function(r) { out.push(r); });
+  }
+  return out;
+}
 function sideList(st, ctx) {
   var tab = sideTab(st);
-  if (tab === 'work') { var w = sideWork(st, ctx); return w[sidePart(st, 'work', w)]; }
+  if (tab === 'work') { var w = sideWork(st, ctx), part = sidePart(st, 'work', w); return sideGroup(part, w[part]); }
   if (tab === 'running') { var r = sideRunning(st, ctx); return r[sidePart(st, 'running', r)]; }
   if (tab === 'mail' && sideConvos()) return convosBy(st.scope)[sideConvoPart(st)].map(function(c) { return { key: 'c:' + c.id, kind: 'convo', title: convoTitle(c), at: (c.last || {}).at, raw: c }; });
   if (tab === 'mail') {
@@ -208,7 +254,7 @@ function sideNote(text, name) {
 function sideStatusHtml(st) {
   var sc = st.scope || {}; if (sc.kind !== 'agent' || typeof harnessStatusHtml !== 'function') return '';
   var rows = typeof talkSessions === 'function' ? talkSessions() : [], one = rows.find(function(r) { return r.id === sc.id; });
-  return harnessStatusHtml(sc.id, one && one.line);
+  return harnessStatusHtml(sc.id, '', one);
 }
 function sideTabsHtml(st, ctx) {
   var on = sideTab(st), yours = st.data && st.data.needs ? sideRows(st, ctx, 'needs').filter(function(r) { return !r.raw.automatic; }).length : 0, mail = sideUnread(st);
@@ -219,7 +265,7 @@ function sideTabsHtml(st, ctx) {
 }
 // unread letters to the operator at this level; for everything it is the server's own number, the same as the bar's
 function sideUnread(st) {
-  if (sideConvos()) return convosBy(st.scope || { kind: 'global' }).you.length;
+  if (sideConvos()) return convosCount(st.scope || { kind: 'global' });
   var read = st.data && st.data.mail; if (!read) return 0;
   if ((st.scope || {}).kind === 'global' && typeof read.waiting === 'number') return read.waiting;
   var sc = st.scope || {}; return detRowsFor(Object.assign({}, st, { filter: 'mail', scope: sc }), {}).reduce(function(n, r) { return n + (Number(r.raw.waiting) || 0); }, 0);
@@ -252,11 +298,14 @@ function sideEntryHtml(r, st, now) {
     var when = sideDayWord(r.day, now);
     return '<li class="sd-it sd-prog"><details><summary>' + homeText(when + ': programs wrote ' + sideCount(r.items.length, 'thing')) + '</summary><ul>' + r.items.slice(0, 40).map(function(t) { return '<li>' + homeText(t) + '</li>'; }).join('') + (r.items.length > 40 ? '<li>' + (r.items.length - 40) + ' more</li>' : '') + '</ul></details></li>';
   }
-  if (r.kind === 'heading') return '<li class="sd-sub"><span>' + homeText(r.title) + ' <b>' + r.count + '</b></span><button type="button" class="sd-act" data-side-clear-all>Clear finished</button></li>';
+  if (r.kind === 'group') return '<li class="sd-grp"><button type="button" data-side-open="' + homeText(r.key) + '" aria-expanded="' + r.open + '"><span class="sd-gn">' + homeText(r.title) + '</span><b>' + r.count + '</b></button></li>';
+  if (r.kind === 'more') return '<li class="sd-more"><button type="button" data-side-open="' + homeText(r.group) + '">' + r.count + ' more</button></li>';
+  if (r.kind === 'older') return '<li class="sd-more sd-older"><button type="button" data-side-older="' + homeText(r.key) + '" aria-expanded="' + r.open + '">' + r.count + ' older' + (r.open ? ', hide them' : '') + '</button></li>';
+  if (r.kind === 'heading') return '<li class="sd-sub"><span>' + (r.cleared ? r.cleared + ' cleared' : homeText(r.title) + ' <b>' + r.count + '</b>') + '</span>' + (r.cleared ? '<button type="button" class="sd-act" data-side-undo>Undo</button>' : '') + (r.count ? '<button type="button" class="sd-act" data-side-clear-all>Clear finished</button>' : '') + '</li>';
   if (r.kind === 'helper' || r.kind === 'command') {   // one row: state, name, how long, the model small; a press opens it in the middle, a finished one has a cross
     var from = raw.started, to = r.running ? now / 1000 : raw.ended, long = from && to && to >= from ? sideLong(new Date(from * 1000).toISOString(), new Date(to * 1000).toISOString()) : '';
     var dot = raw.waiting || raw.state === 'waiting' ? 'waiting' : r.running ? 'working' : 'finished', where = sideWhere(st, r.who, r.project).join(' \u00B7 ');
-    return '<li class="sd-it sd-run1"><button type="button" class="sd-open" data-crew="' + (r.kind === 'helper' ? 'helper' : 'shell') + '" data-of="' + homeText(raw.job) + '" data-id="' + homeText(raw.id) + '" title="' + homeText(r.title + (where ? ' (' + where + ')' : '')) + '">' +
+    return '<li class="sd-it sd-run1' + (raw.parent ? ' sd-nested' : '') + '"><button type="button" class="sd-open" data-crew="' + (r.kind === 'helper' ? 'helper' : 'shell') + '" data-of="' + homeText(raw.job) + '" data-id="' + homeText(raw.id) + '" title="' + homeText(r.title + (where ? ' (' + where + ')' : '') + (raw.parent ? ', started by another helper' : '')) + '">' +
       '<i class="home-dot ' + dot + '" aria-label="' + (r.running ? 'running' : 'finished') + '"></i><span class="sd-rn">' + homeText(r.title) + '</span>' + (where ? '<small class="sd-rw">' + homeText(where) + '</small>' : '') +
       '<span class="sd-rt">' + homeText(long ? (r.running ? long : 'ran ' + long) : '') + '</span>' + (raw.model ? '<small class="sd-rm">' + homeText(raw.model) + '</small>' : '') + '</button>' +
       (r.running ? '' : '<button type="button" class="sd-x" data-side-clear="' + homeText(raw.job + '\u0000' + raw.id) + '" aria-label="Clear this one from the list" title="Clear from this list (History keeps it)">\u00d7</button>') + '</li>';
@@ -354,7 +403,7 @@ function sideHtml(st, ctx, now) {
   // an agent whose name is not read yet has no list to speak of: nothing is said to be empty before it is known
   var unnamed = !!st.base && st.base.kind === 'agent' && st.base.name === st.base.id && (st.scope || {}).kind === 'agent';
   var loading = !st.loaded || unnamed || (tab === 'mail' ? (sideConvos() ? !CONVOS.read[convosKey(st.scope)] : typeof CONVOS !== 'undefined' && CONVOS.on === null) || !sideConvos() && !(part === 'mine' ? st.data.mail : (st.data.letters || {})[part]) : tab === 'work' ? !st.data.work && !st.data.needs : false);
-  var body = head + extra + (rows.length ? '<ul class="sd-list' + (tab === 'history' && st.scope.kind === 'agent' ? ' sd-line' : '') + '">' + rows.map(function(r) { return sideEntryHtml(r, st, now); }).join('') + '</ul>' : '<p class="home-quiet sd-note" role="status">' + (loading ? 'Loading…' : SIDE_EMPTY[tab] || '') + '</p>') + note;
+  var body = head + extra + (rows.length ? '<ul class="sd-list' + (tab === 'history' && st.scope.kind === 'agent' ? ' sd-line' : '') + (tab === 'work' ? ' sd-glance' : '') + '">' + rows.map(function(r) { return sideEntryHtml(r, st, now); }).join('') + '</ul>' : '<p class="home-quiet sd-note" role="status">' + (loading ? 'Loading…' : SIDE_EMPTY[tab] || '') + '</p>') + note;
   return { body: body, from: from, total: total, held: list.length, foot: '', list: true, tab: tab, arrows: arrows };
 }
 // The line under a list: which of how many, and the two arrows. `shown` is what fitted.
@@ -410,8 +459,9 @@ function sideMountFiles(host) {
 function sideGo(tab) {
   DET.want = null;   // what is clicked counts, also when the address asked for another tab and the first reading is still under way
   DET.filter = tab; DET.sel = null; DET.said = null; DET.laterFor = null; DET.giving = null; SIDE.person = null;
+  if (tab !== 'running') SIDE.undo = null;   // the Undo of Clear finished lasts while this tab stays
   if (typeof OsirisMail !== 'undefined' && OsirisMail.state) OsirisMail.state.writing = false;
-  detPaint(true); if (tab === 'mail') sideLetters(); if (typeof talkAddressPush === 'function') talkAddressPush();
+  detPaint(true); if (DET.whole) detLoad(true); if (tab === 'mail') sideLetters(); if (typeof talkAddressPush === 'function') talkAddressPush();
 }
 // the letters between agents and the automatic ones are read when they are asked for
 async function sideLetters() {
@@ -434,7 +484,7 @@ async function sideTurn(by) {
   detPaint(true);
 }
 function sideClick(e) {
-  var t = e.target.closest && e.target.closest('#det-host .sd [data-side-tab], #det-host .sd [data-side-part], #det-host .sd [data-side-turn], #det-host .sd [data-side-back], #det-host .sd [data-side-clear], #det-host .sd [data-side-give], #det-host .sd [data-side-clear-all], #det-host .sd [data-side-person], #det-host .sd [data-side-done], #det-host .sd [data-side-write]');
+  var t = e.target.closest && e.target.closest('#det-host .sd [data-side-tab], #det-host .sd [data-side-part], #det-host .sd [data-side-turn], #det-host .sd [data-side-back], #det-host .sd [data-side-clear], #det-host .sd [data-side-open], #det-host .sd [data-side-older], #det-host .sd [data-side-give], #det-host .sd [data-side-clear-all], #det-host .sd [data-side-undo], #det-host .sd [data-side-person], #det-host .sd [data-side-done], #det-host .sd [data-side-write]');
   if (!t) return; var d = t.dataset;
   if (d.sideTab) sideGo(d.sideTab);
   else if (d.sidePart) { SIDE.part[sideTab(DET)] = d.sidePart; DET.said = null; detPaint(true); if (sideTab(DET) === 'mail' && !sideConvos()) sideLetters(); }
@@ -445,7 +495,10 @@ function sideClick(e) {
     if (one && one.items.length === 1) { detMailOpened(one.items[0].id); detPaint(true); return; }
     SIDE.person = d.sidePerson || null; detPaint(true);
   }
+  else if (d.sideOpen) { SIDE.open[d.sideOpen] = !SIDE.open[d.sideOpen]; detPaint(true); }
+  else if (d.sideOlder) { SIDE.older[d.sideOlder] = !SIDE.older[d.sideOlder]; detPaint(true); }
   else if (d.sideClear) { sideClear([d.sideClear.split('\u0000')]); detPaint(true); }
+  else if (t.hasAttribute('data-side-undo')) { sideUndo(); detPaint(true); }
   else if (t.hasAttribute('data-side-clear-all')) { sideClear(sideRunning(DET, typeof detCtx === 'function' ? detCtx() : {}).done.map(function(r) { return [r.raw.job, r.raw.id]; })); detPaint(true); }
   else if (d.sideGive) { DET.sel = d.sideGive; DET.giving = d.sideGive; DET.said = null; detPaint(true); }
   else if (d.sideDone) { DET.sel = d.sideDone; detAct('close', { quick: true }); }
@@ -466,4 +519,4 @@ if (typeof document !== 'undefined') {
   });
   window.addEventListener('resize', function() { if (DET.scope && detHost()) detPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { SIDE, sideClear, sideEntryHtml, sideGo, sideHue, sideShort, SIDE_TABS, SIDE_PARTS, sideTabOf, sideTab, sideWork, sideRunning, sidePeople, sideList, sideCurrent, sideSplit, sideAsk, sideNote, sidePartsHtml, sidePlain, sideWhen, sideLong, sideStatusHtml, sideTabsHtml, sideHtml, sideFootHtml, sideOpenHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { SIDE, sideGroup, sideClear, sideUndo, sideNest, sideEntryHtml, sideGo, sideHue, sideShort, SIDE_TABS, SIDE_PARTS, sideTabOf, sideTab, sideWork, sideRunning, sidePeople, sideList, sideCurrent, sideSplit, sideAsk, sideNote, sidePartsHtml, sidePlain, sideWhen, sideLong, sideStatusHtml, sideTabsHtml, sideHtml, sideFootHtml, sideOpenHtml };

@@ -42,6 +42,21 @@ def test_what_an_agent_quotes_is_shown_and_never_run() -> None:
     assert "&lt;b&gt;code&lt;/b&gt;" in html
 
 
+def test_in_a_table_cell_only_line_breaks_and_small_lists_are_drawn_and_nothing_else_gets_through() -> None:
+    text = ("| what | notes |\n|---|---|\n"
+            "| a | one<br>two<br/>three |\n"
+            "| b | <ul><li>x</li><li>y &amp; z</li></ul> |\n"
+            "| c | <ol><li>first</li></ol> |\n"
+            "| d | <br class=\"x\"><ul onclick=\"alert(1)\"><li style=\"a\">s</li></ul> <img src=x onerror=alert(2)> <script>alert(3)</script> <a href=\"x\">l</a> <b>b</b> |\n")
+    html = _js(f"t.talkMarkdown({json.dumps(text)})")
+    assert "one<br>two<br>three" in html
+    assert "<ul><li>x</li><li>y &amp; z</li></ul>" in html and "<ol><li>first</li></ol>" in html
+    row = html[html.index("<td>d</td>"):]
+    assert "&lt;br class=" in row and "&lt;ul onclick=" in row and "&lt;li style=" in row          # with an attribute it is only words
+    assert "<img" not in html and "<script" not in html and "<a href" not in row.replace('href="https', "") and "<b>b" not in html
+    assert "&lt;img src=x" in row and "&lt;script&gt;" in row
+
+
 def test_your_words_and_tool_output_are_plain_text() -> None:
     you = _js(f"t.talkBodyHtml({{items:[{json.dumps(_item('1', 'you', '<i>x</i> **y**'))}]}},0)")
     assert "&lt;i&gt;x&lt;/i&gt; **y**" in you

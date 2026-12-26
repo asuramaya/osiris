@@ -7,15 +7,16 @@ between Osiris and the agent harness (Claude Code, DSH, Crush, Cursor, etc.).
 ## Architecture
 
 ```
-Agent (any MCP client) ←→ [MCP streamable-http] ←→ Osiris MCP Server (:8790)
+Agent (any MCP client) ←→ [MCP streamable-http] ←→ Osiris MCP Server (:8790 by default)
                                                        ↕
-                                              Postgres (:5601), event-sourced graph
-                                              Redis (:6396), queues / token buckets
+                                              Postgres, event-sourced graph
+                                              Redis, queues / token buckets
 ```
 
-The Osiris MCP server is a Python FastMCP process running on port 8790. It:
-- Exposes ~130+ tools via MCP streamable HTTP transport
-- Runs as a systemd user service (`osiris-mcp.service`)
+The Osiris MCP server is a Python FastMCP process, on port 8790 unless configured
+(`osiris_mcp_port`). It:
+- Exposes its tools over MCP streamable HTTP (and over stdio when run as a per-session process)
+- Runs as a systemd user service (`osiris-mcp.service`) or, after `osiris setup`, as an ordinary background process
 - Shares ONE database pool for the whole fleet (bounded connections)
 - Has NO persistent in-memory state (identity survives server bounces via `agent_mounts` table)
 
@@ -45,7 +46,7 @@ The `job_dir` is harness-specific:
 Mounting with a known anchor RE-ATTACHES you to your previous identity (agent id, seat,
 lineage). Mounting for the first time MINTS a new agent.
 
-**Connecting Crush** (checked with 0.85.0): add this to the project's `crush.json`, or to
+**Connecting Crush:** add this to the project's `crush.json`, or to
 `~/.config/crush/crush.json` for every project.
 
 ```json
@@ -60,7 +61,7 @@ lineage). Mounting for the first time MINTS a new agent.
 Crush asks before each tool that is not in `allowed_tools`, and it passes the server's own
 instructions on to the model.
 
-**Connecting OpenCode** (checked with 1.18.3): add this to the project's `opencode.json`, or to
+**Connecting OpenCode:** add this to the project's `opencode.json`, or to
 `~/.config/opencode/opencode.json` for every project.
 
 ```json
@@ -70,7 +71,7 @@ instructions on to the model.
 }
 ```
 
-**Connecting Codex** (checked with 0.135.0): add this to `~/.codex/config.toml`, with one
+**Connecting Codex:** add this to `~/.codex/config.toml`, with one
 `tools` part for each tool it may use without asking. `tool_output_token_limit` goes at the top
 of the file, above every `[...]` line.
 
@@ -105,18 +106,18 @@ and `orient` shows who picked it up.
 To see two programs carry on each other's work against a throwaway database:
 `python scripts/demo_handoff.py`, `--with opencode` or `--with codex`.
 
-## Tool Surface (Phase 2, Graphy Primitives)
+## Tool Surface
 
-Rather than relying on the `orient()` monolith (~59K chars), use the granular tools:
+Rather than relying on the `orient()` briefing, which is long, use the small tools:
 
-| Tool | Purpose | Size |
-|---|---|---|
-| `get_status()` | Identity + mail + pulse | ~360 chars |
-| `get_thread_list(project, kind?, owner?, limit?, offset?)` | Paginated threads | bounded |
-| `get_decision_list(project, limit?, offset?)` | Paginated decisions | bounded |
-| `get_mail()` | Unread count + asks | ~150 chars |
-| `graph_search(query, project?, lineage?, max_depth?, limit?)` | Graph-aware search | bounded |
-| `search(query)` | Full-text search (any scope) | bounded |
+| Tool | Purpose |
+|---|---|
+| `get_status()` | Identity, mail and fleet pulse in a few lines |
+| `threads()` | Your open threads, one line each |
+| `get_object_list(object_type, project?, limit?, offset?)` | Recent threads or decisions of a project, paginated |
+| `get_mail()` | Unread count and asks |
+| `graph_search(query, project?, lineage?, max_depth?, limit?)` | Graph-aware search |
+| `search(query)` | Full-text search (any scope) |
 
 ## Graph-Aware Search
 
@@ -131,8 +132,8 @@ by reciprocal rank with grade × recency weighting.
 
 ## DSH Integration
 
-The `cordis.patch.yml` overlay at `~/.dsh/profiles/web/cordis.patch.yml` connects DSH
-to Osiris:
+The `cordis.patch.yml` overlay in the DSH profile (`~/.dsh/profiles/web/`) connects DSH
+to Osiris. A ready preset is `deploy/dsh-osiris-preset.yml`:
 
 ```yaml
 - insert:
@@ -155,7 +156,7 @@ or restart the Host.
 
 ## Harness Adapter Interface
 
-Osiris defines a `HarnessAdapter(Protocol)` for normalizing transcript formats:
+Osiris defines a `HarnessAdapter(Protocol)` (`src/ingest/harness/__init__.py`) for normalizing transcript formats:
 
 ```python
 class HarnessAdapter(Protocol):
@@ -169,7 +170,7 @@ Implemented adapters:
 - `ClaudeJsonlAdapter`: `~/.claude/projects/<slug>/<sid>.jsonl`
 - `DshSessionAdapter`: `~/.dsh/sessions/<slug>/session-<uuid>.jsonl.zstd`
 - `CrushSqliteAdapter`: `<data_dir>/crush.db`
-- `OpenCodeSqliteAdapter`: `~/.local/share/opencode/opencode.db`, only for sessions that mount
+- `OpenCodeSqliteAdapter`: OpenCode's own database, only for sessions that mount
 
 To add a new harness: implement the protocol, register in `transcript_store.py`.
 
@@ -199,45 +200,24 @@ wrappers.
 | Claude Code Slash | MCP Tool | Purpose |
 |---|---|---|
 | /mail | get_mail() | Show unread inbox |
-| /settle | settle() | Write back decisions/threads before leaving |
-| /osiris | get_status() | Quick identity + mail glance |
-| /threads | get_thread_list(project=...) | Show open threads for a project |
-| /decisions | get_decision_list(project=...) | Show recent decisions |
-| /graph | graph_search(query=..., project=...) | Search graph scoped to project |
+| /settle | settle() | Write back decisions and threads before leaving |
+| /osiris | get_status() | Quick identity and mail glance |
+| /threads | threads() | Show your open threads |
 | /search | search(query=...) | Full-text search (any scope) |
-| /orient | orient(project=...) | Full briefing (monolith -- prefer get_status) |
-| /recall | recall(ref=...) | Read full record of a thread/decision |
-| /decide | record_decision(summary=..., rationale=...) | Record a ruling |
-| /inbox | inbox() | Read fleet mailbox |
+| /orient | orient(project=...) | Full briefing (long; prefer get_status) |
+| /recall | recall(ref=...) | Read the full record of a thread or decision |
+| /decide | record_decision(summary=..., rationale=...) | Record a decision |
 | /send | send(to=..., body=...) | Send fleet mail |
-| /mount | mount(cwd=...) | Link identity to this session |
+
+The slash-command files are in `commands/`. The rest of the tools (`mount`, `inbox`,
+`graph_search`, and so on) are called directly.
 
 For DSH: all MCP tools are available directly as mcp__osiris__<tool>. No separate
 slash command registration needed -- the tool IS the command.
 
 ## Lifecycle Plugin
 
-The @deepseek-ai/dsh-experimental-osiris-bridge plugin (`dsh-plugin/osiris-bridge/`,
-installed via `dsh-plugin/install.sh`) replaces Claude Code's 13 subprocess hooks with
-in-process event listeners. It SUPERSEDES the earlier `dsh-osiris-lifecycle`, retired
-2026-08-25. The table below is the intended shape; the shipped bridge covers
-session-start and disposal, and reaches the server over HTTP rather than through a
-`ctx.mcp` service:
-
-| Lifecycle Event | Action | Replaces CC Hook |
-|---|---|---|
-| First turn (turn/start) | mount(cwd) | osiris_hook.py whisper |
-| Session end (session/end-seed) | settle() | osiris_hook.py stop |
-| Turn boundary | get_status() | osiris_hook.py statusline (periodic) |
-| Periodic poll (30s) | get_status() | osiris_hook.py statusline (chrome render) |
-| Compaction | settle() via DSH auto | osiris_hook.py precompact |
-
-## Process Architecture (Part 5)
-
-After the lifecycle plugin is active, the following processes are redundant:
-
-| Process | Replaced By | Status |
-|---|---|---|
-| osiris-pulse (heartbeat daemon) | MCP server's built-in /heartbeat route | Can be disabled; MCP server self-monitors |
-| osiris-manager (PTY broker) | Harness-native --bg sessions (launch tool) | No-op; launch uses claude --bg directly |
-| osiris_*.py scripts (13 files) | osiris_hook.py (unified) + lifecycle plugin | Deprecated; use osiris_hook.py <subcommand> |
+The `dsh-plugin/osiris-bridge/` plugin (installed with `dsh-plugin/install.sh`, see
+`dsh-plugin/README.md`) replaces Claude Code's subprocess hooks with in-process event
+listeners. It mounts the session when it starts and releases the mount when it ends, and reaches
+the server over HTTP. Every leg fails open: if Osiris is down, the harness carries on.

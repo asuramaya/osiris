@@ -192,6 +192,6 @@ async def test_the_needs_route_shares_the_reading_the_bar_keeps_ready(
         assert first.status_code == 200 and "needs_you" in first.json()
         # one reading of "needs" served the list twice and the bar once
         assert readings["needs"] == 1, readings
-        # kept ready: needs, global, and the two readings of Home they share
-        assert app.state.warm.computed <= 4, app.state.warm.computed
+        # kept ready: needs, global, the two readings of Home they share, and the list of what runs
+        assert app.state.warm.computed <= 5, app.state.warm.computed
     await app.state.warm.close()

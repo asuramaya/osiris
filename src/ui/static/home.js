@@ -50,7 +50,14 @@ function homeLook() {
   try { localStorage.setItem(HOME_LOOK_KEY, JSON.stringify(look)); } catch (e) { /* private window */ }
   HOME_SINCE = look.since;
 }
-async function homeLoad() {
+// The first reading is one for everybody who asks while it is under way (the list and the page both do at the start).
+var HOME_FIRST = null;
+function homeLoad() {
+  if (HOME_DATA) return homeRead();
+  if (!HOME_FIRST) { HOME_FIRST = homeRead(); var done = function() { HOME_FIRST = null; }; HOME_FIRST.then(done, done); }
+  return HOME_FIRST;
+}
+async function homeRead() {
   // both reads at once, through the helper that survives a dropped network (netget.js): the second
   // used to wait for the first, and the first screen waited for both
   var get = typeof netFetch === 'function' ? netFetch : fetch, prevStartable = (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable) || null;

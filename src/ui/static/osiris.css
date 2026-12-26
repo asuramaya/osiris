@@ -2223,7 +2223,7 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
 .home-dot { flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--faint); align-self: center; }
 .home-dot.working { background: var(--green); }
 .home-dot.waiting { background: var(--amber); }
-.home-dot.finished { background: var(--blue); }
+.home-dot.finished { background: var(--faint); }
 .home-name { flex: 0 0 130px; font-weight: 600; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .home-line { flex: 1; min-width: 0; color: var(--text); }
@@ -2753,8 +2753,9 @@ p.chin-sub { padding-left: 0; }
 .talk-stretch > summary, .st > summary, .st-early > summary { cursor: pointer; padding: 3px 0; }
 .talk-stretch > summary:hover, .st > summary:hover, .st-early > summary:hover { color: var(--text); }
 .talk-stretch > summary:focus-visible, .st > summary:focus-visible, .st-early > summary:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
-details.talk-stretch > .st, details.st-early > .st { margin-left: 14px; }
-.talk-stretch.live { border-left: 2px solid var(--border-focus); padding-left: 10px; }
+details.talk-stretch > .st, details.st-early > .st { margin-left: 0; }
+.talk-stretch.live { border-left: 2px solid var(--border-focus); margin-left: -16px; padding-left: 14px; }   /* the bar stands left of the arrows, the words on the one left edge */
+@media (max-width: 760px) { .talk-stretch.live { border-left: 0; margin-left: 0; padding-left: 0; } }
 .st > summary, .st-head { display: flex; gap: 8px; align-items: baseline; list-style: none; padding: 3px 0; }
 .st > summary::-webkit-details-marker { display: none; }
 .st > summary::before { content: ""; flex: none; align-self: center; border: 4px solid transparent; border-left-color: var(--muted); border-right-width: 0; transition: transform .12s; }
@@ -2769,8 +2770,8 @@ details.talk-stretch > .st, details.st-early > .st { margin-left: 14px; }
 .st-cmd { background: var(--panel2); padding: 8px 12px; } .st-cmd .st-l:first-child::before { content: "$ "; color: var(--muted); }
 .st-out { padding: 8px 12px; }
 .st-l { white-space: pre-wrap; overflow-wrap: anywhere; }
-.st-quiet { margin: 0; padding: 6px 12px; color: var(--muted); font: 12.5px/1.5 var(--font-sans, inherit); }
-.st-all { display: block; margin: 4px 0; padding: 2px 0; border: 0; background: none; color: var(--blue); font: 12.5px var(--font-sans, inherit); cursor: pointer; }
+.st-quiet { margin: 0; padding: 6px 12px; color: var(--muted); font: 12px/1.5 var(--font-sans, inherit); }
+.st-all { display: block; margin: 4px 0; padding: 2px 0; border: 0; background: none; color: var(--blue); font: 12px var(--font-sans, inherit); cursor: pointer; }
 .st-all:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 .df-h { display: flex; gap: 10px; padding: 6px 12px; background: var(--panel2); font-size: 12px; } .df-h .talk-path { min-width: 0; overflow-wrap: anywhere; } .df-c { margin-left: auto; flex: none; }
 .df-b { font: 12px/1.5 var(--font-mono); color: var(--text); overflow-x: auto; padding: 4px 0; } .df-b .st-all { margin-left: 12px; }
@@ -2950,7 +2951,7 @@ button.dg-name:hover { color: var(--text-strong); }
 .talk-lightbox { position: fixed; inset: 0; z-index: 100; background: rgb(var(--shadow-rgb) / .78); display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; cursor: zoom-out; }
 .talk-lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; cursor: default; background: var(--bg); }
 .talk-lightbox-x { position: absolute; top: 12px; right: 12px; }
-.df-code { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin: 0 12px; padding: 4px 0; background: var(--panel2); border-radius: 6px; overflow-x: auto; }
+.df-code { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin: 0 12px; padding: 4px 0; background: var(--panel2); border-radius: 6px; overflow-x: auto; }
 .df-line { white-space: pre; padding: 0 10px 0 52px; position: relative; min-height: 1.5em; color: var(--text); }
 .df-line::before { content: attr(data-n); position: absolute; left: 0; width: 40px; text-align: right; color: var(--muted); }
 .df-line.hit { background: var(--chip); box-shadow: inset 2px 0 0 var(--amber); }
@@ -3081,7 +3082,7 @@ button.dg-name:hover { color: var(--text-strong); }
 .sug-check { margin: 4px 0; padding: 6px 8px; border-left: 3px solid var(--border-focus); }
 
 /* A long conversation: what is far off screen is not laid out or painted until it nears the view. */
-.talk-body > article, .talk-body > details, .talk-body > div, .talk-body > pre { content-visibility: auto; contain-intrinsic-size: auto 90px; }
+.talk-body > article, .talk-body > details, .talk-body > div, .talk-body > pre { content-visibility: auto; contain-intrinsic-size: auto 90px; overflow-clip-margin: 16px; }
 /* The same for what is at work: a margin at the end of a step's body went through its box while the box was drawn as it stood and was
    kept inside it one moment later (when "auto" took effect), so the foot of a working conversation jumped 10 px a second after it was
    drawn. A box that holds its children's margins is the same drawn or skipped. */
@@ -3461,9 +3462,22 @@ button.sd-open { cursor: pointer; }
 .fv-entry:hover:enabled { background: var(--panel2); }
 .fv-entry:disabled { color: var(--muted); cursor: default; }
 .fp-switch { display: inline-flex; border: 1px solid var(--border2); border-radius: 7px; overflow: hidden; flex: none; }
-.fp-switch button { font: inherit; font-size: 12px; color: var(--muted); background: none; border: 0; padding: 3px 10px; cursor: pointer; }
+.fp-switch button { font: inherit; font-size: 12px; color: var(--muted); background: none; border: 0; min-height: 30px; padding: 3px 10px; cursor: pointer; }
 .fp-switch button + button { border-left: 1px solid var(--border); }
 .fp-switch button[aria-pressed="true"] { background: var(--chip); color: var(--text-strong); }
+.fv-hist { list-style: none; padding: 0; }
+.fv-commit { width: 100%; min-height: 32px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 0 8px; font: inherit; font-size: 13px; text-align: left; color: var(--text); background: none; border: 0; border-radius: 6px; cursor: pointer; }
+.fv-commit:hover { background: var(--panel2); }
+.fv-commit:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.fv-when, .fv-who { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.fv-when { width: 40px; font-variant-numeric: tabular-nums; }
+.fv-who { width: 112px; }
+.fv-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fv-did { display: flex; align-items: flex-start; gap: 16px; font-size: 13px; }
+.fv-did .fv-copy { min-height: 32px; }
+.fv-didsay { flex: 1; min-width: 0; margin: 0; padding: 6px 0; line-height: 20px; overflow-wrap: anywhere; }
+.fv-didsay b { display: block; font-weight: 600; color: var(--text-strong); }
+.fv-didsay span { color: var(--muted); }
 .df-code.diff .df-line { padding-left: 64px; }
 .df-code.diff .df-line::before { width: 38px; }
 .df-code.diff .df-sign { position: absolute; left: 44px; color: var(--muted); }
@@ -3489,7 +3503,7 @@ button.sd-open { cursor: pointer; }
 .fv-x:hover { color: var(--text-strong); background: var(--panel2); }
 .fv-tabname:focus-visible, .fv-x:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 @media (max-width: 720px) { .fv-x { width: 40px; height: 40px; } .fx { overflow-y: auto; } .fx-sec:has(> .fx-scroll:not([hidden])) { min-height: 120px; } .fx-line::after { content: ""; position: absolute; left: 0; right: 0; top: -12px; bottom: -10px; } }
-@media (max-width: 720px) { .fx-row, .fx-h button { height: 40px; } .fp-switch button, .fp-q, .fv-copy, .fv-entry { min-height: 40px; } .fp-q { font-size: 16px; } .fv-size, [data-fv-copy] { display: none; } .fv-head:has(.fv-tools:not(:empty)) { flex-wrap: wrap; } .fv-tools { order: 9; flex-basis: 100%; } .fv-head { padding-right: 12px; } }
+@media (max-width: 720px) { .fx-row, .fx-h button { height: 40px; } .fp-switch button, .fp-q, .fv-copy, .fv-entry { min-height: 40px; } .fp-q { font-size: 16px; } .fv-size, [data-fv-copy] { display: none; } .fv-head:has(.fv-tools:not(:empty)) { flex-wrap: wrap; } .fv-tools { order: 9; flex-basis: 100%; } .fv-head { padding-right: 12px; } .fv-commit { min-height: 40px; } .fv-who { width: 72px; } .fv-did { flex-direction: column; gap: 0; } }
 .df-gap { color: var(--muted); padding: 0 0 0 40px; line-height: 1; user-select: none; }
 /* ---- The Global page and a project's page (overview.js): one question at a time, a tile for each project, a line for each agent ---- */
 /* The Global page and a project's page are made like a conversation: the same frame, the flow filling from the foot, the same box. */
@@ -3514,6 +3528,7 @@ button.sd-open { cursor: pointer; }
 .crew .talk-box > .ov-pickline, .crew .talk-box > .ov-line { padding: 4px var(--talk-gap) 0; }
 .ov-line { min-height: 0; font-size: 12px; color: var(--muted); }
 .ov-line:empty { display: none; }
+.ov-none { margin: 10px 0 0; font-size: 13px; }
 .ov-send { position: absolute; right: 8px; bottom: 8px; width: 34px; height: 34px; padding: 0; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; color: var(--bg); background: var(--blue); cursor: pointer; }
 .ov-send:hover { filter: brightness(1.1); }
 @media (max-width: 720px) {
@@ -3677,7 +3692,9 @@ button.sd-open { cursor: pointer; }
 /* A helper's conversation: what it was asked, how it stands, the way back to its agent; and its row under the agent while it runs. */
 .hd-helper { padding: 8px 0 10px; border-bottom: 1px solid var(--border); font-size: 13px; }
 .hd-hrow { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.hd-back { flex: none; }
+.hd-stop { flex: none; min-height: 32px; padding: 0 12px; font: inherit; font-size: 12px; color: var(--text); background: none; border: 1px solid var(--border2); border-radius: 6px; cursor: pointer; }
+.hd-stop:hover { border-color: var(--err); color: var(--err); }
+.hd-hstate + .hd-stop { margin-left: 8px; }
 .hd-hstate { flex: none; margin-left: auto; font-size: 12px; color: var(--muted); }
 .hd-hstate.working { color: var(--green); } .hd-hstate.waiting { color: var(--amber); }
 .hd-task { margin-top: 6px; color: var(--text); line-height: 1.45; }
@@ -3739,3 +3756,34 @@ button.sd-open { cursor: pointer; }
 .sd-prog summary { cursor: pointer; padding: 6px 8px; min-height: 32px; display: flex; align-items: center; }
 .sd-prog ul { margin: 0 0 6px; padding: 0 8px 0 24px; }
 .sd-prog li { margin: 2px 0; overflow-wrap: anywhere; }
+
+
+/* One look for what is pressed: radius 6, 32 px, no border, a ground on hover; rows and tabs stay square; a border only on the one main act of a bar
+   (Save, Send) and on fields. */
+.home-act { border: 1px solid transparent; }
+.home-act:hover, .home-act:focus-visible, .home-act[aria-pressed="true"], .home-act[data-det-toggle][aria-pressed="true"] { border-color: transparent; background: var(--chip); }
+.home-act[type="submit"], .ed-save { border-color: var(--border2); }
+.home-act[type="submit"]:hover, .ed-save:hover { border-color: var(--border-focus); }
+.fv-copy, .ed-bar button { min-height: 32px; padding: 0 8px; border-radius: 6px; }
+.fv-copy:hover, .ed-bar button:hover { background: var(--chip); color: var(--text-strong); }
+.hd-tab, .sd-tab { height: 32px; box-sizing: border-box; }
+/* On a wide screen the middle column may grow, to 960 px and not more. */
+@media (min-width: 1900px) { .talk-body > * { max-width: 960px; } }
+/* Work at one glance: groups of one line each, every title one line. */
+.sd-glance .sd-t { -webkit-line-clamp: 1; line-clamp: 1; }
+.sd-glance .sd-mid small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sd-grp > button, .sd-more > button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; background: none; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; text-align: left; }
+.sd-grp > button { margin-top: 6px; color: var(--text); font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--border); }
+.sd-grp b { font-weight: inherit; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sd-grp > button[aria-expanded="true"] .sd-gn::before { content: "\25BE "; } .sd-grp > button[aria-expanded="false"] .sd-gn::before { content: "\25B8 "; }
+.sd-more > button { color: var(--blue); } .sd-older > button { color: var(--muted); }
+.sd-grp > button:hover, .sd-more > button:hover { background: var(--panel2); }
+.sd-nested { margin-left: 16px; }
+/* One left edge in the middle column: every row's words start where the answers start; the little arrow hangs in the margin; only what a step shows when opened stands in, by one step. */
+.talk-stretch > summary, .st-early > summary { list-style: none; }
+.talk-stretch > summary::-webkit-details-marker, .st-early > summary::-webkit-details-marker { display: none; }
+.talk-stretch > summary::before, .st-early > summary::before { content: ""; display: inline-block; vertical-align: middle; margin: 0 8px 0 -12px; border: 4px solid transparent; border-left-color: var(--muted); border-right-width: 0; transition: transform .12s; }
+.talk-stretch[open] > summary::before, .st-early[open] > summary::before { transform: rotate(90deg); }
+.st > summary::before { margin-left: -12px; }
+.st > :not(summary) { margin-left: 14px; }
+@media (prefers-reduced-motion: reduce) { .st > summary::before, .talk-stretch > summary::before, .st-early > summary::before { transition: none; } }

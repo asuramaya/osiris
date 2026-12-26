@@ -22,11 +22,20 @@ them all):
 | Weekly base backup (`pg_basebackup`, for point-in-time recovery) | Sunday 02:00 | `osiris-base-backup.timer` |
 | Prune schedule: mail the dry-run plan | every day 15:00 (only if there is something to remove) | `osiris-prune-manifest.timer` |
 | Prune schedule: actually delete, if the plan is clear | every day 14:00 | `osiris-prune-apply.timer` |
-| Weekly preflight check (includes a full local restore drill) | Monday 05:00 | `osiris-preflight.timer` |
+| Weekly point-in-time restore drill (marks the base backup verified; then applies the prune plan if clear) | Sunday 05:30 | `osiris-pitr-drill.timer` |
+| Weekly preflight check | Monday 05:00 | `osiris-preflight.timer` |
+| Offload to every present target (see below) | every 15 minutes | `osiris-offload.timer` |
+| Bounded restore test of off-box repositories (see below) | hourly, runs only when due | `osiris-restore-drill.timer` |
+| Repository history thinning plan (plans and tells the desk, never deletes) | Sunday 04:10 | `osiris-repo-thin.timer` |
+| Check that each recovery key still opens (see [KEYS.md](KEYS.md)) | every day 09:20 | `osiris-envelope-check.timer` |
+| Time Machine drill (reads the NAS only, never applies a restore) | every day 11:20 | `osiris-time-machine-drill.timer` |
 
-Each day's plan is applied at 14:00 the next day unless its notice is dimmed. On Sundays that
-is after the base backup and its restore drill, on purpose: retention of write-ahead log
-segments anchors on the newest base backup that has passed the drill.
+Each day's plan is applied at 14:00 the next day unless its notice is dimmed. The weekly restore
+drill also applies the plan when it passes, on purpose: retention of write-ahead log segments
+anchors on the newest base backup that has passed the drill.
+
+These timers are installed by `osiris deploy`. `osiris setup` installs none of them, so an install
+made by setup has no scheduled backups until you deploy or set up your own.
 
 Each dump also refreshes a full copy of the repository's version history into the vault, and
 a local cache of the last 4 dumps stays in `backups/` for fast access without touching the
@@ -47,13 +56,11 @@ vault) and to `<vault>/basebackups/`:
 - **30 days to 1 year**: thins to one per calendar week.
 - **Beyond 1 year**: thins to one per calendar month, forever.
 
-Within any bucket, the newest survives. A dry run is always the default. Nothing is ever
-deleted on a schedule without a human's own word given in advance. The Saturday planning
-step mails the plan as a decision to review; the Sunday apply step only actually deletes if
-that plan is at least 20 hours old and was never marked stale. Marking it stale before
-Sunday is exactly how you stop that week's deletion pass, an ordinary "no news is consent"
-pattern made safe by requiring the "no news" to be a real elapsed window, not an instant
-default. See [`CLI.md`](CLI.md) for running the same tool by hand.
+Within any bucket, the newest survives. A dry run is the default. Nothing is deleted on a schedule
+without a human's word given in advance: the daily plan is mailed to the desk as a decision to
+review, and the apply step deletes only if that plan is at least 20 hours old, was never marked
+stale and its checks are clear. Marking the plan stale (or dimming its notice) before 14:00 is how
+you stop that day's deletion. See [`CLI.md`](CLI.md) for running the same tool by hand.
 
 ## Offload targets
 
@@ -133,9 +140,9 @@ Every attempt, success or failure, writes a small result record keyed by target 
 
 ```json
 // success
-{"last_successful_offload": "2026-09-23T04:00:00Z", "last_attempt_at": "2026-09-23T04:00:00Z", "last_error": null}
+{"last_successful_offload": "2000-01-01T04:00:00Z", "last_attempt_at": "2000-01-01T04:00:00Z", "last_error": null}
 // failure: a prior success is never overwritten by a later failure
-{"last_attempt_at": "2026-09-23T04:15:00Z", "last_error": "restic backup failed: repository locked"}
+{"last_attempt_at": "2000-01-01T04:15:00Z", "last_error": "restic backup failed: repository locked"}
 ```
 
 A failed attempt never erases an earlier successful one. Each record merges new fields in
@@ -167,8 +174,7 @@ A single live health check covering everything above, in one call:
   "disk": { "free_bytes": N, "free_gb": N, "headroom_ok": true },
   "ladder": { "hot_window_hours": 48, "daily_window_days": 30, "weekly_window_days": 365 },
   "prune_manifest": { "clear_to_apply": true, "reason": "..." },
-  "pitr_drill": { "wired_to_a_timer": false,
-                   "note": "manual only today, no result persisted" },
+  "pitr_drill": { "wired_to_a_timer": true, /* and the state of its unit */ },
   "offbox": { "wired": true, "offload_targets": [ /* with presence and result fields merged in */ ] }
 }
 ```
@@ -219,7 +225,7 @@ and `--offbox-repositories` is deprecated in favor of the `--offload-*` flags ab
 
 ## The scheduled restore test
 
-`osiris-restore-drill.timer` runs `osiris offload-runner drill` once an hour; a pass finds
+`osiris-restore-drill.timer` runs `osiris offload-runner drill` every hour; a pass finds
 nothing due almost always and costs a few file reads. For each present target that has a
 successful offload, a restore test runs straight after the first one, then every 7 days
 (retrying no sooner than 6 hours after a failure). The test is BOUNDED, so it can run on a
@@ -255,19 +261,19 @@ and the console's `/time-machine/*` routes behind it). Pick a moment and start i
 line says what it is doing and how long the throwaway has left. Only one is open at a time,
 it lives two hours (you can add two more hours once), and it removes itself.
 
-| Kind | What it is | Where it comes from | Expected wait |
-|------|-----------|---------------------|---------------|
-| Dump | The database as of one nightly (or extra) dump | This machine's vault | 2 to 4 minutes |
-| Dump (NAS) | An older dump that only the NAS still holds | The NAS, at home only | about 6 minutes |
-| Point in time | Any minute inside a window you pick, rebuilt from a base backup plus the log | This machine's vault | about 1.5 minutes |
-| Point in time (NAS) | The same, for an older window the vault no longer holds | The NAS, at home only | 9 to 15 minutes |
+| Kind | What it is | Where it comes from |
+|------|-----------|---------------------|
+| Dump | The database as of one nightly (or extra) dump | This machine's vault |
+| Dump (NAS) | An older dump that only the NAS still holds | The NAS, when the home network is reachable |
+| Point in time | Any minute inside a window you pick, rebuilt from a base backup plus the log | This machine's vault |
+| Point in time (NAS) | The same, for an older window the vault no longer holds | The NAS, when the home network is reachable |
 
 The list shows which windows exist. A time that falls in a gap (no unbroken history was kept) is
 refused with the nearest times you can pick instead. NAS moments show "not available" with the
 reason when you are away from the home network, and they need the list of NAS backups to have
 been built (`osiris time-machine refresh` at home; the weekly thinning run keeps it fresh). The
-NAS is only ever read, and a copy is refused while a backup to it is running. It needs free disk:
-a few GB for a dump, up to about 40 GB for an older point in time.
+NAS is only ever read, and a copy is refused while a backup to it is running. It needs free disk
+space for the copy: a few gigabytes for a dump, more for an older point in time.
 
 ### Browse
 
@@ -329,11 +335,9 @@ Two checks exist, and they check different things:
   custody ladder the offload runner uses (see "The restic password" above), never from a
   password left set in the calling shell's own environment; it refuses by name, naming the
   fix, when no password resolves anywhere along that ladder.
-- **Local restore drill**: run as part of the weekly preflight check (always with the full
-  drill enabled), against the newest base backup in the vault. `osiris backup-status`
-  currently reports this drill as not yet tied to a persisted result: it does run weekly,
-  but unlike the offload runner, there's nothing yet for `backup-status` to read back and
-  confirm by.
+- **Local restore drill** (point-in-time): runs weekly on `osiris-pitr-drill.timer` against the
+  newest base backup in the vault, and marks the base backup verified when it passes.
+  `osiris backup-status` shows whether its timer is active.
 
 ## The Settings pane (Backup and Offload section)
 
