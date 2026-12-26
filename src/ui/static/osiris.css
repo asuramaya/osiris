@@ -3384,6 +3384,15 @@ button.sd-open { cursor: pointer; }
 .df-code.diff .df-line.del { background: color-mix(in srgb, var(--danger-text) 14%, transparent); }
 .df-code.diff .df-line.add .df-sign { color: var(--green); }
 .df-code.diff .df-line.del .df-sign { color: var(--danger-text); }
+/* helpers that have finished: one tab, and under the row the list it opens */
+.hd-donetab[aria-expanded="true"] { color: var(--text-strong); border-color: var(--border-focus); }
+.hd-done { list-style: none; margin: 0; padding: 4px 0; max-height: min(40vh, 300px); overflow-y: auto; border-top: 1px solid var(--border); }
+.hd-doneone { display: flex; align-items: baseline; gap: 12px; width: 100%; min-height: 32px; padding: 6px 8px; border: 0; border-radius: 5px; background: none; font: inherit; font-size: 14px; text-align: left; color: var(--text); cursor: pointer; }
+.hd-doneone:hover { background: var(--panel2); }
+.hd-doneone:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.hd-donename { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hd-donewhen { flex: none; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) { .hd-doneone { min-height: 44px; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; } .hd-donename { flex: none; max-width: 100%; } }
 /* the agent's own tab stays in sight, it leads back to the chat */
 .hd-tabs:has(.fv-tab) > [data-job] { position: sticky; left: 0; z-index: 1; padding-right: 8px; background: var(--bg); }
 .fv-tab { gap: 4px; padding: 0; }
@@ -3498,7 +3507,7 @@ button.sd-open { cursor: pointer; }
 .talk-thumb { display: block; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; cursor: zoom-in; }
 .talk-thumb:hover, .talk-thumb:focus-visible { border-color: var(--border-focus); }
 .talk-thumb img { display: block; height: 56px; width: auto; min-width: 40px; max-width: 120px; object-fit: cover; }
-.talk-thumbdoc { display: flex; flex-direction: column; justify-content: center; gap: 2px; height: 56px; min-width: 88px; max-width: 160px; padding: 0 10px; text-align: left; text-decoration: none; cursor: pointer; }
+.talk-thumbdoc { display: flex; flex-direction: column; justify-content: center; gap: 2px; height: 56px; min-width: 88px; max-width: 190px; padding: 0 10px; text-align: left; text-decoration: none; cursor: pointer; }
 .talk-thumbdoc b { font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--muted); }
 .talk-thumbdoc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .talk-thumb.gone { cursor: default; color: var(--muted); }

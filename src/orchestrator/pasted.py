@@ -25,6 +25,7 @@ import secrets
 import stat
 import time
 from pathlib import Path
+from typing import Any
 
 from src.orchestrator.conversation import IMAGE_MAX, _image_mime
 
@@ -254,6 +255,22 @@ def name_of(path: str | Path) -> str | None:
         if key == p.name:
             found = given
     return _clean_name(found or "") or None
+
+
+_SENT = re.compile(r"^- \{document \d+\}: (/.+)$", re.M)
+
+
+def with_names(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The items of a conversation, where a message of the operator that has documents says what
+    they were called: `names`, {path: name}. Only for our own files whose name was kept."""
+    out = []
+    for it in items:
+        _, head, tail = (str(it.get("text") or "") if it.get("who") == "you" else "").rpartition(
+            "Documents the operator attached:\n")
+        paths = _SENT.findall(tail)[:MAX_PER_MESSAGE] if head else []
+        names = {p: given for p in paths if (given := name_of(p))}
+        out.append(it | {"names": names} if names else it)
+    return out
 
 
 def _forget_names(folder: Path) -> None:

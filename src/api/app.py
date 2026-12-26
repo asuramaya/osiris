@@ -2321,7 +2321,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     ) -> dict[str, Any] | JSONResponse:
         """One page of a session's conversation, newest page first (orchestrator/conversation.py
         has the shape). Private: this machine, this console only."""
-        from src.orchestrator import conversation
+        from src.orchestrator import conversation, pasted
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
@@ -2336,6 +2336,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         page = await asyncio.to_thread(
             conversation.read_page, path, before=cursor, limit=limit,
             intent=str(state.get("intent") or ""), helper=helper is not None)
+        page["items"] = await asyncio.to_thread(pasted.with_names, page["items"])
         head = await conversation.header(p, job, state)
         return {**head, **page}
 
@@ -2374,7 +2375,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         job: str, request: Request, after: str | None = None, helper: str | None = None,
     ) -> StreamingResponse | JSONResponse:
         """The same items as they happen, from the cursor a page gave as `latest`."""
-        from src.orchestrator import conversation
+        from src.orchestrator import conversation, pasted
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
@@ -2414,6 +2415,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                     conversation.events_after, path, cursor, intent, helper is not None)
                 for kind, body, resume in events:
                     if kind == "item":
+                        # once, when the message comes: a quiet stream reads no names
+                        body, = await asyncio.to_thread(pasted.with_names, [body])
                         if body["tool"] is not None:
                             waiting[body["id"]] = body["tool"]["detail"]
                             commands[body["id"]] = body["tool"].get("command") or ""

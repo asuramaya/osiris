@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -113,6 +114,29 @@ def test_a_pdf_and_a_text_file_are_documents_counted_apart_and_a_web_page_is_nev
     assert "run code" in got["refusedHtml"] and "Only pictures" in got["refusedZip"]
     body = got["sent"][0][1]
     assert body["kinds"] == ["image", "document", "document", "image"] and body["numbers"] == [1, 1, 2, 2] and body["names"] == ["a.png", "r.pdf", "n.md", "b.png"] and body["allow_keys"] is False
+
+
+@needs_node
+def test_a_document_is_called_by_its_real_name_and_a_picture_by_its_number() -> None:
+    assert _NODE is not None
+    pic, pdf, txt = ("/w/.osiris-pasted/" + x for x in ("p-" + "a" * 24 + ".png", "d-" + "b" * 24 + ".pdf", "d-" + "c" * 24 + ".md"))
+    text = f"look {{image 1}}, {{document 1}}, {{document 2}}\n\nPictures the operator pasted:\n- {{image 1}}: {pic}\n\nDocuments the operator attached:\n- {{document 1}}: {pdf}\n- {{document 2}}: {txt}"
+    long = "minutes of the long meeting about the bridge and the river, final version.pdf"
+    script = (f"const c=require({json.dumps(str(_STATIC / 'conversation.js'))});const T=c.TALK;T.job='j1';global.DET={{}};global.detOpenFile=()=>1;global.document={{getElementById:()=>({{}})}};"
+              f"const text={json.dumps(text)};"
+              f"const items=[{{who:'you',text,names:{json.dumps({pdf: long, txt: '<b>plan</b>.md', pic: 'cat.png'})}}},{{who:'agent',text:'x',names:{{'{txt}':'not this'}}}}];T.pics=c.talkPicsKnown(items);T.names=c.talkNamesKnown(items);"
+              "const mine=c.talkMineHtml(text),agent=c.talkLinkPaths('<p>in {document 2} and {image 1}</p>');T.names={};const old=c.talkMineHtml(text);"
+              "process.stdout.write(JSON.stringify({mine,agent,old,cut:[c.talkCutName('short.md',20),c.talkCutName('a'.repeat(50)+'.tar.gz',20),c.talkCutName('b'.repeat(50),20),c.talkCutName('\\u{1F600}'.repeat(30)+'.pdf',10)]}))")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    mine = got["mine"]
+    assert mine.count(f'title="{long}. A PDF: it is saved to your computer"') == 2 and "Document 1" not in mine and "document 1" not in mine
+    words = re.findall(">([^<>]*\u2026[^<>]*[.]pdf)<", mine)
+    assert [len(w) for w in words] == [20, 36] and all(w.startswith("minutes") and long.endswith(w.split("\u2026")[1]) for w in words)
+    assert mine.count("&lt;b&gt;plan&lt;/b&gt;.md") >= 4 and "<b>plan" not in mine            # a name is text
+    assert "cat.png" not in mine and ">Image 1<" in mine                                       # a picture keeps its number
+    assert "&lt;b&gt;plan&lt;/b&gt;.md" in got["agent"] and "not this" not in got["agent"] and ">Image 1<" in got["agent"]
+    assert "<span>Document 2</span>" in got["old"] and ">Document 1</a>" in got["old"]        # where no name was kept
+    assert got["cut"][0] == "short.md" and all(len(c) == 20 for c in got["cut"][1:3]) and got["cut"][1].endswith(".tar.gz") and len(got["cut"][3]) == 10 and got["cut"][3].endswith(".pdf")
 
 
 @needs_node

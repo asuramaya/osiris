@@ -8,11 +8,13 @@ import os
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 import pytest_asyncio
 from src.api.app import create_app
+from src.api.deps import get_pool
 from src.orchestrator import conversation, pasted
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 40
@@ -316,3 +318,56 @@ async def test_a_names_list_that_is_a_link_is_left_alone_and_its_target_is_not_t
     (folder / pasted.NAMES).mkdir()
     pasted._forget_names(folder)
     assert (folder / pasted.NAMES).is_dir()
+
+
+async def test_the_messages_say_what_a_sent_document_was_called_in_the_page_and_in_the_stream(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    conv = conversation
+
+    doc, other, picture = pasted.save(tmp_path, [b"a,b\n", b"hello\n", PNG],
+                                      ["Plan <b>.csv", "notes.txt", "cat.png"],
+                                      ["document", "document", "image"])
+    (tmp_path / ".osiris-pasted" / pasted.NAMES).write_text(f"{doc.name}\tPlan <b>.csv\n")
+    lie = "/etc/passwd"
+    tail = f"\n\nDocuments the operator attached:\n- {{document 1}}: {doc}\n" \
+           f"- {{document 2}}: {other}\n- {{document 3}}: {lie}"
+    items: list[dict[str, Any]] = [
+        {"id": "1.0", "who": "you", "text": "see" + tail, "tool": None},
+        {"id": "2.0", "who": "agent", "text": "said" + tail, "tool": None},
+        {"id": "3.0", "who": "you", "text": f"no list, only {doc}", "tool": None}]
+    got = pasted.with_names(items)
+    assert got[0]["names"] == {str(doc): "Plan <b>.csv"}      # no name kept, not ours: left out
+    assert "names" not in got[1] and "names" not in got[2] and "names" not in items[0]
+    assert str(picture) not in str(got)
+
+    log = tmp_path / "talk.jsonl"
+    log.write_text("{}\n")
+
+    async def head(*_: Any) -> dict[str, Any]:
+        return {}
+
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: None
+    reads: list[str] = []
+    true_name = pasted.name_of
+    polls = 0
+
+    def after(*_: Any) -> tuple[list[tuple[str, dict[str, Any], str]], int]:
+        nonlocal polls
+        polls += 1
+        if polls == 3:
+            app.state.shutting_down.set()
+        return ([("item", items[0], "3")] if polls == 1 else []), 3
+
+    monkeypatch.setattr(conv, "find_job", lambda job: {"cwd": str(tmp_path), "sessionId": "s"})
+    monkeypatch.setattr(conv, "find_transcript", lambda *a, **k: log)
+    monkeypatch.setattr(conv, "header", head)
+    monkeypatch.setattr(conv, "read_page", lambda *a, **k: {"items": items, "older": None, "latest": "3"})
+    monkeypatch.setattr(conv, "events_after", after)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)), base_url="http://127.0.0.1:8011") as c:
+        page = (await c.get("/sessions/sess1/conversation")).json()
+        assert page["items"][0]["names"] == {str(doc): "Plan <b>.csv"} and "names" not in page["items"][1]
+        monkeypatch.setattr(pasted, "name_of", lambda p: (reads.append(str(p)), true_name(p))[1])
+        stream = (await c.get("/sessions/sess1/conversation/stream?after=3")).text
+    assert '"names": {' in stream and "Plan <b>.csv" in stream
+    assert polls == 3 and reads == [str(doc), str(other), lie]    # once, when the message came
