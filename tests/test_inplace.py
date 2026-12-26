@@ -1,0 +1,155 @@
+# ruff: noqa: E501
+"""Helpers and commands without dead ends (inplace.js): a command opens in place with what it printed and a Stop, and is
+never a page; a helper opens like a conversation with its path in the head, one plain line in its box, and one way on when
+it has ended."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import pytest_asyncio
+from src.api.app import create_app
+from src.orchestrator import agent_status, conversation
+
+_STATIC = Path(__file__).resolve().parents[1] / "src" / "ui" / "static"
+_NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(_NODE is None, reason="node is not installed")
+SAME = {"origin": "http://127.0.0.1", "sec-fetch-site": "same-origin", "content-type": "application/json"}
+
+
+def _node(body: str) -> Any:
+    assert _NODE is not None
+    head = (f"const r=require({json.dumps(str(_STATIC / 'inplace.js'))});const c=require({json.dumps(str(_STATIC / 'conversation.js'))});"
+            "global.netNow=()=>Date.parse('2026-12-26T12:00:00Z');global.sideLong=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/60000)+' min';"
+            "const t0=Date.parse('2026-12-26T11:50:00Z')/1000;const calls=[];global.netJson=async u=>{calls.push(['GET',u]);return {text:'612 passed\\n<b>x</b>',running:true,command:'pytest -q'}};"
+            "global.fetch=async(u,o)=>{calls.push(['POST',String(u),o&&o.body]);return {ok:true,status:200,json:async()=>({ok:true,detail:'Delivered.'}),text:async()=>'{\"ok\":true}'}};"
+            "global.setInterval=()=>1;global.clearInterval=()=>{};global.document={getElementById:()=>null,querySelectorAll:()=>[],addEventListener(){}};")
+    done = subprocess.run([_NODE, "-e", head + body], capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(done.stdout)
+
+
+@needs_node
+def test_a_command_opens_in_place_with_what_it_printed_and_a_stop_only_while_it_runs() -> None:
+    got = _node(
+        "const run={id:'s1',kind:'shell',name:'Run <tests>',running:true,started:t0,command:'pytest -q\\nsecond'}, done=Object.assign({},run,{running:false,ended:t0+240});"
+        "const shut=r.inplaceCmdHtml(run,'j1');r.INPLACE.open.s1='j1';"
+        "const open=r.inplaceCmdHtml(run,'j1',{where:'Ada',go:'Ada'}), fin=r.inplaceCmdHtml(done,'j1'), li=r.inplaceCmdHtml(run,'j1',{tag:'li'});"
+        "process.stdout.write(JSON.stringify({shut,open,fin,li}))")
+    assert 'aria-expanded="false"' in got["shut"] and "data-cmd-out" not in got["shut"] and "data-inplace-stop" not in got["shut"]   # closed: one line
+    assert 'aria-expanded="true"' in got["open"] and 'data-cmd-out="s1"' in got["open"] and 'data-inplace-stop="s1"' in got["open"]   # open: its output place and Stop
+    assert "Run &lt;tests&gt;" in got["open"] and "<tests>" not in got["open"] and "pytest -q" in got["open"] and "second" not in got["open"]
+    assert "Go to Ada" in got["open"] and "data-inplace-go" in got["open"]
+    assert "data-inplace-stop" not in got["fin"] and "ran 4 min" in got["fin"] and "finished" in got["fin"]                       # ended: no Stop
+    assert got["li"].startswith('<li class="rm-cmd open"') and got["open"].startswith('<div class="rm-cmd open"')
+
+
+@needs_node
+def test_opening_a_command_reads_its_output_and_the_text_is_written_as_text() -> None:
+    got = _node(
+        "const el={dataset:{cmdOut:'s1'},textContent:'',scrollTop:0,clientHeight:50,scrollHeight:50};global.document.querySelectorAll=()=>[el];"
+        "r.inplaceCmdToggle('j1','s1');"
+        "(async()=>{await new Promise(x=>setTimeout(x,20));const open=!!r.INPLACE.open.s1;r.inplaceFill(document);"
+        "r.inplaceCmdToggle('j1','s1');process.stdout.write(JSON.stringify({open,text:el.textContent,calls,after:!!r.INPLACE.open.s1}));process.exit(0)})()")
+    assert got["open"] is True and got["after"] is False                       # a press opens it, a second press closes it
+    assert ["GET", "/sessions/j1/shells/s1"] in got["calls"]
+    assert got["text"] == "612 passed\n<b>x</b>"                              # textContent: tags in the output stay text
+
+
+@needs_node
+def test_stop_asks_the_agent_through_its_own_route_once_and_says_what_happened() -> None:
+    got = _node(
+        "global.HOME_DATA={sessions:[{id:'j1',name:'Ada',can:['send']}]};global.talkSessions=()=>HOME_DATA.sessions;"
+        "CREWSET=0;global.CREW={live:{sessions:{j1:{children:[{id:'s1',kind:'shell',name:'Tests',running:true,started:t0}]}}}};"
+        "(async()=>{const a=r.inplaceCmdStop('j1','s1');const b=r.inplaceCmdStop('j1','s1');await Promise.all([a,b]);"
+        "process.stdout.write(JSON.stringify({posts:calls.filter(x=>x[0]==='POST'),said:r.INPLACE.said.s1}));process.exit(0)})()")
+    assert len(got["posts"]) == 1 and got["posts"][0][1].endswith("/sessions/j1/shells/s1/stop")     # one press, one request
+    assert got["said"] == "Asked Ada to stop Tests."
+
+
+@needs_node
+def test_finished_commands_go_by_themselves_after_an_hour_and_when_cleared() -> None:
+    got = _node(
+        "global.sideClearedHas=(j,i)=>i==='cleared';"
+        "const now=Date.parse('2026-12-26T12:00:00Z')/1000, k=(id,x)=>Object.assign({id,kind:'shell',name:id,running:false,started:now-9000,ended:now-60},x);"
+        "global.CREW={live:{sessions:{j:{children:[k('run',{running:true,ended:null}),k('fresh',{}),k('old',{ended:now-7200}),k('cleared',{}),k('h',{kind:'helper'})]}}}};"
+        "process.stdout.write(JSON.stringify({ids:r.inplaceShells('j').map(c=>c.id),strip:r.inplaceStripHtml('j'),none:r.inplaceStripHtml('nobody')}))")
+    assert got["ids"] == ["run", "fresh"]                                       # a helper is not a command; the old one is gone
+    assert got["strip"].count('class="rm-cmd') == 2 and got["none"] == ""
+
+
+@needs_node
+def test_a_helper_that_ends_while_open_swaps_its_box_for_the_one_way_on_and_the_path_has_every_way_back() -> None:
+    got = _node(
+        "global.homeCan=(a,w)=>(a.can||[]).includes(w);"
+        "const talk=(extra)=>Object.assign({job:'j1',sub:{kind:'helper',id:'h1'},drafts:{},handed:{'j1/h1':[]},helperInfo:{way:[{id:'p2',name:'Middle'},{id:'p1',name:'Top'}]}},extra||{});"
+        "global.CREW={live:{sessions:{j1:{children:[{id:'h1',kind:'helper',running:true}]}}}};"
+        "const live=c.talkHelperBoxHtml({id:'j1',of:'Ada',can:['send']},talk());const was=r.inplaceHelperEnded(talk());"
+        "global.CREW={live:{sessions:{j1:{children:[{id:'h1',kind:'helper',running:false}]}}}};"
+        "const end=c.talkHelperBoxHtml({id:'j1',of:'Ada',can:['send']},talk());"
+        "const gone=(global.CREW={live:{sessions:{j1:{children:[]}}}},r.inplaceHelperEnded(talk()));global.CREW={live:null};const unknown=r.inplaceHelperEnded(talk());"
+        "const path=r.inplacePathSteps({of:'Ada'},talk(),'<s/>');"
+        "process.stdout.write(JSON.stringify({live,was,end,gone,unknown,path}))")
+    assert got["was"] is False and "<textarea" in got["live"] and "You can write to this helper." in got["live"]
+    assert "<textarea" not in got["end"] and "Go on in Ada's conversation" in got["end"] and 'data-job="j1"' in got["end"]   # the one thing that works
+    assert got["gone"] is True and got["unknown"] is False                      # aged out of the tree: ended; tree not read yet: not said
+    steps = got["path"].split("<s/>")
+    assert 'data-job="j1"' in steps[1] and "Ada" in steps[1]                    # the agent, then the helpers that started it, nearest the helper last
+    assert 'data-id="p1"' in steps[2] and 'data-id="p2"' in steps[3] and len(steps) == 4
+
+
+@pytest_asyncio.fixture
+async def client(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[httpx.AsyncClient]:
+    app = create_app()
+    monkeypatch.setattr(conversation, "find_job", lambda job: {"sessionId": "x"} if job == "sess1" else None)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1)), base_url="http://127.0.0.1", headers=SAME) as c:
+        yield c
+
+
+async def test_stop_for_a_command_goes_to_its_agent_only_while_it_runs(client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    said: list[tuple[str, str]] = []
+
+    async def fake(session: str, text: str, sender: str | None = None) -> tuple[bool, str]:
+        said.append((session, text))
+        return True, "Delivered."
+
+    monkeypatch.setattr("src.orchestrator.home_actions.send", fake)
+    shells = {"run1": {"id": "run1", "name": "Tests", "command": "pytest", "running": True, "text": "", "cut": False},
+              "done1": {"id": "done1", "name": "Old", "command": "ls", "running": False, "text": "", "cut": False}}
+    monkeypatch.setattr(agent_status, "shell_output", lambda state, shell: shells.get(shell))
+    ok = (await client.post("/sessions/sess1/shells/run1/stop", json={})).json()
+    assert ok["ok"] is True and said == [("sess1", agent_status.shell_stop_words("Tests", "run1"))]
+    assert "TaskStop" in said[0][1] and "run1" in said[0][1]
+    ended = (await client.post("/sessions/sess1/shells/done1/stop", json={})).json()
+    assert ended["ok"] is False and ended["detail"] == "It has already finished." and len(said) == 1   # nothing is sent for one that ended
+    assert (await client.post("/sessions/sess1/shells/none/stop", json={})).status_code == 404
+    assert (await client.post("/sessions/other/shells/run1/stop", json={})).status_code == 404
+
+
+@needs_node
+def test_the_running_tab_opens_a_command_in_its_line_goes_without_pages_and_drops_the_finished_after_an_hour() -> None:
+    assert _NODE is not None
+    script = (
+        f"const s=require({json.dumps(str(_STATIC / 'side.js'))});const r=require({json.dumps(str(_STATIC / 'inplace.js'))});Object.assign(global,r);"
+        "const store={};global.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v}};"
+        "const now=Date.parse('2026-12-26T12:00:00Z');global.netNow=()=>now;global.sideLong=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/60000)+' min';"
+        "const kid=(id,x)=>Object.assign({id,kind:'shell',name:'Cmd '+id,running:false,started:now/1000-900,ended:now/1000-300},x);"
+        "const kids=[kid('a',{running:true,ended:null}),kid('b',{}),kid('c',{ended:now/1000-4000}),{id:'h1',kind:'helper',name:'Look',running:false,started:now/1000-900,ended:now/1000-4000}];"
+        "const ctx={live:{sessions:{j:{children:kids}}},sessions:[{id:'j',name:'Ada',project:'yard',can:['send']}],startable:[]};"
+        "const st={scope:{kind:'agent',id:'j',name:'Ada'},base:{kind:'agent',id:'j',name:'Ada'},data:{},filter:'running',loaded:true,size:3};global.document={getElementById:()=>null};"
+        "const run=s.sideRunning(st,ctx), ids=run.on.filter(x=>x.raw&&x.raw.id).map(x=>x.raw.id);"
+        "const cmd=run.on.find(x=>x.raw&&x.raw.id==='a'), closed=s.sideEntryHtml(cmd,st,now); r.INPLACE.open.a='j'; const open=s.sideEntryHtml(cmd,st,now);"
+        "st.sel=cmd.key; const cur=s.sideCurrent(st,ctx);"
+        "const html=s.sideHtml(st,ctx,now);"
+        "process.stdout.write(JSON.stringify({ids,closed,open,cur,sel:st.sel,opened:!!r.INPLACE.open.a,foot:html.foot,list:html.list,held:html.held}));process.exit(0)")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    assert got["ids"] == ["a", "b"]                                             # the helper and the command that ended over an hour ago are gone from the list
+    assert got["closed"].startswith('<li class="rm-cmd"') and 'data-inplace-cmd="a"' in got["closed"] and "data-crew" not in got["closed"]   # a press opens it in its line, not in the middle
+    assert 'data-inplace-stop="a"' in got["open"] and 'data-cmd-out="a"' in got["open"]
+    assert got["cur"] is None and got["sel"] is None and got["opened"] is True    # an old address of a command opens it in its line, never a page
+    assert got["held"] == 3 and "Back to the list" not in got["foot"]             # three lines (a, heading, b), no pager

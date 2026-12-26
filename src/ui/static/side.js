@@ -57,7 +57,7 @@ function sideRows(st, ctx, filter) { return detRowsFor(Object.assign({}, st, { f
 // What a program wrote stands apart ("written by programs"): it is not counted, in the bar or on a number, and not as waiting for anyone.
 // Helpers and commands: the running ones first, then the finished ones under their own heading. A finished one the operator cleared, or that ended
 // over a day ago, is left out here (it only hides: History keeps what happened). The mark is kept per agent in this browser, so it lasts a reload.
-const SIDE_CLEARED = 'osiris.helperCleared';
+const SIDE_CLEARED = 'osiris.helperCleared', SIDE_FINISHED_MS = 36e5;   // a finished helper or command goes from this list by itself after an hour
 function sideClearedRead() { try { return JSON.parse(localStorage.getItem(SIDE_CLEARED)) || {}; } catch (e) { return {}; } }
 function sideClearedHas(job, id) { var all = sideClearedRead(); return !!(all[job] && all[job][id]); }
 function sideClear(pairs) {
@@ -84,7 +84,7 @@ function sideUndo() {
 function sideRunning(st, ctx) {
   var all = sideRows(st, ctx, 'running'), sc = st.scope || {}, now = typeof netNow === 'function' ? netNow() : Date.now();
   var live = sideNest(all.filter(function(r) { return r.running; }));
-  var done = sideNest(all.filter(function(r) { return !r.running && !sideClearedHas(r.raw.job, r.raw.id) && !(r.raw.ended && now - r.raw.ended * 1000 > 864e5); }));
+  var done = sideNest(all.filter(function(r) { return !r.running && !sideClearedHas(r.raw.job, r.raw.id) && !(r.raw.ended && now - r.raw.ended * 1000 > SIDE_FINISHED_MS); }));
   var undo = (SIDE.undo || []).length, head = done.length || undo ? [{ key: 'h:finished', kind: 'heading', title: 'Finished', count: done.length, cleared: undo }] : [];
   var out = { on: live.concat(head, done), runN: live.length, done: done, start: [] };
   if (sc.kind !== 'agent') out.start = (ctx.startable || []).filter(function(a) { return sc.kind === 'global' || a.project === sc.id; }).map(function(a) { return { key: 's:' + a.id, kind: 'start', title: a.name, project: a.project, at: a.last_worked, raw: a }; });
@@ -296,6 +296,7 @@ function sideEntryHtml(r, st, now) {
   }
   if (r.kind === 'group') return '<li class="sd-grp"><button type="button" data-side-open="' + homeText(r.key) + '" aria-expanded="' + r.open + '"><span class="sd-gn">' + homeText(r.title) + '</span><b>' + r.count + '</b></button></li>';
   if (r.kind === 'heading') return '<li class="sd-sub"><span>' + (r.cleared ? r.cleared + ' cleared' : homeText(r.title) + ' <b>' + r.count + '</b>') + '</span>' + (r.cleared ? '<button type="button" class="sd-act" data-side-undo>Undo</button>' : '') + (r.count ? '<button type="button" class="sd-act" data-side-clear-all>Clear finished</button>' : '') + '</li>';
+  if (r.kind === 'command' && typeof inplaceCmdHtml === 'function') return inplaceCmdHtml(Object.assign({ command: r.command }, raw, { name: r.title }), raw.job, { tag: 'li', where: sideWhere(st, r.who, r.project).join(' \u00B7 '), go: (st.scope || {}).kind === 'agent' ? '' : r.who });   // opens in place, here and above the agent's message box
   if (r.kind === 'helper' || r.kind === 'command') {   // one row: state, name, how long, the model small; a press opens it in the middle, a finished one has a cross
     var from = raw.started, to = r.running ? now / 1000 : raw.ended, long = from && to && to >= from ? sideLong(new Date(from * 1000).toISOString(), new Date(to * 1000).toISOString()) : '';
     var dot = raw.waiting || raw.state === 'waiting' ? 'waiting' : r.running ? 'working' : 'finished', where = sideWhere(st, r.who, r.project).join(' \u00B7 ');
@@ -373,7 +374,9 @@ function sideOpenHtml(r, st, ctx, now) {
 function sideCurrent(st, ctx) {
   if (!st.sel || sideTab(st) === 'mail') return null;
   var w, all = sideTab(st) === 'work' ? (w = sideWork(st, ctx), [].concat(w.yours, w.working, w.waiting, w.finished)) : sideTab(st) === 'running' ? (w = sideRunning(st, ctx), [].concat(w.on, w.start)) : sideList(st, ctx);
-  return all.find(function(r) { return r.key === st.sel; }) || (/^w:/.test(st.sel) && all.find(function(r) { return r.key === 'n:thread:' + st.sel.slice(2); })) || null;
+  var cur = all.find(function(r) { return r.key === st.sel; }) || (/^w:/.test(st.sel) && all.find(function(r) { return r.key === 'n:thread:' + st.sel.slice(2); })) || null;
+  if (cur && cur.kind === 'command' && typeof inplaceCmdShow === 'function') { st.sel = null; inplaceCmdShow(cur.raw.job, cur.raw.id); return null; }   // an old address of a command opens it in its list
+  return cur;
 }
 var SIDE_EMPTY = { work: 'Nothing is open here.', mail: 'No letters here.', running: 'Nothing is running here.', history: 'Nothing to tell yet.' };
 // The middle of the pane and its foot: { body, foot, list: entries may be cut to what fits }
@@ -436,6 +439,7 @@ function sidePaint(host, force) {
     if (d.list) body.scrollTop = keep;   // the place is kept while more is read in
   }
   sideWatch(body, d);
+  if (typeof inplaceFill === 'function') inplaceFill(body);
   sidePut(host, '.sd-foot', sideFootHtml(DET, d)); SIDE.last = d;
   if (hold && !same) { var back = body.querySelector(hold); if (back) { back.focus({ preventScroll: true }); if (caret != null) try { back.setSelectionRange(caret, caret); } catch (e) { /* not text */ } } }
   sideGrow(body.querySelector('#det-answer'));

@@ -2805,6 +2805,31 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return out or JSONResponse({"ok": False, "detail": "That output is no longer there."},
                                    status_code=404)
 
+    @app.post("/sessions/{job}/shells/{shell}/stop", response_model=None)
+    async def session_shell_stop_route(
+        job: str, shell: str, request: Request,
+    ) -> dict[str, Any] | JSONResponse:
+        """The operator's click on Stop for a running command: its agent is asked to stop it
+        (the harness has no other door to a background command). Nothing else is sent."""
+        import time
+
+        from src.orchestrator import agent_status, conversation
+        from src.orchestrator.home_actions import send
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        state = await asyncio.to_thread(conversation.find_job, job)
+        found = (await asyncio.to_thread(agent_status.shell_output, state, shell)
+                 if state is not None else None)
+        if found is None:
+            return JSONResponse({"ok": False, "detail": "There is no such command."},
+                                status_code=404)
+        if not found["running"]:
+            return {"ok": False, "detail": "It has already finished.", "at": time.time()}
+        at = time.time()
+        ok, detail = await send(job, agent_status.shell_stop_words(found["name"], shell))
+        return {"ok": ok, "detail": detail, "at": at}
+
     @app.get("/agents/status", response_model=None)
     async def agents_status_route(
         request: Request, p: asyncpg.Pool = Depends(get_pool),

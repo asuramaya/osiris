@@ -145,7 +145,7 @@ function crewAgentHtml(s, live, at, roles) {
     (st.context != null ? '. Its memory is ' + Math.max(0, Math.min(100, st.context)) + '% full' : '') + (st.mail ? '. ' + crewCount(st.mail, 'unread message') : '') +
     (running ? '. ' + crewCount(running, 'helper or command') + ' running' : '');
   var symbol = '<span class="crew-symw">' + (needs ? CREW_SYMBOL.waiting : CREW_SYMBOL[state] || CREW_SYMBOL.idle) + '</span>';
-  return '<div class="crew-agent' + (role && role.role === 'worker' && role.leader ? ' crew-worker' : '') + '" draggable="true" data-key="' + homeText(s.name.toLowerCase()) + '" data-state="' + state + '"><button type="button" class="talk-pick crew-row" data-job="' + homeText(s.id) + '"' + (at.job === s.id && !at.sub ? ' aria-current="true"' : '') +
+  return '<div class="crew-agent' + (role && role.role === 'worker' && role.leader ? ' crew-worker' : '') + '" draggable="true" data-key="' + homeText(s.name.toLowerCase()) + '" data-state="' + state + '"><button type="button" class="talk-pick crew-row" data-job="' + homeText(s.id) + '"' + (at.job === s.id ? ' aria-current="true"' : '') +   // the agent stays marked while one of its helpers is open
     ' aria-label="' + homeText(tip) + '" title="' + homeText(tip) + '">' + symbol +
     '<span class="crew-init" aria-hidden="true">' + homeText((CREW.ini && CREW.ini[s.name]) || s.name.charAt(0).toUpperCase()) + '</span><span class="crew-nm">' + homeText(s.name) + '</span>' + (st.context != null ? pctHtml(Math.max(0, Math.min(100, st.context)), 'crew-ctx') : '') +
     (needs ? '<span class="crew-right" aria-hidden="true">' + CREW_NEEDS + '</span>' : '') + '</button>' +

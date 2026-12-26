@@ -1,0 +1,27 @@
+/* Commands and the box of a helper (inplace.js). Colours come from the page's own variables; text is 12, 13 or 14 px; every press is 32 px or taller. */
+.rm-host { flex: none; }
+.rm-strip { display: flex; flex-direction: column; flex: none; gap: 2px; max-height: 40vh; overflow: auto; padding: 4px 12px; border-top: 1px solid var(--border); background: var(--panel); }
+.sd .rm-cmd { list-style: none; }
+.rm-cmd { display: flex; flex-direction: column; flex: none; min-width: 0; }
+.rm-head { display: flex; align-items: center; gap: 8px; min-height: 32px; width: 100%; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.rm-head:hover { background: var(--panel2); }
+.rm-head::before { content: ""; flex: none; border: 4px solid transparent; border-left-color: var(--muted); border-right: 0; }
+.rm-cmd.open > .rm-head::before { transform: rotate(90deg); }
+.rm-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-where, .rm-time { flex: none; color: var(--muted); font-size: 12px; }
+.rm-body { display: flex; flex-direction: column; gap: 6px; padding: 2px 8px 8px 24px; min-width: 0; }
+.rm-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.rm-out { margin: 0; max-height: 40vh; min-height: 32px; overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rm-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.rm-act { min-height: 32px; padding: 0 12px; border: 1px solid var(--border2); border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.rm-act:hover { border-color: var(--err); color: var(--err); }
+.rm-act[data-inplace-go]:hover { border-color: var(--blue); color: var(--blue); }
+.rm-act:disabled { opacity: .5; cursor: default; }
+.rm-said { margin: 0; color: var(--muted); font-size: 12px; }
+/* the box of a helper */
+.rm-line1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 6px; font-size: 13px; color: var(--text); }
+.rm-line1 small { color: var(--muted); font-size: 12px; }
+.rm-end { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; padding: 8px 0; font-size: 13px; color: var(--muted); }
+.rm-end .crew-link { min-height: 32px; font-size: 13px; }
+/* the Running tab holds its lines as they come: no pages */
+.sd-body.sd-scroll { overflow-y: auto; }

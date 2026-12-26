@@ -145,8 +145,8 @@ def test_a_lost_yes_is_not_said_to_have_arrived_because_an_earlier_yes_did() -> 
     assert _arrived([old_yes, agent], None) is True          # nothing stood before: any is this one
 
 
-def test_a_commands_view_has_no_box_and_a_helpers_has_its_own_so_its_owners_draft_never_shows_there() -> None:
-    for kind in ("helper", "shell"):
+def test_a_helpers_box_is_its_own_so_its_owners_draft_never_shows_there() -> None:
+    for kind in ("helper",):
         html = str(_js("t.talkBoxHtml({id:'a',name:'Ada',can:['send']},"
                        f"{{drafts:{{a:'text for Ada'}},sub:{{kind:'{kind}',id:'h1'}}}})"))
         assert "text for Ada" not in html, kind

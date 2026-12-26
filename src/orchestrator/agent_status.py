@@ -368,6 +368,12 @@ def helper_words(
             f"SendMessage to that helper, as what the operator wrote, unchanged:\n\n{text.strip()}")
 
 
+def shell_stop_words(name: str, shell: str) -> str:
+    """What an agent is told when the operator presses Stop on one of its running commands."""
+    return (f'The operator asks you to stop the command "{name}" (task id {shell}). Stop it now '
+            "with TaskStop. Do not start it again.")
+
+
 def _rows_after(path: Path, since: float, *, tail: int = 4 * 1024 * 1024) -> list[dict[str, Any]]:
     """The rows of a transcript written after `since`, from its last `tail` bytes."""
     try:

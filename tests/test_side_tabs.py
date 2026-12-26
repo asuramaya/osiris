@@ -61,3 +61,67 @@ def test_files_at_the_top_level_lists_the_projects(chromium_available: bool) -> 
     got = _run(go())
     assert not got["errors"], got["errors"]
     assert got["tab"] == "files" and "alpha" in got["projects"], got
+
+
+_ROWS = """(() => {
+  const body = document.querySelector('#det-host .sd-body'), files = document.querySelector('#det-host .sd-files');
+  const rows = [...document.querySelectorAll('#det-host .sd-body .sd-it .sd-open, #det-host .sd-files .rm-line > summary')];
+  const out = rows.filter(r => r.getBoundingClientRect().height > 0).map(r => { const t = r.querySelector('.sd-t, .sd-rn, .rm-t, .sd-mid b, .sd-gn') || r; const b = r.getBoundingClientRect();
+    const range = document.createRange(); range.selectNodeContents(t); const w = range.getBoundingClientRect();
+    return { left: Math.round(w.left), size: parseFloat(getComputedStyle(t).fontSize), h: Math.round(b.height) }; });
+  return { n: out.length, lefts: [...new Set(out.map(o => o.left))], sizes: [...new Set(out.map(o => o.size))], tall: Math.min(...out.map(o => o.h), 999) };
+})()"""
+
+
+def test_one_row_shape_one_left_edge_one_size_in_every_tab_at_every_level(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1500, calls)
+            out: dict[str, Any] = {"errors": errors, "at": {}}
+            for level in _LEVELS:
+                for tab in ("files", "work", "mail", "running", "history"):
+                    await page.evaluate(f"openDetails('{level}', '{tab}', null)")
+                    await _until(page, f"!!DET.scope && sideTab(DET) === '{tab}' && !!document.querySelector('#det-host .sd-tab[aria-selected=true]')")
+                    await page.wait_for_timeout(700)
+                    out["at"][f"{level}/{tab}"] = {"rows": await page.evaluate(_ROWS), "strip": await page.evaluate(_MEASURE)}
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    lefts: set[int] = set()
+    seen = 0
+    strips = {(m["strip"]["y"], tuple(m["strip"]["x"]), m["strip"]["sy"], m["strip"]["sh"]) for m in got["at"].values()}
+    assert len(strips) == 1, strips        # the tabs and the Status stand in one place at all three levels and in all five tabs
+    for place, m in got["at"].items():
+        r = m["rows"]
+        seen += r["n"]
+        lefts |= set(r["lefts"])
+        assert set(r["sizes"]) <= {13.0, 14.0}, (place, r)
+        assert r["n"] == 0 or r["tall"] >= 32, (place, r)
+    assert seen >= 6, got["at"]            # the stub has rows to measure in more than one tab
+    assert len(lefts) == 1, lefts          # one left edge for the words of every row in every tab
+
+
+def test_on_a_phone_the_tabs_are_40_px_the_status_is_92_and_nothing_runs_off_the_side(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, calls)
+            await page.evaluate("openDetails('agent:j1', 'work', null)")
+            await _until(page, "!!document.querySelector('#det-host .sd-tab') && !!document.querySelector('#det-host .sd-status')")
+            await page.wait_for_timeout(700)
+            out = {"errors": errors, "m": await page.evaluate("""(() => { const r = e => e.getBoundingClientRect(), sd = document.querySelector('#det-host .sd');
+              const tabs = [...document.querySelectorAll('#det-host .sd-tab')], st = document.querySelector('#det-host .sd-status');
+              return { names: tabs.map(t => t.firstChild.textContent.trim()), h: Math.min(...tabs.map(t => r(t).height)), x: Math.round(r(tabs[0]).left), sh: Math.round(r(st).height),
+                       over: sd.scrollWidth - sd.clientWidth, side: Math.round(r(sd).right) <= innerWidth }; })()""")}
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    m = got["m"]
+    assert m["names"] == _TABS and m["h"] >= 40 and m["x"] == 20 and m["sh"] == 92 and m["over"] <= 0 and m["side"], m

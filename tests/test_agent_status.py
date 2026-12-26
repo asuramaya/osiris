@@ -281,7 +281,7 @@ def test_what_the_page_says_at_the_top_of_a_helpers_conversation_comes_from_its_
 
 
 @needs_node
-def test_a_helper_opens_with_what_it_was_asked_how_it_stands_and_the_way_back_and_runs_under_its_agent() -> None:
+def test_a_helper_opens_with_how_it_stands_and_does_not_repeat_what_it_was_asked() -> None:
     assert _NODE is not None
     script = (
         f"const c=require({json.dumps(str(_STATIC / 'conversation.js'))});"
@@ -293,8 +293,8 @@ def test_a_helper_opens_with_what_it_was_asked_how_it_stands_and_the_way_back_an
         "process.stdout.write(JSON.stringify({run,done,none,tok:[c.talkTokens(950),c.talkTokens(1500),c.talkTokens(12400),c.talkTokens(2500000)]}))")
     got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
     run, done = got["run"], got["done"]
-    assert "hd-back" not in run and "Back to" not in run and "<rows>" not in run   # one way back only: the tab in the strip; what was asked is text
-    assert "Count the &lt;rows&gt;." in run and "Then say how many." in run and "<details>" in run                     # asked, the rest unfolds
+    assert "hd-back" not in run and "Back to" not in run and "<rows>" not in run   # the way back is the path in the page head
+    assert "Count the" not in run and "Then say how many." not in run and "Asked" not in run   # what was asked is its first message below, never said twice
     assert "haiku-5-5" in run and "12k tokens" in run and "10 min so far" in run and "hd-hstate working" in run
     assert "ran 4 min" in done and "hd-hstate finished" in done and "so far" not in done
     assert got["none"] == "" and got["tok"] == ["950", "1.5k", "12k", "2.5M"]
@@ -340,11 +340,12 @@ def test_words_to_a_helper_stand_handed_over_then_passed_on_then_answered_by_the
 
 
 @needs_node
-def test_the_box_of_a_helper_says_whom_the_words_go_to_and_never_claims_more_than_the_records_show() -> None:
+def test_the_box_of_a_helper_says_in_one_line_whether_it_can_be_written_to_and_never_claims_more_than_the_records_show() -> None:
     assert _NODE is not None
     script = (
         f"const c=require({json.dumps(str(_STATIC / 'conversation.js'))});"
         "global.homeCan=(a,w)=>(a.can||[]).includes(w);global.netNow=()=>Date.parse('2026-12-26T10:10:00Z');"
+        "global.CREW={live:{sessions:{j1:{children:[{id:'h1',kind:'helper',running:true}]}}}};"
         "const a={id:'j1',of:'Ada <x>',can:['send']}, T=(extra)=>Object.assign({job:'j1',sub:{kind:'helper',id:'h1'},drafts:{},handed:{'j1/h1':[]}},extra||{});"
         "const at=Date.parse('2026-12-26T10:08:00Z')/1000;"
         "const none=c.talkHelperBoxHtml(a,T({drafts:{'h:h1':'my <words>'}}));"
@@ -356,20 +357,23 @@ def test_the_box_of_a_helper_says_whom_the_words_go_to_and_never_claims_more_tha
         "const wake=c.talkHelperBoxHtml({id:'j1',of:'Ada',can:['resume']},T());"
         "const deep=c.talkHelperBoxHtml({id:'j1',of:'Ada',can:['send']},T({helperInfo:{way:[{id:'b1',name:'Ben the checker'},{id:'c1',name:'Cy'}]}}));"
         "const bad=c.talkHelperBoxHtml(a,T({helperSaid:'Not sent. That session is not running. Resume it first.'}));"
-        "process.stdout.write(JSON.stringify({none,h,p,d,off,bad,busy,wake,deep}))")
+        "global.CREW={live:{sessions:{j1:{children:[{id:'h1',kind:'helper',running:false}]}}}};"
+        "const ended=c.talkHelperBoxHtml(a,T({handed:{'j1/h1':[{text:'one more thing',at,passed:null,answered:null}]}}));"
+        "process.stdout.write(JSON.stringify({none,h,p,d,off,bad,busy,wake,deep,ended}))")
     got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
-    assert "Ada &lt;x&gt; passes this on to the helper." in got["none"] and "<summary>How</summary>" in got["none"]   # one short line, the rest under a press
-    assert "Your words go to Ada &lt;x&gt;, marked as yours and as meant for this helper" in got["none"]
-    assert "in the middle of a turn" not in got["none"] and "is not running" not in got["none"]
-    assert "is in the middle of a turn: it reads this after its current step." in got["busy"] and "<textarea" in got["busy"]
+    assert "You can write to this helper." in got["none"] and "Ada &lt;x&gt; passes your words on." in got["none"]   # one plain line, the passing on said once, small
+    assert "<summary>" not in got["none"] and "details" not in got["none"] and "in the middle of a turn" not in got["none"]
+    assert "passes your words on, after its current step." in got["busy"] and "<textarea" in got["busy"]
     assert "Ada is not running. Sending starts it again." in got["wake"] and "<textarea" in got["wake"]
-    assert "Ada passes this on, through Ben the checker, then Cy, to the helper." in got["deep"] and "passed down that way" in got["deep"]
+    assert "Ada passes your words on, through Ben the checker, then Cy." in got["deep"]
     assert ">my &lt;words&gt;</textarea>" in got["none"] and "<b>" not in got["none"]          # the draft is kept, as text
     assert "Handed to Ada &lt;x&gt; 2 minutes ago, not yet passed on" in got["h"] and "Use &lt;b&gt;the second&lt;/b&gt; file" in got["h"]
     assert "Passed on to the helper 2 minutes ago, not answered yet" in got["p"] and "Answered " not in got["p"] and "Handed to" not in got["p"]
     assert "Answered " in got["d"] and "not answered" not in got["d"]
-    assert "is open in a window of its own" in got["off"] and "<textarea" not in got["off"]   # nothing to send to: no box that pretends
+    assert "can only be read here" in got["off"] and "is open in a window of its own" in got["off"] and "<textarea" not in got["off"] and "data-job=\"j1\"" in got["off"]
     assert "Not sent. That session is not running." in got["bad"] and 'role="alert"' in got["bad"]
+    assert "This helper has finished." in got["ended"] and "<textarea" not in got["ended"] and "Go on in Ada &lt;x&gt;'s conversation" in got["ended"]   # the one thing that works
+    assert "one more thing" in got["ended"]                                                   # what was said to it stays in sight
 
 
 def test_the_words_to_a_helper_are_inside_a_sentence_so_they_can_never_be_a_command_and_name_the_way_down(
@@ -441,17 +445,18 @@ def test_helpers_and_commands_live_in_the_running_tab_and_a_cleared_finished_one
 
 
 @needs_node
-def test_the_strip_in_the_middle_holds_only_what_is_open_each_with_a_cross() -> None:
+def test_the_strip_in_the_middle_has_no_tab_for_a_helper_it_opens_like_a_conversation_with_a_head() -> None:
     assert _NODE is not None
     script = (
         f"const c=require({json.dumps(str(_STATIC / 'conversation.js'))});global.filesTabsHtml=()=>'';global.FILES={{open:null}};"
         "const ui={live:{sessions:{j:{children:[{id:'h1',kind:'helper',name:'Look',running:true},{id:'h2',kind:'helper',name:'Done one',running:false}]}}}};"
         "const none=c.talkStripHtml({job:'j',about:{name:'Ada'}},ui,null);"
-        "const open=c.talkStripHtml({job:'j',sub:{kind:'helper',id:'h1'},about:{name:'Ada',of:'Ada'},helperInfo:null},ui,null);"
+        "const open=c.talkStripHtml({job:'j',sub:{kind:'helper',id:'h1'},about:{name:'Ada',of:'Ada'},helperInfo:{started:1,last:2}},ui,null);"
         "process.stdout.write(JSON.stringify({none,open}))")
     got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
-    assert "hd-tabs" not in got["none"] and "Finished" not in got["none"] and "Look" not in got["none"]   # nothing open: no strip, no finished tab
-    assert got["open"].count('class="hd-tab"') + got["open"].count('class="hd-tab fv-tab"') == 2 and "Look" in got["open"] and 'data-helper-x="h1"' in got["open"] and "Done one" not in got["open"] and "Finished" not in got["open"]
+    assert got["none"] == ""                                                       # nothing open: no strip
+    assert "hd-tab" not in got["open"] and "data-helper-x" not in got["open"] and "fv-tab" not in got["open"]   # no row of tabs, no cross
+    assert "hd-hstate working" in got["open"] and "Done one" not in got["open"]    # the head of the helper stands
 
 
 @needs_node
@@ -496,21 +501,6 @@ def test_a_command_that_finished_stays_in_the_list_for_a_day_so_it_can_be_read_a
     assert "s2" not in got and got["s3"]["running"] is True                                               # a day old: gone; the running one is there
     ended = {c["id"]: c for c in st.children(job, running=False, projects=tmp_path / "projects", now=now)}
     assert "s3" not in ended and ended["s1"]["running"] is False         # a session that ended leaves nothing running; a command with no end time is not guessed at
-
-
-@needs_node
-def test_a_command_opens_in_the_middle_with_its_state_how_long_and_the_way_back() -> None:
-    assert _NODE is not None
-    script = (
-        f"const c=require({json.dumps(str(_STATIC / 'conversation.js'))});global.filesTabsHtml=()=>'';global.FILES={{open:null}};global.sideLong=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/60000)+' min';"
-        "global.netNow=()=>Date.parse('2026-12-26T12:00:00Z');global.CREW={shell:{command:'pytest -q tests\\nsecond line',running:false,name:'Tests',text:''}};"
-        "const t0=Date.parse('2026-12-26T11:50:00Z')/1000, t1=Date.parse('2026-12-26T11:54:00Z')/1000;"
-        "const ui={live:{sessions:{j:{children:[{id:'s1',kind:'shell',name:'Running tests',running:false,started:t0,ended:t1,command:'pytest -q tests'}]}}}};"
-        "const talk={job:'j',sub:{kind:'shell',id:'s1'},about:{name:'Running tests',of:'Ada'}};"
-        "process.stdout.write(JSON.stringify({strip:c.talkStripHtml(talk,ui,null)}))")
-    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)["strip"]
-    assert 'data-crew="shell"' in got and 'data-helper-x="s1"' in got and "Close this command" in got           # its tab, with a cross
-    assert "Back to" not in got and "hd-hstate finished" in got and "ran 4 min" in got and "pytest -q tests" in got and "second line" not in got
 
 
 @needs_node

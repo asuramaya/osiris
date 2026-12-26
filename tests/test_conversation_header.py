@@ -110,7 +110,7 @@ def test_on_a_phone_every_part_of_the_foot_is_a_thumb_high_and_none_is_hidden(
         assert word in got["busy"]["caps"]
 
 
-def test_only_what_is_open_has_a_tab_and_the_status_stays(chromium_available: bool) -> None:  # noqa: F811
+def test_only_open_files_have_tabs_a_helper_has_none_and_the_status_stays(chromium_available: bool) -> None:  # noqa: F811
     async def go(width: int) -> dict[str, Any]:
         from playwright.async_api import async_playwright
         async with async_playwright() as p:
@@ -137,7 +137,6 @@ def test_only_what_is_open_has_a_tab_and_the_status_stays(chromium_available: bo
         assert got["tabs"] == [] and got["raw"] is False           # nothing is open: no strip of tabs at all, helpers live in the Running tab of the right side
         assert "npm test" not in " ".join(got["sub"])
         assert got["status"].startswith("StatusThe gate is <i>half</i> built.") and got["italic"]    # old, and still there
-        assert got["sub"][0] == "Ada" and got["sub"][1].startswith("Reads part 8") and got["sub"][1].endswith("\u00d7") and len(got["sub"]) == 2   # only the open one, with a cross
-        assert got["subHere"].startswith("Reads part 8")
+        assert got["sub"] == [] and got["subHere"] is None   # an open helper has no row of tabs at all: its path is in the head
         assert got["line"] == "Painting" and got["none"] == "" and got["stripStatus"] is False     # the Status is on the right side, not in the middle
         assert not got["errors"], got["errors"]

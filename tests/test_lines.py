@@ -67,7 +67,7 @@ def test_a_cut_list_is_read_in_by_itself_when_its_end_comes_into_view() -> None:
 
 
 def test_no_coloured_bar_stands_at_the_left_of_anything() -> None:
-    css = re.sub(r"/\*.*?\*/", "", (_STATIC / "osiris.css").read_text(), flags=re.S)
+    css = re.sub(r"/\*.*?\*/", "", "".join(f.read_text() for f in sorted(_STATIC.glob("*.css"))), flags=re.S)
     bars = re.findall(r"[^{}]*\{[^{}]*(?:border-left:\s*[2-9]px[^;}]*|box-shadow:\s*inset\s+[1-9]px\s+0\s+0[^;}]*)", css)
     assert not bars, bars
     for name in ("conversation.js", "steps.js", "crew.js", "osiris.js", "suggestions.js", "side.js", "convos.js"):

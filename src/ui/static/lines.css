@@ -68,3 +68,8 @@
 /* The line at the end of a cut list: it is read in by itself when it comes into view, so it looks like a quiet note, not a button. */
 [data-auto-more] { display: block; box-sizing: border-box; min-height: 32px; margin: 0; padding: 8px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; text-align: left; cursor: default; }
 [data-auto-more]:hover { background: none; color: var(--muted); }
+.sd-face { display: none; }   /* no round picture before a name: the words of every row start at the same edge */
+.sd-part b { margin-right: 4px; }
+.sd-grp .sd-gn::before { margin-right: 6px; }
+.sd-tabs { padding-left: 20px; padding-right: 20px; }
+@media (max-width: 720px), (pointer: coarse) { .sd-tab { height: 40px; } .sd-tabs { padding-left: 20px; padding-right: 20px; } }
