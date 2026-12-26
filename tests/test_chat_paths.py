@@ -2,6 +2,7 @@
 """Paths an agent names are links, pictures on this machine open large, and nothing else is linked."""
 from __future__ import annotations
 
+import base64
 import json
 import shutil
 import subprocess
@@ -9,6 +10,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+from tests.test_navigation_ui import _ada, _console, _now_iso, chromium_available  # noqa: F401
+from tests.test_navigation_ui import _run as _in_browser
 
 _STATIC = Path(__file__).parent.parent / "src" / "ui" / "static"
 _NODE = shutil.which("node")
@@ -106,3 +110,45 @@ def test_a_condensed_memory_draws_as_a_quiet_line_and_a_long_chat_is_patched_not
     talk = (_STATIC / "conversation.js").read_text()
     for part in ("function talkPatch(", "function talkBodyParts(", "P[p] === parts[p]", "P[P.length - 1 - q] === parts[parts.length - 1 - q]", "box.firstChild !== old.first", "TALK.items.length > 300"):
         assert part in talk, part
+
+
+_PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_a_picture_in_the_chat_opens_large_by_a_click_and_escape_gives_the_focus_back(chromium_available: bool, width: int) -> None:  # noqa: F811
+    path = "/w/.osiris-pasted/p-" + "e" * 24 + ".png"
+    said = {"id": "9.0", "kind": "operator", "who": "you", "from": "You", "at": _now_iso(), "text": f"Look at {{image 1}}.\n\nPictures the operator pasted:\n- {{image 1}}: {path}"}
+
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, width, [])
+
+            async def read(route: Any) -> None:
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps({"items": [said], "older": None, "latest": "9.0", "name": "Ada"}))
+
+            async def picture(route: Any) -> None:
+                await route.fulfill(status=200, content_type="image/png", body=_PNG)
+
+            await page.route("**/sessions/*/conversation?*", read)
+            await page.route("**/sessions/*/file?raw=1*", picture)
+            await _ada(page)
+            small = page.locator("#talk-body .talk-thumb[data-talk-img]")
+            await small.click()
+            large = page.locator("#talk-lightbox img")
+            await large.wait_for()
+            q = page.evaluate
+            out: dict[str, Any] = {"same": await large.get_attribute("src") == await small.locator("img").get_attribute("src"), "drawn": await q("(async () => { const i = document.querySelector('#talk-lightbox img'); await i.decode(); return i.naturalWidth; })()"),
+                                   "over": await q("(() => { const b = document.getElementById('talk-lightbox').getBoundingClientRect(); return [b.left, b.top, b.width === innerWidth, b.height === innerHeight]; })()"),
+                                   "inside": await q("document.getElementById('talk-lightbox').contains(document.activeElement)")}
+            await page.keyboard.press("Escape")
+            out["gone"] = await q("!document.getElementById('talk-lightbox')")
+            out["back"] = await q("document.activeElement === document.querySelector('#talk-body .talk-thumb[data-talk-img]')")
+            out["chat"] = await small.is_visible()          # the same Escape closes nothing else
+            out["errors"] = errors
+            await browser.close()
+            return out
+
+    got = _in_browser(go())
+    assert got == {"same": True, "drawn": 1, "over": [0, 0, True, True], "inside": True, "gone": True, "back": True, "chat": True, "errors": []}
