@@ -47,17 +47,21 @@ function filesState(job) {
   return FILES.by[job] || (FILES.by[job] = Object.assign({ tree: '', kept: {}, trees: null, tabs: [], view: null }, filesFresh()));
 }
 // what belongs to one worktree: what was read there, which folders are open, where the lists stand
-function filesFresh() { return { info: null, error: '', q: '', found: null, open: {}, dirs: {}, commits: null, commit: {}, unfolded: {}, at: { tree: '', changes: '' }, top: { tree: 0, changes: 0 }, polls: 0, all: false, marks: null, marksOf: null }; }
+function filesFresh() { return { info: null, error: '', q: '', found: null, open: {}, dirs: {}, commits: null, commit: {}, unfolded: {}, at: { tree: '', changes: '' }, top: { tree: 0, changes: 0 }, polls: 0, all: false, whole: {}, reveal: '', restored: false, marks: null, marksOf: null }; }
 // another worktree is shown ('' is the one the agent works in); the one left keeps everything until it is shown again
 function filesSwitch(S, tree) {
   tree = tree || ''; if (tree === S.tree) return false;
   var left = {}; Object.keys(filesFresh()).forEach(function(k) { left[k] = S[k]; }); S.kept[S.tree] = left;
-  Object.assign(S, filesFresh(), S.kept[tree] || {}); S.tree = tree; return true;
+  Object.assign(S, filesFresh(), S.kept[tree] || {}); S.tree = tree; if (tree) filesRestore(S); return true;
 }
 function filesOf(S, tree) { return (tree || '') === S.tree ? S : S.kept[tree || ''] || filesFresh(); }
 function filesTrees(S) { return ((S.trees && S.trees.repos && S.trees.repos[0]) || {}).trees || []; }
 // the id of the worktree the agent itself works in
 function filesHome(S) { var i = filesOf(S, '').info, mine = !i && filesTrees(S).find(function(t) { return t.agents.some(function(a) { return FILES.by[a.id] === S; }); }); return (i && i.tree) || (mine && mine.id) || ''; }
+// a tab opened before it was known which worktree is the agent's own is a tab of that one from then on
+function filesOwnTabs(S, home) {
+  S.tabs.forEach(function(v) { if (!home || v.tree !== home) return; v.tree = ''; if (S.tabs.some(function(t) { return t !== v && fileKey(t) === fileKey(v); })) v.tree = home; });
+}
 function filesTreeName(S, tree) { var t = tree && filesTrees(S).find(function(x) { return x.id === tree; }); return t ? t.name : ''; }
 // a whole path by the worktree it lies in (the innermost, as one may lie inside another): { tree, path }, or null
 function filesPlace(S, path) {
@@ -80,6 +84,24 @@ function filesKept(set) {
   kept.share = Math.max(0.15, Math.min(0.85, Number(kept.share) || 0.62)); return kept;
 }
 
+// Which folders are open, kept in the browser for each worktree, so that they are open again the next time.
+const FILES_FOLDERS = 'osiris.folders', FILES_FOLDER_ROWS = 200;
+function filesFoldersKept() { try { var k = JSON.parse(localStorage.getItem(FILES_FOLDERS) || '[]'); return Array.isArray(k) ? k.filter(function(x) { return Array.isArray(x) && Array.isArray(x[1]); }) : []; } catch (e) { return []; } }
+function filesKeepFolders(S) {
+  var id = S.tree || filesHome(S); if (!id) return;
+  var open = Object.keys(S.open).filter(function(p) { return S.open[p]; }), kept = filesFoldersKept().filter(function(k) { return k[0] !== id; });
+  kept.unshift([id, open.slice(-300)]);
+  try { localStorage.setItem(FILES_FOLDERS, JSON.stringify(kept.slice(0, 40))); } catch (e) { /* open until the page is shut */ }
+}
+// once for each worktree, when it is known which one it is; what was opened or shut meanwhile counts more
+function filesRestore(S) {
+  var id = S.tree || filesHome(S); if (S.restored || !id) return []; S.restored = true;
+  var was = (filesFoldersKept().find(function(k) { return k[0] === id; }) || ['', []])[1].map(String).filter(function(p) { return !(p in S.open); });
+  was.forEach(function(p) { S.open[p] = true; }); return was;
+}
+// the file in the middle, when it is one of the worktree shown
+function filesShown(S) { var v = FILES.open && FILES.by[FILES.open] === S && S.view; return v && v.own && !v.given && (v.tree || '') === S.tree ? v.path : ''; }
+
 // ── What the two lists hold: plain rows, in order ───────────────────────────
 // folders that programs fill for themselves (caches, installed packages, what was sent in the chat): left out until asked for
 const FILES_QUIET = /^(__pycache__|node_modules|bower_components|\.?venv|\.tox|\.nox|\.eggs|.+\.egg-info|\.ipynb_checkpoints|\.gradle|\.next|\.nuxt|\.turbo|\.hypothesis|\.osiris-pasted|\.([\w-]+[-_])?cache)$/;
@@ -98,7 +120,7 @@ function filesMarks(S) {
   S.marks = m; S.marksOf = S.info; return m;
 }
 function filesTreeRows(S) {
-  var out = [], marks = filesMarks(S), quiet = 0;
+  var out = [], marks = filesMarks(S), quiet = 0, shown = filesShown(S);
   if (S.q.trim()) {
     if (!S.found) return [{ kind: 'note', text: 'Looking…' }];
     out = S.found.found.map(function(h) { return { kind: 'file', path: h.path, name: filesName(h.path), dir: filesDirOf(h.path), depth: 0, mark: marks.file[h.path] }; });
@@ -112,12 +134,15 @@ function filesTreeRows(S) {
     if (!d) { out.push({ kind: 'note', depth: depth, text: 'Loading…' }); return; }
     if (d.error) { out.push({ kind: 'note', depth: depth, text: d.error, again: path }); return; }
     d.sorted = d.sorted || filesSorted(d.entries);
+    var n = 0, rest = 0; if (!S.whole[path] && S.reveal && filesDirOf(S.reveal) === (path === '.' ? '' : path) && d.sorted.length > FILES_FOLDER_ROWS) S.whole[path] = true;
     d.sorted.forEach(function(e) {
       if (filesQuiet(e)) { quiet++; if (!S.all) return; }
+      if (++n > FILES_FOLDER_ROWS && !S.whole[path]) { rest++; return; }
       var full = base + e.name, folder = e.kind === 'folder', on = folder && !!S.open[full];
-      out.push({ kind: folder ? 'folder' : 'file', path: full, name: e.name, depth: depth, open: on, mark: folder ? null : marks.file[full], holds: folder && !!marks.folder[full] });
+      out.push({ kind: folder ? 'folder' : 'file', path: full, name: e.name, depth: depth, open: on, mark: folder ? null : marks.file[full], holds: folder && !!marks.folder[full], ignored: !!e.ignored, inside: folder && !on && !!shown && shown.indexOf(full + '/') === 0 });
       if (on) walk(full, depth + 1);
     });
+    if (rest) out.push({ kind: 'rest', key: ':rest:' + path, of: path, name: 'Show ' + rest + ' more', depth: depth });
     if (d.more) out.push({ kind: 'note', depth: depth, text: 'More are here than can be listed: search by name.' });
     if (d.hidden) out.push({ kind: 'note', depth: depth, text: d.hidden + ' left out on purpose (keys and passwords).' });
     if (!d.sorted.length && !d.hidden && !d.more) out.push({ kind: 'note', depth: depth, text: 'Empty.' });
@@ -174,17 +199,18 @@ function filesRowHtml(r, i, part, S, height) {
   if (r.kind === 'by') return '<div class="fx-row fx-note" role="none"' + pos + ' title="' + filesEsc([r.who, filesWhen(r.when)].filter(Boolean).join(', ')) + '">' + lines + '<span class="fx-caret"></span><span class="fx-by"><span>' + filesEsc(filesWhen(r.when)) + '</span><span class="fx-who">' + filesEsc(r.who || '') + '</span></span></div>';
   var at = S.at[part] === (r.key || r.path), v = FILES.open && filesState(FILES.open) === S && S.view, on = r.kind === 'file' && v && (v.tree || '') === S.tree && v.path === r.path && (part === 'tree' || (v.commit || '') === (r.commit || ''));
   if (r.kind === 'quiet') return '<div class="fx-row fx-quiet' + (at ? ' at' : '') + '" id="fx-' + part + '-' + i + '" role="treeitem" aria-level="1" aria-selected="false" data-fx-quiet title="Caches and installed packages"' + pos + '>' + lines + '<span class="fx-caret"></span><span class="fx-name">' + filesEsc(r.name) + '</span></div>';
+  if (r.kind === 'rest') return '<div class="fx-row fx-quiet' + (at ? ' at' : '') + '" id="fx-' + part + '-' + i + '" role="treeitem" aria-level="' + (r.depth + 1) + '" aria-selected="false" data-fx-rest="' + filesEsc(r.of) + '"' + pos + '>' + lines + '<span class="fx-caret"></span><span class="fx-name">' + filesEsc(r.name) + '</span></div>';
   if (r.kind === 'commit' || r.kind === 'more') return '<div class="fx-row fx-commit' + (at ? ' at' : '') + '" id="fx-' + part + '-' + i + '" role="treeitem" aria-level="1" aria-selected="false"' + (r.kind === 'more' ? ' data-fx-earlier' : ' aria-expanded="' + r.open + '" data-fx-commit="' + filesEsc(r.key) + '"') + ' title="' + filesEsc([r.name, r.who, r.when && filesWhen(r.when)].filter(Boolean).join(', ')) + '"' + pos + '><span class="fx-caret" aria-hidden="true">' + (r.kind === 'commit' ? FILES_ARROW : '') + '</span><span class="fx-name">' + filesEsc(r.name) + '</span>' + (r.kind === 'commit' ? '<span class="fx-when">' + filesEsc(filesAgo(r.when)) + '</span>' : '') + '</div>';
   var folder = r.kind === 'folder';
   var name = '<span class="fx-name' + (r.mark ? ' m' + r.mark[0] : r.holds ? ' mM' : '') + '">' + filesEsc(r.name) + '</span>' + (r.dir ? '<span class="fx-dir">' + filesEsc(r.dir) + '</span>' : '');
   var right = part === 'changes' ? '<span class="fx-count">' + (r.added ? '<span class="fp-add">+' + r.added + '</span>' : '') + (r.removed ? '<span class="fp-del">\u2212' + r.removed + '</span>' : '') + '</span>' : '';
   right += r.mark ? '<span class="fx-mark m' + r.mark[0] + '" title="' + r.mark[1] + '">' + r.mark[0] + '</span>' : r.holds ? '<span class="fx-mark mM" title="Holds changed files">\u2022</span>' : part === 'tree' ? '<span class="fx-mark"></span>' : '';
-  return '<div class="fx-row' + (folder ? ' fx-folder' : '') + (at ? ' at' : '') + (on ? ' on' : '') + (r.other ? ' other' : '') + '" id="fx-' + part + '-' + i + '" role="treeitem" aria-level="' + ((r.depth || 0) + 1) + '" aria-selected="' + !!on + '"' + (folder ? ' aria-expanded="' + r.open + '" data-fp-folder="' : (r.commit ? ' data-fx-of="' + filesEsc(r.commit) + '"' : '') + ' data-fp-mode="' + (part === 'changes' ? 'change' : 'file') + '" data-fp-open="') + filesEsc(r.path) + '" title="' + filesEsc(r.path + (r.from ? ', before: ' + r.from : '')) + '"' + pos + '>' +
+  return '<div class="fx-row' + (folder ? ' fx-folder' : '') + (at ? ' at' : '') + (on ? ' on' : '') + (r.inside ? ' inside' : '') + (r.ignored ? ' ignored' : '') + (r.other ? ' other' : '') + '" id="fx-' + part + '-' + i + '" role="treeitem" aria-level="' + ((r.depth || 0) + 1) + '" aria-selected="' + !!on + '"' + (folder ? ' aria-expanded="' + r.open + '" data-fp-folder="' : (r.commit ? ' data-fx-of="' + filesEsc(r.commit) + '"' : '') + ' data-fp-mode="' + (part === 'changes' ? 'change' : 'file') + '" data-fp-open="') + filesEsc(r.path) + '" title="' + filesEsc(r.path + (r.from ? ', before: ' + r.from : '') + (r.ignored ? ' (left out of git)' : '') + (r.inside ? ' (the open file is in it)' : '')) + '"' + pos + '>' +
     (part === 'tree' || r.depth ? lines + '<span class="fx-caret" aria-hidden="true">' + (folder ? FILES_ARROW : '') + '</span>' : '') + name + right + '</div>';
 }
 function filesFrameHtml() {
   var sec = function(part, label, role) {
-    return '<section class="fx-sec" data-fx-part="' + part + '"><h3 class="fx-h"><button type="button" data-fx-fold="' + part + '" aria-controls="fx-' + part + '"><span class="fx-caret" aria-hidden="true">' + FILES_ARROW + '</span><span class="fx-title"></span><span class="fx-more"></span></button></h3>' +
+    return '<section class="fx-sec" data-fx-part="' + part + '"><h3 class="fx-h"><button type="button" data-fx-fold="' + part + '" aria-controls="fx-' + part + '"><span class="fx-caret" aria-hidden="true">' + FILES_ARROW + '</span><span class="fx-title"></span><span class="fx-more"></span></button>' + (part === 'tree' ? '<button type="button" class="fx-foldall" data-fx-foldall hidden>Fold all</button>' : '') + '</h3>' +
       '<div class="fx-scroll" id="fx-' + part + '" role="' + role + '" tabindex="0" aria-label="' + label + '"><div class="fx-all" role="presentation"></div><p class="fx-say" role="status" hidden></p></div></section>';
   };
   return '<div class="fx"><div class="fx-where" hidden><button type="button" class="fx-pick" data-fx-pick aria-expanded="false" aria-controls="fx-trees" title="Which worktree is shown"></button><div class="fx-trees" id="fx-trees" role="group" aria-label="Worktrees" hidden></div></div><div class="fx-find"><input id="fp-q" class="fp-q" type="search" autocomplete="off" spellcheck="false" placeholder="Find a file" aria-label="Find a file" aria-controls="fx-tree fx-changes"></div>' +
@@ -260,7 +286,10 @@ function filesMount(host, job) {
     head('tree', finding ? 'Found' : (!many && i.name) || 'Files', i.branch && !finding && !many ? '<span class="fx-branch" title="The branch it works on">' + filesEsc(i.branch) + '</span>' : '');
     head('changes', 'Changes', S.info && i.folder !== null ? '<span class="fx-n">' + (finding && filesUncommitted(S).length !== filesOpen(S).length ? filesUncommitted(S).length + ' of ' : '') + (filesOpen(S).length + (Number(i.open ? i.open_more : i.more) || 0)) + '</span>' : '');
     var say = filesChangesSay(S), p = box.changes.querySelector('.fx-say'); p.hidden = !say; put(p, say);
+    host.querySelector('.fx-foldall').hidden = finding || !isOpen('tree') || !rows.tree.some(function(r) { return r.open; });
     slice('tree'); slice('changes');
+    // the file that was just opened is brought into view, once its folder is read
+    if (S.reveal && !finding && box.tree.clientHeight && rows.tree.some(function(r) { return r.path === S.reveal; })) { S.at.tree = S.reveal; S.reveal = ''; show('tree'); slice('tree'); }
   }
   // which worktree is shown, over everything else; only where there is more than one
   function paintTrees(trees, many) {
@@ -284,7 +313,7 @@ function filesMount(host, job) {
   // an answer for a worktree that is not shown any more is dropped: it is read again when it is shown
   async function load() {
     var of = S.tree;
-    try { var got = await FILES_API.changed(job, of); if (S.tree !== of) return; S.info = got; S.error = ''; }
+    try { var got = await FILES_API.changed(job, of); if (S.tree !== of) return; S.info = got; S.error = ''; if (!of) filesOwnTabs(S, got.tree); if (filesRestore(S).length) seen(); }
     catch (e) { if (S.tree !== of) return; if (!S.info) S.error = 'The changes could not be read.'; }   // what was read before stays
     if (FILES.open === job && S.view && (S.view.tree || '') === of && S.view.mode === 'change' && !S.view.diff && fileHasChange(S, S.view)) { filePaint(); fileReadChange(job, S.view); }
     if (S.info && S.info.reading && S.polls++ < 6) { clearTimeout(timer); timer = setTimeout(load, 2000); }
@@ -314,9 +343,19 @@ function filesMount(host, job) {
     paint();
   }
   function unfold(id, on) { S.unfolded[id] = on; if (on && (!S.commit[id] || S.commit[id].error)) { delete S.commit[id]; commit(id); } paint(); }
-  function again() { readTrees(); load(); log(); dir('.'); Object.keys(S.open).forEach(function(p) { if (S.open[p] && filesSeen(p)) dir(p); }); }
+  function again() { readTrees(); load(); log(); dir('.'); seen(); }
+  function seen() { Object.keys(S.open).forEach(function(p) { if (S.open[p] && filesSeen(p)) dir(p); }); }
+  // the folders above a file are opened and the file is shown; not into caches and packages, which are left out here
+  function reveal(path) {
+    var up = [], d = filesDirOf(path); for (; d; d = filesDirOf(d)) up.push(d);
+    if (path.split('/').some(function(n) { return FILES_QUIET.test(n); })) return;
+    S.reveal = path; up.reverse().forEach(function(p) { S.open[p] = true; if (!S.dirs[p] || S.dirs[p].error) { delete S.dirs[p]; dir(p); } });
+    if (up.length) filesKeepFolders(S); paint();
+  }
+  function foldAll() { var at = S.at.tree; S.open = {}; S.reveal = ''; if (at.charAt(0) !== ':') S.at.tree = at.split('/')[0]; filesKeepFolders(S); box.tree.scrollTop = 0; paint(); box.tree.focus({ preventScroll: true }); }
+  function whole(path) { S.whole[path] = true; paint(); }
   function filesSeen(p) { for (var d = filesDirOf(p); d; d = filesDirOf(d)) if (!S.open[d]) return false; return true; }
-  function fold(path, on) { S.open[path] = on; if (on && (!S.dirs[path] || S.dirs[path].error)) { delete S.dirs[path]; dir(path); } paint(); }
+  function fold(path, on) { S.open[path] = on; S.reveal = ''; filesKeepFolders(S); if (on && (!S.dirs[path] || S.dirs[path].error)) { delete S.dirs[path]; dir(path); } paint(); }
   function show(part) {   // the chosen row in view, moving no more than it must
     var el = box[part], h = height(), i = rows[part].findIndex(function(r) { return (r.key || r.path) && (r.key || r.path) === S.at[part]; }); if (i < 0) return;
     if (i * h < el.scrollTop) el.scrollTop = i * h; else if ((i + 1) * h > el.scrollTop + el.clientHeight) el.scrollTop = (i + 1) * h - el.clientHeight;
@@ -338,10 +377,12 @@ function filesMount(host, job) {
   }
   function quietly() { S.all = !S.all; paint(); }
   function onClick(e) {
-    var t = e.target.closest && e.target.closest('[data-fx-fold], [data-fp-again], [data-fp-retry], [data-fp-folder], [data-fp-open], [data-fx-commit], [data-fx-earlier], [data-fx-commitagain], [data-fx-quiet], [data-fx-pick], [data-fx-tree]'); if (!t || !host.contains(t)) return;
+    var t = e.target.closest && e.target.closest('[data-fx-fold], [data-fp-again], [data-fp-retry], [data-fp-folder], [data-fp-open], [data-fx-commit], [data-fx-earlier], [data-fx-commitagain], [data-fx-quiet], [data-fx-rest], [data-fx-foldall], [data-fx-pick], [data-fx-tree]'); if (!t || !host.contains(t)) return;
     var d = t.dataset, sec = t.closest('[data-fx-part]'), part = sec && sec.dataset.fxPart;
     if (t.hasAttribute('data-fx-pick')) picking(!S.picking);
     else if (d.fxTree) toTree(d.fxTree);
+    else if (t.hasAttribute('data-fx-foldall')) foldAll();
+    else if (d.fxRest) { box.tree.focus({ preventScroll: true }); whole(d.fxRest); }
     else if (d.fxFold && single()) { S.one = isOpen(d.fxFold) ? (d.fxFold === 'tree' ? 'changes' : 'tree') : d.fxFold; divide(); paint(); }
     else if (d.fxFold) { var set = {}; set[d.fxFold] = !kept[d.fxFold]; kept = filesKept(set); divide(); paint(); }
     else if (d.fpAgain) { delete S.dirs[d.fpAgain]; paint(); dir(d.fpAgain); }
@@ -378,9 +419,9 @@ function filesMount(host, job) {
     var i = list.findIndex(function(r) { return (r.key || r.path) === S.at[part]; }), r = list[i], folds = r && (r.kind === 'folder' || r.kind === 'commit'), turn = function(on) { if (r.kind === 'commit') unfold(r.key, on); else fold(r.path, on); }, page = Math.max(1, Math.floor(box[part].clientHeight / height()) - 1), to = null;
     if (e.key === 'ArrowDown') to = i + 1; else if (e.key === 'ArrowUp') to = i < 0 ? list.length - 1 : i - 1;
     else if (e.key === 'Home') to = 0; else if (e.key === 'End') to = list.length - 1; else if (e.key === 'PageDown') to = i + page; else if (e.key === 'PageUp') to = i - page;
-    else if ((e.key === 'Enter' || e.key === ' ') && r) { e.preventDefault(); if (folds) turn(!r.open); else if (r.kind === 'more') log(true); else if (r.kind === 'quiet') quietly(); else open(r.path, part === 'changes' ? 'change' : 'file', r.commit); return; }
+    else if ((e.key === 'Enter' || e.key === ' ') && r) { e.preventDefault(); if (folds) turn(!r.open); else if (r.kind === 'more') log(true); else if (r.kind === 'quiet') quietly(); else if (r.kind === 'rest') whole(r.of); else open(r.path, part === 'changes' ? 'change' : 'file', r.commit); return; }
     else if (e.key === 'ArrowRight' && folds) { if (!r.open) { e.preventDefault(); turn(true); return; } to = list[i + 1] && list[i + 1].depth > r.depth ? i + 1 : i; }
-    else if (e.key === 'ArrowLeft' && r && !S.q.trim()) { if (r.open) { e.preventDefault(); turn(false); return; } var up = part === 'tree' ? filesDirOf(r.path) : r.commit; to = up ? list.findIndex(function(x) { return (x.key || x.path) === up; }) : i; }
+    else if (e.key === 'ArrowLeft' && r && !S.q.trim()) { if (r.open) { e.preventDefault(); turn(false); return; } var up = part === 'tree' ? (r.kind === 'rest' ? (r.of === '.' ? '' : r.of) : filesDirOf(r.path || '')) : r.commit; to = up ? list.findIndex(function(x) { return (x.key || x.path) === up; }) : i; }
     else if (e.key.length === 1 && e.key !== ' ') {   // a letter goes to the next name that begins with it, as in other lists
       for (var n = 1; n <= list.length; n++) if (String(list[(Math.max(i, 0) + n) % list.length].name || '').toLowerCase().indexOf(e.key.toLowerCase()) === 0) { to = (Math.max(i, 0) + n) % list.length; break; }
       if (n > list.length) return;
@@ -404,7 +445,7 @@ function filesMount(host, job) {
   if (typeof ResizeObserver === 'function') { watch = new ResizeObserver(function() { var was = short; if (single() !== was) divide(); if (!box.tree.clientHeight && !box.changes.clientHeight) return; ['tree', 'changes'].forEach(function(p) { if (box[p].clientHeight && box[p].scrollTop !== S.top[p]) box[p].scrollTop = S.top[p]; }); slice('tree'); slice('changes'); }); watch.observe(fx); watch.observe(box.tree); watch.observe(box.changes); }
   quiet = setInterval(function() { if (!document.hidden && fx.offsetParent) again(); }, 20000);
   var api = {
-    open: function(path, at) { fileOpen(job, path, { line: at, own: true, tree: S.tree }); }, refresh: again, paint: paint,
+    open: function(path, at) { fileOpen(job, path, { line: at, own: true, tree: S.tree }); }, refresh: again, paint: paint, job: job, reveal: reveal,
     destroy: function() { dead = true; if (FILES.mounted === api) FILES.mounted = null; if (watch) watch.disconnect(); clearInterval(quiet); clearTimeout(timer); clearTimeout(findTimer); Object.keys(wired).forEach(function(k) { host.removeEventListener(k, wired[k]); }); host.removeEventListener('scroll', onScroll, true); },
   };
   FILES.mounted = api; return api;
@@ -416,13 +457,14 @@ function filesDiffHtml(v) {
   if (!d) return '<p class="home-quiet" role="status">Loading…</p>';
   var one = (d.diffs || []).find(function(x) { return x.path === v.path; }) || (d.diffs || [])[0];
   if (d.why) return '<p class="home-quiet">' + filesEsc(d.why) + '</p>';
+  if (one && one.why && !(one.hunks || []).length) return '<p class="home-quiet">Its lines are not shown here. ' + filesEsc(one.why) + '</p>';
   if (!one || !(one.hunks || []).length) return '<p class="home-quiet">There is no change to show.</p>';
   var html = one.hunks.map(function(h, hi) {
-    var texts = h.lines.map(function(l) { return l.slice(1); }), coloured = filesCode(texts.join('\n'), v.path), o = h.old, n = h.new;
+    var texts = h.lines.map(function(l) { return l.slice(1); }), coloured = filesCode(texts.join('\n'), v.path), o = h.old, n = h.new, known = n > 0 || o > 0;
     return (hi ? '<div class="df-gap" aria-hidden="true">\u22EF</div>' : '') + h.lines.map(function(l, i) {
       var k = l.charAt(0), num = k === '-' ? o : n;
       if (k === '+') n++; else if (k === '-') o++; else { n++; o++; }
-      return '<div class="df-line ' + (k === '+' ? 'add' : k === '-' ? 'del' : 'ctx') + '" data-n="' + num + '"><span class="df-sign" aria-hidden="true">' + (k === ' ' ? '' : k === '-' ? '\u2212' : '+') + '</span>' + coloured[i] + '</div>';
+      return '<div class="df-line ' + (k === '+' ? 'add' : k === '-' ? 'del' : 'ctx') + '" data-n="' + (known ? num : '') + '"><span class="df-sign" aria-hidden="true">' + (k === ' ' ? '' : k === '-' ? '\u2212' : '+') + '</span>' + coloured[i] + '</div>';
     }).join('');
   }).join('');
   return '<div class="df-code diff" tabindex="0" role="group" aria-label="The change">' + html + '</div>' + (d.new_file ? '<p class="home-quiet">This file is new.</p>' : '') + (d.more ? '<p class="home-quiet">' + d.more + ' more lines are not shown.</p>' : '');
@@ -449,11 +491,23 @@ function filesFileHtml(v) {
 }
 
 // ── The file that is open, in the middle over the chat ──────────────────────
+// one change made of what several steps did to the same file, in their order
+function fileStepDiff(path, diffs) {
+  var sum = function(k) { return diffs.reduce(function(n, d) { return n + (d[k] || 0); }, 0); };
+  return { diffs: [{ path: path, why: (diffs.find(function(d) { return d.why; }) || {}).why, hunks: [].concat.apply([], diffs.map(function(d) { return d.hunks || []; })) }], new_file: !!diffs[0].new_file, more: sum('more'), added: sum('added'), removed: sum('removed') };
+}
+// what several files became in one stretch of the chat, under each other; a name opens that file's own tab
+function filesSetHtml(v) {
+  return v.set.files.map(function(f, i) {
+    var d = fileStepDiff(f.path, f.diffs), name = typeof stepsShortPath === 'function' ? stepsShortPath(f.path) : f.path;
+    return '<h3 class="fv-file"><button type="button" class="fv-goto" data-fv-file="' + i + '" title="' + filesEsc(f.path) + '">' + filesEsc(name) + '</button><span class="fx-count">' + (d.added ? '<span class="fp-add">+' + d.added + '</span>' : '') + (d.removed ? '<span class="fp-del">\u2212' + d.removed + '</span>' : '') + '</span></h3><div class="fv-part">' + filesDiffHtml({ path: f.path, diff: d }) + '</div>';
+  }).join('') + (v.set.others.length ? '<p class="home-quiet">Changed too, without a record of the lines: ' + v.set.others.map(filesEsc).join(', ') + '</p>' : '');
+}
 function filesIsChanged(S, path) { return filesOpen(S).some(function(c) { return c.path === path; }); }
 // a file as it is and what one commit did to it are two tabs
 // the same path in two worktrees is two files
-function fileKey(v) { return (v.tree ? v.tree + '|' : '') + (v.commit ? v.commit + ':' : v.given ? 'given:' : '') + v.path; }
-function fileHasChange(S, v) { return !!v.commit || (v.own && filesIsChanged(filesOf(S, v.tree), v.path)); }
+function fileKey(v) { return v.set ? 'set:' + v.set.at : (v.tree ? v.tree + '|' : '') + (v.commit ? v.commit + ':' : v.given ? 'given:' : '') + v.path; }
+function fileHasChange(S, v) { return !!v.commit || !!v.set || !!v.step || (v.own && filesIsChanged(filesOf(S, v.tree), v.path)); }
 function filesSize(n) { n = Number(n); if (!isFinite(n) || n < 0) return ''; return n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
 // what a file is called: a document sent in the chat keeps the name it was sent with
 function fileCalled(v) { return v.called || filesName(v.path); }
@@ -470,7 +524,7 @@ function filesTabsHtml(job) {
     return '<span class="hd-tab fv-tab"' + (t.on ? ' data-on' : '') + '><button type="button" class="fv-tabname" data-fv-tab="' + key + '" title="' + filesEsc(t.path) + '"' + (t.on ? ' aria-current="page"' : '') + '>' + name + (t.dirty ? '<span class="fv-dirty" title="Not saved">\u2022</span>' : '') + '</button><button type="button" class="fv-x' + (t.asked ? ' asked' : '') + '" data-fv-x="' + key + '" aria-label="' + (t.asked ? 'Not saved. Close ' + name + ' anyway' : 'Close ' + name) + '">' + (t.asked ? 'Not saved. Close anyway?' : '\u00d7') + '</button></span>';
   }).join('');
 }
-function fileTab(job, key) { var t = filesState(job).tabs.find(function(v) { return fileKey(v) === key; }); if (t) fileOpen(job, t.path, { own: t.own, tree: t.tree, commit: t.commit, title: t.title, text: t.given ? t.data.text : undefined }); }
+function fileTab(job, key) { var t = filesState(job).tabs.find(function(v) { return fileKey(v) === key; }); if (t) fileOpen(job, t.path, { own: t.own, tree: t.tree, commit: t.commit, title: t.title, text: t.given ? t.data.text : undefined, set: t.set }); }
 function fileFrame() {
   var chat = document.querySelector('.talk-chat'); if (!chat) return null;
   var el = document.getElementById('fileview'); if (el) return el;
@@ -483,7 +537,7 @@ function fileFrame() {
 function fileUnder() { var el = document.getElementById('fileview'), strip = el && document.getElementById('talk-strip'); if (el) el.style.top = (strip ? strip.offsetHeight : 0) + 'px'; }
 // what the address says of the open file, and the other way round
 function fileHere() {
-  var v = FILES.open && filesState(FILES.open).view; if (!v || v.given) return {};
+  var v = FILES.open && filesState(FILES.open).view; if (!v || v.given || v.set) return {};
   return { p: v.path, pm: v.mode === 'change' ? 'change' : null, pc: v.commit || null, pt: v.tree || null };
 }
 function fileApply(a) {
@@ -492,19 +546,24 @@ function fileApply(a) {
   if (FILES.open !== job || here.p !== a.p || (here.pc || '') !== (a.pc || '') || (here.pm || '') !== (a.pm || '') || (here.pt || '') !== (a.pt || '')) fileOpen(job, a.p, { tree: a.pt || '', own: !/^[/~]/.test(a.p), mode: a.pm || 'file', commit: a.pc || undefined });
 }
 function fileHeadHtml(S, v) {
+  var said = v.set || v.step, place = said ? '<button type="button" class="fv-copy fv-place" data-fv-place title="Where this was changed in the conversation">Show in chat</button>' : '';
   var changed = fileHasChange(S, v), change = v.mode === 'change' && changed, dir = v.called ? '' : filesDirOf(v.path), d = v.data;
   return '<button type="button" class="hd-icon fv-back" data-fv-close aria-label="Back to the conversation">\u2039</button>' +
     '<h2 id="fv-title" class="fv-path" title="' + filesEsc(v.called || v.path) + '">' + (dir ? '<span class="fv-dir">' + filesEsc(dir) + '/</span>' : '') + '<span class="fv-name">' + filesEsc(fileShort(v, 60)) + '</span></h2>' + (v.tree ? '<span class="fv-tree" title="The worktree it is read from">in ' + filesEsc(filesTreeName(S, v.tree) || 'another worktree') + '</span>' : '') +
-    '<span class="fv-size" title="' + filesEsc(v.title || '') + '">' + (change ? filesEsc(v.title || (v.commit ? '' : 'Not committed yet')) : d && d.size != null && d.kind !== 'folder' ? filesEsc(filesSize(d.size)) : '') + '</span>' +
-    (changed ? '<span class="fp-switch" role="group" aria-label="What to show"><button type="button" data-fv-mode="change" aria-pressed="' + change + '">Change</button><button type="button" data-fv-mode="file" aria-pressed="' + !change + '">File</button></span>' : '') +
-    '<span class="fv-tools"></span>' + (v.given ? '' : '<button type="button" class="fv-copy" data-fv-copy>Copy path</button>');
+    '<span class="fv-size" title="' + filesEsc(v.title || '') + '">' + (change ? filesEsc(said ? 'Changed in the chat' + (said.when && typeof stepsClock === 'function' ? ', ' + stepsClock(said.when) : '') : v.title || (v.commit ? '' : 'Not committed yet')) : d && d.size != null && d.kind !== 'folder' ? filesEsc(filesSize(d.size)) : '') + '</span>' +
+    (changed && !v.set ? '<span class="fp-switch" role="group" aria-label="What to show"><button type="button" data-fv-mode="change" aria-pressed="' + change + '">Change</button><button type="button" data-fv-mode="file" aria-pressed="' + !change + '">File</button></span>' : '') +
+    '<span class="fv-tools"></span>' + place + (v.given || v.set ? '' : '<button type="button" class="fv-copy" data-fv-copy>Copy path</button>');
 }
 function filePaint() {
   var S = FILES.open && filesState(FILES.open), v = S && S.view, el = v && fileFrame(); if (!el) return;
   var body = el.querySelector('.fv-body'), change = v.mode === 'change' && fileHasChange(S, v), place = fileKey(v) + '|' + (change ? 'change' : 'file' + (v.page || 0));
   if (FILES.shown && FILES.shown.v.top && el.dataset.place === FILES.shown.place) FILES.shown.v.top[FILES.shown.place] = body.scrollTop;
-  var head = fileHeadHtml(S, v), html = change ? filesDiffHtml(v) : filesFileHtml(v), focus = document.activeElement && el.contains(document.activeElement) && document.activeElement.dataset.fvMode;
-  if (FILES.headSaid !== head || !el.querySelector('.fv-path')) { el.querySelector('.fv-head').innerHTML = head; FILES.headSaid = head; }
+  var head = fileHeadHtml(S, v), html = v.set ? filesSetHtml(v) : change ? filesDiffHtml(v) : filesFileHtml(v), focus = document.activeElement && el.contains(document.activeElement) && document.activeElement.dataset.fvMode;
+  if (FILES.headSaid !== head || !el.querySelector('.fv-path')) {
+    // the editor's own buttons stay when the head around them is drawn anew (a save makes a change, and the switch appears)
+    var tools = v.editing && FILES.shown && FILES.shown.v === v && el.dataset.place === place && el.querySelector('.fv-tools');
+    el.querySelector('.fv-head').innerHTML = head; FILES.headSaid = head; if (tools) el.querySelector('.fv-tools').replaceWith(tools);
+  }
   // the editor (editor.js) may take over a text file; while it does, the text under it is left alone
   var fresh = FILES.shown == null || FILES.shown.v !== v || el.dataset.place !== place;
   if (fresh || (!v.editing && FILES.bodySaid !== html)) {
@@ -521,6 +580,11 @@ function fileTold() {
   if (typeof talkStripPaint === 'function') talkStripPaint();
   if (typeof talkAddressPush === 'function') talkAddressPush();
 }
+// the list opens the folders above the file that was opened
+function fileReveal(job, v) {
+  var S = filesState(job), m = FILES.mounted; if (!m || m.job !== job || !v.own || v.given || v.commit || (v.tree || '') !== S.tree) return;
+  if (!filesOpen(S).some(function(c) { return c.path === v.path && c.state === 'removed'; })) m.reveal(v.path);
+}
 async function fileRead(job, v, page) {
   var S = filesState(job), here = function() { return S.tabs.indexOf(v) >= 0; };
   try {
@@ -530,39 +594,57 @@ async function fileRead(job, v, page) {
     if (d) mine = true; else d = await ask(v.own);
     if (!here()) return; v.data = d; v.error = ''; v.page = d.page || 0;
     if (d.given_name && v.called !== d.given_name) { v.called = d.given_name; if (S.view === v) fileTold(); else if (typeof talkStripPaint === 'function') talkStripPaint(); }
+    // where the worktrees lie is asked once when the list of files was never open
+    if (!v.own && /^\//.test(String(d.path || '')) && !S.trees && !filesOf(S, '').info) { try { S.trees = await FILES_API.trees(job); } catch (e) { /* its whole path stands there then */ } if (!here()) return; }
     // a path from the chat that lies in the folder the agent works in is the same file as in the list
     var place = filesPlace(S, String(d.path || '')), inside = !!place;
     if (!v.own && (mine || inside) && d.kind !== 'folder') {
       var rel = inside ? place.path : v.path, tree = inside ? place.tree : '', twin = S.tabs.find(function(t) { return t !== v && t.own && !t.commit && t.path === rel && (t.tree || '') === tree; });
-      if (twin) S.tabs = S.tabs.filter(function(t) { return t !== twin; });
-      v.path = rel; v.tree = tree; v.own = true; if (S.view === v) fileTold();
+      if (twin) { S.tabs = S.tabs.filter(function(t) { return t !== twin; }); if (v.draft == null) v.draft = twin.draft; if (!v.step && twin.step) v.step = twin.step; }
+      v.path = rel; v.tree = tree; v.own = true; if (S.view === v) { fileReveal(job, v); fileTold(); }
     }
   } catch (e) { if (!here()) return; v.error = ((e && e.message) || 'It could not be read.').replace(/Failed to fetch/i, 'The console did not answer.'); }
   if (S.view === v) filePaint();
 }
 async function fileReadChange(job, v) {
-  var S = filesState(job);
+  var S = filesState(job); if (v.step) { v.diff = fileStepDiff(v.path, v.step.diffs); v.diffError = ''; if (S.view === v) filePaint(); return; }
   try { v.diff = await FILES_API.diff(job, v.path, v.commit, v.tree); v.diffError = ''; } catch (e) { v.diffError = (e && e.message) || 'The change could not be read.'; }
   if (S.view === v) filePaint();
 }
-// opt: line, mode ('change' or 'file'), own (read from the agent's folder, or from `tree`), from ('list': where the way back leads), text (a file not sent yet)
+// opt: line, mode ('change' or 'file'), own (read from the agent's folder, or from `tree`), from ('list': where the way back leads), text (a file not sent yet),
+// step (what one step of the chat did to it: {at, when, sub, diffs}), set (the same for several files in one tab: {at, when, sub, files, others})
 function fileOpen(job, path, opt) {
   opt = opt || {}; path = String(path); if (!job) return;
   var S = filesState(job), own = !!opt.own, tree = (own && opt.tree) || '', place = null, called = (opt.text == null && typeof talkGiven === 'function' && talkGiven(path)) || '';
   if (!own && opt.text == null && (place = filesPlace(S, path))) { path = place.path; tree = place.tree; own = true; }
-  var key = fileKey({ path: path, tree: tree, commit: opt.commit, given: opt.text != null }), v = S.tabs.find(function(t) { return fileKey(t) === key; });
+  var key = fileKey({ path: path, tree: tree, commit: opt.commit, given: opt.text != null, set: opt.set }), v = S.tabs.find(function(t) { return fileKey(t) === key; });
   if (!v) { v = { path: path, own: own, tree: tree, draft: null, editing: false, job: job, called: called, commit: opt.commit || '', title: opt.title || '', mode: 'file', line: 0, data: null, error: '', diff: null, diffError: '', top: {}, page: 0 }; S.tabs.push(v); while (S.tabs.length > FILES.tabsMax) { var old = S.tabs.findIndex(function(t) { return t !== v && t.draft == null; }); if (old < 0) break; S.tabs.splice(old, 1); } }
   if (opt.mode) v.mode = opt.mode;
+  if (opt.set) { v.set = opt.set; v.mode = 'change'; v.path = path; }
+  if (opt.step) { v.step = opt.step; v.diff = null; v.mode = 'change'; v.found = false; v.line = typeof stepsFirstLine === 'function' ? stepsFirstLine(opt.step.diffs[0]) : 0; }
+  else if (opt.from === 'list' && v.step) { v.step = null; v.diff = null; }   // the list means the change that is not committed
   if (opt.line) { v.line = Number(opt.line) || 0; v.mode = 'file'; v.found = false; }
   if (opt.text != null) { v.given = true; v.data = { kind: 'text', path: path, size: opt.size || opt.text.length, text: opt.text, page: 0, pages: 1, first_line: 1 }; }
   if (typeof convoClose === 'function') convoClose(true);
   FILES.from = opt.from || (FILES.open ? FILES.from : 'chat'); FILES.open = job; S.view = v;
   if (filesPhone() && typeof DET !== 'undefined') { DET.userOpen = false; if (typeof detLayout === 'function') detLayout(); }   // a phone shows one thing at a time
-  filePaint(); fileTold();
+  fileReveal(job, v); filePaint(); fileTold();
   var el = document.getElementById('fileview'); if (el && (opt.from !== 'list' || filesPhone())) el.focus({ preventScroll: true });
-  if (v.given) return;
+  if (v.given || v.set) return;
   if (v.mode === 'change' && fileHasChange(S, v)) fileReadChange(job, v);
   fileRead(job, v, v.data && !opt.line ? v.page : undefined);
+}
+// a change of the chat: one file in its own tab, several together
+function fileOpenChange(job, got) {
+  var one = got.files.length === 1 && !got.others.length ? got.files[0] : null, n = got.files.length + got.others.length;
+  if (one) fileOpen(job, one.path, { from: 'chat', step: { at: got.at, when: got.when, sub: got.sub, diffs: one.diffs } });
+  else fileOpen(job, n + ' files changed', { from: 'chat', set: got });
+}
+// back to the place in the chat a change came from
+function filePlace(job, said) {
+  var here = typeof TALK !== 'undefined' && TALK.job === job && !TALK.project && (TALK.sub ? TALK.sub.kind + ':' + TALK.sub.id : '') === (said.sub || '');
+  if (here && typeof talkGoTo === 'function') { fileClose(true); fileTold(); talkGoTo(said.at); }
+  else if (typeof openAddress === 'function') openAddress({ open: 'agent:' + job, v: 'chat', at: said.at, sub: said.sub || null });
 }
 // where the keyboard goes on when a file is shut: the list it came from, or the message box
 function fileLeave(job, from) {
@@ -597,9 +679,11 @@ if (typeof document !== 'undefined') {
     var to = document.getElementById('fileview'); if (to) to.focus({ preventScroll: true }); else fileLeave(job0, FILES.from);
   });
   document.addEventListener('click', function(e) {
-    var t = e.target.closest && e.target.closest('#fileview [data-fv-close], #fileview [data-fv-mode], #fileview [data-fv-again], #fileview [data-fv-page], #fileview [data-fv-go], #fileview [data-fv-copy]'); if (!t || !FILES.open) return;
+    var t = e.target.closest && e.target.closest('#fileview [data-fv-close], #fileview [data-fv-mode], #fileview [data-fv-again], #fileview [data-fv-page], #fileview [data-fv-go], #fileview [data-fv-copy], #fileview [data-fv-place], #fileview [data-fv-file]'); if (!t || !FILES.open) return;
     var job = FILES.open, v = filesState(job).view, d = t.dataset;
     if (t.hasAttribute('data-fv-close')) fileClose();
+    else if (t.hasAttribute('data-fv-place')) filePlace(job, v.set || v.step);
+    else if (d.fvFile != null) { var f = v.set.files[Number(d.fvFile)]; fileOpen(job, f.path, { from: 'chat', step: { at: v.set.at, when: v.set.when, sub: v.set.sub, diffs: f.diffs } }); }
     else if (d.fvMode) { v.mode = d.fvMode; filePaint(); if (v.mode === 'change' && !v.diff) fileReadChange(job, v); if (typeof talkAddressPush === 'function') talkAddressPush(); }
     else if (t.hasAttribute('data-fv-again')) { v.error = ''; filePaint(); fileRead(job, v); }
     else if (d.fvPage != null) { v.data = null; v.page = Number(d.fvPage); filePaint(); fileRead(job, v, v.page); }
@@ -611,4 +695,4 @@ if (typeof document !== 'undefined') {
     if (e.target.closest('#fileview') || e.target.closest('.fx-scroll')) { e.preventDefault(); e.stopPropagation(); fileClose(); }
   }, true);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { FILES, filesMount, filesState, filesSorted, filesTreeRows, filesChangeRows, filesChangesSay, filesMarks, filesTabs, filesTabsHtml, filesFileHtml, filesSwitch, filesPlace, filesTreesSorted, fileOpen, fileClose, fileCloseTab };
+if (typeof module !== 'undefined' && module.exports) module.exports = { FILES, filesMount, filesState, filesSorted, filesTreeRows, filesChangeRows, filesChangesSay, filesMarks, filesTabs, filesTabsHtml, filesFileHtml, filesSwitch, filesPlace, filesTreesSorted, fileOpen, fileOpenChange, fileStepDiff, fileClose, fileCloseTab };

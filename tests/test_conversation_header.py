@@ -122,9 +122,9 @@ def test_helpers_are_conversations_beside_the_agent_and_its_status_stays(chromiu
               CREW.live = {sessions: {j: {children: [kid(0, {name: 'Reads <b>the</b> tests'}), {id: 'c1', kind: 'shell', name: 'npm test', running: true}].concat([1, 2, 3, 4, 5, 6, 7, 8].map(i => kid(i)))}, none: {children: []}}};
               const main = {job: 'j', about: {name: 'Ada'}}, sub = {job: 'j', sub: {kind: 'helper', id: 'h8'}, about: {name: 'Reads part 8', of: 'Ada'}}, words = d => [...d.querySelectorAll('.hd-tab')].map(e => e.innerText || e.textContent), here = d => (d.querySelector('[aria-current]') || {}).textContent;
               HARN.by.j = {recap: {text: 'The gate is <i>half</i> built.', at: '2020-01-01T00:00:00Z'}}; HARN.statusOpen = false;
-              const a = strip(main, 'Painting'), b = strip(sub, 'Painting'); delete HARN.by.j.recap; const c = strip(main, 'Painting'), none = strip({job: 'none', about: {name: 'Bo'}}, '');
-              return {tabs: words(a), here: here(a), raw: !!a.querySelector('.hd-tabs b, .hd-status i'), status: a.querySelector('.hd-status').textContent, italic: !!a.querySelector('.hd-status em'),
-                      sub: words(b), subHere: here(b), subStatus: !!b.querySelector('.hd-status'), line: c.querySelector('.hd-status em').textContent, none: none.innerHTML,
+              const stat = (line) => { const d = document.createElement('div'); d.innerHTML = harnessStatusHtml('j', line); return d; }; const a = strip(main, 'Painting'), b = strip(sub, 'Painting'), sa = stat('Painting'); delete HARN.by.j.recap; const c = strip(main, 'Painting'), sc = stat('Painting'), none = strip({job: 'none', about: {name: 'Bo'}}, '');
+              return {tabs: words(a), here: here(a), raw: !!a.querySelector('.hd-tabs b') || !!sa.querySelector('.hd-status i'), status: sa.querySelector('.hd-status').textContent, italic: !!sa.querySelector('.hd-status em'), stripStatus: !!a.querySelector('.hd-status'),
+                      sub: words(b), subHere: here(b), subStatus: !!b.querySelector('.hd-status'), line: sc.querySelector('.hd-status em').textContent, none: none.innerHTML,
                       files: (() => { const S = filesState('none'); S.tabs = [{path: 'src/<i>.py', own: true}, {path: 'b.py', own: true}]; S.view = S.tabs[1]; FILES.open = 'none';
                         const d = strip({job: 'none', about: {name: 'Bo'}}, ''), on = here(d); FILES.open = null; S.view = null; const shut = here(strip({job: 'none', about: {name: 'Bo'}}, '')); S.tabs = [];
                         return [words(d), on, shut, !!d.querySelector('i')]; })()};
@@ -138,7 +138,7 @@ def test_helpers_are_conversations_beside_the_agent_and_its_status_stays(chromiu
         assert "npm test" not in " ".join(got["tabs"]) and got["tabs"][2:] == ["Reads part 1", "Finished 7"]          # a command is no conversation
         assert got["status"].startswith("StatusThe gate is <i>half</i> built.") and got["italic"]    # old, and still there
         assert got["sub"][0] == "Ada" and got["subHere"] == "Reads part 8" and got["subStatus"] is False   # the open one always has its tab
-        assert got["line"] == "Painting" and got["none"] == ""
+        assert got["line"] == "Painting" and got["none"] == "" and got["stripStatus"] is False     # the Status is on the right side, not in the middle
         assert not got["errors"], got["errors"]
 
 

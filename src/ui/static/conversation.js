@@ -302,8 +302,18 @@ function talkHeadHtml(a, line, now, ui) {
   }
   var asking = !wide && ui && ui.acting && ui.acting.job === a.id ? crewActsHtml(a, ui) : '';
   var state = a.state === 'finished' && a.open ? 'idle' : a.state;
-  var left = '<div class="hd-left"><div class="hd-l1"><h2 class="det-name' + (TALK.project === '*' ? ' det-sr' : '') + '">' + (a.state ? '<span class="home-dot ' + state + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name) + '</h2>' +
-    '<span class="talk-when det-role">' + (a.project && !wide ? '<button type="button" class="crew-link" data-crew="project" data-id="' + homeText(a.project) + '" title="Open the project">' + homeText(a.project) + '</button>' : '') + '</span></div></div>';
+  // One path, in the head and nowhere else: Everything / project / the agent (with its state), each step pressable to that level,
+  // the last one bold. The same line at the project and at the global level, shorter.
+  var step = function(words, project, title) { return '<button type="button" class="hd-step" data-crew="project" data-id="' + homeText(project) + '" title="' + homeText(title) + '">' + homeText(words) + '</button>'; };
+  var slash = '<span class="sd-slash" aria-hidden="true">/</span>', here = function(html) { return '<span class="hd-here" aria-current="page">' + html + '</span>'; };
+  var path;
+  if (TALK.project === '*') path = here('Everything');
+  else if (wide) path = step('Everything', '*', 'Everything, every project') + slash + here(homeText(TALK.project));
+  else path = step('Everything', '*', 'Everything, every project') + (a.project ? slash + step(a.project, a.project, 'Open the project') : '') + slash +
+    here((a.state ? '<span class="home-dot ' + state + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name));
+  var recap = !wide && typeof harnessOf === 'function' ? (harnessOf(a.id).recap || {}).text : '';   // shown only while the right side is shut: a press opens it, where the Status stands
+  var hint = !wide ? '<button type="button" class="hd-statushint" data-det-toggle title="' + homeText(recap || 'What it is doing: the Status, on the right') + '">Status</button>' : '';
+  var left = '<div class="hd-left"><div class="hd-l1"><h2 class="det-name hd-path">' + path + '</h2>' + hint + '</div></div>';
   var details = wide && !plain ? '' : '<button type="button" class="hd-icon" data-det-toggle title="Details" aria-label="Details" aria-pressed="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3v10" stroke="currentColor" stroke-width="1.5"/></svg></button>';
   return '<button type="button" class="home-act talk-all" data-talk="list" aria-label="All agents"><span class="talk-all-long">All agents</span><span class="talk-all-short" aria-hidden="true">←</span></button>' + left +
     '<span class="talk-space"></span><div class="hd-right">' + details + menu + '</div>' + asking;
@@ -342,7 +352,7 @@ function talkStripHtml(talk, ui, session) {
     shown.map(function(c) { return tab('data-crew="helper" data-of="' + homeText(talk.job) + '" data-id="' + homeText(c.id) + '"', c.name, c.id === on && !reading, '<i class="home-dot ' + (c.waiting || c.state === 'waiting' ? 'waiting' : c.running ? 'working' : 'finished') + '" aria-label="' + (c.running ? 'running' : 'finished') + '"></i>'); }).join('') +
     (done.length ? '<button type="button" class="hd-tab hd-donetab" data-done aria-expanded="' + !!talk.done + '" aria-controls="hd-done"><span>Finished ' + done.length + '</span></button>' : '') + files + '</nav>' +
     (done.length && talk.done ? talkDoneHtml(talk.job, done, typeof netNow === 'function' ? netNow() : Date.now()) : '') : '';
-  return tabs + (talk.sub && talk.sub.kind === 'helper' ? talkHelperHeadHtml(talk, helpers.concat(done).find(function(c) { return c.id === on; }), name) : talk.sub || typeof harnessStatusHtml !== 'function' ? '' : harnessStatusHtml(talk.job, session && session.line));
+  return tabs + (talk.sub && talk.sub.kind === 'helper' ? talkHelperHeadHtml(talk, helpers.concat(done).find(function(c) { return c.id === on; }), name) : '');
 }
 // A helper's conversation opens like an agent's: what it was asked at the top (the first lines, the rest unfolds), then how it stands: its model,
 // the words it has used, whether it runs, how long, and the way back to the agent that started it. Nothing is said that its record does not say.
@@ -1039,6 +1049,7 @@ function talkClick(e) {
     return;
   }
   if (e.target.closest && e.target.closest('[data-talk-send-anyway]')) { e.preventDefault(); talkSend(true); return; }
+  var chg = e.target.closest && e.target.closest('[data-st-files], [data-st-change]'); if (chg && stepsOpenChange(chg)) { e.preventDefault(); return; }
   var pth = e.target.closest && e.target.closest('[data-talk-path]'); if (pth) { e.preventDefault(); detOpenFile(pth.dataset.talkPath, Number(pth.dataset.line) || 0); return; }
   var img = e.target.closest && e.target.closest('[data-talk-img]'); if (img) { talkLightbox(img.dataset.talkImg, (img.querySelector('img') || {}).alt, img); return; }
   if (!e.target.closest || !e.target.closest('.talk')) return;

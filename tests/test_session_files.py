@@ -562,6 +562,22 @@ def test_only_a_worktree_of_this_repository_can_be_asked_for(w: World) -> None:
     assert ".ssh" not in json.dumps(listed)
 
 
+def test_what_git_leaves_out_is_marked_in_a_folders_listing(w: World) -> None:
+    w.repo({"src/a.py": "a\n", ".gitignore": "out/\n*.log\n", "x[1].txt": "x\n"})
+    w.put({"out/deep/b.js": "b\n", "src/c.log": "c\n", "new.txt": "n\n", "a.log/in.txt": "i\n"})
+    place = sf.place_in(w.state, w.log, "", w.home)
+    assert isinstance(place, sf.Place)
+
+    def marked(path: str, *names: str) -> list[str]:
+        got = sf.mark_ignored(place, path, {"entries": [{"name": n} for n in names]})
+        return [e["name"] for e in got["entries"] if e.get("ignored")]
+
+    assert marked(".", "src", "out", "new.txt", "x[1].txt", "a.log") == ["out", "a.log"]
+    assert marked("src", "a.py", "c.log") == marked("src/", "a.py", "c.log") == ["c.log"]
+    assert marked("out", "deep") == ["deep"] and marked("out/deep", "b.js") == ["b.js"]
+    assert marked("..", "out") == [] and marked("/", "out") == [] and marked("--x", "out") == []
+
+
 async def test_the_routes(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     from src.api.app import create_app
 
@@ -599,6 +615,7 @@ async def test_the_routes(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     assert opened["kind"] == "text" and opened["text"] == "here\n"
     listed = (await get(f"{JOB}/file", path=".", files="1")).json()
     assert {"only here.txt", "sub"} <= {e["name"] for e in listed["entries"]}
+    assert not any(e.get("ignored") for e in listed["entries"])
     # the other worktrees, and each reading in one of them
     trees = (await get(f"{JOB}/files/worktrees")).json()["repos"][0]["trees"]
     assert [t["name"] for t in trees] == ["yard", "tree"] and trees[1]["id"] == got["tree"]

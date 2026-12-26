@@ -316,6 +316,22 @@ def worktrees(here: list[Worker], *, home: Path | None = None, wait: float = WAI
             "why": None if out else told[0] if told else None}
 
 
+def mark_ignored(place: Place, path: str, listing: dict[str, Any]) -> dict[str, Any]:
+    """The listing of one folder with `ignored` on what git leaves out there (what is built or
+    downloaded, as .gitignore says). Without an answer from git nothing is marked."""
+    at = os.path.normpath(path or ".")
+    if place.git is None or at.startswith(("/", "..", "~")):
+        return listing
+    said = place.git.output("ls-files", "--others", "--ignored", "--exclude-standard",
+                            "--directory", "-z", "--", at)
+    base = "" if at == "." else at + "/"
+    out = {n.rstrip("/") for n in _text(said or b"").split("\0")}
+    whole = at in out or any(base.startswith(n + "/") for n in out if n)
+    return listing | {"entries": [
+        e | {"ignored": True} if whole or base + str(e["name"]) in out else e
+        for e in listing["entries"]]}
+
+
 # ---- what the agent wrote itself ---------------------------------------------------------------
 
 

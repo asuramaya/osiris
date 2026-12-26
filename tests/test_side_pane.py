@@ -95,35 +95,19 @@ def test_mail_is_by_person_running_has_three_parts_and_history_reads_as_sentence
 
 
 @needs_node
-def test_the_path_names_the_levels_and_old_addresses_land_on_a_tab() -> None:
-    got = _js("""return {path:s.sidePathHtml(D), tabs:['needs','work','happened','lineage','helpers','commands','running','mail','zzz'].map(s.sideTabOf)};""")
-    assert [got["path"].index(w) for w in ("Everything", ">osiris<", ">Ra<")] == sorted(got["path"].index(w) for w in ("Everything", ">osiris<", ">Ra<"))
-    assert got["path"].count('aria-current="true"') == 1 and 'data-side-level="global" aria-current' in got["path"]
+def test_old_addresses_land_on_a_tab() -> None:
+    got = _js("""return {tabs:['needs','work','happened','lineage','helpers','commands','running','mail','zzz'].map(s.sideTabOf)};""")
     assert got["tabs"] == ["work", "work", "history", "history", "running", "running", "running", "mail", ""]
 
 
 @needs_node
-def test_a_plain_sentence_is_shown_first_and_what_a_program_wrote_stands_apart() -> None:
-    got = _js("""s.SIDE.part={}; D.scope=D.base={kind:'global'}; D.filter='work'; D.sel=null;
-      const N=(id,x)=>Object.assign({source:'thread',id,title:'LONG CODES '+id,who:'Ra',project:'osiris',since:'2026-12-24T10:00:00Z',acts:[]},x), W=(id,x)=>Object.assign({id,title:'WORK CODES '+id,who:'Ra',project:'osiris',pile:'working',opened:'2026-12-24T10:00:00Z',touched:'2026-12-24T10:00:00Z',can:[]},x);
-      D.data={needs:[N('a',{headline:'Plug in the drive'}),N('b',{automatic:true})],work:{items:[W('c',{headline:'The lists read well'}),W('d',{automatic:true})]}};
-      const w=s.sideWork(D,ctx), ids=k=>w[k].map(r=>r.raw.id); s.SIDE.part.work='working'; const body=draw().body;
-      D.data={needs:[],work:{items:[W('d',{automatic:true})]}}; s.SIDE.part={}; const only=draw().body;
-      return {yours:ids('yours'),working:ids('working'),auto:ids('auto'),ask:s.sideAsk(w.yours[0]).title,body,only};""")
-    assert (got["yours"], got["working"], got["auto"]) == (["a"], ["c"], ["b", "d"])
-    assert got["ask"] == "Plug in the drive"
-    assert "The lists read well" in got["body"] and "WORK CODES" not in got["body"]
-    assert "WORK CODES d" in got["only"]          # with nothing else there, it is shown and not an empty list
-
-
-@needs_node
 def test_an_agent_whose_name_is_not_read_yet_is_not_said_to_have_nothing() -> None:
-    got = _js("""D.scope=D.base={kind:'agent',id:'s1',name:'s1',project:null}; D.data={needs:[],work:{items:[]}}; const before=[s.sidePathHtml(D),draw().body];
+    got = _js("""D.scope=D.base={kind:'agent',id:'s1',name:'s1',project:null}; D.data={needs:[],work:{items:[]}}; const before=[JSON.stringify([D.base.name, D.base.project]),draw().body];
       globalThis.HOME_DATA={sessions:[{id:'s1',name:'Ra',project:'osiris'}]}; globalThis.document={getElementById:()=>null}; const asked=[]; globalThis.netJson=(u)=>{asked.push(u);return Promise.resolve({items:[]})};
       globalThis.HOME_DATA=null; D.base=null; require(process.cwd()+'/src/ui/static/details.js').detScope('agent','s1','s1'); globalThis.HOME_DATA={sessions:[{id:'s1',name:'Ra',project:'osiris'}]};
-      await new Promise(r=>setTimeout(r,700)); return {before,after:s.sidePathHtml(D),asked};""")
-    assert ">s1<" not in got["before"][0] and "Loading" in got["before"][1] and "Nothing is open" not in got["before"][1]
-    assert ">Ra<" in got["after"] and ">osiris<" in got["after"] and any("who=Ra" in u for u in got["asked"])
+      await new Promise(r=>setTimeout(r,700)); return {before,after:JSON.stringify([D.base.name, D.base.project]),asked};""")
+    assert '"s1"' in got["before"][0] and "Loading" in got["before"][1] and "Nothing is open" not in got["before"][1]
+    assert '"Ra"' in got["after"] and '"osiris"' in got["after"] and any("who=Ra" in u for u in got["asked"])
 
 
 def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_brought_back(chromium_available: bool) -> None:  # noqa: F811
@@ -176,8 +160,7 @@ def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_broug
             await page.hover(".sd-list > li"); await page.click("[data-side-done] >> nth=0"); await page.wait_for_selector("[data-det-undo]", state="attached", timeout=20000)
             res["done"] = [first != await page.text_content(".sd-list .sd-t"), await q(foot)]
             await page.click("[data-det-undo]"); await page.wait_for_function("!document.querySelector('[data-det-undo]')", timeout=20000)
-            res["scope"] = await q("[location.search, DET.scope.kind]"); await page.click("[data-side-level=global]"); await page.wait_for_function("DET.scope.kind === 'global'", timeout=20000)
-            res["level"] = await q("[location.search, DET.scope.kind]")
+            res["scope"] = await q("[location.search, DET.scope.kind]")
             res["errors"] = errors
             await browser.close(); return res
 
@@ -190,7 +173,6 @@ def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_broug
     assert f"{shown + 1} to " in got["next"] and f"1 to {shown} of 20" in got["back"]
     assert got["done"][0] and "Done." in got["done"][1] and "Undo" in got["done"][1]
     assert [p["act"] for p in posts] == ["answer", "answer", "close", "reopen"] and posts[2]["ids"] == ["w0"] == posts[3]["ids"]
-    assert got["scope"][0] == got["level"][0] and [got["scope"][1], got["level"][1]] == ["project", "global"]   # another level, the same place
     assert not got["errors"], got["errors"]
 
 
@@ -202,17 +184,6 @@ def test_what_was_put_off_stands_under_put_off_only_and_is_not_nobodys() -> None
       const w=s.sideWork(D,ctx), ids=k=>w[k].map(r=>r.raw.id);
       return {old:ids('old'), off:w.off.map(r=>r.raw.id), yours:ids('yours')};""")
     assert got["old"] == [] and got["off"] == ["t1"]
-
-
-@needs_node
-def test_the_path_marks_the_level_the_pane_is_on_and_only_the_pane_moves() -> None:
-    got = _js("""
-      const b={kind:'project',id:'osiris',name:'osiris'};
-      const at=(kind)=>s.sidePathHtml(Object.assign({},D,{base:b,scope:kind==='project'?b:{kind:'global',id:null,name:'Everything'}}));
-      return {project:at('project'), everything:at('global')};""")
-    pick = lambda html, level: ('data-side-level="' + level + '" aria-current="true"') in html   # noqa: E731
-    assert pick(got["project"], "project") and not pick(got["project"], "global")
-    assert pick(got["everything"], "global") and not pick(got["everything"], "project")
 
 
 @needs_node

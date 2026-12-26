@@ -3206,10 +3206,9 @@ button.hd-seg:focus-visible, .hd-icon:focus-visible, .hd-model .model-btn:focus-
 .sd { flex: 1; min-height: 0; min-width: 0; height: 100%; display: flex; flex-direction: column; font-size: 13px; color: var(--text); background: var(--panel); padding-top: 14px; box-sizing: border-box; }
 .sd *, .sd *::before { box-sizing: border-box; }
 .sd button { font: inherit; }
-.sd-path { flex: none; display: flex; align-items: baseline; gap: 7px; padding: 0 20px 10px; font-size: 12px; color: var(--muted); min-width: 0; }
-.sd-step { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
-.sd-step:hover { color: var(--text); }
-.sd-step[aria-current] { color: var(--text-strong); font-weight: 600; cursor: default; }
+.sd-status { flex: none; padding: 0 20px 4px; min-width: 0; }
+.sd-status:empty { display: none; }
+.sd-status .hd-status { padding: 2px 0 8px; align-items: flex-start; }
 .sd-slash { opacity: .45; }
 .sd-tabs { flex: none; display: flex; gap: 20px; padding: 0 20px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
 .sd-tab { flex: none; padding: 6px 0 10px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--muted); cursor: pointer; }
@@ -3321,8 +3320,8 @@ button.sd-open { cursor: pointer; }
 .sd :is(button, summary, .sd-out):focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 .talk-main.det-wide .sd > * { width: 100%; max-width: 760px; margin-left: auto; margin-right: auto; }
 @media (max-width: 720px) {
-  .sd-tabs { gap: 18px; padding: 0 16px; } .sd-path, .sd-foot { padding-left: 16px; padding-right: 16px; } .sd-body { padding: 14px 16px 0; }
-  .sd-step, .sd-tab, .sd-part, .sd-act { min-height: 40px; } .sd-arrow { min-width: 44px; min-height: 44px; }
+  .sd-tabs { gap: 18px; padding: 0 16px; } .sd-status, .sd-foot { padding-left: 16px; padding-right: 16px; } .sd-body { padding: 14px 16px 0; }
+  .sd-tab, .sd-part, .sd-act { min-height: 40px; } .sd-arrow { min-width: 44px; min-height: 44px; }
   .sd-tab { padding-top: 10px; } .sd-bar { margin-bottom: 4px; }
 }
 @media (hover: none) { .sd-quick { display: none; } }
@@ -3349,6 +3348,16 @@ button.sd-open { cursor: pointer; }
 .fx-repo { margin: 0; padding: 10px 12px 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .fx-tnote { margin: 0; padding: 8px 12px; color: var(--muted); }
 .fv-tree { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.fv-file { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; padding: 10px 0 6px; border-top: 1px solid var(--border); }
+.fv-file:first-child { border-top: 0; padding-top: 0; }
+.fv-goto { min-width: 0; padding: 0; font: inherit; text-align: left; overflow-wrap: anywhere; color: var(--link, var(--text-strong)); background: none; border: 0; cursor: pointer; }
+.fv-goto:hover { text-decoration: underline; }
+.fv-body > .fv-part { margin: 0; overflow-x: auto; }
+.fv-part > :not(.df-code) { margin: 0 16px 12px; }
+.fv-part > .df-code { width: max-content; min-width: 100%; box-sizing: border-box; margin: 0; padding: 0 0 12px; background: none; border-radius: 0; overflow: visible; }
+.st-files { padding: 0; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-decoration: underline; text-decoration-color: var(--border2); text-underline-offset: 3px; }
+.st-files:hover { color: var(--text-strong); text-decoration-color: currentColor; }
+.st-files:focus-visible, .fv-goto:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 .fv-tools { flex: none; display: inline-flex; gap: 6px; }
 .fv-tools:empty { display: none; }
 .fv-dirty { padding-left: 4px; }
@@ -3357,9 +3366,13 @@ button.sd-open { cursor: pointer; }
 .fp-q { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; color: var(--text); background: var(--panel); border: 1px solid var(--border2); border-radius: 6px; padding: 5px 9px; }
 .fp-q:focus-visible { outline: none; border-color: var(--border-focus); }
 .fx-sec { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.fx-h { flex: none; margin: 0; }
+.fx-h { flex: none; margin: 0; display: flex; }
 .fx-h button { display: flex; align-items: center; gap: 4px; width: 100%; height: 26px; box-sizing: border-box; padding: 0 12px 0 8px; font: inherit; font-size: 13px; font-weight: 600; color: var(--text); background: none; border: 0; cursor: pointer; }
 .fx-h button:hover { color: var(--text-strong); }
+.fx-h .fx-foldall { flex: none; width: auto; padding: 0 12px 0 4px; font-weight: 400; color: var(--muted); }
+.fx-h .fx-foldall[hidden] { display: none; }
+.fx-row.inside:not(:hover) { background: color-mix(in srgb, var(--chip) 55%, transparent); }
+.fx-row.ignored .fx-name { color: var(--muted); opacity: .8; }
 .fx-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fx-more { margin-left: auto; padding-left: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--muted); }
 .fx-caret { flex: none; width: 16px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
@@ -3448,7 +3461,7 @@ button.sd-open { cursor: pointer; }
 .fv-x:hover { color: var(--text-strong); background: var(--panel2); }
 .fv-tabname:focus-visible, .fv-x:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 @media (max-width: 720px) { .fv-x { width: 40px; height: 40px; } .fx { overflow-y: auto; } .fx-sec:has(> .fx-scroll:not([hidden])) { min-height: 120px; } .fx-line::after { content: ""; position: absolute; left: 0; right: 0; top: -12px; bottom: -10px; } }
-@media (max-width: 720px) { .fx-row, .fx-h button { height: 40px; } .fp-switch button, .fp-q, .fv-copy, .fv-entry { min-height: 40px; } .fp-q { font-size: 16px; } .fv-size, .fv-copy { display: none; } .fv-head { padding-right: 12px; } }
+@media (max-width: 720px) { .fx-row, .fx-h button { height: 40px; } .fp-switch button, .fp-q, .fv-copy, .fv-entry { min-height: 40px; } .fp-q { font-size: 16px; } .fv-size, [data-fv-copy] { display: none; } .fv-head:has(.fv-tools:not(:empty)) { flex-wrap: wrap; } .fv-tools { order: 9; flex-basis: 100%; } .fv-head { padding-right: 12px; } }
 .df-gap { color: var(--muted); padding: 0 0 0 40px; line-height: 1; user-select: none; }
 /* ---- The Global page and a project's page (overview.js): one question at a time, a tile for each project, a line for each agent ---- */
 .ov { box-sizing: border-box; max-width: 780px; margin: 0 auto; padding: 28px 20px 40px; display: flex; flex-direction: column; gap: 28px; }
@@ -3630,7 +3643,7 @@ button.sd-open { cursor: pointer; }
 .hd-tab .home-dot { flex: none; width: 8px; }
 .hd-status { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 8px 0; border: 0; background: none; font: inherit; font-size: 14px; line-height: 20px; text-align: left; color: var(--muted); cursor: pointer; }
 .hd-status b { flex: none; font-weight: 600; color: var(--text-strong); }
-.hd-status em { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font-style: italic; overflow-wrap: anywhere; }   /* two lines at most, then the dots; a press shows all of it */
+.hd-status em { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; font-style: italic; overflow-wrap: anywhere; }   /* four lines at most, then the dots; a press shows all of it */
 .hd-status[aria-expanded="true"] em { display: block; -webkit-line-clamp: none; line-clamp: none; white-space: pre-wrap; max-height: 40vh; overflow-y: auto; }
 .hd-status > span { flex: none; font-size: 13px; }
 .hd-status:hover em { color: var(--text); }
@@ -3638,7 +3651,7 @@ button.sd-open { cursor: pointer; }
 @media (max-width: 720px) { .hd-tab { height: 42px; } .hd-status > span { display: none; } }
 
 /* Things to press are at least 32 px high on a computer (40 on a touch screen, above), with the text where it was: rows get air, not borders. */
-.talk-pick, .crew-name, .crew-opt, .home-act, .crew-more-btn, .crew-caret, .sd-part, .sd-step, .sd-tab, .sd-arrow, .sd-act, .iconbtn, .model-btn, .hd-seg, .nav-btn, .chin-item, .chin-more, .ov-word, .ov-work { min-height: 32px; box-sizing: border-box; }
+.talk-pick, .crew-name, .crew-opt, .home-act, .crew-more-btn, .crew-caret, .sd-part, .sd-tab, .sd-arrow, .sd-act, .iconbtn, .model-btn, .hd-seg, .nav-btn, .chin-item, .chin-more, .ov-word, .ov-work { min-height: 32px; box-sizing: border-box; }
 .crew-more-btn, .sd-arrow, .crew-caret { min-width: 32px; }
 .talk-stretch > summary, .st > summary, .st-early > summary { padding-top: 7px; padding-bottom: 7px; }
 @media (max-width: 720px) and (pointer: coarse) { .crew .talk-input, .crew .talk-mirror { font-size: 16px; } }   /* a phone's writing field is 16 px so the screen does not zoom into it */
@@ -3695,3 +3708,14 @@ button.sd-open { cursor: pointer; }
 .hd-hmore { display: inline; }
 .hd-hmore > summary { display: inline; cursor: pointer; color: var(--blue); }
 .hd-hmore[open] > summary { display: block; margin: 2px 0; }
+
+/* The one path of the head: Everything / project / the agent, each step pressable, the last bold; its Status is on the right side, and a small
+   word in the head reaches it while that side is shut. */
+.hd-path { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 400; }
+.hd-step { padding: 0 2px; min-height: 32px; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; white-space: nowrap; }
+.hd-step:hover { color: var(--text); text-decoration: underline; }
+.hd-step:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; border-radius: 4px; }
+.hd-here { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text-strong); }
+.hd-statushint { display: none; min-height: 32px; padding: 0 6px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; font-style: italic; cursor: pointer; }
+.talk-main.det-shut .hd-statushint { display: inline-flex; align-items: center; }
+.hd-statushint:hover { color: var(--text); }

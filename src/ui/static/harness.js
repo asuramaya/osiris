@@ -50,7 +50,7 @@ function harnessTailHtml(talk) { return talk.job && !talk.sub && !talk.project ?
 function harnessRepaint(focus) {
   if (focus) HARN.focus = focus;
   if (typeof TALK === 'undefined' || typeof talkPaintFrame !== 'function') return;
-  TALK.headed = null; talkPaintFrame();
+  TALK.headed = null; talkPaintFrame(); if (typeof detPaint === 'function') detPaint();   // the Status stands on the right side
   if (HARN.focus) { var el = Array.from(document.querySelectorAll(HARN.focus)).find(function(e) { return e.offsetParent; }); HARN.focus = null; if (el) el.focus(); }
 }
 async function harnessRead(job) {
@@ -102,6 +102,6 @@ if (typeof document !== 'undefined') {
 }
 if (typeof document !== 'undefined') document.addEventListener('click', function(e) {
   if (!e.target.closest || !e.target.closest('[data-hd-status]') || String(getSelection() || '')) return;
-  HARN.statusOpen = !HARN.statusOpen; if (typeof talkPaintFrame === 'function') talkPaintFrame();
+  HARN.statusOpen = !HARN.statusOpen; if (typeof talkPaintFrame === 'function') talkPaintFrame(); if (typeof detPaint === 'function') detPaint(true);
 });
 if (typeof module !== 'undefined' && module.exports) module.exports = { HARN, harnessModeHtml, harnessTasksHtml, harnessStatusHtml, harnessTailHtml };

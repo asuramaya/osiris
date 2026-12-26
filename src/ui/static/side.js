@@ -149,11 +149,12 @@ function sideNote(text, name) {
 }
 
 // ── Drawing ─────────────────────────────────────────────────────────────────
-function sidePathHtml(st) {
-  var b = st.base || st.scope || { kind: 'global' }, now = (st.scope || b).kind, steps = [['global', 'Everything']], project = b.kind === 'project' ? b.id : b.project;
-  if (project) steps.push(['project', project]);
-  if (b.kind === 'agent') steps.push(['agent', b.name === b.id ? '…' : b.name]);
-  return steps.map(function(s) { return '<button type="button" class="sd-step" data-side-level="' + s[0] + '"' + (s[0] === now ? ' aria-current="true"' : '') + '>' + homeText(s[1]) + '</button>'; }).join('<span class="sd-slash" aria-hidden="true">/</span>');
+// The Status stands at the top of the right side, above every tab: the agent's own summary in italics with its age, or the one line of
+// what it does. The path to this place is said once, in the head of the middle; here is only what is going on.
+function sideStatusHtml(st) {
+  var sc = st.scope || {}; if (sc.kind !== 'agent' || typeof harnessStatusHtml !== 'function') return '';
+  var rows = typeof talkSessions === 'function' ? talkSessions() : [], one = rows.find(function(r) { return r.id === sc.id; });
+  return harnessStatusHtml(sc.id, one && one.line);
 }
 function sideTabsHtml(st, ctx) {
   var on = sideTab(st), yours = st.data && st.data.needs ? sideRows(st, ctx, 'needs').filter(function(r) { return !r.raw.automatic; }).length : 0, mail = sideUnread(st);
@@ -301,7 +302,7 @@ function sideFootHtml(st, d, shown) {
 // ── On the page ─────────────────────────────────────────────────────────────
 function sideFrame(host) {
   if (host.querySelector('.sd')) return;
-  host.innerHTML = '<div class="sd"><nav class="sd-path" aria-label="Level"></nav><div class="sd-tabs" role="tablist" aria-label="What to show"></div><div class="sd-body" role="tabpanel"></div><div class="sd-files"></div><div id="det-mail" class="det-mailhost"></div><div class="sd-foot"></div></div>';
+  host.innerHTML = '<div class="sd"><div class="sd-status"></div><div class="sd-tabs" role="tablist" aria-label="What to show"></div><div class="sd-body" role="tabpanel"></div><div class="sd-files"></div><div id="det-mail" class="det-mailhost"></div><div class="sd-foot"></div></div>';
   SIDE.drawn = {}; SIDE.files = null; SIDE.filesJob = '';
 }
 // only what changed is written, so a quiet refresh moves nothing and takes no focus
@@ -311,7 +312,7 @@ function sidePaint(host, force) {
   var ctx = detCtx(), now = typeof netNow === 'function' ? netNow() : Date.now(), tab = sideTab(DET), body = host.querySelector('.sd-body'), was = document.activeElement;
   var place = [tab, (DET.scope || {}).kind, (DET.scope || {}).id, SIDE.part[tab] || '', SIDE.person || ''].join('|');
   if (place !== SIDE.at) { SIDE.at = place; SIDE.starts = [0]; }
-  sidePut(host, '.sd-path', sidePathHtml(DET)); sidePut(host, '.sd-tabs', sideTabsHtml(DET, ctx));
+  sidePut(host, '.sd-status', sideStatusHtml(DET)); sidePut(host, '.sd-tabs', sideTabsHtml(DET, ctx));
   var files = tab === 'files', letter = tab === 'mail' && typeof OsirisMail !== 'undefined' && (/^m:\d+$/.test(DET.sel || '') || OsirisMail.state.writing);
   host.querySelector('.sd').dataset.view = files ? 'files' : letter ? 'letter' : 'list';
   if (files) { sideMountFiles(host); return; }
@@ -340,11 +341,6 @@ function sideMountFiles(host) {
   SIDE.files = project ? filesTreesMount(box, DET.scope.id) : filesMount(box, job); SIDE.filesJob = job;
 }
 // The level of the path: the same tab, for everything, the project or the agent. What stands beside the pane stays.
-function sideLevel(kind) {
-  var b = DET.base || DET.scope; if (!b || (DET.scope && DET.scope.kind === kind)) return;
-  var to = kind === b.kind ? b : kind === 'project' ? { kind: 'project', id: b.project, name: b.project } : { kind: 'global', id: null, name: 'Everything' }, tab = sideTab(DET);
-  detReset(to); DET.filter = tab === 'files' && to.kind === 'global' ? 'work' : tab; SIDE.person = null; SIDE.part = {}; detPaint(true); detLoad();
-}
 function sideGo(tab) {
   DET.want = null;   // what is clicked counts, also when the address asked for another tab and the first reading is still under way
   DET.filter = tab; DET.sel = null; DET.said = null; DET.laterFor = null; DET.giving = null; SIDE.person = null;
@@ -372,10 +368,9 @@ async function sideTurn(by) {
   detPaint(true);
 }
 function sideClick(e) {
-  var t = e.target.closest && e.target.closest('#det-host .sd [data-side-tab], #det-host .sd [data-side-level], #det-host .sd [data-side-part], #det-host .sd [data-side-turn], #det-host .sd [data-side-back], #det-host .sd [data-side-person], #det-host .sd [data-side-done], #det-host .sd [data-side-write]');
+  var t = e.target.closest && e.target.closest('#det-host .sd [data-side-tab], #det-host .sd [data-side-part], #det-host .sd [data-side-turn], #det-host .sd [data-side-back], #det-host .sd [data-side-person], #det-host .sd [data-side-done], #det-host .sd [data-side-write]');
   if (!t) return; var d = t.dataset;
   if (d.sideTab) sideGo(d.sideTab);
-  else if (d.sideLevel) sideLevel(d.sideLevel);
   else if (d.sidePart) { SIDE.part[sideTab(DET)] = d.sidePart; DET.said = null; detPaint(true); if (sideTab(DET) === 'mail' && !sideConvos()) sideLetters(); }
   else if (d.sideTurn) { DET.said = null; sideTurn(Number(d.sideTurn)); }
   else if (t.hasAttribute('data-side-back')) { DET.sel = null; DET.said = null; DET.laterFor = null; DET.giving = null; detPaint(true); if (typeof talkAddressPush === 'function') talkAddressPush(); }
@@ -402,4 +397,4 @@ if (typeof document !== 'undefined') {
   });
   window.addEventListener('resize', function() { if (DET.scope && detHost()) detPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { SIDE, sideGo, sideHue, sideShort, SIDE_TABS, SIDE_PARTS, sideTabOf, sideTab, sideWork, sideRunning, sidePeople, sideList, sideCurrent, sideSplit, sideAsk, sideNote, sidePartsHtml, sidePlain, sideWhen, sideLong, sidePathHtml, sideTabsHtml, sideHtml, sideFootHtml, sideOpenHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { SIDE, sideGo, sideHue, sideShort, SIDE_TABS, SIDE_PARTS, sideTabOf, sideTab, sideWork, sideRunning, sidePeople, sideList, sideCurrent, sideSplit, sideAsk, sideNote, sidePartsHtml, sidePlain, sideWhen, sideLong, sideStatusHtml, sideTabsHtml, sideHtml, sideFootHtml, sideOpenHtml };

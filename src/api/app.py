@@ -2628,6 +2628,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return found
         state, transcript = found
         cwd = Path(str(state["cwd"])) if isinstance(state.get("cwd"), str) else None
+        place: session_files.Place | str = ""
         if files:
             place = await asyncio.to_thread(session_files.place_in, state, transcript, tree)
             if isinstance(place, str):
@@ -2661,6 +2662,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 "Content-Disposition": "inline"})
         out = await asyncio.to_thread(
             chat_files.read_file, path, cwd=cwd, transcript=transcript, page=page)
+        if files and out.get("kind") == "folder" and not isinstance(place, str):
+            out = await asyncio.to_thread(session_files.mark_ignored, place, path, out)
         if isinstance(out.get("path"), str) and (
                 given := await asyncio.to_thread(pasted.name_of, out["path"])):
             out["given_name"] = given        # what a sent document was called when it was sent

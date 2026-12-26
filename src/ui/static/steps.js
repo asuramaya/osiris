@@ -19,7 +19,7 @@ function stepsSpan(ms) {
 function stepsCount(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
 // Only what the transcript proves: steps counted, files only from changes, tests only from their own summary.
 function talkFacts(items) {
-  var f = { steps: 0, failed: 0, commands: 0, read: 0, searches: 0, other: 0, files: {}, added: 0, removed: 0, ran: 0, passed: 0, testFailed: 0, auto: 0, from: null, to: null };
+  var f = { steps: 0, failed: 0, commands: 0, read: 0, searches: 0, other: 0, files: {}, added: 0, removed: 0, ran: 0, passed: 0, testFailed: 0, auto: 0, from: null, to: null, first: null, last: null };
   items.forEach(function(i) {
     if (i.at) { if (!f.from) f.from = i.at; f.to = i.at; }
     if (i.kind === 'automatic') f.auto++;
@@ -30,7 +30,7 @@ function talkFacts(items) {
     if (t.ok === false) f.failed++;
     if (v.kind === 'command' || (!v.kind && t.name === 'Command')) f.commands++; else if (v.kind === 'read') f.read++; else if (v.kind === 'search') f.searches++; else if (v.kind !== 'edit') f.other++;
     (t.files || []).forEach(function(x) { f.files[x] = 1; });
-    if (t.ok !== false) (v.diffs || []).forEach(function(d) { f.files[d.path] = 1; f.added += d.added || 0; f.removed += d.removed || 0; });
+    if (t.ok !== false) (v.diffs || []).forEach(function(d) { f.files[d.path] = 1; f.added += d.added || 0; f.removed += d.removed || 0; if (f.first == null) f.first = i.id; f.last = i.id; });
     if (t.test) { f.ran++; f.passed += t.test.passed; f.testFailed += t.test.failed; }
   });
   f.nfiles = Object.keys(f.files).length;
@@ -42,7 +42,8 @@ function stepsPlusMinus(added, removed) {
 function talkStretchLine(f) {
   var bits = [];
   if (f.commands) bits.push(stepsCount(f.commands, 'command'));
-  if (f.nfiles) bits.push(stepsCount(f.nfiles, 'file') + ' changed' + (f.added || f.removed ? ' ' + stepsPlusMinus(f.added, f.removed) : ''));
+  var files = f.nfiles && stepsCount(f.nfiles, 'file') + ' changed' + (f.added || f.removed ? ' ' + stepsPlusMinus(f.added, f.removed) : '');
+  if (files) bits.push(f.first == null ? files : '<button type="button" class="st-files" data-st-files="' + homeText(f.first) + '" data-to="' + homeText(f.last) + '" title="Open what changed">' + files + '</button>');
   if (f.read) bits.push(stepsCount(f.read, 'file') + ' read');
   if (f.searches) bits.push(stepsCount(f.searches, 'search', 'searches'));
   if (f.other) bits.push(stepsCount(f.other, f.other === f.steps ? 'step' : 'other step'));
@@ -102,10 +103,29 @@ function stepsTint(lines, path) {
   var c = codeHtml(now.join('\n'), path); at.forEach(function(i, k) { out[i] = c[k]; });
   return out;
 }
-function stepsDiffHtml(d) {
-  var first = (d.hunks || []).find(function(h) { return h.new; }), rows = [];
-  // the first changed line, not the first line shown around it
-  var at = first ? first.new + Math.max(0, first.lines.findIndex(function(l) { return l[0] === '+' || l[0] === '-'; })) : 0;
+// What the steps from one to another changed, by file, each file once: { at, when, files: [{path, diffs}], others }
+function stepsChanged(items, first, last) {
+  var a = items.findIndex(function(i) { return String(i.id) === String(first); }), b = items.findIndex(function(i) { return String(i.id) === String(last); }), files = [], others = {};
+  if (a < 0 || b < a) return null;
+  items.slice(a, b + 1).forEach(function(i) {
+    var t = i.tool || {}; if (i.kind !== 'step' || t.ok === false) return;
+    ((t.view || {}).diffs || []).forEach(function(d) { var f = files.find(function(x) { return x.path === d.path; }); if (!f) files.push(f = { path: d.path, diffs: [] }); f.diffs.push(d); });
+    (t.files || []).forEach(function(p) { others[p] = 1; });
+  });
+  return { at: items[a].id, when: items[a].at, files: files, others: Object.keys(others).filter(function(p) { return !files.some(function(f) { return f.path === p; }); }) };
+}
+// A change in the chat opens in the middle, in the tab of its file (files.js); several files open together in one.
+function stepsOpenChange(el) {
+  if (typeof fileOpenChange !== 'function' || !TALK.job) return false;
+  var id = el.dataset.stFiles || el.dataset.stChange, got = stepsChanged(TALK.items, id, el.dataset.to || id); if (!got) return false;
+  if (el.dataset.stChange) { got.files = got.files.filter(function(f) { return f.path === el.dataset.talkPath; }); got.others = []; }
+  if (!got.files.length) return false;
+  fileOpenChange(TALK.job, Object.assign(got, { sub: TALK.sub ? TALK.sub.kind + ':' + TALK.sub.id : '' })); return true;
+}
+// the first changed line, not the first line shown around it
+function stepsFirstLine(d) { var h = (d.hunks || []).find(function(x) { return x.new; }); return h ? h.new + Math.max(0, h.lines.findIndex(function(l) { return l[0] === '+' || l[0] === '-'; })) : 0; }
+function stepsDiffHtml(d, item) {
+  var rows = [], at = stepsFirstLine(d);
   (d.hunks || []).forEach(function(h, n) {
     if (n) rows.push('<div class="df-gap" aria-hidden="true">⋯</div>');
     var o = h.old, w = h.new, numbered = typeof w === 'number' && w > 0, tint = stepsTint(h.lines, d.path);
@@ -115,9 +135,9 @@ function stepsDiffHtml(d) {
       rows.push('<div class="df-l ' + k + '"><span class="df-n" aria-hidden="true">' + (numbered ? no : '') + '</span><span class="df-t">' + (k === 'same' ? ' ' : k === 'add' ? '+' : '−') + (tint ? tint[at] : homeText(l.slice(1))) + '</span></div>');
     });
   });
-  return '<div class="df"><div class="df-h"><a href="#" class="talk-path" data-talk-path="' + homeText(d.path) + '"' + (at ? ' data-line="' + at + '"' : '') + '>' + homeText(stepsShortPath(d.path)) + '</a> <span class="df-c">' + (d.new_file ? 'new file ' : '') + stepsPlusMinus(d.added, d.removed) + '</span></div>' +
+  return '<div class="df"><div class="df-h"><a href="#" class="talk-path" data-talk-path="' + homeText(d.path) + '"' + (at ? ' data-line="' + at + '"' : '') + (item != null ? ' data-st-change="' + homeText(item) + '" title="Open this change"' : '') + '>' + homeText(stepsShortPath(d.path)) + '</a> <span class="df-c">' + (d.new_file ? 'new file ' : '') + stepsPlusMinus(d.added, d.removed) + '</span></div>' +
     (d.why ? '<p class="st-quiet">Its lines are not shown here. ' + homeText(d.why) + '</p>' : stepsClip(rows, STEP_DIFF, 'df-b', false)) +
-    (d.more ? '<p class="st-quiet">' + stepsCount(d.more, 'more line') + ' of this change ' + (d.more === 1 ? 'is' : 'are') + ' not shown. The file above opens it.</p>' : '') +
+    (d.more ? '<p class="st-quiet">' + stepsCount(d.more, 'more line') + ' of this change ' + (d.more === 1 ? 'is' : 'are') + ' not shown. They are in the file itself.</p>' : '') +
     (d.more_files ? '<p class="st-quiet">' + stepsCount(d.more_files, 'more file') + ' changed.</p>' : '') + '</div>';
 }
 // A long path by its end, inside the project where that is known.
@@ -133,7 +153,7 @@ function stepsBodyHtml(it) {
     (v.output ? stepsClip(stepsLines(v.output, 'out'), STEP_TAIL, 'st-out', true, stepsSizes(v.output)) : '') +
     (v.output || running ? '' : '<p class="st-quiet">' + (v.background ? 'It goes on in the background.' : 'It printed nothing.') + '</p>') +
     (v.interrupted ? '<p class="st-quiet">It was interrupted.</p>' : '') + (v.exit ? '<p class="st-quiet">It ended with code ' + v.exit + '.</p>' : '') + '</div>';
-  html += (v.diffs || []).map(stepsDiffHtml).join('');
+  html += (v.diffs || []).map(function(d) { return stepsDiffHtml(d, it.id); }).join('');
   if (v.kind === 'read' && v.path) html += '<p class="st-quiet"><a href="#" class="talk-path" data-talk-path="' + homeText(v.path) + '"' + (v.from > 1 ? ' data-line="' + v.from + '"' : '') + '>Open ' + homeText(stepsShortPath(v.path)) + '</a>' + (v.lines ? ', ' + stepsCount(v.lines, 'line') + (v.from > 1 ? ' from line ' + v.from : '') : '') + '</p>';
   if (v.kind !== 'command' && v.output && !(v.kind === 'read' && t.images)) html += '<div class="st-term">' + stepsClip(stepsLines(v.output, v.kind === 'read' && typeof codeLanguage === 'function' && codeLanguage(v.path) ? v.path : 'out'), STEP_TAIL, 'st-out', v.kind === 'other', stepsSizes(v.output)) + '</div>';
   // a tool nobody drew a shape for: what it was asked with, as it always was
@@ -217,4 +237,4 @@ if (typeof document !== 'undefined') {
   });
   setInterval(stepsTick, 1000);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { talkFacts, talkStretches, talkStretchHtml, talkStepHtml, talkPartHtml, talkNoteHtml, talkWorkingLine, stepsBodyHtml, stepsDiffHtml, stepsShortPath, stepsSpan };
+if (typeof module !== 'undefined' && module.exports) module.exports = { talkFacts, talkStretches, talkStretchHtml, talkStepHtml, talkPartHtml, talkNoteHtml, talkWorkingLine, stepsBodyHtml, stepsChanged, stepsDiffHtml, stepsShortPath, stepsSpan };

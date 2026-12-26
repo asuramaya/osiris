@@ -147,9 +147,12 @@ def test_the_arrow_keys_walk_open_and_fold_the_tree_and_enter_opens_the_file(chr
 async def _large(page: Any) -> dict[str, Any]:
     q = lambda js: page.evaluate(js)  # noqa: E731
     await page.click("[data-fp-folder='docs']"); await page.wait_for_function("filesState('job1').dirs.docs")
+    await q("document.getElementById('fx-tree').scrollTop = 203 * 26"); await page.wait_for_selector("[data-fx-rest='docs']")
+    rest = await q("[document.querySelector('#fx-tree .fx-all').offsetHeight, document.querySelector('[data-fx-rest]').textContent]")
+    await page.click("[data-fx-rest='docs']"); await page.evaluate("document.getElementById('fx-tree').scrollTop = 0")
     await q("document.getElementById('fx-tree').scrollTop = 40000"); await page.wait_for_timeout(100)
     before = await q(NAMES)
-    out: dict[str, Any] = {"drawn": len(before), "all": await q("document.querySelector('#fx-tree .fx-all').offsetHeight"), "sorted": before[:3]}
+    out: dict[str, Any] = {"rest": rest, "drawn": len(before), "all": await q("document.querySelector('#fx-tree .fx-all').offsetHeight"), "sorted": before[:3]}
     await page.click(f"[data-fp-open='docs/{before[20]}']"); await page.wait_for_selector("#fileview .df-line")
     SAID.clear(); await q("window.__files.refresh()"); await page.wait_for_timeout(400)
     out["read"] = sorted(p for p in SAID if p in FOLDERS)
@@ -163,6 +166,7 @@ async def _large(page: Any) -> dict[str, Any]:
 
 def test_thousands_of_files_are_drawn_by_the_screenful_and_nothing_jumps_when_read_again(chromium_available: bool) -> None:  # noqa: F811
     got = _go(1280, _large)
+    assert got["rest"] == [204 * 26, "Show 2800 more"]      # a folder of thousands does not bury the others
     assert got["all"] == 3003 * 26 and got["drawn"] < 80
     assert [int(n[4:-3]) for n in got["sorted"]] == list(range(int(got["sorted"][0][4:-3]), int(got["sorted"][0][4:-3]) + 3))   # 2 before 10
     assert got["read"] == [".", "docs"] and got["same"] is True and got["on"][0] == got["on"][1] and got["again"] == 40000
@@ -245,7 +249,7 @@ def test_a_file_opens_in_the_middle_with_its_change_and_the_list_stays(chromium_
 
 
 async def _phone(page: Any) -> dict[str, Any]:
-    out = {"row": await page.evaluate("[...new Set([...document.querySelectorAll('.fx-row, .fx-h button')].map(r => r.getBoundingClientRect().height))]"),
+    out = {"row": await page.evaluate("[...new Set([...document.querySelectorAll('.fx-row, .fx-h button:not([hidden])')].map(r => r.getBoundingClientRect().height))]"),
            "field": await page.evaluate("document.getElementById('fp-q').getBoundingClientRect().height"),
            "wide": await page.evaluate("[...document.querySelectorAll('#files-host, .fx-scroll')].every(e => e.scrollWidth <= e.clientWidth)")}
     await page.evaluate("fileOpen('job1', 'src/api/app.py', {own: true, mode: 'change', from: 'list'})"); await page.wait_for_selector("#fileview .df-line.add")
@@ -502,11 +506,15 @@ def test_a_project_shows_all_its_worktrees_and_opens_one_with_who_works_there(ch
 
 async def _draft(page: Any) -> dict[str, Any]:
     q = lambda js: page.evaluate(js)  # noqa: E731
-    await q("""() => { window.handed = []; window.fileEditor = (host, v, job) => { handed.push([v.path, job, host.className]); v.editing = true; host.innerHTML = '<textarea id="ed"></textarea>'; host.firstChild.value = v.draft || v.data.text; }; }""")
+    await q("""() => { window.handed = []; window.fileEditor = (host, v, job) => { handed.push([v.path, job, host.className]); v.editing = true; host.innerHTML = '<textarea id="ed"></textarea>'; host.firstChild.value = v.draft || v.data.text; document.querySelector('.fv-tools').innerHTML = '<button id="ed-save">Save</button>'; }; }""")
     await page.click("#fx-tree [data-fp-open='README.md']"); await page.wait_for_selector("#ed")
     await page.fill("#ed", "my words"); await q("filesState('job1').view.draft = 'my words'; fileTold(); filePaint()")
     out: dict[str, Any] = {"kept": await q("document.getElementById('ed').value")}
     out["tabs"] = await q("filesTabs('job1').map(t => [t.dirty, t.asked])")
+    # a save makes the file a changed one: the switch appears, the editor and its buttons stay
+    await q("() => { const S = filesState('job1'); S.info = Object.assign({}, S.info, { open: S.info.open.concat([{ path: 'README.md', state: 'changed', added: 1, removed: 0 }]) }); filePaint(); }")
+    out["saved"] = await q("[document.querySelectorAll('[data-fv-mode]').length, !!document.getElementById('ed-save'), document.getElementById('ed').value]")
+    await page.click("[data-fv-mode='change']"); out["in_change"] = await q("[!!document.getElementById('ed-save'), !!document.getElementById('ed')]"); await page.click("[data-fv-mode='file']"); await page.wait_for_selector("#ed-save"); await q("handed.pop()")
     await q("fileCloseTab('job1', filesTabs('job1')[0].key)"); out["asked"] = await q("filesTabs('job1').map(t => t.asked)")
     await q("fileOpen('job1', 'src/cli.py', { own: true })"); await page.wait_for_function("handed.length === 2")
     await q("fileOpen('job1', 'README.md', { own: true })"); await page.wait_for_function("handed.length === 3")
@@ -519,5 +527,151 @@ async def _draft(page: Any) -> dict[str, Any]:
 def test_an_editor_takes_over_a_text_file_and_words_not_saved_are_not_lost(chromium_available: bool) -> None:  # noqa: F811
     got = _go(1500, _draft)
     assert got["kept"] == got["again"] == "my words" and got["tabs"] == [[True, False]]
+    assert got["saved"] == [2, True, "my words"] and got["in_change"] == [False, False]
     assert got["asked"] == [True] and got["left"] == 1      # the first click asks, the second closes
     assert got["handed"][0][:2] == ["README.md", "job1"] and "fv-body" in got["handed"][0][2]
+
+
+async def _folders(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    out: dict[str, Any] = {"button": await q("document.querySelector('[data-fx-foldall]').hidden")}
+    again = "() => { window.__files.destroy(); FILES.by = {}; window.__files = filesMount(document.getElementById('files-host'), 'job1'); }"
+    await page.click("[data-fp-folder='src']"); await page.wait_for_selector("[data-fp-folder='src/api']")
+    await page.click("[data-fp-folder='src/api']"); await page.wait_for_selector("#fx-tree [data-fp-open='src/api/app.py']")
+    # the page is opened anew: the same folders are open
+    await q(again); await page.wait_for_selector("#fx-tree [data-fp-open='src/api/app.py']"); out["anew"] = await q(NAMES)
+    await page.click("#fx-tree [data-fp-open='src/api/app.py']"); await page.wait_for_selector("#fileview .df-line")
+    await page.click("[data-fp-folder='src/api']")
+    marked = "[...document.querySelectorAll('#fx-tree .fx-row.on, #fx-tree .fx-row.inside')].map(r => r.className.match(/\\b(on|inside)\\b/)[0] + ' ' + r.querySelector('.fx-name').textContent)"
+    out["shut"] = await q(marked)
+    out["button_open"] = await q("document.querySelector('[data-fx-foldall]').hidden")
+    await page.click("[data-fx-foldall]"); out["folded"], out["marked"] = await q(NAMES), await q(marked)
+    out["gone"] = await q("[document.querySelector('[data-fx-foldall]').hidden, document.activeElement.id]")
+    # a file opened from somewhere else is found in the tree
+    await q("fileOpen('job1', '/w/gate/src/api/app.py', {})"); await page.wait_for_selector("#fx-tree .fx-row.on"); out["found"] = [await q(NAMES), await q(marked)]
+    await q("fileOpen('job1', 'node_modules/x/y.js', { own: true })"); out["not_there"] = await q(NAMES)
+    await page.click("[data-fx-foldall]"); await q(again); await page.wait_for_selector("#fx-tree .fx-folder"); await page.wait_for_function("!!filesState('job1').info"); out["last"] = await q(NAMES)
+    await q("() => { filesState('job1').dirs['.'] = {entries: [{name: 'build', kind: 'folder', ignored: true}, {name: 'src', kind: 'folder'}]}; window.__files.paint(); }")
+    out["ignored"] = await q("[...document.querySelectorAll('#fx-tree .fx-row')].map(r => [r.title, r.classList.contains('ignored')])")
+    return out
+
+
+def test_folders_stay_open_the_open_file_is_marked_and_all_fold_at_once(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1500, _folders)
+    whole = ["docs", "src", "api", "app.py", "cli.py", "README.md"]
+    assert got["button"] is True and got["button_open"] is False and got["anew"] == whole
+    assert got["shut"] == ["inside api"]                 # in a shut folder, the folder is marked
+    assert got["folded"] == ["docs", "src", "README.md"] and got["marked"] == ["inside src"] and got["gone"] == [True, "fx-tree"]
+    assert got["found"] == [whole, ["on app.py"]] and got["not_there"] == whole
+    assert got["last"] == ["docs", "src", "README.md"]
+    assert got["ignored"] == [["build (left out of git)", True], ["src", False]]
+
+
+async def _folders_by_tree(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    await page.wait_for_selector("[data-fx-pick]"); await page.click("[data-fp-folder='src']"); await page.wait_for_selector("[data-fp-folder='src/api']")
+    await page.click("[data-fx-pick]"); await page.click("[data-fx-tree='bbb']"); await page.wait_for_function("document.querySelector('.fx-pick .fx-tname').textContent === 'second' && document.querySelector('#fx-tree .fx-folder')")
+    await page.click("[data-fp-folder='docs']"); await page.wait_for_function("filesState('job1').dirs.docs")
+    return {"kept": await q("JSON.parse(localStorage.getItem('osiris.folders'))")}
+
+
+def test_open_folders_are_kept_for_each_worktree_apart(chromium_available: bool) -> None:  # noqa: F811
+    MANY["on"] = True
+    try:
+        got = _go(1500, _folders_by_tree)
+    finally:
+        MANY["on"] = False
+    assert got["kept"] == [["bbb", ["docs"]], ["aaa", ["src"]]]
+
+
+def _edit(n: int, path: str, *lines: str, ok: bool = True) -> dict[str, Any]:
+    return {"kind": "step", "id": f"e{n}", "at": f"2026-12-25T10:0{n}:00Z", "tool": {"name": "Edit", "summary": path, "ok": ok, "ended": f"2026-12-25T10:0{n}:01Z", "view": {"kind": "edit", "diffs": [
+        {"path": path, "added": sum(ln[0] == "+" for ln in lines), "removed": sum(ln[0] == "-" for ln in lines), "hunks": [{"old": 1, "new": 1, "lines": [" line one", *lines]}]}]}}}
+
+
+STEPS = [_edit(1, "/w/gate/src/cli.py", "-old", "+new"), _edit(2, "/w/gate/src/api/app.py", "+more"), _edit(3, "/w/gate/src/cli.py", "+later"), _edit(4, "/w/gate/README.md", "+never", ok=False)]
+CHAT = """items => { TALK.job = 'job1'; TALK.project = null; TALK.sub = null; TALK.items = items; window.went = []; window.talkGoTo = id => went.push(id);
+  let c = document.getElementById('chat-steps'); if (!c) { c = document.createElement('div'); c.id = 'chat-steps'; c.className = 'talk talk-body'; document.getElementById('chat-host').append(c); }
+  c.innerHTML = talkStretchHtml({ kind: 'stretch', id: items[0].id, items }); }"""
+
+
+async def _chat(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    head = "[document.querySelector('.fv-path').textContent, document.querySelector('.fv-size').textContent.split(',')[0], !!document.querySelector('[data-fv-place]'), [...document.querySelectorAll('[data-fv-mode]')].map(b => b.getAttribute('aria-pressed'))]"
+    lines = "[...document.querySelectorAll('#fileview .df-line')].map(l => l.textContent)"
+    await page.evaluate(CHAT, STEPS)
+    out: dict[str, Any] = {"line": await q("document.querySelector('.st-files').textContent")}
+    # one step: its short change stays in the chat, and the name above it opens the same change in the middle
+    await q("document.querySelector('.talk-stretch').open = true"); await page.click("#chat-steps details.st[data-item='e1'] > summary")
+    await page.click("#chat-steps [data-st-change='e1']"); await page.wait_for_selector("#fileview .df-line")
+    await page.wait_for_function("filesState('job1').view.own")
+    out["one"], out["lines"], out["short"] = await q(head), await q(lines), await q("document.querySelectorAll('#chat-steps .df-l').length")
+    await page.click("[data-fv-mode='file']"); await page.wait_for_function("document.querySelector('#fileview .df-line.hit')"); out["file"], out["hit"] = await q(lines), await q("document.querySelector('#fileview .df-line.hit').textContent")
+    # the way back is there on both sides of the switch
+    out["both"] = await q("!!document.querySelector('[data-fv-place]')"); await page.click("[data-fv-mode='change']"); await page.click("[data-fv-place]"); out["back"] = await q("[window.went, !!document.getElementById('fileview'), filesTabs('job1').length]")
+    # the same file from the tree is the same tab
+    await q("fileOpen('job1', 'src/cli.py', { own: true, from: 'list', mode: 'file' })"); await page.wait_for_selector("#fileview .df-line"); out["same"] = await q("[filesTabs('job1').length, !!document.querySelector('[data-fv-place]')]")
+    await page.keyboard.press("Escape"); await q("fileClose()")
+    # all of a stretch: one tab, each file once with what every step did, and the summary does not fold
+    was = await q("document.querySelector('.talk-stretch').open")
+    await page.click(".st-files"); await page.wait_for_selector("#fileview .fv-file")
+    out["kept"] = await q("document.querySelector('.talk-stretch').open") == was
+    out["set"] = await q("[...document.querySelectorAll('.fv-file')].map(h => h.textContent)"); out["set_lines"], out["set_head"] = await q(lines), await q(head)
+    await page.keyboard.press("Shift+Tab"); await page.click("[data-fv-file='1']"); await page.wait_for_function("filesState('job1').view.own"); out["from_set"] = [await q("document.querySelector('.fv-path').textContent"), await q(lines)]
+    out["tabs"] = await q("filesTabs('job1').map(t => t.name)")
+    await q("fileTab('job1', filesTabs('job1').find(t => /changed/.test(t.name)).key)"); out["again"] = await q("document.querySelectorAll('.fv-file').length")
+    await page.click("[data-fv-place]"); out["went"] = await q("window.went")
+    return out
+
+
+def test_a_change_in_the_chat_opens_in_the_tab_of_its_file_and_leads_back(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1500, _chat)
+    assert got["line"] == "2 files changed +3 \u22121"       # a step that failed changed nothing
+    assert got["one"] == ["src/cli.py", "Changed in the chat", True, ["true", "false"]]
+    assert got["lines"] == ["line one", "\u2212old", "+new"] and got["short"] == 3
+    assert got["file"] == ["line one", "line two", "line three"] and got["hit"] == "line two" and got["both"]
+    assert got["back"] == [["e1"], False, 1] and got["same"] == [1, False]
+    assert got["kept"] is True and got["set"] == ["src/cli.py+2\u22121".replace("src", "/w/gate/src"), "…/gate/src/api/app.py+1"]
+    assert got["set_lines"] == ["line one", "\u2212old", "+new", "line one", "+later", "line one", "+more"]
+    assert got["set_head"] == ["2 files changed", "Changed in the chat", True, []]
+    assert got["from_set"] == ["src/api/app.py", ["line one", "+more"]]
+    assert got["tabs"] == ["cli.py", "2 files changed", "app.py"] and got["again"] == 2 and got["went"] == ["e1", "e1"]
+
+
+async def _never_open(page: Any) -> dict[str, Any]:
+    await page.evaluate("() => { window.__files.destroy(); FILES.by = {}; }")
+    await page.evaluate(CHAT, STEPS[:1]); await page.click("#chat-steps details.st > summary"); await page.click("[data-st-change='e1']")
+    await page.wait_for_function("filesState('job1').view.own")
+    await page.evaluate("filesState('job1').view.tree = 'aaa'")      # it was read before it was known who works where
+    await page.evaluate("() => { window.__files = filesMount(document.getElementById('files-host'), 'job1'); }"); await page.wait_for_function("filesState('job1').info")
+    return {"head": await page.evaluate("document.querySelector('.fv-path').textContent"), "tree": await page.evaluate("filesState('job1').view.tree")}
+
+
+def test_a_change_opened_before_the_list_of_files_still_knows_its_folder(chromium_available: bool) -> None:  # noqa: F811
+    MANY["on"] = True
+    try:
+        got = _go(1500, _never_open)
+    finally:
+        MANY["on"] = False
+    assert got["head"] == "src/cli.py" and got["tree"] == ""
+
+
+def test_on_a_phone_the_editors_buttons_and_the_newer_text_can_be_reached(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+
+        from tests.test_editor import START, _page, _state
+        state = _state()
+        async with async_playwright() as p:
+            browser, page, errors = await _page(p, state, 390)
+            page.set_default_timeout(20000)
+            await page.evaluate(START); await page.click(".ed-edit"); await page.click(".CodeMirror-code"); await page.keyboard.type("mine")
+            out: dict[str, Any] = {"seen": [await page.is_visible(s) for s in (".ed-edit", ".ed-wrap", ".ed-save")]}
+            state["conflict"] = {"text": "newer\n", "hash": "h1"}
+            await page.click(".ed-save"); await page.wait_for_selector(".ed-note.warn")
+            out["newer"] = [await page.is_visible(s) for s in ("[data-ed=load]", "[data-ed=mine]")]
+            out["errors"] = errors
+            await browser.close(); return out
+    got = _run(go())
+    assert got["seen"] == [True, True, True] and got["newer"] == [True, True], got
+    assert not got["errors"], got["errors"]

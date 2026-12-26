@@ -1485,7 +1485,7 @@ def test_the_foot_of_a_working_conversation_is_patched_where_it_stands_and_nothi
     assert not got["errors"], got["errors"]
 
 
-def test_the_status_is_two_lines_at_most_and_a_press_shows_all_of_it(chromium_available: bool) -> None:
+def test_the_status_is_four_lines_at_most_on_the_right_and_a_press_shows_all_of_it(chromium_available: bool) -> None:
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
         async with async_playwright() as p:
@@ -1495,10 +1495,11 @@ def test_the_status_is_two_lines_at_most_and_a_press_shows_all_of_it(chromium_av
             await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
             out = await page.evaluate("""async () => {
               const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-              HARN.by[TALK.job] = Object.assign(HARN.by[TALK.job] || {}, { recap: { text: 'we are moving the whole workday into the console, ' .repeat(12), at: new Date().toISOString() } }); talkPaintFrame(); await frame();
-              const em = () => document.querySelector('.hd-status em'), line = parseFloat(getComputedStyle(em()).lineHeight);
+              HARN.by[TALK.job] = Object.assign(HARN.by[TALK.job] || {}, { recap: { text: 'we are moving the whole workday into the console, ' .repeat(12), at: new Date().toISOString() } });
+              const host = document.createElement('div'); host.style.cssText = 'position:fixed;top:60px;right:0;width:420px;z-index:9'; host.innerHTML = '<div class="sd"><div class="sd-status">' + harnessStatusHtml(TALK.job, '') + '</div></div>'; document.body.appendChild(host); await frame();
+              const em = () => host.querySelector('.hd-status em'), line = parseFloat(getComputedStyle(em()).lineHeight);
               const shut = em().getBoundingClientRect().height, italic = getComputedStyle(em()).fontStyle;
-              document.querySelector('.hd-status').click(); await frame();
+              host.querySelector('.hd-status').click(); host.innerHTML = '<div class="sd"><div class="sd-status">' + harnessStatusHtml(TALK.job, '') + '</div></div>'; await frame();
               const open = em().getBoundingClientRect().height, body = getComputedStyle(document.getElementById('talk-body'));
               return { lines: shut / line, italic, openLines: open / line, mask: body.maskImage || body.webkitMaskImage }; }""")
             out["errors"] = errors
@@ -1506,7 +1507,7 @@ def test_the_status_is_two_lines_at_most_and_a_press_shows_all_of_it(chromium_av
             return out
 
     got = _run(go())
-    assert got["lines"] == 2 and got["italic"] == "italic" and got["openLines"] > 2, got      # two lines at most, in italics; the whole text on a press
+    assert got["lines"] == 4 and got["italic"] == "italic" and got["openLines"] > 2, got      # four lines at most, in italics; the whole text on a press
     assert "linear-gradient" in got["mask"], got                                                   # the words go out under the band's edge, not cut half through
     assert not got["errors"], got["errors"]
 
@@ -1530,6 +1531,34 @@ def test_what_is_read_has_four_text_sizes_and_what_is_pressed_is_32_px_high(chro
     got = _run(go())
     assert set(got["sizes"]) <= {"11px", "12px", "13px", "14px"}, got["sizes"]        # the sizes of what is read: no half pixels, no fifth size
     assert got["small"] == [], got["small"]                                           # things to press are at least 32 px high
+    assert not got["errors"], got["errors"]
+
+
+def test_the_place_is_said_once_in_the_head_as_one_path_and_the_status_stands_on_the_right(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1500, [])
+            await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
+            await page.reload(); await page.wait_for_timeout(2500)
+            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(2000)
+            out: dict[str, Any] = {"errors": errors}
+            look = """() => ({ path: document.querySelector('.hd-path').innerText.replace(/\\s+/g, ' ').trim(), steps: [...document.querySelectorAll('.hd-path .hd-step')].map(b => [b.textContent, b.dataset.id]),
+              last: [(document.querySelector('.hd-here') || {}).textContent, getComputedStyle(document.querySelector('.hd-here')).fontWeight, !!document.querySelector('.hd-here .home-dot')],
+              side: !!document.querySelector('.sd-path'), hint: getComputedStyle(document.querySelector('.hd-statushint') || document.body).display, headers: document.querySelectorAll('.talk-head .hd-path').length })"""
+            out["agent"] = await page.evaluate(look)
+            await page.locator(".hd-step[data-id='alpha']").click(); await page.wait_for_timeout(2000)
+            out["project"] = await page.evaluate("document.querySelector('.hd-path').innerText.replace(/\\s+/g, ' ').trim()")
+            await page.locator(".hd-step[data-id='*']").click(); await page.wait_for_timeout(2000)
+            out["global"] = await page.evaluate("document.querySelector('.hd-path').innerText.replace(/\\s+/g, ' ').trim()")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["agent"]["path"] == "Everything / alpha / Ada" and got["agent"]["steps"] == [["Everything", "*"], ["alpha", "alpha"]], got["agent"]
+    assert got["agent"]["last"][0].strip() == "Ada" and got["agent"]["last"][1] in ("600", "700", "bold") and got["agent"]["last"][2] is True   # the last step, bold, with its state dot
+    assert got["agent"]["side"] is False and got["agent"]["headers"] == 1, got["agent"]                 # the right side has no path of its own
+    assert got["project"] == "Everything / alpha" and got["global"] == "Everything", got               # the same line at the project and the global level, shorter
     assert not got["errors"], got["errors"]
 
 
