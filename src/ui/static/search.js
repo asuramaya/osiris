@@ -170,7 +170,7 @@ function searchEverything(found, shownMail) {
       run: function() { return t.state === 'open' ? openAddress({ open: t.project ? 'project:' + t.project : 'global', v: 'details', f: 'work', i: 'w:' + t.id }) : homeitemsOpenClosed(t); } });
   });
   ((found && found.decisions) || []).forEach(function(d) {
-    out.push({ cat: 'Everything', label: d.title, hint: 'Decision' + (searchDate(d.at) ? ' · ' + searchDate(d.at) : ''), run: function() { switchSurface('browse'); focus(d.id); } });
+    out.push({ cat: 'Everything', label: d.title, hint: 'Decision' + (searchDate(d.at) ? ' · ' + searchDate(d.at) : ''), run: function() { switchSurface('browse'); focusThing(d.id); } });
   });
   ((found && found.messages) || []).filter(function(m) { return !mine[m.id]; }).forEach(function(m) {
     out.push({ cat: 'Everything', label: m.text, hint: 'Message' + (searchDate(m.at) ? ' · ' + searchDate(m.at) : ''), run: function() { return openMail(m.id); } });

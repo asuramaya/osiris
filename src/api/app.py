@@ -2461,48 +2461,108 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await asyncio.to_thread(read, state, path)
 
     @app.get("/sessions/{job}/files", response_model=None)
-    async def session_files_route(job: str, request: Request) -> Any:
+    async def session_files_route(job: str, request: Request, tree: str = "") -> Any:
         """The folder this session works in now and what is changed there (orchestrator/
-        session_files.py has the rules and the shapes). Read only; this console only."""
+        session_files.py has the rules and the shapes). `tree`, here and below, is another
+        worktree of the same repository. Read only; this console only."""
         from src.orchestrator import session_files
 
-        return await _files_answer(job, request, session_files.changes)
+        return await _files_answer(
+            job, request, lambda s, t: session_files.changes(s, t, tree=tree))
+
+    async def _worktrees(request: Request, here: list[str]) -> dict[str, Any]:
+        """The worktrees of the repositories these sessions work in, with every running agent that
+        works in one of them."""
+        from src.orchestrator import conversation, session_files
+
+        try:
+            rows = (await _warm_home(request.app.state.pool))["sessions"]
+        except Exception:  # noqa: BLE001 - who else works there is a nicety, the list is not
+            rows = []
+        names = {str(r["id"]): str(r["name"]) for r in rows}
+        up = [str(r["id"]) for r in rows if r["state"] not in ("finished", "stopped")]
+
+        def read() -> dict[str, Any]:
+            def worker(job: str) -> session_files.Worker | None:
+                state = conversation.find_job(job)
+                return None if state is None else (
+                    job, names.get(job, job), state, conversation.find_transcript(state))
+
+            return session_files.worktrees(
+                [w for w in map(worker, here) if w], others=[w for w in map(worker, up) if w])
+
+        return await asyncio.to_thread(read)
+
+    @app.get("/sessions/{job}/files/worktrees", response_model=None)
+    async def session_worktrees_route(job: str, request: Request) -> Any:
+        """The worktrees of the repository this session works in: name, branch, who works there and
+        how many files are not committed (orchestrator/session_files.py worktrees). Read only."""
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        from src.orchestrator import conversation
+
+        if await asyncio.to_thread(conversation.find_job, job) is None:
+            return JSONResponse({"ok": False, "detail": "There is no such session."},
+                                status_code=404)
+        return await request.app.state.warm.cached(
+            ("worktrees", job), lambda: _worktrees(request, [job]), ttl=4.0)
+
+    @app.get("/worktrees", response_model=None)
+    async def project_worktrees_route(request: Request, project: str) -> Any:
+        """The same for every repository the sessions of one project work in."""
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+
+        async def read() -> dict[str, Any]:
+            rows = (await _warm_home(request.app.state.pool))["sessions"]
+            return await _worktrees(
+                request, [str(r["id"]) for r in rows if r["project"] == project])
+
+        return await request.app.state.warm.cached(("worktrees-of", project), read, ttl=4.0)
 
     @app.get("/sessions/{job}/files/find", response_model=None)
-    async def session_files_find_route(job: str, request: Request, q: str = "") -> Any:
+    async def session_files_find_route(
+        job: str, request: Request, q: str = "", tree: str = "",
+    ) -> Any:
         """Files of that folder whose names hold every word of `q`, best first."""
         from src.orchestrator import session_files
 
-        return await _files_answer(job, request, lambda s, t: session_files.find(s, t, q))
+        return await _files_answer(
+            job, request, lambda s, t: session_files.find(s, t, q, tree=tree))
 
     @app.get("/sessions/{job}/files/commits", response_model=None)
-    async def session_files_commits_route(job: str, request: Request, skip: int = 0) -> Any:
+    async def session_files_commits_route(
+        job: str, request: Request, skip: int = 0, tree: str = "",
+    ) -> Any:
         """The last commits of the branch it works on, newest first."""
         from src.orchestrator import session_files
 
         return await _files_answer(
-            job, request, lambda s, t: session_files.commits(s, t, min(skip, 100_000)))
+            job, request, lambda s, t: session_files.commits(
+                s, t, min(skip, 100_000), tree=tree))
 
     @app.get("/sessions/{job}/files/commits/{commit}", response_model=None)
-    async def session_files_commit_route(job: str, commit: str, request: Request) -> Any:
+    async def session_files_commit_route(
+        job: str, commit: str, request: Request, tree: str = "",
+    ) -> Any:
         """The files one of those commits changed."""
         from src.orchestrator import session_files
 
         got = await _files_answer(
-            job, request, lambda s, t: session_files.commit_files(s, t, commit))
+            job, request, lambda s, t: session_files.commit_files(s, t, commit, tree=tree))
         return got if got is not None else JSONResponse(
             {"ok": False, "detail": "That commit is not part of this work."}, status_code=404)
 
     @app.get("/sessions/{job}/files/diff", response_model=None)
     async def session_files_diff_route(
-        job: str, request: Request, path: str, commit: str = "",
+        job: str, request: Request, path: str, commit: str = "", tree: str = "",
     ) -> Any:
         """One changed file of that folder as the rows a step of the conversation is drawn with:
         against the main branch, by one `commit`, or not committed yet (`now`)."""
         from src.orchestrator import session_files
 
         got = await _files_answer(
-            job, request, lambda s, t: session_files.diff(s, t, path, commit))
+            job, request, lambda s, t: session_files.diff(s, t, path, commit, tree=tree))
         return got if got is not None else JSONResponse(
             {"ok": False, "detail": session_files.NOT_CHANGED}, status_code=404)
 
@@ -2510,11 +2570,13 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     async def session_file_route(
         job: str, request: Request, path: str, page: int | None = None, raw: bool = False,
         helper: str | None = None, download: bool = False, files: bool = False,
+        tree: str = "",
     ) -> Any:
         """One file a session's conversation named, for the chat to show (orchestrator/
         chat_files.py has the rules and the shape). `raw=1` is the picture itself, only for
-        images. `files=1` reads the path from the folder the agent works in now, and only from
-        there. Read only, private: this machine, this console only."""
+        images. `files=1` reads the path from the folder the agent works in now, or from that
+        `tree` of the same repository, and only from there. Read only, private: this machine,
+        this console only."""
         from src.orchestrator import chat_files, pasted, session_files
 
         if (denied := _home_guard(request, reading=True)) is not None:
@@ -2525,7 +2587,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         state, transcript = found
         cwd = Path(str(state["cwd"])) if isinstance(state.get("cwd"), str) else None
         if files:
-            place = await asyncio.to_thread(session_files.place_of, state, transcript)
+            place = await asyncio.to_thread(session_files.place_in, state, transcript, tree)
             if isinstance(place, str):
                 return JSONResponse({"ok": False, "detail": place}, status_code=404)
             cwd, transcript = place.folder, Path(os.devnull)    # what was said opens nothing here
@@ -2562,7 +2624,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             out["given_name"] = given        # what a sent document was called when it was sent
         if out.get("kind") == "image":
             out["image_url"] = (f"/sessions/{job}/file?raw=1&path={quote(path, safe='')}"
-                                + (f"&helper={quote(helper, safe='')}" if helper else ""))
+                                + (f"&helper={quote(helper, safe='')}" if helper else "")
+                                + (f"&files=1&tree={quote(tree, safe='')}" if files else ""))
         return JSONResponse({"ok": True, **out}, headers={"X-Content-Type-Options": "nosniff",
                                                           "Cache-Control": "private, no-store"})
 
@@ -3405,6 +3468,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     from src.api.looked import router as looked_router
 
     app.include_router(looked_router)
+    from src.api.file_save import router as file_save_router
+
+    app.include_router(file_save_router)
     from src.api.pictures import router as pictures_router
 
     app.include_router(pictures_router)

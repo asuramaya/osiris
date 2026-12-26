@@ -673,7 +673,7 @@ function renderTableRow(o) {
     '<td style="color:var(--muted);font-size:11px;font-family:var(--font-mono)">' + esc(dateStr) + '</td>' +
     '<td style="text-align:right"><span class="ee-status status-' + esc(o.status || 'active') + '">' + esc(o.status || 'active') + '</span></td>' +
     '</tr>' +
-    (isExp ? '<tr class="ee-tray-row"><td colspan="5"><div class="ee-inline-tray"><div class="ee-tray-head"><span class="ee-tray-title">STATEMENT / RATIONALE</span><div class="ee-tray-badges">' + (grade ? '<span class="card-tag grade-' + esc(grade) + '">' + esc(grade.replace(/_/g, ' ')) + '</span>' : '') + (source ? '<span class="card-tag">source: ' + esc(source) + '</span>' : '') + '<button class="iconbtn" style="padding:1px 6px;font-size:10px" onclick="event.stopPropagation();focus(\'' + o.id + '\')">Open in Graph &#9658;</button></div></div><div class="ee-tray-body">' + esc(summary || o.name || '') + '</div>' + (Object.keys(p).length ? '<div class="ee-tray-props">' + Object.entries(p).filter(function(e){return ['summary','rationale','statement','title','description'].indexOf(e[0]) === -1;}).slice(0, 8).map(function(e){return '<div class="ee-prop-item"><span class="ee-prop-k">' + esc(e[0]) + ':</span> <span class="ee-prop-v">' + esc(String(e[1])) + '</span></div>';}).join('') + '</div>' : '') + '</div></td></tr>' : '');
+    (isExp ? '<tr class="ee-tray-row"><td colspan="5"><div class="ee-inline-tray"><div class="ee-tray-head"><span class="ee-tray-title">STATEMENT / RATIONALE</span><div class="ee-tray-badges">' + (grade ? '<span class="card-tag grade-' + esc(grade) + '">' + esc(grade.replace(/_/g, ' ')) + '</span>' : '') + (source ? '<span class="card-tag">source: ' + esc(source) + '</span>' : '') + '<button class="iconbtn" style="padding:1px 6px;font-size:10px" onclick="event.stopPropagation();focusThing(\'' + o.id + '\')">Open in Graph &#9658;</button></div></div><div class="ee-tray-body">' + esc(summary || o.name || '') + '</div>' + (Object.keys(p).length ? '<div class="ee-tray-props">' + Object.entries(p).filter(function(e){return ['summary','rationale','statement','title','description'].indexOf(e[0]) === -1;}).slice(0, 8).map(function(e){return '<div class="ee-prop-item"><span class="ee-prop-k">' + esc(e[0]) + ':</span> <span class="ee-prop-v">' + esc(String(e[1])) + '</span></div>';}).join('') + '</div>' : '') + '</div></td></tr>' : '');
 }
 
 // THE SETTINGS PANE embeds this section (Registry) too: same containerId-tracking
@@ -1484,13 +1484,14 @@ function renderBreadcrumbs() {
   el.innerHTML = parts.join('<span class="crumb-sep">/</span>');
 }
 function jumpToBreadcrumb(i) { if (window.OsirisSpace) window.OsirisSpace.openTrailStep(i); }
-// NAVIGABLE SPACE, INTEGRATION: focus() used to fetch a fresh one-hop neighborhood and
+// NAVIGABLE SPACE, INTEGRATION: focusThing() used to fetch a fresh one-hop neighborhood and
 // merge it into the cytoscape board. Now the whole graph is already loaded client-side in
 // space.js, so "focus a node" is exactly space's own focusObject:
 // walk upstream, hide the rest, zoom-to-fit, open the inspector. No REST round-trip, no
 // board to clear. Falls back to the plain inspector fetch if space hasn't finished
 // mounting yet (a cold click right at page load).
-async function focus(id) {
+// not called `focus`: a function of the page by that name would hide window.focus, which the file editor calls
+async function focusThing(id) {
   FOCUS = id; postConsole({ focused_object_id: id });
   if (ACTIVE_SURFACE !== 'browse') await switchSurface('browse');
   const space = window.OsirisSpace || (window.osirisMapStart && await window.osirisMapStart());
@@ -1498,7 +1499,7 @@ async function focus(id) {
 }
 // Select-vs-focus is retired: select, inspector, hide, fit, one gesture. The old
 // select-only helper and space's own selectObject primitive are both gone; every
-// click-through (omnibox, table row, canvas) now calls focus()/focusObject directly. The
+// click-through (omnibox, table row, canvas) now calls focusThing()/focusObject directly. The
 // graph's own in-canvas "Find a node" box stays gone; the header omnibox is the only
 // search, and a hit always focuses regardless of click vs Enter.
 async function inspect(id) {
@@ -1508,7 +1509,7 @@ async function inspect(id) {
   // one panel for every object: it says Loading at once, says what failed, and only the newest click draws
   await Osiris.showObject(right, id, {
     onPick: inspectOnly,
-    onShowConnections: function(oid) { var space = window.OsirisSpace; if (space) space.focusObject(oid); else focus(oid); },
+    onShowConnections: function(oid) { var space = window.OsirisSpace; if (space) space.focusObject(oid); else focusThing(oid); },
     onOpenConversation: typeof openConversation === 'function' ? openConversation : undefined,
   });
 }
@@ -1869,7 +1870,7 @@ function runOmniSearch(q) {
     // THE NAME, NEVER THE SLUG: Osiris.objectDisplayLabel strips the repo: scheme as every other list does.
     const graphHits = hits.filter(h => h && h.id).map(h => { const g = searchGraphHit(h); return {
       label: g.label, hint: g.kind + (g.when ? ' \u00b7 ' + g.when : ''), cat: 'Everything',
-      run: () => { switchSurface('browse'); focus(h.id); },
+      run: () => { switchSurface('browse'); focusThing(h.id); },
     }; }).filter(searchOnce());
     let agentHits = [];
     if (space && space.idToNode) {
@@ -1878,7 +1879,7 @@ function runOmniSearch(q) {
         .map(n => ({ n, text: n.label || `${n.type} ${n.id.slice(0, 8)}` }))
         .filter(({ text }) => text.toLowerCase().includes(ql))
         .slice(0, 4)
-        .map(({ n, text }) => ({ label: text, hint: 'Agent', cat: 'Everything', run: () => { switchSurface('browse'); focus(n.id); } }));
+        .map(({ n, text }) => ({ label: text, hint: 'Agent', cat: 'Everything', run: () => { switchSurface('browse'); focusThing(n.id); } }));
     }
     OMNI_LAST.found = found; OMNI_LAST.graph = graphHits.concat(agentHits);
     const was = omniSelKey();

@@ -14,11 +14,17 @@ filters, a diff of its own, a file watcher, a pager), and reading a folder must 
 takes a bounded amount of what it says. A path from the page only ever stands after `--`, and is
 taken letter by letter, never as a pattern.
 
+THE OTHER WORKTREES of the same repository can be read in the same way. Which one is asked for by a
+short id, never by a path: the folder is looked up in what `git worktree list` says at that moment,
+and it counts only when it is a worktree of this repository by its own word too. `place_in` is the
+one door to a folder; everything that is never shown is never shown there either.
+
 What the agent wrote itself is read from the edit steps of its transcript. Reading a very long one
 takes seconds the first time, so it is done beside the answer and kept: `by_this_agent` is None and
 `reading` true until then."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -56,6 +62,8 @@ LOOKING = "Looking for the folder it works in."
 UNSEEN = "It sits in a folder that is never shown here, and has written in no other project."
 GONE = "The folder it worked in is gone."
 WIDE = "It works in a folder too wide to list, such as the home folder."
+TREES = 60                          # worktrees of one repository listed
+NO_TREE = "That worktree is not there any more."
 NOT_CHANGED = "That file is not changed, or it is not there."
 
 
@@ -131,10 +139,13 @@ _DIFF = ("-M", "-l200", "--no-ext-diff", "--no-textconv", "--no-color",
 
 
 class Place:
-    """The folder a session works in. `git` is None when it is no repository."""
+    """The folder a session works in. `git` is None when it is no repository; `common` is where the
+    repository itself lies, the same for all its worktrees."""
 
-    def __init__(self, folder: Path, root: Path, git: _Git | None, home: Path) -> None:
+    def __init__(self, folder: Path, root: Path, git: _Git | None, home: Path,
+                 common: Path | None = None) -> None:
         self.folder, self.root, self.git, self.home = folder, root, git, home
+        self.common = common
 
 
 def _wide(folder: Path, home: Path) -> bool:
@@ -184,7 +195,8 @@ def _at(named: Any, home: Path) -> Place | str:
             top, home, top) is not None:
         return Place(folder, folder, None, home)
     git.folder = top
-    return Place(top, common.parent if common.name == ".git" else top, git, home)
+    return Place(top, common.parent if common.name == ".git" else top, git, home,
+                 Path(os.path.realpath(common)))
 
 
 def _wrote_last(files: dict[str, dict[str, Any]], home: Path) -> Place | None:
@@ -214,6 +226,94 @@ def place_of(state: dict[str, Any], transcript: Path | None, home: Path | None =
         return place
     start = _at(state.get("cwd"), home)
     return start if isinstance(start, Place) or now in (GONE, WIDE) else UNSEEN
+
+
+# ---- the other worktrees of the repository -----------------------------------------------------
+
+
+def tree_id(folder: Path) -> str:
+    """What the page calls a worktree: short, always the same for one folder, and not a path."""
+    return hashlib.sha256(os.fsencode(folder)).hexdigest()[:12]
+
+
+def _listed(place: Place) -> list[Path]:
+    """The folders git names as worktrees of this repository, the main one first."""
+    said = place.git.output("worktree", "list", "--porcelain", "-z") if place.git else None
+    out = []
+    for entry in _text(said or b"").split("\0\0"):
+        words = entry.strip("\0").split("\0")
+        if words[0].startswith("worktree /") and "bare" not in words:
+            out.append(Path(os.path.realpath(words[0].removeprefix("worktree "))))
+    return out
+
+
+def _tree_at(place: Place, folder: Path) -> Place | None:
+    """This worktree as a place, when it is really one of the same repository and may be shown. The
+    list of worktrees is only a file in the repository: the folder has to say the same."""
+    if folder == place.folder:
+        return place
+    there = _at(str(folder), place.home)
+    same = isinstance(there, Place) and there.folder == folder and there.common == place.common
+    return there if same and isinstance(there, Place) else None
+
+
+def place_in(state: dict[str, Any], transcript: Path | None, tree: str = "",
+             home: Path | None = None, wait: float = GIT_SECS) -> Place | str:
+    """The folder to read: where this session works, or with `tree` that worktree of the same
+    repository. A reason in plain words when there is none."""
+    place = place_of(state, transcript, home, wait)
+    if isinstance(place, str) or not tree or tree == tree_id(place.folder):
+        return place
+    folder = next((f for f in _listed(place) if tree_id(f) == tree), None)
+    return (_tree_at(place, folder) if folder is not None else None) or NO_TREE
+
+
+def _tree_row(place: Place, main: Path | None) -> dict[str, Any]:
+    """One worktree as the page lists it. `changes` counts the files not committed yet, without
+    those that are never named."""
+    assert place.git is not None
+    base, name = _base(place.git)
+    rows = _all_changes(place, "HEAD" if name is not None else base or "HEAD")
+    many = len(rows) > SHOWN * 5        # each name is looked at below; past this the number does
+    return {"id": tree_id(place.folder), "name": _said(place.folder.name),
+            "folder": _said(str(place.folder)), "main": place.folder == main,
+            "branch": place.git.line("symbolic-ref", "--short", "-q", "HEAD"),
+            "changes": len(rows) if many else sum(_never(
+                place, r["path"], *([r["from"]] if "from" in r else [])) is None for r in rows)}
+
+
+Worker = tuple[str, str, dict[str, Any], Path | None]      # job, name, state, transcript
+
+
+def worktrees(here: list[Worker], *, home: Path | None = None, wait: float = WAIT,
+              others: list[Worker] | None = None) -> dict[str, Any]:
+    """{repos: [{name, trees: [{id, name, folder, branch, main, changes, agents: [{id, name}],
+    job}], more}], reading, why}: the worktrees of the repositories the sessions of `here` work
+    in, with who works in each, from `here` and `others`. `job` is a session the worktree can be
+    read through. `reading` is true while it is still being found out where somebody works."""
+    asked = [*here, *(o for o in others or [] if o[0] not in {h[0] for h in here})]
+    with ThreadPoolExecutor(4, thread_name_prefix="worktrees") as pool:
+        places = list(pool.map(lambda w: place_of(w[2], w[3], home, wait), asked))
+        repos: dict[Path, tuple[str, Place]] = {}
+        at: dict[Path, list[dict[str, str]]] = {}
+        for n, (worker, place) in enumerate(zip(asked, places, strict=True)):
+            if isinstance(place, Place) and place.common is not None:
+                at.setdefault(place.folder, []).append({"id": worker[0], "name": worker[1]})
+                if n < len(here):
+                    repos.setdefault(place.common, (worker[0], place))
+        out = []
+        for job, place in repos.values():
+            folders = _listed(place) or [place.folder]
+            trees = [t for t in pool.map(lambda f, p=place: _tree_at(p, f), folders[:TREES]) if t]
+            rows = list(pool.map(lambda t, m=folders[0]: _tree_row(t, m), trees))
+            for tree, row in zip(trees, rows, strict=True):
+                row["agents"] = at.get(tree.folder, [])
+                row["job"] = row["agents"][0]["id"] if row["agents"] else job
+            out.append({"name": _said(place.root.name), "trees": rows,
+                        "more": max(0, len(folders) - TREES)})
+    told = [p for p in places[:len(here)] if isinstance(p, str) and p != LOOKING]
+    return {"repos": out, "reading": LOOKING in places,
+            "why": None if out else told[0] if told else None}
 
 
 # ---- what the agent wrote itself ---------------------------------------------------------------
@@ -468,12 +568,12 @@ def _dated(place: Place, rows: list[dict[str, Any]]) -> None:
     rows.sort(key=lambda r: (-r["_at"], r["path"]))
 
 
-def changes(state: dict[str, Any], transcript: Path | None, *, home: Path | None = None,
-            wait: float = WAIT) -> dict[str, Any]:
+def changes(state: dict[str, Any], transcript: Path | None, *, tree: str = "",
+            home: Path | None = None, wait: float = WAIT) -> dict[str, Any]:
     """The answer of GET /sessions/{job}/files: {folder, name, root, git, branch, base, changed,
     more, hidden, reading}, or {folder: None, why, reading}. `changed` is against the main branch;
     `open` (with open_more, open_hidden) is the part of it that is not committed yet."""
-    place = place_of(state, transcript, home, wait)
+    place = place_in(state, transcript, tree, home, wait)
     if isinstance(place, str):
         return {"folder": None, "why": place, "reading": place == LOOKING}
     own = _own_edits(transcript, place, wait) if transcript is not None else {}
@@ -490,7 +590,8 @@ def changes(state: dict[str, Any], transcript: Path | None, *, home: Path | None
                          "state": "removed" if not there else
                          "new" if did["created"] else "changed"})
     shown, more, hidden = _shown(place, rows, own)
-    out = {"folder": str(place.folder), "name": place.folder.name, "root": str(place.root),
+    out = {"folder": str(place.folder), "tree": tree_id(place.folder),
+           "name": place.folder.name, "root": str(place.root),
            "git": place.git is not None, "branch": branch, "base": name, "changed": shown,
            "more": more, "hidden": hidden, "reading": own is None}
     if place.git is not None:
@@ -529,11 +630,11 @@ def _shown(place: Place, rows: list[dict[str, Any]], own: dict[str, dict[str, An
 
 
 def commits(state: dict[str, Any], transcript: Path | None, skip: int = 0, *,
-            home: Path | None = None) -> dict[str, Any]:
+            tree: str = "", home: Path | None = None) -> dict[str, Any]:
     """The answer of GET /sessions/{job}/files/commits: {commits: [{id, title, who, when}], more},
     newest first, of the branch it works on. A name, never an address; one too long to show whole
     is empty."""
-    place = place_of(state, transcript, home)
+    place = place_in(state, transcript, tree, home)
     if isinstance(place, str) or place.git is None:
         return {"commits": [], "more": False}
     said = place.git.output("log", "-z", f"-n{COMMITS + 1}", f"--skip={max(0, skip)}",
@@ -545,10 +646,10 @@ def commits(state: dict[str, Any], transcript: Path | None, skip: int = 0, *,
 
 
 def commit_files(state: dict[str, Any], transcript: Path | None, commit: str, *,
-                 home: Path | None = None) -> dict[str, Any] | None:
+                 tree: str = "", home: Path | None = None) -> dict[str, Any] | None:
     """The answer of GET /sessions/{job}/files/commits/{id}: {changed, more, hidden}, or None when
     the work of this session does not stand on that commit."""
-    place = place_of(state, transcript, home)
+    place = place_in(state, transcript, tree, home)
     if isinstance(place, str) or (ends := _between(place, commit)) is None:
         return None
     named = [r for r in sorted(_committed(place, ends), key=lambda r: str(r["path"]))]
@@ -595,9 +696,9 @@ def rank(names: list[str], words: str) -> list[str]:
 
 
 def find(state: dict[str, Any], transcript: Path | None, words: str, *,
-         home: Path | None = None) -> dict[str, Any]:
+         tree: str = "", home: Path | None = None) -> dict[str, Any]:
     """The answer of GET /sessions/{job}/files/find: {found: [{path, name}], more}."""
-    place = place_of(state, transcript, home) if words.strip() else ""
+    place = place_in(state, transcript, tree, home) if words.strip() else ""
     if isinstance(place, str):
         return {"found": [], "more": 0}
     if place.git is not None:
@@ -677,11 +778,11 @@ def _inside(place: Place, path: str) -> bool:
 
 
 def diff(state: dict[str, Any], transcript: Path | None, path: str, commit: str = "", *,
-         home: Path | None = None) -> dict[str, Any] | None:
+         tree: str = "", home: Path | None = None) -> dict[str, Any] | None:
     """The answer of GET /sessions/{job}/files/diff: {kind, state, diffs} as step_view draws it, or
     None when the file is not changed or not in the folder. Against the main branch; `commit` asks
     for what one commit did to it, and `now` for what is not committed yet."""
-    place = place_of(state, transcript, home)
+    place = place_in(state, transcript, tree, home)
     if isinstance(place, str) or not _inside(place, path):
         return None
     if (why := _never(place, path)) is not None:

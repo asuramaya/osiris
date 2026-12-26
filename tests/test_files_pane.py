@@ -21,6 +21,11 @@ FOLDERS = {".": [("src", "folder"), ("docs", "folder"), ("README.md", "file")], 
            "docs": [(f"page{i}.md", "file") for i in range(1, 3001)]}
 
 SAID: list[str] = []
+TREES = {"repos": [{"name": "gate", "more": 0, "trees": [
+    {"id": "aaa", "name": "gate", "folder": "/w/gate", "branch": "new-gate", "main": True, "changes": 3, "agents": [{"id": "job1", "name": "Ada"}], "job": "job1"},
+    {"id": "ccc", "name": "a spare one", "folder": "/w/spare", "branch": None, "main": False, "changes": 0, "agents": [], "job": "job1"},
+    {"id": "bbb", "name": "second", "folder": "/w/gate/second", "branch": "other-work", "main": False, "changes": 1, "agents": [{"id": "job2", "name": "Bo"}], "job": "job2"}]}], "reading": False, "why": None}
+MANY = {"on": False}      # the repository of these tests has one worktree unless a test asks for more
 
 
 def _file(path: str) -> dict[str, Any]:
@@ -33,8 +38,11 @@ async def _stub(page: Any) -> None:
         path, _, query = r.request.url.replace("http://osiris.test", "").partition("?")
         q = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
         want = unquote(q.get("path", ""))
-        if path.endswith("/job1/files"):
-            body: Any = CHANGED
+        SAID.append("tree " + q.get("tree", "") + " " + path.rsplit("/", 1)[-1])
+        if path.endswith("/files/worktrees"):
+            body: Any = TREES if MANY["on"] else {"repos": [], "reading": False, "why": None}
+        elif path.endswith("/job1/files"):
+            body = CHANGED | {"tree": "aaa"} if not q.get("tree") else CHANGED | {"tree": q["tree"], "name": "second", "branch": "other-work", "folder": "/w/gate/second", "open": CHANGED["changed"][1:2]}
         elif path.endswith("/files/find"):
             body = {"found": [{"path": "src/api/app.py", "name": "app.py"}, {"path": "tests/test_app.py", "name": "test_app.py"}], "more": 0} if "app" in unquote(q.get("q", "")) else {"found": [], "more": 0}
         elif path.endswith("/files/commits"):
@@ -419,3 +427,97 @@ def test_a_sent_document_is_called_by_its_own_name_in_its_tab_and_above_it(chrom
     assert got["tab"][1] == got["long"] and got["tab"][0].startswith("Minutes of") and got["tab"][0].endswith("sion.csv") and len(got["tab"][0]) == 28
     assert got["head"][0] == got["long"] and got["head"][1].endswith("sion.csv")
     assert "aaaa" not in got["read"] and "osiris-pasted" not in got["read"] and "<b>" not in got["read"]   # the stored name is read nowhere
+
+
+async def _worktrees(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    out: dict[str, Any] = {}
+    await page.wait_for_selector("[data-fx-pick]")
+    says = "[document.querySelector('.fx-pick .fx-tname').textContent, document.querySelector('.fx-pick .fx-more').textContent]"
+    out["first"] = await q(says)
+    await page.click("[data-fp-folder='src']"); await page.wait_for_selector("[data-fp-folder='src/api']")
+    await page.click("[data-fx-pick]")
+    out["list"] = await q("[...document.querySelectorAll('.fx-tree')].map(t => [...t.children].map(c => c.textContent))")
+    out["marked"] = await q("[...document.querySelectorAll('.fx-tree[aria-current]')].map(t => t.dataset.fxTree)")
+    out["focus"] = await q("document.activeElement.dataset.fxTree")
+    await page.keyboard.press("Escape"); out["shut"] = await q("[document.querySelector('.fx-trees').hidden, document.activeElement.hasAttribute('data-fx-pick')]")
+    await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown")
+    SAID.clear()
+    await page.keyboard.press("Enter")
+    await page.wait_for_function("document.querySelector('.fx-pick .fx-tname').textContent === 'second' && document.querySelector('#fx-tree .fx-folder') && document.querySelectorAll('#fx-changes [data-fp-open]').length === 1")
+    out["second"], out["folders"] = await q(says), await q(NAMES)
+    out["asked"] = sorted({s.split()[1] for s in SAID if s.startswith("tree ") and not s.endswith("worktrees")})
+    await page.click("#fx-tree [data-fp-open='README.md']"); await page.wait_for_selector("#fileview .df-line")
+    out["head"] = await q("[document.querySelector('.fv-path').title, document.querySelector('.fv-tree').textContent]")
+    out["here"] = await q("fileHere()")
+    out["image"] = await q("fileUrl({ path: 'a.png', own: true, tree: 'bbb' }, 'job1', true)") if await q("typeof fileUrl === 'function'") else None
+    await page.click("[data-fx-pick]"); await page.click("[data-fx-tree='aaa']")
+    await page.wait_for_function("document.querySelector('.fx-pick .fx-tname').textContent === 'gate'")
+    out["back"], out["marked_row"] = await q(NAMES), await q("document.querySelectorAll('#fx-tree .fx-row.on').length")
+    await page.click("#fx-tree [data-fp-open='README.md']"); await page.wait_for_function("filesState('job1').tabs.length === 2")
+    out["two"] = await q("filesState('job1').tabs.map(t => [t.path, t.tree])")
+    # a whole path the chat names is found in the worktree it lies in, the innermost one
+    out["placed"] = await q("['/w/gate/a/b.py', '/w/gate/second/a/b.py', '/w/spare/x', '/elsewhere/x'].map(p => { const r = filesPlace(filesState('job1'), p); return r && [r.tree, r.path]; })")
+    return out
+
+
+def test_the_switch_names_every_worktree_and_shows_the_chosen_one(chromium_available: bool) -> None:  # noqa: F811
+    MANY["on"] = True
+    try:
+        got = _go(1500, _worktrees)
+    finally:
+        MANY["on"] = False
+    assert got["first"] == ["gate", "new-gate"]
+    assert got["list"] == [["gate", "3 changed", "new-gate \u00b7 works here"], ["second", "1 changed", "other-work \u00b7 Bo"], ["a spare one", "", "no branch"]]
+    assert got["marked"] == ["aaa"] and got["focus"] == "aaa" and got["shut"] == [True, True]
+    assert got["second"] == ["second", "other-work"] and got["folders"] == ["docs", "src", "README.md"]
+    assert got["asked"] == ["bbb"]      # nothing of the first is read for the second
+    assert got["head"] == ["README.md", "in second"] and got["here"]["pt"] == "bbb"
+    # the first is as it was left: its folder is open, and the file of the other one is not marked in it
+    assert got["back"] == ["docs", "src", "api", "cli.py", "README.md"] and got["marked_row"] == 0
+    assert got["two"] == [["README.md", "bbb"], ["README.md", ""]]
+    assert got["placed"] == [["", "a/b.py"], ["bbb", "a/b.py"], ["ccc", "x"], None]
+
+
+async def _project(page: Any) -> dict[str, Any]:
+    async def answer(r: Any) -> None:
+        await r.fulfill(status=200, content_type="application/json", body=json.dumps(TREES))
+    await page.route("**/worktrees?project=*", answer)
+    await page.evaluate("""() => { window.went = []; window.openDetails = (o, f) => went.push([o, f]);
+      const h = document.getElementById('files-host'); window.__files.destroy(); h.innerHTML = ''; window.__all = filesTreesMount(h, 'gate'); }""")
+    await page.wait_for_selector(".fx-project .fx-tree")
+    out: dict[str, Any] = {"names": await page.evaluate("[...document.querySelectorAll('.fx-project .fx-tname')].map(t => t.textContent)")}
+    await page.click("[data-fx-tree='ccc']"); await page.click("[data-fx-tree='bbb']")
+    out["went"] = await page.evaluate("window.went")
+    out["shown"] = await page.evaluate("[filesState('job1').tree, filesState('job2').tree]")
+    return out
+
+
+def test_a_project_shows_all_its_worktrees_and_opens_one_with_who_works_there(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1500, _project)
+    assert got["names"] == ["gate", "second", "a spare one"]
+    assert got["went"] == [["agent:job1", "files"], ["agent:job2", "files"]]
+    assert got["shown"] == ["ccc", ""]      # where nobody works it is read through an agent of the repository
+
+
+async def _draft(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    await q("""() => { window.handed = []; window.fileEditor = (host, v, job) => { handed.push([v.path, job, host.className]); v.editing = true; host.innerHTML = '<textarea id="ed"></textarea>'; host.firstChild.value = v.draft || v.data.text; }; }""")
+    await page.click("#fx-tree [data-fp-open='README.md']"); await page.wait_for_selector("#ed")
+    await page.fill("#ed", "my words"); await q("filesState('job1').view.draft = 'my words'; fileTold(); filePaint()")
+    out: dict[str, Any] = {"kept": await q("document.getElementById('ed').value")}
+    out["tabs"] = await q("filesTabs('job1').map(t => [t.dirty, t.asked])")
+    await q("fileCloseTab('job1', filesTabs('job1')[0].key)"); out["asked"] = await q("filesTabs('job1').map(t => t.asked)")
+    await q("fileOpen('job1', 'src/cli.py', { own: true })"); await page.wait_for_function("handed.length === 2")
+    await q("fileOpen('job1', 'README.md', { own: true })"); await page.wait_for_function("handed.length === 3")
+    out["again"] = await q("document.getElementById('ed').value")
+    await q("fileCloseTab('job1', filesTabs('job1')[0].key)"); out["left"] = await q("filesTabs('job1').length")
+    out["handed"] = await q("handed")
+    return out
+
+
+def test_an_editor_takes_over_a_text_file_and_words_not_saved_are_not_lost(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1500, _draft)
+    assert got["kept"] == got["again"] == "my words" and got["tabs"] == [[True, False]]
+    assert got["asked"] == [True] and got["left"] == 1      # the first click asks, the second closes
+    assert got["handed"][0][:2] == ["README.md", "job1"] and "fv-body" in got["handed"][0][2]

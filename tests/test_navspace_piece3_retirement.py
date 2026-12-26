@@ -11,7 +11,7 @@ the repo's existing static-source-guard convention.
 
 test_graph_visualizer_wave_a.py (WAVE A's own readability proofs against makeBoard) is
 retired outright alongside the code it tested -- its still-relevant pieces (breadcrumbs,
-the edge-count badge, focus() never touching a board) move here rather than being lost.
+the edge-count badge, focusThing() never touching a board) move here rather than being lost.
 """
 from __future__ import annotations
 
@@ -117,7 +117,7 @@ def test_edge_count_badge_still_renders_on_the_table_row() -> None:
 
 
 def test_focus_still_never_touches_a_board() -> None:
-    body = _CONSOLE_JS.split("async function focus(id)", 1)[1].split(
+    body = _CONSOLE_JS.split("async function focusThing(id)", 1)[1].split(
         "\n}\n", 1)[0]
     assert "ensureBoard" not in body
     assert "space.focusObject(id)" in body

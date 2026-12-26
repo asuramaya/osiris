@@ -545,25 +545,25 @@ function detLayout(status) {
 }
 // ── The address says what is open: back, forward and reload work ────────────
 // ?open=global | project:NAME | who:NAME | agent:JOB, v=list|chat|details, f=filter, i=open row, p=the file in the
-// middle (pm=change: its change, pc=the commit it is read from)
+// middle (pm=change: its change, pc=the commit it is read from, pt=another worktree than the agent's)
 const ADDR = { busy: false, last: null, applied: false };
 function talkAddress() {
   var q = new URLSearchParams(location.search);
-  return { open: q.get('open'), v: q.get('v'), f: q.get('f'), i: q.get('i'), at: q.get('at'), sub: q.get('sub'), c: q.get('c'), p: q.get('p'), pm: q.get('pm'), pc: q.get('pc') };
+  return { open: q.get('open'), v: q.get('v'), f: q.get('f'), i: q.get('i'), at: q.get('at'), sub: q.get('sub'), c: q.get('c'), p: q.get('p'), pm: q.get('pm'), pc: q.get('pc'), pt: q.get('pt') };
 }
 function talkAddressHere() {
   var open = TALK.project ? (TALK.project === '*' ? 'global' : (CREW.who ? 'who:' : 'project:') + TALK.project) : TALK.job ? 'agent:' + TALK.job : '';
   var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk');
   var v = page && page.classList.contains('picking') ? 'list' : (TALK.project && CREW.who) || DET.shown ? 'details' : 'chat';
   var file = typeof fileHere === 'function' ? fileHere() : {};
-  return { p: file.p, pm: file.pm, pc: file.pc, open: open, v: v, f: DET.filter, i: DET.sel, at: TALK.job && !TALK.project ? TALK.at : null, sub: TALK.job && TALK.sub ? TALK.sub.kind + ':' + TALK.sub.id : null, c: typeof CONVOS !== 'undefined' ? CONVOS.open : null };
+  return { p: file.p, pm: file.pm, pc: file.pc, pt: file.pt, open: open, v: v, f: DET.filter, i: DET.sel, at: TALK.job && !TALK.project ? TALK.at : null, sub: TALK.job && TALK.sub ? TALK.sub.kind + ':' + TALK.sub.id : null, c: typeof CONVOS !== 'undefined' ? CONVOS.open : null };
 }
 // A new entry for each place the reader goes; the same place twice is one.
 function talkAddressPush(replace) {
   if (ADDR.busy || typeof history === 'undefined') return;
   if (typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE !== 'conversations') return;   // the Map's address is the Map's, whatever is opened behind it
   var here = talkAddressHere(); if (!here.open) return;
-  var q = new URLSearchParams(); q.set('open', here.open); q.set('v', here.v); if (here.f) q.set('f', here.f); if (here.i) q.set('i', here.i); if (here.at) q.set('at', here.at); if (here.sub) q.set('sub', here.sub); if (here.c) q.set('c', here.c); ['p', 'pm', 'pc'].forEach(function(k) { if (here[k]) q.set(k, here[k]); });
+  var q = new URLSearchParams(); q.set('open', here.open); q.set('v', here.v); if (here.f) q.set('f', here.f); if (here.i) q.set('i', here.i); if (here.at) q.set('at', here.at); if (here.sub) q.set('sub', here.sub); if (here.c) q.set('c', here.c); ['p', 'pm', 'pc', 'pt'].forEach(function(k) { if (here[k]) q.set(k, here[k]); });
   var next = '?' + q.toString(); if (next === ADDR.last) return;
   var first = ADDR.last === null; ADDR.last = next;
   try { history[replace || first ? 'replaceState' : 'pushState']({ osiris: 'conversations' }, '', next + location.hash); } catch (e) { /* a page that cannot change its address */ }
@@ -597,9 +597,9 @@ async function openDetails(open, f, i) { return openAddress({ open: open, v: 'de
 async function openAddress(a) {
   if (typeof closeOverlay === 'function') closeOverlay(true); // a page open over this one gives way
   var q = new URLSearchParams(); q.set('open', a.open); q.set('v', a.v || 'details');
-  ['f', 'i', 'at', 'sub', 'c', 'p', 'pm', 'pc'].forEach(function(k) { if (a[k]) q.set(k, a[k]); });
+  ['f', 'i', 'at', 'sub', 'c', 'p', 'pm', 'pc', 'pt'].forEach(function(k) { if (a[k]) q.set(k, a[k]); });
   try { history.pushState({ osiris: 'conversations' }, '', '?' + q.toString() + location.hash); } catch (e) { /* a page that cannot change its address */ }
-  var here = { open: a.open, v: a.v || 'details', f: a.f || null, i: a.i || null, at: a.at || null, sub: a.sub || null, c: a.c || null, p: a.p || null, pm: a.pm || null, pc: a.pc || null };
+  var here = { open: a.open, v: a.v || 'details', f: a.f || null, i: a.i || null, at: a.at || null, sub: a.sub || null, c: a.c || null, p: a.p || null, pm: a.pm || null, pc: a.pc || null, pt: a.pt || null };
   if (talkOpenNow() && talkEl('talk-list')) { ADDR.applied = true; talkApplyAddress(here); return; }
   ADDR.applied = false; // Agents is drawn next, and reads the address
   await switchSurface('conversations');

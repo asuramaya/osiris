@@ -18,8 +18,10 @@ const SIDE_PARTS = {
 const SIDE = { part: {}, starts: [0], shown: 0, at: '', person: null, drawn: {}, files: null, filesJob: '', tabbed: '' };
 
 function sideTabOf(f) { return f === 'needs' ? 'work' : f === 'happened' || f === 'lineage' ? 'history' : f === 'helpers' || f === 'commands' ? 'running' : SIDE_TABS.some(function(t) { return t[0] === f; }) ? f : ''; }
-function sideTab(st) { return sideTabOf(st.filter) || sideTabOf(detGroupOfKey(st.sel)) || 'work'; }
-function sideHasFiles(st) { return typeof filesMount === 'function' && st.scope && st.scope.kind === 'agent' && typeof TALK !== 'undefined' && !!TALK.job && TALK.job === st.scope.id; }
+function sideTab(st) { var t = sideTabAsked(st); return t === 'files' && (st.scope || {}).kind === 'global' ? 'work' : t; }
+function sideTabAsked(st) { return sideTabOf(st.filter) || sideTabOf(detGroupOfKey(st.sel)) || 'work'; }
+// a project's files are the worktrees its agents work in
+function sideHasFiles(st) { return typeof filesMount === 'function' && !!st.scope && (st.scope.kind === 'project' || st.scope.kind === 'agent' && typeof TALK !== 'undefined' && !!TALK.job && TALK.job === st.scope.id); }
 function sideTabs(st) { return SIDE_TABS.filter(function(t) { return t[0] !== 'files' || sideHasFiles(st); }); }
 
 // Messages are conversations (convos.js) where the server has them, else the letters by person.
@@ -333,15 +335,15 @@ function sidePaint(host, force) {
 function sideNameOf(el) { var d = el.dataset || {}; return el.id ? '#' + el.id : d.detOpen ? '[data-det-open="' + CSS.escape(d.detOpen) + '"]' : d.sidePerson ? '[data-side-person="' + CSS.escape(d.sidePerson) + '"]' : d.sidePart ? '[data-side-part="' + d.sidePart + '"]' : d.detAct ? '[data-det-act="' + d.detAct + '"]' : el.hasAttribute('data-det-giveto') ? '[data-det-giveto]' : ''; }
 function sideGrow(t) { if (t && t.scrollHeight) { t.style.height = 'auto'; t.style.height = Math.min(160, t.scrollHeight) + 'px'; } }
 function sideMountFiles(host) {
-  var box = host.querySelector('.sd-files'), job = DET.scope.id; if (SIDE.files && SIDE.filesJob === job) return;
+  var box = host.querySelector('.sd-files'), project = DET.scope.kind === 'project', job = (project ? 'project:' : '') + DET.scope.id; if (SIDE.files && SIDE.filesJob === job) return;
   if (SIDE.files && SIDE.files.destroy) SIDE.files.destroy();
-  SIDE.files = filesMount(box, job); SIDE.filesJob = job;
+  SIDE.files = project ? filesTreesMount(box, DET.scope.id) : filesMount(box, job); SIDE.filesJob = job;
 }
 // The level of the path: the same tab, for everything, the project or the agent. What stands beside the pane stays.
 function sideLevel(kind) {
   var b = DET.base || DET.scope; if (!b || (DET.scope && DET.scope.kind === kind)) return;
   var to = kind === b.kind ? b : kind === 'project' ? { kind: 'project', id: b.project, name: b.project } : { kind: 'global', id: null, name: 'Everything' }, tab = sideTab(DET);
-  detReset(to); DET.filter = tab === 'files' ? 'work' : tab; SIDE.person = null; SIDE.part = {}; detPaint(true); detLoad();
+  detReset(to); DET.filter = tab === 'files' && to.kind === 'global' ? 'work' : tab; SIDE.person = null; SIDE.part = {}; detPaint(true); detLoad();
 }
 function sideGo(tab) {
   DET.want = null;   // what is clicked counts, also when the address asked for another tab and the first reading is still under way

@@ -15,6 +15,9 @@
 //   GET /sessions/{job}/files/commits?skip=      { commits: [{id,title,who,when}], more }, newest first; who is whole, or empty
 //   GET /sessions/{job}/files/commits/{id}       { changed: [as above], more, hidden }
 //   GET /sessions/{job}/files/diff?path=&commit= (now: not committed yet) { diffs: [{path,added,removed,hunks:[{old,new,lines:[' x','-x','+x']}]}], new_file, more, why }
+//   GET /sessions/{job}/files/worktrees  { repos: [{name, trees: [{id,name,folder,branch,main,changes,agents:[{id,name}],job}], more}], reading, why }
+//   GET /worktrees?project=               the same for every repository the agents of a project work in
+//   &tree=<id> on each of the others: another worktree of the same repository; without it the one the agent works in
 //   GET /sessions/{job}/file?path=&files=1   a file or a folder (top: path=.); without files=1, a path from the chat
 const FILES = { by: {}, tabsMax: 8, open: null, mounted: null };   // open: the job whose file is in the middle
 const FILES_KEPT = 'osiris.files';                                  // how the two parts are divided, in this browser
@@ -26,18 +29,41 @@ function filesGet(path) {
 }
 const FILES_API = {
   base: function(job) { return '/sessions/' + encodeURIComponent(job); },
-  changed: function(job) { return filesGet(FILES_API.base(job) + '/files'); },
-  find: function(job, q) { return filesGet(FILES_API.base(job) + '/files/find?q=' + encodeURIComponent(q)); },
-  diff: function(job, path, commit) { return filesGet(FILES_API.base(job) + '/files/diff?path=' + encodeURIComponent(path) + '&commit=' + encodeURIComponent(commit || 'now')); },
-  commits: function(job, skip) { return filesGet(FILES_API.base(job) + '/files/commits' + (skip ? '?skip=' + skip : '')); },
-  commit: function(job, id) { return filesGet(FILES_API.base(job) + '/files/commits/' + encodeURIComponent(id)); },
-  file: function(job, path, line, page, said) { return filesGet(FILES_API.base(job) + '/file?' + (said ? '' : 'files=1&') + 'path=' + encodeURIComponent(path || '.') + (line ? '&line=' + line : '') + (page ? '&page=' + page : '')); },
+  // which worktree, as the last word of an address
+  of: function(url, tree) { return !tree ? url : url + (url.indexOf('?') >= 0 ? '&' : '?') + 'tree=' + encodeURIComponent(tree); },
+  trees: function(job) { return filesGet(FILES_API.base(job) + '/files/worktrees'); },
+  projectTrees: function(project) { return filesGet('/worktrees?project=' + encodeURIComponent(project)); },
+  changed: function(job, tree) { return filesGet(FILES_API.of(FILES_API.base(job) + '/files', tree)); },
+  find: function(job, q, tree) { return filesGet(FILES_API.of(FILES_API.base(job) + '/files/find?q=' + encodeURIComponent(q), tree)); },
+  diff: function(job, path, commit, tree) { return filesGet(FILES_API.of(FILES_API.base(job) + '/files/diff?path=' + encodeURIComponent(path) + '&commit=' + encodeURIComponent(commit || 'now'), tree)); },
+  commits: function(job, skip, tree) { return filesGet(FILES_API.of(FILES_API.base(job) + '/files/commits' + (skip ? '?skip=' + skip : ''), tree)); },
+  commit: function(job, id, tree) { return filesGet(FILES_API.of(FILES_API.base(job) + '/files/commits/' + encodeURIComponent(id), tree)); },
+  file: function(job, path, line, page, said, tree) { return filesGet(FILES_API.of(FILES_API.base(job) + '/file?' + (said ? '' : 'files=1&') + 'path=' + encodeURIComponent(path || '.') + (line ? '&line=' + line : '') + (page ? '&page=' + page : ''), said ? '' : tree)); },
 };
 function filesEsc(t) { return typeof homeText === 'function' ? homeText(t) : String(t).replace(/[&<>"']/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 
 // what is kept for one conversation while the page is open
 function filesState(job) {
-  return FILES.by[job] || (FILES.by[job] = { info: null, error: '', q: '', found: null, open: {}, dirs: {}, commits: null, commit: {}, unfolded: {}, at: { tree: '', changes: '' }, top: { tree: 0, changes: 0 }, tabs: [], view: null, polls: 0 });
+  return FILES.by[job] || (FILES.by[job] = Object.assign({ tree: '', kept: {}, trees: null, tabs: [], view: null }, filesFresh()));
+}
+// what belongs to one worktree: what was read there, which folders are open, where the lists stand
+function filesFresh() { return { info: null, error: '', q: '', found: null, open: {}, dirs: {}, commits: null, commit: {}, unfolded: {}, at: { tree: '', changes: '' }, top: { tree: 0, changes: 0 }, polls: 0, all: false, marks: null, marksOf: null }; }
+// another worktree is shown ('' is the one the agent works in); the one left keeps everything until it is shown again
+function filesSwitch(S, tree) {
+  tree = tree || ''; if (tree === S.tree) return false;
+  var left = {}; Object.keys(filesFresh()).forEach(function(k) { left[k] = S[k]; }); S.kept[S.tree] = left;
+  Object.assign(S, filesFresh(), S.kept[tree] || {}); S.tree = tree; return true;
+}
+function filesOf(S, tree) { return (tree || '') === S.tree ? S : S.kept[tree || ''] || filesFresh(); }
+function filesTrees(S) { return ((S.trees && S.trees.repos && S.trees.repos[0]) || {}).trees || []; }
+// the id of the worktree the agent itself works in
+function filesHome(S) { var i = filesOf(S, '').info, mine = !i && filesTrees(S).find(function(t) { return t.agents.some(function(a) { return FILES.by[a.id] === S; }); }); return (i && i.tree) || (mine && mine.id) || ''; }
+function filesTreeName(S, tree) { var t = tree && filesTrees(S).find(function(x) { return x.id === tree; }); return t ? t.name : ''; }
+// a whole path by the worktree it lies in (the innermost, as one may lie inside another): { tree, path }, or null
+function filesPlace(S, path) {
+  var best = null, home = filesHome(S), try1 = function(folder, tree) { if (folder && path.indexOf(folder + '/') === 0 && (!best || folder.length > best.folder.length)) best = { folder: folder, tree: tree, path: path.slice(folder.length + 1) }; };
+  var i = filesOf(S, '').info; if (i) try1(i.folder, '');
+  filesTrees(S).forEach(function(t) { try1(t.folder, t.id === home ? '' : t.id); }); return best;
 }
 function filesName(p) { return String(p).replace(/\/+$/, '').split('/').pop() || p; }
 function filesDirOf(p) { var s = String(p).replace(/\/+$/, ''), i = s.lastIndexOf('/'); return i > 0 ? s.slice(0, i) : ''; }
@@ -146,7 +172,7 @@ function filesRowHtml(r, i, part, S, height) {
   if (r.kind === 'note') return '<div class="fx-row fx-note" role="none"' + pos + ' title="' + filesEsc(r.text) + '">' + lines + '<span class="fx-caret"></span><span class="fx-name">' + filesEsc(r.text) + '</span>' + (r.again || r.commit ? '<button type="button" class="home-act" data-' + (r.commit ? 'fx-commitagain' : 'fp-again') + '="' + filesEsc(r.commit || r.again) + '">Try again</button>' : '') + '</div>';
   // who and when, under an opened commit: a name too long for the line is left out, not cut
   if (r.kind === 'by') return '<div class="fx-row fx-note" role="none"' + pos + ' title="' + filesEsc([r.who, filesWhen(r.when)].filter(Boolean).join(', ')) + '">' + lines + '<span class="fx-caret"></span><span class="fx-by"><span>' + filesEsc(filesWhen(r.when)) + '</span><span class="fx-who">' + filesEsc(r.who || '') + '</span></span></div>';
-  var at = S.at[part] === (r.key || r.path), v = FILES.open && filesState(FILES.open) === S && S.view, on = r.kind === 'file' && v && v.path === r.path && (part === 'tree' || (v.commit || '') === (r.commit || ''));
+  var at = S.at[part] === (r.key || r.path), v = FILES.open && filesState(FILES.open) === S && S.view, on = r.kind === 'file' && v && (v.tree || '') === S.tree && v.path === r.path && (part === 'tree' || (v.commit || '') === (r.commit || ''));
   if (r.kind === 'quiet') return '<div class="fx-row fx-quiet' + (at ? ' at' : '') + '" id="fx-' + part + '-' + i + '" role="treeitem" aria-level="1" aria-selected="false" data-fx-quiet title="Caches and installed packages"' + pos + '>' + lines + '<span class="fx-caret"></span><span class="fx-name">' + filesEsc(r.name) + '</span></div>';
   if (r.kind === 'commit' || r.kind === 'more') return '<div class="fx-row fx-commit' + (at ? ' at' : '') + '" id="fx-' + part + '-' + i + '" role="treeitem" aria-level="1" aria-selected="false"' + (r.kind === 'more' ? ' data-fx-earlier' : ' aria-expanded="' + r.open + '" data-fx-commit="' + filesEsc(r.key) + '"') + ' title="' + filesEsc([r.name, r.who, r.when && filesWhen(r.when)].filter(Boolean).join(', ')) + '"' + pos + '><span class="fx-caret" aria-hidden="true">' + (r.kind === 'commit' ? FILES_ARROW : '') + '</span><span class="fx-name">' + filesEsc(r.name) + '</span>' + (r.kind === 'commit' ? '<span class="fx-when">' + filesEsc(filesAgo(r.when)) + '</span>' : '') + '</div>';
   var folder = r.kind === 'folder';
@@ -161,15 +187,49 @@ function filesFrameHtml() {
     return '<section class="fx-sec" data-fx-part="' + part + '"><h3 class="fx-h"><button type="button" data-fx-fold="' + part + '" aria-controls="fx-' + part + '"><span class="fx-caret" aria-hidden="true">' + FILES_ARROW + '</span><span class="fx-title"></span><span class="fx-more"></span></button></h3>' +
       '<div class="fx-scroll" id="fx-' + part + '" role="' + role + '" tabindex="0" aria-label="' + label + '"><div class="fx-all" role="presentation"></div><p class="fx-say" role="status" hidden></p></div></section>';
   };
-  return '<div class="fx"><div class="fx-find"><input id="fp-q" class="fp-q" type="search" autocomplete="off" spellcheck="false" placeholder="Find a file" aria-label="Find a file" aria-controls="fx-tree fx-changes"></div>' +
+  return '<div class="fx"><div class="fx-where" hidden><button type="button" class="fx-pick" data-fx-pick aria-expanded="false" aria-controls="fx-trees" title="Which worktree is shown"></button><div class="fx-trees" id="fx-trees" role="group" aria-label="Worktrees" hidden></div></div><div class="fx-find"><input id="fp-q" class="fp-q" type="search" autocomplete="off" spellcheck="false" placeholder="Find a file" aria-label="Find a file" aria-controls="fx-tree fx-changes"></div>' +
     sec('tree', 'Files', 'tree') + '<div class="fx-line" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Divide the files and the changes" aria-valuemin="15" aria-valuemax="85" title="Drag, or press Up and Down"></div>' + sec('changes', 'Changed files and commits', 'tree') + '</div>';
+}
+
+// ── The worktrees of the repository ─────────────────────────────────────────
+// the agent's own first, then those where somebody works, then the rest by name
+function filesTreesSorted(trees, home) {
+  var as = function(t) { return t.id === home ? 0 : t.agents.length ? 1 : 2; };
+  return trees.slice().sort(function(a, b) { return as(a) - as(b) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }); });
+}
+function filesChangedSay(n) { return n ? n + ' changed' : ''; }
+function filesTreeHtml(t, on, home) {
+  var who = t.agents.map(function(a) { return a.name; }), says = [t.branch || 'no branch', t.id === home ? 'works here' + (who.length > 1 ? ', with ' + (who.length - 1) + ' more' : '') : who.join(', ')].filter(Boolean);
+  return '<button type="button" class="fx-tree" data-fx-tree="' + filesEsc(t.id) + '" data-job="' + filesEsc(t.job || '') + '"' + (on ? ' aria-current="true"' : '') + ' title="' + filesEsc([t.folder, who.length ? 'Works here: ' + who.join(', ') : ''].filter(Boolean).join('\n')) + '"><span class="fx-tname">' + filesEsc(t.name) + '</span><span class="fx-tn">' + filesChangedSay(t.changes) + '</span><span class="fx-tsay">' + filesEsc(says.join(' \u00b7 ')) + '</span></button>';
+}
+// Files of a project: every worktree of the repositories its agents work in. One opens with the agent that works there.
+function filesTreesMount(host, project) {
+  var dead = false, got = null, failed = false, drawn = '';
+  host.innerHTML = '<div class="fx fx-project"></div>';
+  function paint() {
+    var repos = (got && got.repos) || [], html = repos.map(function(r) {
+      return (repos.length > 1 ? '<h3 class="fx-repo">' + filesEsc(r.name) + '</h3>' : '') + filesTreesSorted(r.trees, '').map(function(t) { return filesTreeHtml(t, false, ''); }).join('') + (r.more ? '<p class="fx-tnote">' + r.more + ' more are not shown.</p>' : '');
+    }).join('') || '<p class="fx-tnote" role="status">' + (failed ? 'The worktrees could not be read. <button type="button" class="home-act" data-fx-treesagain>Try again</button>' : !got || got.reading ? 'Loading…' : filesEsc(got.why || 'No agent of this project works in a repository.')) + '</p>';
+    if (html !== drawn) { drawn = html; host.firstChild.innerHTML = html; }
+  }
+  async function load() { try { got = await FILES_API.projectTrees(project); failed = false; } catch (e) { failed = !got; } if (dead) return; paint(); if (got && got.reading) setTimeout(function() { if (!dead) load(); }, 2000); }
+  function onClick(e) {
+    var t = e.target.closest && e.target.closest('[data-fx-tree], [data-fx-treesagain]'); if (!t) return;
+    if (t.hasAttribute('data-fx-treesagain')) { failed = false; paint(); load(); return; }
+    var all = [].concat.apply([], got.repos.map(function(r) { return r.trees; })), one = all.find(function(x) { return x.id === t.dataset.fxTree; }); if (!one) return;
+    filesSwitch(filesState(one.job), one.agents.some(function(a) { return a.id === one.job; }) ? '' : one.id);
+    if (typeof openDetails === 'function') openDetails('agent:' + one.job, 'files');
+  }
+  host.addEventListener('click', onClick); paint(); load();
+  var quiet = setInterval(function() { if (!document.hidden && host.offsetParent) load(); }, 20000);
+  return { refresh: load, destroy: function() { dead = true; clearInterval(quiet); host.removeEventListener('click', onClick); } };
 }
 
 // ── The list, in the place it is given ──────────────────────────────────────
 function filesMount(host, job) {
   var S = filesState(job), timer = 0, findTimer = 0, quiet = 0, dead = false, rows = { tree: [], changes: [] }, drawn = new Map(), kept = filesKept(), watch = null, short = false;
   host.innerHTML = filesFrameHtml();
-  var fx = host.querySelector('.fx'), field = host.querySelector('#fp-q'), line = host.querySelector('.fx-line'), box = { tree: host.querySelector('#fx-tree'), changes: host.querySelector('#fx-changes') };
+  var fx = host.querySelector('.fx'), field = host.querySelector('#fp-q'), line = host.querySelector('.fx-line'), where = host.querySelector('.fx-where'), box = { tree: host.querySelector('#fx-tree'), changes: host.querySelector('#fx-changes') };
   field.value = S.q;
   function height() { return filesPhone() ? 40 : 26; }
   function put(el, html) { if (drawn.get(el) === html) return; drawn.set(el, html); el.innerHTML = html; }
@@ -195,41 +255,66 @@ function filesMount(host, job) {
   function paint() {
     if (dead) return;
     rows.tree = S.info && S.info.folder === null ? [] : filesTreeRows(S); rows.changes = filesChangeRows(S);
+    var trees = filesTrees(S), many = trees.length > 1; paintTrees(trees, many);
     var i = S.info || {}, finding = !!S.q.trim(), head = function(part, title, more) { var sec = box[part].parentNode; put(sec.querySelector('.fx-title'), filesEsc(title)); put(sec.querySelector('.fx-more'), more); };
-    head('tree', finding ? 'Found' : i.name || 'Files', i.branch && !finding ? '<span class="fx-branch" title="The branch it works on">' + filesEsc(i.branch) + '</span>' : '');
+    head('tree', finding ? 'Found' : (!many && i.name) || 'Files', i.branch && !finding && !many ? '<span class="fx-branch" title="The branch it works on">' + filesEsc(i.branch) + '</span>' : '');
     head('changes', 'Changes', S.info && i.folder !== null ? '<span class="fx-n">' + (finding && filesUncommitted(S).length !== filesOpen(S).length ? filesUncommitted(S).length + ' of ' : '') + (filesOpen(S).length + (Number(i.open ? i.open_more : i.more) || 0)) + '</span>' : '');
     var say = filesChangesSay(S), p = box.changes.querySelector('.fx-say'); p.hidden = !say; put(p, say);
     slice('tree'); slice('changes');
   }
+  // which worktree is shown, over everything else; only where there is more than one
+  function paintTrees(trees, many) {
+    where.hidden = !many; if (!many) return;
+    var home = filesHome(S), now = S.tree || home, one = trees.find(function(t) { return t.id === now; }) || {}, i = S.info || {}, pick = where.querySelector('.fx-pick'), list = where.querySelector('.fx-trees');
+    put(pick, '<span class="fx-caret" aria-hidden="true">' + FILES_ARROW + '</span><span class="fx-tname">' + filesEsc(i.name || one.name || 'Files') + '</span><span class="fx-more">' + filesEsc(i.branch || one.branch || '') + '</span>');
+    pick.setAttribute('aria-expanded', String(!!S.picking)); list.hidden = !S.picking;
+    put(list, filesTreesSorted(trees, home).map(function(t) { return filesTreeHtml(t, t.id === now, home); }).join('') + (S.trees.repos[0].more ? '<p class="fx-tnote">' + S.trees.repos[0].more + ' more are not shown.</p>' : ''));
+  }
+  async function readTrees() {
+    try { S.trees = await FILES_API.trees(job); } catch (e) { /* without them the one folder is shown, as before */ }
+    if (S.trees && S.trees.reading && !dead && (S.treePolls || 0) < 6) { S.treePolls = (S.treePolls || 0) + 1; setTimeout(function() { if (!dead) readTrees(); }, 2000); }
+    paint();
+  }
+  function picking(on) { S.picking = on; paint(); if (on) { var c = where.querySelector('[aria-current]') || where.querySelector('.fx-tree'); if (c) c.focus({ preventScroll: true }); readTrees(); } else where.querySelector('.fx-pick').focus({ preventScroll: true }); }
+  function toTree(id) {
+    S.picking = false;
+    if (filesSwitch(S, id === filesHome(S) ? '' : id)) { clearTimeout(findTimer); clearTimeout(timer); field.value = S.q; paint(); box.tree.scrollTop = S.top.tree; box.changes.scrollTop = S.top.changes; again(); }
+    paint(); where.querySelector('.fx-pick').focus({ preventScroll: true });
+  }
+  // an answer for a worktree that is not shown any more is dropped: it is read again when it is shown
   async function load() {
-    try { var got = await FILES_API.changed(job); S.info = got; S.error = ''; }
-    catch (e) { if (!S.info) S.error = 'The changes could not be read.'; }   // what was read before stays
-    if (FILES.open === job && S.view && S.view.mode === 'change' && !S.view.diff && fileHasChange(S, S.view)) { filePaint(); fileReadChange(job, S.view); }
+    var of = S.tree;
+    try { var got = await FILES_API.changed(job, of); if (S.tree !== of) return; S.info = got; S.error = ''; }
+    catch (e) { if (S.tree !== of) return; if (!S.info) S.error = 'The changes could not be read.'; }   // what was read before stays
+    if (FILES.open === job && S.view && (S.view.tree || '') === of && S.view.mode === 'change' && !S.view.diff && fileHasChange(S, S.view)) { filePaint(); fileReadChange(job, S.view); }
     if (S.info && S.info.reading && S.polls++ < 6) { clearTimeout(timer); timer = setTimeout(load, 2000); }
     paint();
   }
   async function dir(path) {
-    try { var d = await FILES_API.file(job, path); S.dirs[path] = d && d.kind === 'folder' ? d : { error: (d && d.why) || 'It is not there any more.' }; }
-    catch (e) { if (!S.dirs[path] || S.dirs[path].error) S.dirs[path] = { error: 'It could not be read.' }; }
+    var of = S.tree;
+    try { var d = await FILES_API.file(job, path, 0, 0, false, of); if (S.tree !== of) return; S.dirs[path] = d && d.kind === 'folder' ? d : { error: (d && d.why) || 'It is not there any more.' }; }
+    catch (e) { if (S.tree !== of) return; if (!S.dirs[path] || S.dirs[path].error) S.dirs[path] = { error: 'It could not be read.' }; }
     paint();
   }
   // everything that is open is read again; what stands there stays until the answer is in
   // the newest are read again and joined to the earlier ones that were asked for; a server without them says nothing
   async function log(earlier) {
-    var have = S.commits; if (earlier && have) { if (have.busy) return; have.busy = true; paint(); }
+    var have = S.commits, of = S.tree; if (earlier && have) { if (have.busy) return; have.busy = true; paint(); }
     try {
-      var got = await FILES_API.commits(job, earlier && have ? have.list.length : 0), list = got.commits || [];
+      var got = await FILES_API.commits(job, earlier && have ? have.list.length : 0, of), list = got.commits || [];
+      if (S.tree !== of) { if (have) have.busy = false; return; }
       if (earlier && have) S.commits = { list: have.list.concat(list.filter(function(c) { return !have.list.some(function(h) { return h.id === c.id; }); })), more: got.more };
       else { var at = have && list.length ? have.list.findIndex(function(c) { return c.id === list[list.length - 1].id; }) : -1; S.commits = at >= 0 ? { list: list.concat(have.list.slice(at + 1)), more: have.more } : { list: list, more: got.more }; }
     } catch (e) { if (have) have.busy = false; }
     paint();
   }
   async function commit(id) {
-    try { S.commit[id] = await FILES_API.commit(job, id); } catch (e) { S.commit[id] = { error: 'It could not be read.' }; }
+    var of = S.tree, all = S.commit;   // the answer goes where it was asked for
+    try { all[id] = await FILES_API.commit(job, id, of); } catch (e) { all[id] = { error: 'It could not be read.' }; }
     paint();
   }
   function unfold(id, on) { S.unfolded[id] = on; if (on && (!S.commit[id] || S.commit[id].error)) { delete S.commit[id]; commit(id); } paint(); }
-  function again() { load(); log(); dir('.'); Object.keys(S.open).forEach(function(p) { if (S.open[p] && filesSeen(p)) dir(p); }); }
+  function again() { readTrees(); load(); log(); dir('.'); Object.keys(S.open).forEach(function(p) { if (S.open[p] && filesSeen(p)) dir(p); }); }
   function filesSeen(p) { for (var d = filesDirOf(p); d; d = filesDirOf(d)) if (!S.open[d]) return false; return true; }
   function fold(path, on) { S.open[path] = on; if (on && (!S.dirs[path] || S.dirs[path].error)) { delete S.dirs[path]; dir(path); } paint(); }
   function show(part) {   // the chosen row in view, moving no more than it must
@@ -237,7 +322,7 @@ function filesMount(host, job) {
     if (i * h < el.scrollTop) el.scrollTop = i * h; else if ((i + 1) * h > el.scrollTop + el.clientHeight) el.scrollTop = (i + 1) * h - el.clientHeight;
   }
   function choose(part, path) { S.at[part] = path; show(part); slice(part); }
-  function open(path, mode, of) { S.part = mode === 'change' ? 'changes' : 'tree'; var c = of && S.commits && S.commits.list.find(function(x) { return x.id === of; }); fileOpen(job, path, { mode: mode, own: true, from: 'list', commit: of, title: c && c.title }); }
+  function open(path, mode, of) { S.part = mode === 'change' ? 'changes' : 'tree'; var c = of && S.commits && S.commits.list.find(function(x) { return x.id === of; }); fileOpen(job, path, { mode: mode, own: true, tree: S.tree, from: 'list', commit: of, title: c && c.title }); }
   function find(q) {
     var was = !!S.q.trim(); S.q = q; clearTimeout(findTimer);
     if (!was && q.trim()) S.top.before = box.tree.scrollTop;
@@ -245,16 +330,19 @@ function filesMount(host, job) {
     if (!was) S.found = null;
     paint();
     findTimer = setTimeout(async function() {
-      try { var got = await FILES_API.find(job, q); if (S.q !== q) return; S.found = { found: (got && got.found) || [], more: (got && got.more) || 0 }; }
-      catch (e) { if (S.q !== q) return; S.found = { found: [], more: 0, error: true }; }
+      var of = S.tree;
+      try { var got = await FILES_API.find(job, q, of); if (S.q !== q || S.tree !== of) return; S.found = { found: (got && got.found) || [], more: (got && got.more) || 0 }; }
+      catch (e) { if (S.q !== q || S.tree !== of) return; S.found = { found: [], more: 0, error: true }; }
       S.at.tree = S.found.found.length ? S.found.found[0].path : ''; box.tree.scrollTop = 0; paint();
     }, 150);
   }
   function quietly() { S.all = !S.all; paint(); }
   function onClick(e) {
-    var t = e.target.closest && e.target.closest('[data-fx-fold], [data-fp-again], [data-fp-retry], [data-fp-folder], [data-fp-open], [data-fx-commit], [data-fx-earlier], [data-fx-commitagain], [data-fx-quiet]'); if (!t || !host.contains(t)) return;
+    var t = e.target.closest && e.target.closest('[data-fx-fold], [data-fp-again], [data-fp-retry], [data-fp-folder], [data-fp-open], [data-fx-commit], [data-fx-earlier], [data-fx-commitagain], [data-fx-quiet], [data-fx-pick], [data-fx-tree]'); if (!t || !host.contains(t)) return;
     var d = t.dataset, sec = t.closest('[data-fx-part]'), part = sec && sec.dataset.fxPart;
-    if (d.fxFold && single()) { S.one = isOpen(d.fxFold) ? (d.fxFold === 'tree' ? 'changes' : 'tree') : d.fxFold; divide(); paint(); }
+    if (t.hasAttribute('data-fx-pick')) picking(!S.picking);
+    else if (d.fxTree) toTree(d.fxTree);
+    else if (d.fxFold && single()) { S.one = isOpen(d.fxFold) ? (d.fxFold === 'tree' ? 'changes' : 'tree') : d.fxFold; divide(); paint(); }
     else if (d.fxFold) { var set = {}; set[d.fxFold] = !kept[d.fxFold]; kept = filesKept(set); divide(); paint(); }
     else if (d.fpAgain) { delete S.dirs[d.fpAgain]; paint(); dir(d.fpAgain); }
     else if (t.hasAttribute('data-fp-retry')) { S.error = ''; paint(); load(); }
@@ -268,6 +356,13 @@ function filesMount(host, job) {
   function onInput(e) { if (e.target === field) find(field.value); }
   function onKey(e) {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (where.contains(e.target)) {   // up and down through the worktrees, Escape shuts the list
+      var all = Array.from(where.querySelectorAll('.fx-tree')), n0 = all.indexOf(e.target);
+      if (e.key === 'Escape' && S.picking) { e.preventDefault(); e.stopPropagation(); picking(false); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); if (!S.picking) picking(true); else if (all[n0 + 1]) all[n0 + 1].focus(); }
+      else if (e.key === 'ArrowUp' && S.picking) { e.preventDefault(); (all[n0 - 1] || where.querySelector('.fx-pick')).focus(); }
+      return;
+    }
     if (e.target === field) {
       if (e.key === 'Escape' && S.q) { e.preventDefault(); e.stopPropagation(); field.value = ''; find(''); }
       else if (e.key === 'ArrowDown') { e.preventDefault(); if (!S.at.tree && rows.tree[0]) S.at.tree = rows.tree[0].path || ''; S.part = 'tree'; box.tree.focus({ preventScroll: true }); choose('tree', S.at.tree); }
@@ -309,7 +404,7 @@ function filesMount(host, job) {
   if (typeof ResizeObserver === 'function') { watch = new ResizeObserver(function() { var was = short; if (single() !== was) divide(); if (!box.tree.clientHeight && !box.changes.clientHeight) return; ['tree', 'changes'].forEach(function(p) { if (box[p].clientHeight && box[p].scrollTop !== S.top[p]) box[p].scrollTop = S.top[p]; }); slice('tree'); slice('changes'); }); watch.observe(fx); watch.observe(box.tree); watch.observe(box.changes); }
   quiet = setInterval(function() { if (!document.hidden && fx.offsetParent) again(); }, 20000);
   var api = {
-    open: function(path, at) { fileOpen(job, path, { line: at, own: true }); }, refresh: again, paint: paint,
+    open: function(path, at) { fileOpen(job, path, { line: at, own: true, tree: S.tree }); }, refresh: again, paint: paint,
     destroy: function() { dead = true; if (FILES.mounted === api) FILES.mounted = null; if (watch) watch.disconnect(); clearInterval(quiet); clearTimeout(timer); clearTimeout(findTimer); Object.keys(wired).forEach(function(k) { host.removeEventListener(k, wired[k]); }); host.removeEventListener('scroll', onScroll, true); },
   };
   FILES.mounted = api; return api;
@@ -339,7 +434,7 @@ function filesFileHtml(v) {
   if (d.kind === 'missing') return '<p class="home-quiet">That is not there any more.</p>';
   if (d.kind === 'not_shown') return '<p class="home-quiet">' + filesEsc(d.why || 'It is not shown here.') + '</p>';
   if (d.kind === 'image') return '<button type="button" class="talk-img df-img" data-talk-img="' + filesEsc(d.image_url) + '" aria-label="Enlarge"><img src="' + filesEsc(d.image_url) + '" alt="' + filesEsc(fileCalled(v)) + '"></button>';
-  if (d.kind === 'pdf') return '<p class="home-quiet">This is a PDF. It is saved to your computer, and you open it there. <a class="home-act" download href="' + filesEsc(d.download_url || FILES_API.base(v.job) + '/file?download=1&' + (v.own ? 'files=1&' : '') + 'path=' + encodeURIComponent(v.path)) + '">Save it</a></p>';
+  if (d.kind === 'pdf') return '<p class="home-quiet">This is a PDF. It is saved to your computer, and you open it there. <a class="home-act" download href="' + filesEsc(d.download_url || FILES_API.base(v.job) + '/file?download=1&' + (v.own ? 'files=1&' + (v.tree ? 'tree=' + encodeURIComponent(v.tree) + '&' : '') : '') + 'path=' + encodeURIComponent(v.path)) + '">Save it</a></p>';
   if (d.kind === 'folder') {
     var up = String(d.path || v.path).replace(/\/+$/, '');
     return '<div class="fv-folder">' + filesSorted(d.entries).map(function(e) { var can = e.kind === 'folder' || e.kind === 'file'; return '<button type="button" class="fv-entry"' + (can ? ' data-fv-go="' + filesEsc(up + '/' + e.name) + '"' : ' disabled') + '>' + filesEsc(e.name + (e.kind === 'folder' ? '/' : '')) + '</button>'; }).join('') + ((d.entries || []).length ? '' : '<p class="home-quiet">The folder is empty.</p>') + '</div>' +
@@ -356,8 +451,9 @@ function filesFileHtml(v) {
 // ── The file that is open, in the middle over the chat ──────────────────────
 function filesIsChanged(S, path) { return filesOpen(S).some(function(c) { return c.path === path; }); }
 // a file as it is and what one commit did to it are two tabs
-function fileKey(v) { return (v.commit ? v.commit + ':' : v.given ? 'given:' : '') + v.path; }
-function fileHasChange(S, v) { return !!v.commit || (v.own && filesIsChanged(S, v.path)); }
+// the same path in two worktrees is two files
+function fileKey(v) { return (v.tree ? v.tree + '|' : '') + (v.commit ? v.commit + ':' : v.given ? 'given:' : '') + v.path; }
+function fileHasChange(S, v) { return !!v.commit || (v.own && filesIsChanged(filesOf(S, v.tree), v.path)); }
 function filesSize(n) { n = Number(n); if (!isFinite(n) || n < 0) return ''; return n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
 // what a file is called: a document sent in the chat keeps the name it was sent with
 function fileCalled(v) { return v.called || filesName(v.path); }
@@ -365,16 +461,16 @@ function fileShort(v, max) { return v.called && typeof talkCutName === 'function
 // the opened files of one agent, last opened last: [{key, name, path, on}]
 function filesTabs(job) {
   var S = FILES.by[job]; if (!S) return [];
-  return S.tabs.map(function(v) { return { key: fileKey(v), name: fileShort(v, 28), path: (v.called || v.path) + (v.title ? ', ' + v.title : ''), on: FILES.open === job && S.view === v }; });
+  return S.tabs.map(function(v) { return { key: fileKey(v), name: fileShort(v, 28), path: (v.called || v.path) + (v.title ? ', ' + v.title : '') + (filesTreeName(S, v.tree) ? ', in ' + filesTreeName(S, v.tree) : ''), dirty: v.draft != null, asked: !!v.asked, on: FILES.open === job && S.view === v }; });
 }
 // the same as tabs in the row under the agent's name, each with an x
 function filesTabsHtml(job) {
   return filesTabs(job).map(function(t) {
     var name = filesEsc(t.name), key = filesEsc(t.key);
-    return '<span class="hd-tab fv-tab"' + (t.on ? ' data-on' : '') + '><button type="button" class="fv-tabname" data-fv-tab="' + key + '" title="' + filesEsc(t.path) + '"' + (t.on ? ' aria-current="page"' : '') + '>' + name + '</button><button type="button" class="fv-x" data-fv-x="' + key + '" aria-label="Close ' + name + '">\u00d7</button></span>';
+    return '<span class="hd-tab fv-tab"' + (t.on ? ' data-on' : '') + '><button type="button" class="fv-tabname" data-fv-tab="' + key + '" title="' + filesEsc(t.path) + '"' + (t.on ? ' aria-current="page"' : '') + '>' + name + (t.dirty ? '<span class="fv-dirty" title="Not saved">\u2022</span>' : '') + '</button><button type="button" class="fv-x' + (t.asked ? ' asked' : '') + '" data-fv-x="' + key + '" aria-label="' + (t.asked ? 'Not saved. Close ' + name + ' anyway' : 'Close ' + name) + '">' + (t.asked ? 'Not saved. Close anyway?' : '\u00d7') + '</button></span>';
   }).join('');
 }
-function fileTab(job, key) { var t = filesState(job).tabs.find(function(v) { return fileKey(v) === key; }); if (t) fileOpen(job, t.path, { own: t.own, commit: t.commit, title: t.title, text: t.given ? t.data.text : undefined }); }
+function fileTab(job, key) { var t = filesState(job).tabs.find(function(v) { return fileKey(v) === key; }); if (t) fileOpen(job, t.path, { own: t.own, tree: t.tree, commit: t.commit, title: t.title, text: t.given ? t.data.text : undefined }); }
 function fileFrame() {
   var chat = document.querySelector('.talk-chat'); if (!chat) return null;
   var el = document.getElementById('fileview'); if (el) return el;
@@ -388,20 +484,20 @@ function fileUnder() { var el = document.getElementById('fileview'), strip = el 
 // what the address says of the open file, and the other way round
 function fileHere() {
   var v = FILES.open && filesState(FILES.open).view; if (!v || v.given) return {};
-  return { p: v.path, pm: v.mode === 'change' ? 'change' : null, pc: v.commit || null };
+  return { p: v.path, pm: v.mode === 'change' ? 'change' : null, pc: v.commit || null, pt: v.tree || null };
 }
 function fileApply(a) {
   if (!a.p) { fileClose(true); return; }
   var here = fileHere(), job = String(a.open || '').replace(/^agent:/, ''); if (!job || job === a.open) return;
-  if (FILES.open !== job || here.p !== a.p || (here.pc || '') !== (a.pc || '') || (here.pm || '') !== (a.pm || '')) fileOpen(job, a.p, { own: !/^[/~]/.test(a.p), mode: a.pm || 'file', commit: a.pc || undefined });
+  if (FILES.open !== job || here.p !== a.p || (here.pc || '') !== (a.pc || '') || (here.pm || '') !== (a.pm || '') || (here.pt || '') !== (a.pt || '')) fileOpen(job, a.p, { tree: a.pt || '', own: !/^[/~]/.test(a.p), mode: a.pm || 'file', commit: a.pc || undefined });
 }
 function fileHeadHtml(S, v) {
   var changed = fileHasChange(S, v), change = v.mode === 'change' && changed, dir = v.called ? '' : filesDirOf(v.path), d = v.data;
   return '<button type="button" class="hd-icon fv-back" data-fv-close aria-label="Back to the conversation">\u2039</button>' +
-    '<h2 id="fv-title" class="fv-path" title="' + filesEsc(v.called || v.path) + '">' + (dir ? '<span class="fv-dir">' + filesEsc(dir) + '/</span>' : '') + '<span class="fv-name">' + filesEsc(fileShort(v, 60)) + '</span></h2>' +
+    '<h2 id="fv-title" class="fv-path" title="' + filesEsc(v.called || v.path) + '">' + (dir ? '<span class="fv-dir">' + filesEsc(dir) + '/</span>' : '') + '<span class="fv-name">' + filesEsc(fileShort(v, 60)) + '</span></h2>' + (v.tree ? '<span class="fv-tree" title="The worktree it is read from">in ' + filesEsc(filesTreeName(S, v.tree) || 'another worktree') + '</span>' : '') +
     '<span class="fv-size" title="' + filesEsc(v.title || '') + '">' + (change ? filesEsc(v.title || (v.commit ? '' : 'Not committed yet')) : d && d.size != null && d.kind !== 'folder' ? filesEsc(filesSize(d.size)) : '') + '</span>' +
     (changed ? '<span class="fp-switch" role="group" aria-label="What to show"><button type="button" data-fv-mode="change" aria-pressed="' + change + '">Change</button><button type="button" data-fv-mode="file" aria-pressed="' + !change + '">File</button></span>' : '') +
-    (v.given ? '' : '<button type="button" class="fv-copy" data-fv-copy>Copy path</button>');
+    '<span class="fv-tools"></span>' + (v.given ? '' : '<button type="button" class="fv-copy" data-fv-copy>Copy path</button>');
 }
 function filePaint() {
   var S = FILES.open && filesState(FILES.open), v = S && S.view, el = v && fileFrame(); if (!el) return;
@@ -409,7 +505,12 @@ function filePaint() {
   if (FILES.shown && FILES.shown.v.top && el.dataset.place === FILES.shown.place) FILES.shown.v.top[FILES.shown.place] = body.scrollTop;
   var head = fileHeadHtml(S, v), html = change ? filesDiffHtml(v) : filesFileHtml(v), focus = document.activeElement && el.contains(document.activeElement) && document.activeElement.dataset.fvMode;
   if (FILES.headSaid !== head || !el.querySelector('.fv-path')) { el.querySelector('.fv-head').innerHTML = head; FILES.headSaid = head; }
-  if (FILES.bodySaid !== html || el.dataset.place !== place) { body.innerHTML = html; FILES.bodySaid = html; body.scrollTop = v.top[place] || 0; }
+  // the editor (editor.js) may take over a text file; while it does, the text under it is left alone
+  var fresh = FILES.shown == null || FILES.shown.v !== v || el.dataset.place !== place;
+  if (fresh || (!v.editing && FILES.bodySaid !== html)) {
+    body.innerHTML = html; FILES.bodySaid = html; body.scrollTop = v.top[place] || 0; v.editing = false;
+    if (!change && !v.commit && !v.given && v.data && v.data.kind === 'text' && typeof fileEditor === 'function') fileEditor(body, v, FILES.open);
+  }
   el.dataset.place = place; FILES.shown = { v: v, place: place };
   if (focus) { var b = el.querySelector('[data-fv-mode="' + focus + '"]'); if (b) b.focus(); }
   var hit = v.line && !v.found && body.querySelector('.df-line.hit'); if (hit) { v.found = true; body.scrollTop = Math.max(0, hit.offsetTop - body.clientHeight / 2); }
@@ -423,35 +524,34 @@ function fileTold() {
 async function fileRead(job, v, page) {
   var S = filesState(job), here = function() { return S.tabs.indexOf(v) >= 0; };
   try {
-    var ask = function(own) { return FILES_API.file(job, v.path, v.line && page == null ? v.line : 0, page, !own); }, d = null, mine = false;
+    var ask = function(own) { return FILES_API.file(job, v.path, v.line && page == null ? v.line : 0, page, !own, v.tree); }, d = null, mine = false;
     // a short path from the chat: the folder the agent works in now is looked in first, then the place it was said in
     if (!v.own && !/^[/~]/.test(v.path)) { try { d = await ask(true); } catch (e) { d = null; } if (d && ['text', 'image', 'pdf', 'folder'].indexOf(d.kind) < 0) d = null; }
     if (d) mine = true; else d = await ask(v.own);
     if (!here()) return; v.data = d; v.error = ''; v.page = d.page || 0;
     if (d.given_name && v.called !== d.given_name) { v.called = d.given_name; if (S.view === v) fileTold(); else if (typeof talkStripPaint === 'function') talkStripPaint(); }
     // a path from the chat that lies in the folder the agent works in is the same file as in the list
-    var root = S.info && S.info.folder, real = String(d.path || '');
-    var inside = !!root && real.indexOf(root + '/') === 0;
+    var place = filesPlace(S, String(d.path || '')), inside = !!place;
     if (!v.own && (mine || inside) && d.kind !== 'folder') {
-      var rel = inside ? real.slice(root.length + 1) : v.path, twin = S.tabs.find(function(t) { return t !== v && t.own && !t.commit && t.path === rel; });
+      var rel = inside ? place.path : v.path, tree = inside ? place.tree : '', twin = S.tabs.find(function(t) { return t !== v && t.own && !t.commit && t.path === rel && (t.tree || '') === tree; });
       if (twin) S.tabs = S.tabs.filter(function(t) { return t !== twin; });
-      v.path = rel; v.own = true; if (S.view === v) fileTold();
+      v.path = rel; v.tree = tree; v.own = true; if (S.view === v) fileTold();
     }
   } catch (e) { if (!here()) return; v.error = ((e && e.message) || 'It could not be read.').replace(/Failed to fetch/i, 'The console did not answer.'); }
   if (S.view === v) filePaint();
 }
 async function fileReadChange(job, v) {
   var S = filesState(job);
-  try { v.diff = await FILES_API.diff(job, v.path, v.commit); v.diffError = ''; } catch (e) { v.diffError = (e && e.message) || 'The change could not be read.'; }
+  try { v.diff = await FILES_API.diff(job, v.path, v.commit, v.tree); v.diffError = ''; } catch (e) { v.diffError = (e && e.message) || 'The change could not be read.'; }
   if (S.view === v) filePaint();
 }
-// opt: line, mode ('change' or 'file'), own (read from the agent's folder), from ('list': where the way back leads), text (a file not sent yet)
+// opt: line, mode ('change' or 'file'), own (read from the agent's folder, or from `tree`), from ('list': where the way back leads), text (a file not sent yet)
 function fileOpen(job, path, opt) {
   opt = opt || {}; path = String(path); if (!job) return;
-  var S = filesState(job), root = S.info && S.info.folder, own = !!opt.own, called = (opt.text == null && typeof talkGiven === 'function' && talkGiven(path)) || '';
-  if (!own && opt.text == null && root && path.indexOf(root + '/') === 0) { path = path.slice(root.length + 1); own = true; }
-  var key = fileKey({ path: path, commit: opt.commit, given: opt.text != null }), v = S.tabs.find(function(t) { return fileKey(t) === key; });
-  if (!v) { v = { path: path, own: own, job: job, called: called, commit: opt.commit || '', title: opt.title || '', mode: 'file', line: 0, data: null, error: '', diff: null, diffError: '', top: {}, page: 0 }; S.tabs.push(v); while (S.tabs.length > FILES.tabsMax) S.tabs.shift(); }
+  var S = filesState(job), own = !!opt.own, tree = (own && opt.tree) || '', place = null, called = (opt.text == null && typeof talkGiven === 'function' && talkGiven(path)) || '';
+  if (!own && opt.text == null && (place = filesPlace(S, path))) { path = place.path; tree = place.tree; own = true; }
+  var key = fileKey({ path: path, tree: tree, commit: opt.commit, given: opt.text != null }), v = S.tabs.find(function(t) { return fileKey(t) === key; });
+  if (!v) { v = { path: path, own: own, tree: tree, draft: null, editing: false, job: job, called: called, commit: opt.commit || '', title: opt.title || '', mode: 'file', line: 0, data: null, error: '', diff: null, diffError: '', top: {}, page: 0 }; S.tabs.push(v); while (S.tabs.length > FILES.tabsMax) { var old = S.tabs.findIndex(function(t) { return t !== v && t.draft == null; }); if (old < 0) break; S.tabs.splice(old, 1); } }
   if (opt.mode) v.mode = opt.mode;
   if (opt.line) { v.line = Number(opt.line) || 0; v.mode = 'file'; v.found = false; }
   if (opt.text != null) { v.given = true; v.data = { kind: 'text', path: path, size: opt.size || opt.text.length, text: opt.text, page: 0, pages: 1, first_line: 1 }; }
@@ -481,7 +581,11 @@ function fileClose(quiet) {
 // the x of a tab: the file beside it is shown, or the chat when it was the last
 function fileCloseTab(job, key) {
   var S = filesState(job), i = S.tabs.findIndex(function(t) { return fileKey(t) === key; }); if (i < 0) return;
-  var v = S.tabs[i], was = S.view === v; S.tabs.splice(i, 1);
+  var v = S.tabs[i], was = S.view === v;
+  if (v.draft != null && !v.asked) {   // words that are not saved are not thrown away by one click
+    v.asked = true; fileTold(); clearTimeout(v.askTimer); v.askTimer = setTimeout(function() { v.asked = false; fileTold(); }, 6000); return;
+  }
+  S.tabs.splice(i, 1);
   if (was) { var next = S.tabs[Math.min(i, S.tabs.length - 1)]; if (next) fileTab(job, fileKey(next)); else fileClose(); } else fileTold();
 }
 if (typeof document !== 'undefined') {
@@ -507,4 +611,4 @@ if (typeof document !== 'undefined') {
     if (e.target.closest('#fileview') || e.target.closest('.fx-scroll')) { e.preventDefault(); e.stopPropagation(); fileClose(); }
   }, true);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { FILES, filesMount, filesState, filesSorted, filesTreeRows, filesChangeRows, filesChangesSay, filesMarks, filesTabs, filesTabsHtml, filesFileHtml, fileOpen, fileClose, fileCloseTab };
+if (typeof module !== 'undefined' && module.exports) module.exports = { FILES, filesMount, filesState, filesSorted, filesTreeRows, filesChangeRows, filesChangesSay, filesMarks, filesTabs, filesTabsHtml, filesFileHtml, filesSwitch, filesPlace, filesTreesSorted, fileOpen, fileClose, fileCloseTab };

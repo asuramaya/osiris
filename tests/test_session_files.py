@@ -475,6 +475,93 @@ def test_the_part_not_committed_the_commits_and_what_each_did(w: World) -> None:
         assert bad == "now" or lines("a.txt", bad) is None, bad
 
 
+def _two_trees(w: World) -> tuple[Path, Path]:
+    """The repository with a second worktree, where another agent works."""
+    w.repo({"a.txt": "a\n", "shared.txt": "s\n"})
+    second = w.home / "code" / "yard-two"
+    w.git("worktree", "add", "-q", "-b", "two", str(second), "main")
+    (second / "only here.txt").write_text("here\n")
+    (second / "a.txt").write_text("changed\n")
+    (second / ".env").write_text("KEY=1\n")
+    log = w.log.with_name("0b1b2c3d-0000-4000-8000-00000000abcd.jsonl")
+    log.write_text(json.dumps({"type": "user", "cwd": str(second)}) + "\n")
+    return second, log
+
+
+def test_the_worktrees_git_lists_with_who_works_there_and_what_is_not_committed(w: World) -> None:
+    second, log = _two_trees(w)
+    w.put({"new.txt": "n\n"})
+    got = sf.worktrees([(JOB, "Ada", w.state, w.log)], home=w.home, wait=10, others=[
+        ("0b1b2c3d", "Bo", {"cwd": str(second)}, log), (JOB, "Ada", w.state, w.log),
+        ("0c1b2c3d", "Cy", {"cwd": str(w.outside)}, None)])
+    assert got["reading"] is False and got["why"] is None and len(got["repos"]) == 1
+    yard, two = got["repos"][0]["trees"]
+    assert (yard["name"], yard["branch"], yard["main"], yard["changes"]) == (
+        "yard", "gate", True, 1)
+    assert yard["agents"] == [{"id": JOB, "name": "Ada"}]
+    # a file that may hold a key is not even counted
+    assert (two["name"], two["branch"], two["main"], two["changes"]) == (
+        "yard-two", "two", False, 2)
+    assert two["agents"] == [{"id": "0b1b2c3d", "name": "Bo"}] and two["job"] == "0b1b2c3d"
+    assert yard["id"] == w.changes()["tree"] != two["id"] and "/" not in two["id"]
+    # at a project level the same list comes from any of its sessions; without one there is a reason
+    none = sf.worktrees([(JOB, "Ada", {"cwd": "/not/there"}, None)], home=w.home)
+    assert none["repos"] == [] and none["why"] == sf.GONE
+
+
+def test_another_worktree_is_read_with_every_rule_of_the_first(w: World) -> None:
+    second, _ = _two_trees(w)
+    tree = sf.tree_id(second)
+    more: dict[str, Any] = {"home": w.home, "tree": tree}
+    got = w.changes(tree=tree)
+    assert got["name"] == "yard-two" and got["tree"] == tree and got["open_hidden"] == 1
+    assert {r["path"] for r in got["open"]} == {"a.txt", "only here.txt"}
+    found = sf.find(w.state, w.log, "only", **more)["found"]
+    assert [f["path"] for f in found] == ["only here.txt"] and w.find("only") == []
+    did = sf.diff(w.state, w.log, "a.txt", "now", **more)
+    assert did and did["diffs"][0]["hunks"][0]["lines"] == ["-a", "+changed"]
+    assert w.diff("a.txt") is None
+    secret = sf.diff(w.state, w.log, ".env", "now", **more)
+    assert secret and secret["diffs"][0]["why"] and "KEY" not in json.dumps(secret)
+    log = sf.commits(w.state, w.log, **more)["commits"]
+    assert [c["title"] for c in log] == ["start"]
+    assert sf.commit_files(w.state, w.log, log[0]["id"], **more) is not None
+    for bad in ("../yard/a.txt", str(w.yard / "a.txt")):
+        assert sf.diff(w.state, w.log, bad, "now", **more) is None
+
+
+def test_only_a_worktree_of_this_repository_can_be_asked_for(w: World) -> None:
+    second, _ = _two_trees(w)
+    other = w.home / "code" / "other"
+    other.mkdir()
+    w.git("init", "-q", at=other)
+
+    def said(folder: Path | str) -> sf.Place | str:
+        ask = folder if isinstance(folder, str) else sf.tree_id(folder)
+        return sf.place_in(w.state, w.log, ask, w.home)
+
+    assert isinstance(said(second), sf.Place) and isinstance(said(""), sf.Place)
+    for no in (other, w.outside, w.home, str(second), "../yard-two", "0" * 12):
+        assert said(no) == sf.NO_TREE, no
+    # the list is a file in the repository: naming a folder there does not open it
+    fake = w.yard / ".git" / "worktrees" / "fake"
+    fake.mkdir()
+    for name, text in (("HEAD", "ref: refs/heads/two\n"), ("commondir", "../..\n")):
+        (fake / name).write_text(text)
+    for folder in (other, w.outside):
+        (fake / "gitdir").write_text(f"{folder}/.git\n")
+        assert str(folder) in w.git("worktree", "list")
+        assert said(folder) == sf.NO_TREE
+        listed = sf.worktrees([(JOB, "Ada", w.state, w.log)], home=w.home, wait=10)
+        assert [t["name"] for t in listed["repos"][0]["trees"]] == ["yard", "yard-two"]
+    # and one that lies where nothing is ever shown is neither listed nor opened
+    hidden = w.home / ".ssh" / "tree"
+    w.git("worktree", "add", "-q", "-b", "three", str(hidden), "main")
+    assert said(hidden) == sf.NO_TREE
+    listed = sf.worktrees([(JOB, "Ada", w.state, w.log)], home=w.home, wait=10)
+    assert ".ssh" not in json.dumps(listed)
+
+
 async def test_the_routes(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     from src.api.app import create_app
 
@@ -512,10 +599,25 @@ async def test_the_routes(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     assert opened["kind"] == "text" and opened["text"] == "here\n"
     listed = (await get(f"{JOB}/file", path=".", files="1")).json()
     assert {"only here.txt", "sub"} <= {e["name"] for e in listed["entries"]}
+    # the other worktrees, and each reading in one of them
+    trees = (await get(f"{JOB}/files/worktrees")).json()["repos"][0]["trees"]
+    assert [t["name"] for t in trees] == ["yard", "tree"] and trees[1]["id"] == got["tree"]
+    main = trees[0]["id"]
+    assert (await get(f"{JOB}/files", tree=main)).json()["folder"] == str(w.yard)
+    said = await get(f"{JOB}/files/diff", path="a.txt", commit="now", tree=main)
+    assert said.json()["diffs"][0]["hunks"][0]["lines"] == ["-x", "+y"]
+    text = (await get(f"{JOB}/file", path="a.txt", files="1", tree=main)).json()["text"]
+    assert text == "y\n" and (await get(f"{JOB}/file", path="a.txt", files="1")).json()[
+        "text"] == "x\n"
+    lost = await get(f"{JOB}/file", path="a.txt", files="1", tree="0" * 12)
+    assert lost.status_code == 404 and lost.json()["detail"] == sf.NO_TREE
+    assert (await get(f"{JOB}/files", tree="0" * 12)).json() == {
+        "folder": None, "why": sf.NO_TREE, "reading": False}
     # a place the conversation names is opened from the conversation, never through this pane
     far = str(w.outside / "far.txt")
     assert (await get(f"{JOB}/file", path=far)).json()["kind"] == "text"
     assert (await get(f"{JOB}/file", path=far, files="1")).json()["kind"] == "not_shown"
-    for path in ("files", "files/find", "files/diff", "files/commits", "files/commits/abcdef1"):
+    for path in ("files", "files/find", "files/diff", "files/commits", "files/commits/abcdef1",
+                 "files/worktrees"):
         assert (await get(f"{JOB}/{path}", host="10.0.0.9", path="a", q="a")).status_code == 403
         assert (await get(f"nobody/{path}", path="a", q="a")).status_code == 404
