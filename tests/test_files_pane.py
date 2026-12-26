@@ -271,6 +271,25 @@ def test_a_finger_moves_the_line_on_a_phone(chromium_available: bool) -> None:  
     assert got["after"][0] < got["before"][0] - 40 and got["after"][1] > got["before"][1] + 40
 
 
+async def _short(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    look = "['tree', 'changes'].map(p => document.querySelector(`[data-fx-fold=${p}]`).getAttribute('aria-expanded')).concat(document.querySelector('.fx-line').hidden)"
+    await q("document.getElementById('chat-host').style.display = 'none'")
+    out: dict[str, Any] = {"tall": await q(look)}
+    await q("document.getElementById('files-host').style.height = '300px'"); await page.wait_for_timeout(200); out["short"] = await q(look)
+    await page.click("[data-fx-fold=changes]"); out["other"] = await q(look); out["rows"] = await q("document.getElementById('fx-changes').clientHeight >= 120")
+    await page.click("[data-fx-fold=changes]"); out["back"] = await q(look)
+    await q("document.getElementById('files-host').style.height = 'auto'"); await page.wait_for_timeout(200); out["again"] = await q(look)
+    return out
+
+
+def test_on_a_short_screen_one_part_is_open_at_a_time(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(390, _short)
+    both, tree, changes = ["true", "true", False], ["true", "false", True], ["false", "true", True]
+    assert got["tall"] == both and got["short"] == tree and got["other"] == changes and got["rows"] is True
+    assert got["back"] == tree and got["again"] == both
+
+
 async def _leave(page: Any) -> dict[str, Any]:
     q = lambda js: page.evaluate(js)  # noqa: E731
     out: dict[str, Any] = {}

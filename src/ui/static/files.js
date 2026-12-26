@@ -156,7 +156,7 @@ function filesFrameHtml() {
 
 // ── The list, in the place it is given ──────────────────────────────────────
 function filesMount(host, job) {
-  var S = filesState(job), timer = 0, findTimer = 0, quiet = 0, dead = false, rows = { tree: [], changes: [] }, drawn = new Map(), kept = filesKept(), watch = null;
+  var S = filesState(job), timer = 0, findTimer = 0, quiet = 0, dead = false, rows = { tree: [], changes: [] }, drawn = new Map(), kept = filesKept(), watch = null, short = false;
   host.innerHTML = filesFrameHtml();
   var fx = host.querySelector('.fx'), field = host.querySelector('#fp-q'), line = host.querySelector('.fx-line'), box = { tree: host.querySelector('#fx-tree'), changes: host.querySelector('#fx-changes') };
   field.value = S.q;
@@ -170,10 +170,13 @@ function filesMount(host, job) {
     list.forEach(function(r, n) { if ((r.key || r.path) && (r.key || r.path) === S.at[part]) on = n; });
     if (on >= from && on < to) el.setAttribute('aria-activedescendant', 'fx-' + part + '-' + on); else el.removeAttribute('aria-activedescendant');
   }
+  // where there is no space for three rows of each, one part is open at a time, and its heading opens the other
+  function single() { var h = fx.clientHeight; if (h) short = h - 56 < 8 * height(); return short; }
+  function isOpen(part) { return single() ? (S.one || 'tree') === part : kept[part]; }
   function divide() {
-    var both = kept.tree && kept.changes; line.hidden = !both; line.setAttribute('aria-valuenow', Math.round(kept.share * 100));
+    var both = isOpen('tree') && isOpen('changes'); line.hidden = !both; line.setAttribute('aria-valuenow', Math.round(kept.share * 100));
     ['tree', 'changes'].forEach(function(part) {
-      var sec = box[part].parentNode, on = kept[part]; sec.classList.toggle('shut', !on); box[part].hidden = !on;
+      var sec = box[part].parentNode, on = isOpen(part); sec.classList.toggle('shut', !on); box[part].hidden = !on;
       sec.style.flex = !on ? 'none' : both ? (part === 'tree' ? kept.share : 1 - kept.share) + ' 1 0' : '1 1 0';
       sec.querySelector('[data-fx-fold]').setAttribute('aria-expanded', String(on));
     });
@@ -239,7 +242,8 @@ function filesMount(host, job) {
   function onClick(e) {
     var t = e.target.closest && e.target.closest('[data-fx-fold], [data-fp-again], [data-fp-retry], [data-fp-folder], [data-fp-open], [data-fx-commit], [data-fx-earlier], [data-fx-commitagain]'); if (!t || !host.contains(t)) return;
     var d = t.dataset, sec = t.closest('[data-fx-part]'), part = sec && sec.dataset.fxPart;
-    if (d.fxFold) { var set = {}; set[d.fxFold] = !kept[d.fxFold]; kept = filesKept(set); divide(); paint(); }
+    if (d.fxFold && single()) { S.one = isOpen(d.fxFold) ? (d.fxFold === 'tree' ? 'changes' : 'tree') : d.fxFold; divide(); paint(); }
+    else if (d.fxFold) { var set = {}; set[d.fxFold] = !kept[d.fxFold]; kept = filesKept(set); divide(); paint(); }
     else if (d.fpAgain) { delete S.dirs[d.fpAgain]; paint(); dir(d.fpAgain); }
     else if (t.hasAttribute('data-fp-retry')) { S.error = ''; paint(); load(); }
     else if (d.fpFolder) { S.at[part] = d.fpFolder; fold(d.fpFolder, !S.open[d.fpFolder]); }
@@ -289,7 +293,7 @@ function filesMount(host, job) {
   Object.keys(wired).forEach(function(k) { host.addEventListener(k, wired[k]); }); host.addEventListener('scroll', onScroll, true);
   divide(); paint(); box.tree.scrollTop = S.top.tree; box.changes.scrollTop = S.top.changes; again();
   // a list that was hidden or another size is drawn for the room it has now, at the place it was left
-  if (typeof ResizeObserver === 'function') { watch = new ResizeObserver(function() { if (!box.tree.clientHeight && !box.changes.clientHeight) return; ['tree', 'changes'].forEach(function(p) { if (box[p].clientHeight && box[p].scrollTop !== S.top[p]) box[p].scrollTop = S.top[p]; }); slice('tree'); slice('changes'); }); watch.observe(box.tree); watch.observe(box.changes); }
+  if (typeof ResizeObserver === 'function') { watch = new ResizeObserver(function() { var was = short; if (single() !== was) divide(); if (!box.tree.clientHeight && !box.changes.clientHeight) return; ['tree', 'changes'].forEach(function(p) { if (box[p].clientHeight && box[p].scrollTop !== S.top[p]) box[p].scrollTop = S.top[p]; }); slice('tree'); slice('changes'); }); watch.observe(fx); watch.observe(box.tree); watch.observe(box.changes); }
   quiet = setInterval(function() { if (!document.hidden && fx.offsetParent) again(); }, 20000);
   var api = {
     open: function(path, at) { fileOpen(job, path, { line: at, own: true }); }, refresh: again, paint: paint,

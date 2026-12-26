@@ -264,7 +264,7 @@ def test_a_read_that_gets_no_answer_keeps_the_last_good_list_and_says_nothing(ch
             await page.evaluate("OsirisMail.mount(document.getElementById('host'), {scope: {kind: 'global'}})")
             await page.wait_for_selector(".mail-row")
             await page.route("http://osiris.test/messages?**", lambda r: r.abort())   # the network changed under it
-            await page.evaluate("MAIL.quiet = false; mailLoad()"); await page.wait_for_timeout(600)
+            await page.evaluate("MAIL.quiet = false; mailLoad()")   # the read itself is awaited: it has failed and is over before the list is looked at
             out = await page.evaluate("[document.querySelectorAll('.mail-row').length, document.getElementById('mail-list').textContent.includes('Could not read')]")
             await browser.close()
             return {"out": out}

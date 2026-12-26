@@ -97,6 +97,11 @@ async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search
     page.reads = reads   # type: ignore[attr-defined]  # every address asked for, in order
     errors: list[str] = []
     page.on("pageerror", lambda e: errors.append(str(e)))
+    inflight: set[Any] = set()   # the requests asked for and not answered yet: a page with none is quiet
+    page.on("request", lambda r: inflight.add(r))
+    page.on("requestfinished", lambda r: inflight.discard(r))
+    page.on("requestfailed", lambda r: inflight.discard(r))
+    page.inflight = inflight   # type: ignore[attr-defined]
 
     def json_body(data: Any) -> dict[str, Any]:
         return {"status": 200, "content_type": "application/json", "body": json.dumps(data)}
@@ -167,8 +172,68 @@ async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search
     await page.route("http://osiris.test/**", route)
     await page.goto("http://osiris.test/ui/index.html" + search)
     await page.wait_for_function("typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE", timeout=15000)
-    await page.wait_for_timeout(1500)
+    await _until(page, "!!document.querySelector('#nav-items .lens-item') && !!HOME_DATA")
     return browser, page, errors
+
+
+async def _until(page: Any, js: str, arg: Any = None) -> None:
+    """Wait for the thing the next line reads or clicks, not for a fixed time: a busy machine draws it later, a real fault never draws it."""
+    await page.wait_for_function(f"(a) => {{ try {{ return !!({js}); }} catch (e) {{ return false; }} }}", arg=arg, timeout=20000)
+
+
+async def _seen(page: Any, selector: str, state: str = "attached") -> None:
+    await page.wait_for_selector(selector, state=state, timeout=20000)
+
+
+async def _asked(page: Any, words: str) -> None:
+    """The one search has answered for these words (the debounce and the server's groups are in)."""
+    await _until(page, "OMNI_LAST && OMNI_LAST.q === a && !OMNI_PENDING", words)
+
+
+async def _posted(page: Any, calls: list[tuple[str, str, Any]], path: str) -> None:
+    """The console has been sent this POST (and gave its answer back to the page)."""
+    for _ in range(200):
+        if any(m == "POST" and pth == path for m, pth, _b in calls):
+            await page.wait_for_timeout(100)
+            return
+        await page.wait_for_timeout(100)
+    raise AssertionError(f"no POST to {path} within 20 seconds")
+
+
+async def _quiet(page: Any) -> None:
+    """Every read asked for has been answered and no new one comes for a moment, so nothing redraws under a test that measures."""
+    quiet = 0
+    for _ in range(200):
+        quiet = quiet + 1 if not page.inflight else 0
+        if quiet >= 4:
+            return
+        await page.wait_for_timeout(100)
+    raise AssertionError("the page did not go quiet in 20 seconds")
+
+
+async def _ada(page: Any) -> None:
+    """Ada's conversation is open and its first read has come in (a later answer would redraw what a test is measuring)."""
+    await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click()
+    await _until(page, "!!document.getElementById('talk-text') && !!TALK.ready")
+    await _quiet(page)
+
+
+async def _pressed(page: Any, key: str, js: str) -> None:
+    """A key pressed before the page has set its handlers is lost: press again until what it does has happened (20 seconds at most)."""
+    for _ in range(10):
+        await page.keyboard.press(key)
+        try:
+            await page.wait_for_function(f"() => {{ try {{ return !!({js}); }} catch (e) {{ return false; }} }}", timeout=2000)
+            return
+        except Exception:
+            await page.evaluate("document.activeElement && document.activeElement.blur && document.activeElement.blur()")
+    raise AssertionError(f"{key} did nothing in 20 seconds")
+
+
+async def _ready(page: Any) -> None:
+    """A reloaded console has drawn its list of agents."""
+    await page.wait_for_function("typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE", timeout=20000)
+    await _seen(page, ".crew-nm, .talk-pick-name")
 
 
 def _run(coro: Any) -> Any:
@@ -187,10 +252,10 @@ def test_the_menu_is_a_slim_rail_that_opens_and_is_remembered(chromium_available
             out["title"] = await page.inner_text("#page-title")
             out["current"] = await page.eval_on_selector_all("#nav-items [aria-current]", "els => els.map(e => e.dataset.surface)")
             out["top_tabs"] = await page.evaluate("!!document.querySelector('#bar .chin-tab')")
-            await page.click("#rail-btn"); await page.wait_for_timeout(500)
+            await page.click("#rail-btn"); await _until(page, "document.getElementById('left').getBoundingClientRect().width > 150")
             out["open"] = await page.evaluate("document.getElementById('left').getBoundingClientRect().width")
             out["expanded"] = await page.get_attribute("#rail-btn", "aria-expanded")
-            await page.reload(); await page.wait_for_function("typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE"); await page.wait_for_timeout(800)
+            await page.reload(); await page.wait_for_function("typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE"); await _until(page, "!!document.querySelector('#nav-items .lens-item')")
             out["kept"] = await page.evaluate("document.getElementById('main').classList.contains('railopen')")
             await browser.close()
             return out
@@ -211,17 +276,17 @@ def test_old_names_open_global_details_on_the_right_filter(chromium_available: b
             out: dict[str, Any] = {"errors": errors}
             state = "[location.search, DET.scope && DET.scope.kind, DET.filter, ACTIVE_SURFACE, document.getElementById('page-title').textContent]"
             for old in ("home", "work", "messages"):
-                await page.evaluate(f"switchSurface('{old}')"); await page.wait_for_timeout(1800)
+                await page.evaluate(f"switchSurface('{old}')"); await _until(page, "ACTIVE_SURFACE === 'conversations' && DET.scope && DET.scope.kind === 'global' && DET.filter === ({home: 'work', work: 'work', messages: 'mail'})[a] && location.search.startsWith('?open=global') && document.getElementById('page-title').textContent === 'Agents'", old)
                 out[old] = await page.evaluate(state)
             out["mail_drawn"] = await page.evaluate("!!document.querySelector('.sd-list [data-side-person]')")
-            await page.evaluate("openNeeds()"); await page.wait_for_timeout(800)
+            await page.evaluate("openNeeds()"); await _until(page, "DET.filter === 'work' && location.search.includes('f=work')")
             out["needs"] = await page.evaluate(state)
-            await page.evaluate("openMail(1)"); await page.wait_for_timeout(1800)
+            await page.evaluate("openMail(1)"); await _until(page, "DET.filter === 'mail' && location.search.includes('i=m%3A1') && !!document.querySelector('#det-mail .talk-turn')")
             out["mail1"] = await page.evaluate(state)
             out["read"] = await page.evaluate("!!document.querySelector('#det-mail .talk-turn')")
-            await page.evaluate("switchSurface('browse')"); await page.wait_for_timeout(1200)
+            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse' && document.getElementById('page-title').textContent === 'Map'")
             out["map"] = await page.evaluate("[ACTIVE_SURFACE, document.getElementById('page-title').textContent]")
-            await page.evaluate("switchSurface('nonsense')"); await page.wait_for_timeout(200)
+            await page.evaluate("switchSurface('nonsense')"); await page.wait_for_timeout(200)   # checks that nothing happens: a fixed wait is right here
             out["typo"] = await page.evaluate("ACTIVE_SURFACE")
             out["visits"] = [b["page"] for m, pth, b in calls if pth.startswith("/home/visit")]
             out["console_posts"] = [b for m, pth, b in calls if pth == "/console"]
@@ -247,13 +312,13 @@ def test_an_old_stored_page_and_the_bare_address(chromium_available: bool) -> No
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
             await page.evaluate("sessionStorage.setItem('osiris.surface', 'messages')")
-            await page.goto("http://osiris.test/ui/index.html"); await page.wait_for_timeout(3500)
+            await page.goto("http://osiris.test/ui/index.html"); await _until(page, "ACTIVE_SURFACE === 'conversations' && DET.scope && DET.scope.kind === 'global' && DET.filter === 'mail'")
             out = await page.evaluate("[ACTIVE_SURFACE, DET.filter, DET.scope && DET.scope.kind]")
             await page.evaluate("sessionStorage.setItem('osiris.surface', 'work')")
-            await page.goto("http://osiris.test/ui/index.html"); await page.wait_for_timeout(3500)
+            await page.goto("http://osiris.test/ui/index.html"); await _until(page, "ACTIVE_SURFACE === 'conversations' && DET.scope && DET.scope.kind === 'global' && DET.filter === 'work'")
             out2 = await page.evaluate("[ACTIVE_SURFACE, DET.filter, DET.scope && DET.scope.kind]")
             await page.evaluate("sessionStorage.clear()")
-            await page.goto("http://osiris.test/ui/index.html"); await page.wait_for_timeout(3500)
+            await page.goto("http://osiris.test/ui/index.html"); await _until(page, "ACTIVE_SURFACE === 'conversations' && !!HOME_DATA")
             out3 = await page.evaluate("[ACTIVE_SURFACE, location.search]")
             await browser.close()
             return {"messages": out, "work": out2, "bare": out3, "errors": errors}
@@ -271,8 +336,8 @@ def test_backups_and_settings_close_with_the_button_and_escape_and_give_the_plac
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("openMail()"); await page.wait_for_timeout(1800)
-            await page.click(".sd-list .sd-open >> nth=0"); await page.wait_for_timeout(300)
+            await page.evaluate("openMail()"); await _seen(page, ".sd-list .sd-open")
+            await page.click(".sd-list .sd-open >> nth=0"); await _until(page, "!!document.querySelector(\".sd-list [data-det-open^='m:']\") || !!document.getElementById('mail-text')")
             if await page.query_selector(".sd-list [data-det-open^='m:']"):
                 await page.click(".sd-list [data-det-open^='m:'] >> nth=0")
             await page.wait_for_selector("#mail-text")
@@ -283,14 +348,14 @@ def test_backups_and_settings_close_with_the_button_and_escape_and_give_the_plac
             await page.click("#nav-backups"); await page.wait_for_selector(".bk-page", state="attached", timeout=20000)
             out["backups_open"] = await page.evaluate("[!document.getElementById('overlay').hidden, document.getElementById('overlay-title').textContent, ACTIVE_SURFACE, document.querySelector('.bk-page') !== null]")
             out["closebtn"] = await page.is_visible("#overlay-close")
-            await page.keyboard.press("Escape"); await page.wait_for_timeout(300)
+            await page.keyboard.press("Escape"); await _until(page, "document.getElementById('overlay').hidden")
             out["after_escape"] = await page.evaluate("[document.getElementById('overlay').hidden, document.getElementById('overlay-body').innerHTML === '']")
             out["draft"] = await page.eval_on_selector("#mail-text", "e => e.value")
             out["node"] = await page.evaluate("document.querySelector('#det-mail').dataset.mark")
             out["same_place"] = (await page.evaluate("location.search")) == before
             await page.click("#nav-settings"); await page.wait_for_selector(".settings", state="attached", timeout=20000)
             out["settings_open"] = await page.evaluate("[!document.getElementById('overlay').hidden, document.getElementById('overlay-title').textContent, !!document.querySelector('.settings')]")
-            await page.click("#overlay-close"); await page.wait_for_timeout(300)
+            await page.click("#overlay-close"); await _until(page, "document.getElementById('overlay').hidden")
             out["after_button"] = await page.evaluate("document.getElementById('overlay').hidden")
             out["draft2"] = await page.eval_on_selector("#mail-text", "e => e.value")
             # the at-home link lands on its anchor inside Backups
@@ -308,6 +373,29 @@ def test_backups_and_settings_close_with_the_button_and_escape_and_give_the_plac
     assert not got["errors"], got["errors"]
 
 
+def test_on_a_phone_the_bottom_line_is_one_row_also_when_a_new_version_is_there(chromium_available: bool) -> None:
+    look = """() => { chinPaint(); const e = [...document.querySelectorAll('#chin-bar button')], b = e.map(x => x.getBoundingClientRect());
+      return {tops: new Set(b.map(r => Math.round(r.top))).size, right: Math.max(...b.map(r => r.right)) <= innerWidth, mark: !!document.querySelector('.chin-stale'),
+              words: getComputedStyle(document.querySelector('.chin-stale .chin-text')).display, name: document.querySelector('.chin-stale').getAttribute('aria-label')}; }"""
+
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, [])
+            out: dict[str, Any] = {"errors": errors}
+            await page.evaluate("STALE.mine = 'a'; STALE.now = 'b'; CHIN.old = true")
+            for width in (390, 320):
+                await page.set_viewport_size({"width": width, "height": 700}); out[str(width)] = await page.evaluate(look)
+            await browser.close()
+            return out
+
+    got = _run(go())
+    for width in ("390", "320"):
+        assert got[width]["tops"] == 1 and got[width]["right"] and got[width]["mark"], got[width]
+        assert got[width]["words"] == "none" and "Reload to use it" in got[width]["name"]
+    assert not got["errors"], got["errors"]
+
+
 def test_on_a_phone_agents_and_map_are_tabs_in_the_bottom_bar(chromium_available: bool) -> None:
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
@@ -318,13 +406,13 @@ def test_on_a_phone_agents_and_map_are_tabs_in_the_bottom_bar(chromium_available
             out["tabs"] = await page.eval_on_selector_all(".chin-tab", "els => els.map(e => [e.textContent, e.getBoundingClientRect().width > 0, e.getAttribute('aria-current')])")
             out["rail"] = await page.is_visible("#left")
             out["items"] = await page.eval_on_selector_all("#chin-bar .chin-item", "els => els.map(e => e.dataset.chin)")
-            await page.click(".chin-tab[data-tab=browse]"); await page.wait_for_timeout(1200)
+            await page.click(".chin-tab[data-tab=browse]"); await _until(page, "ACTIVE_SURFACE === 'browse'")
             out["map"] = await page.evaluate("ACTIVE_SURFACE")
-            await page.click(".chin-tab[data-tab=conversations]"); await page.wait_for_timeout(1200)
+            await page.click(".chin-tab[data-tab=conversations]"); await _until(page, "ACTIVE_SURFACE === 'conversations'")
             out["back"] = await page.evaluate("ACTIVE_SURFACE")
-            await page.click("[data-chin=more]"); await page.wait_for_timeout(400)
+            await page.click("[data-chin=more]"); await _seen(page, "#chin-sheet [data-chin-go=needs]")
             out["sheet"] = await page.eval_on_selector_all("#chin-sheet [data-chin-go]", "els => els.map(e => e.dataset.chinGo + ':' + e.textContent.trim())")
-            await page.click("#chin-sheet [data-chin-go=needs]"); await page.wait_for_timeout(1500)
+            await page.click("#chin-sheet [data-chin-go=needs]"); await _until(page, "location.search.includes('open=global') && location.search.includes('v=chat')")
             out["needs"] = await page.evaluate("[location.search, DET.filter]")
             await browser.close()
             return out
@@ -346,6 +434,7 @@ def test_the_chin_has_no_settings_item_on_a_wide_screen_and_centres_its_items(ch
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
             out: dict[str, Any] = {"errors": errors}
+            await _seen(page, "#chin-bar [data-chin=needs]")   # the bar is drawn once the first answers are in
             out["items"] = await page.eval_on_selector_all("#chin-bar .chin-item", "els => els.map(e => e.dataset.chin)")
             out["centre"] = await page.evaluate("(() => { const b = document.getElementById('chin').getBoundingClientRect(), i = document.querySelector('.chin-items').getBoundingClientRect(); return Math.abs((i.left + i.right) / 2 - (b.left + b.right) / 2) })()")
             out["more_right"] = await page.evaluate("document.querySelector('.chin-more').getBoundingClientRect().right > document.getElementById('chin').getBoundingClientRect().right - 40")
@@ -365,19 +454,19 @@ def test_resume_all_start_box_digest_and_the_quiet_line_in_the_page(chromium_ava
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(2500)
+            await page.evaluate("openDetails('global', '', null)"); await _seen(page, "[data-hi=confirm-all]")
             out: dict[str, Any] = {"errors": errors}
             out["resume"] = await page.inner_text("[data-hi=confirm-all]")
             await page.click("[data-hi=confirm-all]")
             out["ask"] = await page.inner_text(".home-confirm")
-            await page.click("[data-hi=resume-all]"); await page.wait_for_timeout(800)
-            await page.evaluate("openDetails('global', 'running', null)"); await page.wait_for_timeout(1500)
-            await page.click("[data-side-part=start]"); await page.click(".sd-list .sd-open >> nth=0"); await page.wait_for_timeout(200)
+            await page.click("[data-hi=resume-all]"); await _posted(page, calls, "/home/resume")
+            await page.evaluate("openDetails('global', 'running', null)"); await _seen(page, "[data-side-part=start]")
+            await page.click("[data-side-part=start]"); await page.click(".sd-list .sd-open >> nth=0"); await _seen(page, ".sd-read textarea")
             out["last_worked"] = await page.inner_text(".sd-read"); out["ask_first"] = await page.get_attribute(".sd-read textarea", "placeholder")
             await page.fill(".sd-read textarea", "Please carry on")
-            await page.click(".sd-read button[type=submit]"); await page.wait_for_timeout(800)
+            await page.click(".sd-read button[type=submit]"); await _posted(page, calls, "/home/start")
             out["posts"] = [(pth, b) for m, pth, b in calls if m == "POST" and pth.startswith("/home/")]
-            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(1500)
+            await page.evaluate("openDetails('global', '', null)"); await _seen(page, "[data-hi=confirm-all]")
             await page.evaluate("HOME_DATA.unsure = true; talkPaintFrame()")
             out["unsure"] = await page.inner_text(".hi-unsure")
             await browser.close()
@@ -409,11 +498,11 @@ def test_a_first_message_survives_the_trust_question(chromium_available: bool) -
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("openDetails('global', 'running', null)"); await page.wait_for_timeout(2500)
+            await page.evaluate("openDetails('global', 'running', null)"); await _until(page, "typeof homeLoad === 'function' && typeof detPaint === 'function' && !!HOME_DATA")
             # the agents not running arrive a moment after the first answer on a busy machine: read again and wait for them
             await page.evaluate("homeLoad().then(() => detPaint(true))"); await page.wait_for_selector("[data-side-part=start]", state="attached", timeout=20000)
             out: dict[str, Any] = {"errors": errors}
-            await page.click("[data-side-part=start]"); await page.click(".sd-list .sd-open >> nth=0"); await page.wait_for_timeout(200)
+            await page.click("[data-side-part=start]"); await page.click(".sd-list .sd-open >> nth=0"); await _seen(page, ".sd-read textarea")
             await page.fill(".sd-read textarea", "trusty")
             await page.click(".sd-read button[type=submit]")
             # the refusal comes back when it comes back: a busy computer needs longer than a fixed wait
@@ -424,14 +513,14 @@ def test_a_first_message_survives_the_trust_question(chromium_available: bool) -
             # the agent is started from the list after the trust answer: it now runs, the words are offered again
             await page.evaluate("window.homeLoad = async () => {}")   # the poll must not overwrite what the test sets up, however slow the computer is
             await page.evaluate("HOME_DATA.startable = []; HOME_DATA.sessions.push({id: 'j9', name: 'Dee', project: 'alpha', state: 'idle', line: '', at: new Date().toISOString(), can: ['send'], object: null, url: '', session: 'j9'}); detPaint(true)")
-            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(1500)
+            await page.evaluate("openDetails('global', '', null)"); await _seen(page, ".hi-first-msg")
             out["offer"] = await page.inner_text(".hi-first-msg")
             await page.click("[data-hi=send-first]")
             for _ in range(40):   # until it is sent: a busy computer needs longer than a fixed wait
                 if any(pth == "/home/send" for _m, pth, _b in calls):
                     break
                 await page.wait_for_timeout(200)
-            await page.wait_for_timeout(300)
+            await _until(page, "[null, '{}'].includes(sessionStorage.getItem('osiris.start.first'))")
             out["posts"] = [(pth, b) for m, pth, b in calls if m == "POST" and pth in ("/home/send", "/home/start")]
             out["after"] = await page.evaluate("sessionStorage.getItem('osiris.start.first')")
             await browser.close()
@@ -453,11 +542,11 @@ def test_a_search_hit_for_a_closed_thread_opens_with_its_text_and_says_closed(ch
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
             hits = "searchEverything({threads: [{id: '0a1b2c3d-0000-4000-8000-000000000001', title: 'Old thing', project: 'alpha', state: 'closed'}, {id: '0a1b2c3d-0000-4000-8000-000000000002', title: 'Live thing', project: 'alpha', state: 'open'}], messages: []}, [])"
-            await page.evaluate(f"{hits}[1].run()"); await page.wait_for_timeout(800)   # open hits come first
+            await page.evaluate(f"{hits}[1].run()"); await _until(page, "((document.getElementById('peek') || {}).textContent || '').includes('The whole text of the old thread.')")   # open hits come first
             out: dict[str, Any] = {"errors": errors}
             out["peek"] = await page.text_content("#peek") or ""
             await page.evaluate("closePeek()")
-            await page.evaluate(f"{hits}[0].run()"); await page.wait_for_timeout(1500)
+            await page.evaluate(f"{hits}[0].run()"); await _until(page, "location.search.includes('open=project%3Aalpha') && location.search.includes('f=work')")
             out["open_hit"] = await page.evaluate("[location.search, DET.scope && DET.scope.kind + ':' + DET.scope.id, DET.filter]")
             await browser.close()
             return out
@@ -474,7 +563,7 @@ def test_unread_means_one_thing_in_the_bar_the_tab_and_the_heading(chromium_avai
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(2500)
+            await page.evaluate("openDetails('global', '', null)"); await _until(page, "!!DET.data && !!DET.data.mail && !!document.querySelector('[data-side-tab=mail]')")
             out: dict[str, Any] = {"errors": errors}
             count = "(document.querySelector('[data-side-tab=mail] .sd-n') || {}).textContent || ''"
             await page.evaluate("DET.data.mail.waiting = 7; detPaint(true)"); out["seven"] = await page.evaluate(count)
@@ -527,11 +616,11 @@ def test_the_top_bar_says_what_is_open_over_the_page(chromium_available: bool) -
         async with async_playwright() as p:
             browser, page, _errors = await _console(p, 1440, calls)
             got = [await page.inner_text("#page-title")]
-            await page.click("#nav-backups"); await page.wait_for_timeout(500)
+            await page.click("#nav-backups"); await _until(page, "document.getElementById('page-title').textContent === 'Backups'")
             got.append(await page.inner_text("#page-title"))
-            await page.click("#nav-settings"); await page.wait_for_timeout(500)
+            await page.click("#nav-settings"); await _until(page, "document.getElementById('page-title').textContent === 'Settings'")
             got.append(await page.inner_text("#page-title"))
-            await page.keyboard.press("Escape"); await page.wait_for_timeout(300)
+            await page.keyboard.press("Escape"); await _until(page, "document.getElementById('page-title').textContent === 'Agents'")
             got.append(await page.inner_text("#page-title"))
             await browser.close()
             return got
@@ -545,8 +634,8 @@ def test_agents_not_running_come_last_in_the_running_group(chromium_available: b
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, _errors = await _console(p, 1440, calls)
-            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(2500)
-            await page.evaluate("openDetails('global', 'running', null)"); await page.wait_for_timeout(1500)
+            await page.evaluate("openDetails('global', '', null)"); await _seen(page, "[data-hi=confirm-all]")
+            await page.evaluate("openDetails('global', 'running', null)"); await _seen(page, "[data-side-part=start]")
             order = await page.evaluate("[...document.querySelectorAll('.sd-part')].map(e => e.dataset.sidePart)")
             await browser.close()
             return order
@@ -565,13 +654,13 @@ def test_the_one_search_has_its_groups_in_order_and_instant_ones_come_first(chro
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(2500)
+            await page.evaluate("openDetails('global', '', null)"); await _until(page, "!!DET.data && !!HOME_DATA && !!document.querySelector('[data-hi=confirm-all]')")
             out: dict[str, Any] = {"errors": errors}
             # an agent by a few letters, at once (no server): Agents group only
             await _type(page, "cy")
             out["instant"] = await page.evaluate("OMNI_ITEMS.map(i => [i.cat, i.label])")
-            await page.wait_for_timeout(700)
-            await _type(page, "logs"); await page.wait_for_timeout(900)
+            await _asked(page, "cy")
+            await _type(page, "logs"); await _asked(page, "logs")
             out["groups"] = await page.evaluate("OMNI_ITEMS.map(i => i.cat).filter((c, n, a) => a.indexOf(c) === n)")
             out["everything"] = await page.evaluate("OMNI_ITEMS.filter(i => i.cat === 'Everything').map(i => i.hint)")
             out["listed"] = await page.evaluate("[...document.querySelectorAll('#omni-list .omni-cat')].map(e => e.textContent)")
@@ -597,12 +686,12 @@ def test_a_hit_inside_the_open_conversation_and_in_its_work_opens_by_address(chr
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("openConversation('j1')"); await page.wait_for_timeout(2500)
+            await page.evaluate("openConversation('j1')"); await _until(page, "TALK.job === 'j1' && !!document.getElementById('talk-text') && !!TALK.ready")
             out: dict[str, Any] = {"errors": errors}
             await page.evaluate("TALK.items = [{id: '7.2', who: 'agent', text: 'We moved the zebra fence to the north side'}, {id: '8.1', who: 'tool', tool: {name: 'Edit', summary: 'a file'}}]")
-            await _type(page, "zebra")
+            await _type(page, "zebra"); await _asked(page, "zebra")
             out["cats"] = await page.evaluate("OMNI_ITEMS.map(i => [i.cat, i.hint])")
-            await page.keyboard.press("Enter"); await page.wait_for_timeout(900)
+            await page.keyboard.press("Enter"); await _until(page, "location.search.includes('at=7.2')")
             out["address"] = await page.evaluate("location.search")
             await browser.close()
             return out
@@ -620,20 +709,20 @@ def test_each_kind_of_hit_opens_where_it_lives(chromium_available: bool) -> None
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
             out: dict[str, Any] = {"errors": errors}
-            await _type(page, "logs"); await page.wait_for_timeout(900)
+            await _type(page, "logs"); await _asked(page, "logs")
             pick = "(h) => { const i = OMNI_ITEMS.findIndex(x => x.hint.startsWith(h)); execOmniItem(i); }"
-            await page.evaluate(pick, "Thread · open"); await page.wait_for_timeout(1500)
+            await page.evaluate(pick, "Thread · open"); await _until(page, "location.search.includes('open=project%3Aalpha') && location.search.includes('i=w%3A0a1b2c3d')")
             out["thread"] = await page.evaluate("location.search")
-            await _type(page, "logs"); await page.wait_for_timeout(900)
-            await page.evaluate(pick, "Thread · closed"); await page.wait_for_timeout(700)
+            await _type(page, "logs"); await _asked(page, "logs")
+            await page.evaluate(pick, "Thread · closed"); await _until(page, "((document.getElementById('peek') || {}).textContent || '').includes('The whole text of the old thread.')")
             out["closed"] = await page.text_content("#peek") or ""
             await page.evaluate("closePeek()")
-            await _type(page, "logs"); await page.wait_for_timeout(900)
-            await page.evaluate("(() => { const i = OMNI_ITEMS.findIndex(x => x.cat === 'In mail'); execOmniItem(i); })()"); await page.wait_for_timeout(1500)
+            await _type(page, "logs"); await _asked(page, "logs")
+            await page.evaluate("(() => { const i = OMNI_ITEMS.findIndex(x => x.cat === 'In mail'); execOmniItem(i); })()"); await _until(page, "location.search.includes('f=mail') && location.search.includes('i=m%3A1')")
             out["mail"] = await page.evaluate("location.search")
-            await _type(page, "agent:ada"); await page.wait_for_timeout(300)
-            await _type(page, "ada"); await page.wait_for_timeout(300)
-            await page.evaluate("execOmniItem(OMNI_ITEMS.findIndex(x => x.cat === 'Agents'))"); await page.wait_for_timeout(1500)
+            await _type(page, "agent:ada"); await _asked(page, "agent:ada")
+            await _type(page, "ada"); await _asked(page, "ada")
+            await page.evaluate("execOmniItem(OMNI_ITEMS.findIndex(x => x.cat === 'Agents'))"); await _until(page, "ACTIVE_SURFACE === 'conversations' && TALK.job === 'j1'")
             out["agent"] = await page.evaluate("[ACTIVE_SURFACE, TALK.job]")
             await browser.close()
             return out
@@ -653,17 +742,17 @@ def test_the_keys_move_open_and_close_the_list(chromium_available: bool) -> None
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
             out: dict[str, Any] = {"errors": errors}
-            await page.keyboard.press("Control+k"); await page.wait_for_timeout(200)
+            await _pressed(page, "Control+k", "document.activeElement.id === 'search'")
             out["ctrlk"] = await page.evaluate("document.activeElement.id")
             await page.keyboard.press("Escape"); await page.evaluate("document.activeElement.blur()")
-            await page.keyboard.press("/"); await page.wait_for_timeout(200)
+            await _pressed(page, "/", "document.activeElement.id === 'search'")
             out["slash"] = await page.evaluate("document.activeElement.id")
-            await page.keyboard.type("c"); await page.wait_for_timeout(300)
+            await page.keyboard.type("c"); await _asked(page, "c")
             await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown")
             out["sel"] = await page.evaluate("OMNI_SEL")
             await page.keyboard.press("ArrowUp")
             out["up"] = await page.evaluate("OMNI_SEL")
-            await page.keyboard.press("Escape"); await page.wait_for_timeout(200)
+            await page.keyboard.press("Escape"); await _until(page, "document.getElementById('omni-dropdown').style.display === 'none'")
             out["closed"] = await page.evaluate("document.getElementById('omni-dropdown').style.display")
             await browser.close()
             return out
@@ -681,13 +770,13 @@ def test_a_setting_is_found_by_name_and_opens_in_place(chromium_available: bool)
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
             out: dict[str, Any] = {"errors": errors}
-            await _type(page, "x"); await page.wait_for_timeout(600)   # the settings list is read the first time the search opens
-            await _type(page, "backups night"); await page.wait_for_timeout(300)
+            await _type(page, "x"); await _until(page, "!!SEARCH.settings")   # the settings list is read the first time the search opens
+            await _type(page, "backups night"); await _asked(page, "backups night")
             out["hits"] = await page.evaluate("OMNI_ITEMS.filter(i => i.hint.startsWith('Setting')).map(i => [i.label, i.hint])")
-            await page.evaluate("execOmniItem(OMNI_ITEMS.findIndex(x => x.hint.startsWith('Setting')))"); await page.wait_for_timeout(1800)
+            await page.evaluate("execOmniItem(OMNI_ITEMS.findIndex(x => x.hint.startsWith('Setting')))"); await _until(page, "!document.getElementById('overlay').hidden && !!document.querySelector('.set-row.set-flash') && !!document.getElementById('set-title')")
             out["open"] = await page.evaluate("[!document.getElementById('overlay').hidden, document.getElementById('page-title').textContent, !!document.querySelector('.set-row.set-flash'), document.getElementById('set-title').textContent]")
-            await page.keyboard.press("Escape"); await page.wait_for_timeout(300)
-            await _type(page, "dark"); await page.wait_for_timeout(300)
+            await page.keyboard.press("Escape"); await _until(page, "document.getElementById('overlay').hidden")
+            await _type(page, "dark"); await _asked(page, "dark")
             out["dark"] = await page.evaluate("OMNI_ITEMS.filter(i => i.hint.startsWith('Setting')).map(i => i.label)")
             await browser.close()
             return out
@@ -707,12 +796,12 @@ def test_there_is_no_other_search_box_on_the_page(chromium_available: bool) -> N
             browser, page, errors = await _console(p, 1440, calls)
             out: dict[str, Any] = {"errors": errors}
             seen = "[...document.querySelectorAll('input[type=search], input[placeholder*=Find], input[placeholder*=find]')].map(e => e.id || e.placeholder)"
-            await page.evaluate("openMail()"); await page.wait_for_timeout(2500)
+            await page.evaluate("openMail()"); await _until(page, "!!DET.data && DET.filter === 'mail' && !!document.querySelector('.sd-list')")
             out["mail"] = await page.evaluate(seen)
-            await page.click("#nav-settings"); await page.wait_for_timeout(1200)
+            await page.click("#nav-settings"); await _until(page, "!document.getElementById('overlay').hidden && !!document.querySelector('.settings')")
             out["settings"] = await page.evaluate(seen)
             await page.keyboard.press("Escape")
-            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(1500)
+            await page.evaluate("openDetails('global', '', null)"); await _seen(page, "[data-hi=confirm-all]")
             out["details"] = await page.evaluate(seen)
             out["agents"] = await page.evaluate("[!!document.querySelector('.crew-find'), (document.getElementById('talk-list').textContent.indexOf('Find an agent') >= 0)]")
             await browser.close()
@@ -730,11 +819,11 @@ def test_on_a_phone_the_search_is_a_whole_screen(chromium_available: bool) -> No
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 390, calls)
             out: dict[str, Any] = {"errors": errors}
-            await page.click("#search-compact-btn"); await page.wait_for_timeout(400)
+            await page.click("#search-compact-btn"); await _until(page, "document.getElementById('search-container').classList.contains('expanded')")
             out["box"] = await page.evaluate("(() => { const r = document.getElementById('global-search-box').getBoundingClientRect(); return [r.left, r.top, r.width] })()")
-            await page.fill("#search", "ada"); await page.wait_for_timeout(500)
+            await page.fill("#search", "ada"); await _asked(page, "ada")
             out["list"] = await page.evaluate("(() => { const r = document.getElementById('omni-dropdown').getBoundingClientRect(); return [r.left, r.top, r.width, r.height, innerHeight] })()")
-            await page.click(".search-close"); await page.wait_for_timeout(300)
+            await page.click(".search-close"); await _until(page, "!document.getElementById('search-container').classList.contains('expanded')")
             out["closed"] = await page.evaluate("[document.getElementById('search-container').classList.contains('expanded'), document.getElementById('search').value]")
             await browser.close()
             return out
@@ -754,15 +843,15 @@ def test_settings_pages_and_commands_match_on_every_word_in_any_order(chromium_a
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
             out: dict[str, Any] = {"errors": errors}
-            await _type(page, "x"); await page.wait_for_timeout(600)            # the settings list is read once
+            await _type(page, "x"); await _until(page, "!!SEARCH.settings")            # the settings list is read once
             mine = "OMNI_ITEMS.filter(i => ['Page', 'Setting', 'Command'].includes(i.hint.split(' ')[0])).map(i => i.hint.split(' ')[0] + ':' + i.label)"
-            await _type(page, "weekly backups"); await page.wait_for_timeout(1200)
+            await _type(page, "weekly backups"); await _asked(page, "weekly backups")
             out["weekly"] = await page.evaluate(mine)
-            await _type(page, "backups weekly"); await page.wait_for_timeout(1200)
+            await _type(page, "backups weekly"); await _asked(page, "backups weekly")
             out["reversed"] = await page.evaluate(mine)
-            await _type(page, "backups"); await page.wait_for_timeout(1200)
+            await _type(page, "backups"); await _asked(page, "backups")
             out["backups"] = await page.evaluate(mine)
-            await _type(page, "backups qqzzxx"); await page.wait_for_timeout(1200)
+            await _type(page, "backups qqzzxx"); await _asked(page, "backups qqzzxx")
             out["nowhere"] = await page.evaluate(mine)
             await browser.close()
             return out
@@ -782,19 +871,19 @@ def test_typing_never_filters_the_map_and_escape_empties_the_box(chromium_availa
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
             out: dict[str, Any] = {"errors": errors}
-            await page.click("#search"); await page.keyboard.type("logs"); await page.wait_for_timeout(500)
+            await page.click("#search"); await page.keyboard.type("logs"); await _asked(page, "logs")
             out["typed"] = await page.evaluate("ENTITY_SEARCH_QUERY")
-            await page.keyboard.press("Escape"); await page.wait_for_timeout(200)
+            await page.keyboard.press("Escape"); await _until(page, "document.getElementById('search').value === ''")
             out["first_escape"] = await page.evaluate("[document.getElementById('search').value, document.activeElement.id, ENTITY_SEARCH_QUERY]")
-            await page.keyboard.press("Escape"); await page.wait_for_timeout(200)
+            await page.keyboard.press("Escape"); await _until(page, "document.activeElement.id !== 'search'")
             out["second_escape"] = await page.evaluate("document.activeElement.id")
-            await page.evaluate("switchSurface('browse')"); await page.wait_for_timeout(1000)
+            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse'")
             out["map"] = await page.evaluate("ENTITY_SEARCH_QUERY")
             # the deliberate entry is the only way to filter it, and emptying the box lifts it again
-            await page.click("#search"); await page.keyboard.type("logs"); await page.wait_for_timeout(1200)
-            await page.evaluate("execOmniItem(OMNI_ITEMS.findIndex(x => x.hint === 'Map'))"); await page.wait_for_timeout(1000)
+            await page.click("#search"); await page.keyboard.type("logs"); await _asked(page, "logs")
+            await page.evaluate("execOmniItem(OMNI_ITEMS.findIndex(x => x.hint === 'Map'))"); await _until(page, "ENTITY_SEARCH_QUERY === 'logs'")
             out["shown"] = await page.evaluate("ENTITY_SEARCH_QUERY")
-            await page.click("#search"); await page.keyboard.press("Escape"); await page.wait_for_timeout(300)
+            await page.click("#search"); await page.keyboard.press("Escape"); await _until(page, "document.getElementById('search').value === '' && ENTITY_SEARCH_QUERY === ''")
             out["lifted"] = await page.evaluate("[document.getElementById('search').value, ENTITY_SEARCH_QUERY]")
             await browser.close()
             return out
@@ -832,12 +921,12 @@ def test_global_on_a_phone_keeps_the_way_back_to_the_list(chromium_available: bo
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, _errors = await _console(p, 390, calls)
-            await page.evaluate("openDetails('global', '', null)"); await page.wait_for_timeout(1500)
+            await page.evaluate("openDetails('global', '', null)"); await _seen(page, ".talk-head .talk-all")
             back = "document.querySelector('.talk-head .talk-all').getBoundingClientRect()"
             out: dict[str, Any] = {"height": await page.evaluate(back + ".height")}
             out["head"] = await page.evaluate(
                 "document.querySelector('.talk-head').getBoundingClientRect().height")
-            await page.click(".talk-head .talk-all"); await page.wait_for_timeout(500)
+            await page.click(".talk-head .talk-all"); await _seen(page, "#talk-list", "visible")
             out["list"] = await page.is_visible("#talk-list")
             await browser.close()
             return out
@@ -871,7 +960,7 @@ def test_the_map_says_its_two_totals_in_words_and_plural_kinds_in_our_words(chro
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("switchSurface('browse')"); await page.wait_for_timeout(2500)
+            await page.evaluate("switchSurface('browse')"); await _seen(page, "#entity-type-pills .tax-title")
             out: dict[str, Any] = {"errors": errors}
             out["total"] = await page.evaluate("document.querySelector('.taxonomy-total').textContent.replace(/\\s+/g, ' ').trim()")
             out["pills"] = await page.eval_on_selector_all("#entity-type-pills .tax-title", "els => els.map(e => e.textContent)")
@@ -895,14 +984,14 @@ def test_the_right_panel_stays_closed_until_something_is_clicked_and_the_hint_sh
             browser, page, errors = await _console(p, 1440, calls)
             out: dict[str, Any] = {"errors": errors}
             main = "document.getElementById('main').classList.contains('righthidden')"
-            await page.evaluate("switchSurface('browse')"); await page.wait_for_timeout(1500)
+            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse' && !document.getElementById('map-hint').hidden")
             out["first"] = await page.evaluate(f"[{main}, !document.getElementById('map-hint').hidden, localStorage.getItem('osiris.maphint')]")
-            await page.evaluate("onSpaceFocus('abc')"); await page.wait_for_timeout(300)
+            await page.evaluate("onSpaceFocus('abc')"); await _until(page, "document.getElementById('map-hint').hidden")
             out["clicked"] = await page.evaluate(f"[{main}, document.getElementById('map-hint').hidden]")
             await page.evaluate("toggleRight()")
             out["closed_again"] = await page.evaluate(main)
-            await page.evaluate("switchSurface('conversations')"); await page.wait_for_timeout(500)
-            await page.evaluate("switchSurface('browse')"); await page.wait_for_timeout(800)
+            await page.evaluate("switchSurface('conversations')"); await _until(page, "ACTIVE_SURFACE === 'conversations'")
+            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse'")
             out["second_open"] = await page.evaluate("document.getElementById('map-hint').hidden")
             await browser.close()
             return out
@@ -926,10 +1015,10 @@ def test_the_map_and_back_never_leaves_the_conversation_blank(chromium_available
             out: dict[str, Any] = {"errors": errors}
             # opened with no address at all: the page itself picks the conversation
             await page.evaluate("ADDR.applied = false; TALK.project = null; switchSurface('browse')")
-            await page.wait_for_timeout(700)
+            await _until(page, "ACTIVE_SURFACE === 'browse'")
             await page.evaluate("history.replaceState({}, '', '?open=agent:j1&v=chat'); TALK.job = 'j1';"
                                 " switchSurface('conversations')")
-            await page.wait_for_timeout(1500)
+            await _until(page, "!!document.getElementById('talk-text') && document.getElementById('talk-body').innerText.length > 0 && !!document.getElementById('talk-head').innerText.trim()")
             out["back"] = await page.evaluate(look)
             await browser.close()
             return out
@@ -958,13 +1047,13 @@ def test_from_the_map_to_the_list_on_a_phone_the_address_is_the_lists(
             where = "ACTIVE_SURFACE + ' ' + (new URLSearchParams(location.search).get('page') || '')"
             await page.evaluate("talkPicking(true); TALK.job = null; TALK.project = null")
             await page.evaluate("switchSurface('browse')")
-            await page.wait_for_timeout(400)
+            await _until(page, "(ACTIVE_SURFACE + ' ' + (new URLSearchParams(location.search).get('page') || '')) === 'browse map'")
             out: dict[str, Any] = {"map": await page.evaluate(where)}
             await page.evaluate("switchSurface('conversations')")
-            await page.wait_for_timeout(600)
+            await _until(page, "(ACTIVE_SURFACE + ' ' + (new URLSearchParams(location.search).get('page') || '')) === 'conversations '")
             out["list"] = await page.evaluate(where)
             await page.go_back()
-            await page.wait_for_timeout(800)
+            await _until(page, "(ACTIVE_SURFACE + ' ' + (new URLSearchParams(location.search).get('page') || '')) === 'browse map'")
             out["back"] = await page.evaluate(where)
             await browser.close()
             return out | {"errors": errors}
@@ -985,10 +1074,10 @@ def test_agents_that_cannot_be_read_are_said_and_come_by_themselves(
               window.__load = homeLoad; HOME_DATA = null; TALK.job = null; TALK.project = null;
               sessionStorage.clear(); history.replaceState({}, '', location.pathname);
               homeLoad = () => Promise.reject(new Error('down')); return renderConversations(); }""")
-            await page.wait_for_timeout(500)
+            await _until(page, "document.getElementById('talk-list').innerText.includes('could not be read')")
             out: dict[str, Any] = {"down": await page.evaluate(words)}
             await page.evaluate("homeLoad = window.__load; homeLoad().then(talkPaintFrame)")
-            await page.wait_for_timeout(1500)
+            await _until(page, "!document.getElementById('talk-list').innerText.includes('could not be read') && document.getElementById('talk-list').innerText.length > 10")
             out["up"] = await page.evaluate(words)
             await browser.close()
             return out | {"errors": errors}
@@ -1071,7 +1160,7 @@ def test_opening_the_map_still_shows_all_of_it(chromium_available: bool) -> None
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
             before = await page.evaluate("[document.getElementById('stage').classList.contains('panel'), document.getElementById('entity-taxonomy-bar').style.display]")
-            await page.evaluate("switchSurface('browse')"); await page.wait_for_timeout(2500)
+            await page.evaluate("switchSurface('browse')"); await _seen(page, ".taxonomy-total")
             after = await page.evaluate("[document.getElementById('stage').classList.contains('panel'), document.getElementById('entity-taxonomy-bar').style.display, getComputedStyle(document.getElementById('repo-pill')).visibility, document.getElementById('inspector-btn').hidden, getComputedStyle(document.querySelector('#cy')).visibility, getComputedStyle(document.getElementById('browse-drawer')).display, document.getElementById('main').classList.contains('on-home')]")
             await browser.close()
             return {"before": before, "after": after, "errors": errors}
@@ -1089,20 +1178,20 @@ def test_a_whole_command_stands_first_and_the_selection_stays_on_what_was_chosen
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
             out: dict[str, Any] = {"errors": errors}
-            await page.wait_for_timeout(1500)
+            await _until(page, "!!HOME_DATA && !!document.querySelector('#nav-items .lens-item')")
             rows = "OMNI_ITEMS.slice(0, 3).map(i => i.label)"
             await _type(page, "launch dee"); out["launch_first_draw"] = await page.evaluate(f"[{rows}, OMNI_SEL]")
-            await page.wait_for_timeout(900); out["launch_late"] = await page.evaluate(f"[{rows}, OMNI_SEL]")
-            await _type(page, "new project"); await page.wait_for_timeout(900); out["new"] = await page.evaluate(f"[{rows}, OMNI_SEL]")
-            await _type(page, "launch"); await page.wait_for_timeout(900)   # no name: not a whole command
+            await _asked(page, "launch dee"); out["launch_late"] = await page.evaluate(f"[{rows}, OMNI_SEL]")
+            await _type(page, "new project"); await _asked(page, "new project"); out["new"] = await page.evaluate(f"[{rows}, OMNI_SEL]")
+            await _type(page, "launch"); await _asked(page, "launch")   # no name: not a whole command
             out["bare"] = await page.evaluate("[OMNI_ITEMS[0].label, OMNI_ITEMS.some(i => i.label === 'Launch Dee')]")
             # rows that arrive later keep the selection on the very row that was chosen
-            await _type(page, "stop ada"); await page.wait_for_timeout(900)
+            await _type(page, "stop ada"); await _asked(page, "stop ada")
             out["kept"] = await page.evaluate("""(() => {
               OMNI_SEL = OMNI_ITEMS.length - 1; const was = OMNI_ITEMS[OMNI_SEL].label;
               const key = omniSelKey(); OMNI_ITEMS = [{cat: 'X', label: 'a', hint: ''}, {cat: 'X', label: 'b', hint: ''}].concat(OMNI_ITEMS); omniFollow(key);
               return [was, OMNI_ITEMS[OMNI_SEL].label]; })()""")
-            await _type(page, "stop ada"); await page.wait_for_timeout(900); await page.keyboard.press("Enter"); await page.wait_for_timeout(500)
+            await _type(page, "stop ada"); await _asked(page, "stop ada"); await page.keyboard.press("Enter"); await _until(page, "(document.getElementById('peek').className || '').includes('on')")
             out["ask"] = await page.evaluate("[document.getElementById('peek').className.includes('on'), document.querySelector('.peek-head') && document.querySelector('.peek-head').textContent]")
             out["stopped_yet"] = [c for c in calls if c[1].startswith("/agents/stop")]
             await browser.close()
@@ -1124,11 +1213,11 @@ def test_on_a_phone_back_from_a_conversation_comes_to_the_list_and_not_out_of_th
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 390, [])
             await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
-            await page.reload(); await page.wait_for_timeout(2500)
+            await page.reload(); await _ready(page)
             out: dict[str, Any] = {"errors": errors, "before": await page.evaluate("history.length")}
-            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1200)
+            await _ada(page)
             out["opened"] = await page.evaluate("[history.length, location.search]")
-            await page.go_back(); await page.wait_for_timeout(1000)
+            await page.go_back(); await _until(page, "document.querySelector('.talk').classList.contains('picking')")
             out["back"] = await page.evaluate("[location.pathname, location.search, document.querySelector('.talk').classList.contains('picking')]")
             await browser.close()
             return out
@@ -1148,19 +1237,23 @@ def test_on_a_phone_enter_is_a_new_line_and_a_round_button_inside_the_box_sends(
                 calls: list[tuple[str, str, Any]] = []
                 browser, page, errors = await _console(p, width, calls)
                 await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
-                await page.reload(); await page.wait_for_timeout(2500)
-                await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+                await page.reload(); await _ready(page)
+                await _ada(page)
                 shown = "(() => { const b = document.querySelector('.talk-send'); const r = b && b.getBoundingClientRect(); return b ? [getComputedStyle(b).display !== 'none' && !b.hidden, r.width, r.height] : null; })()"
                 row: dict[str, Any] = {"empty": await page.evaluate(shown)}
                 box = page.locator("#talk-text"); await box.click(); await page.keyboard.type("first line")
                 row["typed"] = await page.evaluate(shown)
-                await page.keyboard.press("Enter"); await page.wait_for_timeout(500)
+                await page.keyboard.press("Enter")
+                if width < 500:   # a new line and no send: the line is the thing to wait for, then a short wait shows that nothing is sent
+                    await _until(page, "document.getElementById('talk-text').value.includes('\\n')"); await page.wait_for_timeout(500)
+                else:
+                    await _posted(page, calls, "/home/send")
                 row["after_enter"] = [await box.input_value(), [c for c in calls if c[1].startswith("/home/send")]]
                 if width < 500:
                     await page.keyboard.type("second line")
                     inside = await page.evaluate("(() => { const b = document.querySelector('.talk-send').getBoundingClientRect(), t = document.getElementById('talk-text').getBoundingClientRect(); return b.left >= t.left && b.right <= t.right && b.top >= t.top && b.bottom <= t.bottom + 1; })()")
                     row["inside"] = inside
-                    await page.locator(".talk-send").click(); await page.wait_for_timeout(800)
+                    await page.locator(".talk-send").click(); await _posted(page, calls, "/home/send")
                     row["sent"] = [c[2] for c in calls if c[1].startswith("/home/send")]
                     row["hidden_after"] = await page.evaluate(shown)
                 out[str(width)] = row | {"errors": errors}
@@ -1182,12 +1275,12 @@ def test_on_a_phone_a_tap_on_a_slash_command_still_fills_the_box(chromium_availa
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 390, [])
             await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
-            await page.reload(); await page.wait_for_timeout(2500)
-            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
-            await page.locator("#talk-text").click(); await page.keyboard.type("/"); await page.wait_for_timeout(500)
+            await page.reload(); await _ready(page)
+            await _ada(page)
+            await page.locator("#talk-text").click(); await page.keyboard.type("/"); await _seen(page, "[data-slash]")
             rows = await page.locator("[data-slash]").count()
             first = "compact"
-            await page.locator('[data-slash="compact"]').click(); await page.wait_for_timeout(500)
+            await page.locator('[data-slash="compact"]').click(); await _until(page, "document.getElementById('talk-text').value.startsWith('/compact')")
             out = {"rows": rows, "first": first, "value": await page.locator("#talk-text").input_value(), "errors": errors}
             await browser.close()
             return out
@@ -1204,7 +1297,7 @@ def test_the_first_reads_start_with_the_page_and_the_first_real_read_takes_them(
             browser, page, errors = await _console(p, 390, [])
             await page.evaluate("sessionStorage.clear(); localStorage.clear(); history.replaceState({}, '', location.pathname)")
             page.reads.clear()
-            await page.reload(); await page.wait_for_timeout(2500)
+            await page.reload(); await _until(page, "!!HOME_DATA && Object.keys(NET_EARLY).filter(u => u.startsWith('/home') || u === '/needs' || u === '/agents/status').length === 0")
             out = await page.evaluate("({left: Object.keys(NET_EARLY), look: NET.look, since: typeof HOME_SINCE})")
             out["since_urls"] = sorted({r for r in page.reads if r.startswith("/home?since=")})
             out["errors"] = errors
@@ -1228,7 +1321,7 @@ def test_a_send_whose_answer_is_lost_is_not_sent_twice_and_typed_words_survive_a
                 posts: list[Any] = []
                 browser, page, errors = await _console(p, 390, [])
                 await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
-                await page.reload(); await page.wait_for_timeout(2500)
+                await page.reload(); await _ready(page)
                 sent = {"text": ""}
 
                 async def send(route: Any, _req: Any = None, *, posts: list[Any] = posts, sent: dict[str, str] = sent) -> None:
@@ -1242,20 +1335,22 @@ def test_a_send_whose_answer_is_lost_is_not_sent_twice_and_typed_words_survive_a
 
                 await page.route("**/home/send", send)
                 await page.route("**/sessions/*/conversation?*", read)
-                await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+                await _ada(page)
                 await page.locator("#talk-text").click(); await page.keyboard.type("do the thing")
                 kept = await page.evaluate("sessionStorage.getItem('osiris.drafts')")
                 if case == "lost":   # an agent between two steps takes words in at once: not seen means not there
                     await page.evaluate("(() => { let v = TALK.about; Object.defineProperty(TALK, 'about', { get: () => v && Object.assign({}, v, { state: 'idle' }), set: x => { v = x; } }); })()")
                 await page.locator(".talk-send").click()
-                await page.wait_for_timeout(4000 if case == "arrived" else 11500)
+                await _until(page, {"arrived": "!sessionStorage.getItem('osiris.drafts') && document.getElementById('talk-body').innerText.includes('do the thing')",
+                                    "lost": "document.getElementById('talk-box').innerText.includes('did not arrive')",
+                                    "busy": "document.getElementById('talk-box').innerText.includes('may still have arrived')"}[case])
                 row = {"posts": len(posts), "kept_before": kept, "draft_after": await page.evaluate("TALK.drafts[TALK.about.id] || ''"),
                        "said": await page.evaluate("document.getElementById('talk-box').innerText"),
                        "stored_after": await page.evaluate("sessionStorage.getItem('osiris.drafts')"), "errors": errors}
                 if case == "lost":   # a reload brings the unsent words back
-                    await page.reload(); await page.wait_for_timeout(2500)
+                    await page.reload(); await _ready(page)
                     if not await page.locator("#talk-text").count():
-                        await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1200)
+                        await _ada(page)
                     row["after_reload"] = await page.locator("#talk-text").input_value()
                 out[case] = row
                 await browser.close()
@@ -1288,8 +1383,8 @@ def test_a_long_conversation_works_out_and_draws_only_what_changed(chromium_avai
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, [])
             await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
-            await page.reload(); await page.wait_for_timeout(2500)
-            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+            await page.reload(); await _ready(page)
+            await _ada(page)
             out = await page.evaluate("""async () => {
               const mk = (i) => i % 3 === 0 ? { id: i + '.0', kind: 'operator', who: 'you', from: 'You', text: 'ask ' + i, at: new Date().toISOString() }
                 : { id: i + '.0', kind: 'agent', who: 'agent', from: 'Ada', text: 'answer ' + i, at: new Date().toISOString() };
@@ -1323,8 +1418,8 @@ def test_steps_open_where_they_stand_and_fold_in_place_when_words_follow(chromiu
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 390, [])
             await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
-            await page.reload(); await page.wait_for_timeout(2000)
-            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1200)
+            await page.reload(); await _ready(page)
+            await _ada(page)
             out = await page.evaluate("""async () => {
               const at = new Date(Date.now() - 65000).toISOString(), wait = (ms) => new Promise(r => setTimeout(r, ms));
               const box = document.getElementById('talk-body'), say = (id, kind, text) => ({ id, kind, who: kind === 'operator' ? 'you' : 'agent', text, at });
@@ -1358,8 +1453,8 @@ def test_scrolling_up_a_long_conversation_never_moves_the_page_against_the_reade
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, [])
             await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
-            await page.reload(); await page.wait_for_timeout(2500)
-            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+            await page.reload(); await _ready(page)
+            await _ada(page)
             out = await page.evaluate("""async () => {
               const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
               const box = document.getElementById('talk-body'); box.style.cssText = 'height:400px;overflow:auto;flex:none';
@@ -1409,8 +1504,8 @@ def test_code_in_an_answer_is_coloured_when_it_comes_near_the_view_with_the_same
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, [])
             await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
-            await page.reload(); await page.wait_for_timeout(2500)
-            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+            await page.reload(); await _ready(page)
+            await _ada(page)
             out = await page.evaluate("""async () => {
               const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
               const box = document.getElementById('talk-body'); box.style.cssText = 'height:400px;overflow:auto;flex:none';
@@ -1445,8 +1540,8 @@ def test_pictures_stand_as_a_row_of_thumbnails_above_the_words_in_the_box_and_in
                 calls: list[tuple[str, str, Any]] = []
                 browser, page, errors = await _console(p, width, calls)
                 await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
-                await page.reload(); await page.wait_for_timeout(2500)
-                await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+                await page.reload(); await _ready(page)
+                await _ada(page)
                 await page.locator("#talk-text").click()
                 row: dict[str, Any] = {}
                 row["added"] = await page.evaluate("""() => {
@@ -1460,13 +1555,13 @@ def test_pictures_stand_as_a_row_of_thumbnails_above_the_words_in_the_box_and_in
                 # the layer holds the very same letters in the box's own metrics, so a name has the box's width, line breaks and caret
                 row["layer"] = await page.evaluate("""() => { const t = document.getElementById('talk-text'), m = document.querySelector('.talk-mirror'), k = m.querySelector('.talk-mark'), a = getComputedStyle(t), b = getComputedStyle(m), c = getComputedStyle(k);
                   return { same: m.textContent.replace('\\u200b', '') === t.value, names: Array.from(m.querySelectorAll('.talk-mark')).map(e => e.textContent), box: ['fontSize', 'lineHeight', 'letterSpacing', 'wordSpacing', 'fontFamily', 'paddingLeft', 'paddingTop'].map(p => a[p]), layer: ['fontSize', 'lineHeight', 'letterSpacing', 'wordSpacing', 'fontFamily', 'paddingLeft', 'paddingTop'].map(p => b[p]), mark: [c.fontSize, c.paddingLeft, c.paddingRight, c.marginLeft, c.fontFamily, c.letterSpacing], width: [t.clientWidth, m.clientWidth], pointer: b.pointerEvents }; }""")
-                await page.locator(".paste-pic").nth(1).locator(".paste-x").click(); await page.wait_for_timeout(300)   # the middle one: a tap must hold at 390 too
+                await page.locator(".paste-pic").nth(1).locator(".paste-x").click(); await _until(page, "document.querySelectorAll('.paste-pic').length === 3")   # the middle one: a tap must hold at 390 too
                 row["left"] = await page.evaluate("[document.querySelectorAll('.paste-pic').length, PASTE.by[TALK.about.id].map(p => p.kind[0] + p.n)]")
                 if width < 500:
                     await page.locator(".talk-send").click()
                 else:
                     await page.locator("#talk-text").press("Enter")
-                await page.wait_for_timeout(1200)
+                await _until(page, "!document.querySelectorAll('.paste-pic').length && document.getElementById('talk-text').value === ''")   # sent: the row and the box are emptied when the console has answered
                 row["posted"] = [c[2] for c in calls if c[1].endswith("/picture")]
                 row["after_send"] = await page.evaluate("[document.querySelectorAll('.paste-pic').length, document.getElementById('talk-text').value]")
                 # messages: new and old, a missing file
@@ -1481,7 +1576,7 @@ def test_pictures_stand_as_a_row_of_thumbnails_above_the_words_in_the_box_and_in
                   talkPaint(); const body = document.getElementById('talk-body'), turns = body.querySelectorAll('.talk-turn.you:not(.waiting)');
                   return { thumbs: Array.from(turns).map(t => t.querySelectorAll('.talk-thumb').length), above: Array.from(turns).map(t => { const th = t.querySelector('.talk-thumbs'), w = t.querySelector('.talk-plain'); return !!th && th.getBoundingClientRect().bottom <= (t.querySelector('.talk-plain').lastChild.nodeType === 3 ? w.getBoundingClientRect().bottom : 1e9); }),
                     text: body.innerText.replace(/\\s+/g, ' '), links: body.querySelectorAll('.talk-picref').length }; }""", [P, D])
-                await page.wait_for_timeout(800)
+                await _until(page, "document.querySelectorAll('#talk-body .talk-thumb.gone').length === 3")   # the three missing files each say so
                 row["gone"] = await page.evaluate("Array.from(document.querySelectorAll('#talk-body .talk-thumb.gone')).map(e => e.innerText.replace(/\\s+/g, ' '))")
                 row["errors"] = errors
                 out[str(width)] = row

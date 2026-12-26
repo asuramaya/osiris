@@ -294,8 +294,11 @@ function chinPaint() {
   var prefs = CHIN.prefs || chinPrefs(null), measure = chinMeasure();
   var avail = width - 16 - 70;           // the padding and the More button
   var touch = !!window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  // the reload and the mark for old numbers stand in the same row and take their part of it
+  var phone = !!window.matchMedia && window.matchMedia('(max-width: 720px)').matches, reload = typeof staleItemHtml === 'function' && staleItemHtml();
+  if (reload) avail -= phone ? 48 : measure('New version, reload') + 48;
+  if (CHIN.old) avail -= measure('OLD') + 28;
   // Settings is in the menu rail on a wide screen; on a phone Backups and Settings sit behind "More" and the two pages take the bar
-  var phone = !!window.matchMedia && window.matchMedia('(max-width: 720px)').matches;
   CHIN.plan = chinModel(CHIN.data, prefs, avail, measure, (typeof netNow === 'function' ? netNow() : Date.now()), touch ? 60 : 0, phone ? ['backup', 'settings'] : ['settings']);
   var html = chinBarHtml(CHIN.plan, !!CHIN.old);
   if (bar.dataset.html !== html) { var had = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.chin; bar.innerHTML = html; bar.dataset.html = html;

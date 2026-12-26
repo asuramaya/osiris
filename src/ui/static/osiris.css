@@ -2650,6 +2650,11 @@ p.chin-sub { padding-left: 0; }
   .chin-tab { flex: 1; min-height: 44px; font: inherit; font-size: 14px; color: var(--muted); background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; }
   .chin-tab[aria-current] { color: var(--text-strong); font-weight: 600; border-bottom-color: var(--blue); }
   .chin-tab:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+  /* one row: the reload is a mark, and what does not fit is behind More. A problem keeps its words, on a line above */
+  .chin-stale .chin-text, .chin-more .chin-text { display: none; }
+  .chin-stale .chin-glyph { font-size: 16px; color: var(--blue); }
+  .chin-items, .chin-bar:not(:has(.chin-stack)) { flex-wrap: nowrap; }
+  .chin-problems.chin-stack { order: -1; }
 }
 @media (pointer: coarse) {
   .chin-bar { min-height: 48px; }

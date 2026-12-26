@@ -75,12 +75,27 @@ def _helpers_dir(state: dict[str, Any], projects: Path | None = None) -> Path | 
     return path.with_suffix("") / "subagents" if path is not None else None
 
 
+def _first_time(path: Path) -> float | None:
+    """The time on the first line of a helper's file (when it began), or None."""
+    try:
+        with path.open("rb") as fh:
+            first = fh.readline(65536)
+        when = home._when(json.loads(first).get("timestamp"))
+    except (OSError, ValueError, AttributeError):
+        return None
+    return when.timestamp() if when is not None else None
+
+
 def children(
     state: dict[str, Any], *, running: bool, projects: Path | None = None,
     now: float | None = None,
 ) -> list[dict[str, Any]]:
     """The session's helpers and running shells, running ones first: {id, kind, name, running,
-    started}. A session that is not running has nothing running under it, whatever its file says."""
+    started, ended}. A session that is not running has nothing running under it, whatever its file
+    says. `ended` is when a helper that is not running stopped: None while it runs and None where
+    no end is known (it is not guessed): the harness's own doneAt, or the last word a helper known
+    only by its file wrote. `started` of such a helper is the time on the first line of its file,
+    None when that cannot be read."""
     now = now or time.time()
     out: dict[str, dict[str, Any]] = {}
     for item in state.get("fan") or []:
@@ -96,6 +111,7 @@ def children(
         out[str(item["id"])] = {
             "id": str(item["id"]), "kind": kind, "running": live,
             "started": _at(item.get("startedAt")),
+            "ended": None if live else _at(item.get("doneAt")),
             "name": home._step_of(label) if kind == "shell" else home._short(label, 90),
             # a command nothing could name ("Running a script"): says nothing, so an overview may
             # leave it out (it still counts as running)
@@ -119,11 +135,14 @@ def children(
             continue
         told = _json(meta) or {}
         name = home._short(told.get("description") or told.get("agentType") or "Helper", 90)
-        ended.append((last, {"id": ident, "kind": "helper", "running": False, "started": last,
-                             "name": name, "command": None}))
+        began = _first_time(meta.with_name(f"agent-{ident}.jsonl"))
+        ended.append((last, {"id": ident, "kind": "helper", "running": False, "started": began,
+                             "ended": last, "name": name, "command": None}))
     ended.sort(key=lambda e: -e[0])
     rows = [*out.values(), *(e for _, e in ended[:_HELPERS])]
-    return sorted(rows, key=lambda r: (not r["running"], r["kind"], -(r["started"] or 0)))
+    return sorted(rows, key=lambda r: (not r["running"], r["kind"],
+                                       -((r["started"] if r["running"] else r["ended"]
+                                          or r["started"]) or 0)))
 
 
 def read_status(

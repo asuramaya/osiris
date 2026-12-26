@@ -203,3 +203,41 @@ def test_a_command_nothing_could_name_is_marked_generic_so_an_overview_can_leave
     state2 = {"fan": [{"id": "b3aaaaaaa", "kind": "shell", "label": "cd /tmp"}]}
     only = agent_status.children(state2, running=True)[0]
     assert only["name"] == "Running a script" and only["generic"] is True
+
+
+def test_every_helper_that_is_not_running_says_when_it_ended(tmp_path: Path) -> None:
+    fan = [{"id": "hp1", "kind": "agent", "label": "Read the logs", "startedAt": 5000},
+           {"id": "hp2", "kind": "agent", "label": "Check the tests", "startedAt": 5000,
+            "doneAt": 9000}]
+    job = _session(tmp_path, fan)
+    # a helper known only by its file: it began at the time on its first line, its last word is
+    # when it ended
+    log = tmp_path / "projects" / "yard" / SID / "subagents" / "agent-cc33.jsonl"
+    log.write_text(json.dumps({"timestamp": "2026-12-23T11:59:00Z"}) + "\n" + "{}\n")
+    log.with_name("agent-cc33.meta.json").write_text(json.dumps({"description": "Read cc33"}))
+    os.utime(log, (NOW - 100,) * 2)
+    # a first line that is broken, one with no time, and an empty file: no start is made up
+    for name, text in (("dd44", "this is not json\n"), ("ee55", '{"type": "user"}\n'),
+                       ("ff66", "")):
+        (log.parent / f"agent-{name}.jsonl").write_text(text)
+        (log.parent / f"agent-{name}.meta.json").write_text(json.dumps({"description": name}))
+    got = {c["id"]: c for c in st.children(job, running=True, projects=tmp_path / "projects",
+                                           now=NOW)}
+    assert got["hp1"]["running"] is True and got["hp1"]["ended"] is None
+    assert got["hp2"]["running"] is False and got["hp2"]["ended"] == 9      # written done
+    assert got["aa11"]["running"] is False and got["aa11"]["ended"] == NOW   # its last word
+    assert got["aa11"]["started"] is None               # no time on its first line: not guessed
+    assert got["cc33"]["started"] == 1798027140.0 and got["cc33"]["ended"] == NOW - 100
+    assert all(got[n]["started"] is None and got[n]["ended"] for n in ("dd44", "ee55", "ff66"))
+    # a session that is not running: nothing runs under it; an end that is not known is not made up
+    over = {c["id"]: c for c in st.children(job, running=False, projects=tmp_path / "projects",
+                                            now=NOW)}
+    assert all(c["running"] is False for c in over.values())
+    assert over["hp1"]["ended"] is None and over["hp2"]["ended"] == 9
+    # finished ones come newest ended first
+    ids = [c["id"] for c in st.children(job, running=False, projects=tmp_path / "projects",
+                                        now=NOW) if c["kind"] == "helper"]
+    assert ids.index("aa11") < ids.index("cc33") < ids.index("hp2")
+    # the harness panel passes them on as they are
+    from src.orchestrator import harness_panel
+    assert "ended" in harness_panel.read(job, None, projects=tmp_path / "projects")["helpers"][0]

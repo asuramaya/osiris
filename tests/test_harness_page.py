@@ -49,9 +49,9 @@ def _look(width: int) -> dict[str, Any]:
             browser, page, errors = await _console(p, width, [])
             await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
             await page.reload()
-            await page.wait_for_timeout(2000)
+            await page.wait_for_selector(".crew-nm, .talk-pick-name", state="attached", timeout=20000)
             await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click()
-            await page.wait_for_timeout(1200)
+            await page.wait_for_selector("#talk-head", state="attached", timeout=20000)
             out: dict[str, Any] = await page.evaluate(SHOW, width < 500)
             await browser.close()
             return out | {"errors": errors}

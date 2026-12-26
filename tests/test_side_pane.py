@@ -159,23 +159,23 @@ def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_broug
             q = page.evaluate
             over = "(() => { const b = document.querySelector('.sd-body'); return b.scrollHeight - b.clientHeight; })()"
             foot = "document.querySelector('.sd-foot').innerText"
-            await q("detLoad()"); await page.wait_for_timeout(400)
+            await q("detLoad()"); await page.wait_for_selector(".sd-part[aria-pressed=true]", state="attached", timeout=20000)
             res: dict[str, Any] = {"part": await q("document.querySelector('.sd-part[aria-pressed=true]').textContent")}
             await page.click("[data-side-part=yours]")        # the page itself asks these in its middle, so they are not what comes first here
-            await page.click(".sd-list .sd-open"); await page.wait_for_timeout(300)
+            await page.click(".sd-list .sd-open"); await page.wait_for_selector("#det-answer", state="attached", timeout=20000)
             await page.fill("#det-answer", "Green"); await q("detPaint()"); res["kept"] = await page.input_value("#det-answer")
-            await page.press("#det-answer", "Enter"); await page.wait_for_timeout(400)
+            await page.press("#det-answer", "Enter"); await page.wait_for_selector(".sd-said", state="attached", timeout=20000)
             res["refused"] = [await page.text_content(".sd-said"), await page.input_value("#det-answer")]
-            await page.press("#det-answer", "Enter"); await page.wait_for_timeout(500)
+            await page.press("#det-answer", "Enter"); await page.wait_for_function("document.querySelector('.sd-body').textContent.includes('Thing number 0')", timeout=20000)
             res["after"] = await page.text_content(".sd-body")
             await page.click("[data-side-back]") if await page.query_selector("[data-side-back]") else None
             res["list"] = [await q(over), await q("document.querySelectorAll('.sd-list > li').length"), await q(foot)]
             await page.click("[data-side-turn='1']"); res["next"] = await q(foot); await page.click("[data-side-turn='-1']"); res["back"] = await q(foot)
             first = await page.text_content(".sd-list .sd-t")
-            await page.hover(".sd-list > li"); await page.click("[data-side-done] >> nth=0"); await page.wait_for_timeout(400)
+            await page.hover(".sd-list > li"); await page.click("[data-side-done] >> nth=0"); await page.wait_for_selector("[data-det-undo]", state="attached", timeout=20000)
             res["done"] = [first != await page.text_content(".sd-list .sd-t"), await q(foot)]
-            await page.click("[data-det-undo]"); await page.wait_for_timeout(300)
-            res["scope"] = await q("[location.search, DET.scope.kind]"); await page.click("[data-side-level=global]"); await page.wait_for_timeout(300)
+            await page.click("[data-det-undo]"); await page.wait_for_function("!document.querySelector('[data-det-undo]')", timeout=20000)
+            res["scope"] = await q("[location.search, DET.scope.kind]"); await page.click("[data-side-level=global]"); await page.wait_for_function("DET.scope.kind === 'global'", timeout=20000)
             res["level"] = await q("[location.search, DET.scope.kind]")
             res["errors"] = errors
             await browser.close(); return res

@@ -36,7 +36,7 @@ function staleAction(mine, now, hidden, busy) {
 
 function staleItemHtml() {
   if (!staleDiffers(STALE.mine, STALE.now)) return '';
-  return '<button type="button" class="chin-item chin-stale" data-stale="reload" aria-label="A new version of this page is ready. Reload to use it.">' +
+  return '<button type="button" class="chin-item chin-stale" data-stale="reload" title="A new version of this page is ready. Reload to use it." aria-label="A new version of this page is ready. Reload to use it.">' +
     '<span class="chin-glyph" aria-hidden="true">\u21BB</span><span class="chin-text">New version, reload</span></button>';
 }
 

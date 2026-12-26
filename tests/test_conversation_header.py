@@ -42,7 +42,7 @@ def _look(width: int) -> dict[str, Any]:
         async with async_playwright() as p:
             browser, page, errors = await _console(p, width, [])
             await page.click("text=Agents")
-            await page.wait_for_timeout(500)
+            await page.wait_for_function("ACTIVE_SURFACE === 'conversations' && !!document.querySelector('.talk')", timeout=20000)
             out: dict[str, Any] = {"errors": errors}
             for name, sc in CASES.items():
                 out[name] = await page.evaluate(SHOW, [sc])
@@ -88,7 +88,7 @@ def test_a_change_at_the_foot_of_the_box_leaves_what_is_being_typed_alone(chromi
         async with async_playwright() as p:
             browser, page, _errors = await _console(p, 1280, [])
             await page.click("text=Agents")
-            await page.wait_for_timeout(500)
+            await page.wait_for_function("ACTIVE_SURFACE === 'conversations' && !!document.querySelector('.talk')", timeout=20000)
             await page.evaluate(SHOW, [CASES["busy"]])
             got: dict[str, Any] = await page.evaluate("""() => {
               CREW.who = null; talkPaintBox(); const t = document.getElementById('talk-text'); t.focus(); t.value = 'half a sent'; t.setSelectionRange(4, 4);
@@ -116,7 +116,7 @@ def test_helpers_are_conversations_beside_the_agent_and_its_status_stays(chromiu
         async with async_playwright() as p:
             browser, page, errors = await _console(p, width, [])
             await page.click("text=Agents")
-            await page.wait_for_timeout(500)
+            await page.wait_for_function("ACTIVE_SURFACE === 'conversations' && !!document.querySelector('.talk')", timeout=20000)
             got: dict[str, Any] = await page.evaluate("""() => {
               const kid = (i, x) => Object.assign({id: 'h' + i, kind: 'helper', name: 'Reads part ' + i, running: i < 2}, x), strip = (talk, line) => { const d = document.createElement('div'); d.innerHTML = talkStripHtml(talk, CREW, {line}); return d; };
               CREW.live = {sessions: {j: {children: [kid(0, {name: 'Reads <b>the</b> tests'}), {id: 'c1', kind: 'shell', name: 'npm test', running: true}].concat([1, 2, 3, 4, 5, 6, 7, 8].map(i => kid(i)))}, none: {children: []}}};
