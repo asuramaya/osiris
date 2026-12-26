@@ -3085,6 +3085,12 @@ button.dg-name:hover { color: var(--text-strong); }
 /* The one-time hint on the map (shown once per browser, gone after the first click) */
 .map-hint { position: absolute; left: 14px; top: 56px; max-width: 220px; transform: none; z-index: 6; padding: 4px 12px; border-radius: 12px; background: rgb(var(--panel-rgb) / 0.85); color: var(--muted); font-size: 12px; pointer-events: none; white-space: normal; }
 .map-hint[hidden] { display: none; }
+/* in place of the map where none can be drawn */
+#cy.no-map > :not(.map-none) { display: none !important; }
+.map-none { position: absolute; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px 24px 68px; text-align: center; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5; }
+.map-none[hidden] { display: none; }
+.map-none > * { margin: 0; max-width: 520px; overflow-wrap: anywhere; }
+.map-none h2 { font-size: 16px; color: var(--text-strong); }
 
 /* Nothing of the Map shows before the Map is open: the first paint is already the plain page (index.html
    starts in that state and console.js changes it only when the Map is opened). */

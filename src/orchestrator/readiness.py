@@ -35,6 +35,20 @@ STEP_ORDER = (
 )
 
 
+# what an install must be able to do for a step to be possible at all (the names of
+# src.missing.capabilities): a page leaves the step out where it cannot. Older records are
+# encrypted by the background worker; the copies, their checks and the restart that is watched
+# belong to the services and timers in deploy/, which an install made by setup does not have.
+STEP_NEEDS: dict[str, str] = {
+    "recovery_enrolled": "security_key", "recovery_verified": "security_key",
+    "recovery_copy_off_box": "security_key", "services_restarted": "deploy_units",
+    "data_encrypted": "worker", "backup_password_set": "deploy_units",
+    "offload_target_present": "deploy_units", "offload_run": "deploy_units",
+    "offload_current": "deploy_units", "wal_backlog": "deploy_units",
+    "restore_test_passed": "deploy_units",
+}
+
+
 def _step(key: str, label: str, status: StepStatus, reason: str | None,
           action: dict[str, Any] | None, *, mode: Literal["auto", "hands"] = "auto",
           progress: dict[str, Any] | None = None,
@@ -377,6 +391,8 @@ def compute_readiness_steps(
 
     steps.append(_tpm_step(soul_key, key_present))
 
+    for s in steps:
+        s["needs"] = STEP_NEEDS.get(s["key"])
     for s in steps:
         if s["status"] != "done" and not s["optional"]:
             s["current"] = True

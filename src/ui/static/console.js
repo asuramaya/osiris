@@ -1633,9 +1633,26 @@ function railSet(open) {
 (function() { var m = $('main'); if (m) m.classList.add('righthidden'); else window.addEventListener('DOMContentLoaded', function() { $('main').classList.add('righthidden'); }); })();
 var MAP_HINT_KEY = 'osiris.maphint', MAP_HINT_TIMER = 0;
 function mapHintShow() {
-  var el = $('map-hint'); if (!el) return;
+  var el = $('map-hint'); if (!el || !$('map-none').hidden) return;
   try { if (localStorage.getItem(MAP_HINT_KEY)) return; localStorage.setItem(MAP_HINT_KEY, '1'); } catch (e) { /* private window: shown again next time */ }
   el.hidden = false; clearTimeout(MAP_HINT_TIMER); MAP_HINT_TIMER = setTimeout(mapHintHide, 12000);
+}
+// Where no map can be drawn a calm page stands in its place, and the table under it still lists everything.
+// `why`: the server's sentence for an install that cannot draw it; `again`: it failed this time, so it can be tried again.
+var MAP_NEVER = '';
+function mapNo() { return MAP_NEVER || (typeof firstdayNoMap === 'function' ? firstdayNoMap() : ''); }
+function mapNone(why, again) {
+  var el = $('map-none'), on = !!(why || again); if (!again && why) MAP_NEVER = why;
+  if (!el) return; el.hidden = !on; $('cy').classList.toggle('no-map', on); if (!on) { el.innerHTML = ''; return; }
+  mapHintHide();
+  el.innerHTML = '<h2>' + (again ? 'The map could not be loaded' : 'This install does not draw the map') + '</h2>' +
+    (why ? '<p>' + homeText(why).replace(/`([^`]+)`/g, '<code>$1</code>') + '</p>' : '') + '<p>The table below lists everything that is recorded.</p>' +
+    (again ? '<button type="button" class="home-act" onclick="mapNone(); osirisMapStart()">Try again</button>' : '');
+}
+async function mapNever() {
+  if (typeof firstdayReady === 'function') await firstdayReady();
+  if (mapNo()) mapNone(mapNo()); else mapNone();
+  return !!mapNo();
 }
 function mapHintHide() { var el = $('map-hint'); if (el) el.hidden = true; clearTimeout(MAP_HINT_TIMER); }
 function toggleLeft() { railSet(!$('main').classList.contains('railopen')); _afterResize(); }
@@ -1822,9 +1839,9 @@ function runOmniSearch(q) {
     const quick = typeof searchInstant === 'function' ? searchInstant(q, found) : { open: [], mail: [], agents: [], memory: [] };
     const more = typeof searchEverything === 'function' ? searchEverything(found, quick.mail) : [];
     // pages, settings and commands stand above what the server and the graph found; "Show on the map" is last
-    const onMap = { cat: 'Everything', label: 'Show \u201c' + q.trim() + '\u201d on the map', hint: 'Map', run: () => { switchSurface('browse').then(() => filterEntitySearch(q.trim())); } };
+    const onMap = mapNo() ? [] : [{ cat: 'Everything', label: 'Show \u201c' + q.trim() + '\u201d on the map', hint: 'Map', run: () => { switchSurface('browse').then(() => filterEntitySearch(q.trim())); } }];
     const acts = typeof omniActionItems === 'function' ? omniActionItems(q) : []; // a whole command stands first, the rest last
-    return acts.filter(i => i.first).concat(quick.open, quick.mail, quick.agents, quick.memory, toolHits, compHits, more, graph || [], [onMap]).slice(0, 44)
+    return acts.filter(i => i.first).concat(quick.open, quick.mail, quick.agents, quick.memory, toolHits, compHits, more, graph || [], onMap).slice(0, 44)
       .concat(typeof talkFindRows === 'function' ? talkFindRows(omniTalkRepaint) : [])
       .concat(acts.filter(i => !i.first));
   };

@@ -165,6 +165,7 @@
         <div id="legend-panel" class="legend-panel" hidden></div>
         <div id="graph-breadcrumbs" class="graph-breadcrumbs"></div>
         <div id="space-status-line">loading…</div>
+        <div id="map-none" class="map-none" role="status" hidden></div>
       </div>
       <div class="table-drawer" id="browse-drawer">
         <button class="table-drawer-handle" id="browse-drawer-handle" onclick="toggleTableDrawer()">
@@ -233,15 +234,17 @@
   // loaded first, can't import this module) await the instance before wiring it up.
   // Built when the map is first opened, not with every page: the whole graph is dozens of large
   // reads, and they kept a page that only shows agents waiting for its own.
-  window.osirisMapStart = () => window.__spaceReady = window.__spaceReady || import("/ui/space.js").then(({ initSpace }) => initSpace({
+  // An install that cannot draw the map says so before (mapNever), and is then never asked for one.
+  window.osirisMapStart = () => window.__spaceReady = window.__spaceReady || mapNever().then((never) => never ? null : import("/ui/space.js").then(({ initSpace }) => initSpace({
     status: document.getElementById("space-status-line"),
     onFocus: (id) => { if (window.onSpaceFocus) window.onSpaceFocus(id); },
-  })).then((api) => { window.OsirisSpace = api; if (window.onSpaceReady) window.onSpaceReady(); return api; })
+  })).then((api) => { window.OsirisSpace = api; if (window.onSpaceReady) window.onSpaceReady(); return api; }))
     .catch((err) => {
+      if (err.never) { mapNone(err.never); return null; }
       console.error("space init failed", err);
       window.__spaceReady = null; // the next visit to the map tries again
-      var el = document.getElementById("space-status-line");
-      if (el) el.textContent = "ERROR: " + err.message;
+      mapNone("", true);
+      return null;
     });
   if (ACTIVE_SURFACE === 'browse') window.osirisMapStart();
 </script>

@@ -85,13 +85,19 @@ function setStepHtml(s) {
 }
 function setBoxHtml(box) {
   if (!box) return '<p class="home-quiet">Checking…</p>';
-  var v = box.version, ver = !v || v.error || !v.running_sha ? 'The running version could not be read.' : v.in_sync ? 'The running version is up to date.' : 'An update is ready but not running yet.';
-  var out = '<h3 class="set-head">Version</h3><p>' + ver + '</p><h3 class="set-head">Set-up</h3>';
+  // an install that keeps no version set aside for updates has nothing to compare: then nothing is said about it
+  var v = box.version, none = !!v && v.deploy_snapshot_sha === null;
+  var ver = !v || v.error || !v.running_sha ? 'The running version could not be read.' : v.in_sync ? 'The running version is up to date.' : 'An update is ready but not running yet.';
+  var out = (none ? '' : '<h3 class="set-head">Version</h3><p>' + ver + '</p>') + '<h3 class="set-head">Set-up</h3>';
   if (!box.steps) return out + '<p class="home-result bad" role="alert">The set-up could not be checked.</p>';
+  // a step this install cannot do is not shown (each says what it needs); one line says what the full install adds
+  var can = box.can || {}, steps = box.steps.filter(function(s) { return !s.needs || can[s.needs] !== false; });
   // an optional step left out is a choice, not something waiting
-  var left = box.steps.filter(function(s) { return s.status !== 'done' && !s.optional; }), rest = box.steps.filter(function(s) { return left.indexOf(s) < 0; });
+  var left = steps.filter(function(s) { return s.status !== 'done' && !s.optional; }), rest = steps.filter(function(s) { return left.indexOf(s) < 0; });
   return out + (left.length ? '<ul class="set-steps">' + left.map(setStepHtml).join('') + '</ul>' : '<p>Everything is set up.</p>') +
-    (rest.length ? '<details class="set-more"><summary>' + (left.length ? 'Already done' : 'What was set up') + '</summary><ul class="set-steps">' + rest.map(setStepHtml).join('') + '</ul></details>' : '');
+    (rest.length ? '<details class="set-more"><summary>' + (left.length ? 'Already done' : 'What was set up') + '</summary><ul class="set-steps">' + rest.map(setStepHtml).join('') + '</ul></details>' : '') +
+    (can.deploy_units === false ? '<p>Copies of your records are made by hand here. <button type="button" class="set-link" data-set-do="backups">Open Backups</button></p>' : '') +
+    (box.adds ? '<p class="home-quiet">' + homeText(box.adds).replace(/`([^`]+)`/g, '<code>$1</code>') + '</p>' : '');
 }
 // A repair answers with counts under program names: read the plain numbers out, keep the rest folded.
 function setCounts(out) {
@@ -158,11 +164,11 @@ async function setLoad() {
 async function setLoadBox() {
   var read = function(path) { return fetch(path).then(function(r) { return r.ok ? r.json() : {}; }).catch(function() { return {}; }); };
   var got = await Promise.all([read('/readiness'), read('/deploy-status')]);
-  PREFS.box = { steps: got[0].steps, version: got[1] };
+  PREFS.box = { steps: got[0].steps, can: got[0].can, adds: got[0].full_adds, version: got[1] };
   if (!setBoxOpen()) return;
   setPaint(true);
   // steps Osiris is still working on are read again, sooner while one reports its progress
-  var left = (got[0].steps || []).filter(function(s) { return s.mode === 'auto' && s.status !== 'done'; });
+  var can = got[0].can || {}, left = (got[0].steps || []).filter(function(s) { return (!s.needs || can[s.needs] !== false) && s.mode === 'auto' && s.status !== 'done'; });
   clearTimeout(PREFS.again);
   if (left.length) PREFS.again = setTimeout(function() { if (setBoxOpen()) setLoadBox(); }, left.some(function(s) { return s.progress; }) ? 10000 : 60000);
 }

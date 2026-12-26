@@ -46,7 +46,9 @@ def capabilities(redis_url: str = "") -> dict[str, bool]:
     """What this install can do, as plain yes or no, for a page that must not offer what cannot
     work: the map (the graph library), a security key (the keys library), the background worker
     (its queue library, and an address for the queue), and search by meaning (the search model).
-    A look for the package, never an import."""
+    A look for the package, never an import. `deploy_units`: the services and timers kept in
+    deploy/ run here, the copies to another place and their checks among them. Setup installs
+    none of them, with a worker or without, so an install it made (it keeps a record) has none."""
     import importlib.util
 
     def has(name: str) -> bool:
@@ -57,7 +59,30 @@ def capabilities(redis_url: str = "") -> dict[str, bool]:
 
     return {"map": has("igraph"), "security_key": has("fido2"),
             "worker": has("arq") and redis_url.strip().lower() not in ("", "off", "none"),
-            "meaning_search": has("model2vec")}
+            "meaning_search": has("model2vec"),
+            "deploy_units": not (
+                Path.home() / ".local" / "state" / "osiris" / "setup.json").is_file()}
+
+
+def no_map() -> str | None:
+    """Why this install cannot draw the map, for a reader; None where it can. A page is told
+    before it asks for the map, because a browser writes every refused request to its console."""
+    if capabilities()["map"]:
+        return None
+    return ("Drawing the map needs the package igraph, which only the full install has. "
+            f"Add it with `{full_command()}`.")
+
+
+def full_adds(can: dict[str, bool]) -> str | None:
+    """One line on what the full install would add to this one; None where nothing is missing."""
+    more = [words for key, words in (
+        ("map", "the map"), ("meaning_search", "search by meaning"),
+        ("security_key", "recovery with a security key"),
+        ("worker", "background work such as encrypting older records")) if can.get(key) is False]
+    if not more:
+        return None
+    listed = more[0] if len(more) == 1 else f"{', '.join(more[:-1])} and {more[-1]}"
+    return f"The full install adds {listed}. Add it with `{full_command()}`."
 
 
 def need(package: str, what: str) -> Any:

@@ -184,7 +184,8 @@ export function ringsFor(sessions) {
 const _DTYPE_CTOR = { f: Float32Array, H: Uint16Array, B: Uint8Array, I: Uint32Array };
 function decodeSnapshot(buf) {
   const dv = new DataView(buf);
-  const headerLen = dv.getUint32(0, true);
+  const headerLen = buf.byteLength < 4 ? Infinity : dv.getUint32(0, true);
+  if (headerLen > buf.byteLength - 4) throw new Error("the answer holds no map");
   const headerBytes = new Uint8Array(buf, 4, headerLen);
   const header = JSON.parse(new TextDecoder().decode(headerBytes));
   const bodyStart = 4 + headerLen;
@@ -208,10 +209,19 @@ function decodeSnapshot(buf) {
 // delta stream resumes, so nothing between the snapshot and now is missed.
 // what a node is called on this page: an install with no seats says its agents by program and project, a promise as a promise (firstday.js)
 function nodeLabel(type, label) { return typeof firstdayLabelFor === 'function' ? firstdayLabelFor(type, label) : label; }
+async function readSnapshot(fresh) {
+  const res = await fetch("/graph/stream" + (fresh ? "?fresh=1" : ""));
+  // anything else than a snapshot (a refusal, a page of a proxy) is never read as one. 501: this
+  // install cannot draw the map, and the server says why in a sentence for the reader.
+  if (!res.ok || !(res.headers.get("content-type") || "").startsWith("application/octet-stream")) {
+    const err = new Error(`the answer holds no map (${res.status})`);
+    if (res.status === 501) err.never = String(((await res.json().catch(() => null)) || {}).detail || "This install cannot draw the map.");
+    throw err;
+  }
+  return decodeSnapshot(await res.arrayBuffer());
+}
 async function fetchStreamSnapshot(fresh = false) {
-  const buf = await fetch("/graph/stream" + (fresh ? "?fresh=1" : "")).then(
-    (r) => r.arrayBuffer());
-  const snap = decodeSnapshot(buf);
+  const snap = await readSnapshot(fresh);
   const nodes = [];
   for (let i = 0; i < snap.count; i++) {
     nodes.push({
@@ -326,7 +336,9 @@ export async function initSpace(container) {
   // the header says how many things the map draws, so it is told whenever the map says it
   function setStatus(text) { statusEl.textContent = text; if (window.onSpaceStatus) window.onSpaceStatus(); }
 
-  const typeColors = await loadTypeColors();
+  // the graph is read before anything is drawn: when it does not come, nothing half built stays behind
+  setStatus("loading the whole graph…");
+  const [typeColors, firstRead] = await Promise.all([loadTypeColors(), fetchStreamSnapshot()]);
 
   // ---- renderer / scene / camera -----------------------------------------------------
   // pixel ratio capped at 1.5 and antialias only below/at native DPR: AA is a real GPU cost
@@ -1806,9 +1818,8 @@ export async function initSpace(container) {
   // far/mid/near branch, tests deleted along with them. See positionLabels/pickLabels below
   // for the one label rule that replaces it (viewport top-N by degree, de-overlapped, at
   // every zoom, no separate project-label pass).
-  setStatus("loading the whole graph…");
   let { nodes, edges, edgeClassByType, projectAggregates, communityAggregates, watermark } =
-    await fetchStreamSnapshot();
+    firstRead;
   applyLensStateFromHash(); // before the first buildScene/fitToNodes so the initial render already reflects a shared link
   buildProjectFillModel(projectAggregates, edges);
   buildCommunityModel(communityAggregates);

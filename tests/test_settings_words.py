@@ -188,6 +188,41 @@ def test_set_up_folds_away_when_done_and_says_what_is_left() -> None:
     assert "osiris soul-key verify-recovery" in part and "PIN" in part
 
 
+@pytest.mark.skipif(_NODE is None, reason="node is not installed")
+def test_steps_this_install_cannot_do_are_left_out_and_one_line_says_what_is_missing() -> None:
+    def step(label: str, needs: str | None) -> dict[str, object]:
+        return {"key": label, "label": label, "status": "missing", "mode": "auto", "needs": needs}
+
+    steps = [step("Key made", None), step("Touch your key", "security_key"),
+             step("Encrypting", "worker"), step("Copy to another place", "deploy_units")]
+    adds = "The full install adds <the map>. Add it with `./osiris setup --with-worker`."
+    nothing = {"running_sha": None, "deploy_snapshot_sha": None, "in_sync": False}
+    small, full, older, lost, setup = _node(
+        f"[{{steps:{json.dumps(steps)},version:{json.dumps(nothing)},adds:{json.dumps(adds)},"
+        "can:{map:false,security_key:false,worker:false,deploy_units:false}},"
+        f"{{steps:{json.dumps(steps)},version:{{running_sha:'x',deploy_snapshot_sha:'y'}},"
+        "can:{map:true,security_key:true,worker:true,deploy_units:true},adds:null},"
+        f"{{steps:{json.dumps(steps)},version:{{running_sha:'x',in_sync:true}}}},"
+        f"{{steps:{json.dumps(steps)},version:{{}}}},"
+        f"{{steps:{json.dumps(steps)},version:{json.dumps(nothing)},adds:null,"
+        "can:{map:true,security_key:true,worker:true,deploy_units:false}}].map(b=>m.setBoxHtml(b))")
+    assert "Key made" in small and "Touch your key" not in small and "Encrypting" not in small
+    assert small.count("full install adds") == 1
+    assert "<code>./osiris setup --with-worker</code>" in small
+    assert "&lt;the map&gt;" in small and "made by hand" in small and "Open Backups" in small
+    assert "Version" not in small and "could not be read" not in small    # nothing there to read
+    assert "Copy to another place" not in small
+    # made by setup with a worker: that encrypts, and still nobody makes the copies
+    assert "Touch your key" in setup and "Encrypting" in setup
+    assert "Copy to another place" not in setup
+    assert "made by hand" in setup and "full install adds" not in setup
+    for whole in (full, older, lost):      # a server that says nothing about it leaves nothing out
+        assert "Touch your key" in whole and "Encrypting" in whole
+        assert "Copy to another place" in whole
+        assert "full install adds" not in whole and "made by hand" not in whole
+    assert "An update is ready" in full and "up to date" in older and "could not be read" in lost
+
+
 def test_settings_opens_over_the_page_of_the_console() -> None:
     js = (_STATIC / "console.js").read_text()
     surfaces = (_STATIC / "surfaces.js").read_text()

@@ -41,7 +41,7 @@ def test_fetch_stream_snapshot_returns_community_aggregates_alongside_project_on
 
 
 def test_init_space_wires_the_community_model_after_the_project_one() -> None:
-    body = _SPACE_JS.split("await fetchStreamSnapshot();", 1)[1][:300]
+    body = _SPACE_JS.split("    firstRead;\n", 1)[1][:300]
     assert "buildProjectFillModel(projectAggregates, edges);" in body
     assert "buildCommunityModel(communityAggregates);" in body
 

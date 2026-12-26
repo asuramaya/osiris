@@ -4,7 +4,7 @@
  * program and model wrote it. A row opens in place to its full words, its reason and what it replaced.
  * On a phone the programs are a filter above the records. Empty, it says in two sentences what to do and
  * gives the line that connects each program. Reads GET /first-day; on a large installation that answers
- * {small: false} and nothing here draws anything. */
+ * {small: false} and nothing here draws anything. Either answer says in no_map why an install cannot draw the map. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText } = require('./home.js');
 }
@@ -24,6 +24,7 @@ function firstdayAgo(iso) {
   if (s < 86400) return Math.floor(s / 3600) + ' h ago';
   return Math.floor(s / 86400) + ' d ago';
 }
+function firstdayNoMap() { return (FIRSTDAY.data && FIRSTDAY.data.no_map) || ''; }
 function firstdayOn() { return !!(FIRSTDAY.data && FIRSTDAY.data.small); }
 function firstdayWho(e) { return e.program + (e.model ? ', ' + e.model : ''); }
 // nothing picked and nothing open: the column on the right would be empty, so it is not there
@@ -137,10 +138,11 @@ function firstdayBackupsHtml() {
     '<p class="home-quiet">A copy does not hold the encryption key (~/.config/osiris/soul.key). Keep that somewhere else too.</p></div>';
 }
 function firstdayLoad() {
-  if (FIRSTDAY.busy || typeof fetch !== 'function') return Promise.resolve();
+  if (typeof fetch !== 'function') return Promise.resolve();
+  if (FIRSTDAY.busy) return FIRSTDAY.wait;                      // the answer that is on its way
   FIRSTDAY.busy = true;
   var q = [FIRSTDAY.pick ? 'agent=' + encodeURIComponent(FIRSTDAY.pick) : '', FIRSTDAY.stamp && FIRSTDAY.data ? 'stamp=' + encodeURIComponent(FIRSTDAY.stamp) : ''].filter(Boolean).join('&');
-  return fetch('/first-day' + (q ? '?' + q : '')).then(function(r) { return r.ok ? r.json() : null; }).then(function(d) {
+  return FIRSTDAY.wait = fetch('/first-day' + (q ? '?' + q : '')).then(function(r) { return r.ok ? r.json() : null; }).then(function(d) {
     FIRSTDAY.busy = false; if (!d) return;
     if (d.unchanged) return;                                    // nothing was written since: keep the page as it is
     if (d.small === false) { FIRSTDAY.quiet = true; FIRSTDAY.data = d; return; }   // a large installation: never ask again

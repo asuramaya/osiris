@@ -2019,11 +2019,12 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         """Return the first-run stepper's ordered step list: what's done, what's
         missing, what needs attention, and which step to act on next. Several seconds of
         process and file reads, so done once and kept ready (see warm_cache.py)."""
-        from src.missing import capabilities
+        from src.missing import capabilities, full_adds
 
         got = await request.app.state.warm.get("readiness", lambda: _readiness_steps(p))
         # what this install can do, yes or no each, so the page offers only what can work
-        return {**got, "can": capabilities(get_settings().redis_url)}
+        can = capabilities(get_settings().redis_url)
+        return {**got, "can": can, "full_adds": full_adds(can)}
 
     async def _readiness_steps(p: asyncpg.Pool) -> dict[str, Any]:
         from src.orchestrator.backup_settings import get_backup_settings
@@ -2192,14 +2193,17 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any]:
         """The Agents page of an install with no seats: the programs that worked here and what
-        they wrote (see orchestrator/first_day.py). {"small": false} on a large installation."""
+        they wrote (see orchestrator/first_day.py). {"small": false} on a large installation.
+        `no_map`, on either, is why this install cannot draw the map; not there where it can."""
         import json
 
+        from src.missing import no_map
         from src.orchestrator.first_day import read_first_day
 
         s = get_settings()
         if await p.fetchval("SELECT EXISTS (SELECT 1 FROM links WHERE type='holds')"):
-            return {"small": False}      # one cheap look: a large installation never asks again
+            # one cheap look: a large installation never asks again
+            return {"small": False, **({"no_map": why} if (why := no_map()) else {})}
         from src.orchestrator.disk_warning import current as disk_warning
 
         # it may ask Docker, up to three seconds: beside the loop, or every other page waits too.
@@ -2211,7 +2215,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return {"unchanged": True}   # nothing written since the page last read: no list query
         got = await read_first_day(
             p, mcp_url=f"http://{s.osiris_mcp_host}:{s.osiris_mcp_port}/mcp", agent=agent)
-        return {**got, "stamp": mark, **({"disk": full_soon} if full_soon else {})}
+        return {**got, "stamp": mark, **({"disk": full_soon} if full_soon else {}),
+                **({"no_map": why} if (why := no_map()) else {})}
 
     @app.get("/resolve")
     async def resolve_ref_route(ref: str, p: asyncpg.Pool = Depends(get_pool)) -> dict[str, str]:

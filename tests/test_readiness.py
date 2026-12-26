@@ -477,3 +477,15 @@ def test_a_skipped_tpm_step_never_becomes_the_current_step_or_blocks_completion(
         soul_key=key, restic_key=RESTIC_READY, offload_targets=targets,
         restore_drill_receipts=receipts, services_restarted=True)
     assert not any(s["current"] for s in steps)
+
+
+def test_each_step_names_what_an_install_must_be_able_to_do_for_it() -> None:
+    from src.missing import capabilities
+
+    needs = {k: s["needs"] for k, s in _steps().items()}
+    assert needs["recovery_enrolled"] == "security_key" and needs["data_encrypted"] == "worker"
+    assert needs["key_set_up"] is None
+    # a worker does none of the copies: the timers of deploy/ do, which setup never installs
+    for key in ("services_restarted", "backup_password_set", "offload_run", "restore_test_passed"):
+        assert needs[key] == "deploy_units", key
+    assert {n for n in needs.values() if n} <= set(capabilities())

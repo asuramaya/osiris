@@ -108,7 +108,7 @@ def test_hidden_high_degree_badge_edges_draw_as_ordinary_lines() -> None:
 # --- URL hash: read once at load, written after every toggle, round-trips -----------------
 
 def test_lens_state_is_read_from_the_hash_before_the_first_build_scene() -> None:
-    body = _SPACE_JS.split("await fetchStreamSnapshot();", 1)[1][:300]
+    body = _SPACE_JS.split("    firstRead;\n", 1)[1][:300]
     assert "applyLensStateFromHash();" in body
     assert body.index("applyLensStateFromHash();") < body.index("buildProjectFillModel(")
 

@@ -76,7 +76,7 @@
 <script type="module">
   import { initSpace } from "./space.js";
   initSpace().catch((err) => {
-    document.getElementById("status-line").textContent = `ERROR: ${err.message}`;
+    document.getElementById("status-line").textContent = err.never || "The map could not be loaded. Reload the page to try again.";
     console.error(err);
   });
 </script>
