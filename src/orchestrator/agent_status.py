@@ -12,6 +12,7 @@ import os
 import re
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -140,6 +141,64 @@ def _meta_model(told: dict[str, Any] | None) -> str | None:
     return str(model)[:40]
 
 
+_NOTES: dict[str, tuple[int, list[tuple[float, str, str]]]] = {}
+_NOTES_TAIL = 1024 * 1024
+
+
+def _bash_notes(path: Path | None) -> list[tuple[float, str, str]]:
+    """(when it began, command line, the description the agent gave it) of the Bash calls near the
+    end of a transcript, oldest first; read again only when the file has grown."""
+    if path is None:
+        return []
+    try:
+        size = path.stat().st_size
+        hit = _NOTES.get(str(path))
+        if hit and hit[0] == size:
+            return hit[1]
+        with path.open("rb") as fh:
+            fh.seek(max(0, size - _NOTES_TAIL))
+            raw = fh.read()
+    except OSError:
+        return []
+    notes: list[tuple[float, str, str]] = []
+    for line in raw.split(b"\n"):
+        if b'"Bash"' not in line or b"description" not in line:
+            continue
+        try:
+            obj = json.loads(line)
+            stamp = str(obj.get("timestamp")).replace("Z", "+00:00")
+            when = datetime.fromisoformat(stamp).timestamp()
+        except (ValueError, TypeError):
+            continue
+        content = (obj.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            is_bash = isinstance(block, dict) and block.get("name") == "Bash"
+            args = block.get("input") if is_bash else None
+            if isinstance(args, dict) and str(args.get("description") or "").strip():
+                notes.append((when, str(args.get("command") or ""),
+                              str(args["description"]).strip()))
+    _NOTES[str(path)] = (size, notes)
+    if len(_NOTES) > 64:
+        _NOTES.pop(next(iter(_NOTES)))
+    return notes
+
+
+def _described(row: dict[str, Any], label: str, notes: list[tuple[float, str, str]]) -> str | None:
+    """The description the agent gave the call that began this command: found by its command line,
+    or else by the moment it began (the harness lists a command a moment after its call starts)."""
+    mine = label.rstrip("\u2026").strip()[:160]
+    for _when, command, said in reversed(notes):
+        theirs = command.strip()[:160]
+        if mine and theirs and (theirs.startswith(mine) or mine.startswith(theirs)):
+            return said
+    began = row.get("started")
+    if began is not None:
+        near = [n for n in notes if -2 <= began - n[0] <= 30]
+        if near:
+            return near[-1][2]
+    return None
+
+
 def children(
     state: dict[str, Any], *, running: bool, projects: Path | None = None,
     now: float | None = None,
@@ -175,6 +234,14 @@ def children(
             # leave it out (it still counts as running)
             "generic": kind == "shell" and home._step_of(label) in home.GENERIC_STEPS,
             "command": label[:400] if kind == "shell" else None}
+    if any(r["kind"] == "shell" for r in out.values()):
+        notes = _bash_notes(conversation.find_transcript(state, projects))
+        labels = {str(i.get("id")): str(i.get("label") or "")
+                  for i in state.get("fan") or [] if isinstance(i, dict)}
+        for ident, row in out.items():
+            said = _described(row, labels.get(ident, ""), notes) if row["kind"] == "shell" else None
+            if said:
+                row["name"], row["generic"] = home._short(said, 90), False
     folder = _helpers_dir(state, projects)
     for ident, row in out.items():
         if row["kind"] == "helper" and folder is not None:

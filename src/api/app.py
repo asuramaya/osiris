@@ -3219,9 +3219,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
-        project = conv._canon(name)
-        if not project or not await p.fetchval(
-                "SELECT 1 FROM agent_mounts WHERE lower(project) = $1 LIMIT 1", project):
+        if (project := await conv.known_project(p, name)) is None:
             return JSONResponse({"ok": False, "detail": "There is no such project."},
                                 status_code=404)
         return {"id": await conv.standing(p, project, "console"), "project": project}

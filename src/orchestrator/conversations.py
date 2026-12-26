@@ -102,6 +102,21 @@ async def add_people(pool: asyncpg.Pool | asyncpg.Connection, conversation: int,
             "ON CONFLICT DO NOTHING", conversation, key)
 
 
+async def known_project(pool: asyncpg.Pool, name: str | None) -> str | None:
+    """The one spelling of a project that exists: somebody has mounted there, it is recorded as a
+    project, or something was said in it. Else None. A project whose agents have not mounted
+    under its name is in every list too, so it must open like the others."""
+    project = _canon(name)
+    if project and await pool.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM agent_mounts WHERE lower(project) = $1) "
+            "OR EXISTS (SELECT 1 FROM objects WHERE type = 'SoftwareProject' "
+            "           AND status = 'active' AND lower(canonical) = 'repo:' || $1) "
+            "OR EXISTS (SELECT 1 FROM conversations WHERE kind = 'project' AND project = $1)",
+            project):
+        return project
+    return None
+
+
 async def standing(pool: asyncpg.Pool, project: str, who: str) -> int:
     """A project's one conversation for everyone in it."""
     cid = await pool.fetchval(

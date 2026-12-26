@@ -38,6 +38,12 @@ async def kcte(pool: asyncpg.Pool | asyncpg.Connection, cids: list[int]) -> tupl
     """`WITH k AS (...)` over just these conversations (arguments $1 the numbers, $2 the old
     exchanges; later arguments start at $3), and those arguments."""
     cond, args = await scope(pool, cids)
+    if len(cids) == 1 and not args[1]:
+        # one conversation that continues no old exchange: read straight from its index, so the
+        # newest of many thousand are met first and the rest is not touched
+        return ("WITH k AS (SELECT m.*, m.conversation_id AS cid FROM fleet_messages m "
+                "WHERE m.conversation_id = ($1::bigint[])[1] AND cardinality($2::bigint[]) = 0)"
+                ), args
     return f"WITH k AS ({kq(cond)})", args
 
 
@@ -54,7 +60,6 @@ async def scope(pool: asyncpg.Pool | asyncpg.Connection, cids: list[int]) -> tup
 LEVELS = ("all", "project", "agent")
 # an ask older than this that nobody answered is history, not something still waited for
 WAIT_DAYS = 7
-_WAITS_K = _WAITS.replace("m.", "k.")
 
 
 async def waiting_for(
@@ -71,12 +76,14 @@ async def waiting_detail(
     if not cids:
         return {}, {}
     cte, args = await kcte(pool, cids)
-    askers = [r["cid"] for r in await pool.fetch(
+    # among many conversations only those with an ask are read; one alone is read at once
+    askers = cids if len(cids) == 1 else [r["cid"] for r in await pool.fetch(
         f"{cte} SELECT DISTINCT cid FROM k WHERE cid = ANY($1::bigint[]) AND grade = 'ask' "
         f"AND NOT event AND created_at > now() - interval '{WAIT_DAYS} days'", *args)]
     if not askers:
         return {}, {}
-    cte, args = await kcte(pool, askers)
+    if len(cids) > 1:
+        cte, args = await kcte(pool, askers)
     msgs = await pool.fetch(
         f"{cte} SELECT id, cid, from_agent, to_agent, to_project, multi, grade, event, reply_to, "
         "created_at, moot_at FROM k WHERE cid = ANY($1::bigint[]) AND NOT event "
@@ -170,43 +177,50 @@ async def _titles(pool: asyncpg.Pool, rows: list[Any]) -> dict[int, str]:
 
 
 
-async def _aggregate(pool: asyncpg.Pool, cids: list[int], q: str | None, project: str | None,
-                     mine: list[str]) -> list[Any]:
-    """One row for each of these conversations that passes the filters."""
-    cte, args = await kcte(pool, cids)
+# a row is made from at most so many of a conversation's newest messages
+ROW_READS = 100
+
+
+async def _aggregate(pool: asyncpg.Pool, cids: list[int]) -> list[Any]:
+    """One row for each of these conversations. A project's conversation has many thousand messages
+    and grows, so a row is made from its newest ones and never adds up the whole."""
     return list(await pool.fetch(
-        f"""{cte}, t AS (
-          SELECT cid AS id, max(last) AS last, coalesce(max(said), max(last)) AS said,
-                 sum(count)::bigint AS count, sum(events)::bigint AS events,
-                 sum(unread)::bigint AS unread, array_agg(DISTINCT from_agent) AS senders,
-                 array_agg(DISTINCT reader) AS readers,
+        f"""WITH x AS MATERIALIZED (
+          SELECT u.id, c.title, c.pair, c.kind, c.state, c.work, c.project AS cproject,
+                 CASE WHEN u.id < {FIRST_CONVERSATION} THEN u.id ELSE c.exchange_id END AS ex
+          FROM unnest($1::bigint[]) u(id) LEFT JOIN conversations c ON c.id = u.id),
+        w AS MATERIALIZED (
+          SELECT x.id AS cid, m.* FROM x CROSS JOIN LATERAL (
+            (SELECT id, from_agent, coalesce(to_agent, to_project) AS reader, from_project, event
+             FROM fleet_messages WHERE conversation_id = x.id ORDER BY id DESC LIMIT {ROW_READS})
+            UNION ALL
+            SELECT id, from_agent, coalesce(to_agent, to_project), from_project, event
+            FROM fleet_messages WHERE conversation_id IS NULL
+              AND (thread_id = x.ex OR (id = x.ex AND thread_id IS NULL))) m),
+        -- a message for the operator that is not read: there are few, so they are met by themselves
+        u AS MATERIALIZED (
+          SELECT k.cid, count(*) AS unread FROM ({kq(_WAITS + " AND NOT m.event")}) k
+          WHERE k.cid = ANY($1::bigint[]) GROUP BY 1),
+        t AS (
+          SELECT cid AS id, max(id) AS last, max(id) FILTER (WHERE NOT event) AS said,
+                 count(*) AS count, count(*) FILTER (WHERE event) AS events,
+                 array_agg(DISTINCT from_agent) AS senders, array_agg(DISTINCT reader) AS readers,
                  array_agg(DISTINCT from_project) FILTER (WHERE from_project IS NOT NULL)
-                   AS projects, bool_or(found) AS found
-          -- added up per writer and reader first: a long conversation has thousands of messages
-          -- and a handful of those, so nothing long is sorted
-          FROM (SELECT cid, from_agent, coalesce(to_agent, to_project) AS reader, from_project,
-                       max(id) AS last, max(id) FILTER (WHERE NOT event) AS said,
-                       count(*) AS count, count(*) FILTER (WHERE event) AS events,
-                       count(*) FILTER (WHERE {_WAITS_K} AND NOT event) AS unread,
-                       bool_or($3::text IS NULL OR body ILIKE $3) AS found
-                FROM k WHERE cid = ANY($1::bigint[]) GROUP BY 1, 2, 3, 4) g
-          GROUP BY cid)
-        SELECT t.*, c.title, (c.pair IS NOT NULL OR c.kind IN ('project', 'notices'))
-                 AS standing, c.pair, c.kind, c.state, c.work, c.project AS cproject,
+                   AS projects
+          FROM w GROUP BY cid)
+        SELECT t.last, t.events, t.senders, t.readers, t.projects, x.*,
+               coalesce(u.unread, 0) AS unread,
+               (x.pair IS NOT NULL OR x.kind IN ('project', 'notices')) AS standing,
+               -- the last words count too where only notices came since
+               t.count + (t.said IS NULL AND NOT l.event)::int AS count,
                (SELECT array_agg(p.agent_id) FROM conversation_people p
-                 WHERE p.conversation_id = t.id) AS members,
+                 WHERE p.conversation_id = x.id) AS members,
                l.body, l.created_at, l.from_agent, l.event AS last_event
-        FROM t JOIN LATERAL (SELECT * FROM fleet_messages lm WHERE lm.id = t.said LIMIT 1) l
-               ON true LEFT JOIN conversations c ON c.id = t.id
-        WHERE t.found
-          AND ($4::text IS NULL OR coalesce(c.project, '') = $4
-               OR (c.kind IS DISTINCT FROM 'project' AND $4 = ANY(t.projects)))
-          AND (cardinality($5::text[]) = 0 OR EXISTS (
-                SELECT 1 FROM unnest(t.senders || t.readers
-                       || coalesce((SELECT array_agg(p2.agent_id) FROM conversation_people p2
-                                     WHERE p2.conversation_id = t.id), '{{}}')) a
-                WHERE a = ANY($5) OR a LIKE ANY(SELECT x || '-%' FROM unnest($5) x)))""",
-        *args, q, project, mine))
+        FROM t JOIN x ON x.id = t.id LEFT JOIN u ON u.cid = t.id
+        JOIN LATERAL (SELECT * FROM fleet_messages lm WHERE lm.id = coalesce(t.said,
+                 (SELECT max(e.id) FROM fleet_messages e
+                   WHERE e.conversation_id = x.id AND NOT e.event), t.last) LIMIT 1) l ON true""",
+        cids))
 
 
 def _people(names: Names, who: list[str]) -> list[str]:
@@ -221,39 +235,44 @@ def _people(names: Names, who: list[str]) -> list[str]:
 
 async def _matching(pool: asyncpg.Pool, q: str | None, project: str | None, mine: list[str],
                     before: int | None) -> list[int]:
-    """The conversations with a message that passes the filters, the one written in last first. A
-    conversation is met at its matching message, which may be old while its last one is new. Each
-    filter keeps at least what `_aggregate` keeps."""
+    """The conversations that pass the filters, the one written in last first. A word is looked
+    for in the messages that are themselves of the agent or the project asked for: in a long
+    conversation of many, one message of theirs does not make everybody's words a match."""
     args: list[Any] = [before]
-    hit = ["true"]
-    if q:
-        args.append(q)
-        hit.append(f"m.body ILIKE ${len(args)}")
+    hit = ["($1::bigint IS NULL OR max(k.id) < $1)"]
+    theirs = "true"
     if mine:
         # which addresses these are is settled once, over the few thousand there are, not with a
         # pattern for each message
+        like = [a + "-%" for a in mine]
         named = [r["a"] for r in await pool.fetch(
             "WITH x AS MATERIALIZED (SELECT from_agent AS a FROM fleet_messages UNION "
-            "SELECT to_agent FROM fleet_messages) SELECT a FROM x "
-            "WHERE a = ANY($1::text[]) OR a LIKE ANY($2::text[])", mine, [a + "-%" for a in mine])]
-        args += [mine, named]
-        a1, a2 = len(args) - 1, len(args)
-        hit.append(f"(m.from_agent = ANY(${a2}::text[]) OR m.to_agent = ANY(${a2}::text[]) "
-                   f"OR m.conversation_id IN (SELECT conversation_id FROM conversation_people "
-                   f"WHERE agent_id = ANY(${a1}::text[])) "
-                   f"OR m.id IN (SELECT message_id FROM message_addressees "
-                   f"WHERE agent_id = ANY(${a1}::text[])))")
+            "SELECT coalesce(to_agent, to_project) FROM fleet_messages UNION "
+            "SELECT agent_id FROM conversation_people) SELECT a FROM x "
+            "WHERE a = ANY($1::text[]) OR a LIKE ANY($2::text[])", mine, like)]
+        args.append(named)
+        n = len(args)
+        spoke = (f"k.from_agent = ANY(${n}::text[]) "
+                 f"OR coalesce(k.to_agent, k.to_project) = ANY(${n}::text[])")
+        member = (f"k.cid IN (SELECT conversation_id FROM conversation_people "
+                  f"WHERE agent_id = ANY(${n}::text[]))")
+        hit.append(f"(bool_or({spoke}) OR {member})")
+        theirs = (f"({spoke} OR {member} OR k.id IN (SELECT message_id FROM message_addressees "
+                  f"WHERE agent_id = ANY(${n}::text[])))")
     if project:
         args.append(project)
         n = len(args)
-        hit.append(f"(m.from_project = ${n} OR m.to_project = ${n} OR ce.project = ${n} "
-                   f"OR m.conversation_id IN (SELECT id FROM conversations WHERE project = ${n}))")
+        own = f"k.cid IN (SELECT id FROM conversations WHERE project = ${n})"
+        theirs = f"(k.from_project = ${n} OR k.to_project = ${n} OR {own})"
+        hit.append(f"({own} "
+                   f"OR (bool_or(k.from_project = ${n}) "
+                   "AND k.cid NOT IN (SELECT id FROM conversations WHERE kind = 'project')))")
+    if q:
+        args.append(q)
+        hit.append(f"bool_or(k.body ILIKE ${len(args)} AND {theirs})")
     return [r["cid"] for r in await pool.fetch(
-        "SELECT coalesce(m.conversation_id, ce.id, coalesce(m.thread_id, m.id)) AS cid "
-        "FROM fleet_messages m LEFT JOIN conversations ce "
-        "ON ce.exchange_id = coalesce(m.thread_id, m.id) GROUP BY 1 "
-        f"HAVING bool_or({' AND '.join(hit)}) AND ($1::bigint IS NULL OR max(m.id) < $1) "
-        "ORDER BY max(m.id) DESC", *args)]
+        f"SELECT k.cid FROM ({kq()}) k GROUP BY k.cid HAVING {' AND '.join(hit)} "
+        "ORDER BY max(k.id) DESC", *args)]
 
 
 async def _newest(pool: asyncpg.Pool, before: int | None, wanted: int) -> list[int]:
@@ -310,12 +329,7 @@ async def list_conversations(
         lasts = await _matching(pool, q_like, project_of, mine, before)
     else:
         lasts = await _newest(pool, before, limit + 1)
-    rows: list[Any] = []
-    at = 0
-    while at < len(lasts) and len(rows) <= limit:
-        chunk = lasts[at:at + limit + 1]
-        at += limit + 1
-        rows += await _aggregate(pool, chunk, q_like, project_of, mine)
+    rows = await _aggregate(pool, lasts[:limit + 1])
     rows.sort(key=lambda r: -r["last"])
     page = rows[:limit]
     await names.load(pool)
@@ -396,12 +410,27 @@ async def _threads(pool: asyncpg.Pool, cid: int, open_for: dict[int, list[str]],
     answers nothing; what answers it (or answers an answer) goes under it. It is open while an ask
     in it has someone who still owes an answer, and answered otherwise."""
     cte, args = await kcte(pool, [cid])
+    # which are the newest is seen from the newest messages; only those are then added up
+    window = 1000
+    while True:
+        met = await pool.fetchrow(
+            f"{cte}, w AS (SELECT coalesce(thread_id, id) AS t, id FROM k "
+            "WHERE cid = ($1::bigint[])[1] AND NOT event ORDER BY id DESC LIMIT $3), "
+            "g AS (SELECT t FROM w GROUP BY t ORDER BY max(id) DESC LIMIT $4) "
+            "SELECT (SELECT count(*) FROM w) AS read, (SELECT array_agg(t) FROM g) AS shown",
+            *args, window, THREADS_SHOWN)
+        shown = list(met["shown"] or [])
+        if len(shown) >= THREADS_SHOWN or met["read"] < window:
+            break
+        window *= 4
     rows = await pool.fetch(
         f"{cte} SELECT coalesce(thread_id, id) AS t, count(*) AS n, max(id) AS last_id, "
         "min(created_at) AS first_at, max(created_at) AS last_at, "
         "coalesce(array_agg(id) FILTER (WHERE grade = 'ask'), '{}') AS asks "
-        "FROM k WHERE cid = ($1::bigint[])[1] AND NOT event GROUP BY 1 "
-        "ORDER BY max(id) DESC LIMIT $3", *args, THREADS_SHOWN)
+        "FROM k WHERE cid = ($1::bigint[])[1] AND NOT event "
+        "AND (thread_id = ANY($3::bigint[]) OR id = ANY($3::bigint[])) "
+        "AND coalesce(thread_id, id) = ANY($3::bigint[]) GROUP BY 1 "
+        "ORDER BY max(id) DESC", *args, shown)
     roots = {r["id"]: r for r in await pool.fetch(
         "SELECT id, body, headline, from_agent FROM fleet_messages WHERE id = ANY($1::bigint[])",
         [r["t"] for r in rows])}

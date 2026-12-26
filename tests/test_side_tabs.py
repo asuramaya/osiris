@@ -184,3 +184,54 @@ def test_a_change_of_page_asks_for_the_needs_the_open_tab_and_one_number_and_eac
     assert reads.count("/needs") <= 1 and reads.count("/work") <= 1, reads                 # each thing once per change of page
     assert "/needs/since" not in reads and reads.count("/messages") + reads.count("/conversations") <= 1, reads   # the other tabs' lists are not read: only the open tab's and one number
     assert "/needs/since" in got["history"], got["history"]                                # a tab that is opened is read then
+
+
+def test_settings_over_the_map_does_not_stand_under_the_maps_count_strip(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1500, calls)
+            out = {"errors": errors, "shown": await page.evaluate("""(() => { const bar = document.getElementById('entity-taxonomy-bar'), pill = document.getElementById('repo-pill-wrap');
+              bar.style.display = 'flex'; const open = getComputedStyle(bar).display;
+              document.getElementById('overlay').hidden = false; const over = [getComputedStyle(bar).display, getComputedStyle(pill).display];
+              document.getElementById('overlay').hidden = true; return { open, over, after: getComputedStyle(bar).display }; })()""")}
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["shown"] == {"open": "flex", "over": ["none", "none"], "after": "flex"}, got
+
+
+def test_the_small_buttons_of_the_list_and_the_work_rows_are_32_px_each_way(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1500, calls)
+            await _until(page, "!!document.querySelector('.crew-tools .crew-pop > summary')")
+            out = {"errors": errors, "sizes": await page.evaluate("""[...document.querySelectorAll('.crew-tools .crew-pop > summary, .nav-btn, .sd-tab')].map(e => { const r = e.getBoundingClientRect(); return r.width > 0 ? [e.className.split(' ')[0] || e.tagName, Math.round(r.width), Math.round(r.height)] : null; }).filter(Boolean)""")}
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["sizes"] and all(w >= 32 and h >= 32 for _, w, h in got["sizes"]), [s for s in got["sizes"] if s[1] < 32 or s[2] < 32]
+
+
+def test_global_stands_on_the_same_left_edge_as_the_project_names_under_it(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, calls)
+            await _until(page, "!!document.querySelector('.crew-everywhere') && !!document.querySelector('.crew-project .crew-name span')")
+            out = {"errors": errors, "at": await page.evaluate("""(() => { const l = s => { const r = document.createRange(); r.selectNodeContents(document.querySelector(s)); return Math.round(r.getBoundingClientRect().left); };
+              return [l('.crew-everywhere'), l('.crew-project .crew-name span')]; })()""")}
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["at"][0] == got["at"][1], got

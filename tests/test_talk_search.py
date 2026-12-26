@@ -64,6 +64,33 @@ def test_what_was_said_is_found_with_its_place_and_nothing_else(tmp_path: Path) 
     assert all(h["at_item"] in ids for h in out["hits"])
 
 
+def test_words_and_files_an_agent_sent_are_found_and_other_calls_are_not(tmp_path: Path) -> None:
+    def call(n: int, name: str, args: dict[str, Any]) -> str:
+        # as the harness writes it, without spaces
+        body = {"parentUuid": None, "type": "assistant", "timestamp": f"2026-12-20T10:0{n}:00.000Z",
+                "message": {"role": "assistant", "content": [
+                    {"type": "tool_use", "id": f"toolu_{n}", "name": name, "input": args}]}}
+        return json.dumps(body, separators=(",", ":"))
+    lines = [
+        call(1, "SendMessage", {"to": "bo", "summary": "the invoice",
+                                "message": "The saffron total is right."}),
+        call(2, "mcp__osiris__send", {"to_agent": "cy",
+                                      "body": "Please count the saffron again."}),
+        call(3, "SendUserFile", {"files": ["/x/a.png"], "caption": "The saffron shelf"}),
+        call(4, "Bash", {"command": "echo saffron"}),
+        call(5, "mcp__osiris__search", {"query": "saffron"}),
+        call(6, "SendMessage", {"to": "bo", "message": "saffron password: hunter2hunter2"}),
+    ]
+    world = _world(tmp_path, {"ada1": (SID1, lines)})
+    hits = _piece(world, "saffron")["hits"]
+    assert [(h["at_item"], h["who"], h["hidden"]) for h in hits] == [
+        ("toolu_6", "agent", True), ("toolu_3", "agent", False), ("toolu_2", "agent", False),
+        ("toolu_1", "agent", False)]
+    assert hits[0]["line"] == "" and hits[2]["line"] == "Please count the saffron again."
+    ids = [i["id"] for i in conv.read_page(world[1] / "-x" / f"{SID1}.jsonl", intent="")["items"]]
+    assert all(h["at_item"] in ids for h in hits)
+
+
 def test_all_words_must_be_there_and_case_does_not_matter(tmp_path: Path) -> None:
     lines = [_turn("user", "The Blue door is open"), _turn("user", "a blue window")]
     world = _world(tmp_path, {"ada1": (SID1, lines)})

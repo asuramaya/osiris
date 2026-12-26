@@ -8,7 +8,7 @@
  *
  * From GET /projects/{name}/conversation (the number) and GET /conversations/{number} (the messages). overview.js calls
  * projectPaint() when a project is on show, in place of its own flow. */
-const PP = { project: '', id: 0, items: [], older: null, total: 0, name: {}, ready: false, busy: false, pick: null, to: null, drafts: {}, said: null, timer: 0, sig: '', loading: false, at: 0, follow: true, user: false };
+const PP = { project: '', id: 0, items: [], older: null, total: 0, name: {}, ready: false, busy: false, pick: null, to: null, drafts: {}, said: null, timer: 0, sig: '', loading: false, at: 0, follow: true, user: false, ids: {}, seen: {}, gen: 0, top: null };
 const PP_SAME_MIN = 5;   // the same words from one sender within this many minutes are one message to several
 const PP_SHORT = 600;   // a message of the operator's is shown whole up to here, longer ones keep their first words in sight
 
@@ -72,21 +72,54 @@ function ppDefaultTo(items, names) {
 function ppNames(items) { var s = {}; (items || []).forEach(function(m) { if (m.from !== 'You') s[m.from] = 1; (m.to || []).forEach(function(n) { if (n !== 'You' && !/^Everyone/.test(n)) s[n] = 1; }); }); return Object.keys(s).sort(); }
 
 // ── Reading ─────────────────────────────────────────────────────────────────
+// A project seen before stands at once from what was held, then is read again quietly (held.js). The number of a project's
+// conversation never changes, so it is asked once and kept in PP.ids. What was held never says that somebody still waits.
+function ppGet(url, draw) { return typeof heldRead === 'function' ? heldRead(url, draw) : netJson(url).then(function(c) { if (draw) draw(c, false); return c; }); }
+function ppCalm(items) { return (items || []).map(function(m) { var o = Object.assign({}, m); delete o.open_for; delete o.waits_for_you; return o; }); }
+function ppNumber(project) {
+  if (PP.ids[project]) return PP.ids[project];
+  var url = '/projects/' + encodeURIComponent(project) + '/conversation', held = typeof heldGet === 'function' ? heldGet(url) : null;
+  if (held && held.id) return (PP.ids[project] = held.id);
+  return ppGet(url).then(function(g) { if (g) PP.ids[project] = g.id; return g ? g.id : 0; });
+}
+// What the reader left: the items read, how far up, and where the page stood.
+function ppLeave(box) {
+  if (!PP.project || !PP.ready || !PP.items.length) return;
+  var here = document.getElementById('pp');
+  PP.seen[PP.project] = { items: PP.items.slice(-200), older: PP.items.length > 200 ? PP.items[Math.max(0, PP.items.length - 200)].id : PP.older, total: PP.total, follow: PP.follow, top: here && box ? box.scrollTop : null };
+}
+function ppTake(c, project, held) {
+  if (PP.project !== project) return;
+  var first = c.items.length ? c.items[0].id : null, keep = PP.items.filter(function(m) { return first == null || m.id < first; });
+  PP.items = keep.concat(held ? ppCalm(c.items) : c.items); if (!PP.ready || !keep.length) PP.older = c.older; PP.total = c.total; PP.ready = true;
+}
 async function ppRead(project) {
-  if (PP.loading) return; PP.loading = true;
+  if (PP.loading && PP.project === project) return;
+  var gen = ++PP.gen; PP.loading = true;
   try {
-    if (PP.project !== project || !PP.id) { var got = await netJson('/projects/' + encodeURIComponent(project) + '/conversation'); PP.id = got.id; PP.project = project; PP.items = []; PP.older = null; PP.to = null; PP.pick = null; PP.open = {}; PP.ready = false; PP.follow = true; PP.user = false; }
-    var c = await netJson('/conversations/' + PP.id + '?limit=40'), had = PP.items.length ? String(PP.items[0].id) : null;
-    // what was read further up stays; the newest page replaces the foot
-    var first = c.items.length ? c.items[0].id : null, keep = PP.items.filter(function(m) { return first == null || m.id < first; });
-    PP.items = keep.concat(c.items); if (!PP.ready || !keep.length) PP.older = c.older; PP.total = c.total; PP.ready = true;
-  } catch (e) { PP.said = { ok: false, text: 'This project could not be read just now.' }; }
+    var id = ppNumber(project); if (id && typeof id.then === 'function') id = await id;
+    if (gen !== PP.gen) return;
+    if (!id) throw new Error('no number');
+    if (PP.project !== project || PP.id !== id) {
+      var back = PP.seen[project]; PP.id = id; PP.project = project; PP.to = null; PP.pick = null; PP.open = {}; PP.ready = false; PP.follow = true; PP.user = false;
+      PP.items = back ? ppCalm(back.items) : []; PP.older = back ? back.older : null; PP.total = back ? back.total : 0;
+      if (back) { PP.ready = true; PP.follow = back.follow; PP.top = back.top; }
+    }
+    var drawn = function(c, held) { if (gen !== PP.gen) return; ppTake(c, project, held); PP.at = Date.now(); if (typeof TALK !== 'undefined' && TALK.project === project) projectPaint(true); };
+    var c = await ppGet('/conversations/' + id + '?limit=40', drawn);
+    if (gen !== PP.gen || !c) return;
+    if (!PP.ready) ppTake(c, project, false);
+  } catch (e) {
+    if (gen === PP.gen && !(PP.project === project && PP.ready)) { PP.failed = { project: project, at: Date.now() }; PP.project = ''; PP.id = 0; }   // it says so and waits before it asks again
+  }
+  if (gen !== PP.gen) return;
   PP.loading = false; PP.at = Date.now(); projectPaint(true);
 }
 async function ppOlder() {
   if (!PP.older || PP.loading || !ppStands()) return; PP.loading = true;
-  var flow = document.getElementById('talk-body'), from = flow ? flow.scrollHeight - flow.scrollTop : 0;
-  try { var c = await netJson('/conversations/' + PP.id + '?limit=40&before=' + PP.older); PP.items = c.items.concat(PP.items); PP.older = c.older; } catch (e) { /* the next scroll asks again */ }
+  var project = PP.project, gen = PP.gen, flow = document.getElementById('talk-body'), from = flow ? flow.scrollHeight - flow.scrollTop : 0;
+  try { var c = await netJson('/conversations/' + PP.id + '?limit=40&before=' + PP.older); if (PP.project !== project || gen !== PP.gen) return;   // the reader has gone to another project
+    PP.items = c.items.concat(PP.items); PP.older = c.older; } catch (e) { /* the next scroll asks again */ }
   PP.loading = false; projectPaint(true); if (flow && ppStands()) flow.scrollTop = flow.scrollHeight - from;
 }
 
@@ -95,11 +128,16 @@ async function ppOlder() {
 function ppStands() { return typeof TALK !== 'undefined' && !!TALK.project && TALK.project === PP.project && !!document.getElementById('pp'); }
 function projectPaint(force) {
   var box = document.getElementById('talk-body'); if (!box || typeof TALK === 'undefined' || !TALK.project || TALK.project === '*') return;
-  if (PP.project !== TALK.project) { ppDraftKeep(); PP.to = null; PP.pick = null; PP.items = []; PP.ready = false; PP.id = 0; PP.project = ''; ppRead(TALK.project); box.innerHTML = '<p class="home-quiet" role="status">Opening…</p>'; ppBox(); return; }
+  if (PP.project !== TALK.project) {
+    if (PP.failed && PP.failed.project === TALK.project && Date.now() - PP.failed.at < 8000) { box.innerHTML = '<p class="home-quiet" role="status">This project could not be read just now. Trying again in a few seconds.</p>'; ppBox(); return; }
+    PP.failed = null;
+    ppDraftKeep(); ppLeave(box); var want = TALK.project; PP.to = null; PP.pick = null; PP.items = []; PP.ready = false; PP.id = 0; PP.project = ''; PP.loading = false; PP.sig = '';
+    ppRead(want); if (!PP.ready) box.innerHTML = '<p class="home-quiet" role="status">Opening…</p>'; ppBox(); return;
+  }
   var now = typeof netNow === 'function' ? netNow() : Date.now();
   var html = '<div class="pp" id="pp"><p class="pp-top" id="pp-top">' + (PP.older ? '' : '') + '</p>' + ppFlowHtml(PP.items, now) + '</div>';
   var sig = html + '|' + PP.pick, low = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-  if (sig !== PP.sig || force) { var was = box.scrollHeight - box.scrollTop; box.innerHTML = html; PP.sig = sig; box.scrollTop = PP.follow || low ? box.scrollHeight : box.scrollHeight - was; }
+  if (sig !== PP.sig || force) { var was = box.scrollHeight - box.scrollTop; box.innerHTML = html; PP.sig = sig; box.scrollTop = PP.follow || low ? box.scrollHeight : PP.top != null ? PP.top : box.scrollHeight - was; PP.top = null; }
   ppWatch(box);
   if (PP.follow) [0, 150, 600, 1500].forEach(function(ms) { setTimeout(function() { if (PP.follow && ppStands()) box.scrollTop = box.scrollHeight; }, ms); });   // while heights settle
   ppBox();
@@ -159,4 +197,10 @@ if (typeof document !== 'undefined') {
   document.addEventListener('scroll', function(e) { if (e.target && e.target.id === 'talk-body' && ppStands() && PP.user && !PP.follow && e.target.scrollTop < 120) ppOlder(); }, true);
 }
 PP.open = {};
-if (typeof module !== 'undefined' && module.exports) module.exports = { PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppLast, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout };
+// A pointer resting on a project's name reads its page ahead: the number, then the newest messages.
+if (typeof heldAhead === 'function') heldAhead('.crew-name[data-crew="project"]', async function(el, ask) {
+  if (el.dataset.id === '*') return;
+  var g = await ask('/projects/' + encodeURIComponent(el.dataset.id) + '/conversation'); PP.ids[el.dataset.id] = g.id;
+  await ask('/conversations/' + g.id + '?limit=40');
+});
+if (typeof module !== 'undefined' && module.exports) module.exports = { projectPaint, ppOlder, ppRead, ppLeave, ppCalm, PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppLast, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout };

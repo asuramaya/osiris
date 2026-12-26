@@ -44,11 +44,11 @@ function searchLines(words, cat) {
   if (typeof TALK === 'undefined' || !TALK.job || TALK.project || !TALK.items) return [];
   var here = searchHere();
   return TALK.items.filter(function(it) {
-    var said = it.who === 'tool' ? [it.tool && it.tool.name, it.tool && it.tool.summary].join(' ') : it.text;
+    var said = it.who === 'tool' && !it.out ? [it.tool && it.tool.name, it.tool && it.tool.summary].join(' ') : it.text;
     return it.who !== 'note' && searchHas(said, words);
   }).slice(-5).reverse().map(function(it) {
-    var said = it.who === 'tool' ? [it.tool && it.tool.name, it.tool && it.tool.summary].join(' ') : it.text;
-    return { cat: cat, label: searchSnippet(said, words, 90), hint: it.who === 'you' ? 'You' : it.who === 'tool' ? 'A step' : searchOpenName(),
+    var said = it.who === 'tool' && !it.out ? [it.tool && it.tool.name, it.tool && it.tool.summary].join(' ') : it.text;
+    return { cat: cat, label: searchSnippet(said, words, 90), hint: it.who === 'you' ? 'You' : it.who === 'tool' && !it.out ? 'A step' : searchOpenName(),
       run: function() { return openAddress({ open: here.open, v: 'chat', at: it.id, sub: TALK.sub ? TALK.sub.kind + ':' + TALK.sub.id : null }); } };
   });
 }

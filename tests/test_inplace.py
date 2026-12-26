@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 from collections.abc import AsyncIterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -194,3 +195,41 @@ def test_the_strip_leaves_out_a_command_that_is_a_running_step_of_the_chat_and_t
     assert 'data-cmd="fg"' in got["both"] and 'data-cmd="bg"' in got["both"]          # with no step in sight both are listed
     assert got["none"] == "No output yet." and got["empty"] == "No output yet."
     assert "runs in the foreground" in got["fg"] and "when it ends" in got["fg"] and got["fin"] == "It printed nothing."
+
+
+def test_a_command_is_named_by_the_description_its_agent_gave_the_call_found_by_its_command_line_or_its_start(tmp_path: Path) -> None:
+    sid = "0a1b2c3d-0000-4000-8000-00000000abcd"
+    folder = tmp_path / "projects" / "yard"
+    folder.mkdir(parents=True)
+    command = "cd /code/yard && git status\nsleep 30 && echo done\n" + "x" * 400
+    call = {"type": "assistant", "timestamp": "2026-12-26T12:00:00Z", "message": {"content": [
+        {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": command, "description": "Deploy and try the helper"}}]}}
+    (folder / f"{sid}.jsonl").write_text(json.dumps(call) + "\n")
+    when = datetime.fromisoformat("2026-12-26T12:00:00+00:00").timestamp() + 3
+    shell = lambda label, at=when: {"id": "bfg1", "kind": "shell", "label": label, "startedAt": int(at * 1000)}   # noqa: E731
+    by_words = agent_status.children({"sessionId": sid, "fan": [shell(command[:300] + "\u2026")]}, running=True, projects=tmp_path / "projects", now=when + 5)
+    assert by_words[0]["name"] == "Deploy and try the helper" and by_words[0]["generic"] is False     # the same words, cut short with an ellipsis
+    by_time = agent_status.children({"sessionId": sid, "fan": [shell("a line the harness shortened itself")]}, running=True, projects=tmp_path / "projects", now=when + 5)
+    assert by_time[0]["name"] == "Deploy and try the helper"                                           # else by the moment it began
+    unrelated = agent_status.children({"sessionId": sid, "fan": [shell("sleep 5", when + 600)]}, running=True, projects=tmp_path / "projects", now=when + 700)
+    assert unrelated[0]["name"] != "Deploy and try the helper"
+
+
+@needs_node
+def test_a_foreground_call_is_found_by_when_it_began_not_by_its_words_and_the_report_stands_last() -> None:
+    got = _node(
+        "global.TALK=c.TALK;const began=Date.parse('2026-12-26T12:00:00Z');"
+        "const kid={id:'fg',kind:'shell',name:'Deploy',running:true,started:began/1000+3,command:'cd /code && sleep 1\\u2026'};"
+        "Object.assign(c.TALK,{job:'j1',sub:null,items:[{id:'a',at:'2026-12-26T12:00:00Z',tool:{raw:'Bash',ok:null,command:'cd /code/yard && git status\\nsleep 30'}}]});"
+        "const byTime=r.inplaceStepInSight('j1',kid);"
+        "c.TALK.items=[{id:'a',at:'2026-12-26T11:00:00Z',tool:{raw:'Bash',ok:null,command:'cd /code/yard && git status'}}];const late=r.inplaceStepInSight('j1',Object.assign({},kid,{command:'cd /code/yard && git status\\u2026'}));"
+        "c.TALK.items=[{id:'a',at:'2026-12-26T12:00:00Z',tool:{raw:'Bash',ok:true,command:'cd /code && sleep 1'}}];const answered=r.inplaceStepInSight('j1',kid);"
+        "Object.assign(c.TALK,{sub:{kind:'helper',id:'h1'}});"
+        "const A={id:'1',who:'agent',report:true,text:'answer'},auto=(i)=>({id:'x'+i,kind:'automatic'});"
+        "const moved=r.inplaceReportLast([{id:'0',who:'tool'},A,auto(1),auto(2)]).map(i=>i.id), same=r.inplaceReportLast([A,{id:'z',who:'tool'}]).map(i=>i.id);"
+        "c.TALK.sub=null;const agent=r.inplaceReportLast([A,auto(1)]).map(i=>i.id);"
+        "process.stdout.write(JSON.stringify({byTime,late,answered,moved,same,agent}))")
+    assert got["byTime"] is True                                              # the words differ (several lines, a cut end), the moment does not
+    assert got["late"] is True                                                # no time near, but its own command line begins the same
+    assert got["answered"] is False                                           # a call that has its answer is not a running step
+    assert got["moved"] == ["0", "x1", "x2", "1"] and got["same"] == ["1", "z"] and got["agent"] == ["1", "x1"]   # only in a helper, only when automatic lines trail the report

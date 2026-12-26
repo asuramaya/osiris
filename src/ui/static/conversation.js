@@ -465,7 +465,7 @@ function talkBodyGroups(talk, name, now, a) { return talkBodyGroupParts(talk, na
 // one string for each group, so a long conversation is patched from the first group that changed, not redrawn whole
 function talkBodyGroupParts(talk, name, now, a) {
   if (!talk.items.some(function(i) { return i.kind; })) return talkGroups(talk.items).map(function(g) { return talkGroupHtml(g, name, now, a && a.of); });
-  var all = saidKeep(ownOrder(talk.items)), items = all.filter(function(i) { return i.kind !== 'turn'; }), here = all.filter(function(i) { return !(i.midway && i.midway.waiting); }), last = here[here.length - 1], running = !!(a && a.state === 'working' && last && last.kind !== 'answer') || (last && (last.kind === 'step' || last.kind === 'note'));
+  var all = saidKeep(ownOrder(typeof inplaceReportLast === 'function' ? inplaceReportLast(talk.items) : talk.items)), items = all.filter(function(i) { return i.kind !== 'turn'; }), here = all.filter(function(i) { return !(i.midway && i.midway.waiting); }), last = here[here.length - 1], running = !!(a && a.state === 'working' && last && last.kind !== 'answer') || (last && (last.kind === 'step' || last.kind === 'note'));
   var groups = talkStretches(all, running), mark = talkNewLine(items, talk.looked), seen = 0, out = [];
   groups.forEach(function(g) {
     var html = '';

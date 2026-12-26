@@ -8,7 +8,8 @@ box is open. Which sessions can be searched is the same rule as the conversation
 state file whose current session has a transcript on this machine.
 
 Speed comes from not parsing. A line is looked at only if it starts like a turn (the many
-bookkeeping lines do not), is not a tool's output or a thought, and holds the longest word of the
+bookkeeping lines do not), is not a tool's output or a thought, nor a call of a tool unless it sends
+words or files to somebody, and holds the longest word of the
 question in its raw bytes, written as JSON writes it (an umlaut may be escaped, a quote or a line
 break always is). Only then is it parsed, and the words are checked on what was really said.
 
@@ -44,6 +45,8 @@ _QUIET_FOR = 2 * 86400  # seconds: a file written this lately is in use, keep it
 _TURN = b'{"parentUuid"'
 _NOT_SAID = (b'"type":"tool_result"', b'"tool_use_id"', b'"type":"tool_use"', b'"type":"thinking"',
              b'"type":"redacted_thinking"', b'"type":"image"')
+# a call that says something to somebody is said, though it is written as a step
+_SENDS = (b'"name":"SendMessage"', b'__send"', b'"name":"SendUserFile"')
 _BLOCKS = b'"content":[{"'
 _AT_START = 1600        # how far into a line its first block says what it is
 
@@ -108,6 +111,8 @@ def _said(raw: bytes) -> bool:
     at = raw.find(_BLOCKS, 0, _AT_START)
     if at >= 0:
         tail = raw[at:at + 200]
+        if b'"type":"tool_use"' in tail:
+            return any(n in raw for n in _SENDS)
         if any(m in tail for m in _NOT_SAID):
             return False
     return True
@@ -147,7 +152,7 @@ def hits_in_line(
     items, _ = conversation.parse_line(offset, raw, intent)
     found: list[dict[str, Any]] = []
     for it in items:
-        if it.get("who") not in _WHO:
+        if it.get("who") not in _WHO and not it.get("out"):
             continue
         text = str(it.get("text") or "")
         low = text.casefold()
@@ -155,7 +160,8 @@ def hits_in_line(
             continue
         wide = _wide_line(text, words)
         hidden = looks_like_key(wide) or looks_like_key(_line_around(text, words))
-        found.append({"at_item": it["id"], "at": it.get("at"), "who": it["who"],
+        found.append({"at_item": it["id"], "at": it.get("at"),
+                      "who": "agent" if it.get("out") else it["who"],
                       "line": "" if hidden else _line_around(text, words), "hidden": hidden})
     return found
 

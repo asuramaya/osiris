@@ -73,3 +73,16 @@
 .sd-grp .sd-gn::before { margin-right: 6px; }
 .sd-tabs { padding-left: 20px; padding-right: 20px; }
 @media (max-width: 720px), (pointer: coarse) { .sd-tab { height: 40px; } .sd-tabs { padding-left: 20px; padding-right: 20px; } }
+
+/* A page that opens over the Map (Settings, Backups) is not shown under the Map's own count strip and project choice. */
+body:has(#overlay:not([hidden])) #entity-taxonomy-bar, body:has(#overlay:not([hidden])) #repo-pill-wrap { display: none !important; }
+
+/* Every press target is at least 32 px each way (the small ones keep their look; their reach grows). */
+.crew-tools .crew-pop > summary { height: 32px; min-width: 32px; }
+.crew-gcount, .crew-unread { position: relative; }
+.crew-gcount::after, .crew-unread::after { content: ""; position: absolute; inset: -6px -4px; }
+.st-all { display: flex; align-items: center; min-height: 32px; padding: 0; }
+.ov-word { min-width: 32px; padding-left: 4px; padding-right: 4px; }
+.nav-btn { min-width: 32px; }
+.sd-tab { min-width: 32px; text-align: center; }
+.crew-ghead { padding-left: 8px; padding-right: 8px; }   /* Global stands on the same left edge as the project names under it */

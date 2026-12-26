@@ -610,8 +610,13 @@ async def test_start_for_everyone_in_a_project_and_a_number_past_the_range(actio
     assert not ok and "no such project" in why and cid is None
     app = create_app()
     app.dependency_overrides[get_pool] = lambda: p
+    await actions.create_or_find_object("SoftwareProject", "repo:Quiet", actor="test")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
                                  base_url="http://127.0.0.1:8011") as c:
+        # a recorded project where nobody has mounted opens too; one nobody knows does not
+        got = await c.get("/projects/quiet/conversation")
+        assert got.status_code == 200 and got.json()["project"] == "quiet"
+        assert (await c.get("/projects/nowhere/conversation")).status_code == 404
         big = 10**30
         assert (await c.get(f"/conversations/{big}")).status_code == 404
         assert (await c.post(f"/conversations/{big}/write", json={"text": "x"})).status_code == 404

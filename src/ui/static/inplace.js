@@ -27,11 +27,25 @@ function inplaceShells(job) {
   });
 }
 // A command that runs in the foreground is already a running step of the chat, once: the strip above the box shows only what has no
-// running step in sight (a command sent to the background).
+// running step in sight (a command sent to the background). The two are told apart by the tool call under way, not by words: a call
+// with no answer yet that began a moment before the harness listed the command (or has its command line as its own start).
+const INPLACE_BEGAN_MS = 30000;
 function inplaceStepInSight(job, kid) {
   if (typeof TALK === 'undefined' || TALK.job !== job || !Array.isArray(TALK.items) || !kid.running) return false;
-  var line = function(t) { return String(t || '').trim().split('\n')[0].slice(0, 200); }, mine = line(kid.command);
-  return !!mine && TALK.items.some(function(i) { var t = i.tool; return t && t.raw === 'Bash' && t.ok == null && line(t.command) === mine; });
+  var line = function(t) { return String(t || '').replace(/\u2026$/, '').trim().slice(0, 160); }, mine = line(kid.command);
+  return TALK.items.some(function(i) {
+    var t = i.tool; if (!t || t.raw !== 'Bash' || t.ok != null) return false;
+    var began = Date.parse(i.at || ''), by = kid.started * 1000 - began;   // the command is listed shortly after its call began
+    if (isFinite(by) && by >= -2000 && by <= INPLACE_BEGAN_MS) return true;
+    var theirs = line(t.command); return !!mine && !!theirs && (theirs.indexOf(mine) === 0 || mine.indexOf(theirs) === 0);
+  });
+}
+// What is said last in a helper's conversation is its report: an automatic message that came after it stands among the steps above
+function inplaceReportLast(items) {
+  if (typeof TALK === 'undefined' || !TALK.sub || TALK.sub.kind !== 'helper') return items;
+  var n = items.length - 1; while (n >= 0 && items[n].kind === 'automatic') n--;
+  if (n < 0 || n === items.length - 1 || !items[n].report) return items;
+  return items.slice(0, n).concat(items.slice(n + 1), [items[n]]);
 }
 function inplaceLong(kid) {
   var now = inplaceNow(), from = kid.started, to = kid.running ? now / 1000 : kid.ended;
@@ -190,4 +204,4 @@ if (typeof document !== 'undefined' && document.addEventListener) {
     else if (t.dataset.inplaceGo && typeof talkOpen === 'function') { if (typeof switchSurface === 'function' && typeof talkOpenNow === 'function' && !talkOpenNow()) switchSurface('conversations').then(function() { talkOpen(t.dataset.inplaceGo, true); }); else talkOpen(t.dataset.inplaceGo, true); }
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { INPLACE, inplaceFold, inplaceStripPaint, inplaceShells, inplaceCmdHtml, inplaceFill, inplaceStripHtml, inplaceCmdToggle, inplaceCmdShow, inplaceCmdStop, inplaceFetch, inplaceHelperEnded, inplaceHelperLine, inplaceEndedHtml, inplacePathSteps, inplaceBoxWatch, inplaceAboutSync, inplaceLong };
+if (typeof module !== 'undefined' && module.exports) module.exports = { INPLACE, inplaceStepInSight, inplaceReportLast, inplaceFold, inplaceStripPaint, inplaceShells, inplaceCmdHtml, inplaceFill, inplaceStripHtml, inplaceCmdToggle, inplaceCmdShow, inplaceCmdStop, inplaceFetch, inplaceHelperEnded, inplaceHelperLine, inplaceEndedHtml, inplacePathSteps, inplaceBoxWatch, inplaceAboutSync, inplaceLong };

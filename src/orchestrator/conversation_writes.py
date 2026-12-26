@@ -236,8 +236,7 @@ async def start(
     every seat of the project that has a holder, who read it and are not woken."""
     from src.orchestrator import conversations as conv
     if everyone:
-        if not project or not await pool.fetchval(
-                "SELECT 1 FROM agent_mounts WHERE project=$1 LIMIT 1", project):
+        if (project := await conv.known_project(pool, project)) is None:
             return False, "There is no such project.", None, {}
         cid = await conv.standing(pool, project, OPERATOR_ADDR)
         ok, detail, more = await write_into(pool, cid, text, people, names=names, everyone=True)

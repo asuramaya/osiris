@@ -112,6 +112,43 @@ async def test_the_numbers_of_a_conversation_are_added_up_over_all_its_writers(a
     assert row["last"]["text"] == "the last word" and row["last"]["event"] is False     # a notice after it is not what was said
 
 
+async def test_a_word_is_looked_for_in_the_messages_of_the_agent_asked_for(actions: Actions) -> None:
+    p = actions.pool
+    cid = int(await p.fetchval("INSERT INTO conversations (kind, state) VALUES ('private','open') RETURNING id"))
+    await _mail(p, "agent:a", "agent:b", "about the door", cid)
+    await _mail(p, "agent:b", "agent:c", "the needle", cid)
+    for agent, n in (("agent:a", 0), ("agent:b", 1), ("agent:c", 1)):
+        got = await cr.list_conversations(p, Names(), level="agent", agent=agent, q="needle")
+        assert len(got["items"]) == n, agent
+
+
+async def test_a_row_reads_the_newest_messages_and_still_says_what_is_unread_and_was_said_last(actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
+    p = actions.pool
+    monkeypatch.setattr(cr, "ROW_READS", 5)
+    cid = int(await p.fetchval("INSERT INTO conversations (kind, state, project) VALUES ('project','open','shed') RETURNING id"))
+    await p.execute("INSERT INTO fleet_messages (from_agent, from_project, to_project, body, conversation_id, grade) VALUES ('agent:a','shed','operator','yes or no?',$1,'ask')", cid)
+    await _mail(p, "agent:a", "agent:b", "the last word", cid)
+    for n in range(9):
+        await p.execute("INSERT INTO fleet_messages (from_agent, from_project, to_agent, body, conversation_id, event) VALUES ('system:deploy','shed','agent:a',$2,$1,true)", cid, f"notice {n}")
+    row = (await cr.list_conversations(p, Names(), level="project", project="shed"))["items"][0]
+    assert row["last"]["text"] == "the last word" and row["unread_for_you"] == 1
+    assert row["events"] == 5 and row["count"] == 6     # never "only notices" where somebody spoke
+
+
+async def test_the_threads_of_a_long_conversation_are_its_newest_and_counted_whole(actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
+    p = actions.pool
+    monkeypatch.setattr(cr, "THREADS_SHOWN", 2)
+    cid = int(await p.fetchval("INSERT INTO conversations (kind, state, project) VALUES ('project','open','shed') RETURNING id"))
+    roots = [await _mail(p, "agent:a", "agent:b", f"root {n}", cid) for n in range(3)]
+    # the oldest thread is answered last, far from its first message
+    await p.execute("INSERT INTO fleet_messages (from_agent, from_project, to_agent, body, conversation_id, thread_id) "
+                    "SELECT 'agent:b','shed','agent:a','answer',$1,$2 FROM generate_series(1,1100)", cid, roots[0])
+    got = await cr.read_conversation(p, Names(), cid, limit=5)
+    assert got is not None
+    assert [(t["id"], t["count"]) for t in got["threads"]] == [(roots[0], 1101), (roots[2], 1)]
+    assert got["total"] == 1103 and len(got["items"]) == 5 and got["older"] == got["items"][0]["id"]
+
+
 async def test_a_name_is_an_address_without_counting_the_live_sessions(actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
     from src.orchestrator import agents
     from src.orchestrator.seats import bind_holder, ensure_seat

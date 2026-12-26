@@ -94,6 +94,16 @@ def test_a_hit_in_a_helpers_lines_names_the_helper_as_the_page_reads_it() -> Non
 
 
 @needs_node
+def test_words_an_agent_sent_are_found_in_the_open_chat_and_a_step_is_still_a_step() -> None:
+    got = _js("(()=>{global.TALK={job:'j1',project:null,about:{name:'Ada'},sub:null,items:["
+              "{id:'t1',who:'tool',out:'sent',to:'Bo',text:'the zebra fence moved',tool:{name:'Send',summary:'a note'}},"
+              "{id:'t2',who:'tool',text:'',tool:{name:'Run',summary:'count zebra'}}]};"
+              "global.talkAddressHere=()=>({open:'agent:j1'});"
+              "return s.searchInstant('zebra',null).open.map(r=>[r.label,r.hint])})()")
+    assert [h for _, h in got] == ["A step", "Ada"] and "the zebra fence moved" in got[1][0]
+
+
+@needs_node
 def test_a_graph_hit_says_what_it_is_in_our_words() -> None:
     hits = [{"type": "Commit", "canonical": "commit:7cd078d16a85", "snippet": "Fix the fence\n\nbody"},
             {"type": "File", "canonical": "file:src/a/b.py", "snippet": "x"},

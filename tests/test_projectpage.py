@@ -73,6 +73,16 @@ def test_the_same_words_sent_one_by_one_to_several_agents_stand_once_and_days_ar
 
 
 @needs_node
+def test_a_thread_stands_where_its_last_word_was_said_with_who_spoke_last() -> None:
+    got = _run("""
+      const items=[M(1,'Ada',['Bo'],'An old question about the shed.'), M(2,'Cy',['Di'],'A new matter entirely, started later.'),
+        M(3,'Bo',['Ada'],'The answer comes an hour later.',{thread:1,reply_to:1})];
+      const t=r.ppThreads(items), html=r.ppFlowHtml(items,Date.now());
+      return {order:t.map(x=>x.m.id), last:r.ppLast(t[1]).from, line:/1 reply, newest from (\\w+)/.exec(html)};""")
+    assert got["order"] == [2, 1] and got["last"] == "Bo" and got["line"][1] == "Bo"   # the answered one is at the foot
+
+
+@needs_node
 def test_half_written_words_and_whom_they_go_to_stay_with_their_project_and_nothing_goes_out_while_one_opens() -> None:
     got = _run("""
       let ta=null; const box={dataset:{},set innerHTML(h){const m=/data-project="([^"]*)"/.exec(h); ta={dataset:{project:m[1]},value:'',focus(){},setSelectionRange(){}}; box.html=h;}};
@@ -90,10 +100,42 @@ def test_half_written_words_and_whom_they_go_to_stay_with_their_project_and_noth
 
 
 @needs_node
-def test_a_thread_stands_where_its_last_word_was_said_with_who_spoke_last() -> None:
+def test_a_project_seen_before_stands_at_once_from_what_was_held_without_a_waiting_question_and_its_number_is_asked_once() -> None:
     got = _run("""
-      const items=[M(1,'Ada',['Bo'],'An old question about the shed.'), M(2,'Cy',['Di'],'A new matter entirely, started later.'),
-        M(3,'Bo',['Ada'],'The answer comes an hour later.',{thread:1,reply_to:1})];
-      const t=r.ppThreads(items), html=r.ppFlowHtml(items,Date.now());
-      return {order:t.map(x=>x.m.id), last:r.ppLast(t[1]).from, line:/1 reply, newest from (\\w+)/.exec(html)};""")
-    assert got["order"] == [2, 1] and got["last"] == "Bo" and got["line"][1] == "Bo"   # the answered one is at the foot
+      const asked=[]; const box={innerHTML:'',scrollHeight:500,scrollTop:0,clientHeight:300,dataset:{},addEventListener(){}};
+      global.document={getElementById:i=>i==='talk-body'?box:i==='pp'&&box.innerHTML.includes('id="pp"')?box:null,activeElement:null};
+      global.TALK={project:'shed'}; global.netNow=()=>Date.parse('2026-12-26T12:00:00Z');
+      const Q=M(1,'Bo',['You'],'Shall I go on?',{ask:true,open_for:['You']}); const fresh=M(2,'Bo',['You'],'Yes.');
+      const answers={'/projects/shed/conversation':{id:7},'/conversations/7?limit=40':{items:[Q],older:null,total:1}};
+      global.heldRead=async(url,draw)=>{asked.push(url); const c=answers[url]; if(url.includes('limit') && r.PP.seen.shed && r.PP.seen.shed.items.length) {} 
+        if(draw && url.includes('limit') && r.PP.heldBefore) draw(JSON.parse(JSON.stringify({items:[Object.assign({},Q)],older:null,total:1})),true);
+        await new Promise(x=>setTimeout(x,20)); if(draw) draw(c,false); return c;};
+      global.heldGet=()=>null; global.netJson=async u=>answers[u];
+      global.ppStands=undefined;
+      await r.ppRead('shed'); const first=r.PP.items.map(m=>!!m.open_for);
+      r.PP.project='shed'; r.ppLeave(box); TALK.project='barn'; r.PP.project='barn'; r.PP.ready=false; r.PP.items=[];
+      TALK.project='shed'; r.PP.heldBefore=true; r.PP.id=0; r.PP.project='';
+      const p=r.ppRead('shed'); const sync=[r.PP.ready, r.PP.items.map(m=>!!m.open_for)]; await p;
+      return {first, sync, numberAsks:asked.filter(u=>u==='/projects/shed/conversation').length, ids:r.PP.ids};""")
+    assert got["first"] == [True]                                  # the fresh read says the question still waits
+    assert got["sync"] == [True, [False]]                          # a project seen before stands in the same moment, not as waiting
+    assert got["numberAsks"] == 1 and got["ids"] == {"shed": 7}    # the number is asked once and kept
+
+
+@needs_node
+def test_a_project_that_cannot_be_read_says_so_and_waits_and_late_answers_stay_out_of_another_project() -> None:
+    got = _run("""
+      let asked=0, clock=1e12; const real=Date.now; Date.now=()=>clock;
+      const box={innerHTML:'',scrollHeight:500,scrollTop:0,clientHeight:300,dataset:{ppWatch:'1'},addEventListener(){}};
+      global.document={getElementById:i=>i==='talk-body'?box:i==='pp'&&box.innerHTML.includes('id="pp"')?box:null,activeElement:null};
+      global.TALK={project:'ghost'}; const P=r.PP;
+      global.heldRead=async()=>{asked++; throw new Error('404')}; global.netJson=global.heldRead; global.heldGet=()=>null;
+      const rest=ms=>new Promise(x=>setTimeout(x,ms));
+      r.projectPaint(); await rest(60); r.projectPaint(); r.projectPaint(true); await rest(60); const early=asked, says=box.innerHTML;
+      clock+=9000; r.projectPaint(); await rest(30); const later=asked;
+      let give; TALK.project='shed'; P.project='shed'; P.id=1; P.ready=true; P.loading=false; P.items=[M(9,'Bo',['Ada'],'new')]; P.older=9; box.innerHTML='<div id="pp"></div>';
+      global.netJson=()=>new Promise(x=>{give=x}); const p=r.ppOlder();
+      TALK.project='barn'; P.project='barn'; P.gen++; P.items=[M(20,'Di',['Cy'],'barn')]; give({items:[M(1,'Bo',['Ada'],'old shed')],older:null}); await p;
+      Date.now=real; return {early,says,later,barn:P.items.map(m=>m.id)};""")
+    assert got["early"] == 1 and "could not be read" in got["says"]     # it was asked every 12 ms before
+    assert got["later"] == 2 and got["barn"] == [20]
