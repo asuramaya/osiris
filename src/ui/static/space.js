@@ -178,6 +178,12 @@ export function ringsFor(sessions) {
   return rings;
 }
 
+// what the map holds, in words: "1 thing, 0 links"
+export function countWords(things, links) {
+  const say = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
+  return `${say(things, "thing")}, ${say(links, "link")}`;
+}
+
 // ---- GET /graph/stream wire decode (a JS twin of graph_stream.decode_snapshot) ---------
 // 4-byte LE uint32 header length, that many bytes of UTF-8 JSON header, then the raw arrays
 // back to back at the byte offsets the header's own `arrays` map names.
@@ -617,7 +623,7 @@ export async function initSpace(container) {
     if (idToNode.length) {
       buildScene(idToNode, edges);
       fitToNodes(idToNode);
-      setStatus(`${realCount(idToNode).toLocaleString()} things, ${edges.length.toLocaleString()} links (recovered)`);
+      setStatus(`${countWords(realCount(idToNode), edges.length)} (recovered)`);
     }
     resume();
   }, false);
@@ -1825,7 +1831,7 @@ export async function initSpace(container) {
   buildCommunityModel(communityAggregates);
   buildScene(nodes, edges);
   fitToNodes(nodes);
-  setStatus(`${realCount(nodes).toLocaleString()} things, ${edges.length.toLocaleString()} links`);
+  setStatus(countWords(realCount(nodes), edges.length));
   updateEmptyOverlay(nodes.length);
   levelBadge.hidden = true;
 
@@ -1876,7 +1882,7 @@ export async function initSpace(container) {
       buildCommunityModel(communityAggregates);
       buildScene(nodes, edges);
       fitToNodes(nodes);
-      setStatus(`${realCount(nodes).toLocaleString()} things, ${edges.length.toLocaleString()} links`);
+      setStatus(countWords(realCount(nodes), edges.length));
       updateEmptyOverlay(nodes.length);
     }, 3000);
   }
@@ -1937,7 +1943,7 @@ export async function initSpace(container) {
       if (selectedId && !nodesById.has(selectedId)) selectedId = null;
       buildScene(nodes, edges);
       if (pathFocusId && !nodesById.has(pathFocusId)) clearFocus();
-      else setStatus(`${realCount(nodes).toLocaleString()} things, ${edges.length.toLocaleString()} links (live)`);
+      else setStatus(`${countWords(realCount(nodes), edges.length)} (live)`);
       scheduleLabelPick();
       updateEmptyOverlay(nodes.length);
     }
@@ -3031,7 +3037,7 @@ export async function initSpace(container) {
     labelsEl.style.display = "";
     if (connectionsBase != null && !pathFocusId) { undoStack.length = Math.min(undoStack.length, connectionsBase); connectionsBase = null; }
     updatePeriodBar();
-    setStatus(`${realCount(idToNode).toLocaleString()} things, ${edges.length.toLocaleString()} links`);
+    setStatus(countWords(realCount(idToNode), edges.length));
     scheduleLabelPick();
     markDirty();
   }
@@ -3102,7 +3108,7 @@ export async function initSpace(container) {
     frameCeil = 0;
     if (connectionsBase != null) { undoStack.length = Math.min(undoStack.length, connectionsBase); connectionsBase = null; }
     if (!opts.keepSelection) showEmptyPanel();
-    setStatus(`${realCount(idToNode).toLocaleString()} things, ${edges.length.toLocaleString()} links`);
+    setStatus(countWords(realCount(idToNode), edges.length));
     if (mapView) {
       camera.position.x = mapView.x; camera.position.y = mapView.y; viewSize = mapView.viewSize;
       mapView = null;

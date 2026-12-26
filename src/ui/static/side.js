@@ -10,9 +10,9 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
 const SIDE_TABS = [['files', 'Files'], ['work', 'Work'], ['mail', 'Mail'], ['running', 'Running'], ['history', 'History']];
 // the parts of a tab, in the order they stand; an empty part is not drawn
 const SIDE_PARTS = {
-  work: [['yours', 'for you'], ['working', 'going on'], ['waiting', 'waiting'], ['finished', 'maybe done'], ['old', 'unassigned'], ['auto', 'written by programs'], ['off', 'put off']],
+  work: [['yours', 'for you'], ['working', 'going on'], ['waiting', 'waiting'], ['finished', 'maybe done'], ['off', 'put off']],
   mail: [['mine', 'With you'], ['agents', 'Between agents'], ['auto', 'Automatic']],
-  running: [['on', 'running'], ['done', 'finished'], ['start', 'not running']],
+  running: [['on', 'helpers and commands'], ['start', 'not running']],
 };
 // part: the chosen part by tab. starts: where each page turned so far began. shown: how many entries the page held.
 const SIDE = { part: {}, starts: [0], shown: 0, at: '', person: null, drawn: {}, files: null, filesJob: '', tabbed: '' };
@@ -29,21 +29,48 @@ function sideConvos() { return typeof CONVOS !== 'undefined' && CONVOS.on === tr
 function sideConvoPart(st) { var own = SIDE.part.mail, by = convosBy(st.scope); return by[own] && (by[own].length || own === 'open') ? own : 'open'; }
 // ── What each tab holds ─────────────────────────────────────────────────────
 function sideRows(st, ctx, filter) { return detRowsFor(Object.assign({}, st, { filter: filter, filed: false }), ctx); }
-// Work: what waits for the operator (asked by someone), and the open pieces of work by how they stand. A piece that
-// is the operator's only because nobody else was named stands under "unassigned": nobody asked anything.
-// What a program wrote stands apart ("written by programs"): it is not counted, in the bar or on a number, and not as waiting for anyone.
+// Work: what waits for the operator (asked by someone), and the open pieces of work by how they stand: going on, waiting, maybe done.
+// A piece nobody has taken is ordinary work that waits for somebody: it stands under waiting and says "nobody yet" where a name would
+// stand (detWorkState). What a program wrote is not work of the operator's: it is left out here, it is a notice.
 function sideWork(st, ctx) {
-  var needs = sideRows(st, ctx, 'needs'), asked = {}, out = { yours: [], working: [], waiting: [], finished: [], old: [], auto: [], off: [] };
-  needs.forEach(function(r) { if (r.raw.source === 'thread') asked[r.raw.id] = true; (r.raw.automatic ? out.auto : out.yours).push(r); });
-  // what was put off stands under "put off" only: it is not asked now, and it is not unassigned either
+  var needs = sideRows(st, ctx, 'needs'), asked = {}, out = { yours: [], working: [], waiting: [], finished: [], off: [] };
+  needs.forEach(function(r) { if (r.raw.source === 'thread') asked[r.raw.id] = true; if (!r.raw.automatic) out.yours.push(r); });   // asked of the operator: for you
+  // what was put off stands under "put off" only: it is not asked now
   var offIds = {}; ((st.data && st.data.putOff) || []).forEach(function(i) { offIds[i.id] = true; });
-  sideRows(st, ctx, 'work').forEach(function(r) { if (!asked[r.raw.id] && !offIds[r.raw.id]) (r.raw.automatic ? out.auto : out[r.pile === 'yours' ? 'old' : r.pile] || out.working).push(r); });
+  sideRows(st, ctx, 'work').forEach(function(r) {
+    if (asked[r.raw.id] || offIds[r.raw.id] || (r.pile === 'yours' && typeof needsGone === 'function' && needsGone({ source: 'thread', id: r.raw.id }))) return;   // answered a moment ago: gone here too
+    var w = detWorkState(r.raw); if (w.hidden) return;
+    if (w.state === 'yours') { w.state = 'waiting'; w.nobody = true; }   // the operator's own, and not among what is asked: nobody asked, nobody has it
+    if (w.nobody) r.nobody = true;
+    out[w.state].push(r);
+  });
   out.off = ((st.data && st.data.putOff) || []).map(function(i) { return { key: 'n:' + i.source + ':' + i.id, kind: 'off', title: i.headline || i.title, project: i.project, who: i.who, raw: i }; });
   if (st.scope && st.scope.kind !== 'global') out.off = out.off.filter(function(r) { return st.scope.kind === 'project' ? r.project === st.scope.id : false; });
   return out;
 }
+function sideConvos() { return typeof CONVOS !== 'undefined' && CONVOS.on === true; }
+function sideConvoPart(st) { var own = SIDE.part.mail, by = convosBy(st.scope); return by[own] && (by[own].length || own === 'open') ? own : 'open'; }
+// ── What each tab holds ─────────────────────────────────────────────────────
+function sideRows(st, ctx, filter) { return detRowsFor(Object.assign({}, st, { filter: filter, filed: false }), ctx); }
+// Work: what waits for the operator (asked by someone), and the open pieces of work by how they stand. A piece that
+// is the operator's only because nobody else was named stands under "unassigned": nobody asked anything.
+// What a program wrote stands apart ("written by programs"): it is not counted, in the bar or on a number, and not as waiting for anyone.
+// Helpers and commands: the running ones first, then the finished ones under their own heading. A finished one the operator cleared, or that ended
+// over a day ago, is left out here (it only hides: History keeps what happened). The mark is kept per agent in this browser, so it lasts a reload.
+const SIDE_CLEARED = 'osiris.helperCleared';
+function sideClearedRead() { try { return JSON.parse(localStorage.getItem(SIDE_CLEARED)) || {}; } catch (e) { return {}; } }
+function sideClearedHas(job, id) { var all = sideClearedRead(); return !!(all[job] && all[job][id]); }
+function sideClear(pairs) {
+  var all = sideClearedRead(), at = Date.now() / 1000;
+  pairs.forEach(function(p) { (all[p[0]] = all[p[0]] || {})[p[1]] = at; });
+  Object.keys(all).forEach(function(j) { Object.keys(all[j]).forEach(function(i) { if (at - all[j][i] > 8 * 86400) delete all[j][i]; }); if (!Object.keys(all[j]).length) delete all[j]; });
+  try { localStorage.setItem(SIDE_CLEARED, JSON.stringify(all)); } catch (e) { /* private window: kept while this page is open */ }
+}
 function sideRunning(st, ctx) {
-  var all = sideRows(st, ctx, 'running'), out = { on: all.filter(function(r) { return r.running; }), done: all.filter(function(r) { return !r.running; }), start: [] }, sc = st.scope || {};
+  var all = sideRows(st, ctx, 'running'), sc = st.scope || {}, now = typeof netNow === 'function' ? netNow() : Date.now();
+  var live = all.filter(function(r) { return r.running; });
+  var done = all.filter(function(r) { return !r.running && !sideClearedHas(r.raw.job, r.raw.id) && !(r.raw.ended && now - r.raw.ended * 1000 > 864e5); });
+  var out = { on: live.concat(done.length ? [{ key: 'h:finished', kind: 'heading', title: 'Finished', count: done.length }] : [], done), runN: live.length, done: done, start: [] };
   if (sc.kind !== 'agent') out.start = (ctx.startable || []).filter(function(a) { return sc.kind === 'global' || a.project === sc.id; }).map(function(a) { return { key: 's:' + a.id, kind: 'start', title: a.name, project: a.project, at: a.last_worked, raw: a }; });
   return out;
 }
@@ -70,7 +97,7 @@ function sidePart(st, tab, lists) {
   var parts = SIDE_PARTS[tab], own = SIDE.part[tab]; if (!parts) return '';
   if (!lists) return own || parts[0][0];
   if (own && lists[own] && lists[own].length) return own;
-  var first = parts.find(function(p) { return p[0] !== 'off' && p[0] !== 'auto' && !(p[0] === 'yours' && sideAsked(st)) && lists[p[0]] && lists[p[0]].length; }) || parts.find(function(p) { return lists[p[0]] && lists[p[0]].length; });
+  var first = parts.find(function(p) { return p[0] !== 'off' && !(p[0] === 'yours' && sideAsked(st)) && lists[p[0]] && lists[p[0]].length; }) || parts.find(function(p) { return lists[p[0]] && lists[p[0]].length; });
   return first ? first[0] : parts[0][0];
 }
 // The entries of the open tab, in the order of the pages.
@@ -83,12 +110,35 @@ function sideList(st, ctx) {
     var people = sidePeople(sideMailItems(st)), one = SIDE.person && people.find(function(p) { return p.key === SIDE.person; });
     return one ? one.items.map(function(m) { return { key: 'm:' + m.id, kind: 'letter', title: m.text, at: m.at, raw: m }; }) : people.map(function(p) { return { key: 'p:' + p.key, kind: 'person', title: p.name, at: p.at, raw: p }; });
   }
-  if (st.scope && st.scope.kind === 'agent') return sideRows(st, ctx, 'lineage');
+  // History is one timeline in the rows of Work: under each generation of an agent, what the helpers that finished in its time did; and, for each
+  // day, what programs wrote as one quiet folded line.
+  if (st.scope && st.scope.kind === 'agent') {
+    var gens = sideRows(st, ctx, 'lineage'), helpers = sideRows(st, ctx, 'running').filter(function(r) { return r.kind === 'helper' && !r.running && r.raw.ended; }), out = [], now = typeof netNow === 'function' ? netNow() : Date.now();
+    gens.forEach(function(g) {
+      out.push(g);
+      var from = Date.parse(g.raw.since) || 0, to = g.raw.holds_now || !g.raw.until ? now + 1 : Date.parse(g.raw.until);
+      helpers.filter(function(h) { var at = h.raw.ended * 1000; return at >= from && at <= to; }).sort(function(a, b) { return b.raw.ended - a.raw.ended; })
+        .forEach(function(h) { out.push({ key: 'd:' + h.raw.job + ':' + h.raw.id, kind: 'did', title: h.title, at: new Date(h.raw.ended * 1000).toISOString(), raw: h.raw }); });
+    });
+    return out;
+  }
   var sc = st.scope || {};
-  return ((st.data.since && st.data.since.projects) || []).filter(function(p) { return sc.kind === 'global' || p.project === sc.id; }).filter(function(p) { return p.commits || p.decisions || p.closed; })
+  var made = ((st.data.since && st.data.since.projects) || []).filter(function(p) { return sc.kind === 'global' || p.project === sc.id; }).filter(function(p) { return p.commits || p.decisions || p.closed; })
     .map(function(p) { return { key: 'h:' + p.project, kind: 'happened', title: p.project, project: p.project, raw: p }; });
+  return made.concat(sideProgramDays(st, sc));
 }
 
+// What programs wrote, one quiet line for each day: [{key, kind:'prog', day, items:[titles]}], the newest day first.
+function sideProgramDays(st, sc) {
+  var by = {};
+  ((st.data && st.data.work && st.data.work.items) || []).forEach(function(i) {
+    if (!i.automatic || (sc.kind === 'project' && i.project !== sc.id)) return;
+    var at = i.touched || i.opened, d = new Date(at); if (isNaN(d.getTime())) return;
+    var day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    (by[day] = by[day] || []).push(i.headline || i.title);
+  });
+  return Object.keys(by).sort().reverse().map(function(day) { return { key: 'p:' + day, kind: 'prog', title: day, day: day, items: by[day], raw: {} }; });
+}
 // ── Words ───────────────────────────────────────────────────────────────────
 function sideCount(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
 // "2 min", "3 h 42", "4 days": how long a thing took or has run
@@ -97,6 +147,10 @@ function sideLong(from, to) {
   return m < 1 ? 'under a minute' : m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + String(m % 60).padStart(2, '0') : '') : sideCount(Math.floor(m / 1440), 'day');
 }
 // When something began, as a person says it: "Today 5:39 PM", "Yesterday 11:02 AM", "25 Dec, 8:15 PM".
+function sideDayWord(day, now) {
+  var d = new Date(day + 'T12:00:00'), n = new Date(now), gone = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5);
+  return gone === 0 ? 'Today' : gone === 1 ? 'Yesterday' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
 function sideWhen(iso, now) {
   var d = new Date(iso), n = new Date(now); if (isNaN(d.getTime())) return '';
   var day = function(x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); }, gone = Math.round((day(n) - day(d)) / 864e5);
@@ -159,8 +213,8 @@ function sideStatusHtml(st) {
 function sideTabsHtml(st, ctx) {
   var on = sideTab(st), yours = st.data && st.data.needs ? sideRows(st, ctx, 'needs').filter(function(r) { return !r.raw.automatic; }).length : 0, mail = sideUnread(st);
   return sideTabs(st).map(function(t) {
-    var n = t[0] === 'work' ? yours : t[0] === 'mail' ? mail : 0, name = t[0] === 'mail' && sideConvos() ? 'Messages' : t[1];
-    return '<button type="button" role="tab" class="sd-tab" data-side-tab="' + t[0] + '" aria-selected="' + (t[0] === on) + '" tabindex="' + (t[0] === on ? 0 : -1) + '">' + name + (n ? '<span class="sd-n" aria-label="' + n + (t[0] === 'work' ? ' for you' : ' new') + '">' + n + '</span>' : '') + '</button>';
+    var n = t[0] === 'work' ? yours : t[0] === 'mail' ? mail : t[0] === 'running' && ctx ? sideRunning(st, ctx).runN : 0, name = t[0] === 'mail' && sideConvos() ? 'Messages' : t[1];
+    return '<button type="button" role="tab" class="sd-tab" data-side-tab="' + t[0] + '" aria-selected="' + (t[0] === on) + '" tabindex="' + (t[0] === on ? 0 : -1) + '">' + name + (n ? '<span class="sd-n" aria-label="' + n + (t[0] === 'work' ? ' for you' : t[0] === 'running' ? ' running' : ' new') + '">' + n + '</span>' : '') + '</button>';
   }).join('');
 }
 // unread letters to the operator at this level; for everything it is the server's own number, the same as the bar's
@@ -172,13 +226,11 @@ function sideUnread(st) {
 }
 function sidePartsHtml(tab, part, lists) {
   var parts = SIDE_PARTS[tab].filter(function(p) { return !lists || (lists[p[0]] && lists[p[0]].length); }); if (!parts.length) return '';
-  // what programs wrote is not counted, in the bar or on a number; it is one quiet button away, and only where there is some
-  var quiet = tab === 'work' ? parts.filter(function(p) { return p[0] === 'auto'; }) : [];
-  if (tab === 'work') parts = parts.filter(function(p) { return p[0] !== 'auto'; });
+  if (tab === 'running' && parts.length === 1 && parts[0][0] === 'on') return '';   // one part needs no bar: the list says what it holds
   var bar = tab !== 'work' ? '' : '<div class="sd-bar" aria-hidden="true">' + parts.map(function(p) { return '<i class="' + p[0] + (p[0] === part ? ' on' : '') + '" style="flex-grow:' + lists[p[0]].length + '"></i>'; }).join('') + '</div>';
   return bar + '<div class="sd-parts" role="group" aria-label="Which ones">' + parts.map(function(p) {
-    return '<button type="button" class="sd-part" data-side-part="' + p[0] + '" aria-pressed="' + (p[0] === part) + '">' + (lists ? '<b' + (tab === 'work' ? ' class="' + p[0] + '"' : '') + '>' + lists[p[0]].length + '</b> ' : '') + p[1] + '</button>'; }).join('') +
-    quiet.map(function(p) { return '<button type="button" class="sd-part sd-quiet" data-side-part="' + p[0] + '" aria-pressed="' + (p[0] === part) + '">' + p[1] + '</button>'; }).join('') + '</div>';
+    return '<button type="button" class="sd-part" data-side-part="' + p[0] + '" aria-pressed="' + (p[0] === part) + '">' + (lists ? '<b' + (tab === 'work' ? ' class="' + p[0] + '"' : '') + '>' + (tab === 'running' && p[0] === 'on' ? lists.runN : lists[p[0]].length) + '</b> ' : '') + p[1] + '</button>'; }).join('') +
+    '</div>';
 }
 function sideHue(name) { var h = 0; String(name).split('').forEach(function(c) { h = (h * 31 + c.charCodeAt(0)) % 6; }); return h; }
 function sideEntryHtml(r, st, now) {
@@ -191,10 +243,23 @@ function sideEntryHtml(r, st, now) {
   }
   if (r.kind === 'letter') return '<li class="sd-it"><button type="button" class="sd-open"' + open + '><span class="sd-mid"><span class="sd-t' + (raw.waiting ? ' new' : '') + '">' + homeText((raw.last_from === 'You' ? 'You: ' : '') + r.title) + '</span><small>' +
     homeText([homeAgo(r.at, now), raw.count > 1 ? raw.count + ' messages' : '', raw.asks ? 'asks you something' : raw.waiting ? 'new' : ''].filter(Boolean).join(' · ')) + '</small></span></button></li>';
-  if (r.kind === 'helper' || r.kind === 'command') {
-    var long = r.at && r.running ? sideLong(r.at, new Date(now).toISOString()) : '';
-    return '<li class="sd-it sd-run"><button type="button" class="sd-open"' + open + '><span class="sd-mid"><span class="sd-runhead"><b>' + homeText(r.title) + '</b><em class="' + (r.running ? 'on' : '') + '">' + (r.running ? 'running' + (long ? ', ' + long : '') : 'finished') + '</em></span>' +
-      '<small>' + homeText([r.kind === 'helper' ? 'Helper' : 'Command'].concat(sideWhere(st, r.who, r.project)).join(' · ')) + (r.command && r.generic ? '<code>' + homeText(r.command.replace(/\s+/g, ' ').slice(0, 140)) + '</code>' : '') + '</small></span></button></li>';
+  if (r.kind === 'did') {   // what a helper that finished did, under its agent: a press opens its conversation
+    var ran = raw.started && raw.ended ? sideLong(new Date(raw.started * 1000).toISOString(), new Date(raw.ended * 1000).toISOString()) : '';
+    return '<li class="sd-it sd-did"><button type="button" class="sd-open" data-crew="helper" data-of="' + homeText(raw.job) + '" data-id="' + homeText(raw.id) + '"><span class="sd-mid"><span class="sd-t">' + homeText(r.title) + '</span><small>' +
+      homeText([sideWhen(new Date(raw.ended * 1000).toISOString(), now), ran ? 'ran ' + ran : '', raw.did || ''].filter(Boolean).join(' \u00B7 ')) + '</small></span></button></li>';
+  }
+  if (r.kind === 'prog') {   // programs, one quiet folded line for the day
+    var when = sideDayWord(r.day, now);
+    return '<li class="sd-it sd-prog"><details><summary>' + homeText(when + ': programs wrote ' + sideCount(r.items.length, 'thing')) + '</summary><ul>' + r.items.slice(0, 40).map(function(t) { return '<li>' + homeText(t) + '</li>'; }).join('') + (r.items.length > 40 ? '<li>' + (r.items.length - 40) + ' more</li>' : '') + '</ul></details></li>';
+  }
+  if (r.kind === 'heading') return '<li class="sd-sub"><span>' + homeText(r.title) + ' <b>' + r.count + '</b></span><button type="button" class="sd-act" data-side-clear-all>Clear finished</button></li>';
+  if (r.kind === 'helper' || r.kind === 'command') {   // one row: state, name, how long, the model small; a press opens it in the middle, a finished one has a cross
+    var from = raw.started, to = r.running ? now / 1000 : raw.ended, long = from && to && to >= from ? sideLong(new Date(from * 1000).toISOString(), new Date(to * 1000).toISOString()) : '';
+    var dot = raw.waiting || raw.state === 'waiting' ? 'waiting' : r.running ? 'working' : 'finished', where = sideWhere(st, r.who, r.project).join(' \u00B7 ');
+    return '<li class="sd-it sd-run1"><button type="button" class="sd-open" data-crew="' + (r.kind === 'helper' ? 'helper' : 'shell') + '" data-of="' + homeText(raw.job) + '" data-id="' + homeText(raw.id) + '" title="' + homeText(r.title + (where ? ' (' + where + ')' : '')) + '">' +
+      '<i class="home-dot ' + dot + '" aria-label="' + (r.running ? 'running' : 'finished') + '"></i><span class="sd-rn">' + homeText(r.title) + '</span>' + (where ? '<small class="sd-rw">' + homeText(where) + '</small>' : '') +
+      '<span class="sd-rt">' + homeText(long ? (r.running ? long : 'ran ' + long) : '') + '</span>' + (raw.model ? '<small class="sd-rm">' + homeText(raw.model) + '</small>' : '') + '</button>' +
+      (r.running ? '' : '<button type="button" class="sd-x" data-side-clear="' + homeText(raw.job + '\u0000' + raw.id) + '" aria-label="Clear this one from the list" title="Clear from this list (History keeps it)">\u00d7</button>') + '</li>';
   }
   if (r.kind === 'start') return '<li class="sd-it"><button type="button" class="sd-open"' + open + '><span class="sd-mid"><span class="sd-t">' + homeText(r.title) + '</span><small>' + homeText([(st.scope || {}).kind === 'global' ? r.project : '', r.at ? 'last worked ' + homeAgo(r.at, now) : 'has not worked yet'].filter(Boolean).join(' · ')) + '</small></span></button></li>';
   if (r.kind === 'lineage') {   // when it worked first, then what it worked on; the generation's number is small at the end
@@ -209,7 +274,8 @@ function sideEntryHtml(r, st, now) {
   var when = r.kind === 'needs' ? 'since ' + homeAgo(r.at, now) : 'opened ' + homeAgo(r.opened || r.at, now);
   if (raw.folded) when = '';
   return '<li class="sd-it"><button type="button" class="sd-open"' + open + '><span class="sd-mid"><span class="sd-t">' + homeText(ask.title) + '</span><small>' +
-    homeText(sideWhere(st, detWho(ask.who), r.project).concat(when.replace(/^since (.*) ago$/, 'for $1')).filter(Boolean).join(' · ')) + (raw.back_again ? ' · <span class="sd-amber">back again</span>' : '') + '</small></span></button>' +
+    homeText((r.nobody ? ['nobody yet'].concat(sideWhere(st, '', r.project)) : sideWhere(st, detWho(ask.who), r.project)).concat(when.replace(/^since (.*) ago$/, 'for $1')).filter(Boolean).join(' · ')) + (raw.back_again ? ' · <span class="sd-amber">back again</span>' : '') + '</small></span></button>' +
+    (r.nobody && can.indexOf('give') >= 0 ? '<button type="button" class="sd-act sd-quick" data-side-give="' + homeText(r.key) + '" aria-label="Give to somebody: ' + homeText(ask.title.slice(0, 60)) + '">Give</button>' : '') +
     (can.indexOf('close') >= 0 ? '<button type="button" class="sd-act sd-quick" data-side-done="' + homeText(r.key) + '" aria-label="Done: ' + homeText(ask.title.slice(0, 60)) + '">Done</button>' : '') + '</li>';
 }
 function sideShort(iso, now) { return homeAgo(iso, now).replace(/ ago$/, '').replace(/ minutes?$/, ' min').replace(/ hours?$/, ' h').replace(/ days?$/, ' d'); }
@@ -221,7 +287,7 @@ function sideActsHtml(r, st) {
   if (thread && can.indexOf('close') >= 0) first.push(b('close', 'Done', 'It is finished, or needs nothing more'));
   if (thread && can.indexOf('reopen') >= 0 && can.indexOf('close') < 0) first.push(b('reopen', 'Open again'));
   if (r.kind === 'needs') first.push(b('later', 'Later', 'Put it off until a time, or until it changes', ' aria-expanded="' + (st.laterFor === r.key) + '"'));
-  if (thread && can.indexOf('give') >= 0) first.push(b('give', 'Give to someone else'));
+  if (thread && can.indexOf('give') >= 0) first.push(b('give', r.nobody ? 'Give to somebody' : 'Give to someone else'));
   if (raw.session) first.push(b('conversation', 'Open conversation'));
   if (raw.source === 'request' && raw.who === 'cron:at_home') first.push('<button type="button" class="sd-act" data-hi-backups>Open Backups</button>');
   if (r.kind === 'needs') { var d = raw.decide, no = d && d.ok === false; more.push(b('decide', 'You decide', no ? d.why : 'Hand the choice back to the one who asked', no ? ' aria-disabled="true" data-refused="1"' : '')); }
@@ -250,9 +316,9 @@ function sideOpenHtml(r, st, ctx, now) {
   if (raw.folded && typeof sugLowerHtml === 'function') return '<div class="sd-read">' + sugLowerHtml(r) + '</div>';
   var ask = sideAsk(r), whole = t && !t.error && t.text ? t.text : raw.source === 'session' || raw.source === 'request' ? raw.text || r.title : r.title;
   if (raw.source === 'request') whole = whole.replace(/^[A-Za-z][\w-]{1,24}: /, '');
-  var cut = raw.headline ? [raw.headline, whole === raw.headline ? '' : whole] : sideSplit(whole), stand = { yours: 'For you', working: 'Going on', waiting: 'Waiting', finished: 'Maybe done', old: 'Unassigned' }, holder = sideHolder(r, ctx);
+  var cut = raw.headline ? [raw.headline, whole === raw.headline ? '' : whole] : sideSplit(whole), stand = { yours: 'For you', working: 'Going on', waiting: 'Waiting', finished: 'Maybe done', old: 'Waiting' }, holder = sideHolder(r, ctx);
   var answers = r.kind === 'needs' && ((raw.acts || []).indexOf('answer') >= 0 || raw.source === 'session' || raw.source === 'request'), hint = answers ? 'Answer' + (ask.who ? ' ' + ask.who : '') : holder ? 'Tell ' + holder.name + ' something about this' : '';
-  var kind = [r.kind === 'needs' ? 'For you' : stand[r.pile] || 'Open'].concat(sideWhere(st, detWho(ask.who), r.project), r.at ? 'opened ' + homeAgo(r.opened || r.at, now) : '').filter(Boolean).join(' · ');
+  var kind = [r.kind === 'needs' ? 'For you' : stand[r.pile] || 'Open'].concat(r.nobody ? ['nobody yet'].concat(sideWhere(st, '', r.project)) : sideWhere(st, detWho(ask.who), r.project), r.at ? 'opened ' + homeAgo(r.opened || r.at, now) : '').filter(Boolean).join(' · ');
   return '<div class="sd-read"><p class="sd-kind">' + homeText(kind) + '</p>' + (raw.back_again ? '<p class="home-quiet">Back again: ' + homeText(raw.back_again.why) + (raw.back_again.was ? ' (it was put off ' + homeText(raw.back_again.was) + ')' : '') + '.</p>' : '') +
     (cut[0] ? '<h2 class="sd-big">' + homeText(cut[0]) + '</h2>' : '') + (t && t.error ? '<p class="home-result bad" role="alert">' + homeText(t.error) + '</p>' : '') + (cut[1] ? '<div class="sd-text">' + homeText(cut[1]) + '</div>' : '') + '</div>' +
     '<div class="sd-do">' + (hint ? '<form class="sd-form" data-det-form' + (answers ? '' : ' data-tell="' + homeText(holder.id) + '"') + '><textarea id="det-answer" rows="1" data-det-draft="' + homeText(r.key) + '" placeholder="' + homeText(hint) + '" aria-label="' + homeText(hint) + '"' + (st.busy ? ' readonly' : '') + '>' + homeText(st.drafts[r.key] || '') + '</textarea>' +
@@ -263,7 +329,7 @@ function sideOpenHtml(r, st, ctx, now) {
 }
 function sideCurrent(st, ctx) {
   if (!st.sel || sideTab(st) === 'mail') return null;
-  var w, all = sideTab(st) === 'work' ? (w = sideWork(st, ctx), [].concat(w.yours, w.working, w.waiting, w.finished, w.old)) : sideTab(st) === 'running' ? (w = sideRunning(st, ctx), [].concat(w.on, w.done, w.start)) : sideList(st, ctx);
+  var w, all = sideTab(st) === 'work' ? (w = sideWork(st, ctx), [].concat(w.yours, w.working, w.waiting, w.finished)) : sideTab(st) === 'running' ? (w = sideRunning(st, ctx), [].concat(w.on, w.start)) : sideList(st, ctx);
   return all.find(function(r) { return r.key === st.sel; }) || (/^w:/.test(st.sel) && all.find(function(r) { return r.key === 'n:thread:' + st.sel.slice(2); })) || null;
 }
 var SIDE_EMPTY = { work: 'Nothing is open here.', mail: 'No letters here.', running: 'Nothing is running here.', history: 'Nothing to tell yet.' };
@@ -368,7 +434,7 @@ async function sideTurn(by) {
   detPaint(true);
 }
 function sideClick(e) {
-  var t = e.target.closest && e.target.closest('#det-host .sd [data-side-tab], #det-host .sd [data-side-part], #det-host .sd [data-side-turn], #det-host .sd [data-side-back], #det-host .sd [data-side-person], #det-host .sd [data-side-done], #det-host .sd [data-side-write]');
+  var t = e.target.closest && e.target.closest('#det-host .sd [data-side-tab], #det-host .sd [data-side-part], #det-host .sd [data-side-turn], #det-host .sd [data-side-back], #det-host .sd [data-side-clear], #det-host .sd [data-side-give], #det-host .sd [data-side-clear-all], #det-host .sd [data-side-person], #det-host .sd [data-side-done], #det-host .sd [data-side-write]');
   if (!t) return; var d = t.dataset;
   if (d.sideTab) sideGo(d.sideTab);
   else if (d.sidePart) { SIDE.part[sideTab(DET)] = d.sidePart; DET.said = null; detPaint(true); if (sideTab(DET) === 'mail' && !sideConvos()) sideLetters(); }
@@ -379,6 +445,9 @@ function sideClick(e) {
     if (one && one.items.length === 1) { detMailOpened(one.items[0].id); detPaint(true); return; }
     SIDE.person = d.sidePerson || null; detPaint(true);
   }
+  else if (d.sideClear) { sideClear([d.sideClear.split('\u0000')]); detPaint(true); }
+  else if (t.hasAttribute('data-side-clear-all')) { sideClear(sideRunning(DET, typeof detCtx === 'function' ? detCtx() : {}).done.map(function(r) { return [r.raw.job, r.raw.id]; })); detPaint(true); }
+  else if (d.sideGive) { DET.sel = d.sideGive; DET.giving = d.sideGive; DET.said = null; detPaint(true); }
   else if (d.sideDone) { DET.sel = d.sideDone; detAct('close', { quick: true }); }
   else if (t.hasAttribute('data-side-write') && sideConvos()) convoOpen('new');
   else if (t.hasAttribute('data-side-write') && typeof OsirisMail !== 'undefined') { OsirisMail.state.writing = true; detPaint(true); OsirisMail.write(); }
@@ -397,4 +466,4 @@ if (typeof document !== 'undefined') {
   });
   window.addEventListener('resize', function() { if (DET.scope && detHost()) detPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { SIDE, sideGo, sideHue, sideShort, SIDE_TABS, SIDE_PARTS, sideTabOf, sideTab, sideWork, sideRunning, sidePeople, sideList, sideCurrent, sideSplit, sideAsk, sideNote, sidePartsHtml, sidePlain, sideWhen, sideLong, sideStatusHtml, sideTabsHtml, sideHtml, sideFootHtml, sideOpenHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { SIDE, sideClear, sideEntryHtml, sideGo, sideHue, sideShort, SIDE_TABS, SIDE_PARTS, sideTabOf, sideTab, sideWork, sideRunning, sidePeople, sideList, sideCurrent, sideSplit, sideAsk, sideNote, sidePartsHtml, sidePlain, sideWhen, sideLong, sideStatusHtml, sideTabsHtml, sideHtml, sideFootHtml, sideOpenHtml };

@@ -1,0 +1,86 @@
+/* The operator's own messages in a conversation: where each stands, when it was sent and read, a line at the top that
+ * keeps the last one readable while long work scrolls by, and the way from one to the next.
+ * The server says when a message was sent and read (src/orchestrator/sent_midway.py): item.midway is there for one sent
+ * while the agent worked: { waiting: true } not read yet, { read: time } read then, {} where the record does not say. */
+if (typeof require !== 'undefined' && typeof module !== 'undefined') {
+  var { homeText } = require('./home.js');
+}
+const OWN_OLDER = 6;     // pages read back by themselves to find the last own message; after that a press goes on
+// In the order things happened; what waits to be read stands last, under the step that runs now.
+function ownOrder(items) {
+  var waits = function(i) { return !!(i.midway && i.midway.waiting); };
+  return items.some(waits) ? items.filter(function(i) { return !waits(i); }).concat(items.filter(waits)) : items;
+}
+// More became known of a message sent in the middle of a turn. One that is not here yet goes to its time; when that is
+// before everything that is loaded it comes with the earlier messages.
+function ownMerge(out, i) {
+  var at = out.findIndex(function(o) { return o.id === i.id; });
+  if (i.gone) { if (at >= 0) out.splice(at, 1); return; }
+  if (at >= 0) { out[at] = Object.assign({}, out[at], i); return; }
+  if (!i.who) return;
+  var next = out.findIndex(function(o) { return o.at && Date.parse(o.at) > Date.parse(i.at); });
+  if (next > 0) out.splice(next, 0, i); else if (next < 0) out.push(i);
+}
+function ownClock(iso) { var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+// The small line under a message: only what the record proves
+function ownFate(it) {
+  var m = it.midway; if (!m) return '';
+  return m.waiting ? 'Sent, not read yet' : m.read ? 'Sent while it was working · read at ' + ownClock(m.read) : '';
+}
+function ownFateHtml(it) { var f = ownFate(it); return f ? '<footer class="own-fate">' + homeText(f) + '</footer>' : ''; }
+// One line of it, without the list of files under the words
+function ownLine(it) {
+  var got = typeof talkPasted === 'function' ? talkPasted(it.text) : { text: it.text || '', pics: [] };
+  var line = String(got.text || '').split('\n').map(function(l) { return l.trim(); }).filter(Boolean)[0] || '';
+  return line || (got.pics.length > 1 ? got.pics.length + ' files' : got.pics.length ? 'A file' : (it.images || []).length ? 'A picture' : '');
+}
+function ownTops(box) {   // the own messages that are drawn, and how far each stands below the top of the flow
+  var top = box.getBoundingClientRect().top;
+  return Array.from(box.querySelectorAll('.talk-turn.you[data-item]')).map(function(e) { var r = e.getBoundingClientRect(); return { id: e.dataset.item, top: r.top - top, bottom: r.bottom - top }; });
+}
+// The one before or after the place that is read now (a third down the page, where a jump puts a message).
+// `from` is the message the last press went to, while the page has not been scrolled since: near the end two stand in view.
+function ownNext(tops, dir, line, from) {
+  var at = from == null ? -1 : tops.findIndex(function(t) { return t.id === from; });
+  if (at >= 0) return tops[at + dir] || null;
+  var side = tops.filter(function(t) { return dir < 0 ? t.top < line - 8 : t.top > line + 8; });
+  return (dir < 0 ? side[side.length - 1] : side[0]) || null;
+}
+async function ownJump(dir) {
+  var box = talkEl('talk-body'), turn = TALK.turn; if (!box || !TALK.job) return;
+  var from = TALK.ownAt && TALK.ownAt.job === TALK.job && Math.abs(TALK.ownAt.top - box.scrollTop) < 2 ? TALK.ownAt.id : null;
+  var find = function() { return ownNext(ownTops(box), dir, box.clientHeight / 3, from); }, to = find();
+  for (var n = 0; n < 40 && !to && dir < 0 && TALK.older && turn === TALK.turn; n++) { await talkOlder(); from = null; to = find(); }
+  if (turn !== TALK.turn) return;
+  if (!to) { if (dir > 0) talkToEnd(); return; }
+  await ownGo(to.id);
+}
+async function ownGo(id) {
+  var box = talkEl('talk-body'), job = TALK.job; await talkGoTo(id);
+  for (var n = 0; n < 60 && TALK.holding; n++) await new Promise(function(done) { setTimeout(done, 30); });   // until it stands
+  if (box && job === TALK.job) TALK.ownAt = { job: job, id: id, top: box.scrollTop };
+}
+function ownShow() {
+  if (TALK.ownFrame) return;
+  TALK.ownFrame = requestAnimationFrame(function() { TALK.ownFrame = 0; ownPaint(); });
+}
+function ownPaint() {
+  var bar = talkEl('own-bar'), jump = talkEl('own-jump'), box = talkEl('talk-body'); if (!bar || !jump || !box) return;
+  var on = !!TALK.job && !TALK.sub && !TALK.project && !!box.clientHeight, tops = on ? ownTops(box) : [];
+  var above = tops.filter(function(t) { return t.bottom < 4; }).pop(), it = above && TALK.items.find(function(i) { return i.id === above.id; });
+  jump.hidden = !tops.length && !(on && TALK.older);
+  bar.hidden = !it;
+  if (it) {
+    var html = '<span class="own-when">' + homeText('You, ' + ownClock(it.at)) + '</span> <span class="own-words">' + homeText(ownLine(it)) + '</span>';
+    if (bar.dataset.own !== it.id || TALK.ownHtml !== html) { bar.innerHTML = html; TALK.ownHtml = html; bar.dataset.own = it.id; }
+  } else if (on && !above && TALK.older && !TALK.reading && TALK.items.length && !(tops[0] && tops[0].top < 0)) {
+    // the message all this work belongs to is further back than what is loaded: it is looked for, a few pages at most
+    if (!TALK.ownLook || TALK.ownLook.turn !== TALK.turn) TALK.ownLook = { turn: TALK.turn, n: 0 };
+    if (TALK.ownLook.n < OWN_OLDER && Date.now() >= (TALK.olderWait || 0)) { TALK.ownLook.n++; talkOlder().then(ownShow); }
+  }
+}
+if (typeof document !== 'undefined') document.addEventListener('click', function(e) {
+  var b = e.target.closest && e.target.closest('#own-bar, [data-own-jump]'); if (!b) return;
+  if (b.id === 'own-bar') ownGo(b.dataset.own); else ownJump(Number(b.dataset.ownJump));
+});
+if (typeof module !== 'undefined' && module.exports) module.exports = { ownOrder, ownMerge, ownFate, ownLine, ownNext };

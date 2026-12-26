@@ -1388,6 +1388,8 @@ def test_a_long_conversation_works_out_and_draws_only_what_changed(chromium_avai
             out = await page.evaluate("""async () => {
               const mk = (i) => i % 3 === 0 ? { id: i + '.0', kind: 'operator', who: 'you', from: 'You', text: 'ask ' + i, at: new Date().toISOString() }
                 : { id: i + '.0', kind: 'agent', who: 'agent', from: 'Ada', text: 'answer ' + i, at: new Date().toISOString() };
+              // the words "5 minutes ago" are drawn anew when the minute turns: the clock stands still, or a turn in between counts them all
+              let clock = Date.now(); netNow = () => clock;
               let calls = 0; const say = talkSayHtml, str = talkStretchHtml;
               talkSayHtml = function() { calls++; return say.apply(this, arguments); }; talkStretchHtml = function() { calls++; return str.apply(this, arguments); };
               TALK.older = null; TALK.follow = false; TALK.items = Array.from({ length: 400 }, (_, k) => mk(k + 200)); talkPaint();
@@ -1625,6 +1627,7 @@ def test_code_in_an_answer_is_coloured_when_it_comes_near_the_view_with_the_same
               const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
               const box = document.getElementById('talk-body'); box.style.cssText = 'height:400px;overflow:auto;flex:none';
               const code = 'def f(a, b=1):\\n    return a + b  # <b>x</b>\\n';
+              codeHtml('x', 'python'); for (let i = 0; i < 200 && !codeReady('python'); i++) await new Promise(r => setTimeout(r, 100));   // the mode is fetched when code is first coloured
               TALK.older = null; TALK.follow = false;
               TALK.items = Array.from({ length: 120 }, (_, k) => ({ id: k + '.0', kind: 'answer', who: 'agent', from: 'Ada', text: 'Item ' + k + '\\n\\n```python\\n' + code + '```\\n\\n```\\nwords only\\n```', at: new Date().toISOString() }));
               talkPaint(); box.scrollTop = 0; await frame(); await frame(); await frame();

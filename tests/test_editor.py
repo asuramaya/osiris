@@ -292,3 +292,50 @@ def test_the_answer_to_a_newer_file_touches_only_the_tab_it_was_given_in_and_a_n
             return paths, back, errors
     paths, back, errors = _run(go())
     assert paths == ["b.py"] and back is True and errors == []
+
+
+def test_find_and_replace_in_the_file_have_a_bar_of_their_own(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        state = _state()
+        state["disk"]["text"] = "alpha beta\nBeta gamma beta\nend\n"
+        async with async_playwright() as p:
+            browser, page, errors = await _page(p, state)
+            await page.evaluate(START)
+            await page.wait_for_selector(".CodeMirror", timeout=20000)
+            await page.click(".CodeMirror-code"); await page.keyboard.press("Control+f")
+            out: dict[str, Any] = {"errors": errors, "bar": await page.evaluate("!document.querySelector('.ed-bar').hidden && document.activeElement.className")}
+            await page.keyboard.type("beta")
+            out["count"] = await page.inner_text(".ed-count")
+            await page.keyboard.press("Enter"); out["first"] = await page.evaluate("V.editor.api.cm.getSelection() + '@' + V.editor.api.cm.getCursor('from').line")
+            await page.keyboard.press("Enter"); out["second"] = await page.evaluate("V.editor.api.cm.getCursor('from').line + ',' + V.editor.api.cm.getCursor('from').ch")
+            await page.keyboard.press("Shift+Enter"); out["back"] = await page.evaluate("V.editor.api.cm.getCursor('from').line")
+            await page.fill(".ed-rep", "X"); await page.click("[data-find=all]")
+            out["after_all"] = await page.evaluate("V.editor.api.get()"); out["draft"] = await page.evaluate("V.draft !== null"); out["editing"] = await page.evaluate("!V.editor.api.cm.getOption('readOnly')")
+            await page.keyboard.press("Escape")
+            out["closed"] = await page.evaluate("document.querySelector('.ed-bar').hidden")
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["bar"] == "ed-find" and got["count"] == "1 of 3" and got["first"] == "beta@0" and got["second"] == "1,0" and got["back"] == 0
+    assert got["after_all"] == "alpha X\nX gamma X\nend\n" and got["draft"] is True and got["editing"] is True   # all three, whatever their case, and the file is then being edited
+    assert got["closed"] is True and not got["errors"], got
+
+
+def test_a_press_on_a_changed_line_leads_to_that_line_in_the_editor(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _page(p, _state())
+            await page.evaluate("""() => { window.V = { own: true, path: 'a.py', tree: 't1', mode: 'change', commit: '' }; window.FILES = { open: 'j1' }; window.filesState = () => ({ view: V });
+              window.fileOpen = (job, path, opt) => { window.opened = [job, path, opt]; };
+              document.querySelector('.fv-body').innerHTML = '<div class="df-line del" data-n="3">-x</div><div class="df-line add" data-n="7">+y</div><div class="df-line ctx" data-n="8"> z</div>'; }""")
+            await page.click(".df-line.del"); gone = await page.evaluate("window.opened || null")
+            await page.click(".df-line.add"); out: dict[str, Any] = {"errors": errors, "removed": gone, "added": await page.evaluate("window.opened")}
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["removed"] is None                                                       # a line that is gone has no place in the file
+    assert got["added"] == ["j1", "a.py", {"line": 7, "own": True, "tree": "t1"}] and not got["errors"], got

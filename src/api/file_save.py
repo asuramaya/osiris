@@ -1,6 +1,7 @@
-"""Opening one file of the folder an agent works in for editing, and saving it back (the rules are
-in orchestrator/file_save.py). Only this console, from its own page, as the operator: the writing
-guard (a JSON post from this machine's own page), never the reading one."""
+"""Opening one file of the folder an agent works in for editing, saving it back, making a new file
+or folder and renaming one (the rules are in orchestrator/file_save.py and file_new.py). Only this
+console, from its own page, as the operator: the writing guard (a JSON post from this machine's
+own page), never the reading one."""
 from __future__ import annotations
 
 import asyncio
@@ -79,3 +80,37 @@ async def save(job: str, request: Request) -> Any:
                                   body["text"], body["base"], tree)
     status = 200 if out.get("ok") else 409 if out.get("conflict") else 422
     return JSONResponse(out, status_code=status, headers={"Cache-Control": "private, no-store"})
+
+
+async def _changed(job: str, request: Request, words: tuple[str, ...], act: Any) -> Any:
+    if (denied := _guard(request, reading=False)) is not None:
+        return denied
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or not all(isinstance(body.get(k), str) for k in words):
+        return JSONResponse({"ok": False, "detail": "That was not understood."}, status_code=400)
+    found = await _session(job)
+    if isinstance(found, JSONResponse):
+        return found
+    said: list[Any] = [*found, *(body[k] for k in words), str(body.get("tree") or "")]
+    out: dict[str, Any] = await asyncio.to_thread(lambda: act(*said))
+    status = 200 if out.get("ok") else 409 if out.get("taken") else 422
+    return JSONResponse(out, status_code=status, headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/sessions/{job}/files/new", response_model=None)
+async def new(job: str, request: Request) -> Any:
+    """An empty file or folder (`kind`) at `path`, only where nothing is yet."""
+    from src.orchestrator import file_new
+
+    return await _changed(job, request, ("path", "kind"), file_new.make)
+
+
+@router.post("/sessions/{job}/files/rename", response_model=None)
+async def rename(job: str, request: Request) -> Any:
+    """Another `name` for the file or folder at `path`, in its folder, never one that is taken."""
+    from src.orchestrator import file_new
+
+    return await _changed(job, request, ("path", "name"), file_new.rename)

@@ -53,10 +53,15 @@ function ovLive(sessions) { return (sessions || []).filter(function(s) { return 
 function ovWaits(s) { return typeof crewNeeds === 'function' ? crewNeeds(s) : s.state === 'waiting'; }
 function ovStateOf(s) { return ovWaits(s) ? 'waiting' : s.state === 'finished' ? (s.open ? 'idle' : 'stopped') : s.state; }
 // ── Reading ─────────────────────────────────────────────────────────────────
+// The list was read, here or by the Work tab at the right (details.js): the card and the tiles count from it.
+function ovTook(items) {
+  OV.needs = items; OV.at = Date.now(); OV.loadErr = '';
+  Object.keys(OV.gone).forEach(function(k) { if (!items.some(function(n) { return ovKey(n) === k; }) || Date.now() - OV.gone[k] > 120000) delete OV.gone[k]; });
+}
 async function ovLoad(force) {
   if (OV.reading || (!force && OV.needs && Date.now() - OV.at < 8000)) return;
   OV.reading = true;
-  try { var got = await netJson('/needs'); OV.needs = got.items || []; OV.at = Date.now(); OV.loadErr = ''; Object.keys(OV.gone).forEach(function(k) { if (!OV.needs.some(function(n) { return ovKey(n) === k; }) || Date.now() - OV.gone[k] > 120000) delete OV.gone[k]; }); }
+  try { var got = typeof needsRead === 'function' ? await needsRead() : await netJson('/needs'); if (typeof needsRead !== 'function') ovTook(got.items || []); }
   catch (e) { OV.loadErr = 'The questions could not be read just now.'; }
   try { await ovTalkLoad(); } catch (e) { /* the messages stay as they were */ }
   OV.reading = false; overviewPaint();
@@ -219,6 +224,12 @@ function ovPick(key) {
 }
 // what leaves the list when it was answered or put off: gone at once, back only if the next reading still has it
 function ovLeave(n) { OV.gone[ovKey(n)] = Date.now(); }
+// what was answered, closed or put off changes the Work tab, the bar and the marks too: all of them read again (convos.js)
+async function ovAfter() {
+  if (typeof detPaint === 'function') detPaint();
+  var read = ovLoad(true); if (typeof convoReread === 'function') convoReread();
+  await read;
+}
 // a refusal in the server's own plain words; a console that did not answer at all is said as that
 function ovWhy(out, fallback) {
   var d = ((out && out.failed || [])[0] || {}).why || (out && out.left && (out.left[0] || {}).why) || (out && out.detail) || fallback;
@@ -258,8 +269,7 @@ async function ovAnswer() {
     delete OV.drafts[key]; delete OV.said[key]; ovLeave(n);
     var note = out.notes && out.notes[n.id];
     ovFlash('Answered.' + (note ? ' ' + note : ''));
-    if (typeof crewTick === 'function') { CREW.countedAt = 0; crewTick(); }
-    await ovLoad(true); overviewPaint(); return;
+    await ovAfter(); overviewPaint(); return;
   }
   OV.said[key] = { ok: false, text: ovWhy(out, 'It was refused.') };   // the words stay in the field
   overviewPaint();
@@ -271,7 +281,7 @@ async function ovLater(when, key) {
   var out = await homePost('/needs/later', { items: [{ source: n.source, id: String(n.id) }], when: when, tz: tz, date: null });
   OV.busy = false; OV.later = null;
   var ok = out && Array.isArray(out.done) && out.done.length > 0;
-  if (ok) { ovLeave(n); ovFlash('Put off ' + (out.words || 'until it changes') + '.', { kind: 'later', keys: out.done, key: ovKey(n) }); await ovLoad(true); } else OV.said[ovKey(n)] = { ok: false, text: ovWhy(out, 'It could not be put off.') };
+  if (ok) { ovLeave(n); ovFlash('Put off ' + (out.words || 'until it changes') + '.', { kind: 'later', keys: out.done, key: ovKey(n) }); await ovAfter(); } else OV.said[ovKey(n)] = { ok: false, text: ovWhy(out, 'It could not be put off.') };
   overviewPaint();
 }
 async function ovDone(key) {
@@ -280,7 +290,7 @@ async function ovDone(key) {
   var out = await homePost('/work/act', { ids: [n.id], act: 'close' });
   OV.busy = false;
   var ok = out && (out.ok === true || (Array.isArray(out.done) && out.done.indexOf(n.id) >= 0));
-  if (ok) { ovLeave(n); ovFlash('Closed.', n.source === 'thread' ? { kind: 'close', id: n.id, key: ovKey(n) } : null); await ovLoad(true); } else OV.said[ovKey(n)] = { ok: false, text: ovWhy(out, 'It could not be closed.') };
+  if (ok) { ovLeave(n); ovFlash('Closed.', n.source === 'thread' ? { kind: 'close', id: n.id, key: ovKey(n) } : null); await ovAfter(); } else OV.said[ovKey(n)] = { ok: false, text: ovWhy(out, 'It could not be closed.') };
   overviewPaint();
 }
 // the way back for the last thing done: a piece of work reopened, or a put-off brought back
@@ -290,7 +300,7 @@ async function ovUndo() {
   var out = u.kind === 'close' ? await homePost('/work/act', { ids: [u.id], act: 'reopen' }) : await homePost('/needs/later/undo', { keys: u.keys });
   OV.busy = false;
   var ok = out && (out.ok === true || (Array.isArray(out.done) && out.done.length > 0));
-  if (ok) { delete OV.gone[u.key]; OV.flash = null; OV.cur = u.key; await ovLoad(true); } else OV.flash = { text: ovWhy(out, 'It could not be taken back.'), undo: null };
+  if (ok) { delete OV.gone[u.key]; OV.flash = null; OV.cur = u.key; await ovAfter(); } else OV.flash = { text: ovWhy(out, 'It could not be taken back.'), undo: null };
   overviewPaint();
 }
 // Words with nobody picked go to the project: to everyone in it, or to the ones named with @ (the same rule as in a conversation).

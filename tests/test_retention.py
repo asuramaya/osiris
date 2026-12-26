@@ -273,3 +273,12 @@ async def test_a_tick_is_bounded_and_the_next_run_continues(actions: Actions) ->
     assert rest["finished"] is True
     assert rest["deleted"] == 7
     assert await _marked_outbox_count(actions) == 0
+
+
+def test_the_heartbeat_sends_its_receipt_only_when_something_was_removed() -> None:
+    import inspect
+
+    from src.workers import arq_worker
+
+    src = inspect.getsource(arq_worker.retention_heartbeat)
+    assert "if lines and deleted:" in src       # a newcomer's desk gets no report of zeros

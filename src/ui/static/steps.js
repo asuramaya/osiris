@@ -56,16 +56,18 @@ function talkStretchLine(f) {
 // Blocks in the order things happened. running: the agent is on this turn now, so its newest block is live.
 const TALK_SAYS = { operator: 1, peer: 1, answer: 1, question: 1, failure: 1 };
 function talkStretches(items, running) {
-  var out = [], cur = null;
+  var out = [], cur = null, begun = false;
   items.forEach(function(it) {
+    if (it.kind === 'turn') { cur = null; begun = true; return; }   // a turn begins; the message it began with stands earlier, where it was sent
+    if (!(it.midway && it.midway.waiting)) begun = false;
     if (it.kind === 'condensed') { cur = null; out.push({ kind: 'condensed', id: it.id, items: [it] }); return; }
     if (it.kind === 'note') { cur = null; out.push({ kind: 'note', id: it.id, items: [it] }); return; }
     if (TALK_SAYS[it.kind]) { cur = null; out.push({ kind: 'say', id: it.id, items: [it] }); return; }
     if (!cur) { cur = { kind: 'stretch', id: it.id, items: [] }; out.push(cur); }
     cur.items.push(it);
   });
-  var last = out[out.length - 1];
-  if (running && last && last.kind === 'stretch') last.live = true;
+  var n = out.length - 1; while (n >= 0 && out[n].items[0].midway && out[n].items[0].midway.waiting) n--;   // what waits stands under the running step
+  if (running && !begun && n >= 0 && out[n].kind === 'stretch') out[n].live = true;
   return out;
 }
 // ── One step ────────────────────────────────────────────────────────────────
@@ -211,7 +213,7 @@ function talkWorkingLine(talk, name) {
   var a = talk.about, last = talk.items[talk.items.length - 1];
   if (!a || a.state !== 'working' || (talk.sub && talk.sub.kind === 'shell') || !last || last.kind === 'question' || last.kind === 'failure') return '';
   var asked = null;
-  for (var n = talk.items.length - 1; n >= 0 && !asked; n--) if (talk.items[n].kind === 'operator' || talk.items[n].kind === 'peer') asked = talk.items[n].at;
+  for (var n = talk.items.length - 1; n >= 0 && !asked; n--) if (!talk.items[n].midway && (talk.items[n].kind === 'operator' || talk.items[n].kind === 'peer' || talk.items[n].kind === 'turn')) asked = talk.items[n].at;
   return '<p class="home-quiet talk-writing" role="presentation"><span class="talk-live-dot" aria-hidden="true"></span>' + homeText(name) + ' is working' + (asked ? ' · <span class="st-tick" data-since="' + homeText(asked) + '"></span>' : '') + '</p>';
 }
 // ── On the page ─────────────────────────────────────────────────────────────
@@ -228,6 +230,13 @@ function stepsTick() {
   });
 }
 if (typeof document !== 'undefined') {
+  // the colour of code has come (CodeMirror is fetched when code is first shown): the steps drawn plain are drawn again, coloured
+  document.addEventListener('osiris-colour', function() {
+    document.querySelectorAll('.talk-body .st[data-item]').forEach(function(el) {
+      var body = el.querySelector(':scope > .st-body'), it = body && body.firstChild ? stepsFind(el.dataset.item) : null;
+      if (it) body.innerHTML = stepsBodyHtml(it);
+    });
+  });
   // toggle does not bubble: caught on the way down
   document.addEventListener('toggle', function(e) { if (e.target.open && e.target.matches && e.target.matches('details.st[data-item]')) stepsFill(e.target); }, true);
   document.addEventListener('click', function(e) {

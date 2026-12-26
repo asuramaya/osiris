@@ -1415,7 +1415,8 @@ async def retention_heartbeat(ctx: dict[str, Any]) -> int:
             "audit_log", audit["deleted"], audit["cutoff"], days=audit["days"],
             finished=audit["finished"]))
 
-    if lines:
+    # a run that removed nothing says nothing on the desk (a newcomer sees no report of zeros)
+    if lines and deleted:
         with contextlib.suppress(Exception):  # the desk being unreachable must not sink the cron
             await send_message(
                 pool, from_agent="cron:retention_heartbeat", from_project="osiris",

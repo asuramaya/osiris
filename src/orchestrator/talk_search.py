@@ -102,7 +102,9 @@ def _said(raw: bytes) -> bool:
         return False
     head = raw[:160]
     if b'"attachment":' in head:
-        return False
+        # words sent while the agent worked are kept as an attachment; every other one is a notice
+        return b'"attachment":{"type":"queued_command"' in head and (
+            b'"commandMode":"prompt"' in raw)
     at = raw.find(_BLOCKS, 0, _AT_START)
     if at >= 0:
         tail = raw[at:at + 200]

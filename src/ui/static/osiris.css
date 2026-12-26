@@ -619,6 +619,9 @@ body:has(#main.on-home) .bar-divider { visibility: hidden; } /* nothing follows 
   font-size: 12px;
   text-align: center;
 }
+.omni-none { padding: 8px 10px; color: var(--text); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.omni-none p { margin: 0; }
+.omni-none .omni-more { margin-top: 4px; color: var(--muted); }
 .dd-action {
   padding: 6px 10px;
   border-top: 1px solid var(--border);
@@ -2287,7 +2290,17 @@ button.home-act:disabled { opacity: .55; cursor: default; }
 .talk-turn { margin-bottom: 18px; overflow-wrap: anywhere; }
 .talk-turn header { font-weight: 600; color: var(--text-strong); margin-bottom: 3px; }
 .talk-turn.you { padding: 10px 14px; background: var(--panel2); border-radius: 8px; }
+.talk-turn.you { border-left: 3px solid var(--blue); }
 .talk-turn.waiting { opacity: .7; }
+.own-fate { margin-top: 4px; color: var(--muted); font-size: 12px; }
+/* the last own message above, readable while long work scrolls by; and the way from one to the next */
+.own-bar { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; gap: 8px; min-height: 32px; box-sizing: border-box; padding: 4px 20px; border: 0; border-bottom: 1px solid var(--border2); border-left: 3px solid var(--blue); background: var(--panel2); color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.own-bar:hover { color: var(--text-strong); } .own-bar:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.own-when { flex: none; color: var(--muted); font-size: 12px; } .own-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.own-jump { position: absolute; right: 16px; bottom: 8px; display: flex; align-items: center; border: 1px solid var(--border2); border-radius: 8px; background: var(--panel); color: var(--muted); font-size: 12px; }
+.own-jump button { width: 32px; height: 32px; padding: 0; border: 0; background: none; color: inherit; font-size: 14px; cursor: pointer; }
+.own-jump button:hover, .own-jump button:focus-visible { color: var(--text-strong); }
+.own-bar[hidden], .own-jump[hidden] { display: none; }
 .talk-plain { white-space: pre-wrap; margin: 0; }
 .talk-turn.agent p, .talk-turn.agent ul, .talk-turn.agent ol { margin: 0 0 10px; }
 .talk-turn.agent h1, .talk-turn.agent h2, .talk-turn.agent h3 { font-size: 14px; margin: 14px 0 6px; color: var(--text-strong); }
@@ -3367,10 +3380,21 @@ button.sd-open { cursor: pointer; }
 .fp-q:focus-visible { outline: none; border-color: var(--border-focus); }
 .fx-sec { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .fx-h { flex: none; margin: 0; display: flex; }
-.fx-h button { display: flex; align-items: center; gap: 4px; width: 100%; height: 26px; box-sizing: border-box; padding: 0 12px 0 8px; font: inherit; font-size: 13px; font-weight: 600; color: var(--text); background: none; border: 0; cursor: pointer; }
+.fx-h button { display: flex; align-items: center; gap: 4px; width: 100%; height: 32px; box-sizing: border-box; padding: 0 12px 0 8px; font: inherit; font-size: 13px; font-weight: 600; color: var(--text); background: none; border: 0; cursor: pointer; }
 .fx-h button:hover { color: var(--text-strong); }
 .fx-h .fx-foldall { flex: none; width: auto; padding: 0 12px 0 4px; font-weight: 400; color: var(--muted); }
-.fx-h .fx-foldall[hidden] { display: none; }
+.fx-h .fx-foldall[hidden], .fx-acts[hidden], .fx-acts [hidden], .fx-make[hidden] { display: none; }
+.fx-acts { flex: none; display: flex; }
+.fx-acts:has(+ [hidden]) { padding-right: 6px; }
+.fx-h .fx-acts button { width: auto; padding: 0 6px; font-weight: 400; white-space: nowrap; color: var(--muted); }
+.fx-h .fx-acts button:hover { color: var(--text-strong); }
+.fx-make { flex: none; padding: 4px 12px 8px; }
+.fx-make label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-bottom: 4px; color: var(--muted); }
+.fx-make div { display: flex; gap: 8px; align-items: center; }
+.fx-make .fp-q { flex: 1; min-width: 0; min-height: 32px; }
+.fx-make .fv-copy { flex: none; min-height: 32px; }
+.fx-make p { margin: 0; color: var(--danger-text); }
+.fx-make p:not(:empty) { padding-top: 4px; }
 .fx-row.inside:not(:hover) { background: color-mix(in srgb, var(--chip) 55%, transparent); }
 .fx-row.ignored .fx-name { color: var(--muted); opacity: .8; }
 .fx-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3402,6 +3426,10 @@ button.sd-open { cursor: pointer; }
 .fx-who:not(:empty) { padding-right: 12px; }
 .fx-quiet { color: var(--muted); }
 .fx-when { flex: none; margin-left: auto; min-width: 28px; padding-left: 8px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fx-hit { padding-left: 24px; gap: 8px; }
+.fx-no { flex: none; min-width: 32px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fx-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; }
+.fx-text mark { color: var(--text-strong); background: color-mix(in srgb, var(--amber) 30%, transparent); border-radius: 2px; }
 .fx-row.other .fx-name { opacity: .75; }
 .mM { color: var(--amber); } .mA { color: var(--green); } .mD { color: var(--danger-text); } .mR { color: var(--blue); }
 .fx-name.mD { text-decoration: line-through; }
@@ -3686,3 +3714,28 @@ button.sd-open { cursor: pointer; }
 .hd-statushint { display: none; min-height: 32px; padding: 0 6px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; font-style: italic; cursor: pointer; }
 .talk-main.det-shut .hd-statushint { display: inline-flex; align-items: center; }
 .hd-statushint:hover { color: var(--text); }
+.ed-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--panel2); }
+.ed-bar[hidden] { display: none; }
+.ed-bar input { box-sizing: border-box; min-height: 32px; min-width: 120px; flex: 1 1 140px; padding: 0 8px; font: inherit; font-size: 13px; color: var(--text); background: var(--panel); border: 1px solid var(--border2); border-radius: 6px; }
+.ed-bar input:focus { outline: none; border-color: var(--border-focus); }
+.ed-count { min-width: 64px; font-size: 12px; color: var(--muted); }
+/* The Running tab: helpers and commands, one row each (state, name, how long, the model small); a finished one has a cross. */
+.sd-run1 { display: flex; align-items: center; }
+.sd-run1 > .sd-open { flex: 1; min-width: 0; align-items: center; gap: 8px; min-height: 36px; padding: 6px 8px; }
+.sd-rn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.sd-rw, .sd-rm { flex: none; font-size: 11px; color: var(--muted); }
+.sd-rt { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sd-x { flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
+.sd-x:hover { color: var(--text-strong); background: var(--panel2); }
+.sd-x:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.sd-sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0 2px; font-size: 12px; color: var(--muted); }
+.sd-sub b { font-weight: inherit; font-variant-numeric: tabular-nums; }
+.sd-sub .sd-act { min-height: 32px; }
+
+/* History: what finished helpers did stands under their agent; what programs wrote is one quiet folded line for the day. */
+.sd-did { margin-left: 18px; }
+.sd-did .sd-t { font-size: 13px; }
+.sd-prog { margin: 2px 0; font-size: 12px; color: var(--muted); }
+.sd-prog summary { cursor: pointer; padding: 6px 8px; min-height: 32px; display: flex; align-items: center; }
+.sd-prog ul { margin: 0 0 6px; padding: 0 8px 0 24px; }
+.sd-prog li { margin: 2px 0; overflow-wrap: anywhere; }

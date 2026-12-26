@@ -86,11 +86,57 @@ def _first_time(path: Path) -> float | None:
     return when.timestamp() if when is not None else None
 
 
+_DID_CACHE: dict[tuple[str, float], str | None] = {}
+
+
+def _helper_did(path: Path, mtime: float) -> str | None:
+    """What a finished helper reported, in its own words: the first sentence of its last reply
+    (read from the end of its file, once for each state of the file), or None."""
+    key = (str(path), mtime)
+    if key in _DID_CACHE:
+        return _DID_CACHE[key]
+    text: str | None = None
+    try:
+        with path.open("rb") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, size - 96 * 1024))
+            tail = fh.read().split(b"\n")
+    except OSError:
+        tail = []
+    for line in reversed(tail):
+        if not line.strip() or not _ROW_KIND.search(line):
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if row.get("type") != "assistant" or not isinstance(row.get("message"), dict):
+            continue
+        body = row["message"].get("content")
+        words = " ".join(str(b.get("text") or "") for b in body if isinstance(b, dict)
+                         and b.get("type") == "text") if isinstance(body, list) else str(body or "")
+        words = " ".join(words.split())
+        if words:
+            first = re.split(r"(?<=[.!?])\s", words, maxsplit=1)[0]
+            text = first if len(first) <= 200 else first[:197].rstrip() + "..."
+            break
+    if len(_DID_CACHE) > 400:
+        _DID_CACHE.clear()
+    _DID_CACHE[key] = text
+    return text
+
+
+def _meta_model(told: dict[str, Any] | None) -> str | None:
+    """The model a helper was started on, as its own record names it ("haiku"), or None."""
+    model = (told or {}).get("model")
+    return str(model)[:40] if isinstance(model, str) and model else None
+
+
 def children(
     state: dict[str, Any], *, running: bool, projects: Path | None = None,
     now: float | None = None,
 ) -> list[dict[str, Any]]:
-    """The session's helpers and running shells, running ones first: {id, kind, name, running,
+    """The session's helpers and shell commands, running ones first: {id, kind, name, running,
     started, ended}. A session that is not running has nothing running under it, whatever its file
     says. `ended` is when a helper that is not running stopped: None while it runs and None where
     no end is known (it is not guessed): the harness's own doneAt, or the last word a helper known
@@ -106,7 +152,11 @@ def children(
             continue
         live = running and not item.get("doneAt")
         if not live and kind == "shell":
-            continue
+            # a command that finished stays in the list for a day, as a helper does, so it can be
+            # read and cleared; one that was only left behind by a session that ended is nothing
+            done = _at(item.get("doneAt"))
+            if done is None or now - done > _HELPER_KEPT:
+                continue
         label = str(item.get("label") or "")
         out[str(item["id"])] = {
             "id": str(item["id"]), "kind": kind, "running": live,
@@ -118,6 +168,9 @@ def children(
             "generic": kind == "shell" and home._step_of(label) in home.GENERIC_STEPS,
             "command": label[:400] if kind == "shell" else None}
     folder = _helpers_dir(state, projects)
+    for ident, row in out.items():
+        if row["kind"] == "helper" and folder is not None:
+            row["model"] = _meta_model(_json(folder / f"agent-{ident}.meta.json"))
     ended: list[tuple[float, dict[str, Any]]] = []
     try:
         metas = list(folder.glob("agent-*.meta.json")) if folder else []
@@ -137,7 +190,9 @@ def children(
         name = home._short(told.get("description") or told.get("agentType") or "Helper", 90)
         began = _first_time(meta.with_name(f"agent-{ident}.jsonl"))
         ended.append((last, {"id": ident, "kind": "helper", "running": False, "started": began,
-                             "ended": last, "name": name, "command": None}))
+                             "ended": last, "name": name, "command": None,
+                             "model": _meta_model(told),
+                             "did": _helper_did(meta.with_name(f"agent-{ident}.jsonl"), last)}))
     ended.sort(key=lambda e: -e[0])
     rows = [*out.values(), *(e for _, e in ended[:_HELPERS])]
     return sorted(rows, key=lambda r: (not r["running"], r["kind"],

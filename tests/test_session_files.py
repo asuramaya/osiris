@@ -634,7 +634,10 @@ async def test_the_routes(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     far = str(w.outside / "far.txt")
     assert (await get(f"{JOB}/file", path=far)).json()["kind"] == "text"
     assert (await get(f"{JOB}/file", path=far, files="1")).json()["kind"] == "not_shown"
-    for path in ("files", "files/find", "files/diff", "files/commits", "files/commits/abcdef1",
-                 "files/worktrees"):
+    words = (await get(f"{JOB}/files/words", q="HER")).json()
+    assert words == {"files": [{"path": "only here.txt", "name": "only here.txt", "hits": 1,
+                                "lines": [{"line": 1, "text": "here"}]}], "more": 0, "part": False}
+    for path in ("files", "files/find", "files/words", "files/diff", "files/commits",
+                 "files/commits/abcdef1", "files/worktrees"):
         assert (await get(f"{JOB}/{path}", host="10.0.0.9", path="a", q="a")).status_code == 403
         assert (await get(f"nobody/{path}", path="a", q="a")).status_code == 404

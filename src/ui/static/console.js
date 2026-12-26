@@ -1644,6 +1644,8 @@ var MAP_NEVER = '';
 function mapNo() { return MAP_NEVER || (typeof firstdayNoMap === 'function' ? firstdayNoMap() : ''); }
 function mapNone(why, again) {
   var el = $('map-none'), on = !!(why || again); if (!again && why) MAP_NEVER = why;
+  // the empty panel at the right names what can be clicked: the table, where no map is drawn
+  if ($('insp')) $('insp').textContent = (on ? 'Choose something in the table' : 'Click anything on the map') + ' to see what it is.';
   if (!el) return; el.hidden = !on; $('cy').classList.toggle('no-map', on); if (!on) { el.innerHTML = ''; return; }
   mapHintHide();
   el.innerHTML = '<h2>' + (again ? 'The map could not be loaded' : 'This install does not draw the map') + '</h2>' +
@@ -1839,11 +1841,15 @@ function runOmniSearch(q) {
   const compose = (found, graph) => {
     const quick = typeof searchInstant === 'function' ? searchInstant(q, found) : { open: [], mail: [], agents: [], memory: [] };
     const more = typeof searchEverything === 'function' ? searchEverything(found, quick.mail) : [];
-    // pages, settings and commands stand above what the server and the graph found; "Show on the map" is last
-    const onMap = mapNo() ? [] : [{ cat: 'Everything', label: 'Show \u201c' + q.trim() + '\u201d on the map', hint: 'Map', run: () => { switchSurface('browse').then(() => filterEntitySearch(q.trim())); } }];
+    // pages, settings and commands stand above what the server and the graph found; "Show on the map" is last,
+    // and only for something that was found
+    const onMap = mapNo() || !(quick.agents.length + more.length + (graph || []).length) ? [] : [{ cat: 'Everything', label: 'Show \u201c' + q.trim() + '\u201d on the map', hint: 'Map', run: () => { switchSurface('browse').then(() => filterEntitySearch(q.trim())); } }];
     const acts = typeof omniActionItems === 'function' ? omniActionItems(q) : []; // a whole command stands first, the rest last
+    const talk = typeof talkFindRows === 'function' ? talkFindRows(omniTalkRepaint) : [];
+    const hits = quick.open.length + quick.mail.length + quick.agents.length + more.length + (graph || []).length + talk.filter(i => !i.keep).length;
+    OMNI_LAST.none = typeof searchNone === 'function' ? searchNone({ q: q, hits: hits, pending: OMNI_PENDING, failed: OMNI_LAST.failed }) : '';
     return acts.filter(i => i.first).concat(quick.open, quick.mail, quick.agents, quick.memory, toolHits, compHits, more, graph || [], onMap).slice(0, 44)
-      .concat(typeof talkFindRows === 'function' ? talkFindRows(omniTalkRepaint) : [])
+      .concat(talk.filter(i => !(OMNI_LAST.none && i.none))) // the one sentence says it for the conversations too
       .concat(acts.filter(i => !i.first));
   };
   OMNI_LAST = { q: q, compose: compose, found: null, graph: null };
@@ -1857,7 +1863,7 @@ function runOmniSearch(q) {
   clearTimeout(OMNI_SEARCH_TIMER);
   OMNI_SEARCH_TIMER = setTimeout(async () => {
     const [searchResult, space, found] = await Promise.all([
-      fetch('/search?q=' + encodeURIComponent(q) + '&limit=8').then(r => r.json()).catch(() => null),
+      fetch('/search?q=' + encodeURIComponent(q) + '&limit=8').then(r => r.ok ? r.json() : null).catch(() => null),
       window.OsirisSpace ? Promise.resolve(window.OsirisSpace) : (window.__spaceReady || Promise.resolve(null)),
       fetch('/find?q=' + encodeURIComponent(q)).then(r => r.ok ? r.json() : null).catch(() => null),
     ]);
@@ -1881,7 +1887,7 @@ function runOmniSearch(q) {
         .slice(0, 4)
         .map(({ n, text }) => ({ label: text, hint: 'Agent', cat: 'Everything', run: () => { switchSurface('browse'); focusThing(n.id); } }));
     }
-    OMNI_LAST.found = found; OMNI_LAST.graph = graphHits.concat(agentHits);
+    OMNI_LAST.failed = !searchResult || !found; OMNI_LAST.found = found; OMNI_LAST.graph = graphHits.concat(agentHits);
     const was = omniSelKey();
     OMNI_ITEMS = compose(found, graphHits.concat(agentHits));
     OMNI_SEL = Math.min(OMNI_SEL, OMNI_ITEMS.length - 1);
@@ -1892,7 +1898,13 @@ function runOmniSearch(q) {
   clearTimeout(OMNI_TALK_TIMER);
   OMNI_TALK_TIMER = setTimeout(() => { if (myToken === OMNI_SEARCH_TOKEN && typeof talkFindRun === 'function') talkFindRun(q.trim(), omniTalkRepaint); }, 350);
 }
-function renderOmniList(q) { const list = $('omni-list'); if (!list) return; if (!OMNI_ITEMS.length) { list.innerHTML = OMNI_PENDING ? '<div class="dd-empty">Searching…</div>' : '<div class="dd-empty">No matches for "' + esc(q) + '".</div>'; return; } let html = '', lastCat = null; OMNI_ITEMS.forEach((c, i) => { const cat = c.cat || 'Tools'; if (cat !== lastCat) { html += '<div class="omni-cat">' + esc(cat) + '</div>'; lastCat = cat; } html += '<div class="omni-row' + (i === OMNI_SEL ? ' sel' : '') + '" data-i="' + i + '" onclick="execOmniItem(' + i + ')"><span class="omni-label">' + esc(c.label) + '</span>' + (c.hint ? '<span class="omni-hint">' + esc(c.hint) + '</span>' : '') + '</div>'; }); list.innerHTML = html; list.querySelectorAll('[data-i]').forEach(el => el.onmouseenter = () => { OMNI_SEL = +el.dataset.i; paintOmniSel(); }); paintOmniSel(); }
+// the sentence for a search without a hit, over whatever else is offered (a command, a page)
+function omniNoneHtml() {
+  const none = OMNI_LAST && OMNI_LAST.none; if (!none) return '';
+  const words = OMNI_LAST.failed ? '' : searchWordsOnly(omniTalkRepaint);
+  return '<div class="omni-none" role="status"><p>' + esc(none) + '</p>' + (words ? '<p class="omni-more">' + esc(words).replace(/`([^`]+)`/g, '<code>$1</code>') + '</p>' : '') + '</div>';
+}
+function renderOmniList(q) { const list = $('omni-list'); if (!list) return; const none = omniNoneHtml(); if (!OMNI_ITEMS.length) { list.innerHTML = none || '<div class="dd-empty">Searching…</div>'; return; } let html = none, lastCat = null; OMNI_ITEMS.forEach((c, i) => { const cat = c.cat || 'Tools'; if (cat !== lastCat) { html += '<div class="omni-cat">' + esc(cat) + '</div>'; lastCat = cat; } html += '<div class="omni-row' + (i === OMNI_SEL ? ' sel' : '') + '" data-i="' + i + '" onclick="execOmniItem(' + i + ')"><span class="omni-label">' + esc(c.label) + '</span>' + (c.hint ? '<span class="omni-hint">' + esc(c.hint) + '</span>' : '') + '</div>'; }); list.innerHTML = html; list.querySelectorAll('[data-i]').forEach(el => el.onmouseenter = () => { OMNI_SEL = +el.dataset.i; paintOmniSel(); }); paintOmniSel(); }
 function paintOmniSel() { document.querySelectorAll('#omni-list .omni-row').forEach(el => el.classList.toggle('sel', +el.dataset.i === OMNI_SEL)); const sel = document.querySelector('#omni-list .sel'); if (sel) sel.scrollIntoView({ block: 'nearest' }); }
 function omniKey(e) { const dd = $('omni-dropdown'), isOpen = dd && dd.style.display === 'flex'; if (e.key === 'ArrowDown') { e.preventDefault(); if (!isOpen) { runOmniSearch(e.target.value); return; } OMNI_SEL = Math.min(OMNI_SEL + 1, OMNI_ITEMS.length - 1); paintOmniSel(); } else if (e.key === 'ArrowUp') { e.preventDefault(); if (!isOpen) return; OMNI_SEL = Math.max(OMNI_SEL - 1, 0); paintOmniSel(); } else if (e.key === 'Enter') { if (isOpen && OMNI_ITEMS[OMNI_SEL]) { e.preventDefault(); execOmniItem(OMNI_SEL); } } else if (e.key === 'Escape') { e.preventDefault(); if (e.target.value) clearOmniSearch(); else { closeAllDropdowns(); e.target.blur(); collapseSearchIfUnfocused(); } } }
 function execOmniItem(idx) {

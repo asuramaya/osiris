@@ -267,7 +267,7 @@ async function chinStandIn() {
 async function chinRead() {
   if (CHIN.reading) return; CHIN.reading = true;
   try {
-    try { CHIN.data = await chinGet('/global'); CHIN.standIn = false; CHIN.old = typeof netOld === 'function' && netOld('/global'); if (typeof staleSeen === 'function') staleSeen(CHIN.data.build); }
+    try { CHIN.data = await chinGet('/global'); CHIN.standIn = false; if (typeof CREW !== 'undefined' && CREW.needs && typeof CHIN.data.needs_you === 'number') CREW.needs.count = CHIN.data.needs_you; CHIN.old = typeof netOld === 'function' && netOld('/global'); if (typeof staleSeen === 'function') staleSeen(CHIN.data.build); }
     catch (e) {
       // a good answer already on the bar stays, marked old; the stand-in is only for a bar that has none
       if (CHIN.data && !CHIN.standIn) CHIN.old = true; else { CHIN.data = await chinStandIn(); CHIN.standIn = true; }

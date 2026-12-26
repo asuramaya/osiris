@@ -5,6 +5,7 @@ has to produce items ({who, text, tool, at}) and this gives each a kind:
 
   operator   what the operator wrote (never folded)
   condensed  the agent's memory was condensed here (what it held before and after; never folded)
+  turn       nothing to show: a turn began with a message that stands earlier, where it was sent
   peer       what another agent sent through the console, under its own name (never folded)
   answer     the last words of a turn, after its last step (never folded)
   note       what an agent wrote while it worked, before its answer
@@ -21,7 +22,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-KINDS = ("operator", "peer", "condensed", "answer", "note", "step", "automatic", "question",
+KINDS = ("operator", "turn", "peer", "condensed", "answer", "note", "step", "automatic", "question",
          "failure")
 # a call that puts a question to the operator and waits for the answer
 QUESTION_CALLS = {"AskUserQuestion", "ExitPlanMode"}

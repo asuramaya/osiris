@@ -281,6 +281,18 @@ process.stdout.write(JSON.stringify([
     assert got == [None, now - 9000, now - 3600, None, now - 7 * 86400, 5, True]
 
 
+@needs_node
+def test_the_line_under_the_map_counts_one_as_one() -> None:
+    got = _node("""
+import { countWords as c } from './space.js';
+process.stdout.write(JSON.stringify([c(1, 0), c(2, 1), c(0, 2), c(86254, 361323)]));""")
+    assert got[:3] == ["1 thing, 0 links", "2 things, 1 link", "0 things, 2 links"]
+    assert got[3].endswith(" links") and " things, " in got[3]
+    # every place that says it says it with these words
+    assert _SPACE_JS.count("countWords(realCount(") == 6
+    assert "toLocaleString()} things" not in _SPACE_JS
+
+
 def test_a_period_dims_the_rest_of_the_map_and_never_hides_it() -> None:
     dim = _SPACE_JS.split("function applyDim()", 1)[1].split("\n  }\n", 1)[0]
     assert "else if (outsidePeriod(nd)) color.multiplyScalar(PERIOD_DIM);" in dim

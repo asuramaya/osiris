@@ -4,6 +4,7 @@
  * /sessions/{job}/shells/{id}. Reading a conversation itself is in conversation.js. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homePost, pctHtml } = require('./home.js');
+  var { detWorkState } = require('./details.js');
   var { listFilter, listAgentOrder, listProjectOrder, listBarParts, listStable, listInitials, listGone, listOff, LIST } = require('./agentlist.js');
 }
 const CREW_STATE = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped' };
@@ -127,14 +128,19 @@ async function crewPerm(id, answer) {
   setTimeout(talkPaint, 12500); crewTick();
 }
 // Does this agent need the operator: it waits for an answer, or Global counts something of its.
-function crewNeeds(s) { return s.state === 'waiting' || !!(CREW.needs && CREW.needs.flags && CREW.needs.flags[s.id]); }
+// Once what is asked of the operator is read, an agent needs you when something is asked of you in its name (the same questions as the
+// "for you" of the Work tab); until then, when it waits. The number beside it is how many.
+function crewNeeds(s) { var f = CREW.needs && CREW.needs.count != null ? CREW.needs.flags : null; return f ? !!f[s.id] : s.state === 'waiting'; }
+// The number beside Global, the one at the foot and the one on the Work tab are one number: whichever read is newer is given to the others.
+function crewNeedsShare(n) { if (typeof n === 'number' && typeof CHIN !== 'undefined' && CHIN.data && !CHIN.standIn && CHIN.data.needs_you !== n) { CHIN.data.needs_you = n; if (typeof chinPaint === 'function') chinPaint(); } }
+function crewAsked(s) { var f = CREW.needs && CREW.needs.count != null ? CREW.needs.flags : null; return f && f[s.id] ? Number(f[s.id]) || 0 : 0; }
 const CREW_NEEDS = '<span class="crew-flag">needs you</span>';
 function crewAgentHtml(s, live, at, roles) {
   var mine = (live && live.sessions && live.sessions[s.id]) || {}, kids = mine.children || [];
   var running = kids.filter(function(c) { return c.running; }).length, st = mine.status || {}, role = roles && roles[s.id];
   var state = s.state === 'finished' ? (s.open ? 'finished' : 'stopped') : s.state, mark = role && CREW_ROLE[role.role];
   var needs = crewNeeds(s), at0 = Date.parse(s.at || ''), mins = s.state === 'working' && at0 ? Math.floor(((typeof netNow === 'function' ? netNow() : Date.now()) - at0) / 60000) : 0;
-  var tip = s.name + (s.generation && s.generation.number ? ', generation ' + s.generation.number : '') + ' (' + (needs ? 'needs you' : CREW_STATE_WORDS[state]) + (mark ? ', ' + mark : '') + ')' + (s.line ? ': ' + s.line : '') +
+  var tip = s.name + (s.generation && s.generation.number ? ', generation ' + s.generation.number : '') + ' (' + (needs ? 'needs you' + (crewAsked(s) ? ': ' + crewAsked(s) + ' for you' : ': it waits for your answer') : CREW_STATE_WORDS[state]) + (mark ? ', ' + mark : '') + ')' + (s.line ? ': ' + s.line : '') +
     (mins >= 1 ? '. This turn has been running ' + (mins >= 60 ? crewCount(Math.floor(mins / 60), 'hour') : crewCount(mins, 'minute')) : '') +
     (st.context != null ? '. Its memory is ' + Math.max(0, Math.min(100, st.context)) + '% full' : '') + (st.mail ? '. ' + crewCount(st.mail, 'unread message') : '') +
     (running ? '. ' + crewCount(running, 'helper or command') + ' running' : '');
@@ -221,11 +227,11 @@ function crewTreeHtml(sessions, seats, ui, at) {
 }
 
 // ── A project's open work ───────────────────────────────────────────────────
-const CREW_PILES = ['yours', 'working', 'waiting', 'finished', 'old'];
+const CREW_PILES = ['yours', 'working', 'waiting', 'finished'];   // work nobody has taken stands under waiting (detWorkState)
 function crewItemHtml(it, ui, now, all) {
   var id = homeText(it.id), busy = ui.busy[it.id], can = it.can || [], off = busy ? ' disabled' : '', said = ui.said[it.id];
   var act = function(what, words, tip) { return can.indexOf(what) < 0 ? '' : '<button type="button" class="home-act" data-crew="act" data-act="' + what + '" data-id="' + id + '" title="' + tip + '"' + off + '>' + words + '</button>'; };
-  return '<li class="crew-item"><div class="crew-title">' + homeText(it.title) + '</div><div class="talk-when">' + (ui.who ? homeText(it.project) + ' · ' : '') + homeText(it.why || '') + (it.touched ? ' Last touched ' + homeAgo(it.touched, now) + '.' : '') + '</div>' +
+  return '<li class="crew-item"><div class="crew-title">' + homeText(it.title) + '</div><div class="talk-when">' + (ui.who ? homeText(it.project) + ' · ' : '') + (detWorkState(it).nobody ? 'Nobody yet. ' : '') + homeText(it.why || '') + (it.touched ? ' Last touched ' + homeAgo(it.touched, now) + '.' : '') + '</div>' +
     (can.indexOf('answer') >= 0 ? '<details class="crew-answer" data-key="w:' + id + '"><summary>Answer</summary><form class="crew-form" data-id="' + id + '"><label for="crew-a-' + id + '">Your answer</label><textarea id="crew-a-' + id + '" class="home-text" rows="2" data-crew-draft="' + id + '"' + (busy ? ' readonly' : '') + '>' + homeText(ui.drafts[it.id] || '') + '</textarea><div class="home-formrow"><button type="submit" class="home-act"' + off + '>Send answer</button></div></form></details>' : '') +
     '<div class="home-formrow">' + act('close', 'Close', 'Mark this as done') + act('keep', 'Keep open', 'It still matters: count it as touched today') + '</div>' +
     crewMergeHtml(it, ui, all) +
@@ -247,13 +253,23 @@ function crewMergeHtml(it, ui, all) {
       return '<option value="' + homeText(o.id) + '"' + (o.id === chosen ? ' selected' : '') + '>' + t + '</option>';
     }).join('') + '</select><button type="button" class="home-act" data-crew="mergeplan" data-id="' + id + '">See the plan…</button></div></details>';
 }
+// How many pieces of work stand in one of the four states, from the server's own counts of its piles (the list holds only some of them):
+// what programs wrote is left out, work nobody has taken is waiting, the operator's own by default is not a question.
+function crewPileCount(work, state) {
+  var by = {}; (work.piles || []).forEach(function(p) { by[p.key] = p; });
+  var n = function(key) { var p = by[key]; return p ? (p.count || 0) - (p.automatic || 0) : 0; };
+  if (state === 'yours') return n('yours') - ((by.yours && by.yours.by_default) || 0);
+  if (state === 'waiting') return n('waiting') + n('old') + ((by.yours && by.yours.by_default) || 0);
+  return n(state);
+}
 function crewWorkHtml(work, ui, now) {
   if (!work) return '<p class="home-quiet">Loading…</p>';
   if (work.error) return '<p class="home-result bad" role="alert">' + homeText(work.error) + '</p><button type="button" class="home-act" data-crew="again">Try again</button>';
   var undo = ui.undo ? '<div class="home-result ok" role="status">' + homeText(ui.undo.text) + (ui.undo.id ? ' <button type="button" class="home-act" data-crew="undo">Undo</button>' : '') + '</div>' : '';
   var piles = CREW_PILES.map(function(k) {
-    var p = work.piles.find(function(x) { return x.key === k; }), rows = work.items.filter(function(i) { return i.pile === k; });
-    if (!p || !p.count) return '';
+    var p = work.piles.find(function(x) { return x.key === k; }), rows = work.items.filter(function(i) { var w = detWorkState(i); return !w.hidden && w.state === k; }), n = crewPileCount(work, k);
+    if (!p || !n) return '';
+    p = Object.assign({}, p, { count: n });
     return '<details class="crew-pile" data-key="pile:' + k + '"' + (k === 'yours' ? ' data-open' : '') + '><summary>' + homeText(p.name) + ' <span class="talk-when">' + p.count + '</span></summary><ul class="crew-items">' +
       rows.map(function(i) { return crewItemHtml(i, ui, now, work.items); }).join('') + '</ul>' + (rows.length < p.count ? '<p class="home-quiet">' + (p.count - rows.length) + ' more are <button type="button" class="crew-link" data-crew="needs">under Needs you in Details</button>.</p>' : '') + '</details>';
   }).join('');
@@ -281,7 +297,7 @@ async function crewTick() {
     if (CREW.tick % 4 === 1 || !CREW.roles) {
       try { CREW.roles = (await crewGet('/agents/roles')).roles || {}; } catch (e) { /* roles are a nicety: the list still shows */ }
     }
-    try { var need = await crewGet('/needs'); CREW.needs = { count: need.needs_you, flags: need.flags || {} }; } catch (e) { /* the count stays as it was */ }
+    try { await needsRead(); } catch (e) { /* the count stays as it was */ }
     var before = JSON.stringify(CREW.perm || null);
     try { CREW.perm = await crewGet('/permissions'); } catch (e) { /* keep the last answer */ }
     if (JSON.stringify(CREW.perm || null) !== before && TALK.job && !TALK.project) talkPaint();
@@ -373,4 +389,4 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('input', function(e) { var id = e.target.dataset && e.target.dataset.crewDraft; if (id) CREW.drafts[id] = e.target.value; });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { crewPermHtml, crewModel, crewActsHtml, crewLine, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml, LIST };
+if (typeof module !== 'undefined' && module.exports) module.exports = { CREW, crewAgentHtml, crewNeeds, crewAsked, crewNeedsShare, crewPileCount, crewPermHtml, crewModel, crewActsHtml, crewLine, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml, LIST };

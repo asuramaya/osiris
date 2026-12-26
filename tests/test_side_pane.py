@@ -48,11 +48,11 @@ const draw=()=>s.sideHtml(D,ctx,NOW);
 
 @needs_node
 def test_work_starts_with_what_someone_asked_and_keeps_apart_what_nobody_asked() -> None:
-    got = _js("""const w=s.sideWork(D,ctx); const first=draw().body; s.SIDE.part.work='old'; const old=draw().body;
+    got = _js("""const w=s.sideWork(D,ctx); const first=draw().body; s.SIDE.part.work='waiting'; const old=draw().body;
       return {keys:Object.fromEntries(Object.entries(w).map(([k,v])=>[k,v.map(r=>r.key)])), first, old, tabs:s.sideTabsHtml(D,ctx)};""")
-    assert got["keys"] == {"yours": ["n:session:s1", "n:thread:t2"], "working": ["w:w1"], "waiting": ["w:w2"], "finished": [], "old": ["w:t1"], "auto": [], "off": []}
+    assert got["keys"] == {"yours": ["n:session:s1", "n:thread:t2"], "working": ["w:w1"], "waiting": ["w:t1", "w:w2"], "finished": [], "off": []}
     assert "May I restart the box?" in got["first"] and "needs your input" not in got["first"]   # its own words, not the state
-    assert "Nobody was asked this" not in got["first"] and "Nobody was asked this" in got["old"]
+    assert "Nobody was asked this" not in got["first"] and "Nobody was asked this" in got["old"] and "nobody yet" in got["old"]   # it waits, and says nobody has it
     assert 'aria-label="2 for you">2<' in got["tabs"] and 'aria-label="9 new">9<' in got["tabs"]
     assert "finished" not in got["first"] and "maybe done" not in got["first"]                       # an empty part is not drawn
 
@@ -86,7 +86,10 @@ def test_mail_is_by_person_running_has_three_parts_and_history_reads_as_sentence
       const mine=draw(), foot=s.sideFootHtml(D,mine,2); return {mail,ada,run,off,all,mine:mine.body,foot,tab:s.sideTabsHtml(D,ctx)};""")
     assert got["mail"].count("data-side-person=") == 2 and got["mail"].index("From Bo") < got["mail"].index("Hello there") and 'aria-label="3 new"' in got["mail"]
     assert "Hello there" in got["ada"] and "Older words" in got["ada"] and "From Bo" not in got["ada"]
-    assert "Reviewer" in got["run"] and "npm test" not in got["run"] and "<b>1</b> not running" in got["run"]
+    # helpers and commands in one list: the running first, a heading for the finished, one row each, a press opens it in the middle
+    assert "Reviewer" in got["run"] and 'data-crew="helper" data-of="s1" data-id="h1"' in got["run"] and "<b>1</b> helpers and commands" in got["run"]
+    assert "npm test" in got["run"] and 'data-crew="shell"' in got["run"] and "Clear finished" in got["run"] and 'data-side-clear="s1\u0000c1"' in got["run"]
+    assert got["run"].index("Reviewer") < got["run"].index("Finished") < got["run"].index("npm test")
     assert ">Bo<" in got["off"] and "has not worked yet" in got["off"]
     assert "3 changes saved, 1 decision" in got["all"] and "yard" not in got["all"]
     assert "The gate is painted and dry" in got["mine"] and "a4c8d9db" not in got["mine"] and "1 h 42" in got["mine"] and "1 to 2 of 30 generations" in got["foot"]
@@ -98,6 +101,20 @@ def test_mail_is_by_person_running_has_three_parts_and_history_reads_as_sentence
 def test_old_addresses_land_on_a_tab() -> None:
     got = _js("""return {tabs:['needs','work','happened','lineage','helpers','commands','running','mail','zzz'].map(s.sideTabOf)};""")
     assert got["tabs"] == ["work", "work", "history", "history", "running", "running", "running", "mail", ""]
+
+
+@needs_node
+def test_a_plain_sentence_is_shown_first_and_what_a_program_wrote_is_left_out() -> None:
+    got = _js("""s.SIDE.part={}; D.scope=D.base={kind:'global'}; D.filter='work'; D.sel=null;
+      const N=(id,x)=>Object.assign({source:'thread',id,title:'LONG CODES '+id,who:'Ra',project:'osiris',since:'2026-12-24T10:00:00Z',acts:[]},x), W=(id,x)=>Object.assign({id,title:'WORK CODES '+id,who:'Ra',project:'osiris',pile:'working',opened:'2026-12-24T10:00:00Z',touched:'2026-12-24T10:00:00Z',can:[]},x);
+      D.data={needs:[N('a',{headline:'Plug in the drive'}),N('b',{automatic:true})],work:{items:[W('c',{headline:'The lists read well'}),W('d',{automatic:true})]}};
+      const w=s.sideWork(D,ctx), ids=k=>w[k].map(r=>r.raw.id); s.SIDE.part.work='working'; const body=draw().body;
+      D.data={needs:[],work:{items:[W('d',{automatic:true})]}}; s.SIDE.part={}; const only=draw().body;
+      return {yours:ids('yours'),working:ids('working'),ask:s.sideAsk(w.yours[0]).title,body,only};""")
+    assert (got["yours"], got["working"]) == (["a"], ["c"])        # what programs wrote (b, d) is no work of the operator's: it is left out
+    assert got["ask"] == "Plug in the drive"
+    assert "The lists read well" in got["body"] and "WORK CODES" not in got["body"]
+    assert "WORK CODES d" not in got["only"] and "Nothing is open here." in got["only"]   # not even when it is all there is
 
 
 @needs_node
@@ -177,12 +194,12 @@ def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_broug
 
 
 @needs_node
-def test_what_was_put_off_stands_under_put_off_only_and_is_not_nobodys() -> None:
+def test_what_was_put_off_stands_under_put_off_only() -> None:
     got = _js("""
       D.data.putOff=[{source:'thread',id:'t1',title:'Nobody was asked this',project:'osiris',put_off:{words:'until tomorrow 9:00'}}];
       D.data.needs=D.data.needs.filter(n=>n.id!=='t1');      // put off: it left the questions
       const w=s.sideWork(D,ctx), ids=k=>w[k].map(r=>r.raw.id);
-      return {old:ids('old'), off:w.off.map(r=>r.raw.id), yours:ids('yours')};""")
+      return {old:ids('waiting').filter(i=>i==='t1'), off:w.off.map(r=>r.raw.id), yours:ids('yours')};""")
     assert got["old"] == [] and got["off"] == ["t1"]
 
 
@@ -220,9 +237,22 @@ def test_the_work_words_are_the_same_everywhere_and_what_programs_wrote_is_not_c
     from src.orchestrator.work import PILES
     got = _js("""const L={yours:[1],working:[1,2],waiting:[1],finished:[1],old:[1],auto:[1,2,3],off:[1]};
       return {html:s.sidePartsHtml('work','yours',L), parts:s.SIDE_PARTS.work.map(p=>p[1]), piles:require(@@).DET_PILES.map(p=>p[1])};""".replace("@@", json.dumps(str(_STATIC / "details.js"))))
-    assert got["parts"][:5] == ["for you", "going on", "waiting", "maybe done", "unassigned"] and "put off" in got["parts"]
-    assert [p[1].lower() for p in PILES] == got["parts"][:5] and [p.lower() for p in got["piles"]] == got["parts"][:5]   # page, lists and server say the same
+    assert got["parts"] == ["for you", "going on", "waiting", "maybe done", "put off"]          # no "unassigned", no "written by programs"
+    assert [p[1].lower() for p in PILES][:4] == got["parts"][:4] and [p.lower() for p in got["piles"]][:4] == got["parts"][:4]   # page, lists and server say the same
+    assert [p[1] for p in PILES][4] == "Waiting"         # the server's old pile (nobody owns it) reads as waiting
     h = got["html"]
-    assert h.count('<i class="') == 6 and '<i class="auto' not in h              # the bar holds the counted parts, 6 of them with "put off"
-    assert "<b class=\"auto\"" not in h and ">3<" not in h and "written by programs</button>" in h and "sd-quiet" in h   # no number for what programs wrote, one quiet way in
+    assert h.count('<i class="') == 5 and "auto" not in h and "old" not in h and "sd-quiet" not in h   # the bar holds only the four states and put off
+    assert ">3<" not in h and "written by programs" not in h and "unassigned" not in h
     assert "nobody's" not in h and "to check" not in h and "automatic" not in h
+
+
+@needs_node
+def test_what_was_left_to_the_operator_only_because_nobody_was_named_waits_and_is_not_for_you() -> None:
+    got = _js("""s.SIDE.part={}; D.scope=D.base={kind:'global'}; D.filter='work'; D.sel=null;
+      const N=(id,x)=>Object.assign({source:'thread',id,title:'Q '+id,who:'Ra',project:'osiris',since:'2026-12-24T10:00:00Z',acts:['close','give']},x);
+      const W=(id,x)=>Object.assign({id,title:'Work '+id,who:'operator',project:'osiris',pile:'waiting',opened:'2026-12-20T00:00:00Z',can:['close','give']},x);
+      D.data={needs:[N('asked')],work:{items:[W('left',{pile:'yours',default_owner:true}),W('stale',{pile:'old'}),W('prog',{pile:'old',automatic:true}),W('mine',{pile:'waiting'})]}};
+      const w=s.sideWork(D,ctx), ids=k=>w[k].map(r=>r.raw.id);
+      return {yours:ids('yours'),waiting:ids('waiting'),nobody:w.waiting.map(r=>!!r.nobody),tab:s.sideTabsHtml(D,ctx)};""")
+    assert got["yours"] == ["asked"] and got["waiting"] == ["left", "mine", "stale"] and got["nobody"] == [True, False, True]   # the program's one is in none
+    assert 'aria-label="1 for you"' in got["tab"]                                                 # the number on the tab is what is asked of the operator

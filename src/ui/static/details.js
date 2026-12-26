@@ -7,12 +7,40 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homePost } = require('./home.js');
 }
 const DET_GROUPS = [['needs', 'Needs you'], ['work', 'Work'], ['mail', 'Mail'], ['running', 'Running'], ['happened', 'Happened'], ['lineage', 'Lineage']];
-const DET_PILES = [['yours', 'For you', '●'], ['working', 'Going on', '▶'], ['waiting', 'Waiting', '…'], ['finished', 'Maybe done', '✓'], ['old', 'Unassigned', '○']];
+const DET_PILES = [['yours', 'For you', '●'], ['working', 'Going on', '▶'], ['waiting', 'Waiting', '…'], ['finished', 'Maybe done', '✓'], ['old', 'Waiting', '…']];
+// Where a piece of open work stands, in the four states the operator sees: for you, going on, waiting, maybe done. Work nobody has taken (no
+// owner, or only the operator by default and nobody asked) is ordinary work waiting for somebody: it stands under waiting with `nobody`
+// set, and the row says "nobody yet" where a name would stand. What a program wrote is `hidden`: it is no work of the operator's, it is a notice.
+function detWorkState(item) {
+  if (item && item.automatic) return { state: '', nobody: false, hidden: true };
+  var pile = item && item.pile;
+  if (pile === 'old' || (pile === 'yours' && item.default_owner)) return { state: 'waiting', nobody: true, hidden: false };
+  return { state: pile === 'yours' || pile === 'working' || pile === 'waiting' || pile === 'finished' ? pile : 'working', nobody: false, hidden: false };
+}
 // scope: {kind: global|project|agent, id, name}. base: the scope of what is open
 // beside the pane (scope may be a level above it). sel: the open row's key.
 // data: what was read, by filter. said: what the last act answered. text: full text of a row, by key.
 const DET = { scope: null, filter: '', pile: '', q: '', sort: 'age', size: 12, sel: null, base: null, data: {}, said: null, busy: false,
   drafts: {}, text: {}, turn: 0, error: '', filed: false, last: null };
+
+// ── One list of what waits for the operator ─────────────────────────────────
+// The card in the middle, the Work tab here and the marks beside the agents all come from GET /needs. Whoever reads it
+// hands the answer to all of them, so no two places count from two different moments. An answer that was asked for before
+// the one on show is dropped.
+const NEEDS = { asked: 0, shown: 0 };
+async function needsRead() {
+  var turn = ++NEEDS.asked, got = await detGet('/needs');
+  if (turn < NEEDS.shown) return got;
+  NEEDS.shown = turn;
+  DET.data = DET.data || {}; DET.data.needs = got.items || []; DET.data.putOff = got.put_off || [];
+  if (typeof CREW !== 'undefined') CREW.needs = { count: got.needs_you, flags: got.flags || {} };
+  if (typeof crewNeedsShare === 'function') crewNeedsShare(got.needs_you);   // the number at the foot too
+  if (typeof ovTook === 'function') { ovTook(got.items || []); overviewPaint(); }
+  if (typeof document !== 'undefined') detPaint();
+  return got;
+}
+// answered or put off on this page a moment ago: gone everywhere at once (overview.js keeps which)
+function needsGone(n) { return typeof OV !== 'undefined' && !!OV.gone[n.source + ':' + n.id]; }
 
 // Who is blocked comes first, then questions, then failures, then the rest.
 function detRank(n) {
@@ -25,7 +53,7 @@ const DET_MARK = { 0: '■', 1: '?', 2: '!', 3: '●' };
 function detNeedsRows(needs, scope, filed) {
   if (typeof sugScoped === 'function') needs = sugScoped(needs, scope);   // the folded rows, for this scope (suggestions.js)
   return (needs || []).filter(function(n) {
-    if (!!n.default_owner !== !!filed) return false;
+    if (!!n.default_owner !== !!filed || needsGone(n)) return false;
     if (scope.kind === 'project') return n.project === scope.id;
     if (scope.kind === 'agent') return n.session === scope.id || n.id === scope.id || String(n.who || '').toLowerCase() === String(scope.name || '').toLowerCase();
     return true;
@@ -147,14 +175,14 @@ async function detLoad() {
   // counted from nought each time (a reading that was overtaken never reports back), and only until
   // everything was read once: a quiet refresh says nothing
   var first = !DET.whole; DET.pending = 0;
-  var one = function(path, put) {
+  var one = function(path, put, read) {
     paths.push(path); if (first) DET.pending++;
-    return detGet(path).then(function(got) { if (turn === DET.turn) { put(got); DET.loaded = true; } },
+    return (read || detGet)(path).then(function(got) { if (turn === DET.turn) { put(got); DET.loaded = true; } },
       function(e) { if (turn === DET.turn) failed = failed || e; }).then(function() { if (turn === DET.turn) { if (first) DET.pending--; detPaint(); } });
   };
   DET.data = DET.data || {};
   await Promise.all([
-    one('/needs', function(g) { DET.data.needs = g.items; DET.data.putOff = g.put_off || []; }),
+    one('/needs', function() { /* needsRead has handed it out */ }, needsRead),
     one('/work?limit=500' + (q ? '&' + q : ''), function(g) { DET.data.work = g; }),
     one('/messages?which=mine&limit=100' + (sc.kind === 'project' ? '&project=' + encodeURIComponent(sc.id) : ''), function(g) { DET.data.mail = g; }),
     typeof convosLoad === 'function' ? convosLoad(sc).then(function() { if (turn === DET.turn) detPaint(); }, function(e) { if (turn === DET.turn) failed = failed || e; }) : null,
@@ -370,4 +398,4 @@ if (typeof document !== 'undefined') {
   });
   setInterval(function() { if (!document.hidden && DET.scope && detHost()) detLoad(); }, 8000);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { detPlainError, openMail, openNeeds, detLoad, detRowsFor, detRank, DET, DET_GROUPS, DET_PILES, detGroupOf, detGroupOfKey, detGroupsOf, detCurrent, detOneRowEach, detShortAgo, detWho, detReset, detScope };
+if (typeof module !== 'undefined' && module.exports) module.exports = { detWorkState, NEEDS, needsRead, detPlainError, openMail, openNeeds, detLoad, detRowsFor, detRank, DET, DET_GROUPS, DET_PILES, detGroupOf, detGroupOfKey, detGroupsOf, detCurrent, detOneRowEach, detShortAgo, detWho, detReset, detScope };

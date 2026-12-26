@@ -73,6 +73,15 @@ def no_map() -> str | None:
             f"Add it with `{full_command()}`.")
 
 
+def words_only(can: dict[str, bool]) -> str | None:
+    """One line for a search that found nothing where only the words themselves are compared;
+    None where search by meaning is here."""
+    if can.get("meaning_search") is not False:
+        return None
+    return ("Search here finds only the words as you type them. The full install also searches "
+            f"by meaning. Add it with `{full_command()}`.")
+
+
 def full_adds(can: dict[str, bool]) -> str | None:
     """One line on what the full install would add to this one; None where nothing is missing."""
     more = [words for key, words in (

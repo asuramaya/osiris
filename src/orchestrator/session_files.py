@@ -94,32 +94,36 @@ class _Git:
 
     def output(self, *args: str) -> bytes | None:
         """What git says, cut at GIT_BYTES; None when it fails, is missing or takes too long."""
+        said, end = self.partly(*args)
+        return said if end in ("whole", "cut") else None
+
+    def partly(self, *args: str) -> tuple[bytes, str]:
+        """What git said up to its end, and which end it was: `whole`, `cut` at GIT_BYTES, `late`
+        after GIT_SECS, or `failed`."""
         try:
             proc = subprocess.Popen(
                 ["git", "--no-pager", *args], cwd=self.folder, env=self.env,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except (OSError, ValueError):
-            return None
+            return b"", "failed"
         assert proc.stdout is not None
-        fd, said, whole = proc.stdout.fileno(), bytearray(), True
+        fd, said = proc.stdout.fileno(), bytearray()
         until = time.monotonic() + GIT_SECS
         try:
             while True:
                 left = until - time.monotonic()
                 if left <= 0 or not select.select([fd], [], [], left)[0]:
-                    return None
+                    return bytes(said), "late"
                 block = os.read(fd, 1 << 16)
                 if not block:
                     break
                 said += block
                 if len(said) > GIT_BYTES:
-                    whole = False
-                    break
-            if whole and proc.wait(timeout=max(0.1, until - time.monotonic())) != 0:
-                return None
-            return bytes(said)
+                    return bytes(said), "cut"
+            ended = proc.wait(timeout=max(0.1, until - time.monotonic()))
+            return bytes(said), "failed" if ended else "whole"
         except subprocess.TimeoutExpired:
-            return None
+            return bytes(said), "late"
         finally:
             if proc.poll() is None:
                 proc.kill()

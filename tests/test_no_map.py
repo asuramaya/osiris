@@ -48,7 +48,9 @@ def _open(width: int, first_day: dict[str, Any], stream: dict[str, Any] | None) 
                 "code": await q("(document.querySelector('#map-none code') || {}).textContent || ''"), "canvas": await q("document.querySelectorAll('#cy canvas').length"),
                 "raw": await q("document.getElementById('cy').innerText"), "wide": await q("document.documentElement.scrollWidth > innerWidth"),
                 "table": await q("document.getElementById('browse-drawer-handle').getBoundingClientRect().height > 0")}
+            out["panel"] = await q("document.getElementById('insp').textContent")
             await q("() => { document.getElementById('search').value = 'logs'; runOmniSearch('logs'); }")
+            await page.wait_for_function("!OMNI_PENDING && OMNI_ITEMS.some(i => /Live logs/.test(i.label))")   # the map is offered for what was found
             out["offered"] = await q("OMNI_ITEMS.some(i => /on the map/.test(i.label))")
             before = len(asked)
             await q("switchSurface('conversations')")
@@ -71,6 +73,8 @@ def test_an_install_without_the_map_is_told_so_and_is_never_asked_for_one(chromi
     assert "This install does not draw the map" in got["text"] and "which only the full install has" in got["text"]
     assert got["code"] == "./osiris setup --with-worker" and got["seen"] == ["map-none"] and got["table"] is True
     assert got["asked"] == got["later"] == 0 and not [s for s in got["said"] if "501" in s or "space" in s]      # the browser had nothing to write down
+    # there is no map to click on
+    assert got["panel"] == "Choose something in the table to see what it is."
     assert got["offered"] is False and got["canvas"] == 0 and got["wide"] is False and "again" not in got
     assert not got["errors"], got["errors"]
 

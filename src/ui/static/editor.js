@@ -16,6 +16,7 @@ const EDITOR_MODES = { htmlmixed: ['xml', 'javascript', 'css'], markdown: ['xml'
   python: [], dockerfile: [], sql: [], javascript: [], css: [], properties: [], rust: [] };
 
 function editorScript(src) {
+  if (typeof cxScript === 'function') return cxScript(src);   // colour.js keeps each file once
   return new Promise(function(done, fail) {
     var s = document.createElement('script'); s.src = EDITOR_BASE + src; s.onload = done; s.onerror = function() { fail(new Error('The editor could not be loaded.')); };
     document.head.appendChild(s);
@@ -51,7 +52,7 @@ function editorMake(host, opt) {
     // keys the console owns are left to it: Ctrl+K opens the search, Escape closes what is open, Alt+Z is the wrap
     extraKeys: { 'Ctrl-K': false, 'Cmd-K': false, 'Esc': false, 'Alt-Z': false, 'Ctrl-S': function() { if (opt.onSave) opt.onSave(); }, 'Cmd-S': function() { if (opt.onSave) opt.onSave(); },
       'Tab': function(c) { if (c.somethingSelected()) c.indentSelected('add'); else c.replaceSelection('    ', 'end'); }, 'Shift-Tab': function(c) { c.indentSelected('subtract'); },
-      'Ctrl-/': 'toggleComment', 'Cmd-/': 'toggleComment', 'Ctrl-F': 'findPersistent', 'Cmd-F': 'findPersistent', 'Ctrl-G': 'jumpToLine', 'Alt-G': 'jumpToLine' } });
+      'Ctrl-/': 'toggleComment', 'Cmd-/': 'toggleComment', 'Ctrl-F': function() { if (opt.onFind) opt.onFind(); }, 'Cmd-F': function() { if (opt.onFind) opt.onFind(); }, 'Ctrl-H': function() { if (opt.onFind) opt.onFind(true); }, 'Ctrl-G': 'jumpToLine', 'Alt-G': 'jumpToLine' } });
   var quiet = false, listeners = [];
   cm.on('change', function() { if (!quiet) listeners.forEach(function(fn) { fn(); }); });
   return {
@@ -97,9 +98,9 @@ function fileEditor(host, v, job) {
 }
 function editorStart(host, v, job, data, mode) {
   var toolsEl = function() { var f = host.closest('#fileview'); return f ? f.querySelector('.fv-tools') : null; }, state = { base: data.hash, disk: data.text, newer: null, saving: false, editing: false };
-  v.editing = true; host.innerHTML = '<div class="ed-note" hidden></div><div class="ed-host"></div>';
+  v.editing = true; host.innerHTML = '<div class="ed-note" hidden></div><div class="ed-bar" role="search" hidden></div><div class="ed-host"></div>';
   var shell = host.querySelector('.ed-host'), note = host.querySelector('.ed-note');
-  var ed = editorMake(shell, { text: data.text, mode: mode, wrap: editorWrapOn(), readOnly: true, onSave: function() { save(); } });
+  var bar = host.querySelector('.ed-bar'), ed = editorMake(shell, { text: data.text, mode: mode, wrap: editorWrapOn(), readOnly: true, onSave: function() { save(); }, onFind: function(rep) { findOpen(rep); } });
   var kept = v.draft != null ? { text: v.draft, base: v.editorBase || data.hash } : editorDraftRead(job, v);   // the words in memory win over those in storage
   if (kept && typeof kept.text === 'string' && kept.text !== data.text) { ed.set(kept.text); state.base = kept.base || data.hash; v.draft = kept.text; state.editing = true; ed.readOnly(false); }
   else v.draft = null;
@@ -107,6 +108,53 @@ function editorStart(host, v, job, data, mode) {
   var keep = function() { if (!editorDraftSave(job, v, state.base) && !kept_said && v.draft != null) { kept_said = true; say('Your words could not be kept in this browser tab (its storage is full). They stay here until you save or close the tab.', 'warn'); } };
   ed.onChange(function() { var was = v.draft == null; v.draft = ed.get() === state.disk ? null : ed.get(); keep(); paint(); if (was !== (v.draft == null)) told(); });
   function say(html, kind) { note.hidden = !html; note.className = 'ed-note' + (kind ? ' ' + kind : ''); note.innerHTML = html || ''; }
+  // Find and replace in the file, in a bar of our own over CodeMirror's search cursor (Ctrl+F, Ctrl+H; Enter next, Shift+Enter before, Escape closes)
+  function matches(q) { var out = [], c = ed.cm.getSearchCursor(q, { line: 0, ch: 0 }, { caseFold: true }); while (c.findNext() && out.length < 5000) out.push({ from: c.from(), to: c.to() }); return out; }
+  function counted() {
+    var q = bar.querySelector('.ed-find').value, all = q ? matches(q) : [], at = 0, cur = ed.cm.getCursor('from');
+    var idx = all.findIndex(function(m) { return m.from.line > cur.line || (m.from.line === cur.line && m.from.ch >= cur.ch); }); at = idx < 0 ? 1 : idx + 1;
+    bar.querySelector('.ed-count').textContent = !q ? '' : all.length ? (all.length >= 5000 ? '5000+' : at + ' of ' + all.length) : 'Not found';
+    return all;
+  }
+  function step(back) {
+    var q = bar.querySelector('.ed-find').value; if (!q) return false;
+    var from = back ? ed.cm.getCursor('from') : ed.cm.getCursor('to'), c = ed.cm.getSearchCursor(q, from, { caseFold: true });
+    if (!(back ? c.findPrevious() : c.findNext())) { c = ed.cm.getSearchCursor(q, back ? { line: ed.cm.lastLine() + 1, ch: 0 } : { line: 0, ch: 0 }, { caseFold: true }); if (!(back ? c.findPrevious() : c.findNext())) { counted(); return false; } }
+    ed.cm.setSelection(c.from(), c.to()); ed.cm.scrollIntoView({ from: c.from(), to: c.to() }, 80); counted(); return true;
+  }
+  function replaceOne() {
+    if (!state.editing) setEditing(true);
+    var q = bar.querySelector('.ed-find').value, w = bar.querySelector('.ed-rep').value, sel = ed.cm.getSelection();
+    if (q && sel && sel.toLowerCase() === q.toLowerCase()) ed.cm.replaceSelection(w, 'start');
+    step(false);
+  }
+  function replaceAll() {
+    var q = bar.querySelector('.ed-find').value, w = bar.querySelector('.ed-rep').value; if (!q) return;
+    if (!state.editing) setEditing(true);
+    var all = matches(q); ed.cm.operation(function() { for (var i = all.length - 1; i >= 0; i--) ed.cm.replaceRange(w, all[i].from, all[i].to); });
+    bar.querySelector('.ed-count').textContent = all.length ? all.length + ' replaced' : 'Not found';
+  }
+  function findOpen(withReplace) {
+    if (!bar.firstChild) {
+      bar.innerHTML = '<input class="ed-find" placeholder="Find" aria-label="Find in this file" spellcheck="false"><input class="ed-rep" placeholder="Replace with" aria-label="Replace with" spellcheck="false">' +
+        '<button type="button" class="fv-copy" data-find="prev">Previous</button><button type="button" class="fv-copy" data-find="next">Next</button>' +
+        '<button type="button" class="fv-copy" data-find="one">Replace</button><button type="button" class="fv-copy" data-find="all">Replace all</button><span class="ed-count" aria-live="polite"></span>' +
+        '<button type="button" class="fv-copy" data-find="close" aria-label="Close find">Close</button>';
+      bar.addEventListener('click', function(e) { var b = e.target.closest && e.target.closest('[data-find]'); if (!b) return; var w = b.dataset.find;
+        if (w === 'next') step(false); else if (w === 'prev') step(true); else if (w === 'one') replaceOne(); else if (w === 'all') replaceAll(); else findClose(); });
+      bar.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); findClose(); }
+        else if (e.key === 'Enter') { e.preventDefault(); if (e.target.classList.contains('ed-rep')) replaceOne(); else step(e.shiftKey); }
+      });
+      bar.addEventListener('input', function(e) { if (e.target.classList.contains('ed-find')) counted(); });
+    }
+    bar.hidden = false; var q = bar.querySelector('.ed-find'), sel = ed.cm.getSelection();
+    if (sel && sel.indexOf('\n') < 0) q.value = sel;
+    counted(); q.focus(); q.select(); if (withReplace) bar.querySelector('.ed-rep').focus();
+    ed.refresh();
+  }
+  function findClose() { bar.hidden = true; ed.focus(); ed.refresh(); }
+  host.addEventListener('keydown', function(e) { if (e.key === 'Escape' && !bar.hidden) { e.preventDefault(); findClose(); } });   // Escape closes the bar from the text too, while it is open
   function told() { if (typeof fileTold === 'function') fileTold(); }   // the dot on the tab
   function paint() {
     var tools = shell.isConnected ? toolsEl() : null; if (!tools) return;   // found again each time: the head may have been drawn anew, or belong to another tab by now
@@ -170,7 +218,14 @@ function editorStart(host, v, job, data, mode) {
   }, 5000);
   paint();
   if (v.draft != null) say('Your unsaved words from before were kept. Save them or take the file as it is.', 'warn');
-  setTimeout(function() { ed.refresh(); }, 0);
-  v.editor.api = ed;
+  setTimeout(function() { ed.refresh(); if (v.line) ed.goto(v.line); }, 0);   // a press on a changed line leads here, to that line
+  v.editor.api = ed; v.editor.find = findOpen;
 }
+// A press on a line of the Change view leads to the same line in the editor.
+if (typeof document !== 'undefined') document.addEventListener('click', function(e) {
+  var row = e.target.closest && e.target.closest('#fileview .df-line[data-n]'); if (!row || !row.dataset.n || row.classList.contains('del') || String(getSelection() || '')) return;
+  var job = typeof FILES !== 'undefined' && FILES.open, S = job && typeof filesState === 'function' ? filesState(job) : null, v = S && S.view;
+  if (!v || !v.own || v.commit || v.mode !== 'change' || typeof fileOpen !== 'function') return;
+  fileOpen(job, v.path, { line: Number(row.dataset.n), own: true, tree: v.tree });
+});
 if (typeof module !== 'undefined' && module.exports) module.exports = { editorMake, fileEditor, editorDraftKey, editorWrapOn, EDITOR_MODES };

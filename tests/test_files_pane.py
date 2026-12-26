@@ -20,6 +20,10 @@ DIFF = {"kind": "edit", "state": "changed", "diffs": [{"path": "src/api/app.py",
 FOLDERS = {".": [("src", "folder"), ("docs", "folder"), ("README.md", "file")], "src": [("api", "folder"), ("cli.py", "file")], "src/api": [("app.py", "file")],
            "docs": [(f"page{i}.md", "file") for i in range(1, 3001)]}
 
+WORDS = {"files": [
+    {"path": "src/api/app.py", "name": "app.py", "hits": 22, "lines": [{"line": 2, "text": "def create_app(<b>):  # CREATE_APP"}, {"line": 3, "text": "create_app()"}]},
+    {"path": "tests/test_app.py", "name": "test_app.py", "hits": 1, "lines": [{"line": 3, "text": "app = create_app()"}]}], "more": 4, "part": True}
+
 SAID: list[str] = []
 TREES = {"repos": [{"name": "gate", "more": 0, "trees": [
     {"id": "aaa", "name": "gate", "folder": "/w/gate", "branch": "new-gate", "main": True, "changes": 3, "agents": [{"id": "job1", "name": "Ada"}], "job": "job1"},
@@ -45,6 +49,9 @@ async def _stub(page: Any) -> None:
             body = CHANGED | {"tree": "aaa"} if not q.get("tree") else CHANGED | {"tree": q["tree"], "name": "second", "branch": "other-work", "folder": "/w/gate/second", "open": CHANGED["changed"][1:2]}
         elif path.endswith("/files/find"):
             body = {"found": [{"path": "src/api/app.py", "name": "app.py"}, {"path": "tests/test_app.py", "name": "test_app.py"}], "more": 0} if "app" in unquote(q.get("q", "")) else {"found": [], "more": 0}
+        elif path.endswith("/files/words"):
+            SAID.append("words " + unquote(q.get("q", "")))
+            body = WORDS if unquote(q.get("q", "")).lower() == "create_app" else {"files": [], "more": 0, "part": False}
         elif path.endswith("/files/commits"):
             at = int(q.get("skip", "0"))
             body = {"commits": COMMITS[at:at + 20], "more": at + 20 < len(COMMITS)}
@@ -71,7 +78,7 @@ MOUNT = """() => {
   const h = document.createElement('div'); h.id = 'files-host'; h.style.cssText = 'position:fixed;top:0;right:0;bottom:0;width:min(440px,100vw);overflow:hidden;background:var(--bg);z-index:' + (innerWidth < 720 ? 99997 : 99999);
   document.body.append(c, h); window.__files = filesMount(h, 'job1');
 }"""
-NAMES = "[...document.querySelectorAll('#fx-tree .fx-row')].map(r => r.querySelector('.fx-name').textContent)"
+NAMES = "[...document.querySelectorAll('#fx-tree .fx-row')].filter(r => r.querySelector('.fx-name')).map(r => r.querySelector('.fx-name').textContent)"
 
 
 def _go(width: int, steps: Any) -> dict[str, Any]:
@@ -108,7 +115,7 @@ async def _list(page: Any) -> dict[str, Any]:
 
 def test_the_list_is_a_tree_with_the_changes_under_it_in_rows_of_one_height(chromium_available: bool) -> None:  # noqa: F811
     got = _go(1280, _list)
-    assert got["field"] == "Find a file"
+    assert got["field"] == "Find a file, or words in the files"
     assert got["heads"] == [["gate", "new-gate"], ["Changes", "3"]]
     # what this agent changed stands first, and each row says what happened to the file
     assert got["changes"] == [["app.py", "src/api", "+12\u22123", "M"], ["NEW.md", "docs", "+20", "A"], ["gone.txt", "old", "\u22129", "D"]]
@@ -196,7 +203,7 @@ def test_the_line_between_the_parts_is_dragged_or_moved_by_key_and_both_parts_fo
 
 async def _find(page: Any) -> dict[str, Any]:
     await page.click("#fp-q"); await page.keyboard.type("app"); await page.wait_for_selector("#fx-tree [data-fp-open='tests/test_app.py']")
-    out: dict[str, Any] = {"hits": await page.evaluate(NAMES), "focus": await page.evaluate("document.activeElement.id"),
+    out: dict[str, Any] = {"hits": await page.evaluate("[...document.querySelectorAll('#fx-tree .fx-row[data-fp-open] .fx-name')].map(n => n.textContent)"), "focus": await page.evaluate("document.activeElement.id"),
                            "changes": await page.evaluate("[document.querySelectorAll('#fx-changes .fx-row').length, document.querySelector('.fx-n').textContent]")}
     await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await page.wait_for_selector("#fileview .df-line")
     out["opened"] = await page.evaluate("document.querySelector('.fv-path').title")
@@ -675,3 +682,123 @@ def test_on_a_phone_the_editors_buttons_and_the_newer_text_can_be_reached(chromi
     got = _run(go())
     assert got["seen"] == [True, True, True] and got["newer"] == [True, True], got
     assert not got["errors"], got["errors"]
+
+
+async def _words(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    rows = "[...document.querySelectorAll('#fx-tree .fx-row')].map(r => r.textContent)"
+    await page.fill("#fp-q", "create_app"); await page.wait_for_selector("#fx-tree .fx-hit")
+    out: dict[str, Any] = {"rows": await q(rows), "marks": await q("[...document.querySelectorAll('#fx-tree mark')].map(m => m.textContent)"), "heights": await q("[...new Set([...document.querySelectorAll('#fx-tree .fx-row')].map(r => r.getBoundingClientRect().height))]")}
+    await page.click("[data-fx-holds='src/api/app.py']"); out["shut"] = await q("document.querySelectorAll('#fx-tree .fx-hit').length")
+    await page.click("[data-fx-holds='src/api/app.py']")
+    # an editor that comes a moment later is brought to the line that was pressed, once; the same tab again to another line
+    await q("""() => { window.went = []; window.fileEditor = (host, v) => { v.editing = true; return Promise.resolve().then(() => { v.editor = { api: { goto: n => went.push([v.path, n]) } }; }); }; }""")
+    await page.click("#fx-tree .fx-hit[data-fx-line='3'][data-fx-in='src/api/app.py']"); await page.wait_for_function("went.length === 1")
+    await page.click("#fx-tree .fx-hit[data-fx-line='2']"); await page.wait_for_function("went.length === 2")
+    await q("fileOpen('job1', 'README.md', { own: true })"); await q("fileOpen('job1', 'src/api/app.py', { own: true })"); await page.wait_for_timeout(100)
+    out["went"] = await q("went")
+    # the keys: down through the lines, left to their file, left again folds it, Enter on a line opens it
+    await page.focus("#fp-q"); await page.keyboard.press("ArrowDown")
+    for key in ("Home", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowLeft", "ArrowLeft"):
+        await page.keyboard.press(key)
+    out["key"] = await q("[filesState('job1').at.tree, document.querySelectorAll('#fx-tree .fx-hit').length]")
+    await page.keyboard.press("End"); await page.keyboard.press("Enter"); await page.wait_for_function("went.length === 3"); out["entered"] = await q("went[2]")
+    await page.fill("#fp-q", "zzz"); await page.wait_for_function("[...document.querySelectorAll('#fx-tree .fx-row')].some(r => r.textContent === 'No file holds these words.')"); out["none"] = await q(rows)
+    SAID.clear(); await page.fill("#fp-q", "z"); await page.wait_for_timeout(500); out["one"], out["asked"] = await q(rows), [s for s in SAID if s.startswith("words")]
+    return out
+
+
+def test_words_are_found_in_the_files_and_a_press_opens_the_line(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1500, _words)
+    # what was typed holds no known name: the names say so, the text stands under it, by file
+    assert got["rows"] == ["app.pysrc/apiM", "test_app.pytests", "In the text", "app.pysrc/api22", "2def create_app(<b>):  # CREATE_APP", "3create_app()", "20 more in this file.",
+                           "test_app.pytests1", "3app = create_app()", "4 more files hold them: type more.", "Not everything could be searched in time: type more."]
+    assert got["marks"] == ["create_app", "CREATE_APP", "create_app", "create_app"] and got["heights"] == [26]
+    assert got["shut"] == 1 and got["went"] == [["src/api/app.py", 3], ["src/api/app.py", 2]]
+    assert got["key"] == ["w:src/api/app.py", 1] and got["entered"] == ["tests/test_app.py", 3]
+    assert got["none"] == ["No file by that name.", "In the text", "No file holds these words."]
+    assert got["one"] == ["No file by that name."] and got["asked"] == []
+
+
+async def _quick(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    out: dict[str, Any] = {}
+    # beside a chat: the tab is turned to the files and the field has the keys
+    await q("() => { window.turned = []; TALK.job = 'job1'; DET.scope = { kind: 'agent', id: 'job1', name: 'Ada' }; DET.base = DET.scope; DET.shown = true; window.sideTab = () => 'work'; window.sideGo = t => turned.push(t); document.activeElement.blur(); }")
+    await page.keyboard.press("Control+p"); out["at"] = await q("[document.activeElement.id, turned]")
+    # typed and entered before the answer is there: the best name is opened when it comes, the field is empty again
+    await page.keyboard.type("app"); await page.keyboard.press("Enter"); out["early"] = await q("!!FILES.open")
+    await page.wait_for_function("FILES.open === 'job1'"); out["open"] = await q("[filesState('job1').view.path, document.getElementById('fp-q').value, document.activeElement.id, filesState('job1').q]")
+    # a line of a text leaves what was found, to go on to the next one
+    await page.keyboard.press("Control+p"); await page.keyboard.type("create_app"); await page.wait_for_selector("#fx-tree .fx-hit"); await page.click("#fx-tree .fx-hit"); out["stays"] = await q("[document.getElementById('fp-q').value, document.querySelectorAll('#fx-tree .fx-hit').length]")
+    # without an agent on show the key is the browser's own
+    await q("() => { TALK.job = null; window.kept = null; document.addEventListener('keydown', e => { if (e.key === 'p') { kept = e.defaultPrevented; e.preventDefault(); } }); }")
+    await page.keyboard.press("Control+p"); out["kept"] = await q("kept")
+    # a search that was under way when the list was put away is asked again
+    await q("() => { TALK.job = 'job1'; const f = document.getElementById('fp-q'); f.value = 'create_app'; f.dispatchEvent(new Event('input', { bubbles: true })); window.__files.destroy(); window.__files = filesMount(document.getElementById('files-host'), 'job1'); }")
+    await page.wait_for_selector("#fx-tree .fx-hit"); out["again"] = await q("document.getElementById('fp-q').value")
+    return out
+
+
+def test_ctrl_p_opens_a_file_by_its_name(chromium_available: bool) -> None:  # noqa: F811
+    got = _go(1500, _quick)
+    assert got["at"] == ["fp-q", ["files"]] and got["early"] is False
+    assert got["open"] == ["src/api/app.py", "", "fileview", ""]
+    assert got["stays"] == ["create_app", 3]
+    assert got["kept"] is False and got["again"] == "create_app"
+
+
+async def _make(page: Any) -> dict[str, Any]:
+    q = lambda js: page.evaluate(js)  # noqa: E731
+    asked: list[Any] = []
+    answer: dict[str, Any] = {}
+
+    async def post(r: Any) -> None:
+        asked.append([r.request.url.rsplit("/", 1)[-1], r.request.post_data_json])
+        await r.fulfill(status=200 if answer["ok"] else 409, content_type="application/json", body=json.dumps(answer))
+    await page.route("**/files/new", post); await page.route("**/files/rename", post)
+    label, said = "document.querySelector('.fx-make label').textContent", "document.querySelector('.fx-make [role=alert]').textContent"
+    out: dict[str, Any] = {"rename_at_first": await q("document.querySelector('[data-fx-rename]').hidden")}
+    # nothing chosen: at the top; a name that is taken is said and the words stay
+    await page.click("[data-fx-new='file']"); out["top"] = await q(f"[{label}, document.activeElement.id]")
+    await page.keyboard.press("Enter"); out["empty"] = [await q(said), len(asked)]
+    answer.update(ok=False, detail="There is something by that name already.", taken=True)
+    await page.keyboard.type("README.md"); await page.keyboard.press("Enter"); await page.wait_for_function(f"{said}.includes('already')")
+    out["taken"] = await q("[document.getElementById('fx-newname').value, document.activeElement.id]")
+    await page.keyboard.press("Escape"); out["shut"] = await q("[document.querySelector('.fx-make').hidden, document.activeElement.id]")
+    # into the chosen folder; the new file is opened
+    await page.click("[data-fp-folder='src']"); await page.wait_for_selector("[data-fp-folder='src/api']")
+    await page.click("[data-fx-new='file']"); out["in"] = await q(label)
+    FOLDERS["src"].append(("fresh.py", "file")); answer.clear(); answer.update(ok=True, path="src/fresh.py", kind="file")
+    await page.keyboard.type("fresh.py"); await page.keyboard.press("Enter"); await page.wait_for_function("FILES.open === 'job1'"); await page.wait_for_selector("#fx-tree .fx-row.on")
+    out["made"] = await q("[filesState('job1').view.path, document.querySelector('.fx-make').hidden, document.querySelector('#fx-tree .fx-row.on').title]")
+    # words not saved: the file keeps its name until they are
+    await q("filesState('job1').view.draft = 'mine'"); await page.focus("#fx-tree"); await page.keyboard.press("F2")
+    out["chosen"] = await q(f"[{label}, document.getElementById('fx-newname').value, getSelection().toString()]"); count = len(asked)
+    await page.keyboard.type("other"); await page.keyboard.press("Enter"); out["unsaved"] = [await q(said), len(asked) - count]
+    # another name: its tab goes by it
+    FOLDERS["src"][-1] = ("other.py", "file"); answer.update(path="src/other.py"); await q("filesState('job1').view.draft = null"); await page.keyboard.press("Enter")
+    await page.wait_for_function("filesState('job1').view.path === 'src/other.py'"); await page.wait_for_selector("#fx-tree [data-fp-open='src/other.py']"); out["tabs"] = await q("filesTabs('job1').map(t => t.name)")
+    # a folder: what is open in it goes along, and it stays open
+    FOLDERS["source"] = FOLDERS["src"]; FOLDERS["source/api"] = FOLDERS["src/api"]; FOLDERS["."][0] = ("source", "folder"); answer.update(path="source", kind="folder")
+    await page.click("[data-fp-folder='src']"); await page.click("[data-fp-folder='src']"); await page.click("[data-fx-rename]"); await page.fill("#fx-newname", "source"); await page.click(".fx-make [type=submit]")
+    await page.wait_for_selector("#fx-tree [data-fp-open='source/other.py']"); out["folder"] = await q("[filesState('job1').view.path, !!document.querySelector(\"[data-fp-folder='src']\"), document.activeElement.id]")
+    out["asked"] = asked; out["tall"] = await q("[...document.querySelectorAll('.fx-h button')].filter(b => b.offsetParent).every(b => b.getBoundingClientRect().height >= 32)")
+    await page.fill("#fp-q", "app"); out["finding"] = await q("document.querySelector('.fx-acts').hidden")
+    return out
+
+
+def test_a_file_a_folder_and_another_name_from_the_tree(chromium_available: bool) -> None:  # noqa: F811
+    kept = {k: list(v) for k, v in FOLDERS.items()}
+    try:
+        got = _go(1500, _make)
+    finally:
+        FOLDERS.clear(); FOLDERS.update(kept)
+    assert got["rename_at_first"] is True and got["top"] == ["New file at the top", "fx-newname"] and got["empty"] == ["Give it a name.", 0]
+    assert got["taken"] == ["README.md", "fx-newname"] and got["shut"] == [True, "fx-tree"]
+    assert got["in"] == "New file in src" and got["made"] == ["src/fresh.py", True, "src/fresh.py"]
+    assert got["chosen"] == ["Rename fresh.py", "fresh.py", "fresh"] and got["unsaved"] == ["It is open with words that are not saved. Save them first.", 0]
+    assert got["tabs"] == ["other.py"] and got["folder"] == ["source/other.py", False, "fx-tree"]
+    assert got["asked"] == [["new", {"path": "README.md", "kind": "file", "tree": ""}], ["new", {"path": "src/fresh.py", "kind": "file", "tree": ""}],
+                            ["rename", {"path": "src/fresh.py", "name": "other.py", "tree": ""}], ["rename", {"path": "src", "name": "source", "tree": ""}]]
+    assert got["tall"] is True and got["finding"] is True

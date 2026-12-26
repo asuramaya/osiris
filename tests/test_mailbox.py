@@ -2490,3 +2490,14 @@ async def test_an_empty_message_is_refused_and_nothing_is_stored(actions: Action
             await send_message(actions.pool, from_agent="agent:a", from_project="p",
                                to_project="operator", body=body)
     assert await actions.pool.fetchval("SELECT count(*) FROM fleet_messages") == 0
+
+
+def test_a_message_summary_is_cut_at_a_whole_word() -> None:
+    from src.orchestrator.mailbox import _cut_at_word
+
+    text = "The shed plan was read and it is fine, " * 8
+    cut = _cut_at_word(text, 60)
+    assert len(cut) <= 60 and cut.endswith("\u2026") and not cut[:-1].endswith(("sh", "fin"))
+    assert cut[:-1].split()[-1] in text.split()                  # the last word is a whole word
+    assert _cut_at_word("short", 60) == "short"
+    assert _cut_at_word("x" * 100, 20) == "x" * 19 + "\u2026"     # no space to cut at: cut plain

@@ -10,7 +10,7 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo } = require('./home.js');
 }
-const SEARCH = { settings: null, loading: false };
+const SEARCH = { settings: null, loading: false, words: null };
 
 function searchWords(q) { return String(q || '').toLowerCase().split(/\s+/).filter(Boolean); }
 // every word of the query is somewhere in the text
@@ -265,8 +265,29 @@ function talkFindRows(repaint) {
     rows.push({ cat: cat, label: 'This search stopped, another one began. Search again', hint: '', keep: true,
       run: function() { var q = T.q; talkFindReset(); talkFindRun(q, repaint); } });
   } else if (!T.hits.length) {
-    rows.push({ cat: cat, label: T.failed ? 'Conversations could not be searched just now.' : 'Nothing said in a conversation matches.', hint: '', keep: true, run: function() {} });
+    rows.push({ cat: cat, label: T.failed ? 'Conversations could not be searched just now.' : 'Nothing said in a conversation matches.', none: !T.failed, hint: '', keep: true, run: function() {} });
   }
   return rows;
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { talkFindRows, talkFindDay, TALKFIND, searchOnce, searchPages, searchGraphHit, searchKind, searchDate, searchWords, searchHas, searchName, searchSnippet, searchMailInScope, searchInstant, searchEverything, searchAgents, searchSettings, SEARCH };
+// ── Nothing found ───────────────────────────────────────────────────────────
+// One sentence for the whole search, said only when every part has answered and none has a hit. A part that
+// could not be read is never counted as "nothing". `s`: q, hits (how many records were found), pending (the
+// server has not answered yet), failed (it could not).
+function searchNone(s) {
+  var T = TALKFIND, q = '\u201c' + String(s.q).trim() + '\u201d';
+  if (s.hits || s.pending || String(s.q).trim().length < 2 ||   // one letter is not looked up in the records
+    !T.started || !T.done) return '';
+  if (s.failed) return 'The records could not be searched just now.';
+  if (T.failed || T.ended) return 'Nothing recorded in agents, work, decisions or messages matches ' + q + '.';
+  return 'Nothing recorded matches ' + q + ', in agents, work, decisions, messages or conversations.';
+}
+// Where only the words are compared the empty answer says so, with what adds search by meaning. The server
+// is asked the first time nothing is found, never before.
+function searchWordsOnly(repaint) {
+  if (SEARCH.words === null && typeof netJson === 'function') {
+    SEARCH.words = '';
+    netJson('/readiness').then(function(got) { SEARCH.words = got.words_only || ''; if (SEARCH.words) repaint(); }, function() { SEARCH.words = null; });
+  }
+  return SEARCH.words || '';
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { searchNone, searchWordsOnly, talkFindRows, talkFindDay, TALKFIND, searchOnce, searchPages, searchGraphHit, searchKind, searchDate, searchWords, searchHas, searchName, searchSnippet, searchMailInScope, searchInstant, searchEverything, searchAgents, searchSettings, SEARCH };

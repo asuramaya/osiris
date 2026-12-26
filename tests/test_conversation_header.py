@@ -110,7 +110,7 @@ def test_on_a_phone_every_part_of_the_foot_is_a_thumb_high_and_none_is_hidden(
         assert word in got["busy"]["caps"]
 
 
-def test_helpers_are_conversations_beside_the_agent_and_its_status_stays(chromium_available: bool) -> None:  # noqa: F811
+def test_only_what_is_open_has_a_tab_and_the_status_stays(chromium_available: bool) -> None:  # noqa: F811
     async def go(width: int) -> dict[str, Any]:
         from playwright.async_api import async_playwright
         async with async_playwright() as p:
@@ -134,62 +134,10 @@ def test_helpers_are_conversations_beside_the_agent_and_its_status_stays(chromiu
     for width in (1280, 390):
         got = _run(go(width))
         assert [w.split("\u00d7")[0].strip() for w in got["files"][0]] == ["Bo", "src/<i>.py".split("/")[1], "b.py"] and got["files"][1:] == ["b.py", "Bo", False]
-        assert got["tabs"][:2] == ["Ada", "Reads <b>the</b> tests"] and got["here"] == "Ada" and got["raw"] is False
-        assert "npm test" not in " ".join(got["tabs"]) and got["tabs"][2:] == ["Reads part 1", "Finished 7"]          # a command is no conversation
+        assert got["tabs"] == [] and got["raw"] is False           # nothing is open: no strip of tabs at all, helpers live in the Running tab of the right side
+        assert "npm test" not in " ".join(got["sub"])
         assert got["status"].startswith("StatusThe gate is <i>half</i> built.") and got["italic"]    # old, and still there
-        assert got["sub"][0] == "Ada" and got["subHere"] == "Reads part 8" and got["subStatus"] is False   # the open one always has its tab
+        assert got["sub"][0] == "Ada" and got["sub"][1].startswith("Reads part 8") and got["sub"][1].endswith("\u00d7") and len(got["sub"]) == 2   # only the open one, with a cross
+        assert got["subHere"].startswith("Reads part 8")
         assert got["line"] == "Painting" and got["none"] == "" and got["stripStatus"] is False     # the Status is on the right side, not in the middle
-        assert not got["errors"], got["errors"]
-
-
-def test_finished_helpers_are_one_tab_that_opens_a_list(chromium_available: bool) -> None:  # noqa: F811
-    async def go(width: int) -> dict[str, Any]:
-        from playwright.async_api import async_playwright
-        async with async_playwright() as p:
-            browser, page, errors = await _console(p, width, [])
-            await page.click("text=Agents")
-            await page.wait_for_timeout(500)
-            q = page.evaluate
-            await q("""() => { const now = netNow() / 1000, k = (id, x) => Object.assign({id, kind: 'helper', name: 'Part ' + id, running: false}, x);
-              window.kids = [k('a', {running: true, started: now - 50}), k('b', {running: true, started: now - 40}), k('c', {running: true, started: now - 30}),
-                k('old', {name: '<i>old</i> one', started: now - 7600, ended: now - 7205}), k('new', {started: now - 336, ended: now - 300}), k('nostart', {started: null, ended: now - 400}), k('noend', {started: now - 900, ended: null})];
-              Object.defineProperty(CREW, 'live', {get: () => ({sessions: {j: {children: kids}}}), set() {}}); talkPicking(false); TALK.job = 'j'; TALK.sub = null; TALK.project = null; TALK.about = {id: 'j', name: 'Ada'}; window.talkOpen = (job, f, sub) => { TALK.done = false; TALK.sub = sub || null; TALK.about = sub ? {name: kids.find(c => c.id === sub.id).name, of: 'Ada'} : {name: 'Ada'}; talkStripPaint(); };
-              talkStripPaint(true); }""")
-            tabs = "[...document.querySelectorAll('#talk-strip .hd-tab')].map(t => t.textContent + (t.getAttribute('aria-current') ? '*' : ''))"
-            rows = "[...document.querySelectorAll('.hd-doneone')].map(r => [r.children[0].textContent, r.children[1].textContent])"
-            out: dict[str, Any] = {"errors": errors, "tabs": await q(tabs), "shut": await q(rows)}
-            await page.click("[data-done]")
-            out["rows"] = await q(rows)
-            out["open"] = await q("document.querySelector('[data-done]').getAttribute('aria-expanded')")
-            out["raw"] = await q("!!document.querySelector('.hd-done i')")
-            out["wide"] = await q("document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll('.hd-doneone')].some(r => r.getBoundingClientRect().right > innerWidth)")
-            await page.keyboard.press("ArrowDown")
-            await page.keyboard.press("ArrowDown")
-            out["second"] = await q("document.activeElement.dataset.id")
-            await q("talkStripPaint(true)")
-            out["kept"] = await q("document.activeElement.dataset.id")          # drawn again: the place stays
-            await page.keyboard.press("Escape")
-            out["escape"] = [await q(rows), await q("document.activeElement.hasAttribute('data-done')")]
-            await page.keyboard.press("Enter")
-            await page.keyboard.press("ArrowDown")
-            await page.keyboard.press("Enter")
-            out["picked"] = [await q(tabs), await q(rows), await q("document.activeElement.dataset.id")]
-            await page.click("#talk-strip [data-id=b]")
-            out["reading"] = await q(tabs)
-            await q("() => { const b = kids.find(c => c.id === 'b'); b.running = false; b.ended = netNow() / 1000; kids.sort((x, y) => y.running - x.running); talkStripPaint(); }")
-            out["finishes"] = await q(tabs)
-            await page.click("#talk-strip [data-job]")
-            out["left"] = await q(tabs)
-            await browser.close()
-            return out
-    for width in (1280, 390):
-        got = _run(go(width))
-        assert got["tabs"] == ["Ada*", "Part c", "Part b", "Part a", "Finished 4"] and got["shut"] == []
-        assert got["rows"] == [["Part new", "finished 5m ago, ran 36 s"], ["Part nostart", "finished 6m ago"], ["<i>old</i> one", "finished 2h ago, ran 7 min"], ["Part noend", ""]]
-        assert got["open"] == "true" and got["raw"] is False and got["wide"] is False
-        assert got["second"] == "nostart" and got["kept"] == "nostart" and got["escape"] == [[], True]
-        assert got["picked"] == [["Ada", "Part c", "Part b", "Part a", "Part new*", "Finished 3"], [], "new"]
-        assert got["reading"] == ["Ada", "Part c", "Part b*", "Part a", "Finished 4"]
-        assert got["finishes"] == got["reading"]                                    # it stays where it is
-        assert got["left"] == ["Ada*", "Part c", "Part a", "Finished 5"]
         assert not got["errors"], got["errors"]

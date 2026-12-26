@@ -2019,12 +2019,12 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         """Return the first-run stepper's ordered step list: what's done, what's
         missing, what needs attention, and which step to act on next. Several seconds of
         process and file reads, so done once and kept ready (see warm_cache.py)."""
-        from src.missing import capabilities, full_adds
+        from src.missing import capabilities, full_adds, words_only
 
         got = await request.app.state.warm.get("readiness", lambda: _readiness_steps(p))
         # what this install can do, yes or no each, so the page offers only what can work
         can = capabilities(get_settings().redis_url)
-        return {**got, "can": can, "full_adds": full_adds(can)}
+        return {**got, "can": can, "full_adds": full_adds(can), "words_only": words_only(can)}
 
     async def _readiness_steps(p: asyncpg.Pool) -> dict[str, Any]:
         from src.orchestrator.backup_settings import get_backup_settings
@@ -2452,6 +2452,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 yield "event: reset\ndata: {}\n\n"
                 return
             cursor, quiet, waiting, commands = start, 0, {}, {}
+            follow = conversation.follow_queue(path, intent, helper is not None)
             while (not request.app.state.shutting_down.is_set()
                    and not await request.is_disconnected()):
                 try:
@@ -2462,7 +2463,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                     yield "event: reset\ndata: {}\n\n"
                     return
                 events, cursor = await asyncio.to_thread(
-                    conversation.events_after, path, cursor, intent, helper is not None)
+                    conversation.events_after, path, cursor, intent, helper is not None, follow)
                 for kind, body, resume in events:
                     if kind == "item":
                         # once, when the message comes: a quiet stream reads no names
@@ -2470,6 +2471,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                         if body["tool"] is not None:
                             waiting[body["id"]] = body["tool"]["detail"]
                             commands[body["id"]] = body["tool"].get("command") or ""
+                    elif kind == "sent":      # more is known of a message sent while it worked
+                        kind = "update"
+                        if "text" in body:
+                            body, = await asyncio.to_thread(pasted.with_names, [body])
                     else:
                         call = body["id"]
                         # the same facts a reload gives: a test run's own summary, if it has one
@@ -2571,6 +2576,16 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         return await _files_answer(
             job, request, lambda s, t: session_files.find(s, t, q, tree=tree))
+
+    @app.get("/sessions/{job}/files/words", response_model=None)
+    async def session_files_words_route(
+        job: str, request: Request, q: str = "", tree: str = "",
+    ) -> Any:
+        """Lines of that folder's files that hold `q` as it is typed, by file."""
+        from src.orchestrator import file_words
+
+        return await _files_answer(
+            job, request, lambda s, t: file_words.search(s, t, q, tree=tree))
 
     @app.get("/sessions/{job}/files/commits", response_model=None)
     async def session_files_commits_route(

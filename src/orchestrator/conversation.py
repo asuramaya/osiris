@@ -16,10 +16,12 @@ import json
 import re
 from collections.abc import Iterator
 from datetime import datetime
+from itertools import takewhile
 from pathlib import Path
 from typing import Any
 
 from src.orchestrator.kinds import classify, files_of, run_outcome
+from src.orchestrator.sent_midway import Midway, about_queue, find_back, settle
 from src.orchestrator.step_view import call_view, result_view
 
 PROJECTS = Path.home() / ".claude" / "projects"
@@ -250,7 +252,8 @@ def _blocks(content: Any) -> list[dict[str, Any]]:
 
 _PLAIN_MACHINE = re.compile(
     r"\s*(?:<(?:command-|local-command|system-reminder|task-notification|artifact-content|"
-    r"agent-message)|Project: \S+\s+\[thread:|A private Osiris DM|You are \S+ \S*,? ?agent:|"
+    r"agent-message|cross-session-message)|Project: \S+\s+\[thread:|A private Osiris DM|"
+    r"You are \S+ \S*,? ?agent:|"
     r"Stop hook feedback|Caveat:|This session is being continued|\[Request interrupted|"
     r"\[SYSTEM|Base directory for this skill|Another Claude session sent)")
 
@@ -403,7 +406,8 @@ def read_image_ref(path: Path, ref: str) -> tuple[bytes, str] | None:
             return None
         try:
             obj = json.loads(raw)
-            blocks = _blocks(obj["message"]["content"])
+            blocks = _blocks(obj["attachment"]["prompt"] if obj.get("type") == "attachment"
+                             else obj["message"]["content"])
             block = blocks[i]
             if j is not None:
                 block = _blocks(block.get("content"))[int(j)]
@@ -484,6 +488,8 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
     if not isinstance(obj, dict) or (obj.get("isSidechain") and not helper):
         return [], {}
     kind = obj.get("type")
+    if kind == "attachment":
+        return _queued(offset, obj, intent), {}
     if kind == "system" and obj.get("subtype") == "compact_boundary":
         # the agent's memory was condensed here: its own line, with what it held before and after
         raw_meta = obj.get("compactMetadata")
@@ -564,6 +570,40 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
     return items, results
 
 
+def _queued(offset: int, obj: dict[str, Any], intent: str) -> list[dict[str, Any]]:
+    """The message an agent was handed in the middle of a turn: the person's own words and
+    pictures, without what the harness puts around them. Notices of the system give nothing."""
+    got = obj.get("attachment")
+    if not isinstance(got, dict) or got.get("type") != "queued_command" or (
+            got.get("commandMode") != "prompt"):
+        return []
+    blocks = _blocks(got.get("prompt"))
+    text = "\n".join(str(b["text"]) for b in blocks if b.get("type") == "text" and b.get("text"))
+    images = [ref for i, b in enumerate(blocks)
+              for ref in _image_refs([b], f"{offset}.{i}", False)]
+    peer = PEER_MARK.match(text)
+    text = command_words(text) or text
+    who = "peer" if peer else _who_typed(text, intent, {**obj, "origin": got.get("origin")})
+    if who == "note" or not (text.strip() or images):
+        return []
+    return [{"id": f"{offset}.0", "at": got.get("timestamp") or obj.get("timestamp"), "who": who,
+             "text": text[peer.end():] if peer else text, "tool": None,
+             **({"from": peer.group(1)} if peer else {}),
+             **({"images": images} if images else {})}]
+
+
+def follow_queue(path: Path, intent: str, helper: bool) -> Midway:
+    """What reads the messages sent in the middle of a turn, for one record."""
+    def back(offset: int, text: str, sent: float | None) -> dict[str, Any] | None:
+        near = takewhile(lambda x: x[0] > offset - RESULT_REACH, newest_first(path, offset))
+        return find_back(near, follow, text, sent)
+
+    follow = Midway(lambda off, raw: parse_line(off, raw, intent, helper),
+                    lambda text: "peer" if PEER_MARK.match(text) else _who_typed(text, intent, {}),
+                    back)
+    return follow
+
+
 def _fold(item: dict[str, Any], result: dict[str, Any]) -> None:
     """Put a call's result into the call: ok, and the result under the call's detail."""
     tool = item["tool"]
@@ -599,6 +639,8 @@ def _turn_goes_on(path: Path, end: int, intent: str = "", helper: bool = False) 
     the transcript) ends there. Looked for within TURN_REACH, never further."""
     found: str | None = None
     for off, raw, _next in lines_forward(path, end, end + TURN_REACH):
+        if about_queue(raw):
+            continue               # a message sent in the middle of a turn does not end it
         its, _ = parse_line(off, raw, intent, helper)
         for it in its:
             if it["who"] in ("you", "peer"):
@@ -626,7 +668,7 @@ def read_page(
             if fh.read(1) != b"\n":
                 end = _last_newline_end(path, end)
     latest = end if before is None else size
-    collected: list[tuple[int, list[dict[str, Any]]]] = []
+    lines: list[tuple[int, bytes | None]] = []
     results: dict[str, dict[str, Any]] = {}
     count = 0
     oldest = end
@@ -634,21 +676,51 @@ def read_page(
         its, res = parse_line(off, raw, intent, helper)
         results.update({k: v for k, v in res.items() if k not in results})
         oldest = off
-        if its:
-            collected.append((off, its))
+        if its or about_queue(raw):
+            lines.append((off, raw))
             count += len(its)
         if count >= limit:
             break
-    items = [it for _, its in reversed(collected) for it in its]
+    items = _in_order(path, lines, end, follow_queue(path, intent, helper))
     unresolved = {it["id"] for it in items if it["who"] == "tool" and it["id"] not in results}
     if unresolved:
         results.update(_results_ahead(path, end, unresolved, helper))
     for it in items:
         if it["who"] == "tool" and it["id"] in results:
             _fold(it, results[it["id"]])
-    classify(items, _turn_goes_on(path, end, intent, helper))
+    classify_said(items, _turn_goes_on(path, end, intent, helper))
     return {"items": items, "older": str(oldest) if oldest > 0 and count >= limit else None,
             "latest": str(latest)}
+
+
+def _in_order(
+    path: Path, lines: list[tuple[int, bytes | None]], end: int, follow: Midway,
+) -> list[dict[str, Any]]:
+    """The items of these lines (given newest first), oldest first. A message that still waits at
+    the end of the page is followed further, within RESULT_REACH: an earlier page must say the same
+    of it as the newest one did."""
+    events = [e for off, raw in reversed(lines) for e in follow.feed(off, raw)[0]]
+    if follow.open:
+        for off, raw, _next in lines_forward(path, end, end + RESULT_REACH):
+            if not (follow.open or follow.taken):
+                break
+            if raw is not None:
+                events += [e for e in follow.feed(off, raw)[0] if e[0] == "update"]
+    return settle(events)
+
+
+def classify_said(items: list[dict[str, Any]], continues: str | None = None) -> None:
+    """`classify`, for a list that also holds messages sent in the middle of a turn. Such a message
+    ends no turn: what the agent wrote before it is not its answer because of it."""
+    midway = [i for i in items if "midway" in i]
+    turns = [i for i in items if i["who"] == "turn"]
+    for i in turns:
+        i["who"] = "you"
+    classify([i for i in items if "midway" not in i], continues)
+    for i in turns:
+        i.update(who="turn", kind="turn")
+    for i in midway:
+        i["kind"] = "operator" if i["who"] == "you" else "peer"
 
 
 def _last_newline_end(path: Path, end: int) -> int:
@@ -661,19 +733,26 @@ def _last_newline_end(path: Path, end: int) -> int:
     return start + cut + 1 if cut >= 0 else 0
 
 
-def events_after(path: Path, after: int, intent: str = "", helper: bool = False) -> tuple[
+def events_after(path: Path, after: int, intent: str = "", helper: bool = False,
+                 follow: Midway | None = None) -> tuple[
         list[tuple[str, dict[str, Any], int]], int]:
     """What happened in whole lines at or past `after`, in line order: ("item", item, cursor) and
     ("update", {id, ok, text}, cursor). Each carries the cursor to resume from after IT: the end of
     its own line, or for all but the last item of a line, that line's start (a repeat of the same
-    ids is harmless, a lost item is not). Also the cursor past everything read."""
+    ids is harmless, a lost item is not). Also the cursor past everything read. A message sent in
+    the middle of a turn gives ("sent", {id, midway or gone, ...}, cursor) when more is known of it.
+    `follow` is kept by a caller that comes back for what is new; without it earlier lines are
+    looked up when they are needed."""
     events: list[tuple[str, dict[str, Any], int]] = []
     cursor = after
+    follow = follow or follow_queue(path, intent, helper)
     for off, raw, nxt in lines_forward(path, after):
-        its, res = parse_line(off, raw, intent, helper)
-        classify(its)
-        for n, item in enumerate(its):
-            events.append(("item", item, nxt if n == len(its) - 1 else off))
+        found, res = follow.feed(off, raw)
+        found = [(kind, body) for kind, body in found if kind != "item" or not body.get("gone")]
+        classify_said([body for _, body in found if "who" in body])
+        for n, (kind, body) in enumerate(found):
+            events.append(("item" if kind == "item" else "sent", body,
+                           nxt if n == len(found) - 1 else off))
         for call, result in res.items():
             events.append(("update", {"id": call, **result}, nxt))
         cursor = nxt

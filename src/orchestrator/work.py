@@ -43,7 +43,7 @@ PILES = (
     ("working", "Going on"),
     ("waiting", "Waiting"),
     ("finished", "Maybe done"),
-    ("old", "Unassigned"),
+    ("old", "Waiting"),
 )
 _PILE_KEYS = {k for k, _ in PILES}
 NO_PROJECT = "No project"

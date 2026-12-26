@@ -414,3 +414,153 @@ def test_words_to_a_helper_of_a_running_agent_are_sent_and_no_running_agent_is_s
     got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
     assert not any("resume" in u for u in got["calls"]), got
     assert any("/sessions/j1/helper/h1/say" in u for u in got["calls"]) and got["said"] == "" and got["kept"] == 1
+
+
+@needs_node
+def test_helpers_and_commands_live_in_the_running_tab_and_a_cleared_finished_one_stays_cleared() -> None:
+    assert _NODE is not None
+    script = (
+        f"const s=require({json.dumps(str(_STATIC / 'side.js'))});"
+        "const store={};global.localStorage={getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v}};"
+        "const now=Date.parse('2026-12-26T12:00:00Z');global.netNow=()=>now;"
+        "const kid=(id,x)=>Object.assign({id,kind:'helper',name:'Part '+id,running:false,started:now/1000-900,ended:now/1000-300,model:'haiku'},x);"
+        "const kids=[kid('a',{running:true,ended:null}),kid('b',{}),kid('c',{}),kid('old',{ended:now/1000-90000}),{id:'s1',kind:'shell',name:'Tests',running:false,ended:now/1000-60,started:now/1000-120}];"
+        "const ctx={live:{sessions:{j:{children:kids}}},sessions:[{id:'j',name:'Ada',project:'yard',can:['send']}],startable:[]};"
+        "const st={scope:{kind:'agent',id:'j',name:'Ada'},base:{kind:'agent',id:'j',name:'Ada'},data:{},filter:'running',loaded:true};"
+        "global.document={getElementById:()=>null};"
+        "const before=s.sideRunning(st,ctx); const html=before.on.map(r=>s.sideEntryHtml(r,st,now)).join('');"
+        "s.sideClear([['j','b']]); const one=s.sideRunning(st,ctx).done.map(r=>r.raw.id);"
+        "s.sideClear(s.sideRunning(st,ctx).done.map(r=>[r.raw.job,r.raw.id])); const all=s.sideRunning(st,ctx);"
+        "const tabs=s.sideTabsHtml(st,ctx);"
+        "process.stdout.write(JSON.stringify({run:before.runN,doneBefore:before.done.map(r=>r.raw.id),html,one,after:all.done.length,afterOn:all.on.length,tabs,kept:Object.keys(JSON.parse(store['osiris.helperCleared']))}))")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    assert got["run"] == 1 and got["doneBefore"] == ["b", "c", "s1"]     # one runs; the one that ended over a day ago hides by itself
+    assert got["html"].count('class="sd-x"') == 3 and "haiku" in got["html"] and "ran 10 min" in got["html"] and got["html"].index("Part a") < got["html"].index("Finished")
+    assert got["one"] == ["c", "s1"] and got["after"] == 0 and got["afterOn"] == 1 and got["kept"] == ["j"]   # a cross hides one, "Clear finished" the rest, only running ones remain
+    assert 'aria-label="1 running"' in got["tabs"]                          # the number on the tab counts the running ones only
+
+
+@needs_node
+def test_the_strip_in_the_middle_holds_only_what_is_open_each_with_a_cross() -> None:
+    assert _NODE is not None
+    script = (
+        f"const c=require({json.dumps(str(_STATIC / 'conversation.js'))});global.filesTabsHtml=()=>'';global.FILES={{open:null}};"
+        "const ui={live:{sessions:{j:{children:[{id:'h1',kind:'helper',name:'Look',running:true},{id:'h2',kind:'helper',name:'Done one',running:false}]}}}};"
+        "const none=c.talkStripHtml({job:'j',about:{name:'Ada'}},ui,null);"
+        "const open=c.talkStripHtml({job:'j',sub:{kind:'helper',id:'h1'},about:{name:'Ada',of:'Ada'},helperInfo:null},ui,null);"
+        "process.stdout.write(JSON.stringify({none,open}))")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    assert "hd-tabs" not in got["none"] and "Finished" not in got["none"] and "Look" not in got["none"]   # nothing open: no strip, no finished tab
+    assert got["open"].count('class="hd-tab"') + got["open"].count('class="hd-tab fv-tab"') == 2 and "Look" in got["open"] and 'data-helper-x="h1"' in got["open"] and "Done one" not in got["open"] and "Finished" not in got["open"]
+
+
+@needs_node
+def test_work_nobody_has_taken_is_waiting_with_nobody_yet_and_what_programs_wrote_is_not_work() -> None:
+    assert _NODE is not None
+    script = (
+        f"const d=require({json.dumps(str(_STATIC / 'details.js'))}), c=require({json.dumps(str(_STATIC / 'crew.js'))});"
+        "const S=(x)=>d.detWorkState(x);"
+        "const live={piles:[{key:'yours',count:48,automatic:9,by_default:30},{key:'working',count:79,automatic:1},{key:'waiting',count:184,automatic:5},{key:'finished',count:50,automatic:0},{key:'old',count:122,automatic:21}]};"
+        "process.stdout.write(JSON.stringify({asked:S({pile:'yours',default_owner:false}),dflt:S({pile:'yours',default_owner:true}),old:S({pile:'old'}),prog:S({pile:'waiting',automatic:true}),going:S({pile:'working'}),done:S({pile:'finished'}),"
+        "counts:['yours','working','waiting','finished'].map(k=>c.crewPileCount(live,k))}))")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    assert got["asked"] == {"state": "yours", "nobody": False, "hidden": False}
+    assert got["dflt"] == {"state": "waiting", "nobody": True, "hidden": False} and got["old"] == {"state": "waiting", "nobody": True, "hidden": False}
+    assert got["prog"]["hidden"] is True and got["going"]["state"] == "working" and got["done"]["state"] == "finished"
+    # the live numbers of today: 483 open pieces, 36 written by programs; none is lost, none is counted twice
+    assert got["counts"] == [9, 78, 310, 50] and sum(got["counts"]) == 483 - 36
+
+
+@needs_node
+def test_a_row_nobody_has_taken_says_nobody_yet_and_can_be_given_to_somebody() -> None:
+    assert _NODE is not None
+    script = (
+        f"const s=require({json.dumps(str(_STATIC / 'side.js'))});global.homeAgo=()=>'3 days ago';"
+        "const st={scope:{kind:'project',id:'yard'},base:{kind:'project',id:'yard'},data:{}};"
+        "const row=(n)=>({key:'w:t1',kind:'work',title:'Paint the gate',pile:'waiting',project:'yard',who:'operator',opened:'2026-12-20T00:00:00Z',nobody:n,raw:{id:'t1',can:['give','close']}});"
+        "process.stdout.write(JSON.stringify({no:s.sideEntryHtml(row(true),st,Date.parse('2026-12-26T00:00:00Z')),yes:s.sideEntryHtml(row(false),st,Date.parse('2026-12-26T00:00:00Z'))}))")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    assert "nobody yet" in got["no"] and 'data-side-give="w:t1"' in got["no"] and "Done" in got["no"]
+    assert "nobody yet" not in got["yes"] and "data-side-give" not in got["yes"]
+
+
+def test_a_command_that_finished_stays_in_the_list_for_a_day_so_it_can_be_read_and_cleared(
+        tmp_path: Path) -> None:
+    now = time.time()
+    fan = [{"id": "s1", "kind": "shell", "label": "pytest -q", "startedAt": int((now - 900) * 1000), "doneAt": int((now - 300) * 1000)},
+           {"id": "s2", "kind": "shell", "label": "ls", "startedAt": 1000, "doneAt": 2000},
+           {"id": "s3", "kind": "shell", "label": "sleep 100", "startedAt": int((now - 60) * 1000)}]
+    job = _session(tmp_path, fan)
+    got = {c["id"]: c for c in st.children(job, running=True, projects=tmp_path / "projects", now=now)}
+    assert got["s1"]["running"] is False and round(got["s1"]["ended"] - got["s1"]["started"]) == 600   # finished lately: kept, with when it began and ended
+    assert "s2" not in got and got["s3"]["running"] is True                                               # a day old: gone; the running one is there
+    ended = {c["id"]: c for c in st.children(job, running=False, projects=tmp_path / "projects", now=now)}
+    assert "s3" not in ended and ended["s1"]["running"] is False         # a session that ended leaves nothing running; a command with no end time is not guessed at
+
+
+@needs_node
+def test_a_command_opens_in_the_middle_with_its_state_how_long_and_the_way_back() -> None:
+    assert _NODE is not None
+    script = (
+        f"const c=require({json.dumps(str(_STATIC / 'conversation.js'))});global.filesTabsHtml=()=>'';global.FILES={{open:null}};global.sideLong=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/60000)+' min';"
+        "global.netNow=()=>Date.parse('2026-12-26T12:00:00Z');global.CREW={shell:{command:'pytest -q tests\\nsecond line',running:false,name:'Tests',text:''}};"
+        "const t0=Date.parse('2026-12-26T11:50:00Z')/1000, t1=Date.parse('2026-12-26T11:54:00Z')/1000;"
+        "const ui={live:{sessions:{j:{children:[{id:'s1',kind:'shell',name:'Running tests',running:false,started:t0,ended:t1,command:'pytest -q tests'}]}}}};"
+        "const talk={job:'j',sub:{kind:'shell',id:'s1'},about:{name:'Running tests',of:'Ada'}};"
+        "process.stdout.write(JSON.stringify({strip:c.talkStripHtml(talk,ui,null)}))")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)["strip"]
+    assert 'data-crew="shell"' in got and 'data-helper-x="s1"' in got and "Close this command" in got           # its tab, with a cross
+    assert "Back to Ada" in got and "hd-hstate finished" in got and "ran 4 min" in got and "pytest -q tests" in got and "second line" not in got
+
+
+@needs_node
+def test_who_needs_you_is_said_in_the_words_of_the_work_tab_and_the_numbers_are_one_number() -> None:
+    assert _NODE is not None
+    script = (
+        f"const c=require({json.dumps(str(_STATIC / 'crew.js'))});"
+        "global.CHIN={data:{needs_you:15},standIn:false};let painted=0;global.chinPaint=()=>{painted++};"
+        "const sessions=[{id:'a',name:'Ada',state:'waiting'},{id:'b',name:'Bo',state:'waiting'},{id:'c',name:'Cy',state:'working'}];"
+        "const before=sessions.map(s=>c.crewNeeds(s));"          # nothing read yet: a waiting agent needs you
+        "c.CREW.needs={count:14,flags:{a:2,c:1}};"
+        "const after=sessions.map(s=>[c.crewNeeds(s),c.crewAsked(s)]);"
+        "c.crewNeedsShare(14);"
+        "const html=c.crewAgentHtml(sessions[0],{sessions:{}},{job:null},{});"
+        "process.stdout.write(JSON.stringify({before,after,bar:CHIN.data.needs_you,painted,html}))")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    assert got["before"] == [True, True, False]
+    assert got["after"] == [[True, 2], [False, 0], [True, 1]]      # what is asked of you in its name counts, a bare wait that asks nothing does not
+    assert got["bar"] == 14 and got["painted"] == 1                # the bar at the foot takes the number the list just read
+    assert "needs you: 2 for you" in got["html"]
+
+
+def test_what_a_finished_helper_reported_is_the_first_sentence_of_its_last_reply(tmp_path: Path) -> None:
+    job = _session(tmp_path, [])
+    helpers = tmp_path / "projects" / "yard" / SID / "subagents"
+    log = helpers / "agent-aa11.jsonl"
+    log.write_text(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Found it. The table has 4 rows; two have no amount."}]}}) + "\n"
+                   + json.dumps({"type": "user", "message": {"role": "user", "content": "thanks"}}) + "\n")
+    got = {c["id"]: c for c in st.children(job, running=False, projects=tmp_path / "projects", now=NOW)}
+    assert got["aa11"]["did"] == "Found it."
+    assert st._helper_did(helpers / "agent-nope.jsonl", 1.0) is None
+
+
+@needs_node
+def test_history_stands_in_one_timeline_helpers_under_their_agent_and_programs_one_line_a_day() -> None:
+    assert _NODE is not None
+    script = (
+        f"const s=require({json.dumps(str(_STATIC / 'side.js'))});global.homeAgo=()=>'x';global.netNow=()=>Date.parse('2026-12-26T12:00:00Z');"
+        "const t=(h)=>Date.parse('2026-12-26T'+h+':00Z')/1000, iso=(h)=>'2026-12-26T'+h+':00Z';"
+        "const kids=[{id:'h1',kind:'helper',name:'Count the rows',running:false,started:t('10:00'),ended:t('10:20'),did:'Four rows.'},{id:'h2',kind:'helper',name:'Old one',running:false,started:t('01:00'),ended:t('01:10'),did:'Fine.'}];"
+        "const ctx={live:{sessions:{j:{children:kids}}},sessions:[{id:'j',name:'Ada',project:'yard'}]};"
+        "const st={scope:{kind:'agent',id:'j',name:'Ada'},base:{kind:'agent',id:'j',name:'Ada'},data:{lineage:{rows:[{number:2,since:iso('09:00'),holds_now:true},{number:1,since:iso('00:00'),until:iso('09:00')}]}},filter:'history',loaded:true};"
+        "const list=s.sideList(st,ctx).map(r=>r.kind+':'+(r.key));"
+        "const proj={scope:{kind:'project',id:'yard'},base:{kind:'project',id:'yard'},data:{since:{projects:[]},work:{items:[{id:'a',title:'Heartbeat',automatic:true,project:'yard',opened:'2026-12-26T08:00:00'},{id:'b',title:'Sweep',automatic:true,project:'yard',opened:'2026-12-26T09:00:00'},{id:'c',title:'Other',automatic:true,project:'dock',opened:'2026-12-26T09:00:00'},{id:'d',title:'Real work',project:'yard',opened:'2026-12-26T09:00:00'}]}},filter:'history',loaded:true};"
+        "const rows=s.sideList(proj,ctx), prog=rows.filter(r=>r.kind==='prog');"
+        "const html=s.sideEntryHtml(prog[0],proj,Date.parse('2026-12-26T12:00:00Z')), did=s.sideEntryHtml({key:'d',kind:'did',title:'Count the rows',raw:Object.assign({job:'j'},kids[0])},st,Date.parse('2026-12-26T12:00:00Z'));"
+        "process.stdout.write(JSON.stringify({list,prog:prog.map(r=>[r.day,r.items]),html,did}))")
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
+    assert got["list"][0].startswith("lineage:") and got["list"][1].startswith("did:d:j:h1") and got["list"][2].startswith("lineage:") and len(got["list"]) == 4
+    assert got["list"][3].startswith("did:d:j:h2")                      # a helper stands under the generation in whose time it finished
+    assert got["prog"] == [["2026-12-26", ["Heartbeat", "Sweep"]]]      # only this project's programs, only what programs wrote
+    assert "<details>" in got["html"] and "programs wrote 2 things" in got["html"] and "Heartbeat" in got["html"] and "Real work" not in got["html"]
+    assert 'data-crew="helper"' in got["did"] and "Four rows." in got["did"] and "ran 20 min" in got["did"]

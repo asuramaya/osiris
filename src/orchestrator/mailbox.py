@@ -859,7 +859,8 @@ async def _send_core(
         msg_canon = f"message:{mid}"
         msg_body = body[:800]  # cap for graph storage
         msg_oid = await acts.create_or_find_object("Message", msg_canon, from_agent)
-        await acts.assert_property(msg_oid, "summary", msg_body[:160], from_agent, now, 1.0)
+        await acts.assert_property(
+            msg_oid, "summary", _cut_at_word(msg_body, 160), from_agent, now, 1.0)
         await acts.assert_property(msg_oid, "grade", grade or "fyi", from_agent, now, 1.0)
         await acts.assert_property(msg_oid, "status", "sent", from_agent, now, 1.0)
 
@@ -960,6 +961,15 @@ async def _name_to_address(pool: asyncpg.Pool, name: str) -> str:
     if got["agent"] is None:
         raise ValueError(f"no agent named '{name}', check the name or use the agent id")
     return str(got.get("seat_id") or got["agent"])
+
+
+def _cut_at_word(text: str, limit: int) -> str:
+    """The first `limit` letters, but ending at a whole word (with an ellipsis when cut)."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 1]
+    head = cut.rsplit(None, 1)[0] if " " in cut or "\n" in cut else cut
+    return (head or cut).rstrip(" ,;:.-") + "\u2026"
 
 
 async def send_message(
