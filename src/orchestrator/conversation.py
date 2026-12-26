@@ -266,18 +266,32 @@ _INTERPRETERS = {"python", "python3", "node", "bash", "sh", "ruby", "perl", "uv"
 _HEREDOC = re.compile(r"\s*<<-?\s*['\"]?\w+['\"]?.*$")
 
 
+_LEAD = re.compile(
+    r"^(?:(?:cd\s+\S+|export\s+\S+|set\s+\S+|(?:[A-Za-z_]\w*=\S*\s+)*[A-Za-z_]\w*=\S*)"
+    r"\s*(?:&&|;)\s*)+")
+
+
+_SETUP = re.compile(
+    r"^(?:cd\s+\S+|export\s+\S+|set\s+\S+|[A-Za-z_]\w*=\S*(?:\s+[A-Za-z_]\w*=\S*)*)$")
+
+
 def command_line(command: Any) -> str:
     """A shell command in a few plain words when it has no description of its own: its first line
-    without the marks of a here-document or a trailing "-", the first word and a short rest."""
+    without the marks of a here-document or a trailing "-" and without a leading `cd dir &&` or a
+    variable (a line of nothing else is passed over), the first word and a short rest (the command
+    itself, never a guess at its purpose)."""
+    lines = []
     for raw in str(command or "").splitlines():
-        line = _HEREDOC.sub("", raw).strip()
+        line = _LEAD.sub("", _HEREDOC.sub("", raw).strip())
         line = re.sub(r"\s+-$", "", line)
         if line and not line.startswith("#"):
-            words = line.split()
-            rest = [w for w in words[1:] if w != "-"]
-            if not rest and words[0].rsplit("/", 1)[-1] in _INTERPRETERS:
-                rest = ["script"]          # python3 - <<'E' ... : a script typed in, not a file
-            return _short(" ".join(words[:1] + rest), 60)
+            lines.append(line)
+    for line in [x for x in lines if not _SETUP.match(x)] + lines:
+        words = line.split()
+        rest = [w for w in words[1:] if w != "-"]
+        if not rest and words[0].rsplit("/", 1)[-1] in _INTERPRETERS:
+            rest = ["script"]          # python3 - <<'E' ... : a script typed in, not a file
+        return _short(" ".join(words[:1] + rest), 60)
     return ""
 
 
@@ -427,12 +441,10 @@ def tool_summary(name: str, args: Any) -> tuple[str, str]:
     if connection_of(name) == ("claude-in-chrome", "computer"):
         return shown, _short(args.get("text") or "", 80)     # what was typed or which key
     if name == "Bash":
-        # the command's own description, else the one shared wording of what a command is for
-        # (home._step_of, the same the Running rows use), else its first words
-        from src.orchestrator.home import _step_of
-
+        # the agent's own description of the command when it gave one, else the first words of the
+        # command itself (a guess at its purpose, "Working with git", says nothing a reader can use)
         command = str(args.get("command") or "")
-        said = args.get("description") or _step_of(command) or command_line(command)
+        said = args.get("description") or command_line(command)
         return shown, _short(said, 80)
     for key in ("file_path", "path", "notebook_path"):
         if args.get(key):

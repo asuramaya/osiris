@@ -372,7 +372,7 @@ function talkBoxHtml(a, talk) {
   return said + (talk.busy === 'Starting…' ? '<p class="home-quiet" role="status">Starting ' + homeText(a.name) + '…</p>' : '') +
     '<form class="talk-form"><div id="slash-list" class="slash-list" role="listbox" aria-label="Commands" hidden></div>' + '<div id="paste-host">' + (typeof pasteStripHtml === 'function' ? pasteStripHtml(a.id) : '') + '</div>' +
     '<div class="talk-field"><textarea id="talk-text" class="talk-input" rows="1" enterkeyhint="send" aria-label="Message ' + homeText(a.name) + '" aria-controls="slash-list" aria-expanded="false" aria-autocomplete="list"' +
-    (send ? '' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(talk.drafts[a.id] || '') + '</textarea><div class="talk-mirror" aria-hidden="true"></div></div>' +
+    (send ? ' placeholder="Message ' + homeText(a.name) + '"' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(talk.drafts[a.id] || '') + '</textarea><div class="talk-mirror" aria-hidden="true"></div></div>' +
     // on a phone the keyboard's Enter is a new line, so this round button sends; it shows only while there is something to send
     '<button type="submit" class="talk-send" aria-label="Send"' + (talk.busy || !talkHasContent(a, talk) ? ' hidden' : '') + '><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></form>';
 }
@@ -432,6 +432,41 @@ function talkColourWatch(root) {
   }
   Array.prototype.forEach.call(codes, function(c) { io.observe(c); });
 }
+// What stands at the foot of a conversation (the steps at work, the tasks, "is working") changes every few seconds. It is
+// patched where it stands: a block that is still the same block (same tag, same class, same item) keeps its place, its
+// open or shut fold and its ticking time, and only what differs in it is written; a block that became another kind is
+// replaced alone. So nothing is made again and nothing jumps because a neighbour was.
+function talkSameNode(a, b) { return a.nodeType === b.nodeType && a.nodeName === b.nodeName && (a.nodeType !== 1 || a.className === b.className); }
+function talkNodeKey(n) { return n.nodeType === 1 ? (n.getAttribute('data-item') || n.getAttribute('data-key') || '') : ''; }
+function talkMorphOne(cur, fresh) {
+  if (cur.nodeType !== 1) { if (cur.data !== fresh.data) cur.data = fresh.data; return; }
+  Array.from(fresh.attributes).forEach(function(a) { if (a.name !== 'open' && a.name !== 'style' && cur.getAttribute(a.name) !== a.value) cur.setAttribute(a.name, a.value); });
+  Array.from(cur.attributes).forEach(function(a) { if (a.name !== 'open' && a.name !== 'style' && a.name !== 'data-cx' && !fresh.hasAttribute(a.name)) cur.removeAttribute(a.name); });
+  if (cur.classList.contains('st-tick')) return;                                  // the clock writes its own words
+  if (cur.classList.contains('st-body') && cur.parentNode && cur.parentNode.nodeName === 'DETAILS') return;   // a shut step is filled when it is opened
+  if (cur.nodeName === 'CODE' && cur.textContent === fresh.textContent) return;     // coloured when it came near: the same letters
+  if (cur.innerHTML === fresh.innerHTML) return;
+  talkMorphKids(cur, fresh);
+}
+function talkMorphKids(old, fresh) {
+  var olds = Array.from(old.childNodes), news = Array.from(fresh.childNodes), by = {}, keep = new Set(), at = old.firstChild;
+  olds.forEach(function(n) { var k = talkNodeKey(n); if (k) by[n.nodeName + ':' + k] = n; });
+  news.forEach(function(n) {
+    var k = talkNodeKey(n), cur = k ? by[n.nodeName + ':' + k] : (at && !talkNodeKey(at) && !keep.has(at) && talkSameNode(at, n) ? at : null);
+    if (cur && !keep.has(cur) && talkSameNode(cur, n)) {
+      keep.add(cur);
+      if (cur === at) at = at.nextSibling; else old.insertBefore(cur, at);
+      talkMorphOne(cur, n);
+    } else { old.insertBefore(n, at); keep.add(n); }
+  });
+  olds.forEach(function(n) { if (!keep.has(n) && n.parentNode === old) old.removeChild(n); });
+}
+// The nodes of one part drawn again: where they are the same blocks as before, they are patched; true when that was done.
+function talkMorphPart(oldNodes, newNodes) {
+  if (oldNodes.length !== newNodes.length || !oldNodes.length || !oldNodes.every(function(n, k) { return n.nodeType === 1 && talkSameNode(n, newNodes[k]) && talkNodeKey(n) === talkNodeKey(newNodes[k]); })) return false;
+  oldNodes.forEach(function(n, k) { talkMorphOne(n, newNodes[k]); });
+  return true;
+}
 function talkPatch(box, parts, open, drawn) {
   var old = TALK.drawn, fresh = [];
   // anything else that wrote into the body since (a loading line, a retry note) means the counts are not to be trusted
@@ -448,6 +483,11 @@ function talkPatch(box, parts, open, drawn) {
   for (i = p; i < parts.length - q; i++) {
     if (i < P.length - q) {
       if (P[i] === parts[i]) { for (k = 0; k < C[i]; k++) node = node.nextSibling; counts.push(C[i]); continue; }
+      if (i >= parts.length - 2) {   // the foot: patched where it stands
+        var tm = document.createElement('template'); tm.innerHTML = parts[i];
+        var was = [], nd = node; for (k = 0; k < C[i]; k++) { was.push(nd); nd = nd.nextSibling; }
+        if (talkMorphPart(was, Array.from(tm.content.childNodes))) { node = nd; counts.push(C[i]); continue; }
+      }
       drop(C[i]);
     }
     var t = document.createElement('template'); t.innerHTML = parts[i];
@@ -461,6 +501,7 @@ function talkPatch(box, parts, open, drawn) {
   fresh.forEach(function(n) { n.style.contentVisibility = 'visible'; talkColourWatch(n); });
   requestAnimationFrame(function() { requestAnimationFrame(function() { fresh.forEach(function(n) { n.style.contentVisibility = ''; }); }); });
   TALK.drawn = { job: TALK.job, sub: TALK.sub && TALK.sub.id, parts: parts, counts: counts, first: box.firstChild, last: box.lastChild };
+  if (typeof stepsTick === 'function') stepsTick();   // a clock made new says its time at once, not a second later
   fresh.forEach(function(n) {
     (n.tagName === 'DETAILS' ? [n] : []).concat(Array.from(n.querySelectorAll('details'))).forEach(function(e) { e.open = drawn ? open.has(e.dataset.key) : e.hasAttribute('data-open'); });
   });
@@ -663,9 +704,12 @@ function talkPaint(older) {
 function talkStripKey(b) { var d = b.dataset; return d.fvTab ? 'tab:' + d.fvTab : d.fvX ? 'x:' + d.fvX : d.done != null ? 'done' : d.id || d.job || 'status'; }
 function talkStripPaint(forced) {
   var strip = talkEl('talk-strip'), stripHtml = talkStripHtml(TALK, CREW, talkSessions().find(function(s) { return s.id === TALK.job; }));
+  // until the conversation has come in, the place of the tabs and the Status is kept: when they arrive, nothing below moves
+  var hold = !stripHtml && !!TALK.job && !TALK.project && !TALK.sub && !TALK.ready;
+  if (strip) { strip.classList.toggle('reserve', hold); strip.hidden = !stripHtml && !hold; }
   if (strip && (forced || TALK.stripped !== stripHtml)) {
     var was = strip.querySelector('.hd-tabs'), left = was ? was.scrollLeft : 0, list = strip.querySelector('.hd-done'), down = list ? list.scrollTop : 0, sat = document.activeElement && strip.contains(document.activeElement) ? talkStripKey(document.activeElement) : '';
-    strip.innerHTML = stripHtml; TALK.stripped = stripHtml; strip.hidden = !stripHtml;
+    strip.innerHTML = stripHtml; TALK.stripped = stripHtml; strip.hidden = !stripHtml && !hold;
     if (strip.querySelector('.hd-tabs')) strip.querySelector('.hd-tabs').scrollLeft = left;
     if (down && strip.querySelector('.hd-done')) strip.querySelector('.hd-done').scrollTop = down;
     var on = strip.querySelector('.fv-tab[data-on]'); if (on && TALK.stripOn !== on.textContent) on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); TALK.stripOn = on ? on.textContent : '';

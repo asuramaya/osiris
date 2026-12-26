@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -131,6 +132,10 @@ def test_a_command_without_a_description_is_its_first_word_and_a_short_rest_neve
     assert command_line("python3 - <<'E'\nimport os\nE") == "python3 script"
     assert command_line("cat <<EOF > f.txt\nx\nEOF") == "cat"
     assert command_line("# note\nls -la /tmp") == "ls -la /tmp"
+    # a long web address in a variable is read at once (a pattern that tries every split would take hours)
+    began = time.monotonic()
+    command_line('U="http://x?' + "&".join(["ab=1"] * 60) + '" curl x')
+    assert time.monotonic() - began < 1
     assert tool_summary("Bash", {"command": "ls", "description": "List files"}) == ("Command", "List files")
     assert "<<" not in tool_summary("Bash", {"command": "python3 - <<'E'\nx\nE"})[1]
 
@@ -195,12 +200,18 @@ def test_a_picture_inside_a_transcript_is_listed_small_and_read_back_from_its_ow
     assert conversation.read_image_ref(path, f"{start}.0.1") is not None
 
 
-def test_the_chat_names_a_command_the_way_the_running_rows_do() -> None:
-    from src.orchestrator.conversation import tool_summary
+def test_the_chat_names_a_command_by_its_own_description_else_by_its_first_words() -> None:
+    from src.orchestrator.conversation import command_line, tool_summary
 
-    assert tool_summary("Bash", {"command": "cd /a && uv run pytest tests/x.py -q"})[1] == "Running tests"
-    assert tool_summary("Bash", {"command": "sleep 30"})[1] == "Waiting a moment"
-    assert tool_summary("Bash", {"command": "ls", "description": "List the files"})[1] == "List the files"
+    assert tool_summary("Bash", {"command": "ls", "description": "List the files"})[1] == "List the files"      # the agent's own words
+    assert tool_summary("Bash", {"command": "cd /a && uv run pytest tests/x.py -q"})[1] == "uv run pytest tests/x.py -q"   # the command, not the directory it went to
+    assert tool_summary("Bash", {"command": "sleep 30"})[1] == "sleep 30"                                      # and never a guess like "Waiting a moment"
+    assert tool_summary("Bash", {"command": "git commit -m 'a long message about things'"})[1].startswith("git commit -m")
+    assert command_line("export A=1; cd /w && make test") == "make test"
+    assert command_line("A=1 B=2; ls -la") == "ls -la"
+    assert command_line("cd $J/wt\ngit status --short | head -5") == "git status --short | head -5"   # a line of nothing but a cd is passed over
+    assert command_line("J=/tmp/x\ncd $J\nmake test") == "make test"
+    assert command_line("cd /a") == "cd /a"                                                            # when nothing else is there, it is what it is
 
 
 def test_a_condensed_memory_is_a_line_of_its_own_with_what_it_held_before_and_after() -> None:

@@ -1447,6 +1447,92 @@ def test_steps_open_where_they_stand_and_fold_in_place_when_words_follow(chromiu
     assert not got["errors"], got["errors"]
 
 
+def test_the_foot_of_a_working_conversation_is_patched_where_it_stands_and_nothing_jumps(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, [])
+            await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
+            await page.reload(); await page.wait_for_timeout(2500)
+            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+            out = await page.evaluate("""async () => {
+              const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+              const at = new Date(Date.now() - 5000).toISOString(), box = document.getElementById('talk-body');
+              const say = (id, kind, text) => ({ id, kind, who: kind === 'operator' ? 'you' : 'agent', text, at });
+              const cmd = (id, ok, what) => ({ id, kind: 'step', who: 'tool', text: '', at, tool: { name: 'Command', summary: what || ('step ' + id), ok, ended: ok == null ? null : new Date().toISOString(), detail: '', view: Object.assign({ kind: 'command', command: 'make ' + id }, ok == null ? {} : { output: 'done ' + id }) } });
+              TALK.about = Object.assign({}, TALK.about, { state: 'working' }); TALK.older = null; TALK.follow = true;
+              TALK.items = [say('1', 'operator', 'please'), cmd('a', true), cmd('b', null)]; talkPaint(); await frame();
+              const working = box.querySelector('.talk-writing'), live = box.querySelector('.talk-stretch.live'), nowB = box.querySelector('.st.now[data-item=b]');
+              const shifts = []; new PerformanceObserver(l => l.getEntries().forEach(e => { if (!e.hadRecentInput) shifts.push(e.value); })).observe({ type: 'layout-shift' });
+              // the same step goes on (its words change): everything stays the same nodes
+              TALK.items = talkMerge(TALK.items, [cmd('b', null, 'step b, a little further')]); talkPaint(); await frame();
+              const same1 = [box.querySelector('.talk-writing') === working, box.querySelector('.talk-stretch.live') === live, box.querySelector('.st.now[data-item=b]') === nowB];
+              // b ends and c begins: the foot's blocks are the same nodes, only the step that changed kind is made again
+              TALK.items = talkMerge(TALK.items, [cmd('b', true), cmd('c', null)]); talkPaint(); await frame();
+              const same2 = [box.querySelector('.talk-writing') === working, box.querySelector('.talk-stretch.live') === live], now = [...box.querySelectorAll('.st.now')].map(e => e.dataset.item);
+              const tick = box.querySelector('.st.now .st-tick').textContent;
+              await frame(); await frame();
+              return { same1, same2, now, tick, hint: document.getElementById('talk-text').placeholder, border: getComputedStyle(document.querySelector('.talk-field')).borderBottomWidth, shifts: shifts.reduce((a, b) => a + b, 0) }; }""")
+            out["errors"] = errors
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["same1"] == [True, True, True], got           # a step that goes on is patched, not drawn again
+    assert got["same2"] == [True, True] and got["now"] == ["c"], got   # the working line and the block at the foot keep their nodes
+    assert got["hint"] == "Message Ada" and got["border"] == "1px", got   # the box says where to write, also while the agent works, and its writing line has an edge
+    assert got["tick"] != "", got                              # a new clock says its time at once, so the line does not grow a moment later
+    assert not got["errors"], got["errors"]
+
+
+def test_the_status_is_two_lines_at_most_and_a_press_shows_all_of_it(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, [])
+            await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
+            await page.reload(); await page.wait_for_timeout(2500)
+            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+            out = await page.evaluate("""async () => {
+              const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+              HARN.by[TALK.job] = Object.assign(HARN.by[TALK.job] || {}, { recap: { text: 'we are moving the whole workday into the console, ' .repeat(12), at: new Date().toISOString() } }); talkPaintFrame(); await frame();
+              const em = () => document.querySelector('.hd-status em'), line = parseFloat(getComputedStyle(em()).lineHeight);
+              const shut = em().getBoundingClientRect().height, italic = getComputedStyle(em()).fontStyle;
+              document.querySelector('.hd-status').click(); await frame();
+              const open = em().getBoundingClientRect().height, body = getComputedStyle(document.getElementById('talk-body'));
+              return { lines: shut / line, italic, openLines: open / line, mask: body.maskImage || body.webkitMaskImage }; }""")
+            out["errors"] = errors
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["lines"] == 2 and got["italic"] == "italic" and got["openLines"] > 2, got      # two lines at most, in italics; the whole text on a press
+    assert "linear-gradient" in got["mask"], got                                                   # the words go out under the band's edge, not cut half through
+    assert not got["errors"], got["errors"]
+
+
+def test_what_is_read_has_four_text_sizes_and_what_is_pressed_is_32_px_high(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, [])
+            await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
+            await page.reload(); await page.wait_for_timeout(2500)
+            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+            out = await page.evaluate("""() => { const sizes = {}, own = (el) => [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+              for (const root of ['#talk-list', '.talk-head', '#talk-body', '#det-host', '#talk-strip', '.talk-box', '#talk-tools']) for (const el of document.querySelectorAll(root + ' *')) if (own(el) && el.getBoundingClientRect().width) sizes[getComputedStyle(el).fontSize] = 1;
+              const small = [...document.querySelectorAll('.talk-pick, .crew-name, .sd-part, .sd-tab, .home-act, .crew-more-btn, .sd-arrow, .model-btn, .hd-seg')].filter(e => e.getBoundingClientRect().width && getComputedStyle(e).display !== 'inline').map(e => [e.className.split(' ')[0], Math.round(e.getBoundingClientRect().height)]).filter(x => x[1] < 32);
+              return { sizes: Object.keys(sizes).sort(), small }; }""")
+            out["errors"] = errors
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert set(got["sizes"]) <= {"11px", "12px", "13px", "14px"}, got["sizes"]        # the sizes of what is read: no half pixels, no fifth size
+    assert got["small"] == [], got["small"]                                           # things to press are at least 32 px high
+    assert not got["errors"], got["errors"]
+
+
 def test_scrolling_up_a_long_conversation_never_moves_the_page_against_the_reader(chromium_available: bool) -> None:
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
