@@ -14,6 +14,8 @@
 # filesystem at all).
 set -euo pipefail
 VAULT="${OSIRIS_VAULT:-$HOME/osiris-vault}"
+# the database container: `osiris-pg` on this computer; a team install names its own (set by it)
+PG_CONTAINER="${OSIRIS_PG_CONTAINER:-osiris-pg}"
 BASEBACKUP_DIR="$VAULT/basebackups"
 mkdir -p "$BASEBACKUP_DIR"
 
@@ -23,7 +25,7 @@ OUT="$BASEBACKUP_DIR/osiris-basebackup-$STAMP.tar.gz"
 # atomic: write to .new, rename only once pg_basebackup's own stdout fully closes with a
 # clean exit. A killed/interrupted run must never leave a half-written file wearing the
 # final name (the exact `osiris-*.dump`/transcript-tarball idiom this whole lane uses).
-docker exec osiris-pg pg_basebackup -U osiris -D - -Ft -z -Xnone --checkpoint=fast \
+docker exec "$PG_CONTAINER" pg_basebackup -U osiris -D - -Ft -z -Xnone --checkpoint=fast \
   > "$OUT.new"
 sync "$OUT.new"  # on the disk before it wears the final name (see osiris_wal_pull.sh)
 mv "$OUT.new" "$OUT"

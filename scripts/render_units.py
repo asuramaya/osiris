@@ -127,6 +127,43 @@ def _sub_env_var(name: str) -> Callable[[str, Any], str]:
     return _sub
 
 
+_SHIPPED_VAULT = "%h/osiris-vault"
+# The backup-lane services whose scripts read OSIRIS_VAULT or take a --vault argument.
+# A vault set in the settings reaches these at the next deploy; nothing else is touched.
+_VAULT_SERVICES = (
+    "osiris-backup.service", "osiris-wal-pull.service", "osiris-base-backup.service",
+    "osiris-prune-manifest.service", "osiris-prune-apply.service",
+    "osiris-preflight.service",
+)
+
+
+def _unit_path(value: str) -> str:
+    """A path as a unit file wants it: `%` doubled, double quotes escaped."""
+    return value.replace("%", "%%").replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _sub_vault(text: str, value: Any) -> str:
+    """The vault the settings name, written into one backup-lane service: an
+    `Environment=OSIRIS_VAULT=` line for the scripts, and the same path in place of the
+    shipped `%h/osiris-vault` on any `--vault` argument. No value (or the value the
+    unit already has) returns the text letter for letter."""
+    value = value.strip() if isinstance(value, str) else value
+    if not value or value == _SHIPPED_VAULT:
+        return text
+    path = _unit_path(value)
+    arg = f'"{path}"' if re.search(r"\s", path) else path
+    out: list[str] = []
+    for line in text.splitlines():
+        if line.startswith("ExecStart") and f"--vault {_SHIPPED_VAULT}" in line:
+            line = line.replace(f"--vault {_SHIPPED_VAULT}", f"--vault {arg}")
+        if line.startswith("Environment=OSIRIS_VAULT="):
+            continue
+        out.append(line)
+    idx = next((i for i, ln in enumerate(out) if ln.strip() == "[Install]"), len(out))
+    out.insert(idx, f'Environment="OSIRIS_VAULT={path}"')
+    return "\n".join(out) + "\n"
+
+
 def _looks_like_a_real_unit(text: str) -> bool:
     """The reboot-survival guard: a rendered unit is never installed unless it still
     has a real `[Unit]` `Description=` line and a non-empty `ExecStart=`. These are the
@@ -215,6 +252,12 @@ def render(deploy_dir: Path, out_dir: Path, values: dict[str, Any]) -> int:
         service = deploy_dir / service_name
         if service.is_file():
             shutil.copy2(service, out_dir / service_name)
+            if service_name in _VAULT_SERVICES:
+                text = service.read_text()
+                vaulted = _sub_vault(text, values.get("backup.vault_path"))
+                if vaulted != text and _looks_like_a_real_unit(vaulted):
+                    rendered += 1
+                    (out_dir / service_name).write_text(vaulted)
 
     user_dir = deploy_dir / "user"
     if user_dir.is_dir():

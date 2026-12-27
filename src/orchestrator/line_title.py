@@ -29,7 +29,10 @@ _HEX = r"#?(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b"
 _HEX_RE = re.compile(_HEX, re.I)
 _COMMIT = re.compile(r"^(?:(?:commit|hash|mail|dm|message|msg)\s*:?\s+)?" + _HEX + r"[:,;.)]*\s*", re.I)
 _COMMIT_SUBJECT = re.compile(r"^(" + _HEX + r"(?:(?:,\s*|\s+and\s+)" + _HEX + r")*)\s+(?=(?:is|are|was|were|has|have|goes|go|on|in|after|from)\b)", re.I)
-_MAIL_NO = re.compile(r"^(?:(?:mail|dm|message|msg)\s+)?#?\d{4,6}\b[:,;.)]*\s+", re.I)
+_MAIL_NO = re.compile(r"^(?:(?:mail|dm|message|msg)\s+)?#?\d{4,6}(?:\s*(?:,|and|\+|/|&)\s*#?\d{4,6})*\b[:,;.)]*\s+", re.I)
+# a thought that only says who answers which mails ("Ada on 27536, 27541.") says nothing
+_WHO_ON_MAILS = re.compile(r"^[\w-]+\s+(?:on|answers|answering|to|for|re)\s+(?:(?:mails?|messages?|dm)\s+)?(?:#?\d{4,6}(?:\s*(?:,|and|\+|/|&)\s*)?)+[.:;]?$", re.I)
+_POINT = re.compile(r"^\((\d{1,2})\)\s+(?=(?:is|are|was|were)\b)")
 _PATH = re.compile(r"^(?:[~./]?[\w.@+-]+/)+[\w.@+-]*\.\w{1,6}(?::\d+)?[:,;]?\s+")
 _DATE = re.compile(r"^\(?\d{4}-\d\d-\d\d\)?[:,;]?\s+")
 _MARK = re.compile(r"^(?:[(\[]?(?:\d{1,2}|[a-z])[)\]][,:]?|[-*\u2022\u2013]|\d{1,2}\.)\s+(?!(?:is|are|was|were|has|have)\b)")
@@ -130,15 +133,18 @@ def _plain_ids(t: str) -> str:
     t = re.sub(r"\s*=\s*" + _HEX + r"(?:\s*\([^()]*\))?", "", t, flags=re.I)     # "Gate 62 = <hash> (tree ...)": the sign goes with the id
     t = _IDS_PAREN.sub("", t)
     t = re.sub(r"\s*" + _HEX + r"\.\." + _HEX, "", t, flags=re.I)
+    t = re.sub(r"\s*:?\s*" + _HEX + r"(?:\s*(?:,|and|\+|&)\s*" + _HEX + r")+(?=\s*[;,.]|$)", "", t, flags=re.I)   # "taken: <id>, <id>; ..." is "taken; ..."
     t = _AT_HASH.sub("", t)
     t = re.sub(r"\s*" + _HEX, "", t, flags=re.I)
+    t = re.sub(r"([:,;])\s*([;,.])", r"\2", t)
+    t = re.sub(r"(?<=[a-z]),\s*(?=\([a-z]{3})", " ", t)
     t = re.sub(r"(?:\s*,){2,}", ",", t)
     t = re.sub(r"\s+([,.;:)])", r"\1", t)
     t = re.sub(r"\s{2,}", " ", t).strip(" ,;:")
     # a sentence the ids leave hanging ("X is and ...") keeps its ids: they are then the honest words
-    if re.search(r"\b(?:is|are|was|were|and|or|of|at|on|by|with)\s*(?:$|[,.;:])|\b(?:is|are|was|were)\s+(?:and|or)\b|=\s*(?:$|[,.;(]|(?:in|on|at|and|of|with)\b)", t, re.I):
+    if re.search(r"\(\s*[;,:]|\(\s*\)|\b(?:is|are|was|were|and|or|of|at|on|by|with)\s*(?:$|[,.;:])|\b(?:is|are|was|were)\s+(?:and|or)\b|=\s*(?:$|[,.;(]|(?:in|on|at|and|of|with)\b)", t, re.I):
         return was
-    return t
+    return was if t.count("(") != t.count(")") else t
 
 
 def _clean(text: str) -> str:
@@ -274,7 +280,11 @@ def line_title(text: object, headline: object = None, limit: int = LIMIT, names:
         changed = th != raw
         if _SIGNATURE.match(th) and len(th) < 45:
             continue
-        if _HEX_RE.search(th) and len([w for w in _HEX_RE.sub("", th).split() if len(w) > 2 and w.lower() not in _FILLER]) < 3:   # a few words about a hash say nothing
+        if _WHO_ON_MAILS.match(th):
+            continue
+        if _HEX_RE.search(th) and len([w for w in re.findall(r"[A-Za-z][A-Za-z'-]{2,}", _plain_ids(_HEX_RE.sub(" ", th) if False else th)) if w.lower() not in _FILLER]) < 3:   # a few words about a hash say nothing
+            continue
+        if i + 1 < len(thoughts) and len([w for w in re.findall(r"[A-Za-z][A-Za-z'-]{2,}", th) if w.lower() not in _FILLER]) < 2 and th[:1] in "([":   # a bracket and one word say nothing
             continue
         if len(th) < SHORTEST and i + 1 < len(thoughts):   # too short to be a title alone: with the next one
             th = th.rstrip(".:;,") + ". " + _strip_front(thoughts[i + 1], names)
@@ -287,6 +297,7 @@ def line_title(text: object, headline: object = None, limit: int = LIMIT, names:
             first = ("Changes " if re.search(r",|\band\b", m.group(1)) else "A change ") + first[m.end():]
             stripped = True
         chosen = first
+    chosen = _POINT.sub(r"Point \1 ", chosen)
     first = chosen.strip().rstrip(".:;,").strip()      # a question or an exclamation keeps its mark
     shown = _plain_ids(_sentence_case_caps(first)) or first
     stripped = stripped or shown != first

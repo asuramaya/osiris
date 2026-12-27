@@ -13,6 +13,8 @@
 # not enabled yet or the container is not reachable: WAL archiving is opt-in infrastructure.
 set -euo pipefail
 VAULT="${OSIRIS_VAULT:-$HOME/osiris-vault}"
+# the database container: `osiris-pg` on this computer; a team install names its own (set by it)
+PG_CONTAINER="${OSIRIS_PG_CONTAINER:-osiris-pg}"
 mkdir -p "$VAULT"
 WAL_VAULT="$VAULT/wal_archive"
 mkdir -p "$WAL_VAULT"
@@ -29,16 +31,16 @@ good_copy() {
     *.zst|*.zst.tmp) ! command -v zstd >/dev/null 2>&1 || zstd -dcq < "$1" >/dev/null 2>&1 ;;
   esac
 }
-if docker exec osiris-pg test -d /var/lib/postgresql/data/wal_archive 2>/dev/null; then
+if docker exec "$PG_CONTAINER" test -d /var/lib/postgresql/data/wal_archive 2>/dev/null; then
   pulled=()
   while IFS= read -r seg; do
     [ -n "$seg" ] || continue
     # a copy the archive step is still writing: never pull or remove half a segment
     case "$seg" in *.tmp) continue ;; esac
-    size="$(docker exec osiris-pg stat -c%s "/var/lib/postgresql/data/wal_archive/$seg" 2>/dev/null)" \
+    size="$(docker exec "$PG_CONTAINER" stat -c%s "/var/lib/postgresql/data/wal_archive/$seg" 2>/dev/null)" \
       || continue
     if ! good_copy "$WAL_VAULT/$seg" "$size"; then
-      if docker exec osiris-pg cat "/var/lib/postgresql/data/wal_archive/$seg" \
+      if docker exec "$PG_CONTAINER" cat "/var/lib/postgresql/data/wal_archive/$seg" \
           > "$WAL_VAULT/$seg.tmp" 2>/dev/null && good_copy "$WAL_VAULT/$seg.tmp" "$size"; then
         mv -f "$WAL_VAULT/$seg.tmp" "$WAL_VAULT/$seg"
       else
@@ -48,10 +50,10 @@ if docker exec osiris-pg test -d /var/lib/postgresql/data/wal_archive 2>/dev/nul
       fi
     fi
     pulled+=("$seg")
-  done < <(docker exec osiris-pg ls -1 /var/lib/postgresql/data/wal_archive 2>/dev/null)
+  done < <(docker exec "$PG_CONTAINER" ls -1 /var/lib/postgresql/data/wal_archive 2>/dev/null)
   if [ "${#pulled[@]}" -gt 0 ]; then
     if sync "${pulled[@]/#/$WAL_VAULT/}" "$WAL_VAULT"; then
-      docker exec osiris-pg rm -f "${pulled[@]/#//var/lib/postgresql/data/wal_archive/}" \
+      docker exec "$PG_CONTAINER" rm -f "${pulled[@]/#//var/lib/postgresql/data/wal_archive/}" \
         2>/dev/null || true
     else
       echo "osiris_wal_pull: the copies could not be written to the disk, nothing removed" >&2

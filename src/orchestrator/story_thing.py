@@ -256,6 +256,15 @@ async def _proposal_words(pool: asyncpg.Pool, raw: str) -> str:
     return "; ".join(f"{k}: {v}" for k, v in p.items())[:600]
 
 
+def _holder_words(handle: str, canonical: str) -> str:
+    """An agent by its name with a capital and which holder of its seat it is, in words ("Basil,
+    generation 50"), not a Roman numeral: a newcomer cannot read "L"."""
+    from src.orchestrator.agents import _generation
+
+    name = handle.strip()
+    return f"{name[:1].upper()}{name[1:]}, generation {_generation(canonical)[1]}"
+
+
 async def read_thing(pool: asyncpg.Pool, anchor: asyncpg.Record, *,
                      guesses: bool = False) -> dict[str, Any]:
     """The story of a thing that is not a request, an answer or a change."""
@@ -309,6 +318,8 @@ async def read_thing(pool: asyncpg.Pool, anchor: asyncpg.Record, *,
         made_name = (await _handles(pool, [made_by])).get(made_by)
         if made_name and made_name.lower().startswith("claude-"):    # a model, not a name
             made_name = None
+        if made_name:
+            made_name = _holder_words(made_name, made_by)
     elif made_by:      # a system source in a person's words ("fleet-observer": the fleet observer)
         words = made_by.split(":")[-1].replace("-", " ").replace("_", " ").strip()
         made_name = words if words and not any(ch.isdigit() for ch in words) else None
@@ -323,8 +334,8 @@ async def read_thing(pool: asyncpg.Pool, anchor: asyncpg.Record, *,
 
         handle = (await _handles(pool, [canonical])).get(canonical)
         said_label = seat_label(canonical, handle) if handle else None
-        if said_label:
-            title = said_label
+        if said_label and handle:
+            title = _holder_words(handle, canonical)
         elif title.lower().startswith("claude-"):          # a model, not a name: say what it is
             title = f"an agent in {by_name.get('project', ('?',))[0]}"
         if "name" in by_name:

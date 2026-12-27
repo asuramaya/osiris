@@ -5444,6 +5444,35 @@ def _backup_timer_calendar(unit: str) -> str | None:
     return None
 
 
+def _vault_the_units_use(unit_dir: Path | None = None) -> str | None:
+    """The vault the INSTALLED backup unit names (its `OSIRIS_VAULT` line), read only;
+    None when the unit carries none, so the scripts' own default (`~/osiris-vault`)
+    stands. A setting moves a unit only at the next deploy: this is what runs now."""
+    unit_dir = unit_dir or Path.home() / ".config" / "systemd" / "user"
+    try:
+        text = (unit_dir / "osiris-backup.service").read_text()
+    except OSError:
+        return None
+    for line in text.splitlines():
+        line = line.strip().removeprefix("Environment=").strip('"')
+        if line.startswith("OSIRIS_VAULT="):
+            return line.removeprefix("OSIRIS_VAULT=").replace("%%", "%")
+    return None
+
+
+def _vault_in_use_words(configured: str | None, in_use: str | None) -> str | None:
+    """One plain sentence when the settings name a vault the installed units do not
+    use yet; nothing when they agree or nothing is configured."""
+    if not configured:
+        return None
+    shipped = str(Path.home() / "osiris-vault")
+    now = in_use or shipped
+    if Path(now) == Path(configured):
+        return None
+    return (f"The vault is set to {configured}, but the backup timers still work in {now}"
+            ": they change at the next deploy. Nothing is moved.")
+
+
 async def _backup_timer_live_state(unit: str) -> dict[str, Any]:
     """Best-effort LIVE last/next-run off `systemctl --user show`, UNAVAILABLE, not
     fabricated, the moment this isn't running on a box with that unit installed (CI, a
@@ -5574,6 +5603,9 @@ async def _fn_backup_status(
         # crash that blanks every other section (disk/manifest/timers stay independent)
         vault_section = {"error": f"vault scan unavailable ({vault})"}
         newest_dump = None
+    _pending = _vault_in_use_words((settings or {}).get("vault_path"), _vault_the_units_use())
+    if _pending:
+        vault_section["not_in_use_yet"] = _pending
 
     try:
         free = __import__("shutil").disk_usage(vault).free

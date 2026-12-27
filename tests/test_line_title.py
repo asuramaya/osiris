@@ -197,3 +197,22 @@ def test_the_mends_of_the_first_round_of_labels(text: str, want: str) -> None:
 def test_the_name_of_the_project_in_front_of_a_colon_goes_where_the_project_column_stands() -> None:
     assert line_title("barnyard: seasonal job orders added as contact sources", names=frozenset({"barnyard"})) == "Seasonal job orders added as contact sources"
     assert line_title("barnyard: seasonal job orders added as contact sources") == "barnyard: seasonal job orders added as contact sources"
+
+
+@pytest.mark.parametrize(("text", "want"), [
+    # the ids of a list go and what stands between them goes too
+    ("All three taken: 5d5a0666, de664b71, f8fad5c3; I join them now. The first is done.", "All three taken; I join them now"),
+    ("Both hashes are in: aaaa1111 and bbbb2222. Then the rest follows soon.", "Both hashes are in"),
+    # a first sentence that only says who answers which mails says nothing
+    ("Hazel on 27536, 27541, 27556.\n\nThe round holds three commits and its check passed on the second run.", "The round holds three commits and its check passed on the second run"),
+    ("Basil on mails 27536 and 27541. Waiting for the reading of the table before the next step.", "Waiting for the reading of the table before the next step"),
+    # a list of mail numbers in front is taken off whole, with its marks
+    ("Hazel: 27392 / 27408 done: branch rowan-table, 9dbb6ca8 (main merged first)", "Done: branch rowan-table (main merged first)"),
+    ("Hazel: 27418 + 27420 done: branch rowan-table", "Done: branch rowan-table"),
+    # a numbered point that is a sentence of its own is a point
+    ("(3) is done: cedar-ahead, directly on main", "Point 3 is done: cedar-ahead, directly on main"),
+    # a bracket and one word about a hash say nothing
+    ("1) JOINED, one hash on main 2c6954b2: 0437acd2 (branch rowan-join). The whole table is drawn with its lines now.", "The whole table is drawn with its lines now"),
+])
+def test_the_second_round_of_labels(text: str, want: str) -> None:
+    assert line_title(text, names=frozenset({"hazel", "basil"})) == want

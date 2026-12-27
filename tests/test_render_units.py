@@ -366,3 +366,76 @@ async def test_configured_values_reads_the_real_settings_table(
     assert values.get("daemon.osiris_mcp.memory_max") == "5G"
     # every OTHER registered key is present too, at its own default
     assert values.get("daemon.osiris_worker.memory_max") == "3G"
+
+
+# --- the vault of the settings reaches the backup services (thread 132) ---------------
+
+_VAULT_UNITS = ("osiris-backup", "osiris-wal-pull", "osiris-base-backup",
+                "osiris-prune-manifest", "osiris-prune-apply", "osiris-preflight")
+
+
+def _vault_deploy(tmp_path: Path) -> Path:
+    deploy = tmp_path / "deploy"
+    deploy.mkdir()
+    for name in _VAULT_UNITS:
+        _write_timer(deploy, f"{name}.timer", "*-*-* 04:30:00")
+        (deploy / f"{name}.service").write_text(
+            "[Unit]\nDescription=fake\n\n[Service]\nType=oneshot\n"
+            "ExecStart=%h/code/osiris/scripts/x.py --backups %h/b --vault %h/osiris-vault\n"
+            "\n[Install]\nWantedBy=default.target\n")
+    return deploy
+
+
+def test_an_unset_vault_leaves_every_service_letter_for_letter(tmp_path: Path) -> None:
+    deploy = _vault_deploy(tmp_path)
+    for values in ({}, {"backup.vault_path": None}, {"backup.vault_path": ""},
+                   {"backup.vault_path": "%h/osiris-vault"}):
+        out = tmp_path / "out"
+        render(deploy, out, values)
+        for name in _VAULT_UNITS:
+            assert (out / f"{name}.service").read_bytes() == \
+                (deploy / f"{name}.service").read_bytes()
+
+
+def test_a_set_vault_is_written_into_the_services_on_a_copy_only(tmp_path: Path) -> None:
+    deploy = _vault_deploy(tmp_path)
+    before = {n: (deploy / f"{n}.service").read_bytes() for n in _VAULT_UNITS}
+    out = tmp_path / "out"
+    render(deploy, out, {"backup.vault_path": "/mnt/safe/vault"})
+    for name in _VAULT_UNITS:
+        text = (out / f"{name}.service").read_text()
+        assert 'Environment="OSIRIS_VAULT=/mnt/safe/vault"' in text
+        assert "%h/osiris-vault" not in text
+        assert text.index("OSIRIS_VAULT") < text.index("[Install]")
+        assert (deploy / f"{name}.service").read_bytes() == before[name]
+    assert "--vault /mnt/safe/vault" in (out / "osiris-prune-apply.service").read_text()
+
+
+def test_a_vault_with_a_space_or_a_percent_is_quoted_for_systemd(tmp_path: Path) -> None:
+    deploy = _vault_deploy(tmp_path)
+    out = tmp_path / "out"
+    render(deploy, out, {"backup.vault_path": "/mnt/my vault/100%"})
+    text = (out / "osiris-prune-apply.service").read_text()
+    assert '--vault "/mnt/my vault/100%%"' in text
+    assert 'Environment="OSIRIS_VAULT=/mnt/my vault/100%%"' in text
+
+
+def test_a_service_outside_the_backup_lane_never_gets_a_vault(tmp_path: Path) -> None:
+    deploy = _vault_deploy(tmp_path)
+    _write_timer(deploy, "osiris-pg-autotune.timer", "*-*-* 04:30:00")
+    out = tmp_path / "out"
+    render(deploy, out, {"backup.vault_path": "/mnt/safe/vault"})
+    assert "OSIRIS_VAULT" not in (out / "osiris-pg-autotune.service").read_text()
+
+
+def test_the_status_says_when_the_timers_still_use_another_vault(tmp_path: Path) -> None:
+    from src.orchestrator.compositions import _vault_in_use_words, _vault_the_units_use
+
+    (tmp_path / "osiris-backup.service").write_text(
+        '[Service]\nEnvironment="OSIRIS_VAULT=/mnt/old"\n')
+    assert _vault_the_units_use(tmp_path) == "/mnt/old"
+    assert _vault_the_units_use(tmp_path / "none") is None
+    said = _vault_in_use_words("/mnt/new", "/mnt/old")
+    assert said and "/mnt/new" in said and "/mnt/old" in said and "Nothing is moved" in said
+    assert _vault_in_use_words("/mnt/old", "/mnt/old") is None
+    assert _vault_in_use_words(None, "/mnt/old") is None

@@ -13,6 +13,8 @@ set -euo pipefail
 REPO="${OSIRIS_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 DIR="$REPO/backups"
 VAULT="${OSIRIS_VAULT:-$HOME/osiris-vault}"
+# the database container: `osiris-pg` on this computer; a team install names its own (set by it)
+PG_CONTAINER="${OSIRIS_PG_CONTAINER:-osiris-pg}"
 mkdir -p "$DIR" "$VAULT"
 
 # COMPRESSED, -Fc (the vault lane, item 1): there is no penalty on the live server for
@@ -51,7 +53,7 @@ else
   NEW_DUMP="$VAULT/osiris-$(date +%Y%m%d-%H%M%S).dump"
   # -Z0: the custom format UNCOMPRESSED (restic compresses it, and consecutive dumps then dedup:
   # about 45 MB added by a second dump against about 2.8 GB for a gzip one; measured 2026-11-17)
-  if ! docker exec osiris-pg pg_dump -U osiris -d osiris -Fc -Z0 > "$NEW_DUMP"; then
+  if ! docker exec "$PG_CONTAINER" pg_dump -U osiris -d osiris -Fc -Z0 > "$NEW_DUMP"; then
     echo "osiris_backup: pg_dump failed — removing the partial dump, continuing with the rest of this run" >&2
     rm -f "$NEW_DUMP"
     NEW_DUMP=""

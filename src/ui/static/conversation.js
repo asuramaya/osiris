@@ -909,11 +909,12 @@ async function talkOpen(job, focus, sub) {
   if (!stays) detScope('agent', job, sub ? (owner || job) : row ? row.name : job);   // the side of a helper asks for the agent it belongs to
   try { sessionStorage.setItem(TALK_KEY, job); } catch (e) { /* a reload then asks again */ }
   talkPicking(false); talkPaintFrame(); talkPaintBox(); talkAddressPush();
-  var body = talkEl('talk-body'); if (body) body.innerHTML = kept ? '' : '<p class="home-quiet">Loading…</p>';
+  var body = talkEl('talk-body'); if (body) { body.classList.toggle('placing', !kept && !sub && !!(TALK.places && TALK.places[job])); body.innerHTML = kept ? '' : '<p class="home-quiet">Loading…</p>'; }   // placing: where this reader was is not the end, so the end is not shown first
   if (kept) {
     var left = TALK.places && TALK.places[job];
     Object.assign(TALK, { items: kept.items, older: kept.older, looked: kept.looked, ownFar: kept.own || null, ownLook: { turn: turn, n: kept.ownLooked || 0 }, follow: !left, unseen: false, reading: true });   // reading: nothing older is asked for until the two are joined
     talkPaint(); if (left && !TALK.want) talkHold(left);
+    if (left && !TALK.want && body && !talkStand(body, left)) body.classList.add('placing');   // not among what was kept: read back to it, out of sight
   }
   try {
     var got = await reading;
@@ -924,6 +925,7 @@ async function talkOpen(job, focus, sub) {
     if (!kept) TALK.looked = null; var at = await looked; if (turn === TALK.turn) TALK.looked = at;
     if (turn !== TALK.turn) return;
     var place = !sub && TALK.places && TALK.places[job];
+    if ((!place || TALK.want) && body) body.classList.remove('placing');
     if (!kept) { TALK.follow = !place; TALK.unseen = false; }
     talkPaintFrame(); talkPaintBox(focus); talkPaint();
     talkListen(job, got.latest, turn);
@@ -931,6 +933,7 @@ async function talkOpen(job, focus, sub) {
     if (TALK.want) { var want = TALK.want; TALK.want = null; talkGoTo(want); }
   } catch (e) {
     if (turn !== TALK.turn || !body) return;
+    body.classList.remove('placing');
     // it tries again by itself, with a growing pause, and says so in one quiet line
     TALK.tries = (TALK.tries || 0) + 1; var wait = Math.min(60, 2 * Math.pow(2, TALK.tries - 1));
     if (kept) { TALK.reading = false; TALK.said = { ok: false, detail: 'What is new here could not be read. Trying again in ' + wait + ' s.' }; talkPaintBox(); }
@@ -941,9 +944,22 @@ async function talkOpen(job, focus, sub) {
 // Back to where this conversation was left, reading back as far as that takes.
 async function talkBackTo(place, turn) {
   var box = talkEl('talk-body');
-  for (var n = 0; n < 10 && box && !talkStand(box, place) && TALK.older && turn === TALK.turn; n++) { TALK.olderWait = 0; await talkOlder(); }
-  if (turn !== TALK.turn || !box) return;
-  if (talkStand(box, place)) { TALK.follow = false; talkHold(place); } else talkToEnd();
+  // The newest page is not where this reader was: it is kept out of sight while the way back is read, so that
+  // nothing is seen to move. The way back is read in the largest pages the console gives.
+  try {
+    for (var n = 0; n < 10 && box && !talkStand(box, place) && TALK.older && turn === TALK.turn; n++) {
+      if (TALK.reading) { await talkOlder(); continue; }
+      TALK.reading = true;
+      try {
+        var got = await talkRead(TALK.job, TALK.older, 200);
+        if (turn !== TALK.turn) return;
+        TALK.items = got.items.concat(TALK.items); TALK.older = got.older; talkPaint(true);
+      } catch (e) { break; }
+      finally { TALK.reading = false; }
+    }
+    if (turn !== TALK.turn || !box) return;
+    if (talkStand(box, place)) { TALK.follow = false; talkHold(place); } else talkToEnd();
+  } finally { var now = talkEl('talk-body'); if (box) box.classList.remove('placing'); if (now) now.classList.remove('placing'); }
 }
 // A project instead of a session: everything open in it, to act on here.
 // With `who`, an agent's own open work in every project.

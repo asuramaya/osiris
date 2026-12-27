@@ -7,8 +7,9 @@ Crush, Codex and OpenCode can all read and write it.
 
 ## Before you start
 
-You need a Linux computer with two things installed:
+You need a Linux computer with three things installed:
 
+- **git**, to fetch the code (`git --version` shows whether you have it).
 - **[uv](https://docs.astral.sh/uv/getting-started/installation/)**, which installs Python
   programs and their packages.
 - **[Docker](https://docs.docker.com/engine/install/)**, running. Osiris keeps its records in
@@ -60,6 +61,11 @@ Without a keyboard or with `--yes` it connects nothing and prints the exact comm
 would (`./osiris setup --yes --claude`, or `--crush`, `--codex`, `--opencode`). To only
 look: `./osiris setup --check`.
 
+When it has finished it prints a line, `Console: http://127.0.0.1:8011/ui/` (with the port you gave
+with `--console-port`, if you did). Open that address in your browser: it is the console. With no agent connected yet it already
+shows the first decision and the table, the map and the story of everything Osiris holds; see
+[the console](#the-console).
+
 ## First use, in one minute
 
 Start your agent in any project folder and say:
@@ -97,8 +103,10 @@ another folder only finds it by searching.
 
 *Made-up agents and words; the page is the real one.*
 
-The console is a page in your browser, at http://127.0.0.1:8011/ui/. If your agents are Claude Code
-sessions that run in the background, you can work with them from there and leave the terminal closed:
+The console is a page in your browser, at http://127.0.0.1:8011/ui/. It shows everything Osiris holds
+(its table, its map, the story of each thing) whether or not an agent is running. If your agents are
+Claude Code sessions that run in the background, you can also work with them from there and leave the
+terminal closed:
 
 - **Agents**: every session by project, what it is doing now, and its conversation. You write to it
   in the box at the foot, send it pictures, answer its questions and follow its helpers and commands.

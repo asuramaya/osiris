@@ -623,7 +623,7 @@ async def test_an_agent_is_headed_as_the_map_names_it_by_its_seat_and_which_hold
     await _say(actions, agent, "name", "claude-sonnet-5-5 in harbor", "fleet-observer")
     await _link(actions, agent, seat, "holds")
     story = await read_story(actions.pool, "agent:aa11bb22-iii")
-    assert story["thing"]["title"] == "harbourmaster III"
+    assert story["thing"]["title"] == "Harbourmaster, generation 3"           # a name with a capital, the holder in words
     assert {"label": "named", "value": "claude-sonnet-5-5 in harbor"} in story["thing"]["fields"]
     lone = await _obj(actions, "Agent", "agent:cc33dd44", T0)
     await _say(actions, lone, "name", "claude-sonnet-5-5 in harbor", "fleet-observer")
