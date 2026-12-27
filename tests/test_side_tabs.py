@@ -507,3 +507,118 @@ def test_a_group_in_the_maps_bar_opens_its_kinds_beside_it_and_filters_table_and
         assert got["narrowed"] == [["Decision"], "10 of 43"] and got["closed"] == [False, 2], got
         assert any(sorted(s.get("types") or []) == ["Decision", "Thread"] for s in got["specs"]), got["specs"]
         assert got["specs"][-1].get("types") is None, got["specs"][-1]
+
+
+def test_global_table_draws_120_lines_reads_on_by_itself_filters_by_group_and_sorts_by_the_server(chromium_available: bool) -> None:  # noqa: F811
+    async def go(width: int) -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, width, calls)
+            specs: list[Any] = []
+            kinds = {"total": 9, "families": [], "groups": [
+                {"key": "work", "name": "Work", "count": 6, "kinds": [{"type": "Decision", "name": "Decisions", "count": 4}, {"type": "Thread", "name": "Threads", "count": 2}]},
+                {"key": "changes", "name": "Changes", "count": 3, "kinds": [{"type": "Commit", "name": "Commits", "count": 3}]}]}
+
+            async def kinds_route(route: Any) -> None:
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps(kinds))
+
+            async def spec(route: Any) -> None:
+                scope = json.loads(route.request.post_data)["spec"]["scope"]
+                specs.append(scope)
+                rows = [{"id": f"id{len(specs)}-{i}", "type": "Thread", "canonical": f"thread:{i}", "title": f"Title {len(specs)}-{i}", "who": "seat:s1", "who_name": "ada", "project": "demo", "created_at": f"2026-12-2{len(specs) % 9}T10:{i % 60:02d}:00Z", "status": "active"} for i in range(240)]
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps({"items": rows}))
+
+            await page.route("**/objects/kinds*", kinds_route)
+            await page.route("**/compositions/run-spec", spec)
+            await page.evaluate("window.__opened = []; window.inspect = function(id) { window.__opened.push(id); }")
+            await page.evaluate("localStorage.setItem('osiris.global.view', 'table'); switchSurface('conversations'); talkOpenProject('*', false)")
+            await _until(page, "document.querySelectorAll('#tb .tb-row').length === 120 && TB.ready")
+            first = await page.evaluate("""(() => { const r = document.querySelector('#tb .tb-row'), s = [...document.querySelectorAll('#tb .tb-sort')];
+                return { n: document.querySelectorAll('#tb .tb-row').length, title: r.querySelector('.tb-t').textContent, who: r.querySelector('.tb-who').textContent, kind: r.querySelector('.tb-kind').textContent, pj: !!r.querySelector('.tb-pj'),
+                  sortHigh: s.every(b => b.getBoundingClientRect().height >= 32), small: [...document.querySelectorAll('#tb *')].filter(e => e.children.length === 0 && e.textContent.trim() && parseFloat(getComputedStyle(e).fontSize) < 11).length,
+                  chips: [...document.querySelectorAll('#tb .tb-chips .gm-chip, #gm-bar .gm-chip')].map(c => c.textContent), you: (document.getElementById('tb-you') || {}).textContent }; })()""")
+            await page.evaluate("tbMore()"); await _until(page, "document.querySelectorAll('#tb .tb-row').length === 240")
+            await page.evaluate("tbMore()"); await _until(page, "TB.rows.length === 480")       # the 240 read are drawn, the next page is read
+            await page.evaluate("document.querySelector('[data-gm=group][data-id=work]').click()"); await _until(page, "TB.ready && !TB.loading && TB.rows.length === 240 && TB.shown === 120")
+            await page.evaluate("document.querySelector('#tb [data-col=kind]').click()"); await _until(page, "TB.sort === 'kind' && TB.ready && !TB.loading")
+            await page.evaluate("document.querySelector('#tb [data-col=made]').click()"); await _until(page, "TB.sort === 'made' && TB.ready && !TB.loading")
+            opened = await page.evaluate("document.querySelector('#tb .tb-row').dataset.story")
+            await browser.close()
+            return {"errors": errors, "specs": specs, "first": first, "opened": opened}
+
+    for width in (1440, 390):
+        got = _run(go(width))
+        assert not got["errors"], got["errors"]
+        f = got["first"]
+        assert f["n"] == 120 and f["title"].startswith("Title") and f["who"] == "Ada" and f["kind"] == "Thread" and f["pj"] is True, got
+        assert f["sortHigh"] and f["small"] == 0 and f["chips"][0].startswith("Work") and f["chips"][1].startswith("Changes") and f["you"].startswith("For you"), got
+        s = got["specs"]
+        assert s[0]["sort"] == "made" and s[0]["direction"] == "desc" and s[0]["context"] is True and s[0]["exclude_types"] == ["Type"] and "types" not in s[0], s[0]
+        assert s[1]["cursor"]["before_created_at"] and s[1]["cursor"]["before_id"], s[1]
+        assert sorted(s[3]["types"]) == ["Decision", "Thread"] and "cursor" not in s[3], s[3]
+        assert s[4]["sort"] == "kind" and s[4]["direction"] == "asc" and s[5]["sort"] == "made", s
+        assert str(got["opened"]).startswith("id"), got      # the line carries what story.js opens
+
+
+def test_a_project_page_switches_between_its_conversation_and_a_table_of_its_things(chromium_available: bool) -> None:  # noqa: F811
+    async def go(width: int) -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, width, calls)
+            specs: list[Any] = []
+
+            async def spec(route: Any) -> None:
+                specs.append(json.loads(route.request.post_data)["spec"]["scope"])
+                rows = [{"id": f"p{i}", "type": "Decision", "canonical": f"decision:{i}", "title": f"Decided {i}", "who": "seat:s1", "who_name": "ada", "project": "alpha", "created_at": "2026-12-26T10:00:00Z", "status": "active"} for i in range(30)]
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps({"items": rows}))
+
+            await page.route("**/compositions/run-spec", spec)
+            await page.evaluate("localStorage.setItem('osiris.project.view.alpha', 'table'); switchSurface('conversations'); talkOpenProject('alpha', false)")
+            await _until(page, "document.querySelectorAll('#tb .tb-row').length === 30")
+            table = await page.evaluate("""(() => ({ you: (document.getElementById('tb-you') || {}).textContent, noProjectColumn: !document.querySelector('#tb .tb-pj'), views: [...document.querySelectorAll('.tb-views button')].map(b => b.getAttribute('aria-pressed')), box: !!document.getElementById('ov-answer'), pp: !!document.getElementById('pp') }))()""")
+            await page.evaluate("document.querySelector('.tb-views [data-v=chat]').click()")
+            await _until(page, "!document.getElementById('tb')")
+            chat = await page.evaluate("localStorage.getItem('osiris.project.view.alpha')")
+            await browser.close()
+            return {"errors": errors, "specs": specs, "chat": chat, "table": table}
+
+    for width in (1440, 390):
+        got = _run(go(width))
+        assert not got["errors"], got["errors"]
+        assert got["chat"] == "chat" and got["table"]["you"].startswith("For you") and got["table"]["noProjectColumn"], got
+        assert got["table"]["views"] == ["false", "true"] and got["table"]["box"] and not got["table"]["pp"], got
+        assert got["specs"][0]["project"] == ["alpha"] and got["specs"][0]["context"] is True, got["specs"]
+
+
+def test_the_maps_bar_shows_no_total_and_no_numbers_until_the_counts_are_read(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            import asyncio
+            gate = asyncio.Event()
+
+            async def slow_kinds(route: Any) -> None:
+                await gate.wait()
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps({"total": 43, "families": [], "groups": [{"key": "work", "name": "Work", "count": 43, "kinds": [{"type": "Decision", "name": "Decisions", "count": 43}]}]}))
+
+            async def rows(route: Any) -> None:
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps({"items": [{"id": f"x{i}", "type": "Decision", "canonical": f"decision:{i}", "status": "active", "created_at": "2026-12-26T10:00:00Z", "props": {}} for i in range(5)]}))
+
+            await page.route("**/objects/kinds*", slow_kinds)
+            await page.route("**/compositions/run-spec", rows)
+            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse' && SET.length === 5 && !OBJECTS_REFETCHING")
+            waiting = await page.evaluate("({ total: document.querySelector('.taxonomy-total').textContent.replace(/\\s+/g, ' ').trim(), groups: [...document.querySelectorAll('#entity-type-pills .tax-group')].map(b => [b.textContent.trim(), b.disabled]), all: document.querySelector('#entity-type-pills .tax-tab .tax-count').textContent })")
+            gate.set()
+            await _until(page, "KINDS_DATA && document.querySelector('.taxonomy-total').textContent.includes('43')")
+            await browser.close()
+            return {"errors": errors, "waiting": waiting}
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    w = got["waiting"]
+    assert "5" not in w["total"] and w["all"] == "\u2026" and w["total"].startswith("\u2026"), got
+    assert [g[0] for g in w["groups"]] == ["Work", "Changes", "Messages", "Agents and people", "Knowledge", "Suggestions"] and all(g[1] for g in w["groups"]), got

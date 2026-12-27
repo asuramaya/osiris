@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -246,3 +247,61 @@ async def test_a_thing_is_filed_once_and_a_new_one_when_it_comes(
     await _thing(actions, "Decision", "decision:b", "b", "agent:a1", w["here"])
     assert len((await filed.mine(actions.pool, w["here"], since))[0]) == 2
     assert asked[1:] == [1]
+
+
+async def test_the_busiest_projects_are_read_before_anybody_presses_them(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    w = await _world(actions)
+    for i in range(3):
+        await _thing(actions, "Decision", f"decision:h{i}", str(i), "agent:a1", w["here"])
+    await _thing(actions, "Decision", "decision:w", "w", "agent:a1", w["away"])
+    monkeypatch.setattr(pm, "AHEAD", 1)
+    read: list[str] = []
+    real = pm.inside
+
+    async def inside(*a: Any) -> Any:
+        read.append(a[3])
+        return await real(*a)
+
+    monkeypatch.setattr(pm, "inside", inside)
+    kept, got = pm.Insides(), await gm.count(actions.pool)
+    for _ in range(2):                  # all projects are looked at every few seconds
+        kept.warm(actions.pool, got, [])
+        assert kept._ahead is not None
+        await kept._ahead
+    assert read == ["here"]
+    text = await kept.get(actions.pool, got, [], "here", 4)
+    assert text is not None and len(json.loads(text)["things"]) == 3 and read == ["here"]
+
+
+def test_the_text_that_is_sent_is_the_same_whether_written_in_pieces_or_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    out = {"project": 'a "b" ü', "ended": None, "people": {"Person": 2}, "none": [],
+           "things": [[f"x{i}", i, ["é", "]["]] for i in range(7)], "links": [[1, 2, "c"]] * 4}
+    monkeypatch.setattr(pm, "AT_ONCE", 3)
+    assert pm._text(out) == json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+async def test_the_clean_up_of_memory_waits_for_a_picture_and_goes_on_after_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    on, gate = [], asyncio.Event()
+
+    async def inside(*a: Any) -> Any:
+        on.append(gc.isenabled())
+        await gate.wait()
+        raise OSError("no answer")
+
+    monkeypatch.setattr(pm, "inside", inside)
+    kept, none = pm.Insides(), cast(Any, None)
+    reads = [asyncio.create_task(kept._read(none, none, [], (n, 4))) for n in ("a", "b", "c")]
+    await asyncio.sleep(0)
+    reads[0].cancel()                       # one gives up, the others still read
+    await asyncio.wait(reads[:1], timeout=10)
+    assert on[0] is False and not gc.isenabled()
+    gate.set()
+    assert all(isinstance(e, OSError) for e in (
+        await asyncio.gather(*reads[1:], return_exceptions=True)))
+    assert gc.isenabled()

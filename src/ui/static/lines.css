@@ -129,6 +129,36 @@ body:has(#overlay:not([hidden])) #entity-taxonomy-bar, body:has(#overlay:not([hi
 .tbl-kind:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 @media (pointer: coarse) { .tbl-kind { min-height: 40px; } }
 
+/* The table of a place (table.js): one line each; "For you" stands over it as a quiet part of its own */
+.tb-h { margin: 14px 12px 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.tb { margin: 14px 0 24px; }
+.tb-head, .tb-row { display: grid; grid-template-columns: minmax(0, 1fr) 76px 92px 76px 44px; gap: 10px; align-items: center; padding: 0 12px; }
+.tb.tb-in .tb-head, .tb.tb-in .tb-row { grid-template-columns: minmax(0, 1fr) 84px 76px 44px; }
+.tb-head { min-height: 32px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg); z-index: 1; }
+.tb-sort { font: inherit; font-size: 12px; min-height: 32px; padding: 0; border: 0; background: none; color: var(--muted); text-align: left; cursor: pointer; }
+.tb-sort.on { color: var(--text); }
+.tb-sort:focus-visible, .tb-row:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.tb-row { min-height: 36px; font-size: 14px; color: var(--text); cursor: pointer; border-radius: 6px; }
+.tb-row:hover { background: var(--chip); }
+.tb-t, .tb-m { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-m { font-size: 12px; color: var(--muted); }
+.tb-when { text-align: right; }
+.tb-more, .tb-note { padding: 12px; font-size: 12px; color: var(--muted); text-align: center; }
+@media (pointer: coarse) { .tb-row, .tb-sort { min-height: 40px; } }
+@media (max-width: 720px) {
+  .tb-head { display: flex; gap: 14px; }
+  .tb-head > span { display: none; }
+  .tb-row { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 8px 12px; align-items: baseline; }
+  .tb-t { flex: 1 1 100%; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .tb-when { margin-left: auto; }
+  .tb-m:empty { display: none; }
+}
+/* "For you" is a part of its own with its own scroll, so the table under it is in view */
+.ov-global #ov-flow, .ov-project #ov-flow { max-height: min(40vh, 380px); overflow-y: auto; overscroll-behavior: contain; background: var(--panel); border-radius: 8px; margin: 0 8px; padding: 0 12px 8px; }
+.ov-global #ov-flow .tb-h, .ov-project #ov-flow .tb-h { position: sticky; top: 0; margin: 0 -12px; padding: 12px 12px 6px; background: var(--panel); z-index: 1; }
+.tb-chips { display: flex; gap: 2px; overflow-x: auto; padding: 0 8px 6px; }
+.tb-chips .gm-chip { flex: none; }
+@media (min-width: 721px) { .tb-chips { display: none; } .tb-in .tb-chips { display: flex; } }
 /* the Map's bar: six groups; a pressed group's kinds stand open beside it in the same row, never on a second line */
 .tax-kinds { display: inline-flex; align-items: stretch; gap: 2px; align-self: center; height: 32px; padding: 0 4px; border-radius: 6px; background: var(--chip); flex: none; }
 .tax-kind { height: 100%; margin-bottom: 0; border-bottom: 0; border-radius: 6px; font-size: 12px; text-transform: none; letter-spacing: 0; }
@@ -137,3 +167,16 @@ body:has(#overlay:not([hidden])) #entity-taxonomy-bar, body:has(#overlay:not([hi
 @media (pointer: coarse) { .tax-kinds { height: 40px; } }
 /* while a group's kinds stand open the other groups keep their names only, so the whole row still fits at 1440 */
 .taxonomy-nav:has(.tax-kinds) .tax-group[aria-expanded="false"] .tax-count { display: none; }
+.tb-views { border-bottom: 0; }
+/* each thing that waits is one closed line; a press opens it */
+.ov-one { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 36px; padding: 6px 0; border: 0; background: none; font: inherit; font-size: 14px; color: var(--text); text-align: left; cursor: pointer; border-radius: 6px; }
+.ov-one:hover { background: var(--chip); }
+.ov-one:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.ov-one .ov-who { flex: none; font-weight: 600; }
+.ov-one .ov-tt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-one .ov-meta { flex: none; font-size: 12px; color: var(--muted); }
+@media (pointer: coarse) { .ov-one { min-height: 40px; } }
+@media (max-width: 720px) { .ov-one .ov-meta { display: none; } }
+/* the six groups stand on one line, or the row is scrolled sideways */
+.gm-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.gm-chips .gm-chip { flex: none; white-space: nowrap; }

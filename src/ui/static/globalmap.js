@@ -227,7 +227,7 @@ function gmBar() {
   var html = '';
   if (map && GM.data) {
     html = '<div class="gm-chips" role="group" aria-label="Show only">' + gmGroups().map(chip).join('') + '</div>';
-  } else html = '<div class="gm-chips"></div>';
+  } else html = '<div class="gm-chips" role="group" aria-label="Show only">' + (typeof tbGroups === 'function' ? tbGroups() : []).map(function(g) { return chip({ key: g.key, name: g.name, n: g.count }); }).join('') + '</div>';
   html += '<div class="gm-seg" role="group" aria-label="How Global is shown"><button type="button" data-gm="table" aria-pressed="' + !map + '">Table</button><button type="button" data-gm="map" aria-pressed="' + !!map + '">Map</button></div>';
   if (GM.barred === html && bar.innerHTML) return;
   var had = bar.contains(document.activeElement) && document.activeElement.dataset, key = had && had.gm + '/' + (had.id || '');
@@ -493,7 +493,7 @@ function gmClick(e) {
   switch (t.dataset.gm) {
     case 'table': gmPick(false); break;
     case 'map': gmPick(true); break;
-    case 'group': GM.group = GM.group === id ? '' : id; GM.who = ''; gmBar(); gmDraw(); break;
+    case 'group': GM.group = GM.group === id ? '' : id; GM.who = ''; gmBar(); gmDraw(); if (typeof tableGroup === 'function') tableGroup(); break;
     case 'talk': openConversation(id); break;
     case 'hear': gmHear(id); break;
     case 'days': imDays(Number(id)); break;

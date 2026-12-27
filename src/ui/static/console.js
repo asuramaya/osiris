@@ -365,6 +365,7 @@ function objectCountsUrl() {
 }
 async function loadObjectSet() {
   var mine = !OBJECTS_REFETCHING, wait = OBJECTS_RETRY_MS, got = null;
+  var kindsAsk = fetch(kindsUrl()).then(r => r.ok ? r.json() : null).catch(() => null);   // asked first, beside the list, not after it
   try {
     for (var tries = 1; ; tries++) {
       try { got = await runBrowseSelect(); OBJECTS_FAILED = false; break; }
@@ -387,8 +388,7 @@ async function loadObjectSet() {
   // /objects cap (measured: 31,189 objects fleet-wide, Agent alone 10,617; the cap is
   // 2000). A failed/slow counts fetch degrades to null, and the toolbar falls back to
   // the old SET-derived count rather than showing nothing.
-  KINDS_DATA = await fetch(kindsUrl()).then(r => r.ok ? r.json() : null).catch(() => null);
-  TRUE_COUNTS = KINDS_DATA ? kindsAsCounts(KINDS_DATA) : null;
+  kindsAsk.then(function(k) { KINDS_DATA = k; TRUE_COUNTS = k ? kindsAsCounts(k) : null; if (ACTIVE_SURFACE === 'browse') renderEntityToolbar(); });   // the list does not wait for its counts
   loadEdgeCounts(SET.map(function(o){ return o.id; }));
 }
 // Browse tiles carry an edge-count badge, fetched separately from the object list itself
@@ -447,8 +447,10 @@ function getFilteredEntities() {
   });
 }
 // One number for the list and the map: how many things there are, or how many of them the choice holds (their own exact counts).
+// The groups are known before their counts are: they stand without numbers, and no total, until the counts are read.
+const KIND_GROUPS_PENDING = ['Work', 'Changes', 'Messages', 'Agents and people', 'Knowledge', 'Suggestions'];
 function kindsChosen() {
-  if (!KINDS_DATA) return SET.length;
+  if (!KINDS_DATA) return null;
   return KINDS_DATA.groups.reduce(function(n, g) { return n + g.kinds.reduce(function(m, k) { return m + (SELECTED_ENTITY_TYPES.has(k.type) ? k.count : 0); }, 0); }, 0);
 }
 function renderEntityToolbar() {
@@ -473,15 +475,15 @@ function renderEntityToolbar() {
   // scoped to.
   const space = window.OsirisSpace;
   const focused = space && space.pathFocusId;
-  const textActive = !!(ENTITY_SEARCH_QUERY || '').trim(), picked = SELECTED_ENTITY_TYPES.size > 0, all = KINDS_DATA ? KINDS_DATA.total : SET.length;
+  const textActive = !!(ENTITY_SEARCH_QUERY || '').trim(), picked = SELECTED_ENTITY_TYPES.size > 0, all = KINDS_DATA ? KINDS_DATA.total : null;
   const trueTotal = focused ? space.pathReachable.size : textActive ? SET.length : picked ? kindsChosen() : all;
   const narrowed = !!focused || textActive || picked;
-  if ($('entity-total-num')) $('entity-total-num').textContent = OBJECTS_REFETCHING ? '\u2026' : trueTotal.toLocaleString();
+  if ($('entity-total-num')) $('entity-total-num').textContent = OBJECTS_REFETCHING ? '\u2026' : trueTotal == null ? '\u2026' : trueTotal.toLocaleString();
   if ($('entity-total-lbl')) $('entity-total-lbl').textContent = narrowed ? 'of' : 'in all';
-  if ($('entity-map-total')) $('entity-map-total').textContent = narrowed ? all.toLocaleString() : '';
+  if ($('entity-map-total')) $('entity-map-total').textContent = narrowed && all != null ? all.toLocaleString() : '';
   const groups = KINDS_DATA ? KINDS_DATA.groups : [], isAllOn = !picked, nav = $('entity-type-pills'); if (!nav) return;
   const kindLabel = function(k) { return (k.type === 'Thread' && typeof firstdayOn === 'function' && firstdayOn()) ? 'Promises' : k.name; };   // the page says Promise
-  nav.innerHTML = '<button class="tax-tab' + (isAllOn ? ' on' : '') + '" onclick="OPEN_GROUP=\'\';toggleEntityType(\'All\')"><span class="tax-title">ALL</span><span class="tax-count">' + (OBJECTS_REFETCHING ? '\u2026' : all.toLocaleString()) + '</span></button>' + groups.map(function(g) {
+  nav.innerHTML = '<button class="tax-tab' + (isAllOn ? ' on' : '') + '" onclick="OPEN_GROUP=\'\';toggleEntityType(\'All\')"><span class="tax-title">ALL</span><span class="tax-count">' + (OBJECTS_REFETCHING ? '\u2026' : all == null ? '\u2026' : all.toLocaleString()) + '</span></button>' + (KINDS_DATA ? '' : KIND_GROUPS_PENDING.map(function(g) { return '<button class="tax-tab tax-group" disabled><span class="tax-title">' + esc(g) + '</span></button>'; }).join('')) + groups.map(function(g) {
     var types = g.kinds.map(function(k) { return k.type; }), inside = picked && Array.from(SELECTED_ENTITY_TYPES).every(function(t) { return types.indexOf(t) >= 0; });
     var whole = inside && types.every(function(t) { return SELECTED_ENTITY_TYPES.has(t); }), open = OPEN_GROUP === g.key;
     var head = '<button class="tax-tab tax-group' + (inside ? ' on' : '') + '" aria-expanded="' + open + '" onclick="pickGroup(\'' + g.key + '\')"><span class="tax-title">' + esc(g.name) + '</span><span class="tax-count">' + g.count.toLocaleString() + '</span></button>';
@@ -743,7 +745,7 @@ function tableMore() {
   var tb = document.querySelector('#browse-table tbody'), mark = document.querySelector('#browse-table [onclick="tableMore()"]'); if (!tb) return;
   var next = TABLE_ALL.slice(TABLE_SHOWN, TABLE_SHOWN + TABLE_STEP); TABLE_SHOWN += next.length;
   tb.insertAdjacentHTML('beforeend', next.map(renderTableRow).join(''));
-  if (mark && TABLE_ALL.length <= TABLE_SHOWN) mark.remove();
+  if (mark) { if (TABLE_ALL.length <= TABLE_SHOWN) mark.remove(); else mark.replaceWith(mark.cloneNode(true)); }   // lines.js presses a line once: the next one is a new line
 }
 // The day a thing was made as the reader's own clock says it (the server's time is UTC: in the evening that is the next day).
 function tableDay(iso) {

@@ -1,0 +1,172 @@
+/* The table of a place: every thing in it, one line each, newest first. Global is the table over all things; the same table
+ * over one project's things when a project is the place.
+ *
+ * A line says what it is called (the title every line has), who made it, the project (on Global only), what kind it is and
+ * when. A press on a line opens its story (data-story); until the story page is there it opens what a thing opens today.
+ * The heads Kind and When sort, by the server, over all things. The groups (Work, Changes, Messages, Agents and people,
+ * Knowledge, Suggestions) are the chips over the Map as well, kept in globalmap.js's GM.group: a group chosen stays chosen
+ * when one changes between Table and Map.
+ *
+ * Only the lines in view are drawn: the first 120, then more as the end is scrolled to (lines.js), so 89,000 things are no
+ * heavier than 120. The server reads a page of 240 at a time from the key of the last line. What was read for a place is
+ * kept, so coming back shows it at once and reads it again.
+ *
+ *   tableShell()   the empty place in the page (overview.js puts it under "For you")
+ *   tablePaint()   draws it, reads what is missing
+ *   tableGroup()   the chosen group changed (globalmap.js calls it)
+ */
+const TB = { kinds: null, kindsFor: '', rows: [], next: null, has: false, loading: false, failed: false, sort: 'made', dir: 'desc', key: '', seq: 0, shown: 120, kept: {}, drawn: '', ready: false };
+const TB_FIRST = 120, TB_STEP = 240, TB_PAGE = 240;
+
+function tbEsc(s) { return typeof homeText === 'function' ? homeText(s) : String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function tbPlace() { return typeof TALK !== 'undefined' && TALK.project && TALK.project !== '*' ? TALK.project : ''; }
+function tbGroup() { return typeof GM !== 'undefined' && GM.group ? GM.group : ''; }
+function tbGroups() { return TB.kinds && TB.kindsFor === tbPlace() ? TB.kinds.groups || [] : []; }
+// The kinds of the chosen group, as the server calls them
+function tbTypes() {
+  var g = tbGroup(); if (!g) return [];
+  var hit = tbGroups().filter(function(x) { return x.key === g; })[0];
+  return hit ? hit.kinds.map(function(k) { return k.type; }) : [];
+}
+function tbKindName(type) {
+  var found = '';
+  tbGroups().forEach(function(g) { g.kinds.forEach(function(k) { if (k.type === type) found = k.name; }); });
+  return found ? found.replace(/s$/, '').toLowerCase() : String(type || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+}
+function tbKey() { return [tbPlace(), tbGroup(), TB.sort, TB.dir].join('|'); }
+function tbUp(t) { t = String(t || ''); return t.charAt(0).toUpperCase() + t.slice(1); }
+function tbWhen(iso) { return iso && typeof homeAgo === 'function' ? homeAgo(iso, typeof netNow === 'function' ? netNow() : Date.now()).replace(' ago', '') : ''; }
+function tbShort(iso) {
+  if (!iso) return '';
+  var m = Math.max(0, Math.round(((typeof netNow === 'function' ? netNow() : Date.now()) - Date.parse(iso)) / 60000));
+  return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + ' d';
+}
+
+function tbRowHtml(r) {
+  var who = r.who_name ? tbUp(r.who_name) : '', day = r.created_at ? new Date(r.created_at).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  return '<div class="tb-row" role="row" tabindex="0" data-story="' + tbEsc(r.id) + '" data-type="' + tbEsc(r.type) + '">' +
+    '<span class="tb-t" role="cell">' + tbEsc(r.title || r.display_label || r.label || r.canonical) + '</span>' +
+    '<span class="tb-m tb-who" role="cell">' + tbEsc(who) + '</span>' +
+    (tbPlace() ? '' : '<span class="tb-m tb-pj" role="cell">' + tbEsc(r.project || '') + '</span>') +
+    '<span class="tb-m tb-kind" role="cell">' + tbEsc(tbUp(tbKindName(r.type))) + '</span>' +
+    '<span class="tb-m tb-when" role="cell" title="' + tbEsc(day) + '">' + tbEsc(tbShort(r.created_at)) + '</span></div>';
+}
+function tbArrow(col) { var on = TB.sort === col; return on ? (TB.dir === 'asc' ? ' \u25b4' : ' \u25be') : ''; }
+function tbHeadHtml() {
+  var press = function(col, words) { return '<button type="button" class="tb-sort' + (TB.sort === col ? ' on' : '') + '" data-tb="sort" data-col="' + col + '">' + words + tbArrow(col) + '</button>'; };
+  return '<div class="tb-head" role="row"><span>Title</span><span>Who</span>' + (tbPlace() ? '' : '<span>Project</span>') + press('kind', 'Kind') + press('made', 'When') + '</div>';
+}
+// On a phone the chips over the Map are not there (the Map is not): the same groups stand in a row above the table
+function tbChipsHtml() {
+  var g = tbGroup();
+  return '<div class="tb-chips" role="group" aria-label="Show only">' + tbGroups().map(function(x) {
+    return '<button type="button" class="gm-chip" data-gm="group" data-id="' + tbEsc(x.key) + '" aria-pressed="' + (g === x.key) + '" title="' + tbEsc(x.name + ', ' + gmCount(x.count)) + '">' + tbEsc(x.name) + '<i>' + gmCount(x.count) + '</i></button>'; }).join('') + '</div>';
+}
+function tbMoreHtml() { return TB.has || TB.rows.length > TB.shown ? '<div class="tb-more" data-auto-more data-tb="more" role="status">Reading more\u2026</div>' : ''; }
+function tbEmptyHtml() {
+  if (TB.loading && !TB.rows.length) return '<p class="home-quiet tb-note" role="status">Reading\u2026</p>';
+  if (TB.failed && !TB.rows.length) return '<p class="home-quiet tb-note" role="status">The list could not be read. <button type="button" class="ov-word" data-tb="again">Try again</button></p>';
+  return TB.rows.length ? '' : '<p class="home-quiet tb-note" role="status">Nothing here' + (tbGroup() ? ' in this group' : '') + '.</p>';
+}
+
+// A project is read as its conversation or as a table of its things; what was chosen is kept in this browser.
+const TB_VIEW = 'osiris.project.view.';
+function tbProjectTable() { try { return localStorage.getItem(TB_VIEW + tbPlace()) === 'table'; } catch (e) { return false; } }
+// The one switch of a project's page, in the same place and with the same look as Global's Table | Map (the Map joins it when a project has one)
+function tbViews(now) {
+  var b = function(v, words) { return '<button type="button" data-tb="view" data-v="' + v + '" aria-pressed="' + (now === v) + '">' + words + '</button>'; };
+  return '<div class="gm-bar tb-views"><div class="gm-chips"></div><div class="gm-seg" role="group" aria-label="How this project is shown">' + b('chat', 'Conversation') + b('table', 'Table') + '</div></div>';
+}
+function tbSetView(v) {
+  try { localStorage.setItem(TB_VIEW + tbPlace(), v); } catch (e) { /* not kept */ }
+  if (typeof OV !== 'undefined') OV.shell = '';
+  if (typeof PP !== 'undefined') PP.sig = '';
+  TB.drawn = '';
+  if (typeof overviewPaint === 'function') overviewPaint();
+}
+function tableShell() { return '<div id="tb" class="tb' + (tbPlace() ? ' tb-in' : '') + '" role="table" aria-label="Everything"></div>'; }
+function tablePaint() {
+  var host = document.getElementById('tb'); if (!host) return;
+  var key = tbKey();
+  if (key !== TB.key) { tbUse(key); }
+  if (!TB.kinds || TB.kindsFor !== tbPlace()) tbReadKinds();
+  if (!TB.ready && !TB.loading) tbRead(true);
+  var sig = [key, TB.rows.length, TB.shown, TB.has, TB.loading, TB.failed, TB.dir, TB.sort, tbGroups().length].join('|');
+  if (TB.drawn === sig && host.firstChild) return;
+  TB.drawn = sig;
+  host.innerHTML = tbChipsHtml() + tbHeadHtml() + '<div class="tb-body" id="tb-body">' + TB.rows.slice(0, TB.shown).map(tbRowHtml).join('') + '</div>' + tbEmptyHtml() + tbMoreHtml();
+}
+// A change of place, group or order: what was read for it before stands at once, and it is read again from the top.
+function tbUse(key) {
+  if (TB.key) TB.kept[TB.key] = { rows: TB.rows, next: TB.next, has: TB.has };
+  TB.key = key; TB.seq++; TB.shown = TB_FIRST; TB.loading = false; TB.failed = false;
+  var had = TB.kept[key];
+  TB.rows = had ? had.rows : []; TB.next = had ? had.next : null; TB.has = had ? had.has : false; TB.ready = false;
+  var keys = Object.keys(TB.kept); if (keys.length > 8) delete TB.kept[keys[0]];
+}
+async function tbReadKinds() {
+  var place = tbPlace(); if (TB.kindsBusy === place) return; TB.kindsBusy = place;
+  try {
+    var r = await fetch('/objects/kinds?x=1' + (place ? '&project=' + encodeURIComponent(place) : ''));
+    if (r.ok) { TB.kinds = await r.json(); TB.kindsFor = place; if (typeof gmBar === 'function') { GM.barred = ''; gmBar(); } tablePaint(); }
+  } catch (e) { /* the groups appear when the next read works */ }
+  TB.kindsBusy = '';
+}
+function tbScope(cursor) {
+  var scope = { limit: TB_PAGE, exclude_types: ['Type'], context: true, quiet: true, sort: TB.sort === 'kind' ? 'kind' : 'made', direction: TB.dir };
+  var types = tbTypes(); if (types.length) scope.types = types;
+  var place = tbPlace(); if (place) scope.project = [place];
+  if (cursor) scope.cursor = { before_created_at: cursor.created_at, before_id: cursor.id, before_name: TB.sort === 'kind' ? cursor.type : undefined };
+  return scope;
+}
+async function tbRead(reset) {
+  if (TB.loading) return;
+  var seq = TB.seq, key = TB.key, last = reset ? null : TB.rows[TB.rows.length - 1];
+  TB.loading = true; TB.failed = false; tablePaint();
+  try {
+    var res = await fetch('/compositions/run-spec', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ spec: { op: 'select', scope: tbScope(last) }, name: 'table' }) })
+      .then(function(r) { return r.ok ? r.json() : null; });
+    if (!res || !Array.isArray(res.items)) throw new Error('not read');
+    if (seq !== TB.seq) return;   // another place or order was asked for meanwhile
+    TB.rows = reset ? res.items : TB.rows.concat(res.items); TB.has = res.items.length >= TB_PAGE; TB.ready = true;
+    TB.kept[key] = { rows: TB.rows, next: null, has: TB.has };
+  } catch (e) {
+    if (seq === TB.seq) { TB.failed = true; TB.has = false; TB.ready = true; }
+  } finally { if (seq === TB.seq) TB.loading = false; tablePaint(); }
+}
+// The end of the lines drawn was scrolled to: draw the ones already read, and when those are all drawn read the next page.
+function tbMore() {
+  if (TB.rows.length > TB.shown) {
+    var body = document.getElementById('tb-body'), from = TB.shown; TB.shown = Math.min(TB.rows.length, TB.shown + TB_STEP);
+    if (body) body.insertAdjacentHTML('beforeend', TB.rows.slice(from, TB.shown).map(tbRowHtml).join(''));
+    // the line at the end is made again (lines.js presses a line once), or gone when everything is drawn and read
+    var mark = document.querySelector('#tb .tb-more'), fresh = tbMoreHtml();
+    if (mark) { if (fresh) mark.outerHTML = fresh; else mark.remove(); }
+    TB.drawn = '';
+    if (TB.has && TB.rows.length - TB.shown < TB_STEP) tbRead(false);
+  } else if (TB.has) tbRead(false);
+}
+function tableGroup() { TB.drawn = ''; tablePaint(); }
+function tbSort(col) {
+  if (col === 'made') { TB.dir = TB.sort === 'made' && TB.dir === 'desc' ? 'asc' : 'desc'; TB.sort = 'made'; }
+  else { TB.dir = TB.sort === col && TB.dir === 'asc' ? 'desc' : 'asc'; TB.sort = col; }
+  TB.drawn = ''; tablePaint();
+}
+// A press on a line opens its story: story.js opens anything that carries data-story, so the line only has to carry it.
+function tbClick(e) {
+  var t = e.target.closest && e.target.closest('#tb [data-tb], #tb [data-story], .tb-views [data-tb]'); if (!t) return;
+  switch (t.dataset.tb) {
+    case 'sort': tbSort(t.dataset.col); return;
+    case 'view': tbSetView(t.dataset.v); return;
+    case 'more': tbMore(); return;
+    case 'again': TB.failed = false; tbRead(TB.rows.length === 0); return;
+  }
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', tbClick);
+  document.addEventListener('keydown', function(e) {
+    if (e.key !== 'Enter' || !e.target.matches || !e.target.matches('#tb .tb-row')) return;
+    e.target.click();
+  });
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { TB, tbViews, tbRowHtml, tbKindName, tbShort, tbScope, tbTypes, tbHeadHtml, tbKey };

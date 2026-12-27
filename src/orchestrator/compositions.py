@@ -5926,6 +5926,9 @@ class Result:
     object_cols: bool = False
     # When each object last moved (newest assertion or link), set by a `moved` sort only.
     moved: dict[uuid.UUID, datetime] = field(default_factory=dict)
+    # `select` with scope.context: each item also says who made it and in which project, and
+    # carries the title every line has
+    with_context: bool = False
 
 
 # `group`'s body evaluates against "this partition's members", threaded the same way
@@ -6042,6 +6045,7 @@ _PROJECT_MEMBERS_CTE_BODY = (
     "  SELECT l.to_id AS id FROM links l JOIN proj ON proj.id = l.from_id "
     "   WHERE l.valid_until IS NULL OR l.valid_until > now())"
 )
+_SCOPE_SORTS = ("made", "name", "moved", "kind")
 _PROJECT_MEMBERS_CTE = "WITH " + _PROJECT_MEMBERS_CTE_BODY + " "
 
 
@@ -6152,6 +6156,7 @@ async def list_objects_scoped(
     descending: bool = True,
     before_name: str | None = None,
     before_moved: datetime | None = None,
+    quiet: bool = False,
 ) -> list[dict[str, Any]]:
     """The shared object-listing query, extracted so there is one definition and one test
     suite over both callers: case/project scoping (multi-repo, case-insensitive, matching
@@ -6182,7 +6187,17 @@ async def list_objects_scoped(
             pool, case_id=case_id, types_arr=types_arr, tokens=tokens, limit=limit,
             exclude_types=exclude_types, proj_canons=proj_canons, proj_names=proj_names,
             status=status, before_moved=before_moved, before_id=before_id)
-    if sort in ("made", "name"):
+    # `quiet`: what a person reads in a table: no automatic notice of the system (a message with the
+    # event mark, as the messages page leaves them out), and an agent only as the one that holds
+    # a seat now (one under its living name, not every generation it made of itself)
+    quiet_sql = (
+        " AND NOT (o.type = 'Message' AND o.canonical ~ '^message:[0-9]+$' AND EXISTS ("
+        "   SELECT 1 FROM fleet_messages fm WHERE fm.event AND fm.id = CASE "
+        "   WHEN o.canonical ~ '^message:[0-9]+$' THEN substring(o.canonical from 9)::bigint END)) "
+        " AND (o.type <> 'Agent' OR EXISTS (SELECT 1 FROM links hl WHERE hl.from_id = o.id "
+        "   AND hl.type = 'holds' AND (hl.valid_until IS NULL OR hl.valid_until > now()))) "
+    ) if quiet else ""
+    if sort in ("made", "name", "kind"):
         # Sorted by the server over ALL rows (no cap per kind): by when it was made or by its
         # name, with a keyset key (made: created_at then id; name: canonical then id) so the
         # next page starts where this one ended.
@@ -6191,6 +6206,18 @@ async def list_objects_scoped(
         key_value = "$8" if sort == "made" else "$11"
         kind = "timestamptz" if sort == "made" else "text"
         edge = str(uuid.UUID(int=(1 << 128) - 1 if descending else 0))  # where the key starts
+        if sort == "kind":
+            # by the kind's own word, and inside a kind the newest first (the keyset has two
+            # directions, so it is written out)
+            far = str(uuid.UUID(int=(1 << 128) - 1))
+            keyset = (f"($11::text IS NULL OR o.type {op} $11 OR (o.type = $11 AND "
+                      f"(o.created_at, o.id) < (COALESCE($8, 'infinity'::timestamptz), "
+                      f"COALESCE($9, '{far}'::uuid))))")
+            order = f"o.type {way}, o.created_at DESC, o.id DESC"
+        else:
+            keyset = (f"({key_value}::{kind} IS NULL OR (o.{col}, o.id) {op} "
+                      f"({key_value}, COALESCE($9, '{edge}'::uuid)))")
+            order = f"o.{col} {way}, o.id {way}"
         rows = await pool.fetch(
             _PROJECT_MEMBERS_CTE + "SELECT id, type, canonical, status, created_at FROM objects o "
             "WHERE status NOT IN ('archived','merged','retired') "
@@ -6210,9 +6237,8 @@ async def list_objects_scoped(
             "             WHERE a.object_id=o.id "
             "             AND a.name IN ('name','summary','title','rationale') "
             "             AND a.value #>> '{}' ILIKE '%' || tok || '%'))) "
-            f"  AND ({key_value}::{kind} IS NULL OR (o.{col}, o.id) {op} "
-            f"       ({key_value}, COALESCE($9, '{edge}'::uuid))) "
-            f"ORDER BY o.{col} {way}, o.id {way} LIMIT $4",
+            f"  AND {keyset} {quiet_sql}"
+            f"ORDER BY {order} LIMIT $4",
             case_id, types_arr, tokens, limit, exclude_types, proj_canons, proj_names,
             before_created_at, before_id, status, before_name,
         )
@@ -6418,12 +6444,12 @@ async def _eval(pool: asyncpg.Pool, node: dict[str, Any], subject: uuid.UUID | N
             cursor = scope.get("cursor") or {}
             raw_before_created_at = cursor.get("before_created_at")
             raw_before_id = cursor.get("before_id")
-            sort = scope.get("sort") if scope.get("sort") in ("made", "name", "moved") else None
+            sort = scope.get("sort") if scope.get("sort") in _SCOPE_SORTS else None
             raw_before_moved = cursor.get("before_moved")
             scope_rows = await list_objects_scoped(
                 pool,
                 sort=sort, descending=scope.get("direction", "desc") != "asc",
-                before_name=cursor.get("before_name"),
+                before_name=cursor.get("before_name"), quiet=bool(scope.get("quiet")),
                 before_moved=(datetime.fromisoformat(raw_before_moved)
                               if isinstance(raw_before_moved, str) else raw_before_moved),
                 case_id=(uuid.UUID(raw_case_id) if isinstance(raw_case_id, str)
@@ -6511,7 +6537,8 @@ async def _eval(pool: asyncpg.Pool, node: dict[str, Any], subject: uuid.UUID | N
         # Flagged on the Result rather than threaded as a new _package parameter every
         # other op would have to pass None for.
         return Result("objects", objects=out, object_cols=scope is not None,
-                      moved=moved if scope is not None else {})
+                      moved=moved if scope is not None else {},
+                      with_context=bool(scope is not None and scope.get("context")))
 
     if op == "traverse":
         base = await _eval(pool, node["from"], subject)
@@ -7295,7 +7322,7 @@ async def list_compositions(
 
 async def object_items(
     pool: asyncpg.Pool, ids: list[uuid.UUID], *, with_object_cols: bool = False,
-    moved: dict[uuid.UUID, datetime] | None = None,
+    moved: dict[uuid.UUID, datetime] | None = None, with_context: bool = False,
 ) -> list[dict[str, Any]]:
     """Label a result set's objects and carry their compact properties, in two batch
     queries, not N. The view-switcher needs this: the Graph view uses label/type, the
@@ -7341,10 +7368,96 @@ async def object_items(
             item["created_at"] = o["created_at"].isoformat() if o["created_at"] else None
         if moved and oid in moved:
             item["last_moved"] = moved[oid].isoformat()
+        if with_context:
+            title = label_line(o["type"], p, o["canonical"])
+            if title == o["canonical"]:   # no name rule for the kind: the first written line it has
+                said = next((p[k] for k in _TITLE_FACTS if p.get(k)), "")
+                title = line_title(said, p.get("headline"), limit=140) or title if said else title
+            item["title"] = title
         out.append(item)
     disp = disambiguate_labels([(o["id"], o["label"], o["canonical"]) for o in out])
     for o in out:
         o["display_label"] = disp[o["id"]]
+    if with_context:
+        ctx = await row_context(
+            pool, [(uuid.UUID(x["id"]), x["type"], x["canonical"]) for x in out])
+        for o in out:
+            o.update(ctx.get(uuid.UUID(o["id"]), {}))
+            if o["type"] == "Agent" and o.get("who_name"):   # an agent stands under its living name
+                o["title"] = o["who_name"][:1].upper() + o["who_name"][1:]
+    return out
+
+
+# The facts a thing is called by when its kind has no name rule of its own, the first there wins.
+_TITLE_FACTS = ("subject", "name", "title", "summary", "statement", "text")
+
+
+# What names the one who made a thing, by what the thing is; the first that is there wins.
+_WHO_LINKS = ("sent_by", "committed_by", "owned_by")
+_WHERE_LINKS = ("in_repo", "works_in", "broadcast_to")
+
+
+async def row_context(
+    pool: asyncpg.Pool, rows: list[tuple[uuid.UUID, str, str]],
+) -> dict[uuid.UUID, dict[str, Any]]:
+    """For the rows of a table: `who` (the person it is: a seat's own name, else the agent) and
+    `project` (the project it is in, bare name), read for all rows together in three queries.
+    A message is by its sender, a commit by its committer, a thread by its owner, anything
+    written by an agent by the agent that wrote it, an agent by itself; others have no one."""
+    from src.orchestrator.conversations import keys_of
+
+    ids = [r[0] for r in rows]
+    if not ids:
+        return {}
+    kind = {r[0]: r[1] for r in rows}
+    canon = {r[0]: r[2] for r in rows}
+    links = await pool.fetch(
+        "SELECT l.from_id AS oid, l.type AS lt, t.canonical AS target, t.type AS tt "
+        "FROM links l JOIN objects t ON t.id = l.to_id "
+        "WHERE l.from_id = ANY($1::uuid[]) AND l.type = ANY($2::text[]) "
+        "  AND (l.valid_until IS NULL OR l.valid_until > now())",
+        ids, list(_WHO_LINKS + _WHERE_LINKS))
+    writers = {r["object_id"]: r["source_id"] for r in await pool.fetch(
+        "SELECT DISTINCT ON (object_id) object_id, source_id FROM assertions "
+        "WHERE object_id = ANY($1::uuid[]) AND name IN ('summary','title','subject','name') "
+        "ORDER BY object_id, id", ids)}
+    who: dict[uuid.UUID, str] = {}
+    where: dict[uuid.UUID, str] = {}
+    for lt in _WHO_LINKS:
+        for r in links:
+            if r["lt"] == lt and r["oid"] not in who and r["tt"] in ("Agent", "Seat", "Person"):
+                who[r["oid"]] = r["target"]
+    for r in links:
+        if r["lt"] in _WHERE_LINKS and r["oid"] not in where and r["tt"] == "SoftwareProject":
+            where[r["oid"]] = r["target"].removeprefix("repo:")
+    for oid in ids:
+        if oid not in who:
+            if kind[oid] in ("Agent", "Seat"):
+                who[oid] = canon[oid]
+            elif (writers.get(oid) or "").startswith("agent:"):
+                who[oid] = writers[oid]
+        if kind[oid] == "SoftwareProject":
+            where.setdefault(oid, canon[oid].removeprefix("repo:"))
+    people = await keys_of(pool, set(who.values()))
+    named = set(people.values())
+    names = {r["canonical"]: r["v"] for r in await pool.fetch(
+        "SELECT DISTINCT ON (o.canonical) o.canonical, a.value #>> '{}' AS v "
+        "FROM current_assertions a JOIN objects o ON o.id = a.object_id "
+        "WHERE o.canonical = ANY($1::text[]) AND o.type IN ('Seat', 'Agent', 'Person') "
+        "  AND a.name IN ('name', 'handle') "
+        "ORDER BY o.canonical, (o.type = 'Seat') DESC, (a.name = 'name') DESC",
+        list(named))} if named else {}
+    names = {c: v for c, v in names.items() if c.startswith("seat:") or "in " not in v}
+    out: dict[uuid.UUID, dict[str, Any]] = {}
+    for oid in ids:
+        item: dict[str, Any] = {}
+        if oid in who:
+            person = people.get(who[oid], who[oid])
+            item["who"] = person
+            item["who_name"] = "You" if person == "operator" else names.get(person) or ""
+        if oid in where:
+            item["project"] = where[oid]
+        out[oid] = item
     return out
 
 
@@ -7354,7 +7467,7 @@ async def _package(pool: asyncpg.Pool, res: Result) -> Any:
     body is packaged exactly as a top-level composition would be)."""
     if res.kind == "objects":
         return await object_items(pool, res.objects, with_object_cols=res.object_cols,
-                                  moved=res.moved)
+                                  moved=res.moved, with_context=res.with_context)
     if res.kind == "rows":
         return res.rows
     if res.kind == "data":

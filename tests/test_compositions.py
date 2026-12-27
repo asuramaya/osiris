@@ -4058,3 +4058,77 @@ async def test_select_scope_sorts_by_when_it_last_moved_and_pages_without_repeat
     # least recently moved is not offered: the order stays newest first
     again = await list_objects_scoped(actions.pool, **want, descending=False)
     assert [r["canonical"][11:] for r in again] == names
+
+
+async def test_table_rows_say_who_and_which_project_and_sort_by_kind_with_a_keyset(
+    actions: Actions,
+) -> None:
+    from src.orchestrator.compositions import list_objects_scoped, object_items
+
+    proj = await actions.create_or_find_object("SoftwareProject", "repo:tbltest", "test")
+    seat = await actions.create_or_find_object("Seat", "seat:tbl00001", "test")
+    await actions.assert_property(seat, "name", "tblseat", "test", NOW, 0.9)
+    agent = await actions.create_or_find_object("Agent", "agent:tbl00001-g1", "test")
+    await actions.create_link(agent, seat, "holds", "test", NOW, 0.9)
+    made = []
+    for kind, canon in (("Thread", "thread:tbl1"), ("Decision", "decision:tbl1"),
+                        ("Thread", "thread:tbl2")):
+        o = await actions.create_or_find_object(kind, canon, "test")
+        await actions.assert_property(o, "summary", f"Table row {canon}", "agent:tbl00001-g1",
+                                      NOW, 0.9)
+        await actions.create_link(o, proj, "in_repo", "test", NOW, 0.9)
+        made.append(o)
+    rows = await list_objects_scoped(actions.pool, limit=20, project=["tbltest"], sort="kind",
+                                     descending=False, exclude_types=["Type"])
+    own = ("thread:tbl", "decision:tbl")
+    kinds = [r["type"] for r in rows if r["canonical"].startswith(own)]
+    assert kinds == ["Decision", "Thread", "Thread"], kinds
+    items = await object_items(actions.pool, [r["id"] for r in rows], with_object_cols=True,
+                               with_context=True)
+    mine = [i for i in items if i["canonical"].startswith("thread:tbl")]
+    assert mine and all(i["project"] == "tbltest" and i["who"] == "seat:tbl00001"
+                        and i["who_name"] == "tblseat" and i["title"].startswith("Table row")
+                        for i in mine), mine
+    # pages of two continue from (kind, made, id) and never repeat
+    seen: list[Any] = []
+    cur: dict[str, Any] = {}
+    for _ in range(6):
+        page = await list_objects_scoped(
+            actions.pool, limit=2, project=["tbltest"], sort="kind", descending=False,
+            exclude_types=["Type"], before_name=cur.get("t"), before_created_at=cur.get("c"),
+            before_id=cur.get("i"))
+        if not page:
+            break
+        seen += [r["id"] for r in page]
+        cur = {"t": page[-1]["type"], "c": page[-1]["created_at"], "i": page[-1]["id"]}
+    assert len(seen) == len(set(seen)) == len(rows)
+    # a kind with no name rule is called by the first line it was written with
+    commit = await actions.create_or_find_object("Commit", "commit:tblc1", "test")
+    await actions.assert_property(commit, "subject", "Mend the table row so it reads", "git",
+                                  NOW, 0.9)
+    one = await object_items(actions.pool, [commit], with_object_cols=True, with_context=True)
+    assert one[0]["title"] == "Mend the table row so it reads", one
+
+
+async def test_a_quiet_table_leaves_out_notices_and_agents_that_hold_no_seat(
+    actions: Actions,
+) -> None:
+    from src.orchestrator.compositions import list_objects_scoped
+
+    pool = actions.pool
+    seat = await actions.create_or_find_object("Seat", "seat:qt000001", "test")
+    living = await actions.create_or_find_object("Agent", "agent:qt000001-g2", "test")
+    await actions.create_link(living, seat, "holds", "test", NOW, 0.9)
+    await actions.create_or_find_object("Agent", "agent:qt000001-g1", "test")
+    await actions.create_or_find_object("Message", "message:9990001", "test")
+    await actions.create_or_find_object("Message", "message:9990002", "test")
+    await pool.execute(
+        "INSERT INTO fleet_messages (id, from_agent, from_project, to_project, body, event) "
+        "VALUES (9990002, 'a', 'p', 'p', 'a notice', true) ON CONFLICT DO NOTHING")
+    loud = await list_objects_scoped(pool, limit=500, sort="made", exclude_types=["Type"])
+    quiet = await list_objects_scoped(pool, limit=500, sort="made", exclude_types=["Type"],
+                                      quiet=True)
+    names = {r["canonical"] for r in quiet}
+    assert {"agent:qt000001-g1", "message:9990002"} <= {r["canonical"] for r in loud}
+    assert "agent:qt000001-g2" in names and "message:9990001" in names
+    assert "agent:qt000001-g1" not in names and "message:9990002" not in names

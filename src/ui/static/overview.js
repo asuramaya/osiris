@@ -20,7 +20,7 @@
  *   overviewPaint()   draws or patches the page into #talk-body and #talk-box; called from talkPaint and talkPaintFrame
  *   overviewOpen()    a page was opened: read the questions
  */
-const OV = { flash: null, seen: {}, needs: null, at: 0, reading: false, cur: null, drafts: {}, said: {}, busy: false, text: {}, gone: {}, whole: {}, later: null, sig: {}, shell: '', timer: 0, loadErr: '', line: null, wrote: false };
+const OV = { open: {}, tabled: false, flash: null, seen: {}, needs: null, at: 0, reading: false, cur: null, drafts: {}, said: {}, busy: false, text: {}, gone: {}, whole: {}, later: null, sig: {}, shell: '', timer: 0, loadErr: '', line: null, wrote: false };
 
 function ovEsc(s) { return typeof homeText === 'function' ? homeText(s) : String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
 function ovCut(text, n) { var t = String(text || '').replace(/\s+/g, ' ').trim(); return t.length <= n ? t : t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…'; }
@@ -121,6 +121,11 @@ function ovScope() { return typeof TALK !== 'undefined' && TALK.project && TALK.
 function ovAsc(qs) { return qs.slice().sort(function(a, b) { return String(a.since || '').localeCompare(String(b.since || '')) || ovRank(b) - ovRank(a); }); }
 function ovMsgHtml(n, scope, sessions, now) {
   var key = ovKey(n), words = ovWords(n, OV.text[key]), who = ovWho(n, sessions), picked = OV.cur === key, can = (n.acts || []), said = OV.said[key];
+  // Under the table each thing that waits is one closed line (who, its title, project and age); a press opens its whole words and the acts
+  if (OV.tabled && !OV.open[key] && !picked && !said && !n.away) {
+    var head = words.title || ovCut(words.body, 140), place = scope.kind === 'global' && n.project && n.project !== 'No project' ? n.project + ' · ' : '';
+    return '<button type="button" class="ov-one" data-ov="open" data-key="' + ovEsc(key) + '" aria-expanded="false"><b class="ov-who">' + ovEsc(who) + '</b><span class="ov-tt">' + ovEsc(head) + '</span><span class="ov-meta">' + ovEsc(place + ovAgo(n.since, now)) + '</span></button>';
+  }
   // words that end in "…" are cut: a press on them opens the whole, in place
   // cut: more text than is shown, or a thread whose words are not read yet (a question of an agent and a mailed request come whole)
   var ends = /…$/.test(String(words.title || '').trim()) || /…$/.test(String(words.body || '').trim());
@@ -132,6 +137,7 @@ function ovMsgHtml(n, scope, sessions, now) {
   var acts = n.away ? '<button type="button" class="ov-word" data-ov="leave">Leave it</button>' :
     (ovCan(n) ? '<button type="button" class="ov-word" data-ov="answer" data-key="' + ovEsc(key) + '" aria-pressed="' + picked + '">Answer</button><button type="button" class="ov-word" data-ov="decide" data-key="' + ovEsc(key) + '">You decide</button>' : '') +
     '<button type="button" class="ov-word" data-ov="later" data-key="' + ovEsc(key) + '" aria-expanded="' + (OV.later === key) + '">Later</button>' +
+    (OV.tabled ? '<button type="button" class="ov-word" data-ov="shut" data-key="' + ovEsc(key) + '">Close</button>' : '') +
     (can.indexOf('close') >= 0 ? '<button type="button" class="ov-word" data-ov="done" data-key="' + ovEsc(key) + '">It is done</button>' : '') +
     (n.session ? '<button type="button" class="ov-word" data-ov="conversation" data-id="' + ovEsc(n.session) + '">Open conversation</button>' : '');
   var later = OV.later === key ? '<div class="ov-later" role="group" aria-label="Put it off until">' + [['evening', 'this evening'], ['tomorrow', 'tomorrow'], ['week', 'next week'], ['change', 'when it changes']].map(function(w) {
@@ -174,10 +180,12 @@ function overviewPaint() {
   if (typeof document === 'undefined' || typeof TALK === 'undefined' || !TALK.project || (typeof CREW !== 'undefined' && CREW.who)) return;
   var box = document.getElementById('talk-body'); if (!box) return;
   var scope = ovScope(), sessions = typeof talkSessions === 'function' ? talkSessions() : [], now = typeof netNow === 'function' ? netNow() : Date.now();
-  if (scope.kind === 'project' && typeof projectPaint === 'function') { OV.shell = ''; projectPaint(); return; }   // a project is its conversation (projectpage.js)
+  var tableOn = scope.kind === 'global' ? typeof tableShell === 'function' : scope.kind === 'project' && typeof tableShell === 'function' && tbProjectTable();
+  OV.tabled = tableOn;
+  if (scope.kind === 'project' && !tableOn && typeof projectPaint === 'function') { OV.shell = ''; projectPaint(); return; }   // a project is its conversation (projectpage.js), or its table   // a project is its conversation (projectpage.js)
   var shell = scope.kind + ':' + (scope.id || '');
   if (OV.shell !== shell || !document.getElementById('ov')) {
-    OV.shell = shell; OV.sig = {}; OV.cur = null; OV.later = null; OV.line = null; box.innerHTML = '<div class="ov ov-' + scope.kind + '" id="ov"><div id="ov-flow"></div><p class="ov-flash" id="ov-flash" role="status"></p></div>'; box.scrollTop = box.scrollHeight;
+    OV.shell = shell; OV.sig = {}; OV.cur = null; OV.later = null; OV.line = null; box.innerHTML = '<div class="ov ov-' + scope.kind + '" id="ov">' + (scope.kind === 'project' ? tbViews('table') : '') + '<div id="ov-flow"></div>' + (tableOn ? tableShell() : '') + '<p class="ov-flash" id="ov-flash" role="status"></p></div>'; box.scrollTop = box.scrollHeight;
   }
   // Coming back to Global, what was read before stands at once for what finished; what waits for you is never shown from before: it may be answered since.
   var held = scope.kind === 'global' && OV.needs !== null && !OV.fresh, qs = held ? [] : ovQuestions(OV.needs, scope, OV.gone);
@@ -194,11 +202,15 @@ function overviewPaint() {
     html += (qs.length ? '' : held ? '<p class="home-quiet" role="status">Looking for what waits for you…</p>' : '<p class="home-quiet ov-none" role="status">Nothing waits for you.</p>') + glHtml(held ? [] : OV.needs, sessions, OV.looked, now);
     if (!OV.marked) { OV.marked = true; glLook(Date.now()); }
   }
+  // On Global what waits for you is one part of its own on top, "For you, 9", and the table of all things stands under it
+  var tabled = tableOn;
+  if (tabled) html = '<h2 class="tb-h" id="tb-you">For you' + (qs.length ? ', ' + qs.length : '') + '</h2>' + html;
   var picked = qs.find(function(n) { return ovKey(n) === OV.cur; }) || null;
   var focus = document.activeElement && document.activeElement.closest && document.activeElement.closest('#ov-flow') ? document.activeElement.dataset.key : null;
-  if (OV.sig['ov-flow'] !== html) { ovSet('ov-flow', html); if (low || !OV.drawn) box.scrollTop = box.scrollHeight; OV.drawn = true; if (focus) { var again = box.querySelector('[data-key="' + CSS.escape(focus) + '"][data-ov="pick"]'); if (again) again.focus({ preventScroll: true }); } }
+  if (OV.sig['ov-flow'] !== html) { ovSet('ov-flow', html); if (!tabled && (low || !OV.drawn)) box.scrollTop = box.scrollHeight; OV.drawn = true; if (focus) { var again = box.querySelector('[data-key="' + CSS.escape(focus) + '"][data-ov="pick"]'); if (again) again.focus({ preventScroll: true }); } }
   ovSet('ov-flash', OV.flash ? ovEsc(OV.flash.text) + (OV.flash.undo ? ' <button type="button" class="ov-word" data-ov="undo">Undo</button>' : '') : '');
   ovBoxPaint(scope, picked, sessions); ovLinePaint();
+  if (tabled) tablePaint();
   qs.forEach(ovText);
 }
 
@@ -325,6 +337,8 @@ function ovClick(e) {
   var what = t.dataset.ov, onButton = e.target.closest('button');
   if (what === 'pick') { if (onButton || (getSelection && String(getSelection()))) return; ovPick(t.dataset.key); return; }
   if (what === 'unpick') { OV.cur = null; OV.later = null; OV.line = null; overviewPaint(); }
+  else if (what === 'open') { OV.open[t.dataset.key] = true; OV.sig['ov-flow'] = null; overviewPaint(); }
+  else if (what === 'shut') { delete OV.open[t.dataset.key]; if (OV.cur === t.dataset.key) OV.cur = null; OV.later = null; OV.sig['ov-flow'] = null; overviewPaint(); }
   else if (what === 'later') { OV.later = OV.later === t.dataset.key ? null : t.dataset.key; overviewPaint(); }
   else if (what === 'whole') { OV.whole[t.dataset.key] = true; OV.sig['ov-flow'] = null; overviewPaint(); }
   else if (what === 'answer') ovPick(t.dataset.key);

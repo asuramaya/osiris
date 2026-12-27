@@ -15,11 +15,13 @@ many of the span it could not carry (`left_out`), which is none until a span hol
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -43,7 +45,9 @@ EVER_DAYS = 3650
 MOST = 20_000
 FRESH_SECS = 20.0       # a kept picture is given as it is for this long,
 KEPT_SECS = 600.0       # and for this long while a new one is read behind the reader
-KEPT_SPANS = 12
+KEPT_SPANS = 16
+AHEAD = 4               # the busiest projects are read before anybody presses them,
+AHEAD_SECS = 240.0      # and again after this long, while somebody looks at all projects
 FILED_SECS = 900.0
 FILED_MOST = 60_000
 AT_ONCE = 2_000            # ids in one question: a long answer is unpacked in one go
@@ -111,6 +115,49 @@ async def _parts(
         out.extend(got)
         await asyncio.sleep(0)
     return out
+
+
+_paused = 0
+
+
+@contextmanager
+def _no_cleaning() -> Iterator[None]:
+    """Python looks through all new objects once there are many of them, and nobody is answered
+    meanwhile. The tens of thousands of a picture are gone when it is read, so that waits."""
+    global _paused
+    if _paused == 0 and not gc.isenabled():     # somebody else has a reason, and ends it
+        yield
+        return
+    _paused += 1
+    gc.disable()
+    try:
+        yield
+    finally:
+        _paused -= 1
+        if _paused == 0:
+            gc.enable()
+
+
+def _newest(rows: list[Any]) -> list[Any]:
+    """The newest first; of two made at once, always the same one."""
+    return sorted(rows, key=lambda r: (r["at"], r["canonical"]), reverse=True)
+
+
+def _text(out: dict[str, Any]) -> bytes:
+    """What is sent. The long lists are written a piece at a time: one call for all of them would
+    keep every other thread, and so everybody else's answer, waiting until it is through."""
+    def words(x: Any) -> str:
+        return json.dumps(x, ensure_ascii=False, separators=(",", ":"))
+
+    fields = []
+    for name, x in out.items():
+        if isinstance(x, list) and len(x) > AT_ONCE:
+            x = "[" + ",".join(words(x[i:i + AT_ONCE])[1:-1]
+                               for i in range(0, len(x), AT_ONCE)) + "]"
+        else:
+            x = words(x)
+        fields.append(f"{words(name)}:{x}")
+    return ("{" + ",".join(fields) + "}").encode()
 
 
 def _short(words: str) -> str:
@@ -196,8 +243,7 @@ async def _things(pool: asyncpg.Pool, ids: list[uuid.UUID], since: datetime) -> 
     made, not when the graph heard of it."""
     rows = await _parts(
         lambda some: pool.fetch(_THINGS, some, list(_MADE_BY), timeout=60), ids)
-    return sorted((r for r in rows if r["at"] >= since),
-                  key=lambda r: (r["at"], r["canonical"]), reverse=True)
+    return await asyncio.to_thread(lambda: _newest([r for r in rows if r["at"] >= since]))
 
 
 async def inside(
@@ -222,7 +268,7 @@ async def inside(
     if not rows:                        # all of it, or as it was when somebody last worked here
         ids, everybody = await filed.every(pool, project)
         when = await _parts(lambda some: pool.fetch(_WHEN, some, list(_WORK), timeout=60), ids)
-        when.sort(key=lambda r: (r["at"], r["canonical"]), reverse=True)
+        when = await asyncio.to_thread(_newest, when)
         last = next((r["at"] for r in when if r["work"]), when[0]["at"] if when else None)
         if last is not None and last < now - timedelta(days=days or USUAL_DAYS):
             ended = last
@@ -240,10 +286,14 @@ async def inside(
     left_out += max(0, len(rows) - MOST)
     rows = rows[:MOST]
     drawn = [r["id"] for r in rows]
-    links, *named_so = await asyncio.gather(
+
+    async def words_of(some: list[uuid.UUID]) -> list[Any]:
+        return list((await fetch_label_props(pool, some)).items())
+
+    links, named_so = await asyncio.gather(
         _parts(lambda some: pool.fetch(_LINKS, some, list(SURE), timeout=60), drawn),
-        *(fetch_label_props(pool, drawn[i:i + AT_ONCE]) for i in range(0, len(drawn), AT_ONCE)))
-    props = {k: v for some in named_so for k, v in some.items()}
+        _parts(words_of, drawn))
+    props = dict(named_so)
 
     keys = got.keys
     written = writers.of if writers is not None else {}
@@ -253,6 +303,7 @@ async def inside(
     if new := named - keys.keys():
         keys.update(await keys_of(pool, new))
     here = {s["person"]: s for s in sessions if s.get("person")}
+    await asyncio.sleep(0)
 
     def who(maker: str | None) -> str:
         key = OPERATOR_ADDR if maker in _OPERATOR else keys.get(maker or "", "")
@@ -281,6 +332,9 @@ async def inside(
                        int(r["at"].timestamp()), makers.setdefault(maker, len(makers)),
                        _short(label)])
 
+    await asyncio.sleep(0)
+    between = await asyncio.to_thread(lambda: [
+        [place[r["from_id"]], place[r["to_id"]], r["type"]] for r in links if r["to_id"] in place])
     low = name.lower()
     for s in sessions:                  # at work here, with nothing made in the span yet
         if s.get("person") and str(s.get("project") or "").lower() == low \
@@ -307,8 +361,7 @@ async def inside(
                    "story": tells(t)} for t in kinds],
         "groups": [{"key": g.key, "name": g.name} for g in GROUPS],
         "things": things, "lines": lines, "joined": joined,
-        "links": [[place[r["from_id"]], place[r["to_id"]], r["type"]] for r in links
-                  if r["to_id"] in place]}
+        "links": between}
 
 
 class Insides:
@@ -319,6 +372,7 @@ class Insides:
         self.filed = Filed()
         self.writers = Writers()
         self._learned = 0
+        self._ahead: asyncio.Task[None] | None = None
         self._kept: dict[tuple[str, int], tuple[float, bytes]] = {}
         self._reading: dict[tuple[str, int], asyncio.Task[bytes | None]] = {}
 
@@ -335,30 +389,58 @@ class Insides:
         age = time.monotonic() - at
         if text is not None and age < FRESH_SECS:
             return text
+        task = self._start(pool, got, sessions, key)
+        if text is not None and age < KEPT_SECS:
+            return text
+        return await asyncio.shield(task)
+
+    def _start(
+        self, pool: asyncpg.Pool, got: Counted, sessions: list[dict[str, Any]],
+        key: tuple[str, int],
+    ) -> asyncio.Task[bytes | None]:
+        """The reading of this picture: the one that is under way, or a new one."""
         task = self._reading.get(key)
         if task is None:
             task = self._reading[key] = asyncio.create_task(self._read(pool, got, sessions, key))
             task.add_done_callback(lambda _t: self._reading.pop(key, None))
             task.add_done_callback(_say_failed)
-        if text is not None and age < KEPT_SECS:
-            return text
-        return await asyncio.shield(task)
+        return task
 
-    def warm(self, pool: asyncpg.Pool) -> None:
+    def warm(self, pool: asyncpg.Pool, got: Counted, sessions: list[dict[str, Any]]) -> None:
         """Somebody looks at all projects: what the next press needs is made ready."""
         self.filed.warm(pool)
         self.writers.warm(pool, datetime.now(UTC) - timedelta(days=USUAL_DAYS))
+        if self._ahead is None or self._ahead.done():
+            self._ahead = asyncio.create_task(self._read_ahead(pool, got, sessions))
+            self._ahead.add_done_callback(_say_failed)
+
+    async def _read_ahead(
+        self, pool: asyncpg.Pool, got: Counted, sessions: list[dict[str, Any]],
+    ) -> None:
+        """The pictures of the busiest projects, one after the other: they take longest to read,
+        and a press on one then costs no reading. The small ones are quick as they are."""
+        since = (datetime.now(UTC) - timedelta(days=USUAL_DAYS)).timestamp()
+        new = {name: sum(x.total[-1] - x.until(since) for x in kinds.values() if x.total)
+               for name, kinds in got.projects.items()}
+        for name in sorted((n for n in new if new[n]), key=lambda n: -new[n])[:AHEAD]:
+            at, text = self._kept.get((name, USUAL_DAYS), (0.0, None))
+            if text is None or time.monotonic() - at > AHEAD_SECS:
+                if self.filed._task is not None:
+                    await asyncio.wait([self.filed._task], timeout=60)   # not asked twice
+                await asyncio.shield(self._start(pool, got, sessions, (name, USUAL_DAYS)))
+                await asyncio.sleep(0.05)
 
     async def _read(
         self, pool: asyncpg.Pool, got: Counted, sessions: list[dict[str, Any]],
         key: tuple[str, int],
     ) -> bytes | None:
-        out = await inside(pool, got, sessions, *key, self.filed, self.writers)
+        with _no_cleaning():
+            out = await inside(pool, got, sessions, *key, self.filed, self.writers)
+            text = await asyncio.to_thread(_text, out) if out is not None else None
+            del out
         self._kept.pop(key, None)
-        if out is None:
+        if text is None:
             return None
-        text = await asyncio.to_thread(
-            lambda: json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode())
         self._kept[key] = (time.monotonic(), text)
         while len(self._kept) > KEPT_SPANS:
             del self._kept[next(iter(self._kept))]

@@ -66,7 +66,7 @@ async def global_map_route(
     if since is not None and since >= (until or datetime.now(UTC)):
         return JSONResponse({"detail": "The span ends before it begins."}, status_code=400)
     kept, got, who = await _counted(request, pool)
-    _insides(request).warm(pool)
+    _insides(request).warm(pool, got, who)
     return {**global_map.picture(got, who, since, until), "renewing": kept.renewing}
 
 
