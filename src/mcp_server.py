@@ -7066,8 +7066,12 @@ async def inbox(project: str | None = None, peek: bool = False,
     unread_ack_ids = (
         await provenance.unread_message_ids(pool, ack, agent_id=ident.agent_id)
         if ack and ident is not None and not spawn_reader else [])
-    msgs = await read_inbox(pool, proj, reader_agent=reader, mark_read=not peek,
-                            lease_secs=st.osiris_mail_lease_secs)
+    # A settle-only call (peek with ack: what `osiris inbox --ack` sends) prints no mail, so it
+    # must not count anything as read either: reading is what a reader's own call returns.
+    settle_only = bool(ack) and peek and not spawn_reader
+    msgs = ([] if settle_only else
+            await read_inbox(pool, proj, reader_agent=reader, mark_read=not peek,
+                             lease_secs=st.osiris_mail_lease_secs, again=True))
     if not want_prior_art:
         for m in msgs:
             pa = m.pop("prior_art", None)
@@ -7085,8 +7089,7 @@ async def inbox(project: str | None = None, peek: bool = False,
         note = "peek, nothing leased"
     elif msgs:
         note = ("leased, settle each by replying (send(reply_to=<id>)) or acking "
-                f"(inbox(ack=[ids])); unsettled mail redelivers after "
-                f"{st.osiris_mail_lease_secs // 60} min")
+                "(inbox(ack=[ids])); unsettled mail is shown again, whole, by every read")
     else:
         note = "empty"
     if flight:  # an empty box with a held lease is not 'nothing happening'

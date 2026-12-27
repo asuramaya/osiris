@@ -106,7 +106,7 @@ async def test_ack_all_fyi_settles_only_the_fyi_messages(
 ) -> None:
     assert await cli.cmd_inbox(project="osiris", session="sess1234-0000", ack="all-fyi") == 0
     ack_call = server.calls[-1]
-    assert ack_call["ack"] == [1, 3] and "peek" not in ack_call
+    assert ack_call["ack"] == [1, 3] and ack_call["peek"] is True
     assert ack_call["session_anchor"]
     assert "acked 2 message(s): 1, 3" in capsys.readouterr().out
 

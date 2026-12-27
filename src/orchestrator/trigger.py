@@ -2143,6 +2143,21 @@ async def _lineage_resume_candidate(
     return log
 
 
+NOTICE_LETTERS = 4000
+
+
+def notice_text(body: str | None) -> str:
+    """The words of a mail as its notice carries them: the whole text on one line, up to
+    NOTICE_LETTERS letters. Where it is longer the notice says so at the cut, so a short
+    stretch that ends in a full stop is never taken for the whole mail (a notice cut after
+    160 letters once hid the job that stood after the first sentence)."""
+    text = " ".join(str(body or "").split())
+    if len(text) <= NOTICE_LETTERS:
+        return text
+    return (f"{text[:NOTICE_LETTERS]} [cut here, {len(text) - NOTICE_LETTERS} more letters, "
+            "read all with inbox()]")
+
+
 def _mail_envelope(msg_id: int, *, sender_label: str, addressee_label: str,
                    grade: str | None, preview: str) -> str:
     """Formats the nudge as a small, self-describing mail notice. Formatting matters here
@@ -2153,8 +2168,9 @@ def _mail_envelope(msg_id: int, *, sender_label: str, addressee_label: str,
     the message's own authority: the addressee still reads and settles the real message
     through the inbox.
 
-    `« preview »` below is exactly that, a preview, never a substitute for reading the
-    message. This is stated explicitly because it is also enforced: `inbox` itself refuses
+    `« text »` below carries the text (all of it up to 4,000 letters, and a cut says so), and
+    is still never a substitute for reading the message. This is stated explicitly because it
+    is also enforced: `inbox` itself refuses
     `ack=[id]` for an id this generation has never returned through a real inbox() call
     (provenance.unread_message_ids). A successor acking straight off this notice, never
     having read the message itself, is refused, not silently accepted."""
@@ -2165,7 +2181,7 @@ def _mail_envelope(msg_id: int, *, sender_label: str, addressee_label: str,
         f"│ from : {sender_label}\n"
         f"│ to   : {addressee_label}\n"
         f"│ grade: {g}\n"
-        f"│ « {preview} »: preview, read inbox() before settling\n"
+        f"│ « {preview} »: read inbox() before settling\n"
         f"└─ inbox() reads it whole; settle with send(reply_to={msg_id}) or "
         f"inbox(ack=[{msg_id}]). Reply only with NEW information."
     )
@@ -2520,9 +2536,9 @@ async def _dispatch_dm_body(
     if not st.osiris_trigger_enabled:
         return {"mode": "trigger-dark", "detail": "the trigger is dark (osiris_trigger_enabled=0)"}
     mrow = await pool.fetchrow(
-        "SELECT grade, left(body, 160) AS preview FROM fleet_messages WHERE id=$1", msg_id)
+        "SELECT grade, body AS preview FROM fleet_messages WHERE id=$1", msg_id)
     grade = mrow["grade"] if mrow else None
-    preview = " ".join(str((mrow["preview"] if mrow else "") or "").split())
+    preview = notice_text(mrow["preview"] if mrow else "")
     if grade == "fyi":
         return {"mode": "queued-fyi",
                 "detail": "an fyi never wakes anyone: they read it when they next look"}

@@ -3321,8 +3321,8 @@ async def _ack_mail(
     if not ids:
         print("osiris inbox: no fyi messages to ack")
         return 0
-    ack_params = {k: v for k, v in params.items() if k != "peek"}
-    ack_params["ack"] = ids
+    # settle only: this prints no mail, so the server must not count any as read by it
+    ack_params = {**params, "peek": True, "ack": ids}
     result = await call_mcp_tool(url, "inbox", ack_params)
     if isinstance(result, str) or not isinstance(result, dict) or result.get("error"):
         why = result if isinstance(result, str) else result.get("error")

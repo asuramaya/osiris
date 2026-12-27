@@ -135,6 +135,23 @@ _DELIVERABLE_TO_READER = (
     "             AND lm.last_seen > now() - make_interval(secs => $lease))))"
 )
 
+# The same rule without its last clause, the lease. The lease keeps mail that was handed out
+# a short while ago from being handed out again by the unattended counters; an agent that
+# asks for its mailbox itself must see again what it fetched and has not settled, whole,
+# because a notice or a call whose text never reached its conversation leaves the mail
+# looking read to the server and empty to the reader.
+_LEASE_TAIL = (
+    "AND (r.delivered_at IS NULL "
+    "     OR r.delivered_at < now() - make_interval(secs => $grace) "
+    "     OR (r.delivered_at < now() - make_interval(secs => $lease) "
+    "         AND NOT EXISTS (SELECT 1 FROM agent_mounts lm WHERE lm.agent_id = $agent "
+    "             AND lm.last_seen > now() - make_interval(secs => $lease))))"
+)
+assert _DELIVERABLE_TO_READER.endswith(_LEASE_TAIL)
+# ($lease and $grace stay named so the one parameter list serves both forms)
+_DELIVERABLE_UNSETTLED = (_DELIVERABLE_TO_READER[:-len(_LEASE_TAIL)]
+                          + "AND $lease::int >= 0 AND $grace::int >= 0")
+
 
 async def _addressed_to_me(pool: asyncpg.Pool, to_agent: str | None, me: str) -> bool:
     """Was a DM address mine: my exact id, or a seat I actively hold? The Python-side
@@ -1263,12 +1280,14 @@ async def desk_briefs_from(pool: asyncpg.Pool, agent_id: str | None) -> int:
 
 async def read_inbox(
     pool: asyncpg.Pool, reader_project: str, *, reader_agent: str, mark_read: bool = True,
-    limit: int = 50, lease_secs: int = 900,
+    limit: int = 50, lease_secs: int = 900, again: bool = False,
 ) -> list[dict[str, Any]]:
     """This reader's deliverable messages, oldest first (broadcasts to its project plus DMs to
     it). Reading LEASES them FOR THIS READER (a message_recipients row): settle each by
     replying or acking; an unsettled message redelivers after the lease, flagged
-    `redelivered`. mark_read=False is a pure peek. A broadcast read by one agent stays visible
+    `redelivered`, or at once when `again` is set (the reader asking for its own mailbox:
+    what it fetched and has not settled stands in the answer again, whole). mark_read=False
+    is a pure peek. A broadcast read by one agent stays visible
     to the others, each has its own lease/settle."""
     proj = _norm(reader_project)
     from src.orchestrator.agents import _generation
@@ -1278,7 +1297,8 @@ async def read_inbox(
          "AS deliveries "
          "FROM fleet_messages m "
          "LEFT JOIN message_recipients r ON r.message_id=m.id AND r.agent_id=$agent "
-         "WHERE " + _DELIVERABLE_TO_READER + " ORDER BY m.created_at LIMIT $limit")
+         "WHERE " + (_DELIVERABLE_UNSETTLED if again else _DELIVERABLE_TO_READER)
+         + " ORDER BY m.created_at LIMIT $limit")
     q = (q.replace("$agent", "$1").replace("$project", "$2")
          .replace("$lease", "$3").replace("$grace", "$4").replace("$limit", "$5")
          .replace("$lineage", "$6"))

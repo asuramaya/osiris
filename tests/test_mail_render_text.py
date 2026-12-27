@@ -137,24 +137,24 @@ async def test_a_text_render_without_peek_does_not_lease_and_says_it_was_cut(
 async def test_the_whole_multi_line_body_is_delivered_by_the_read_after_the_nudge(
     actions: Actions,
 ) -> None:
-    """The nudge only announces: a flattened preview inside a small box. The recipient then
-    reads the message through inbox(), which must hand over the whole body, newlines and
-    numbered list intact, and that read is the one that leases."""
+    """The nudge announces the text on one line inside a small box (all of it up to 4,000
+    letters). The recipient then reads the message through inbox(), which hands over the whole
+    body, newlines and numbered list intact, and again at every later read until it is
+    settled."""
     from src import mcp_server as srv
-    from src.orchestrator.trigger import _mail_envelope
+    from src.orchestrator.trigger import _mail_envelope, notice_text
 
     proj = "wholebodybox"
     await _seed(actions.pool, proj)
     await _send_ask(srv, actions.pool, proj, _LONG_BODY)
     msg = await actions.pool.fetchrow(
-        "SELECT id, grade, left(body, 160) AS preview FROM fleet_messages WHERE to_project=$1",
-        proj)
+        "SELECT id, grade, body AS preview FROM fleet_messages WHERE to_project=$1", proj)
 
-    preview = " ".join(str(msg["preview"]).split())      # the nudge path's own flattening
+    preview = notice_text(msg["preview"])                # the nudge path's own flattening
     env = _mail_envelope(msg["id"], sender_label="sender", addressee_label="you", grade="ask",
                          preview=preview)
     assert len(env.splitlines()) == 6 and "inbox() reads it whole" in env
-    assert "3. Say so" not in env                          # the envelope is only a preview
+    assert "3. Say so" in env                              # the notice carries all of it
 
     ctx = _Ctx()
     saved = srv._pool
@@ -165,10 +165,10 @@ async def test_the_whole_multi_line_body_is_delivered_by_the_read_after_the_nudg
         srv._pool = saved
 
     assert out["messages"][0]["body"] == _LONG_BODY
-    # that whole read is the lease: asked again straight away, the message is held, not redelivered
+    # not settled yet: asked again straight away, the whole message stands again
     srv._pool = actions.pool
     try:
         again = await srv.inbox(project=proj, ctx=ctx)
     finally:
         srv._pool = saved
-    assert again["messages"] == []
+    assert again["messages"][0]["body"] == _LONG_BODY

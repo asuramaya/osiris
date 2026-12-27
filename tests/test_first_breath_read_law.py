@@ -82,8 +82,13 @@ async def test_heir_acking_straight_off_the_wake_preview_is_refused(
         "SELECT read_at FROM message_recipients WHERE message_id=$1 AND agent_id=$2",
         msg_id, heir) is None
 
-    # the refusal's OWN read already stamped session_reads (peek or lease, both do) , 
-    # so a plain retry, one call later, now finds the id already read and settles it.
+    # a settle-only call returns no mail, so it counts nothing as read: asking again to
+    # settle, still without having read, is refused again
+    again = await inbox_tool(peek=True, ack=[msg_id], ctx=ctx)
+    assert again["settled"] == [] and msg_id in again["skipped"]
+    # reading it in a call of its own, text returned, is what allows the ack
+    seen = await inbox_tool(peek=True, ctx=ctx)
+    assert [m["id"] for m in seen["messages"]] == [msg_id]
     allowed = await inbox_tool(ack=[msg_id], ctx=ctx)
     assert allowed["settled"] == [msg_id]
     assert "skipped" not in allowed
