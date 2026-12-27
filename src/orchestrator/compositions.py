@@ -160,6 +160,7 @@ from src.orchestrator.agents import _generation
 from src.orchestrator.coinvest import coinvestment_ties
 from src.orchestrator.discrepancy import _HOME_PROPS, country_of
 from src.orchestrator.frontier import subject_report
+from src.orchestrator.line_title import line_title
 from src.orchestrator.monitor import match_condition
 from src.orchestrator.neighborhoods import NEIGHBORHOOD, neighborhoods_of
 from src.orchestrator.seats import _OPERATOR_ACTORS
@@ -6780,7 +6781,7 @@ def _col_value(oid: uuid.UUID, facts: dict[str, str], prop: str) -> Any:
         # `name_fallback` column kind below for where that opt-in policy lives).
         obj_type, canonical = facts.get("type"), facts.get("canonical")
         if obj_type and canonical:
-            return resolve_label(str(obj_type), facts, str(canonical)).label
+            return label_line(str(obj_type), facts, str(canonical))
         return facts.get("name")
     if prop == "summary":
         # The corrected summary wins by default: `facts` already carries both properties
@@ -6790,6 +6791,20 @@ def _col_value(oid: uuid.UUID, facts: dict[str, str], prop: str) -> Any:
         # Thread's summary).
         return facts.get("corrected_summary") or facts.get("summary")
     return facts.get(prop)
+
+
+_TEXT_LABELS = frozenset(
+    {"summary", "statement", "text", "rationale", "title", "body", "corrected_summary"})
+
+
+def label_line(obj_type: str, facts: dict[str, Any], canonical: str) -> str:
+    """What a row of the Map's table is called: the object's own name where it has one. Where
+    its label is a written text (a thread's or a decision's summary) it is the title every line has
+    (line_title.py), the writer's headline first. Only the rows of the page asked are made."""
+    res = resolve_label(obj_type, facts, canonical)
+    if res.source != "canonical" and res.field in _TEXT_LABELS:
+        return line_title(res.label, facts.get("headline"), limit=140) or res.label
+    return res.label
 
 
 async def _table(
@@ -6908,7 +6923,8 @@ async def _table(
                     row[name] = resolved.source == "canonical"
                 else:
                     row[name] = (resolved.label.removeprefix(str(spec.get("strip_prefix", "")))
-                                if resolved.source == "canonical" else resolved.label)
+                                if resolved.source == "canonical" else label_line(
+                                    str(obj_type), facts, str(canonical)))
             else:
                 row[name] = None
         if row_action:

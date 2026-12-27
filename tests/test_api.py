@@ -1055,3 +1055,15 @@ async def test_readiness_carries_the_disk_and_wal_brake_reading(
     assert body["storage_brake"]["paused"] is True
     assert body["storage_brake"]["label"] == "paused: disk/WAL budget"
     assert isinstance(body["steps"], list)
+
+
+async def test_the_kinds_endpoint_and_the_counts_endpoint_leave_definitions_out(
+    client: httpx.AsyncClient, actions: Actions,
+) -> None:
+    await actions.create_or_find_object("Thread", "thread:endpoint1", "test")
+    r = await client.get("/objects/kinds")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["total"] == sum(g["count"] for g in body["groups"]) and "families" in body
+    counts = (await client.get("/objects/counts")).json()
+    assert "Type" not in counts["by_type"] and counts["total"] == body["total"]

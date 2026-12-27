@@ -19,6 +19,7 @@ written in one place; they stay CLI-only, never REST.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from datetime import UTC, datetime
@@ -141,12 +142,13 @@ async def soul_key_status(
     from src.orchestrator import soul_encrypt_progress, soul_recompress
     from src.orchestrator.settings_service import get_setting
 
-    out = soul_crypto.soul_key_status(path=path)
+    # small files, each read beside the loop: a busy disk can take seconds over any one of them
+    out = await asyncio.to_thread(soul_crypto.soul_key_status, path=path)
     out["rp_id"] = (await get_setting(pool, "soul_key.rp_id"))["value"]
-    out["tpm"] = soul_crypto.tpm_facts()
+    out["tpm"] = await asyncio.to_thread(soul_crypto.tpm_facts)
     out["compression"] = soul_recompress.shape_compression(
-        soul_recompress.read_progress(), key_present=bool(out["present"]))
-    record = soul_encrypt_progress.read_progress()
+        await asyncio.to_thread(soul_recompress.read_progress), key_present=bool(out["present"]))
+    record = await asyncio.to_thread(soul_encrypt_progress.read_progress)
     total = None
     if out["present"] and not record.get("rows_total"):
         total = await soul_encrypt_progress.estimate_total_rows(pool)
@@ -171,11 +173,11 @@ async def soul_key_status(
         out["legacy_plaintext_rows"] = census["hot_migrated"] + census["cold_migrated"]
     from src.orchestrator import recovery_copies
 
-    facts = soul_crypto.soul_key_recovery_facts(path=path)
-    receipt = recovery_verify_receipt()
+    facts = await asyncio.to_thread(soul_crypto.soul_key_recovery_facts, path=path)
+    receipt = await asyncio.to_thread(recovery_verify_receipt)
     out["recovery"] = {
         "enrolled": facts["enrolled"], "stale": facts["stale"],
-        "off_box_copies": recovery_copies.copy_status(path=path),
+        "off_box_copies": await asyncio.to_thread(recovery_copies.copy_status, path=path),
         "verified": ({
             "last_verified_at": receipt.get("last_verified_at"),
             "ok": receipt.get("ok"),

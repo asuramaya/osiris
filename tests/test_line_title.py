@@ -124,3 +124,12 @@ def test_a_signature_and_a_few_words_about_a_hash_say_nothing_and_are_skipped(te
 def test_a_full_stop_inside_a_quotation_does_not_end_the_thought() -> None:
     got = line_title('Thoth: the operator was told "That is too big to send here. Send less" and called it a problem. Next.')
     assert got == 'The operator was told "That is too big to send here. Send less" and called it a problem'
+
+
+def test_a_row_of_the_maps_table_is_called_by_the_same_title_as_every_other_line() -> None:
+    from src.orchestrator.compositions import label_line
+    said = {"summary": "Thoth: NEW JOB, start now. Go through every roof of the north shed. Then the gutter."}
+    assert label_line("Thread", said, "thread:x") == "Go through every roof of the north shed"
+    assert label_line("Thread", {**said, "headline": "The roofs of the north shed"}, "thread:x") == "The roofs of the north shed"
+    assert label_line("Person", {"name": "Ada Example"}, "person:ada") == "Ada Example"      # a name stays a name
+    assert label_line("Thread", {}, "thread:x") == "thread:x"                                 # nothing written: the canonical

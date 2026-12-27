@@ -19,6 +19,7 @@ import json as _json
 import logging
 import os
 import re
+import threading
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -479,7 +480,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         proj_canons, proj_names = _project_filter_arrays(project)
         rows = await p.fetch(
             "SELECT type, COUNT(*) AS n FROM objects o "
-            "WHERE status NOT IN ('archived','merged','retired') "
+            "WHERE status NOT IN ('archived','merged','retired') AND type <> 'Type' "
             "  AND ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM case_objects co "
             "        WHERE co.object_id = o.id AND co.case_id = $1)) "
             "  AND ($2::text[] IS NULL OR NOT (type = ANY($2::text[]))) "
@@ -498,6 +499,18 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         )
         by_type = {r["type"]: r["n"] for r in rows}
         return {"by_type": by_type, "total": sum(by_type.values())}
+
+    @app.get("/objects/kinds")
+    async def object_kinds(
+        p: asyncpg.Pool = Depends(get_pool),
+        case_id: uuid.UUID | None = None,
+        project: list[str] | None = Query(None),
+    ) -> dict[str, Any]:
+        """Every kind of thing in the graph in its group, with counts that add up to the total
+        for the whole graph or the project (or family) asked, and the families of projects."""
+        from src.orchestrator.object_kinds import map_overview
+
+        return await map_overview(p, project=project, case_id=case_id)
 
     @app.get("/objects")
     async def list_objects(
@@ -2064,8 +2077,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         got = await request.app.state.warm.get("readiness", lambda: _readiness_steps(p))
         # what this install can do, yes or no each, so the page offers only what can work
-        can = capabilities(get_settings().redis_url)
-        return {**got, "can": can, "full_adds": full_adds(can), "words_only": words_only(can)}
+        can = await asyncio.to_thread(capabilities, get_settings().redis_url)
+        return {**got, "can": can, "full_adds": await asyncio.to_thread(full_adds, can),
+                "words_only": await asyncio.to_thread(words_only, can)}
 
     async def _readiness_steps(p: asyncpg.Pool) -> dict[str, Any]:
         from src.orchestrator.backup_settings import get_backup_settings
@@ -2075,9 +2089,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         from src.orchestrator.soul_key import restore_drill_receipts, soul_key_status
 
         soul_key = await soul_key_status(p)
-        restic_key = restic_key_status()
+        restic_key = await asyncio.to_thread(restic_key_status)
         settings = await get_backup_settings(p)
-        receipts = offload_receipts()
+        receipts = await asyncio.to_thread(offload_receipts)
         offload_targets = [dict(t, **receipts.get(t.get("name"), {}))
                           for t in settings.get("offload_targets", [])]
         services_restarted = await _services_restarted_since_key(
@@ -2107,7 +2121,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             untrusted, captured = [], []
         steps = compute_readiness_steps(
             soul_key=soul_key, restic_key=restic_key, offload_targets=offload_targets,
-            restore_drill_receipts=restore_drill_receipts(),
+            restore_drill_receipts=await asyncio.to_thread(restore_drill_receipts),
             services_restarted=services_restarted, stale_offload=stale,
             stale_days=stale_days, wal_backlog=backlog,
             wal_limit_gb=int(overlay.osiris_wal_backlog_gb),
@@ -3687,22 +3701,32 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     app.state.build = compute_build(_UI_DIR)        # from memory: worked out once, at start
     joined_of: dict[str, Joined | None] = {}
+    joining = threading.Lock()
 
-    def _joined() -> Joined | None:
-        """The page's scripts as one file: made at the start, and again when a file changed."""
-        now = _fresh_build()
-        if now not in joined_of:
-            html = render_index(_UI_DIR, app.state.build)
-            made = None if html is None else join_scripts(_UI_DIR, html)
-            joined_of.clear()
-            joined_of[now] = made
-        return joined_of[now]
+    def _joined() -> tuple[Joined | None, str]:
+        """The page's scripts as one file, and the build they are of: made at the start, and again
+        when a file changed. It reads some sixty files, so the pages ask for it in a thread."""
+        with joining:
+            now = _fresh_build()
+            if now not in joined_of:
+                html = render_index(_UI_DIR, app.state.build)
+                made = None if html is None else join_scripts(_UI_DIR, html)
+                joined_of.clear()
+                joined_of[now] = made
+            return joined_of[now], now
+
+    def _page(files: bool) -> str | None:
+        html = render_index(_UI_DIR, app.state.build)
+        if html is None:
+            return None
+        joined, now = _joined()
+        return version_assets(html if files or joined is None else joined.html, now)
 
     _joined()
 
     @app.get(JOINED, include_in_schema=False)
     async def console_scripts(request: Request, v: str = "") -> Response:
-        got, now = _joined(), _fresh_build()
+        got, now = await asyncio.to_thread(_joined)
         if got is None:
             return Response("The console's scripts are not here.", status_code=404)
         # only the address that names this very build may be kept for good
@@ -3720,10 +3744,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         """The console's page with its build in it, so an open tab can tell it is older than the
         server (src/api/build.py). Never from a cache. Its scripts come as one file; `?files=1`
         gives the page as it is written, each script a file of its own."""
-        html = render_index(_UI_DIR, app.state.build)
-        if html is not None:
-            joined = None if files else _joined()
-            html = version_assets(joined.html if joined else html, _fresh_build())
+        html = await asyncio.to_thread(_page, files)
         if html is None:
             return Response("The console's page is not here.", status_code=404)
         tag = '"' + hashlib.sha256(html.encode()).hexdigest()[:20] + '"'

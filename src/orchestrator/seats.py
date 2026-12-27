@@ -1017,7 +1017,8 @@ async def roster(
     # The triage bucket map is one slow shared read (about 300 ms live). It starts now and each
     # row waits for it only at the point it needs it, so it overlaps the per-seat reads below.
     bucket_task = asyncio.ensure_future(_triage_bucket_map(pool))
-    trust_projects = workspace_trust.load_projects()  # parsed once for every row
+    # parsed once for every row
+    trust_projects = await asyncio.to_thread(workspace_trust.load_projects)
     seat_rows = await pool.fetch(
         "SELECT o.canonical AS seat_id, "
         " (SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=o.id "

@@ -232,7 +232,7 @@ async def services_part() -> list[dict[str, str]]:
     except (OSError, TimeoutError) as exc:
         raise Unreadable("The list of Osiris's services could not be read.") from exc
     down: list[dict[str, str]] = []
-    mine = _units_this_install_made()
+    mine = await asyncio.to_thread(_units_this_install_made)
     for block in out.decode(errors="replace").split("\n\n"):
         fields = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
         unit = fields.get("Id", "").removesuffix(".service")
@@ -260,7 +260,8 @@ async def never_set_up(pool: asyncpg.Pool) -> bool:
             return False
     except Exception:  # noqa: BLE001 - when it cannot be told, say what is wrong rather than nothing
         return False
-    return not (Path.home() / ".local" / "state" / "osiris" / "last_copy.json").exists()
+    copied = Path.home() / ".local" / "state" / "osiris" / "last_copy.json"
+    return not await asyncio.to_thread(copied.exists)
 
 
 async def read_global(

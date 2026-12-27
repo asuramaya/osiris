@@ -211,7 +211,7 @@ async def live_value(pool: asyncpg.Pool, spec: SettingSpec) -> Any:
         unit = spec.effect.split(":", 1)[1]
         return await _restart_unit_env_value(unit, spec.env_field, spec.type)
     if spec.effect == "next_deploy":
-        return _rendered_backup_timer_value(spec.key)
+        return await asyncio.to_thread(_rendered_backup_timer_value, spec.key)
     return None
 
 
