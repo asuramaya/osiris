@@ -173,3 +173,45 @@ async def test_a_kept_picture_is_old_once_a_writer_is_found(
     for t in list(kept._reading.values()):
         await t
     assert await joined() == 2, (kept.writers.of, kept.writers.learned, kept._learned)
+
+
+async def test_a_commit_made_by_a_program_in_the_background_is_found_by_the_link_of_the_session(
+    actions: Actions, shed: dict[str, Any],
+) -> None:
+    """The words of such a commit came from a file, no tool call holds them: the one conversation
+    that records this link as its own (the line the harness writes when it connects to the
+    service) is the session, and who worked in it then wrote the commit."""
+    repo, folder = shed["repo"], shed["folder"]
+    link = cw._LINK + "three"
+    ref = _commit(repo, "Joined in the background by a program", link, 150)
+    o = await actions.create_or_find_object("Commit", ref, "test")
+    project = await actions.create_or_find_object("SoftwareProject", "repo:shed", "test")
+    await actions.create_link(o, project, "in_repo", "test", NOW, 0.9)
+    stamp = T0.isoformat().replace("+00:00", "Z")
+    connected = json.dumps({"type": "attachment", "timestamp": stamp, "attachment": {
+        "type": "remote_session_change", "url": link}}, separators=(",", ":"))
+    mention = _wrote(151, f"echo {link}")        # a word that mentions it is no connection
+    await _session(actions, folder, "agent:cy", "cy-session", connected, _wrote(10, "ls"))
+    await _session(actions, folder, "agent:di", "di-session", mention)
+    w = cw.Writers(folder)
+    await w.learn(actions.pool, NOW - dt.timedelta(days=1))
+    assert w.of[ref] == cw.Written("agent:cy", True)       # on the folder's own branch
+
+
+async def test_a_link_that_two_conversations_record_names_nobody(
+    actions: Actions, shed: dict[str, Any],
+) -> None:
+    repo, folder = shed["repo"], shed["folder"]
+    link = cw._LINK + "four"
+    ref = _commit(repo, "Joined in the background twice claimed", link, 160)
+    o = await actions.create_or_find_object("Commit", ref, "test")
+    project = await actions.create_or_find_object("SoftwareProject", "repo:shed", "test")
+    await actions.create_link(o, project, "in_repo", "test", NOW, 0.9)
+    stamp = T0.isoformat().replace("+00:00", "Z")
+    connected = json.dumps({"type": "attachment", "timestamp": stamp, "attachment": {
+        "type": "remote_session_change", "url": link}}, separators=(",", ":"))
+    await _session(actions, folder, "agent:cy", "cy-session", connected)
+    await _session(actions, folder, "agent:di", "di-session", connected)
+    w = cw.Writers(folder)
+    await w.learn(actions.pool, NOW - dt.timedelta(days=1))
+    assert w.of[ref].agent is None

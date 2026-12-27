@@ -180,3 +180,20 @@ def test_a_label_is_dropped_only_where_the_list_says_it_and_a_sentence_the_ids_l
     kept = line_title("Willow-table is at fdd38cf1 (table eba81982, project switch bfe2568c) and all mails sent")
     assert "fdd38cf1" in kept or "Willow-table is and" not in kept          # never "is and"
     assert "\u2014" not in line_title("HANDOFF Basil, 26 Dec: a thing is ready and tested for the round")
+
+
+@pytest.mark.parametrize(("text", "want"), [
+    ("Gate 62 = 13304405 (tree bee9b1e7) approved by Hazel in all parts", "Gate 62 approved by Hazel in all parts"),                      # an id takes its equals sign with it
+    ("STATE 26 Dec 15:20. mill-gate-68 = d86c9a30 (tree d53fc53f) in $T/wt-g68: access door", "State of the work: Mill-gate-68 in $T/wt-g68: access door"),
+    ("LIVE = local main = 9c27176d (Global map, inside of a project, six groups)", "State of the work: Global map, inside of a project, six groups"),   # one label at most
+    ("Live and local main: 5f691316", "State of the work, live main"),
+    ("HANDOFF 25 Dec 2026 02:45, basil: gate U live (731f489e)", "Handoff from Basil: Gate U live"),                                      # who is found after the date
+    ("HANDOFF cedar, 26 Dec 2026 (takes the place of 397fdad7). Gate 60 is merged and the round is joined", "Handoff from Cedar: Gate 60 is merged and the round is joined"),
+])
+def test_the_mends_of_the_first_round_of_labels(text: str, want: str) -> None:
+    assert line_title(text) == want
+
+
+def test_the_name_of_the_project_in_front_of_a_colon_goes_where_the_project_column_stands() -> None:
+    assert line_title("barnyard: seasonal job orders added as contact sources", names=frozenset({"barnyard"})) == "Seasonal job orders added as contact sources"
+    assert line_title("barnyard: seasonal job orders added as contact sources") == "barnyard: seasonal job orders added as contact sources"

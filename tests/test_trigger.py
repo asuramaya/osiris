@@ -2910,7 +2910,7 @@ async def test_a_crossed_registry_never_leaks_the_envelope_or_the_resume(
     t = proj / f"{FULL_SID}.jsonl"
     # ...but the session's own signed testimony names a STRANGER
     signed = ('{"type":"user","toolUseResult":'
-              '"{\\"sent\\":9,\\"from\\":\\"agent:zzstranger-ix\\"}"}\n')
+              '"{\\"sent\\":9,\\"from\\":\\"agent:ee99aa11-ix\\"}"}\n')
     t.write_bytes(signed.encode())
     old = _time.time() - 3600
     os.utime(t, (old, old))
@@ -3021,7 +3021,7 @@ async def test_resume_guard_returns_gate_token_directly_not_prose_to_reparse(
     proj.mkdir(parents=True, exist_ok=True)
     t = proj / f"{FULL_SID}.jsonl"
     t.write_bytes(b'{"type":"user","toolUseResult":'
-                  b'"{\\"sent\\":1,\\"from\\":\\"agent:zzstranger-ix\\"}"}\n')
+                  b'"{\\"sent\\":1,\\"from\\":\\"agent:ee99aa11-ix\\"}"}\n')
     await mounts.save_mount(actions.pool, job_dir=str(tmp_path / "jobs" / "abcd1234-ii"),
                             agent_id="agent:abcd1234", project="demo", cwd="/repo/demo",
                             model=None, session_key=None)
@@ -3059,7 +3059,7 @@ async def test_a_launched_body_naming_its_own_session_resumes_but_a_stranger_sti
     assert gate == "crossed-registry"
     # another seat's session: it names someone who is neither the holder nor itself
     t.write_bytes(b'{"type":"user","toolUseResult":'
-                  b'"{\\"sent\\":1,\\"from\\":\\"agent:zzstranger-ix\\"}"}\n')
+                  b'"{\\"sent\\":1,\\"from\\":\\"agent:ee99aa11-ix\\"}"}\n')
     gate2, _ = await trigger_module._resume_guard(
         actions.pool, resume, "agent:holder01", seat_id=None, st=st,
         hop=0, launch_cwd="/repo/demo")
@@ -3411,7 +3411,7 @@ async def test_dispatch_dm_still_refuses_when_deep_history_is_a_different_mind(
     proj.mkdir(parents=True, exist_ok=True)
     t = proj / f"{FULL_SID}.jsonl"
     stranger_signed = (b'{"type":"user","toolUseResult":'
-                       b'"{\\"sent\\":1,\\"from\\":\\"agent:zzstranger-ix\\"}"}\n')
+                       b'"{\\"sent\\":1,\\"from\\":\\"agent:ee99aa11-ix\\"}"}\n')
     t.write_bytes(_deep_transcript_bytes(signed_line=stranger_signed, total_size=500_000))
     await mounts.save_mount(actions.pool, job_dir=str(tmp_path / "jobs" / "abcd1234"),
                             agent_id="agent:abcd1234", project="demo", cwd="/repo/demo",

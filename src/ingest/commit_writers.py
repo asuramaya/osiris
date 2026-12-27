@@ -101,6 +101,27 @@ def _says(path: str, c: _Commit) -> bool:
     return hit is not None and hit[0] == "exact"
 
 
+def _names_link(path: str, link: str) -> bool:
+    """True when the conversation records this link as its own: the line the harness writes when
+    the session is connected to the service ("remote_session_change"), not a word that merely
+    mentions the link."""
+    import mmap
+
+    try:
+        with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+            at = mm.find(link.encode())
+            while at >= 0:
+                start = mm.rfind(b"\n", 0, at) + 1
+                end = mm.find(b"\n", at)
+                line = mm[start:end if end >= 0 else len(mm)]
+                if b"remote_session_change" in line:
+                    return True
+                at = mm.find(link.encode(), at + 1)
+    except (OSError, ValueError):
+        return False
+    return False
+
+
 class Writers:
     """What was worked out so far. `of` answers at once; `learn` works out what is missing."""
 
@@ -209,6 +230,24 @@ class Writers:
                 if link:
                     self._links[link] = fits[0]
                 return fits[0]
+        # a commit made by a program that ran in the background of a session (the words came
+        # from a file, no tool call holds them): the link of the conversation itself names it.
+        # Every conversation records the link it has with the service once, in a line of its own;
+        # the one transcript that holds this link, among those open then, is the session.
+        if link and made:
+            c = made[0]
+            rows = await pool.fetch(
+                "SELECT session_id, max(source_path) AS path FROM agent_sessions "
+                "WHERE harness = $1 AND from_at <= $3 AND coalesce(to_at, $3) >= $2 "
+                "GROUP BY session_id", HARNESS, c.at - _BEFORE, c.at + _AFTER)
+            holders = []
+            for r in rows:
+                file = await asyncio.to_thread(_find_file, r["session_id"], r["path"], self._root)
+                if file is not None and await asyncio.to_thread(_names_link, file, link):
+                    holders.append(str(r["session_id"]))
+            if len(holders) == 1:
+                self._links[link] = holders[0]
+                return holders[0]
         return None
 
     async def _agent(self, pool: asyncpg.Pool, session: str, at: datetime) -> str | None:

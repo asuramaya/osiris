@@ -769,7 +769,7 @@ def test_soul_key_enroll_recovery_and_recover_round_trip_with_a_fake_device(
     assert set(blob) == {"credential_id", "salt", "wrapped_key", "key_fingerprint", "rp_id"}
 
     status = soul_crypto.soul_key_status(path=str(key_file))
-    assert status["recovery_paths_enrolled"] == ["fido2"]
+    assert status["recovery_paths_enrolled"] == ["fido2-prf"]   # the kind of its one recipient
     assert status["recovery_warning"] is not None  # still only 1 path
 
     # simulate recovering onto a fresh box: remove the live key, keep the blob
@@ -861,3 +861,30 @@ def test_soul_key_recover_refuses_a_tampered_blob(
     assert "error" in out
     assert "fingerprint" in out["error"]
     assert not key_file.exists()  # refused BEFORE writing anything
+
+
+def test_the_recovery_warning_counts_every_recipient_of_the_envelope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The status said 'fido2' once however many recipients the envelope has, so it always
+    warned of a single path. It now lists each recipient's kind, and an older single
+    enrollment (not an envelope) still counts as the one path it was."""
+    from src.ingest import soul_envelope
+
+    key = tmp_path / "key"
+    key.write_text("k")
+    Path(str(key) + ".recovery.json").write_text("{}")
+    two = [{"kind": "hardware", "id": "r0"}, {"kind": "code", "id": "c1"}]
+    monkeypatch.setattr(soul_envelope, "envelope_recipients", lambda *, path=None: two)
+    out = soul_crypto.soul_key_status(path=str(key))
+    assert out["recovery_paths_enrolled"] == ["hardware", "code"]
+    assert out["recovery_warning"] is None
+    monkeypatch.setattr(soul_envelope, "envelope_recipients", lambda *, path=None: two[:1])
+    one = soul_crypto.soul_key_status(path=str(key))
+    assert one["recovery_paths_enrolled"] == ["hardware"] and one["recovery_warning"]
+
+    def unreadable(*, path: str | None = None) -> list[dict[str, str]]:
+        raise soul_envelope.EnvelopeUnreadable("not an envelope")
+
+    monkeypatch.setattr(soul_envelope, "envelope_recipients", unreadable)
+    assert soul_crypto.soul_key_status(path=str(key))["recovery_paths_enrolled"] == ["fido2"]

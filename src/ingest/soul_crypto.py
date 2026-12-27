@@ -839,6 +839,19 @@ def soul_key_init(
     }
 
 
+def _recovery_kinds(path: str | None) -> list[str]:
+    """One entry for each way back in that the recovery file holds: the kinds of the recipients
+    of a key envelope ("hardware", "code", ...). A file that is not an envelope (an older
+    single FIDO2 enrollment) or cannot be read counts as the one path it always was."""
+    try:
+        from src.ingest.soul_envelope import envelope_recipients
+
+        kinds = [str(r.get("kind") or "recovery") for r in envelope_recipients(path=path)]
+    except (ValueError, OSError, KeyError):
+        kinds = []
+    return kinds or ["fido2"]
+
+
 def soul_key_status(*, path: str | None = None) -> dict[str, Any]:
     """Facts about the key `_key_file_path` resolves to, reflecting the rewritten
     key-custody design. Never the key bytes themselves: that would defeat the
@@ -847,9 +860,10 @@ def soul_key_status(*, path: str | None = None) -> dict[str, Any]:
     "host+tpm2" / "file" / "missing", read from `_meta_path` for a credential or
     inferred "file" for a legacy plaintext key), `created_age_seconds` (of
     whichever file actually carries the secret), `rotation_in_flight` (a
-    `.legacy` sibling exists), and `recovery_paths_enrolled` (a list, "fido2"
-    when `_recovery_path` exists) with `recovery_warning` set whenever that list
-    has 1 or fewer entries (losing the sole enrolled path loses the data).
+    `.legacy` sibling exists), and `recovery_paths_enrolled` (a list: one entry
+    for each recipient of the key envelope, "fido2" for an older single enrollment) with
+    `recovery_warning` set whenever that list has 1 or fewer entries (losing the sole
+    enrolled path loses the data).
     Callers who also want the live soul_lines legacy-row census (a DB read this
     pool-free module deliberately never does) compose this with `soul_store.
     encrypt_existing_soul_lines(pool, dry_run=True)` themselves; that's
@@ -878,7 +892,7 @@ def soul_key_status(*, path: str | None = None) -> dict[str, Any]:
         created_age_seconds = max(0.0, time.time() - carrier.stat().st_ctime)
     recovery_paths: list[str] = []
     if _recovery_path(resolved).exists():
-        recovery_paths.append("fido2")
+        recovery_paths = _recovery_kinds(path)
     return {
         "present": present, "path": str(resolved), "backend": backend,
         "created_age_seconds": created_age_seconds,

@@ -149,14 +149,17 @@ async def _live(pool: asyncpg.Pool, now: datetime) -> tuple[dict[str, str], set[
 
 
 def _title(row: dict[str, Any]) -> str:
-    return _title_of(str(row.get("corrected") or row.get("summary") or ""))
+    words = str(row.get("corrected") or row.get("summary") or "")
+    return _title_of(words, _project(row.get("repo")).lower())
 
 
 # Every open thread is read again every few seconds while somebody looks, and its words hardly ever
 # change: with long texts, working the same titles out again held the server up each time.
 @lru_cache(maxsize=4096)
-def _title_of(words: str) -> str:
-    return line_title(words.strip(), limit=140) or "A thread with no text"
+def _title_of(words: str, project: str = "") -> str:
+    # the project column stands beside the title: its name in front of a colon is not said twice
+    names = frozenset({project} if project else ())
+    return line_title(words.strip(), limit=140, names=names) or "A thread with no text"
 
 
 _NEEDS_YOU = re.compile(

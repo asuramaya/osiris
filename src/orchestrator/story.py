@@ -112,9 +112,15 @@ async def _resolve(pool: asyncpg.Pool, ref: str) -> asyncpg.Record | None:
         ref = f"message:{ref}"
     sel = "SELECT id, type, canonical, created_at FROM objects "
     if ":" in ref:
-        return await pool.fetchrow(
+        found = await pool.fetchrow(
             sel + "WHERE canonical = $1 ORDER BY (type IN ('Decision','Thread','Commit',"
             "'Message')) DESC, type LIMIT 1", ref)
+        short = re.fullmatch(r"(commit|decision|thread):([0-9a-f]{6,11})", ref.lower())
+        if found is None and short:       # a name by its first letters, as the page writes it
+            found = await pool.fetchrow(
+                sel + "WHERE canonical LIKE $1 || '%' AND type = $2 ORDER BY created_at LIMIT 1",
+                f"{short.group(1)}:{short.group(2)}", short.group(1).capitalize())
+        return found
     if _WHOLE_ID.match(ref):         # the id the console's own lists carry
         return await pool.fetchrow(sel + "WHERE id = $1::text::uuid", ref)
     if _SHORT.match(ref):
@@ -498,6 +504,27 @@ async def _person_words(pool: asyncpg.Pool, agent: str | None,
     return await asyncio.to_thread(read)
 
 
+async def _plain_names(pool: asyncpg.Pool, who: list[Any]) -> dict[str, str]:
+    """A plain name for each address of a mail: an agent by its seat or its name, a seat by its
+    handle, a program as "the system", the person as "the operator". Unknown ones are left out."""
+    named: dict[str, str] = {}
+    ids = [str(w) for w in dict.fromkeys(who) if w]
+    named.update(await _handles(pool, [i for i in ids if i.startswith("agent:")]))
+    for i in ids:
+        if i.startswith(("cron:", "system:", "deploy:")):
+            named[i] = "the system"
+        elif i in _PERSON or i == "operator":
+            named[i] = "the operator"
+    seats = [i for i in ids if i.startswith("seat:")]
+    if seats:
+        for r in await pool.fetch(
+                "SELECT o.canonical, a.value::text AS v FROM objects o JOIN assertions a "
+                "ON a.object_id = o.id WHERE o.type = 'Seat' AND o.canonical = ANY($1::text[]) "
+                "AND a.name = 'handle' AND a.is_current", seats):
+            named[r["canonical"]] = _text(r["v"])
+    return named
+
+
 async def _handles(pool: asyncpg.Pool, agents: list[str]) -> dict[str, str]:
     """A person's word for each agent: the handle of the seat it held, else the name it was
     given. An agent with neither has no name here, never its id."""
@@ -813,6 +840,9 @@ async def read_story(
 
     from src.orchestrator.line_title import line_title
 
+    talkers = await _plain_names(
+        pool, [x for m in exchange for x in (m["from_agent"], m["to_agent"])])
+
     if ask_for is not None:
         ask_for.pop("_at", None)
     for part in (asked, answered, ask_for):
@@ -826,6 +856,8 @@ async def read_story(
         "changed": changed, "names": names_in_words,
         "took": took, "around": around, "sources": sorted(set(sources)),
         "exchange": [{"ref": f"message:{m['id']}", "who": m["from_agent"], "to": m["to_agent"],
+                      "name": talkers.get(str(m["from_agent"])),
+                      "to_name": talkers.get(str(m["to_agent"])),
                       "at": _iso(m["created_at"]), "text": str(m["body"] or "")[:_TEXT_MAX],
                       "line": line_title(_titled(m["body"]), m.get("headline"))}
                      for m in exchange] or None,

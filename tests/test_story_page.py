@@ -184,3 +184,20 @@ def test_a_commit_only_named_in_the_words_stands_apart_from_what_changed() -> No
     assert "Not in yet" in got["named"] and "bbbbbbbb" not in got["named"]      # no story to open, so no button
     assert "<h4>Changed</h4>" not in got["named"]
     assert "Made while working on" in got["while_"] and "<h4>Asked</h4>" not in got["while_"]
+
+
+@needs_node
+def test_a_commit_is_named_as_one_the_mails_have_names_and_the_head_takes_the_servers_line() -> None:
+    got = _run("""
+      const d={ref:'decision:x',kind:'decision',asked:null,answered:{kind:'decision',who:'agent:a',text:'STATE OF THE BOARD, ada, 2026-12-26 about 23:25 local, replaces a510fbfc.',line:'State of the work: replaced by a newer one'},
+        changed:[{hash:'aaaaaaaa',title:'Make the lamp bright',files:null,files_n:2}],
+        exchange:[{ref:'message:1',who:'agent:e08c3850-g85',name:'Ada',text:'Hello',at:'2026-12-20T10:00:00Z'},{ref:'message:2',who:'cron:undelivered',name:'a notice of the system',text:'Not delivered',at:'2026-12-20T10:01:00Z'}]};
+      return {head:s.storyTitle(d), html:s.storyHtml(d)};""")
+    assert got["head"] == "State of the work: replaced by a newer one"
+    assert "Commit aaaaaaaa" in got["html"] and "<b>Ada " in got["html"] and "a notice of the system" in got["html"] and "e08c3850" not in got["html"]
+
+
+def test_asked_and_answered_stand_on_one_soft_ground_and_the_marks_of_a_file_are_twelve_pixels() -> None:
+    css = (_STATIC / "story.css").read_text()
+    assert ".sty-say.at { background: var(--chip); }" in css and "outline: 2px solid var(--blue)" not in css
+    assert ".sty-fm { flex: none; width: 56px; font-size: 12px; color: var(--text); }" in css

@@ -46,6 +46,7 @@ _ACRONYMS = frozenset({"MCP", "API", "CLI", "NAS", "EQ", "PR", "UI", "URL", "HTT
                        "DAW", "MIDI", "USB", "SSD", "TLS", "SSH", "CI", "AI", "UTC", "CST", "PIV", "FA", "MMS", "NHTSA", "US", "TX"})
 _MACHINE = re.compile(r"^MACHINE-MINTED\b[^:]*(?:HANDOFF)?[^:]*:?")
 _HEADING = re.compile(r"^(HANDOFF|STATE(?: OF THE BOARD)?)\b((?:[^:.]|(?<=\d):(?=\d)|(?<=\d)\.(?=\d)){0,90})(?:[:.]\s+|\s*\(|$)")
+_LIVE = re.compile(r"^(?:LIVE\s*=\s*local main|Live and local main)\s*[=:]?\s*(?:" + _HEX + r")?\s*(?:\((.*)\))?\s*[:;,.]?\s*", re.I)
 _OWED = re.compile(r"^(?:OPERATOR(?: [A-Z]+){0,2}\s+(?:owed|OWED)|OWED by [\w-]+)\b(?:\s*\([^)]*\))?\s*:?\s*")
 _PINNED = re.compile(r"^(?:([A-Z]+) )?PINNED(?: by operator)?\s*(?:\([^)]*\)|\d{4}-\d\d-\d\d)?\s*:?\s*")
 _SLUG = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)+(?:\s+[0-9a-f]{7,12})?(?:\s*\([^)]*\))?\s*[:,]\s+")
@@ -70,7 +71,7 @@ def _seat_names() -> frozenset[str]:
 
 
 def _plain_words(t: str) -> int:
-    t = _HEX_RE.sub(" ", t)
+    t = re.sub(r"\S*/\S*", " ", _HEX_RE.sub(" ", t))
     return len([w for w in re.findall(r"[A-Za-z][a-z']{2,}", t) if w.lower() not in _FILLER])
 
 
@@ -92,13 +93,20 @@ def _labels(t: str, names: frozenset[str], owed_here: bool) -> tuple[str, str]:
     if m := _HEADING.match(t):
         rest = t[m.end():].strip()
         head = m.group(1)
-        who = re.match(r"\s*([A-Za-z][\w-]*)\b(?!\s*\d{4})", m.group(2))
-        word = who.group(1) if who and who.group(1).lower() not in ("of", "for", "the", "a", "at", "on", "newer") and not re.fullmatch(r"\d.*|[A-Z][a-z]{2}", who.group(1)) else ""
+        tail = re.sub(r"\d{1,2} [A-Z][a-z]{2}(?: \d{4})?|\d{4}-\d\d-\d\d|~?\d{1,2}:\d{2}|\b(?:CST|UTC|local|about|night|evening|morning|newer|takes|the|place|of|for|a|at|on|[A-Z]{1,2}\d*|g\d+)\b", " ", m.group(2))
+        who = next((w for w in re.findall(r"[A-Za-z][\w-]{2,}", tail) if w.lower() in (names | _seat_names()) or w[:1].isupper()), "")
+        word = who if who and not re.fullmatch(r"[IVXLC]+", who) else ""
         sign = ("Handoff" if head == "HANDOFF" else "State of the work") + (f" from {word[:1].upper() + word[1:]}" if word else "")
         day = _DAY.search(m.group(2))
-        if _plain_words(rest) < 4:
+        if _plain_words(rest) < 2:
             return "", sign + (f", {day.group(1)}" if day else "")
         t = rest
+    elif (m := _LIVE.match(t)) and re.match(r"LIVE|Live and local", t):
+        inner = (m.group(1) or "").strip() or t[m.end():].strip()
+        sign = "State of the work"
+        if _plain_words(inner) < 3:
+            return "", sign + ", live main"
+        t = inner
     elif m := _OWED.match(t):
         t, sign = t[m.end():].strip(), "" if owed_here else "Waits for you"
     elif m := _PINNED.match(t):
@@ -119,6 +127,7 @@ def _labels(t: str, names: frozenset[str], owed_here: bool) -> tuple[str, str]:
 def _plain_ids(t: str) -> str:
     """The ids inside the words go: a bracket made of ids, "at <hash>", a bare hash."""
     was = t
+    t = re.sub(r"\s*=\s*" + _HEX + r"(?:\s*\([^()]*\))?", "", t, flags=re.I)     # "Gate 62 = <hash> (tree ...)": the sign goes with the id
     t = _IDS_PAREN.sub("", t)
     t = re.sub(r"\s*" + _HEX + r"\.\." + _HEX, "", t, flags=re.I)
     t = _AT_HASH.sub("", t)

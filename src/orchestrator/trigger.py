@@ -54,6 +54,9 @@ from src.orchestrator.signatures import (
     SIGNED_ACTS as _SIGNED_ACTS,
 )
 from src.orchestrator.signatures import (
+    is_agent_id,
+)
+from src.orchestrator.signatures import (
     newest_signatures as _newest_signatures,
 )
 
@@ -1185,7 +1188,7 @@ def _resident_of_deeper_sync(
         for line in reversed(chunk.splitlines()):
             for pat in (_SIGNED_ACTS if acts_only else _SIGNED):
                 m = pat.search(line)
-                if m:
+                if m and is_agent_id(m.group(1)):
                     return m.group(1), t
         end = start
     return None, t

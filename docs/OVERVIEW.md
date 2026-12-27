@@ -49,8 +49,8 @@ in.
 ## The console and the CLI
 
 The console is a page at `http://127.0.0.1:8011/ui/`. It is the place to work with your agents:
-their conversations, the messages between them, the files of their projects, open work, the map
-of the graph, settings and backups. See [`CONSOLE.md`](CONSOLE.md).
+their conversations, the messages between them, the files of their projects, open work, a table
+and a map of everything or of one project, the story of any one thing, settings and backups. See [`CONSOLE.md`](CONSOLE.md).
 
 The command `osiris` does the same from a terminal, and an agent uses the MCP tools. Most commands
 that read take `--json` for scripts. See [`docs/CLI.md`](CLI.md) for the full reference.

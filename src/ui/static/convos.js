@@ -68,7 +68,7 @@ function convoPairOnly(c, from) { return c.kind === 'private' && !c.title && (c.
 function convoEntryHtml(c, now) {
   var last = c.last || {}, quiet = c.kind === 'notices', waits = quiet ? '' : convoWaits(c), yours = !quiet && convoWaitsForYou(c), who = last.event || !last.from || quiet || convoPairOnly(c, last.from) ? '' : last.from + ': ';
   return '<li class="sd-it rm-it' + (quiet ? ' rm-quiet' : '') + '"><button type="button" class="sd-open" data-convo="' + homeText(String(c.id)) + '"' + (String(c.id) === CONVOS.open ? ' aria-current="true"' : '') + '><span class="sd-mid"><span class="rm-top"><b>' + homeText(convoTitle(c)) + '</b><small>' + homeText(last.at ? sideShort(last.at, now) : '') + '</small></span>' +
-    '<span class="rm-last">' + homeText(last.event || quiet ? convoNotice(last.text) : who + convoOneLine(convoSay(last.text, last.from))) + '</span><small' + (yours ? ' class="sd-amber"' : '') + '>' + homeText(quiet ? c.project || '' : [waits || (c.kind === 'project' ? convoNames(c.people, 5) : c.title ? convoNames(c.people) : ''), c.unread_for_you ? c.unread_for_you + ' new for you' : ''].filter(Boolean).join(' · ')) + '</small></span></button></li>';
+    '<span class="rm-last">' + homeText(last.event || quiet ? convoNotice(last.text) : who + convoOneLine(convoSay(last.text, last.from))) + '</span><small' + (yours ? ' class="sd-amber"' : '') + '>' + homeText(quiet ? c.project || '' : [waits || (c.kind === 'project' ? convoNames(c.people, 5) : c.title ? convoNames(c.people) : ''), c.unread_for_you ? c.unread_for_you + ' unread' : ''].filter(Boolean).join(' · ')) + '</small></span></button></li>';
 }
 
 // ── One conversation ────────────────────────────────────────────────────────

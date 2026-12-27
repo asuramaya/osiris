@@ -67,9 +67,11 @@ function storyTitle(d) {
     return (typeof lineTitle === 'function' ? lineTitle(plainMd) : '') || plainMd.slice(0, 110) || d.ref;
   }
   var first = function(t) { return String(t || '').split('\n')[0]; }, plain = function(t) { return typeof lineTitle === 'function' ? lineTitle(first(t)) : first(t).slice(0, 140); };
+  // the server's own line (the one rule for a title) where it is sent; the words of the page only where it is not
+  var said = function(p) { return p && (p.line || plain(p.text)); };
   if (d.kind === 'commit' && (d.changed || []).length) return d.changed[0].title || d.ref;
-  if (d.kind === 'decision' && d.answered) return plain(d.answered.text) || d.ref;
-  return plain(d.asked && d.asked.text) || plain(d.answered && d.answered.text) || d.ref;
+  if (d.kind === 'decision' && d.answered) return said(d.answered) || d.ref;
+  return said(d.asked) || said(d.answered) || d.ref;
 }
 // A path is its name first, its folder small and quiet behind it, cut in the middle; one line each, never broken inside a word.
 function storyMid(folder, max) {
@@ -100,7 +102,7 @@ function storyFiles(files, hash, job) {
 function storyChanged(list, job) {
   return (list || []).map(function(c) {
     var n = c.files_n != null ? c.files_n : (c.files || []).length;
-    return '<div class="sty-card"><div class="sty-by"><b>' + storyEsc(c.hash || c.ref || '') + '</b>' + (c.by_name || c.by ? ' <span class="sty-when">' + storyEsc(storyMaker(c.by_name ? 'agent:' + c.by_name : c.by)) + '</span>' : '') + (c.at ? ' <span class="sty-when">' + storyEsc(storyWhen(c.at)) + '</span>' : '') + '</div>' +
+    return '<div class="sty-card"><div class="sty-by"><b>' + (c.hash ? 'Commit ' : '') + storyEsc(c.hash || c.ref || '') + '</b>' + (c.by_name || c.by ? ' <span class="sty-when">' + storyEsc(storyMaker(c.by_name ? 'agent:' + c.by_name : c.by)) + '</span>' : '') + (c.at ? ' <span class="sty-when">' + storyEsc(storyWhen(c.at)) + '</span>' : '') + '</div>' +
       '<p class="sty-line">' + storyEsc(c.title || '') + '</p>' + (c.files && c.files.length ? storyFiles(c.files, c.hash, job) : c.files == null ? '<p class="sty-none">' + (n ? n + (n === 1 ? ' file' : ' files') + ' changed' : 'The files of this change are not recorded') + '</p>' : '') + '</div>';
   }).join('');
 }
@@ -126,7 +128,7 @@ function storyThread(d) {
   var asked = d.asked && d.asked.ref, ans = d.answered && d.answered.ref;
   return ex.map(function(m) {
     var me = String(m.who || '') === 'operator', at = m.ref === asked || m.ref === ans, words = m.text || m.line || '';
-    return '<div class="sty-say' + (me ? ' me' : '') + (at ? ' at' : '') + '"><b>' + storyEsc(String(m.who || '').replace(/^(agent|seat):/, '').replace(/^operator$/, 'You')) + ' <span class="sty-when">' + storyEsc(storyAgo(m.at)) + '</span></b>' +
+    return '<div class="sty-say' + (me ? ' me' : '') + (at ? ' at' : '') + '"><b>' + storyEsc(m.name === 'the operator' ? 'You' : m.name || String(m.who || '').replace(/^(agent|seat):/, '').replace(/^operator$/, 'You')) + ' <span class="sty-when">' + storyEsc(storyAgo(m.at)) + '</span></b>' +
       (words ? '<p>' + storyEsc(words) + '</p>' : '<button type="button" class="sty-lnk" data-story="' + storyEsc(m.ref) + '">Open this mail</button>') + '</div>';
   }).join('');
 }

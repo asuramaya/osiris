@@ -18,8 +18,9 @@ terminal except where it says so.
 
 - **The rail** on the left names the pages: Agents, Map, then (after a rule) Backups and
   Settings. `[` shows or hides the names. `]` shows or hides the right side.
-- **The search box** at the top finds agents, work, mail, settings and commands. `Ctrl+K`
-  (or `/` when you are not typing) opens it. `Esc` closes it.
+- **The search box** at the top finds agents, work, mail, settings and commands, and, as the answer
+  comes in, threads, decisions and messages. `Ctrl+K` (or `/` when you are not typing) opens it. `Esc`
+  closes it. See [Search](#search).
 - **The bar at the foot** is a row of small facts, each a button: agents working and
   idle, what needs you, unread messages, how much of your Claude plan is used, the last
   backup, and Settings. Press one to go there. Its size (automatic, icons or words)
@@ -58,11 +59,79 @@ edge of the list, or use `Left` / `Right` on it, to change its width.
   when the right side is closed. For everything or a project it says how many agents work and how many
   ask something of you.
 
-### A project, and everything
+## Global and a project
 
-Press a project's name, or Everything, in the path. The page is made like a conversation: what
-needs you stands in it as messages, and you answer in the box at the foot. With nothing waiting it
-shows the newest conversations.
+Press Everything, or a project's name, in the path.
+
+- **Everything** (Global) starts with **For you**: what waits for you, as messages from the agents that
+  asked, newest at the foot. Press one and the box at the foot says who you are answering. With nothing
+  waiting the part is not drawn. Under it stands the [table](#the-table) of everything. A switch,
+  **Table | Map**, shows the same places as a picture: one cloud for each project (its size is how many
+  things it holds, its brightness when it last moved), the agents round the project they work in, and one
+  line for each pair that wrote to each other. Press a cloud to step into that project.
+- **A project** has a switch of three: **Conversation | Table | Map**. The conversation is the
+  project's own: what needs you stands in it as messages and you answer in the box at the foot; with nothing
+  waiting it shows the newest messages. The table is every thing of the project. The map is the project
+  from the inside: its agents, and around each what it made, the newest nearest. What you chose is kept for each
+  project in this browser.
+
+## The table
+
+One line for each thing, newest first: what it is called, who made it, the project (on Everything only), what
+kind it is and when. A press on a line opens its [story](#the-story-of-one-thing).
+
+- **The title** is the writer's own headline where one was written. Otherwise it is the first whole thought of
+  the words, in plain letters: a label in front (a heading, a branch and its hash), the ids inside, and words
+  in capitals are taken out or made plain. Only what is shown changes: the story holds the whole text and
+  search finds every word.
+- **Kind** and **When** at the head sort the whole list, not only what is on screen.
+- **The groups** (Work, Changes, Messages, Agents and people, Knowledge, Suggestions) narrow it. They are the
+  same chips as over the Map, and a group you chose stays chosen when you change between Table and Map.
+- **Filter by words** is the box at the top of the table.
+- **New since you last looked.** Where there is something new a line says how many, and a press shows only those;
+  new lines carry a small dot. What you looked at last is kept for each place in this browser only, and moves
+  on when you leave the page, never while you read.
+- Long lists are read in as you scroll; nothing is paged.
+
+## The story of one thing
+
+Press a decision, a work item, a commit or a message, anywhere it stands (a table, a project's page, the
+work at the right, a name in a conversation). Its story opens over the middle of the page. `Esc` or Close
+closes it and leaves the page under it as it was. Back goes one step when you went from one story to the next.
+
+- **Asked, answered, changed.** What was asked for, who asked and when; what was answered or decided and how
+  long after; what changed, with its files by name (many files are folded by folder, and a press on a file opens
+  its change in the middle). A part that nothing records says so: nothing is guessed.
+- **Before and After.** The two buttons at the top, or `Left` and `Right`, go to what the same agent did
+  just before and just after. What a program wrote on its own is left out.
+- **The conversation then.** Where Osiris can tell the moment in the agent's conversation, the lines round it
+  stand at the side, drawn as in the chat, the moment on a slightly stronger ground, and **Open in the chat**
+  goes to that place. Where it cannot be sure, nothing is shown in its place.
+- **Times** say "2 hours ago" and the day and the clock beside it, so asked, answered and changed can be told apart.
+- **Reopen** brings a finished work item back; **technical details** at the foot are folded and read when opened.
+- **Other things** (an agent, a file, a reference, a practice, a project and more) have the same place with what is
+  known of them and what they are linked with, in words ("used by 3 decisions"). Under a group, **Show all** reads
+  every link.
+
+## Names in a conversation
+
+Where an agent's words, or a message from another agent, name a decision, a work item, a commit or a message (its
+address, the first letters of its id, a commit hash, or "mail" and a number) and Osiris knows it, the name is a
+quiet link, with a dotted line under it. A press opens its story beside the conversation; `Esc` returns to the same
+place in the conversation. Nothing inside code is linked, a name nobody knows stays plain words, and your own words
+are never changed.
+
+## Since you last looked
+
+Everything starts, under For you, with one line of what finished or failed since you last looked, and a table says
+how many things are new (see above). Both are kept in this browser only.
+
+## Search
+
+The box at the top searches in this order: what is open (its own lines, work and mail, at once), mail, agents
+(by a few letters of the name), then everything: settings, commands, threads, decisions and messages as the
+server answers. A hit opens where it lives, and what it finds in the graph opens as a story. The address of the
+page names the place, so Back and reload return to it.
 
 ## Messages
 
@@ -127,9 +196,12 @@ working, the editor says "NAME is working here".
 
 ## Map
 
-The Map draws what Osiris knows as a graph. Move to look around, press a thing to see what
-it is and where it came from, and `Esc` clears what you focused. Its address is
+The Map page draws what Osiris knows as a graph. Move to look around, press a thing to see what
+it is and where it came from, and `Esc` clears what you focused. The groups over it (Work, Changes,
+Messages, Agents and people, Knowledge, Suggestions) narrow it, and Today, This week and Everything
+choose how far back. A drawer at the foot holds the [table](#the-table) of what is on the map. Its address is
 `?page=map`, so Back and reload return to it. How it is laid out is a group in Settings.
+(Global and every project have a map of their own: see [Global and a project](#global-and-a-project).)
 
 ## Backups
 
@@ -150,5 +222,6 @@ and keeps your answer with the change. Details: [`REFERENCE.md`](REFERENCE.md).
 ## The phone
 
 On a narrow screen the console shows one part at a time: the list, the conversation or the right
-side, with a way back to the list. The desktop view is the finished one; the phone view is still
-being worked on.
+side, with a way back to the list. A story opens over the page it was pressed on, with Before and After on a
+row of their own. In a table the key and the status are left out so the summary has the width. The conversation, the Map
+and the table work the same, with things to press large enough for a thumb.

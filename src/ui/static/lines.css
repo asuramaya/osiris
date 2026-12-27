@@ -207,3 +207,4 @@ body:has(#overlay:not([hidden])) #entity-taxonomy-bar, body:has(#overlay:not([hi
   .tb-phone button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 }
 @media (max-width: 720px) and (pointer: coarse) { .tb-phone button { min-height: 40px; } }
+.ov-global, .ov-project { justify-content: flex-start; }   /* a table with few lines stands at the top, not at the foot like a conversation */

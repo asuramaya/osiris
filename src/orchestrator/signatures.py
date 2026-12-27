@@ -25,6 +25,21 @@ SIGNED_WHISPERS = [
 ]
 SIGNED = [*SIGNED_ACTS, *SIGNED_WHISPERS]
 
+# What an agent's id looks like in the registry: a session's hex name (8 or more letters of it), or
+# a seat's own ("seat-..."), or a name carrying the mark of a generation (a roman numeral or g<N>).
+# A program that signs its mails with a name of its own (`agent:commit-queue`) has none of these:
+# read as the newest act of a session, it made the daemon take that session for another agent and
+# refuse to wake it. Programs sign as `cron:` or `system:`; a name that has not the shape of an
+# agent is passed over here.
+_AGENT_ID = re.compile(
+    r"agent:(?:(?:seat-)?[0-9a-f]{8,}(?:-[A-Za-z0-9]+)*|seat-[A-Za-z0-9-]+"
+    r"|[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-(?:[ivxlc]+|g\d+))")
+
+
+def is_agent_id(name: str) -> bool:
+    """True where `name` has the shape of an agent of the registry."""
+    return _AGENT_ID.fullmatch(name) is not None
+
 
 def newest_signatures(lines: list[str]) -> tuple[str | None, str | None]:
     """(newest ACT signature, newest WHISPER greeting) in `lines`, newest-first scan.
@@ -35,12 +50,12 @@ def newest_signatures(lines: list[str]) -> tuple[str | None, str | None]:
     for line in reversed(lines):
         for pat in SIGNED_ACTS:
             m = pat.search(line)
-            if m:
+            if m and is_agent_id(m.group(1)):
                 return m.group(1), whisper
         if whisper is None:
             for pat in SIGNED_WHISPERS:
                 m = pat.search(line)
-                if m:
+                if m and is_agent_id(m.group(1)):
                     whisper = m.group(1)
                     break
     return None, whisper

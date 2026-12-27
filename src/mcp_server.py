@@ -1895,6 +1895,15 @@ async def _resolve(pool: asyncpg.Pool, ref: str) -> uuid.UUID | None:
 
 # --- orientation ------------------------------------------------------------
 
+def _tool_is_visible(name: str) -> bool:
+    """True where `name` is a tool an agent can see: registered and not marked deprecated."""
+    try:
+        tool = mcp._tool_manager.get_tool(name)
+    except Exception:  # noqa: BLE001 - the lookup raising only means there is no such tool
+        return False
+    return tool is not None and not (getattr(tool, "meta", None) or {}).get("deprecated")
+
+
 @mcp.tool()
 async def suggest_sources(object_ref: str) -> dict[str, Any]:
     """The playbook for an object (UUID or name): which sources to collect and which
@@ -1904,7 +1913,15 @@ async def suggest_sources(object_ref: str) -> dict[str, Any]:
     if oid is None:
         return {"error": f"no object matches {object_ref!r}"}
     otype = await pool.fetchval("SELECT type FROM objects WHERE id=$1", oid)
-    return {"object_id": str(oid), "type": otype, "capabilities": as_dicts(suggest(otype or ""))}
+    # only what an agent can call: a capability whose tool is retired (hidden) is left out and
+    # counted, so the playbook never points at a tool nobody can see
+    every = suggest(otype or "")
+    seen = [c for c in every if _tool_is_visible(c.tool.split("(")[0].strip())]
+    out: dict[str, Any] = {"object_id": str(oid), "type": otype, "capabilities": as_dicts(seen)}
+    if len(seen) < len(every):
+        out["left_out"] = len(every) - len(seen)
+        out["left_out_because"] = "their tools are retired"
+    return out
 
 
 @mcp.tool()

@@ -639,12 +639,14 @@ def test_a_resting_projects_table_says_when_it_was_last_worked_on_and_commits_ar
             await page.route("**/compositions/run-spec", spec)
             await page.evaluate("localStorage.setItem('osiris.project.view.alpha', 'table'); switchSurface('conversations'); talkOpenProject('alpha', false)")
             await _until(page, "document.querySelectorAll('#tb .tb-row').length === 2")
+            top = await page.evaluate("document.getElementById('tb').getBoundingClientRect().top - document.getElementById('talk-body').getBoundingClientRect().top")
             got = await page.evaluate("({ rest: (document.querySelector('.tb-rest') || {}).textContent, titles: [...document.querySelectorAll('#tb .tb-t')].map(e => e.textContent), when: document.querySelector('#tb .tb-when').textContent })")
             await browser.close()
-            return {"errors": errors, "got": got}
+            return {"errors": errors, "got": got, "top": top}
 
     got = _run(go())
     assert not got["errors"], got["errors"]
+    assert got["top"] < 120, got      # a table with two lines stands at the top, not at the foot
     assert got["got"]["rest"] == "Last worked on November 18" and got["got"]["titles"] == ["Old work", "Older work"], got
     assert got["got"]["when"].endswith(" d"), got      # by its own date, not "3 min"
 
@@ -703,3 +705,24 @@ def test_the_messages_tab_and_the_bottom_bar_say_the_same_unread_number(chromium
     got = _run(go())
     assert not got["errors"], got["errors"]
     assert got["got"] == [True, 67, "asking you"], got
+
+
+def test_on_an_agents_page_the_list_has_no_heading_with_its_name_and_the_commands_chip_opens_running(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            got = await page.evaluate("""(() => {
+              const rows = [{ key: 'a', kind: 'row', who: 'Ada', raw: { who: 'Ada' } }, { key: 'b', kind: 'row', who: 'Ada', raw: { who: 'Ada' } }];
+              const one = sideGroup('working', rows, true), many = sideGroup('working', rows, false);
+              return { one: one.map(r => r.kind), many: many.map(r => r.kind), words: [sideNWords('work', 1), sideNWords('work', 3), sideNWords('mail', 7), sideNWords('running', 2)], tab: sideTabOf('helpers') };
+            })()""")
+            await browser.close()
+            return {"errors": errors, "got": got}
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    g = got["got"]
+    assert "group" not in g["one"] and "group" in g["many"], g
+    assert g["words"] == ["1 asks you", "3 ask you", "7 unread", "2 running"] and g["tab"] == "running", g

@@ -1,0 +1,194 @@
+# ruff: noqa: E501
+"""Take the pictures of docs/images/PICTURES.md again, all of them, from made-up data.
+
+    uv run python scripts/take_console_pictures.py [OUT_DIR]
+
+The console is the real page (src/ui/static) in a browser; every answer it asks the server for is
+made up here (the same stub as the browser tests, tests/test_navigation_ui.py, with more rows). Nothing
+real is read and nothing is written: the pictures are the same each time. Each is taken light and dark
+at 1440 px wide; the phone picture is taken at 390 px. Needs the browser the tests use (Playwright)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from playwright.async_api import async_playwright  # noqa: E402
+from tests.test_navigation_ui import _STORY, _THING, _ada, _console, _until  # noqa: E402
+
+OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs" / "images"
+ISO = "2026-12-23T12:00:00+00:00"
+EARLIER = "2026-12-21T09:00:00+00:00"
+WHO = ["Ada", "Bo", "Cy"]
+PROJECTS = ["alpha", "beta", "gamma"]
+KINDS = [("Decision", "decision"), ("Thread", "work item"), ("Commit", "commit"), ("Message", "message"), ("Reference", "reference")]
+TITLES = [
+    "Use felt on the north shed roof", "The gutter is mended and holds in the rain", "Waits for you: try the new lamp and say if it is bright enough",
+    "Handoff from Bo: the yard lamps are wired and tested", "Pinned: the supplier list is checked every Monday", "The test for the shed door passes",
+    "Please make the lamp in the yard bright again", "Ordering felt for the south roof", "A change to the lamp setting is ready",
+    "How to mend a shed roof", "Look at the wiring of the yard", "The week's plan is posted"]
+
+
+def rows(place: str | None) -> list[dict[str, Any]]:
+    out = []
+    for i, title in enumerate(TITLES * 3):
+        kind = KINDS[i % len(KINDS)][0]
+        out.append({"id": f"{kind.lower()}:{i:012d}", "type": kind, "title": title, "label": title, "who_name": WHO[i % 3],
+                    "project": place or PROJECTS[i % 3], "created_at": ISO if i < 4 else EARLIER, "made_at": ISO if i < 4 else EARLIER, "canonical": f"{kind.lower()}:{i}"})
+    return out
+
+
+async def route_more(page: Any) -> None:
+    def ok(data: Any) -> dict[str, Any]:
+        return {"status": 200, "content_type": "application/json", "body": json.dumps(data)}
+
+    async def more(route: Any) -> None:
+        req = route.request
+        path = req.url.replace("http://osiris.test", "")
+        bare = path.split("?")[0]
+        if bare == "/compositions/run-spec":
+            spec = json.loads(req.post_data or "{}").get("spec", {}).get("scope", {})
+            place = (spec.get("project") or [None])[0]
+            await route.fulfill(**ok({"composition": "table", "kind": "objects", "count": 36, "items": rows(place)}))
+        elif bare == "/objects/new":
+            await route.fulfill(**ok({"n": 4}))
+        elif bare == "/needs":
+            def ask(i: str, who: str, text: str) -> dict[str, Any]:
+                return {"source": "request", "id": i, "title": text, "text": text, "project": "alpha", "who": who, "since": ISO, "headline": None,
+                        "automatic": False, "label": "To decide", "acts": [], "via": "/home/answer", "session": None, "command": None,
+                        "decide": {"ok": True}}
+            await route.fulfill(**ok({"items": [ask("11", "Ada", "Is the lamp in the yard bright enough?"), ask("12", "Bo", "Can I delete the old logs?")],
+                                      "count": 2, "needs_you": 2, "made_of": {}, "older_requests": 0, "flags": {}, "put_off": [], "put_off_count": 0}))
+        elif bare == "/global":
+            await route.fulfill(**ok({"working": 1, "idle": 2, "needs_you": 2, "unread": 1, "unreadable": [], "problems": [],
+                                      "plan": {"five_hour": 34, "seven_day": 12, "five_hour_resets": None, "seven_day_resets": None},
+                                      "backup": {"last_ok": ISO, "late": False, "detail": ""}}))
+        elif bare == "/story":
+            made_up = dict(_STORY, exchange=[dict(m, who=("Bo" if m["who"].endswith("bo-i") else "Ada")) for m in _STORY["exchange"]])
+            await route.fulfill(**ok(_THING if "ref%3Aref" in path or "ref=ref" in path else made_up))
+        elif bare.endswith("/conversation") and bare.startswith("/projects/"):
+            await route.fulfill(**ok({"id": 7}))
+        elif bare == "/conversations/7":
+            def msg(i: int, frm: str, to: list[str], text: str, **more: Any) -> dict[str, Any]:
+                return {"id": i, "from": frm, "to": to, "text": text, "at": ISO, "ask": False, "event": False, "thread": i, "reply_to": None, **more}
+            await route.fulfill(**ok({"items": [
+                msg(1, "Ada", ["Bo"], "The gutter on the north shed is mended. Decided in decision:aaaaaaaaaaaa."),
+                msg(2, "Bo", ["Ada"], "Good. Please check the lamp in the yard next."),
+                msg(3, "Ada", ["You"], "Is the lamp in the yard bright enough?", ask=True, open_for=["You"])], "older": None, "total": 3}))
+        elif bare == "/map/global":
+            groups = [{"key": "work", "name": "Work", "kinds": ["Decision", "Thread"], "n": 1500}, {"key": "changes", "name": "Changes", "kinds": ["Commit"], "n": 900},
+                      {"key": "messages", "name": "Messages", "kinds": ["Message"], "n": 400}, {"key": "knowledge", "name": "Knowledge", "kinds": ["Reference"], "n": 120}]
+            projects = [{"name": n, "things": t, "new": 3, "last": ISO, "kinds": {"Decision": t // 4, "Thread": t // 4, "Commit": t // 3, "Message": t // 6}}
+                        for n, t in (("alpha", 1800), ("beta", 900), ("gamma", 420))]
+            agents = [{"id": "agent:ada", "name": "Ada", "project": "alpha", "state": "working", "session": "j1"},
+                      {"id": "agent:bo", "name": "Bo", "project": "alpha"}, {"id": "agent:cy", "name": "Cy", "project": "beta"}, {"id": "agent:dee", "name": "Dee", "project": "gamma"}]
+            await route.fulfill(**ok({"until": ISO, "projects": projects, "quiet": [], "families": [], "agents": agents, "groups": groups,
+                                      "lines": [["agent:ada", "agent:bo", 24, ISO], ["agent:ada", "agent:cy", 6, ISO], ["agent:bo", "agent:dee", 3, ISO]]}))
+        elif bare.startswith("/map/project/"):
+            agents = [{"id": "agent:ada", "name": "Ada", "state": "working", "session": "j1", "project": "alpha"}, {"id": "agent:bo", "name": "Bo", "state": None, "session": None, "project": "alpha"}]
+            kinds = [{"type": "Decision", "name": "Decisions", "group": "work", "story": True}, {"type": "Commit", "name": "Commits", "group": "changes", "story": True}]
+            t0 = 1766491200
+            things = [[f"decision:{i:012d}", i % 2, t0 - i * 5400, i % 2, TITLES[i % len(TITLES)]] for i in range(14)]
+            await route.fulfill(**ok({"project": "alpha", "days": 4, "since": EARLIER, "until": ISO, "ended": None, "all": 1800, "people": {"Agent": 2},
+                                      "left_out": 0, "agents": agents, "kinds": kinds, "groups": [{"key": "work", "name": "Work"}, {"key": "changes", "name": "Changes"}],
+                                      "things": things, "lines": [], "joined": [], "links": []}))
+        elif bare == "/story/known":
+            await route.fulfill(**ok({"known": {"decision:aaaaaaaaaaaa": "decision:aaaaaaaaaaaa"}}))
+        elif bare == "/sessions/j1/conversation":
+            items = [{"id": "100.0", "at": ISO, "who": "you", "tool": None, "text": "Make the lamp bright"},
+                     {"id": "200.0", "at": ISO, "who": "agent", "tool": None, "text": "The bulb setting was reset. It is written down in decision:aaaaaaaaaaaa."}]
+            await route.fulfill(**ok({"items": items, "older": None, "latest": "300", "name": "Ada"}))
+        else:
+            await route.fallback()
+    await page.route("**/*", more)
+
+
+async def take(theme: str, width: int, name: str, go: Any) -> None:
+    async with async_playwright() as p:
+        browser, page, errors = await _console(p, width, [])
+        await page.set_viewport_size({"width": width, "height": 900 if width > 500 else 844})
+        await route_more(page)
+        await page.reload()    # what the page read before these answers were made up is read again
+        await _until(page, "!!document.querySelector('#nav-items .lens-item') && !!HOME_DATA")
+        await page.evaluate(f"document.documentElement.dataset.theme = '{theme}'")
+        try:
+            await go(page)
+        except Exception:
+            OUT.mkdir(parents=True, exist_ok=True)
+            await page.screenshot(path=str(OUT / f"FAILED-{name}-{theme}.png"))
+            raise
+        await page.wait_for_timeout(600)
+        OUT.mkdir(parents=True, exist_ok=True)
+        shot = await page.evaluate("typeof window.__clip === 'object' ? window.__clip : null")
+        if shot:
+            await page.screenshot(path=str(OUT / f"{name}-{theme}.png"), clip=shot)
+        else:
+            await page.screenshot(path=str(OUT / f"{name}-{theme}.png"))
+        if errors:
+            print(name, theme, "page errors:", errors[:2])
+        await browser.close()
+
+
+async def global_table(page: Any) -> None:
+    await page.evaluate("localStorage.setItem('osiris.table.looked.*', '2026-12-22T00:00:00+00:00')")
+    await page.evaluate("talkOpenProject('*', false)")
+    await _until(page, "document.querySelectorAll('#tb .tb-row').length > 3")
+
+
+async def global_map(page: Any) -> None:
+    await page.evaluate("talkOpenProject('*', false)")
+    await _until(page, "document.querySelector('#tb .tb-row')")
+    await page.locator("[data-gm='map']").first.click()
+    await _until(page, "document.getElementById('gm-stage')")
+    await page.wait_for_timeout(1500)
+
+
+async def project_map(page: Any) -> None:
+    await global_map(page)
+    await page.evaluate("imEnter('alpha')")
+    await page.wait_for_timeout(2500)
+
+
+async def project_switch(page: Any) -> None:
+    await page.evaluate("talkOpenProject('alpha', false)")
+    await _until(page, "document.querySelector('[data-tb=view]')")
+
+
+async def story(page: Any) -> None:
+    await _ada(page)
+    await page.evaluate("storyOpen('message:2')")
+    await _until(page, "document.querySelector('#story-page .sty-cols')")
+
+
+async def story_other(page: Any) -> None:
+    await _ada(page)
+    await page.evaluate("storyOpen('ref:g')")
+    await _until(page, "document.querySelector('#story-page .sty-thing')")
+
+
+async def name_in_chat(page: Any) -> None:
+    await _ada(page)
+    await _until(page, "document.querySelectorAll('#talk-body .sty-ref').length >= 1")
+    # only the conversation, without the box and its notice
+    await page.evaluate("(() => { const r = document.getElementById('talk-body').getBoundingClientRect(); window.__clip = { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: 260 }; })()")
+
+
+async def main() -> None:
+    for theme in ("light", "dark"):
+        await take(theme, 1440, "global-table", global_table)
+        await take(theme, 1440, "global-map", global_map)
+        await take(theme, 1440, "project-map", project_map)
+        await take(theme, 1440, "project-switch", project_switch)
+        await take(theme, 1440, "story", story)
+        await take(theme, 1440, "story-other", story_other)
+        await take(theme, 1440, "name-in-chat", name_in_chat)
+        await take(theme, 390, "phone-story", story)
+    print("pictures in", OUT)
+
+if __name__ == "__main__":
+    asyncio.run(main())

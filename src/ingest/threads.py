@@ -193,7 +193,7 @@ async def resolve_threads(
         "  ON l.to_id=a.object_id "
         "  WHERE l.from_id=o.id AND l.type='noted_in' AND a.name='authored_date' "
         "  ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS origin_date "
-        "FROM objects o WHERE o.type='Thread' "
+        "FROM objects o WHERE o.type='Thread' AND o.status='active' "
         "AND (SELECT value #>> '{}' FROM winning_props(ARRAY[o.id]::uuid[]) "
         "     WHERE name='status') = 'open' "
         "AND EXISTS (SELECT 1 FROM assertions own WHERE own.object_id=o.id "

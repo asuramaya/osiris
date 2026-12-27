@@ -29,9 +29,18 @@ def _key(title: str) -> str:
     return re.sub(r"\W+", " ", str(title).lower()).strip()[:60]
 
 
-def plain_title(title: str) -> str:
+def _project_of(item: dict[str, Any]) -> str:
+    return str(item.get("project") or "")
+
+
+def _plain_of(item: dict[str, Any]) -> str:
+    return plain_title(item["title"], _project_of(item))
+
+
+def plain_title(title: str, project: str = "") -> str:
     """A title in plain words: its first whole thought, nothing in front of it (line_title.py)."""
-    return line_title(title, limit=140, owed_here=True) or str(title)
+    return line_title(title, limit=140, owed_here=True,
+                      names=frozenset({project.lower()} if project else ())) or str(title)
 
 
 def _home_acts(item: dict[str, Any]) -> list[str]:
@@ -47,7 +56,7 @@ def _home_acts(item: dict[str, Any]) -> list[str]:
 
 def from_home(item: dict[str, Any]) -> dict[str, Any]:
     kind = {"session": "session", "request": "request"}.get(item["kind"], item["kind"])
-    return {"source": kind, "id": str(item.get("id") or ""), "title": plain_title(item["title"]),
+    return {"source": kind, "id": str(item.get("id") or ""), "title": _plain_of(item),
             "text": item.get("text") or "", "project": item.get("project"),
             "who": item.get("from") or item.get("name"), "since": item.get("at"),
             "headline": item.get("headline"),
@@ -58,7 +67,7 @@ def from_home(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def from_work(item: dict[str, Any]) -> dict[str, Any]:
-    return {"source": "thread", "id": item["id"], "title": plain_title(item["title"]),
+    return {"source": "thread", "id": item["id"], "title": _plain_of(item),
             "text": "", "project": item.get("project"), "who": item.get("who"),
             "since": item.get("opened"), "touched": item.get("touched"),
             "label": "Waiting on you" if "waiting on you" in str(item.get("why", "")) else "Yours",

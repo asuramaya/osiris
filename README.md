@@ -102,12 +102,15 @@ sessions that run in the background, you can work with them from there and leave
 
 - **Agents**: every session by project, what it is doing now, and its conversation. You write to it
   in the box at the foot, send it pictures, answer its questions and follow its helpers and commands.
-- **A project, and everything**: the page is one conversation: what needs you stands in it as messages,
-  and you answer in the box at the foot.
+- **Everything and a project**: Everything starts with what waits for you, and a table of all things under it;
+  a project is shown as its conversation, a table or a map, as you choose. A line in a table opens the
+  **story** of that thing: what was asked, what was answered, what changed, what the same agent did before and
+  after, and the conversation at that moment. Names of decisions, work items, commits and messages in a
+  conversation are links to their stories. The table tells you what is new since you last looked and filters by words.
 - **Beside a conversation**: five tabs, the same at every level: files (with an editor and their changes),
   open work, messages, what is running, and what happened. Long lists are read in as you scroll.
-- **Map**: the decisions, promises and files as a picture you can walk through. Backups and Settings open
-  over either page.
+- **Map**: the decisions, promises and files as a picture you can walk through; Everything and every project
+  have a map of their own. Backups and Settings open over either page.
 
 It shows and changes only what is on your own computer. The guide is
 [`docs/CONSOLE.md`](docs/CONSOLE.md).

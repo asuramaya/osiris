@@ -101,6 +101,7 @@ async def test_a_mail_story_names_the_ask_the_answer_the_commit_and_the_time_bet
     assert [e["ref"] for e in again["exchange"]] == [f"message:{ask}", f"message:{answer}"]
     assert story["asked"]["line"] and story["answered"]["line"]
     assert all(e["line"] for e in again["exchange"])
+    assert all("name" in e and "to_name" in e for e in again["exchange"])           # the keys are there, a name where the agent has one
     assert [e["text"] for e in again["exchange"]] == [
         "Please make the lamp bright again.", "Done in aaaaaaaa, on top of bbbbbbbb."]
 
@@ -655,3 +656,30 @@ async def test_commits_a_decision_is_linked_to_are_its_changes_and_the_writer_is
         story_mod._WRITERS.of.clear()
     unknown = await read_story(actions.pool, "decision:bcbcbcbcbcbc", files=_files)
     assert unknown["changed"][0]["by"] is None        # not certain: not the holder either
+
+
+async def test_the_mails_of_an_exchange_carry_plain_names_not_only_addresses(
+        actions: Actions) -> None:
+    seat = await _obj(actions, "Seat", "seat:5566aabb", T0)
+    await _say(actions, seat, "handle", "Quartermaster", "test")
+    ask = await _mail(actions, "agent:boss-q", "seat:5566aabb", "Please count the oars.", T0)
+    notice = await _mail(actions, "cron:undelivered", "agent:boss-q",
+                         "Not delivered yet: your mail has not been opened.",
+                         T0 + timedelta(minutes=6), reply_to=ask, grade="fyi")
+    story = await read_story(actions.pool, f"message:{notice}", files=_files)
+    by_ref = {e["ref"]: e for e in story["exchange"]}
+    first, second = by_ref[f"message:{ask}"], by_ref[f"message:{notice}"]
+    assert first["to_name"] == "Quartermaster" and first["name"] is None   # an agent with no name
+    assert second["name"] == "the system" and second["to_name"] is None
+
+
+async def test_a_name_by_its_first_letters_opens_the_story_with_or_without_its_kind(
+        actions: Actions) -> None:
+    commit = await _obj(actions, "Commit", "commit:0a1b2c3d4e5f", T0)
+    await _say(actions, commit, "subject", "A plank", "git", T0)
+    dec = await _obj(actions, "Decision", "decision:9f8e7d6c5b4a", T0)
+    await _say(actions, dec, "summary", "A rule.", "agent:maker-q", T0)
+    for ref, want in (("commit:0a1b2c3d", "commit:0a1b2c3d4e5f"), ("0a1b2c3d", "commit:0a1b2c3d4e5f"),
+                      ("decision:9f8e7d", "decision:9f8e7d6c5b4a"), ("commit:ffffffff", None)):
+        story = await read_story(actions.pool, ref, files=_files)
+        assert (story["ref"] if story else None) == want, ref

@@ -120,7 +120,7 @@ function sidePart(st, tab, lists) {
 // Going on and waiting are grouped by who it is with (an agent, or a project, or nobody yet): each group is one line with its number, open
 // and whole; the list loads further as it is scrolled.
 const SIDE_OLD_DAYS = 14;
-function sideGroup(part, rows) {
+function sideGroup(part, rows, one) {
   if (part !== 'waiting' && part !== 'working') return rows;
   var groups = {}, order = [];
   rows.forEach(function(r) {
@@ -131,6 +131,7 @@ function sideGroup(part, rows) {
   // the group that moved last first, and the pieces nobody has taken last
   var newest = function(who) { return Math.max.apply(null, groups[who].map(function(r) { return Date.parse((r.raw && (r.raw.touched || r.raw.opened)) || r.at || '') || 0; })); };
   order.sort(function(a, b) { return (a === 'nobody yet') - (b === 'nobody yet') || newest(b) - newest(a); });
+  if (one && order.length === 1) return groups[order[0]];   // an agent's own page: the list is that agent's, a heading would say its name again
   var out = [];
   order.forEach(function(who) {
     var key = 'g:' + part + ':' + who, list = groups[who], open = SIDE.open[key] !== false;   // a group stands open and whole; a press folds it
@@ -141,7 +142,7 @@ function sideGroup(part, rows) {
 }
 function sideList(st, ctx) {
   var tab = sideTab(st);
-  if (tab === 'work') { var w = sideWork(st, ctx), part = sidePart(st, 'work', w); return sideGroup(part, w[part]); }
+  if (tab === 'work') { var w = sideWork(st, ctx), part = sidePart(st, 'work', w); return sideGroup(part, w[part], (st.scope || {}).kind === 'agent'); }
   if (tab === 'running') { var r = sideRunning(st, ctx); return r[sidePart(st, 'running', r)]; }
   if (tab === 'mail' && sideConvos()) return convosBy(st.scope)[sideConvoPart(st)].map(function(c) { return { key: 'c:' + c.id, kind: 'convo', title: convoTitle(c), at: (c.last || {}).at, raw: c }; });
   if (tab === 'mail') {
@@ -252,11 +253,13 @@ function sideStatusHtml(st) {
   var line = !here.length ? 'Nobody is running here.' : sideCount(working, 'agent') + ' ' + (working === 1 ? 'works' : 'work') + (asks ? ', ' + asks + ' ' + (asks === 1 ? 'asks' : 'ask') + ' something of you' : ', nobody waits for you') + '.';
   return '<div class="hd-status hd-said"><b>Status</b><em>' + homeText(line) + '</em></div>';
 }
+// what the number on a tab counts, in words, for the hover and for a screen reader
+function sideNWords(tab, n) { return tab === 'work' ? n + (n === 1 ? ' asks you' : ' ask you') : tab === 'running' ? n + ' running' : n + ' unread'; }
 function sideTabsHtml(st, ctx) {
   var on = sideTab(st), yours = st.data && st.data.needs ? sideRows(st, ctx, 'needs').filter(function(r) { return !r.raw.automatic; }).length : 0, mail = sideUnread(st);
   return sideTabs(st).map(function(t) {
     var n = t[0] === 'work' ? yours : t[0] === 'mail' ? mail : t[0] === 'running' && ctx ? sideRunning(st, ctx).runN : 0, name = t[1];
-    return '<button type="button" role="tab" class="sd-tab" data-side-tab="' + t[0] + '" aria-selected="' + (t[0] === on) + '" tabindex="' + (t[0] === on ? 0 : -1) + '">' + name + (n ? '<span class="sd-n" aria-label="' + n + (t[0] === 'work' ? ' for you' : t[0] === 'running' ? ' running' : ' new') + '">' + n + '</span>' : '<span class="sd-n" aria-hidden="true"></span>')   // the place of a count stays, so the tabs never move + '</button>';
+    return '<button type="button" role="tab" class="sd-tab" data-side-tab="' + t[0] + '" aria-selected="' + (t[0] === on) + '" tabindex="' + (t[0] === on ? 0 : -1) + '">' + name + (n ? '<span class="sd-n" aria-label="' + sideNWords(t[0], n) + '" title="' + sideNWords(t[0], n) + '">' + n + '</span>' : '<span class="sd-n" aria-hidden="true"></span>')   // the place of a count stays, so the tabs never move + '</button>';
   }).join('');
 }
 // unread letters to the operator at this level; for everything it is the server's own number, the same as the bar's

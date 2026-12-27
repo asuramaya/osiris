@@ -42,3 +42,24 @@ def test_repointed_analyses_name_a_real_composition() -> None:
         m = re.search(r"run_composition\('([^']+)'", c.tool)
         assert m is not None, c.tool
         assert m.group(1) in DEFAULT_COMPOSITIONS, c.tool
+
+
+async def test_the_playbook_names_only_tools_an_agent_can_see(actions) -> None:  # type: ignore[no-untyped-def]
+    from datetime import UTC, datetime
+
+    import src.mcp_server as srv
+
+    org = await actions.create_or_find_object("Organization", "org:harbor-works", "test")
+    await actions.assert_property(org, "name", "Harbor Works", "test", datetime.now(UTC), 0.9)
+    saved = srv._pool
+    srv._pool = actions.pool
+    try:
+        out = await srv.suggest_sources("org:harbor-works")
+    finally:
+        srv._pool = saved
+    seen = [c["tool"].split("(")[0].strip() for c in out["capabilities"]]
+    assert all(srv._tool_is_visible(name) for name in seen)
+    # the registry still holds capabilities whose tools are retired: they are left out and counted
+    assert out["left_out"] >= 1 and out["left_out_because"] == "their tools are retired"
+    assert "aim_entity" not in seen and not srv._tool_is_visible("aim_entity")
+    assert srv._tool_is_visible("search") and not srv._tool_is_visible("no_such_tool")

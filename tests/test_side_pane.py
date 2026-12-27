@@ -53,7 +53,7 @@ def test_work_starts_with_what_someone_asked_and_keeps_apart_what_nobody_asked()
     assert got["keys"] == {"yours": ["n:session:s1", "n:thread:t2"], "working": ["w:w1"], "waiting": ["w:t1", "w:w2"], "finished": [], "off": []}
     assert "May I restart the box?" in got["first"] and "needs your input" not in got["first"]   # its own words, not the state
     assert "Nobody was asked this" not in got["first"] and "Nobody was asked this" in got["old"] and "nobody yet" in got["old"]   # it waits, and says nobody has it
-    assert 'aria-label="2 for you">2<' in got["tabs"] and 'aria-label="9 new">9<' in got["tabs"]
+    assert 'aria-label="2 ask you" title="2 ask you">2<' in got["tabs"] and 'aria-label="9 unread" title="9 unread">9<' in got["tabs"]
     assert "finished" not in got["first"] and "maybe done" not in got["first"]                       # an empty part is not drawn
 
 
@@ -254,7 +254,7 @@ def test_what_was_left_to_the_operator_only_because_nobody_was_named_waits_and_i
       const w=s.sideWork(D,ctx), ids=k=>w[k].map(r=>r.raw.id);
       return {yours:ids('yours'),waiting:ids('waiting'),nobody:w.waiting.map(r=>!!r.nobody),tab:s.sideTabsHtml(D,ctx)};""")
     assert got["yours"] == ["asked"] and got["waiting"] == ["left", "mine", "stale"] and got["nobody"] == [True, False, True]   # the program's one is in none
-    assert 'aria-label="1 for you"' in got["tab"]                                                 # the number on the tab is what is asked of the operator
+    assert 'aria-label="1 asks you"' in got["tab"]                                                 # the number on the tab is what is asked of the operator
 
 
 @needs_node
