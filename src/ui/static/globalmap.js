@@ -1,0 +1,412 @@
+/* Global as a picture, beside its table: a cloud for each project, the agents at work around the project they work in, one
+ * line for each pair that wrote to each other, and the projects that are led from one place standing together.
+ *
+ * Everything drawn is counted by the server (GET /map/global, orchestrator/global_map.py). A cloud's size is how many things
+ * the project holds, its brightness when it last moved, a line's width how many messages. Nothing is guessed, and nothing
+ * moves by itself: a dot that ran along a line would say that something is being sent now, which is not known.
+ *
+ * A project keeps its place: places are kept in this browser, and only a project that has none yet is given one.
+ *
+ *   globalmapSync()   called whenever the page's frame is painted: puts the switch and the map there, or takes them away
+ *   gmPlaces()        where everything stands (pure, tried under node)
+ */
+const GM = { on: null, data: null, live: null, at: null, kept: new Map(), asked: 0, timer: 0, wait: 0, nodes: [], lines: [], by: {}, group: '', who: '', into: '', hover: null, view: null, move: 0, places: null, marks: [], failed: '' };
+const GM_VIEW = 'osiris.global.view', GM_PLACES = 'osiris.global.places', GM_HOURS = 14 * 24, GM_YOU = 'operator';
+
+function gmText(s) { return typeof homeText === 'function' ? homeText(s) : String(s == null ? '' : s).replace(/[&<>"']/g, function(c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+function gmCount(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ','); }
+function gmMany(n, one, more) { return gmCount(n) + ' ' + (n === 1 ? one : more || one + 's'); }
+function gmStore(key, value) { try { if (value === undefined) return JSON.parse(localStorage.getItem(key) || 'null'); localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* not kept */ } return null; }
+// the same numbers for the same name, every time
+function gmDice(name) { var h = 2166136261; for (var i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 0x1000193); return function() { h = Math.imul(h ^ h >>> 15, 2246822507) ^ Math.imul(h ^ h >>> 13, 3266489909); return (h >>> 0) / 4294967296; }; }
+function gmSize(things) { return 13 + Math.sqrt(things || 0) * 0.5; }
+
+// ── Where things stand ──────────────────────────────────────────────────────
+/* `kept` is what stood somewhere before ({name: [x, y]}): those do not move. The others are put near what they belong to (a
+ * family's projects around its centre, a project two families lead between both) and pushed until nothing overlaps. */
+function gmPlaces(projects, families, kept) {
+  kept = kept || {};
+  var all = [], by = {};
+  var add = function(key, r, first) { var k = kept[key], n = { key: key, r: r, x: k ? k[0] : first[0], y: k ? k[1] : first[1], fixed: !!k, homes: [] }; by[key] = n; all.push(n); return n; };
+  var spiral = function(i, step) { var a = i * 2.39996, d = step * Math.sqrt(i); return [Math.cos(a) * d * 1.4, Math.sin(a) * d * 0.8]; };
+  add('you:', 24, [0, 0]);
+  var homes = {}, wide = families.map(function(f) { return f.projects.reduce(function(s, p) { var c = projects.find(function(x) { return x.name === p; }); return s + (c ? Math.pow(gmSize(c.things) + 26, 2) : 0); }, 1600); });
+  families.forEach(function(f, i) {
+    var a = -2.2 + i * 6.283 / Math.max(1, families.length), n = add('family:' + f.lead, 42, [Math.cos(a) * 480, Math.sin(a) * 230]);
+    n.reach = Math.sqrt(wide[i]) * 1.12; f.projects.forEach(function(p) { (homes[p] = homes[p] || []).push(n); });
+  });
+  projects.slice().sort(function(a, b) { return b.things - a.things || (a.name < b.name ? -1 : 1); }).forEach(function(p, i) {
+    var mine = homes[p.name] || [], r = gmDice(p.name), at = spiral(i + 1, 92);
+    if (mine.length) { var a = r() * 6.283, d = 60 + gmSize(p.things); at = [mine.reduce(function(s, h) { return s + h.x; }, 0) / mine.length + Math.cos(a) * (mine.length > 1 ? 4 : d), mine.reduce(function(s, h) { return s + h.y; }, 0) / mine.length + Math.sin(a) * (mine.length > 1 ? 4 : d)]; }
+    add('p:' + p.name, gmSize(p.things), at).homes = mine;
+  });
+  if (all.every(function(n) { return n.fixed; })) return by;
+  for (var round = 0; round < 420; round++) {
+    var pull = 0.05 * (1 - round / 460);
+    all.forEach(function(n) {
+      if (n.fixed) return;
+      if (n.homes.length) n.homes.forEach(function(h) { n.x += (h.x - n.x) * pull * 1.5 / n.homes.length; n.y += (h.y - n.y) * pull * 1.5 / n.homes.length; });
+      else if (n.reach) { n.x -= n.x * pull * 0.12; n.y -= n.y * pull * 0.5; }
+      else if (n.key !== 'you:') { n.x -= n.x * pull * 0.2; n.y -= n.y * pull * 0.62; }
+    });
+    for (var i = 0; i < all.length; i++) for (var j = i + 1; j < all.length; j++) {
+      var a = all[i], b = all[j]; if (a.fixed && b.fixed) continue;
+      var own = a.homes.indexOf(b) >= 0 || b.homes.indexOf(a) >= 0, need = a.r + b.r + (own ? 8 : 34);
+      // who is not of a family keeps off its ground; two families share ground only through a project of both
+      if (!own && a.reach && !b.homes.length && !b.reach) need = Math.max(need, a.reach + b.r);
+      if (!own && b.reach && !a.homes.length && !a.reach) need = Math.max(need, b.reach + a.r);
+      if (a.reach && b.reach) need = Math.max(need, (a.reach + b.reach) * (all.some(function(n) { return n.homes.indexOf(a) >= 0 && n.homes.indexOf(b) >= 0; }) ? 0.86 : 1.05));
+      var dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy); if (d >= need) continue;
+      if (d < 0.01) { dx = 0.6; dy = 0.8; d = 1; }
+      var f = (need - d) / d * 0.5, fa = a.fixed || a.key === 'you:' ? 0 : b.fixed || b.key === 'you:' ? 1 : b.r * b.r / (a.r * a.r + b.r * b.r), fb = b.fixed || b.key === 'you:' ? 0 : 1 - fa;
+      a.x -= dx * f * fa; a.y -= dy * f * fa; b.x += dx * f * fb; b.y += dy * f * fb;
+    }
+    // a family's ground runs from its middle to each of its projects: nobody else stands on it
+    all.forEach(function(m) { m.homes.forEach(function(h) {
+      all.forEach(function(n) {
+        if (n.fixed || n.reach || n === m || n.key === 'you:' || n.homes.indexOf(h) >= 0) return;
+        var ex = m.x - h.x, ey = m.y - h.y, u = Math.max(0, Math.min(1, ((n.x - h.x) * ex + (n.y - h.y) * ey) / (ex * ex + ey * ey || 1))), px = n.x - h.x - ex * u, py = n.y - h.y - ey * u, q = Math.hypot(px, py), space = n.r + 58; if (q >= space) return;
+        if (q < 0.01) { px = -ey || 1; py = ex; q = Math.hypot(px, py); }
+        n.x += px / q * (space - q) * 0.5; n.y += py / q * (space - q) * 0.5;
+      });
+    }); });
+  }
+  return by;
+}
+// The kept places: what this browser has seen, and what is new put among it.
+function gmPlacesKept(projects, families) {
+  var kept = gmStore(GM_PLACES), by = gmPlaces(projects, families, kept && typeof kept === 'object' ? kept : {}), out = Object.assign({}, kept || {});
+  Object.keys(by).forEach(function(k) { out[k] = [Math.round(by[k].x), Math.round(by[k].y)]; });
+  if (JSON.stringify(out) !== JSON.stringify(kept)) gmStore(GM_PLACES, out);
+  return by;
+}
+
+// ── From the answer to what is drawn ────────────────────────────────────────
+function gmBuild(d, places) {
+  var nodes = [], by = {}, end = Date.parse(d.until), low = {};
+  var put = function(n) { nodes.push(n); by[n.id] = n; return n; };
+  var age = function(at) { return at ? Math.max(0, (end - Date.parse(at)) / 864e5) : 99; };
+  d.projects.forEach(function(p) { var at = places['p:' + p.name]; if (at) low[p.name.toLowerCase()] = put({ id: 'p:' + p.name, t: 'p', name: p.name, p: p, x: at.x, y: at.y, r: gmSize(p.things), age: age(p.last), homes: [] }); });
+  d.families.forEach(function(f) {
+    var at = places['family:' + f.lead]; if (!at) return;
+    var n = put({ id: 'f:' + f.lead, t: 'f', name: f.name || 'A family', f: f, x: at.x, y: at.y, r: 24, all: [] });
+    f.projects.forEach(function(p) { var q = low[p.toLowerCase()]; if (q) { n.all.push(q); q.homes.push(n); } });
+    if (f.centre) low[f.centre.name.toLowerCase()] = n;
+  });
+  var X = nodes.map(function(n) { return n.x - n.r; }), Y = nodes.map(function(n) { return n.y + n.r; }), left = Math.min.apply(null, X.concat(0)), foot = Math.max.apply(null, Y.concat(0)) + 62, right = Math.max.apply(null, nodes.map(function(n) { return n.x + n.r; }).concat(0)), wide = Math.max(12, Math.floor((right - left) * 0.72 / 26));
+  d.quiet.slice().sort(function(a, b) { return a.name < b.name ? -1 : 1; }).forEach(function(p, i) { low[p.name.toLowerCase()] = low[p.name.toLowerCase()] || put({ id: 'p:' + p.name, t: 'q', name: p.name, p: p, x: left + 14 + (i % wide) * 26, y: foot + 20 + Math.floor(i / wide) * 24, r: 5, age: age(p.last), homes: [] }); });
+  var around = {}, away = [], lead = {};
+  nodes.forEach(function(n) { if (n.t === 'f' && !n.f.centre) lead[n.f.lead] = n; });
+  d.agents.forEach(function(a) {
+    if (a.id === GM_YOU) { var y = places['you:'] || { x: 0, y: 0 }; put({ id: a.id, t: 'y', name: 'You', a: a, x: y.x, y: y.y, r: 9, homes: [] }); return; }
+    if (lead[a.id]) { var m = lead[a.id]; m.led = put({ id: a.id, t: 'a', name: a.name || 'An agent', a: a, home: m, x: m.x, y: m.y, r: 7, ox: 0, oy: 1, gone: !a.state }); return; }
+    var home = a.project && low[String(a.project).toLowerCase()]; if (home) (around[home.id] = around[home.id] || []).push(a); else away.push(a);
+  });
+  Object.keys(around).forEach(function(id) {
+    var home = by[id], list = around[id].sort(function(a, b) { return a.id < b.id ? -1 : 1; }), here = list.filter(function(a) { return a.state; }), gone = list.filter(function(a) { return !a.state; });
+    here.forEach(function(a, i) { var w = i / here.length * 6.283 - 1.2, R = home.r + 17; put({ id: a.id, t: 'a', name: a.name || 'An agent', a: a, home: home, x: home.x + Math.cos(w) * R, y: home.y + Math.sin(w) * R, r: 7, ox: Math.cos(w), oy: Math.sin(w) }); });
+    // who is not at work now stands inside the cloud, small: it is there because of a line
+    gone.forEach(function(a) { var r = gmDice(a.id), w = r() * 6.283, R = home.r * (0.35 + 0.5 * r()); put({ id: a.id, t: 'a', name: a.name || 'An agent', a: a, home: home, x: home.x + Math.cos(w) * R, y: home.y + Math.sin(w) * R, r: 3.2, ox: Math.cos(w), oy: Math.sin(w), gone: true }); });
+  });
+  away.sort(function(a, b) { return a.id < b.id ? -1 : 1; }).forEach(function(a, i) { put({ id: a.id, t: 'a', name: a.name || 'An agent', a: a, home: null, x: left + 14 + (wide + 2 + i % 8) * 26, y: foot + 20 + Math.floor(i / 8) * 24, r: a.state ? 7 : 3.2, ox: 0, oy: 1, gone: !a.state }); });
+  var lines = d.lines.filter(function(l) { return by[l[0]] && by[l[1]]; }).map(function(l) { var a = by[l[0]], b = by[l[1]]; return { a: a, b: b, n: l[2], last: l[3], mx: (a.x + b.x) / 2 - (b.y - a.y) * 0.13, my: (a.y + b.y) / 2 + (b.x - a.x) * 0.13 }; });
+  return { nodes: nodes, by: by, lines: lines, quiet: d.quiet.length ? { x: left, y: foot, n: d.quiet.length } : null };
+}
+// How much of a project a pressed group is: 0 to 1, and how many things.
+function gmShare(p, kinds) { var n = 0; if (p.kinds) kinds.forEach(function(k) { n += p.kinds[k] || 0; }); return { n: n, part: p.things ? n / p.things : 0 }; }
+// What stays bright. Nothing pressed: all of it.
+function gmLit(node, f) {
+  if (!f.group && !f.who) return true;
+  if (f.who) return node.id === f.who || !!f.near[node.id];
+  if (node.t === 'a' || node.t === 'y') return f.group === 'people' || f.group === 'messages';
+  return node.t === 'p' && gmShare(node.p, f.kinds).n > 0;
+}
+function gmLineLit(l, f) { return f.who ? l.a.id === f.who || l.b.id === f.who : !f.group || f.group === 'messages'; }
+function gmFilter() {
+  var g = GM.data && (GM.data.groups || []).find(function(x) { return x.key === GM.group; }), near = {};
+  if (GM.who) { var n = GM.by[GM.who]; if (n && n.home) near[n.home.id] = 1; GM.lines.forEach(function(l) { if (l.a.id === GM.who) near[l.b.id] = 1; if (l.b.id === GM.who) near[l.a.id] = 1; }); }
+  return { group: g ? GM.group : '', who: GM.by[GM.who] ? GM.who : '', kinds: g ? g.kinds : [], near: near };
+}
+
+// ── Reading ─────────────────────────────────────────────────────────────────
+function gmUrl(at) { return '/map/global' + (at ? '?until=' + encodeURIComponent(new Date(at).toISOString()) : ''); }
+async function gmRead(at) {
+  var mine = ++GM.asked, key = at || 0, had = at && GM.kept.get(key);
+  if (had) { gmTake(had, at); return; }
+  try {
+    var got = await netJson(gmUrl(at));
+    if (at) { GM.kept.set(key, got); if (GM.kept.size > 60) GM.kept.delete(GM.kept.keys().next().value); }
+    if (mine !== GM.asked || GM.at !== at) return;
+    GM.failed = ''; gmTake(got, at);
+    if (!at && got.renewing) { clearTimeout(GM.again); GM.again = setTimeout(function() { if (gmShown() && !GM.at) gmRead(null); }, 2500); }
+  } catch (e) { if (mine === GM.asked) { GM.failed = 'The map could not be read just now. This tries again by itself.'; gmSay(); } }
+}
+function gmTake(got, at) {
+  var first = !GM.data; GM.data = got; if (!at) GM.live = got;
+  if (!GM.places || !at) GM.places = gmPlacesKept(got.projects, got.families);
+  else { var missing = got.projects.some(function(p) { return !GM.places['p:' + p.name]; }); if (missing) GM.places = Object.assign({}, gmPlaces(got.projects, got.families, gmStore(GM_PLACES) || {}), GM.places); }
+  var b = gmBuild(got, GM.places); GM.nodes = b.nodes; GM.by = b.by; GM.lines = b.lines; GM.quiet = b.quiet;
+  if (GM.hover) GM.hover = GM.by[GM.hover.id] || null;
+  if (GM.into && !GM.by[GM.into]) GM.into = '';
+  if (first || !GM.view) gmFit(true);
+  gmBar(); gmSay(); gmDraw();
+}
+
+// ── The page around it ──────────────────────────────────────────────────────
+function gmHere() { return typeof TALK !== 'undefined' && TALK.project === '*' && !(typeof CREW !== 'undefined' && CREW.who); }
+function gmWide() { return !(window.matchMedia && matchMedia('(max-width: 720px)').matches); }
+function gmShown() { return GM.on === true && !!document.getElementById('gm-stage') && !document.hidden && gmHere() && (typeof ACTIVE_SURFACE === 'undefined' || ACTIVE_SURFACE === 'conversations'); }
+function globalmapSync() {
+  var chat = document.querySelector('.talk.crew .talk-chat'); if (!chat) return;
+  var here = gmHere(), bar = document.getElementById('gm-bar');
+  if (!here) { if (bar) { bar.remove(); gmOff(chat); } return; }
+  if (GM.on === null) GM.on = gmStore(GM_VIEW) === 'map';
+  if (!bar) { bar = document.createElement('div'); bar.id = 'gm-bar'; bar.className = 'gm-bar'; chat.prepend(bar); GM.barred = ''; }
+  var show = GM.on && gmWide();
+  if (show && !document.getElementById('gm-stage')) gmOn(chat); else if (!show && document.getElementById('gm-stage')) gmOff(chat);
+  gmBar();
+}
+function gmPick(map) { GM.on = map; gmStore(GM_VIEW, map ? 'map' : 'table'); globalmapSync(); if (!map && typeof overviewPaint === 'function') overviewPaint(); }
+function gmOff(chat) { chat.classList.remove('gm-shown'); var s = document.getElementById('gm'); if (s) s.remove(); if (GM.ro) GM.ro.disconnect(); clearInterval(GM.timer); clearTimeout(GM.again); cancelAnimationFrame(GM.move); cancelAnimationFrame(GM.frame); GM.frame = 0; GM.hover = null; GM.view = null; GM.said = null; }
+function gmOn(chat) {
+  chat.classList.add('gm-shown');
+  var box = document.createElement('div'); box.id = 'gm'; box.className = 'gm';
+  box.innerHTML = '<div id="gm-stage" class="gm-stage"><canvas id="gm-canvas" tabindex="0" role="application" aria-label="Map of all projects. The arrow keys go from one to the next, Enter opens it."></canvas><div id="gm-tip" class="gm-tip" hidden></div><p id="gm-note" class="gm-note" role="status"></p><div id="gm-card" class="gm-card" hidden></div></div>' +
+    '<div class="gm-time"><span>14 days ago</span><input type="range" id="gm-range" min="0" max="' + GM_HOURS + '" step="1" value="' + GM_HOURS + '" aria-label="Time"><output id="gm-when" for="gm-range">Now</output><button type="button" id="gm-now" class="gm-chip" data-gm="now" hidden>Back to now</button></div>';
+  chat.append(box); GM.at = null; GM.into = ''; GM.who = ''; GM.inks = null;
+  gmHands(document.getElementById('gm-canvas'));
+  var r = document.getElementById('gm-range'); r.oninput = function() { gmTime(GM_HOURS - Number(r.value)); };
+  GM.ro = new ResizeObserver(function() { if (GM.data) { gmFit(true); gmDraw(); } }); GM.ro.observe(document.getElementById('gm-stage'));
+  if (GM.live) gmTake(GM.live, null); else gmSay();   // what was read before stands at once, and is read again
+  gmRead(null); clearInterval(GM.timer); GM.timer = setInterval(function() { if (gmShown() && !GM.at) gmRead(null); }, 15000);
+}
+function gmTime(hoursAgo) {
+  var t = new Date(); t.setMinutes(0, 0, 0); GM.at = hoursAgo ? t.getTime() - (hoursAgo - 1) * 36e5 : null;
+  var out = document.getElementById('gm-when'); out.textContent = GM.at ? new Date(GM.at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Now';
+  document.getElementById('gm-now').hidden = !GM.at;
+  clearTimeout(GM.wait); if (!GM.at && GM.live) gmTake(GM.live, null);
+  GM.wait = setTimeout(function() { gmRead(GM.at); }, GM.kept.has(GM.at) ? 0 : 60);
+}
+function gmNode() { return GM.into ? GM.by[GM.into] : null; }
+function gmBar() {
+  var bar = document.getElementById('gm-bar'); if (!bar) return;
+  var map = GM.on && gmWide(), chip = function(what, id, words, on, title) { return '<button type="button" class="gm-chip" data-gm="' + what + '" data-id="' + gmText(id) + '" aria-pressed="' + on + '"' + (title ? ' title="' + gmText(title) + '"' : '') + '>' + gmText(words) + '</button>'; };
+  var html = '';
+  if (map && GM.data) {
+    // who is here now, at any time looked at: the bar keeps its height while one moves the slider
+    var here = (GM.live || GM.data).agents.filter(function(a) { return a.state && a.name; }).sort(function(a, b) { return a.name < b.name ? -1 : 1; });
+    html = '<div class="gm-chips" role="group" aria-label="Show only">' + (GM.data.groups || []).map(function(g) { return chip('group', g.key, g.name, GM.group === g.key); }).join('') + (here.length ? '<span class="gm-gap"></span>' : '') +
+      here.map(function(a) { return chip('who', a.id, a.name, GM.who === a.id, a.project || ''); }).join('') + '</div>';
+  } else html = '<div class="gm-chips"></div>';
+  html += '<div class="gm-seg" role="group" aria-label="How Global is shown"><button type="button" data-gm="table" aria-pressed="' + !map + '">Table</button><button type="button" data-gm="map" aria-pressed="' + !!map + '">Map</button></div>';
+  if (GM.barred === html && bar.innerHTML) return;
+  var had = bar.contains(document.activeElement) && document.activeElement.dataset, key = had && had.gm + '/' + (had.id || '');
+  bar.innerHTML = html; GM.barred = html;
+  if (key) bar.querySelectorAll('button').forEach(function(b) { if (b.dataset.gm + '/' + (b.dataset.id || '') === key) b.focus({ preventScroll: true }); });
+}
+function gmState(s) { return { working: 'Working', waiting: 'Waits for you', idle: 'Resting', finished: 'Finished', stopped: 'Stopped' }[s] || 'Not here now'; }
+function gmAgo(at) { return at && typeof homeAgo === 'function' ? homeAgo(at, typeof netNow === 'function' ? netNow() : Date.now()) : ''; }
+function gmTipHtml(n) {
+  if (n.line) { var l = n.line; return '<b>' + gmText(l.a.name) + ' and ' + gmText(l.b.name) + '</b><span>' + gmMany(l.n, 'message') + ', the last ' + gmText(gmAgo(l.last)) + '</span>'; }
+  if (n.t === 'p' || n.t === 'q') {
+    var f = gmFilter(), g = f.group && GM.data.groups.find(function(x) { return x.key === f.group; }), part = g && n.p.kinds ? gmCount(gmShare(n.p, f.kinds).n) + ' in ' + g.name + ' of ' : '';
+    return '<b>' + gmText(n.name) + '</b><span>' + part + gmMany(n.p.things, 'thing') + ', ' + gmCount(n.p.new) + ' of them new in the seven days before' + (n.p.last ? '. Last moved ' + gmText(gmAgo(n.p.last)) : '') + '</span>' + (n.homes.length > 1 ? '<span>Led by ' + n.homes.map(function(h) { return gmText(h.name); }).join(' and ') + '</span>' : '');
+  }
+  if (n.t === 'f') return '<b>' + gmText(n.name) + '</b><span>A family of ' + gmMany(n.all.length, 'project') + ': ' + n.all.map(function(p) { return gmText(p.name); }).join(', ') + '</span>';
+  if (n.t === 'y') return '<b>You</b><span>' + gmMany(GM.lines.filter(function(l) { return l.a === n || l.b === n; }).length, 'agent') + ' wrote with you</span>';
+  var row = n.a.session && typeof talkSessions === 'function' ? talkSessions().find(function(s) { return s.id === n.a.session; }) : null;
+  return '<b>' + gmText(n.name) + '</b><span>' + (GM.at ? '' : gmState(n.a.state)) + (n.a.project ? (GM.at ? '' : ', ') + gmText(n.a.project) : '') + '</span>' + (!GM.at && row && row.line ? '<span>' + gmText(row.line) + '</span>' : '');
+}
+// What the picture says beside itself: that it is being read, and what stands under the project one stepped into.
+function gmSay() {
+  var note = document.getElementById('gm-note'), card = document.getElementById('gm-card'); if (!note) return;
+  var said = GM.failed || (GM.data ? '' : 'Reading the map…'); if (note.textContent !== said) note.textContent = said;
+  var n = gmNode(), html = '';
+  if (n) {
+    var things = n.p || n.f.centre || null, groups = n.p && n.p.kinds ? GM.data.groups.map(function(g) { return { name: g.name, n: gmShare(n.p, g.kinds).n }; }).filter(function(g) { return g.n; }) : [];
+    html = '<div class="gm-path"><button type="button" class="gm-word" data-gm="out">Global</button>' + (n.homes || []).slice(0, 1).map(function(h) { return '<span aria-hidden="true">/</span><button type="button" class="gm-word" data-gm="into" data-id="' + gmText(h.id) + '">' + gmText(h.name) + '</button>'; }).join('') + '<span aria-hidden="true">/</span><b>' + gmText(n.name) + '</b></div>' +
+      (n.t === 'f' ? '<p>' + gmMany(n.all.length, 'project') + ' led from one place, ' + gmMany(n.all.reduce(function(s, p) { return s + p.p.things; }, 0), 'thing') + '</p>' : '<p>' + gmMany(things.things, 'thing') + ', ' + gmCount(things.new) + ' new in the seven days before</p>') +
+      (n.t === 'f' ? '<div class="gm-list">' + n.all.slice().sort(function(a, b) { return b.p.things - a.p.things; }).map(function(p) { return '<button type="button" class="gm-row" data-gm="into" data-id="' + gmText(p.id) + '"><span>' + gmText(p.name) + '</span><i>' + gmCount(p.p.things) + '</i></button>'; }).join('') + '</div>' : '') +
+      (groups.length ? '<dl>' + groups.map(function(g) { return '<div><dt>' + gmText(g.name) + '</dt><dd>' + gmCount(g.n) + '</dd></div>'; }).join('') + '</dl>' : '') +
+      (n.t === 'f' ? '' : '<button type="button" class="gm-open" data-gm="open" data-id="' + gmText(n.name) + '">Open ' + gmText(n.name) + '</button>');
+  }
+  if (GM.said === html) return; GM.said = html; card.hidden = !html; card.innerHTML = html;
+}
+
+// ── Looking ─────────────────────────────────────────────────────────────────
+function gmBox(list, space) { var a = 1e9, b = -1e9, c = 1e9, d = -1e9; list.forEach(function(n) { var r = n.r + (n.t === 'a' || n.t === 'q' ? 4 : 26); a = Math.min(a, n.x - r); b = Math.max(b, n.x + r); c = Math.min(c, n.y - r); d = Math.max(d, n.y + r); }); return [a - space, b + space, c - space, d + space]; }
+function gmGoal() {
+  var el = document.getElementById('gm-stage'), w = el.clientWidth, h = el.clientHeight, n = gmNode(), list = !n ? GM.nodes : n.t === 'f' ? [n].concat(n.all, GM.nodes.filter(function(a) { return a.home && (a.home === n || n.all.indexOf(a.home) >= 0); })) : [n].concat(GM.nodes.filter(function(a) { return a.home === n; }), n.homes || []);
+  if (!list.length || !w) return { z: 1, x: w / 2, y: h / 2 };
+  var side = n && w > 640 ? 246 : 0; w -= side;   // beside the card, not under it
+  var b = gmBox(list, n ? 50 : 16), z = Math.min(n ? 2.6 : 1.8, w / (b[1] - b[0]), h / (b[3] - b[2]));
+  return { z: z, x: side + w / 2 - (b[0] + b[1]) / 2 * z, y: h / 2 - (b[2] + b[3]) / 2 * z };
+}
+function gmFit(now) {
+  var to = gmGoal(), from = GM.view; cancelAnimationFrame(GM.move);
+  if (now || !from || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { GM.view = to; gmDraw(); return; }
+  var start = performance.now(), run = function(t) {
+    var u = Math.min(1, Math.max(0, (t - start) / 260)), e = 1 - Math.pow(1 - u, 3), z = Math.exp(Math.log(from.z) + (Math.log(to.z) - Math.log(from.z)) * e), el = document.getElementById('gm-stage'); if (!el) return;
+    var cx = el.clientWidth / 2, cy = el.clientHeight / 2, k = Math.abs(to.z - from.z) < 1e-6 ? e : (1 / from.z - 1 / z) / (1 / from.z - 1 / to.z);   // the middle travels with the size, so nothing swings past
+    var wx = (cx - from.x) / from.z + ((cx - to.x) / to.z - (cx - from.x) / from.z) * k, wy = (cy - from.y) / from.z + ((cy - to.y) / to.z - (cy - from.y) / from.z) * k;
+    GM.view = u < 1 ? { z: z, x: cx - wx * z, y: cy - wy * z } : to; gmMoving(); gmPaint(); if (u < 1) GM.move = requestAnimationFrame(run);
+  };
+  GM.move = requestAnimationFrame(run);
+}
+function gmInto(id) { GM.into = id && GM.by[id] ? id : ''; gmSay(); gmFit(false); }
+// While the picture moves it is made of what is drawn already; it is drawn sharp when it rests.
+function gmMoving() { GM.moving = true; clearTimeout(GM.rest); GM.rest = setTimeout(function() { GM.moving = false; gmDraw(); }, 140); }
+function gmDraw() { if (!GM.frame) GM.frame = requestAnimationFrame(function() { GM.frame = 0; gmPaint(); }); }
+
+// ── Drawing ─────────────────────────────────────────────────────────────────
+function gmInks() {
+  if (GM.inks) return GM.inks;
+  var s = getComputedStyle(document.documentElement), v = function(n) { return s.getPropertyValue(n).trim(); };
+  GM.sprites = {}; GM.ground = null; GM.wide = {};
+  return (GM.inks = { bg: v('--bg'), text: v('--text'), muted: v('--muted'), blue: v('--blue'), green: v('--green'), amber: v('--amber'), ink: v('--ink-rgb'), font: v('--font-sans') || 'sans-serif' });
+}
+// A cloud is drawn once and then only put in place: the dust of a large one is some four hundred points.
+function gmCloud(n, C, live, part) {
+  var step = part == null ? -1 : Math.ceil(part * 20), size = Math.min(3, Math.max(1, Math.ceil((GM.view.z * (window.devicePixelRatio || 1)) * 1.01))), about = [n.id, Math.round(n.r), live, step].join('|'), key = about + '|' + size, had = GM.sprites[key] || (GM.moving && GM.sprites[about]); if (had) return had;
+  var R = n.r * 1.7, c = document.createElement('canvas'), x; c.width = c.height = Math.ceil(R * 2 * size); x = c.getContext('2d'); x.scale(size, size); x.translate(R, R);
+  var col = live ? C.blue : 'rgb(' + C.ink + ')', g = x.createRadialGradient(0, 0, 0, 0, 0, R), dice = gmDice(n.name), many = Math.min(420, 36 + n.p.things / 45 | 0), lit = step < 0 ? many : step === 0 ? 0 : Math.max(1, Math.round(many * part));
+  g.addColorStop(0, col); g.addColorStop(1, 'transparent'); x.globalAlpha = 0.3 * (step < 0 ? 1 : 0.35 + 0.65 * Math.min(1, part * 2)); x.fillStyle = g; x.beginPath(); x.arc(0, 0, R, 0, 7); x.fill(); x.fillStyle = col;
+  for (var i = 0; i < many; i++) { var a = dice() * 6.283, q = Math.sqrt(dice()), s = dice(); x.globalAlpha = (0.25 + s * 0.6) * (i < lit ? 1 : 0.22); x.beginPath(); x.arc(Math.cos(a) * q * n.r, Math.sin(a) * q * n.r, 0.7 + s * 0.8, 0, 7); x.fill(); }
+  if (Object.keys(GM.sprites).length > 260) GM.sprites = {};
+  return (GM.sprites[key] = GM.sprites[about] = c);
+}
+// A family's ground: one soft patch under all of its projects, drawn small and shown large, so it has no edge.
+function gmGround(C) {
+  var fams = GM.nodes.filter(function(n) { return n.t === 'f' && n.all.length; }), key = fams.map(function(f) { return f.id + f.all.map(function(p) { return p.name + Math.round(p.r); }); }).join(';'); if (GM.ground && GM.ground.key === key) return GM.ground.list;
+  var list = fams.map(function(f) {
+    var b = gmBox(f.all.concat(f), 90), s = 0.1, c = document.createElement('canvas'), x; c.width = Math.ceil((b[1] - b[0]) * s); c.height = Math.ceil((b[3] - b[2]) * s); x = c.getContext('2d'); x.scale(s, s); x.translate(-b[0], -b[2]); x.strokeStyle = x.fillStyle = 'rgb(' + C.ink + ')'; x.lineCap = 'round';
+    var soft = document.createElement('canvas'), y; soft.width = c.width; soft.height = c.height; y = soft.getContext('2d');
+    f.all.forEach(function(p) { x.beginPath(); x.arc(p.x, p.y, p.r + 26, 0, 7); x.fill(); x.lineWidth = Math.min(p.r + 26, 60); x.beginPath(); x.moveTo(f.x, f.y); x.lineTo(p.x, p.y); x.stroke(); });
+    x.beginPath(); x.arc(f.x, f.y, 52, 0, 7); x.fill();
+    y.globalAlpha = 1 / 24; for (var i = 0; i < 24; i++) { var w = i * 2.39996, d = 3.4 * Math.sqrt(i / 24); y.drawImage(c, Math.cos(w) * d, Math.sin(w) * d); }
+    return { c: soft, b: b, f: f };
+  });
+  GM.ground = { key: key, list: list }; return list;
+}
+function gmWidth(x, words, font) { var k = font + words, w = GM.wide[k]; if (w == null) { x.font = font; w = GM.wide[k] = x.measureText(words).width; } return w; }
+function gmPaint() {
+  var c = document.getElementById('gm-canvas'); if (!c || !GM.view || !GM.data) return;
+  var x = c.getContext('2d'), d = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight, C = gmInks(), V = GM.view, z = V.z, f = gmFilter(), H = GM.hover, X = function(n) { return n.x * z + V.x; }, Y = function(n) { return n.y * z + V.y; };
+  if (!w) return; if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
+  x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, w, h); x.imageSmoothingQuality = GM.moving ? 'low' : 'high';
+  var ink = function(a) { return 'rgb(' + C.ink + ' / ' + a + ')'; }, dim = 0.18;
+  gmGround(C).forEach(function(g) { x.globalAlpha = 0.1 * (gmQuiet(g.f, f) ? 0.4 : 1); x.drawImage(g.c, g.b[0] * z + V.x, g.b[2] * z + V.y, (g.b[1] - g.b[0]) * z, (g.b[3] - g.b[2]) * z); });
+  GM.nodes.forEach(function(n) {
+    if (n.t !== 'p') return; var R = n.r * 1.7 * z; if (X(n) + R < 0 || X(n) - R > w || Y(n) + R < 0 || Y(n) - R > h) return;
+    var lit = gmLit(n, f); x.globalAlpha = Math.max(0.2, 1 - n.age / 9) * (lit ? 1 : 0.25); x.drawImage(gmCloud(n, C, n.age < 1, f.group && f.group !== 'people' && f.group !== 'messages' ? gmShare(n.p, f.kinds).part : null), X(n) - R, Y(n) - R, R * 2, R * 2);
+  });
+  x.globalAlpha = 1;
+  GM.nodes.forEach(function(n) { if (n.t !== 'q') return; x.globalAlpha = gmLit(n, f) ? 0.55 : dim; x.fillStyle = C.muted; x.beginPath(); x.arc(X(n), Y(n), Math.max(2.5, 4 * Math.min(1, z)), 0, 7); x.fill(); });
+  GM.lines.forEach(function(l) {
+    var on = H && (H === l.a || H === l.b || H.line === l), lit = gmLineLit(l, f); x.globalAlpha = 1; x.strokeStyle = ink(on ? 0.6 : !lit ? 0.04 : f.who || f.group ? 0.42 : H && H.t === 'a' ? 0.08 : 0.17); x.lineWidth = Math.min(5, 0.8 + Math.sqrt(l.n) / 6) * Math.max(0.7, Math.min(1.4, z));
+    x.beginPath(); x.moveTo(X(l.a), Y(l.a)); x.quadraticCurveTo(l.mx * z + V.x, l.my * z + V.y, X(l.b), Y(l.b)); x.stroke();
+  });
+  GM.nodes.forEach(function(n) {
+    if (n.t !== 'a' && n.t !== 'y') return; var s = n.a.state, r = n.gone ? Math.max(2.2, 3.2 * Math.min(1.4, z)) : Math.max(5, n.r * Math.min(1.5, z)); x.globalAlpha = gmLit(n, f) || H === n ? 1 : dim;
+    var col = n.t === 'y' ? C.text : s === 'working' ? C.green : s === 'waiting' ? C.amber : C.muted;
+    if (n.gone) { x.fillStyle = C.muted; x.beginPath(); x.arc(X(n), Y(n), r, 0, 7); x.fill(); return; }
+    x.fillStyle = C.bg; x.beginPath(); x.arc(X(n), Y(n), r, 0, 7); x.fill(); x.strokeStyle = col; x.lineWidth = 2; x.stroke();
+    if (s === 'working' || s === 'waiting' || n.t === 'y') { x.fillStyle = col; x.beginPath(); x.arc(X(n), Y(n), r * 0.5, 0, 7); x.fill(); }
+  });
+  if (H && !H.line) { x.globalAlpha = 1; x.strokeStyle = C.text; x.lineWidth = 1.5; x.beginPath(); x.arc(X(H), Y(H), H.t === 'p' ? H.r * z + 4 : Math.max(8, H.r * Math.min(1.5, z) + 4), 0, 7); x.stroke(); }
+  gmNames(x, C, f, w, h, X, Y, z);
+}
+function gmQuiet(n, f) { return (f.group || f.who) && !n.all.some(function(p) { return gmLit(p, f); }); }
+// The names, the ones that matter most first; one that would lie on another is left out until there is space.
+function gmNames(x, C, f, w, h, X, Y, z) {
+  var taken = [], H = GM.hover, into = gmNode(), free = function(b) { return b[0] > 2 && b[2] < w - 2 && b[1] > 0 && b[3] < h && !taken.some(function(t) { return b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1]; }); };
+  var say = function(words, spots, size, col, bold, must, alpha) {
+    var font = (bold ? 600 : 400) + ' ' + size + 'px ' + C.font, wd = gmWidth(x, words, font), hit = null;
+    for (var i = 0; i < spots.length && !hit; i++) { var s = spots[i], left = s[2] === 'l' ? s[0] : s[2] === 'r' ? s[0] - wd : s[0] - wd / 2, b = [left - 3, s[1] - size * 0.62 - 1, left + wd + 3, s[1] + size * 0.62 + 1]; if (free(b)) hit = [left, s[1], b]; else if (must && i === spots.length - 1) { s = spots[0]; left = s[2] === 'l' ? s[0] : s[2] === 'r' ? s[0] - wd : s[0] - wd / 2; hit = [left, s[1], [left - 3, s[1] - size * 0.62 - 1, left + wd + 3, s[1] + size * 0.62 + 1]]; } }
+    if (!hit) return; taken.push(hit[2]); x.globalAlpha = alpha; x.font = font; x.textAlign = 'left'; x.textBaseline = 'middle'; x.lineJoin = 'round'; x.lineWidth = 4; x.strokeStyle = C.bg; x.strokeText(words, hit[0], hit[1]); x.fillStyle = col; x.fillText(words, hit[0], hit[1]);
+  };
+  var round = function(n, r) { var a = X(n), b = Y(n), l = [a - r - 5, b, 'r'], q = [a + r + 5, b, 'l'], u = [a, b - r - 10, 'c'], o = [a, b + r + 10, 'c']; return Math.abs(n.ox) > 0.6 ? (n.ox > 0 ? [q, o, u, l] : [l, o, u, q]) : n.oy < 0 ? [u, q, l, o] : [o, q, l, u]; };
+  var bright = function(n) { return gmLit(n, f) ? 1 : 0.3; }, size = function(n) { return Math.max(12, Math.min(20, n.r * z * 0.3)); };
+  GM.nodes.forEach(function(n) { if ((n.t === 'a' && !n.gone) || n.t === 'y') taken.push([X(n) - 6, Y(n) - 6, X(n) + 6, Y(n) + 6]); });
+  if (H && !H.line) say(H.name, H.t === 'a' ? round(H, 7) : [[X(H), Y(H) + (H.t === 'q' ? 14 : 0), 'c']], H.t === 'p' ? size(H) : 12, C.text, true, true, 1);
+  var P = GM.nodes.filter(function(n) { return n.t === 'p' && n !== H; }).sort(function(a, b) { return b.r - a.r; });
+  GM.nodes.forEach(function(n) { if (n.t === 'f' && !n.led && n !== H) say(n.name, [[X(n), Y(n), 'c'], [X(n), Y(n) - 16, 'c'], [X(n), Y(n) + 16, 'c']], 15, C.text, true, true, gmQuiet(n, f) ? 0.3 : 1); });
+  P.filter(function(n) { return n.r * z > 34; }).forEach(function(n) { say(n.name, [[X(n), Y(n), 'c'], [X(n), Y(n) - 18, 'c'], [X(n), Y(n) + 18, 'c']], size(n), n.age < 1 ? C.blue : C.text, true, false, bright(n)); });
+  GM.nodes.forEach(function(n) { if (n.t === 'y' && n !== H) say('You', round({ x: n.x, y: n.y, ox: 0, oy: 1 }, 9), 12, C.text, true, false, bright(n)); });
+  GM.nodes.forEach(function(n) { if (n.t === 'a' && !n.gone && n !== H) say(n.name, round(n, 7), 12, C.text, false, false, bright(n)); });
+  P.filter(function(n) { return n.r * z <= 34; }).forEach(function(n) { var r = n.r * z; say(n.name, [[X(n), Y(n) + r * 0.6 + 8, 'c'], [X(n), Y(n) - r * 0.6 - 8, 'c'], [X(n), Y(n), 'c'], [X(n) + r + 4, Y(n), 'l'], [X(n) - r - 4, Y(n), 'r']], 12, n.age < 1 ? C.blue : C.muted, false, false, bright(n)); });
+  if (GM.quiet) say('Quiet, ' + gmMany(GM.quiet.n, 'project'), [[GM.quiet.x * z + GM.view.x, GM.quiet.y * z + GM.view.y, 'l']], 12, C.muted, false, false, 1);
+  if (z > 1.15 || f.who) GM.nodes.forEach(function(n) { if (n.t === 'a' && n.gone && n !== H && n.a.name && (!f.who || f.near[n.id])) say(n.name, round(n, 4), 11, C.muted, false, false, bright(n)); });
+  if (into && z > 1) GM.nodes.forEach(function(n) { if (n.t === 'q') say(n.name, [[X(n), Y(n) + 13, 'c']], 11, C.muted, false, false, 0.9); });
+}
+
+// ── Hands ───────────────────────────────────────────────────────────────────
+function gmAt(px, py) {
+  var V = GM.view, z = V && V.z, best = null, far = 1e9; if (!V) return null;
+  GM.nodes.forEach(function(n) {
+    if (n.led) return; var r = n.t === 'p' ? n.r * z : n.t === 'f' ? 24 : n.gone ? 5 : 11, d = Math.hypot(n.x * z + V.x - px, n.y * z + V.y - py), rank = n.t === 'p' ? 1e6 : n.t === 'f' ? 5e5 : 0;
+    if (d <= r && rank + d < far) { far = rank + d; best = n; }
+  });
+  if (best && best.t !== 'p') return best;
+  var f = gmFilter(), near = 5, line = null;
+  GM.lines.forEach(function(l) {
+    if (!gmLineLit(l, f)) return; var ax = l.a.x * z + V.x, ay = l.a.y * z + V.y, bx = l.b.x * z + V.x, by = l.b.y * z + V.y, mx = l.mx * z + V.x, my = l.my * z + V.y;
+    if (px < Math.min(ax, bx, mx) - 6 || px > Math.max(ax, bx, mx) + 6 || py < Math.min(ay, by, my) - 6 || py > Math.max(ay, by, my) + 6) return;
+    for (var i = 1; i < 24; i++) { var u = i / 24, v = 1 - u, d = Math.hypot(v * v * ax + 2 * v * u * mx + u * u * bx - px, v * v * ay + 2 * v * u * my + u * u * by - py); if (d < near) { near = d; line = l; } }
+  });
+  return line ? { id: 'line', line: line, under: best } : best;   // a line that crosses a cloud can be read; a press goes to the cloud
+}
+function gmHover(n, px, py) {
+  var tip = document.getElementById('gm-tip'), same = n === GM.hover || (n && GM.hover && n.line && n.line === GM.hover.line); if (!tip) return;
+  if (!same) { GM.hover = n; tip.hidden = !n; if (n) tip.innerHTML = gmTipHtml(n); gmDraw(); }
+  if (!n) return;
+  var el = document.getElementById('gm-stage'), x = px + 16, y = py + 16; if (x + tip.offsetWidth > el.clientWidth - 8) x = Math.max(8, px - tip.offsetWidth - 14); if (y + tip.offsetHeight > el.clientHeight - 8) y = Math.max(8, py - tip.offsetHeight - 14);
+  tip.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)';
+}
+function gmPress(n) {
+  gmHover(null); if (n && n.line) n = n.under;
+  if (!n) { GM.who = ''; if (GM.into) gmInto(''); else gmDraw(); gmBar(); return; }
+  if (n.t === 'a') { if (n.a.session && typeof openConversation === 'function') { openConversation(n.a.session); return; } GM.who = GM.who === n.id ? '' : n.id; gmBar(); gmDraw(); return; }   // nobody to talk to there: its lines instead
+  if (n.t === 'y') { GM.who = GM.who === n.id ? '' : n.id; gmBar(); gmDraw(); return; }
+  if (GM.into === n.id && n.t !== 'f') { talkOpenProject(n.name, false); return; }
+  gmInto(n.id);
+}
+function gmHands(c) {
+  var down = null, moved = false, at = function(e) { var r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  c.onpointerdown = function(e) { if (!GM.view || e.button) return; cancelAnimationFrame(GM.move); down = [e.clientX, e.clientY, GM.view.x, GM.view.y]; moved = false; c.setPointerCapture(e.pointerId); };
+  c.onpointermove = function(e) {
+    if (down) { var dx = e.clientX - down[0], dy = e.clientY - down[1]; if (Math.hypot(dx, dy) > 4) moved = true; if (moved) { gmHover(null); GM.view = { z: GM.view.z, x: down[2] + dx, y: down[3] + dy }; gmMoving(); gmDraw(); } return; }
+    var p = at(e), n = gmAt(p[0], p[1]); c.style.cursor = n && (!n.line || n.under) ? 'pointer' : 'grab'; gmHover(n, p[0], p[1]);
+  };
+  c.onpointerleave = function() { if (!down) gmHover(null); }; c.onpointercancel = function() { down = null; };
+  c.onpointerup = function(e) { var was = moved, had = down; down = null; moved = false; if (was || !had) return; var p = at(e); gmPress(gmAt(p[0], p[1])); };
+  c.addEventListener('wheel', function(e) { if (!GM.view) return; e.preventDefault(); cancelAnimationFrame(GM.move); var p = at(e), V = GM.view, z = Math.max(0.25, Math.min(5, V.z * Math.exp(-e.deltaY * 0.0015))); GM.view = { z: z, x: p[0] - (p[0] - V.x) * z / V.z, y: p[1] - (p[1] - V.y) * z / V.z }; gmHover(null); gmMoving(); gmDraw(); }, { passive: false });
+  c.addEventListener('keydown', function(e) {
+    var list = GM.nodes.filter(function(n) { return n.t !== 'q' && !n.gone && !n.led; }), i = list.indexOf(GM.hover), step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (step && list.length) { e.preventDefault(); var n = list[(i + step + list.length) % list.length]; gmHover(n, n.x * GM.view.z + GM.view.x, n.y * GM.view.z + GM.view.y); }
+    else if (e.key === 'Enter' && GM.hover) { e.preventDefault(); gmPress(GM.hover); }
+    else if (e.key === 'Escape' && (GM.into || GM.who || GM.group)) { e.preventDefault(); e.stopPropagation(); gmEscape(); }
+  });
+  c.onblur = function() { gmHover(null); };
+}
+function gmEscape() { if (GM.into) gmInto(''); else { GM.who = ''; GM.group = ''; gmBar(); gmDraw(); } }
+function gmClick(e) {
+  var t = e.target.closest && e.target.closest('[data-gm]'); if (!t) return; var id = t.dataset.id || '';
+  switch (t.dataset.gm) {
+    case 'table': gmPick(false); break;
+    case 'map': gmPick(true); break;
+    case 'group': GM.group = GM.group === id ? '' : id; GM.who = ''; gmBar(); gmDraw(); break;
+    case 'who': GM.who = GM.who === id ? '' : id; GM.group = ''; gmBar(); gmDraw(); break;
+    case 'out': gmInto(''); break;
+    case 'into': gmInto(id); break;
+    case 'open': talkOpenProject(id, false); break;
+    case 'now': var r = document.getElementById('gm-range'); r.value = GM_HOURS; gmTime(0); r.focus(); break;
+  }
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', gmClick);
+  window.addEventListener('osiris-theme', function() { GM.inks = null; gmDraw(); });
+  document.addEventListener('visibilitychange', function() { if (gmShown() && !GM.at) gmRead(null); });
+  if (window.matchMedia) matchMedia('(max-width: 720px)').addEventListener('change', function() { if (gmHere()) globalmapSync(); });
+}
+if (typeof module !== 'undefined' && module.exports) module.exports = { GM, gmPlaces, gmBuild, gmShare, gmLit, gmLineLit, gmFilter, gmTipHtml, gmSize, gmAt, gmUrl };

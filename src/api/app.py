@@ -164,7 +164,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                     transport=transport, base_url="http://127.0.0.1:8011", timeout=90,
                     headers={"origin": "http://127.0.0.1:8011"}) as c:
                 for path in ("/global", "/home?happened=no", "/agents/status", "/agents/roles",
-                             "/console/list"):
+                             "/console/list", "/map/global"):
                     started = time.monotonic()
                     await c.get(path)
                     _log.info("primed %s in %.2f s", path, time.monotonic() - started)

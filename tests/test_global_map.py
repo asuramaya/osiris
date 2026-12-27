@@ -53,6 +53,31 @@ def test_a_trial_is_quiet_and_a_project_with_work_or_an_agent_is_not() -> None:
     assert out["projects"][0]["new"] == 3
 
 
+def test_a_family_keeps_its_small_projects_and_its_house_is_no_cloud() -> None:
+    small = {"SoftwareProject": _many(1, 900), "Decision": _many(1, 900)}
+    got = _counted(
+        projects={"one": small, "both": small, "two": small, "house": {"Agent": _many(40, 2)},
+                  "alone": small, "big": {"Commit": _many(90, 5), "Rarity": _many(1, 5)}},
+        active={"one", "both", "two", "house", "alone", "big"},
+        people={"seat:b": {"id": "seat:b", "name": "B", "project": "big"}},
+        families=[
+            {"lead": "seat:a", "head": "repo:house", "container": True,
+             "projects": ["repo:both", "repo:one"], "seats": ["seat:a"], "shared": ["repo:both"]},
+            {"lead": "seat:b", "head": "repo:two", "container": False,
+             "projects": ["repo:both", "repo:two"], "seats": ["seat:b"], "shared": ["repo:both"]}])
+    out = picture(got, [])
+    assert [p["name"] for p in out["projects"]] == ["big", "both", "one", "two"]
+    assert [p["name"] for p in out["quiet"]] == ["alone"]
+    first, second = out["families"]
+    assert (first["name"], first["centre"]["things"]) == ("house", 40)
+    assert second["name"] == "B" and "centre" not in second
+    assert [f["projects"] for f in out["families"]] == [["both", "one"], ["both", "two"]]
+    # a kind nobody has placed is still in a group
+    assert {k for g in out["groups"] for k in g["kinds"]} == {
+        "Agent", "Commit", "Decision", "Rarity", "SoftwareProject"}
+    assert out["groups"][-1] == {"key": "other", "name": "Other", "kinds": ["Rarity"]}
+
+
 def test_a_span_counts_what_came_within_it_and_the_size_at_its_end() -> None:
     got = _counted(projects={"p": {"Commit": _made(2, 30, 60, *range(400, 420))}}, active={"p"})
     usual = picture(got, [])["projects"][0]
@@ -80,6 +105,15 @@ def test_what_an_agent_does_now_is_not_said_of_an_earlier_time() -> None:
     assert now["lines"][0][:3] == ["seat:a", "seat:b", 2]
     before = picture(got, here, NOW - timedelta(hours=60), NOW - timedelta(hours=40))
     assert all("state" not in p for p in before["agents"]) and before["lines"][0][2] == 1
+
+
+def test_an_ended_session_is_here_only_while_its_window_is_open() -> None:
+    got = _counted(projects={"p": {"Decision": _many(2, 5)}, "q": {"Decision": _many(2, 5)}},
+                   active={"p", "q"})
+    out = picture(got, [{**_session("seat:a", "p", "finished"), "open": True},
+                        {**_session("seat:b", "q", "finished"), "open": False}])
+    assert [(p["id"], p["state"]) for p in out["agents"]] == [("seat:a", "idle")]
+    assert [p["name"] for p in out["projects"]] == ["p"]
 
 
 def test_a_line_to_somebody_without_a_name_is_counted_and_said_not_drawn() -> None:
@@ -141,8 +175,9 @@ async def test_readers_share_one_count_and_get_the_kept_one_at_once(
     got = await asyncio.gather(*first)
     assert len(counts) == 1 and all(g is got[0] for g in got)
     go.clear()
-    kept._read_at -= gm.FRESH_SECS + 1
+    kept._read_at -= 7 * 24 * 3600          # nobody looked for a week
     assert await kept.get(None) is got[0]  # type: ignore[arg-type]
+    assert kept.renewing
     await asyncio.sleep(0)
     assert len(counts) == 2, "a minute later a new count is read behind the reader"
     go.set()
@@ -165,7 +200,7 @@ async def test_the_address_answers_the_console_and_refuses_a_wrong_span(actions:
         ok = await c.get("/map/global")
         assert ok.status_code == 200 and set(ok.json()) == {
             "counted", "since", "until", "projects", "quiet", "unfiled", "upkeep", "agents",
-            "lines", "nameless"}
+            "lines", "nameless", "families", "groups", "renewing"}
         json.dumps(ok.json())
         wrong = await c.get("/map/global", params={"since": "2026-02-02", "until": "2026-01-01"})
         assert wrong.status_code == 400

@@ -40,7 +40,8 @@ async def global_map_route(
     state = request.app.state
     if not hasattr(state, "global_map"):
         state.global_map = global_map.Kept()
-    got = await state.global_map.get(pool)
+    kept: global_map.Kept = state.global_map
+    got = await kept.get(pool)
     home = await state.read_home(pool)
     who = await global_map.sessions_as_people(pool, got, home["sessions"])
-    return global_map.picture(got, who, since, until)
+    return {**global_map.picture(got, who, since, until), "renewing": kept.renewing}

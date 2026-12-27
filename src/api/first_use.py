@@ -2,9 +2,14 @@
 
 A module is read and run at its first import, in the loop, so the first person to open such a page
 made everybody else wait. Together these cost a small part of a second at the start. What is
-slow to load and belongs to one rare page stays out."""
+slow to load and belongs to one rare page stays out.
+
+All of that code stays for as long as the console runs, so it is then set aside from Python's own
+clean-up of memory. Otherwise every full clean-up goes through it again, and nobody is answered
+meanwhile."""
 from __future__ import annotations
 
+import gc
 import importlib
 import logging
 
@@ -27,6 +32,7 @@ MODULES = (
     "src.orchestrator.disk_warning",
     "src.orchestrator.envelope_drill",
     "src.orchestrator.first_day",
+    "src.orchestrator.folds",
     "src.orchestrator.nas_first_offload",
     "src.orchestrator.network_presence",
     "src.orchestrator.offload_confirm",
@@ -51,9 +57,17 @@ MODULES = (
 )
 
 
+_set_aside = False
+
+
 def load() -> None:
+    global _set_aside
     for name in MODULES:
         try:
             importlib.import_module(name)
         except Exception:  # noqa: BLE001 - its own page says what is missing; the start goes on
             _log.info("not loaded at the start: %s", name, exc_info=True)
+    if not _set_aside:      # once in a process: what comes later is not the start's
+        _set_aside = True
+        gc.collect()
+        gc.freeze()

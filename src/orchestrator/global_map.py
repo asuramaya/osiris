@@ -6,8 +6,12 @@ line between two people is the messages one sent the other, and what is not know
 The counting is one read inside the database (`filing.tally`): how many things were made in each
 hour or day, by project and kind, and the same for each pair of people. It is kept here as running
 totals, so any span of time a page names is answered from memory. Readers share it; a minute later
-the next reader still gets the kept one at once and a new one is read behind them. With no reader
-nothing runs."""
+the next reader still gets the kept one at once and a new one is read behind them (`renewing`, so
+the page can ask again shortly). With no reader nothing runs after the first count at the start.
+
+Projects led from one place are a family (`object_kinds.project_families`). Its projects are always
+clouds, however small; the house its lead keeps for the agents is the family's centre and no cloud
+of its own; a project two families lead is one cloud, named by both."""
 from __future__ import annotations
 
 import asyncio
@@ -26,19 +30,25 @@ import asyncpg
 from src.orchestrator import filing, messages
 from src.orchestrator.conversations import keys_of
 from src.orchestrator.mailbox import OPERATOR_ADDR
+from src.orchestrator.object_kinds import (
+    DEFINITION_KIND,
+    GROUPS,
+    kind_of,
+    project_families,
+)
 
 _log = logging.getLogger(__name__)
 
 USUAL_SPAN = timedelta(days=7)
 HOURLY = timedelta(days=14)     # counted by the hour this far back, by the day before that
 FRESH_SECS = 60.0
-TOO_OLD_SECS = 900.0            # older than this a reader waits for a new count
 
 # Somebody passing through leaves an agent, a few messages and the project itself. Work is what
 # is left when those are taken away; a project with hardly any was a trial or never began.
 PASSING = frozenset({"Agent", "Message", "SoftwareProject", "Seat", "Reference", "Person", "Type",
                      "Proposal"})
 LITTLE_WORK = 10
+_ENDED = frozenset({"finished", "stopped"})
 
 
 @dataclass
@@ -76,6 +86,7 @@ class Counted:
     upkeep: dict[str, Series]
     lines: dict[tuple[str, str], Series]            # two people, sorted -> messages
     people: dict[str, dict[str, Any]]               # who can be written to, by key
+    families: list[dict[str, Any]] = field(default_factory=list)
     who: dict[str, str] = field(default_factory=dict)   # an agent's object id -> person
 
     def step(self, at: datetime, *, up: bool) -> datetime:
@@ -110,14 +121,17 @@ async def count(pool: asyncpg.Pool) -> Counted:
     """The one heavy read; the database does the work and answers with a few thousand numbers."""
     now = datetime.now(UTC)
     since = (now - HOURLY).replace(hour=0, minute=0, second=0, microsecond=0)
-    rows, mail, reachable = await asyncio.gather(
+    rows, mail, reachable, families = await asyncio.gather(
         filing.tally(pool, since), pool.fetch(_LINES, OPERATOR_ADDR, since, timeout=60),
-        messages.people(pool))
+        messages.people(pool), project_families(pool))
     names = {r["id"]: (r["canonical"].removeprefix("repo:"), r["status"]) for r in await pool.fetch(
         "SELECT id, canonical, status FROM objects WHERE id = ANY($1::uuid[])",
         [i for i in {r["project_id"] for r in rows} if i])}
-    got = Counted(now, since, {}, set(), {}, {}, {}, {p["id"]: p for p in reachable})
+    got = Counted(now, since, {}, set(), {}, {}, {}, {p["id"]: p for p in reachable},
+                  families)
     for r in rows:
+        if r["type"] == DEFINITION_KIND:
+            continue        # what describes the kinds is counted nowhere
         one = Series.of(r["at"], r["n"], r["last"].timestamp())
         if r["project_id"] is None:
             (got.upkeep if r["upkeep"] else got.unfiled)[r["type"]] = one
@@ -162,14 +176,20 @@ class Kept:
         self._got, self._read_at = got, time.monotonic()
         return got
 
+    @property
+    def renewing(self) -> bool:
+        """A newer count is on its way: who reads now may ask again shortly."""
+        return self._task is not None and not self._task.done()
+
     async def get(self, pool: asyncpg.Pool) -> Counted:
+        """The kept count at once, however old; only the very first reader waits."""
         age = time.monotonic() - self._read_at
         if self._got is not None and age < FRESH_SECS:
             return self._got
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._read(pool))
             self._task.add_done_callback(_say_failed)
-        if self._got is not None and age < TOO_OLD_SECS:
+        if self._got is not None:
             return self._got
         return await asyncio.shield(self._task)     # a reader who goes away stops nobody's count
 
@@ -206,6 +226,34 @@ def _cloud(kinds: dict[str, Series], start: float, stop: float) -> dict[str, Any
             "kinds": dict(sorted(now.items(), key=lambda k: (-k[1], k[0])))}
 
 
+def _families(
+    got: Counted, start: float, stop: float,
+) -> tuple[list[dict[str, Any]], set[str], set[str]]:
+    """The families as the page needs them, the names that are only a family's centre, and the
+    projects that belong to one."""
+    out, centres, led = [], set(), set()
+    for f in got.families:
+        head = f["head"].removeprefix("repo:") if f["head"] else None
+        projects = [p.removeprefix("repo:") for p in f["projects"]]
+        led.update(projects)
+        one: dict[str, Any] = {"lead": f["lead"], "projects": projects,
+                               "name": got.people.get(f["lead"], {}).get("name")}
+        if head and f["container"]:     # else the head is one of its projects, a cloud like them
+            centres.add(head)
+            one["name"] = head
+            one["centre"] = {"name": head, **_cloud(got.projects.get(head, {}), start, stop)}
+        out.append(one)
+    return out, centres - led, led
+
+
+def _groups(got: Counted) -> list[dict[str, Any]]:
+    """Which kinds belong together, for the kinds there are."""
+    there = {k for kinds in (*got.projects.values(), got.unfiled, got.upkeep) for k in kinds}
+    out = [{"key": g.key, "name": g.name,
+            "kinds": sorted(k for k in there if kind_of(k).group == g.key)} for g in GROUPS]
+    return [g for g in out if g["kinds"]]
+
+
 def picture(
     got: Counted, sessions: list[dict[str, Any]], since: datetime | None = None,
     until: datetime | None = None,
@@ -218,16 +266,22 @@ def picture(
     end = got.step(end, up=True)
     start, stop = begin.timestamp(), end.timestamp()
 
+    # a session that ended is somebody here only while its window is open, as in the list
+    sessions = [{**s, "state": "idle"} if s["state"] in _ENDED else s for s in sessions
+                if s["state"] not in _ENDED or s.get("open")]
+    families, centres, led = _families(got, start, stop)
     here = {str(s["project"]).lower() for s in sessions if s.get("project")}
     clouds: list[dict[str, Any]] = []
     quiet: list[dict[str, Any]] = []
     for name, kinds in got.projects.items():
+        if name in centres:
+            continue
         cloud = {"name": name, **_cloud(kinds, start, stop)}
         # by what there is today, whatever the span: a project does not change its place in
         # the picture while somebody moves through time
         work = sum(s.total[-1] for k, s in kinds.items() if k not in PASSING)
         small = name not in got.active or work < LITTLE_WORK
-        if small and name.lower() not in here:
+        if small and name not in led and name.lower() not in here:
             quiet.append({k: cloud[k] for k in ("name", "things", "new", "last")})
         elif cloud["things"]:
             clouds.append(cloud)
@@ -260,6 +314,7 @@ def picture(
         "counted": got.when.isoformat(timespec="seconds"),
         "since": begin.isoformat(), "until": end.isoformat(),
         "projects": sorted(clouds, key=by_size), "quiet": sorted(quiet, key=by_size),
+        "families": families, "groups": _groups(got),
         "unfiled": _cloud(got.unfiled, start, stop), "upkeep": _cloud(got.upkeep, start, stop),
         "agents": sorted(people.values(), key=lambda p: (str(p["project"]), str(p["name"]))),
         "lines": sorted(lines, key=lambda x: (-x[2], x[0], x[1])), "nameless": nameless}

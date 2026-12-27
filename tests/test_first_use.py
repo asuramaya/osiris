@@ -10,9 +10,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # a fresh process: here the other tests have loaded nearly everything already
 _LATE = """
-import ast, importlib.util, json, sys
+import ast, gc, importlib.util, json, sys
 from src.api import app, first_use
 app.create_app()
+aside = gc.get_freeze_count()
 
 def late(tree):
     for n in ast.walk(tree):
@@ -57,7 +58,8 @@ for f in ast.walk(tree):
                 found[d.args[0].value] = with_helpers(f, set())
 for address in first_use.ADDRESSES:
     out[address] = missing(found[address]) if address in found else ["no such address"]
-print(json.dumps({"late": out, "some": sum(len(v) for v in found.values())}))
+print(json.dumps({"late": out, "some": sum(len(v) for v in found.values()),
+                  "aside": aside}))
 """
 
 
@@ -68,6 +70,7 @@ def test_the_named_pages_load_nothing_of_ours_when_they_are_first_opened() -> No
     said = json.loads(done.stdout.splitlines()[-1])
     assert said["some"] > 50, "the reading found hardly any late import, so it proves nothing"
     assert {a: m for a, m in said["late"].items() if m} == {}
+    assert said["aside"] > 50_000, "the start's code is gone through at every clean-up of memory"
 
 
 def test_a_module_that_cannot_be_loaded_does_not_stop_the_start(monkeypatch) -> None:  # type: ignore[no-untyped-def]

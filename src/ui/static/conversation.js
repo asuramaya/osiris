@@ -824,6 +824,7 @@ function talkPaintFrame() {
     if (mark) { var fold = mark.closest('details'); if (fold) fold.open = true; mark.scrollIntoView({ block: 'nearest' }); list.dataset.here = here; }
   }
   if (typeof inplaceAboutSync === 'function') inplaceAboutSync();
+  if (typeof globalmapSync === 'function') globalmapSync();   // Table | Map on Global (globalmap.js)
   var live = !TALK.sub && CREW.live && CREW.live.sessions[TALK.job], status = live && Object.assign({}, live.status, { generation: live.generation }), forced = TALK.headed == null, head = talkHeadHtml(TALK.about, status, now, CREW);
   detLayout(live && live.status);
   if (TALK.project && !CREW.who && typeof overviewPaint === 'function') overviewPaint();   // what the agents are doing is read by the page often
