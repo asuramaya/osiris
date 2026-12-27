@@ -1,9 +1,10 @@
 """Starting a small program without holding up the server.
 
-The server's event loop starts a program by copying the whole process first. For a console that
-holds half a gigabyte that takes about 40 ms, and longer on a busy computer, and nobody gets an
-answer in that time. Started from a thread, the copy is not made: the loop is held for less than a
-millisecond. For what is asked again and again (the list of agents, the state of the services)."""
+uvloop starts a program by copying the whole process first. For a console that holds half a
+gigabyte that takes 25 to 40 ms, and nobody gets an answer in that time. So the console is run on
+Python's own loop (`--loop asyncio` wherever it is started), which makes no copy. Started from a
+thread there is none on either loop, and the loop is held for less than a millisecond. For what is
+asked again and again (the list of agents, the state of the services)."""
 from __future__ import annotations
 
 import asyncio

@@ -88,7 +88,7 @@ step "3. schema + seed" \
 # a failure, i.e. would flunk the documented-correct behavior).
 step "4. three surfaces + doc's own health verify" \
   "cd /work/osiris && \
-   (uv run uvicorn --factory src.api.app:create_app --host 127.0.0.1 --port 8011 >/tmp/console.log 2>&1 &) && \
+   (uv run uvicorn --factory src.api.app:create_app --loop asyncio --host 127.0.0.1 --port 8011 >/tmp/console.log 2>&1 &) && \
    (uv run arq src.workers.arq_worker.WorkerSettings >/tmp/worker.log 2>&1 &) && \
    (OSIRIS_MCP_TRANSPORT=streamable-http uv run python -m src.mcp_server >/tmp/mcp.log 2>&1 &) && \
    sleep 8 && \

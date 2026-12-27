@@ -6139,6 +6139,18 @@ async def _list_objects_moved(
         window = min(_MOVED_LAST_WINDOW, window * min(64, max(4, 2 * limit // max(len(rows), 1))))
 
 
+# `quiet`: what a person reads in a table: no automatic notice of the system (a message with the
+# event mark, as the messages page leaves them out), and an agent only as the one that holds a
+# seat now (one under its living name, not every generation it made of itself). Alias `o`.
+QUIET_SQL = (
+    " AND NOT (o.type = 'Message' AND o.canonical ~ '^message:[0-9]+$' AND EXISTS ("
+    "   SELECT 1 FROM fleet_messages fm WHERE fm.event AND fm.id = CASE "
+    "   WHEN o.canonical ~ '^message:[0-9]+$' THEN substring(o.canonical from 9)::bigint END)) "
+    " AND (o.type <> 'Agent' OR EXISTS (SELECT 1 FROM links hl WHERE hl.from_id = o.id "
+    "   AND hl.type = 'holds' AND (hl.valid_until IS NULL OR hl.valid_until > now()))) "
+)
+
+
 async def list_objects_scoped(
     pool: asyncpg.Pool,
     *,
@@ -6157,6 +6169,7 @@ async def list_objects_scoped(
     before_name: str | None = None,
     before_moved: datetime | None = None,
     quiet: bool = False,
+    since: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """The shared object-listing query, extracted so there is one definition and one test
     suite over both callers: case/project scoping (multi-repo, case-insensitive, matching
@@ -6187,16 +6200,7 @@ async def list_objects_scoped(
             pool, case_id=case_id, types_arr=types_arr, tokens=tokens, limit=limit,
             exclude_types=exclude_types, proj_canons=proj_canons, proj_names=proj_names,
             status=status, before_moved=before_moved, before_id=before_id)
-    # `quiet`: what a person reads in a table: no automatic notice of the system (a message with the
-    # event mark, as the messages page leaves them out), and an agent only as the one that holds
-    # a seat now (one under its living name, not every generation it made of itself)
-    quiet_sql = (
-        " AND NOT (o.type = 'Message' AND o.canonical ~ '^message:[0-9]+$' AND EXISTS ("
-        "   SELECT 1 FROM fleet_messages fm WHERE fm.event AND fm.id = CASE "
-        "   WHEN o.canonical ~ '^message:[0-9]+$' THEN substring(o.canonical from 9)::bigint END)) "
-        " AND (o.type <> 'Agent' OR EXISTS (SELECT 1 FROM links hl WHERE hl.from_id = o.id "
-        "   AND hl.type = 'holds' AND (hl.valid_until IS NULL OR hl.valid_until > now()))) "
-    ) if quiet else ""
+    quiet_sql = QUIET_SQL if quiet else ""
     if sort in ("made", "name", "kind"):
         # Sorted by the server over ALL rows (no cap per kind): by when it was made or by its
         # name, with a keyset key (made: created_at then id; name: canonical then id) so the
@@ -6224,6 +6228,7 @@ async def list_objects_scoped(
             "  AND ($10::text IS NULL OR o.status = $10) "
             "  AND ($8::timestamptz IS NULL OR $8::timestamptz IS NOT NULL) "
             "  AND ($11::text IS NULL OR $11::text IS NOT NULL) "
+            "  AND ($12::timestamptz IS NULL OR o.created_at > $12) "
             "  AND ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM case_objects co "
             "        WHERE co.object_id = o.id AND co.case_id = $1)) "
             "  AND ($2::text[] IS NULL OR type = ANY($2::text[])) "
@@ -6240,7 +6245,7 @@ async def list_objects_scoped(
             f"  AND {keyset} {quiet_sql}"
             f"ORDER BY {order} LIMIT $4",
             case_id, types_arr, tokens, limit, exclude_types, proj_canons, proj_names,
-            before_created_at, before_id, status, before_name,
+            before_created_at, before_id, status, before_name, since,
         )
         return [dict(r) for r in rows]
     if before_created_at is not None:
@@ -6450,6 +6455,7 @@ async def _eval(pool: asyncpg.Pool, node: dict[str, Any], subject: uuid.UUID | N
                 pool,
                 sort=sort, descending=scope.get("direction", "desc") != "asc",
                 before_name=cursor.get("before_name"), quiet=bool(scope.get("quiet")),
+                since=(datetime.fromisoformat(scope["since"]) if scope.get("since") else None),
                 before_moved=(datetime.fromisoformat(raw_before_moved)
                               if isinstance(raw_before_moved, str) else raw_before_moved),
                 case_id=(uuid.UUID(raw_case_id) if isinstance(raw_case_id, str)
@@ -7374,6 +7380,9 @@ async def object_items(
                 said = next((p[k] for k in _TITLE_FACTS if p.get(k)), "")
                 title = line_title(said, p.get("headline"), limit=140) or title if said else title
             item["title"] = title
+            made = p.get("authored_date") if o["type"] == "Commit" else None
+            if made and re.match(r"\d{4}-\d\d-\d\dT", made):   # a commit by its own date
+                item["made_at"] = datetime.fromisoformat(made).astimezone(UTC).isoformat()
         out.append(item)
     disp = disambiguate_labels([(o["id"], o["label"], o["canonical"]) for o in out])
     for o in out:
@@ -7390,6 +7399,11 @@ async def object_items(
 
 # The facts a thing is called by when its kind has no name rule of its own, the first there wins.
 _TITLE_FACTS = ("subject", "name", "title", "summary", "statement", "text")
+
+
+# Who wrote a commit where that is proved (ingest/commit_writers.py): the API sets the one the
+# project map also reads
+COMMIT_WRITERS: Any = None
 
 
 # What names the one who made a thing, by what the thing is; the first that is there wins.
@@ -7430,7 +7444,13 @@ async def row_context(
     for r in links:
         if r["lt"] in _WHERE_LINKS and r["oid"] not in where and r["tt"] == "SoftwareProject":
             where[r["oid"]] = r["target"].removeprefix("repo:")
+    if COMMIT_WRITERS is not None and "Commit" in kind.values():
+        COMMIT_WRITERS.warm(pool, datetime.now(UTC) - timedelta(days=4))   # behind this read
+    written = getattr(COMMIT_WRITERS, "of", None) or {}
     for oid in ids:
+        proved = written.get(canon[oid]) if kind[oid] == "Commit" else None
+        if proved is not None and proved.agent:
+            who[oid] = proved.agent          # the writer, not the one who joined the work
         if oid not in who:
             if kind[oid] in ("Agent", "Seat"):
                 who[oid] = canon[oid]
@@ -7448,9 +7468,16 @@ async def row_context(
         "ORDER BY o.canonical, (o.type = 'Seat') DESC, (a.name = 'name') DESC",
         list(named))} if named else {}
     names = {c: v for c, v in names.items() if c.startswith("seat:") or "in " not in v}
+    # the last work of the agents drawn: the newest thing each wrote, for all of them in one read
+    agents = [canon[i] for i in ids if kind[i] == "Agent"]
+    last_work = {r["source_id"]: r["at"] for r in await pool.fetch(
+        "SELECT source_id, max(created_at) AS at FROM assertions "
+        "WHERE source_id = ANY($1::text[]) GROUP BY source_id", agents)} if agents else {}
     out: dict[uuid.UUID, dict[str, Any]] = {}
     for oid in ids:
         item: dict[str, Any] = {}
+        if kind[oid] == "Agent" and canon[oid] in last_work:
+            item["last_work"] = last_work[canon[oid]].isoformat()
         if oid in who:
             person = people.get(who[oid], who[oid])
             item["who"] = person

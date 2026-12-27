@@ -124,22 +124,23 @@ function storyThread(d) {
 }
 // A group of links: the words as the server made them ("owns: 71 threads"), the newest few, each of which opens its own story.
 function storyPlain(t) { return String(t == null ? '' : t).replace(/^[#>\s*-]+/, '').replace(/(\*\*|__|`)/g, '').replace(/\s+/g, ' ').trim(); }
-function storyGroup(g) {
-  var ex = (g.examples || []).map(function(e) {
-    return '<button type="button" class="sty-lnk" data-story="' + storyEsc(e.ref) + '">' + storyEsc(storyPlain(e.text) || e.ref) + '<span>' + storyEsc([storyKindName(e.kind, 1), e.at ? storyAgo(e.at) : ''].filter(Boolean).join(', ')) + '</span></button>';
-  }).join('');
-  return '<div class="sty-group"><b>' + storyEsc(storyLinkWords(g)) + '</b>' + (g.last ? '<small>last ' + storyEsc(storyWhen(g.last)) + '</small>' : '') + (ex ? '<div class="sty-ex">' + ex + '</div>' : '') + '</div>';
+function storyLink(e) {
+  return '<button type="button" class="sty-lnk" data-story="' + storyEsc(e.ref) + '">' + storyEsc(storyPlain(e.text) || e.ref) + '<span>' + storyEsc([storyKindName(e.kind, 1), e.at ? storyAgo(e.at) : ''].filter(Boolean).join(', ')) + '</span></button>';
+}
+function storyGroup(g, id) {
+  var ex = (g.examples || []).map(storyLink).join('');
+  return '<div class="sty-group"><b>' + storyEsc(storyLinkWords(g)) + '</b>' + (g.last ? '<small>last ' + storyEsc(storyWhen(g.last)) + '</small>' : '') + (ex ? '<div class="sty-ex">' + ex + '</div>' : '') + (id && typeof storyAllOf === 'function' ? storyAllOf(g, id) : '') + '</div>';
 }
 function storyThingHtml(d) {
   var t = d.thing, made = [t.made_by ? 'Made by ' + (t.made_by_name || storyMaker(t.made_by)) : 'Nothing recorded shows who made this', t.made_at ? storyWhen(t.made_at) : ''].filter(Boolean).join(', ');
   var changed = t.changed_at && t.changed_at !== t.made_at ? 'Last changed ' + storyWhen(t.changed_at) : '';
-  var links = d.links || [], groups = links.map(storyGroup).join('');
+  var links = d.links || [], groups = links.map(function(g) { return storyGroup(g, d.id); }).join('');
   var fields = (t.fields || []).filter(function(f) {
     var v = String(f.value).replace(/\s+/g, ' '), tx = String(t.text || '').replace(/\s+/g, ' ');
     return !(v.length > 60 && tx.indexOf(v.slice(0, 60)) >= 0) && !(f.label === 'name' && f.value === t.title);
   }).map(function(f) { return '<p class="sty-fact"><small>' + storyEsc(f.label) + '</small> ' + storyEsc(f.value) + '</p>'; }).join('');
   return '<div class="sty-thing"><div class="sty-main"><h4>What it says</h4>' + (t.text ? storyCard({ text: t.text }, '', '', true) : '<p class="sty-none">Nothing written is recorded for this.</p>') +
-    fields + '<h4>Who made it</h4><p class="sty-made">' + storyEsc(made) + (changed ? '. ' + storyEsc(changed) : '') + '</p></div>' +
+    fields + '<h4>Who made it</h4><p class="sty-made">' + storyEsc(made) + (changed ? '. ' + storyEsc(changed) : '') + '</p>' + (typeof storyFoot === 'function' ? storyFoot(d) : '') + '</div>' +
     '<div class="sty-side"><h4>Linked with' + (d.links_total ? ' (' + d.links_total + ')' : '') + '</h4>' + (groups || '<p class="sty-none">Nothing is recorded as linked with this.</p>') + '</div></div>';
 }
 // The thing before and the thing after of the same agent: two buttons, and the arrow keys.
@@ -163,12 +164,12 @@ function storyHtml(d) {
   var ansTitle = d.answered && d.answered.kind === 'decision' ? 'Decided' : d.answered && d.answered.kind === 'closed' ? 'Closed' : 'Answered';
   var cols = '<div class="sty-cols"><section><h4>Asked</h4>' + storyCard(d.asked, 'Nothing recorded shows who asked for this.') + '</section>' +
     (d.asked && d.answered && took ? '<p class="sty-gap">' + storyEsc(took) + ' later</p>' : '') +
-    '<section><h4>' + ansTitle + '</h4>' + storyCard(d.answered, d.asked ? 'Nothing recorded shows that this was answered.' : 'Nothing recorded shows an answer to this.') + '</section>' +
+    '<section><h4>' + ansTitle + '</h4>' + storyCard(d.answered, d.asked ? 'Nothing recorded shows that this was answered.' : 'Nothing recorded shows an answer to this.') + (typeof storyReopen === 'function' ? storyReopen(d) : '') + '</section>' +
     ((d.changed || []).length ? '<section><h4>Changed</h4>' + storyChanged(d.changed, job) + '</section>' : d.answered && d.answered.why ? '' : '<section><h4>Changed</h4><p class="sty-none">Nothing recorded shows a change or a reason.</p></section>') + '</div>';
   // The right side: the real conversation at the moment; where it is not yet known nothing is said; the mails where there is no sure moment; nothing, and the full width, where there is truly nothing.
   var mails = (d.exchange || []).length, side = d.moment && d.moment.session ? '<h4>The conversation then</h4><div class="sty-moment" data-moment role="group" aria-label="The conversation at that moment"></div>' :
     d.moment_pending ? '<div class="sty-moment" data-moment-wait></div>' : mails ? '<h4>The mails then</h4>' + storyThread(d) : '';
-  return top + '<div class="sty-body' + (side ? '' : ' sty-alone') + '"><div class="sty-main">' + cols + storyAround(d.around) + '</div>' + (side ? '<div class="sty-side">' + side + '</div>' : '') + '</div>';
+  return top + '<div class="sty-body' + (side ? '' : ' sty-alone') + '"><div class="sty-main">' + cols + storyAround(d.around) + (typeof storyFoot === 'function' ? storyFoot(d) : '') + '</div>' + (side ? '<div class="sty-side">' + side + '</div>' : '') + '</div>';
 }
 // A moment still being looked for is asked for once more, by itself; what comes is drawn in place.
 async function storyWait(d, ref, draw) {
@@ -206,7 +207,8 @@ async function storyMoment(d, el) {
   } catch (e) { plain('Nothing of that conversation could be read just now.'); }
 }
 function storyLayer() {
-  var host = document.querySelector('.talk-main') || document.getElementById('result') || document.body;
+  // beside the list where the conversation stands; over the whole middle where that is not in sight (the map, the list on a phone)
+  var talk = document.querySelector('.talk-main'), host = talk && talk.getClientRects().length ? talk : document.getElementById('stage') || document.body;
   var el = document.getElementById('story-page');
   if (!el) { el = document.createElement('div'); el.id = 'story-page'; el.className = 'story-page'; el.setAttribute('role', 'group'); el.setAttribute('aria-label', 'The story of one thing'); host.appendChild(el); }
   return el;

@@ -26,7 +26,9 @@ def test_lines_names_no_literal_colour() -> None:
 
 def test_lines_uses_only_the_four_text_sizes() -> None:
     sizes = set(re.findall(r"font-size:\s*([0-9.]+)px", _BODY))
-    assert sizes <= {"12", "13", "14"}, sizes
+    assert sizes <= {"12", "13", "14", "16"}, sizes
+    # 16 only for a writing field on a phone (a smaller one makes the phone zoom in)
+    assert _BODY.count("font-size: 16px") == 1 and ".tb-find input { min-height: 40px; font-size: 16px; }" in _BODY, sizes
 
 
 def test_lines_draws_no_stripe_at_the_left() -> None:

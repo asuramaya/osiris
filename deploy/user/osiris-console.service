@@ -41,7 +41,10 @@ ExecStartPre=/bin/bash -c 'until (echo > /dev/tcp/127.0.0.1/5601) 2>/dev/null; d
 # paired with the SSE generators themselves now exiting on the app's own shutdown event
 # (src/api/app.py's `app.state.shutting_down`), a stalled stream no longer costs systemd's full
 # TimeoutStopSec (90s default, unset on this unit) before a SIGKILL.
-ExecStart=%h/code/osiris/.venv/bin/uvicorn --factory src.api.app:create_app --host 127.0.0.1 --port 8011 --timeout-graceful-shutdown 10
+# --loop asyncio: uvloop, which uvicorn takes by itself where it is installed, starts a program by
+# copying the whole process. At half a gigabyte that is 25 ms and more for each, one after the
+# other, and nobody is answered meanwhile. Python's own loop needs about 1 ms at any size.
+ExecStart=%h/code/osiris/.venv/bin/uvicorn --factory src.api.app:create_app --loop asyncio --host 127.0.0.1 --port 8011 --timeout-graceful-shutdown 10
 Restart=always
 RestartSec=2
 # A read surface holds no truth; a modest cap contains a runaway render without starving the box.

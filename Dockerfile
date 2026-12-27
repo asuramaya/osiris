@@ -14,4 +14,4 @@ RUN uv sync --frozen --no-dev
 
 # default role is the API; the worker overrides `command` in compose.
 EXPOSE 8011
-CMD ["uv", "run", "uvicorn", "src.api.app:app", "--host", "0.0.0.0", "--port", "8011"]
+CMD ["uv", "run", "uvicorn", "src.api.app:app", "--loop", "asyncio", "--host", "0.0.0.0", "--port", "8011"]

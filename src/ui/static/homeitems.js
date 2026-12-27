@@ -17,20 +17,6 @@ function hiSaid(key) {
     (m.lines.length === 1 ? homeText(m.lines[0]) : '<ul>' + m.lines.map(function(l) { return '<li>' + homeText(l) + '</li>'; }).join('') + '</ul>') + '</div>';
 }
 
-// The one place this file reads (GET). Same rule as mail.js: netget.js; where it is not loaded, a read
-// with no answer at all gives the last good answer for that path.
-const HI_GOOD = {};
-async function hiGet(path) {
-  if (typeof netJson === 'function') return netJson(path);   // netget.js: retries quietly, keeps the last good answer
-  var res;
-  try { res = await fetch(path); } catch (e) { if (path in HI_GOOD) return HI_GOOD[path]; throw e; }
-  var got = null;
-  try { got = await res.json(); } catch (e) { /* not JSON */ }
-  if (!res.ok || !got) throw new Error((got && typeof got.detail === 'string' && got.detail) || 'The console answered with error ' + res.status + '.');
-  HI_GOOD[path] = got;
-  return got;
-}
-
 // ── Resume all ──────────────────────────────────────────────────────────────
 function homeitemsStopped(d) {
   return ((d && d.sessions) || []).filter(function(s) { return s.state === 'stopped' && homeCan(s, 'resume'); });
@@ -83,19 +69,6 @@ function homeitemsFirstHtml(d) {
       '<button type="button" class="home-act" data-hi="send-first" data-seat="' + homeText(seat) + '"' + (HI.busy[key] ? ' disabled aria-busy="true"' : '') + '>' + (HI.busy[key] ? 'Sending…' : 'Send it') + '</button> ' +
       '<button type="button" class="home-act" data-hi="drop-first" data-seat="' + homeText(seat) + '">Drop it</button>' + hiSaid(key) + '</div>';
   }).join('');
-}
-
-// ── A closed thread found by search ─────────────────────────────────────────
-// Details lists open work only, so a closed thread is read from its own text and says it is closed.
-async function homeitemsOpenClosed(t) {
-  var show = function(body) { if (typeof openPeek === 'function') openPeek(t.title || 'Thread', body); };
-  show('<p class="home-quiet">Loading…</p>');
-  var meta = '<p class="det-meta"><strong class="hi-closed">Closed</strong>' + (t.project ? ' · ' + homeText(t.project) : '') + '</p>';
-  try {
-    var got = await hiGet('/needs/item?source=thread&id=' + encodeURIComponent(t.id));
-    if (got.ok === false) throw new Error(got.detail || 'It could not be read.');
-    show(meta + '<div class="det-text">' + homeText(got.text) + '</div>');
-  } catch (e) { show(meta + '<p class="home-result bad" role="alert">' + homeText((e && e.message) || 'It could not be read.') + '</p>'); }
 }
 
 // ── The quiet line ──────────────────────────────────────────────────────────
@@ -178,4 +151,4 @@ if (typeof document !== 'undefined') {
     }
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { homeitemsGroupExtra, homeitemsFirstHtml, homeitemsOpenClosed, hiFirstGet, homeitemsResumeHtml, homeitemsStartFormHtml, homeitemsUnsureHtml, homeitemsStopped, HI };
+if (typeof module !== 'undefined' && module.exports) module.exports = { homeitemsGroupExtra, homeitemsFirstHtml, hiFirstGet, homeitemsResumeHtml, homeitemsStartFormHtml, homeitemsUnsureHtml, homeitemsStopped, HI };

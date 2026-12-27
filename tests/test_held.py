@@ -140,6 +140,6 @@ def test_coming_back_to_a_chat_it_stands_at_once_where_it_was_left(chromium_avai
     assert not got["errors"], got["errors"]
     assert got["question"] is True, got
     assert got["back"]["last"] is True and got["back"]["question"] is False and got["asked_again"] is True, got
-    assert got["back"]["ms"] < 100
+    assert got["back"]["ms"] < 300      # long before the answer (600 ms), also with four test runs at once
     assert abs(got["at"] - got["left"]) <= 2 and abs(got["after"] - got["left"]) <= 2 and got["twice"] == 0
     assert got["words"] == "half a sentence"

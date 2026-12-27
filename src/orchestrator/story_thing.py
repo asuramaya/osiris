@@ -15,6 +15,7 @@ from typing import Any
 import asyncpg
 
 EXAMPLES = 3
+GROUP_MAX = 500            # one group asked for in full: its newest, and how many there are
 KIND_SAMPLE = 400          # the other end of a big group is looked at in this many links
 
 # what each kind of thing is called, and which of its facts are shown, in order, the first
@@ -123,12 +124,14 @@ async def _groups(pool: asyncpg.Pool, obj: Any, direction: str) -> list[dict[str
     near, far = ("from_id", "to_id") if direction == "out" else ("to_id", "from_id")
     counts = await pool.fetch(
         f"SELECT type, count(*) AS n, max(created_at) AS last FROM links WHERE {near} = $1 "
+        "AND (valid_until IS NULL OR valid_until > now()) "
         "AND type <> 'possible_upstream' GROUP BY type ORDER BY count(*) DESC", obj)
     groups: list[dict[str, Any]] = []
     for c in counts:
         rows = await pool.fetch(
             f"SELECT o.id, o.type AS otype, o.canonical, l.created_at FROM links l "
             f"JOIN objects o ON o.id = l.{far} WHERE l.{near} = $1 AND l.type = $2 "
+            "AND (l.valid_until IS NULL OR l.valid_until > now()) "
             "ORDER BY l.created_at DESC LIMIT $3", obj, c["type"],
             KIND_SAMPLE if c["n"] > EXAMPLES else EXAMPLES)
         kinds: dict[str, int] = {}
@@ -143,6 +146,47 @@ async def _groups(pool: asyncpg.Pool, obj: Any, direction: str) -> list[dict[str
             "direction": direction, "type": c["type"], "n": int(c["n"]), "last": c["last"],
             "kinds": ranked, "sampled": sampled, "rows": rows[:EXAMPLES]})
     return groups
+
+
+def _example(r: asyncpg.Record, said: dict[Any, str]) -> dict[str, Any]:
+    return {"ref": r["canonical"], "kind": r["otype"], "text": said.get(r["id"], ""),
+            "at": r["created_at"].isoformat()}
+
+
+async def _linked(
+    pool: asyncpg.Pool, obj: Any,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The groups as they are sent, and as they were read; the biggest first."""
+    out_groups, in_groups = await asyncio.gather(
+        _groups(pool, obj, "out"), _groups(pool, obj, "in"))
+    groups = sorted(out_groups + in_groups, key=lambda g: -g["n"])
+    said = await _short_words(pool, [r["id"] for g in groups for r in g["rows"]])
+    return [{
+        "direction": g["direction"], "type": g["type"], "n": g["n"],
+        "kinds": [{"kind": k, "n": n} for k, n in g["kinds"]], "sampled": g["sampled"],
+        "words": _words(g["direction"], g["type"], g["kinds"], g["n"]),
+        "last": g["last"].isoformat() if g["last"] else None,
+        "examples": [_example(r, said) for r in g["rows"]]} for g in groups], groups
+
+
+async def linked(pool: asyncpg.Pool, obj: Any) -> list[dict[str, Any]]:
+    """What a thing is linked with, in groups, each with its number and its newest few."""
+    return (await _linked(pool, obj))[0]
+
+
+async def one_group(
+    pool: asyncpg.Pool, obj: Any, link: str, direction: str,
+) -> dict[str, Any]:
+    """One group: how many there are, and the newest of them, at most `GROUP_MAX`."""
+    near, far = ("from_id", "to_id") if direction == "out" else ("to_id", "from_id")
+    rows = await pool.fetch(
+        "SELECT o.id, o.type AS otype, o.canonical, l.created_at, count(*) OVER () AS n "
+        f"FROM links l JOIN objects o ON o.id = l.{far} WHERE l.{near} = $1 AND l.type = $2 "
+        "AND l.type <> 'possible_upstream' "
+        "AND (l.valid_until IS NULL OR l.valid_until > now()) "
+        "ORDER BY l.created_at DESC, o.id LIMIT $3", obj, link, GROUP_MAX)
+    said = await _short_words(pool, [r["id"] for r in rows])
+    return {"n": int(rows[0]["n"]) if rows else 0, "examples": [_example(r, said) for r in rows]}
 
 
 _MARKS = re.compile(r"^[\s#>*_`\-\d.)(\[\]|~=+]+")
@@ -248,19 +292,8 @@ async def read_thing(pool: asyncpg.Pool, anchor: asyncpg.Record, *,
     made_by = first[1] if first else None
     changed_at = max((f["observed_at"] for f in facts), default=None)
 
-    out_groups, in_groups = await asyncio.gather(
-        _groups(pool, obj, "out"), _groups(pool, obj, "in"))
-    groups = sorted(out_groups + in_groups, key=lambda g: -g["n"])
-    ids = [r["id"] for g in groups for r in g["rows"]]
-    said = await _short_words(pool, ids)
-    links = [{
-        "direction": g["direction"], "type": g["type"], "n": g["n"],
-        "kinds": [{"kind": k, "n": n} for k, n in g["kinds"]], "sampled": g["sampled"],
-        "words": _words(g["direction"], g["type"], g["kinds"], g["n"]),
-        "last": g["last"].isoformat() if g["last"] else None,
-        "examples": [{"ref": r["canonical"], "kind": r["otype"], "text": said.get(r["id"], ""),
-                      "at": r["created_at"].isoformat()} for r in g["rows"]]}
-        for g in groups]
+    links, groups = await _linked(pool, obj)
+    out_groups = [g for g in groups if g["direction"] == "out"]
     project = None
     for g in out_groups:
         if g["type"] == "in_repo" and g["rows"]:
@@ -299,6 +332,7 @@ async def read_thing(pool: asyncpg.Pool, anchor: asyncpg.Record, *,
                  "ask_to_last_change_s": None},
         "around": None, "exchange": None, "sources": ["links"],
         "guesses_included": bool(guesses)}
+    story["id"] = str(obj)
     if guesses:
         rows = await pool.fetch(
             "SELECT b.type, b.canonical FROM links l JOIN objects b ON b.id = l.to_id "

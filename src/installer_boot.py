@@ -118,8 +118,8 @@ def unit_text(env: I.Env, rec: dict[str, object], svc: str, offline: bool) -> st
     cmd = {
         "mcp": [*uvrun, "python", "-m", "src.mcp_server"],
         "worker": [*uvrun, "arq", "src.workers.arq_worker.WorkerSettings"],
-        "console": [*uvrun, "uvicorn", "--factory", "src.api.app:create_app", "--host",
-                    "127.0.0.1", "--port", str(console_port)],
+        "console": [*uvrun, "uvicorn", "--factory", "src.api.app:create_app", "--loop", "asyncio",
+                    "--host", "127.0.0.1", "--port", str(console_port)],
     }[svc]
     lines = ["[Unit]",
              f"Description=Osiris ({env.project}) {svc}, made by `osiris setup`",
@@ -158,8 +158,8 @@ def launch_agent_text(env: I.Env, rec: dict[str, object], svc: str, offline: boo
         ["--offline"] if offline else []) + {
         "mcp": ["python", "-m", "src.mcp_server"],
         "worker": ["arq", "src.workers.arq_worker.WorkerSettings"],
-        "console": ["uvicorn", "--factory", "src.api.app:create_app", "--host", "127.0.0.1",
-                    "--port", str(rec.get("console_port"))]}[svc]
+        "console": ["uvicorn", "--factory", "src.api.app:create_app", "--loop", "asyncio",
+                    "--host", "127.0.0.1", "--port", str(rec.get("console_port"))]}[svc]
     args = "".join(f"    <string>{a}</string>\n" for a in argv)
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n'
             f"  <key>Label</key><string>org.osiris.{env.project}.{svc}</string>\n"

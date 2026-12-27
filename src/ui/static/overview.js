@@ -196,15 +196,16 @@ function overviewPaint() {
   OV.left = false;
   var low = box.scrollHeight - box.scrollTop - box.clientHeight < 80, html;
   if (qs.length) html = ovAsc(qs).map(function(n) { return ovMsgHtml(n, scope, sessions, now); }).join('');
-  else if (OV.needs === null) html = '<p class="home-quiet" role="status">' + ovEsc(OV.loadErr || 'Reading the questions…') + '</p>';
+  else if (OV.needs === null && !tableOn) html = '<p class="home-quiet" role="status">' + ovEsc(OV.loadErr || 'Reading the questions…') + '</p>';
   else html = '';
   if (scope.kind === 'global' && OV.needs !== null && typeof glHtml === 'function') {
-    html += (qs.length ? '' : held ? '<p class="home-quiet" role="status">Looking for what waits for you…</p>' : '<p class="home-quiet ov-none" role="status">Nothing waits for you.</p>') + glHtml(held ? [] : OV.needs, sessions, OV.looked, now);
+    html += (qs.length || tableOn ? '' : held ? '<p class="home-quiet" role="status">Looking for what waits for you…</p>' : '<p class="home-quiet ov-none" role="status">Nothing waits for you.</p>') + glHtml(held ? [] : OV.needs, sessions, OV.looked, now);
     if (!OV.marked) { OV.marked = true; glLook(Date.now()); }
   }
   // On Global what waits for you is one part of its own on top, "For you, 9", and the table of all things stands under it
   var tabled = tableOn;
-  if (tabled) html = '<h2 class="tb-h" id="tb-you">For you' + (qs.length ? ', ' + qs.length : '') + '</h2>' + html;
+  // with nothing for the operator the part is not drawn at all
+  html = tabled ? (qs.length || String(html || '').trim() ? '<h2 class="tb-h" id="tb-you">For you' + (qs.length ? ', ' + qs.length : '') + '</h2>' + html : '') : html;
   var picked = qs.find(function(n) { return ovKey(n) === OV.cur; }) || null;
   var focus = document.activeElement && document.activeElement.closest && document.activeElement.closest('#ov-flow') ? document.activeElement.dataset.key : null;
   if (OV.sig['ov-flow'] !== html) { ovSet('ov-flow', html); if (!tabled && (low || !OV.drawn)) box.scrollTop = box.scrollHeight; OV.drawn = true; if (focus) { var again = box.querySelector('[data-key="' + CSS.escape(focus) + '"][data-ov="pick"]'); if (again) again.focus({ preventScroll: true }); } }

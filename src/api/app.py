@@ -93,6 +93,10 @@ _UI_DIR = Path(__file__).resolve().parent.parent / "ui" / "static"
 LIST_LATELY = 6.0
 
 
+class StoryNamesBody(BaseModel):
+    names: list[str] = []
+
+
 class TalkSearchBody(BaseModel):
     """One piece of a search through conversations: the words, the run they belong to, and where
     the last piece stopped."""
@@ -514,6 +518,16 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         from src.orchestrator.object_kinds import map_overview
 
         return await map_overview(p, project=project, case_id=case_id)
+
+    @app.get("/objects/new")
+    async def object_new(
+        since: datetime, p: asyncpg.Pool = Depends(get_pool),
+        project: list[str] | None = Query(None),
+    ) -> dict[str, Any]:
+        """How many things the table would list were recorded after `since`."""
+        from src.orchestrator.object_kinds import count_new
+
+        return {"n": await count_new(p, since=since, project=project)}
 
     @app.get("/objects/families")
     async def object_families(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
@@ -1293,11 +1307,15 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     @app.post("/compositions/run-spec")
     async def run_spec_route(
-        body: RunSpecBody, p: asyncpg.Pool = Depends(get_pool)
+        body: RunSpecBody, request: Request, p: asyncpg.Pool = Depends(get_pool)
     ) -> dict[str, Any]:
         """Run an EPHEMERAL op-tree (the inline composer's working spec). The chips
         edit a working spec and re-run it here without saving; 'Save as' persists it."""
         subject = uuid.UUID(body.subject) if body.subject else None
+        from src.api.global_map import _insides
+        from src.orchestrator import compositions as _compositions
+
+        _compositions.COMMIT_WRITERS = _insides(request).writers   # who wrote a commit
         try:
             return await run_spec(p, body.spec, subject, name=body.name or "(working)",
                                   caller="console")
@@ -3479,6 +3497,19 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         # read within 50 ms, otherwise `moment_pending` and GET /story/moment finishes it
         return await story_with_moment(p, found, request.app.state.moments)
 
+    @app.post("/story/known", response_model=None)
+    async def story_known_route(
+        body: StoryNamesBody, request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Which of the names a chat uses (a decision, a work item, a commit or a mail number) are
+        things the graph knows, in one read, and what to open each story with. The names travel
+        in the body, never in the address. Read only, private."""
+        from src.orchestrator.story_names import known
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return {"known": await known(p, body.names)}
+
     @app.get("/story/moment", response_model=None)
     async def story_moment_route(
         request: Request, ref: str = "", p: asyncpg.Pool = Depends(get_pool),
@@ -3795,6 +3826,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     from src.api.object_links import router as object_links_router
 
     app.include_router(object_links_router)
+
+    from src.api.story_links import router as story_links_router
+
+    app.include_router(story_links_router)
     from src.api.find import router as find_router
 
     app.include_router(find_router)

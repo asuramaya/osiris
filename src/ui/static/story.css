@@ -76,6 +76,7 @@ button.sty-file:hover { background: var(--panel2); }
 .sty-group b { display: block; font-size: 14px; color: var(--text-strong); }
 .sty-group small { display: block; font-size: 12px; color: var(--muted); }
 .sty-ex { margin-top: 4px; }
+.sty-ex .sty-lnk { overflow-wrap: anywhere; }
 .sty-clamp { display: -webkit-box; -webkit-line-clamp: 9; -webkit-box-orient: vertical; overflow: hidden; }
 .sty-card.all .sty-clamp { display: block; overflow: visible; }
 .sty-all { min-height: 32px; margin-top: 4px; padding: 0; border: 0; background: none; color: var(--blue); font: inherit; font-size: 13px; cursor: pointer; }
@@ -83,4 +84,32 @@ button.sty-file:hover { background: var(--panel2); }
 .sty-alone .sty-main { overflow: visible; max-width: 1000px; }
 .sty-md h1, .sty-md h2, .sty-md h3, .sty-md h4 { margin: 10px 0 4px; font-size: 15px; font-weight: 600; color: var(--text-strong); }
 .sty-md p { margin: 4px 0; font-size: 14px; }
+.sty-ref { color: inherit; text-decoration: underline dotted var(--muted); text-underline-offset: 3px; cursor: pointer; }
+.sty-ref:hover { color: var(--blue); }
 .talk.sty-talk { display: block; }
+/* under the story (storyfoot.js): Reopen, and the technical details */
+.sty-reopen { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 8px 0 12px; }
+.sty-reopen .sty-none { margin: 0; }
+.sty-tech { max-width: 880px; margin-top: 22px; border-top: 1px solid var(--border); }
+.sty-tech > summary, .sty-long > summary { min-height: 32px; padding: 7px 0; font-size: 13px; color: var(--muted); cursor: pointer; overflow-wrap: anywhere; }
+.sty-long > summary { font-size: 14px; color: var(--text); }
+.sty-tech > summary::before, .sty-long > summary::before { content: '\25B8'; display: inline-block; width: 16px; color: var(--muted); }
+.sty-tech[open] > summary::before, .sty-long[open] > summary::before { content: '\25BE'; }
+.sty-tech + .sty-tech { margin-top: 0; }
+.sty-tech > summary, .sty-long > summary { list-style: none; }
+.sty-tech > summary::-webkit-details-marker, .sty-long > summary::-webkit-details-marker { display: none; }
+.sty-tech > summary:hover, .sty-long > summary:hover { color: var(--text-strong); }
+.sty-facts { margin: 0; }
+.sty-facts > div { display: grid; grid-template-columns: minmax(110px, 180px) minmax(0, 1fr); gap: 2px 14px; padding: 7px 0; border-top: 1px solid var(--border); }
+.sty-facts dt { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.sty-facts dd { margin: 0; }
+.sty-facts small { display: block; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.sty-fv { margin: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .sty-facts > div { grid-template-columns: minmax(0, 1fr); } .sty-tech > summary { min-height: 40px; } }
+@media (max-width: 760px) {
+  .sty-head { flex-wrap: wrap; }
+  .sty-title { flex: 1 1 0; }
+  .sty-title h2 { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+  .sty-step { flex: 1 1 100%; margin-left: 0; }
+  .sty-step .sty-back { flex: 1; }
+}

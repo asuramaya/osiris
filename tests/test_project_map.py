@@ -165,7 +165,7 @@ async def test_who_is_at_work_here_is_shown_with_nothing_made_yet(actions: Actio
     s = {"id": "job", "person": "seat:s1", "name": "One", "project": "Here", "state": "working"}
     out = await _read(actions, sessions=[s, {**s, "person": "seat:s2", "project": "away"}])
     assert out["agents"] == [{"id": "seat:s1", "name": "One", "state": "working",
-                              "session": "job", "project": "Here"}]
+                              "session": "job", "sessions": ["job"], "project": "Here"}]
     assert out["things"] == [] and await _read(actions, "nowhere") is None
 
 

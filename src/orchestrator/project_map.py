@@ -350,6 +350,7 @@ async def inside(
         s, known = here.get(key, {}), got.people.get(key, {})
         agents.append({"id": key, "name": s.get("name") or known.get("name"),
                        "state": s.get("state"), "session": s.get("id"),
+                       "sessions": [x["id"] for x in sessions if x.get("person") == key],
                        "project": s.get("project") or known.get("project")})
     return {
         "project": name, "days": days, "since": since.isoformat(timespec="seconds"),

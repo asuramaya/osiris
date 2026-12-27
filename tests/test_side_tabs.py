@@ -552,9 +552,9 @@ def test_global_table_draws_120_lines_reads_on_by_itself_filters_by_group_and_so
         assert not got["errors"], got["errors"]
         f = got["first"]
         assert f["n"] == 120 and f["title"].startswith("Title") and f["who"] == "Ada" and f["kind"] == "Thread" and f["pj"] is True, got
-        assert f["sortHigh"] and f["small"] == 0 and f["chips"][0].startswith("Work") and f["chips"][1].startswith("Changes") and f["you"].startswith("For you"), got
+        assert f["sortHigh"] and f["small"] == 0 and f["chips"][0].startswith("Work") and f["chips"][1].startswith("Changes") and not f["you"], got
         s = got["specs"]
-        assert s[0]["sort"] == "made" and s[0]["direction"] == "desc" and s[0]["context"] is True and s[0]["exclude_types"] == ["Type"] and "types" not in s[0], s[0]
+        assert s[0]["sort"] == "made" and s[0]["direction"] == "desc" and s[0]["context"] is True and s[0]["exclude_types"] == ["Type", "File"] and "types" not in s[0], s[0]
         assert s[1]["cursor"]["before_created_at"] and s[1]["cursor"]["before_id"], s[1]
         assert sorted(s[3]["types"]) == ["Decision", "Thread"] and "cursor" not in s[3], s[3]
         assert s[4]["sort"] == "kind" and s[4]["direction"] == "asc" and s[5]["sort"] == "made", s
@@ -587,8 +587,8 @@ def test_a_project_page_switches_between_its_conversation_and_a_table_of_its_thi
     for width in (1440, 390):
         got = _run(go(width))
         assert not got["errors"], got["errors"]
-        assert got["chat"] == "chat" and got["table"]["you"].startswith("For you") and got["table"]["noProjectColumn"], got
-        assert got["table"]["views"] == ["false", "true"] and got["table"]["box"] and not got["table"]["pp"], got
+        assert got["chat"] == "chat" and not got["table"]["you"] and got["table"]["noProjectColumn"], got
+        assert got["table"]["views"] == ["false", "true", "false"] and got["table"]["box"] and not got["table"]["pp"], got
         assert got["specs"][0]["project"] == ["alpha"] and got["specs"][0]["context"] is True, got["specs"]
 
 
@@ -622,3 +622,69 @@ def test_the_maps_bar_shows_no_total_and_no_numbers_until_the_counts_are_read(ch
     w = got["waiting"]
     assert "5" not in w["total"] and w["all"] == "\u2026" and w["total"].startswith("\u2026"), got
     assert [g[0] for g in w["groups"]] == ["Work", "Changes", "Messages", "Agents and people", "Knowledge", "Suggestions"] and all(g[1] for g in w["groups"]), got
+
+
+def test_a_resting_projects_table_says_when_it_was_last_worked_on_and_commits_are_shown_by_their_own_date(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+
+            async def spec(route: Any) -> None:
+                rows = [{"id": "c1", "type": "Commit", "canonical": "commit:aaa", "title": "Old work", "who": "seat:s1", "who_name": "ada", "project": "alpha", "created_at": "2026-12-27T08:00:00Z", "made_at": "2026-11-18T10:00:00Z", "status": "active"},
+                        {"id": "c2", "type": "Commit", "canonical": "commit:bbb", "title": "Older work", "who": "seat:s1", "who_name": "ada", "project": "alpha", "created_at": "2026-12-27T08:00:00Z", "made_at": "2026-11-10T10:00:00Z", "status": "active"}]
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps({"items": rows}))
+
+            await page.route("**/compositions/run-spec", spec)
+            await page.evaluate("localStorage.setItem('osiris.project.view.alpha', 'table'); switchSurface('conversations'); talkOpenProject('alpha', false)")
+            await _until(page, "document.querySelectorAll('#tb .tb-row').length === 2")
+            got = await page.evaluate("({ rest: (document.querySelector('.tb-rest') || {}).textContent, titles: [...document.querySelectorAll('#tb .tb-t')].map(e => e.textContent), when: document.querySelector('#tb .tb-when').textContent })")
+            await browser.close()
+            return {"errors": errors, "got": got}
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["got"]["rest"] == "Last worked on November 18" and got["got"]["titles"] == ["Old work", "Older work"], got
+    assert got["got"]["when"].endswith(" d"), got      # by its own date, not "3 min"
+
+
+def test_the_table_says_how_many_are_new_since_the_last_look_marks_them_and_finds_by_words(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from datetime import UTC, datetime, timedelta
+
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        looked = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+        fresh = (datetime.now(UTC) - timedelta(minutes=30)).isoformat()
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            specs: list[Any] = []
+
+            async def new_route(route: Any) -> None:
+                await route.fulfill(status=200, content_type="application/json", body='{"n": 23}')
+
+            async def spec(route: Any) -> None:
+                specs.append(json.loads(route.request.post_data)["spec"]["scope"])
+                rows = [{"id": "n1", "type": "Decision", "canonical": "decision:1", "title": "Fresh one", "created_at": fresh, "status": "active"},
+                        {"id": "n2", "type": "Decision", "canonical": "decision:2", "title": "Old one", "created_at": "2026-12-01T10:00:00Z", "status": "active"}]
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps({"items": rows}))
+
+            await page.route("**/objects/new*", new_route)
+            await page.route("**/compositions/run-spec", spec)
+            await page.evaluate(f"localStorage.setItem('osiris.table.looked.*', '{looked}'); localStorage.setItem('osiris.global.view', 'table'); switchSurface('conversations'); talkOpenProject('*', false)")
+            await _until(page, "document.querySelectorAll('#tb .tb-row').length === 2 && !!document.querySelector('.tb-newline')")
+            line = await page.evaluate("document.querySelector('.tb-newline').textContent")
+            dots = await page.evaluate("[...document.querySelectorAll('#tb .tb-row')].map(r => !!r.querySelector('.tb-dot'))")
+            await page.evaluate("document.querySelector('.tb-newline button').click()"); await _until(page, "TB.newOnly && TB.ready && !TB.loading")
+            await page.fill("#tb-q", "fresh"); await _until(page, "TB.q === 'fresh' && TB.ready && !TB.loading")
+            await page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+            stored = await page.evaluate("localStorage.getItem('osiris.table.looked.*')")
+            await browser.close()
+            return {"errors": errors, "line": line, "dots": dots, "specs": specs, "stored": stored, "looked": looked}
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["line"].startswith("23 new since you last looked, 2 hours ago") and got["dots"] == [True, False], got
+    assert "since" not in got["specs"][0] and got["specs"][1]["since"] == got["looked"], got["specs"]
+    assert got["specs"][-1]["q"] == "fresh" and got["stored"] > got["looked"], got

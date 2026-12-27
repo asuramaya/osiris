@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
+import uvicorn
 from src.config.settings_registry import SETTINGS
 from src.orchestrator import programs, settings_service
 
@@ -109,3 +112,22 @@ async def test_no_reading_of_the_console_starts_a_program_from_the_loop() -> Non
         found = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Attribute)
                  and n.attr in ("create_subprocess_exec", "create_subprocess_shell")]
         assert not found, f"{name} starts a program from the server's loop, lines {found}"
+
+
+def test_the_console_is_started_on_the_loop_that_does_not_copy_the_process() -> None:
+    """uvicorn takes uvloop by itself where it is installed, and that one copies the whole server
+    for every program it starts."""
+    root = Path(__file__).parent.parent
+    places = [root / "Dockerfile", *(p for d in ("src", "scripts", "deploy", "docs")
+              for p in sorted((root / d).rglob("*"))
+              if p.suffix in (".py", ".sh", ".service", ".md", ".yml"))]
+    found = 0
+    for p in places:
+        text = p.read_text(encoding="utf-8")
+        for m in re.finditer(r"uvicorn[^`#]{0,40}?src\.api\.app:(?:app|create_app)\b", text):
+            rest = re.sub(r"[\s\",]+", " ", text[m.end():m.end() + 80])
+            if "--host" in rest:            # a command, not a word about it
+                found += 1
+                assert rest.startswith(" --loop asyncio "), f"{p.relative_to(root)}: {rest}"
+    assert found >= 8
+    assert "uvloop" not in repr(uvicorn.Config("x:y", loop="asyncio").get_loop_factory())

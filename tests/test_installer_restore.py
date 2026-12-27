@@ -54,8 +54,11 @@ class Box:
 
 @pytest.fixture(scope="module")
 def container() -> Iterator[Box]:
+    # No housekeeping of its own: autovacuum analyses a table with an index on an expression and
+    # so runs that expression, in the database the copy was made from, and leaves the mark that
+    # these tests read as "it ran during the restore".
     with PostgresContainer("postgres:16", username="osiris", password="osiris",
-                           dbname="osiris") as c:
+                           dbname="osiris").with_command("postgres -c autovacuum=off") as c:
         yield Box(c.get_wrapped_container().id)
 
 

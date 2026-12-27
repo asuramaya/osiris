@@ -4132,3 +4132,47 @@ async def test_a_quiet_table_leaves_out_notices_and_agents_that_hold_no_seat(
     assert {"agent:qt000001-g1", "message:9990002"} <= {r["canonical"] for r in loud}
     assert "agent:qt000001-g2" in names and "message:9990001" in names
     assert "agent:qt000001-g1" not in names and "message:9990002" not in names
+
+
+async def test_a_commit_row_is_dated_by_its_own_date_and_says_who_wrote_it_where_that_is_proved(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.ingest.commit_writers import Written
+    from src.orchestrator import compositions
+    from src.orchestrator.compositions import object_items
+
+    seat = await actions.create_or_find_object("Seat", "seat:cw000001", "test")
+    await actions.assert_property(seat, "name", "cwseat", "test", NOW, 0.9)
+    writer = await actions.create_or_find_object("Agent", "agent:cw000001-g1", "test")
+    await actions.create_link(writer, seat, "holds", "test", NOW, 0.9)
+    commit = await actions.create_or_find_object("Commit", "commit:cw1234567890", "git")
+    await actions.assert_property(commit, "subject", "Dated by itself", "git", NOW, 0.9)
+    await actions.assert_property(commit, "authored_date", "2026-11-18T10:00:00+00:00", "git",
+                                  NOW, 0.9)
+
+    class Proved:
+        of = {"commit:cw1234567890": Written(agent="agent:cw000001-g1", joined=True)}
+
+        def warm(self, pool: Any, since: Any) -> None:
+            return None
+
+    monkeypatch.setattr(compositions, "COMMIT_WRITERS", Proved())
+    one = (await object_items(actions.pool, [commit], with_object_cols=True, with_context=True))[0]
+    assert one["made_at"].startswith("2026-11-18T10:00:00") and one["who_name"] == "cwseat", one
+
+
+async def test_a_table_can_ask_for_what_is_new_since_a_time_and_counts_it(actions: Actions) -> None:
+    from src.orchestrator.compositions import list_objects_scoped
+    from src.orchestrator.object_kinds import count_new
+
+    before = datetime.now(UTC) - timedelta(seconds=5)
+    one = await actions.create_or_find_object("Thread", "thread:newsince1", "test")
+    await actions.assert_property(one, "summary", "Something new since", "agent:ns000001-g1",
+                                  NOW, 0.9)
+    rows = await list_objects_scoped(actions.pool, limit=50, sort="made", exclude_types=["Type"],
+                                     since=before, q="new since")
+    assert [r["canonical"] for r in rows] == ["thread:newsince1"]
+    later = datetime.now(UTC) + timedelta(minutes=5)
+    assert not await list_objects_scoped(actions.pool, limit=50, sort="made", since=later)
+    assert await count_new(actions.pool, since=before) >= 1
+    assert await count_new(actions.pool, since=later) == 0

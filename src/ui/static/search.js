@@ -167,10 +167,10 @@ function searchEverything(found, shownMail) {
   var list = (found && found.threads) || [];
   list.filter(function(t) { return t.state === 'open'; }).concat(list.filter(function(t) { return t.state !== 'open'; })).forEach(function(t) {
     out.push({ cat: 'Everything', label: t.title, hint: 'Thread · ' + (t.state === 'open' ? 'open' : 'closed') + (searchDate(t.at) ? ' · ' + searchDate(t.at) : ''),
-      run: function() { return t.state === 'open' ? openAddress({ open: t.project ? 'project:' + t.project : 'global', v: 'details', f: 'work', i: 'w:' + t.id }) : homeitemsOpenClosed(t); } });
+      run: function() { return t.state === 'open' ? openAddress({ open: t.project ? 'project:' + t.project : 'global', v: 'details', f: 'work', i: 'w:' + t.id }) : searchOpenThing({ id: t.id, type: 'Thread' }); } });
   });
   ((found && found.decisions) || []).forEach(function(d) {
-    out.push({ cat: 'Everything', label: d.title, hint: 'Decision' + (searchDate(d.at) ? ' · ' + searchDate(d.at) : ''), run: function() { switchSurface('browse'); focusThing(d.id); } });
+    out.push({ cat: 'Everything', label: d.title, hint: 'Decision' + (searchDate(d.at) ? ' · ' + searchDate(d.at) : ''), run: function() { return searchOpenThing({ id: d.id, type: 'Decision' }); } });
   });
   ((found && found.messages) || []).filter(function(m) { return !mine[m.id]; }).forEach(function(m) {
     out.push({ cat: 'Everything', label: m.text, hint: 'Message' + (searchDate(m.at) ? ' · ' + searchDate(m.at) : ''), run: function() { return openMail(m.id); } });
@@ -186,6 +186,13 @@ function searchFirstLine(text) { var t = String(text || '').replace(/<\/?b>/g, '
 function searchDate(iso) {
   var t = Date.parse(iso || ''); if (isNaN(t)) return '';
   return new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+}
+// A thing that is found opens its story; a project and an agent are places of their own and are shown on the map.
+function searchOpenThing(h) {
+  if (h.type === 'SoftwareProject' || h.type === 'Agent' || typeof storyOpen !== 'function') { switchSurface('browse'); return focusThing(h.id); }
+  if (typeof closeAllDropdowns === 'function') closeAllDropdowns();
+  if (typeof closeOverlay === 'function') closeOverlay(true);   // a page open over this one gives way
+  return storyOpen(h.id);
 }
 function searchGraphHit(h) {
   var canon = String(h.canonical || ''), plain = canon.replace(/^[a-z]+:/i, '');

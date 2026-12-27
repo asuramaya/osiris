@@ -131,7 +131,7 @@ OSIRIS_MCP_TRANSPORT=streamable-http uv run python -m src.mcp_server
 uv run arq src.workers.arq_worker.WorkerSettings
 
 # 3. Optional: the console for people, port 8011
-uv run uvicorn --factory src.api.app:create_app --host 127.0.0.1 --port 8011
+uv run uvicorn --factory src.api.app:create_app --loop asyncio --host 127.0.0.1 --port 8011
 ```
 
 For another port, set `OSIRIS_MCP_PORT=<port>` for the server and in every shell where you run

@@ -1138,8 +1138,8 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
         "mcp": (uv + ["python", "-m", "src.mcp_server"],
                 {"OSIRIS_MCP_TRANSPORT": "streamable-http", "OSIRIS_MCP_PROFILE": profile}),
         "worker": (uv + ["arq", "src.workers.arq_worker.WorkerSettings"], {}),
-        "console": (uv + ["uvicorn", "--factory", "src.api.app:create_app", "--host",
-                          "127.0.0.1", "--port", str(console_port)], {}),
+        "console": (uv + ["uvicorn", "--factory", "src.api.app:create_app", "--loop", "asyncio",
+                          "--host", "127.0.0.1", "--port", str(console_port)], {}),
     }
     procs_raw = rec.get("processes")
     procs: dict[str, object] = dict(procs_raw) if isinstance(procs_raw, dict) else {}

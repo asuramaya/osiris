@@ -82,6 +82,7 @@ async function switchSurface(surface) {
   if (target.overlay) return openOverlay(target.overlay);
   closeOverlay();
   var page = target.page, was = ACTIVE_SURFACE;
+  if (page !== was && typeof storyClose === 'function') storyClose();   // a story belongs to the page it was opened on
   if (page !== 'conversations') talkClose();  // a live connection never outlives its page
   if (typeof athomeClearCode === 'function') athomeClearCode();  // a recovery code never outlives its screen
   if (page !== ACTIVE_SURFACE) noteVisit(page);
@@ -1972,7 +1973,7 @@ function runOmniSearch(q) {
     // THE NAME, NEVER THE SLUG: Osiris.objectDisplayLabel strips the repo: scheme as every other list does.
     const graphHits = hits.map(h => { const g = searchGraphHit(h); return {
       label: g.label, hint: g.kind + (g.when ? ' \u00b7 ' + g.when : ''), cat: 'Everything',
-      run: () => { switchSurface('browse'); focusThing(h.id); },
+      run: () => searchOpenThing(h),
     }; }).filter(searchOnce());
     let agentHits = [];
     if (got.space && got.space.idToNode) {

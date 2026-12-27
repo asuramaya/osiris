@@ -86,6 +86,7 @@ async def _links_from(pool: asyncpg.Pool, obj: Any, kinds: list[str]) -> list[as
     return list(await pool.fetch(
         "SELECT l.type, b.id, b.type AS otype, b.canonical, b.created_at FROM links l "
         "JOIN objects b ON b.id = l.to_id WHERE l.from_id = $1 AND l.type = ANY($2::text[]) "
+        "AND (l.valid_until IS NULL OR l.valid_until > now()) "
         "ORDER BY l.created_at", obj, kinds))
 
 
@@ -93,6 +94,7 @@ async def _links_to(pool: asyncpg.Pool, obj: Any, kinds: list[str]) -> list[asyn
     return list(await pool.fetch(
         "SELECT l.type, a.id, a.type AS otype, a.canonical, a.created_at FROM links l "
         "JOIN objects a ON a.id = l.from_id WHERE l.to_id = $1 AND l.type = ANY($2::text[]) "
+        "AND (l.valid_until IS NULL OR l.valid_until > now()) "
         "ORDER BY l.created_at", obj, kinds))
 
 
@@ -297,17 +299,16 @@ async def _commits(pool: asyncpg.Pool, objs: list[asyncpg.Record],
                    files: Any) -> list[dict[str, Any]]:
     ids = [o["id"] for o in objs if not isinstance(o, dict)]
     facts = await _facts(pool, ids, ["subject", "authored_date"])
-    out: list[dict[str, Any]] = []
-    for o in objs[:COMMITS_MAX]:
+
+    async def one(o: Any) -> dict[str, Any]:
         if isinstance(o, dict):         # not in the graph: read from the repository itself
             short = o["canonical"].removeprefix("commit:")
             changed = await files(o["path"], short)
-            out.append({
+            return {
                 "hash": short[:8], "title": o["git"]["title"][:300], "at": o["git"]["at"],
                 "repo": o["repo"], "by": None, "from_git": True,
                 "files": changed[:FILES_MAX] if changed is not None else None,
-                "files_n": len(changed) if changed is not None else None})
-            continue
+                "files_n": len(changed) if changed is not None else None}
         links = await _links_from(pool, o["id"], ["in_repo", "committed_by"])
         repo = next((r["canonical"] for r in links if r["type"] == "in_repo"), None)
         by = next((r["canonical"] for r in links if r["type"] == "committed_by"), None)
@@ -320,12 +321,13 @@ async def _commits(pool: asyncpg.Pool, objs: list[asyncpg.Record],
         short = o["canonical"].removeprefix("commit:")
         changed = await files(path, short)
         when = facts[o["id"]].get("authored_date")
-        out.append({
+        return {
             "hash": short[:8], "title": facts[o["id"]].get("subject", "")[:300],
             "at": when, "repo": (repo or "").removeprefix("repo:") or None,
             "by": by, "files": changed[:FILES_MAX] if changed is not None else None,
-            "files_n": len(changed) if changed is not None else None})
-    return out
+            "files_n": len(changed) if changed is not None else None}
+
+    return list(await asyncio.gather(*(one(o) for o in objs[:COMMITS_MAX])))
 
 
 def _when(iso: str | None) -> datetime | None:
@@ -750,6 +752,10 @@ async def read_story(
                       "line": line_title(_titled(m["body"]), m.get("headline"))}
                      for m in exchange] or None,
         "guesses_included": bool(guesses)}
+    story["id"] = str(anchor["id"])
+    if kind == "Thread":
+        story["state"] = (await _facts(pool, [anchor["id"]], ["status"]))[anchor["id"]].get(
+            "status") or "open"
     if guesses:
         story["guesses"] = await _guesses(pool, anchor["id"])
     return story

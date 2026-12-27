@@ -115,12 +115,12 @@ def test_after_an_answer_the_card_and_the_work_tab_count_the_same(chromium_avail
             await page.evaluate("detLoad()"); await page.evaluate("ovLoad(true)")
             await page.wait_for_selector("#ov .ov-one"); await page.click("#ov .ov-one")      # what waits is one closed line; a press opens it
             await page.wait_for_selector("#ov .ov-msg"); await _until(page, "/^1 for you/.test((document.querySelector('[data-side-part=yours]') || {}).textContent)")
-            both = "[document.getElementById('ov-flow').textContent.includes('Nothing waits for you'), (document.querySelector('[data-side-part=yours]') || {}).textContent || '', CREW.needs && CREW.needs.count]"
+            both = "[!document.querySelector('#ov-flow .ov-one, #ov-flow .ov-msg'), (document.querySelector('[data-side-part=yours]') || {}).textContent || '', CREW.needs && CREW.needs.count]"
             res: dict[str, Any] = {"before": await page.evaluate(both)}
             await page.click("#ov .ov-msg .ov-t"); await page.wait_for_selector("#ov-pickline"); await page.fill("#ov-answer", "Green")
             # every moment from the answer on is looked at: never one saying nothing while the other counts one
-            await page.evaluate("""() => { window.apart = []; window.seen = 0; const t = setInterval(() => { const none = document.getElementById('ov-flow').textContent.includes('Nothing waits for you'), one = /^[1-9]/.test((document.querySelector('[data-side-part=yours]') || {}).textContent || ''); window.seen++; if (none && one) window.apart.push(Date.now()); }, 10); setTimeout(() => clearInterval(t), 1500); }""")
-            await page.press("#ov-answer", "Enter"); await _until(page, "document.getElementById('ov-flow').textContent.includes('Nothing waits for you')")
+            await page.evaluate("""() => { window.apart = []; window.seen = 0; const t = setInterval(() => { const none = !document.querySelector('#ov-flow .ov-one, #ov-flow .ov-msg'), one = /^[1-9]/.test((document.querySelector('[data-side-part=yours]') || {}).textContent || ''); window.seen++; if (none && one) window.apart.push(Date.now()); }, 10); setTimeout(() => clearInterval(t), 1500); }""")
+            await page.press("#ov-answer", "Enter"); await _until(page, "!document.querySelector('#ov-flow .ov-one, #ov-flow .ov-msg')")
             await page.wait_for_timeout(900); res["after"] = await page.evaluate(both); res["apart"], res["seen"] = await page.evaluate("[window.apart.length, window.seen]")
             res["errors"] = errors; await browser.close(); return res
     got = _run(go())

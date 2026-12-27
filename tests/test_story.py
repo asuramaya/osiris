@@ -1,7 +1,9 @@
+# ruff: noqa: E501
 """The story of one thing: what was asked, what was answered or decided, what changed, how long
 it took and what the same agent did next to it, in one read-only answer, for every project."""
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -150,6 +152,53 @@ async def test_a_work_item_closed_by_an_agent_with_no_decision_still_tells_who_a
     assert story["answered"]["kind"] == "closed" and story["answered"]["who"] == "agent:closer2"
     assert story["answered"]["text"] == "Swept; nothing left."
     assert story["took"]["ask_to_answer_s"] == 540 and story["changed"] == []
+
+
+async def test_what_a_thing_is_linked_with_is_counted_and_one_group_can_be_read_whole(
+        actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.orchestrator import story_thing
+
+    monkeypatch.setattr(story_thing, "GROUP_MAX", 4)
+    dec = await _obj(actions, "Decision", "decision:l1l1l1l1", T0)
+    for i in range(6):
+        t = await _obj(actions, "Thread", f"thread:l{i}l{i}l{i}l{i}", T0)
+        await _say(actions, t, "summary", f"Item {i}", "agent:a")
+        await _link(actions, dec, t, "answers", T0 + timedelta(minutes=i))
+    other = await _obj(actions, "Decision", "decision:l2l2l2l2", T0)
+    await _link(actions, dec, other, "possible_upstream")
+    gone = await _obj(actions, "Thread", "thread:gonegone", T0)
+    await _link(actions, dec, gone, "answers", T0 + timedelta(hours=1))
+    await actions.invalidate_link(dec, gone, "answers", "test", T0 + timedelta(hours=2))
+    app = create_app()
+    app.dependency_overrides[get_pool] = lambda: actions.pool
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                 base_url="http://127.0.0.1:8011") as http:
+        found = (await http.get("/story/links", params={"id": str(dec)})).json()
+        whole = (await http.get("/story/links", params={
+            "id": str(dec), "type": "answers", "dir": "out"})).json()
+        guess = (await http.get("/story/links", params={
+            "id": str(dec), "type": "possible_upstream", "dir": "out"})).json()
+        none = await http.get("/story/links", params={"id": str(uuid.UUID(int=0))})
+    assert [(g["type"], g["n"], len(g["examples"])) for g in found["links"]] == [("answers", 6, 3)]
+    assert found["links_total"] == 6 and none.status_code == 404
+    assert whole["n"] == 6 and [e["text"] for e in whole["examples"]] == [
+        "Item 5", "Item 4", "Item 3", "Item 2"]                    # the newest, and how many
+    assert guess["n"] == 0 and guess["examples"] == []             # a guess is not a link
+
+
+async def test_a_finished_work_item_says_so_and_once_reopened_reads_as_open_again(
+        actions: Actions) -> None:
+    from src.orchestrator import work
+
+    thread = await _obj(actions, "Thread", "thread:w3w3w3w3w3w3", T0)
+    await _say(actions, thread, "summary", "Paint the mast.", "agent:asker3")
+    assert (await work.act(actions.pool, [str(thread)], "close", text="Painted."))["done"]
+    shut = await read_story(actions.pool, "thread:w3w3w3w3w3w3", files=_files)
+    assert shut["id"] == str(thread) and shut["state"] not in ("open", "")
+    assert shut["answered"]["kind"] == "closed" and "Painted." in shut["answered"]["text"]
+    assert (await work.act(actions.pool, [str(thread)], "reopen"))["done"] == [str(thread)]
+    again = await read_story(actions.pool, "thread:w3w3w3w3w3w3", files=_files)
+    assert again["state"] == "open" and again["answered"] is None
 
 
 async def test_the_graphs_guesses_are_never_read_unless_asked_for(actions: Actions) -> None:
@@ -367,6 +416,24 @@ async def test_a_proposal_reads_as_a_sentence_and_a_web_address_gives_its_addres
     assert (await read_story(actions.pool, "decision:fafafafafafa"))["answered"]["name"] is None
 
 
+async def test_the_names_a_chat_uses_are_known_in_one_read_and_only_real_ones(actions: Actions) -> None:
+    from src.orchestrator.story_names import known
+
+    await _obj(actions, "Decision", "decision:954bb8ee31df", T0)
+    await _obj(actions, "Thread", "thread:aabbccdd1122", T0)
+    await _commit(actions, "9c27176d", "A commit", T0, "shipyard")
+    mid = await _mail(actions, "agent:boss1", "agent:worker1", "Hello", T0)
+    got = await known(actions.pool, [
+        "decision:954bb8ee31df", "954bb8ee", "thread:aabbccdd", "aabbccdd1122", "9c27176d",
+        "9c27176d0000aaaaaaaaaaaaaaaaaaaaaaaaaaaa", str(mid), f"message:{mid}", "99999999",
+        "decision:ffffffff", "deadbeef", "not a name", "954BB8EE"])
+    assert got["decision:954bb8ee31df"] == "decision:954bb8ee31df" and got["954bb8ee"] == "decision:954bb8ee31df"
+    assert got["thread:aabbccdd"] == "thread:aabbccdd1122"
+    assert got["aabbccdd1122"] == "thread:aabbccdd1122" and got["9c27176d"] == "commit:9c27176d0000"
+    assert got["9c27176d0000aaaaaaaaaaaaaaaaaaaaaaaaaaaa"] == "commit:9c27176d0000"
+    assert got[str(mid)] == f"message:{mid}" and got[f"message:{mid}"] == f"message:{mid}"
+    assert not {"99999999", "decision:ffffffff", "deadbeef", "not a name"} & set(got)         # a name nobody knows makes no link
+
 def test_a_title_has_none_of_the_marks_of_the_page_it_came_from() -> None:
     from src.orchestrator.story_thing import plain_title
 
@@ -463,3 +530,43 @@ async def test_every_folder_is_asked_by_one_program_and_an_unknown_hash_hides_no
     assert got[3][heads[3][:10]]["title"] == "Work 3" and got[3][heads[3][:10]]["full"] == heads[3]
     assert got[13][heads[13][:10]]["title"] == "Work 13" and got[14] == {}
     assert not any("deadbeef00" in g for g in got)
+
+
+async def test_the_first_eight_letters_of_an_objects_own_id_are_known_as_agents_write_them(
+        actions: Actions) -> None:
+    from src.orchestrator.story_names import known
+
+    first = await _obj(actions, "Decision", "decision:0a0a0a0a0a0a", T0)
+    work = await _obj(actions, "Thread", "thread:0c0c0c0c0c0c", T0)
+    eight = str(first)[:8]
+    # a second object whose id begins with the same eight letters: the earliest one is named
+    await actions.pool.execute(
+        "INSERT INTO objects (id, type, canonical, status, created_at) "
+        "SELECT (substr($2, 1, 8) || '-ffff-4fff-8fff-ffffffffffff')::uuid, type, 'decision:0b0b0b0b0b0b', status, created_at + interval '1 hour' "
+        "FROM objects WHERE id = $1::uuid", str(first), eight)
+    got = await known(actions.pool, [eight, str(work)[:8], "decision " + eight, "00000000", str(first)[:7]])
+    assert got[eight] == "decision:0a0a0a0a0a0a"                       # several under one prefix: the earliest
+    assert got[str(work)[:8]] == "thread:0c0c0c0c0c0c"                 # a work item by its own id
+    assert "00000000" not in got and "decision " + eight not in got    # a name nobody knows, and a phrase, are not names
+    assert str(first)[:7] not in got                                   # seven letters are looked for as a hash only
+
+
+async def test_the_names_are_asked_for_by_range_on_the_pattern_index(actions: Actions) -> None:
+    # On a nearly empty table two indexes cost the same and the planner's choice is chance,
+    # so it is asked over enough rows; they are taken back and the figures read again after.
+    async with actions.pool.acquire() as conn:
+        tr = conn.transaction()
+        await tr.start()
+        try:
+            await conn.execute(
+                "INSERT INTO objects (id, type, canonical) SELECT gen_random_uuid(), 'Decision', "
+                "'decision:' || md5(n::text) FROM generate_series(1, 5000) n")
+            await conn.execute("ANALYZE objects")
+            plan = "\n".join(r[0] for r in await conn.fetch(
+                "EXPLAIN SELECT canonical FROM objects o WHERE o.type = 'Decision' "
+                "AND o.canonical ~>=~ ('decision:' || 'abcdef12') "
+                "AND o.canonical ~<~ ('decision:' || 'abcdef12' || 'g') LIMIT 1"))
+        finally:
+            await tr.rollback()
+            await conn.execute("ANALYZE objects")
+    assert "objects_type_canonical_pattern_idx" in plan, plan

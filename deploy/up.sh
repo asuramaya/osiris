@@ -66,7 +66,7 @@ echo "[up] migrate to head"
 uv run alembic upgrade head >/dev/null
 
 echo "[up] API (uvicorn) + worker (arq) as separate processes"
-uv run uvicorn src.api.app:app --host 127.0.0.1 --port 8011 >/tmp/osiris-api.log 2>&1 &
+uv run uvicorn src.api.app:app --loop asyncio --host 127.0.0.1 --port 8011 >/tmp/osiris-api.log 2>&1 &
 echo $! > /tmp/osiris-api.pid
 uv run arq src.workers.arq_worker.WorkerSettings >/tmp/osiris-worker.log 2>&1 &
 echo $! > /tmp/osiris-worker.pid

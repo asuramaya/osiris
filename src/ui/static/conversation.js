@@ -75,7 +75,8 @@ function talkMarkdown(text, lib) {
     talkMarkdown.reader = new lib.Marked({ renderer: r, gfm: true, breaks: true });
   }
   var html = talkMarkdown.reader.parse(String(text || ''));
-  return talkFilesHere() ? talkLinkPaths(html) : html;
+  html = talkFilesHere() ? talkLinkPaths(html) : html;
+  return typeof snLink === 'function' ? snLink(html) : html;   // a name the server knows leads to its story
 }
 // ── Paths and pictures ──────────────────────────────────────────────────────
 // A path an agent names is a link that opens the file in the details, in place of the list. Only what
@@ -483,7 +484,7 @@ function talkBodyGroupParts(talk, name, now, a) {
 // the object of every item that did not change, so identity is the proof.
 function talkGroupMemo(talk, g, name, now, a) {
   var key = [TALK.job, TALK.sub && TALK.sub.id].join('/'), memo = TALK.memo && TALK.memo.key === key ? TALK.memo : (TALK.memo = { key: key, by: {} });
-  var sig = [Math.floor(now / 60000), name, a && a.of, g.kind, g.live ? 1 : 0, Object.keys(talk.pics || {}).length].join('|'), had = memo.by[g.id];
+  var sig = [Math.floor(now / 60000), name, a && a.of, g.kind, g.live ? 1 : 0, Object.keys(talk.pics || {}).length, typeof SN !== 'undefined' ? SN.version : 0].join('|'), had = memo.by[g.id];
   if (had && had.sig === sig && had.items.length === g.items.length && had.items.every(function(it, k) { return it === g.items[k]; })) return had.html;
   var html = g.kind === 'stretch' ? talkStretchHtml(g) : g.kind === 'note' ? talkNoteHtml(g.items[0]) : g.kind === 'condensed' ? talkCondensedHtml(g.items[0], name) : talkSayHtml(g, name, now, a && a.of);
   if ((memo.n = (memo.n || 0) + 1) > 6000) { memo.by = {}; memo.n = 1; }   // a bound, for a conversation that goes on for days
@@ -1112,7 +1113,7 @@ function talkClick(e) {
   if (what === 'retry') talkOpen(TALK.job, false, TALK.sub);
   else if (what === 'list') talkPicking(true);
   else if (what === 'latest') { talkToEnd(); talkPaint(); }
-  else if (what === 'map' && TALK.about) homeOnMap(TALK.about.object);
+  else if (what === 'map' && TALK.about) homeOnMap(TALK.about.object, TALK.about);
 }
 // From anywhere in the console: open this session's conversation.
 async function openConversation(job) {

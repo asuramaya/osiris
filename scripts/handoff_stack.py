@@ -48,7 +48,7 @@ class Stack:
         with log.open("wb") as out:
             proc = subprocess.Popen(
                 [sys.executable, "-m", "uvicorn", "--factory", "src.api.app:create_app",
-                 "--host", "127.0.0.1", "--port", str(self.console_port)],
+                 "--loop", "asyncio", "--host", "127.0.0.1", "--port", str(self.console_port)],
                 cwd=ROOT, env=self.server_env, stdout=out, stderr=subprocess.STDOUT)
         self.procs.append(proc)
         _wait_port(self.console_port, proc, log)

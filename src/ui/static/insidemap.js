@@ -122,8 +122,8 @@ function imSet() {
   IM.shown = imShow(IM.agents, IM.at); IM.here = IM.agents.filter(function(a) { return a.shown || !a.stands; }); GM.nodes = IM.shown.concat(IM.here); GM.by = IM.by; GM.lines = IM.lines; GM.hearing = null;
   if (GM.hover) { var h = IM.by[GM.hover.id]; GM.hover = h && (h.t !== 'i' || GM.nodes.indexOf(h) >= 0) ? h : null; if (!GM.hover) { var tip = document.getElementById('gm-tip'); if (tip) tip.hidden = true; } }
 }
-function imEnter(name, family) { IM.name = name; IM.family = family || null; IM.at = null; IM.failed = ''; GM.who = ''; GM.group = ''; imRead(); }
-function imLeave() { IM.name = ''; IM.asked++; IM.data = null; IM.agents = []; IM.here = []; IM.shown = []; IM.by = {}; IM.lines = []; clearTimeout(IM.again); IM.again = 0; GM.inside = false; }
+function imEnter(name, family) { IM.name = name; IM.note = ''; IM.family = family || null; IM.at = null; IM.failed = ''; GM.who = ''; GM.group = ''; return imRead(); }
+function imLeave() { IM.name = ''; IM.note = ''; IM.asked++; IM.data = null; IM.agents = []; IM.here = []; IM.shown = []; IM.by = {}; IM.lines = []; clearTimeout(IM.again); IM.again = 0; GM.inside = false; }
 function imDays(days) { if (days === IM.days) return; IM.days = days; IM.at = null; gmTimeRow(); imRead(); }
 // Where the time shown ends: now, or for a project that rests the day somebody last worked there. Days 0 are all there were.
 function imEnd() { return Date.parse(IM.data.ended || IM.data.until); }
@@ -157,7 +157,7 @@ function imCardHtml() {
   var html = '<div class="gm-path">' + step('out', '', 'Global') + (IM.family ? step('into', IM.family.id, IM.family.name) : '') + '<b>' + gmText(IM.name) + '</b></div>';
   if (IM.failed && !d) return html + '<p>' + gmText(IM.failed) + '</p>'; if (!d) return html + '<p>Reading…</p>';
   var counts = imCounts(), came = Object.keys(d.people).reduce(function(s, k) { return s + (k === 'Agent' ? d.people[k] : 0); }, 0);
-  return html + '<p>' + imMade(d, IM.shown.length) + ' The project holds ' + gmCount(d.all) + ' in all.</p>' +
+  return html + (IM.note ? '<p>' + gmText(IM.note) + '</p>' : '') + '<p>' + imMade(d, IM.shown.length) + ' The project holds ' + gmCount(d.all) + ' in all.</p>' +
     (d.left_out ? '<p>' + gmMany(d.left_out, 'older thing') + (d.days ? ' of this time ' : ' ') + (d.left_out === 1 ? 'is' : 'are') + ' not drawn: ' + (d.days ? 'choose fewer days to see all of them.' : 'the picture holds the newest ' + gmCount(d.things.length) + '.') + '</p>' : '') +
     '<dl>' + d.kinds.filter(function(k) { return counts[k.type]; }).sort(function(a, b) { return counts[b.type] - counts[a.type]; }).map(function(k) { var l = imLook(k); return '<div><dt><i class="im-mark ' + l[0] + ' ' + l[1] + '" aria-hidden="true"></i>' + gmText(k.name) + '</dt><dd>' + gmCount(counts[k.type]) + '</dd></div>'; }).join('') +
     (came && !IM.at ? '<div><dt>Agents that came</dt><dd>' + gmCount(came) + '</dd></div>' : '') + '</dl>' +
@@ -217,10 +217,29 @@ function imPaint(x, C, V, w, h, f) {
   if (!titles) IM.here.forEach(function(n) { if (!n.newest || n.stands) return; var q = imNow(n) * z + 16, spots = [[X(n), Y(n) + q, 'c'], [X(n), Y(n) - q, 'c']].filter(function(s) { return !over(s[0], s[1], n); }); if (spots.length) say('Newest: ' + short(n.newest.name, 40), spots, 12, C.muted, false, false, imLit(n, f) ? 1 : 0.35); });
   else IM.shown.slice().sort(function(a, b) { return b.at - a.at; }).some(function(t, i) { var a = X(t), b = Y(t); if (a > 0 && b > 0 && a < w && b < h && imLit(t, f)) say(short(t.name, 38), [[a, b - r - 9, 'c'], [a, b + r + 9, 'c'], [a + r + 5, b, 'l'], [a - r - 5, b, 'r']], 12, C.text, false, false, 1); return i > 1500; });
 }
+// "On the map" of an agent: its project from the inside, with that agent chosen. One that made nothing in the days shown is looked for
+// further back; false where the picture cannot show it at all, so that the caller can show it another way.
+async function imShowAgent(s) {
+  if (!s.object || !s.project || !gmWide()) return false;
+  GM.on = true;
+  if (typeof ACTIVE_SURFACE === 'undefined' || ACTIVE_SURFACE !== 'conversations') await switchSurface('conversations');
+  talkOpenProject('*', false); globalmapSync();
+  if (!document.getElementById('gm-stage')) return false;
+  if (IM.name) gmInto('');   // out of the one that was open, so that nothing of it is left
+  GM.into = 'p:' + s.project; var before = IM.days, read = imEnter(s.project, null), mine = function() { return IM.name === s.project && gmShown(); };
+  gmTimeRow(); gmBar(); gmSay(); gmHead(); await read;
+  var find = function() { return IM.agents.find(function(a) { return (a.a.sessions || [a.a.session]).indexOf(s.id) >= 0; }); }, there = find();
+  for (var i = IM_SPANS.indexOf(before) + 1; mine() && IM.data && !there && i < IM_SPANS.length; i++) { IM.days = IM_SPANS[i]; IM.at = null; await imRead(); there = find(); }
+  if (!mine()) return true;   // somewhere else was opened meanwhile
+  if (!IM.data) { gmInto(''); return false; }
+  if (there) { GM.who = there.id; gmBar(); gmDraw(); return true; }
+  IM.days = before; await imRead(); if (mine()) { IM.note = s.name + ' has made nothing here yet.'; gmTimeRow(); gmSay(); }
+  return true;
+}
 function imPress(n) {
   if (n.t === 'i') { if (n.kind.story && typeof storyOpen === 'function') storyOpen(n.ref, document.getElementById('gm-canvas')); return; }
   if (n.a.session && typeof openConversation === 'function') { openConversation(n.a.session); return; }
   GM.who = GM.who === n.id ? '' : n.id; gmBar(); gmDraw();
 }
 function imCan(n) { return n.t !== 'i' || (!!n.kind.story && typeof storyOpen === 'function'); }
-if (typeof module !== 'undefined' && module.exports) module.exports = { IM, imPlaces, imNumber, imBuild, imShow, imLit, imTipHtml, imCardHtml, imHearHtml, imUrl, imReach, imLook, imCounts, imEnd, imHours, imDate, imMade, imWider, imPress, imCan };
+if (typeof module !== 'undefined' && module.exports) module.exports = { IM, imPlaces, imNumber, imBuild, imShow, imLit, imTipHtml, imCardHtml, imHearHtml, imUrl, imReach, imLook, imCounts, imEnd, imHours, imDate, imMade, imWider, imPress, imCan, imShowAgent };

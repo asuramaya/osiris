@@ -112,7 +112,8 @@ def test_header_omnibox_graph_hits_always_focus() -> None:
     # SUPERSEDED by THE LEGIBILITY PASS TIP 1's own amendment: select-vs-focus
     # (click selects, Enter focuses) is retired -- a Graph hit focuses either way now.
     body = _CONSOLE_JS.split("const graphHits = hits.map", 1)[1][:700]
-    assert "run: () => { switchSurface('browse'); focusThing(h.id); }" in body
+    # a found thing opens its story, a project or an agent the map (tests/test_story_foot.py)
+    assert "run: () => searchOpenThing(h)," in body
     assert "selectFromOmni" not in _CONSOLE_JS
     assert "runFocus" not in _CONSOLE_JS
 

@@ -142,6 +142,9 @@ async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search
             await r.fulfill(**json_body({"roles": {}}))
         elif bare == "/needs":
             await r.fulfill(**json_body({"items": [], "needs_you": 0, "flags": {}}))
+        elif bare == "/story":   # a finished work item
+            await r.fulfill(**json_body({"ref": "thread:old", "id": "x", "state": "resolved", "kind": "work item", "project": "alpha", "changed": [], "took": {}, "around": None, "exchange": None,
+                                         "asked": {"text": "The whole text of the old thread.", "who": "agent:a", "at": _ISO}, "answered": {"kind": "closed", "who": "agent:a", "at": _ISO, "text": "Done."}}))
         elif bare == "/needs/item":
             await r.fulfill(**json_body({"ok": True, "source": "thread", "id": "x", "text": "The whole text of the old thread."}))
         elif bare == "/needs/since":
@@ -547,24 +550,24 @@ def test_a_first_message_survives_the_trust_question(chromium_available: bool) -
     assert not got["errors"], got["errors"]
 
 
-def test_a_search_hit_for_a_closed_thread_opens_with_its_text_and_says_closed(chromium_available: bool) -> None:
+def test_a_search_hit_for_a_closed_thread_opens_its_story_and_says_closed(chromium_available: bool) -> None:
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
             hits = "searchEverything({threads: [{id: '0a1b2c3d-0000-4000-8000-000000000001', title: 'Old thing', project: 'alpha', state: 'closed'}, {id: '0a1b2c3d-0000-4000-8000-000000000002', title: 'Live thing', project: 'alpha', state: 'open'}], messages: []}, [])"
-            await page.evaluate(f"{hits}[1].run()"); await _until(page, "((document.getElementById('peek') || {}).textContent || '').includes('The whole text of the old thread.')")   # open hits come first
+            await page.evaluate(f"{hits}[1].run()"); await _until(page, "((document.getElementById('story-page') || {}).textContent || '').includes('The whole text of the old thread.')")   # open hits come first
             out: dict[str, Any] = {"errors": errors}
-            out["peek"] = await page.text_content("#peek") or ""
-            await page.evaluate("closePeek()")
+            out["story"] = await page.text_content("#story-page") or ""
+            await page.evaluate("storyClose()")
             await page.evaluate(f"{hits}[0].run()"); await _until(page, "location.search.includes('open=project%3Aalpha') && location.search.includes('f=work')")
             out["open_hit"] = await page.evaluate("[location.search, DET.scope && DET.scope.kind + ':' + DET.scope.id, DET.filter]")
             await browser.close()
             return out
 
     got = _run(go())
-    assert "Closed" in got["peek"] and "The whole text of the old thread." in got["peek"] and "Old thing" in got["peek"]
+    assert "Closed" in got["story"] and "The whole text of the old thread." in got["story"] and "Reopen" in got["story"]
     assert "open=project%3Aalpha" in got["open_hit"][0] and "f=work" in got["open_hit"][0]
     assert not got["errors"], got["errors"]
 
@@ -726,9 +729,9 @@ def test_each_kind_of_hit_opens_where_it_lives(chromium_available: bool) -> None
             await page.evaluate(pick, "Thread · open"); await _until(page, "location.search.includes('open=project%3Aalpha') && location.search.includes('i=w%3A0a1b2c3d')")
             out["thread"] = await page.evaluate("location.search")
             await _type(page, "logs"); await _asked(page, "logs")
-            await page.evaluate(pick, "Thread · closed"); await _until(page, "((document.getElementById('peek') || {}).textContent || '').includes('The whole text of the old thread.')")
-            out["closed"] = await page.text_content("#peek") or ""
-            await page.evaluate("closePeek()")
+            await page.evaluate(pick, "Thread · closed"); await _until(page, "((document.getElementById('story-page') || {}).textContent || '').includes('The whole text of the old thread.')")
+            out["closed"] = await page.text_content("#story-page") or ""
+            await page.evaluate("storyClose()")
             await _type(page, "logs"); await _asked(page, "logs")
             await page.evaluate("(() => { const i = OMNI_ITEMS.findIndex(x => x.cat === 'In mail'); execOmniItem(i); })()"); await _until(page, "location.search.includes('f=mail') && location.search.includes('i=m%3A1')")
             out["mail"] = await page.evaluate("location.search")
@@ -1886,3 +1889,46 @@ def test_a_story_opens_in_the_middle_quickly_names_what_is_unknown_and_closes_wi
         assert width == "390" or r["moment"]["card"] >= 500, r["moment"]                              # a card is as wide as the room, not a narrow column
         assert r["shot"]["wide"] <= 0 and r["shot"]["small"] == 0                                    # nothing sideways, nothing under 11 px
         assert "ref:yard" not in r["thing"] and "cited by 412" in r["thing"] and "used by 2 decisions" in r["thing"] and "Ada Example" in r["thing"] and "Linked with (414)" in r["thing"]
+
+
+def test_a_name_in_the_chat_leads_to_its_story_and_back_leads_to_the_same_place(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, [])
+            asked: list[Any] = []
+            words = "Done in decision:954bb8ee31df and commit 9c27176d, see mail 27363. Not deadbeef1. `decision:954bb8ee31df` in code."
+            filler = [{"id": f"{n}.0", "at": _ISO, "who": "agent", "tool": None, "text": f"Line {n} of a long talk about nothing named."} for n in range(20, 60)]
+            items = filler + [{"id": "100.0", "at": _ISO, "who": "agent", "tool": None, "text": words}] + filler[:5]
+
+            async def conv(route: Any) -> None:
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps({"items": items, "older": None, "latest": "300", "name": "Ada"}))
+
+            async def known(route: Any) -> None:
+                asked.append(json.loads(route.request.post_data or "{}")["names"])
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps({"known": {"decision:954bb8ee31df": "decision:954bb8ee31df", "9c27176d": "commit:9c27176d0000", "27363": "message:27363"}}))
+
+            async def story(route: Any) -> None:
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps(_STORY))
+            await page.route("**/sessions/*/conversation*", conv)
+            await page.route("**/story/known", known)
+            await page.route("**/story?*", story)
+            await _ada(page)
+            await _until(page, "document.querySelectorAll('#talk-body .sty-ref').length === 3")
+            before = await page.evaluate("({links: [...document.querySelectorAll('#talk-body .sty-ref')].map(a => a.textContent), code: document.querySelectorAll('#talk-body code .sty-ref').length, plain: document.querySelector('#talk-body').innerText.includes('deadbeef1'), top: document.getElementById('talk-body').scrollTop})")
+            await page.evaluate("document.querySelectorAll('#talk-body .sty-ref')[2].scrollIntoView({block: 'center'})")
+            await page.wait_for_timeout(300)
+            top = await page.evaluate("document.getElementById('talk-body').scrollTop")
+            await page.locator("#talk-body .sty-ref").nth(2).click()
+            await _until(page, "document.querySelector('#story-page .sty-cols') && STORY.ref === 'message:27363'")
+            await page.keyboard.press("Escape")
+            await _until(page, "!document.getElementById('story-page')")
+            after = await page.evaluate("({top: document.getElementById('talk-body').scrollTop, focus: document.activeElement && document.activeElement.className})")
+            out = {"before": before, "asked": asked, "top": top, "after": after, "errors": errors}
+            await browser.close()
+            return out
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["before"]["links"] == ["decision:954bb8ee31df", "9c27176d", "mail 27363"] and got["before"]["code"] == 0 and got["before"]["plain"]
+    assert len(got["asked"]) == 1 and "deadbeef1" in got["asked"][0] and "27363" in got["asked"][0]       # one read, and a name nobody knows is asked about, not linked
+    assert got["after"]["top"] == got["top"] and "sty-ref" in str(got["after"]["focus"])                  # the chat stands where it stood

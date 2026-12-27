@@ -301,3 +301,23 @@ async def _seat_name(pool: asyncpg.Pool, seat: str) -> str:
         "WHERE o.canonical = $1 AND o.type = 'Seat' AND a.name IN ('name', 'house') "
         "ORDER BY (a.name = 'name') DESC, a.created_at DESC LIMIT 1", seat)
     return str(got) if got else seat
+
+
+async def count_new(
+    pool: asyncpg.Pool, *, since: Any, project: list[str] | None = None,
+) -> int:
+    """How many things (as a table lists them: no definitions, notices or agents that hold no seat,
+    no single files) were recorded after `since`, in the whole graph or one project."""
+    from src.orchestrator.compositions import QUIET_SQL
+
+    canons, names = _project_filter_arrays(project)
+    got = await pool.fetchval(
+        _PROJECT_MEMBERS_CTE +
+        "SELECT count(*) FROM objects o "
+        "WHERE o.status NOT IN ('archived','merged','retired') AND o.type NOT IN ('Type', 'File') "
+        "  AND o.created_at > $1 "
+        "  AND ($6::text[] IS NULL OR (o.canonical = ANY($6::text[]) "
+        "        OR o.canonical = ANY($7::text[]) OR o.id IN (SELECT id FROM members))) "
+        "  AND $2::text IS NULL AND $3::text IS NULL AND $4::text IS NULL AND $5::text IS NULL "
+        + QUIET_SQL, since, None, None, None, None, canons, names)
+    return int(got or 0)

@@ -181,7 +181,7 @@ function listClick(e) {
   else if (what === 'foldall') v.folded = key === 'open' ? [] : Array.from(document.querySelectorAll('.crew-caret')).map(function(c) { return c.dataset.key; });
   else if (what === 'wide') { LIST.wide = !LIST.wide; LIST.hold = false; talkPaintFrame(); return; }
   else if (what === 'menu') { LIST.menu = LIST.menu === key ? null : key; LIST.hold = false; talkPaintFrame(); return; }
-  else if (what === 'map') { LIST.menu = null; var s = (typeof talkSessions === 'function' ? talkSessions() : []).find(function(x) { return x.id === key; }); switchSurface('browse').then(function() { var sp = window.OsirisSpace; if (sp && s && s.object) sp.selectObject(s.object); }); return; }
+  else if (what === 'map') { LIST.menu = null; var s = (typeof talkSessions === 'function' ? talkSessions() : []).find(function(x) { return x.id === key; }); if (s) homeOnMap(s.object, s); return; }
   else if (what === 'move') v.pins[b.dataset.kind] = listMove(v.pins[b.dataset.kind], key, Number(b.dataset.dir));
   else return;
   LIST.menu = what === 'pin' || what === 'move' ? LIST.menu : null; listSave(); LIST.hold = false; talkPaintFrame();
