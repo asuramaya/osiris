@@ -107,9 +107,9 @@ function storyChanged(list, job) {
 // Commits that only the words name: one line each, no claim that this thing made them.
 function storyNamed(list) {
   return '<section><h4>Named in the words</h4>' + list.map(function(c) {
-    var who = c.by_name || c.by ? storyMaker(c.by_name ? 'agent:' + c.by_name : c.by) : '';
+    var who = c.by_name || c.by ? (c.by_name || storyMaker(c.by)) : '';
     var words = storyEsc(c.title || c.hash || '') + '<span>' + storyEsc([who, c.at ? storyAgo(c.at) : ''].filter(Boolean).join(', ')) + '</span>';
-    return c.from_git ? '<p class="sty-lnk sty-flat">' + words + '</p>' : '<button type="button" class="sty-lnk" data-story="commit:' + storyEsc(c.hash || '') + '">' + words + '</button>';   // one the graph does not hold has no story to open
+    return c.from_git ? '<p class="sty-lnk sty-flat">' + words + '</p>' : '<button type="button" class="sty-lnk" data-story="' + storyEsc(c.hash || '') + '">' + words + '</button>';   // one the graph does not hold has no story to open
   }).join('') + '</section>';
 }
 function storyAround(a) {

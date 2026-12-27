@@ -180,7 +180,7 @@ def test_a_commit_only_named_in_the_words_stands_apart_from_what_changed() -> No
         names:[{hash:'aaaaaaaa',title:'Make the lamp bright',by_name:'Ada',at:'2026-12-20T10:00:00Z'},{hash:'bbbbbbbb',title:'Not in yet',from_git:true}],took:{},around:null,exchange:[]};
       const w=Object.assign({},d,{names:[],asked_by:{ref:'message:1',relation:'made while working on'}});
       return {named:s.storyHtml(d), while_:s.storyHtml(w)};""")
-    assert "Named in the words" in got["named"] and 'data-story="commit:aaaaaaaa"' in got["named"] and "Ada, 2 hours ago" in got["named"]
-    assert "Not in yet" in got["named"] and "commit:bbbbbbbb" not in got["named"]      # no story to open, so no button
+    assert "Named in the words" in got["named"] and 'data-story="aaaaaaaa"' in got["named"] and "Ada, 2 hours ago" in got["named"]
+    assert "Not in yet" in got["named"] and "bbbbbbbb" not in got["named"]      # no story to open, so no button
     assert "<h4>Changed</h4>" not in got["named"]
     assert "Made while working on" in got["while_"] and "<h4>Asked</h4>" not in got["while_"]
