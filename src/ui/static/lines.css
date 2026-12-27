@@ -134,8 +134,10 @@
 /* The table of a place (table.js): one line each; "For you" stands over it as a quiet part of its own */
 .tb-h { margin: 14px 12px 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .tb { margin: 14px 0 24px; }
-.tb-head, .tb-row { display: grid; grid-template-columns: minmax(0, 1fr) 76px 92px 76px 96px; gap: 10px; align-items: center; padding: 0 12px; }
-.tb.tb-in .tb-head, .tb.tb-in .tb-row { grid-template-columns: minmax(0, 1fr) 84px 76px 96px; }
+/* the title is what is read, so it gets what the others leave: they are as wide as their words need (Who 64, Project 80, Kind 64, the two times 90), the same in the head and in every row */
+.tb { container: tb / inline-size; }
+.tb-head, .tb-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px 80px 64px 90px; gap: 10px; align-items: center; padding: 0 12px; }
+.tb.tb-in .tb-head, .tb.tb-in .tb-row { grid-template-columns: minmax(0, 1fr) 64px 64px 90px; }
 .tb-head { min-height: 32px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--bg); z-index: 1; }
 .tb-sort { font: inherit; font-size: 12px; min-height: 32px; padding: 0; border: 0; background: none; color: var(--muted); text-align: left; cursor: pointer; }
 .tb-sort.on { color: var(--text); }
@@ -195,14 +197,18 @@
 @media (max-width: 720px) { .tb-find input { min-height: 40px; font-size: 16px; } }
 .tb-newline { margin: 0; padding: 0 12px 4px; font-size: 12px; }
 .tb-dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--blue); vertical-align: middle; }
-/* in a middle that is only about 340 px wide (1024 px screens) the title keeps the room: Kind and Project are left out there */
-@media (min-width: 721px) and (max-width: 1180px) {
-  .tb-head, .tb-row, .tb.tb-in .tb-head, .tb.tb-in .tb-row { grid-template-columns: minmax(0, 1fr) 76px 44px; }
-  .tb .tb-head { display: flex; }                             /* the times to sort by are two words, the column under them holds one */
-  .tb-head > span:first-child { flex: 1; }
-  .tb-kind, .tb-pj, .tb-h-pj, .tb-sort[data-col="kind"] { display: none; }
-  .ov-one .ov-meta { display: none; }
+/* where the table itself is narrow (the right panel open, or a small screen) the title keeps the room: Project and Kind are left out, and what is left is the same in the head and in the rows */
+@media (min-width: 721px) {   /* a phone has its own way: the card, with Who, Project and Kind under the title */
+  @container tb (max-width: 860px) {
+    .tb-head, .tb-row, .tb.tb-in .tb-head, .tb.tb-in .tb-row { grid-template-columns: minmax(0, 1fr) 64px 90px; }
+    .tb-kind, .tb-pj, .tb-h-pj, .tb-sort[data-col="kind"] { display: none; }
+  }
+  @container tb (max-width: 420px) {   /* the narrowest middle (1024 px with the right panel open): only the title and the two times */
+    .tb-head, .tb-row, .tb.tb-in .tb-head, .tb.tb-in .tb-row { grid-template-columns: minmax(0, 1fr) 90px; }
+    .tb-who, .tb-head > span:nth-child(2) { display: none; }
+  }
 }
+@media (min-width: 721px) and (max-width: 1180px) { .ov-one .ov-meta { display: none; } }
 /* a phone's way between a project's conversation and its table: one word at the right end of the head */
 .tb-phone { display: none; }
 @media (max-width: 720px) {

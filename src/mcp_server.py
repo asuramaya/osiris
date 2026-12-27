@@ -4720,56 +4720,35 @@ async def seat(
     session_anchor: str | None = None, workers: list[str] | None = None,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
-    """A single dispatcher tool for seat and agent lifecycle actions. Each `action`
-    accepts only its own parameters (see `describe('seat')` for the full per-action
-    shape, or call with a wrong or missing parameter and the error names exactly what
-    that action expects). Shared parameters (target, because, reason, dry_run, etc.)
-    mean the same thing across every action that takes them.
+    """Seat and agent lifecycle in one tool: `action` picks what is done and takes only its own
+parameters;
+`describe('seat')` lists them, and a wrong or missing one is named by the error. Shared
+parameters (target,
+because, reason, dry_run) mean the same in every action. Where an action allows it,
+target=None means yourself.
 
-    ACTION TABLE. action: what it does (required parameters beyond action):
-      mint: create a new managed worker seat under your own (handle)
-      new: not available here yet, CLI-only (`osiris new`), no MCP tool for it
-      stop: kill a live session's OS process (target=None means self)
-      walk_in: mount + claim_name + establish a seat directory, in one call (handle, wants_office)
-      promote_visitor: convert a third-party visitor into a full seat identity, gated by
-        operator/manager/ruling authorization (target, handle, because)
-      pause: gate the message-push channel for a seat (target=None means self)
-      vacate: release a dead holder without retiring the seat (target, because)
-      retire: mark a seat permanently closed, third-party (target)
-      rebind: move a seat's anchor working directory (target, new_cwd)
-      bind_tree: point a seat's code checkout (target, tree_cwd, because)
-      attach: create a managed_by edge (target, manager, because)
-      detach: remove a managed_by edge (target, because)
-      charter: self-declare your own seat's charter (repos, or omit to read it)
-      charter_for: declare a charter on another seat's behalf (target, repos, because,
-                  optional ruling=<decision id> to act under a standing operator
-                  ruling instead of manager authority; refused unless that ruling
-                  actually names charter_for)
-      heal_anchor: reassert the anchor working-directory invariant (target=None means self)
-      heal_transcript: splice a fragmented session back into one file (target, source_paths)
-      transition_project: move your own seat off a placeholder project binding
-      resync_house: third-party house correction, unset with new_house=null (target, reason)
-      sweep_disk: delete a retired seat's directory and workspace files (target)
-      rename: change a seat's handle, manager- or operator-invoked (target, new_handle, because)
-      set_attended: stamp a seat 'human' or 'worker' (target, attended, because)
-      reissue_seat_dir: recompile a seat's managed CLAUDE.md section (target, because)
-      establish_seat_dir: move a seat into its own managed directory (target)
-      invalidate_works_in: drop your own duplicate works_in edge (stale_project, because)
-      reconcile_identity: heal a house/project cross-source contradiction (target=None self)
-      rehold: third-party re-assignment of a seat's holds link (target, agent_id, because)
-      correct_house: correct your own house (new_house)
-      correct_pin: correct an existing key in your own seat's pin (key, reason)
-      resync_pin: third-party pin correction, dry_run default (target, key)
-      revert_pin: undo your seat's most recent pin write
-      launch: give a seat a fresh session (target); also its own named tool, same call
-      resume: continue a seat's dormant session (target); also its own named tool
-      wake: notify the other half of your managed_by pair (target, message); also named
-      wake_preflight: check wake()'s gates before calling it (target); also named
-      promote: make target a manager over workers, self-managed only (target, workers, because)
-      refresh_project: force a fresh read of your own cached project, no target
-
-    DRY RUN: several actions default `dry_run=True` (heal_anchor, heal_transcript,
-    transition_project, sweep_disk, resync_pin, rehold)"""
+Actions (parameters beyond action):
+- mint (handle): a managed worker seat under yours. walk_in (handle, wants_office): mount,
+claim a name and make the seat directory in one call. promote_visitor (target, handle,
+because): a visitor becomes a seat, needs authorization. promote (target, workers, because):
+make target a manager.
+- launch / resume / wake / wake_preflight: also tools of their own, same call.
+- stop (target): end a live session. pause (target): hold message pushes. vacate (target,
+because): free a dead holder. retire (target): close a seat for good. sweep_disk (target):
+delete a retired seat's files.
+- rename (target, new_handle, because). rebind (target, new_cwd). bind_tree (target, tree_cwd,
+because). set_attended (target, attended, because). reissue_seat_dir / establish_seat_dir
+(target).
+- attach / detach (target, manager, because): the managed_by link. charter (repos, or none to
+read): your own charter. charter_for (target, repos, because, ruling): another seat's, under a
+standing ruling that names charter_for.
+- repairs: heal_anchor, heal_transcript (target, source_paths), transition_project,
+reconcile_identity, correct_house (new_house), resync_house (target, reason), correct_pin
+(key, reason), resync_pin (target, key), revert_pin, invalidate_works_in (stale_project,
+because), rehold (target, agent_id, because), refresh_project.
+Dry run is the default for heal_anchor, heal_transcript, transition_project, sweep_disk,
+resync_pin and rehold: pass dry_run=False to act. `new` (create a seat) is CLI only.
+"""
     return await _seat_impl(
         action, target=target, handle=handle, manager=manager, new_cwd=new_cwd,
         extract=extract, force=force, because=because, reason=reason, dry_run=dry_run,
@@ -6640,30 +6619,26 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
                conversation: int | None = None, people: list[str] | None = None,
                topic: str | None = None, event: bool = False,
                ctx: Context | None = None) -> dict[str, Any]:
-    """Message the fleet. `to`=<project> is a broadcast, the group chat ('operator' reaches
-    the human's desk); `to_agent`=<agent:id> is a private direct message. `to` refuses a
-    project nobody has mounted under, or a body opening with a seat's name held in another
-    project. `reply_to=<id>` answers a message and settles it. At-least-once, deduped. For
-    durable knowledge use record_decision/open_thread.
-
-    `desk` triages an operator brief: 'decision' | 'hands' | 'fyi'. `grade`: 'ask' (counted in
-    the recipient's unread) | 'fyi' (an ack settles it; never wakes); ungraded is never
-    guessed. `dispatch` says what the wake did, not that it was opened (an ask unopened
-    after 5 minutes is reported to you); a direct message echoes `dm_to`/`seat`/
-    `lineage_head`: compare against a stale address. `require_seat=True` refuses an unclaimed
-    target. `threads` hands ownership of existing thread(s) to a direct message's addressee
-    (exact ref only). A direct message or 'ask' also runs a prior-art search.
-
-    `headline`: a question to the operator in one plain sentence, max 110 letters, no ids.
-
-    Every message is in a conversation (result `conversation`): `conversation=<id>` writes into
-    one, `topic=` (a plain sentence) starts one, `people=[names]` owes one message to several
-    people only. Else a reply stays with its mail, a cited mail number joins that mail,
-    to=<project> goes to the project's standing one, else the standing one of the two.
-    `event=true`: an automatic notice.
-
-    `want_prior_art`/`want_listener` return the full prior_art list and listener block;
-    default is a one-line `prior_art_flag` only."""
+    """Message the fleet. `to`=<project> broadcasts to its group chat ('operator' reaches the
+human's
+desk); `to_agent`=<agent:id> is a private message. `reply_to`=<id> answers a message and
+settles it. `grade`: 'ask' (counts as unread for the reader) or 'fyi' (an ack settles it,
+never wakes); ungraded is never guessed. At-least-once, deduped. Durable knowledge goes to
+record_decision / open_thread.
+- `to` refuses a project nobody mounted under, or a body that opens with a seat's name held in
+another project; `require_seat=True` refuses an unclaimed target; `threads` hands existing
+threads to a direct message's addressee (exact refs).
+- The result tells what the wake did (`dispatch`; an unopened ask is reported after 5 minutes)
+and, for a direct message, `dm_to` / `seat` / `lineage_head` to check against a stale address.
+A direct message or ask also runs a prior-art search (`prior_art_flag`; want_prior_art /
+want_listener for the full lists).
+- Every message is in a conversation (`conversation` in the result): `conversation=<id>`
+writes into one, `topic=` starts one, `people=[names]` addresses several; else a reply stays
+with its mail, to=<project> goes to the project's standing one.
+- `desk` ('decision' | 'hands' | 'fyi') triages an operator brief; `headline`: a question to
+the operator in one plain sentence, up to 110 letters, no ids; `event=true` marks an automatic
+notice.
+"""
     ident = await _ident_for(ctx, session_anchor)
     if ident is None:
         return {"error": "mount(cwd, job_dir=<your anchor>) first: a message must say who "
@@ -6986,31 +6961,20 @@ async def inbox(project: str | None = None, peek: bool = False,
                 as_seat: str | None = None, include_settled: bool = True,
                 conversations: bool = False, conversation: int | None = None,
                 ctx: Context | None = None) -> dict[str, Any]:
-    """Read messages other agents left for you. Defaults to your mounted project; pass
-    `project` for another's ('operator' reads the human's desk). Reading leases a
-    message, it doesn't consume it: settle each one via send(reply_to=<id>) or
-    ack=[ids], or it redelivers after the lease (at-least-once). `peek=True` reads
-    without leasing. Check after mount()/compaction. The operator's desk is different:
-    glance with peek only, settle only at the human's explicit word.
-
-    `conversations=True` lists yours; `conversation=<id>` opens one (a private one only to its
-    people). `want_prior_art=True` returns each message's full prior_art list; default is a
-    `prior_art_count` only.
-
-    `as_seat=<seat canonical>`: a read-only mode for a coordinator to read another seat's received
-    direct messages (never leased or settled, `ack` refused). Charter-gated: you must govern a
-    project that seat also charters. A vacant target returns an empty list. `include_settled`
-    (default true) also shows what the target already dealt with. Every other parameter is
-    ignored in this mode.
-
-    `render='text'`: a glance that never leases; returns only {"text": <str>}. Your own mailbox
-    renders one line per ask message, fyi folded to a trailing count
-    line. The operator desk renders the backlog band first
-    (all-projects obligation pressure), then owed/letters, then
-    needs_decision/needs_hands/fyi/dimmed/miner_guesses each as one count line (never
-    itemized, since settling by id needs the ids this collapsed glance deliberately
-    drops; re-call without `render` for the full structured bands first), then
-    `your_queue` itemized one line per thread (`textrender.render_desk_text`)."""
+    """Read what others left for you (your mounted project; `project` for another; 'operator' is the
+human's desk, glance with peek only and settle only at their word). Reading leases a message:
+settle each with send(reply_to=<id>) or ack=[ids], or it comes again. `peek=True` reads
+without leasing. Look after mount() and after compaction.
+- `conversations=True` lists yours, `conversation=<id>` opens one (a private one only to its
+people); `want_prior_art=True` gives each message's full prior_art list (else a
+`prior_art_count`).
+- `as_seat=<seat>`: a coordinator reads another seat's received direct messages, read-only (no
+lease, no ack); you must govern a project that seat charters; `include_settled` (default true)
+also shows what it dealt with.
+- `render='text'`: a glance that never leases, returns {"text": ...}: your mailbox as one line
+per ask with fyi folded into a count; the operator's desk as counts per band plus your_queue
+itemized.
+"""
     if peek and not ack and as_seat is None:
         ident = await _ident_readonly(ctx, session_anchor)
     else:
@@ -8090,36 +8054,25 @@ async def project(
     value: str | None = None, merge_into: bool = False, tag: str | None = None,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
-    """One tool, many actions over SoftwareProject lifecycle. See `describe('project')` for
-    the full per-action shape, or call with a wrong or missing param: the error names
-    exactly what that action expects.
-
-    Actions (what each does, and its required params beyond action):
-      create: declare a new SoftwareProject, never a duplicate (name, because)
-      ingest: land a project's own git history and close the threads it witnesses
-        (project=None and because=None is the self-service shape, resolving your own pin; project
-        given and because given is the third-party shape instead)
-      rename: declare a project's new name, non-canonical (project, new_name, because).
-        dry_run=True by default (pass dry_run=False to actually write). Refuses a
-        new_name already naming a different project of any status unless merge_into=True.
-        Cascades to every governing seat's pin/house/charter/office under this tool's
-        own elevated authority; the result's `manifest` names every tier touched,
-        already-correct, or unable to update, per seat. Never silent on a partial result.
-      fork: declare two already-active projects a fork pair (project, fork_into, because)
-      unfork: reverse a fork pair's live edge (project, fork_into, because)
-      retire: retire a dead project stub, third-party (project, because)
-      identity_evidence: read-only, gather a seat's project-identity evidence across
-        five tiers. Read this before rename/fork (seat_id)
-      assert_property: the sanctioned write for a single project-scoped property
-        (project, name, value). Never use name='status', that's retire's own path
-      set_tag: declare the persisted tag override that overrides the default derived
-        tag (for example "MH" instead of a derived "MO") (project, tag, because). `tag`
-        must be 1-4 uppercase letters exactly as given; refuses rather than silently
-        coercing an unexpected shape. Written as its own `window_tag` property, never
-        the unrelated, additive/multi-valued `tag` property case-tooling already uses
-
-    `name` means something different per action: the new project's name on `create`,
-    the property name on `assert_property`. Never the same slot's value twice."""
+    """SoftwareProject lifecycle in one tool: `action` picks what is done; `describe('project')`
+lists parameters, errors name what is missing.
+- create (name, because): declare a project, never a duplicate. ingest (project, because; both
+none = your own pin): land its git history and close the threads it witnesses.
+- rename (project, new_name, because): a new non-canonical name; dry_run=True by default;
+refuses a name that already belongs to another project unless merge_into=True; updates every
+governing seat's pin, house, charter and office, and `manifest` lists what was done, already
+right, or not possible. Never silent on a partial result.
+- fork / unfork (project, fork_into, because): declare or end a fork pair of two active
+projects.
+- retire (project, because): retire a dead stub.
+- identity_evidence (seat_id): read-only evidence of a seat's project identity; read it before
+rename or fork.
+- assert_property (project, name, value): the way to write one project property (not
+name='status': use retire).
+- set_tag (project, tag, because): override the derived window tag (1 to 4 capital letters,
+exactly as given), written as `window_tag`.
+`name` means the new project's name in create and the property name in assert_property.
+"""
     return await _project_impl(
         action, project=project, name=name, because=because, dry_run=dry_run,
         new_name=new_name, fork_into=fork_into, seat_id=seat_id,
@@ -8926,43 +8879,28 @@ async def agent(
     execute: bool = False, subagent_id: str | None = None, dry_run: bool = True,
     retract: bool = False, repos: list[str] | None = None, ctx: Context | None = None,
 ) -> dict[str, Any]:
-    """The agent object-type dispatcher: one tool, many actions over agent identity and
-    lineage. See `describe('agent')` for the full per-action shape, or call with a
-    wrong or missing param; the error names exactly what that action expects.
+    """Agent identity and lineage in one tool: `action` picks what is done; `describe('agent')`
+lists
+each action's
+parameters and an error names what is missing.
 
-    ACTION TABLE, action: what it does (required params beyond action):
-      claim_name: self-name your own mounted identity (name)
-      correct_project: heal an already-polluted agent's project/seat_generation stamps,
-        third-party (agent_id; at least one of project/seat_generation)
-      correct_succession: correct an agent's own succeeded_by pointer (agent_id,
-        because, value="" or retract=True to retract). Refuses blank because or a live
-        target unless override_live=True.
-      retire: third-party agent retirement, always releases the held seat (agent_id,
-        because)
-      fleet_reconcile: the bulk reaper over stale or anonymous fleet mounts (dry run by
-        default; execute=True to act)
-      fleet_prune: dead_transcript and unclaimed_body mounts, narrower than
-        fleet_reconcile (never touches its folding buckets); dry run by default,
-        execute=True to act
-      file_subagent: file one ephemeral subagent under its spawner (subagent_id)
-      file_subagents: the sweep: file_subagent's own resolver over every active
-        subagent in scope (project=None is fleet-wide; dry run by default)
-      retire_governs: third-party governs-edge retirement (agent_id, repos=[names to
-        drop], because). Never moves anything (unlike backfill_agent_project_links'
-        own off-head repair, the wrong shape for garbage), never guesses which edges are
-        real (the caller names them). Per-repo: a name that doesn't resolve to a known
-        software project, or resolves but the agent carries no live governs edge to it,
-        is reported in `not_found`/`no_edge` rather than aborting the whole batch.
-      invalidate_works_in: third-party works_in duplicate repair (agent_id; project=the
-        stale project to drop, the same shared slot correct_project's own `project` uses
-        above; because). Refuses agent_id naming your own mounted identity (use
-        seat(action='invalidate_works_in') for that, self-scoped and auto-filled). The
-        same underlying repair, exposed for a caller acting on someone else's duplicate
-        (a mechanical hygiene sweep, a batch-move cleanup) rather than its own.
-
-    Not covered here: self-scoped `retire()` (different auth shape, retires the
-    calling agent's own session); `walk_in` (already seat(action='walk_in')); merge/
-    unmerge (polymorphic across agent/seat/project, stay named)."""
+Actions (parameters beyond action):
+- claim_name (name): name your own mounted identity.
+- correct_project (agent_id; project and/or seat_generation): fix an agent's project or
+generation stamps.
+- correct_succession (agent_id, because; value, or retract=True): fix an agent's succeeded_by
+pointer; refuses a live target unless override_live=True.
+- retire (agent_id, because): retire an agent, always frees its seat.
+- fleet_reconcile / fleet_prune: reap stale or anonymous mounts (prune: only dead transcripts
+and unclaimed bodies); dry run unless execute=True.
+- file_subagent (subagent_id) / file_subagents (project, none for the whole fleet): file
+ephemeral subagents under their spawner; the second is a dry run by default.
+- retire_governs (agent_id, repos, because): drop named governs links; unknown or unlinked
+names come back in `not_found` / `no_edge` without stopping the rest.
+- invalidate_works_in (agent_id, project, because): drop a duplicate works_in link of someone
+else (for your own use seat(action='invalidate_works_in')).
+Not here: self-scoped retire(), seat(action='walk_in'), merge / unmerge.
+"""
     return await _agent_impl(
         action, name=name, agent_id=agent_id, project=project,
         seat_generation=seat_generation, value=value, because=because,
@@ -9884,39 +9822,23 @@ async def record_decision(
     subagent_type: str | None = None, session_anchor: str | None = None,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
-    """Write back a decision (ruling|reset|override|rejection|choice) so its WHY persists.
-    `rationale`=reasoning, `repo`=project, `grounds`=refs it rests on, `protocol`=exact
-    invocation to rerun.
-
-    Graph-editing params: UUID/canonical/short-id only, never free text. List forms
-    resolve each ref independently (a miss is reported, not fatal); a single string
-    target errors the whole call if unmatched.
-      supersedes   bury an earlier decision under this one
-      resolves     close the Thread(s) this settles
-      obsoletes    kill a named Superstition (quote the words agents inherit)
-      confirms     witness a Practice
-      refutes      disprove a Practice
-      implements   execute a standing Decision (parent stays alive)
-      rediscovers  independent re-arrival at an earlier decision
-      narrows      scope-bound an earlier decision
-      cites        add a facet to an earlier decision
-      bears_on     speak to an open Thread without closing it
-      asked_by     the ask (mail number) it was made for
-    `ack_prior_art=True` records a dismissed prior_art_flag instead of a silent shrug.
-    `unlinked_because` supplies a real reason for a decision with no other link.
-    `operator_authorized=True`: this decision carries the operator's own authority, not
-    just this caller's own scoped judgment, and creates a `ruled_by` edge to the
-    operator's Person object. Set it only when this really is the operator's ruling.
-    consult_canon('record_decision') for more.
-    `headline`: for a handoff, one plain sentence, max 110 letters, no ids.
-
-    `content_landed`: present when `rationale`/`protocol` was passed. It is a read-back
-    confirming your text is the current value (a later write can silently win the
-    tie-break). If `false`, see `content_landed_note` and amend_decision.
-
-    Any error, a dropped connection or a timeout too, is safe to retry with the same
-    `summary`: an exact rewrite (with `repo` a near-duplicate reword) reuses the same decision
-    (`reused_existing_decision` says so); retrying never makes a duplicate."""
+    """Write a decision (ruling, reset, override, rejection, choice) so its why lasts. `rationale`
+is
+the reasoning, `repo` the project, `grounds` the refs it rests on, `protocol` how to rerun it;
+`headline` for a handoff: one plain sentence, up to 110 letters, no ids.
+Links (UUID, canonical or short id only, never free text; in a list each ref is resolved alone
+and a miss is reported, a single string that matches nothing fails the call): supersedes
+(replace an earlier decision), resolves (close Threads this settles), obsoletes (kill a
+Superstition), confirms / refutes (a Practice), implements, rediscovers, narrows, cites,
+bears_on (an open Thread, not closing it), asked_by (the mail number it answers).
+`ack_prior_art=True` records that you saw a prior_art_flag and still went on.
+`unlinked_because` is the reason for a decision with no other link. `operator_authorized=True`
+only when this is the operator's own ruling: it makes a ruled_by link to the operator.
+`content_landed` reads your rationale/protocol back; if false, see content_landed_note and
+amend_decision.
+Any error, drop or timeout is safe to retry with the same `summary`: it reuses the same
+decision (`reused_existing_decision`). More: consult_canon('record_decision').
+"""
     try:
         headline = headlines.checked(headline)
     except ValueError as e:
@@ -10760,28 +10682,17 @@ async def practice(
     subagent_type: str | None = None, session_anchor: str | None = None,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
-    """Records or amends a Practice: a transferable technique (the positive
-    counterpart to a Superstition record). One tool, two actions. See
-    `describe('practice')` for the full per-action shape.
-
-    ACTION TABLE, action: what it does (required params beyond action):
-      record: write a NEW technique (statement: the imperative one-liner, phrased
-        as you'd want a future reader to follow it, not as narration).
-        `failure_prevented` is the concrete symptom that makes it findable mid-failure.
-        `surface` reuses BlindSpot's domain vocabulary. `witnesses` links Decision(s)/
-        Commit(s)/Thread(s) as evidence (a miss is reported, never fatal). Idempotent
-        on the normalized statement. Timeless, never moment-stamped: a later disproof
-        retires it via record_decision(refutes=...), never here. Runs the same
-        prior-art check record_decision does. `unlinked_because`/`unlinked_because_kind`
-        are the declare-or-refuse fields, matching record_decision's own params,
-        currently inactive here (a Practice's `repo` requirement is not enforced by
-        default) until this type's `required_link_kinds` opts in.
-      amend: narrow or correct a LIVE practice's guidance (ref, amendment), without
-        touching its id, its `statement` (record's own idempotency key), or its
-        witness/confirmed count. Amendments fold directly into practices()'s own
-        listing. Refuses on an unmatched ref or a practice already REFUTED (use
-        record_decision(refutes=...) to retire one; this only adds to a practice
-        still standing)."""
+    """Record or amend a Practice: a transferable technique. `action`:
+- record (statement): a new technique, an imperative one-liner as a future reader should
+follow it. `failure_prevented` is the symptom that makes it findable mid-failure; `surface`
+uses BlindSpot's vocabulary; `witnesses` are Decisions, Commits or Threads as evidence (a miss
+is reported, not fatal). Idempotent on the statement; timeless (a disproof retires it through
+record_decision(refutes=...), not here); runs the prior-art check. unlinked_because /
+unlinked_because_kind exist but are not enforced for practices yet.
+- amend (ref, amendment): narrow or correct a LIVE practice without changing its id, statement
+or counts; folded into practices(). Refuses an unknown or already refuted practice.
+`describe('practice')` lists the parameters.
+"""
     return await _practice_impl(
         action, statement=statement, failure_prevented=failure_prevented,
         surface=surface, repo=repo, witnesses=witnesses, ref=ref, amendment=amendment,
@@ -11020,36 +10931,23 @@ async def open_thread(
     subagent_id: str | None = None, subagent_type: str | None = None,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
-    """Opens a Thread: an unresolved question or next step for the next session to
-    pick up. Surfaces in run_composition('briefing'). `repo` files it under a
-    project. Idempotent on the summary and on a near-duplicate (`deduped`/
-    `dedup_scope` name the twin among this project's own OPEN threads instead of
-    minting a new one). A genuinely new thread gets `prior_art`/`prior_art_flag`: a
-    standing Decision/Practice/Thread that may already cover this ground, surfaced
-    only, never a refusal.
-
-    CLASSIFICATION RULES: `kind` is required ('obligation' for a duty minted by an
-    action, 'question', 'task', or another value that genuinely fits); omitting it
-    refuses rather than minting a kindless thread. `owner`/`assignee` must resolve
-    to an active Seat or the literal 'operator' (via `resolve_owner_seat`: a seat
-    id, a seat's own handle, an `agent:<id>` whose lineage_head currently holds a
-    seat, or a project name with a chartered coordinator seat); anything that
-    doesn't resolve refuses, naming what was tried. Unowned obligations default to
-    the caller's own seat; unowned general threads stay legitimately unowned.
-    `kind='obligation'` additionally refuses from an unmounted caller (no live
-    agent/operator identity behind this call): a duty is an agent's testimony,
-    never an anonymous write's.
-    `assignee` leases a single-assignee obligation to one build; a near-duplicate
-    then surfaces `leased_to` instead of deduping silently. `arc` sorts into the
-    roadmap taxonomy (osiris-scoped only). `resolves` closes a predecessor thread
-    this one supersedes, with the same UUID/canonical/short-id-only strictness as
-    record_decision's `resolves`. `branch`/`files_touched` mark held work;
-    `colliding_work` names any open collision. `unlinked_because` mirrors
-    record_decision's own escape hatch for an unlinked write. `stale_after_days`
-    applies to `kind='obligation'` only: the window (default 14 days) past which
-    it surfaces on its owner's own next stop as a named follow-up.
-    See `consult_canon('open_thread')` for more. `headline`: the same in
-    one plain sentence, max 110 letters, no ids."""
+    """Open a Thread: an unresolved question or next step for the next session (it shows in the
+briefing). `repo` files it under a project. Same summary, or a near-duplicate among the
+project's open threads, returns the twin (`deduped`, `dedup_scope`) instead of a new one; a
+new thread may carry `prior_art_flag` (an existing Decision, Practice or Thread that may cover
+it; a hint, never a refusal).
+- `kind` is required: 'obligation' (a duty an action makes; needs a mounted caller),
+'question', 'task' or another fitting word.
+- `owner` / `assignee`: an active seat or 'operator' (a seat id, its handle, an agent:<id>
+that holds a seat, or a project whose coordinator is chartered); anything else is refused and
+says what was tried. Unowned obligations go to your seat. `assignee` leases a single-assignee
+obligation to one build (a near-duplicate then shows `leased_to`).
+- `resolves` closes a predecessor (same strict refs as record_decision). `arc` sorts into the
+roadmap (osiris only). `branch` / `files_touched` mark held work, `colliding_work` names a
+collision. `unlinked_because` is the reason for an unlinked write. `stale_after_days`
+(obligations, default 14): when it comes back to its owner as a follow-up.
+`headline`: one plain sentence, up to 110 letters, no ids. More: consult_canon('open_thread').
+"""
     try:
         headline = headlines.checked(headline)
     except ValueError as e:
@@ -11559,36 +11457,24 @@ async def thread(
     subagent_type: str | None = None, session_anchor: str | None = None,
     ctx: Context | None = None
 ) -> dict[str, Any]:
-    """Acts on an existing Thread: one tool, five `action`s. `open_thread` stays
-    separate since it mints.
-
-    ACTION TABLE, action: what it does (required params beyond action):
-      resolve: close it (ref, because is a short reason, not a completion essay).
-        `artifact` points at what actually closed it (a commit hash, decision id,
-        file:line, or `repo:<name>@<hash>` to disambiguate a short hash that
-        collides across repos; a bare hash resolves against every ingested repo's
-        commits). It is kept as `resolved_artifact`; when it names a graph object,
-        a `resolved_by` edge is minted too. Re-resolving is allowed (the latest
-        closure witness wins). A LIST `ref` closes a batch: `because` becomes
-        mandatory, `dry_run` defaults to true and previews (pass `dry_run=False` to
-        close), and the whole batch refuses if any ref does not resolve to exactly
-        one thread. `dry_run` has no effect for a single `ref`, which resolves for
-        real.
-      annotate: add `note` without closing it or touching `summary`/`status` (ref,
-        note); each call appends. Optional `corrected_summary`/`because` fix the
-        headline in the same call.
-      correct_summary: replace the words via `corrected_summary` (`summary`, the dedup
-        key, is never touched) and/or give a `headline`: one plain sentence, max 110
-        letters, no ids. Re-calling supersedes. `because` optional.
-      reclassify: set `kind` ('obligation'/'question'/'task') without changing
-        status (ref, kind). `because` records your reasoning, `owner` claims it in
-        the same act, `arc` backfills open_thread's closed taxonomy onto an open
-        thread (osiris-scoped).
-      file: put a thread under an existing project (ref, repo; `because` optional,
-        kept as a note). Adds the project link only; an unknown project is refused.
-
-    `ref` is a Thread UUID, canonical, short-id prefix, or summary substring (a
-    list only for resolve's batch)."""
+    """Acts on an existing Thread (open_thread makes one). `action`, with its parameters beyond
+action:
+- resolve (ref, because): close it; `because` is a short reason. `artifact` names what closed
+it (commit hash, decision id, file:line, or repo:<name>@<hash>); it is kept as
+resolved_artifact and, if it is a graph object, a resolved_by link is made. Re-resolving is
+allowed, the latest witness wins. A list `ref` closes a batch: `because` is then required,
+dry_run is true by default (dry_run=False to close), and nothing closes unless every ref names
+exactly one thread.
+- annotate (ref, note): append a note without closing; optional corrected_summary / because
+fix the headline in the same call.
+- correct_summary (ref, corrected_summary and/or headline): replace the words (the dedup
+`summary` is never touched); headline is one plain sentence, up to 110 letters, no ids.
+- reclassify (ref, kind): obligation, question or task, status unchanged; because, owner
+(claims it) and arc (osiris only) are optional.
+- file (ref, repo): put it under an existing project (unknown project is refused); because is
+kept as a note.
+`ref` is a UUID, canonical, short-id prefix or summary substring.
+"""
     return await _thread_action_impl(
         ref, action, because=because, artifact=artifact, dry_run=dry_run, note=note,
         corrected_summary=corrected_summary, kind=kind, owner=owner, arc=arc, ctx=ctx,
@@ -12368,32 +12254,23 @@ async def settle(
     subagent_id: str | None = None, subagent_type: str | None = None,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
-    """The end-of-session checklist: deposit everything a session knows before
-    compaction destroys its context. With no args, this is a read-only status check
-    (completeness boxes plus your open obligations). With `decisions`/`threads_open`/
-    `threads_resolve` (each item a dict of record_decision's/open_thread's/
-    resolve_thread's own kwargs) it accepts a batch, then re-checks the updated graph.
-    `complete` is true only when nothing is left unwritten.
-
-    A bad item never sinks the batch: it comes back in `rejected` as sent ({item, in,
-    error}), `complete` reads False, the rest is written. `not_linked` names refs that
-    matched nothing, `ignored` fields an item cannot have.
-    `is_handoff: true` on an item mints a structured marker your successor's orient()
-    finds directly; it is retired by their ack_handoff(ref=...), not by your next write.
-
-    Give a handoff and each open thread a `headline`: one plain sentence for the operator.
-
-    `repo_path` names your code repo for the git-status box (`uncommitted_git_files`).
-    Your mounted working directory is checked only as a fallback, and is usually wrong
-    for a seat-office agent. A decision's `resolves=` and a same-call `threads_resolve`
-    item naming the same thread get the closure edge wired automatically.
-
-    `standing_orders='unchanged'` (requires `because`) closes the "standing orders
-    touched this session" box honestly for a seat whose charter.md/CLAUDE.md genuinely
-    did not change this session; without it, a seat-office session otherwise reads
-    complete:false on this box alone. The box also closes on its own from a
-    `charter()`/`charter_for` or `practice(record|amend)` call this session.
-    See consult_canon('settle') for more detail."""
+    """The end-of-session checklist: put everything this session knows into the graph before
+compaction. With no arguments it only reports (completeness boxes and your open obligations).
+With `decisions`, `threads_open`, `threads_resolve` (items are record_decision's,
+open_thread's, resolve_thread's own parameters) it writes the batch and checks again;
+`complete` is true only when nothing is left unwritten.
+- A bad item never sinks the batch: it comes back in `rejected`, the rest is written;
+`not_linked` names refs that matched nothing, `ignored` fields an item cannot have.
+- `is_handoff: true` on an item makes the marker your successor's orient() finds; their
+ack_handoff retires it. Give a handoff and each open thread a `headline` (one plain sentence
+for the operator).
+- `repo_path` is your code repo for the git box (`uncommitted_git_files`) (the mounted folder
+is a poor fallback for a seat office). A decision's `resolves` and a same-call threads_resolve
+for the same thread get the closure link automatically.
+- `standing_orders='unchanged'` (needs `because`) closes the "standing orders touched" box for
+a seat whose charter.md / CLAUDE.md did not change; a charter() / charter_for or
+practice(record|amend) call closes it too. More: consult_canon('settle').
+"""
     ident = await _ident_for(ctx)
     if ident is None:
         return {"error": "mount first: settle records against a known identity, and the "

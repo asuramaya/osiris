@@ -33,6 +33,9 @@ SIGNED_WHISPERS = [
         r"(?![A-Za-z0-9_-])(?=\s|[,.;:!?)]|\\?[\"'])"),
 ]
 SIGNED = [*SIGNED_ACTS, *SIGNED_WHISPERS]
+# No pattern above can match a line without this word. Asking for it first costs nothing, where the
+# patterns took close to a millisecond for a long line and held every other thread meanwhile.
+SIGNED_WORD = "agent:"
 
 # What an agent's id looks like in the registry: a session's hex name (8 or more letters of it), or
 # a seat's own ("seat-..."), or a name carrying the mark of a generation (a roman numeral or g<N>).
@@ -57,6 +60,8 @@ def newest_signatures(lines: list[str]) -> tuple[str | None, str | None]:
     `whisper` is therefore only ever non-None when it is NEWER than the act."""
     whisper: str | None = None
     for line in reversed(lines):
+        if SIGNED_WORD not in line:
+            continue
         for pat in SIGNED_ACTS:
             m = pat.search(line)
             if m and is_agent_id(m.group(1)):

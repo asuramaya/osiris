@@ -110,6 +110,25 @@ async def _job_of_agents(pool: asyncpg.Pool, senders: list[str]) -> dict[str, st
     return {x: jobs[_generation(x)[0]] for x in senders if _generation(x)[0] in jobs}
 
 
+def _one_per_asker(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """An agent that waits at its prompt and also mailed its question is one question, not two:
+    the mail joins the agent's own line (named in `also`, so putting it off or handing it back
+    takes both)."""
+    waiting = {str(e["id"]): e for e in entries if e["source"] == "session"}
+    out: list[dict[str, Any]] = []
+    for e in entries:
+        host = waiting.get(str(e.get("session"))) if e["source"] == "request" else None
+        if host is None:
+            out.append(e)
+            continue
+        host.setdefault("also", []).append(
+            {"source": e["source"], "id": e["id"], "acts": e["acts"]})
+        host["acts"] = sorted(set(host["acts"]) | set(e["acts"]))
+        host["headline"] = host.get("headline") or e.get("headline")
+        host["automatic"] = bool(host.get("automatic") and e.get("automatic"))
+    return out
+
+
 async def read_needs(
     pool: asyncpg.Pool, *,
     home: Callable[..., Awaitable[dict[str, Any]]] | None = None,
@@ -133,6 +152,7 @@ async def read_needs(
     for e in joined:
         if e["source"] == "request" and not e.get("session") and str(e.get("who")) in jobs:
             e["session"] = jobs[str(e["who"])]
+    joined = _one_per_asker(joined)
     joined.sort(key=lambda e: str(e.get("since") or ""), reverse=True)
     duplicates = len(entries) - len(joined)
     # what the operator put off leaves the list and every count; it returns by itself

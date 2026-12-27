@@ -3,7 +3,12 @@ newest signed act of a session to know who lives in it, and a program's name the
 take the session for another agent and refuse to wake it."""
 from __future__ import annotations
 
-from src.orchestrator.signatures import is_agent_id, newest_signatures
+import re
+from pathlib import Path
+
+import pytest
+from src.orchestrator import greatfold, signatures
+from src.orchestrator.signatures import SIGNED, SIGNED_WORD, is_agent_id, newest_signatures
 
 
 def _sent(name: str) -> str:
@@ -47,3 +52,29 @@ def test_a_name_cut_short_is_not_the_newest_act() -> None:
     greeting = "the server knows you as agent:seat-aa11bb22-g73. Carry on"
     assert newest_signatures([greeting]) == (None, "agent:seat-aa11bb22-g73")
     assert newest_signatures(["knows you as agent:seat-aa11bb2\\nShell cwd"]) == (None, None)
+
+
+def test_no_signature_is_lost_by_asking_for_its_word_first() -> None:
+    """Every pattern has the word in it as plain letters, outside any choice."""
+    for pat in SIGNED:
+        plain = re.sub(r"\[[^\]]*\]|\\.", "", pat.pattern)
+        assert SIGNED_WORD in plain and "|" not in plain.split(SIGNED_WORD)[0], pat.pattern
+
+
+def test_the_fold_puts_no_line_without_the_word_to_the_patterns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The patterns take close to a millisecond for a long line, and all others wait meanwhile."""
+    home = tmp_path / "-home-x--osiris-seats-ada"
+    home.mkdir()
+    (home / "a.jsonl").write_text("a long line of work\n" * 50 + _sent("agent:aa11bb22-g85") + "\n")
+    asked: list[str] = []
+
+    class Spy:
+        def findall(self, line: str) -> list[str]:
+            asked.append(line)
+            return SIGNED[0].findall(line)
+
+    monkeypatch.setattr(signatures, "SIGNED", [Spy()])
+    assert greatfold.signed_matches_sync(tmp_path, "ada") == [["agent:aa11bb22-g85"]]
+    assert asked == [_sent("agent:aa11bb22-g85") + "\n"]

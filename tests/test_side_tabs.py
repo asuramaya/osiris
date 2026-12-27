@@ -536,7 +536,7 @@ def test_global_table_draws_120_lines_reads_on_by_itself_filters_by_group_and_so
             await _until(page, "document.querySelectorAll('#tb .tb-row').length === 120 && TB.ready")
             first = await page.evaluate("""(() => { const r = document.querySelector('#tb .tb-row'), s = [...document.querySelectorAll('#tb .tb-sort')];
                 return { n: document.querySelectorAll('#tb .tb-row').length, title: r.querySelector('.tb-t').textContent, who: r.querySelector('.tb-who').textContent, kind: r.querySelector('.tb-kind').textContent, pj: !!r.querySelector('.tb-pj'),
-                  sortHigh: s.every(b => b.getBoundingClientRect().height >= 32), small: [...document.querySelectorAll('#tb *')].filter(e => e.children.length === 0 && e.textContent.trim() && parseFloat(getComputedStyle(e).fontSize) < 11).length,
+                  sortHigh: s.filter(b => b.offsetWidth).every(b => b.getBoundingClientRect().height >= 32), small: [...document.querySelectorAll('#tb *')].filter(e => e.children.length === 0 && e.textContent.trim() && parseFloat(getComputedStyle(e).fontSize) < 11).length,
                   chips: [...document.querySelectorAll('#tb .tb-chips .gm-chip, #gm-bar .gm-chip')].map(c => c.textContent), you: (document.getElementById('tb-you') || {}).textContent }; })()""")
             await page.evaluate("tbMore()"); await _until(page, "document.querySelectorAll('#tb .tb-row').length === 240")
             await page.evaluate("tbMore()"); await _until(page, "TB.rows.length === 480")       # the 240 read are drawn, the next page is read
@@ -788,3 +788,36 @@ def test_the_status_of_a_project_counts_what_waits_for_you_as_the_work_tab_does(
     assert not got["errors"], got["errors"]
     assert "2 things wait for you" in got["status"] and "nobody waits" not in got["status"], got
     assert got["tab"] == "2", got      # the tab and the status are one number
+
+
+def test_the_tables_title_gets_what_the_other_columns_leave_the_same_in_the_head_and_the_rows(chromium_available: bool) -> None:  # noqa: F811
+    async def go(width: int) -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, width, [])
+            kinds = {"total": 9, "families": [], "groups": [{"key": "work", "name": "Work", "count": 9, "kinds": [{"type": "Thread", "name": "Threads", "count": 9}]}]}
+
+            async def kinds_route(route: Any) -> None:
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps(kinds))
+
+            async def spec(route: Any) -> None:
+                rows = [{"id": f"id{i}", "type": "Thread", "canonical": f"thread:{i}", "title": "A long plain title that a person reads to the end " * 2, "who_name": "ada", "project": "demo", "created_at": "2026-12-20T10:00:00Z"} for i in range(30)]
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps({"items": rows}))
+
+            await page.route("**/objects/kinds*", kinds_route)
+            await page.route("**/compositions/run-spec", spec)
+            await page.evaluate("localStorage.setItem('osiris.global.view', 'table'); switchSurface('conversations'); TB.kept = {}; TB.key = ''; TB.rows = []; TB.ready = false; talkOpenProject('*', false)")
+            await _until(page, "document.querySelectorAll('#tb .tb-row').length >= 10 && TB.ready")
+            got = await page.evaluate("""(() => { const row = document.querySelector('#tb .tb-row'), head = document.querySelector('#tb .tb-head'), list = document.getElementById('tb-list');
+              const t = row.querySelector('.tb-t'), c = document.createElement('canvas').getContext('2d'), cs = getComputedStyle(t); c.font = cs.fontSize + ' ' + cs.fontFamily;
+              const abc = 'abcdefghijklmnopqrstuvwxyz ', per = c.measureText(abc).width / abc.length;
+              const cols = e => [...e.children].filter(x => x.offsetWidth).map(x => Math.round(x.getBoundingClientRect().width));
+              return { letters: Math.floor(t.getBoundingClientRect().width / per), head: cols(head), row: cols(row), over: list.scrollWidth > list.clientWidth + 1,
+                small: Math.min(...[...document.querySelectorAll('#tb *')].filter(e => !e.children.length && e.textContent.trim() && e.offsetWidth).map(e => parseFloat(getComputedStyle(e).fontSize))) }; })()""")
+            await browser.close()
+            return {"errors": errors, **got}
+    for width in (1440, 1280, 1024):
+        got = _run(go(width))
+        assert not got["errors"] and got["head"] == got["row"] and not got["over"] and got["small"] >= 11, (width, got)
+        if width == 1440:
+            assert got["letters"] >= 60, got                  # a title shows at least 60 letters at 1440

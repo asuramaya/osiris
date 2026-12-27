@@ -54,6 +54,7 @@ from src.orchestrator.signatures import (
     SIGNED_ACTS as _SIGNED_ACTS,
 )
 from src.orchestrator.signatures import (
+    SIGNED_WORD,
     is_agent_id,
 )
 from src.orchestrator.signatures import (
@@ -1186,6 +1187,8 @@ def _resident_of_deeper_sync(
         except OSError:
             break
         for line in reversed(chunk.splitlines()):
+            if SIGNED_WORD not in line:
+                continue
             for pat in (_SIGNED_ACTS if acts_only else _SIGNED):
                 m = pat.search(line)
                 if m and is_agent_id(m.group(1)):

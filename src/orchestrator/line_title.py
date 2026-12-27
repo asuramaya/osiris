@@ -133,6 +133,14 @@ def _labels(t: str, names: frozenset[str], owed_here: bool) -> tuple[str, str]:
     return t.strip(), sign
 
 
+_NO_SUBJECT = re.compile(r"(?:is|are|was|were|has|have|will|would|can|stays|stand|stands)\b", re.I)
+# where an id was taken out of a sentence and nothing closes the place: a word that asks for its object, then a mark
+_MEND_NOW = re.compile(r"\b(is|are) now,\s+(live|main)\b", re.I)
+_HOLE = re.compile(
+    r"\b(?:is|are) now\s*[,;:]|\b(?:is|are|was|were|at|on|of|by|with|and|or|to|in|for|from|as|the|a|an|your|my|its|their)\s*[,;:]"
+    r"|[,;:]\s*[,;:]|\(\s*[,;:]|\(\s*\)|(?:^|[.;]\s+)(?:is|are|was|were)\b", re.I)
+
+
 def _plain_ids(t: str) -> str:
     """The ids inside the words go: a bracket made of ids, "at <hash>", a bare hash."""
     was = t
@@ -145,10 +153,17 @@ def _plain_ids(t: str) -> str:
     t = _AT_HASH.sub("", t)
     t = re.sub(r"\s*" + _HEX, "", t, flags=re.I)
     t = re.sub(r"([:,;])\s*([;,.])", r"\2", t)
-    t = re.sub(r"(?<=[a-z]),\s*(?=\([a-z]{3})", " ", t)
+    t = re.sub(r"(?<=[a-z]),\s*(?=\([A-Za-z]{3})", " ", t)
     t = re.sub(r"(?:\s*,){2,}", ",", t)
     t = re.sub(r"\s+([,.;:)])", r"\1", t)
     t = re.sub(r"\s{2,}", " ", t).strip(" ,;:")
+    t = _MEND_NOW.sub(r"\1 \2 now", t)        # "Main is now, live" (the id stood after "now") is "Main is live now"
+    if ": (" not in was and ":(" not in was:
+        t = re.sub(r"\s*:\s*(?=\()", " ", t)   # "landed: (gate passed)" (the id stood after the colon) is "landed (gate passed)"
+    if "(" not in was or not re.search(r"\(\s*\)", was):
+        t = re.sub(r"\s*\(\s*\)", "", t)       # a bracket the ids emptied goes
+    if any(m.group(0).lower() not in was.lower() for m in _HOLE.finditer(t)):
+        return was                              # an id taken out leaves a hole the grammar cannot close: when unsure, the words stay as written
     # a sentence the ids leave hanging ("X is and ...") keeps its ids: they are then the honest words
     if re.search(r"\(\s*[;,:]|\(\s*\)|\b(?:is|are|was|were|and|or|of|at|on|by|with)\s*(?:$|[,.;:])|\b(?:is|are|was|were)\s+(?:and|or)\b|=\s*(?:$|[,.;(]|(?:in|on|at|and|of|with)\b)", t, re.I):
         return was
@@ -180,7 +195,8 @@ def _strip_front(t: str, names: frozenset[str]) -> str:
         if not _COMMIT_SUBJECT.match(t):   # a hash that is the subject of its sentence stays: the sentence is about that change
             t = _COMMIT.sub("", t)
         t = _MAIL_NO.sub("", t)
-        t = _PATH.sub("", t)
+        if (without := _PATH.sub("", t)) == t or not _NO_SUBJECT.match(without.lstrip(" ,;:-")):
+            t = without    # a path that is the subject of its sentence stays: without it the words begin with "is"
         t = _DATE.sub("", t)
         t = _MARK.sub("", t)
         t = t.lstrip(" ,;:-")

@@ -44,7 +44,11 @@ def test_a_hidden_tab_asks_only_which_version_runs(
                 await page.evaluate(_TAB, away)
                 await page.clock.run_for(700)
                 asked.clear()
-                await page.clock.run_for(9000)           # every reading comes round in 8 s
+                # every reading comes round in 8 s; an answer needs real time, and while one is
+                # on its way the next is not asked for
+                for _ in range(9):
+                    await page.clock.run_for(1000)
+                    await page.wait_for_timeout(60)
                 out["hidden" if away else "in front"] = list(asked)
             await browser.close()
         return out

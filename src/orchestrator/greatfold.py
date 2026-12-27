@@ -79,6 +79,7 @@ def signed_matches_sync(projects_root: Path, handle: str) -> list[list[str]]:
     (quoted ids that no registration ever backed must drop FIRST, or a trailing quote
     shadows the real resident), so it lives in survey_seats, not here."""
     from src.orchestrator.signatures import SIGNED as _SIGNED
+    from src.orchestrator.signatures import SIGNED_WORD
 
     out: list[list[str]] = []
     files = sorted((f for d in _office_slug_dirs(projects_root, handle)
@@ -86,7 +87,7 @@ def signed_matches_sync(projects_root: Path, handle: str) -> list[list[str]]:
                    key=lambda f: f.stat().st_mtime)
     for f in files:
         try:
-            matches = [label for line in text_lines(f)
+            matches = [label for line in text_lines(f) if SIGNED_WORD in line
                        for pat in _SIGNED for label in pat.findall(line)]
         except OSError:
             continue

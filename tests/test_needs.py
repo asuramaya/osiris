@@ -195,3 +195,35 @@ async def test_the_needs_route_shares_the_reading_the_bar_keeps_ready(
         # kept ready: needs, global, the two readings of Home they share, and the list of what runs
         assert app.state.warm.computed <= 5, app.state.warm.computed
     await app.state.warm.close()
+
+
+async def test_an_agent_that_waits_at_its_prompt_and_mailed_the_same_question_is_one_line(
+        actions: Actions) -> None:
+    from src.orchestrator.mounts import save_mount
+
+    await save_mount(actions.pool, job_dir="/home/t/.claude/jobs/jobabc",
+                     agent_id="agent:dddd0001", project="barnyard", cwd="/t",
+                     model="claude-opus-5-6", session_key=None)
+
+    async def home(_pool: Any) -> dict[str, Any]:
+        return {"older_requests": 0, "needs_you": [
+            {"kind": "session", "label": "Waiting", "id": "jobabc", "session": "jobabc",
+             "title": "Cy needs your input", "text": "Check the barn lamp, then say when it is on.",
+             "project": "barnyard", "at": "2026-12-24T16:31:57+00:00", "can": ["send"]},
+            {"kind": "request", "label": "To do", "id": 9, "from": "agent:dddd0001-ii",
+             "title": "The barn lamp went dark this morning", "text": "The barn lamp went dark.",
+             "project": "barnyard", "at": "2026-12-24T16:31:32+00:00", "can": ["answer"]},
+            {"kind": "request", "label": "To do", "id": 10, "from": "agent:eeee0002",
+             "title": "Is the harbor gate to stay open", "text": "Is the harbor gate to stay open?",
+             "project": "harbor", "at": "2026-12-24T16:00:00+00:00", "can": ["answer"]}]}
+
+    async def work(_pool: Any, **kw: Any) -> dict[str, Any]:
+        return {"items": []}
+
+    out = await needs.read_needs(actions.pool, home=home, work=work)
+    lines = [(i["source"], i["id"]) for i in out["items"]]
+    assert lines == [("session", "jobabc"), ("request", "10")], lines   # lamp: one; gate: another
+    cy = out["items"][0]
+    assert cy["also"] == [{"source": "request", "id": "9", "acts": ["answer"]}]
+    assert set(cy["acts"]) == {"send", "answer"}
+    assert out["needs_you"] == 2

@@ -5,7 +5,7 @@
   "docs/CROSS_HARNESS.md": 1,
   "docs/REFERENCE.md": 4,
   "src/cli.py": 76,
-  "src/mcp_server.py": 41,
+  "src/mcp_server.py": 37,
   "src/orchestrator/graph_layout.py": 31,
   "src/orchestrator/graph_migrations.py": 20,
   "src/orchestrator/graph_physics.py": 42,

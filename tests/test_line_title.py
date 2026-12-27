@@ -4,6 +4,7 @@ was written, else the first whole thought without what stands in front of it, ne
 from __future__ import annotations
 
 import os
+import re
 
 import pytest
 from src.orchestrator import line_title as rule
@@ -241,3 +242,34 @@ def test_a_title_that_stops_short_does_not_stop_on_a_word_that_opens_a_thought()
 def test_a_title_that_begins_with_what_the_list_says_loses_it_where_the_list_is_that_one() -> None:
     assert line_title("Waits for you: Try the new curve on a phone", limit=140, owed_here=True) == "Try the new curve on a phone"
     assert line_title("Waits for you: Try the new curve on a phone", limit=140).startswith("Waits for you")   # elsewhere it stays as the sign
+
+
+@pytest.mark.parametrize(("text", "want"), [
+    # an id taken out leaves no hole: the words are mended where the grammar allows it
+    ("Main is now aaaa1111, live; the same commit is in the check. Merge it first.",
+     "Main is live now; the same commit is in the check"),
+    ("The harbor job landed: bbbb2222 (gate passed): the lamp test runs in two seconds.",
+     "The harbor job landed (gate passed): the lamp test runs in two seconds"),
+    ("Live and main: cccc3333 (the new map, plain titles). Merge main into your branch first.",
+     "Live and main (the new map, plain titles)"),
+    ("There is one more commit, dddd4444 (Ada's finding): an emoji shows too early.",
+     "There is one more commit (Ada's finding): an emoji shows too early"),
+    ("notes/plan.md is in its final form, read it before the quay opens.",
+     "notes/plan.md is in its final form, read it before the quay opens"),
+])
+def test_an_id_taken_out_leaves_no_hole_in_the_words(text: str, want: str) -> None:
+    assert line_title(text) == want
+
+
+@pytest.mark.parametrize("text", [
+    "The barn is now eeee5555, with Bo for the difference. Mutants are cut.",     # unsure: the words stay as written
+    "Main is now ffff6666, your aaaa7777 and bbbb8888 are live and the lamps are back.",
+])
+def test_a_title_with_a_hole_the_grammar_cannot_close_keeps_its_ids(text: str) -> None:
+    got = line_title(text)
+    assert re.search(r"[0-9a-f]{8}", got) and not re.search(r"\bnow[,;:]|\(\s*\)", got)
+
+
+def test_an_emptied_bracket_goes_and_one_that_was_written_empty_stays() -> None:
+    assert "()" not in line_title("The lamp is mended (aaaa1111, bbbb2222). The barn is next.")
+    assert "tablePaint()" in line_title("Take tablePaint() as he has it and write the groups beside it.")
