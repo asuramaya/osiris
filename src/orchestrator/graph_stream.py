@@ -162,7 +162,7 @@ import asyncpg
 from src.missing import MissingPackage
 from src.ontology.link_classes import link_class
 from src.orchestrator.capture import CONTESTED_SQL
-from src.orchestrator.filing import projects_of
+from src.orchestrator.filing import HOUSEKEEPING, projects_of
 
 _log = logging.getLogger(__name__)
 
@@ -637,13 +637,7 @@ _EDGES_CTE = (
 )
 
 
-# Housekeeping belongs to no project and is not missing one: the graph's own type definitions,
-# its queue of proposals, and what its scheduled jobs write (notices to the operator, mostly).
-_SYSTEM_SQL = (
-    "SELECT o.id FROM objects o WHERE o.id = ANY($1::uuid[]) AND (o.type IN ('Type','Proposal') "
-    "  OR EXISTS (SELECT 1 FROM object_events e WHERE e.object_id=o.id AND e.event_type='create' "
-    "               AND (e.actor LIKE 'cron:%' OR e.actor LIKE 'system:%')))"
-)
+_SYSTEM_SQL = f"SELECT o.id FROM objects o WHERE o.id = ANY($1::uuid[]) AND {HOUSEKEEPING}"
 
 
 async def _project_names(

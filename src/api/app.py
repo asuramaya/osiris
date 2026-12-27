@@ -3778,6 +3778,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     from src.api.pictures import router as pictures_router
 
     app.include_router(pictures_router)
+    from src.api.global_map import router as global_map_router
+
+    app.include_router(global_map_router)
     return app
 
 

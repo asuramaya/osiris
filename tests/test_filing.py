@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from src.actions.core import Actions
-from src.orchestrator.filing import projects_of
+from src.orchestrator.filing import projects_of, tally
 from src.orchestrator.graph_layout import layout_batch
 from src.orchestrator.graph_migrations import run_migration
 from src.orchestrator.graph_physics import _project_membership
@@ -172,3 +172,61 @@ async def test_many_agents_get_the_seat_each_would_get_alone(actions: Actions) -
     assert await held_seat_handles(actions.pool, ids) == alone
     assert alone == {"agent:m1": "handle0", "agent:m1-ii": "handle0", "agent:m1-iii": "handle0",
                      "agent:m2": "handle1", "agent:m2-ii": "handle2"}
+
+
+async def _tallied(a: Actions) -> dict[tuple[Any, bool, str], int]:
+    return {(r["project_id"], r["upkeep"], r["type"]): sum(r["n"])
+            for r in await tally(a.pool, NOW)}
+
+
+async def test_the_count_and_the_filing_give_one_answer(actions: Actions) -> None:
+    """The count applies the same rules inside the database: every awkward case, both ways."""
+    here, other, old, closed = [
+        await _repo(actions, n) for n in ("here", "other", "old", "closed")]
+    await _alias(actions, "oldname", here)
+    for i, props in enumerate(({"project": "other"}, {"project": "oldname"}, {"project": "old"},
+                               {"project": "closed"}, {"project": "nowhere"}, {})):
+        await _obj(actions, "Thread", f"thread:k{i}", **props)
+    both = await _obj(actions, "Thread", "thread:k9", project="other")
+    await _link(actions, both, here, "in_repo")     # the link speaks before the property
+    in_old = await _obj(actions, "Commit", "commit:k1")
+    await _link(actions, in_old, old, "in_repo")
+    in_closed = await _obj(actions, "Commit", "commit:k2")
+    await _link(actions, in_closed, closed, "in_repo")
+    tree = await _obj(actions, "Worktree", "worktree:k1")
+    await _link(actions, tree, old, "worktree_of")
+    of_closed = await _obj(actions, "Worktree", "worktree:k2")
+    await _link(actions, of_closed, closed, "worktree_of")
+    seat = await _obj(actions, "Seat", "seat:k1")
+    await _link(actions, seat, here, "governs")
+    await _link(actions, seat, other, "governs")
+    worker = await _obj(actions, "Agent", "agent:k1")
+    await _link(actions, worker, old, "works_in")
+    named = await _obj(actions, "Agent", "agent:k2", project="other")
+    lost = await _obj(actions, "Agent", "agent:k3")
+    for i, sender in enumerate((worker, named, lost)):
+        mail = await _obj(actions, "Message", f"message:k{i}")
+        await _link(actions, mail, sender, "sent_by")
+    cast = await _obj(actions, "Message", "message:k8")
+    await _link(actions, cast, closed, "broadcast_to")
+    await actions.create_or_find_object("Message", "message:k9", "cron:housekeeping")
+    gone = await _obj(actions, "Thread", "thread:k8", project="here")
+    await actions.pool.execute("UPDATE objects SET status='archived' WHERE id=$1", gone)
+    await actions.pool.execute(
+        "UPDATE objects SET status='merged', merged_into=$2 WHERE id=$1", old, here)
+    await actions.pool.execute("UPDATE objects SET status='retired' WHERE id=$1", closed)
+
+    filed = await projects_of(actions.pool)
+    want: dict[tuple[Any, bool, str], int] = {}
+    for r in await actions.pool.fetch(
+            "SELECT id, type, canonical FROM objects "
+            "WHERE status NOT IN ('archived','merged','retired')"):
+        upkeep = r["id"] not in filed and (r["type"] in ("Type", "Proposal")
+                                           or r["canonical"] == "message:k9")
+        key = (filed.get(r["id"]), upkeep, r["type"])
+        want[key] = want.get(key, 0) + 1
+    assert await _tallied(actions) == want
+    # and the case means something: all three answers are there, and the fold is followed
+    assert want[here, False, "Commit"] == 1 and want[here, False, "Message"] == 1
+    assert any(p is None and up for p, up, _ in want)
+    assert any(p is None and not up for p, up, _ in want)

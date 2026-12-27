@@ -23,6 +23,7 @@ conversation's number, so the two can never be mistaken for each other.
 """
 from __future__ import annotations
 
+import asyncio
 import re
 from bisect import bisect_left, bisect_right
 from typing import Any
@@ -66,7 +67,9 @@ async def keys_of(pool: asyncpg.Pool | asyncpg.Connection,
         return holds[bisect_left(held, holder):bisect_right(held, holder)]
 
     seatless = []
-    for a in agents:
+    for i, a in enumerate(agents):
+        if i % 200 == 199:
+            await asyncio.sleep(0)      # thousands of addresses: the server answers in between
         base = _generation(a)[0]
         # every generation of the line: base + "-" and whatever follows it ("." comes after "-")
         mine = by(a) or [
@@ -79,7 +82,10 @@ async def keys_of(pool: asyncpg.Pool | asyncpg.Connection,
             seatless.append(a)
     if seatless:
         living = await canonical_agents(pool, seatless)
-        out.update({a: _generation(living[a])[0] for a in seatless})
+        for i, a in enumerate(seatless):
+            if i % 500 == 499:
+                await asyncio.sleep(0)
+            out[a] = _generation(living[a])[0]
     return out
 
 

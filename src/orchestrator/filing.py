@@ -17,6 +17,7 @@ these is honestly unfiled."""
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 import asyncpg
@@ -66,7 +67,16 @@ _SENDERS = (
     "   WHERE w.from_id=l.to_id AND w.type='works_in' AND w.created_at <= o.created_at "
     "   ORDER BY w.created_at DESC, w.id DESC LIMIT 1) AS project_id "
     "FROM links l JOIN objects o ON o.id=l.from_id AND o.type='Message' "
-    f"WHERE l.type='sent_by' AND {_LIVE} AND l.from_id = ANY($1) ORDER BY l.from_id, l.id"
+    f"WHERE l.type='sent_by' AND {_LIVE} AND ($1::uuid[] IS NULL OR l.from_id = ANY($1)) "
+    "ORDER BY l.from_id, l.id"
+)
+
+# Housekeeping belongs to no project and is not missing one: the graph's own type definitions,
+# its queue of proposals, and what its scheduled jobs write (notices to the operator, mostly).
+HOUSEKEEPING = (
+    "(o.type IN ('Type','Proposal') "
+    "  OR EXISTS (SELECT 1 FROM object_events e WHERE e.object_id=o.id AND e.event_type='create' "
+    "               AND (e.actor LIKE 'cron:%' OR e.actor LIKE 'system:%')))"
 )
 
 
@@ -114,3 +124,51 @@ async def _add_active(
         project = survivors.get(r["project_id"], r["project_id"])
         if project in active:
             filed[r["object_id"]] = project
+
+
+def _tally_sql() -> str:
+    """The rules above as ONE statement that answers with counts, so a picture of everything does
+    not carry every object through the server. The texts are the same ones `projects_of` runs;
+    tests/test_filing.py holds the two to one answer."""
+    stated = [f"SELECT q.object_id, coalesce(m.living, q.project_id) AS project_id FROM ({sql}) q "
+              "LEFT JOIN m ON m.raw = q.project_id" for sql in _STATED]
+    implied = [f"SELECT q.object_id, m.living AS project_id FROM ({sql}) q "
+               "JOIN m ON m.raw = q.project_id AND m.active" for sql in _IMPLIED]
+    rules = [*stated, *implied]
+    named = ", ".join(f"r{i} AS MATERIALIZED ({sql})" for i, sql in enumerate(rules))
+    joined = " ".join(f"LEFT JOIN r{i} ON r{i}.object_id = o.id" for i in range(len(rules)))
+    first = ", ".join(f"r{i}.project_id" for i in range(len(rules)))
+    return (
+        "WITH m AS MATERIALIZED (SELECT * FROM unnest($2::uuid[], $3::uuid[], $4::bool[]) "
+        f"  AS t(raw, living, active)), {named}, "
+        f"own AS MATERIALIZED (SELECT o.id, coalesce({first}) AS project_id "
+        f"  FROM objects o {joined}), "
+        f"sent AS MATERIALIZED (SELECT q.object_id, coalesce(m.living, s.project_id) AS project_id "
+        f"  FROM ({_SENDERS}) q LEFT JOIN m ON m.raw = q.project_id AND m.active "
+        "  LEFT JOIN own s ON s.id = q.sender_id), "
+        "filed AS (SELECT o.id, o.type, o.created_at, "
+        "    coalesce(own.project_id, sent.project_id) AS project_id "
+        "  FROM objects o JOIN own ON own.id = o.id LEFT JOIN sent ON sent.object_id = o.id "
+        "  WHERE o.status NOT IN ('archived','merged','retired')), "
+        "said AS (SELECT o.type, o.created_at, o.project_id, "
+        f"    CASE WHEN o.project_id IS NOT NULL THEN false ELSE {HOUSEKEEPING} END AS upkeep "
+        "  FROM filed o), "
+        "steps AS (SELECT project_id, upkeep, type, date_trunc("
+        "      CASE WHEN created_at >= $5 THEN 'hour' ELSE 'day' END, created_at, 'UTC') AS at, "
+        "    count(*) AS n, max(created_at) AS last FROM said GROUP BY 1, 2, 3, 4) "
+        "SELECT project_id, upkeep, type, max(last) AS last, "
+        "  array_agg(extract(epoch FROM at)::bigint ORDER BY at) AS at, "
+        "  array_agg(n ORDER BY at) AS n FROM steps GROUP BY 1, 2, 3")
+
+
+async def tally(pool: asyncpg.Pool, hourly_since: datetime) -> list[asyncpg.Record]:
+    """How many live objects were made when, by project and kind: `(project_id, upkeep, type, last,
+    at[], n[])`, `at` being the start of each hour from `hourly_since` on and of each day (UTC)
+    before it. No project is housekeeping (`upkeep`) or unfiled."""
+    raw = [r["id"] for r in await pool.fetch("SELECT id FROM objects WHERE type='SoftwareProject'")]
+    survivors = await resolve_merge_survivors(pool, set(raw))
+    living = [survivors.get(i, i) for i in raw]
+    active = {r["id"] for r in await pool.fetch(
+        "SELECT id FROM objects WHERE id = ANY($1::uuid[]) AND status='active'", living)}
+    return list(await pool.fetch(
+        _tally_sql(), None, raw, living, [i in active for i in living], hourly_since, timeout=120))

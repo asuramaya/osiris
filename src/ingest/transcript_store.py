@@ -694,3 +694,14 @@ class TranscriptStore:
                         for t in turns
                     ],
                 )
+        # the agent that worked in this session last is still there up to the time it was
+        # seen, and a stale path in the record of agent sessions is mended; a record that is
+        # missing (the table or the row) must not stop the watch
+        try:
+            from src.ingest.agent_sessions import touch_session
+            sid = Path(locator.source_path).stem if locator.harness == "claude-code" else ""
+            if sid:
+                await touch_session(self.pool, session_id=sid, source_path=locator.source_path,
+                                    seen_at=observed_at or datetime.now(UTC))
+        except Exception:  # noqa: BLE001
+            pass

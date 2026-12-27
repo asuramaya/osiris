@@ -3454,6 +3454,15 @@ async def mount(
                 session_id=Path(job_dir).name, actor=settings.osiris_actor)
         except Exception:  # noqa: BLE001 : the ledger is a bonus; the mount never dies of it
             pass
+    if transcript_path:
+        # every session an agent works in is recorded, a resumed one too (the agent's own
+        # `session` fact names only its first): the way from a thing it made to its moment
+        try:
+            from src.ingest.agent_sessions import record_mount_session
+            await record_mount_session(pool, agent_id=ident.agent_id,
+                                       transcript_path=transcript_path)
+        except Exception:  # noqa: BLE001 : a bonus record; the mount never dies of it
+            pass
     clock.mark("register_agent")
     if key is not None:
         _prune_agents()  # opportunistic: mount is where churn shows up
