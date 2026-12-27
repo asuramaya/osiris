@@ -240,3 +240,12 @@ def test_a_project_nobody_made_is_said_so_and_not_asked_for_again() -> None:
     js = (_STATIC / "projectpage.js").read_text()
     assert "There is no project by that name." in js and "none: /no such project|no project of that name/i" in js
     assert "(PP.failed.none || Date.now() - PP.failed.at < 8000)" in js        # no 8 second window for it: it is not asked again
+
+
+@needs_node
+def test_story_and_answer_stand_side_by_side_under_a_question() -> None:
+    got = _run("""
+      global.PP={pick:null,open:{}}; const q=M(5,'Ada',['You'],'Is the lamp in the yard bright enough?',{ask:true,open_for:['You']});
+      return {ask:r.ppFullHtml({m:q,replies:[]},Date.now()), plain:r.ppFullHtml({m:M(6,'Bo',['Ada'],'Fine.'),replies:[]},Date.now())};""")
+    assert got["ask"].count('class="pp-acts"') == 1 and got["ask"].index("Story</button>") < got["ask"].index(">Answer</button>")
+    assert got["plain"].count('class="pp-acts"') == 1 and "Answer</button>" not in got["plain"]

@@ -178,8 +178,80 @@ async def name_in_chat(page: Any) -> None:
     await page.evaluate("(() => { const r = document.getElementById('talk-body').getBoundingClientRect(); window.__clip = { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: 260 }; })()")
 
 
+# The first picture of the guide: one agent's conversation, with its project's work beside it. Made-up people and
+# words (a kitchen and a weather station), the same each time.
+_PEOPLE = [("j1", "Ada", "recipes", "working", 41), ("j2", "Cleo", "recipes", "waiting", 63), ("j3", "Ben", "recipes", "working", 18),
+           ("j4", "Dora", "weather-station", "idle", 27), ("j5", "Emil", "weather-station", "idle", 72), ("j6", "Fay", "home-page", "waiting", 35)]
+
+
+def _step(i: int, name: str, summary: str) -> dict[str, Any]:
+    return {"id": f"{i}.0", "kind": "step", "who": "tool", "text": "", "at": ISO, "tool": {"name": name, "summary": summary, "ok": True, "ended": ISO, "detail": "", "view": {"kind": "command", "command": summary, "output": "done"}}}
+
+
+async def route_console(page: Any) -> None:
+    def ok(data: Any) -> dict[str, Any]:
+        return {"status": 200, "content_type": "application/json", "body": json.dumps(data)}
+
+    async def more(route: Any) -> None:
+        bare = route.request.url.replace("http://osiris.test", "").split("?")[0]
+        if bare == "/home":
+            sessions = [{"id": i, "name": n, "project": pr, "state": st, "line": "Writing the export" if i == "j1" else "", "at": ISO, "can": ["send"], "object": None, "url": "", "session": i} for i, n, pr, st, _c in _PEOPLE]
+            await route.fulfill(**ok({"since": ISO, "unsure": False, "needs_you": [], "older_requests": 0, "happened": [], "sessions": sessions}))
+        elif bare == "/agents/status":
+            await route.fulfill(**ok({"sessions": {i: {"children": [], "status": {"context": c}} for i, _n, _p, _s, c in _PEOPLE}, "usage": None}))
+        elif bare == "/needs":
+            def ask(i: str, who: str, pr: str, text: str) -> dict[str, Any]:
+                return {"source": "request", "id": i, "title": text, "text": text, "project": pr, "who": who, "since": ISO, "headline": None, "automatic": False,
+                        "label": "To decide", "acts": [], "via": "/home/answer", "session": None, "command": None, "decide": {"ok": True}}
+            items = [ask("21", "Cleo", "recipes", "Should the old exports be kept or deleted?"), ask("22", "Fay", "home-page", "Which colour for the header?")]
+            await route.fulfill(**ok({"items": items, "count": 2, "needs_you": 2, "made_of": {}, "older_requests": 0, "flags": {"j2": 1, "j6": 1}, "put_off": [], "put_off_count": 0}))
+        elif bare == "/work":
+            def item(i: str, title: str, pile: str, who: str) -> dict[str, Any]:
+                return {"id": i, "title": title, "pile": pile, "why": "owner", "project": "recipes", "kind": "obligation", "who": who, "opened": ISO, "touched": ISO,
+                        "automatic": False, "default_owner": False, "can": [], "headline": None}
+            items = [item("w1", "Write the export command", "working", "Ada"), item("w2", "Try the import with an old file", "working", "Ben"),
+                     item("w3", "Say what the notes folder is for", "waiting", "Cleo"), item("w4", "Check the shopping list page", "waiting", "Cleo"),
+                     item("w5", "Add a test for two time zones", "finished", "Ada")]
+            piles = [{"key": k, "name": n, "count": c, "automatic": 0, "by_default": 0} for k, n, c in (("yours", "For you", 0), ("working", "Going on", 2), ("waiting", "Waiting", 2), ("finished", "Maybe done", 1), ("old", "Waiting", 0))]
+            await route.fulfill(**ok({"piles": piles, "projects": [{"name": "recipes", "count": 5}], "items": items, "older": None}))
+        elif bare == "/home/startable":
+            await route.fulfill(**ok({"seats": []}))
+        elif bare == "/global":
+            await route.fulfill(**ok({"working": 2, "idle": 4, "needs_you": 2, "unread": 3, "unreadable": [], "problems": [],
+                                      "plan": {"five_hour": 34, "seven_day": 22, "five_hour_resets": None, "seven_day_resets": None},
+                                      "backup": {"last_ok": ISO, "late": False, "detail": ""}}))
+        elif bare.endswith("/conversation/stream"):
+            await route.fulfill(status=200, content_type="text/event-stream", body=": open\n\n")
+        elif bare == "/sessions/j1/conversation":
+            def line(i: str, who: str, text: str) -> dict[str, Any]:
+                return {"id": i, "at": ISO, "who": who, "kind": "operator" if who == "you" else "answer", "tool": None, "text": text}
+            plan = ("Found the reason: both computers name the file by their **local** day. An earlier session had decided on the UTC day, but the command never followed it.\n\n"
+                    "I'll do three things:\n\n1. Name every file by its UTC day, in one place.\n2. Add a test for two time zones.\n3. Record the decision again, with the reason, so the next session sees it.\n\n"
+                    "```python\ndef export_name(day, tag=\"recipes\"):\n    \"\"\"One file for each day, named by its UTC day.\"\"\"\n    return f\"{tag}-{day:%Y-%m-%d}.csv\"\n```")
+            items = [line("100.0", "you", "The exports from two computers overwrote each other. Can you find a rule for the names and make it hold?"), _step(110, "Read", "read the export notes"),
+                     _step(120, "Command", "list the files of the folder"), line("200.0", "agent", plan), line("300.0", "agent", "The rule holds now, and the tests for two time zones pass."),
+                     line("400.0", "you", "Good. Please add a short note for the others, then write the export command itself."),
+                     line("500.0", "agent", "The note is written: Ben and Cleo will see it when they start. Now the command.")]
+            await route.fulfill(**ok({"items": items, "older": None, "latest": "500", "name": "Ada"}))
+        else:
+            await route.fallback()
+    await page.route("**/*", more)
+
+
+async def console(page: Any) -> None:
+    theme = await page.evaluate("document.documentElement.dataset.theme || 'light'")
+    await route_console(page)
+    await page.reload()    # the page reads the answers made up above, and starts in its own theme
+    await _until(page, "!!document.querySelector('#nav-items .lens-item') && !!HOME_DATA")
+    await page.evaluate(f"document.documentElement.dataset.theme = '{theme}'")
+    await page.locator(".crew-nm").filter(has_text="Ada").first.click()
+    await _until(page, "!!document.getElementById('talk-text') && !!TALK.ready")
+    await page.wait_for_timeout(1500)
+
+
 async def main() -> None:
     for theme in ("light", "dark"):
+        await take(theme, 1440, "console", console)
         await take(theme, 1440, "global-table", global_table)
         await take(theme, 1440, "global-map", global_map)
         await take(theme, 1440, "project-map", project_map)

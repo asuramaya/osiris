@@ -56,7 +56,7 @@ function ppFullHtml(t, now) {
   var shown = body.length > PP_SHORT && !PP.open[m.id] ? ppMd(body.slice(0, PP_SHORT).replace(/\s+\S*$/, '') + '…') + '<button type="button" class="pp-more" data-pp="open" data-id="' + key + '">Read all</button>' : ppMd(body);
   return '<article class="talk-turn ' + (m.from === 'You' ? 'you' : 'agent') + ' pp-msg' + (picked ? ' picked' : '') + '" id="pp-' + key + '"><header>' + ppEsc(m.from) + ' <span class="talk-when">' + ppEsc([ppToWords(m), ppWhen(m.at, now)].filter(Boolean).join(' · ')) + '</span> ' + ppWord(m) + '</header>' + head + shown +
     t.replies.map(function(r) { return '<div class="pp-re"><b>' + ppEsc(r.from) + '</b> <span class="talk-when">' + ppEsc(ppWhen(r.at, now)) + '</span>' + ppMd(r.text) + '</div>'; }).join('') +
-    '<div class="pp-acts"><button type="button" class="ov-word" data-story="message:' + key + '">Story</button></div>' + (q ? '<div class="pp-acts"><button type="button" class="ov-word" data-pp="pick" data-id="' + key + '" aria-pressed="' + picked + '">' + (picked ? 'Answering' : 'Answer') + '</button></div>' : '') + '</article>';
+    '<div class="pp-acts"><button type="button" class="ov-word" data-story="message:' + key + '">Story</button>' + (q ? '<button type="button" class="ov-word" data-pp="pick" data-id="' + key + '" aria-pressed="' + picked + '">' + (picked ? 'Answering' : 'Answer') + '</button>' : '') + '</div></article>';
 }
 function ppLineHtml(t, now) {
   var m = t.m, n = t.replies.length, open = PP.open[m.id] ? ' open' : '';
@@ -287,4 +287,4 @@ if (typeof heldAhead === 'function') heldAhead('.crew-name[data-crew="project"]'
   PP.ids[el.dataset.id] = g.id;
   if (g.said && typeof heldPut === 'function') heldPut(ppSaid(g.id), g.said);
 });
-if (typeof module !== 'undefined' && module.exports) module.exports = { ppRuns, ppRunHtml, ppReachable, projectPaint, ppSpot, ppMoved, ppOlder, ppCrew, ppCrewHtml, ppRead, ppLeave, ppCalm, PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppLast, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout };
+if (typeof module !== 'undefined' && module.exports) module.exports = { ppRuns, ppRunHtml, ppReachable, projectPaint, ppSpot, ppMoved, ppOlder, ppCrew, ppCrewHtml, ppRead, ppLeave, ppCalm, PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppLast, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout, ppFullHtml };

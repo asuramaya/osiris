@@ -952,3 +952,16 @@ def local_site() -> Iterator[str]:
         yield f"http://127.0.0.1:{server.server_address[1]}"
     finally:
         server.shutdown()
+
+
+@pytest.fixture(autouse=True)
+def _no_wait_between_looks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Thirty tests spent 5 to 12 s each waiting between looks (for a session that the test
+    never starts, for a launched window, for a runner to end). What they check is what a look
+    finds, so the wait is nothing here; the same tests run, the same number of them."""
+    for name, constants in (("src.orchestrator.trigger", ("_ADOPT_POLL_SECS", "_BRIEF_POLL_SECS")),
+                            ("src.cli", ("_LAUNCH_POLL_SECS",)),
+                            ("src.orchestrator.time_machine", ("_STOP_WAIT_SECS",))):
+        mod = sys.modules.get(name)
+        for constant in constants if mod is not None else ():
+            monkeypatch.setattr(mod, constant, 0.0)

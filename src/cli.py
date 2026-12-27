@@ -1744,14 +1744,18 @@ async def cmd_offload_runner(
 
 # --- launch ----------------------------------------------------------------------------------
 
+# the wait between two looks at a launched window (tests set it to nothing)
+_LAUNCH_POLL_SECS = 1.0
+
 async def _await_launch_confirmation(
     pool: asyncpg.Pool, manager: ManagerCall, *, spawned_name: str, anchor_cwd: str,
-    tries: int = 8, interval: float = 1.0,
+    tries: int = 8, interval: float | None = None,
 ) -> tuple[bool, str | None]:
     """A short, BOUNDED poll (never an indefinite block) for two honest facts: is the window
     alive, and has a fresh body actually mounted at the office and self-reported a model. This
     is the exact by-hand check an engineer once had to do for a seat's respawn, built in so a
     launch's own receipt says it up front instead of a human excavating it after the fact."""
+    interval = _LAUNCH_POLL_SECS if interval is None else interval
     alive = False
     mounted_model: str | None = None
     for _ in range(tries):
@@ -2143,7 +2147,7 @@ async def _cmd_launch_harness(
                 return  # never saw a row, or it reports no state: nothing to wait for
             if await _row_is_claimed(pool, row) or time.monotonic() >= hold_until:
                 return
-            await sleep(1.0)
+            await sleep(_LAUNCH_POLL_SECS)
 
     if out.get("can_receive"):
         await _hold_until_claimed(None)

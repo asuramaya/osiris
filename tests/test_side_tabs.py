@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from tests.test_navigation_ui import _console, _run, _until, chromium_available  # noqa: F401
+from tests.test_navigation_ui import _ISO, _console, _run, _until, chromium_available  # noqa: F401
 
 _LEVELS = ["global", "project:alpha", "agent:j1"]
 _TABS = ["Files", "Work", "Messages", "Running", "History"]
@@ -759,3 +759,32 @@ def test_a_browser_with_nothing_stored_opens_global_and_status_says_the_bars_own
     assert "8 agents work, 4 rest." in got["line"] and "ask something" not in got["line"]
     assert got["proj"].startswith("Status") and not got["errors"]
     assert got["empty"] == "StatusNobody is running here."          # an install nobody has used says that, not "0 agents work, 0 rest"
+
+
+def test_the_status_of_a_project_counts_what_waits_for_you_as_the_work_tab_does(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, [])
+
+            def ask(i: str, who: str, text: str) -> dict[str, Any]:
+                return {"source": "request", "id": i, "title": text, "text": text, "project": "alpha", "who": who, "since": _ISO, "headline": None, "automatic": False,
+                        "label": "To decide", "acts": [], "via": "/home/answer", "session": None, "command": None, "decide": {"ok": True}}
+
+            async def needs(route: Any) -> None:
+                body = {"items": [ask("11", "Ada", "Is the lamp in the yard bright enough?"), ask("12", "Bo", "Can I delete the old logs?")], "count": 2, "needs_you": 2,
+                        "made_of": {}, "older_requests": 0, "flags": {}, "put_off": [], "put_off_count": 0}
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+            await page.route("**/needs", needs)
+            await page.reload()
+            await _until(page, "!!document.querySelector('#nav-items .lens-item') && !!HOME_DATA")
+            await page.evaluate("talkOpenProject('alpha', false)")
+            await _until(page, "(document.querySelector('.sd-status') || {}).textContent && /wait for you/.test(document.querySelector('.sd-status').textContent)")
+            status = await page.evaluate("document.querySelector('.sd-status').textContent")
+            tab = await page.evaluate("(document.querySelector('[data-side-tab=work] .sd-n') || {}).textContent")
+            await browser.close()
+            return {"status": status, "tab": tab, "errors": errors}
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert "2 things wait for you" in got["status"] and "nobody waits" not in got["status"], got
+    assert got["tab"] == "2", got      # the tab and the status are one number

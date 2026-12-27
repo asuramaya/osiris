@@ -45,6 +45,7 @@ MODULES = (
     "src.orchestrator.restic_credential",
     "src.orchestrator.restore_points",
     "src.orchestrator.search_quick",
+    "src.orchestrator.semantics",
     "src.orchestrator.settings_service",
     "src.orchestrator.soul_encrypt_progress",
     "src.orchestrator.soul_key",

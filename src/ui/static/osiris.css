@@ -464,7 +464,7 @@ button, select, input, textarea {
   margin: 0 2px;
   flex-shrink: 0;
 }
-body:has(#main.on-home) .bar-divider { visibility: hidden; } /* nothing follows it on these pages */
+#app:has(> #main.on-home) .bar-divider { visibility: hidden; } /* nothing follows it on these pages */
 
 .nav-btn {
   background: transparent;
@@ -2267,7 +2267,7 @@ button.home-act:disabled { opacity: .55; cursor: default; }
 .run-ring-name { position: absolute; left: calc(100% + 3px); top: 50%; transform: translateY(-50%); font-size: 11px; line-height: 1; white-space: nowrap; color: var(--text); background: rgb(var(--panel-rgb) / 0.8); border-radius: 4px; padding: 2px 4px; pointer-events: none; }
 
 /* Conversations: the list of sessions, the words, and a box to answer in. */
-#stage.panel:has(.talk) #result { padding: 0; overflow: hidden; }
+#stage.panel:has(> #result > .talk, > #overlay > .overlay-body > .talk) > #result { padding: 0; overflow: hidden; }
 .talk { display: grid; grid-template-columns: 220px minmax(0, 1fr); height: 100%; font-size: 14px; line-height: 1.5; }
 .talk-list { overflow-y: auto; padding: 12px 8px; border-right: 1px solid var(--border); }
 .talk-list h3 { margin: 14px 8px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }

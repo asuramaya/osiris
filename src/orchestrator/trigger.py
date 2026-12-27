@@ -1838,9 +1838,15 @@ def _row_is_this_spawn(row: dict[str, Any], req8: str, started_after: float | No
     return float(started) / 1000.0 >= started_after - 5.0
 
 
+# How long the adoption waits between two looks at the list of running sessions. Tests set it to
+# nothing: what they say is what a look finds, not how long the wait between looks is.
+_ADOPT_POLL_SECS = 2.0
+_BRIEF_POLL_SECS = 2.0      # likewise, between two looks for the opening brief to be read
+
+
 async def _adopt_resumed_body(
     pool: asyncpg.Pool, *, agents_json: Any, office: str, requested_sid: str,
-    holder: str, project: str | None, attempts: int = 6, delay: float = 2.0,
+    holder: str, project: str | None, attempts: int = 6, delay: float | None = None,
     started_after: float | None = None,
 ) -> dict[str, Any]:
     """What the harness actually started, measured directly against harness version
@@ -1867,6 +1873,7 @@ async def _adopt_resumed_body(
 
     req8 = requested_sid[:8]
     row: dict[str, Any] | None = None
+    delay = _ADOPT_POLL_SECS if delay is None else delay
     for _ in range(attempts):
         try:
             rows = await agents_json(cwd=office)
@@ -4651,7 +4658,7 @@ async def launch_seat(
     manager: Any = None, windows: Any = None, substrate: str | None = None,
     spawn: Any = None, agents_json: Any = None, cost_reader: Any = None,
     operator_authorized: bool = False, sleep: Any = None, read_cmdline: Any = None,
-    brief_poll_attempts: int = 3, brief_poll_delay_secs: float = 2.0,
+    brief_poll_attempts: int = 3, brief_poll_delay_secs: float | None = None,
 ) -> dict[str, Any]:
     """Gives a seat a session. Downward-only, managed_by-gated (a manager can start a session
     for a seat it manages), unless `operator_authorized=True`. Idempotent: a live window for
@@ -5058,7 +5065,8 @@ async def launch_seat(
             out["brief_delivery"] = await _verify_brief_reached_a_turn(
                 pool, msg_id=brief_id, addressee=heir_agent_id, sender=caller,
                 settings=st, sleep=sleep, attempts=brief_poll_attempts,
-                delay_secs=brief_poll_delay_secs)
+                delay_secs=_BRIEF_POLL_SECS if brief_poll_delay_secs is None
+                else brief_poll_delay_secs)
 
     stamped_model = facts.get("intended_model")
     if stamped_model and argv_model != stamped_model:

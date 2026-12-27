@@ -416,7 +416,10 @@ def _is_our_runner(pid: int) -> bool:
     return b"time-machine" in args and b"run" in args
 
 
-def stop_runner(record_path: Path | None = None, *, wait_secs: float = 5.0) -> bool:
+_STOP_WAIT_SECS = 5.0      # how long a runner is given to end after the request (tests: nothing)
+
+
+def stop_runner(record_path: Path | None = None, *, wait_secs: float | None = None) -> bool:
     """Stop the detached runner of an open (or opening) throwaway, and whatever it started, so
     cancelling an open does not leave it working on something that is being removed. True when
     a runner was stopped. Never touches a pid that is not our runner."""
@@ -436,7 +439,7 @@ def stop_runner(record_path: Path | None = None, *, wait_secs: float = 5.0) -> b
     for target in victims:
         with contextlib.suppress(OSError):
             os.kill(target, signal.SIGTERM)
-    deadline = time.monotonic() + wait_secs
+    deadline = time.monotonic() + (_STOP_WAIT_SECS if wait_secs is None else wait_secs)
     while time.monotonic() < deadline and any(Path(f"/proc/{t}").exists() for t in victims):
         time.sleep(0.1)
     for target in victims:

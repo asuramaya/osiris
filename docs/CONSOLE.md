@@ -57,7 +57,7 @@ edge of the list, or use `Left` / `Right` on it, to change its width.
 - **Status** says in one or two lines what the agent does now, or what it waits for. It stands at
   the foot of the right side, always the same height, so the tabs above it never move; beside the path
   when the right side is closed. For Global or a project it says how many agents work and how many
-  ask something of you.
+  things wait for you (the number on the Work tab).
 
 ## Global and a project
 

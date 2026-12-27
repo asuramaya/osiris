@@ -74,8 +74,10 @@
 .sd-tabs { padding-left: 20px; padding-right: 20px; }
 @media (max-width: 720px), (pointer: coarse) { .sd-tab { height: 40px; } .sd-tabs { padding-left: 20px; padding-right: 20px; } }
 
-/* A page that opens over the Map (Settings, Backups) is not shown under the Map's own count strip and project choice. */
-body:has(#overlay:not([hidden])) #entity-taxonomy-bar, body:has(#overlay:not([hidden])) #repo-pill-wrap { display: none !important; }
+/* A page that opens over the Map (Settings, Backups) is not shown under the Map's own count strip and project choice.
+ * What :has() looks for is named by its exact place, child by child: "anywhere in the page" is looked for again at every
+ * line that comes into a chat, through all its lines. */
+#app:has(> #main > #stage > #overlay:not([hidden])) > #entity-taxonomy-bar, #app:has(> #main > #stage > #overlay:not([hidden])) #repo-pill-wrap { display: none !important; }
 
 /* Every press target is at least 32 px each way (the small ones keep their look; their reach grows). */
 .crew-tools .crew-pop > summary { height: 32px; min-width: 32px; }

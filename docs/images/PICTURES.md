@@ -11,6 +11,7 @@ throwaway home and database, in both the light and the dark theme, 1440 px wide,
 
 | Picture | Shows | Made-up data to use |
 |---------|-------|---------------------|
+| `console` | The first picture of the guide: the list of agents by project with how full each memory is, one agent's conversation, and its project's work with the bar of going on, waiting and maybe done | a made-up kitchen, a weather station and a home page; six people, two questions that wait, five work items |
 | `global-table` | Global: the For you part, the switch Table and Map, the table with its groups, the filter box and the line "new since you last looked" | the stub console's agents and work, with a few lines made newer than the stored "last looked" |
 | `global-map` | Global as a map: clouds, agents round them, lines between pairs | the same stub, three made-up projects |
 | `project-switch` | A project with Conversation, Table and Map in the switch | one made-up project |
