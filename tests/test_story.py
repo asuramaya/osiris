@@ -353,7 +353,7 @@ async def test_a_proposal_reads_as_a_sentence_and_a_web_address_gives_its_addres
     await _say(actions, prop, "status", "expired", "abstention")
     story = await read_story(actions.pool, "proposal:p-1")
     assert story["thing"]["text"] == (
-        "Proposes the link 'in_repo' from decision:fafafafafafa to repo:harbor; "
+        "Proposes the link 'in_repo' from decision:fafafafafafa to the project harbor; "
         "the signal was dominance")
     assert [f["value"] for f in story["thing"]["fields"]][1] == "expired"
     url = await _obj(actions, "URL", "https://example.test/page", T0)
@@ -365,3 +365,101 @@ async def test_a_proposal_reads_as_a_sentence_and_a_web_address_gives_its_addres
     assert story["thing"]["made_by"] == "abstention"
     assert story["thing"]["made_by_name"] == "abstention"
     assert (await read_story(actions.pool, "decision:fafafafafafa"))["answered"]["name"] is None
+
+
+def test_a_title_has_none_of_the_marks_of_the_page_it_came_from() -> None:
+    from src.orchestrator.story_thing import plain_title
+
+    assert plain_title("## **Tide tables** for the harbor") == "Tide tables for the harbor"
+    assert plain_title("1. **STIX 2.1** as the seed `ontology`\n- more") == (
+        "STIX 2.1 as the seed ontology")
+    assert plain_title("src/tide_table.py") == "src/tide_table.py"     # a name keeps its _
+    assert plain_title("\n\n> [a link](https://x.test) in a quote") == "a link in a quote"
+    assert plain_title("") == ""
+
+
+async def test_a_person_is_named_never_by_the_address(actions: Actions) -> None:
+    both = await _obj(actions, "Person", "dev:harriet@example.test", T0)
+    await _say(actions, both, "name", "harriet@example.test", "git")
+    await _say(actions, both, "name", "Harriet Quay", "git")
+    assert (await read_story(actions.pool, "dev:harriet@example.test"))["thing"]["title"] == (
+        "Harriet Quay")
+    only = await _obj(actions, "Person", "dev:zed.alder@example.test", T0)
+    await _say(actions, only, "name", "zed.alder@example.test", "git")
+    assert (await read_story(actions.pool, "dev:zed.alder@example.test"))["thing"]["title"] == (
+        "zed alder")
+    op = await _obj(actions, "Person", "principal:analyst:operator", T0)
+    await _say(actions, op, "name", "analyst:operator", "git")
+    assert (await read_story(actions.pool, "principal:analyst:operator"))["thing"]["title"] == (
+        "the operator")
+
+
+async def test_a_reference_is_titled_by_its_name_and_a_project_by_its_own_name(
+        actions: Actions) -> None:
+    ref = await _obj(actions, "Reference", "ref:tides", T0)
+    await _say(actions, ref, "name", "Tide tables, **December**", "ref:harbor")
+    await _say(actions, ref, "body", "- **Single machine** with the tide tables", "ref:harbor")
+    story = await read_story(actions.pool, "ref:tides")
+    assert story["thing"]["title"] == "Tide tables, December"
+    proj = await _obj(actions, "SoftwareProject", "repo:/home/x/code/REPOS/harbor", T0)
+    await _say(actions, proj, "name", "harbour-other-spelling", "git")
+    assert (await read_story(actions.pool, "repo:/home/x/code/REPOS/harbor"))["thing"][
+        "title"] == "harbor"
+
+
+def test_short_hashes_count_and_the_address_of_a_mail_is_not_its_subject() -> None:
+    from src.orchestrator.story import _hashes, _titled
+
+    assert _hashes("Fixed in 577bcb4 + 200e8a9 on daw-beat-fixes; 1234567 is a number") == [
+        "577bcb4", "200e8a9"]
+    assert _titled("From Sekhmet, on mail 23759. BUILT: a seat") == "BUILT: a seat"
+    assert _titled("From Seshat, about mails 12 and 13: the lamp is set") == "the lamp is set"
+    assert _titled("From the harbour: the lamp is set") == "From the harbour: the lamp is set"
+    assert _titled("Thoth: main is live") == "Thoth: main is live"
+
+
+async def test_a_things_own_id_opens_its_story_whole_or_by_its_first_letters(
+    actions: Actions,
+) -> None:
+    """The console's lists carry the id of a thing, and agents write its first eight letters."""
+    d = await _obj(actions, "Decision", "decision:1d0a1d0a1d0a", T0)
+    await _say(actions, d, "summary", "Use felt.", "agent:maker", T0)
+    for ref in (str(d), str(d)[:8]):
+        story = await read_story(actions.pool, ref, files=_files)
+        assert story is not None and story["ref"] == "decision:1d0a1d0a1d0a", ref
+    assert await read_story(actions.pool, "00000000-0000-0000-0000-000000000000") is None
+
+
+async def test_every_folder_is_asked_by_one_program_and_an_unknown_hash_hides_no_other(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import subprocess
+
+    from src.orchestrator import story as mod
+
+    heads, paths = [], []
+    for n in range(14):                       # more than one dozen, and one name with a space
+        repo = tmp_path / (f"re po{n}" if n == 3 else f"repo{n}")
+        repo.mkdir()
+        def git(*a: str, repo: Any = repo) -> str:
+            return subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *a],
+                check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+        git("init", "-q")
+        git("commit", "-q", "--allow-empty", "-m", f"Work {n}")
+        heads.append(git("rev-parse", "HEAD"))
+        paths.append(str(repo))
+    started = []
+    real = asyncio.create_subprocess_exec
+
+    async def counted(*a: Any, **k: Any) -> Any:
+        started.append(a[0])
+        return await real(*a, **k)
+    monkeypatch.setattr(mod.asyncio, "create_subprocess_exec", counted)
+    got = await mod._git_has(
+        [*paths, str(tmp_path / "gone")], [heads[3][:10], "deadbeef00", heads[13][:10]])
+    assert len(started) == 1
+    assert got[3][heads[3][:10]]["title"] == "Work 3" and got[3][heads[3][:10]]["full"] == heads[3]
+    assert got[13][heads[13][:10]]["title"] == "Work 13" and got[14] == {}
+    assert not any("deadbeef00" in g for g in got)

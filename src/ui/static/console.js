@@ -765,7 +765,7 @@ function renderTableRow(o) {
   return '<tr class="ee-row' + (isSel ? ' sel' : '') + (isExp ? ' expanded' : '') + '" onclick="inspectAndToggleRow(\'' + o.id + '\')" ondblclick="primaryAction(\'' + o.id + '\', \'' + esc(o.type) + '\')">' +
     '<td><span class="ee-type-pill" style="border-color:' + tColor + '40;color:' + tColor + ';background:' + tColor + '18"><span class="dot" style="background:' + tColor + '"></span> ' + esc(o.type) + '</span> ' + edgeCountBadge(o.id) + '</td>' +
     '<td>' + renderKey(o) + '</td>' +
-    '<td class="ee-summary-cell"><div class="ee-name">' + esc(o.display_label || o.name || summary || o.id) + ' <button type="button" class="sty-open" data-story="' + esc(o.id) + '" aria-label="Open the story of this">Story</button></div>' + (summary && !tableSaysAgain(o.display_label || o.name, summary) ? '<div class="ee-summary-preview">' + esc(summary) + '</div>' : '') + '</td>' +
+    '<td class="ee-summary-cell"><div class="ee-name">' + '<button type="button" class="sty-name" data-story="' + esc(o.id) + '" title="Open the story of this">' + esc(o.display_label || o.name || summary || o.id) + '</button></div>' + (summary && !tableSaysAgain(o.display_label || o.name, summary) ? '<div class="ee-summary-preview">' + esc(summary) + '</div>' : '') + '</td>' +
     '<td title="' + esc(o.created_at ? new Date(o.created_at).toLocaleString() : '') + '" style="color:var(--muted);font-size:11px;font-family:var(--font-mono)">' + esc(dateStr) + '</td>' +
     '<td style="text-align:right">' + ((o.status || 'active') === 'active' ? '' : '<span class="ee-status status-' + esc(o.status) + '">' + esc(o.status) + '</span>') + '</td>' +
     '</tr>' +

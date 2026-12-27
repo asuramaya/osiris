@@ -322,7 +322,9 @@ function talkHeadHtml(a, line, now, ui) {
   var step = function(words, project, title) { return '<button type="button" class="hd-step" data-crew="project" data-id="' + homeText(project) + '" title="' + homeText(title) + '">' + homeText(words) + '</button>'; };
   var slash = '<span class="sd-slash" aria-hidden="true">/</span>', here = function(html) { return '<span class="hd-here" aria-current="page">' + html + '</span>'; };
   var path;
-  if (TALK.project === '*') path = here('Everything');
+  var inside = TALK.project === '*' && typeof gmProject === 'function' ? gmProject() : '';   // a project seen from the inside on the map
+  if (inside) path = '<button type="button" class="hd-step" data-gm="out" title="Everything, every project">Everything</button>' + slash + here(homeText(inside));
+  else if (TALK.project === '*') path = here('Everything');
   else if (wide) path = step('Everything', '*', 'Everything, every project') + slash + here(homeText(TALK.project));
   else path = step('Everything', '*', 'Everything, every project') + (a.project ? slash + step(a.project, a.project, 'Open the project') : '') + (TALK.sub && typeof inplacePathSteps === 'function' ? inplacePathSteps(a, TALK, slash) : '') + slash +
     here((a.state ? '<span class="home-dot ' + state + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name));

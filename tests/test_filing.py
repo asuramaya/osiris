@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from src.actions.core import Actions
-from src.orchestrator.filing import projects_of, tally
+from src.orchestrator.filing import maybe_of, projects_of, tally
 from src.orchestrator.graph_layout import layout_batch
 from src.orchestrator.graph_migrations import run_migration
 from src.orchestrator.graph_physics import _project_membership
@@ -230,3 +230,7 @@ async def test_the_count_and_the_filing_give_one_answer(actions: Actions) -> Non
     assert want[here, False, "Commit"] == 1 and want[here, False, "Message"] == 1
     assert any(p is None and up for p, up, _ in want)
     assert any(p is None and not up for p, up, _ in want)
+    # found from the project's end, nothing that is filed to it is missing
+    for project in set(filed.values()):
+        mine = {o for o, p in filed.items() if p == project}
+        assert mine - set(await maybe_of(actions.pool, project)) == set()

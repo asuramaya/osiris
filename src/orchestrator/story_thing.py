@@ -8,6 +8,7 @@ the links' own index, never by walking them, and only the first few of each grou
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import datetime
 from typing import Any
 
@@ -24,7 +25,7 @@ _KINDS: dict[str, tuple[str, list[tuple[str, str]]]] = {
     "Seat": ("seat", [("handle", "handle"), ("house", "house"), ("intended_model", "model"),
                       ("anchor_cwd", "folder")]),
     "Person": ("person", [("name", "name"), ("role", "role"), ("title", "title")]),
-    "Organization": ("organization", [("description", "what it is"), ("name", "name"),
+    "Organization": ("organization", [("name", "name"), ("description", "what it is"),
                                       ("headquarters", "headquarters"),
                                       ("funding_type", "funding")]),
     "SoftwareProject": ("project", [("name", "name"), ("lifecycle", "stage"),
@@ -144,6 +145,40 @@ async def _groups(pool: asyncpg.Pool, obj: Any, direction: str) -> list[dict[str
     return groups
 
 
+_MARKS = re.compile(r"^[\s#>*_`\-\d.)(\[\]|~=+]+")
+_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_INLINE = re.compile(r"\*+|`+|~~|(?<!\w)_+|_+(?!\w)")
+
+
+def plain_title(text: str, limit: int = 120) -> str:
+    """The first line of some words as a title, without the marks of the page they came from:
+    heading hashes, list numbers, bold stars, back quotes and link brackets."""
+    for line in text.splitlines():
+        line = _LINK.sub(lambda m: m.group(1), line)
+        line = _MARKS.sub("", line).strip()
+        line = _INLINE.sub("", line).strip()
+        if line:
+            return line[:limit].rstrip(" .:;,") if len(line) > limit else line
+    return ""
+
+
+def _person_name(names: list[str], alias: list[str], canonical: str) -> str:
+    """A person's name in words: a name that is not an address, else an alias, else what stands
+    before the @ of the address, never the address itself."""
+    for n in names + alias:
+        if n in ("analyst:operator", "operator"):
+            return "the operator"
+        if n and "@" not in n and not n.startswith("principal:"):
+            return n
+    for n in names + [canonical.split(":", 1)[-1]]:
+        if n.split("@")[0] in ("operator", "analyst:operator"):
+            return "the operator"
+        local = n.split("@")[0]
+        if local:
+            return local.replace(".", " ").replace("_", " ").strip()
+    return canonical
+
+
 async def _proposal_words(pool: asyncpg.Pool, raw: str) -> str:
     """A proposal's payload as a sentence: the objects it names by their names, not their ids."""
     import json
@@ -157,9 +192,16 @@ async def _proposal_words(pool: asyncpg.Pool, raw: str) -> str:
     ids = [p[k] for k in ("from_id", "to_id") if isinstance(p.get(k), str)]
     if ids:
         try:
-            for r in await pool.fetch(
-                    "SELECT id::text AS id, canonical FROM objects WHERE id::text = ANY($1)", ids):
-                names[r["id"]] = r["canonical"]
+            rows = await pool.fetch(
+                "SELECT id, canonical FROM objects WHERE id::text = ANY($1)", ids)
+            said = await _short_words(pool, [r["id"] for r in rows])
+            for r in rows:
+                kind_name, _, rest = r["canonical"].partition(":")
+                words = said.get(r["id"], "")[:70]
+                names[str(r["id"])] = (f"the {kind_name} \u201c{words}\u201d" if words
+                                       and kind_name not in ("repo", "ref") else
+                                       f"the project {rest}" if kind_name == "repo" else
+                                       r["canonical"])
         except asyncpg.PostgresError:
             names = {}
     if p.get("kind") == "link":
@@ -183,6 +225,20 @@ async def read_thing(pool: asyncpg.Pool, anchor: asyncpg.Record, *,
         by_name[f["name"]] = (_text(f["v"]), str(f["source_id"] or ""), f["observed_at"])
     fields = [{"label": lab, "value": by_name[name][0][:600]}
               for name, lab in wanted if name in by_name and by_name[name][0]]
+    if kind == "Person":
+        every: dict[str, list[str]] = {}
+        for f in facts:
+            every.setdefault(f["name"], []).append(_text(f["v"]))
+        who = _person_name(every.get("name", []), every.get("author_alias", []), canonical)
+        fields = [f for f in fields if f["label"] != "name"]
+        fields.insert(0, {"label": "name", "value": who})
+    elif kind == "Reference":
+        body = by_name.get("body", ("", "", None))[0]
+        row = next((f for f in fields if f["label"] == "words"), None)
+        if row is not None:
+            row["value"] = body[:600]
+    fields = [f for f in fields if not (f["label"] == "ended by" and re.fullmatch(
+        r"[0-9a-f]{8}(-[0-9a-f-]{27})?", f["value"]))]
     if kind == "Proposal" and fields:
         fields[0]["value"] = await _proposal_words(pool, by_name["candidate"][0])
         fields = [f for f in fields if f["label"] != "evidence"]
@@ -218,11 +274,18 @@ async def read_thing(pool: asyncpg.Pool, anchor: asyncpg.Record, *,
         from src.orchestrator.story import _handles
 
         made_name = (await _handles(pool, [made_by])).get(made_by)
+        if made_name and made_name.lower().startswith("claude-"):    # a model, not a name
+            made_name = None
     elif made_by:      # a system source in a person's words ("fleet-observer": the fleet observer)
         words = made_by.split(":")[-1].replace("-", " ").replace("_", " ").strip()
         made_name = words if words and not any(ch.isdigit() for ch in words) else None
+    title = (plain_title(fields[0]["value"]) if fields else "") or canonical
+    if kind == "Reference" and "name" in by_name and by_name["name"][0]:
+        title = plain_title(by_name["name"][0]) or title
+    if kind == "SoftwareProject":
+        title = canonical.removeprefix("repo:").rstrip("/").rsplit("/", 1)[-1] or title
     thing = {
-        "title": (fields[0]["value"] if fields else canonical)[:300],
+        "title": title,
         "text": fields[0]["value"] if fields else "",
         "fields": fields,
         "made_by": made_by, "made_by_name": made_name,

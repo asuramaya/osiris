@@ -106,6 +106,8 @@ function storyChanged(list, job) {
 }
 function storyAround(a) {
   if (!a || (!(a.before || []).length && !(a.after || []).length)) return '';
+  var keep = function(l) { return (l || []).filter(storyReal); }; a = { agent: a.agent, name: a.name, before: keep(a.before), after: keep(a.after) };
+  if (!a.before.length && !a.after.length) return '';
   var one = function(e) { return '<button type="button" class="sty-lnk" data-story="' + storyEsc(e.ref) + '">' + storyEsc(e.words || e.line || e.title || e.ref) + '<span>' + storyEsc(storyAgo(e.at)) + '</span></button>'; };
   var name = a.name || String(a.agent || '').replace(/^agent:/, '');
   return '<div class="sty-around">' + ((a.before || []).length ? '<h4>Before this, ' + storyEsc(name) + '</h4>' + a.before.map(one).join('') : '') +
@@ -141,7 +143,13 @@ function storyThingHtml(d) {
     '<div class="sty-side"><h4>Linked with' + (d.links_total ? ' (' + d.links_total + ')' : '') + '</h4>' + (groups || '<p class="sty-none">Nothing is recorded as linked with this.</p>') + '</div></div>';
 }
 // The thing before and the thing after of the same agent: two buttons, and the arrow keys.
-function storyNeighbours(d) { var a = d && d.around || {}, b = (a.before || []).slice(-1)[0], n = (a.after || [])[0]; return { prev: b && b.ref, next: n && n.ref }; }
+// What a machine wrote (a notice of a new generation, "stopping; assignment ...") is not a thing the agent did: Before and After leave it out and take the nearest real thing.
+const STORY_MACHINE = /just compaction|new generation|compaction[,.]? |^\s*(stopping|assignment|automatic|auto-|session (ended|started)|heartbeat)\b|^\s*\[?(deploy|cron|hook)\b/i;
+function storyReal(e) { return !(e && e.kind === 'mail' && STORY_MACHINE.test(String(e.words || ''))); }
+function storyNeighbours(d) {
+  var a = d && d.around || {}, b = (a.before || []).filter(storyReal).slice(-1)[0], n = (a.after || []).filter(storyReal)[0];
+  return { prev: b && b.ref, next: n && n.ref };
+}
 function storyStep(d) {
   var n = storyNeighbours(d); if (!n.prev && !n.next) return '';
   return '<div class="sty-step" role="group" aria-label="The same agent, before and after"><button type="button" class="sty-back" data-story="' + storyEsc(n.prev || '') + '"' + (n.prev ? '' : ' disabled') + ' title="What the same agent did just before (left arrow)">\u2190 Before</button><button type="button" class="sty-back" data-story="' + storyEsc(n.next || '') + '"' + (n.next ? '' : ' disabled') + ' title="What the same agent did just after (right arrow)">After \u2192</button></div>';
@@ -193,7 +201,8 @@ async function storyMoment(d, el) {
       return '<div class="sty-turn' + (on ? ' sty-here' : '') + '">' + talkGroupHtml(g, name, now, 'You') + '</div>';
     }).join('');
     if (box.isConnected) box.innerHTML = '<p class="sty-chat-row">' + head + '</p><div class="talk sty-talk">' + html + '</div>';
-    var here = box.querySelector('.sty-here'); if (here && here.scrollIntoView) here.scrollIntoView({ block: 'center' });
+    var here = box.querySelector('.sty-here'); if (here) here.querySelectorAll('details').forEach(function(x) { x.open = true; });   // a folded run of steps opens to the step
+    if (here && here.scrollIntoView) here.scrollIntoView({ block: 'center' });
   } catch (e) { plain('Nothing of that conversation could be read just now.'); }
 }
 function storyLayer() {

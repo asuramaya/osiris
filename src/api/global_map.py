@@ -66,16 +66,17 @@ async def global_map_route(
     if since is not None and since >= (until or datetime.now(UTC)):
         return JSONResponse({"detail": "The span ends before it begins."}, status_code=400)
     kept, got, who = await _counted(request, pool)
-    _insides(request).filed.warm(pool)
+    _insides(request).warm(pool)
     return {**global_map.picture(got, who, since, until), "renewing": kept.renewing}
 
 
 @router.get("/map/project/{name:path}", response_model=None)
 async def project_map_route(
-    request: Request, name: str, days: int = Query(4, ge=1, le=90),
+    request: Request, name: str, days: int = Query(4, ge=0, le=90),
     pool: asyncpg.Pool = Depends(get_pool),
 ) -> Response:
-    """The inside of one project: its agents, and what each made in the last `days`."""
+    """The inside of one project: its agents, and what each made in the last `days` (0: ever).
+    One where nobody worked in that time is shown as it was when somebody last did."""
     if (no := _refused(request)) is not None:
         return no
     _kept, got, who = await _counted(request, pool)

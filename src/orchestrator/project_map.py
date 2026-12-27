@@ -2,8 +2,13 @@
 
 Everything comes from what the graph states. A thing is in the project `filing.py` says it is in.
 Who made it is a link that says so, the sender kept with the message, or else who wrote the thing
-into the graph; where that was a program, the thing stands apart as nobody's. Lines between two
+into the graph; where that was a program, the thing stands apart as nobody's. A commit stands with
+who wrote it where that is certain (`commit_writers.py`), and says who joined it. Lines between two
 things are the links somebody made on purpose (`SURE`); what was only found alike is never read.
+
+A project nobody touched in the span asked for is shown as it was when somebody last did
+(`ended` says when): the same number of days up to then, and further back until there are `FEW`.
+`ALL_DAYS` asks for all there is.
 
 Nothing is left out in silence: the answer says how many things the project holds in all, and how
 many of the span it could not carry (`left_out`), which is none until a span holds `MOST`."""
@@ -14,27 +19,34 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import asyncpg
 
+from src.ingest.commit_writers import Writers
 from src.ontology.labels import fetch_label_props, resolve_label
 from src.orchestrator.conversations import keys_of
-from src.orchestrator.filing import projects_of
+from src.orchestrator.filing import maybe_of, projects_of
 from src.orchestrator.global_map import Counted
 from src.orchestrator.mailbox import OPERATOR_ADDR
 from src.orchestrator.object_kinds import DEFINITION_KIND, GROUPS, kind_of
+from src.orchestrator.story import tells
 
 _log = logging.getLogger(__name__)
 
 USUAL_DAYS = 4
+ALL_DAYS = 0
+FEW = 12
+EVER_DAYS = 3650
 MOST = 20_000
 FRESH_SECS = 20.0       # a kept picture is given as it is for this long,
 KEPT_SECS = 600.0       # and for this long while a new one is read behind the reader
 KEPT_SPANS = 12
 FILED_SECS = 900.0
 FILED_MOST = 60_000
+AT_ONCE = 2_000            # ids in one question: a long answer is unpacked in one go
 TITLE = 110
 NOBODY = "nobody"           # made by a program, or not known by whom
 _OPERATOR = frozenset({"operator", "analyst:operator", "console"})
@@ -67,8 +79,38 @@ WHERE o.id = ANY($1::uuid[])"""
 
 _LINKS = """
 SELECT DISTINCT from_id, to_id, type FROM links
-WHERE from_id = ANY($1::uuid[]) AND to_id = ANY($1::uuid[]) AND from_id <> to_id
+WHERE from_id = ANY($1::uuid[]) AND from_id <> to_id
   AND type = ANY($2::text[]) AND (valid_until IS NULL OR valid_until > now())"""
+
+
+# only when each was made, to choose what is drawn before the rest of it is read
+_WHEN = """
+SELECT o.id, o.canonical, o.type = ANY($2::text[]) AS work,
+  CASE WHEN c.authored ~ '^\\d{4}-\\d\\d-\\d\\dT' THEN c.authored::timestamptz
+    ELSE o.created_at END AS at
+FROM objects o LEFT JOIN LATERAL (SELECT max(a.value #>> '{}') AS authored
+  FROM current_assertions a WHERE o.type = 'Commit' AND a.object_id = o.id
+    AND a.name = 'authored_date') c ON true
+WHERE o.id = ANY($1::uuid[])"""
+# somebody did these at that time; a file is as old as the day its folder was read in
+_WORK = ("Commit", "Decision", "Thread", "Message")
+
+
+async def _parts(
+    read: Callable[[list[uuid.UUID]], Awaitable[list[Any]]], ids: list[uuid.UUID],
+) -> list[Any]:
+    """`read` for all of these, some at a time and a few beside each other."""
+    gate, out = asyncio.Semaphore(3), []
+
+    async def one(some: list[uuid.UUID]) -> list[Any]:
+        async with gate:
+            return await read(some)
+
+    for got in await asyncio.gather(*(
+            one(ids[i:i + AT_ONCE]) for i in range(0, len(ids), AT_ONCE))):
+        out.extend(got)
+        await asyncio.sleep(0)
+    return out
 
 
 def _short(words: str) -> str:
@@ -98,12 +140,30 @@ class Filed:
             "SELECT id, type FROM objects WHERE created_at >= $1 "
             "AND status NOT IN ('archived','merged','retired') AND NOT type = ANY($2::text[])",
             since, list(_APART))
+        return await self._sort(pool, project, rows)
+
+    async def every(
+        self, pool: asyncpg.Pool, project: uuid.UUID,
+    ) -> tuple[list[uuid.UUID], dict[str, int]]:
+        """The same for all that was ever filed to this project."""
+        rows = await _parts(lambda some: pool.fetch(
+            "SELECT id, type FROM objects WHERE id = ANY($1::uuid[]) "
+            "AND status NOT IN ('archived','merged','retired') AND NOT type = ANY($2::text[])",
+            some, list(_APART)), await maybe_of(pool, project))
+        return await self._sort(pool, project, rows)
+
+    async def _sort(
+        self, pool: asyncpg.Pool, project: uuid.UUID | None, rows: list[Any],
+    ) -> tuple[list[uuid.UUID], dict[str, int]]:
         if time.monotonic() - self._since > FILED_SECS or len(self._of) > FILED_MOST:
             self._of, self._since = {}, time.monotonic()
         filed = self._of
-        if new := [r["id"] for r in rows if r["id"] not in filed]:
-            found = await projects_of(pool, new)
-            filed.update({i: found.get(i) for i in new})
+        new = [r["id"] for r in rows if r["id"] not in filed]
+        for i in range(0, len(new), 2 * AT_ONCE):
+            some = new[i:i + 2 * AT_ONCE]
+            found = await projects_of(pool, some)
+            filed.update({x: found.get(x) for x in some})
+            await asyncio.sleep(0)
         things: list[uuid.UUID] = []
         people: dict[str, int] = {}
         for i, r in enumerate(rows):
@@ -131,9 +191,18 @@ def _say_failed(task: asyncio.Task[Any]) -> None:
         _log.warning("reading for a project's map failed", exc_info=task.exception())
 
 
+async def _things(pool: asyncpg.Pool, ids: list[uuid.UUID], since: datetime) -> list[Any]:
+    """What is known of these, the newest first. A commit brought in late was made when it was
+    made, not when the graph heard of it."""
+    rows = await _parts(
+        lambda some: pool.fetch(_THINGS, some, list(_MADE_BY), timeout=60), ids)
+    return sorted((r for r in rows if r["at"] >= since),
+                  key=lambda r: (r["at"], r["canonical"]), reverse=True)
+
+
 async def inside(
     pool: asyncpg.Pool, got: Counted, sessions: list[dict[str, Any]], name: str, days: int,
-    filed: Filed | None = None,
+    filed: Filed | None = None, writers: Writers | None = None,
 ) -> dict[str, Any] | None:
     """The picture of one project over the last `days`, or None where there is no such project.
     `sessions` are Home's, each with its person (`global_map.sessions_as_people`)."""
@@ -142,19 +211,46 @@ async def inside(
     if project is None:
         return None
     now = datetime.now(UTC)
-    since = now - timedelta(days=days)
-    ids, people = await (filed or Filed()).mine(pool, project, since)
-    rows, props = await asyncio.gather(
-        pool.fetch(_THINGS, ids, list(_MADE_BY), timeout=60), fetch_label_props(pool, ids))
-    # a commit brought in late was made when it was made, not when the graph heard of it
-    rows = sorted((r for r in rows if r["at"] >= since),
-                  key=lambda r: (r["at"], r["canonical"]), reverse=True)
-    left_out = max(0, len(rows) - MOST)
+    filed = filed or Filed()
+    since, ended = now - timedelta(days=days), None
+    ids: list[uuid.UUID] = []
+    people: dict[str, int] = {}
+    if days != ALL_DAYS:
+        ids, people = await filed.mine(pool, project, since)
+    rows = await _things(pool, ids, since)
+    left_out = 0
+    if not rows:                        # all of it, or as it was when somebody last worked here
+        ids, everybody = await filed.every(pool, project)
+        when = await _parts(lambda some: pool.fetch(_WHEN, some, list(_WORK), timeout=60), ids)
+        when.sort(key=lambda r: (r["at"], r["canonical"]), reverse=True)
+        last = next((r["at"] for r in when if r["work"]), when[0]["at"] if when else None)
+        if last is not None and last < now - timedelta(days=days or USUAL_DAYS):
+            ended = last
+        if days == ALL_DAYS:
+            people = everybody
+        elif last is not None:
+            when = [r for r in when if r["at"] <= last]
+            since = min(last - timedelta(days=days), when[:FEW][-1]["at"])
+            when = [r for r in when if r["at"] >= since]
+        left_out = max(0, len(when) - MOST)
+        when = when[:MOST]
+        if when and days == ALL_DAYS:
+            since = when[-1]["at"]
+        rows = await _things(pool, [r["id"] for r in when], since)
+    left_out += max(0, len(rows) - MOST)
     rows = rows[:MOST]
-    links = await pool.fetch(_LINKS, [r["id"] for r in rows], list(SURE), timeout=60)
+    drawn = [r["id"] for r in rows]
+    links, *named_so = await asyncio.gather(
+        _parts(lambda some: pool.fetch(_LINKS, some, list(SURE), timeout=60), drawn),
+        *(fetch_label_props(pool, drawn[i:i + AT_ONCE]) for i in range(0, len(drawn), AT_ONCE)))
+    props = {k: v for some in named_so for k, v in some.items()}
 
     keys = got.keys
-    if new := {r["maker"] for r in rows if r["maker"]} - keys.keys():
+    written = writers.of if writers is not None else {}
+    wrote = {r["id"]: w for r in rows if r["type"] == "Commit"
+             and (w := written.get(r["canonical"])) is not None and w.agent}
+    named = {r["maker"] for r in rows if r["maker"]} | {w.agent for w in wrote.values() if w.agent}
+    if new := named - keys.keys():
         keys.update(await keys_of(pool, new))
     here = {s["person"]: s for s in sessions if s.get("person")}
 
@@ -168,14 +264,21 @@ async def inside(
     makers: dict[str, int] = {}
     place: dict[uuid.UUID, int] = {}
     things: list[list[Any]] = []
+    joined: list[list[Any]] = []
     for i, r in enumerate(rows):
         if i % 500 == 499:
             await asyncio.sleep(0)      # the server answers others in between
         label = r["subject"] or resolve_label(
             r["type"], props.get(r["id"], {}), r["canonical"]).label
         place[r["id"]] = i
+        maker = who(r["maker"])
+        if (w := wrote.get(r["id"])) is not None:
+            by, maker = maker, who(w.agent)
+            if w.joined and by != maker and (
+                    name_of := (here.get(by) or got.people.get(by) or {}).get("name")):
+                joined.append([i, name_of])
         things.append([r["canonical"], kinds.setdefault(r["type"], len(kinds)),
-                       int(r["at"].timestamp()), makers.setdefault(who(r["maker"]), len(makers)),
+                       int(r["at"].timestamp()), makers.setdefault(maker, len(makers)),
                        _short(label)])
 
     low = name.lower()
@@ -197,12 +300,15 @@ async def inside(
     return {
         "project": name, "days": days, "since": since.isoformat(timespec="seconds"),
         "until": now.isoformat(timespec="seconds"),
+        "ended": ended.isoformat(timespec="seconds") if ended else None,
         "all": sum(x.total[-1] for x in got.projects.get(name, {}).values()),
         "people": people, "left_out": left_out, "agents": agents,
-        "kinds": [{"type": t, "name": kind_of(t).plural, "group": kind_of(t).group} for t in kinds],
+        "kinds": [{"type": t, "name": kind_of(t).plural, "group": kind_of(t).group,
+                   "story": tells(t)} for t in kinds],
         "groups": [{"key": g.key, "name": g.name} for g in GROUPS],
-        "things": things, "lines": lines,
-        "links": [[place[r["from_id"]], place[r["to_id"]], r["type"]] for r in links]}
+        "things": things, "lines": lines, "joined": joined,
+        "links": [[place[r["from_id"]], place[r["to_id"]], r["type"]] for r in links
+                  if r["to_id"] in place]}
 
 
 class Insides:
@@ -211,6 +317,8 @@ class Insides:
 
     def __init__(self) -> None:
         self.filed = Filed()
+        self.writers = Writers()
+        self._learned = 0
         self._kept: dict[tuple[str, int], tuple[float, bytes]] = {}
         self._reading: dict[tuple[str, int], asyncio.Task[bytes | None]] = {}
 
@@ -219,6 +327,10 @@ class Insides:
         days: int,
     ) -> bytes | None:
         key = (name, days)
+        self.writers.warm(pool, datetime.now(UTC) - timedelta(days=days or EVER_DAYS))
+        if self._learned != self.writers.learned:       # what is kept has an older answer in it
+            self._learned, old = self.writers.learned, time.monotonic() - FRESH_SECS
+            self._kept = {k: (min(t, old), x) for k, (t, x) in self._kept.items()}
         at, text = self._kept.get(key, (0.0, None))
         age = time.monotonic() - at
         if text is not None and age < FRESH_SECS:
@@ -232,11 +344,16 @@ class Insides:
             return text
         return await asyncio.shield(task)
 
+    def warm(self, pool: asyncpg.Pool) -> None:
+        """Somebody looks at all projects: what the next press needs is made ready."""
+        self.filed.warm(pool)
+        self.writers.warm(pool, datetime.now(UTC) - timedelta(days=USUAL_DAYS))
+
     async def _read(
         self, pool: asyncpg.Pool, got: Counted, sessions: list[dict[str, Any]],
         key: tuple[str, int],
     ) -> bytes | None:
-        out = await inside(pool, got, sessions, *key, self.filed)
+        out = await inside(pool, got, sessions, *key, self.filed, self.writers)
         self._kept.pop(key, None)
         if out is None:
             return None

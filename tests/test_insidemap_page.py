@@ -20,7 +20,7 @@ const T0=Date.UTC(2026,11,20,12)/1000;
 const D=(made,o)=>{const agents=Object.keys(made).map(id=>({id,name:id==='nobody'||id==='nameless'?null:id.slice(5),state:id==='seat:ada'?'working':null,session:id==='seat:ada'?'s1':null,project:'p'}));
   const things=[]; agents.forEach((a,k)=>{for(let i=0;i<made[a.id];i++) things.push(['decision:'+a.id+(made[a.id]-i),i%2,T0-i*600-k,k,'Thing '+i])}); things.sort((x,y)=>y[2]-x[2]);
   return Object.assign({project:'p',days:4,since:'2026-12-16T12:00:00+00:00',until:'2026-12-20T12:00:00+00:00',all:900,people:{Agent:7,Seat:1},left_out:0,agents,
-    kinds:[{type:'Decision',name:'Decisions',group:'work'},{type:'File',name:'Files',group:'changes'}],groups:[{key:'work',name:'Work'},{key:'changes',name:'Changes'},{key:'messages',name:'Messages'},{key:'people',name:'Agents and people'}],things,lines:[],links:[]},o)};
+    kinds:[{type:'Decision',name:'Decisions',group:'work',story:true},{type:'Rarity',name:'Rarities',group:'changes',story:false}],groups:[{key:'work',name:'Work'},{key:'changes',name:'Changes'},{key:'messages',name:'Messages'},{key:'people',name:'Agents and people'}],things,lines:[],links:[]},o)};
 const take=(d,kept)=>{const b=m.imBuild(d,kept||{}); Object.assign(m.IM,{data:d,name:'p',days:d.days,agents:b.agents,by:b.by,at:null}); m.IM.shown=m.imShow(b.agents,null); m.IM.here=b.agents.filter(a=>a.shown||!a.stands); return b};
 const turn=(b,t)=>{const a=b.by[t.who]; return Math.atan2(t.y-a.y,t.x-a.x).toFixed(5)}, far=(b,t)=>{const a=b.by[t.who]; return Math.hypot(t.x-a.x,t.y-a.y)};
 """
@@ -64,11 +64,14 @@ def test_a_new_thing_turns_nobody_and_so_does_the_slider_and_a_later_visit() -> 
 def test_the_card_says_how_much_there_is_and_what_is_not_drawn() -> None:
     got = _run("""
       take(D({'seat:ada':5,'nobody':2})); m.IM.family={id:'f:x',name:'house'}; const all=m.imCardHtml(); m.IM.family=null;
-      take(D({'seat:ada':5},{left_out:1200,days:30})); const cut=m.imCardHtml(); m.IM.data=null; const wait=m.imCardHtml(); m.IM.failed='No.'; return {all,cut,wait,fail:m.imCardHtml()};""")
+      take(D({'seat:ada':5},{left_out:1200,days:30})); const cut=m.imCardHtml(); take(D({'seat:ada':5},{ended:'2026-07-11T12:00:00+00:00',since:'2026-07-07T12:00:00+00:00'})); const rests=m.imCardHtml(), end=m.imEnd(); take(D({'seat:ada':5},{ended:'2026-07-11T12:00:00+00:00',since:'2026-05-11T12:00:00+00:00'})); const wide=[m.imCardHtml(),m.imWider(),m.imHours()]; take(D({'seat:ada':5},{days:0,left_out:9,since:'2026-03-02T12:00:00+00:00'})); const ever=m.imCardHtml(), hours=m.imHours(); m.IM.days=4; m.IM.data=null; const wait=m.imCardHtml(); m.IM.failed='No.'; return {all,cut,rests,wide,end,ever,hours,wait,fail:m.imCardHtml()};""")
     text = re.sub(r"<[^>]+>", " ", got["all"])
     assert "7 things made in the last 4 days. The project holds 900 in all." in text and "Agents that came 7" in re.sub(r"\s+", " ", text)
     assert re.findall(r'data-gm="(\w+)"', got["all"]) == ["out", "into", "open"] and "not drawn" not in got["all"]
-    assert "1200 older things of these days are not drawn" in got["cut"] and "Reading" in got["wait"] and "No." in got["fail"]
+    assert "Last worked on " in got["rests"] and "5 things made in the 4 days up to then." in got["rests"] and got["end"] == 1783771200000
+    assert "5 things made from " in got["wide"][0] and " to that day." in got["wide"][0] and got["wide"][1:] == [True, 61 * 24]
+    assert "5 things made since " in got["ever"] and "9 older things are not drawn: the picture holds the newest 5." in got["ever"] and got["hours"] == 293 * 24
+    assert "1200 older things of this time are not drawn" in got["cut"] and "Reading" in got["wait"] and "No." in got["fail"]
 
 
 @needs_node
@@ -85,13 +88,16 @@ def test_a_group_or_an_agent_quiets_the_rest_and_the_groups_count_what_is_drawn(
 @needs_node
 def test_words_are_text_and_the_list_says_the_same_as_the_picture() -> None:
     got = _run("""
-      const d=D({'seat:ada':2,'nobody':1}); d.things[0][4]='<img src=x>'; d.links=[[0,1,'replies_to']]; const b=take(d), tip=m.imTipHtml(b.things[0]), back=m.imTipHtml(b.things[1]), shut=m.imHearHtml(''), open=m.imHearHtml('seat:ada');
-      return {tip,back,shut,open,url:m.imUrl('a/b c',4)};""")
+      const d=D({'seat:ada':2,'nobody':1}); d.things[0][4]='<img src=x>'; d.links=[[0,1,'replies_to']]; d.joined=[[0,'Cy <x>']]; const b=take(d), tip=m.imTipHtml(b.things[0]), back=m.imTipHtml(b.things[1]), shut=m.imHearHtml(''), open=m.imHearHtml('seat:ada');
+      const told=[]; global.document={getElementById:()=>null}; global.storyOpen=r=>told.push(r); const can=b.things.map(m.imCan); b.things.forEach(t=>m.imPress(t)); d.kinds[1].story=true; const c=take(d), every=m.imHearHtml('seat:ada'); c.things.forEach(t=>m.imPress(t)); delete global.storyOpen; delete global.document;
+      return {told,can,every,tip,back,shut,open,url:m.imUrl('a/b c',4)};""")
     assert "<img" not in got["tip"] + got["open"]
+    assert "joined by Cy" in got["tip"] and "joined by Cy" in got["open"] and "<x>" not in got["tip"] + got["open"] and "joined" not in got["back"]
     assert "Answers: " in got["tip"] or "Answered by: " in got["tip"]
     assert "Answers: " in got["tip"] + got["back"] and "Answered by: " in got["tip"] + got["back"]
     assert got["shut"].count("<li>") == 2 and "data-story" not in got["shut"] and 'data-gm="talk"' in got["shut"]
-    assert got["open"].count("data-story=") == 1 and got["open"].count("<li>") == 4        # a file has no story, and is said all the same
+    assert got["open"].count("data-story=") == 1 and got["open"].count("<li>") == 4        # what has no story is said all the same
+    assert got["can"].count(False) == 1 and len(got["told"]) == 2 + 3 and got["every"].count("data-story=") == 2     # any kind the server has a story of
     assert got["url"] == "/map/project/a%2Fb%20c?days=4"
 
 

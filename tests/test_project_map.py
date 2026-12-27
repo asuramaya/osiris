@@ -11,6 +11,7 @@ import pytest
 from src.actions.core import Actions
 from src.orchestrator import global_map as gm
 from src.orchestrator import project_map as pm
+from src.orchestrator.story import read_story
 
 NOW = datetime.now(UTC)
 
@@ -80,6 +81,10 @@ async def test_each_thing_stands_with_who_made_it_and_a_program_is_nobody(
     words = {t[0]: t[4] for t in out["things"]}
     assert words["decision:one"] == "Paint it" and words["commit:five"] == "Paint"
     assert {k["type"]: k["group"] for k in out["kinds"]}["Commit"] == "changes"
+    assert {k["type"] for k in out["kinds"] if k["story"]} == {
+        "Decision", "Thread", "Commit", "File", "Message"}
+    for t in out["things"]:                 # what is offered is there when it is pressed
+        assert await read_story(actions.pool, t[0]) is not None, t
 
 
 async def test_only_links_made_on_purpose_and_only_between_what_is_shown(
@@ -109,6 +114,38 @@ async def test_a_commit_stands_where_it_was_made_not_where_it_was_brought_in(
     assert len((await _read(actions, days=60))["things"]) == 2
 
 
+async def test_a_project_that_rests_is_shown_as_it_was_when_somebody_last_worked_there(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(pm, "FEW", 2)
+    w = await _world(actions)
+    here = w["here"]
+    for ref, ago in (("commit:last", 40), ("commit:before", 42), ("commit:long", 90)):
+        await _thing(actions, "Commit", ref, ref, "agent:a1", here,
+                     authored_date=(NOW - timedelta(days=ago)).isoformat())
+    # its folder was read in ten days ago: that is not work
+    file = await _thing(actions, "File", "file:one", "shed.py", "cron:gitlog", here)
+    await actions.pool.execute("UPDATE objects SET created_at = $2 WHERE id = $1",
+                               file, NOW - timedelta(days=10))
+    out = await _read(actions)
+    assert [t[0] for t in out["things"]] == ["commit:last", "commit:before"]
+    assert datetime.fromisoformat(out["ended"]) == (NOW - timedelta(days=40)).replace(microsecond=0)
+    monkeypatch.setattr(pm, "FEW", 12)      # so few that all of them are shown, the file apart
+    wide = await _read(actions)
+    assert [t[0] for t in wide["things"]] == ["commit:last", "commit:before", "commit:long"]
+    assert wide["since"] < out["since"]
+    ever = await _read(actions, days=pm.ALL_DAYS)
+    assert [t[0] for t in ever["things"]] == ["file:one", "commit:last", "commit:before",
+                                              "commit:long"]
+    assert ever["ended"] == out["ended"] and ever["people"] == {"Agent": 3}
+    await _thing(actions, "Decision", "decision:now", "now", "agent:a1", here)
+    out = await _read(actions)
+    assert [t[0] for t in out["things"]] == ["decision:now"] and out["ended"] is None
+    assert (await _read(actions, days=pm.ALL_DAYS))["ended"] is None
+    empty = await _read(actions, "away")
+    assert empty["things"] == [] and empty["ended"] is None
+
+
 async def test_more_than_can_be_carried_is_said(
     actions: Actions, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -117,6 +154,8 @@ async def test_more_than_can_be_carried_is_said(
         await _thing(actions, "Decision", f"decision:n{i}", str(i), "agent:a1", w["here"])
     monkeypatch.setattr(pm, "MOST", 3)
     out = await _read(actions)
+    assert (len(out["things"]), out["left_out"]) == (3, 2)
+    out = await _read(actions, days=pm.ALL_DAYS)
     assert (len(out["things"]), out["left_out"]) == (3, 2)
 
 
@@ -155,11 +194,12 @@ async def test_the_address_answers_once_for_several_readers(
         first, again = [await c.get("/map/project/here") for _ in range(2)]
         assert first.status_code == 200 and first.content == again.content
         assert set(json.loads(first.content)) == {
-            "project", "days", "since", "until", "all", "people", "left_out", "agents", "kinds",
-            "groups", "things", "lines", "links"}
+            "project", "days", "since", "until", "ended", "all", "people", "left_out", "agents",
+            "kinds", "groups", "things", "lines", "links", "joined"}
         assert reads == [("here", 4)]
         assert (await c.get("/map/project/nowhere")).status_code == 404
-        assert (await c.get("/map/project/here", params={"days": 0})).status_code == 422
+        assert (await c.get("/map/project/here", params={"days": 0})).status_code == 200
+        assert (await c.get("/map/project/here", params={"days": 91})).status_code == 422
         away = await c.get("/map/project/here", headers={"origin": "https://elsewhere.example"})
         assert away.status_code == 403
 

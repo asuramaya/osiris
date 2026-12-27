@@ -181,7 +181,10 @@ function globalmapSync() {
   if (show && !document.getElementById('gm-stage')) gmOn(chat); else if (!show && document.getElementById('gm-stage')) gmOff(chat);
   gmBar();
 }
-function gmPick(map) { GM.on = map; gmStore(GM_VIEW, map ? 'map' : 'table'); globalmapSync(); if (!map && typeof overviewPaint === 'function') overviewPaint(); }
+// The project whose inside the map shows, for the head above, which is drawn again when that changes.
+function gmProject() { return GM.on && gmHere() && gmWide() ? IM.name : ''; }
+function gmHead() { if (typeof talkPaintFrame === 'function') talkPaintFrame(); }
+function gmPick(map) { GM.on = map; gmStore(GM_VIEW, map ? 'map' : 'table'); globalmapSync(); gmHead(); if (!map && typeof overviewPaint === 'function') overviewPaint(); }
 function gmOff(chat) { chat.classList.remove('gm-shown'); var s = document.getElementById('gm'); if (s) s.remove(); if (GM.ro) GM.ro.disconnect(); clearInterval(GM.timer); clearTimeout(GM.again); cancelAnimationFrame(GM.move); cancelAnimationFrame(GM.frame); GM.frame = 0; GM.hover = null; GM.view = null; GM.said = null; GM.point = ''; imLeave(); }
 function gmOn(chat) {
   chat.classList.add('gm-shown');
@@ -196,16 +199,18 @@ function gmOn(chat) {
 }
 // The slider: fourteen days for all projects; for one project the days that are chosen beside it.
 function gmTimeRow() {
-  var row = document.getElementById('gm-time'), inside = !!IM.name, hours = inside ? IM.days * 24 : GM_HOURS, key = inside + '|' + hours + '|' + (inside ? IM.name : ''); if (!row) return; if (GM.timed === key) return; GM.timed = key;
+  var row = document.getElementById('gm-time'), inside = !!IM.name, hours = inside ? imHours() : GM_HOURS, key = inside + '|' + (inside ? IM.days : '') + '|' + hours + '|' + (inside ? IM.name + '|' + (IM.data && IM.data.ended) + imWider() : ''); if (!row) return; if (GM.timed === key) return; GM.timed = key;
   var held = row.contains(document.activeElement) && document.activeElement.dataset.id, at = inside ? null : GM.at;
-  row.innerHTML = (inside ? '<div class="gm-seg" role="group" aria-label="How far back">' + IM_SPANS.map(function(d) { return '<button type="button" data-gm="days" data-id="' + d + '" aria-pressed="' + (d === IM.days) + '">' + (d === 1 ? '1 day' : d + ' days') + '</button>'; }).join('') + '</div>' : '<span>14 days ago</span>') +
+  row.innerHTML = (inside ? '<div class="gm-seg" role="group" aria-label="How far back">' + IM_SPANS.map(function(d) { return '<button type="button" data-gm="days" data-id="' + d + '" aria-pressed="' + (d === IM.days && !imWider()) + '">' + (d === 0 ? 'All' : d === 1 ? '1 day' : d + ' days') + '</button>'; }).join('') + '</div>' : '<span>14 days ago</span>') +
     '<input type="range" id="gm-range" min="0" max="' + hours + '" step="1" value="' + hours + '" aria-label="Time"><output id="gm-when" for="gm-range">Now</output><button type="button" id="gm-now" class="gm-chip" data-gm="now" hidden>Back to now</button>';
   var r = document.getElementById('gm-range'); r.oninput = function() { gmTime(hours - Number(r.value)); };
+  gmWhen(null);
   if (at) { r.value = hours - Math.round((Date.now() - at) / 36e5); gmWhen(at); }
   if (held) row.querySelectorAll('[data-id]').forEach(function(b) { if (b.dataset.id === held) b.focus({ preventScroll: true }); });
 }
 function gmWhen(at) {
-  document.getElementById('gm-when').textContent = at ? new Date(at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Now';
+  var rests = !at && GM.inside && IM.data && IM.data.ended;   // nothing came after that day
+  document.getElementById('gm-when').textContent = at ? new Date(at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : rests ? imDate(rests) : 'Now';
   document.getElementById('gm-now').hidden = !at;
 }
 function gmTime(hoursAgo) {
@@ -306,6 +311,7 @@ function gmInto(id) {
   GM.into = id && GM.by[id] ? id : ''; var n = gmNode();
   if (n && n.t !== 'f') imEnter(n.name, n.homes && n.homes[0]);   // the picture comes nearer while the inside is read
   gmTimeRow(); gmBar(); gmSay(); if (!GM.inside) gmFit(false);
+  gmHead();
 }
 // While the picture moves it is made of what is drawn already; it is drawn sharp when it rests.
 function gmMoving() { GM.moving = true; clearTimeout(GM.rest); GM.rest = setTimeout(function() { GM.moving = false; gmDraw(); }, 140); }

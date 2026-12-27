@@ -24,10 +24,18 @@ FILES_MAX = 40            # changed files named for one commit
 AROUND_EACH = 2           # what the agent did before, and after
 COMMITS_MAX = 8
 NAMED_BEFORE_H = 12       # a hash in the words counts if the commit is at most this much older
-_HASH = re.compile(r"\b[0-9a-f]{8,12}\b")
+_HASH = re.compile(r"\b[0-9a-f]{7,12}\b")
 _SHORT = re.compile(r"^[0-9a-f]{6,12}$")
+_WHOLE_ID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 _TEXT_MAX = 1500
 _PERSON = ("operator", "analyst:operator", "console")     # sources that are the person
+_FULL = ("Decision", "Thread", "Commit", "Message")     # told here; the others in story_thing.py
+
+
+def tells(kind: str) -> bool:
+    """Whether there is a story of a thing of this kind, so a page offers one only then."""
+    from src.orchestrator.story_thing import THINGS
+    return kind in _FULL or kind in THINGS
 
 
 def _text(value: Any) -> str:
@@ -102,12 +110,19 @@ async def _resolve(pool: asyncpg.Pool, ref: str) -> asyncpg.Record | None:
         return await pool.fetchrow(
             sel + "WHERE canonical = $1 ORDER BY (type IN ('Decision','Thread','Commit',"
             "'Message')) DESC, type LIMIT 1", ref)
+    if _WHOLE_ID.match(ref):         # the id the console's own lists carry
+        return await pool.fetchrow(sel + "WHERE id = $1::text::uuid", ref)
     if _SHORT.match(ref):
-        return await pool.fetchrow(
+        found = await pool.fetchrow(
             sel + "WHERE type IN ('Decision','Thread','Commit') AND ("
             "canonical LIKE 'decision:' || $1 || '%' OR canonical LIKE 'thread:' || $1 || '%' "
             "OR canonical LIKE 'commit:' || $1 || '%') "
             "ORDER BY (type = 'Decision') DESC, (type = 'Thread') DESC LIMIT 1", ref)
+        if found is None and len(ref) == 8:      # the first letters of an id, as agents write it
+            found = await pool.fetchrow(
+                sel + "WHERE id BETWEEN ($1 || '-0000-0000-0000-000000000000')::uuid "
+                "AND ($1 || '-ffff-ffff-ffff-ffffffffffff')::uuid ORDER BY created_at LIMIT 1", ref)
+        return found
     return None
 
 
@@ -192,24 +207,35 @@ async def _repo_paths(pool: asyncpg.Pool, first: str | None) -> list[tuple[str, 
     return sorted(found, key=lambda x: x[0] != first)
 
 
-async def _git_has(path: str, hashes: list[str]) -> dict[str, dict[str, str]]:
-    """Which of these hashes the repository at `path` holds as a commit, with the title and the
-    day it was made. One git process for all of them."""
+# One small shell asks every folder, twelve at a time: starting 48 programs out of a large server
+# took it 1.7 s, and starting one takes a few ms. $1 the hashes, then the folders in their order.
+# A hash a repository does not hold is passed over, it never hides the others.
+_ASK_GIT = (
+    'h=$1; shift; i=0; for p; do git -C "$p" log --no-walk=unsorted --ignore-missing '
+    '--format="$i%x1f%H%x1f%cI%x1f%s" $h -- 2>/dev/null & i=$((i+1)); '
+    '[ $((i%12)) -eq 0 ] && wait; done; wait')
+
+
+async def _git_has(paths: list[str], hashes: list[str]) -> list[dict[str, dict[str, str]]]:
+    """For each folder, which of these hashes its repository holds as a commit, with the title
+    and the day it was made."""
+    got: list[dict[str, dict[str, str]]] = [{} for _ in paths]
+    if not paths or not hashes:
+        return got
     try:
         proc = await asyncio.create_subprocess_exec(
-            "git", "-C", path, "log", "--no-walk=unsorted", "--format=%H%x1f%cI%x1f%s%x1f%an",
-            *hashes, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            "sh", "-c", _ASK_GIT, "sh", " ".join(hashes), *paths,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=2.0)
     except (OSError, TimeoutError):
-        return {}
-    got: dict[str, dict[str, str]] = {}
+        return got
     for line in out.decode("utf-8", "replace").splitlines():
-        full, _, rest = line.partition("\x1f")
-        at, _, rest = rest.partition("\x1f")
-        title, _, _by = rest.partition("\x1f")
+        n, _, rest = line.partition("\x1f")
+        full, _, rest = rest.partition("\x1f")
+        at, _, title = rest.partition("\x1f")
         for h in hashes:
-            if full.startswith(h):
-                got[h] = {"full": full, "at": at, "title": title}
+            if full.startswith(h) and n.isdigit():
+                got[int(n)][h] = {"full": full, "at": at, "title": title}
     return got
 
 
@@ -231,14 +257,16 @@ async def _commit_objects(pool: asyncpg.Pool, hashes: list[str],
             out.append(r)
     if missing:
         paths = await _repo_paths(pool, project)
-        # every repository at once: one git process each, the answer of the slowest
-        found = await asyncio.gather(*[_git_has(path, list(missing)) for _, path in paths])
-        for (repo, path), hits in zip(paths, found, strict=True):
-            for h, info in hits.items():
-                if h in missing:
-                    out.append({"id": None, "canonical": f"commit:{info['full']}", "git": info,
-                                "path": path, "repo": repo})
-                    missing.remove(h)
+        # the story's own project first; the others only for what it does not hold
+        own = 1 if paths and paths[0][0] == project else 0
+        for part in (paths[:own], paths[own:]):
+            found = await _git_has([path for _, path in part], list(missing))
+            for (repo, path), hits in zip(part, found, strict=True):
+                for h, info in hits.items():
+                    if h in missing:
+                        out.append({"id": None, "canonical": f"commit:{info['full']}",
+                                    "git": info, "path": path, "repo": repo})
+                        missing.remove(h)
     return out
 
 
@@ -456,6 +484,17 @@ async def _handles(pool: asyncpg.Pool, agents: list[str]) -> dict[str, str]:
     return got
 
 
+# "From <name>, on mail <number>." in front of the words is the mail's address, not its subject
+_ADDRESS_FRONT = re.compile(
+    r"^\s*from [\w .'-]{1,30}?,?\s+(?:on|about|re|in reply to)\s+(?:mail|mails)\s+\d+"
+    r"[^.:\n]{0,40}[.:]\s*",
+    re.I)
+
+
+def _titled(text: Any) -> str:
+    return _ADDRESS_FRONT.sub("", str(text or ""), count=1) or str(text or "")
+
+
 def _agent_of(source: str) -> str:
     return source if source.startswith("agent:") else ""
 
@@ -471,7 +510,7 @@ async def read_story(
     if anchor is None:
         return None
     kind, canonical = anchor["type"], anchor["canonical"]
-    if kind not in ("Decision", "Thread", "Commit", "Message"):
+    if kind not in _FULL:
         from src.orchestrator.story_thing import THINGS, read_thing
         return await read_thing(pool, anchor, guesses=guesses) if kind in THINGS else None
     asked: dict[str, Any] | None = None
@@ -699,7 +738,7 @@ async def read_story(
 
     for part in (asked, answered):
         if part:
-            part["line"] = line_title(part.get("text"), part.pop("_headline", None))
+            part["line"] = line_title(_titled(part.get("text")), part.pop("_headline", None))
 
     story: dict[str, Any] = {
         "ref": canonical,
@@ -708,7 +747,7 @@ async def read_story(
         "took": took, "around": around, "sources": sorted(set(sources)),
         "exchange": [{"ref": f"message:{m['id']}", "who": m["from_agent"], "to": m["to_agent"],
                       "at": _iso(m["created_at"]), "text": str(m["body"] or "")[:_TEXT_MAX],
-                      "line": line_title(m["body"], m.get("headline"))}
+                      "line": line_title(_titled(m["body"]), m.get("headline"))}
                      for m in exchange] or None,
         "guesses_included": bool(guesses)}
     if guesses:

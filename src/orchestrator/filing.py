@@ -112,6 +112,31 @@ async def projects_of(
     return filed
 
 
+async def maybe_of(pool: asyncpg.Pool, project: uuid.UUID) -> list[uuid.UUID]:
+    """Everything `projects_of` could file to this one project, and some it will not: found from
+    the project's end, so one small project is not looked for among all objects. Ask
+    `projects_of` about these; tests/test_filing.py holds that none is missing."""
+    names = await pool.fetch(
+        "WITH RECURSIVE f(id, canonical, depth) AS ("
+        "  SELECT id, canonical, 0 FROM objects WHERE id = $1 UNION"
+        "  SELECT o.id, o.canonical, f.depth + 1 FROM objects o JOIN f ON o.merged_into = f.id"
+        "  WHERE f.depth < 100) "
+        "SELECT f.id, f.canonical, al.alias FROM f LEFT JOIN object_aliases al "
+        "  ON al.object_id = f.id AND al.type = 'SoftwareProject'", project)
+    ids = list({r["id"] for r in names})
+    called = {str(r[k]).removeprefix("repo:") for r in names for k in ("canonical", "alias")
+              if r[k]}
+    found = {*ids, *(r["id"] for r in await pool.fetch(
+        "SELECT from_id AS id FROM links WHERE to_id = ANY($1::uuid[]) AND type IN "
+        "('in_repo','worktree_of','governs','broadcast_to','works_in') UNION "
+        "SELECT object_id FROM current_assertions "
+        "WHERE name = 'project' AND value #>> '{}' = ANY($2::text[])", ids, list(called)))}
+    found |= {r["id"] for r in await pool.fetch(
+        "SELECT from_id AS id FROM links WHERE type = 'sent_by' AND to_id = ANY($1::uuid[])",
+        list(found))}
+    return list(found)
+
+
 async def _add_active(
     pool: asyncpg.Pool, filed: dict[uuid.UUID, uuid.UUID], rows: list[Any],
 ) -> None:

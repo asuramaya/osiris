@@ -7,7 +7,7 @@
  * A thing keeps its direction for as long as it is shown: a new one comes in at the middle and the others move outwards by
  * one place, and the slider only takes the newest away. So nothing turns or jumps. */
 const IM = { name: '', family: null, days: 4, at: null, data: null, shown: [], here: [], agents: [], by: {}, lines: [], kept: new Map(), asked: 0, marks: null, failed: '', said: null };
-const IM_PLACES = 'osiris.global.inside', IM_SPANS = [1, 4, 14, 30], IM_TURN = 2.39996, IM_STORY = { Decision: 1, Thread: 1, Commit: 1, Message: 1 };
+const IM_PLACES = 'osiris.global.inside', IM_SPANS = [1, 4, 14, 30, 0], IM_TURN = 2.39996;
 const IM_LOOKS = { Decision: ['diamond', 'purple'], Thread: ['ring', 'purple'], Commit: ['square', 'blue'], File: ['frame', 'blue'], Artifact: ['frame', 'blue'], Message: ['dot', 'muted'] };
 const IM_WORDS = { replies_to: 'Answers', answers: 'Settles', decided_in: 'Decided in', resolved_by: 'Settled by', supersedes: 'Replaces', implements: 'Carries out', narrows: 'Narrows', rediscovers: 'Found again', grounded_by: 'Rests on', noted_in: 'Noted in', cites: 'Names', witnesses: 'Speaks for', refuted_by: 'Refuted by' };
 const IM_BACK = { replies_to: 'Answered by', answers: 'Settled by', decided_in: 'Holds the decision', resolved_by: 'Settles', supersedes: 'Replaced by', implements: 'Carried out by', narrows: 'Narrowed by', rediscovers: 'Found again in', grounded_by: 'Ground for', noted_in: 'Notes', cites: 'Named by', witnesses: 'Backed by', refuted_by: 'Refutes' };
@@ -55,6 +55,7 @@ function imBuild(d, kept) {
     var a = d.agents[t[3]]; sizes[a.id]++;
     var n = { id: 'i:' + t[0], t: 'i', ref: t[0], kind: d.kinds[t[1]], at: t[2] * 1000, who: a.id, name: t[4], i: i, r: 5, links: [], x: 0, y: 0 }; own[a.id].push(n); by[n.id] = n; return n;
   });
+  (d.joined || []).forEach(function(j) { things[j[0]].joined = j[1]; });
   d.links.forEach(function(l) { var a = things[l[0]], b = things[l[1]]; a.links.push([IM_WORDS[l[2]] || 'With', b]); b.links.push([IM_BACK[l[2]] || 'With', a]); });
   var places = imPlaces(sizes, kept.places), marks = {}, agents = d.agents.map(function(a) {
     var p = places[a.id], n = { id: a.id, t: a.id === GM_YOU ? 'y' : 'a', name: imName(a), a: a, x: p.x, y: p.y, r: 15, reach: p.r, step: imStep(sizes[a.id]), mine: own[a.id], shown: 0, ox: 0, oy: 1, stands: a.id === 'nobody' || a.id === 'nameless' };
@@ -124,17 +125,30 @@ function imSet() {
 function imEnter(name, family) { IM.name = name; IM.family = family || null; IM.at = null; IM.failed = ''; GM.who = ''; GM.group = ''; imRead(); }
 function imLeave() { IM.name = ''; IM.asked++; IM.data = null; IM.agents = []; IM.here = []; IM.shown = []; IM.by = {}; IM.lines = []; clearTimeout(IM.again); IM.again = 0; GM.inside = false; }
 function imDays(days) { if (days === IM.days) return; IM.days = days; IM.at = null; gmTimeRow(); imRead(); }
-function imTime(hoursAgo) { IM.at = hoursAgo && IM.data ? Date.parse(IM.data.until) - hoursAgo * 36e5 : null; imSet(); gmBar(); gmSay(); gmDraw(); }
+// Where the time shown ends: now, or for a project that rests the day somebody last worked there. Days 0 are all there were.
+function imEnd() { return Date.parse(IM.data.ended || IM.data.until); }
+function imHours() { return IM.days && !(IM.data && IM.data.ended && IM.data.days === IM.days) ? IM.days * 24 : IM.data && IM.data.days === IM.days ? Math.max(1, Math.ceil((imEnd() - Date.parse(IM.data.since)) / 36e5)) : 24; }
+// A project that rests may be shown further back than was asked for, so that there is something to see.
+function imWider() { var d = IM.data; return !!(d && d.ended && d.days && imEnd() - Date.parse(d.since) > d.days * 864e5 + 6e4); }
+function imDate(at) { var d = new Date(at), o = { day: 'numeric', month: 'long' }; if (d.getFullYear() !== new Date().getFullYear()) o.year = 'numeric'; return d.toLocaleDateString([], o); }
+function imMade(d, n) {
+  if (!d.things.length) return 'Nobody has made anything here yet.';
+  var last = d.ended ? 'Last worked on ' + imDate(d.ended) + '. ' : '', many = gmMany(n, 'thing'), days = d.days === 1 ? '24 hours' : d.days + ' days';
+  if (!d.days) return last + many + (IM.at ? ' made by then, from ' : ' made since ') + imDate(d.since) + (IM.at ? ' on.' : '.');
+  if (imWider()) return last + many + ' made from ' + imDate(d.since) + ' to ' + (IM.at ? 'the time shown' : 'that day') + '.';
+  return last + many + (IM.at ? ' made by then in these ' + days : d.ended ? ' made in the ' + days + ' up to then' : ' made in the last ' + days) + '.';
+}
+function imTime(hoursAgo) { IM.at = hoursAgo && IM.data ? imEnd() - hoursAgo * 36e5 : null; imSet(); gmBar(); gmSay(); gmDraw(); }
 
 // ── Words ───────────────────────────────────────────────────────────────────
 function imOne(kind) { return { Decision: 'Decision', Thread: 'Thread', Commit: 'Commit', Message: 'Message', File: 'File' }[kind.type] || kind.name; }
 function imTipHtml(n) {
   var who = IM.by[n.who], by = who.id === 'nobody' ? 'not by an agent' : who.id === 'nameless' ? 'by an agent without a name' : 'by ' + (who.t === 'y' ? 'you' : who.name);
-  return '<b>' + gmText(n.name) + '</b><span>' + gmText(imOne(n.kind) + ' ' + by + ', ' + gmAgo(new Date(n.at).toISOString())) + '</span>' +
+  return '<b>' + gmText(n.name) + '</b><span>' + gmText(imOne(n.kind) + ' ' + by + (n.joined ? ', joined by ' + n.joined : '') + ', ' + gmAgo(new Date(n.at).toISOString())) + '</span>' +
     n.links.slice(0, 5).map(function(l) { return '<span>' + gmText(l[0] + ': ' + l[1].name) + '</span>'; }).join('') + (n.links.length > 5 ? '<span>' + gmMany(n.links.length, 'link') + ' in all</span>' : '');
 }
 function imAgentHtml(n) {
-  var row = n.a.session && typeof talkSessions === 'function' ? talkSessions().find(function(s) { return s.id === n.a.session; }) : null, made = gmMany(n.shown, 'thing') + ' made here in ' + (IM.data.days === 1 ? 'one day' : IM.data.days + ' days');
+  var row = n.a.session && typeof talkSessions === 'function' ? talkSessions().find(function(s) { return s.id === n.a.session; }) : null, made = gmMany(n.shown, 'thing') + ' made here' + (IM.data.days && !imWider() ? ' in ' + (IM.data.days === 1 ? 'one day' : IM.data.days + ' days') : '');
   if (n.id === 'nobody') return '<b>Not by an agent</b><span>' + made + ', by programs or by somebody the graph does not know</span>';
   return '<b>' + gmText(n.name) + '</b><span>' + (n.t === 'y' || n.stands || IM.at ? '' : gmState(n.a.state) + '. ') + made + '</span>' + (!IM.at && row && row.line ? '<span>' + gmText(row.line) + '</span>' : '') + (n.newest ? '<span>Newest: ' + gmText(n.newest.name) + '</span>' : '');
 }
@@ -143,8 +157,8 @@ function imCardHtml() {
   var html = '<div class="gm-path">' + step('out', '', 'Global') + (IM.family ? step('into', IM.family.id, IM.family.name) : '') + '<b>' + gmText(IM.name) + '</b></div>';
   if (IM.failed && !d) return html + '<p>' + gmText(IM.failed) + '</p>'; if (!d) return html + '<p>Reading…</p>';
   var counts = imCounts(), came = Object.keys(d.people).reduce(function(s, k) { return s + (k === 'Agent' ? d.people[k] : 0); }, 0);
-  return html + '<p>' + gmMany(IM.shown.length, 'thing') + (IM.at ? ' made by then in these ' : ' made in the last ') + (d.days === 1 ? '24 hours' : d.days + ' days') + '. The project holds ' + gmCount(d.all) + ' in all.</p>' +
-    (d.left_out ? '<p>' + gmMany(d.left_out, 'older thing') + ' of these days ' + (d.left_out === 1 ? 'is' : 'are') + ' not drawn: choose fewer days to see all of them.</p>' : '') +
+  return html + '<p>' + imMade(d, IM.shown.length) + ' The project holds ' + gmCount(d.all) + ' in all.</p>' +
+    (d.left_out ? '<p>' + gmMany(d.left_out, 'older thing') + (d.days ? ' of this time ' : ' ') + (d.left_out === 1 ? 'is' : 'are') + ' not drawn: ' + (d.days ? 'choose fewer days to see all of them.' : 'the picture holds the newest ' + gmCount(d.things.length) + '.') + '</p>' : '') +
     '<dl>' + d.kinds.filter(function(k) { return counts[k.type]; }).sort(function(a, b) { return counts[b.type] - counts[a.type]; }).map(function(k) { var l = imLook(k); return '<div><dt><i class="im-mark ' + l[0] + ' ' + l[1] + '" aria-hidden="true"></i>' + gmText(k.name) + '</dt><dd>' + gmCount(counts[k.type]) + '</dd></div>'; }).join('') +
     (came && !IM.at ? '<div><dt>Agents that came</dt><dd>' + gmCount(came) + '</dd></div>' : '') + '</dl>' +
     '<button type="button" class="gm-open" data-gm="open" data-id="' + gmText(IM.name) + '">Open ' + gmText(IM.name) + '</button>';
@@ -155,7 +169,7 @@ function imHearHtml(open) {
     var on = open === a.id;
     return '<li>' + (a.a.session ? '<button type="button" tabindex="-1" data-gm="talk" data-id="' + gmText(a.a.session) + '">' + gmText(a.name + ', ' + gmState(a.a.state)) + '</button>' : gmText(a.name)) +
       (a.shown ? '<button type="button" tabindex="-1" data-gm="hear" data-id="' + gmText(a.id) + '" aria-expanded="' + on + '">' + gmMany(a.shown, 'thing') + ' by ' + gmText(a.name) + '</button>' : '') +
-      (on ? '<ol>' + IM.shown.filter(function(t) { return t.who === a.id; }).map(function(t) { var w = gmText(imOne(t.kind) + ': ' + t.name + ', ' + gmAgo(new Date(t.at).toISOString())); return '<li>' + (IM_STORY[t.kind.type] ? '<button type="button" tabindex="-1" data-story="' + gmText(t.ref) + '">' + w + '</button>' : w) + '</li>'; }).join('') + '</ol>' : '') + '</li>';
+      (on ? '<ol>' + IM.shown.filter(function(t) { return t.who === a.id; }).map(function(t) { var w = gmText(imOne(t.kind) + ': ' + t.name + (t.joined ? ', joined by ' + t.joined : '') + ', ' + gmAgo(new Date(t.at).toISOString())); return '<li>' + (t.kind.story ? '<button type="button" tabindex="-1" data-story="' + gmText(t.ref) + '">' + w + '</button>' : w) + '</li>'; }).join('') + '</ol>' : '') + '</li>';
   }).join('');
 }
 
@@ -168,7 +182,7 @@ function imShape(x, shape, X, Y, r) {
 }
 function imPaint(x, C, V, w, h, f) {
   var z = V.z, H = GM.hover, X = function(n) { return n.x * z + V.x; }, Y = function(n) { return n.y * z + V.y; }, ink = function(a) { return 'rgb(' + C.ink + ' / ' + a + ')'; };
-  var end = IM.at || Date.parse(IM.data.until), span = IM.data.days * 864e5, r = Math.max(1.5, 4.4 * Math.min(2, z)), heaps = new Map();
+  var end = IM.at || imEnd(), span = imHours() * 36e5, r = Math.max(1.5, 4.4 * Math.min(2, z)), heaps = new Map(), old = IM.shown.length <= 40 ? 6 : 3;      // among few things the oldest is not made faint
   GM.lines.forEach(function(l) {
     var on = H && (H === l.a || H === l.b), lit = f.who ? l.a.id === f.who || l.b.id === f.who : !f.group || f.group === 'messages';
     x.strokeStyle = ink(on ? 0.5 : lit ? (f.who ? 0.4 : 0.13) : 0.03); x.lineWidth = Math.min(5, 0.8 + Math.sqrt(l.n) / 6) * Math.max(0.7, Math.min(1.4, z)); x.beginPath(); x.moveTo(X(l.a), Y(l.a)); x.quadraticCurveTo(l.mx * z + V.x, l.my * z + V.y, X(l.b), Y(l.b)); x.stroke();
@@ -176,7 +190,7 @@ function imPaint(x, C, V, w, h, f) {
   // alike things are drawn with one stroke: there can be thousands
   IM.shown.forEach(function(t) {
     var a = X(t), b = Y(t); if (a < -9 || b < -9 || a > w + 9 || b > h + 9) return;
-    var look = imLook(t.kind), lit = imLit(t, f), dim = lit ? Math.max(3, Math.round(10 - Math.max(0, end - t.at) / span * 7)) : 1, key = look[0] + '|' + look[1] + '|' + dim, heap = heaps.get(key); if (!heap) heaps.set(key, heap = []); heap.push(a, b);
+    var look = imLook(t.kind), lit = imLit(t, f), dim = lit ? Math.max(old, Math.round(10 - Math.max(0, end - t.at) / span * (10 - old))) : 1, key = look[0] + '|' + look[1] + '|' + dim, heap = heaps.get(key); if (!heap) heaps.set(key, heap = []); heap.push(a, b);
   });
   heaps.forEach(function(list, key) {
     var k = key.split('|'), hollow = k[0] === 'ring' || k[0] === 'frame', col = C[k[1]]; x.globalAlpha = Number(k[2]) / 10; x.beginPath(); for (var i = 0; i < list.length; i += 2) imShape(x, k[0], list[i], list[i + 1], hollow ? r * 0.85 : r);
@@ -204,9 +218,9 @@ function imPaint(x, C, V, w, h, f) {
   else IM.shown.slice().sort(function(a, b) { return b.at - a.at; }).some(function(t, i) { var a = X(t), b = Y(t); if (a > 0 && b > 0 && a < w && b < h && imLit(t, f)) say(short(t.name, 38), [[a, b - r - 9, 'c'], [a, b + r + 9, 'c'], [a + r + 5, b, 'l'], [a - r - 5, b, 'r']], 12, C.text, false, false, 1); return i > 1500; });
 }
 function imPress(n) {
-  if (n.t === 'i') { if (IM_STORY[n.kind.type] && typeof storyOpen === 'function') storyOpen(n.ref, document.getElementById('gm-canvas')); return; }
+  if (n.t === 'i') { if (n.kind.story && typeof storyOpen === 'function') storyOpen(n.ref, document.getElementById('gm-canvas')); return; }
   if (n.a.session && typeof openConversation === 'function') { openConversation(n.a.session); return; }
   GM.who = GM.who === n.id ? '' : n.id; gmBar(); gmDraw();
 }
-function imCan(n) { return n.t !== 'i' || (!!IM_STORY[n.kind.type] && typeof storyOpen === 'function'); }
-if (typeof module !== 'undefined' && module.exports) module.exports = { IM, imPlaces, imNumber, imBuild, imShow, imLit, imTipHtml, imCardHtml, imHearHtml, imUrl, imReach, imLook, imCounts };
+function imCan(n) { return n.t !== 'i' || (!!n.kind.story && typeof storyOpen === 'function'); }
+if (typeof module !== 'undefined' && module.exports) module.exports = { IM, imPlaces, imNumber, imBuild, imShow, imLit, imTipHtml, imCardHtml, imHearHtml, imUrl, imReach, imLook, imCounts, imEnd, imHours, imDate, imMade, imWider, imPress, imCan };

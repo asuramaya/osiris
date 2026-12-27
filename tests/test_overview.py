@@ -97,10 +97,15 @@ def test_global_and_a_project_keep_their_own_page_beside_details_and_one_agents_
     script = (f"const c=require({json.dumps(str(_STATIC / 'conversation.js'))});global.CREW={{who:false}};"
               "global.homeText=s=>String(s);"
               "c.TALK.project='osiris'; const page=c.talkHeadHtml({name:'osiris',project:''},null,Date.now(),{});"
+              "global.gmProject=()=>'a<b'; c.TALK.project='*'; global.homeText=s=>String(s).replace('<','&lt;'); const inside=c.talkHeadHtml({name:'Global',project:''},null,Date.now(),{});"
+              "global.gmProject=()=>''; const all=c.talkHeadHtml({name:'Global',project:''},null,Date.now(),{});"
               "CREW.who=true; const who=c.talkHeadHtml({name:'Open work of Ada',project:''},null,Date.now(),{});"
-              "const here=c.TALK; process.stdout.write(JSON.stringify({page,who}))")
+              "const here=c.TALK; process.stdout.write(JSON.stringify({page,who,inside,all}))")
     got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True).stdout)
     assert "data-det-toggle" in got["page"] and "det-more" not in got["page"]        # Details beside the page, and no menu of an agent's acts
+    # a project seen from the inside on the map is named, and Everything before it leads out again
+    assert 'data-gm="out"' in got["inside"] and '<span class="hd-here" aria-current="page">a&lt;b</span>' in got["inside"]
+    assert '<span class="hd-here" aria-current="page">Everything</span>' in got["all"] and "data-gm" not in got["all"]
     assert "data-det-toggle" not in got["who"]                                      # the open work of one agent is Details alone, as it was
     src = (_STATIC / "conversation.js").read_text()
     assert "var wide = !!TALK.project && !!CREW.who;" in src                        # only that one is the wide page

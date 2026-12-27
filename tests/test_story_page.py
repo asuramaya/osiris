@@ -151,3 +151,23 @@ def test_the_bold_line_is_the_servers_own_the_reason_stands_once_and_a_moment_no
 def test_the_conversation_at_the_side_stands_in_one_column() -> None:
     css = (_STATIC / "story.css").read_text()
     assert ".talk.sty-talk { display: block;" in css
+
+
+@needs_node
+def test_before_and_after_leave_what_a_machine_wrote_and_take_the_nearest_real_thing() -> None:
+    got = _run("""
+      const d={ref:'decision:x',kind:'decision',around:{agent:'agent:a',name:'Ada',
+        before:[{kind:'mail',ref:'message:1',words:'Looked at the wiring'},{kind:'mail',ref:'message:2',words:'Ada just compaction, new generation agent:a-g9. the daemon'}],
+        after:[{kind:'mail',ref:'message:3',words:'stopping; assignment finished'},{kind:'decision',ref:'decision:n',words:'Use felt'},{kind:'mail',ref:'message:4',words:'Checked the lamp'}]}};
+      return {near:s.storyNeighbours(d), html:s.storyAround(d.around), only:s.storyAround({agent:'a',before:[{kind:'mail',ref:'m:1',words:'just compaction'}],after:[]})};""")
+    assert got["near"] == {"prev": "message:1", "next": "decision:n"}
+    assert "Looked at the wiring" in got["html"] and "Use felt" in got["html"] and "compaction" not in got["html"] and "stopping" not in got["html"]
+    assert got["only"] == ""
+
+
+def test_the_map_names_open_the_story_without_a_button_and_the_moment_stands_out_without_a_bar() -> None:
+    console = (_STATIC / "console.js").read_text()
+    assert 'class="sty-name" data-story=' in console and 'class="sty-open"' not in console
+    css = (_STATIC / "story.css").read_text()
+    assert ".sty-turn.sty-here { background: var(--panel2); box-shadow: 0 0 0 1px var(--border2); }" in css and ".talk.sty-talk { display: block;" in css
+    assert "x.open = true" in (_STATIC / "story.js").read_text()
