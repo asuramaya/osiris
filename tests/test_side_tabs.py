@@ -379,3 +379,26 @@ def test_the_maps_table_says_a_summary_once_shows_the_local_day_and_leaves_activ
     got = _run(go())
     assert not got["errors"], got["errors"]
     assert got["m"] == {"day": True, "again": [True, False, True], "previewCut": False, "previewMore": True, "activeCell": False, "retiredCell": True}, got
+
+
+def test_the_maps_table_draws_the_first_rows_at_once_and_the_rest_as_it_is_scrolled_to(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1500, calls)
+            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse'")
+            out = {"errors": errors, "m": await page.evaluate("""(() => {
+              const items = Array.from({ length: 5000 }, (_, i) => ({ id: 'id' + i, type: ['Decision', 'Message', 'Commit', 'Thread'][i % 4], canonical: 'x:' + i, status: 'active', created_at: new Date(Date.now() - i * 60000).toISOString(), props: { summary: 'Row ' + i + ' words' }, display_label: 'Row ' + i }));
+              const c = document.getElementById('browse-table'), t0 = performance.now(); renderTableProjection(c, items); const ms = performance.now() - t0;
+              const first = c.querySelectorAll('tr.ee-row').length, nodes = c.querySelectorAll('*').length, sentinel = !!c.querySelector('[data-auto-more][onclick="tableMore()"]');
+              let steps = 0; while (c.querySelector('[onclick="tableMore()"]') && steps < 100) { tableMore(); steps++; }
+              const all = c.querySelectorAll('tr.ee-row').length, last = c.querySelector('tr.ee-row:last-of-type .ee-name').textContent;
+              toggleTableSort('name'); renderTableProjection(c, items); const again = c.querySelectorAll('tr.ee-row').length;
+              return { fast: ms < 80, first, nodes: nodes < 2500, sentinel, all, last, steps, again }; })()""")}
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["m"] == {"fast": True, "first": 120, "nodes": True, "sentinel": True, "all": 5000, "last": "Row 4999", "steps": 21, "again": 120}, got

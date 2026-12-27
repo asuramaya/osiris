@@ -132,7 +132,7 @@ def test_a_document_says_its_number_in_the_words_and_its_real_name_on_the_card()
     assert mine.count(f'title="{long}. A PDF: it is saved to your computer"') == 2
     assert ">Document 1</a>" in mine and ">Document 2</button>" in mine and "document 1" not in mine.replace("(document 1", "")   # the words say "Document 1" as the box did
     words = re.findall(">([^<>]*\u2026[^<>]*[.]pdf)<", mine)
-    assert [len(w) for w in words] == [20] and all(w.startswith("minutes") and long.endswith(w.split("\u2026")[1]) for w in words)   # the card beside keeps the real name
+    assert [len(w) for w in words] == [36] and all(w.startswith("minutes") and long.endswith(w.split("\u2026")[1]) for w in words)   # the card beside keeps the real name
     assert mine.count("&lt;b&gt;plan&lt;/b&gt;.md") >= 4 and "<b>plan" not in mine            # a name is text
     assert "cat.png" not in mine and ">Image 1<" in mine                                       # a picture keeps its number
     assert "&lt;b&gt;plan&lt;/b&gt;.md" in got["agent"] and "not this" not in got["agent"] and ">Image 1<" in got["agent"]
@@ -162,9 +162,9 @@ def test_the_conversation_shows_documents_as_thumbnails_and_reads_old_messages_t
     assert [(p["kind"], p["n"]) for p in got["parsed"]["pics"]] == [("image", "1"), ("document", "1"), ("document", "2")] and got["parsed"]["text"] == "look {image 1}, read {document 1} and {document 2}"
     mine = got["mine"]
     assert mine.startswith('<div class="talk-thumbs">') and mine.count("<img") == 1 and "operator attached" not in mine and "</div>look <button" in mine and mine.count("talk-picref") == 3 and "{image" not in mine and "{document" not in mine   # thumbnails above the words and each mark a blue link at its place
-    assert "download" in mine and "file?download=1" in mine and "<b>PDF</b><span>Document 1</span>" in mine and "A PDF" in mine      # a PDF is only ever saved
-    assert f'data-talk-path="{txt}"' in mine and "<b>MD</b><span>Document 2</span>" in mine                                           # a text file opens in the file viewer
-    assert "<b>MD</b><span>Document 1</span>" in got["only"] and got["only"].endswith("</div>here")
+    assert "download" in mine and "file?download=1" in mine and "<span>Document 1</span><b>PDF</b>" in mine and "A PDF" in mine      # a PDF is only ever saved
+    assert f'data-talk-path="{txt}"' in mine and "<span>Document 2</span><b>MD</b>" in mine                                           # a text file opens in the file viewer
+    assert "<span>Document 1</span><b>MD</b>" in got["only"] and got["only"].endswith("</div>here")
     assert "/etc/passwd" in got["lie"] and "<button" not in got["lie"] and "<button" not in got["wrong"]        # a path of another kind or place is only words
     assert got["agent"].count("talk-picref") == 2 and "{document 9}" in got["agent"]
 
@@ -196,3 +196,18 @@ def test_the_name_of_a_file_is_the_same_in_the_box_and_in_the_chat() -> None:
         assert "color: var(--blue)" in rule and "-webkit-text-stroke: .45px" in rule and "text-decoration: underline" in rule
         assert "text-underline-offset: 2px" in rule and "font: inherit" in rule
     assert "cursor: zoom-in" in ref and "'zoom-in'" in (_STATIC / "paste.js").read_text()   # the same pointer over both
+
+
+def test_the_row_of_files_above_a_message_has_the_sizes_of_the_strip_above_the_box() -> None:
+    chat = (_STATIC / "osiris.css").read_text()
+    strip = (_STATIC / "paste.css").read_text()
+
+    def rule(css: str, start: str) -> str:
+        return next(line for line in css.splitlines() if line.startswith(start))
+
+    for part in ("gap: 8px", ):
+        assert part in rule(chat, ".talk-thumbs {") and part in rule(strip, ".paste-pics {")
+    for part in ("height: 56px", "min-width: 56px", "max-width: 160px"):
+        assert part in rule(chat, ".talk-thumb img {") and part in rule(strip, ".paste-pic img {")
+    for part in ("height: 56px", "min-width: 120px", "max-width: 220px", "padding: 0 10px"):
+        assert part in rule(chat, ".talk-thumbdoc {") and part in rule(strip, ".paste-doc .paste-open {")

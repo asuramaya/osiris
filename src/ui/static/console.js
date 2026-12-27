@@ -673,7 +673,25 @@ function renderTableProjection(container, items) {
   var shown = [].concat(items).sort(function(a, b) { var va = sorters[TABLE_SORT_COL] ? sorters[TABLE_SORT_COL](a) : (a.created_at || ''); var vb = sorters[TABLE_SORT_COL] ? sorters[TABLE_SORT_COL](b) : (b.created_at || ''); return TABLE_SORT_DIR === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va); });
   if (!shown.length) { container.innerHTML = '<div class="o-empty" style="padding:40px 20px" role="status">' + (OBJECTS_REFETCHING ? 'Reading\u2026' : OBJECTS_FAILED ? 'The list could not be read. <button type="button" class="home-act" onclick="refetchFilteredObjectSet()">Try again</button>' : 'No matching entities.') + '</div>'; return; }
   container.innerHTML = '<table class="ee-table"><thead><tr><th style="width:105px;cursor:pointer" onclick="toggleTableSort(\'type\')">Type' + sortIcon('type') + '</th><th style="width:150px">Key / ID</th><th style="cursor:pointer" onclick="toggleTableSort(\'name\')">Summary' + sortIcon('name') + '</th><th style="width:95px;cursor:pointer" onclick="toggleTableSort(\'date\')">Date' + sortIcon('date') + '</th><th style="width:75px;text-align:right;cursor:pointer" onclick="toggleTableSort(\'status\')">Status' + sortIcon('status') + '</th></tr></thead><tbody>' +
-  shown.map(renderTableRow).join('') + '</tbody></table>' + objectSetFooterHtml();
+  tableRowsHtml(shown) + '</tbody></table>' + tableMoreHtml() + objectSetFooterHtml();
+}
+// The first rows are drawn at once and the rest as the end of the table is scrolled to: the page does not build thousands of rows to show
+// forty, nothing jumps (rows come after the ones in view), and there are no pages. The count starts again when the order or the
+// filter changes.
+const TABLE_FIRST = 120, TABLE_STEP = 240;
+var TABLE_ALL = [], TABLE_SHOWN = TABLE_FIRST, TABLE_KEY = '';
+function tableRowsHtml(shown) {
+  var key = [TABLE_SORT_COL, TABLE_SORT_DIR, ENTITY_SEARCH_QUERY, Array.from(SELECTED_ENTITY_TYPES).join(','), SELECTED_REPOS.join(',')].join('|');
+  if (key !== TABLE_KEY) { TABLE_KEY = key; TABLE_SHOWN = TABLE_FIRST; }
+  TABLE_ALL = shown;
+  return shown.slice(0, TABLE_SHOWN).map(renderTableRow).join('');
+}
+function tableMoreHtml() { return TABLE_ALL.length > TABLE_SHOWN ? '<div data-auto-more onclick="tableMore()" role="status">Reading more\u2026</div>' : ''; }
+function tableMore() {
+  var tb = document.querySelector('#browse-table tbody'), mark = document.querySelector('#browse-table [onclick="tableMore()"]'); if (!tb) return;
+  var next = TABLE_ALL.slice(TABLE_SHOWN, TABLE_SHOWN + TABLE_STEP); TABLE_SHOWN += next.length;
+  tb.insertAdjacentHTML('beforeend', next.map(renderTableRow).join(''));
+  if (mark && TABLE_ALL.length <= TABLE_SHOWN) mark.remove();
 }
 // The day a thing was made as the reader's own clock says it (the server's time is UTC: in the evening that is the next day).
 function tableDay(iso) {

@@ -3588,14 +3588,14 @@ button.sd-open { cursor: pointer; }
 .rm-quiet .rm-top b, .rm-quiet .rm-last { color: var(--muted); font-weight: 500; }
 @media (max-width: 720px) { .rm-thh { min-height: 40px; } .rm-thb { padding: 4px 10px 10px; } .rm-tbox .rm-field textarea { font-size: 16px; } }
 /* Pictures and documents of a message: a row of small thumbnails above its words, sent or being written (paste.css has the row in the box) */
-.talk-thumbs { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin: 0 0 6px; }
+.talk-thumbs { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 0 0 6px; }
 .talk-thumbs:last-child { margin-bottom: 0; }
 .talk-thumb { display: block; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; cursor: zoom-in; }
 .talk-thumb:hover, .talk-thumb:focus-visible { border-color: var(--border-focus); }
-.talk-thumb img { display: block; height: 56px; width: auto; min-width: 40px; max-width: 120px; object-fit: cover; }
-.talk-thumbdoc { display: flex; flex-direction: column; justify-content: center; gap: 2px; height: 56px; min-width: 88px; max-width: 190px; padding: 0 10px; text-align: left; text-decoration: none; cursor: pointer; }
-.talk-thumbdoc b { font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--muted); }
-.talk-thumbdoc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.talk-thumb img { display: block; height: 56px; width: auto; min-width: 56px; max-width: 160px; object-fit: cover; }
+.talk-thumbdoc { display: flex; flex-direction: column; justify-content: center; gap: 2px; height: 56px; min-width: 120px; max-width: 220px; padding: 0 10px; text-align: left; text-decoration: none; cursor: pointer; }
+.talk-thumbdoc b { font-size: 11px; font-weight: 400; color: var(--muted); }
+.talk-thumbdoc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text); }
 .talk-thumb.gone { cursor: default; color: var(--muted); }
 .rm-end { flex: none; margin-left: auto; }
 .rm-new h3, .rm-new label { display: block; margin: 0 0 10px; font-size: 14px; font-weight: 650; color: var(--text-strong); }

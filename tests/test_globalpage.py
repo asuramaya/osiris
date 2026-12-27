@@ -114,3 +114,15 @@ def test_a_cut_question_nobody_picked_opens_to_its_whole_text_with_a_press() -> 
     assert got["picked"] is None and got["asked"] == ["/needs/item?source=thread&id=t"]     # asked at the first drawing, not when picked
     assert 'data-ov="whole"' in got["first"] and "what is left." not in got["first"]
     assert "what is left." in got["whole"] and 'data-ov="whole"' not in got["whole"]
+
+
+@needs_node
+def test_a_waiting_agents_question_of_187_letters_stands_to_its_last_word_without_read_all() -> None:
+    got = _run("""
+      const text='Ra is running, then it will build the page and run all the checks. '.repeat(2) + 'Then it waits for your word on the colour of the header and the footer, and nothing else at all, thank you very much.';
+      const q={source:'session',id:'ra',session:'ra',title:'Ra needs your input',text,project:'osiris',who:'Ra',since:'2026-12-26T10:00:00Z',acts:['send']};
+      const html=o.ovMsgHtml(q,{kind:'global'},[{id:'ra',name:'Ra'}],Date.now());
+      const long=o.ovMsgHtml(Object.assign({},q,{text:'word '.repeat(200)}),{kind:'global'},[{id:'ra',name:'Ra'}],Date.now());
+      return {n:text.length, html, long};""")
+    assert got["n"] >= 187 and "very much." in got["html"] and "Read all" not in got["html"] and "…" not in got["html"]
+    assert "Read all" in got["long"]                                   # only where something is really cut

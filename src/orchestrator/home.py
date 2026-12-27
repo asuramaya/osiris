@@ -348,7 +348,8 @@ def needs_you(
             items.append({"kind": "session", "label": "Waiting" if s["state"] == "waiting"
                           else "Stopped", "title": f"{s['name']} needs your input"
                           if s["state"] == "waiting" else f"{s['name']} stopped, needing you",
-                          "text": s["line"], "project": s["project"], "at": s["at"],
+                          "text": s.get("whole") or s["line"], "project": s["project"],
+                          "at": s["at"],
                           "url": s["url"], "command": s["command"],
                           "id": s["id"], "session": s["id"], "can": s["can"]})
     older = 0

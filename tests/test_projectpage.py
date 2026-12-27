@@ -195,4 +195,12 @@ def test_the_same_words_are_made_into_markdown_once_however_often_the_page_is_dr
 def test_the_line_of_who_does_what_stands_still_under_the_head_in_one_line() -> None:
     css = (_STATIC / "projectpage.css").read_text()
     rule = next(line for line in css.splitlines() if line.startswith(".pp-top {"))
-    assert "position: sticky" in rule and "top: 0" in rule and "flex-wrap: nowrap" in rule and "overflow-x: auto" in rule
+    assert "position: sticky" in rule and "top: -16px" in rule   # the box has 16px of padding above: it sticks over it and "flex-wrap: nowrap" in rule and "overflow-x: auto" in rule
+
+
+@needs_node
+def test_a_program_is_left_out_of_who_the_box_writes_to_by_what_the_server_says_of_its_writer() -> None:
+    got = _run("""
+      const items=[M(1,'Undelivered',['Ada'],'Not delivered yet.',{program:true}), M(2,'Ada',['Undelivered'],'ok'), M(3,'Bo',['Ada'],'hi')];
+      return {names:r.ppNames(items), without:r.ppNames(items.map(m=>Object.assign({},m,{program:undefined})))};""")
+    assert got["names"] == ["Ada", "Bo"] and "Undelivered" in got["without"]     # left out by the flag the server sets, not by a list of names

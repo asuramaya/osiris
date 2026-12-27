@@ -508,6 +508,12 @@ async def _threads(pool: asyncpg.Pool, cid: int, open_for: dict[int, list[str]],
     return out
 
 
+def _is_program(sender: str) -> bool:
+    """A job or a system process (cron, deploy, system): not an agent, a seat or the person."""
+    return sender != OPERATOR_ADDR and not sender.startswith(("agent:", "seat:"))
+
+
+
 async def read_conversation(
     pool: asyncpg.Pool, names: Names, cid: int, *, before: int | None = None, limit: int = 40,
     reader_agent: str | None = None, reader_project: str | None = None,
@@ -568,6 +574,7 @@ async def read_conversation(
             "at": m["created_at"].isoformat(), "ask": m["grade"] == "ask", "event": m["event"],
             **({"open_for": open_for.get(m["id"], [])} if m["grade"] == "ask" else {}),
             "you": m["from_agent"] == OPERATOR_ADDR, "reply_to": m["reply_to"],
+            **({"program": True} if _is_program(m["from_agent"]) else {}),
             "thread": m["thread_id"] or m["id"],
             "answered": m["id"] in answered,
         } for m in reversed(page)],

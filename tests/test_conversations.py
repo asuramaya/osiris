@@ -731,6 +731,9 @@ async def test_notices_of_programs_make_one_quiet_list_for_the_project_not_a_con
     other = await send_message(p, from_agent="cron:retention", from_project="barn",
                                to_project="operator", body="retention: nothing", grade="fyi")
     assert a["conversation"] == b["conversation"] == c["conversation"] != other["conversation"]
+    items = (await cr.read_conversation(p, Names(), a["conversation"]))["items"]
+    assert [i.get("program") for i in items if "deploy finished" in i["text"]] == [True]      # a program says so with its message
+    assert [i.get("program") for i in items if "assignment done" in i["text"]] == [None]      # an agent's notice does not
     kinds = {r["project"]: r["kind"] for r in await p.fetch(
         "SELECT project, kind FROM conversations WHERE id = ANY($1)",
         [a["conversation"], other["conversation"]])}

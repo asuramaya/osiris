@@ -122,7 +122,9 @@ function ovAsc(qs) { return qs.slice().sort(function(a, b) { return String(a.sin
 function ovMsgHtml(n, scope, sessions, now) {
   var key = ovKey(n), words = ovWords(n, OV.text[key]), who = ovWho(n, sessions), picked = OV.cur === key, can = (n.acts || []), said = OV.said[key];
   // words that end in "…" are cut: a press on them opens the whole, in place
-  var cut = !!(words.more || /…$/.test(String(words.title || '').trim()) || /…$/.test(String(words.body || '').trim()));
+  // cut: more text than is shown, or a thread whose words are not read yet (a question of an agent and a mailed request come whole)
+  var ends = /…$/.test(String(words.title || '').trim()) || /…$/.test(String(words.body || '').trim());
+  var cut = !!(words.more || (ends && n.source === 'thread' && !OV.text[key]));
   if (OV.whole[key]) { words = { title: '', body: ovPlain(String(OV.text[key] || n.text || n.title || '')), more: false }; cut = false; }
   var readAll = ' <button type="button" class="ov-word" data-ov="whole" data-key="' + ovEsc(key) + '">Read all</button>';
   var press = cut ? ' data-ov="whole" data-key="' + ovEsc(key) + '" title="Press to read it all"' : '';

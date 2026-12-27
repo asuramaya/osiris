@@ -168,7 +168,7 @@ function talkThumbHtml(p) {
   var path = p.path, kind = p.kind === 'document' ? 'document' : 'image', name = talkPicName(p.n, kind);
   if (kind === 'image') { var u = homeText(talkRawUrl(path)); return '<button type="button" class="talk-thumb" data-talk-img="' + u + '" aria-label="Enlarge ' + name.toLowerCase() + '"><img src="' + u + '" alt="' + homeText(name) + '" loading="lazy"></button>'; }
   var given = talkGiven(path), full = homeText(given || name.toLowerCase());
-  var ext = (/\.([a-z0-9]+)$/.exec(path) || [])[1] || '', pdf = ext === 'pdf', label = '<b>' + homeText(pdf ? 'PDF' : ext ? ext.toUpperCase() : 'TEXT') + '</b><span>' + homeText(given ? talkCutName(given, 20) : name) + '</span>';
+  var ext = (/\.([a-z0-9]+)$/.exec(path) || [])[1] || '', pdf = ext === 'pdf', label = '<span>' + homeText(given ? talkCutName(given, 36) : name) + '</span><b>' + homeText(pdf ? 'PDF' : ext ? ext.toUpperCase() : 'TEXT') + '</b>';   // the name over the kind, as in the strip above the box
   return pdf ? '<a class="talk-thumb talk-thumbdoc" download href="/sessions/' + encodeURIComponent((typeof TALK !== 'undefined' && TALK.job) || '') + '/file?download=1&amp;path=' + encodeURIComponent(path) + '" title="' + (given ? full + '. ' : '') + 'A PDF: it is saved to your computer" aria-label="Save ' + full + '">' + label + '</a>'
     : '<button type="button" class="talk-thumb talk-thumbdoc" data-talk-path="' + homeText(path) + '"' + (given ? ' title="' + full + '"' : '') + ' aria-label="Open ' + full + '">' + label + '</button>';
 }

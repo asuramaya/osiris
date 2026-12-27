@@ -171,7 +171,7 @@ def test_an_unsaved_draft_survives_a_reload_and_the_agent_working_and_changing_t
             out: dict[str, Any] = {"errors": errors, "kept": await page.evaluate("V.draft !== null && V.editor.api.get().endsWith('unsaved words')"), "said": await page.inner_text(".ed-note"), "editing": await page.evaluate("!V.editor.api.cm.getOption('readOnly')")}
             await page.evaluate("TALK.about.state = 'working'")
             state["disk"] = {**state["disk"], "text": TEXT + "by the agent\n", "hash": "h9"}
-            await page.wait_for_function("document.querySelector('.ed-who') && document.querySelector('.ed-note.warn')", timeout=20000)
+            await page.wait_for_function("document.querySelector('.ed-who') && document.querySelector('.ed-note')?.innerText.includes('changed on disk')", timeout=20000)
             out["who"] = await page.inner_text(".ed-who"); out["changed"] = await page.inner_text(".ed-note")
             await browser.close()
             return out

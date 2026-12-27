@@ -99,7 +99,14 @@ function ppDefaultTo(items, names) {
 }
 // The agents the box can write to: those with a name. An agent without a name cannot be asked for, so it is left out.
 function ppReachable(n) { return !!n && n !== 'You' && !/^Everyone/.test(n) && !/without a name|^An unnamed/i.test(n); }
-function ppNames(items) { var s = {}; (items || []).forEach(function(m) { if (ppReachable(m.from)) s[m.from] = 1; (m.to || []).forEach(function(n) { if (ppReachable(n)) s[n] = 1; }); }); return Object.keys(s).sort(); }
+// A program (a job, a deploy) writes to the project but cannot be written to: the server says so with its messages, so it is left out by that, not by a list of names.
+function ppNames(items) {
+  var s = {}, programs = {};
+  (items || []).forEach(function(m) { if (m.program) programs[m.from] = 1; });
+  var add = function(n) { if (ppReachable(n) && !programs[n]) s[n] = 1; };
+  (items || []).forEach(function(m) { add(m.from); (m.to || []).forEach(add); });
+  return Object.keys(s).sort();
+}
 
 // One line at the top: who is doing what in the project now, from the sessions the console lists. Each name opens that agent.
 function ppCrew(sessions, project) {
