@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
 from src.actions.core import Actions
 from src.ingest.sessions import (
     SessionYield,
@@ -639,6 +640,10 @@ def test_model_probe_reads_the_harness_field_not_the_prompt() -> None:
     assert models_in(lines) == ["claude-fable-5", "claude-opus-4-8"]  # first-seen order
     assert latest_model(lines) == "claude-opus-4-8"                   # the current turn
     assert models_in([_line("user", "no assistant here")]) == []
+    # a line that names no model is not taken apart: a picture is one line of megabytes
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr("src.ingest.sessions.json.loads", lambda _s: pytest.fail("was taken apart"))
+        assert models_in(['{"type":"user","message":{"content":"' + "x" * 99 + '"}}']) == []
 
 
 def test_locate_anchors_on_job_id_over_newest(tmp_path: Path) -> None:

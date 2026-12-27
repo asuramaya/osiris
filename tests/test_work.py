@@ -244,3 +244,17 @@ def test_a_report_of_what_the_operator_said_is_not_a_call_on_the_operator(summar
 def test_a_call_on_the_operator_still_reaches_them_and_a_new_one_is_told_how_to_be_put(summary: str) -> None:
     assert work.pile_of(_row(owner="ada", summary=summary), NAMES, set(), NOW)[0] == "yours"
     assert work.calls_on_operator(summary, "ada") is True and work.calls_on_operator(summary, "operator") is False
+
+
+def test_the_login_of_this_computer_counts_as_the_operator(monkeypatch: pytest.MonkeyPatch) -> None:
+    import getpass
+
+    from src.orchestrator.work import calls_on_operator
+
+    monkeypatch.setattr(getpass, "getuser", lambda: "pat")
+    assert calls_on_operator("Pick the colour of the door", "pat") is False   # theirs already
+    assert calls_on_operator("Pat: pick the colour of the door", "agent:ada") is True
+    assert calls_on_operator("Pick the colour of the door", "agent:ada") is False
+    assert calls_on_operator("Operator: pick the colour of the door", "agent:ada") is True
+    monkeypatch.setattr(getpass, "getuser", lambda: "sam")
+    assert calls_on_operator("Pat: pick the colour of the door", "agent:ada") is False

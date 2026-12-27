@@ -191,10 +191,10 @@ def test_a_commit_is_named_as_one_the_mails_have_names_and_the_head_takes_the_se
     got = _run("""
       const d={ref:'decision:x',kind:'decision',asked:null,answered:{kind:'decision',who:'agent:a',text:'STATE OF THE BOARD, ada, 2026-12-26 about 23:25 local, replaces a510fbfc.',line:'State of the work: replaced by a newer one'},
         changed:[{hash:'aaaaaaaa',title:'Make the lamp bright',files:null,files_n:2}],
-        exchange:[{ref:'message:1',who:'agent:e08c3850-g85',name:'Ada',text:'Hello',at:'2026-12-20T10:00:00Z'},{ref:'message:2',who:'cron:undelivered',name:'a notice of the system',text:'Not delivered',at:'2026-12-20T10:01:00Z'}]};
+        exchange:[{ref:'message:1',who:'agent:aa11bb22-g85',name:'Ada',text:'Hello',at:'2026-12-20T10:00:00Z'},{ref:'message:2',who:'cron:undelivered',name:'a notice of the system',text:'Not delivered',at:'2026-12-20T10:01:00Z'}]};
       return {head:s.storyTitle(d), html:s.storyHtml(d)};""")
     assert got["head"] == "State of the work: replaced by a newer one"
-    assert "Commit aaaaaaaa" in got["html"] and "<b>Ada " in got["html"] and "a notice of the system" in got["html"] and "e08c3850" not in got["html"]
+    assert "Commit aaaaaaaa" in got["html"] and "<b>Ada " in got["html"] and "a notice of the system" in got["html"] and "aa11bb22" not in got["html"]
 
 
 def test_asked_and_answered_stand_on_one_soft_ground_and_the_marks_of_a_file_are_twelve_pixels() -> None:

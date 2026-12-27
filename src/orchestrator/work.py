@@ -166,7 +166,7 @@ _NEEDS_YOU = re.compile(
     # "Operator 2026-12-26: ..." or a verb of reporting after the word tells of a wish: no call
     r"^\s*(?:operator\b(?!\s*\(\s*\d|\s+(?:\d|approvals? of\s+\d|said\b|asked\b|wrote\b|wants?\b|"
     r"wished?\b|told\b|ruled\b))|"
-    r"owed to (?:the )?operator|for the operator|asuramaya\b)|"
+    r"owed to (?:the )?operator|for the operator)|"
     r"\boperator (?:answers?|decisions?|tests?|approval|review|to decide|needs?|must|should)\b"
     r"[^.]{0,30}\b(?:owed|needed|required|pending|first)\b", re.I)
 
@@ -177,16 +177,29 @@ OPERATOR_NOTE = ("Its words call on the operator, but its owner is somebody else
                  "owner='operator'.")
 
 
+def _login() -> str:
+    """The name this computer's person logs in with: it counts as the operator when it is
+    the owner of a thread or the first word of one."""
+    import getpass
+
+    try:
+        return getpass.getuser().strip().lower()
+    except (KeyError, OSError):
+        return ""
+
+
 def calls_on_operator(summary: str | None, owner: str | None) -> bool:
     """Do the words of a new thread call on the operator while somebody else owns it? Then the
     answer to its writer says how to put it to them. The word rule is the net for older ones."""
-    if str(owner or "").strip().lower() in ("operator", "asuramaya"):
+    if str(owner or "").strip().lower() in ("operator", _login()):
         return False
-    return _waits_on_you(str(summary or ""))
+    return _waits_on_you(str(summary or ""), _login())
 
 
 @lru_cache(maxsize=4096)
-def _waits_on_you(words: str) -> bool:
+def _waits_on_you(words: str, login: str = "") -> bool:
+    if login and re.match(r"\s*" + re.escape(login) + r"\b", words, re.I):
+        return True
     return bool(_NEEDS_YOU.search(words))
 
 

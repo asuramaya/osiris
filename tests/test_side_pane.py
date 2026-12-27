@@ -32,16 +32,16 @@ const need=(source,id,title,project,extra)=>Object.assign({source,id,title,proje
 D.data={needs:[
   need('thread','t1','Nobody was asked this','osiris',{default_owner:true}),
   need('thread','t2','Which colour should it be?','osiris',{who:'Ada',label:'Waiting on you',acts:['answer','close','give','keep']}),
-  need('session','s1','Ra needs your input','osiris',{label:'Waiting',session:'s1',text:'May I restart the box?',acts:['send']})],
+  need('session','s1','Cy needs your input','osiris',{label:'Waiting',session:'s1',text:'May I restart the box?',acts:['send']})],
  work:{items:[
   {id:'t1',title:'Nobody was asked this',pile:'yours',project:'osiris',who:null,opened:'2026-12-20T00:00:00Z',can:['close']},
   {id:'t2',title:'Which colour should it be?',pile:'yours',project:'osiris',who:'Ada',opened:'2026-12-01T00:00:00Z',can:['close']},
-  {id:'w1',title:'Paint the gate',pile:'working',project:'osiris',who:'Ra',opened:'2026-12-23T00:00:00Z',can:['close','give','keep']},
+  {id:'w1',title:'Paint the gate',pile:'working',project:'osiris',who:'Cy',opened:'2026-12-23T00:00:00Z',can:['close','give','keep']},
   {id:'w2',title:'Order <b>paint</b>',pile:'waiting',project:'yard',who:'Bo',opened:'2026-12-23T00:00:00Z',can:['close']}]},
  mail:{waiting:9,items:[{id:7,text:'Hello there',people:['Ada','You'],project:'osiris',at:'2026-12-23T00:00:00Z',waiting:2},{id:8,text:'Older words',people:['Ada'],project:'osiris',at:'2026-12-22T00:00:00Z',waiting:1},{id:9,text:'From Bo',people:['Bo'],project:'yard',at:'2026-12-23T10:00:00Z',waiting:0}]},
  since:{since:'2026-12-23T00:00:00Z',projects:[{project:'osiris',commits:3,decisions:1,closed:0},{project:'yard',commits:0,decisions:0,closed:0}]}};
-Object.assign(D,{loaded:true,filter:'work',size:8,sel:null,text:{},drafts:{},scope:{kind:'global'},base:{kind:'agent',id:'s1',name:'Ra',project:'osiris'}});
-const ctx={live:{sessions:{s1:{children:[{id:'h1',kind:'helper',name:'Reviewer',running:true},{id:'c1',kind:'shell',name:'npm test',running:false}]}}},sessions:[{id:'s1',name:'Ra',project:'osiris',can:['send']}],startable:[{id:'seat:b',name:'Bo',project:'yard',last_worked:null}]};
+Object.assign(D,{loaded:true,filter:'work',size:8,sel:null,text:{},drafts:{},scope:{kind:'global'},base:{kind:'agent',id:'s1',name:'Cy',project:'osiris'}});
+const ctx={live:{sessions:{s1:{children:[{id:'h1',kind:'helper',name:'Reviewer',running:true},{id:'c1',kind:'shell',name:'npm test',running:false}]}}},sessions:[{id:'s1',name:'Cy',project:'osiris',can:['send']}],startable:[{id:'seat:b',name:'Bo',project:'yard',last_worked:null}]};
 const draw=()=>s.sideHtml(D,ctx,NOW);
 """
 
@@ -59,7 +59,7 @@ def test_work_starts_with_what_someone_asked_and_keeps_apart_what_nobody_asked()
 
 @needs_node
 def test_a_long_list_is_drawn_in_steps_as_its_end_comes_into_view_with_no_pager() -> None:
-    got = _js("""D.data.work.items=[...Array(12)].map((_,i)=>({id:'x'+i,title:'Thing '+i,pile:'working',project:'osiris',who:'Ra',opened:'2026-12-23T00:00:00Z',can:[]})); D.data.needs=[]; s.SIDE.open['g:working:Ra']=true;
+    got = _js("""D.data.work.items=[...Array(12)].map((_,i)=>({id:'x'+i,title:'Thing '+i,pile:'working',project:'osiris',who:'Cy',opened:'2026-12-23T00:00:00Z',can:[]})); D.data.needs=[]; s.SIDE.open['g:working:Cy']=true;
       s.SIDE.limit=5; const a=draw(), foot=s.sideFootHtml(D,a); s.SIDE.limit=100; const b=draw(); return {a:a.body,foot,more:a.more,b:b.body,bmore:b.more};""")
     assert got["a"].count("<li") == 5 and 'class="sd-end"' in got["a"] and got["more"] is True
     assert "data-side-turn" not in got["foot"] and " of 13" not in got["foot"] and " more" not in got["a"]
@@ -73,7 +73,7 @@ def test_an_opened_entry_takes_the_place_of_the_list_and_says_nothing_twice() ->
       return {work:work.body,foot:work.foot,ask:ask.body,hostile:hostile.body,cut:s.sideSplit(long),short:s.sideSplit('Short.')};""")
     assert got["cut"][0].endswith("swells again") and got["cut"][1].startswith("it was painted") and got["short"] == ["Short.", ""]
     assert got["work"].count("second coat of paint") == 1 and "sd-list" not in got["work"] and "Back to the list" in got["foot"]
-    assert 'data-tell="s1"' in got["work"] and "Tell Ra something about this" in got["work"]       # the agent that holds it can be written to
+    assert 'data-tell="s1"' in got["work"] and "Tell Cy something about this" in got["work"]       # the agent that holds it can be written to
     assert 'data-tell' not in got["ask"] and 'placeholder="Answer Ada"' in got["ask"] and "Only you should decide." in got["ask"]
     for words in ("Done", "Later", "Give to someone else", "It still matters", "You decide"):
         assert got["ask"].count(f">{words}<") == 1, words
@@ -83,7 +83,7 @@ def test_an_opened_entry_takes_the_place_of_the_list_and_says_nothing_twice() ->
 @needs_node
 def test_mail_is_by_person_running_has_three_parts_and_history_reads_as_sentences() -> None:
     got = _js("""D.filter='mail'; const mail=draw().body; s.SIDE.person='Ada'; const ada=draw().body; s.SIDE.person=null; D.filter='running'; const run=draw().body; s.SIDE.part.running='start'; const off=draw().body;
-      D.filter='history'; const all=draw().body; D.scope={kind:'agent',id:'s1',name:'Ra'}; D.data.lineage={total:30,rows:[{number:30,since:'2026-12-23T00:00:00Z',holds_now:true},{number:29,since:'2026-12-22T22:18:00Z',until:'2026-12-23T00:00:00Z',handoff:'STATE OF THE BOARD, Ra, 2026-12-25 13:40. Live = local main = a4c8d9db: the gate is painted and dry. More.'}]};
+      D.filter='history'; const all=draw().body; D.scope={kind:'agent',id:'s1',name:'Cy'}; D.data.lineage={total:30,rows:[{number:30,since:'2026-12-23T00:00:00Z',holds_now:true},{number:29,since:'2026-12-22T22:18:00Z',until:'2026-12-23T00:00:00Z',handoff:'STATE OF THE BOARD, Cy, 2026-12-25 13:40. Live = local main = a4c8d9db: the gate is painted and dry. More.'}]};
       const mine=draw(), foot=s.sideFootHtml(D,mine); return {mail,ada,run,off,all,mine:mine.body,foot,tab:s.sideTabsHtml(D,ctx)};""")
     assert got["mail"].count("data-side-person=") == 2 and got["mail"].index("From Bo") < got["mail"].index("Hello there") and 'aria-label="3 new"' in got["mail"]
     assert "Hello there" in got["ada"] and "Older words" in got["ada"] and "From Bo" not in got["ada"]
@@ -107,7 +107,7 @@ def test_old_addresses_land_on_a_tab() -> None:
 @needs_node
 def test_a_plain_sentence_is_shown_first_and_what_a_program_wrote_is_left_out() -> None:
     got = _js("""s.SIDE.part={}; D.scope=D.base={kind:'global'}; D.filter='work'; D.sel=null;
-      const N=(id,x)=>Object.assign({source:'thread',id,title:'LONG CODES '+id,who:'Ra',project:'osiris',since:'2026-12-24T10:00:00Z',acts:[]},x), W=(id,x)=>Object.assign({id,title:'WORK CODES '+id,who:'Ra',project:'osiris',pile:'working',opened:'2026-12-24T10:00:00Z',touched:'2026-12-24T10:00:00Z',can:[]},x);
+      const N=(id,x)=>Object.assign({source:'thread',id,title:'LONG CODES '+id,who:'Cy',project:'osiris',since:'2026-12-24T10:00:00Z',acts:[]},x), W=(id,x)=>Object.assign({id,title:'WORK CODES '+id,who:'Cy',project:'osiris',pile:'working',opened:'2026-12-24T10:00:00Z',touched:'2026-12-24T10:00:00Z',can:[]},x);
       D.data={needs:[N('a',{headline:'Plug in the drive'}),N('b',{automatic:true})],work:{items:[W('c',{headline:'The lists read well'}),W('d',{automatic:true})]}};
       const w=s.sideWork(D,ctx), ids=k=>w[k].map(r=>r.raw.id); s.SIDE.part.work='working'; const body=draw().body;
       D.data={needs:[],work:{items:[W('d',{automatic:true})]}}; s.SIDE.part={}; const only=draw().body;
@@ -121,11 +121,11 @@ def test_a_plain_sentence_is_shown_first_and_what_a_program_wrote_is_left_out() 
 @needs_node
 def test_an_agent_whose_name_is_not_read_yet_is_not_said_to_have_nothing() -> None:
     got = _js("""D.scope=D.base={kind:'agent',id:'s1',name:'s1',project:null}; D.data={needs:[],work:{items:[]}}; const before=[JSON.stringify([D.base.name, D.base.project]),draw().body];
-      globalThis.HOME_DATA={sessions:[{id:'s1',name:'Ra',project:'osiris'}]}; globalThis.document={getElementById:()=>null}; const asked=[]; globalThis.netJson=(u)=>{asked.push(u);return Promise.resolve({items:[]})};
-      globalThis.HOME_DATA=null; D.base=null; require(process.cwd()+'/src/ui/static/details.js').detScope('agent','s1','s1'); globalThis.HOME_DATA={sessions:[{id:'s1',name:'Ra',project:'osiris'}]};
+      globalThis.HOME_DATA={sessions:[{id:'s1',name:'Cy',project:'osiris'}]}; globalThis.document={getElementById:()=>null}; const asked=[]; globalThis.netJson=(u)=>{asked.push(u);return Promise.resolve({items:[]})};
+      globalThis.HOME_DATA=null; D.base=null; require(process.cwd()+'/src/ui/static/details.js').detScope('agent','s1','s1'); globalThis.HOME_DATA={sessions:[{id:'s1',name:'Cy',project:'osiris'}]};
       await new Promise(r=>setTimeout(r,700)); return {before,after:JSON.stringify([D.base.name, D.base.project]),asked};""")
     assert '"s1"' in got["before"][0] and "Loading" in got["before"][1] and "Nothing is open" not in got["before"][1]
-    assert '"Ra"' in got["after"] and '"osiris"' in got["after"] and any("who=Ra" in u for u in got["asked"])
+    assert '"Cy"' in got["after"] and '"osiris"' in got["after"] and any("who=Cy" in u for u in got["asked"])
 
 
 def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_brought_back(chromium_available: bool) -> None:  # noqa: F811
@@ -205,7 +205,7 @@ def test_what_was_put_off_stands_under_put_off_only() -> None:
 @needs_node
 def test_a_generation_row_begins_with_when_then_the_work_and_ends_with_its_small_number() -> None:
     got = _js("""const now=Date.parse('2026-12-26T00:30:00');
-      const note=(t)=>s.sideNote(t,'Ra');
+      const note=(t)=>s.sideNote(t,'Cy');
       return {when:[s.sideWhen(new Date(2026,11,26,0,10).toISOString(),now), s.sideWhen(new Date(2026,11,25,17,39).toISOString(),now), s.sideWhen(new Date(2026,11,20,8,5).toISOString(),now)],
         a:note("G185, 25 Dec 2026: 9132352b (no speaker labels in the judge's prompt, off) is read and waits for gate 56 to land, the next."),
         b:note("G182, 25 Dec 2026: the judge's own lines are built and tipped (617f4912, mail 25766), waiting for a reader."),
@@ -248,7 +248,7 @@ def test_the_work_words_are_the_same_everywhere_and_what_programs_wrote_is_not_c
 @needs_node
 def test_what_was_left_to_the_operator_only_because_nobody_was_named_waits_and_is_not_for_you() -> None:
     got = _js("""s.SIDE.part={}; D.scope=D.base={kind:'global'}; D.filter='work'; D.sel=null;
-      const N=(id,x)=>Object.assign({source:'thread',id,title:'Q '+id,who:'Ra',project:'osiris',since:'2026-12-24T10:00:00Z',acts:['close','give']},x);
+      const N=(id,x)=>Object.assign({source:'thread',id,title:'Q '+id,who:'Cy',project:'osiris',since:'2026-12-24T10:00:00Z',acts:['close','give']},x);
       const W=(id,x)=>Object.assign({id,title:'Work '+id,who:'operator',project:'osiris',pile:'waiting',opened:'2026-12-20T00:00:00Z',can:['close','give']},x);
       D.data={needs:[N('asked')],work:{items:[W('left',{pile:'yours',default_owner:true}),W('stale',{pile:'old'}),W('prog',{pile:'old',automatic:true}),W('mine',{pile:'waiting'})]}};
       const w=s.sideWork(D,ctx), ids=k=>w[k].map(r=>r.raw.id);

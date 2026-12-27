@@ -70,12 +70,17 @@ function tbRowHtml(r) {
     '<span class="tb-m tb-who" role="cell">' + tbEsc(who) + '</span>' +
     (tbPlace() ? '' : '<span class="tb-m tb-pj" role="cell">' + tbEsc(r.project || '') + '</span>') +
     '<span class="tb-m tb-kind" role="cell">' + tbEsc(tbUp(tbKindName(r.type))) + '</span>' +
-    '<span class="tb-m tb-when" role="cell" title="' + tbEsc(day) + '">' + tbEsc(tbShort(tbMade(r))) + '</span></div>';
+    '<span class="tb-m tb-when" role="cell" title="' + tbEsc(day) + '">' + tbEsc(tbWhen(r)) + '</span></div>';
+}
+// When it was made, or when it last moved where the table is sorted by that; an agent's row never says "now"
+function tbWhen(r) {
+  var t = tbShort(TB.sort === 'moved' && r.last_moved ? r.last_moved : tbMade(r));
+  return r.type === 'Agent' && t === 'now' ? '1 min' : t;
 }
 function tbArrow(col) { var on = TB.sort === col; return on ? (TB.dir === 'asc' ? ' \u25b4' : ' \u25be') : ''; }
 function tbHeadHtml() {
   var press = function(col, words) { return '<button type="button" class="tb-sort' + (TB.sort === col ? ' on' : '') + '" data-tb="sort" data-col="' + col + '">' + words + tbArrow(col) + '</button>'; };
-  return '<div class="tb-head" role="row"><span>Title</span><span>Who</span>' + (tbPlace() ? '' : '<span class="tb-h-pj">Project</span>') + press('kind', 'Kind') + press('made', 'When') + '</div>';
+  return '<div class="tb-head" role="row"><span>Title</span><span>Who</span>' + (tbPlace() ? '' : '<span class="tb-h-pj">Project</span>') + press('kind', 'Kind') + '<span class="tb-h-when">' + press('made', 'Made') + press('moved', 'Moved') + '</span></div>';
 }
 // On a phone the chips over the Map are not there (the Map is not): the same groups stand in a row above the table
 function tbChipsHtml() {
@@ -125,7 +130,7 @@ function tbSetView(v) {
   if (typeof overviewPaint === 'function') overviewPaint();
   var seen = held ? Array.from(document.querySelectorAll('.tb-switch button')).filter(function(e) { return e.offsetParent; }) : [], on = seen.find(function(e) { return e.dataset.v === v; }) || seen[0]; if (on) on.focus({ preventScroll: true });
 }
-function tableShell() { return '<div id="tb" class="tb' + (tbPlace() ? ' tb-in' : '') + '" role="table" aria-label="Everything"><div id="tb-chips"></div><div class="tb-find"><input id="tb-q" type="text" placeholder="Filter by words" aria-label="Filter the table by words" autocomplete="off" enterkeyhint="done"></div><div id="tb-list"></div></div>'; }
+function tableShell() { return '<div id="tb" class="tb' + (tbPlace() ? ' tb-in' : '') + '" role="table" aria-label="Table"><div id="tb-chips"></div><div class="tb-find"><input id="tb-q" type="text" placeholder="Filter by words" aria-label="Filter the table by words" autocomplete="off" enterkeyhint="done"></div><div id="tb-list"></div></div>'; }
 function tablePaint() {
   var host = document.getElementById('tb-list'); if (!host) return;
   tbSince();
@@ -170,12 +175,12 @@ function tbOrdered(rows) {
   return rows.slice().sort(function(a, b) { return way * (Date.parse(tbMade(a)) - Date.parse(tbMade(b))); });
 }
 function tbScope(cursor) {
-  var scope = { limit: TB_PAGE, exclude_types: tbGroup() ? ['Type'] : ['Type', 'File'], context: true, lines: true, quiet: true, sort: TB.sort === 'kind' ? 'kind' : 'made', direction: TB.dir };
+  var scope = { limit: TB_PAGE, exclude_types: tbGroup() ? ['Type'] : ['Type', 'File'], context: true, lines: true, quiet: true, sort: TB.sort === 'kind' ? 'kind' : TB.sort === 'moved' ? 'moved' : 'made', direction: TB.dir };
   var types = tbTypes(); if (types.length) scope.types = types;
   var place = tbPlace(); if (place) scope.project = [place];
   if (TB.q) scope.q = TB.q;
   if (TB.newOnly && TB.since) scope.since = TB.since;
-  if (cursor) scope.cursor = { before_created_at: cursor.created_at, before_id: cursor.id, before_name: TB.sort === 'kind' ? cursor.type : undefined };
+  if (cursor) scope.cursor = TB.sort === 'moved' ? { before_moved: cursor.last_moved, before_id: cursor.id } : { before_created_at: cursor.created_at, before_id: cursor.id, before_name: TB.sort === 'kind' ? cursor.type : undefined };
   return scope;
 }
 function tbAsk(last) {
@@ -208,7 +213,7 @@ async function tbRead(reset) {
     if (!res || !Array.isArray(res.items)) throw new Error('not read');
     if (seq !== TB.seq) return;   // another place or order was asked for meanwhile
     var end = res.items[res.items.length - 1];
-    if (end) TB.next = { created_at: end.created_at, id: end.id, type: end.type };   // the key of the last line the server gave, whatever the lines are shown by
+    if (end) TB.next = { created_at: end.created_at, id: end.id, type: end.type, last_moved: end.last_moved };   // the key of the last line the server gave, whatever the lines are shown by
     TB.rows = tbOrdered(reset ? res.items : TB.rows.concat(res.items)); TB.has = res.items.length >= TB_PAGE; TB.ready = true; if (reset) TB.at = Date.now();
     TB.kept[key] = { rows: TB.rows, next: TB.next, has: TB.has };
   } catch (e) {
@@ -224,7 +229,7 @@ function tbMore() {
 }
 function tableGroup() { TB.drawn = ''; tablePaint(); }
 function tbSort(col) {
-  if (col === 'made') { TB.dir = TB.sort === 'made' && TB.dir === 'desc' ? 'asc' : 'desc'; TB.sort = 'made'; }
+  if (col === 'made' || col === 'moved') { TB.dir = TB.sort === col && TB.dir === 'desc' ? 'asc' : 'desc'; TB.sort = col; }   // newest first, then oldest first
   else { TB.dir = TB.sort === col && TB.dir === 'asc' ? 'desc' : 'asc'; TB.sort = col; }
   TB.drawn = ''; tablePaint();
 }

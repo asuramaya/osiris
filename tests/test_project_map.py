@@ -249,6 +249,30 @@ async def test_a_thing_is_filed_once_and_a_new_one_when_it_comes(
     assert asked[1:] == [1]
 
 
+async def test_old_filing_is_given_once_more_while_it_is_asked_again_behind_the_reader(
+    actions: Actions,
+) -> None:
+    w = await _world(actions)
+    moved = await _thing(actions, "Decision", "decision:m", "m", "agent:a1", w["here"])
+    filed, since = pm.Filed(), NOW - timedelta(days=1)
+
+    async def here() -> int:
+        return len((await filed.mine(actions.pool, w["here"], since))[0])
+
+    assert await here() == 1
+    await actions.invalidate_link(moved, w["here"], "in_repo", "test", NOW)
+    await actions.create_link(moved, w["away"], "in_repo", "test", NOW, 0.9)
+    assert await here() == 1 and filed._again is None       # taken as it is
+    filed._since -= pm.FILED_SECS + 1
+    assert await here() == 1 and filed._again is not None   # nobody waits for the new answer
+    await filed._again
+    assert await here() == 0
+    await actions.invalidate_link(moved, w["away"], "in_repo", "test", NOW)
+    await actions.create_link(moved, w["here"], "in_repo", "test", NOW, 0.9)
+    filed._since -= pm.FILED_OLD_SECS + 1
+    assert await here() == 1                                # too old to be given at all
+
+
 async def test_the_busiest_projects_are_read_before_anybody_presses_them(
     actions: Actions, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

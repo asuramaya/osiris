@@ -12,22 +12,22 @@ def _sent(name: str) -> str:
 
 def test_a_program_signing_in_the_tail_does_not_hide_the_sessions_own_agent() -> None:
     tail = [
-        _sent("agent:seat-af50a33e-g72"),
+        _sent("agent:seat-ee55ff66-g72"),
         "... a long turn of work ...",
         _sent("agent:commit-queue"),            # a program's mail, the newest line
         "knows you as agent:commit-queue",
     ]
-    assert newest_signatures(tail) == ("agent:seat-af50a33e-g72", None)
+    assert newest_signatures(tail) == ("agent:seat-ee55ff66-g72", None)
 
 
 def test_a_tail_with_only_a_program_has_no_resident_and_a_real_one_is_still_found() -> None:
     assert newest_signatures([_sent("agent:commit-queue")]) == (None, None)
-    assert newest_signatures([_sent("agent:e08c3850-g85")]) == ("agent:e08c3850-g85", None)
+    assert newest_signatures([_sent("agent:aa11bb22-g85")]) == ("agent:aa11bb22-g85", None)
 
 
 def test_what_an_agent_of_the_registry_looks_like() -> None:
-    for real in ("agent:d7bf59aa-xxvi", "agent:seat-af50a33e-g72", "agent:a5fad54b88fc3d776",
-                 "agent:c38f8f3b-g84", "agent:abcd1234"):
+    for real in ("agent:cc33dd44-xxvi", "agent:seat-ee55ff66-g72", "agent:0a1b2c3d4e5f60718",
+                 "agent:99aabbcc-g84", "agent:abcd1234"):
         assert is_agent_id(real)
     for program in ("agent:commit-queue", "agent:sender", "agent:", "cron:undelivered"):
         assert not is_agent_id(program)

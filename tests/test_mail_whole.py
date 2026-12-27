@@ -17,7 +17,7 @@ from src.orchestrator.mailbox import send_message
 from src.orchestrator.trigger import NOTICE_LETTERS, _mail_envelope, notice_text
 from src.parsers.base import EvidenceClass
 
-_ASK = ("Thoth: NEW JOB, start now. It stood at the end of the other mail and was missed. "
+_ASK = ("Ada: NEW JOB, start now. It stood at the end of the other mail and was missed. "
         "Go through every wake attempt of the last 7 days (read only): who was asked, was "
         "the box read, after how many minutes. Mail me the table in ten lines.")
 
@@ -26,7 +26,7 @@ def test_a_notice_carries_the_whole_text_of_an_ordinary_mail() -> None:
     assert len(_ASK) > 160
     assert notice_text(_ASK) == _ASK
     assert "Mail me the table in ten lines." in _mail_envelope(
-        27109, sender_label="thoth", addressee_label="you", grade="ask",
+        27109, sender_label="ada", addressee_label="you", grade="ask",
         preview=notice_text(_ASK))
 
 

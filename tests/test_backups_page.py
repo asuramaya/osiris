@@ -130,7 +130,8 @@ def test_the_shell_menu_names_pages_for_what_they_are_and_drops_the_gear_and_raw
     assert "Console</span>" not in _INDEX
     conv = (_STATIC / "conversation.js").read_text()
     drawn = conv.split("async function talkRender(turn) {", 1)[1].split("\n}\n", 1)[0]
-    assert "job = talkLatest(" in drawn
+    # nothing kept and no address: Global, not the latest conversation
+    assert "talkLatest(" in drawn and "talkOpenProject('*', false)" in drawn
     opened = conv.split("async function renderConversations() {", 1)[1].split("\n}\n", 1)[0]
     assert "talkRender(turn)" in opened
 

@@ -271,8 +271,8 @@ def test_a_waiting_agents_question_goes_to_the_operator_whole_not_cut_to_a_line(
 
     from src.orchestrator.home import needs_you
 
-    whole = "Ra waits for your word. " + "It will build the page and run the checks first. " * 6
-    row = {"state": "waiting", "name": "Ra", "line": whole[:100] + "…", "whole": whole,
+    whole = "Cy waits for your word. " + "It will build the page and run the checks first. " * 6
+    row = {"state": "waiting", "name": "Cy", "line": whole[:100] + "…", "whole": whole,
            "needs": True, "quiet": None, "project": "osiris", "at": "2026-12-26T10:00:00+00:00",
            "url": "u", "command": "c", "id": "ra", "can": []}
     items, _ = needs_you([row], {}, [], datetime(2026, 12, 26, 12, tzinfo=UTC))

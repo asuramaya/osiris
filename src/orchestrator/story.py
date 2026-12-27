@@ -102,7 +102,7 @@ async def _links_to(pool: asyncpg.Pool, obj: Any, kinds: list[str]) -> list[asyn
 
 
 async def _resolve(pool: asyncpg.Pool, ref: str) -> asyncpg.Record | None:
-    """The object a reference names: a canonical (`decision:954bb8ee31df`), a mail by number
+    """The object a reference names: a canonical (`decision:3d4e5f6a7b8c`), a mail by number
     (`message:27171`, or the bare number), or the first letters of a decision, work item or
     commit."""
     ref = (ref or "").strip()

@@ -182,23 +182,22 @@ process.stdout.write(JSON.stringify([at('?open=agent:j1&v=details'), at('?open=p
  at('?open=global',{local:{'osiris.global.view':'"map"'}}), at('?open=global',{wide:390,local:{'osiris.global.view':'"map"'}}),
  at(''), at('',{wide:390}), at('',{session:{'osiris.conversation':'j7'}}), at('',{session:{'osiris.surface':'browse'}}), at('?page=map'), at('?open=who:Ada'), at('?open=agent:j1&sub=helper:h'), at('?open=global&v=list')]));""")
     assert out == [{"job": "j1"}, {"project": "a b"}, {"table": True}, {"map": True}, {"table": True},
-                   {"latest": True}, {}, {"job": "j7"}, {}, {}, {}, {}, {}]
+                   {"table": True}, {}, {"job": "j7"}, {}, {}, {}, {}, {}]
 
 
 @needs_node
-def test_what_stands_in_the_middle_is_asked_for_first_and_what_an_answer_names_as_soon_as_it_is_there() -> None:
+def test_what_stands_in_the_middle_is_asked_for_first_and_a_new_visitor_gets_global() -> None:
     out = _js("""(async()=>{
 const run=async(search,answers)=>{ const asked=[]; global.location={search,hash:'',pathname:'/ui/'}; global.window={innerWidth:1440,localStorage:{getItem:()=>null},sessionStorage:{getItem:()=>null}};
   for(const k of Object.keys(n.NET_EARLY)) delete n.NET_EARLY[k];
-  global.fetch=async(u,o)=>{ asked.push(u); const d=answers[u]; if(d===undefined) return ok({},404); const r=ok(d); r.clone=()=>ok(d); return r; };
+  global.fetch=async(u,o)=>{ asked.push(u); const d=answers[u]; if(d===undefined) return ok({},404); return ok(d); };
   n.netEarlyStart(); await new Promise(x=>setTimeout(x,20)); return asked; };
-const late={id:'old',state:'working',at:'2026-01-01'}, now={id:'new',state:'idle',at:'2026-01-03'}, over={id:'over',state:'finished',at:'2026-01-09'};
 const project=await run('?open=project:shed',{});
-const plain=await run('',{'/home?happened=no':{sessions:[late,now,over]}}), global_=await run('?open=global',{});
+const plain=await run('',{}), global_=await run('?open=global',{});
 process.stdout.write(JSON.stringify({project,plain,global_,table:n.NET_EARLY.table.body===n.NET_TABLE}));})()""")
     project, plain, everything = out["project"], out["plain"], out["global_"]
     assert project[0] == "/projects/shed/conversation?look=1&said=1"  # type: ignore[index]
-    assert plain[0] == "/home?happened=no" and "/sessions/new/conversation?limit=60" in plain  # type: ignore[index, operator]
+    assert plain == everything and not [u for u in plain if "/sessions/" in u]  # type: ignore[union-attr]
     assert everything[0] == "/compositions/run-spec" and out["table"] is True  # type: ignore[index]
 
 

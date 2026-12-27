@@ -218,6 +218,8 @@ def _model_of(d: dict[str, Any]) -> str | None:
 def _iter_models(lines: list[str]) -> list[str]:
     out: list[str] = []
     for raw in lines:
+        if '"model"' not in raw:    # a picture somebody sent is one line of megabytes
+            continue
         try:
             d = json.loads(raw)
         except (json.JSONDecodeError, UnicodeDecodeError):

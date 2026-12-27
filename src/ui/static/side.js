@@ -250,7 +250,11 @@ function sideStatusHtml(st) {
   // everything and a project: one sentence of how many work and how many ask something of you
   var here = rows.filter(function(r) { return (sc.kind !== 'project' || r.project === sc.id) && !(typeof listGone === 'function' && listGone(r)); });
   var asks = here.filter(function(r) { return typeof crewNeeds === 'function' && crewNeeds(r); }).length, working = here.filter(function(r) { return r.state === 'working' || r.state === 'running'; }).length;
-  var line = !here.length ? 'Nobody is running here.' : sideCount(working, 'agent') + ' ' + (working === 1 ? 'works' : 'work') + (asks ? ', ' + asks + ' ' + (asks === 1 ? 'asks' : 'ask') + ' something of you' : ', nobody waits for you') + '.';
+  var rest = here.filter(function(r) { return r.state === 'idle' || r.state === 'finished'; }).length, for_ = sc.kind === 'project' ? 'In ' + sc.id + ': ' : '';
+  // Global: the number is the bottom bar's own, read from the same answer, so the two never differ
+  var bar = sc.kind !== 'project' && typeof CHIN !== 'undefined' && CHIN.data && typeof CHIN.data.working === 'number' && typeof CHIN.data.idle === 'number' ? CHIN.data : null;
+  if (bar) { working = bar.working; rest = bar.idle; }
+  var line = !here.length && !bar ? 'Nobody is running here.' : for_ + sideCount(working, 'agent') + ' ' + (working === 1 ? 'works' : 'work') + ', ' + rest + ' rest' + (rest === 1 ? 's' : '') + (bar ? '' : asks ? '; ' + asks + ' ' + (asks === 1 ? 'asks' : 'ask') + ' something of you' : '; nobody waits for you') + '.';   // on Global what waits for you is the bar's and the part "For you", never a second number
   return '<div class="hd-status hd-said"><b>Status</b><em>' + homeText(line) + '</em></div>';
 }
 // what the number on a tab counts, in words, for the hover and for a screen reader

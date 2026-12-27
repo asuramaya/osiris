@@ -92,11 +92,11 @@ def test_one_line_at_the_end_says_it_is_working_and_nothing_does_when_it_is_not(
 @needs_node
 def test_a_record_that_says_working_but_did_nothing_for_hours_says_when_it_last_did_something() -> None:
     got = _js(_RUN + "globalThis.homeAgo=(iso,now)=>Math.round((now-Date.parse(iso))/3600000)+' hours ago';"
-              "const line=(now,aboutAt)=>{globalThis.netNow=()=>Date.parse(now); return t.talkWorkingLine({items:run,about:{state:'working',at:aboutAt},sub:null},'Metron');};"
+              "const line=(now,aboutAt)=>{globalThis.netNow=()=>Date.parse(now); return t.talkWorkingLine({items:run,about:{state:'working',at:aboutAt},sub:null},'Ada');};"
               "return {hours:line('2026-12-24T13:25:00Z',null), fresh:line('2026-12-24T10:20:00Z',null), liveRecord:line('2026-12-24T13:25:00Z','2026-12-24T13:20:00Z')};")
-    assert "Metron last did something 3 hours ago" in got["hours"] and "is working" not in got["hours"] and "st-tick" not in got["hours"]
-    assert "Metron is working" in got["fresh"]                              # a few minutes without a new line is still work
-    assert "Metron is working" in got["liveRecord"]                         # the session's own record moved a moment ago: it is at work
+    assert "Ada last did something 3 hours ago" in got["hours"] and "is working" not in got["hours"] and "st-tick" not in got["hours"]
+    assert "Ada is working" in got["fresh"]                              # a few minutes without a new line is still work
+    assert "Ada is working" in got["liveRecord"]                         # the session's own record moved a moment ago: it is at work
 
 
 @needs_node

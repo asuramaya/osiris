@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from src.actions.core import Actions
+from src.orchestrator import filing
 from src.orchestrator.filing import maybe_of, projects_of, tally
 from src.orchestrator.graph_layout import layout_batch
 from src.orchestrator.graph_migrations import run_migration
@@ -217,6 +218,8 @@ async def test_the_count_and_the_filing_give_one_answer(actions: Actions) -> Non
     await actions.pool.execute("UPDATE objects SET status='retired' WHERE id=$1", closed)
 
     filed = await projects_of(actions.pool)
+    everything = [r["id"] for r in await actions.pool.fetch("SELECT id FROM objects")]
+    assert await projects_of(actions.pool, everything) == filed     # named, or not: one answer
     want: dict[tuple[Any, bool, str], int] = {}
     for r in await actions.pool.fetch(
             "SELECT id, type, canonical FROM objects "
@@ -234,3 +237,26 @@ async def test_the_count_and_the_filing_give_one_answer(actions: Actions) -> Non
     for project in set(filed.values()):
         mine = {o for o, p in filed.items() if p == project}
         assert mine - set(await maybe_of(actions.pool, project)) == set()
+
+
+async def test_a_question_about_some_never_reads_all_and_a_placed_one_is_not_asked_again(
+    actions: Actions,
+) -> None:
+    """With "or all of them" in it, the plan the database keeps for a question reads every row."""
+    here = await _repo(actions, "here")
+    placed = [await _obj(actions, "Thread", f"thread:p{i}") for i in range(3)]
+    for t in placed:
+        await _link(actions, t, here, "in_repo")
+    lost = await _obj(actions, "Thread", "thread:p9")
+    asked: list[tuple[str, int]] = []
+
+    class Seen:
+        async def fetch(self, sql: str, *args: Any) -> Any:
+            asked.append((sql, len(args[0])))
+            return await actions.pool.fetch(sql, *args)
+
+    seen: Any = Seen()
+    assert await projects_of(seen, [*placed, lost]) == dict.fromkeys(placed, here)
+    assert asked[0][1] == 4 and {n for _sql, n in asked[1:]} == {1}
+    assert not [sql for sql, _n in asked if "$1::uuid[] IS NULL" in sql]
+    assert "$1::uuid[] IS NULL" not in filing._of_these(filing._SENDERS, placed)

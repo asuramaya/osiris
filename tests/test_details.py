@@ -29,14 +29,14 @@ const need=(source,id,title,project,extra)=>Object.assign({source,id,title,proje
 D.data={needs:[
   need('thread','t1','An old yours thread','osiris',{default_owner:true}),
   need('thread','t2','Waiting on you thread','osiris',{label:'Waiting on you',since:'2026-12-22T00:00:00Z'}),
-  need('request','5','A request to answer','monsterhouse',{since:'2026-12-23T00:00:00Z',acts:['answer']}),
-  need('session','s1','Ra needs your input','osiris',{label:'Waiting',session:'s1',since:'2026-12-23T12:00:00Z',acts:['send']}),
+  need('request','5','A request to answer','alpha',{since:'2026-12-23T00:00:00Z',acts:['answer']}),
+  need('session','s1','Cy needs your input','osiris',{label:'Waiting',session:'s1',since:'2026-12-23T12:00:00Z',acts:['send']}),
   need('failure','f1','A job failed','osiris',{label:'Failed',since:'2026-12-21T00:00:00Z'})],
  work:{items:[{id:'w1',title:'Open thing',pile:'waiting',project:'osiris',who:'Ada',opened:'2026-12-01T00:00:00Z',can:['close']},{id:'w2',title:'Other thing',pile:'old',project:'cdking',who:'Bo',opened:'2026-11-01T00:00:00Z',can:['close']}]},
  mail:{items:[{id:7,text:'Hello there',people:['Ada','You'],project:'osiris',at:'2026-12-23T00:00:00Z',asks:true}]},
  since:{since:'2026-12-23T00:00:00Z',projects:[{project:'osiris',commits:3,decisions:1,closed:0},{project:'cdking',commits:0,decisions:2,closed:1}]}};
 D.loaded=true; D.filter='needs'; D.size=12; D.text={}; D.drafts={};
-const ctx={live:{sessions:{s1:{children:[{id:'h1',kind:'helper',name:'Reviewer',running:true},{id:'c1',kind:'shell',name:'npm test',running:false}]}}},sessions:[{id:'s1',name:'Ra',project:'osiris'}]};
+const ctx={live:{sessions:{s1:{children:[{id:'h1',kind:'helper',name:'Reviewer',running:true},{id:'c1',kind:'shell',name:'npm test',running:false}]}}},sessions:[{id:'s1',name:'Cy',project:'osiris'}]};
 """
 
 
@@ -56,7 +56,7 @@ def test_the_same_rows_in_every_scope_narrowed_by_project_or_agent() -> None:
       const at=(sc)=>{D.scope=sc; return {needs:d.detRowsFor(Object.assign({},D,{filter:'needs'}),ctx).map(r=>r.raw.id),
         helpers:d.detRowsFor(Object.assign({},D,{filter:'helpers'}),ctx).length, commands:d.detRowsFor(Object.assign({},D,{filter:'commands'}),ctx).length,
         happened:d.detRowsFor(Object.assign({},D,{filter:'happened'}),ctx).map(r=>r.title)}};
-      return {global:at({kind:'global'}), project:at({kind:'project',id:'monsterhouse'}), agent:at({kind:'agent',id:'s1',name:'Ra'})};""")
+      return {global:at({kind:'global'}), project:at({kind:'project',id:'alpha'}), agent:at({kind:'agent',id:'s1',name:'Cy'})};""")
     assert got["global"]["helpers"] == 1 and got["global"]["commands"] == 1 and got["global"]["happened"] == []
     assert got["project"]["needs"] == ["5"] and got["project"]["helpers"] == 0 and got["project"]["happened"] == []
     assert got["agent"]["needs"] == ["s1"] and got["agent"]["helpers"] == 1
@@ -131,7 +131,7 @@ d.detLoad();return {both,asked,done,refresh:D.pending,whole:D.whole};""")
 @needs_node
 def test_one_conversation_is_one_row_everywhere() -> None:
     got = _run(_DATA + """
-      D.data.mail={waiting:21,items:[{id:1,text:'Same words',people:['Jenny'],at:'2026-12-24T05:59:00Z',count:1,waiting:1,project:null},{id:2,text:'Same words',people:['Jenny'],at:'2026-12-24T05:58:00Z',count:13,waiting:12,project:'monsterhouse'}]};
+      D.data.mail={waiting:21,items:[{id:1,text:'Same words',people:['Dee'],at:'2026-12-24T05:59:00Z',count:1,waiting:1,project:null},{id:2,text:'Same words',people:['Dee'],at:'2026-12-24T05:58:00Z',count:13,waiting:12,project:'alpha'}]};
       D.scope={kind:'global'}; D.filter='';
       const rows=d.detRowsFor(Object.assign({},D,{filter:'mail'}),ctx).map(r=>r.raw.id);
       return {rows, one:d.detOneRowEach(D.data.mail.items).map(m=>m.id)};""")
@@ -141,8 +141,8 @@ def test_one_conversation_is_one_row_everywhere() -> None:
 @needs_node
 def test_a_letter_is_folded_only_when_nothing_is_lost() -> None:
     got = _run(_DATA + """
-      const at='2026-12-24T05:58:00Z', long={id:2,text:'Same words',people:['Jenny'],at,count:13,waiting:12};
-      const one=(o)=>d.detOneRowEach([Object.assign({id:1,text:'Same words',people:['Jenny'],at,count:1,waiting:1},o),long]);
+      const at='2026-12-24T05:58:00Z', long={id:2,text:'Same words',people:['Dee'],at,count:13,waiting:12};
+      const one=(o)=>d.detOneRowEach([Object.assign({id:1,text:'Same words',people:['Dee'],at,count:1,waiting:1},o),long]);
       return {folded:one({}), asks:one({asks:true}).length, later:one({at:'2026-12-24T09:00:00Z'}).length,
         other:one({text:'Same words, and more'}).length, thread:one({count:2}).length};""")
     assert [r["id"] for r in got["folded"]] == [2]
@@ -184,7 +184,7 @@ return {before,after:asked.filter(u=>u.includes('ab12')).length,asked:asked.leng
 def test_a_project_page_pile_counts_the_rows_it_shows_and_points_nowhere() -> None:
     got = _run("""
 const c=require(CREW);
-const item=(id)=>({id,title:'Piece '+id,pile:'working',project:'osiris',who:'Ra',opened:'2026-12-23T00:00:00Z',touched:'2026-12-23T00:00:00Z',can:[]});
+const item=(id)=>({id,title:'Piece '+id,pile:'working',project:'osiris',who:'Cy',opened:'2026-12-23T00:00:00Z',touched:'2026-12-23T00:00:00Z',can:[]});
 const work={piles:[{key:'working',name:'Going on',count:9}],items:[item('a'),item('b')]};
 const html=c.crewWorkHtml(work,{undo:null,busy:{},said:{},open:{}},Date.parse('2026-12-24T00:00:00Z'));
 return {more:/more are|under Needs you/.test(html),rows:(html.match(/<li/g)||[]).length,head:/Going on <span class="talk-when">(\\d+)</.exec(html)};""".replace("CREW", json.dumps(str(_STATIC / "crew.js"))))
@@ -221,10 +221,10 @@ def test_the_status_never_shows_only_the_beginning_of_the_words_shown_a_moment_a
     got = _run("""
 const h=require(HARNESS);
 const row=(line)=>({state:'working',line,at:'2026-12-26T10:00:00Z'});
-const first=h.harnessSays('j1','',row('Osiris mail from Thoth, answering the walk'));
+const first=h.harnessSays('j1','',row('Osiris mail from Ada, answering the walk'));
 const cut=h.harnessSays('j1','',row('Osiri'));
 const next=h.harnessSays('j1','',row('Running a script'));
 const lone=h.harnessSays('j2','',row('O'));
 return {first:first.text,cut:cut.text,next:next.text,lone:lone.text};""".replace("HARNESS", json.dumps(str(_STATIC / "harness.js"))))
-    assert got == {"first": "Osiris mail from Thoth, answering the walk", "cut": "Osiris mail from Thoth, answering the walk",
+    assert got == {"first": "Osiris mail from Ada, answering the walk", "cut": "Osiris mail from Ada, answering the walk",
                    "next": "Running a script", "lone": ""}

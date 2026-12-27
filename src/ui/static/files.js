@@ -323,6 +323,8 @@ function filesMount(host, job) {
     head('tree', finding ? 'Found' : (!many && i.name) || 'Files', i.branch && !finding && !many ? '<span class="fx-branch" title="The branch it works on">' + filesEsc(i.branch) + '</span>' : '');
     head('changes', 'Changes', S.info && i.folder !== null ? '<span class="fx-n">' + (finding && filesUncommitted(S).length !== filesOpen(S).length ? filesUncommitted(S).length + ' of ' : '') + (filesOpen(S).length + (Number(i.open ? i.open_more : i.more) || 0)) + '</span>' : '');
     var say = filesChangesSay(S), p = box.changes.querySelector('.fx-say'); p.hidden = !say; put(p, say);
+    // the files say that there are none, in their own place (they stood as an empty heading while the changes carried the reason)
+    var tsay = S.info && S.info.folder === null ? 'No folder to list files of.' : !S.info && !S.error ? 'Loading…' : '', tp = box.tree.querySelector('.fx-say'); tp.hidden = !tsay; put(tp, tsay);
     var acts = host.querySelector('.fx-acts'), on = chosen(); acts.hidden = finding || !isOpen('tree') || !S.info || S.info.folder === null; acts.querySelector('[data-fx-rename]').hidden = !on;
     host.querySelector('.fx-foldall').hidden = finding || !isOpen('tree') || !rows.tree.some(function(r) { return r.open; });
     slice('tree'); slice('changes');

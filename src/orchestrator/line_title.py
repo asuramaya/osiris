@@ -54,6 +54,7 @@ _MACHINE = re.compile(r"^MACHINE-MINTED\b[^:]*(?:HANDOFF)?[^:]*:?")
 _HEADING = re.compile(r"^(HANDOFF|STATE(?: OF THE BOARD)?)\b((?:[^:.]|(?<=\d):(?=\d)|(?<=\d)\.(?=\d)){0,90})(?:[:.]\s+|\s*\(|$)")
 _LIVE = re.compile(r"^(?:LIVE\s*=\s*local main|Live and local main)\s*[=:]?\s*(?:" + _HEX + r")?\s*(?:\((.*)\))?\s*[:;,.]?\s*", re.I)
 _OWED = re.compile(r"^(?:OPERATOR(?: [A-Z]+){0,2}\s+(?:owed|OWED)|OWED by [\w-]+)\b(?:\s*\([^)]*\))?\s*:?\s*")
+_WAITS = re.compile(r"^waits? for you\s*[:\u2013-]\s*", re.I)   # a thread whose own title begins with what the list already says
 _PINNED = re.compile(r"^(?:([A-Z]+) )?PINNED(?: by operator)?\s*(?:\([^)]*\)|\d{4}-\d\d-\d\d)?\s*:?\s*")
 _SLUG = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)+(?:\s+[0-9a-f]{7,12})?(?:\s*\([^)]*\))?\s*[:,]\s+")
 _SLUG_WORD = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)+\s+(?=[0-9a-f]{7,12}\b)")
@@ -114,6 +115,8 @@ def _labels(t: str, names: frozenset[str], owed_here: bool) -> tuple[str, str]:
             return "", sign + ", live main"
         t = inner
     elif m := _OWED.match(t):
+        t, sign = t[m.end():].strip(), "" if owed_here else "Waits for you"
+    elif m := _WAITS.match(t):
         t, sign = t[m.end():].strip(), "" if owed_here else "Waits for you"
     elif m := _PINNED.match(t):
         what = (m.group(1) or "").lower()

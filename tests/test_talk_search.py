@@ -79,7 +79,7 @@ def test_words_and_files_an_agent_sent_are_found_and_other_calls_are_not(tmp_pat
         call(3, "SendUserFile", {"files": ["/x/a.png"], "caption": "The saffron shelf"}),
         call(4, "Bash", {"command": "echo saffron"}),
         call(5, "mcp__osiris__search", {"query": "saffron"}),
-        call(6, "SendMessage", {"to": "bo", "message": "saffron password: hunter2hunter2"}),
+        call(6, "SendMessage", {"to": "bo", "message": "saffron password: not-a-real-password"}),
     ]
     world = _world(tmp_path, {"ada1": (SID1, lines)})
     hits = _piece(world, "saffron")["hits"]
@@ -117,7 +117,7 @@ def test_words_as_json_writes_them(tmp_path: Path) -> None:
 def test_a_line_that_looks_like_a_key_is_hidden_but_still_a_place(tmp_path: Path) -> None:
     secret = "sk-ant-" + "a1B2c3D4" * 4
     lines = [_turn("user", f"the deploy key is {secret} for the deploy"),
-             _turn("user", "password = hunter2hunter2 for the deploy"),
+             _turn("user", "password = not-a-real-password for the deploy"),
              _turn("user", "the deploy went well, commit 4ec55088f1d2a3b4c5d6e7f8091a2b3c4d5e6f70")]
     world = _world(tmp_path, {"ada1": (SID1, lines)})
     hits = _piece(world, "deploy")["hits"]

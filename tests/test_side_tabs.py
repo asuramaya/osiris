@@ -137,7 +137,7 @@ def test_a_count_and_its_word_and_an_arrow_and_its_name_have_a_gap_on_the_drawn_
             await page.evaluate("openDetails('project:alpha', 'work', null)")
             await _until(page, "!!DET.data && !!document.querySelector('#det-host .sd-tab')")
             await page.evaluate("""(() => { const now = new Date().toISOString();
-              DET.data.work = { items: [0, 1, 2].map(i => ({ id: 'x' + i, title: 'Piece ' + i, pile: 'working', project: 'alpha', who: 'Ra', opened: now, touched: now, can: [] })) };
+              DET.data.work = { items: [0, 1, 2].map(i => ({ id: 'x' + i, title: 'Piece ' + i, pile: 'working', project: 'alpha', who: 'Cy', opened: now, touched: now, can: [] })) };
               DET.data.needs = []; SIDE.part.work = 'working'; detPaint(true); })()""")
             await _until(page, "!!document.querySelector('#det-host .sd-part b') && !!document.querySelector('#det-host .sd-gn')")
             out = {"errors": errors, "gaps": await page.evaluate("""(() => {
@@ -300,7 +300,7 @@ def test_on_a_phone_the_last_step_of_the_path_keeps_room_for_its_own_name(chromi
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 390, calls)
             out = {"errors": errors, "m": await page.evaluate("""(() => { const host = document.createElement('div'); host.style.cssText = 'position:fixed;top:0;left:40px;width:270px;z-index:99'; const s = (t) => '<button class="hd-step">' + t + '</button>';
-              host.innerHTML = '<h2 class="det-name hd-path">' + s('Everything') + '<span class="sd-slash">/</span>' + s('monsterhouse') + '<span class="sd-slash">/</span>' + s('Elderwood') + '<span class="sd-slash">/</span><span class="hd-here">Research biometrics risk versus reward</span></h2>';
+              host.innerHTML = '<h2 class="det-name hd-path">' + s('Everything') + '<span class="sd-slash">/</span>' + s('alpha') + '<span class="sd-slash">/</span>' + s('Elderwood') + '<span class="sd-slash">/</span><span class="hd-here">Research biometrics risk versus reward</span></h2>';
               document.body.appendChild(host); const r = e => Math.round(e.getBoundingClientRect().width), here = host.querySelector('.hd-here');
               const out = { here: r(here), first: getComputedStyle(host.querySelector('.hd-step')).display, steps: [...host.querySelectorAll('.hd-step')].map(r) }; host.remove(); return out; })()""")}
             await browser.close()
@@ -532,7 +532,7 @@ def test_global_table_draws_120_lines_reads_on_by_itself_filters_by_group_and_so
             await page.route("**/objects/kinds*", kinds_route)
             await page.route("**/compositions/run-spec", spec)
             await page.evaluate("window.__opened = []; window.inspect = function(id) { window.__opened.push(id); }")
-            await page.evaluate("localStorage.setItem('osiris.global.view', 'table'); switchSurface('conversations'); talkOpenProject('*', false)")
+            await page.evaluate("localStorage.setItem('osiris.global.view', 'table'); switchSurface('conversations'); TB.kept = {}; TB.key = ''; TB.rows = []; TB.ready = false; talkOpenProject('*', false)")
             await _until(page, "document.querySelectorAll('#tb .tb-row').length === 120 && TB.ready")
             first = await page.evaluate("""(() => { const r = document.querySelector('#tb .tb-row'), s = [...document.querySelectorAll('#tb .tb-sort')];
                 return { n: document.querySelectorAll('#tb .tb-row').length, title: r.querySelector('.tb-t').textContent, who: r.querySelector('.tb-who').textContent, kind: r.querySelector('.tb-kind').textContent, pj: !!r.querySelector('.tb-pj'),
@@ -674,7 +674,7 @@ def test_the_table_says_how_many_are_new_since_the_last_look_marks_them_and_find
 
             await page.route("**/objects/new*", new_route)
             await page.route("**/compositions/run-spec", spec)
-            await page.evaluate(f"localStorage.setItem('osiris.table.looked.*', '{looked}'); localStorage.setItem('osiris.global.view', 'table'); switchSurface('conversations'); talkOpenProject('*', false)")
+            await page.evaluate(f"localStorage.setItem('osiris.table.looked.*', '{looked}'); localStorage.setItem('osiris.global.view', 'table'); switchSurface('conversations'); TB.kept = {{}}; TB.key = ''; TB.rows = []; TB.ready = false; TB.loading = false; TB.newN = null; TB.sinceFor = null; talkOpenProject('*', false)")
             await _until(page, "document.querySelectorAll('#tb .tb-row').length === 2 && !!document.querySelector('.tb-newline')")
             line = await page.evaluate("document.querySelector('.tb-newline').textContent")
             dots = await page.evaluate("[...document.querySelectorAll('#tb .tb-row')].map(r => !!r.querySelector('.tb-dot'))")
@@ -726,3 +726,33 @@ def test_on_an_agents_page_the_list_has_no_heading_with_its_name_and_the_command
     g = got["got"]
     assert "group" not in g["one"] and "group" in g["many"], g
     assert g["words"] == ["1 asks you", "3 ask you", "7 unread", "2 running"] and g["tab"] == "running", g
+
+
+def test_an_agents_row_says_when_it_last_did_something_never_now(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, _errors = await _console(p, 1440, [])
+            got = await page.evaluate("""(() => { const at = new Date(Date.now() - 5000).toISOString(), row = t => ({ id: 'x', type: t, title: 'T', last_work: at, created_at: at });
+              return { agent: tbRowHtml(row('Agent')), message: tbRowHtml(row('Message')) }; })()""")
+            await browser.close()
+            return got
+    got = _run(go())
+    assert ">1 min<" in got["agent"] and ">now<" not in got["agent"] and ">now<" in got["message"]
+
+
+def test_a_browser_with_nothing_stored_opens_global_and_status_says_the_bars_own_number(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, [])
+            await page.evaluate("sessionStorage.clear(); localStorage.clear(); switchSurface('conversations')")
+            await _until(page, "TALK.project === '*'")      # nothing kept, no address: Global, not somebody's conversation
+            await page.evaluate("window.CHIN = window.CHIN || {}; CHIN.data = Object.assign(CHIN.data || {}, { working: 8, idle: 4 })")
+            line = await page.evaluate("(() => { const d = document.createElement('div'); d.innerHTML = sideStatusHtml({ scope: { kind: 'global' } }); return d.textContent; })()")
+            proj = await page.evaluate("(() => { const d = document.createElement('div'); d.innerHTML = sideStatusHtml({ scope: { kind: 'project', id: 'demo' } }); return d.textContent; })()")
+            await browser.close()
+            return {"line": line, "proj": proj, "errors": errors}
+    got = _run(go())
+    assert "8 agents work, 4 rest." in got["line"] and "ask something" not in got["line"]
+    assert got["proj"].startswith("Status") and not got["errors"]

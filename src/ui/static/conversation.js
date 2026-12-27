@@ -324,10 +324,10 @@ function talkHeadHtml(a, line, now, ui) {
   var slash = '<span class="sd-slash" aria-hidden="true">/</span>', here = function(html) { return '<span class="hd-here" aria-current="page">' + html + '</span>'; };
   var path;
   var inside = TALK.project === '*' && typeof gmProject === 'function' ? gmProject() : '';   // a project seen from the inside on the map
-  if (inside) path = '<button type="button" class="hd-step" data-gm="out" title="Everything, every project">Everything</button>' + slash + here(homeText(inside));
-  else if (TALK.project === '*') path = here('Everything');
-  else if (wide) path = step('Everything', '*', 'Everything, every project') + slash + here(homeText(TALK.project));
-  else path = step('Everything', '*', 'Everything, every project') + (a.project ? slash + step(a.project, a.project, 'Open the project') : '') + (TALK.sub && typeof inplacePathSteps === 'function' ? inplacePathSteps(a, TALK, slash) : '') + slash +
+  if (inside) path = '<button type="button" class="hd-step" data-gm="out" title="Global, every project">Global</button>' + slash + here(homeText(inside));
+  else if (TALK.project === '*') path = here('Global');
+  else if (wide) path = step('Global', '*', 'Global, every project') + slash + here(homeText(TALK.project));
+  else path = step('Global', '*', 'Global, every project') + (a.project ? slash + step(a.project, a.project, 'Open the project') : '') + (TALK.sub && typeof inplacePathSteps === 'function' ? inplacePathSteps(a, TALK, slash) : '') + slash +
     here((a.state ? '<span class="home-dot ' + state + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name));
   var recap = !wide && typeof harnessSays === 'function' ? harnessSays(a.id, '', talkSessions().find(function(r) { return r.id === a.id; })).text : '';   // shown only while the right side is shut: a press opens it, where the Status stands
   var hint = !wide ? '<button type="button" class="hd-statushint" data-det-toggle title="' + homeText(recap || 'What it is doing: the Status, on the right') + '">Status</button>' : '';
@@ -967,7 +967,7 @@ function talkOpenProject(name, who) {
   talkClose();
   Object.assign(TALK, { job: null, sub: null, project: name, about: { name: who ? 'Open work of ' + name : name === '*' ? 'Global' : name, project: '' }, items: [], older: null, pending: null, busy: '', said: null, follow: false });
   CREW.work = null; CREW.undo = null; CREW.who = !!who;
-  detScope(name === '*' ? 'global' : who ? 'agent' : 'project', name === '*' ? null : name, name === '*' ? 'Everything' : name);
+  detScope(name === '*' ? 'global' : who ? 'agent' : 'project', name === '*' ? null : name, name === '*' ? 'Global' : name);
   var body = talkEl('talk-body'); if (body) { body.innerHTML = ''; body.scrollTop = 0; }
   talkPicking(false); if (!who && typeof overviewOpen === 'function') overviewOpen(); talkPaintFrame(); talkPaintBox(); talkPaint(); crewWork(name); talkAddressPush();
 }
@@ -1141,7 +1141,11 @@ async function openConversation(job) {
   await switchSurface('conversations');
 }
 // The session that was active most recently, running ones before ended ones.
-function talkLatest(sessions) { return netLatest(sessions); }   // netget.js: it is asked for before this file is here
+function talkLatest(sessions) {
+  var live = (sessions || []).filter(function(s) { return s.state !== 'finished' && s.state !== 'stopped'; }), best = null;
+  (live.length ? live : (sessions || [])).forEach(function(s) { if (!best || String(s.at || '') > String(best.at || '')) best = s; });
+  return best ? best.id : null;
+}
 // The first draw can come before every script has arrived (a slow connection, or an address that
 // opens this page at once). It waits for what it needs, for up to half a minute, and says so.
 function talkParts() {
@@ -1202,7 +1206,9 @@ async function talkRender(turn) {
   if (!job && homeReady) { await homeReady; if (turn !== PANEL_TURN) return; } // picking the latest needs the session list
   // nothing picked yet: a phone opens on the list; a wider screen on the most recently active session
   if (!job && window.matchMedia && matchMedia('(max-width: 720px)').matches && !(typeof firstdayReady === 'function' && await firstdayReady() && firstdayOn())) { talkPicking(true); talkPaintFrame(); body.innerHTML = (typeof firstdayOn === 'function' && firstdayOn() ? firstdayPanelHtml() : '') || '<p class="home-quiet">Pick a session to read it and talk to it.</p>'; return; }
-  if (!job) job = talkLatest(typeof HOME_DATA !== 'undefined' && HOME_DATA ? HOME_DATA.sessions : []);
+  // nothing kept and no address: a person who has never been here opens Global, not somebody's conversation; a person who comes back
+  // opens where they were (the kept session or the address, above)
+  if (!job && !TALK.project && !TALK.job && talkLatest(typeof HOME_DATA !== 'undefined' && HOME_DATA ? HOME_DATA.sessions : [])) { talkOpenProject('*', false); return; }
   if (job) talkOpen(job, true);
   else { talkPaintFrame(); body.innerHTML = (typeof firstdayOn === 'function' && firstdayOn() ? firstdayPanelHtml() : '') || '<p class="home-quiet">Pick a session to read it and talk to it.</p>'; }
 }

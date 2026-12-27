@@ -81,7 +81,7 @@ async function ovText(n) {
 function ovWho(n, sessions) {
   var s = (sessions || []).find(function(x) { return x.id === n.session; });
   if (s) return s.name;
-  var w = String(n.who || ''); return /^agent:/.test(w) ? 'An agent' : w;
+  var w = String(n.who || ''); return /^agent:/.test(w) ? 'An agent' : /^nobody$/i.test(w) ? '' : w;   // where the graph says nobody, no name is written
 }
 // the big words and what stands under them: a running agent's title is only "needs your input", its own words are the question
 function ovWords(n, full) {
@@ -119,12 +119,14 @@ const OV_SEND = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="tr
 function ovScope() { return typeof TALK !== 'undefined' && TALK.project && TALK.project !== '*' ? { kind: 'project', id: TALK.project } : { kind: 'global' }; }
 // What needs you, as messages: the oldest first and the newest at the foot, like any conversation.
 function ovAsc(qs) { return qs.slice().sort(function(a, b) { return String(a.since || '').localeCompare(String(b.since || '')) || ovRank(b) - ovRank(a); }); }
+// Under the table, "For you" reads as a list: the newest first
+function ovNewest(qs) { return ovAsc(qs).reverse(); }
 function ovMsgHtml(n, scope, sessions, now) {
   var key = ovKey(n), words = ovWords(n, OV.text[key]), who = ovWho(n, sessions), picked = OV.cur === key, can = (n.acts || []), said = OV.said[key];
   // Under the table each thing that waits is one closed line (who, its title, project and age); a press opens its whole words and the acts
   if (OV.tabled && !OV.open[key] && !picked && !said && !n.away) {
     var head = words.title || ovCut(words.body, 140), place = scope.kind === 'global' && n.project && n.project !== 'No project' ? n.project + ' · ' : '';
-    return '<button type="button" class="ov-one" data-ov="open" data-key="' + ovEsc(key) + '" aria-expanded="false"><b class="ov-who">' + ovEsc(who) + '</b><span class="ov-tt">' + ovEsc(head) + '</span><span class="ov-meta">' + ovEsc(place + ovAgo(n.since, now)) + '</span></button>';
+    return '<button type="button" class="ov-one" data-ov="open" data-key="' + ovEsc(key) + '" aria-expanded="false">' + (who ? '<b class="ov-who">' + ovEsc(who) + '</b>' : '') + '<span class="ov-tt">' + ovEsc(head) + '</span><span class="ov-meta">' + ovEsc(place + ovAgo(n.since, now)) + '</span></button>';
   }
   // words that end in "…" are cut: a press on them opens the whole, in place
   // cut: more text than is shown, or a thread whose words are not read yet (a question of an agent and a mailed request come whole)
@@ -196,7 +198,7 @@ function overviewPaint() {
   else if (OV.cur && !qs.some(function(n) { return ovKey(n) === OV.cur; })) { OV.cur = null; OV.later = null; }
   OV.left = false;
   var low = box.scrollHeight - box.scrollTop - box.clientHeight < 80, html;
-  if (qs.length) html = ovAsc(qs).map(function(n) { return ovMsgHtml(n, scope, sessions, now); }).join('');
+  if (qs.length) html = (tableOn ? ovNewest(qs) : ovAsc(qs)).map(function(n) { return ovMsgHtml(n, scope, sessions, now); }).join('');
   else if (OV.needs === null && !tableOn) html = '<p class="home-quiet" role="status">' + ovEsc(OV.loadErr || 'Reading the questions…') + '</p>';
   else html = '';
   if (scope.kind === 'global' && OV.needs !== null && typeof glHtml === 'function') {
@@ -371,4 +373,4 @@ if (typeof document !== 'undefined') {
     e.preventDefault(); ovSendNow();
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { OV, overviewPaint, ovPlain, ovWords2, ovWhy, ovUndo, ovDone, ovAnswer, ovLater, ovIsQuestion, ovQuestions, ovWords, ovWho, ovCan, ovMsgHtml, ovAsc, ovPick, ovDecide, ovWrite, ovBoxPaint, ovCurrent };
+if (typeof module !== 'undefined' && module.exports) module.exports = { OV, overviewPaint, ovPlain, ovWords2, ovWhy, ovUndo, ovDone, ovAnswer, ovLater, ovIsQuestion, ovQuestions, ovWords, ovWho, ovCan, ovMsgHtml, ovAsc, ovNewest, ovPick, ovDecide, ovWrite, ovBoxPaint, ovCurrent };

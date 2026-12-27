@@ -121,10 +121,10 @@ async def test_the_titles_of_commits_come_from_git_in_one_call(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize(("text", "want"), [
-    ("Ptah IX — your three doubts answered. Two of the three were misplaced and the third is open.", "Your three doubts answered"),
-    ("metron → deckard: one more small change in your engine, for review. It is on the branch.", "One more small change in your engine, for review"),
+    ("Ed IX — your three doubts answered. Two of the three were misplaced and the third is open.", "Your three doubts answered"),
+    ("fay → gus: one more small change in your engine, for review. It is on the branch.", "One more small change in your engine, for review"),
     ("hazel IV → operator. Launched fresh, worked from the graph as instructed.", "Launched fresh, worked from the graph as instructed"),
-    ("Deckard (agent 122fb23d-xx). New information only. The brake pad is worn through.", "The brake pad is worn through"),
+    ("Gus (agent 122fb23d-xx). New information only. The brake pad is worn through.", "The brake pad is worn through"),
     ("READ 7f16cc8a and handoff afac7be6. The operator wants the roof mended first.", "The operator wants the roof mended first"),
     ("Ra XL — ordinary act, taken alone, telling you rather than asking.", "Ordinary act, taken alone, telling you rather than asking"),
 ])
@@ -236,3 +236,8 @@ def test_a_title_that_stops_short_does_not_stop_on_a_word_that_opens_a_thought()
     assert cut.endswith("\u2026") and not cut.rstrip("\u2026").endswith((" at", " is", " the", " of", " that", " and"))
     shown = line_title("The page lists all of them and the…")
     assert not shown.rstrip("\u2026").endswith(" the") and not shown.rstrip("\u2026").endswith(" and")
+
+
+def test_a_title_that_begins_with_what_the_list_says_loses_it_where_the_list_is_that_one() -> None:
+    assert line_title("Waits for you: Try the new curve on a phone", limit=140, owed_here=True) == "Try the new curve on a phone"
+    assert line_title("Waits for you: Try the new curve on a phone", limit=140).startswith("Waits for you")   # elsewhere it stays as the sign

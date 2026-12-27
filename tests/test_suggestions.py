@@ -46,7 +46,7 @@ def test_one_folded_row_per_kind_and_none_when_nothing_waits() -> None:
 
 async def _seed(actions: Actions) -> tuple[int, int]:
     await _propose(actions, "Always run the tests", "osiris")
-    await _propose(actions, "Keep the commit small", "monsterhouse")
+    await _propose(actions, "Keep the commit small", "alpha")
     a = await _mint(actions, "Practice", "practice:twin-a", "Run tests")
     b = await _mint(actions, "Practice", "practice:twin-b", "Run the tests")
     pa = await _mint(actions, "Person", "person:ada-one", "Ada Lovelace")
@@ -176,12 +176,12 @@ def test_the_reason_is_said_in_words_never_as_the_miners_code() -> None:
 
 
 async def _agent(actions: Actions, canonical: str, *, handle: str | None = None,
-                 project: str = "monsterhouse", model: str = "claude-opus-5",
+                 project: str = "alpha", model: str = "claude-opus-5",
                  seat: str | None = None, wrote: int = 0) -> Any:
     now = datetime.now(UTC)
     oid = await actions.create_or_find_object("Agent", canonical, canonical)
     for name, value in (("project", project), ("source_model", model),
-                        ("cwd", "/home/u/code/dustin")) + ((("handle", handle),) if handle else ()):
+                        ("cwd", "/home/u/code/ada")) + ((("handle", handle),) if handle else ()):
         await actions.assert_property(oid, name, value, canonical, now, 0.9,
                                       evidence_class="self_declared")
     if seat:
@@ -207,24 +207,24 @@ async def _pair(actions: Actions, a: Any, b: Any, reasons: dict[str, Any], score
 
 async def test_each_side_says_whose_session_where_when_and_how_much_and_never_an_id(
         actions: Actions) -> None:
-    seat = await _agent(actions, "agent:667ed448-ii", seat="seat:nebbercracker", wrote=3)
+    seat = await _agent(actions, "agent:667ed448-ii", seat="seat:cy", wrote=3)
     anon = await _agent(actions, "agent:2618cd42-ii", model="claude-sonnet-5", wrote=0)
     await _pair(actions, seat, anon, {"kind": "agent-fold", "class": "view-alias",
                                       "dupe": "agent:2618cd42-ii", "into": "agent:667ed448-ii",
                                       "signals": ["no transcript for sid 2618cd42 anywhere"]}, 0.9)
     (dup,) = await suggestions.read_duplicates(actions.pool)
     sides = {s["facts"]["who"]: s for s in (dup["a"], dup["b"])}
-    named = sides["Nebbercracker"]
-    assert named["lines"][0] == "The seat Nebbercracker, project monsterhouse"
+    named = sides["Cy"]
+    assert named["lines"][0] == "The seat Cy, project alpha"
     assert named["lines"][1].startswith("Began ") and ", last active " in named["lines"][1]
     assert named["lines"][2] == "Wrote 3 things, on claude-opus-5"
     unnamed = next(s for s in (dup["a"], dup["b"]) if s is not named)
-    assert unnamed["lines"][0] == "an unnamed claude-sonnet-5 session, project monsterhouse"
+    assert unnamed["lines"][0] == "an unnamed claude-sonnet-5 session, project alpha"
     assert unnamed["lines"][2] == "Wrote nothing of its own, on claude-sonnet-5"
     everything = str(dup)
     assert "agent:" not in everything and "2618cd42" not in everything.replace("signals", "")
-    assert dup["title"] == "Nebbercracker and an unnamed claude-sonnet-5 session" or \
-        dup["title"] == "an unnamed claude-sonnet-5 session and Nebbercracker"
+    assert dup["title"] == "Cy and an unnamed claude-sonnet-5 session" or \
+        dup["title"] == "an unnamed claude-sonnet-5 session and Cy"
     assert dup["group"] == "view" and dup["differs"] == ""       # they do not read the same
 
 
@@ -246,28 +246,28 @@ async def test_the_pairs_come_in_groups_by_their_reason_and_check_by_hand_says_w
         actions: Actions) -> None:
     view1 = await _agent(actions, "agent:11110001-ii")
     view2 = await _agent(actions, "agent:11110002-ii")
-    c1 = await _agent(actions, "agent:77afe60a")
-    c2 = await _agent(actions, "agent:8ca6f89a-vii", handle="Nebbercracker",
-                      seat="seat:nebbercracker")
-    await _agent(actions, "agent:7806f810-iii", handle="Chowder")
+    c1 = await _agent(actions, "agent:7c8d9e0a")
+    c2 = await _agent(actions, "agent:6d7e8f90-vii", handle="Cy",
+                      seat="seat:cy")
+    await _agent(actions, "agent:5a6b7c80-iii", handle="Ada")
     p1 = await _agent(actions, "agent:22220001-ii")
-    p2 = await _agent(actions, "agent:22220002-xx", seat="seat:atlas")
+    p2 = await _agent(actions, "agent:22220002-xx", seat="seat:bo")
     await _pair(actions, view1, view2, {"kind": "agent-fold", "class": "view-alias",
                 "dupe": "agent:11110001-ii", "into": "agent:11110002-ii", "signals": []}, 0.9)
     await _pair(actions, c1, c2, {"kind": "agent-fold", "class": "charter-match",
-                "dupe": "agent:77afe60a", "into": "agent:8ca6f89a-vii", "signals": [
-                    "anonymous mount in room 'monsterhouse' — the charter names 2 souls for this "
-                    "room [agent:7806f810 (governs), agent:8ca6f89a (governs)], presumed "
-                    "agent:8ca6f89a-vii"]}, 0.6)
+                "dupe": "agent:7c8d9e0a", "into": "agent:6d7e8f90-vii", "signals": [
+                    "anonymous mount in room 'alpha' — the charter names 2 souls for this "
+                    "room [agent:5a6b7c80 (governs), agent:6d7e8f90 (governs)], presumed "
+                    "agent:6d7e8f90-vii"]}, 0.6)
     await _pair(actions, p1, p2, {"kind": "agent-fold", "class": "charter-match",
                 "dupe": "agent:22220001-ii", "into": "agent:22220002-xx", "signals": []}, 0.8)
     out = await suggestions.read_duplicates(actions.pool)
     assert [d["group"] for d in out] == ["view", "check", "probably"]
     check = out[1]["check"]
-    assert "where these agents work: Chowder." in check or "Chowder, " in check
-    assert check.startswith("It started in the folder code/dustin of the project monsterhouse")
+    assert "where these agents work: Ada." in check or "Ada, " in check
+    assert check.startswith("It started in the folder code/ada of the project alpha")
     assert check.endswith("Check which of them it was; if none, it is not the same one.")
-    assert "agent:" not in check and "7806f810" not in check
+    assert "agent:" not in check and "5a6b7c80" not in check
     assert out[0]["check"] == "" and out[2]["check"] == ""
 
 
@@ -276,13 +276,13 @@ async def test_the_names_of_all_agents_to_check_are_one_read_however_many_pairs_
     """Each agent a pair listed was once read by itself, with a count of all it ever wrote."""
     from src.orchestrator import duplicate_words as dw
 
-    for i, handle in enumerate(("Chowder", "Atlas", None)):
-        await _agent(actions, f"agent:7806f81{i}", handle="An older name")
-        await _agent(actions, f"agent:7806f81{i}-ii", handle=handle)
+    for i, handle in enumerate(("Ada", "Bo", None)):
+        await _agent(actions, f"agent:5a6b7c8{i}", handle="An older name")
+        await _agent(actions, f"agent:5a6b7c8{i}-ii", handle=handle)
     # the root and one of its generations lead to the same agent: both are called by its name
-    assert await dw.names_of(actions.pool, ["agent:7806f810", "agent:7806f810-ii"]) == {
-        "agent:7806f810": "Chowder", "agent:7806f810-ii": "Chowder"}
-    roster = "[agent:7806f810 (governs), agent:7806f811 (governs), agent:7806f812 (governs)]"
+    assert await dw.names_of(actions.pool, ["agent:5a6b7c80", "agent:5a6b7c80-ii"]) == {
+        "agent:5a6b7c80": "Ada", "agent:5a6b7c80-ii": "Ada"}
+    roster = "[agent:5a6b7c80 (governs), agent:5a6b7c81 (governs), agent:5a6b7c82 (governs)]"
     for i in range(4):
         a = await _agent(actions, f"agent:3333000{i}")
         b = await _agent(actions, f"agent:4444000{i}")
@@ -305,7 +305,7 @@ async def test_the_names_of_all_agents_to_check_are_one_read_however_many_pairs_
     out = await suggestions.read_duplicates(actions.pool)
     assert asked == {"names": 1, "facts": 1}
     assert len(out) == 4 and all(
-        "work: Chowder, Atlas, an agent with no name." in d["check"] for d in out)
+        "work: Ada, Bo, an agent with no name." in d["check"] for d in out)
 
 
 async def test_opening_one_row_never_reads_the_other(
@@ -328,8 +328,8 @@ def test_an_internal_name_is_never_taken_for_a_plain_one() -> None:
     for text in ("agent:667ed448-ii", "seat:34f4e5fa", "claude in 667ed448", "repo:osiris",
                  "thread:abc123456789"):
         assert dw.is_internal(text), text
-    for text in ("Nebbercracker", "an unnamed claude-sonnet-5 session", "imhotep",
-                 "claude in imhotep"):
+    for text in ("Cy", "an unnamed claude-sonnet-5 session", "gus",
+                 "claude in gus"):
         assert not dw.is_internal(text), text
     side = dw.plain_side("x", "person", "dev:someone@example.com", "Person", None)
     assert side["label"] == "someone@example.com"

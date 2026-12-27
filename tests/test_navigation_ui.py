@@ -1573,10 +1573,10 @@ def test_the_place_is_said_once_in_the_head_as_one_path_and_the_status_stands_on
             return out
 
     got = _run(go())
-    assert got["agent"]["path"] == "Everything / alpha / Ada" and got["agent"]["steps"] == [["Everything", "*"], ["alpha", "alpha"]], got["agent"]
+    assert got["agent"]["path"] == "Global / alpha / Ada" and got["agent"]["steps"] == [["Global", "*"], ["alpha", "alpha"]], got["agent"]
     assert got["agent"]["last"][0].strip() == "Ada" and got["agent"]["last"][1] in ("600", "700", "bold") and got["agent"]["last"][2] is True   # the last step, bold, with its state dot
     assert got["agent"]["side"] is False and got["agent"]["headers"] == 1, got["agent"]                 # the right side has no path of its own
-    assert got["project"] == "Everything / alpha" and got["global"] == "Everything", got               # the same line at the project and the global level, shorter
+    assert got["project"] == "Global / alpha" and got["global"] == "Global", got               # the same line at the project and the global level, shorter
     assert not got["errors"], got["errors"]
 
 
@@ -1969,3 +1969,42 @@ def test_a_short_project_conversation_starts_under_the_bar_and_a_long_one_stands
     assert not got["3"]["errors"] and not got["60"]["errors"]
     assert got["3"]["gap"] < 260 and not got["3"]["scrolls"]            # a few messages begin under the bar: no blank half page above them
     assert got["60"]["scrolls"] and got["60"]["lastIn"]                  # more than a page: the newest line is in view
+
+
+def test_the_table_can_be_sorted_by_when_a_thing_last_moved_and_reads_on_from_that_key(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, [])
+            specs: list[dict[str, Any]] = []
+
+            def rows(n: int) -> list[dict[str, Any]]:
+                return [{"id": f"o{i}", "type": "Decision", "title": f"Thing {i}", "who_name": "Ada", "project": "alpha", "created_at": _ISO, "made_at": _ISO,
+                         "last_moved": f"2026-12-2{i % 9}T10:00:00+00:00", "canonical": f"decision:{i}"} for i in range(n)]
+
+            async def more(route: Any) -> None:
+                bare = route.request.url.replace("http://osiris.test", "").split("?")[0]
+                if bare == "/compositions/run-spec":
+                    specs.append(json.loads(route.request.post_data or "{}")["spec"]["scope"])
+                    await route.fulfill(status=200, content_type="application/json", body=json.dumps({"composition": "table", "kind": "objects", "count": 3, "items": rows(3)}))
+                else:
+                    await route.fallback()
+            await page.route("**/*", more)
+            await page.reload()
+            await _until(page, "!!document.querySelector('#nav-items .lens-item') && !!HOME_DATA")
+            await page.evaluate("talkOpenProject('*', false)")
+            await _until(page, "document.querySelectorAll('#tb .tb-row').length === 3")
+            heads = await page.evaluate("[...document.querySelectorAll('#tb .tb-head button')].map(b => b.textContent.trim())")
+            await page.locator("#tb .tb-sort[data-col='moved']").click()
+            await _until(page, "TB.sort === 'moved' && !TB.loading")
+            first = specs[-1]
+            await page.locator("#tb .tb-sort[data-col='moved']").click()
+            await _until(page, "TB.dir === 'asc' && !TB.loading")
+            out = {"heads": heads, "first": first, "second": specs[-1], "next": await page.evaluate("TB.next"), "errors": errors}
+            await browser.close()
+            return out
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert any(h.startswith("Moved") for h in got["heads"]) and any(h.startswith("Made") for h in got["heads"])
+    assert got["first"]["sort"] == "moved" and got["first"]["direction"] == "desc" and got["second"]["direction"] == "asc"
+    assert got["next"]["last_moved"].startswith("2026-12-2")             # the next page reads on from the last line's own moved time

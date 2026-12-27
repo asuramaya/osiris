@@ -105,7 +105,7 @@ def test_global_and_a_project_keep_their_own_page_beside_details_and_one_agents_
     assert "data-det-toggle" in got["page"] and "det-more" not in got["page"]        # Details beside the page, and no menu of an agent's acts
     # a project seen from the inside on the map is named, and Everything before it leads out again
     assert 'data-gm="out"' in got["inside"] and '<span class="hd-here" aria-current="page">a&lt;b</span>' in got["inside"]
-    assert '<span class="hd-here" aria-current="page">Everything</span>' in got["all"] and "data-gm" not in got["all"]
+    assert '<span class="hd-here" aria-current="page">Global</span>' in got["all"] and "data-gm" not in got["all"]
     assert "data-det-toggle" not in got["who"]                                      # the open work of one agent is Details alone, as it was
     src = (_STATIC / "conversation.js").read_text()
     assert "var wide = !!TALK.project && !!CREW.who;" in src                        # only that one is the wide page
@@ -241,3 +241,12 @@ def test_pressing_a_message_picks_it_and_the_box_says_who_is_answered() -> None:
     assert 'placeholder="Message osiris"' in got["none"] and "Answering" not in got["none"] and "talk-input" in got["none"] and "talk-form" in got["none"]
     assert "Answering <b>Ada</b>" in got["picked"] and 'aria-label="Stop answering Ada"' in got["picked"] and 'placeholder="Answer Ada"' in got["picked"]
     assert "@name" in got["wide"]
+
+
+@needs_node
+def test_for_you_under_the_table_is_newest_first_and_a_name_the_graph_does_not_give_is_not_written() -> None:
+    got = _run("""
+      const a=need('thread','1','Older','osiris',{since:'2026-12-01T00:00:00Z',who:'Nobody'}), b=need('thread','2','Newer','osiris',{since:'2026-12-20T00:00:00Z'});
+      o.OV.tabled=true;
+      return {order:o.ovNewest([a,b]).map(n=>n.id), who:o.ovWho(a,[]), line:o.ovMsgHtml(a,{kind:'global'},[],Date.now())};""")
+    assert got["order"] == ["2", "1"] and got["who"] == "" and "ov-who" not in got["line"]

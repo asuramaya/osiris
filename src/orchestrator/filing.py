@@ -16,6 +16,7 @@ Nothing here is written back and nothing is inferred from similarity: an object 
 these is honestly unfiled."""
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime
 from typing import Any
@@ -80,6 +81,15 @@ HOUSEKEEPING = (
 )
 
 
+_ALL_OR_THESE = re.compile(r"\(\$1::uuid\[\] IS NULL OR ([\w.]+) = ANY\(\$1\)\)")
+
+
+def _of_these(sql: str, ids: list[uuid.UUID] | None) -> str:
+    """The same question where it is about some objects only. After a few times the database keeps
+    one plan for a question; with "or all of them" in it that plan reads every row there is."""
+    return sql if ids is None else _ALL_OR_THESE.sub(r"\1 = ANY($1::uuid[])", sql)
+
+
 async def projects_of(
     pool: asyncpg.Pool, ids: list[uuid.UUID] | None = None,
 ) -> dict[uuid.UUID, uuid.UUID]:
@@ -88,20 +98,29 @@ async def projects_of(
     if ids is not None and not ids:
         return {}
     filed: dict[uuid.UUID, uuid.UUID] = {}
+
+    def unplaced() -> list[uuid.UUID] | None:
+        """What no rule has placed yet: a later rule has nothing to say about the others."""
+        return None if ids is None else [x for x in ids if x not in filed]
+
     for sql in _STATED:
-        for r in await pool.fetch(sql, ids):
-            filed.setdefault(r["object_id"], r["project_id"])
+        if (rest := unplaced()) != []:
+            for r in await pool.fetch(_of_these(sql, rest), rest):
+                filed.setdefault(r["object_id"], r["project_id"])
     survivors = await resolve_merge_survivors(pool, set(filed.values()))
     filed = {oid: survivors.get(pid, pid) for oid, pid in filed.items()}
 
     for sql in _IMPLIED:
-        await _add_active(pool, filed, await pool.fetch(sql, ids))
+        if (rest := unplaced()) != []:
+            await _add_active(pool, filed, await pool.fetch(_of_these(sql, rest), rest))
 
-    unsaid = [r["id"] for r in await pool.fetch(
+    if (rest := unplaced()) == []:
+        return filed
+    unsaid = [r["id"] for r in await pool.fetch(_of_these(
         "SELECT id FROM objects WHERE type='Message' AND ($1::uuid[] IS NULL OR id = ANY($1))",
-        ids) if r["id"] not in filed]
+        rest), rest) if r["id"] not in filed]
     if unsaid:
-        sent = await pool.fetch(_SENDERS, unsaid)
+        sent = await pool.fetch(_of_these(_SENDERS, unsaid), unsaid)
         await _add_active(pool, filed, [r for r in sent if r["project_id"] is not None])
         # a sender with no recorded place of work can still name its project itself
         senders = {r["sender_id"] for r in sent if r["object_id"] not in filed}
@@ -141,6 +160,8 @@ async def _add_active(
     pool: asyncpg.Pool, filed: dict[uuid.UUID, uuid.UUID], rows: list[Any],
 ) -> None:
     fresh = [r for r in rows if r["object_id"] not in filed]
+    if not fresh:
+        return
     survivors = await resolve_merge_survivors(pool, {r["project_id"] for r in fresh})
     active = {r["id"] for r in await pool.fetch(
         "SELECT id FROM objects WHERE id = ANY($1::uuid[]) AND status='active'",

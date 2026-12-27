@@ -123,7 +123,7 @@ def test_a_project_seen_before_stands_at_once_from_what_was_held_without_a_waiti
 
 
 @needs_node
-def test_one_line_at_the_top_says_who_does_what_in_the_project_and_a_name_opens_that_agent() -> None:
+def test_the_line_at_the_top_says_who_does_what_in_the_project_and_a_name_opens_that_agent() -> None:
     got = _run("""
       const S=(id,name,state,project,line,x)=>Object.assign({id,name,state,project,line,open:true},x||{});
       const list=[S('a','Ada','working','Shed','Cutting the reels'), S('b','Bo','waiting','shed','Needs a word'), S('c','Cy','finished','shed','Done'),
@@ -156,8 +156,8 @@ def test_a_project_that_cannot_be_read_says_so_and_waits_and_late_answers_stay_o
 def test_the_box_leaves_out_agents_without_a_name_and_offers_no_choice_when_one_agent_is_left() -> None:
     got = _run("""
       const box={dataset:{},set innerHTML(h){box.html=h;}}; const ta={dataset:{},value:'',focus(){},setSelectionRange(){}};
-      global.document={activeElement:null,getElementById:i=>i==='talk-box'?box:i==='pp-say'?ta:null}; global.TALK={project:'ballgem'};
-      const P=r.PP; P.project='ballgem'; P.ready=true;
+      global.document={activeElement:null,getElementById:i=>i==='talk-box'?box:i==='pp-say'?ta:null}; global.TALK={project:'alpha'};
+      const P=r.PP; P.project='alpha'; P.ready=true;
       P.items=[M(1,'You',['Rho','An agent without a name'],'x'), M(2,'An agent without a name',['You'],'y')];
       const names=r.ppNames(P.items); r.ppBox(); const one=box.html;
       P.items=P.items.concat([M(3,'Sol',['You'],'z')]); box.dataset={}; r.ppBox();
@@ -170,13 +170,13 @@ def test_the_box_leaves_out_agents_without_a_name_and_offers_no_choice_when_one_
 def test_lines_between_the_same_two_agents_that_follow_each_other_stand_as_one_line_that_opens_to_every_one() -> None:
     got = _run("""
       const at=h=>'2026-12-25T'+h+':00:00Z';
-      const items=[M(1,'Thoth',['Khnum'],'Please look at the lists.',{at:at('09')}), M(2,'Thoth',['Khnum'],'Also the titles.',{at:at('10')}),
-        M(3,'Khnum',['Thoth'],'The lists are done.',{at:at('11')}), M(4,'Ada',['Bo'],'Something else.',{at:at('11')}),
-        M(5,'Thoth',['Khnum'],'One more thing, much later.',{at:at('20')}), M(6,'Bo',['You'],'Shall I?',{at:at('21'),ask:true,open_for:['You']}),
-        M(7,'Thoth',['Khnum'],'And a day later.',{at:'2026-12-26T09:00:00Z'})];
+      const items=[M(1,'Cy',['Dee'],'Please look at the lists.',{at:at('09')}), M(2,'Cy',['Dee'],'Also the titles.',{at:at('10')}),
+        M(3,'Dee',['Cy'],'The lists are done.',{at:at('11')}), M(4,'Ada',['Bo'],'Something else.',{at:at('11')}),
+        M(5,'Cy',['Dee'],'One more thing, much later.',{at:at('20')}), M(6,'Bo',['You'],'Shall I?',{at:at('21'),ask:true,open_for:['You']}),
+        M(7,'Cy',['Dee'],'And a day later.',{at:'2026-12-26T09:00:00Z'})];
       const runs=r.ppRuns(r.ppThreads(items), Date.parse('2026-12-26T12:00:00Z')).map(x=>x.one?['one',x.one.m.id]:x.list.map(t=>t.m.id));
       const html=r.ppFlowHtml(items, Date.parse('2026-12-26T12:00:00Z'));
-      return {runs, runCount:(html.match(/pp-run"/g)||[]).length, three:/3 messages, newest from Khnum/.test(html), all:[1,2,3,4,5,7].every(i=>html.includes('data-pp-id="'+i+'"'))};""")
+      return {runs, runCount:(html.match(/pp-run"/g)||[]).length, three:/3 messages, newest from Dee/.test(html), all:[1,2,3,4,5,7].every(i=>html.includes('data-pp-id="'+i+'"'))};""")
     assert got["runs"][0] == [1, 2, 3] and got["runs"][1] == [4]          # the same two agents, close in time, one day: one line
     assert got["runCount"] == 1 and got["three"]                           # a single line is not made a group
     assert got["all"]                                                      # every one of them is still there to open
@@ -192,7 +192,7 @@ def test_the_same_words_are_made_into_markdown_once_however_often_the_page_is_dr
     assert got["made"] == 3 and got["same"] and got["grew"]       # three different texts, each made once over three drawings
 
 
-def test_the_line_of_who_does_what_stands_still_under_the_head_in_one_line() -> None:
+def test_the_line_of_who_does_what_stands_still_under_the_head() -> None:
     css = (_STATIC / "projectpage.css").read_text()
     rule = next(line for line in css.splitlines() if line.startswith(".pp-top {"))
     assert "position: sticky" in rule and "top: -16px" in rule   # the box has 16px of padding above: it sticks over it and "flex-wrap: nowrap" in rule and "overflow-x: auto" in rule
@@ -209,8 +209,8 @@ def test_a_program_is_left_out_of_who_the_box_writes_to_by_what_the_server_says_
 @needs_node
 def test_a_line_takes_the_title_the_server_made_before_making_one_itself() -> None:
     got = _run("""
-      const m=M(1,'Thoth',['Ada'],'Thoth: NEW JOB, start now. Go through the roofs.',{line:'Go through the roofs'});
-      const own=M(2,'Thoth',['Ada'],'Thoth: the shed plan is ready. More.');
+      const m=M(1,'Cy',['Ada'],'Cy: NEW JOB, start now. Go through the roofs.',{line:'Go through the roofs'});
+      const own=M(2,'Cy',['Ada'],'Cy: the shed plan is ready. More.');
       return {served:r.ppFirst(m), own:r.ppFirst(own)};""")
     assert got["served"] == "Go through the roofs" and "shed plan" in got["own"]
 
@@ -227,3 +227,10 @@ def test_a_project_is_only_looked_for_and_gets_its_conversation_when_it_has_none
                             "/projects/barn/conversation", "/conversations/8?limit=40&bare=1"]
     assert got["shed"] == ["Hello."] and got["put"] == ["/conversations/7?limit=40&bare=1"]     # the messages came with the number
     assert got["ids"] == {"shed": 7, "barn": 8} and got["ready"]
+
+
+def test_the_line_of_who_does_what_has_a_label_and_each_doing_ends_at_a_word() -> None:
+    got = _run("""
+      const S=(id,name,line)=>({id,name,state:'working',project:'shed',line,open:true});
+      return r.ppCrewHtml([S('a','Ada','Landing the new reels on a branch of their own, with every test run twice')],'shed');""")
+    assert got.startswith('<span class="pp-label">Right now</span>') and "\u2026" in got and "twice" not in got and "run tw" not in got

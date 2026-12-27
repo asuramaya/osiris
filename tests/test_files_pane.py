@@ -334,6 +334,8 @@ def test_the_keyboard_goes_back_to_the_list_and_a_letter_finds_a_name(chromium_a
 
 async def _tabs(page: Any) -> dict[str, Any]:
     q = lambda js: page.evaluate(js)  # noqa: E731
+    await q("talkOpenProject('osiris', false); TALK.project = null")   # the page first opens Global; this test stands in an agent's chat
+    await page.wait_for_selector("#chat-host", state="attached")
     await q("""() => { TALK.job = 'job1'; TALK.sub = null; TALK.about = {id: 'job1', name: 'Agent'}; document.getElementById('chat-host').prepend(document.getElementById('talk-strip')); talkStripPaint(true); }""")
     await q("fileOpen('job1', 'src/<b>.py', {own: true})"); await q("fileOpen('job1', 'src/cli.py', {own: true})"); await page.wait_for_selector("#fileview .df-line")
     look = "[...document.querySelectorAll('.fv-tab')].map(t => [t.querySelector('.fv-tabname').textContent, t.hasAttribute('data-on')])"
@@ -841,3 +843,12 @@ def test_a_file_a_folder_and_another_name_from_the_tree(chromium_available: bool
     assert got["asked"] == [["new", {"path": "README.md", "kind": "file", "tree": ""}], ["new", {"path": "src/fresh.py", "kind": "file", "tree": ""}],
                             ["rename", {"path": "src/fresh.py", "name": "other.py", "tree": ""}], ["rename", {"path": "src", "name": "source", "tree": ""}]]
     assert got["tall"] is True and got["finding"] is True
+
+
+def test_the_files_say_there_are_none_beside_the_reason_in_the_changes(chromium_available: bool) -> None:  # noqa: F811
+    async def steps(page: Any) -> dict[str, Any]:
+        q = lambda js: page.evaluate(js)  # noqa: E731
+        await q("filesState('job1').info = { folder: null, why: 'It sits in a folder that is never shown here.' }; window.__files.paint()")
+        return {"tree": await q("document.querySelector('#fx-tree .fx-say').textContent"), "changes": await q("document.querySelector('#fx-changes .fx-say').textContent")}
+    got = _go(1280, steps)
+    assert got["tree"] == "No folder to list files of." and got["changes"] == "It sits in a folder that is never shown here."

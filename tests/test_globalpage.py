@@ -119,10 +119,10 @@ def test_a_cut_question_nobody_picked_opens_to_its_whole_text_with_a_press() -> 
 @needs_node
 def test_a_waiting_agents_question_of_187_letters_stands_to_its_last_word_without_read_all() -> None:
     got = _run("""
-      const text='Ra is running, then it will build the page and run all the checks. '.repeat(2) + 'Then it waits for your word on the colour of the header and the footer, and nothing else at all, thank you very much.';
-      const q={source:'session',id:'ra',session:'ra',title:'Ra needs your input',text,project:'osiris',who:'Ra',since:'2026-12-26T10:00:00Z',acts:['send']};
-      const html=o.ovMsgHtml(q,{kind:'global'},[{id:'ra',name:'Ra'}],Date.now());
-      const long=o.ovMsgHtml(Object.assign({},q,{text:'word '.repeat(200)}),{kind:'global'},[{id:'ra',name:'Ra'}],Date.now());
+      const text='Cy is running, then it will build the page and run all the checks. '.repeat(2) + 'Then it waits for your word on the colour of the header and the footer, and nothing else at all, thank you very much.';
+      const q={source:'session',id:'cy',session:'cy',title:'Cy needs your input',text,project:'osiris',who:'Cy',since:'2026-12-26T10:00:00Z',acts:['send']};
+      const html=o.ovMsgHtml(q,{kind:'global'},[{id:'cy',name:'Cy'}],Date.now());
+      const long=o.ovMsgHtml(Object.assign({},q,{text:'word '.repeat(200)}),{kind:'global'},[{id:'cy',name:'Cy'}],Date.now());
       return {n:text.length, html, long};""")
     assert got["n"] >= 187 and "very much." in got["html"] and "Read all" not in got["html"] and "…" not in got["html"]
     assert "Read all" in got["long"]                                   # only where something is really cut

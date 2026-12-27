@@ -48,7 +48,8 @@ KEPT_SECS = 600.0       # and for this long while a new one is read behind the r
 KEPT_SPANS = 16
 AHEAD = 4               # the busiest projects are read before anybody presses them,
 AHEAD_SECS = 240.0      # and again after this long, while somebody looks at all projects
-FILED_SECS = 900.0
+FILED_SECS = 900.0      # where a thing is filed is taken as it is for this long,
+FILED_OLD_SECS = 3600.0 # and for this long while all of it is asked again behind the reader
 FILED_MOST = 60_000
 AT_ONCE = 2_000            # ids in one question: a long answer is unpacked in one go
 TITLE = 110
@@ -171,12 +172,14 @@ def _short(words: str) -> str:
 
 class Filed:
     """Which project each recent thing is in, as `filing.py` says, asked once per thing: that is
-    the slow part of a picture and hardly ever changes. All of it is asked again after a while."""
+    the slow part of a picture and hardly ever changes. All of it is asked again after a while,
+    behind the reader, who is given the older answers once more."""
 
     def __init__(self) -> None:
         self._of: dict[uuid.UUID, uuid.UUID | None] = {}
         self._since = 0.0
         self._task: asyncio.Task[Any] | None = None
+        self._again: asyncio.Task[None] | None = None
 
     async def mine(
         self, pool: asyncpg.Pool, project: uuid.UUID | None, since: datetime,
@@ -202,15 +205,14 @@ class Filed:
     async def _sort(
         self, pool: asyncpg.Pool, project: uuid.UUID | None, rows: list[Any],
     ) -> tuple[list[uuid.UUID], dict[str, int]]:
-        if time.monotonic() - self._since > FILED_SECS or len(self._of) > FILED_MOST:
+        age = time.monotonic() - self._since
+        if age > FILED_OLD_SECS or len(self._of) > FILED_MOST:
             self._of, self._since = {}, time.monotonic()
+        elif age > FILED_SECS and (self._again is None or self._again.done()):
+            self._again = asyncio.create_task(self._renew(pool))
+            self._again.add_done_callback(_say_failed)
         filed = self._of
-        new = [r["id"] for r in rows if r["id"] not in filed]
-        for i in range(0, len(new), 2 * AT_ONCE):
-            some = new[i:i + 2 * AT_ONCE]
-            found = await projects_of(pool, some)
-            filed.update({x: found.get(x) for x in some})
-            await asyncio.sleep(0)
+        filed.update(await self._ask(pool, [r["id"] for r in rows if r["id"] not in filed]))
         things: list[uuid.UUID] = []
         people: dict[str, int] = {}
         for i, r in enumerate(rows):
@@ -223,6 +225,22 @@ class Filed:
             else:
                 things.append(r["id"])
         return things, people
+
+    async def _ask(
+        self, pool: asyncpg.Pool, ids: list[uuid.UUID],
+    ) -> list[tuple[uuid.UUID, uuid.UUID | None]]:
+        async def some_of(some: list[uuid.UUID]) -> list[tuple[uuid.UUID, uuid.UUID | None]]:
+            found = await projects_of(pool, some)
+            return [(x, found.get(x)) for x in some]
+
+        return await _parts(some_of, ids)
+
+    async def _renew(self, pool: asyncpg.Pool) -> None:
+        """All that is known, asked again; what others asked meanwhile stays."""
+        old, begun = self._of, time.monotonic()
+        new = dict(await self._ask(pool, list(old)))
+        if self._of is old:
+            self._of, self._since = {**old, **new}, begun
 
     def warm(self, pool: asyncpg.Pool) -> None:
         """Somebody looks at all projects: the one they press next should not wait for this."""
