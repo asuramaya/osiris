@@ -51,7 +51,7 @@ def test_omnibox_agent_fallback_awaits_space_readiness() -> None:
     # used to assert with an unconditional client-side scan run inside a single Promise.all
     # alongside the server search -- see test_legibility_pass_tip3b.py for the full rewrite;
     # this still confirms the readiness promise is part of that combined wait.
-    body = _CONSOLE_JS.split("OMNI_SEARCH_TIMER = setTimeout(async () => {", 1)[1][:1200]
+    body = _CONSOLE_JS.split("OMNI_SEARCH_TIMER = setTimeout(() => {", 1)[1][:1200]
     assert "window.OsirisSpace ? Promise.resolve(window.OsirisSpace) : " \
         "(window.__spaceReady || Promise.resolve(null))" in body
 

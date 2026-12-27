@@ -427,7 +427,7 @@ async def test_the_pages_files_carry_their_build_and_a_versioned_file_is_kept_fo
     app.dependency_overrides[get_pool] = lambda: actions.pool
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5)),
                                  base_url="http://127.0.0.1:8011", timeout=60) as c:
-        page = (await c.get("/ui/")).text
+        page = (await c.get("/ui/?files=1")).text         # each script a file of its own
         named = re.search(r'src="(/ui/crew\.js\?v=[0-9a-z]+)"', page)
         assert named, "the page names its scripts with their build"
         kept = await c.get(named[1])

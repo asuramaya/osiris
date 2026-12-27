@@ -6026,6 +6026,24 @@ def _project_filter_arrays(
     return canons, bare
 
 
+# What belongs to a project, found once as a set (the project's own object, then the things
+# linked to it) and not asked of every object in turn: a project reads in a fraction of a second
+# instead of several. Nothing is read unless a project is given.
+_PROJECT_MEMBERS_CTE_BODY = (
+    "proj AS (SELECT id FROM objects WHERE $6::text[] IS NOT NULL "
+    "  AND type IN ('SoftwareProject', 'Project') "
+    "  AND (canonical = ANY($6::text[]) OR canonical = ANY($7::text[]) "
+    "       OR lower(canonical) = ANY(SELECT lower(x) FROM unnest($6::text[]) x))), "
+    "members AS ("
+    "  SELECT l.from_id AS id FROM links l JOIN proj ON proj.id = l.to_id "
+    "   WHERE l.valid_until IS NULL OR l.valid_until > now() "
+    "  UNION "
+    "  SELECT l.to_id AS id FROM links l JOIN proj ON proj.id = l.from_id "
+    "   WHERE l.valid_until IS NULL OR l.valid_until > now())"
+)
+_PROJECT_MEMBERS_CTE = "WITH " + _PROJECT_MEMBERS_CTE_BODY + " "
+
+
 async def list_objects_scoped(
     pool: asyncpg.Pool,
     *,
@@ -6066,7 +6084,7 @@ async def list_objects_scoped(
     proj_canons, proj_names = _project_filter_arrays(project)
     if before_created_at is not None:
         rows = await pool.fetch(
-            "SELECT id, type, canonical, status, created_at FROM objects o "
+            _PROJECT_MEMBERS_CTE + "SELECT id, type, canonical, status, created_at FROM objects o "
             "WHERE status NOT IN ('archived','merged','retired') "
             "  AND ($10::text IS NULL OR o.status = $10) "
             "  AND ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM case_objects co "
@@ -6075,16 +6093,7 @@ async def list_objects_scoped(
             "  AND ($5::text[] IS NULL OR NOT (type = ANY($5::text[]))) "
             "  AND ($6::text[] IS NULL OR ("
             "        o.canonical = ANY($6::text[]) OR o.canonical = ANY($7::text[]) "
-            "        OR EXISTS ("
-            "          SELECT 1 FROM links l "
-            "          JOIN objects p ON (p.id = l.to_id OR p.id = l.from_id) "
-            "          WHERE (l.from_id = o.id OR l.to_id = o.id) "
-            "            AND (l.valid_until IS NULL OR l.valid_until > now()) "
-            "            AND p.type IN ('SoftwareProject', 'Project') "
-            "            AND (p.canonical = ANY($6::text[]) OR p.canonical = ANY($7::text[]) "
-            "                 OR lower(p.canonical) = ANY("
-            "                   SELECT lower(x) FROM unnest($6::text[]) x))"
-            "        )"
+            "        OR o.id IN (SELECT id FROM members)"
             "      )) "
             "  AND ($3::text[] IS NULL OR NOT EXISTS ("
             "        SELECT 1 FROM unnest($3::text[]) AS tok "
@@ -6101,7 +6110,7 @@ async def list_objects_scoped(
         )
     else:
         rows = await pool.fetch(
-            "WITH scoped_objects AS ("
+            "WITH " + _PROJECT_MEMBERS_CTE_BODY + ", scoped_objects AS ("
             "  SELECT id, type, canonical, status, created_at,"
             "         ROW_NUMBER() OVER ("
             "           PARTITION BY type ORDER BY created_at DESC) as type_rn "
@@ -6114,17 +6123,7 @@ async def list_objects_scoped(
             "    AND ($5::text[] IS NULL OR NOT (type = ANY($5::text[]))) "
             "    AND ($6::text[] IS NULL OR ("
             "          o.canonical = ANY($6::text[]) OR o.canonical = ANY($7::text[]) "
-            "          OR EXISTS ("
-            "            SELECT 1 FROM links l "
-            "            JOIN objects p ON (p.id = l.to_id OR p.id = l.from_id) "
-            "            WHERE (l.from_id = o.id OR l.to_id = o.id) "
-            "              AND (l.valid_until IS NULL OR l.valid_until > now()) "
-            "              AND p.type IN ('SoftwareProject', 'Project') "
-            "              AND (p.canonical = ANY($6::text[]) "
-            "                   OR p.canonical = ANY($7::text[]) "
-            "                   OR lower(p.canonical) = ANY("
-            "                     SELECT lower(x) FROM unnest($6::text[]) x))"
-            "          )"
+            "          OR o.id IN (SELECT id FROM members)"
             "        )) "
             "    AND ($3::text[] IS NULL OR NOT EXISTS ("
             "          SELECT 1 FROM unnest($3::text[]) AS tok "

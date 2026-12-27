@@ -325,3 +325,36 @@ def test_the_choosers_and_folds_on_backups_and_settings_are_at_least_32_px_high(
     got = _run(go())
     assert not got["errors"], got["errors"]
     assert len(got["h"]) == 3 and min(got["h"]) >= 32, got
+
+
+def test_a_map_list_that_fails_is_read_again_and_then_says_so_never_zero(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1500, calls)
+            asked = {"n": 0, "fail": 2}
+
+            async def spec(route: Any) -> None:
+                asked["n"] += 1
+                if asked["n"] <= asked["fail"]:
+                    await route.fulfill(status=500, content_type="application/json", body='{"detail":"busy"}')
+                else:
+                    await route.fulfill(status=200, content_type="application/json", body='{"items":[{"id":"o1","type":"Decision","canonical":"decision:1","status":"active","created_at":"2026-12-26T10:00:00Z","props":{}}]}')
+
+            await page.route("**/compositions/run-spec", spec)
+            await page.evaluate("OBJECTS_RETRY_MS = 20")
+            await page.evaluate("loadObjectSet()")
+            await _until(page, "SET.length === 1")
+            out = {"errors": errors, "after": await page.evaluate("[OBJECTS_FAILED, OBJECTS_REFETCHING]"), "asked": asked["n"]}
+            asked.update(n=0, fail=99)
+            await page.evaluate("loadObjectSet()")
+            await _until(page, "OBJECTS_FAILED === true")
+            out["failed"] = await page.evaluate("[SET.length, OBJECTS_REFETCHING]")
+            out["tries"] = asked["n"]
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert got["after"] == [False, False] and got["asked"] == 3, got      # two failures waited out, then the rows
+    assert got["failed"] == [0, False] and got["tries"] == 5, got         # five tries, then it says it could not read (OBJECTS_FAILED) and the table offers a button

@@ -123,6 +123,17 @@ def test_a_project_seen_before_stands_at_once_from_what_was_held_without_a_waiti
 
 
 @needs_node
+def test_one_line_at_the_top_says_who_does_what_in_the_project_and_a_name_opens_that_agent() -> None:
+    got = _run("""
+      const S=(id,name,state,project,line,x)=>Object.assign({id,name,state,project,line,open:true},x||{});
+      const list=[S('a','Ada','working','Shed','Cutting the reels'), S('b','Bo','waiting','shed','Needs a word'), S('c','Cy','finished','shed','Done'),
+        S('d','Di','working','barn','Elsewhere'), S('e','Ed','idle','repo:shed','',{open:true}), S('f','Fy','stopped','shed','')];
+      return {names:r.ppCrew(list,'shed').map(s=>s.name), html:r.ppCrewHtml(list,'shed'), none:r.ppCrewHtml(list,'quay')};""")
+    assert got["names"] == ["Ada", "Bo", "Ed"]                       # at work, waiting or idle here; not finished, stopped or elsewhere
+    assert 'data-job="a"' in got["html"] and "Cutting the reels" in got["html"] and "waits: Needs a word" in got["html"] and got["none"] == ""
+
+
+@needs_node
 def test_a_project_that_cannot_be_read_says_so_and_waits_and_late_answers_stay_out_of_another_project() -> None:
     got = _run("""
       let asked=0, clock=1e12; const real=Date.now; Date.now=()=>clock;
@@ -139,16 +150,6 @@ def test_a_project_that_cannot_be_read_says_so_and_waits_and_late_answers_stay_o
       Date.now=real; return {early,says,later,barn:P.items.map(m=>m.id)};""")
     assert got["early"] == 1 and "could not be read" in got["says"]     # it was asked every 12 ms before
     assert got["later"] == 2 and got["barn"] == [20]
-
-
-def test_one_line_at_the_top_says_who_does_what_in_the_project_and_a_name_opens_that_agent() -> None:
-    got = _run("""
-      const S=(id,name,state,project,line,x)=>Object.assign({id,name,state,project,line,open:true},x||{});
-      const list=[S('a','Ada','working','Shed','Cutting the reels'), S('b','Bo','waiting','shed','Needs a word'), S('c','Cy','finished','shed','Done'),
-        S('d','Di','working','barn','Elsewhere'), S('e','Ed','idle','repo:shed','',{open:true}), S('f','Fy','stopped','shed','')];
-      return {names:r.ppCrew(list,'shed').map(s=>s.name), html:r.ppCrewHtml(list,'shed'), none:r.ppCrewHtml(list,'quay')};""")
-    assert got["names"] == ["Ada", "Bo", "Ed"]                       # at work, waiting or idle here; not finished, stopped or elsewhere
-    assert 'data-job="a"' in got["html"] and "Cutting the reels" in got["html"] and "waits: Needs a word" in got["html"] and got["none"] == ""
 
 
 @needs_node
@@ -189,3 +190,9 @@ def test_the_same_words_are_made_into_markdown_once_however_often_the_page_is_dr
       const a=r.ppFlowHtml(items,Date.now()), b=r.ppFlowHtml(items,Date.now()), c=r.ppFlowHtml(items.concat([M(3,'Bo',['You'],'More.')]),Date.now());
       return {made, same:a===b, grew:c.includes('More.')};""")
     assert got["made"] == 3 and got["same"] and got["grew"]       # three different texts, each made once over three drawings
+
+
+def test_the_line_of_who_does_what_stands_still_under_the_head_in_one_line() -> None:
+    css = (_STATIC / "projectpage.css").read_text()
+    rule = next(line for line in css.splitlines() if line.startswith(".pp-top {"))
+    assert "position: sticky" in rule and "top: 0" in rule and "flex-wrap: nowrap" in rule and "overflow-x: auto" in rule

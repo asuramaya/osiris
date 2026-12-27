@@ -7,6 +7,8 @@ An exchange is every message under one first message. Each is in exactly one lis
 Reading here changes nothing; an exchange is settled only by an answer or by saying it is done."""
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
 import time
 from typing import Any
@@ -17,6 +19,7 @@ from src.orchestrator.mailbox import OPERATOR_ADDR, ack_messages, send_message
 
 LISTS = ("mine", "agents", "auto")
 _NAMES_FOR = 60.0
+_NAMES_AT_MOST = 600.0   # older ones are not shown: nobody asked for a long time, so one waits
 _AUTO = "m.from_agent !~ '^agent:' AND m.from_agent <> 'operator'"
 _TO_ME = "(m.to_project = 'operator' AND m.to_agent IS NULL)"
 _WAITS = (f"{_TO_ME} AND m.read_at IS NULL AND m.moot_at IS NULL AND NOT EXISTS ("
@@ -42,36 +45,62 @@ WHERE t.found AND ($3::bigint IS NULL OR t.last < $3) AND ($4::text IS NULL OR $
 ORDER BY t.last DESC LIMIT $5"""
 
 
+def _noted(task: asyncio.Task[None]) -> None:
+    """A reading beside the readers that failed: the names stay as they were, the next reader
+    starts another. Whoever waits for it is told by the reading itself."""
+    if not task.cancelled() and (exc := task.exception()) is not None:
+        logging.getLogger("osiris.messages").warning("the names could not be read: %s", exc)
+
+
+def _called(rows: list[Any], mounts: list[Any]) -> tuple[dict[str, str], dict[str, str]]:
+    """The name of each address and of each agent line, and what a nameless line is called."""
+    by: dict[str, str] = {}
+    for r in rows:
+        if r["name"]:
+            by[r["who"]] = r["name"]
+            by[_line(r["who"])] = r["name"]
+    return by, _seatless_names(mounts, by)
+
+
 class Names:
-    """Who an address is, in words. Handles are read together and kept a minute: there are a
-    couple of thousand, and a page of mail names dozens."""
+    """Who an address is, in words. Handles are read together and kept a minute: there are tens of
+    thousands, and a page of mail names dozens. Only the first reader ever waits for them: later
+    they are read again beside the readers, who have the names as they were a minute ago."""
 
     def __init__(self) -> None:
         self._at = float("-inf")
         self._by: dict[str, str] = {}
         self._seatless: dict[str, str] = {}   # a seatless agent line: its session name, its project
+        self._reading: asyncio.Task[None] | None = None
 
     async def load(self, pool: asyncpg.Pool) -> Names:
-        if time.monotonic() - self._at > _NAMES_FOR:
-            rows = await pool.fetch(
-                "SELECT o.canonical AS who, a.value #>> '{}' AS name FROM current_assertions a "
-                "JOIN objects o ON o.id = a.object_id WHERE a.name = 'handle' "
-                "AND o.type IN ('Agent', 'Seat') ORDER BY a.observed_at, a.id")
-            # an agent is called what its seat is called, whether or not it ever named itself
-            held = await pool.fetch(
-                "SELECT h.canonical AS who, (SELECT a.value #>> '{}' FROM current_assertions a "
-                " WHERE a.object_id = t.id AND a.name = 'handle' "
-                " ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS name "
-                "FROM links l JOIN objects h ON h.id = l.from_id JOIN objects t ON t.id = l.to_id "
-                "WHERE l.type = 'holds' AND t.type = 'Seat' ORDER BY l.first_seen, l.id")
-            by: dict[str, str] = {}
-            for r in [*rows, *held]:
-                if r["name"]:
-                    by[r["who"]] = r["name"]
-                    by[_line(r["who"])] = r["name"]
-            self._by, self._seatless = by, await _seatless_names(pool, by)
-            self._at = time.monotonic()
+        age = time.monotonic() - self._at
+        if age > _NAMES_FOR:
+            if self._reading is None or self._reading.done():
+                self._reading = asyncio.create_task(self._read(pool))
+                self._reading.add_done_callback(_noted)
+            if age > _NAMES_AT_MOST:
+                await asyncio.shield(self._reading)
         return self
+
+    async def _read(self, pool: asyncpg.Pool) -> None:
+        rows = await pool.fetch(
+            "SELECT o.canonical AS who, a.value #>> '{}' AS name FROM current_assertions a "
+            "JOIN objects o ON o.id = a.object_id WHERE a.name = 'handle' "
+            "AND o.type IN ('Agent', 'Seat') ORDER BY a.observed_at, a.id")
+        # an agent is called what its seat is called, whether or not it ever named itself
+        held = await pool.fetch(
+            "SELECT h.canonical AS who, (SELECT a.value #>> '{}' FROM current_assertions a "
+            " WHERE a.object_id = t.id AND a.name = 'handle' "
+            " ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS name "
+            "FROM links l JOIN objects h ON h.id = l.from_id JOIN objects t ON t.id = l.to_id "
+            "WHERE l.type = 'holds' AND t.type = 'Seat' ORDER BY l.first_seen, l.id")
+        mounts = await pool.fetch(
+            "SELECT agent_id, project, job_dir FROM agent_mounts WHERE agent_id LIKE 'agent:%' "
+            "AND job_dir LIKE '%/.claude/jobs/%' ORDER BY last_seen")
+        # tens of thousands of rows and a file for each session: not on the console's one thread
+        self._by, self._seatless = await asyncio.to_thread(_called, [*rows, *held], mounts)
+        self._at = time.monotonic()
 
     def of(self, address: str | None) -> str:
         if not address:
@@ -107,15 +136,12 @@ def together(names: list[str], *, mid: bool = True) -> list[str]:
     return [*known, phrase if mid else phrase[:1].upper() + phrase[1:]]
 
 
-async def _seatless_names(pool: asyncpg.Pool, named: dict[str, str]) -> dict[str, str]:
+def _seatless_names(rows: list[Any], named: dict[str, str]) -> dict[str, str]:
     """What the list of agents calls an agent that has no handle: what its session is called,
     and its project ("Fixing the lists in osiris"). Without either it has no name here."""
     import json
     from pathlib import Path
 
-    rows = await pool.fetch(
-        "SELECT agent_id, project, job_dir FROM agent_mounts WHERE agent_id LIKE 'agent:%' "
-        "AND job_dir LIKE '%/.claude/jobs/%' ORDER BY last_seen")
     out: dict[str, str] = {}
     for r in rows:
         line = _line(r["agent_id"])
@@ -185,6 +211,50 @@ async def list_exchanges(
         "older": page[-1]["last"] if len(rows) > limit else None,
         "waiting": await unread_count(pool),
     }
+
+
+# the newest messages are read one by one; a word not met often among them is rare, and is then
+# looked up in the index over all of them (see migration 0091)
+_FIND_NEW = 600
+_FIND_HITS = 40
+
+
+async def find_exchanges(
+    pool: asyncpg.Pool, names: Names, q: str, *, limit: int = 6,
+) -> list[dict[str, Any]]:
+    """The exchanges in which these words were written last, the one written in last first, as
+    `list_exchanges` gives them. It reads the messages with the words and the exchanges those are
+    in, where a list with a word adds up every exchange there is."""
+    like = _like(q)
+    if like is None:
+        return []
+    hits = await pool.fetch(
+        "SELECT id, thread_id FROM (SELECT id, thread_id, body FROM fleet_messages "
+        " ORDER BY id DESC LIMIT $2) m WHERE body ILIKE $1 ORDER BY id DESC LIMIT $3",
+        like, _FIND_NEW, _FIND_HITS)
+    if len(hits) < _FIND_HITS:
+        # apart from its order, or the database reads all messages backwards in the hope of many
+        hits = await pool.fetch(
+            "WITH m AS MATERIALIZED (SELECT id, thread_id FROM fleet_messages "
+            " WHERE body ILIKE $1) SELECT id, thread_id FROM m ORDER BY id DESC LIMIT $2",
+            like, _FIND_HITS)
+    of = list(dict.fromkeys(r["thread_id"] or r["id"] for r in hits))
+    if not of:
+        return []
+    rows = await pool.fetch(
+        "WITH t AS (SELECT coalesce(m.thread_id, m.id) AS id, max(m.id) AS last, "
+        "  array_agg(DISTINCT m.from_agent) AS senders, "
+        "  array_agg(DISTINCT coalesce(m.to_agent, m.to_project)) AS readers, "
+        "  array_agg(DISTINCT m.from_project) FILTER (WHERE m.from_project IS NOT NULL) "
+        "    AS projects "
+        "  FROM fleet_messages m WHERE m.thread_id = ANY($1::bigint[]) "
+        "    OR (m.thread_id IS NULL AND m.id = ANY($1::bigint[])) GROUP BY 1) "
+        "SELECT t.*, l.body, l.created_at FROM t JOIN fleet_messages l ON l.id = t.last "
+        "ORDER BY t.last DESC LIMIT $2", of, limit)
+    await names.load(pool)
+    return [{"id": r["id"], "people": _people(names, r["senders"], r["readers"]),
+             "text": _first_line(r["body"]), "project": (r["projects"] or [None])[0],
+             "at": r["created_at"].isoformat()} for r in rows]
 
 
 def _people(names: Names, *addresses: list[str | None]) -> list[str]:

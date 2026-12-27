@@ -49,6 +49,9 @@ def _look(width: int, readiness: dict[str, Any], found: dict[str, Any], status: 
             # the list itself is waited for: it is drawn a moment after the last answer, later on a busy machine
             await _until(page, """!OMNI_PENDING && TALKFIND.done && (t => !!document.querySelector('#omni-list .omni-none')
               || (t.includes('on the map') && t.includes('Nothing said in a conversation')))(document.getElementById('omni-list').textContent)""")
+            # the second sentence comes from the readiness answer, which can be later than the list: it is waited for too
+            if status == 200 and readiness.get("words_only") and not any(found.get(k) for k in ("threads", "decisions", "messages")):
+                await _until(page, "document.querySelectorAll('#omni-list .omni-none p').length >= 2")
             out = await page.evaluate("""() => ({ none: [...document.querySelectorAll('#omni-list .omni-none p')].map(p => p.textContent), rows: [...document.querySelectorAll('#omni-list .omni-label')].map(p => p.textContent),
               code: [...document.querySelectorAll('.omni-none code')].map(c => c.textContent), wide: document.getElementById('omni-list').scrollWidth - document.getElementById('omni-list').clientWidth })""")
             out["errors"] = errors; await browser.close(); return out  # type: ignore[no-any-return]

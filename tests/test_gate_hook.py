@@ -1795,3 +1795,96 @@ def test_in_this_repo_the_console_files_bring_the_tests_that_read_them() -> None
         # and it is really run: the split into direct and fixture-only files keeps it
         assert "tests/test_navigation_ui.py" in gate_hook.classify_test_files(
             [f"src/ui/static/{part}"])[0]
+
+
+# --- the marker: a test says about itself that it reads the whole source tree --------------------
+
+def test_a_test_marked_scans_whole_source_is_found_by_reading_the_text_and_the_unmarked_are_not(
+        tmp_path: Path) -> None:
+    _write(tmp_path, "tests/test_whole.py", "pytestmark = pytest.mark.scans_whole_source\n\ndef test_a(): pass\n")  # noqa: E501
+    _write(tmp_path, "tests/test_some.py",
+           "import pytest\n\n@pytest.mark.asyncio\n@pytest.mark.scans_whole_source\nasync def test_scan(): pass\n\n"  # noqa: E501
+           "@pytest.mark.scans_whole_source\n@pytest.mark.parametrize('x', [1])\ndef test_other(x): pass\n\n"  # noqa: E501
+           "def test_plain(): pass\n")
+    _write(tmp_path, "tests/test_none.py", "def test_x(): pass  # scans_whole_source in a comment only\n")  # noqa: E501
+    assert gate_hook.marked_scanners(tmp_path) == frozenset({
+        "tests/test_whole.py", "tests/test_some.py::test_scan", "tests/test_some.py::test_other"})
+    assert gate_hook.marked_scanners(tmp_path / "nowhere") == frozenset()
+
+
+def test_run_gates_always_runs_the_marked_scanners_whatever_changed_and_names_them_in_the_receipt(
+        tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setattr(gate_hook, "_run", lambda cmd, cwd: (True, ""))
+    monkeypatch.setattr(gate_hook, "_ALWAYS_INCLUDED_STATIC_SCANNERS", frozenset())
+    _write(tmp_path, "tests/test_guard.py", "import pytest\n\n@pytest.mark.scans_whole_source\ndef test_scan(): pass\n")  # noqa: E501
+    _write(tmp_path, "docs/DEPLOY.md")  # correlates to nothing at all
+    captured: dict[str, Any] = {}
+
+    class _FakeProc:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def _fake_subprocess_run(cmd: list[str], **kwargs: Any) -> _FakeProc:
+        captured["cmd"] = cmd
+        return _FakeProc()
+
+    monkeypatch.setattr(gate_hook.subprocess, "run", _fake_subprocess_run)
+    ok, msg = run_gates(tmp_path, ["docs/DEPLOY.md"])["pytest"]
+    assert ok is True and "tests/test_guard.py::test_scan" in captured["cmd"]
+    assert "always-included static scanner" in msg and "tests/test_guard.py::test_scan" in msg
+
+
+def test_the_real_repo_marks_the_tests_that_read_the_whole_source_including_the_session_lock_guard() -> None:  # noqa: E501
+    root = Path(__file__).resolve().parent.parent
+    marked = gate_hook.marked_scanners(root)
+    assert "tests/test_session_lock_guard.py::test_no_session_lock_is_taken_on_a_pool_slot" in marked  # noqa: E501
+    assert len(marked) >= 6
+    for name in marked:                                      # each marked name is a real test in a real file  # noqa: E501
+        path, _, test = name.partition("::")
+        assert test == "" or f"def {test}(" in (root / path).read_text(encoding="utf-8"), name
+
+
+# --- the console's pages: every test that opens the console depends on every file under src/ui/static ---  # noqa: E501
+
+def _console_tree(root: Path) -> None:
+    _write(root, "src/ui/static/overview.js", "// page")
+    _write(root, "src/ui/static/globalpage.js", "// page")
+    _write(root, "tests/test_navigation_ui.py", "chromium_available = True\n\ndef _console(): pass\n")  # noqa: E501
+    _write(root, "tests/test_search_none.py",
+           "from tests.test_navigation_ui import _console, chromium_available  # noqa: F401\n\ndef test_x(): pass\n")  # noqa: E501
+    _write(root, "tests/test_plain.py", "def test_y(): pass\n")
+
+
+def test_a_change_under_src_ui_static_brings_every_test_that_opens_the_console_the_case_of_test_search_none(  # noqa: E501
+        tmp_path: Path) -> None:
+    _console_tree(tmp_path)
+    changed = ["src/ui/static/overview.js", "src/ui/static/globalpage.js"]
+    assert "tests/test_search_none.py" not in gate_hook.resolve_test_files(changed, tmp_path)   # the old blind spot  # noqa: E501
+    direct, fixture_only = gate_hook.classify_test_files(changed, tmp_path)
+    assert {"tests/test_search_none.py", "tests/test_navigation_ui.py"} <= direct | fixture_only
+    assert "tests/test_plain.py" not in direct | fixture_only
+    assert gate_hook.browser_tests(tmp_path) == frozenset({"tests/test_navigation_ui.py", "tests/test_search_none.py"})  # noqa: E501
+    other, more = gate_hook.classify_test_files(["src/api/app.py"], tmp_path)
+    assert "tests/test_search_none.py" not in other | more                                      # only a change in the pages brings them  # noqa: E501
+
+
+def test_the_browser_tests_past_the_fan_out_cap_are_named_in_the_receipt_as_not_run(
+        tmp_path: Path, monkeypatch: Any) -> None:
+    _console_tree(tmp_path)
+    for i in range(gate_hook._PYTEST_FANOUT_CAP + 2):
+        _write(tmp_path, f"tests/test_page_{i:02d}.py", "chromium_available = True\n")
+    monkeypatch.setattr(gate_hook, "_run", lambda cmd, cwd: (True, ""))
+    monkeypatch.setattr(gate_hook, "_ALWAYS_INCLUDED_STATIC_SCANNERS", frozenset())
+
+    class _FakeProc:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    monkeypatch.setattr(gate_hook.subprocess, "run", lambda cmd, **kw: _FakeProc())
+    info: dict[str, Any] = {}
+    run_gates(tmp_path, ["src/ui/static/overview.js"], info=info)
+    ran, left = set(info["files_run"]), set(info["omitted_files"])
+    assert ran and left and not ran & left and (ran | left) >= {"tests/test_search_none.py"}   # each one runs or is named  # noqa: E501
+    assert len(ran | left) == gate_hook._PYTEST_FANOUT_CAP + 4

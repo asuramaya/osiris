@@ -78,7 +78,8 @@ def test_the_map_says_it_is_reading_while_a_chosen_kind_loads_and_not_zero_liste
     js = (_STATIC / "console.js").read_text()
     body = js.split("async function refetchFilteredObjectSet()", 1)[1].split("\n}\n", 1)[0]
     assert "OBJECTS_REFETCHING = true" in body and "finally { OBJECTS_REFETCHING = false; }" in body
-    assert js.count("OBJECTS_REFETCHING ?") == 2      # the total beside "listed" and the number on the ALL pill
+    assert js.count("OBJECTS_REFETCHING ?") == 4      # the total, the ALL pill, the table's own count and its empty line, and a project change reads the same way
+    assert "syncSpaceProjectFilter();\n  refetchFilteredObjectSet();" in js      # choosing a project says it is reading too
 
 
 def test_no_text_in_the_stylesheets_is_smaller_than_11_px_and_the_files_tree_shares_the_left_edge() -> None:

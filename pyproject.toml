@@ -104,6 +104,9 @@ disable_error_code = ["type-arg"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+markers = [
+    "scans_whole_source: reads the whole source tree, so the commit check always runs it (scripts/gate_hook.py)",
+]
 testpaths = ["tests"]
 pythonpath = ["."]
 # task #165 (2026-08-09): the bare `pytest` command CLAUDE.md prescribes becomes the

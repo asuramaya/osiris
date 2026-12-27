@@ -257,6 +257,39 @@ _ALWAYS_INCLUDED_STATIC_SCANNERS: frozenset[str] = frozenset({
     "tests/test_plain_words.py",
 }) | _RATCHET_LINTS
 
+# THE MARKER: a test that reads the whole source tree can fail on any change, and import
+# correlation never selects it. Instead of naming such tests here one by one (the list lagged:
+# tests/test_session_lock_guard.py was never in it, and a fault it would have caught passed this
+# check and was found afterwards), a test says so about itself: `@pytest.mark.scans_whole_source`
+# on the test, or `pytestmark = pytest.mark.scans_whole_source` for the whole file. They are found
+# here by reading the text of tests/ (no import, a few milliseconds), so a new scanner is
+# included by writing the marker and nothing else. The names above stay for the ratchet lints.
+_SCANS_MARK = "scans_whole_source"
+_MARK_FILE = re.compile(r"^pytestmark\s*=.*\bscans_whole_source\b", re.M)
+_MARK_TEST = re.compile(
+    r"^@pytest\.mark\.scans_whole_source\b[^\n]*\n(?:[ \t]*@[^\n]*\n)*"
+    r"(?:async\s+)?def\s+(test_\w+)", re.M)
+
+
+def marked_scanners(repo_root: Path) -> frozenset[str]:
+    """The tests under `repo_root/tests` that mark themselves `scans_whole_source`: a whole file
+    as "tests/test_x.py", a single test as "tests/test_x.py::test_name"."""
+    found: set[str] = set()
+    for path in sorted((repo_root / "tests").glob("test_*.py")):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if _SCANS_MARK not in text:
+            continue
+        rel = f"tests/{path.name}"
+        if _MARK_FILE.search(text):
+            found.add(rel)
+        else:
+            found.update(f"{rel}::{name}" for name in _MARK_TEST.findall(text))
+    return frozenset(found)
+
+
 # THE INSTRUMENT FIX (after three consecutive TIMED-OUT-TWICE
 # refusals on a genuinely clean commit under a measured 1-minute load of 15-32): a FIXED
 # 180s twice measures the box, not the code, once the host is under real multi-agent
@@ -471,6 +504,28 @@ def _module_imports(test_file: Path, mod: str) -> set[str]:
     return names
 
 
+# THE CONSOLE'S PAGES: a test that opens the console in a browser serves every file under
+# src/ui/static, usually through a helper of another test file, so no import ever ties it to
+# overview.js or globalpage.js, and a change there broke tests/test_search_none.py while the check
+# neither ran it nor named it. Every test file that uses the browser fixture (`chromium_available`)
+# therefore joins the run when anything under src/ui/static changed. They count as fixture-only,
+# so past the fan-out cap the rest are named in the receipt as not run, never dropped silently.
+_UI_TREE = "src/ui/static/"
+_BROWSER_FIXTURE = "chromium_available"
+
+
+def browser_tests(repo_root: Path) -> frozenset[str]:
+    """The test files under `repo_root/tests` that open the console in a browser."""
+    found: set[str] = set()
+    for path in sorted((repo_root / "tests").glob("test_*.py")):
+        try:
+            if _BROWSER_FIXTURE in path.read_text(encoding="utf-8"):
+                found.add(f"tests/{path.name}")
+        except (OSError, UnicodeDecodeError):
+            continue
+    return frozenset(found)
+
+
 def classify_test_files(
     changed_files: list[str], repo_root: Path = REPO_ROOT,
 ) -> tuple[set[str], set[str]]:
@@ -528,6 +583,8 @@ def classify_test_files(
                 fixture_only.add(tf)
             else:
                 direct.add(tf)
+    if any(f.startswith(_UI_TREE) for f in changed_files):
+        fixture_only |= browser_tests(repo_root)
     fixture_only -= direct
     return direct, fixture_only
 
@@ -901,7 +958,7 @@ def _run_gates(
     # NOT already reached by ordinary correlation, so the receipt can distinguish "ran
     # because it was touched" from "ran because it always does."
     existing_scanners = {
-        s for s in _ALWAYS_INCLUDED_STATIC_SCANNERS
+        s for s in _ALWAYS_INCLUDED_STATIC_SCANNERS | marked_scanners(repo_root)
         if (repo_root / s.split("::", 1)[0]).is_file()
     }
     always_included = sorted(existing_scanners - selected)

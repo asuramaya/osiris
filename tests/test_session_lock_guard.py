@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import functools
 import re
 from pathlib import Path
 
@@ -47,7 +48,8 @@ def _takes_pool_slot(fn: ast.AST) -> bool:
                for n in ast.walk(fn))
 
 
-def _holders() -> list[tuple[str, str, bool]]:
+@functools.cache
+def _holders() -> tuple[tuple[str, str, bool], ...]:   # read once: two tests use it
     found = []
     for path in sorted(SRC.rglob("*.py")):
         tree = ast.parse(path.read_text())
@@ -55,9 +57,10 @@ def _holders() -> list[tuple[str, str, bool]]:
         for fn in _functions(tree):
             if _takes_session_lock(fn):
                 found.append((rel, fn.name, _takes_pool_slot(fn)))
-    return found
+    return tuple(found)
 
 
+@pytest.mark.scans_whole_source
 def test_the_scan_sees_the_known_session_lock_holders() -> None:
     names = {(f, n) for f, n, _ in _holders()}
     for known in [("orchestrator/trigger.py", "seat_spawn_lock"),
@@ -69,6 +72,7 @@ def test_the_scan_sees_the_known_session_lock_holders() -> None:
     assert len(names) >= 6
 
 
+@pytest.mark.scans_whole_source
 def test_no_session_lock_is_taken_on_a_pool_slot() -> None:
     bad = [(f, n) for f, n, pooled in _holders()
            if pooled and (f, n) not in ALLOWED_POOL_FALLBACK]

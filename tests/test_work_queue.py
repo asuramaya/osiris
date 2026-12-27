@@ -115,6 +115,7 @@ def test_every_job_takes_plain_values_only() -> None:
             assert _plain(hints[name]), f"{job.__name__}({name})"
 
 
+@pytest.mark.scans_whole_source
 def test_every_job_queued_exists_and_goes_through_this_queue() -> None:
     known = {job.__name__ for job in WorkerSettings.functions}
     queued = set()

@@ -433,14 +433,19 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     @app.get("/search")
     async def knowledge_search(
-        q: str, limit: int = Query(12, le=50),
+        q: str, limit: int = Query(12, le=50), quick: bool = False,
         p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any]:
         """ONE ENGINE: the console search bar rides the SAME fn_search as the MCP tool,
         grade times recency ranking, testimony per hit, and the search lands in
         search_log so console searches feed the retrieval telemetry instead of being
         invisible to it. /objects?q= below remains the object BROWSER's typed filter (a
-        different job: enumerate by type, not rank knowledge)."""
+        different job: enumerate by type, not rank knowledge). `quick` is the first answer while
+        somebody types (search_quick.py); the page asks this one when the typing rests."""
+        if quick:
+            from src.orchestrator.search_quick import quick_search
+
+            return await quick_search(p, q, max(1, limit))
         out = await run_spec(
             p, {"op": "function", "name": "search",
                 "args": {"q": q, "limit": limit, "caller": "console", "collapse": True}},
@@ -3237,9 +3242,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     @app.get("/projects/{name}/conversation", response_model=None)
     async def project_conversation_route(
-        name: str, request: Request, p: asyncpg.Pool = Depends(get_pool),
+        name: str, request: Request, look: bool = False, p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any] | JSONResponse:
-        """The number of a project's conversation (made when it is first asked for)."""
+        """The number of a project's conversation (made when it is first asked for). `look` only
+        looks: a page read ahead makes nothing."""
         from src.orchestrator import conversations as conv
 
         if (denied := _home_guard(request, reading=True)) is not None:
@@ -3247,6 +3253,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         if (project := await conv.known_project(p, name)) is None:
             return JSONResponse({"ok": False, "detail": "There is no such project."},
                                 status_code=404)
+        if look:
+            return {"id": await conv.standing_of(p, project), "project": project}
         return {"id": await conv.standing(p, project, "console"), "project": project}
 
     @app.get("/conversations/{cid}", response_model=None)
@@ -3629,7 +3637,14 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     # Level 5, not the default 9: the cost is the server's, on every request.
     app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 
-    from src.api.build import compute_build, render_index, version_assets
+    from src.api.build import (
+        JOINED,
+        Joined,
+        compute_build,
+        join_scripts,
+        render_index,
+        version_assets,
+    )
 
     asset_build: dict[str, Any] = {"at": 0.0, "value": ""}
 
@@ -3643,15 +3658,44 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return str(asset_build["value"])
 
     app.state.build = compute_build(_UI_DIR)        # from memory: worked out once, at start
+    joined_of: dict[str, Joined | None] = {}
+
+    def _joined() -> Joined | None:
+        """The page's scripts as one file: made at the start, and again when a file changed."""
+        now = _fresh_build()
+        if now not in joined_of:
+            html = render_index(_UI_DIR, app.state.build)
+            made = None if html is None else join_scripts(_UI_DIR, html)
+            joined_of.clear()
+            joined_of[now] = made
+        return joined_of[now]
+
+    _joined()
+
+    @app.get(JOINED, include_in_schema=False)
+    async def console_scripts(request: Request, v: str = "") -> Response:
+        got, now = _joined(), _fresh_build()
+        if got is None:
+            return Response("The console's scripts are not here.", status_code=404)
+        # only the address that names this very build may be kept for good
+        headers = {"X-Content-Type-Options": "nosniff", "Vary": "Accept-Encoding", "Cache-Control":
+                   f"public, max-age={365 * 24 * 3600}, immutable" if v == now else "no-cache"}
+        packed = "gzip" in request.headers.get("accept-encoding", "")
+        if packed:
+            headers["Content-Encoding"] = "gzip"
+        return Response(got.packed if packed else got.script, headers=headers,
+                        media_type="text/javascript; charset=utf-8")
 
     @app.get("/ui/", include_in_schema=False)
     @app.get("/ui/index.html", include_in_schema=False)
-    async def console_page(request: Request) -> Response:
+    async def console_page(request: Request, files: bool = False) -> Response:
         """The console's page with its build in it, so an open tab can tell it is older than the
-        server (src/api/build.py). Never from a cache."""
+        server (src/api/build.py). Never from a cache. Its scripts come as one file; `?files=1`
+        gives the page as it is written, each script a file of its own."""
         html = render_index(_UI_DIR, app.state.build)
         if html is not None:
-            html = version_assets(html, _fresh_build())
+            joined = None if files else _joined()
+            html = version_assets(joined.html if joined else html, _fresh_build())
         if html is None:
             return Response("The console's page is not here.", status_code=404)
         tag = '"' + hashlib.sha256(html.encode()).hexdigest()[:20] + '"'

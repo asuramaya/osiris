@@ -55,6 +55,7 @@ def _module_level_imports(tree: ast.Module) -> list[str]:
     return found
 
 
+@pytest.mark.scans_whole_source
 def test_no_module_imports_a_full_only_package_at_module_level() -> None:
     bad = []
     for path in (ROOT / "src").rglob("*.py"):

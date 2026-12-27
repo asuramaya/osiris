@@ -1215,6 +1215,9 @@ def give_memory_back() -> None:
 
 
 LONGEST_UNBUILT_SECS = 3600.0
+# a new build takes many seconds of the process that answers the pages, and right after a start
+# everybody's pages ask at once: with the last snapshot in hand it waits this long
+FIRST_BUILD_AFTER = 60.0
 
 
 class SnapshotCache:
@@ -1334,7 +1337,9 @@ class SnapshotCache:
         """Warms the cache, then rebuilds it every `refresh_secs` until `stop` is set. A
         failed build is logged and retried next round, never fatal to the console."""
         with contextlib.suppress(Exception):
-            await self.restore()
+            if await self.restore():
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), timeout=FIRST_BUILD_AFTER)
         while not stop.is_set():
             try:
                 tip = await self._tip(pool) if self._data is not None else None

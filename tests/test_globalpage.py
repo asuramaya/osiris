@@ -83,3 +83,15 @@ def test_coming_back_to_global_shows_what_finished_at_once_but_never_a_question_
     assert "Four reels are cut" in got["held"] and "Looking for what waits" in got["held"]
     assert "Is it lit?" not in got["held"] and "A job failed" not in got["held"]     # nothing that may be answered since
     assert "Is it lit?" in got["fresh"] and "A job failed" in got["fresh"]
+
+
+@needs_node
+def test_words_cut_with_dots_open_whole_in_place_on_a_press() -> None:
+    got = _run("""
+      const q={source:'thread',id:'t',title:'Faster loading between pages, so it feels instant. Tell me…',project:'osiris',who:'Ada',since:'2026-12-26T10:00:00Z',acts:['answer']};
+      const key='thread:t';
+      const before=o.ovMsgHtml(q,{kind:'global'},[],Date.now());
+      o.OV.text[key]='Faster loading between pages, so it feels instant. Tell me when a seen page opens under 100 ms and what is left.'; o.OV.whole[key]=true; const after=o.ovMsgHtml(q,{kind:'global'},[],Date.now());
+      return {before,after};""")
+    assert 'data-ov="whole"' in got["before"] and "Read all" in got["before"]
+    assert "what is left." in got["after"] and 'data-ov="whole"' not in got["after"]          # opened whole, nothing to press any more

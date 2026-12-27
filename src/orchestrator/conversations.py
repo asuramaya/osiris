@@ -117,12 +117,17 @@ async def known_project(pool: asyncpg.Pool, name: str | None) -> str | None:
     return None
 
 
+async def standing_of(pool: asyncpg.Pool, project: str) -> int | None:
+    """The same, only looked for: nothing is made."""
+    cid = await pool.fetchval(
+        "SELECT id FROM conversations WHERE project = $1 AND kind = 'project'", project)
+    return int(cid) if cid is not None else None
+
+
 async def standing(pool: asyncpg.Pool, project: str, who: str) -> int:
     """A project's one conversation for everyone in it. It is looked up first: the page asks for it
     at every visit, and an upsert writes the row each time and waits for whoever holds it."""
-    cid = await pool.fetchval(
-        "SELECT id FROM conversations WHERE project = $1 AND kind = 'project'", project)
-    cid = cid or await pool.fetchval(
+    cid = await standing_of(pool, project) or await pool.fetchval(
         "INSERT INTO conversations (project, kind, created_by) VALUES ($1,'project',$2) "
         "ON CONFLICT (project) WHERE kind = 'project' DO UPDATE SET project = excluded.project "
         "RETURNING id", project, who)

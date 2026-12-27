@@ -11193,6 +11193,9 @@ async def open_thread(
         # shared primitive every orphan-healing path calls (capture.derive_or_abstain).
         out["lineage_repo_derivation"] = await capture.record_lineage_abstain(
             pool, t, actor, lineage_candidates, lineage_projects)
+    from src.orchestrator.work import OPERATOR_NOTE, calls_on_operator
+    if calls_on_operator(summary, assignee or owner):
+        out["operator_note"] = OPERATOR_NOTE
     if names_self:
         out["owner_note"] = NO_SEAT
     elif assignee:
@@ -12553,6 +12556,9 @@ async def settle(
         # capture.open_thread itself, so this caller inherits it for free, but the
         # returned result still has to name it here too, same as the mcp_server.open_thread
         # tool.
+        from src.orchestrator.work import OPERATOR_NOTE, calls_on_operator
+        if calls_on_operator(summary, thread_owner):
+            thread_entry["operator_note"] = OPERATOR_NOTE
         if names_self:
             thread_entry["owner_note"] = NO_SEAT
         elif thread_kind == "obligation" and not thread_owner:

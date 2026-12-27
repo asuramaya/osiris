@@ -85,6 +85,7 @@ def test_osiris_decide_in_a_throwaway_home_refuses_and_writes_nothing(tmp_path: 
     assert "5601" not in got.stderr + got.stdout      # it never even tried the live address
 
 
+@pytest.mark.scans_whole_source
 def test_no_script_or_module_carries_the_live_address_as_a_default() -> None:
     """The address of the box's own database may be written down in exactly the places that are
     about that box (this module, the liveness probes, the read-only preview). Any other file

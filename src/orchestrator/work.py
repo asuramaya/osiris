@@ -159,12 +159,26 @@ def _title(row: dict[str, Any]) -> str:
 
 
 _NEEDS_YOU = re.compile(
-    r"^\s*(?:operator\b|owed to (?:the )?operator|for the operator|asuramaya\b)|"
+    # "Operator 2026-12-26: ..." or a verb of reporting after the word tells of a wish: no call
+    r"^\s*(?:operator\b(?!\s*\(\s*\d|\s+(?:\d|approvals? of\s+\d|said\b|asked\b|wrote\b|wants?\b|"
+    r"wished?\b|told\b|ruled\b))|"
+    r"owed to (?:the )?operator|for the operator|asuramaya\b)|"
     r"\boperator (?:answers?|decisions?|tests?|approval|review|to decide|needs?|must|should)\b"
     r"[^.]{0,30}\b(?:owed|needed|required|pending|first)\b", re.I)
 
 
 _BY_DEFAULT = "It is yours."
+OPERATOR_NOTE = ("Its words call on the operator, but its owner is somebody else, so it does not "
+                 "stand among what waits for the operator. To put it to them, give it "
+                 "owner='operator'.")
+
+
+def calls_on_operator(summary: str | None, owner: str | None) -> bool:
+    """Do the words of a new thread call on the operator while somebody else owns it? Then the
+    answer to its writer says how to put it to them. The word rule is the net for older ones."""
+    if str(owner or "").strip().lower() in ("operator", "asuramaya"):
+        return False
+    return bool(_NEEDS_YOU.search(str(summary or "")))
 _SET_ASIDE = re.compile(r"\b(?:deferred|parked)\b", re.I)
 
 

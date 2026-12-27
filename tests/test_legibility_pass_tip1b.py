@@ -76,7 +76,7 @@ def test_omnibox_falls_back_to_a_client_side_agent_handle_scan() -> None:
     # node whose label wasn't already resolved on this snapshot -- fixed to read it the same
     # fallback-safe way space.js's own pickLabels/labelTextFor do (nd.label, else
     # `${type} ${id.slice(0,8)}`).
-    body = _CONSOLE_JS.split("const graphHits = hits.filter", 1)[1][:2000]
+    body = _CONSOLE_JS.split("const graphHits = hits.map", 1)[1][:2000]
     assert "n.type === 'Agent'" in body
     assert "n.label || `${n.type} ${n.id.slice(0, 8)}`" in body
     assert "OMNI_ITEMS = compose(found, graphHits.concat(agentHits))" in body
@@ -91,7 +91,7 @@ def test_omnibox_fallback_awaits_space_readiness_not_just_a_truthy_global() -> N
     # Promise.all over both the server search and the readiness promise together -- see
     # test_legibility_pass_tip3b.py for the full rewrite; this still confirms the readiness
     # promise itself is part of that combined wait, not dropped in the simplification.
-    body = _CONSOLE_JS.split("OMNI_SEARCH_TIMER = setTimeout(async () => {", 1)[1][:1600]
+    body = _CONSOLE_JS.split("const paint = () => {", 1)[1][:3200]
     assert "window.OsirisSpace ? Promise.resolve(window.OsirisSpace) : " \
         "(window.__spaceReady || Promise.resolve(null))" in body
     assert "if (myToken !== OMNI_SEARCH_TOKEN) return; " \

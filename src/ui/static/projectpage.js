@@ -265,7 +265,8 @@ PP.open = {};
 // A pointer resting on a project's name reads its page ahead: the number, then the newest messages.
 if (typeof heldAhead === 'function') heldAhead('.crew-name[data-crew="project"]', async function(el, ask) {
   if (el.dataset.id === '*') return;
-  var g = await ask('/projects/' + encodeURIComponent(el.dataset.id) + '/conversation'); PP.ids[el.dataset.id] = g.id;
+  var g = await ask('/projects/' + encodeURIComponent(el.dataset.id) + '/conversation?look=1'); if (!g || !g.id) return;   // only looked for: none is made
+  PP.ids[el.dataset.id] = g.id;
   await ask('/conversations/' + g.id + '?limit=40');
 });
-if (typeof module !== 'undefined' && module.exports) module.exports = { projectPaint, ppSpot, ppMoved, ppOlder, ppCrew, ppCrewHtml, ppRead, ppLeave, ppCalm, PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppLast, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout, ppReachable, ppRuns, ppRunHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { ppRuns, ppRunHtml, ppReachable, projectPaint, ppSpot, ppMoved, ppOlder, ppCrew, ppCrewHtml, ppRead, ppLeave, ppCalm, PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppLast, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout };

@@ -19,9 +19,11 @@
 .pp-day::before, .pp-day::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 
 /* who does what now: one line at the top of a project, a name opens that agent */
-.pp-top { display: flex; flex-wrap: wrap; gap: 0 14px; margin: 0; font-size: 13px; color: var(--muted); }
+/* it stands still under the head while the conversation scrolls: one line, sideways when it does not fit (also at 390 px) */
+.pp-top { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: nowrap; gap: 0 14px; margin: -16px calc(-1 * var(--talk-gap, 20px)) 4px; padding: 0 var(--talk-gap, 20px); overflow-x: auto; scrollbar-width: none; background: var(--bg); border-bottom: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+.pp-top::-webkit-scrollbar { display: none; }
 .pp-top:empty { display: none; }
-.pp-one { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; max-width: 100%; }
+.pp-one { flex: none; display: inline-flex; align-items: baseline; gap: 6px; max-width: 70vw; }
 .pp-agent { min-height: 32px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
 .pp-agent:hover { background: var(--chip); }
 .pp-agent:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }

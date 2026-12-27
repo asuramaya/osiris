@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
@@ -307,6 +308,19 @@ def test_a_trigger_is_seen_although_it_only_comes_after_the_rows(
     assert box.names() == ["osiris"]
 
 
+def _removed(box: Box, path: str) -> None:
+    """The mark of code that ran is gone before the next round. Making the objects (the index, the
+    computed column) already ran the code once, so the mark is there at the start: a removal that
+    did not take (a busy machine) would read as code that ran during the restore. It is asked until
+    the mark is seen to be gone."""
+    for _ in range(100):
+        box.pg("", ["rm", "-f", path], None)
+        if box.pg("", ["test", "-e", path], None)[0] != 0:
+            return
+        time.sleep(0.2)
+    raise AssertionError(f"{path} could not be removed before the round")
+
+
 @pytest.mark.parametrize(("where", "named"), [
     ("ALTER TABLE objects ADD CONSTRAINT fine CHECK (seen(canonical))", "check fine on objects"),
     ("ALTER TABLE objects ADD COLUMN c boolean GENERATED ALWAYS AS (seen(canonical)) STORED",
@@ -322,7 +336,7 @@ def test_code_that_would_run_while_the_rows_are_loaded_never_runs(
             f"'BEGIN PERFORM public.act(); RETURN true; END'; {where}")
     copy = installer.backup_database(fake.env, lambda _: None)
     for accept in (False, True):        # the second round shows that it does run when allowed
-        box.pg("", ["rm", "-f", ran], None)
+        _removed(box, ran)
         assert setup(fake, restore=str(copy), accept_code=accept) == (0 if accept else 1)
         assert (box.pg("", ["test", "-e", ran], None)[0] == 0) is accept
         assert named in "\n".join(fake.out)

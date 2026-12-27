@@ -149,12 +149,12 @@ _KEEP = {
     "orient": ("handoff", "handoff_more", "to_take_it_on", "succession_note", "you", "project", "mail", "open_questions", "open_threads",
                "recent_decisions", "handoffs_picked_up", "came_from_a_file", "imported_from_files", "left_out", "to_read_more"),
     "record_decision": ("id", "kind", "similar_earlier", "reused_existing_decision"),
-    "open_thread": ("id", "summary", "status", "similar_earlier", "already_open", "owner_note", "reopened"),
+    "open_thread": ("id", "summary", "status", "similar_earlier", "already_open", "owner_note", "operator_note", "reopened"),
     "settle": ("complete", "accepted", "missing", "open_promises", "rejected", "rejected_note", "what_it_means"),
     "send": ("sent", "conversation", "dm_to", "seat", "to", "dedup", "warning", "headline_note"),
 }
 # what settle says of each item it wrote
-_ROW = ("id", "is_handoff", "summary", "owner_note", "not_linked", "reopened", "ignored", "did_you_mean")
+_ROW = ("id", "is_handoff", "summary", "owner_note", "operator_note", "not_linked", "reopened", "ignored", "did_you_mean")
 SEE = {"handoff": 3, "recent_decisions": 6, "open_threads": 8}   # how many of each orient shows, newest first
 CUT = {"handoff": 400, "recent_decisions": 140, "open_threads": 140}   # characters of each summary
 FEW, FEW_CUT = 3, 400   # a list this short is shown whole: cutting it only costs the reader another call

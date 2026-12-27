@@ -1624,6 +1624,30 @@ async def test_a_missing_package_stops_the_refresher_building_and_is_said_once(
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
+async def test_right_after_a_start_the_saved_snapshot_serves_and_a_new_build_waits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A build takes seconds of the process that answers the pages, just when all of them ask."""
+    from src.orchestrator import graph_stream as gs
+
+    async def build(_pool: Any) -> bytes:
+        return b"new"
+
+    for saved, wait, built in ((b"saved", 60.0, 0), (b"saved", 0.01, 1), (None, 60.0, 1)):
+        monkeypatch.setattr(gs, "FIRST_BUILD_AFTER", wait)
+        monkeypatch.setattr(gs, "_read_snapshot_file",
+                            lambda *_a, saved=saved: (saved, 1.0) if saved else None)
+        cache = gs.SnapshotCache(build=build, persist_path=tmp_path / "graph.bin")
+        stop = asyncio.Event()
+        task = asyncio.create_task(cache.run_refresher(object(), stop))  # type: ignore[arg-type]
+        await asyncio.sleep(0.4)
+        assert cache.builds == built, (saved, wait)
+        if saved and not built:
+            assert (await cache.get(object()))[0] == b"saved"  # type: ignore[arg-type]
+        stop.set()      # a stop during the wait ends it at once
+        await asyncio.wait_for(task, 2)
+
+
 async def test_a_snapshot_is_compressed_when_it_is_built_and_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -331,6 +331,7 @@ def test_the_key_goes_through_a_real_terminal(
     assert screen._proc.poll() is not None
 
 
+@pytest.mark.scans_whole_source
 def test_only_the_consoles_route_can_change_a_mode() -> None:
     users = {p.relative_to(ROOT).as_posix() for d in ("src", "scripts")
              for p in (ROOT / d).rglob("*.py")

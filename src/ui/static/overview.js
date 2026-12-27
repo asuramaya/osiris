@@ -20,7 +20,7 @@
  *   overviewPaint()   draws or patches the page into #talk-body and #talk-box; called from talkPaint and talkPaintFrame
  *   overviewOpen()    a page was opened: read the questions
  */
-const OV = { flash: null, seen: {}, needs: null, at: 0, reading: false, cur: null, drafts: {}, said: {}, busy: false, text: {}, gone: {}, later: null, sig: {}, shell: '', timer: 0, loadErr: '', line: null, wrote: false };
+const OV = { flash: null, seen: {}, needs: null, at: 0, reading: false, cur: null, drafts: {}, said: {}, busy: false, text: {}, gone: {}, whole: {}, later: null, sig: {}, shell: '', timer: 0, loadErr: '', line: null, wrote: false };
 
 function ovEsc(s) { return typeof homeText === 'function' ? homeText(s) : String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
 function ovCut(text, n) { var t = String(text || '').replace(/\s+/g, ' ').trim(); return t.length <= n ? t : t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…'; }
@@ -61,7 +61,7 @@ function ovTook(items) {
 async function ovLoad(force) {
   if (OV.reading || (!force && OV.needs && Date.now() - OV.at < 8000)) return;
   OV.reading = true;
-  try { var got = typeof needsRead === 'function' ? await needsRead() : await netJson('/needs'); if (typeof needsRead !== 'function') ovTook(got.items || []); }
+  try { var got = typeof needsRead === 'function' ? await needsRead() : await netJson('/needs'); if (typeof needsRead !== 'function') ovTook(got.items || []); OV.fresh = true; }   // the read just came in, whoever took it first
   catch (e) { OV.loadErr = 'The questions could not be read just now.'; }
   OV.reading = false; overviewPaint();
 }
@@ -121,6 +121,11 @@ function ovScope() { return typeof TALK !== 'undefined' && TALK.project && TALK.
 function ovAsc(qs) { return qs.slice().sort(function(a, b) { return String(a.since || '').localeCompare(String(b.since || '')) || ovRank(b) - ovRank(a); }); }
 function ovMsgHtml(n, scope, sessions, now) {
   var key = ovKey(n), words = ovWords(n, OV.text[key]), who = ovWho(n, sessions), picked = OV.cur === key, can = (n.acts || []), said = OV.said[key];
+  // words that end in "…" are cut: a press on them opens the whole, in place
+  var cut = !!(words.more || /…$/.test(String(words.title || '').trim()) || /…$/.test(String(words.body || '').trim()));
+  if (OV.whole[key]) { words = { title: '', body: ovPlain(String(OV.text[key] || n.text || n.title || '')), more: false }; cut = false; }
+  var readAll = ' <button type="button" class="ov-word" data-ov="whole" data-key="' + ovEsc(key) + '">Read all</button>';
+  var press = cut ? ' data-ov="whole" data-key="' + ovEsc(key) + '" title="Press to read it all"' : '';
   var where = scope.kind === 'global' && n.project && n.project !== 'No project' ? n.project + ' · ' : '';
   var acts = n.away ? '<button type="button" class="ov-word" data-ov="leave">Leave it</button>' :
     (ovCan(n) ? '<button type="button" class="ov-word" data-ov="answer" data-key="' + ovEsc(key) + '" aria-pressed="' + picked + '">Answer</button><button type="button" class="ov-word" data-ov="decide" data-key="' + ovEsc(key) + '">You decide</button>' : '') +
@@ -132,7 +137,7 @@ function ovMsgHtml(n, scope, sessions, now) {
   var line = n.away ? 'This was answered or put off somewhere else. What you wrote is kept; Leave it to go on.' : said ? said.text : '';
   return '<article class="talk-turn agent question ov-msg' + (picked ? ' picked' : '') + '" data-ov="pick" data-key="' + ovEsc(key) + '" tabindex="0" aria-label="' + ovEsc(who) + ': press to answer"' + (picked ? ' aria-current="true"' : '') + '>' +
     '<header>' + ovEsc(who) + ' <span class="talk-when">' + ovEsc(where + ovAgo(n.since, now)) + '</span></header>' +
-    (words.title ? '<p class="ov-t">' + ovEsc(words.title) + '</p>' : '') + (words.body ? '<p>' + ovEsc(words.body) + (words.more ? ' <button type="button" class="ov-word" data-ov="read">Read all</button>' : '') + '</p>' : '') +
+    (words.title ? '<p class="ov-t"' + press + '>' + ovEsc(words.title) + '</p>' : '') + (words.body ? '<p' + press + '>' + ovEsc(words.body) + (cut ? readAll : '') + '</p>' : (cut ? '<p>' + readAll + '</p>' : '')) +
     (line ? '<p class="ov-said ' + (n.away || (said && !said.ok) ? 'bad' : '') + '" role="status">' + ovEsc(line) + '</p>' : '') +
     '<div class="ov-acts">' + acts + '</div>' + later + '</article>';
 }
@@ -319,6 +324,7 @@ function ovClick(e) {
   if (what === 'pick') { if (onButton || (getSelection && String(getSelection()))) return; ovPick(t.dataset.key); return; }
   if (what === 'unpick') { OV.cur = null; OV.later = null; OV.line = null; overviewPaint(); }
   else if (what === 'later') { OV.later = OV.later === t.dataset.key ? null : t.dataset.key; overviewPaint(); }
+  else if (what === 'whole') { OV.whole[t.dataset.key] = true; OV.sig['ov-flow'] = null; overviewPaint(); }
   else if (what === 'answer') ovPick(t.dataset.key);
   else if (what === 'decide') ovDecide(t.dataset.key);
   else if (what === 'when') ovLater(t.dataset.when, t.dataset.key);

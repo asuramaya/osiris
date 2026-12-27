@@ -252,6 +252,7 @@ async def test_every_saved_setting_that_needs_no_restart_reaches_the_code_that_r
     assert {f: getattr(st, str(f)) for f in want} == want
 
 
+@pytest.mark.scans_whole_source
 def test_code_that_reads_such_a_setting_looks_at_what_was_saved() -> None:
     """A bare `get_settings().<field>` sees only the environment, so a saved value is ignored."""
     import ast

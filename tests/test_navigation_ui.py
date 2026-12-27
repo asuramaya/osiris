@@ -93,6 +93,7 @@ async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search
     browser = await p.chromium.launch(headless=True)
     ctx = await browser.new_context(viewport={"width": width, "height": 800}, has_touch=width < 500, is_mobile=width < 500)
     page = await ctx.new_page()
+    page.set_default_timeout(60000)   # clicks and reads wait for a state, and a machine under load draws it late
     reads: list[str] = []
     page.reads = reads   # type: ignore[attr-defined]  # every address asked for, in order
     errors: list[str] = []
@@ -127,6 +128,8 @@ async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search
             await r.fulfill(status=404, body="")
         elif req.method == "POST" and bare == "/home/start" and (body or {}).get("text") == "trusty":
             await r.fulfill(**json_body({"ok": False, "detail": "Not trusted yet.", "trust": {"folder": "/x/dee", "brings": []}}))
+        elif req.method == "POST" and bare == "/compositions/run-spec":
+            await r.fulfill(**json_body({"composition": "browse", "kind": "objects", "count": 0, "items": []}))   # an empty list, not a failed read
         elif req.method == "POST":
             await r.fulfill(**json_body({"ok": True, "rev": 1, "detail": ""}))
         elif bare == "/home":

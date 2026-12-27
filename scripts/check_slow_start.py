@@ -16,7 +16,7 @@ async def main():
         page.on("pageerror", lambda e: errs.append(str(e)))
         async def slow(route): await asyncio.sleep(3); await route.continue_()
         await page.route("**/ui/details.js", slow)
-        await page.goto(BASE + "/ui/index.html?open=global&v=details&f=needs"); await page.wait_for_timeout(1500)
+        await page.goto(BASE + "/ui/index.html?files=1&open=global&v=details&f=needs"); await page.wait_for_timeout(1500)
         out["early_text"] = (await page.inner_text("#result"))[:80]
         await page.wait_for_timeout(9000)
         out["after"] = await page.evaluate("[ACTIVE_SURFACE, !!document.querySelector('.det'), document.querySelectorAll('.det-row').length, (document.getElementById('result').innerText||'').length > 40]")

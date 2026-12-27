@@ -714,8 +714,13 @@ function talkPlace(box) {
 }
 // The first of a place's items that can still be seen: {el, top}.
 function talkStand(box, place) {
-  for (var i = 0; i < place.length; i++) { var el = talkItem(box, place[i].id); if (el && el.getBoundingClientRect().height) return { el: el, top: place[i].top }; }
-  return null;
+  for (var i = 0, shut = null; i < place.length; i++) {
+    var el = talkItem(box, place[i].id); if (!el || !el.getBoundingClientRect().height) continue;
+    // one that was folded into the row above it since has a box and stands nowhere: the next line that can be seen is held
+    if (!el.parentElement.closest('details:not([open])')) return { el: el, top: place[i].top };
+    shut = shut || { el: el, top: place[i].top };
+  }
+  return shut;
 }
 function talkItem(box, id) { return Array.from(box.querySelectorAll('[data-item]')).find(function(e) { return e.dataset.item === String(id); }); }
 // Stay there while the page settles. A message that was not drawn yet has a guessed height, so one jump to "the
@@ -755,7 +760,7 @@ function talkKeepPlace() {
 // Earlier messages come by themselves, before the top is reached and while the page is not full.
 function talkFill() {
   var box = talkEl('talk-body'); if (!box || !TALK.older || TALK.reading || !box.clientHeight || Date.now() < (TALK.olderWait || 0)) return;
-  if (box.scrollTop < Math.max(600, box.clientHeight)) talkOlder();
+  if (box.scrollTop < backNear(box)) talkOlder();
 }
 // A small arrow at the edge of the text, only while the end is out of sight; it is marked when something new came.
 function talkLatestShow() {
@@ -872,9 +877,9 @@ function talkFromHome() {
 function talkHelper(mark) { return TALK.sub && TALK.sub.kind === 'helper' ? mark + 'helper=' + encodeURIComponent(TALK.sub.id) : ''; }
 // every read of a conversation goes through the one helper that survives a dropped network
 function talkNet(url, init) { return typeof netFetch === 'function' ? netFetch(url, init) : fetch(url, init); }
-async function talkRead(job, before) {
+async function talkRead(job, before, many) {
   if (!before && typeof heldAsk === 'function' && !talkHelper('&')) return JSON.parse(await heldAsk(heldChatUrl(job), HELD.page));   // shared with a read ahead of it
-  var res = await talkNet('/sessions/' + encodeURIComponent(job) + '/conversation?limit=60' + (before ? '&before=' + encodeURIComponent(before) : '') + talkHelper('&'), { signal: TALK.reads.signal });
+  var res = await talkNet('/sessions/' + encodeURIComponent(job) + '/conversation?limit=' + (many || 60) + (before ? '&before=' + encodeURIComponent(before) : '') + talkHelper('&'), { signal: TALK.reads.signal });
   var out = null; try { out = await res.json(); } catch (e) { /* not JSON */ }
   if (!res.ok || !out || !Array.isArray(out.items)) throw new Error((out && typeof out.detail === 'string' && out.detail) || 'The console answered with error ' + res.status + '.');
   return out;
@@ -1009,9 +1014,9 @@ async function talkOlder() {
   if (TALK.reading) { await new Promise(function(done) { setTimeout(done, 120); }); return; }
   TALK.reading = true;
   try {
-    var got = await talkRead(TALK.job, before);
+    var got = await backRead(TALK.job, before);
     if (turn !== TALK.turn) return;
-    TALK.items = got.items.concat(TALK.items); TALK.older = got.older; talkPaint(true);
+    TALK.items = got.items.concat(TALK.items); TALK.older = got.older; talkPaint(true); backAhead();
   } catch (e) { TALK.olderWait = Date.now() + 5000; if (turn === TALK.turn) { TALK.said = { ok: false, detail: 'Earlier messages could not be read: ' + e.message }; talkPaintBox(); } }
   finally { TALK.reading = false; }
 }

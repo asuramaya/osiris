@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """The Work page: every open thread in exactly one pile, by rules alone; and the acts, which
 write as the operator, never touch what they were not asked to, and can be undone."""
 from __future__ import annotations
@@ -46,6 +47,10 @@ def _row(**kw: Any) -> dict[str, Any]:
      "waiting"),
     (_row(owner="operator", summary="EPIC (deferred by the operator): auto mixing"), "waiting"),
     (_row(owner="operator", summary="PARKED, PERSONAL: move the passwords"), "waiting"),
+    # what the operator asked for is a report, not a question to the operator
+    (_row(owner="ada", summary="Operator 2026-12-26: a report of what was asked"), "waiting"),
+    (_row(owner="ada", summary="Operator asked to measure first"), "waiting"),
+    (_row(owner="ada", summary="Operator: choose the colour"), "yours"),
 ])
 def test_each_thread_lands_in_one_pile(row: dict[str, Any], pile: str) -> None:
     got, why = work.pile_of(row, NAMES, {"ada"}, NOW)
@@ -214,3 +219,28 @@ async def test_an_automatic_writer_does_not_move_a_thread_in_work(actions: Actio
     moved = {i["id"]: i["touched"] for i in
              (await work.read_work(actions.pool, pile="yours", limit=50))["items"]}
     assert moved[quiet] > first[quiet]
+
+
+# nine summaries as writers put them, names and projects made up: three report what was asked or approved by the operator,
+# six call on the operator
+_REPORTS = ["Operator 2026-12-26: 'faster loading between pages'. Pat owns it",
+            "Operator (2026-12-22): a freeze watched in real time feels like a bug; it needs colour",
+            "Operator approvals of 2026-12-16 to execute (decision 1a2b3c4d): (1) migration 0017 then 0018"]
+_ASKS = ["Operator's pick on the word timer: pay for the paid model or go on with the free one",
+         "OPERATOR owed: try the redesign on localhost (desktop and phone) and give the word to deploy it",
+         "OPERATOR TESTS owed (now on PRODUCTION; deployed since 2026-11-25) for the work of 2026-11-19",
+         "Operator answers owed before the next mixing work: (1) snap at settle or glide back",
+         "OPERATOR TESTS owed (2026-11-10, after next deploy): quantize against a playing deck",
+         "the design: operator answers needed on spec open questions before any dispatch"]
+
+
+@pytest.mark.parametrize("summary", _REPORTS)
+def test_a_report_of_what_the_operator_said_is_not_a_call_on_the_operator(summary: str) -> None:
+    assert work.pile_of(_row(owner="ada", summary=summary), NAMES, set(), NOW)[0] == "waiting"
+    assert work.calls_on_operator(summary, "ada") is False
+
+
+@pytest.mark.parametrize("summary", _ASKS)
+def test_a_call_on_the_operator_still_reaches_them_and_a_new_one_is_told_how_to_be_put(summary: str) -> None:
+    assert work.pile_of(_row(owner="ada", summary=summary), NAMES, set(), NOW)[0] == "yours"
+    assert work.calls_on_operator(summary, "ada") is True and work.calls_on_operator(summary, "operator") is False

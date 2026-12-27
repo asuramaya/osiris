@@ -16,7 +16,7 @@ let SELECTED_ENTITY_TYPES = new Set(), ENTITY_SEARCH_QUERY = '', ENTITY_VIEW_MOD
 let TABLE_SORT_COL = 'date', TABLE_SORT_DIR = 'desc', EXPANDED_ROWS = new Set();
 let SYNCING = false, CONSOLE_REV = 0, SHOW_AGENTS = false, SCOPE_FILTER = '';
 let TRUE_COUNTS = null; // uncapped per-type census from /objects/counts, null until loaded
-let OBJECTS_LIMIT = 1500, OBJECTS_HAS_MORE = false, OBJECTS_LOADING_MORE = false, OBJECTS_REFETCHING = false;
+let OBJECTS_LIMIT = 1500, OBJECTS_HAS_MORE = false, OBJECTS_LOADING_MORE = false, OBJECTS_REFETCHING = false, OBJECTS_FAILED = false, OBJECTS_RETRY_MS = 1500;
 
 // A short message is said in the status bar (chin.js) for a few seconds.
 function setStatus(s, ms) {
@@ -234,8 +234,8 @@ function applyRepoFilter() {
   var pill = document.getElementById("repo-pill-label");
   if (pill) pill.textContent = SELECTED_REPOS.length ? SELECTED_REPOS.join(", ") : "All projects";
   SCOPE_FILTER = SELECTED_REPOS.join(",");
-  SET = []; loadObjectSet().then(function(){ renderEntityExplorer(); });
   syncSpaceProjectFilter();
+  refetchFilteredObjectSet();   // empties the list, says it is reading, reads it again
 }
 // The header's repo selector drives the canvas through the SAME per-instance visibility
 // flag syncSpaceTypeFilter already uses for the type pills (space.js's setHiddenProjects,
@@ -324,8 +324,10 @@ async function runBrowseSelect(cursor) {
   var res = await fetch('/compositions/run-spec', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ spec: spec, name: 'browse' }),
-  }).then(function(r){return r.json();}).catch(function(){return null;});
-  var items = (res && Array.isArray(res.items)) ? res.items : [];
+  }).then(function(r){return r.ok ? r.json() : null;}).catch(function(){return null;});
+  // a read that failed is not an empty list: it says so (the page tries again, then offers a button), never "0"
+  if (!res || !Array.isArray(res.items)) throw new Error('The list could not be read.');
+  var items = res.items;
   // Bridge the composition's generic packaged shape ({label,display_label} plus the
   // opt-in status/created_at that ride along with `scope`) onto the exact object shape
   // the entity explorer's rendering/search/sort/footer always consumed (name/
@@ -345,7 +347,18 @@ function objectCountsUrl() {
   return url;
 }
 async function loadObjectSet() {
-  SET = await runBrowseSelect();
+  var mine = !OBJECTS_REFETCHING, wait = OBJECTS_RETRY_MS, got = null;
+  try {
+    for (var tries = 1; ; tries++) {
+      try { got = await runBrowseSelect(); OBJECTS_FAILED = false; break; }
+      catch (e) {
+        if (tries >= 5) { got = []; OBJECTS_FAILED = true; break; }   // a slow or busy server is waited for: 1.5, 3, 6, 12 s, then the table offers a button
+        OBJECTS_REFETCHING = true; renderEntityExplorer();
+        await new Promise(function(r) { setTimeout(r, wait); }); wait *= 2;
+      }
+    }
+  } finally { if (mine) OBJECTS_REFETCHING = false; }
+  SET = got;
   // A full-length page is the only signal the scope gives that there might be more (no
   // total/has_more field): a heuristic, not a promise, never asserting a conclusion the
   // data can't support. A short page is certain (fewer than asked for = nothing left); a
@@ -391,6 +404,8 @@ async function loadMoreObjects() {
     var page = await runBrowseSelect({ created_at: last.created_at, id: last.id });
     SET = SET.concat(page);
     OBJECTS_HAS_MORE = page.length >= OBJECTS_LIMIT;
+  } catch (e) {
+    OBJECTS_HAS_MORE = false;   // a read that failed does not start again by itself in a loop; choosing again reads from the top
   } finally {
     OBJECTS_LOADING_MORE = false;
     renderEntityExplorerStage();
@@ -581,7 +596,7 @@ function renderEntityExplorerStage() {
   // while focused, the count is the focus itself, not however many of its rows have loaded
   var focusCount = space && space.pathFocusId ? space.pathReachable.size : null;
   entityStatus(focusCount !== null ? focusCount.toLocaleString() + ' in focus' : filtered.length + ' of ' + SET.length + ' entities');
-  const countEl = $('browse-drawer-count'); if (countEl) countEl.textContent = (focusCount !== null ? focusCount : filtered.length).toLocaleString();
+  const countEl = $('browse-drawer-count'); if (countEl) countEl.textContent = OBJECTS_REFETCHING ? '\u2026' : (focusCount !== null ? focusCount : filtered.length).toLocaleString();
   // the 1,500 rows are drawn when the drawer is open (opening it draws them, see the toggle above):
   // drawn shut they cost the first draw of the Map about 0.15 s for nothing anyone could see
   if (TABLE_DRAWER_OPEN) renderTableProjection($('browse-table'), filtered);
@@ -656,7 +671,7 @@ function objectSetFooterHtml() {
 function renderTableProjection(container, items) {
   var sorters = { name: function(o){return (o.display_label || o.name || '').toLowerCase();}, type: function(o){return (o.type || '').toLowerCase();}, status: function(o){return (o.status || 'active').toLowerCase();}, date: function(o){return o.created_at || '';} };
   var shown = [].concat(items).sort(function(a, b) { var va = sorters[TABLE_SORT_COL] ? sorters[TABLE_SORT_COL](a) : (a.created_at || ''); var vb = sorters[TABLE_SORT_COL] ? sorters[TABLE_SORT_COL](b) : (b.created_at || ''); return TABLE_SORT_DIR === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va); });
-  if (!shown.length) { container.innerHTML = '<div class="o-empty" style="padding:40px 20px">No matching entities.</div>'; return; }
+  if (!shown.length) { container.innerHTML = '<div class="o-empty" style="padding:40px 20px" role="status">' + (OBJECTS_REFETCHING ? 'Reading\u2026' : OBJECTS_FAILED ? 'The list could not be read. <button type="button" class="home-act" onclick="refetchFilteredObjectSet()">Try again</button>' : 'No matching entities.') + '</div>'; return; }
   container.innerHTML = '<table class="ee-table"><thead><tr><th style="width:105px;cursor:pointer" onclick="toggleTableSort(\'type\')">Type' + sortIcon('type') + '</th><th style="width:150px">Key / ID</th><th style="cursor:pointer" onclick="toggleTableSort(\'name\')">Summary' + sortIcon('name') + '</th><th style="width:95px;cursor:pointer" onclick="toggleTableSort(\'date\')">Date' + sortIcon('date') + '</th><th style="width:75px;text-align:right;cursor:pointer" onclick="toggleTableSort(\'status\')">Status' + sortIcon('status') + '</th></tr></thead><tbody>' +
   shown.map(renderTableRow).join('') + '</tbody></table>' + objectSetFooterHtml();
 }
@@ -1806,7 +1821,7 @@ function handleOmniSearchInput(val) { const clear = $('search-clear-btn'); if (c
 // Run the search again for what is in the box (when something it waited for has arrived).
 function omniRefresh() { const i = $('search'); if (i && i.value && document.activeElement === i) runOmniSearch(i.value); }
 function clearOmniSearch(e) { if (e) e.stopPropagation(); $('search').value = ''; handleOmniSearchInput(''); }
-let OMNI_SEARCH_TOKEN = 0, OMNI_SEARCH_TIMER = null, OMNI_PENDING = false, OMNI_LAST = null, OMNI_TALK_TIMER = null;
+let OMNI_SEARCH_TOKEN = 0, OMNI_SEARCH_TIMER = null, OMNI_PENDING = false, OMNI_LAST = null, OMNI_TALK_TIMER = null, OMNI_FULL_TIMER = null, OMNI_ASK = null;
 // the list drawn again when a piece of the conversations search has come in (the box still open, the same words)
 // A fresh draw of new words puts the selection on a whole command, which stands first; rows that arrive later
 // keep the selection on the very row that was selected, wherever it moved to (omniSelKey before, omniFollow after).
@@ -1825,7 +1840,7 @@ function runOmniSearch(q) {
   ensureCompositions(); // the saved compositions are read the first time the search is used
   if (typeof searchSettingsLoad === 'function') searchSettingsLoad(); // the settings list, kept in memory for the search
   const dd = $('omni-dropdown'); if (!dd) return;
-  if (!q || q.trim().length < 1) { dd.style.display = 'none'; return; }
+  if (!q || q.trim().length < 1) { dd.style.display = 'none'; OMNI_SEARCH_TOKEN++; if (OMNI_ASK) OMNI_ASK.abort(); return; }
   dd.style.display = 'flex';
   OMNI_PENDING = true; // the list says Searching, never No matches, until the answer is in
   const ql = q.toLowerCase().trim();
@@ -1859,42 +1874,49 @@ function runOmniSearch(q) {
   OMNI_SEL = Math.min(OMNI_SEL, OMNI_ITEMS.length - 1);
   omniFollow('', true);
   renderOmniList(q);
-  // The server's groups, debounced and token-guarded so a fast typist's stale answer never lands.
+  // The server's groups. Every answer is shown when it comes, none waits for another: the quick search (it takes a
+  // half-typed word) and the find ask at each pause of the keys, the full search (misspellings, meaning, seconds on a
+  // large installation) once the typing rests; what only it found is added below, no row above it moves.
   const myToken = ++OMNI_SEARCH_TOKEN;
-  clearTimeout(OMNI_SEARCH_TIMER);
-  OMNI_SEARCH_TIMER = setTimeout(async () => {
-    const [searchResult, space, found] = await Promise.all([
-      fetch('/search?q=' + encodeURIComponent(q) + '&limit=8').then(r => r.ok ? r.json() : null).catch(() => null),
-      window.OsirisSpace ? Promise.resolve(window.OsirisSpace) : (window.__spaceReady || Promise.resolve(null)),
-      fetch('/find?q=' + encodeURIComponent(q)).then(r => r.ok ? r.json() : null).catch(() => null),
-    ]);
+  clearTimeout(OMNI_SEARCH_TIMER); clearTimeout(OMNI_FULL_TIMER);
+  if (OMNI_ASK) OMNI_ASK.abort();
+  const mine = OMNI_ASK = new AbortController(), got = {}, came = {};
+  const ask = (key, url) => fetch(url + encodeURIComponent(q.trim()), { signal: mine.signal }).then(r => r.ok ? r.json() : null).catch(() => null)
+    .then(a => { got[key] = a; came[key] = true; paint(); });
+  const paint = () => {
     if (myToken !== OMNI_SEARCH_TOKEN) return; // a newer keystroke already superseded this
-    OMNI_PENDING = false;
-    const hits = searchResult
-      ? (Array.isArray(searchResult.hits) ? searchResult.hits : (Array.isArray(searchResult) ? searchResult : []))
-      : [];
-    const seenIds = new Set(hits.filter(h => h && h.id).map(h => h.id));
+    const seenIds = new Set(), found = got.find || null;
+    const hits = [got.quick, got.full].flatMap(a => (a && (Array.isArray(a) ? a : a.hits)) || []).filter(h => h && h.id && !seenIds.has(h.id) && seenIds.add(h.id));
     // THE NAME, NEVER THE SLUG: Osiris.objectDisplayLabel strips the repo: scheme as every other list does.
-    const graphHits = hits.filter(h => h && h.id).map(h => { const g = searchGraphHit(h); return {
+    const graphHits = hits.map(h => { const g = searchGraphHit(h); return {
       label: g.label, hint: g.kind + (g.when ? ' \u00b7 ' + g.when : ''), cat: 'Everything',
       run: () => { switchSurface('browse'); focusThing(h.id); },
     }; }).filter(searchOnce());
     let agentHits = [];
-    if (space && space.idToNode) {
-      agentHits = space.idToNode
+    if (got.space && got.space.idToNode) {
+      agentHits = got.space.idToNode
         .filter(n => n.type === 'Agent' && !seenIds.has(n.id))
         .map(n => ({ n, text: n.label || `${n.type} ${n.id.slice(0, 8)}` }))
         .filter(({ text }) => text.toLowerCase().includes(ql))
         .slice(0, 4)
         .map(({ n, text }) => ({ label: text, hint: 'Agent', cat: 'Everything', run: () => { switchSurface('browse'); focusThing(n.id); } }));
     }
-    OMNI_LAST.failed = !searchResult || !found; OMNI_LAST.found = found; OMNI_LAST.graph = graphHits.concat(agentHits);
+    const some = hits.length || (found && ['threads', 'decisions', 'messages'].some(k => (found[k] || []).length));
+    OMNI_PENDING = !came.quick || !came.find || (!some && !came.full);   // nothing yet: a misspelling is only found by the full search
+    OMNI_LAST.failed = (came.find && !found) || (came.full && !got.full && !got.quick);
+    OMNI_LAST.found = found; OMNI_LAST.graph = graphHits.concat(agentHits);
     const was = omniSelKey();
     OMNI_ITEMS = compose(found, graphHits.concat(agentHits));
     OMNI_SEL = Math.min(OMNI_SEL, OMNI_ITEMS.length - 1);
     omniFollow(was);
     renderOmniList(q);
-  }, 200);
+  };
+  OMNI_SEARCH_TIMER = setTimeout(() => {
+    ask('quick', '/search?quick=1&limit=8&q='); ask('find', '/find?q=');
+    // the Map's own agents, when it is there or on its way
+    (window.OsirisSpace ? Promise.resolve(window.OsirisSpace) : (window.__spaceReady || Promise.resolve(null))).then(s => { if (s) { got.space = s; paint(); } }).catch(() => 0);
+  }, 25);
+  OMNI_FULL_TIMER = setTimeout(() => { if (dd.style.display === 'flex') ask('full', '/search?limit=8&q='); }, 600);
   // what was said in conversations follows, a piece at a time, under the other groups
   clearTimeout(OMNI_TALK_TIMER);
   OMNI_TALK_TIMER = setTimeout(() => { if (myToken === OMNI_SEARCH_TOKEN && typeof talkFindRun === 'function') talkFindRun(q.trim(), omniTalkRepaint); }, 350);

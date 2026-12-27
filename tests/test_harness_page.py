@@ -8,6 +8,7 @@ from tests.test_navigation_ui import _console, _run, chromium_available  # noqa:
 
 SHOW = """async (phone) => {
   const wait = (ms) => new Promise(r => setTimeout(r, ms)), posts = [], real = window.fetch;
+  const until = async (f) => { for (let i = 0; i < 400; i++) { try { const v = f(); if (v) return v; } catch (e) { /* not there yet */ } await wait(50); } return null; };   // a state, not a time: a busy machine draws it late
   const choices = [['manual', 'Ask first'], ['edits', 'Edit freely'], ['plan', 'Plan only'], ['auto', 'Automatic']].map(([id, name]) => ({id, name, says: 'What ' + name + ' means.'}));
   let told = {harness: 'X', mode: {now: 'auto', name: 'Automatic', can_change: true, can_wait: false, why: null, choices},
               tasks: [{id: '1', name: 'Read <it>', state: 'done'}, {id: '2', name: 'Write it', state: 'doing'}], recap: {text: 'We are <b>half</b> way.', at: '2030-01-01T00:00:00Z'}};
@@ -18,25 +19,25 @@ SHOW = """async (phone) => {
       if (b.later) { told = {...told, mode: {...told.mode, waiting: {mode: b.mode, name: 'Plan only'}}}; return new Response(JSON.stringify({ok: true, detail: 'Waits.'}), {status: 200}); }
       told = {...told, mode: {...told.mode, now: b.mode, name: 'Ask first'}}; return new Response(JSON.stringify({ok: true, detail: 'Ada is now in Ask first.'}), {status: 200}); }
     return real(u, o); };
-  HARN.key = null; harnessTick(); await wait(200);
+  HARN.key = null; harnessTick(); await until(() => document.getElementById('talk-body').innerText.includes('1 of 2 done'));
   const see = (s) => [...document.querySelectorAll(s)].find(e => e.offsetParent), out = {posts};
   out.tail = document.getElementById('talk-body').innerText; out.status = (() => { const d = document.createElement('div'); d.innerHTML = harnessStatusHtml(TALK.job, ''); return d.textContent; })(); out.strip = document.getElementById('talk-strip').innerText; out.side = (document.querySelector('.sd-status') || {innerText: ''}).innerText; out.raw = !!document.querySelector('.hd-status em b, .talk-tasks it');
   if (phone) { document.querySelector('.det-more').open = true; await wait(50); }
-  see('.mode-btn').click(); await wait(200);
+  (await until(() => see('.mode-btn'))).click(); await until(() => see('.mode-menu'));
   out.rows = [...document.querySelectorAll('.mode-menu')].find(e => e.offsetParent).querySelectorAll('[role=menuitemradio]').length;
   out.on = see('.mode-menu [aria-checked=true]').innerText; out.off = see('.mode-menu [aria-checked=true]').disabled;
   const r = see('.mode-menu').getBoundingClientRect(); out.inside = r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
   out.none = posts.length;                                     // opening the menu changes nothing
-  see('.mode-menu [data-id=manual]').click(); await wait(300); out.after = document.querySelector('.mode-now').textContent; out.closed = !see('.mode-menu');
+  (await until(() => see('.mode-menu [data-id=manual]'))).click(); await until(() => document.querySelector('.mode-now').textContent === 'Ask first' && !see('.mode-menu')); out.after = document.querySelector('.mode-now').textContent; out.closed = !see('.mode-menu');
   told = {...told, mode: {...told.mode, can_change: false, can_wait: true}}; await harnessRead(TALK.job);
   if (phone) document.querySelector('.det-more').open = true;
-  see('.mode-btn').click(); await wait(200); see('.mode-menu [data-id=plan]').click(); await wait(300);
+  (await until(() => see('.mode-btn'))).click(); (await until(() => see('.mode-menu [data-id=plan]'))).click(); await until(() => document.querySelector('.mode-next'));
   out.next = document.querySelector('.mode-next').textContent;
-  const kept = told; told = {...told, mode: {...told.mode, waiting: undefined, now: 'plan', name: 'Plan only'}}; await wait(3500);
+  const kept = told; told = {...told, mode: {...told.mode, waiting: undefined, now: 'plan', name: 'Plan only'}}; await until(() => !document.querySelector('.mode-next'));
   out.soon = !document.querySelector('.mode-next') && document.querySelector('.mode-now').textContent === 'Plan only';   // seen by itself within seconds
   told = kept; await harnessRead(TALK.job);
   if (phone) document.querySelector('.det-more').open = true;
-  see('.mode-btn').click(); await wait(200); see('[data-mode=back]').click(); await wait(300); out.back = !document.querySelector('.mode-next');
+  (await until(() => see('.mode-btn'))).click(); (await until(() => see('[data-mode=back]'))).click(); await until(() => !document.querySelector('.mode-next')); out.back = !document.querySelector('.mode-next');
   told = {harness: 'X'}; await harnessRead(TALK.job); out.gone = !document.querySelector('.mode-btn') && !document.querySelector('.talk-tasks');
   return out;
 }"""

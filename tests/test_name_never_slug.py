@@ -84,7 +84,7 @@ def test_load_rels_async_resolve_strips_the_repo_scheme_too() -> None:
 # --- the omnibox / palette (console.js) ---------------------------------------------------
 
 def test_omnibox_graph_hits_use_the_shared_label() -> None:
-    body = _CONSOLE_JS.split("const graphHits = hits.filter(h => h && h.id).map(", 1)[1][:600]
+    body = _CONSOLE_JS.split("const graphHits = hits.map", 1)[1][:600]
     assert "searchGraphHit(h)" in body and "label: g.label" in body
     hit = (_STATIC / "search.js").read_text().split("function searchGraphHit(h)", 1)[1][:900]
     assert "h.label_source !== 'canonical'" in hit and "Osiris.objectDisplayLabel(h)" in hit
