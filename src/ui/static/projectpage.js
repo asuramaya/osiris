@@ -56,12 +56,13 @@ function ppFullHtml(t, now) {
   var shown = body.length > PP_SHORT && !PP.open[m.id] ? ppMd(body.slice(0, PP_SHORT).replace(/\s+\S*$/, '') + '…') + '<button type="button" class="pp-more" data-pp="open" data-id="' + key + '">Read all</button>' : ppMd(body);
   return '<article class="talk-turn ' + (m.from === 'You' ? 'you' : 'agent') + ' pp-msg' + (picked ? ' picked' : '') + '" id="pp-' + key + '"><header>' + ppEsc(m.from) + ' <span class="talk-when">' + ppEsc([ppToWords(m), ppWhen(m.at, now)].filter(Boolean).join(' · ')) + '</span> ' + ppWord(m) + '</header>' + head + shown +
     t.replies.map(function(r) { return '<div class="pp-re"><b>' + ppEsc(r.from) + '</b> <span class="talk-when">' + ppEsc(ppWhen(r.at, now)) + '</span>' + ppMd(r.text) + '</div>'; }).join('') +
-    (q ? '<div class="pp-acts"><button type="button" class="ov-word" data-pp="pick" data-id="' + key + '" aria-pressed="' + picked + '">' + (picked ? 'Answering' : 'Answer') + '</button></div>' : '') + '</article>';
+    '<div class="pp-acts"><button type="button" class="ov-word" data-story="message:' + key + '">Story</button></div>' + (q ? '<div class="pp-acts"><button type="button" class="ov-word" data-pp="pick" data-id="' + key + '" aria-pressed="' + picked + '">' + (picked ? 'Answering' : 'Answer') + '</button></div>' : '') + '</article>';
 }
 function ppLineHtml(t, now) {
   var m = t.m, n = t.replies.length, open = PP.open[m.id] ? ' open' : '';
   return '<details class="rm-line pp-line" data-pp-id="' + ppEsc(String(m.id)) + '"' + open + '><summary><b class="pp-who">' + ppEsc(m.from) + '</b><span class="pp-to">' + ppEsc(ppToWords(m)) + '</span><span class="rm-t">' + ppEsc(ppFirst(m)) + '</span><span class="rm-m">' + ppEsc((n ? n + (n === 1 ? ' reply' : ' replies') + ', newest from ' + ppLast(t).from + ' · ' : '') + ppWhen(ppLast(t).at, now)) + '</span></summary><div class="rm-body">' +
-    ppMd(m.text) + t.replies.map(function(r) { return '<div class="pp-re"><b>' + ppEsc(r.from) + '</b> <span class="talk-when">' + ppEsc(ppWhen(r.at, now)) + '</span>' + ppMd(r.text) + '</div>'; }).join('') + '</div></details>';
+    ppMd(m.text) + t.replies.map(function(r) { return '<div class="pp-re"><b>' + ppEsc(r.from) + '</b> <span class="talk-when">' + ppEsc(ppWhen(r.at, now)) + '</span>' + ppMd(r.text) + '</div>'; }).join('') +
+    '<button type="button" class="pp-more" data-story="message:' + ppEsc(String(m.id)) + '">Story</button></div></details>';
 }
 // Lines between the same agents that follow each other, within a few hours of one another on one day, stand as one line that
 // opens to every one of them (each opens in turn to its text and its replies). Nothing is left out; the first line is the title.

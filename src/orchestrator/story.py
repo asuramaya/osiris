@@ -27,6 +27,7 @@ NAMED_BEFORE_H = 12       # a hash in the words counts if the commit is at most 
 _HASH = re.compile(r"\b[0-9a-f]{8,12}\b")
 _SHORT = re.compile(r"^[0-9a-f]{6,12}$")
 _TEXT_MAX = 1500
+_PERSON = ("operator", "analyst:operator", "console")     # sources that are the person
 
 
 def _text(value: Any) -> str:
@@ -113,7 +114,7 @@ async def _resolve(pool: asyncpg.Pool, ref: str) -> asyncpg.Record | None:
 async def _mail(pool: asyncpg.Pool, mail_id: int) -> dict[str, Any] | None:
     r = await pool.fetchrow(
         "SELECT id, from_agent, to_agent, from_project, to_project, body, grade, reply_to, "
-        "created_at FROM fleet_messages WHERE id = $1", mail_id)
+        "created_at, headline FROM fleet_messages WHERE id = $1", mail_id)
     return dict(r) if r else None
 
 
@@ -435,10 +436,24 @@ async def _person_words(pool: asyncpg.Pool, agent: str | None,
 
 
 async def _handles(pool: asyncpg.Pool, agents: list[str]) -> dict[str, str]:
+    """A person's word for each agent: the handle of the seat it held, else the name it was
+    given. An agent with neither has no name here, never its id."""
     from src.orchestrator.seats import held_seat_handles
 
     agents = [a for a in dict.fromkeys(agents) if a and a.startswith("agent:")]
-    return await held_seat_handles(pool, agents) if agents else {}
+    if not agents:
+        return {}
+    got = dict(await held_seat_handles(pool, agents))
+    rest = [a for a in agents if a not in got]
+    if rest:
+        for r in await pool.fetch(
+                "SELECT o.canonical, a.value::text AS v FROM objects o JOIN assertions a "
+                "ON a.object_id = o.id WHERE o.type = 'Agent' AND o.canonical = ANY($1::text[]) "
+                "AND a.name = 'name' AND a.is_current", rest):
+            name = _text(r["v"]).strip()
+            if name and not name.startswith("agent:"):
+                got.setdefault(r["canonical"], name)
+    return got
 
 
 def _agent_of(source: str) -> str:
@@ -481,6 +496,8 @@ async def read_story(
         _, src, _ = await _first_asserted(pool, d, "summary")
         who = _agent_of(src) or next(
             (r["canonical"] for r in links if r["type"] == "recorded_by"), "")
+        if not who and src in _PERSON:       # said at the console by the person
+            who = src
         obj = await pool.fetchrow("SELECT created_at FROM objects WHERE id=$1", d)
         return {"kind": "decision", "ref": did, "who": who, "at": _iso(obj["created_at"]),
                 "text": f.get("summary", "")[:_TEXT_MAX], "why": f.get("rationale", "")[:_TEXT_MAX],
@@ -509,13 +526,14 @@ async def read_story(
                      "to": ask_m["to_agent"] or ask_m["to_project"],
                      "at": _iso(ask_m["created_at"]),
                      "text": ask_m["body"][:_TEXT_MAX], "grade": ask_m["grade"],
-                     "_at": ask_m["created_at"]}
+                     "_at": ask_m["created_at"], "_headline": ask_m.get("headline")}
             if ask_m["from_agent"].startswith(("cron:", "system:", "deploy:")):
                 asked["automated"] = True        # a notice from the system, not a request
             if ans_m is not None:
                 answered = {"kind": "reply", "ref": f"message:{ans_m['id']}",
                             "who": ans_m["from_agent"], "at": _iso(ans_m["created_at"]),
-                            "text": ans_m["body"][:_TEXT_MAX], "_at": ans_m["created_at"]}
+                            "text": ans_m["body"][:_TEXT_MAX], "_at": ans_m["created_at"],
+                            "_headline": ans_m.get("headline")}
                 answer_words = ans_m["body"]
             project = ask_m["from_project"] or ask_m["to_project"]
     elif kind == "Decision":
@@ -668,7 +686,8 @@ async def read_story(
         *( [around["agent"]] if around else [])])
     for part in (asked, answered):
         if part:
-            part["name"] = names.get(part.get("who") or "")
+            part["name"] = names.get(part.get("who") or "") or (
+                "the operator" if part.get("who") in _PERSON else None)
     if asked and asked.get("to"):
         asked["to_name"] = names.get(str(asked["to"]))
     for c in changed:
@@ -676,13 +695,20 @@ async def read_story(
     if around:
         around["name"] = names.get(around["agent"])
 
+    from src.orchestrator.line_title import line_title
+
+    for part in (asked, answered):
+        if part:
+            part["line"] = line_title(part.get("text"), part.pop("_headline", None))
+
     story: dict[str, Any] = {
         "ref": canonical,
         "kind": {"Message": "mail", "Thread": "work item"}.get(kind, kind.lower()),
         "project": project, "asked": asked, "answered": answered, "changed": changed,
         "took": took, "around": around, "sources": sorted(set(sources)),
         "exchange": [{"ref": f"message:{m['id']}", "who": m["from_agent"], "to": m["to_agent"],
-                      "at": _iso(m["created_at"]), "text": str(m["body"] or "")[:_TEXT_MAX]}
+                      "at": _iso(m["created_at"]), "text": str(m["body"] or "")[:_TEXT_MAX],
+                      "line": line_title(m["body"], m.get("headline"))}
                      for m in exchange] or None,
         "guesses_included": bool(guesses)}
     if guesses:

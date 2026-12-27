@@ -332,6 +332,7 @@ function sideActsHtml(r, st) {
   if (thread && can.indexOf('reopen') >= 0 && can.indexOf('close') < 0) first.push(b('reopen', 'Open again'));
   if (r.kind === 'needs') first.push(b('later', 'Later', 'Put it off until a time, or until it changes', ' aria-expanded="' + (st.laterFor === r.key) + '"'));
   if (thread && can.indexOf('give') >= 0) first.push(b('give', r.nobody ? 'Give to somebody' : 'Give to someone else'));
+  if (thread && raw.id) first.push('<button type="button" class="sd-act" data-story="' + homeText(raw.id) + '">Story</button>');
   if (raw.session) first.push(b('conversation', 'Open conversation'));
   if (raw.source === 'request' && raw.who === 'cron:at_home') first.push('<button type="button" class="sd-act" data-hi-backups>Open Backups</button>');
   if (r.kind === 'needs') { var d = raw.decide, no = d && d.ok === false; more.push(b('decide', 'You decide', no ? d.why : 'Hand the choice back to the one who asked', no ? ' aria-disabled="true" data-refused="1"' : '')); }

@@ -290,6 +290,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     from src.api.warm_cache import ClearOnWrite, WarmCache
 
     app.state.warm = WarmCache()
+    from src.orchestrator.story_moment import MomentShelf
+
+    app.state.moments = MomentShelf()
     app.add_middleware(ClearOnWrite)
 
     async def _listed(ttl: float = 2.0) -> list[dict[str, Any]]:
@@ -3470,7 +3473,28 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         if found is None:
             return JSONResponse({"ok": False, "detail": "Nothing is called that."},
                                 status_code=404)
-        return found
+        from src.orchestrator.story_moment import story_with_moment
+
+        # the moment in the conversation where the thing was made: with the story where it is
+        # read within 50 ms, otherwise `moment_pending` and GET /story/moment finishes it
+        return await story_with_moment(p, found, request.app.state.moments)
+
+    @app.get("/story/moment", response_model=None)
+    async def story_moment_route(
+        request: Request, ref: str = "", p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The moment of one story (session, time, line, how sure) and the person's words found
+        with it, after the first answer. No moment where it is not sure. Read only, private."""
+        from src.orchestrator.story import read_story
+        from src.orchestrator.story_moment import second_call
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        found = await read_story(p, ref) if ref.strip() else None
+        if found is None:
+            return JSONResponse({"ok": False, "detail": "Nothing is called that."},
+                                status_code=404)
+        return await second_call(p, found, request.app.state.moments)
 
     @app.get("/needs/children", response_model=None)
     async def needs_children_route(

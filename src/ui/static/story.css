@@ -1,0 +1,85 @@
+/* The story of one thing (story.js): a layer over the middle of the page. No coloured bar at the left of anything; a part
+   that is not known is said in plain words in the colour of quiet text. Nothing under 11 px. */
+.story-page { container-type: inline-size; position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: var(--bg); overflow: hidden; }
+.sty-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 20px; border-bottom: 1px solid var(--border); }
+.sty-back { flex: none; min-height: 32px; padding: 0 12px; border: 1px solid var(--border2); border-radius: 8px; background: var(--chip); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.sty-back:hover { background: var(--panel2); }
+.sty-title { min-width: 0; }
+.sty-title h2 { margin: 0; font-size: 16px; line-height: 1.35; font-weight: 600; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sty-meta { font-size: 13px; color: var(--muted); }
+.sty-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 380px); overflow: hidden; }
+.sty-main, .sty-side { min-height: 0; overflow-y: auto; padding: 18px 24px 28px; }
+.sty-side { border-left: 1px solid var(--border); background: var(--panel); }
+.sty-cols { display: flex; flex-direction: column; gap: 4px; max-width: 880px; }
+.sty-cols section { min-width: 0; }
+.sty-gap { margin: 0 0 8px 14px; font-size: 13px; color: var(--muted); }
+.story-page h4 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.sty-card { margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); overflow-wrap: anywhere; }
+.sty-card b { font-size: 13px; color: var(--text-strong); }
+.sty-card p { margin: 4px 0 0; font-size: 14px; white-space: pre-wrap; }
+.sty-why { color: var(--muted); }
+.sty-when { font-size: 12px; font-weight: 400; color: var(--muted); }
+.sty-none { margin: 4px 0 12px; font-size: 14px; color: var(--muted); }
+.sty-files { margin: 8px 0 0; font-size: 13px; }
+.sty-file { display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: 32px; padding: 4px 6px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; white-space: nowrap; overflow: hidden; }
+button.sty-file { cursor: pointer; }
+button.sty-file:hover { background: var(--panel2); }
+.sty-fm { flex: none; width: 56px; font-size: 11px; color: var(--muted); }
+.sty-fn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-strong); }
+.sty-fd { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--muted); }
+.sty-dir > summary { display: flex; align-items: baseline; gap: 8px; min-height: 32px; padding: 4px 6px; cursor: pointer; white-space: nowrap; overflow: hidden; }
+.sty-dir[open] > summary { color: var(--text-strong); }
+.sty-by { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.sty-line { margin: 6px 0 0; font-size: 14px; font-weight: 600; color: var(--text-strong); }
+.sty-text { margin-top: 6px; }
+.sty-step { margin-left: auto; display: flex; gap: 8px; flex: none; }
+.sty-step .sty-back:disabled { opacity: 0.45; cursor: default; }
+.sty-turn { margin: 0 0 6px; padding: 2px 8px; border-radius: 10px; }
+.sty-turn.sty-here { background: var(--panel2); }
+.talk.sty-talk { display: block; height: auto; min-height: 0; }   /* the page's own columns are not for this narrow side */
+.sty-chat-row { margin: 0 0 10px; }
+.sty-chat { display: inline-flex; align-items: center; min-height: 32px; font-size: 13px; color: var(--blue); }
+.sty-ba { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+.sty-ba small { font-size: 12px; color: var(--muted); }
+.sty-around { margin-top: 18px; max-width: 760px; }
+.sty-lnk { display: block; width: 100%; min-height: 32px; padding: 6px 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.sty-lnk:hover { color: var(--blue); }
+.sty-lnk span { display: block; font-size: 13px; color: var(--muted); }
+.sty-say { margin: 10px 0; padding: 10px 14px; border-radius: 12px; background: var(--panel2); overflow-wrap: anywhere; }
+.sty-say.me { margin-left: 22px; }
+.sty-say.at { outline: 2px solid var(--blue); outline-offset: -2px; }
+.sty-say b { display: block; font-size: 13px; }
+.sty-say p { margin: 4px 0 0; font-size: 14px; white-space: pre-wrap; }
+.sty-thing { display: contents; }
+.sty-fact { margin: 6px 0; font-size: 14px; }
+.sty-fact small { font-size: 12px; color: var(--muted); margin-right: 6px; }
+.sty-made { margin: 0 0 12px; font-size: 14px; }
+.sty-thing .sty-main { grid-column: 1; }
+.sty-thing .sty-side { grid-column: 2; }
+/* the middle of the page is often narrow (the list at the left and the panel at the right take their share): the conversation goes under it then */
+@container (max-width: 1040px) {
+  .sty-body { display: block; overflow-y: auto; }
+  .sty-main, .sty-side { overflow: visible; }
+  .sty-side { border-left: 0; border-top: 1px solid var(--border); }
+  .sty-thing .sty-main, .sty-thing .sty-side { grid-column: 1; }
+}
+@media (max-width: 760px) {
+  .sty-body { display: block; overflow-y: auto; }
+  .sty-main, .sty-side { overflow: visible; padding: 14px 16px 18px; }
+  .sty-side { border-left: 0; border-top: 1px solid var(--border); }
+  .sty-head { padding: 8px 12px; }
+  .sty-back, .sty-lnk { min-height: 40px; }
+}
+.sty-open { display: inline-flex; align-items: center; min-height: 32px; margin-left: 8px; padding: 0 10px; border: 1px solid var(--border2); border-radius: 8px; background: var(--chip); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; vertical-align: middle; }
+.sty-open:hover { color: var(--text); background: var(--panel2); }
+.sty-group { margin: 0 0 14px; }
+.sty-group b { display: block; font-size: 14px; color: var(--text-strong); }
+.sty-group small { display: block; font-size: 12px; color: var(--muted); }
+.sty-ex { margin-top: 4px; }
+.sty-clamp { display: -webkit-box; -webkit-line-clamp: 9; -webkit-box-orient: vertical; overflow: hidden; }
+.sty-card.all .sty-clamp { display: block; overflow: visible; }
+.sty-all { min-height: 32px; margin-top: 4px; padding: 0; border: 0; background: none; color: var(--blue); font: inherit; font-size: 13px; cursor: pointer; }
+.sty-body.sty-alone { display: block; overflow-y: auto; }
+.sty-alone .sty-main { overflow: visible; max-width: 1000px; }
+.sty-md h1, .sty-md h2, .sty-md h3, .sty-md h4 { margin: 10px 0 4px; font-size: 15px; font-weight: 600; color: var(--text-strong); }
+.sty-md p { margin: 4px 0; font-size: 14px; }

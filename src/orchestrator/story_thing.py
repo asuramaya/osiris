@@ -213,11 +213,20 @@ async def read_thing(pool: asyncpg.Pool, anchor: asyncpg.Record, *,
         project = canonical.removeprefix("repo:")
     if project is None and "project" in by_name:
         project = by_name["project"][0] or None
+    made_name: str | None = None
+    if made_by and made_by.startswith("agent:"):
+        from src.orchestrator.story import _handles
+
+        made_name = (await _handles(pool, [made_by])).get(made_by)
+    elif made_by:      # a system source in a person's words ("fleet-observer": the fleet observer)
+        words = made_by.split(":")[-1].replace("-", " ").replace("_", " ").strip()
+        made_name = words if words and not any(ch.isdigit() for ch in words) else None
     thing = {
         "title": (fields[0]["value"] if fields else canonical)[:300],
         "text": fields[0]["value"] if fields else "",
         "fields": fields,
-        "made_by": made_by, "made_at": anchor["created_at"].isoformat(),
+        "made_by": made_by, "made_by_name": made_name,
+        "made_at": anchor["created_at"].isoformat(),
         "changed_at": changed_at.isoformat() if changed_at else None}
     story: dict[str, Any] = {
         "ref": canonical, "kind": label, "project": project, "thing": thing,

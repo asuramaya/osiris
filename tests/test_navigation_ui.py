@@ -1822,3 +1822,67 @@ def test_the_cross_on_a_finished_helper_clears_its_row_undo_brings_it_back_and_n
     assert got["after_cross"]["rows"] == ["Still running"] and "cleared" in (got["after_cross"]["says"] or "")
     assert got["after_undo"] == ["Research the rules", "Still running"] or sorted(got["after_undo"]) == ["Research the rules", "Still running"]
     assert not [w for w in got["writes"] if "clear" in w[1] or "dismiss" in w[1]], got["writes"]     # the cross changes nothing on the server
+
+
+_STORY = {"ref": "message:2", "kind": "mail", "project": "alpha",
+          "asked": {"kind": "mail", "ref": "message:1", "who": "agent:bo-i", "name": "Bo", "at": _ISO, "text": "Please make the lamp in the yard bright again. It went dim after the last change."},
+          "answered": {"kind": "reply", "ref": "message:2", "who": "agent:ada-i", "name": "Ada", "at": _ISO, "text": "Done in aaaaaaaa: the bulb setting was reset."},
+          "changed": [{"hash": "aaaaaaaa", "title": "Make the lamp bright", "by_name": "Ada", "at": _ISO, "files": [{"status": "M", "path": "src/lamp.py"}, {"status": "A", "path": "tests/test_lamp.py"}], "files_n": 2}],
+          "took": {"ask_to_answer_s": 2400, "answer_to_change_s": None, "ask_to_last_change_s": None},
+          "around": {"agent": "agent:ada-i", "name": "Ada", "before": [{"kind": "mail", "ref": "message:0", "words": "Looked at the wiring of the yard", "at": _ISO}], "after": [{"kind": "mail", "ref": "message:3", "words": "Checked the lamp again at dusk", "at": _ISO}]},
+          "exchange": [{"ref": "message:1", "who": "agent:bo-i", "to": "agent:ada-i", "at": _ISO, "text": "Please make the lamp in the yard bright again. It went dim after the last change."},
+                       {"ref": "message:2", "who": "agent:ada-i", "to": "agent:bo-i", "at": _ISO, "text": "Done in aaaaaaaa: the bulb setting was reset."}]}
+_THING = {"ref": "ref:g", "kind": "reference", "project": "alpha", "asked": None, "answered": None, "changed": [], "around": None, "exchange": None,
+          "took": {"ask_to_answer_s": None, "answer_to_change_s": None, "ask_to_last_change_s": None},
+          "thing": {"title": "How to mend a shed roof", "text": "Beams first, then felt. The gutter last.", "fields": [{"label": "from", "value": "the yard office"}],
+                    "made_by": "ref:yard", "made_at": _ISO, "changed_at": _ISO},
+          "links": [{"direction": "out", "type": "informs", "n": 2, "words": "informs: 2 decisions", "kinds": [{"kind": "Decision", "n": 2}], "sampled": False, "last": _ISO,
+                     "examples": [{"ref": "decision:aa", "kind": "Decision", "text": "Use felt on the north shed", "at": _ISO}]},
+                    {"direction": "in", "type": "cites", "n": 412, "words": "cited by: 412 people", "kinds": [{"kind": "Person", "n": 300}, {"kind": "Agent", "n": 112}], "sampled": True, "last": _ISO,
+                     "examples": [{"ref": "person:ada", "kind": "Person", "text": "Ada Example", "at": _ISO}]}], "links_total": 414}
+
+
+def test_a_story_opens_in_the_middle_quickly_names_what_is_unknown_and_closes_with_escape(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            out: dict[str, Any] = {}
+            for width in (1440, 390):
+                browser, page, errors = await _console(p, width, [])
+
+                async def story(route: Any) -> None:
+                    ref = route.request.url.split("ref=")[1]
+                    body = _THING if ref.startswith("ref") else _STORY | ({"moment": {"session": "job1", "at": _ISO, "line": 200}} if ref.endswith("%3Am") else {})
+                    await route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+
+                async def talk(route: Any) -> None:
+                    items = [{"id": "100.0", "at": _ISO, "who": "you", "tool": None, "text": "Make the lamp bright"},
+                             {"id": "200.0", "at": _ISO, "who": "agent", "tool": None, "text": "Done, the lamp is bright again"}]
+                    await route.fulfill(status=200, content_type="application/json", body=json.dumps({"items": items, "older": None, "latest": 300, "name": "Ada"}))
+                await page.route("**/story?*", story)
+                await page.route("**/sessions/job1/conversation*", talk)
+                await _ada(page)
+                took = await page.evaluate("""async () => { const t0 = performance.now(); storyOpen('message:2'); await new Promise(r => { const f = () => document.querySelector('#story-page .sty-cols') ? r() : setTimeout(f, 5); f(); }); return Math.round(performance.now() - t0); }""")
+                shot = await page.evaluate("({text: document.getElementById('story-page').innerText, wide: document.getElementById('story-page').scrollWidth - document.getElementById('story-page').clientWidth, small: [...document.querySelectorAll('#story-page *')].filter(e => e.children.length === 0 && e.textContent.trim() && parseFloat(getComputedStyle(e).fontSize) < 11).length})")
+                await page.click("#story-page [data-story='message:0']"); await _until(page, "document.querySelectorAll('#story-page .sty-card').length >= 1 && STORY.ref === 'message:0'")
+                await page.click("[data-story-back]"); await _until(page, "STORY.ref === 'message:2'")
+                await page.keyboard.press("ArrowRight"); await _until(page, "STORY.ref === 'message:3'")              # the same agent's next thing
+                await page.keyboard.press("ArrowLeft"); await _until(page, "STORY.ref === 'message:0' || STORY.ref === 'message:2'")
+                await page.evaluate("storyOpen('decision:m')"); await _until(page, "document.querySelector('#story-page .sty-here')")
+                moment = await page.evaluate("({here: document.querySelector('#story-page .sty-here').innerText, chat: !!document.querySelector('#story-page [data-story-chat]'), card: Math.round(document.querySelector('#story-page .sty-card').getBoundingClientRect().width), files: document.querySelectorAll('#story-page .sty-file').length, fn: document.querySelector('#story-page .sty-fn').getBoundingClientRect().height < 24})")
+                await page.evaluate("storyOpen('ref:g')"); await _until(page, "document.querySelector('#story-page .sty-thing')")
+                thing = await page.evaluate("document.getElementById('story-page').innerText")
+                await page.keyboard.press("Escape"); await _until(page, "!document.getElementById('story-page')")
+                out[str(width)] = {"took": took, "shot": shot, "thing": thing, "moment": moment, "errors": errors}
+                await browser.close()
+            return out
+    got = _run(go())
+    for width, r in got.items():
+        assert not r["errors"], r["errors"]
+        assert r["took"] < 200, (width, r["took"])
+        assert "Asked" in r["shot"]["text"] and "40 min later" in r["shot"]["text"] and "The mails then" in r["shot"]["text"], r["shot"]["text"]
+        assert "lamp.py" in r["shot"]["text"] and "M src/lamp.py" not in r["shot"]["text"]
+        assert "Done, the lamp is bright again" in r["moment"]["here"] and r["moment"]["chat"] and r["moment"]["fn"]   # the real conversation, the moment marked, one press into the chat
+        assert width == "390" or r["moment"]["card"] >= 500, r["moment"]                              # a card is as wide as the room, not a narrow column
+        assert r["shot"]["wide"] <= 0 and r["shot"]["small"] == 0                                    # nothing sideways, nothing under 11 px
+        assert "ref:yard" not in r["thing"] and "cited by 412" in r["thing"] and "used by 2 decisions" in r["thing"] and "Ada Example" in r["thing"] and "Linked with (414)" in r["thing"]

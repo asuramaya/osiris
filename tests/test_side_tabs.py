@@ -402,7 +402,7 @@ def test_the_maps_table_draws_the_first_rows_at_once_and_the_rest_as_it_is_scrol
 
     got = _run(go())
     assert not got["errors"], got["errors"]
-    assert got["m"] == {"fast": True, "first": 120, "nodes": True, "sentinel": True, "all": 5000, "last": "Row 4999", "steps": 21, "again": 120}, got
+    assert got["m"] == {"fast": True, "first": 120, "nodes": True, "sentinel": True, "all": 5000, "last": "Row 4999 Story", "steps": 21, "again": 120}, got
 
 
 def test_pressing_date_or_name_asks_the_server_to_sort_and_the_next_page_continues_from_the_last_key(chromium_available: bool) -> None:  # noqa: F811

@@ -96,6 +96,8 @@ async def test_a_mail_story_names_the_ask_the_answer_the_commit_and_the_time_bet
     again = await read_story(actions.pool, f"message:{ask}", files=_files)
     assert again is not None and again["answered"]["ref"] == f"message:{answer}"
     assert [e["ref"] for e in again["exchange"]] == [f"message:{ask}", f"message:{answer}"]
+    assert story["asked"]["line"] and story["answered"]["line"]
+    assert all(e["line"] for e in again["exchange"])
     assert [e["text"] for e in again["exchange"]] == [
         "Please make the lamp bright again.", "Done in aaaaaaaa, on top of bbbbbbbb."]
 
@@ -360,3 +362,6 @@ async def test_a_proposal_reads_as_a_sentence_and_a_web_address_gives_its_addres
     assert seen["kind"] == "web address" and seen["thing"]["fields"][0] == {
         "label": "address", "value": "https://example.test/page"}
     assert seen["project"] == "harbor"
+    assert story["thing"]["made_by"] == "abstention"
+    assert story["thing"]["made_by_name"] == "abstention"
+    assert (await read_story(actions.pool, "decision:fafafafafafa"))["answered"]["name"] is None
