@@ -56,8 +56,9 @@ def test_a_found_thing_opens_its_story_a_project_its_page_and_an_agent_at_work_t
               openAddress = async a => WENT.push(a.open); homeOnMap = async (o, s) => WENT.push(o + ' ' + s.id); talkSessions = () => [{{ id: 'j1', object: 'x' }}];
               await searchOpenThing({{ id: 'p', type: 'SoftwareProject', canonical: 'repo:alpha' }}); await searchOpenThing({{ id: 'x', type: 'Agent' }});
               got.places = WENT.splice(0).filter(Boolean); got.none = !document.getElementById('story-page'); [openAddress, homeOnMap, talkSessions] = [address, onmap, there];
-              const found = {{ decisions: [{{ id: '{_ID}', title: 'Use the felt' }}], threads: [{{ id: '{_ID}', title: 'Paint', state: 'closed' }}, {{ id: 'o', title: 'Oil', state: 'open' }}], messages: [] }};
+              const found = {{ decisions: [{{ id: '{_ID}', title: 'Use the felt' }}], threads: [{{ id: '{_ID}', title: 'Paint', state: 'closed' }}, {{ id: 'o', title: 'Oil', state: 'open' }}], messages: [{{ id: 7, text: 'Is the mast dry?', people: ['Ada'] }}] }};
               got.stories = []; for (const r of searchEverything(found, []).filter(r => !/open/.test(r.hint))) {{ await r.run(); got.stories.push([r.label, STORY.ref]); storyClose(); }}
+              for (const r of searchMail(['mast'], found)) {{ await r.run(); got.stories.push(['in mail', STORY.ref]); storyClose(); }}
               for (const t of ['Commit', 'File', 'Agent']) {{ await searchOpenThing({{ id: '{_ID}', type: t }}); got.stories.push([t, STORY.ref]); storyClose(); }}
               got.went = WENT.splice(0); window.switchSurface = switchSurface = SHOWN; return got; }}""")
             seen = "(e => !!e && e.getBoundingClientRect().width > 200 && e.contains(document.elementFromPoint(e.getBoundingClientRect().left + 90, e.getBoundingClientRect().top + 90)))(document.getElementById('story-page'))"
@@ -71,9 +72,9 @@ def test_a_found_thing_opens_its_story_a_project_its_page_and_an_agent_at_work_t
             await browser.close(); return out, errors, asked
     out, errors, asked = _run(go())
     assert not errors and out["places"] == ["project:alpha", "x j1"] and out["none"]
-    assert out["stories"] == [[w, _ID] for w in ("Paint", "Use the felt", "Commit", "File", "Agent")] and out["went"] == []
+    assert out["stories"] == [["Paint", _ID], ["Use the felt", _ID], ["Is the mast dry?", "message:7"], ["in mail", "message:7"], *([w, _ID] for w in ("Commit", "File", "Agent"))] and out["went"] == []
     assert out["shown"] == {"map": True, "gone": True, "list": True, "talk": True}      # in sight wherever it is opened from
-    assert asked and all(a.startswith("GET /story?ref=" + _ID) for a in asked)
+    assert asked and all(a.startswith(("GET /story?ref=" + _ID, "GET /story?ref=message%3A7")) for a in asked)
 
 
 @pytest.mark.parametrize("width", [1440, 390])

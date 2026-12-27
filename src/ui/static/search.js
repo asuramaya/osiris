@@ -83,7 +83,7 @@ function searchMail(words, found) {
   var theirs = searchMailInScope((found && found.messages) || [], sc);
   held.concat(theirs).forEach(function(m) {
     if (seen[m.id]) return; seen[m.id] = 1;
-    out.push({ cat: 'In mail', label: m.text, hint: (m.people || []).slice(0, 2).join(', '), mailId: m.id, run: function() { return openMail(m.id); } });
+    out.push({ cat: 'In mail', label: m.text, hint: (m.people || []).slice(0, 2).join(', '), mailId: m.id, run: function() { return searchOpenMail(m.id); } });
   });
   return out.slice(0, 4);
 }
@@ -173,7 +173,7 @@ function searchEverything(found, shownMail) {
     out.push({ cat: 'Everything', label: d.title, hint: 'Decision' + (searchDate(d.at) ? ' · ' + searchDate(d.at) : ''), run: function() { return searchOpenThing({ id: d.id, type: 'Decision' }); } });
   });
   ((found && found.messages) || []).filter(function(m) { return !mine[m.id]; }).forEach(function(m) {
-    out.push({ cat: 'Everything', label: m.text, hint: 'Message' + (searchDate(m.at) ? ' · ' + searchDate(m.at) : ''), run: function() { return openMail(m.id); } });
+    out.push({ cat: 'Everything', label: m.text, hint: 'Message' + (searchDate(m.at) ? ' · ' + searchDate(m.at) : ''), run: function() { return searchOpenMail(m.id); } });
   });
   return out;
 }
@@ -199,6 +199,8 @@ function searchOpenThing(h) {
   if (typeof closeOverlay === 'function') closeOverlay(true);   // a page open over this one gives way
   return storyOpen(h.id);
 }
+// A mail that is found has a story too: what it answers, what came of it.
+function searchOpenMail(id) { return typeof storyOpen === 'function' ? searchOpenThing({ id: 'message:' + id, type: 'Message' }) : openMail(id); }
 function searchGraphHit(h) {
   var canon = String(h.canonical || ''), plain = canon.replace(/^[a-z]+:/i, '');
   // the record's own title when the server sent one; the passage around the found word only without it

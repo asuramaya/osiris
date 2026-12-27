@@ -733,8 +733,8 @@ def test_each_kind_of_hit_opens_where_it_lives(chromium_available: bool) -> None
             out["closed"] = await page.text_content("#story-page") or ""
             await page.evaluate("storyClose()")
             await _type(page, "logs"); await _asked(page, "logs")
-            await page.evaluate("(() => { const i = OMNI_ITEMS.findIndex(x => x.cat === 'In mail'); execOmniItem(i); })()"); await _until(page, "location.search.includes('f=mail') && location.search.includes('i=m%3A1')")
-            out["mail"] = await page.evaluate("location.search")
+            await page.evaluate("(() => { const i = OMNI_ITEMS.findIndex(x => x.cat === 'In mail'); execOmniItem(i); })()"); await _until(page, "STORY.ref === 'message:1' && !!document.getElementById('story-page')")
+            out["mail"] = await page.evaluate("STORY.ref"); await page.evaluate("storyClose()")
             await _type(page, "agent:ada"); await _asked(page, "agent:ada")
             await _type(page, "ada"); await _asked(page, "ada")
             await page.evaluate("execOmniItem(OMNI_ITEMS.findIndex(x => x.cat === 'Agents'))"); await _until(page, "ACTIVE_SURFACE === 'conversations' && TALK.job === 'j1'")
@@ -745,7 +745,7 @@ def test_each_kind_of_hit_opens_where_it_lives(chromium_available: bool) -> None
     got = _run(go())
     assert "open=project%3Aalpha" in got["thread"] and "f=work" in got["thread"] and "i=w%3A0a1b2c3d" in got["thread"]
     assert "Closed" in got["closed"] and "The whole text of the old thread." in got["closed"]
-    assert "open=global" in got["mail"] and "f=mail" in got["mail"] and "i=m%3A1" in got["mail"]
+    assert got["mail"] == "message:1"      # a mail that is found opens its story, as every other thing does
     assert got["agent"] == ["conversations", "j1"]
     assert not got["errors"], got["errors"]
 

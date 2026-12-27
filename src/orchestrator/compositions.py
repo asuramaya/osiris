@@ -5929,6 +5929,7 @@ class Result:
     # `select` with scope.context: each item also says who made it and in which project, and
     # carries the title every line has
     with_context: bool = False
+    lines: bool = False   # only what a line of the table shows
 
 
 # `group`'s body evaluates against "this partition's members", threaded the same way
@@ -6151,6 +6152,36 @@ QUIET_SQL = (
 )
 
 
+# A word that more things than this have is a common one: the newest page is full of it soon, so it
+# is looked for row by row. A rarer one is looked up in the indexes of words.
+_COMMON_WORD = 2000
+
+
+async def _ids_with_words(
+    pool: asyncpg.Pool, tokens: list[str] | None,
+) -> tuple[list[uuid.UUID] | None, list[str] | None]:
+    """The things that have every rare word of a filter (None where no word is rare), and the words
+    that are left to look for row by row. The same places are read either way."""
+    found: set[uuid.UUID] | None = None
+    left: list[str] = []
+    for tok in tokens or []:
+        if len(tok) < 3:             # the index holds three letters at a time
+            left.append(tok)
+            continue
+        rows = await pool.fetch(
+            "(SELECT a.object_id AS id FROM current_assertions a WHERE a.is_current "
+            "  AND a.name IN ('name', 'summary', 'title', 'rationale') "
+            "  AND a.value #>> '{}' ILIKE $1 LIMIT $2) "
+            "UNION ALL (SELECT id FROM objects WHERE canonical ILIKE $1 LIMIT $2)",
+            f"%{tok}%", _COMMON_WORD)
+        if len(rows) >= _COMMON_WORD:
+            left.append(tok)
+            continue
+        ids = {r["id"] for r in rows}
+        found = ids if found is None else found & ids
+    return (None if found is None else list(found)), (left or None)
+
+
 async def list_objects_scoped(
     pool: asyncpg.Pool,
     *,
@@ -6222,6 +6253,8 @@ async def list_objects_scoped(
             keyset = (f"({key_value}::{kind} IS NULL OR (o.{col}, o.id) {op} "
                       f"({key_value}, COALESCE($9, '{edge}'::uuid)))")
             order = f"o.{col} {way}, o.id {way}"
+        ids, tokens = await _ids_with_words(pool, tokens)
+        among = " AND o.id = ANY($13::uuid[])" if ids is not None else ""
         rows = await pool.fetch(
             _PROJECT_MEMBERS_CTE + "SELECT id, type, canonical, status, created_at FROM objects o "
             "WHERE status NOT IN ('archived','merged','retired') "
@@ -6242,10 +6275,11 @@ async def list_objects_scoped(
             "             WHERE a.object_id=o.id "
             "             AND a.name IN ('name','summary','title','rationale') "
             "             AND a.value #>> '{}' ILIKE '%' || tok || '%'))) "
-            f"  AND {keyset} {quiet_sql}"
+            f"  {among} AND {keyset} {quiet_sql}"
             f"ORDER BY {order} LIMIT $4",
             case_id, types_arr, tokens, limit, exclude_types, proj_canons, proj_names,
             before_created_at, before_id, status, before_name, since,
+            *([ids] if ids is not None else []),
         )
         return [dict(r) for r in rows]
     if before_created_at is not None:
@@ -6544,7 +6578,8 @@ async def _eval(pool: asyncpg.Pool, node: dict[str, Any], subject: uuid.UUID | N
         # other op would have to pass None for.
         return Result("objects", objects=out, object_cols=scope is not None,
                       moved=moved if scope is not None else {},
-                      with_context=bool(scope is not None and scope.get("context")))
+                      with_context=bool(scope is not None and scope.get("context")),
+                      lines=bool(scope is not None and scope.get("lines")))
 
     if op == "traverse":
         base = await _eval(pool, node["from"], subject)
@@ -7329,6 +7364,7 @@ async def list_compositions(
 async def object_items(
     pool: asyncpg.Pool, ids: list[uuid.UUID], *, with_object_cols: bool = False,
     moved: dict[uuid.UUID, datetime] | None = None, with_context: bool = False,
+    lines: bool = False,
 ) -> list[dict[str, Any]]:
     """Label a result set's objects and carry their compact properties, in two batch
     queries, not N. The view-switcher needs this: the Graph view uses label/type, the
@@ -7355,7 +7391,9 @@ async def object_items(
     )
     props: dict[uuid.UUID, dict[str, str]] = {}
     for r in await pool.fetch(
-        "SELECT object_id, name, value #>> '{}' AS v FROM winning_props($1::uuid[])", ids,
+        # a line is called by the beginning of a text: the long ones are not carried for it
+        f"SELECT object_id, name, {'left(' if lines else ''}value #>> '{{}}'"
+        f"{', 600)' if lines else ''} AS v FROM winning_props($1::uuid[])", ids,
     ):
         props.setdefault(r["object_id"], {})[r["name"]] = r["v"]
     meta = {o["id"]: o for o in objs}
@@ -7395,7 +7433,13 @@ async def object_items(
             if o["type"] == "Agent" and (o.get("last_did") or o.get("who_name")):
                 # an agent's line says what it last did; its name is under Who
                 o["title"] = o.get("last_did") or o["who_name"][:1].upper() + o["who_name"][1:]
+    if lines:
+        out = [{k: v for k, v in o.items() if k not in _NOT_IN_A_LINE} for o in out]
     return out
+
+
+# What the table never shows; its texts were nine tenths of an answer.
+_NOT_IN_A_LINE = ("props", "label", "subtitle", "display_label")
 
 
 # The facts a thing is called by when its kind has no name rule of its own, the first there wins.
@@ -7503,7 +7547,8 @@ async def _package(pool: asyncpg.Pool, res: Result) -> Any:
     body is packaged exactly as a top-level composition would be)."""
     if res.kind == "objects":
         return await object_items(pool, res.objects, with_object_cols=res.object_cols,
-                                  moved=res.moved, with_context=res.with_context)
+                                  moved=res.moved, with_context=res.with_context,
+                                  lines=res.lines)
     if res.kind == "rows":
         return res.rows
     if res.kind == "data":

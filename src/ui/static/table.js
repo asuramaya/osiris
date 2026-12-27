@@ -170,7 +170,7 @@ function tbOrdered(rows) {
   return rows.slice().sort(function(a, b) { return way * (Date.parse(tbMade(a)) - Date.parse(tbMade(b))); });
 }
 function tbScope(cursor) {
-  var scope = { limit: TB_PAGE, exclude_types: tbGroup() ? ['Type'] : ['Type', 'File'], context: true, quiet: true, sort: TB.sort === 'kind' ? 'kind' : 'made', direction: TB.dir };
+  var scope = { limit: TB_PAGE, exclude_types: tbGroup() ? ['Type'] : ['Type', 'File'], context: true, lines: true, quiet: true, sort: TB.sort === 'kind' ? 'kind' : 'made', direction: TB.dir };
   var types = tbTypes(); if (types.length) scope.types = types;
   var place = tbPlace(); if (place) scope.project = [place];
   if (TB.q) scope.q = TB.q;
