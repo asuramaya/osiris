@@ -1719,3 +1719,97 @@ def test_pictures_stand_as_a_row_of_thumbnails_above_the_words_in_the_box_and_in
         assert row["gone"] == ["Image 1 is not there any more", "Image 1 is not there any more", "Image 2 is not there any more"], (width, row)   # a missing file is said in words, in its place
         assert "the new way, Image 2 is mine" in row["shown"]["text"] and "compare Image 1 with Image 2 now" in row["shown"]["text"], (width, row)   # a person's own "Image 2" stays; an old message keeps the plain name inside its sentence
         assert not row["errors"], row["errors"]
+
+
+def test_the_tabs_at_the_right_keep_their_place_whatever_the_counts_on_them(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, [])
+            await page.evaluate("openDetails('global', '', null)"); await _until(page, "!!DET.data && !!DET.data.mail && !!document.querySelector('[data-side-tab=mail]')")
+            at = "[...document.querySelectorAll('[data-side-tab]')].map(e => Math.round(e.getBoundingClientRect().left))"
+            await page.evaluate("DET.data.mail.waiting = 0; detPaint(true)"); none = await page.evaluate(at)
+            await page.evaluate("DET.data.mail.waiting = 7; detPaint(true)"); seven = await page.evaluate(at)
+            await page.evaluate("DET.data.mail.waiting = 12; detPaint(true)"); twelve = await page.evaluate(at)
+            await browser.close()
+            return {"none": none, "seven": seven, "twelve": twelve, "errors": errors}
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["none"] == got["seven"] == got["twelve"], got        # a count appears or grows and no tab moves
+
+
+def test_ctrl_enter_makes_a_new_line_and_the_box_grows_also_at_a_phone_width(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, [])
+            await _ada(page)
+            box = page.locator("#talk-text"); await box.click(); await page.keyboard.type("first")
+            one = await page.evaluate("document.getElementById('talk-text').getBoundingClientRect().height")
+            await page.keyboard.press("Control+Enter"); await page.keyboard.type("second")
+            out = {"value": await page.evaluate("document.getElementById('talk-text').value"), "one": one,
+                   "two": await page.evaluate("document.getElementById('talk-text').getBoundingClientRect().height"), "errors": errors}
+            await browser.close()
+            return out
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["value"] == "first\nsecond" and got["two"] > got["one"], got
+
+
+def test_a_text_of_three_megabytes_pasted_in_the_box_goes_as_a_document_and_is_never_refused(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            await _ada(page)
+            await page.evaluate("""() => { const t = Array.from({length: 60000}, (_, i) => 'line ' + i + ': some words that make a long pasted log').join('\\n');
+                TALK.drafts[TALK.about.id] = t; const b = document.getElementById('talk-text'); b.value = t; talkSendMark(); }""")
+            await page.evaluate("talkSend()")
+            await _until(page, "!TALK.busy && TALK.said && TALK.said.ok")
+            said = await page.evaluate("TALK.said.detail")
+            await browser.close()
+            posts = [c for c in calls if c[0] == "POST" and (c[1].endswith("/picture") or c[1].endswith("/home/send"))]
+            return {"posts": [(c[1].rsplit("/", 1)[1], len(json.dumps(c[2]))) for c in posts], "text": posts[0][2]["text"] if posts else "", "pictures": len(posts[0][2].get("pictures", [])) if posts else 0, "said": said, "errors": errors}
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert [p[0] for p in got["posts"]] == ["picture"], got                     # as a document, never as words (/home/send would be refused over 1 MB)
+    assert got["text"].startswith("{document 1}\nline 0: some words") and got["pictures"] == 1
+    assert "attached document" in got["said"] and "first lines" in got["said"]
+
+
+def test_the_cross_on_a_finished_helper_clears_its_row_undo_brings_it_back_and_nothing_is_sent(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            import time
+            now = time.time()
+            kids = [{"id": "h1", "job": "j1", "kind": "helper", "name": "Research the rules", "running": False, "started": now - 900, "ended": now - 300, "model": "haiku"},
+                    {"id": "h2", "job": "j1", "kind": "helper", "name": "Still running", "running": True, "started": now - 60, "ended": None}]
+
+            async def status(route: Any) -> None:
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps({"sessions": {"j1": {"children": kids}}, "usage": None}))
+            await page.route("**/agents/status", status)
+            await page.evaluate("sessionStorage.clear()")
+            await _ada(page)
+            await page.evaluate(f"CREW.live = {{sessions: {{j1: {{children: {json.dumps(kids)}}}}}}}; detPaint(true)")
+            await _seen(page, "[data-side-tab=running]"); await page.click("[data-side-tab=running]")
+            await _until(page, "document.querySelectorAll('.sd-run1').length === 2")
+            out: dict[str, Any] = {"cross_on": await page.evaluate("[...document.querySelectorAll('.sd-run1')].map(li => !!li.querySelector('.sd-x'))")}
+            await page.click(".sd-x"); await _until(page, "document.querySelectorAll('.sd-run1').length === 1")
+            out["after_cross"] = await page.evaluate("({rows: [...document.querySelectorAll('.sd-run1 .sd-rn')].map(e => e.textContent), says: document.querySelector('.sd-sub') && document.querySelector('.sd-sub').textContent})")
+            await page.click("[data-side-undo]"); await _until(page, "document.querySelectorAll('.sd-run1').length === 2")
+            out["after_undo"] = await page.evaluate("[...document.querySelectorAll('.sd-run1 .sd-rn')].map(e => e.textContent)")
+            await page.locator(".sd-run1 .sd-open").first.click()
+            out["writes"] = [c for c in calls if c[0] != "GET"]
+            out["errors"] = errors
+            await browser.close()
+            return out
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["cross_on"] == [False, True]                      # only a finished one has a cross
+    assert got["after_cross"]["rows"] == ["Still running"] and "cleared" in (got["after_cross"]["says"] or "")
+    assert got["after_undo"] == ["Research the rules", "Still running"] or sorted(got["after_undo"]) == ["Research the rules", "Still running"]
+    assert not [w for w in got["writes"] if "clear" in w[1] or "dismiss" in w[1]], got["writes"]     # the cross changes nothing on the server

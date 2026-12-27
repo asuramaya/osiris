@@ -209,11 +209,16 @@ function talkNoteHtml(it) {
   return '<div class="talk-working" data-item="' + homeText(it.id) + '" title="' + homeText(stepsClock(it.at)) + '">' + (typeof talkMarkdown === 'function' ? talkMarkdown(it.text) : homeText(it.text)) + '</div>';
 }
 // The one place that says it is working: always the last line, where the next thing will appear.
+const STEPS_STILL = 30 * 60000;   // a record that says working with nothing done for this long is not shown as a running time
 function talkWorkingLine(talk, name) {
   var a = talk.about, last = talk.items[talk.items.length - 1];
   if (!a || a.state !== 'working' || (talk.sub && talk.sub.kind === 'shell') || !last || last.kind === 'question' || last.kind === 'failure') return '';
   var asked = null;
   for (var n = talk.items.length - 1; n >= 0 && !asked; n--) if (!talk.items[n].midway && (talk.items[n].kind === 'operator' || talk.items[n].kind === 'peer' || talk.items[n].kind === 'turn')) asked = talk.items[n].at;
+  // Its record may still say "working" long after it did anything (its process gone, its last line hours old): then the page
+  // says when it last did something, never a running time.
+  var now = typeof netNow === 'function' ? netNow() : Date.now(), seen = Math.max(Date.parse(last.at) || 0, Date.parse(a.at) || 0);
+  if (seen && now - seen > STEPS_STILL) return '<p class="home-quiet talk-writing" role="presentation">' + homeText(name) + ' last did something ' + (typeof homeAgo === 'function' ? homeText(homeAgo(new Date(seen).toISOString(), now)) : 'a while ago') + '</p>';
   return '<p class="home-quiet talk-writing" role="presentation"><span class="talk-live-dot" aria-hidden="true"></span>' + homeText(name) + ' is working' + (asked ? ' · <span class="st-tick" data-since="' + homeText(asked) + '"></span>' : '') + '</p>';
 }
 // ── On the page ─────────────────────────────────────────────────────────────

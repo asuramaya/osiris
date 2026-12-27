@@ -13,7 +13,7 @@ const esc = s => (s == null ? "" : String(s)).replace(/[<>&]/g, c => ({ "<": "&l
 // key entirely reach save_composition identically), never a live behavior change.
 let FOCUS = null, SET = [], PROJECTS = [], ACTIVE_SURFACE = null;
 let SELECTED_ENTITY_TYPES = new Set(), ENTITY_SEARCH_QUERY = '', ENTITY_VIEW_MODE = 'table';
-let TABLE_SORT_COL = 'date', TABLE_SORT_DIR = 'desc', EXPANDED_ROWS = new Set();
+let TABLE_SORT_COL = 'date', TABLE_SORT_DIR = 'desc', TABLE_SORT_ASKED = false, EXPANDED_ROWS = new Set();
 let SYNCING = false, CONSOLE_REV = 0, SHOW_AGENTS = false, SCOPE_FILTER = '';
 let TRUE_COUNTS = null; // uncapped per-type census from /objects/counts, null until loaded
 let OBJECTS_LIMIT = 1500, OBJECTS_HAS_MORE = false, OBJECTS_LOADING_MORE = false, OBJECTS_REFETCHING = false, OBJECTS_FAILED = false, OBJECTS_RETRY_MS = 1500;
@@ -316,7 +316,11 @@ function browseScope(cursor) {
   // before_id, migration 0054's objects_type_created_idx). Omitted for the initial load
   // (unchanged behavior); passed here only by loadMoreObjects() below. The composition's
   // own `scope.cursor` is the SAME shape select's scope arg accepts.
-  if (cursor) scope.cursor = { before_created_at: cursor.created_at, before_id: cursor.id };
+  // Once the reader has pressed Date or Name the SERVER sorts, over all rows (not only the ones already read): the first page and
+  // the next ones start from the key of the last row seen. Before that the list is the mixed one the server makes by default.
+  var byServer = TABLE_SORT_ASKED && (TABLE_SORT_COL === 'date' || TABLE_SORT_COL === 'name');
+  if (byServer) { scope.sort = TABLE_SORT_COL === 'name' ? 'name' : 'made'; scope.direction = TABLE_SORT_DIR; }
+  if (cursor) scope.cursor = { before_created_at: cursor.created_at, before_id: cursor.id, before_name: byServer && TABLE_SORT_COL === 'name' ? cursor.canonical : undefined };
   return scope;
 }
 async function runBrowseSelect(cursor) {
@@ -401,7 +405,7 @@ async function loadMoreObjects() {
   OBJECTS_LOADING_MORE = true;
   renderEntityExplorerStage();  // shows the loading state on the button immediately
   try {
-    var page = await runBrowseSelect({ created_at: last.created_at, id: last.id });
+    var page = await runBrowseSelect({ created_at: last.created_at, id: last.id, canonical: last.canonical });
     SET = SET.concat(page);
     OBJECTS_HAS_MORE = page.length >= OBJECTS_LIMIT;
   } catch (e) {
@@ -521,7 +525,10 @@ function filterEntitySearch(q) {
   clearTimeout(ENTITY_FILTER_DEBOUNCE);
   ENTITY_FILTER_DEBOUNCE = setTimeout(refetchFilteredObjectSet, 250);
 }
-function toggleTableSort(col) { TABLE_SORT_DIR = TABLE_SORT_COL === col ? (TABLE_SORT_DIR === 'asc' ? 'desc' : 'asc') : 'asc'; TABLE_SORT_COL = col; renderEntityExplorerStage(); }
+function toggleTableSort(col) {
+  TABLE_SORT_DIR = TABLE_SORT_COL === col ? (TABLE_SORT_DIR === 'asc' ? 'desc' : 'asc') : (col === 'date' ? 'desc' : 'asc'); TABLE_SORT_COL = col; TABLE_SORT_ASKED = true;
+  if (col === 'date' || col === 'name') refetchFilteredObjectSet(); else renderEntityExplorerStage();   // Date and Name are the server's to sort
+}
 function inspectAndToggleRow(id) { inspectOnly(id); EXPANDED_ROWS.has(id) ? EXPANDED_ROWS.delete(id) : EXPANDED_ROWS.add(id); renderEntityExplorerStage(); }
 function sortIcon(col) { return TABLE_SORT_COL === col ? (TABLE_SORT_DIR === 'asc' ? ' \u25b4' : ' \u25be') : ''; }
 async function renderEntityExplorer() {
@@ -670,7 +677,8 @@ function objectSetFooterHtml() {
 }
 function renderTableProjection(container, items) {
   var sorters = { name: function(o){return (o.display_label || o.name || '').toLowerCase();}, type: function(o){return (o.type || '').toLowerCase();}, status: function(o){return (o.status || 'active').toLowerCase();}, date: function(o){return o.created_at || '';} };
-  var shown = [].concat(items).sort(function(a, b) { var va = sorters[TABLE_SORT_COL] ? sorters[TABLE_SORT_COL](a) : (a.created_at || ''); var vb = sorters[TABLE_SORT_COL] ? sorters[TABLE_SORT_COL](b) : (b.created_at || ''); return TABLE_SORT_DIR === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va); });
+  var byServer = TABLE_SORT_ASKED && (TABLE_SORT_COL === 'date' || TABLE_SORT_COL === 'name');   // then the rows already stand in the server's order
+  var shown = byServer ? [].concat(items) : [].concat(items).sort(function(a, b) { var va = sorters[TABLE_SORT_COL] ? sorters[TABLE_SORT_COL](a) : (a.created_at || ''); var vb = sorters[TABLE_SORT_COL] ? sorters[TABLE_SORT_COL](b) : (b.created_at || ''); return TABLE_SORT_DIR === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va); });
   if (!shown.length) { container.innerHTML = '<div class="o-empty" style="padding:40px 20px" role="status">' + (OBJECTS_REFETCHING ? 'Reading\u2026' : OBJECTS_FAILED ? 'The list could not be read. <button type="button" class="home-act" onclick="refetchFilteredObjectSet()">Try again</button>' : 'No matching entities.') + '</div>'; return; }
   container.innerHTML = '<table class="ee-table"><thead><tr><th style="width:105px;cursor:pointer" onclick="toggleTableSort(\'type\')">Type' + sortIcon('type') + '</th><th style="width:150px">Key / ID</th><th style="cursor:pointer" onclick="toggleTableSort(\'name\')">Summary' + sortIcon('name') + '</th><th style="width:95px;cursor:pointer" onclick="toggleTableSort(\'date\')">Date' + sortIcon('date') + '</th><th style="width:75px;text-align:right;cursor:pointer" onclick="toggleTableSort(\'status\')">Status' + sortIcon('status') + '</th></tr></thead><tbody>' +
   tableRowsHtml(shown) + '</tbody></table>' + tableMoreHtml() + objectSetFooterHtml();
@@ -1638,7 +1646,7 @@ function setSyncBadge(by) { $('syncbadge').textContent = by === 'claude' ? '\u25
 // cost every tab one of the browser's six connections (see livestream.js).
 async function consoleRead() {
   if (document.hidden) return;
-  var s; try { s = await (await fetch('/console')).json(); } catch (e) { return; }
+  var s; try { s = await (await (typeof netSide === 'function' ? netSide : fetch)('/console')).json(); } catch (e) { return; }
   if (s.rev == null || s.rev <= CONSOLE_REV) return;
   CONSOLE_REV = s.rev;
   if (s.updated_by === 'human') return;

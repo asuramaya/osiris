@@ -12,7 +12,7 @@
  * It lives in this tab's memory only and has a limit. Two readers of one address at the same time share one request.
  * What asks something of the person is never shown from here: such addresses are always asked afresh (heldNever), and in
  * the others whatever says that somebody waits is taken out of the held answer (heldCalm). */
-const HELD = { most: 60, letters: 24e6, size: 0, got: new Map(), going: new Map(), page: {}, rest: 90, ahead: [], over: null, busy: 0, marks: new Map() };
+const HELD = { most: 60, letters: 24e6, size: 0, got: new Map(), going: new Map(), page: {}, rest: 90, ahead: [], over: null, busy: 0 };
 
 function heldNever(url) { return /^\/(needs|permissions|home|global)(\/|\?|$)/.test(url); }
 // A held answer without what was only true when it was read: who is waited for, what is new for you, an open question.
@@ -104,22 +104,34 @@ function heldOff() {
 // It is held as it was left, from a few screens above the place where the reader stood: with every line that was read
 // (some 400) coming back took longer than opening it the first time. What is further up is read again when they go there.
 function heldChatUrl(job) { return '/sessions/' + encodeURIComponent(job) + '/conversation?limit=60'; }
-// A chat can only be cut where one page that was read ends and the next begins: that border has the address of what is before it.
-function heldChatMark(job, out) {
-  if (HELD.marks.size > 4000) HELD.marks.clear();   // without a border a chat is held whole
-  if (out.items.length) HELD.marks.set(job + '/' + out.items[0].id, out.older);
-  return out;
+// Where a chat can be cut, at the line number `last` or the nearest before it: only at a line whose id says its place in the
+// record ("1234.0": the first of the line at 1234), which is also the address of what is before it, and only if nothing
+// that stands above it was written after it.
+function heldChatCut(items, last) {
+  for (var n = 0, from = 0, top = -1; n <= last && n < items.length; n++) {
+    var id = String(items[n].id), at = /^\d+\.\d+$/.test(id) ? parseInt(id, 10) : -1;
+    if (n && at > top && !items[n].midway && /\.0$/.test(id)) from = n;
+    top = Math.max(top, at);
+  }
+  return from;
 }
-// The first line to hold: the last border that is two screens above the reader, four for one on the way up.
+// The first line to hold: two screens above a reader at the end, four above one on the way up.
 function heldChatFrom(t) {
   var box = typeof document !== 'undefined' && document.getElementById('talk-body'); if (!box || !box.clientHeight) return 0;
   var high = box.getBoundingClientRect().top - box.clientHeight * (t.follow ? 2 : 4);
-  for (var n = t.items.length - 1; n > 0; n--) {
-    if (!HELD.marks.has(t.job + '/' + t.items[n].id)) continue;
-    var row = talkItem(box, t.items[n].id); while (row && row.parentElement !== box) row = row.parentElement;
-    if (row && row.getBoundingClientRect().bottom <= high) return n;
+  for (var r = box.lastElementChild; r; r = r.previousElementSibling) {
+    if (r.getBoundingClientRect().bottom > high) continue;
+    var e = r.matches('[data-item]') ? r : r.querySelector('[data-item]'), id = e && e.dataset.item, at = id ? t.items.findIndex(function(i) { return String(i.id) === id; }) : -1;
+    if (at >= 0) return heldChatCut(t.items, at);
   }
   return 0;
+}
+function heldChatOlder(t, from) { return from ? String(parseInt(t.items[from].id, 10)) : t.older; }
+// Somebody who stays at the end of a chat for hours: what is far above is let go, or every line and every key takes longer.
+function heldChatTrim(t) {
+  if (!t.follow || t.sub || t.project || t.reading || t.holding || t.items.length < Math.max(300, t.trimAt || 0)) return;
+  var from = heldChatFrom(t); t.trimAt = t.items.length - from + 100; if (!from) return;
+  Object.assign(t, { ownFar: heldChatOwn(t, from), older: heldChatOlder(t, from), items: t.items.slice(from), memo: null });
 }
 // The person's own message all this work belongs to, when it is further up than what is held: the line at the top names it
 // at once and is not looked for again, page by page.
@@ -131,7 +143,7 @@ function heldChatOwn(t, from) {
 function heldChatKeep(t) {
   if (!t.job || t.sub || t.project || !t.drawn || t.drawn.job !== t.job || !(t.items || []).length) return;
   var from = heldChatFrom(t), items = t.items.slice(from); if (items.length > 600) return;
-  heldPut(heldChatUrl(t.job), { items: items, older: from ? HELD.marks.get(t.job + '/' + items[0].id) : t.older, own: heldChatOwn(t, from), ownLooked: t.ownLook && t.ownLook.turn === t.turn ? t.ownLook.n : 0, looked: t.looked, about: t.about });
+  heldPut(heldChatUrl(t.job), { items: items, older: heldChatOlder(t, from), own: heldChatOwn(t, from), ownLooked: t.ownLook && t.ownLook.turn === t.turn ? t.ownLook.n : 0, looked: t.looked, about: t.about });
 }
 function heldChatGet(job) {
   var h = HELD.got.get(heldChatUrl(job)), old = heldGet(heldChatUrl(job)); if (!old || !(old.items || []).length) return null;
@@ -154,4 +166,4 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('pointerleave', function() { heldOver(null); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { HELD, heldRead, heldLeave, heldAhead, heldPut, heldGet, heldForget, heldCalm, heldNever, heldOver, heldChatUrl, heldChatMark, heldChatKeep, heldChatGet, heldChatJoin };
+if (typeof module !== 'undefined' && module.exports) module.exports = { HELD, heldRead, heldLeave, heldAhead, heldPut, heldGet, heldForget, heldCalm, heldNever, heldOver, heldChatUrl, heldChatCut, heldChatOlder, heldChatTrim, heldChatKeep, heldChatGet, heldChatJoin };

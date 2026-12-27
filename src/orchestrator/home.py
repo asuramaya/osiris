@@ -14,6 +14,7 @@ from typing import Any
 
 import asyncpg
 
+from src.orchestrator import programs
 from src.orchestrator.requests import REQUEST_DAYS
 
 JOBS = Path.home() / ".claude" / "jobs"
@@ -380,10 +381,9 @@ def needs_you(
 async def failed_units() -> list[dict[str, str]]:
     """Osiris's own services and scheduled jobs whose last run failed."""
     try:
-        proc = await asyncio.create_subprocess_exec(
+        out = await programs.printed(
             "systemctl", "--user", "list-units", "osiris*", "--state=failed", "--output=json",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
+            limit=5)
         rows = json.loads(out or b"[]")
     except (OSError, ValueError, TimeoutError):
         return []

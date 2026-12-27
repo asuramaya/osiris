@@ -72,14 +72,23 @@ function harnessRepaint(focus) {
   TALK.headed = null; talkPaintFrame(); if (typeof detPaint === 'function') detPaint();   // the Status stands on the right side
   if (HARN.focus) { var el = Array.from(document.querySelectorAll(HARN.focus)).find(function(e) { return e.offsetParent; }); HARN.focus = null; if (el) el.focus(); }
 }
+// One asking at a time. Who asks while one is on its way gets a fresh one right after it: the answer on its way may be older than a change just made.
 async function harnessRead(job) {
-  if (!job || HARN.reading === job) return; HARN.reading = job;
+  if (!job) return;
+  if (HARN.reading === job) { HARN.again = job; return HARN.run; }
+  HARN.reading = job; HARN.again = null;
+  HARN.run = (async function() {
+    do { HARN.again = null; await harnessReadOnce(job); } while (HARN.again === job && HARN.reading === job);
+    if (HARN.reading === job) HARN.reading = null;
+  })();
+  return HARN.run;
+}
+async function harnessReadOnce(job) {
   try {
     var got = await netJson('/sessions/' + encodeURIComponent(job) + '/harness'), was = HARN.by[job] || {};
     HARN.by[job] = got || {}; HARN.at = Date.now();
     if (TALK.job === job && JSON.stringify(got) !== JSON.stringify(was)) { harnessRepaint(); if (JSON.stringify(got.tasks) !== JSON.stringify(was.tasks) && TALK.drawn) talkPaint(); }
   } catch (e) { /* the conversation is read without it; the next look tries again */ }
-  finally { HARN.reading = null; }
 }
 // Looks when a conversation is opened, when the agent starts or stops working, and every now and then.
 function harnessTick() {

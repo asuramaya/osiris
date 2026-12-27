@@ -7,6 +7,7 @@ At the top level Files lists the projects, each as a line that opens onto its fo
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from tests.test_navigation_ui import _console, _run, _until, chromium_available  # noqa: F401
@@ -402,3 +403,28 @@ def test_the_maps_table_draws_the_first_rows_at_once_and_the_rest_as_it_is_scrol
     got = _run(go())
     assert not got["errors"], got["errors"]
     assert got["m"] == {"fast": True, "first": 120, "nodes": True, "sentinel": True, "all": 5000, "last": "Row 4999", "steps": 21, "again": 120}, got
+
+
+def test_pressing_date_or_name_asks_the_server_to_sort_and_the_next_page_continues_from_the_last_key(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1500, calls)
+            specs: list[Any] = []
+
+            async def spec(route: Any) -> None:
+                specs.append(json.loads(route.request.post_data)["spec"]["scope"])
+                await route.fulfill(status=200, content_type="application/json", body='{"items":[{"id":"o1","type":"Decision","canonical":"decision:b","status":"active","created_at":"2026-12-26T10:00:00Z","props":{}}]}')
+
+            await page.route("**/compositions/run-spec", spec)
+            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse'")
+            await page.evaluate("toggleTableSort('name')"); await _until(page, "SET.length === 1 && !OBJECTS_REFETCHING")
+            await page.evaluate("OBJECTS_HAS_MORE = true; loadMoreObjects()"); await _until(page, "SET.length === 2")
+            await browser.close()
+            return {"errors": errors, "last": specs[-2:], "first_sorted": [s.get("sort") for s in specs]}
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["last"][0]["sort"] == "name" and got["last"][0]["direction"] == "asc", got
+    assert got["last"][1]["cursor"]["before_name"] == "decision:b" and got["last"][1]["sort"] == "name", got

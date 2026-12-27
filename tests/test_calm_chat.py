@@ -83,9 +83,20 @@ def test_a_command_of_a_few_very_long_lines_is_shortened_and_a_file_being_read_i
 
 @needs_node
 def test_one_line_at_the_end_says_it_is_working_and_nothing_does_when_it_is_not() -> None:
-    got = _js(_RUN + "const at=(state,items)=>t.talkWorkingLine({items,about:{state},sub:null},'Ada');"
+    got = _js(_RUN + "globalThis.netNow=()=>Date.parse('2026-12-24T10:15:00Z');"
+              "const at=(state,items)=>t.talkWorkingLine({items,about:{state},sub:null},'Ada');"
               "return [at('working',run),at('idle',run),at('working',[it('1','operator','00'),it('q','question','01')])];")
     assert "Ada is working" in got[0] and 'data-since="2026-12-24T10:00:00Z"' in got[0] and got[1] == "" and got[2] == ""
+
+
+@needs_node
+def test_a_record_that_says_working_but_did_nothing_for_hours_says_when_it_last_did_something() -> None:
+    got = _js(_RUN + "globalThis.homeAgo=(iso,now)=>Math.round((now-Date.parse(iso))/3600000)+' hours ago';"
+              "const line=(now,aboutAt)=>{globalThis.netNow=()=>Date.parse(now); return t.talkWorkingLine({items:run,about:{state:'working',at:aboutAt},sub:null},'Metron');};"
+              "return {hours:line('2026-12-24T13:25:00Z',null), fresh:line('2026-12-24T10:20:00Z',null), liveRecord:line('2026-12-24T13:25:00Z','2026-12-24T13:20:00Z')};")
+    assert "Metron last did something 3 hours ago" in got["hours"] and "is working" not in got["hours"] and "st-tick" not in got["hours"]
+    assert "Metron is working" in got["fresh"]                              # a few minutes without a new line is still work
+    assert "Metron is working" in got["liveRecord"]                         # the session's own record moved a moment ago: it is at work
 
 
 @needs_node

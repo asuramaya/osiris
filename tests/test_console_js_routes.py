@@ -224,7 +224,7 @@ def test_browse_scope_carries_the_same_exclude_types_case_project_as_before() ->
 
 def test_browse_load_more_reuses_the_exact_same_helper_as_the_initial_load() -> None:
     body = _JS.split("async function loadMoreObjects()", 1)[1].split("\n}\n", 1)[0]
-    assert "runBrowseSelect({ created_at: last.created_at, id: last.id })" in body
+    assert "runBrowseSelect({ created_at: last.created_at, id: last.id, canonical:" in body
 
 
 # THE TABLE FILTER QUERY SHAPE: the type-filter pill bar and the omnibox's status:/free-text

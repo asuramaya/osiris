@@ -69,3 +69,19 @@ def test_the_mode_changes_on_a_click_now_or_when_the_turn_ends_and_tasks_and_rec
         assert got["after"] == "Ask first" and got["closed"] and "Plan only" in got["next"] and got["soon"] and got["back"] and got["gone"]
         assert [(p, b.get("mode"), b.get("later")) for p, b in got["posts"]] == [
             ("/agents/mode", "manual", False), ("/agents/mode", "plan", True), ("/agents/mode/take-back", None, None)]
+
+
+def test_a_read_asked_for_while_one_is_on_its_way_is_done_right_after_it(chromium_available: bool) -> None:  # noqa: F811
+    """After a change the page reads the mode again; an answer already on its way is older than the change."""
+    async def go() -> list[Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, _errors = await _console(p, 1280, [])
+            got: list[Any] = await page.evaluate("""async () => {
+              const real = netJson; let n = 0, now = 'old'; HARN.reading = null;
+              netJson = async (u) => { if (!u.endsWith('/zz/harness')) return real(u); n++; const say = now; await new Promise(r => setTimeout(r, 60)); return {mode: {now: say}}; };
+              const first = harnessRead('zz'); now = 'new'; await harnessRead('zz'); await first;
+              const out = [n, HARN.by.zz.mode.now, HARN.reading === 'zz']; netJson = real; return out; }""")
+            await browser.close()
+            return got
+    assert _run(go()) == [2, "new", False]

@@ -181,6 +181,25 @@ function pasteStripHtml(jobId) {
     return '<span class="paste-pic"><button type="button" class="paste-open" data-talk-img="' + homeText(p.url) + '" aria-label="Enlarge image ' + p.n + '"><img src="' + homeText(p.url) + '" alt="image ' + p.n + '"></button>' + x + '</span>';
   }).join('') + '</div>' : '') + '</div>';
 }
+// A text too long to go as words is never refused: it goes as an attached document (or a few, cut at line ends), and the
+// words that go with it are its first lines. {words, line} for the message and the one plain line said to the person, or
+// {refused} when even the files could not take it, or null when the text is short enough as it is.
+const PASTE_BIG = 512 * 1024, PASTE_ONE = 7 * 1024 * 1024, PASTE_PART = 2000000, PASTE_HEAD = 600;   // a file is 8 MB at most: one document up to 7 MB, else parts of 2 million letters
+function pasteBigText(jobId, text) {
+  text = String(text || ''); if (typeof Blob === 'undefined' || new Blob([text]).size <= PASTE_BIG) return null;
+  var parts = [], rest = text, whole = new Blob([text]).size;
+  while (whole > PASTE_ONE && rest.length > PASTE_PART) { var cut = rest.lastIndexOf('\n', PASTE_PART); if (cut < PASTE_PART / 2) cut = PASTE_PART; parts.push(rest.slice(0, cut)); rest = rest.slice(cut); }
+  parts.push(rest);
+  var key = pasteJob(jobId), have = pasteLive(key).length;
+  if (parts.length + have > PASTE.most) return { refused: 'That is more text than one message can carry, even as documents. Send it in parts.' };
+  var files = parts.map(function(p, i) { return new File([p], parts.length > 1 ? 'pasted-text-' + (i + 1) + '.txt' : 'pasted-text.txt', { type: 'text/plain' }); });
+  pasteAdd(files, key);
+  if (pasteLive(key).length < have + parts.length) return { refused: PASTE.said[key] || 'The text could not be attached.' };
+  var ids = pasteLive(key).slice(-parts.length).map(function(p) { return p.id; });
+  var head = text.split('\n').slice(0, 12).join('\n'); if (head.length > PASTE_HEAD) head = head.slice(0, PASTE_HEAD).replace(/\s+\S*$/, '');
+  var mb = Math.max(1, Math.round(new Blob([text]).size / 1048576 * 10) / 10);
+  return { ids: ids, key: key, words: head + '\n…\n(The whole text is attached as ' + (parts.length > 1 ? parts.length + ' documents' : 'a document') + '.)', line: 'Your text is ' + mb + ' MB, more than words can carry, so it went as ' + (parts.length > 1 ? parts.length + ' attached documents' : 'an attached document') + '. The agent was given the first lines and where to read the rest.' };
+}
 function pasteKnown(key, kind, n) { return (PASTE.by[key] || []).find(function(p) { return p.kind === kind && String(p.n) === String(n); }) || null; }
 // A picture opens enlarged where it is; a text file in the file viewer (read from the file here, it has not been sent yet);
 // a PDF is only ever saved, never opened by the page.
@@ -243,4 +262,4 @@ if (typeof document !== 'undefined') {
     if (m) { e.preventDefault(); pasteEdit(pasteJob(), m.at, m.end, ''); }
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { PASTE, pasteKindOf, pasteNames, pasteMirrorHtml, pasteMirror, pasteMarkAt, pasteRemove, pasteStripHtml, pasteTake, pasteSend, pasteCount, pasteChoose, pasteAdd, pasteClear };
+if (typeof module !== 'undefined' && module.exports) module.exports = { PASTE, pasteBigText, pasteKindOf, pasteNames, pasteMirrorHtml, pasteMirror, pasteMarkAt, pasteRemove, pasteStripHtml, pasteTake, pasteSend, pasteCount, pasteChoose, pasteAdd, pasteClear };

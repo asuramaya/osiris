@@ -604,8 +604,12 @@ export async function initSpace(container) {
     }
     dirty = false;
   }
+  let left = false; // another page of the console stands where the Map was
   function pause() { running = false; }
-  function resume() { running = true; markDirty(); }
+  function resume() { if (left || document.hidden) return; running = true; markDirty(); }
+  function leave() { left = true; pause(); }
+  function comeBack() { left = false; resume(); }
+  // a tab that comes to the front wakes the Map only if the Map is what it shows
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) pause(); else resume();
   });
@@ -2738,9 +2742,12 @@ export async function initSpace(container) {
   // an agent that arrives through the live feed gets its ring as soon as its dot exists.
   const RING_POLL_MS = 8000;
   const ringEls = new Map(); // job id -> its ring element
-  let ringList = [];
+  let ringList = [], ringsSaid = "";
   function setRings(sessions) {
     ringList = ringsFor(sessions);
+    const said = JSON.stringify(ringList);
+    if (said === ringsSaid) return; // read every few seconds: mostly nothing changed
+    ringsSaid = said;
     const keep = new Set(ringList.map((r) => r.job));
     for (const [job, el] of ringEls) if (!keep.has(job)) { el.remove(); ringEls.delete(job); }
     for (const r of ringList) {
@@ -2767,7 +2774,8 @@ export async function initSpace(container) {
       }
     }
     if (liveIds.size) scheduleLive(0);
-    markDirty();
+    // they lie over the picture, which is not drawn again for them
+    if (running && !dirty) positionRunningRings(); else markDirty();
   }
   const ringAsked = new Set();
   // where each ring is on screen, for a click on it to select its agent
@@ -3434,7 +3442,7 @@ export async function initSpace(container) {
     // from outside (search, table rows, Home) focusing an object selects it
     focusObject: selectObject, selectObject, showConnections: openConnections, showTimeline, leaveConnections,
     get connectionsOpen() { return connViewOpen; },
-    clearFocus, inspect, pause, resume, goBack, setHiddenTypes, setPeriod, relabel: () => scheduleLabelPick(),
+    clearFocus, inspect, pause: leave, resume: comeBack, goBack, setHiddenTypes, setPeriod, relabel: () => scheduleLabelPick(),
     openTrailStep, setRings,
     // Home's "On the map": a just-started agent has details before it has a dot
     showAgent(id) {

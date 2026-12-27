@@ -3998,3 +3998,22 @@ async def test_first_run_seed_does_not_warn_about_the_retired_room(
     with caplog.at_level(logging.WARNING, logger="src.orchestrator.compositions"):
         await save_composition(actions.pool, "fresh-lens", {"op": "select", "type": "Decision"})
     assert not [r for r in caplog.records if "room" in r.getMessage()]
+
+
+async def test_select_scope_sorts_by_made_and_by_name_with_a_keyset(actions: Actions) -> None:
+    from src.orchestrator.compositions import list_objects_scoped
+
+    for n in ("pear", "apple", "mango"):
+        await actions.create_or_find_object("Thread", f"sortcheck:{n}", "test")
+    want = {"object_type": "Thread", "q": "sortcheck", "limit": 10}
+    first = await list_objects_scoped(actions.pool, **want, sort="name", descending=False)
+    assert [r["canonical"][10:] for r in first] == ["apple", "mango", "pear"]
+    page2 = await list_objects_scoped(
+        actions.pool, **want, sort="name", descending=False,
+        before_name=first[0]["canonical"], before_id=first[0]["id"])
+    # a keyset: the next page starts after the last name seen
+    assert [r["canonical"][10:] for r in page2] == ["mango", "pear"]
+    newest = await list_objects_scoped(actions.pool, **want, sort="made")
+    assert [r["canonical"][10:] for r in newest] == ["mango", "apple", "pear"]
+    oldest = await list_objects_scoped(actions.pool, **want, sort="made", descending=False)
+    assert [r["canonical"][10:] for r in oldest] == ["pear", "apple", "mango"]

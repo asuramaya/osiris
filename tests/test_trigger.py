@@ -1007,16 +1007,23 @@ async def test_dispatch_dm_persists_its_own_verdict_onto_the_message(
     """BUG 3: dispatch_dm's own mode never used
     to leave a durable trace on the message it dispatched: only the cron log line saw it.
     `dispatch_mode`/`dispatch_mode_at` on fleet_messages now do, regardless of which branch
-    returns (here: the cheapest one, trigger-dark), audit-only, nothing reads it back to
-    gate anything."""
+    returns (the cheapest one, trigger-dark, is the exception: see below), audit-only,
+    nothing reads it back to gate anything."""
     msg_id = await _dm_to_owner(actions)
     d = await dispatch_dm(actions.pool, addressee="agent:abcd1234", msg_id=msg_id,
                           sender="agent:sender", settings=_settings(enabled=False))
-    assert d["mode"] == "trigger-dark"
+    assert d["mode"] == "trigger-dark"      # the sender is told what this process read
     row = await actions.pool.fetchrow(
         "SELECT dispatch_mode, dispatch_mode_at FROM fleet_messages WHERE id=$1", msg_id)
-    assert row["dispatch_mode"] == "trigger-dark"
-    assert row["dispatch_mode_at"] is not None
+    # ...but the message does not carry it: a process without the services' switch cannot
+    # say that waking is off, and the sweep or a later look stamps the real verdict
+    assert row["dispatch_mode"] is None and row["dispatch_mode_at"] is None
+    # a message the sweep then looks at gets its own verdict from the service
+    sweep = await dispatch_dm(actions.pool, addressee="agent:abcd1234", msg_id=msg_id,
+                              sender="agent:sender", settings=_settings(enabled=True))
+    row = await actions.pool.fetchrow(
+        "SELECT dispatch_mode FROM fleet_messages WHERE id=$1", msg_id)
+    assert row["dispatch_mode"] == sweep["mode"] != "trigger-dark"
 
 
 async def test_dispatch_dm_persists_mid_turn_and_then_the_later_resumed_verdict(
@@ -7135,7 +7142,7 @@ async def test_claude_agents_json_parses_a_real_shaped_sample(monkeypatch: Any) 
         return _Proc()
 
     captured_argv: list[Any] = []
-    monkeypatch.setattr(trigger.asyncio, "create_subprocess_exec", _fake_exec)
+    monkeypatch.setattr(trigger.programs, "start", _fake_exec)
     rows = await trigger._claude_agents_json(cwd="/home/asuramaya/.osiris/seats/imhotep")
 
     assert captured_argv[0] == ("claude", "agents", "--json",
@@ -7152,7 +7159,7 @@ async def test_claude_agents_json_fails_open_to_empty_on_error(monkeypatch: Any)
     async def _boom(*args: Any, **kwargs: Any) -> Any:
         raise OSError("no such file or directory: claude")
 
-    monkeypatch.setattr(trigger.asyncio, "create_subprocess_exec", _boom)
+    monkeypatch.setattr(trigger.programs, "start", _boom)
     assert await trigger._claude_agents_json() == []
 
 
@@ -7174,7 +7181,7 @@ async def test_bg_session_cost_is_honestly_unpriced_not_fabricated(monkeypatch: 
     async def _fake_exec(*args: Any, **kwargs: Any) -> _Proc:
         return _Proc()
 
-    monkeypatch.setattr(trigger.asyncio, "create_subprocess_exec", _fake_exec)
+    monkeypatch.setattr(trigger.programs, "start", _fake_exec)
     out = await trigger._bg_session_cost("e08c3850-4180-4876-b313-fafef21d368a")
     assert out == {"priced": False,
                    "reason": "claude agents --json carries no cost field for this session",
@@ -7197,7 +7204,7 @@ async def test_bg_session_cost_reports_a_real_number_if_the_harness_ever_adds_on
     async def _fake_exec(*args: Any, **kwargs: Any) -> _Proc:
         return _Proc()
 
-    monkeypatch.setattr(trigger.asyncio, "create_subprocess_exec", _fake_exec)
+    monkeypatch.setattr(trigger.programs, "start", _fake_exec)
     out = await trigger._bg_session_cost("abc-full")
     assert out == {"priced": True, "cost_usd": 0.42}
 

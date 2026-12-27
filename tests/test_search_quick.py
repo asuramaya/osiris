@@ -171,7 +171,7 @@ def test_each_answer_is_shown_when_it_comes_and_the_full_search_only_adds(
             await _until(page, "window.took > 0")
             out["first"] = [await page.evaluate(rows), await page.evaluate("OMNI_PENDING"),
                             await page.evaluate("Math.round(window.took)"), list(asked)]
-            await _until(page, f"{rows}.length === 2")
+            await _until(page, f"{rows}.length === 2 && !OMNI_PENDING")
             out["then"] = [await page.evaluate(rows), await page.evaluate("OMNI_PENDING"),
                            list(asked)]
             asked.clear()

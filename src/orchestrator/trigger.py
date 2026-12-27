@@ -42,7 +42,7 @@ from src.ingest.sessions import (
     resume_verdict,
     transcripts_with_prefix,
 )
-from src.orchestrator import session_record
+from src.orchestrator import programs, session_record
 from src.orchestrator.bodies import BodyProvider, LocalProvider
 from src.orchestrator.ceiling import may_spend
 from src.orchestrator.mailbox import OPERATOR_ADDR, send_message
@@ -2461,6 +2461,13 @@ async def dispatch_dm(
         await pool.execute(
             "UPDATE agent_wakes SET woken=$1 WHERE message_id=$2 AND woken IS NULL",
             addressee, -(msg_id * 64 + slot))
+        return result
+    if result["mode"] == "trigger-dark":
+        # What THIS process reads from its own environment, not a fact about the message:
+        # a shell or a page has no copy of the services' switch, and an older ask that the
+        # sweep never takes (it takes the newest one of each addressee) kept the words
+        # "waking is switched off" for good, from 82 asks in three days while the services
+        # were switched on. The sender's receipt still says it; the message is left as it was.
         return result
     # The stamp is audit-only, except that the stuck-wake lane reads `dispatch_mode_at` of a
     # 'queued-wake-in-flight' message to know its window has elapsed. So that mode is always
@@ -6352,8 +6359,7 @@ async def _claude_agents_json(
     if include_completed:
         cmd.append("--all")
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        proc = await programs.start(*cmd)
     except OSError as exc:
         if strict:
             raise HarnessListUnreadable(f"claude agents --json did not run: {exc}") from exc

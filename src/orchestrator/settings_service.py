@@ -23,6 +23,7 @@ import asyncpg
 
 from src.config.settings import Settings
 from src.config.settings_registry import SETTINGS, SettingSpec, spec_by_key
+from src.orchestrator import programs
 
 _OVERLAY_TTL_SECS = 30.0
 # What a saved value reaches without a restart. 'next_tick' was once left out, so every wake
@@ -114,6 +115,7 @@ def _current_value(spec: SettingSpec, stored: Any) -> Any:
 # Which program acts on a setting, where that is not the background worker.
 _READ_BY = {"daemon.lease_refuse.enabled": "osiris-manager", "diag.memory_enabled": "osiris-mcp"}
 _unit_env_cache: dict[str, tuple[float, dict[str, str] | None]] = {}
+_unit_env_asking: dict[str, asyncio.Task[dict[str, str] | None]] = {}
 
 
 async def _unit_env(unit: str) -> dict[str, str] | None:
@@ -124,13 +126,19 @@ async def _unit_env(unit: str) -> dict[str, str] | None:
     cached = _unit_env_cache.get(unit)
     if cached is not None and now - cached[0] < _OVERLAY_TTL_SECS:
         return cached[1]
+    # All settings are read at once and most belong to one service: they share one asking.
+    asking = _unit_env_asking.get(unit)
+    if asking is None or asking.done() or asking.get_loop() is not asyncio.get_running_loop():
+        asking = _unit_env_asking[unit] = asyncio.create_task(_ask_unit_env(unit))
+    return await asyncio.shield(asking)
+
+
+async def _ask_unit_env(unit: str) -> dict[str, str] | None:
     found: dict[str, str] | None = None
     try:
-        proc = await asyncio.create_subprocess_exec(
+        out = await programs.printed(
             "systemctl", "--user", "show", f"{unit}.service", "-p", "MainPID", "--value",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-        )
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+            limit=5.0)
         pid = int(out.decode().strip() or 0)
         if pid > 0:
             raw = await asyncio.to_thread(Path(f"/proc/{pid}/environ").read_bytes)
@@ -140,7 +148,7 @@ async def _unit_env(unit: str) -> dict[str, str] | None:
             found = {k.upper(): v for k, _, v in pairs if k.upper() in wanted}
     except (OSError, ValueError, TimeoutError):
         found = None
-    _unit_env_cache[unit] = (now, found)
+    _unit_env_cache[unit] = (time.monotonic(), found)
     return found
 
 

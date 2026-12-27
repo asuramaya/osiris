@@ -6057,6 +6057,9 @@ async def list_objects_scoped(
     limit: int = 100,
     before_created_at: datetime | None = None,
     before_id: uuid.UUID | None = None,
+    sort: str | None = None,
+    descending: bool = True,
+    before_name: str | None = None,
 ) -> list[dict[str, Any]]:
     """The shared object-listing query, extracted so there is one definition and one test
     suite over both callers: case/project scoping (multi-repo, case-insensitive, matching
@@ -6082,6 +6085,41 @@ async def list_objects_scoped(
     tokens = (q.split()[:6] if q else None) or None
     types_arr = list(object_types) if object_types else ([object_type] if object_type else None)
     proj_canons, proj_names = _project_filter_arrays(project)
+    if sort in ("made", "name"):
+        # Sorted by the server over ALL rows (no cap per kind): by when it was made or by its
+        # name, with a keyset key (made: created_at then id; name: canonical then id) so the
+        # next page starts where this one ended.
+        col, op = ("created_at" if sort == "made" else "canonical"), ("<" if descending else ">")
+        way = "DESC" if descending else "ASC"
+        key_value = "$8" if sort == "made" else "$11"
+        kind = "timestamptz" if sort == "made" else "text"
+        edge = str(uuid.UUID(int=(1 << 128) - 1 if descending else 0))  # where the key starts
+        rows = await pool.fetch(
+            _PROJECT_MEMBERS_CTE + "SELECT id, type, canonical, status, created_at FROM objects o "
+            "WHERE status NOT IN ('archived','merged','retired') "
+            "  AND ($10::text IS NULL OR o.status = $10) "
+            "  AND ($8::timestamptz IS NULL OR $8::timestamptz IS NOT NULL) "
+            "  AND ($11::text IS NULL OR $11::text IS NOT NULL) "
+            "  AND ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM case_objects co "
+            "        WHERE co.object_id = o.id AND co.case_id = $1)) "
+            "  AND ($2::text[] IS NULL OR type = ANY($2::text[])) "
+            "  AND ($5::text[] IS NULL OR NOT (type = ANY($5::text[]))) "
+            "  AND ($6::text[] IS NULL OR (o.canonical = ANY($6::text[]) "
+            "        OR o.canonical = ANY($7::text[]) OR o.id IN (SELECT id FROM members))) "
+            "  AND ($3::text[] IS NULL OR NOT EXISTS ("
+            "        SELECT 1 FROM unnest($3::text[]) AS tok "
+            "        WHERE o.canonical NOT ILIKE '%' || tok || '%' "
+            "          AND NOT EXISTS (SELECT 1 FROM current_assertions a "
+            "             WHERE a.object_id=o.id "
+            "             AND a.name IN ('name','summary','title','rationale') "
+            "             AND a.value #>> '{}' ILIKE '%' || tok || '%'))) "
+            f"  AND ({key_value}::{kind} IS NULL OR (o.{col}, o.id) {op} "
+            f"       ({key_value}, COALESCE($9, '{edge}'::uuid))) "
+            f"ORDER BY o.{col} {way}, o.id {way} LIMIT $4",
+            case_id, types_arr, tokens, limit, exclude_types, proj_canons, proj_names,
+            before_created_at, before_id, status, before_name,
+        )
+        return [dict(r) for r in rows]
     if before_created_at is not None:
         rows = await pool.fetch(
             _PROJECT_MEMBERS_CTE + "SELECT id, type, canonical, status, created_at FROM objects o "
@@ -6282,8 +6320,11 @@ async def _eval(pool: asyncpg.Pool, node: dict[str, Any], subject: uuid.UUID | N
             cursor = scope.get("cursor") or {}
             raw_before_created_at = cursor.get("before_created_at")
             raw_before_id = cursor.get("before_id")
+            sort = scope.get("sort") if scope.get("sort") in ("made", "name") else None
             scope_rows = await list_objects_scoped(
                 pool,
+                sort=sort, descending=scope.get("direction", "desc") != "asc",
+                before_name=cursor.get("before_name"),
                 case_id=(uuid.UUID(raw_case_id) if isinstance(raw_case_id, str)
                         else raw_case_id),
                 object_type=ot, object_types=scope.get("types"), status=scope.get("status"),

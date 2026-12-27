@@ -211,3 +211,35 @@ def test_the_row_of_files_above_a_message_has_the_sizes_of_the_strip_above_the_b
         assert part in rule(chat, ".talk-thumb img {") and part in rule(strip, ".paste-pic img {")
     for part in ("height: 56px", "min-width: 120px", "max-width: 220px", "padding: 0 10px"):
         assert part in rule(chat, ".talk-thumbdoc {") and part in rule(strip, ".paste-doc .paste-open {")
+
+
+@needs_node
+def test_a_text_over_the_limit_is_never_refused_it_goes_as_attached_documents_with_its_first_lines() -> None:
+    got = _run("""
+      global.TALK={drafts:{},about:{id:'j9'},job:'j9',items:[]}; global.talkPicsKnown=()=>({}); global.document={getElementById:()=>null};
+      const text=Array.from({length:60000},(_,i)=>'line '+i+': some words that make a long pasted log').join('\\n');   // about 3 MB
+      const small=p.pasteBigText('j9','a short message');
+      const big=p.pasteBigText('j9',text);
+      const files=p.PASTE.by.j9.map(x=>[x.kind,x.name,x.size]);
+      const out=await p.pasteSend('j9',big.words);
+      return {bytes:new Blob([text]).size, small, words:big.words, line:big.line, files, ok:out.ok, body:sent[0][1], path:sent[0][0], after:p.pasteCount('j9')};""")
+    assert got["small"] is None and got["bytes"] > 2_900_000
+    assert [f[0] for f in got["files"]] == ["document"] and got["files"][0][1] == "pasted-text.txt"      # 3 MB: one document
+    assert got["words"].startswith("line 0: some words") and "line 11:" in got["words"] and "line 12:" not in got["words"]
+    assert got["body"]["text"].startswith("{document 1}\n" + got["words"][:30]) and len(got["body"]["pictures"]) == 1
+    assert "went as an attached document" in got["line"] and "first lines" in got["line"] and got["after"] == 0
+
+
+@needs_node
+def test_a_text_over_seven_megabytes_goes_in_parts_cut_at_line_ends_and_one_over_the_most_says_so() -> None:
+    got = _run("""
+      global.TALK={drafts:{},about:{id:'j8'},job:'j8',items:[]}; global.talkPicsKnown=()=>({}); global.document={getElementById:()=>null};
+      const line='x'.repeat(99)+'\\n';
+      const big=p.pasteBigText('j8',line.repeat(80000));          // 8 MB
+      const parts=p.PASTE.by.j8.map(x=>[x.name,x.size]);
+      const edges=p.PASTE.by.j8.map(x=>x.size>0);
+      p.pasteClear('j8');
+      const huge=p.pasteBigText('j8',line.repeat(1000000));       // 100 MB: more than ten files can carry
+      return {parts:parts.length, names:parts.map(x=>x[0]), under:parts.every(x=>x[1]<8*1024*1024), line:big.line, huge};""")
+    assert got["parts"] >= 2 and got["names"][0] == "pasted-text-1.txt" and got["under"] and "attached documents" in got["line"]
+    assert "refused" in got["huge"] and "Send it in parts" in got["huge"]["refused"]

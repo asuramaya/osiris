@@ -371,3 +371,17 @@ async def test_the_messages_say_what_a_sent_document_was_called_in_the_page_and_
         stream = (await c.get("/sessions/sess1/conversation/stream?after=3")).text
     assert '"names": {' in stream and "Plan <b>.csv" in stream
     assert polls == 3 and reads == [str(doc), str(other), lie]    # once, when the message came
+
+
+async def test_three_megabytes_of_text_attached_as_a_document_reach_the_agent_as_its_first_lines_and_a_path(client: httpx.AsyncClient, tmp_path: Path, said: list[tuple[str, str]]) -> None:
+    text = "".join(f"line {i}: some words that make a long pasted log\n" for i in range(60000))      # about 3 MB
+    assert 2_900_000 < len(text) < 3_300_000
+    head = "\n".join(text.splitlines()[:12])
+    out = await _send(client, [(text.encode(), "pasted-text.txt", "document")], text=head)
+    assert out["ok"] is True
+    words = said[-1][1]
+    assert words.startswith("see these") or head.splitlines()[0] in words                         # the first lines are there
+    doc = words.split("Documents the operator attached:\n")[1].splitlines()[0]
+    assert doc.startswith("- {document 1}: ") and doc.endswith(".txt")
+    kept = next((tmp_path / ".osiris-pasted").glob("d-*"))
+    assert kept.stat().st_size == len(text.encode())                                                 # the whole text is in the file

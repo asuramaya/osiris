@@ -134,3 +134,41 @@ def test_an_address_that_names_an_agent_asks_for_its_conversation_before_anythin
     assert len(named) == len(set(named)) == 10
     for other in ("", "?open=project:osiris", "?open=agent:ab12cd34&sub=helper:1", "?open=agent:../x"):
         assert not [u for u in early(other) if u.startswith("/sessions/")], other
+
+
+@needs_node
+def test_the_pages_own_rounds_go_three_at_a_time_and_what_a_person_opens_never_waits() -> None:
+    """A browser has six connections: a round of slow readings used to hold them all, and the
+    conversation somebody opened waited until one was free."""
+    out = _js("""(async()=>{
+const open=new Map(); let most=0;
+global.fetch=u=>new Promise(go=>{ open.set(u,()=>{open.delete(u);go(ok({u}))}); most=Math.max(most,open.size); });
+const tick=()=>new Promise(d=>setTimeout(d,2));
+const own=['/needs','/permissions','/work?limit=500&who=a','/agents/status','/conversations?level=agent'];
+const all=own.map(u=>n.netJson(u)); all.push(n.netSide('/home?happened=no')); await tick();
+const first=[...open.keys()];
+// one that still waits is shared, also after something was written
+const again=n.netJson('/agents/status'); n.NET.wrote++; const later=n.netJson('/agents/status');
+const words=n.netFetch('/sessions/x/conversation?limit=60'), file=n.netJson('/sessions/x/files/read?path=a');
+await tick(); const beside=[...open.keys()].slice(3);
+open.get('/sessions/x/conversation?limit=60')(); open.get('/sessions/x/files/read?path=a')();
+await words; await file; most=0; let sent=first.length;
+while(open.size){ const [u,go]=[...open][0]; go(); await tick(); await tick(); }
+const got=await Promise.all([...all.slice(0,5),again,later]);
+process.stdout.write(JSON.stringify({first,beside,most,got:got.map(x=>x.u),busy:n.NET.busy,
+line:n.NET.line.length}));})()""")
+    assert out["first"] == ["/needs", "/permissions", "/work?limit=500&who=a"]
+    assert out["beside"] == ["/sessions/x/conversation?limit=60", "/sessions/x/files/read?path=a"]
+    assert out["most"] == 3 and out["busy"] == 0 and out["line"] == 0
+    assert out["got"] == ["/needs", "/permissions", "/work?limit=500&who=a", "/agents/status",
+                          "/conversations?level=agent", "/agents/status", "/agents/status"]
+
+
+@needs_node
+def test_a_reading_that_fails_gives_its_place_to_the_next() -> None:
+    out = _js("""(async()=>{
+n.NET.retry=[]; global.fetch=async u=>u==='/global'?ok({fine:1}):drop();
+const bad=['/needs','/permissions','/agents/status'].map(u=>n.netJson(u).catch(()=>'failed'));
+const good=await n.netJson('/global');
+process.stdout.write(JSON.stringify({good,bad:await Promise.all(bad),busy:n.NET.busy}));})()""")
+    assert out == {"good": {"fine": 1}, "bad": ["failed"] * 3, "busy": 0}

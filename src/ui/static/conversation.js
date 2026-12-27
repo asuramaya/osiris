@@ -878,11 +878,11 @@ function talkHelper(mark) { return TALK.sub && TALK.sub.kind === 'helper' ? mark
 // every read of a conversation goes through the one helper that survives a dropped network
 function talkNet(url, init) { return typeof netFetch === 'function' ? netFetch(url, init) : fetch(url, init); }
 async function talkRead(job, before, many) {
-  if (!before && typeof heldAsk === 'function' && !talkHelper('&')) return heldChatMark(job, JSON.parse(await heldAsk(heldChatUrl(job), HELD.page)));   // shared with a read ahead of it
+  if (!before && typeof heldAsk === 'function' && !talkHelper('&')) return JSON.parse(await heldAsk(heldChatUrl(job), HELD.page));   // shared with a read ahead of it
   var res = await talkNet('/sessions/' + encodeURIComponent(job) + '/conversation?limit=' + (many || 60) + (before ? '&before=' + encodeURIComponent(before) : '') + talkHelper('&'), { signal: TALK.reads.signal });
   var out = null; try { out = await res.json(); } catch (e) { /* not JSON */ }
   if (!res.ok || !out || !Array.isArray(out.items)) throw new Error((out && typeof out.detail === 'string' && out.detail) || 'The console answered with error ' + res.status + '.');
-  return before && !talkHelper('&') && typeof heldChatMark === 'function' ? heldChatMark(job, out) : out;
+  return out;
 }
 async function talkOpen(job, focus, sub) {
   // a command is never a page: its agent opens, with the command open in place (inplace.js)
@@ -896,7 +896,7 @@ async function talkOpen(job, focus, sub) {
   }
   // going between an agent and one of its helpers leaves the right side where it is (the Running tab it was pressed from)
   var stays = DET.base && DET.base.kind === 'agent' && DET.base.id === job && (sub || TALK.sub);
-  Object.assign(TALK, { at: TALK.job === job ? TALK.at : null, job: job, sub: sub || null, project: null, about: row || (kept && kept.about) || null, items: [], older: null, reading: false, pending: null, busy: '', said: null, follow: true, ownFar: null });
+  Object.assign(TALK, { at: TALK.job === job ? TALK.at : null, job: job, sub: sub || null, project: null, about: row || (kept && kept.about) || null, items: [], older: null, reading: false, pending: null, busy: '', said: null, follow: true, ownFar: null, trimAt: 0 });
   // the words are asked for before anything beside them, and how far you had read at the same moment
   var reading = null, looked = null;
   reading = talkRead(job); reading.catch(function() { /* said below */ });
@@ -964,7 +964,7 @@ function talkListen(job, after, turn) {
     // a long conversation is not redrawn for every line that streams in: at most four times a second once it is long
     cancelAnimationFrame(TALK.frame); clearTimeout(TALK.frameTimer);
     var wait = TALK.items.length > 300 ? Math.max(0, 250 - (Date.now() - (TALK.paintedAt || 0))) : 0;
-    TALK.frameTimer = setTimeout(function() { TALK.frame = requestAnimationFrame(function() { TALK.paintedAt = Date.now(); talkPaint(); }); }, wait);
+    TALK.frameTimer = setTimeout(function() { TALK.frame = requestAnimationFrame(function() { TALK.paintedAt = Date.now(); if (typeof heldChatTrim === 'function') heldChatTrim(TALK); talkPaint(); }); }, wait);
   };
   var helper = talkHelper('&');
   TALK.source = liveStream(function(last) {
@@ -1051,6 +1051,9 @@ async function talkSend(allowKeys) {
     if (!first.ok) { done({ ok: false, detail: first.detail || 'It could not be started.' }); return; }
     if (turn === TALK.turn) TALK.about = Object.assign({}, TALK.about, { can: ['send'], state: 'idle' });
   }
+  var big = text && typeof pasteBigText === 'function' ? pasteBigText(a.id, text) : null;   // too long for words: it goes as a document
+  if (big && big.refused) { done({ ok: false, detail: big.refused }); return; }
+  if (big) { text = big.words; pics = pasteCount(a.id); }
   TALK.busy = 'Sending…'; if (turn === TALK.turn) talkPaintBox();
   var newest = TALK.items.length ? TALK.items[TALK.items.length - 1].id : null;   // what stood last when this send began
   var out = pics ? await pasteSend(a.id, text, { allowKeys: allowKeys === true }) : await homePost('/home/send', { session: a.id, text: text });
@@ -1062,8 +1065,9 @@ async function talkSend(allowKeys) {
     if (arrived === true) out = { ok: true };
     else out = Object.assign({}, out, { detail: out.detail + (arrived === null ? ' It may still have arrived: look in the conversation before sending it again.' : ' It did not arrive; what you wrote is kept.') });
   }
+  if (big && !out.ok) big.ids.forEach(function(id) { pasteRemove(id, big.key); });   // the documents made from the text go again: it is sent whole next time
   if (out.ok) { delete TALK.drafts[a.id]; talkDraftsSave(); }  // kept on failure, so nothing typed is ever lost
-  if (done(out.ok ? null : { ok: false, detail: out.detail || 'It was not sent.', ask: out.ask || '' }) && out.ok) { TALK.pending = text || (pics > 1 ? pics + ' files' : 'A file'); TALK.follow = true; talkPaint(); }
+  if (done(out.ok ? (big ? { ok: true, detail: big.line } : null) : { ok: false, detail: out.detail || 'It was not sent.', ask: out.ask || '' }) && out.ok) { TALK.pending = text || (pics > 1 ? pics + ' files' : 'A file'); TALK.follow = true; talkPaint(); }
 }
 
 function talkClick(e) {
@@ -1235,9 +1239,9 @@ if (typeof document !== 'undefined') {
   // Enter sends; with Shift, Ctrl, Alt or Command it starts a new line and the box grows
   document.addEventListener('keydown', function(e) {
     if (e.target.id !== 'talk-text' || e.key !== 'Enter' || e.isComposing || e.shiftKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) { e.preventDefault(); if (!TALK.busy) talkType(e.target, '\n'); return; }   // also on a phone's width: the box grows
     if (talkPhone()) return;   // a phone's Enter is a new line; the Send button sends
-    e.preventDefault();
-    if (e.ctrlKey || e.metaKey || e.altKey) { if (!TALK.busy) talkType(e.target, '\n'); } else talkSend();
+    e.preventDefault(); talkSend();
   });
   // a keyboard may send its Enter as text only (not on a phone's width, where it is a new line)
   document.addEventListener('beforeinput', function(e) { if (e.target.id === 'talk-text' && e.inputType === 'insertLineBreak' && window.matchMedia && matchMedia('(pointer: coarse)').matches && !talkPhone()) { e.preventDefault(); talkSend(); } });

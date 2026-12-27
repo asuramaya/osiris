@@ -43,7 +43,7 @@ function convoYouCount(c) { return c.waits_for_you != null ? c.waits_for_you : c
 function convosCount(sc) { return convosBy(sc).you.reduce(function(n, c) { return n + Math.max(1, convoYouCount(c)); }, 0); }
 // A project is called by its name, a pair of projects by both names in the one order they are kept in
 function convoTitle(c) { return c.kind === 'notices' ? 'Notices' : c.kind === 'project' ? c.project : c.kind === 'pair' && c.pair ? c.pair.split('|').join(' and ') : c.title || convoNames(c.people); }
-function convoNames(names, most) { names = names || []; most = most || 4; return names.slice(0, most).join(', ') + (names.length > most ? ' and ' + (names.length - most) + ' more' : ''); }
+function convoNames(names) { return (names || []).join(', '); }   // everyone is named: nothing says "and N more"
 // "Waits for Ada", in amber when it is you
 function convoWaits(c) {
   var w = (c.waiting || []).map(function(x) { return x.person; }).filter(function(n, i, all) { return all.indexOf(n) === i; });
@@ -413,4 +413,4 @@ if (typeof document !== 'undefined') {
   }, true);
 }
 if (typeof module !== 'undefined' && module.exports) module.exports = { CONVOS, CONVO_PARTS, convosPath, convosBy, convoIsOpen, convoTitle, convoWaits, convoEntryHtml, convoRuns, convoSay, convoNotice, convoWords, convoNamed, convoRight, convoDay, convoMsgHtml, convoFlowHtml, convoHeadHtml, convoWho, convoReread, convoNamesHtml, convosLoad, convoFresh, convoFreshHtml, convoFreshCall, convoThreaded, convoThreadsHtml, convoThreadHtml, convoNewWho, convoThreadMsgs, convoTurnsHtml };
-if (typeof module !== 'undefined' && module.exports) Object.assign(module.exports, { convosCount, convoYouCount, convoPairOnly });
+if (typeof module !== 'undefined' && module.exports) Object.assign(module.exports, { convosCount, convoYouCount, convoPairOnly, convoNames });

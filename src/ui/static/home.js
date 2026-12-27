@@ -45,7 +45,7 @@ function homeLoad() {
 async function homeRead() {
   // both reads at once, through the helper that survives a dropped network (netget.js): the second
   // used to wait for the first, and the first screen waited for both
-  var get = typeof netFetch === 'function' ? netFetch : fetch, prevStartable = (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable) || null;
+  var get = typeof netSide === 'function' ? netSide : typeof netFetch === 'function' ? netFetch : fetch, prevStartable = (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable) || null;
   var startable = get('/home/startable').then(function(st) { return st.ok ? st.json() : null; }).catch(function() { return null; });
   var res = await get(HOME_URL);
   if (!res.ok) throw new Error('error ' + res.status);

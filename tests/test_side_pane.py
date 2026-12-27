@@ -89,7 +89,7 @@ def test_mail_is_by_person_running_has_three_parts_and_history_reads_as_sentence
     assert "Hello there" in got["ada"] and "Older words" in got["ada"] and "From Bo" not in got["ada"]
     # helpers and commands in one list: the running first, a heading for the finished, one row each, a press opens it in the middle
     assert "Reviewer" in got["run"] and 'data-crew="helper" data-of="s1" data-id="h1"' in got["run"] and "<b>1</b> helpers and commands" in got["run"]
-    assert "npm test" in got["run"] and 'data-crew="shell"' in got["run"] and "Clear finished" in got["run"] and 'data-side-clear="s1\u0000c1"' in got["run"]
+    assert "npm test" in got["run"] and 'data-crew="shell"' in got["run"] and "Clear finished" in got["run"] and 'data-side-clear="c1" data-side-of="s1"' in got["run"]
     assert got["run"].index("Reviewer") < got["run"].index("Finished") < got["run"].index("npm test")
     assert ">Bo<" in got["off"] and "has not worked yet" in got["off"]
     assert "3 changes saved, 1 decision" in got["all"] and "yard" not in got["all"]

@@ -18,6 +18,8 @@ from typing import Any
 
 import asyncpg
 
+from src.orchestrator import programs
+
 PART_LIMIT = 4.0              # seconds one part may take before it says it is slow
 NEEDS_LIMIT = 12.0           # the needs part reads all open work: a cold start needs longer
 DUMP_LATE_AFTER = timedelta(hours=36)    # the dump is daily; later than this is late
@@ -224,10 +226,9 @@ async def services_part() -> list[dict[str, str]]:
     """Osiris's own long-running services that are not running, or whose last run failed, each as a
     plain sentence."""
     try:
-        proc = await asyncio.create_subprocess_exec(
+        out = await programs.printed(
             "systemctl", "--user", "show", "--no-pager", "-p", "Id,Type,ActiveState,Result",
-            "osiris-*.service", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=PART_LIMIT - 1)
+            "osiris-*.service", limit=PART_LIMIT - 1)
     except (OSError, TimeoutError) as exc:
         raise Unreadable("The list of Osiris's services could not be read.") from exc
     down: list[dict[str, str]] = []

@@ -258,3 +258,9 @@ def test_the_list_is_projects_and_pairs_called_by_their_names_and_a_quiet_pair_i
     assert "q" not in got["ids"]                                             # nothing said for two weeks: not listed
     assert got["ids"][0] == "w"                                              # what waits for you stands on top, however old
     assert "orchard" in got["titles"] and "orchard and ferry" in got["titles"] and "harbour and orchard" in got["titles"]
+
+
+@needs_node
+def test_everyone_who_is_waited_for_is_named_and_nothing_says_and_n_more() -> None:
+    got = _run("""return {six: r.convoNames(['Ada','Bo','Cy','Di','Ed','Fy'], 3), none: r.convoNames(null)};""")
+    assert got["six"] == "Ada, Bo, Cy, Di, Ed, Fy" and got["none"] == ""

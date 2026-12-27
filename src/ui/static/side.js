@@ -256,7 +256,7 @@ function sideTabsHtml(st, ctx) {
   var on = sideTab(st), yours = st.data && st.data.needs ? sideRows(st, ctx, 'needs').filter(function(r) { return !r.raw.automatic; }).length : 0, mail = sideUnread(st);
   return sideTabs(st).map(function(t) {
     var n = t[0] === 'work' ? yours : t[0] === 'mail' ? mail : t[0] === 'running' && ctx ? sideRunning(st, ctx).runN : 0, name = t[1];
-    return '<button type="button" role="tab" class="sd-tab" data-side-tab="' + t[0] + '" aria-selected="' + (t[0] === on) + '" tabindex="' + (t[0] === on ? 0 : -1) + '">' + name + (n ? '<span class="sd-n" aria-label="' + n + (t[0] === 'work' ? ' for you' : t[0] === 'running' ? ' running' : ' new') + '">' + n + '</span>' : '') + '</button>';
+    return '<button type="button" role="tab" class="sd-tab" data-side-tab="' + t[0] + '" aria-selected="' + (t[0] === on) + '" tabindex="' + (t[0] === on ? 0 : -1) + '">' + name + (n ? '<span class="sd-n" aria-label="' + n + (t[0] === 'work' ? ' for you' : t[0] === 'running' ? ' running' : ' new') + '">' + n + '</span>' : '<span class="sd-n" aria-hidden="true"></span>')   // the place of a count stays, so the tabs never move + '</button>';
   }).join('');
 }
 // unread letters to the operator at this level; for everything it is the server's own number, the same as the bar's
@@ -303,7 +303,7 @@ function sideEntryHtml(r, st, now) {
     return '<li class="sd-it sd-run1' + (raw.parent ? ' sd-nested' : '') + '"><button type="button" class="sd-open" data-crew="' + (r.kind === 'helper' ? 'helper' : 'shell') + '" data-of="' + homeText(raw.job) + '" data-id="' + homeText(raw.id) + '" title="' + homeText(r.title + (where ? ' (' + where + ')' : '') + (raw.parent ? ', started by another helper' : '')) + '">' +
       '<i class="home-dot ' + dot + '" aria-label="' + (r.running ? 'running' : 'finished') + '"></i><span class="sd-rn">' + homeText(r.title) + '</span>' + (where ? '<small class="sd-rw">' + homeText(where) + '</small>' : '') +
       '<span class="sd-rt">' + homeText(long ? (r.running ? long : 'ran ' + long) : '') + '</span>' + (raw.model ? '<small class="sd-rm">' + homeText(raw.model) + '</small>' : '') + '</button>' +
-      (r.running ? '' : '<button type="button" class="sd-x" data-side-clear="' + homeText(raw.job + '\u0000' + raw.id) + '" aria-label="Clear this one from the list" title="Clear from this list (History keeps it)">\u00d7</button>') + '</li>';
+      (r.running ? '' : '<button type="button" class="sd-x" data-side-clear="' + homeText(raw.id) + '" data-side-of="' + homeText(raw.job) + '" aria-label="Clear this one from the list" title="Clear from this list (History keeps it)">\u00d7</button>') + '</li>';
   }
   if (r.kind === 'start') return '<li class="sd-it"><button type="button" class="sd-open"' + open + '><span class="sd-mid"><span class="sd-t">' + homeText(r.title) + '</span><small>' + homeText([(st.scope || {}).kind === 'global' ? r.project : '', r.at ? 'last worked ' + homeAgo(r.at, now) : 'has not worked yet'].filter(Boolean).join(' · ')) + '</small></span></button></li>';
   if (r.kind === 'lineage') {   // when it worked first, then what it worked on; the generation's number is small at the end
@@ -515,7 +515,7 @@ function sideClick(e) {
     SIDE.person = d.sidePerson || null; detPaint(true);
   }
   else if (d.sideOpen) { SIDE.open[d.sideOpen] = SIDE.open[d.sideOpen] === false; detPaint(true); }
-  else if (d.sideClear) { sideClear([d.sideClear.split('\u0000')]); detPaint(true); }
+  else if (d.sideClear) { sideClear([[d.sideOf, d.sideClear]]); detPaint(true); }   // two attributes: a NUL between them is turned into another letter by the page's own parser, and the cross cleared nothing
   else if (t.hasAttribute('data-side-undo')) { sideUndo(); detPaint(true); }
   else if (t.hasAttribute('data-side-clear-all')) { sideClear(sideRunning(DET, typeof detCtx === 'function' ? detCtx() : {}).done.map(function(r) { return [r.raw.job, r.raw.id]; })); detPaint(true); }
   else if (d.sideGive) { DET.sel = d.sideGive; DET.giving = d.sideGive; DET.said = null; detPaint(true); }

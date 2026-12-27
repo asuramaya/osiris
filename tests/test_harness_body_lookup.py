@@ -176,7 +176,7 @@ async def test_the_strict_list_raises_when_claude_will_not_run(
     async def _boom(*a: Any, **k: Any) -> Any:
         raise FileNotFoundError("claude")
 
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", _boom)
+    monkeypatch.setattr(trigger.programs, "start", _boom)
     assert await trigger._claude_agents_json() == []
     with pytest.raises(trigger.HarnessListUnreadable):
         await trigger._claude_agents_json(strict=True)
@@ -330,7 +330,7 @@ async def test_a_timed_out_agents_list_is_killed_and_reaped(
     async def _spawn(*a: Any, **k: Any) -> _WedgedProc:
         return proc
 
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", _spawn)
+    monkeypatch.setattr(trigger.programs, "start", _spawn)
     monkeypatch.setattr(trigger, "_AGENTS_LIST_DEADLINE", 0.05)
     if strict:
         with pytest.raises(trigger.HarnessListUnreadable):
@@ -356,7 +356,7 @@ async def test_strict_empty_output_is_unreadable_not_no_body(
     async def _spawn(*a: Any, **k: Any) -> _AnsweringProc:
         return _AnsweringProc(out)
 
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", _spawn)
+    monkeypatch.setattr(trigger.programs, "start", _spawn)
     with pytest.raises(trigger.HarnessListUnreadable):
         await trigger._claude_agents_json(strict=True)
     assert await trigger._claude_agents_json() == []  # the fail-open callers still read []
@@ -366,7 +366,7 @@ async def test_strict_a_printed_empty_list_is_an_answer(monkeypatch: pytest.Monk
     async def _spawn(*a: Any, **k: Any) -> _AnsweringProc:
         return _AnsweringProc(b"[]\n")
 
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", _spawn)
+    monkeypatch.setattr(trigger.programs, "start", _spawn)
     assert await trigger._claude_agents_json(strict=True) == []
 
 

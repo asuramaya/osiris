@@ -15,7 +15,7 @@
 //   netOld(url)          true when the data last given for url is older than a minute and fresh reads fail
 //   netWake(fn)          fn is called at once on window focus, on returning to the tab and on "online"
 
-var NET = { retry: [300, 1000, 3000], total: 10000, oldAfter: 60000, good: {}, stamp: {}, failing: {}, wakers: [], at: 0, going: {}, wrote: 0, join: 400, most: 200 };
+var NET = { retry: [300, 1000, 3000], total: 10000, oldAfter: 60000, good: {}, stamp: {}, failing: {}, wakers: [], at: 0, going: {}, wrote: 0, join: 400, most: 200, side: 3, busy: 0, line: [] };
 
 // The phone's clock may be an hour off. The server's own clock comes with every answer (its Date header);
 // the difference, when it is more than two minutes, is kept and every "x minutes ago" is worked out
@@ -91,14 +91,26 @@ async function netFetch(url, init) {
   throw last || new TypeError('The console did not answer.');
 }
 
+// A browser has six connections to one address, and every eight seconds the page reads seven things about itself. Three of
+// those go at a time and the rest wait in line, so what a person opens (any other address) never waits for them. `sent` is called when
+// the request goes out.
+var NET_OWN = /^\/(home(\?|\/startable)|agents\/(status|roles)$|needs$|permissions$|console(\/list)?$|global$|work\?|conversations\?level=|sessions\/[^/]+\/harness$)/;
+async function netSide(url, init, sent) {
+  if (!NET_EARLY[url] && NET.busy >= NET.side) await new Promise(function(go) { NET.line.push(go); });
+  else NET.busy++;
+  if (sent) sent();
+  try { return await netFetch(url, init); } finally { var next = NET.line.shift(); if (next) next(); else NET.busy--; }
+}
 // The answer of one request for all who ask at almost the same moment: {ok, status, text}. Each reads the words for itself,
 // so what one does to its copy is not seen by the other.
 function netShared(url) {
   var on = NET.going[url];
-  if (on && on.wrote === NET.wrote && Date.now() - on.at < NET.join) return on.res;
-  on = NET.going[url] = { at: Date.now(), wrote: NET.wrote, res: netFetch(url).then(async function(res) {
-    return { ok: res.ok, status: res.status, text: typeof res.text === 'function' ? await res.text() : JSON.stringify(await res.json()) }; }) };
-  var over = function() { if (NET.going[url] === on) delete NET.going[url]; };
+  if (on && (on.waits || (on.wrote === NET.wrote && Date.now() - on.at < NET.join))) return on.res;   // one that still waits has not been sent: it is as new as any
+  var mine = on = NET.going[url] = { at: Date.now(), wrote: NET.wrote, waits: true };
+  var sent = function() { mine.waits = false; mine.at = Date.now(); mine.wrote = NET.wrote; };
+  on.res = (NET_OWN.test(url) ? netSide(url, undefined, sent) : (sent(), netFetch(url))).then(async function(res) {
+    return { ok: res.ok, status: res.status, text: typeof res.text === 'function' ? await res.text() : JSON.stringify(await res.json()) }; });
+  var over = function() { if (NET.going[url] === mine) delete NET.going[url]; };
   on.res.then(over, over); return on.res;
 }
 function netKeep(url, out) {
@@ -135,4 +147,4 @@ if (typeof window !== 'undefined') {
   window.addEventListener('focus', netWakeAll);
   document.addEventListener('visibilitychange', function() { if (!document.hidden) netWakeAll(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { netFetch, netJson, netOld, netWake, NET, NET_EARLY, netNow, netSkew };
+if (typeof module !== 'undefined' && module.exports) module.exports = { netFetch, netSide, NET_OWN, netJson, netOld, netWake, NET, NET_EARLY, netNow, netSkew };
