@@ -675,19 +675,29 @@ function renderTableProjection(container, items) {
   container.innerHTML = '<table class="ee-table"><thead><tr><th style="width:105px;cursor:pointer" onclick="toggleTableSort(\'type\')">Type' + sortIcon('type') + '</th><th style="width:150px">Key / ID</th><th style="cursor:pointer" onclick="toggleTableSort(\'name\')">Summary' + sortIcon('name') + '</th><th style="width:95px;cursor:pointer" onclick="toggleTableSort(\'date\')">Date' + sortIcon('date') + '</th><th style="width:75px;text-align:right;cursor:pointer" onclick="toggleTableSort(\'status\')">Status' + sortIcon('status') + '</th></tr></thead><tbody>' +
   shown.map(renderTableRow).join('') + '</tbody></table>' + objectSetFooterHtml();
 }
+// The day a thing was made as the reader's own clock says it (the server's time is UTC: in the evening that is the next day).
+function tableDay(iso) {
+  var d = iso ? new Date(iso) : null; if (!d || isNaN(d.getTime())) return '';
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+// A summary that only says the title again (the title is its first words, cut or not) is not written a second time.
+function tableSaysAgain(title, summary) {
+  var flat = function(t) { return String(t || '').replace(/\u2026|\.\.\./g, '').replace(/\s+/g, ' ').trim().toLowerCase(); }, a = flat(title), b = flat(summary);
+  return !b || a === b || (a.length >= 8 && b.indexOf(a) === 0);
+}
 function renderTableRow(o) {
   var isSel = FOCUS === o.id, isExp = EXPANDED_ROWS.has(o.id), p = o.props || {};
   var summary = p.summary || p.rationale || p.statement || p.description || p.title || '';
-  var dateStr = o.created_at ? o.created_at.slice(0, 10) : '';
+  var dateStr = tableDay(o.created_at);
   var grade = (p.evidence_class || p.grade || 'self_declared').toLowerCase(), source = p.source_id || p.source_label || p.source || '';
   var tColor = '#6e7681';
   try { tColor = Osiris.ty(o.type).c || '#6e7681'; } catch(e) {}
   return '<tr class="ee-row' + (isSel ? ' sel' : '') + (isExp ? ' expanded' : '') + '" onclick="inspectAndToggleRow(\'' + o.id + '\')" ondblclick="primaryAction(\'' + o.id + '\', \'' + esc(o.type) + '\')">' +
     '<td><span class="ee-type-pill" style="border-color:' + tColor + '40;color:' + tColor + ';background:' + tColor + '18"><span class="dot" style="background:' + tColor + '"></span> ' + esc(o.type) + '</span> ' + edgeCountBadge(o.id) + '</td>' +
     '<td>' + renderKey(o) + '</td>' +
-    '<td class="ee-summary-cell"><div class="ee-name">' + esc(o.display_label || o.name || summary || o.id) + '</div>' + (summary && summary !== o.name ? '<div class="ee-summary-preview">' + esc(summary) + '</div>' : '') + '</td>' +
-    '<td style="color:var(--muted);font-size:11px;font-family:var(--font-mono)">' + esc(dateStr) + '</td>' +
-    '<td style="text-align:right"><span class="ee-status status-' + esc(o.status || 'active') + '">' + esc(o.status || 'active') + '</span></td>' +
+    '<td class="ee-summary-cell"><div class="ee-name">' + esc(o.display_label || o.name || summary || o.id) + '</div>' + (summary && !tableSaysAgain(o.display_label || o.name, summary) ? '<div class="ee-summary-preview">' + esc(summary) + '</div>' : '') + '</td>' +
+    '<td title="' + esc(o.created_at ? new Date(o.created_at).toLocaleString() : '') + '" style="color:var(--muted);font-size:11px;font-family:var(--font-mono)">' + esc(dateStr) + '</td>' +
+    '<td style="text-align:right">' + ((o.status || 'active') === 'active' ? '' : '<span class="ee-status status-' + esc(o.status) + '">' + esc(o.status) + '</span>') + '</td>' +
     '</tr>' +
     (isExp ? '<tr class="ee-tray-row"><td colspan="5"><div class="ee-inline-tray"><div class="ee-tray-head"><span class="ee-tray-title">STATEMENT / RATIONALE</span><div class="ee-tray-badges">' + (grade ? '<span class="card-tag grade-' + esc(grade) + '">' + esc(grade.replace(/_/g, ' ')) + '</span>' : '') + (source ? '<span class="card-tag">source: ' + esc(source) + '</span>' : '') + '<button class="iconbtn" style="padding:1px 6px;font-size:10px" onclick="event.stopPropagation();focusThing(\'' + o.id + '\')">Open in Graph &#9658;</button></div></div><div class="ee-tray-body">' + esc(summary || o.name || '') + '</div>' + (Object.keys(p).length ? '<div class="ee-tray-props">' + Object.entries(p).filter(function(e){return ['summary','rationale','statement','title','description'].indexOf(e[0]) === -1;}).slice(0, 8).map(function(e){return '<div class="ee-prop-item"><span class="ee-prop-k">' + esc(e[0]) + ':</span> <span class="ee-prop-v">' + esc(String(e[1])) + '</span></div>';}).join('') + '</div>' : '') + '</div></td></tr>' : '');
 }

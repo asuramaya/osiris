@@ -194,8 +194,8 @@ async def send(
         return False, "That session is not running. Resume it first."
     words = peer_words(sender, text) if sender else text.strip()
     if not await (say or claude_daemon.reply)(job, words):
-        return False, "Claude Code did not take the message. It was not delivered."
-    return True, "Delivered. A busy session reads it after its current step."
+        return False, "Claude Code did not take the message. It was not sent."
+    return True, "Handed to the session. A busy one reads it after its current step."
 
 
 async def answer(pool: asyncpg.Pool, request: int, text: str, *,
@@ -249,7 +249,8 @@ async def answer(pool: asyncpg.Pool, request: int, text: str, *,
         "AND (id=$2 OR (thread_id=$3 AND from_agent=$4 AND id<=$2))",
         OPERATOR_ADDR, request, asked["thread_id"], asked["from_agent"])],
         reader_agent=OPERATOR_ADDR)
-    return True, "Answered. The agent gets it within a minute or so, and is woken if it can be."
+    return True, ("Answered. The agent is woken if it can be; if not, it reads this when it "
+                  "next looks.")
 
 
 def _bad(text: str) -> str | None:

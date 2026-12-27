@@ -67,7 +67,7 @@ function ownShow() {
 function ownPaint() {
   var bar = talkEl('own-bar'), jump = talkEl('own-jump'), box = talkEl('talk-body'); if (!bar || !jump || !box) return;
   var on = !!TALK.job && !TALK.sub && !TALK.project && !!box.clientHeight, tops = on ? ownTops(box) : [];
-  var above = tops.filter(function(t) { return t.bottom < 4; }).pop(), it = above && TALK.items.find(function(i) { return i.id === above.id; });
+  var above = tops.filter(function(t) { return t.bottom < 4; }).pop(), it = above ? TALK.items.find(function(i) { return i.id === above.id; }) : on && TALK.older && !(tops[0] && tops[0].top < 0) ? TALK.ownFar : null;
   jump.hidden = !tops.length && !(on && TALK.older);
   bar.hidden = !it;
   if (it) {

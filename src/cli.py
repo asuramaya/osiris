@@ -6300,8 +6300,11 @@ async def cmd_send(
                             "WHERE id=$1", res["id"])
                         out["dispatch"] = {
                             "mode": "handed-to-service",
-                            "detail": "the background service wakes them within a minute, if "
-                                      "waking agents is switched on"}
+                            "detail": "handed to the wake service, which looks again about "
+                                      "every minute; whether they are woken depends on them "
+                                      "(a paused or retired agent never is, nor one a person is "
+                                      "working with at its window). If "
+                                      "nobody has opened it after 5 minutes you are told why"}
                 except Exception as exc:  # noqa: BLE001 - the send already committed; confess
                     out["dispatch"] = {"mode": "deferred",
                                        "detail": f"immediate dispatch failed ({exc}). "

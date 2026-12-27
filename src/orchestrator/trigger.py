@@ -2319,8 +2319,8 @@ async def _nudge_stale_holder(
         if await asyncio.to_thread(
                 _marker_landed_sync, root, session_id[:8], f"DM #{msg_id} "):
             return ({"mode": "nudged-live-holder",
-                     "detail": "the listed holder was idle in fact; the daemon reply lane "
-                               "started its turn (the envelope is in its transcript)"}, True)
+                     "detail": "it was sitting idle; Claude Code started its turn with this "
+                               "message, and the message is in its conversation"}, True)
         await sleep(delay_secs)
     return None, True
 
@@ -2525,8 +2525,7 @@ async def _dispatch_dm_body(
     preview = " ".join(str((mrow["preview"] if mrow else "") or "").split())
     if grade == "fyi":
         return {"mode": "queued-fyi",
-                "detail": "an fyi never wakes: the addressee acks it at its own next turn "
-                          "(the loop terminator)"}
+                "detail": "an fyi never wakes anyone: they read it when they next look"}
     # Resolve the address to a living identity: seat -> current holder -> living head
     # (folds). The gap this closes: name-addressed mail stores the seat id, and the old
     # DM path matched it against agent_mounts verbatim - so every seat-bound addressee
@@ -2550,9 +2549,9 @@ async def _dispatch_dm_body(
     # trigger on - a human-attended seat is never a nudge target, period.
     if seat_id and await _is_human_attended(pool, seat_id):
         return {"mode": "queued-human",
-                "detail": f"{target} is a human-attended seat: the daemon never injects a "
-                          "human's live turn; the mail waits in its box and surfaces on its "
-                          "next turn (perceived by pull, not a forged injection)"}
+                "detail": f"{target} is an agent that a person works with at its window: "
+                          "nothing is typed into its turn for them. The message waits and "
+                          "they see it when they next look"}
     faces = [c for c in {addressee, target, seat_id} if c]
     # Gate check: an explicit pause, or needs-input (ask-then-silence)
     paused_on = await _paused(pool, faces)
@@ -2563,9 +2562,9 @@ async def _dispatch_dm_body(
     ask = await _awaiting_operator(pool, target)
     if ask:
         return {"mode": "queued-needs-input",
-                "detail": f"the addressee briefed the operator (desk={ask['desk']}, "
-                          f"{ask['since']}) and has been quiet since, awaiting the human's "
-                          "word; peer mail queues rather than preempting it"}
+                "detail": "it asked you something on your desk and has been quiet since, "
+                          "waiting for your word; messages from other agents wait behind "
+                          "that"}
     if await _retired(pool, target):
         return {"mode": "retired",
                 "detail": f"{target} is retired: the trigger never reanimates a deliberate "
@@ -2582,8 +2581,7 @@ async def _dispatch_dm_body(
             "AND r.read_at IS NOT NULL AND (r.agent_id = $2 OR r.agent_id = $3 "
             "OR r.agent_id LIKE $3 || '-%') LIMIT 1", msg_id, addressee, base):
         return {"mode": "settled",
-                "detail": "already settled by the addressee's lineage: the deliverable "
-                          "query lags on cross-generation read-state; nothing to wake"}
+                "detail": "already read, by this agent or one before it: nothing to wake"}
     # The rate brakes, cheapest first
     # `renudge`: the words did not arrive, so the one wake is tried again (undelivered.py)
     if not renudge and await _last_wake_mode_msg(pool, _wk(msg_id)) in (
@@ -2594,14 +2592,14 @@ async def _dispatch_dm_body(
     grace = st.osiris_trigger_grace_secs
     if grace > 0 and await _seat_wakes(pool, target, seat_id, grace):
         return {"mode": "queued-wake-in-flight",
-                "detail": "a wake for this addressee is already in flight: the resumed "
-                          "session reads its WHOLE box, this message rides along"}
+                "detail": "this agent is already being woken: it reads its whole box, and "
+                          "this message with it"}
     cap = st.osiris_seat_wake_hourly_cap
     if cap > 0 and await _seat_wakes(pool, target, seat_id, 3600) >= cap:
         return {"mode": "braked",
-                "detail": f"the per-seat rate brake: {cap} wakes/h already landed on this "
-                          "addressee: the backstop sweep runs every ~60s and retries once "
-                          "the hourly window clears"}
+                "detail": f"held back by the wake limit: this agent was already woken {cap} "
+                          "times in the last hour. It is tried again about every minute "
+                          "until the count falls"}
     # Wake asks its own question here: `target` above is delivery's answer, the declared
     # lineage head, trusted even past a successor that never actually mounted. A bare
     # mount lookup on `target` alone reproduces a real defect seen live (a live agent
@@ -2668,9 +2666,8 @@ async def _dispatch_dm_body(
         if await asyncio.to_thread(
                 _turn_fresh_sync, root, resume[0], st.osiris_dm_active_secs, resume[3]):
             return {"mode": "mid-turn",
-                    "detail": "the addressee's transcript is moving right now (genuinely "
-                              "mid-turn): its own turn's end surfaces the DM; no second "
-                              "process beside a process already working"}
+                    "detail": "it is in the middle of a turn right now: it reads this at the "
+                              "end of that turn"}
         # A fresh inode with no fresh turn means the addressee is asleep; fall through and wake
     from src.orchestrator.mounts import is_live
 
@@ -2771,17 +2768,14 @@ async def _dispatch_dm_body(
             shown = job.get("name") or job.get("short") or "the job"
             if not await _confirm_listener(job, agents_json):
                 return {"mode": "queued-no-listener",
-                        "detail": f"the harness daemon ACCEPTED the mail envelope for "
-                                  f"{shown}, but no session-shaped process confirms it in "
-                                  "`claude agents --json`: the daemon queued it; whether "
-                                  "or when it is actually read is UNKNOWN, never a resolved "
-                                  "failure; the backstop sweep retries, unchanged"}
+                        "detail": f"Claude Code took the message for {shown}, but no running "
+                                  "session shows up for it: whether or when it is read is "
+                                  "not known. It is tried again about every minute"}
             return {"mode": "nudged",
-                    "detail": f"the harness daemon ACCEPTED the mail envelope as {shown}'s "
-                              "next turn AND a matching session-shaped process is confirmed "
-                              "live in `claude agents --json` (typically lands within a "
-                              "second or two, per measurement, visible live in the agents "
-                              "view once it does)"}
+                    "detail": f"Claude Code took the message as {shown}'s next turn and the "
+                              "session is running. Measured over a week: about half are read "
+                              "within 5 seconds, most within a minute, and about one in five "
+                              "is not opened"}
         # The daemon refused (version mismatch, dead socket, missing key). Fall open.
     # The poke path: a manager-hosted open window holding this lineage's session gets
     # the mail typed in as a turn, never a second process beside an open window.
@@ -2799,8 +2793,7 @@ async def _dispatch_dm_body(
                         "detail": f"typed into the open window {wname} as its next turn"}
             if res.get("busy"):
                 return {"mode": "window-busy",
-                        "detail": "the addressee's window is streaming a turn: the mail "
-                                  "waits; nothing spent"}
+                        "detail": "its window is in the middle of a turn: the message waits"}
     if not st.osiris_dm_resume:
         return {"mode": "held",
                 "detail": "the DM resume arm is dark (osiris_dm_resume=0): pull-only"}
@@ -3056,8 +3049,8 @@ async def _dispatch_dm_body(
                 model=st.osiris_dm_resume_model or None,
                 allowed_tools=st.osiris_wake_allowed_tools or None)
     return {"mode": "resumed", "session_id": session_id,
-            "detail": f"the addressee's own session ({session_id[:8]}) is continued with "
-                      "this mail as its next turn; watch the hop in the agents view" + stale_note}
+            "detail": f"its own session ({session_id[:8]}) is started again with "
+                      "this message as its next turn" + stale_note}
 
 
 # ═══ wake() ═══════════════════════════════════════════════════════════════════════════
@@ -6466,8 +6459,8 @@ async def dispatch_broadcast(
     age = float(mrow["age_secs"] or 0) if mrow else 0.0
     if grade == "fyi":
         return {"mode": "queued-fyi",
-                "detail": "an fyi broadcast never wakes: it settles at each reader's own "
-                          "next turn (the DM lane's own loop terminator, extended here)"}
+                "detail": "an fyi to a project never wakes anyone: each reads it when they "
+                          "next look"}
     if not st.osiris_trigger_enabled:
         return {"mode": "trigger-dark",
                 "detail": "the trigger is dark (osiris_trigger_enabled=0)"}

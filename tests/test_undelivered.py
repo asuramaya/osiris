@@ -40,10 +40,10 @@ async def test_the_sender_is_told_once_in_the_thread_with_the_plain_reason_and_t
     note = await actions.pool.fetchrow(
         "SELECT from_agent, to_agent, grade, reply_to, body FROM fleet_messages WHERE reply_to=$1", ask)
     assert note is not None and note["to_agent"] == "agent:sender-g1" and note["grade"] == "fyi" and note["from_agent"] == "cron:undelivered"
-    assert f"your message {ask}" in note["body"] and "human-attended" in note["body"] and note["body"].startswith("Not delivered yet:")
+    assert f"your message {ask}" in note["body"] and "person works with this agent" in note["body"] and note["body"].startswith("Not delivered yet:")
     assert await actions.pool.fetchval("SELECT count(*) FROM fleet_messages WHERE reply_to=$1", program) == 0   # a program has nobody to tell
     lines = await undelivered.lines(actions.pool, [ask, program])
-    assert "human-attended" in lines[ask] and "switched off" in lines[program]                                    # the operator's line, both
+    assert "a person works with this agent" in lines[ask] and "switched off" in lines[program]                                    # the operator's line, both
     await actions.pool.execute("INSERT INTO message_recipients (message_id, agent_id, delivered_at) VALUES ($1, 'agent:late-g1', now())", ask)
     assert list(await undelivered.lines(actions.pool, [ask, program])) == [program]                               # read: the line goes
 
@@ -103,4 +103,30 @@ async def test_a_message_an_agent_sent_carries_its_id_and_the_page_gets_the_line
         {"id": "a", "tool": {"view": {"sent_id": ask}}}, {"id": "b", "tool": {"view": {"sent_id": ask + 1000}}},
         {"id": "c", "tool": None}, {"id": "d", "tool": {"view": {}}}]
     await _mark_not_delivered(actions.pool, items)
-    assert "human-attended" in items[0]["not_delivered"] and all("not_delivered" not in i for i in items[1:])
+    assert "a person works with this agent" in items[0]["not_delivered"] and all("not_delivered" not in i for i in items[1:])
+
+
+async def test_words_that_stand_in_the_conversation_have_arrived_even_if_the_box_was_never_opened(
+        actions: Actions, tmp_path: Any) -> None:
+    """The false alarm of 27071: a nudge put the whole message into the agent's conversation, the agent worked
+    on it and never opened its box, and five minutes later its sender was told it had not been opened."""
+    import json as _json
+    folder = tmp_path / "yard"
+    folder.mkdir()
+    put_in = await _msg(actions, mode="nudged", mins=6)
+    never = await _msg(actions, mode="nudged", mins=6)
+    only_said = await _msg(actions, mode="nudged", mins=6)
+    queued = await _msg(actions, mode="queued-human", mins=6)
+    line = lambda who, mid: _json.dumps({"type": who, "message": {"content": f"osiris mail \u00b7 DM #{mid} please look"}}) + "\n"  # noqa: E731
+    (folder / "now.jsonl").write_text(line("user", put_in) + line("assistant", only_said) + line("user", queued))
+    old = folder / "old.jsonl"
+    old.write_text(line("user", never))
+    import os
+    os.utime(old, (1, 1))                                                  # written before the message was sent
+    ids = {r["id"] for r in await undelivered.waiting(actions.pool, root=tmp_path)}
+    assert put_in not in ids                                               # in a user turn after it was sent: arrived
+    assert {never, only_said} <= ids                                       # an old copy, or the agent merely saying the number
+    assert queued in ids                                                   # only a mode that puts words in is looked up
+    assert put_in not in {m for _a, m, _s in await undelivered.renudge_candidates(actions.pool, tmp_path)}   # and never nudged again
+    assert (await undelivered.sweep(actions.pool))["told"] >= 1
+    assert await actions.pool.fetchval("SELECT count(*) FROM fleet_messages WHERE reply_to=$1", put_in) == 0

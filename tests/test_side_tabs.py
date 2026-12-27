@@ -358,3 +358,24 @@ def test_a_map_list_that_fails_is_read_again_and_then_says_so_never_zero(chromiu
     got = _run(go())
     assert got["after"] == [False, False] and got["asked"] == 3, got      # two failures waited out, then the rows
     assert got["failed"] == [0, False] and got["tries"] == 5, got         # five tries, then it says it could not read (OBJECTS_FAILED) and the table offers a button
+
+
+def test_the_maps_table_says_a_summary_once_shows_the_local_day_and_leaves_active_unsaid(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1500, calls)
+            out = {"errors": errors, "m": await page.evaluate("""(() => {
+              const row = (o) => renderTableRow(Object.assign({ id: 'o1', type: 'Decision', canonical: 'decision:1', created_at: '2026-12-27T02:20:00Z', props: {} }, o));
+              const d = new Date('2026-12-27T02:20:00Z'), local = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+              const cut = row({ display_label: 'Export files are named by the UTC da\\u2026', props: { summary: 'Export files are named by the UTC day, in one place' }, status: 'active' });
+              const more = row({ display_label: 'Export files', props: { summary: 'A quite different second thought about it' }, status: 'retired' });
+              return { day: tableDay('2026-12-27T02:20:00Z') === local, again: [tableSaysAgain('Export files are named by the UTC da\\u2026', 'Export files are named by the UTC day, in one place'), tableSaysAgain('Short', 'Other words'), tableSaysAgain('A title that stands', 'A title that stands')],
+                previewCut: cut.includes('ee-summary-preview'), previewMore: more.includes('ee-summary-preview'), activeCell: cut.includes('status-active'), retiredCell: more.includes('status-retired') }; })()""")}
+            await browser.close()
+            return out
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["m"] == {"day": True, "again": [True, False, True], "previewCut": False, "previewMore": True, "activeCell": False, "retiredCell": True}, got

@@ -6427,6 +6427,8 @@ async def test_an_fyi_is_told_it_does_not_wake_and_an_ask_is_handed_to_the_servi
     assert "does not wake" in said and "within a minute" not in said
     assert "--grade ask" in said    # and how to wake them instead
     assert got["ask"]["dispatch"]["mode"] == "handed-to-service"
+    told = got["ask"]["dispatch"]["detail"]
+    assert "5 minutes you are told why" in told and "within a minute" not in told    # no promise the wake service cannot keep  # noqa: E501
     modes = {r["id"]: r["dispatch_mode"] for r in await actions.pool.fetch(
         "SELECT id, dispatch_mode FROM fleet_messages WHERE id = ANY($1::bigint[])",
         [got["fyi"]["sent"], got["ask"]["sent"]])}

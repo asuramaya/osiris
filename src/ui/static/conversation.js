@@ -493,7 +493,7 @@ function talkBodyParts(talk, now) {
   var a = talk.about, name = a ? a.name : ''; talk.pics = talkPicsKnown(talk.items); talk.names = talkNamesKnown(talk.items);
   return [talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '']
     .concat(talkBodyGroupParts(talk, name, now, a),
-      [(talk.job && !talk.sub ? crewPermHtml(CREW, talk.job) : '') + (talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">delivered, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
+      [(talk.job && !talk.sub ? crewPermHtml(CREW, talk.job) : '') + (talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">handed over, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
        (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '') + saidRecapHtml(talk.items) + harnessTailHtml(talk) + talkWorkingLine(talk, name)]);
 }
 // Patch the body: a group whose html is unchanged is left alone (and keeps its folds, scroll and selection);
@@ -604,7 +604,7 @@ function talkBodyHtml(talk, now) {
   return (talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '') +
     talkBodyGroups(talk, name, now, a) +
     (talk.job && !talk.sub ? crewPermHtml(CREW, talk.job) : '') +
-    (talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">delivered, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
+    (talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">handed over, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
     (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '');
 }
 
@@ -878,11 +878,11 @@ function talkHelper(mark) { return TALK.sub && TALK.sub.kind === 'helper' ? mark
 // every read of a conversation goes through the one helper that survives a dropped network
 function talkNet(url, init) { return typeof netFetch === 'function' ? netFetch(url, init) : fetch(url, init); }
 async function talkRead(job, before, many) {
-  if (!before && typeof heldAsk === 'function' && !talkHelper('&')) return JSON.parse(await heldAsk(heldChatUrl(job), HELD.page));   // shared with a read ahead of it
+  if (!before && typeof heldAsk === 'function' && !talkHelper('&')) return heldChatMark(job, JSON.parse(await heldAsk(heldChatUrl(job), HELD.page)));   // shared with a read ahead of it
   var res = await talkNet('/sessions/' + encodeURIComponent(job) + '/conversation?limit=' + (many || 60) + (before ? '&before=' + encodeURIComponent(before) : '') + talkHelper('&'), { signal: TALK.reads.signal });
   var out = null; try { out = await res.json(); } catch (e) { /* not JSON */ }
   if (!res.ok || !out || !Array.isArray(out.items)) throw new Error((out && typeof out.detail === 'string' && out.detail) || 'The console answered with error ' + res.status + '.');
-  return out;
+  return before && !talkHelper('&') && typeof heldChatMark === 'function' ? heldChatMark(job, out) : out;
 }
 async function talkOpen(job, focus, sub) {
   // a command is never a page: its agent opens, with the command open in place (inplace.js)
@@ -896,7 +896,7 @@ async function talkOpen(job, focus, sub) {
   }
   // going between an agent and one of its helpers leaves the right side where it is (the Running tab it was pressed from)
   var stays = DET.base && DET.base.kind === 'agent' && DET.base.id === job && (sub || TALK.sub);
-  Object.assign(TALK, { at: TALK.job === job ? TALK.at : null, job: job, sub: sub || null, project: null, about: row || (kept && kept.about) || null, items: [], older: null, reading: false, pending: null, busy: '', said: null, follow: true });
+  Object.assign(TALK, { at: TALK.job === job ? TALK.at : null, job: job, sub: sub || null, project: null, about: row || (kept && kept.about) || null, items: [], older: null, reading: false, pending: null, busy: '', said: null, follow: true, ownFar: null });
   // the words are asked for before anything beside them, and how far you had read at the same moment
   var reading = null, looked = null;
   reading = talkRead(job); reading.catch(function() { /* said below */ });
@@ -907,7 +907,7 @@ async function talkOpen(job, focus, sub) {
   var body = talkEl('talk-body'); if (body) body.innerHTML = kept ? '' : '<p class="home-quiet">Loading…</p>';
   if (kept) {
     var left = TALK.places && TALK.places[job];
-    Object.assign(TALK, { items: kept.items, older: kept.older, looked: kept.looked, follow: !left, unseen: false, reading: true });   // reading: nothing older is asked for until the two are joined
+    Object.assign(TALK, { items: kept.items, older: kept.older, looked: kept.looked, ownFar: kept.own || null, ownLook: { turn: turn, n: kept.ownLooked || 0 }, follow: !left, unseen: false, reading: true });   // reading: nothing older is asked for until the two are joined
     talkPaint(); if (left && !TALK.want) talkHold(left);
   }
   try {
@@ -1063,7 +1063,7 @@ async function talkSend(allowKeys) {
     else out = Object.assign({}, out, { detail: out.detail + (arrived === null ? ' It may still have arrived: look in the conversation before sending it again.' : ' It did not arrive; what you wrote is kept.') });
   }
   if (out.ok) { delete TALK.drafts[a.id]; talkDraftsSave(); }  // kept on failure, so nothing typed is ever lost
-  if (done(out.ok ? null : { ok: false, detail: out.detail || 'It was not delivered.', ask: out.ask || '' }) && out.ok) { TALK.pending = text || (pics > 1 ? pics + ' files' : 'A file'); TALK.follow = true; talkPaint(); }
+  if (done(out.ok ? null : { ok: false, detail: out.detail || 'It was not sent.', ask: out.ask || '' }) && out.ok) { TALK.pending = text || (pics > 1 ? pics + ' files' : 'A file'); TALK.follow = true; talkPaint(); }
 }
 
 function talkClick(e) {

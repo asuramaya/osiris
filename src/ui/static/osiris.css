@@ -2938,7 +2938,7 @@ button.dg-name:hover { color: var(--text-strong); }
 .talk-pic { margin: 4px 4px 4px 0; vertical-align: middle; color: var(--muted); font: inherit; font-size: 11px; line-height: 18px; text-align: center; }
 .talk-pic img { max-height: 160px; min-width: 56px; max-width: 320px; }
 .talk-pic > span { display: block; }
-.talk-picref { padding: 0; border: 0; background: none; color: var(--blue); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: zoom-in; }
+.talk-picref { padding: 0; border: 0; background: none; color: var(--blue); font: inherit; -webkit-text-stroke: .45px; text-decoration: underline; text-underline-offset: 2px; cursor: zoom-in; }   /* the same letters as the name in the box (.talk-mark) */
 .talk-picref:hover { color: var(--text-strong); }
 .talk-picref:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; border-radius: 3px; }
 .talk-img:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }

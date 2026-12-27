@@ -95,3 +95,22 @@ def test_words_cut_with_dots_open_whole_in_place_on_a_press() -> None:
       return {before,after};""")
     assert 'data-ov="whole"' in got["before"] and "Read all" in got["before"]
     assert "what is left." in got["after"] and 'data-ov="whole"' not in got["after"]          # opened whole, nothing to press any more
+
+
+@needs_node
+def test_a_cut_question_nobody_picked_opens_to_its_whole_text_with_a_press() -> None:
+    got = _run("""
+      const box={innerHTML:'',scrollHeight:10,scrollTop:0,clientHeight:10}; const flow={innerHTML:'',dataset:{},closest:()=>null,querySelector:()=>null}, flash={innerHTML:''};
+      global.document={getElementById:i=>i==='talk-body'?box:i==='ov'?{}:i==='ov-flow'?flow:i==='ov-flash'?flash:null,activeElement:null,addEventListener(){},querySelector:()=>null};
+      global.TALK={project:'*'}; global.CREW={who:false}; global.matchMedia=()=>({matches:false}); global.talkSessions=()=>[];
+      global.localStorage={getItem:()=>'0',setItem(){}};
+      const asked=[]; global.netJson=async u=>{asked.push(u); return {text:'Faster loading between pages, so it feels instant. Tell me when a seen page opens under 100 ms and what is left.'}};
+      const q={source:'thread',id:'t',title:'Faster loading between pages, so it feels instant. Tell me…',project:'osiris',who:'Ada',since:'2026-12-26T10:00:00Z',acts:['answer']};
+      o.OV.shell='global:'; o.OV.needs=[q]; o.OV.fresh=true; o.OV.marked=true; o.OV.looked=1;
+      o.overviewPaint(); const first=flow.innerHTML;                      // nobody picked it: the whole text is read all the same
+      await new Promise(r=>setTimeout(r,20)); const read=flow.innerHTML;
+      o.OV.whole['thread:t']=true; o.OV.sig={}; o.overviewPaint(); const whole=flow.innerHTML;
+      return {asked,first,read,whole,picked:o.OV.cur};""")
+    assert got["picked"] is None and got["asked"] == ["/needs/item?source=thread&id=t"]     # asked at the first drawing, not when picked
+    assert 'data-ov="whole"' in got["first"] and "what is left." not in got["first"]
+    assert "what is left." in got["whole"] and 'data-ov="whole"' not in got["whole"]

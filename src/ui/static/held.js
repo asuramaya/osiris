@@ -12,7 +12,7 @@
  * It lives in this tab's memory only and has a limit. Two readers of one address at the same time share one request.
  * What asks something of the person is never shown from here: such addresses are always asked afresh (heldNever), and in
  * the others whatever says that somebody waits is taken out of the held answer (heldCalm). */
-const HELD = { most: 60, letters: 24e6, size: 0, got: new Map(), going: new Map(), page: {}, rest: 90, ahead: [], over: null, busy: 0 };
+const HELD = { most: 60, letters: 24e6, size: 0, got: new Map(), going: new Map(), page: {}, rest: 90, ahead: [], over: null, busy: 0, marks: new Map() };
 
 function heldNever(url) { return /^\/(needs|permissions|home|global)(\/|\?|$)/.test(url); }
 // A held answer without what was only true when it was read: who is waited for, what is new for you, an open question.
@@ -101,11 +101,37 @@ function heldOff() {
 }
 
 // ── An agent's chat ─────────────────────────────────────────────────────────
-// It is held as it was left: every line that was read, back to where the reader had got. Then only what is new is joined.
+// It is held as it was left, from a few screens above the place where the reader stood: with every line that was read
+// (some 400) coming back took longer than opening it the first time. What is further up is read again when they go there.
 function heldChatUrl(job) { return '/sessions/' + encodeURIComponent(job) + '/conversation?limit=60'; }
+// A chat can only be cut where one page that was read ends and the next begins: that border has the address of what is before it.
+function heldChatMark(job, out) {
+  if (HELD.marks.size > 4000) HELD.marks.clear();   // without a border a chat is held whole
+  if (out.items.length) HELD.marks.set(job + '/' + out.items[0].id, out.older);
+  return out;
+}
+// The first line to hold: the last border that is two screens above the reader, four for one on the way up.
+function heldChatFrom(t) {
+  var box = typeof document !== 'undefined' && document.getElementById('talk-body'); if (!box || !box.clientHeight) return 0;
+  var high = box.getBoundingClientRect().top - box.clientHeight * (t.follow ? 2 : 4);
+  for (var n = t.items.length - 1; n > 0; n--) {
+    if (!HELD.marks.has(t.job + '/' + t.items[n].id)) continue;
+    var row = talkItem(box, t.items[n].id); while (row && row.parentElement !== box) row = row.parentElement;
+    if (row && row.getBoundingClientRect().bottom <= high) return n;
+  }
+  return 0;
+}
+// The person's own message all this work belongs to, when it is further up than what is held: the line at the top names it
+// at once and is not looked for again, page by page.
+function heldChatOwn(t, from) {
+  var box = from && document.getElementById('talk-body'), own = box ? new Set(Array.from(box.querySelectorAll('.talk-turn.you[data-item]')).map(function(e) { return e.dataset.item; })) : null;
+  for (var n = from - 1; own && n >= 0; n--) if (own.has(String(t.items[n].id))) return t.items[n];
+  return t.ownFar || null;
+}
 function heldChatKeep(t) {
-  if (!t.job || t.sub || t.project || !t.drawn || t.drawn.job !== t.job || !(t.items || []).length || t.items.length > 600) return;
-  heldPut(heldChatUrl(t.job), { items: t.items, older: t.older, looked: t.looked, about: t.about });
+  if (!t.job || t.sub || t.project || !t.drawn || t.drawn.job !== t.job || !(t.items || []).length) return;
+  var from = heldChatFrom(t), items = t.items.slice(from); if (items.length > 600) return;
+  heldPut(heldChatUrl(t.job), { items: items, older: from ? HELD.marks.get(t.job + '/' + items[0].id) : t.older, own: heldChatOwn(t, from), ownLooked: t.ownLook && t.ownLook.turn === t.turn ? t.ownLook.n : 0, looked: t.looked, about: t.about });
 }
 function heldChatGet(job) {
   var h = HELD.got.get(heldChatUrl(job)), old = heldGet(heldChatUrl(job)); if (!old || !(old.items || []).length) return null;
@@ -128,4 +154,4 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('pointerleave', function() { heldOver(null); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { HELD, heldRead, heldLeave, heldAhead, heldPut, heldGet, heldForget, heldCalm, heldNever, heldOver, heldChatUrl, heldChatKeep, heldChatGet, heldChatJoin };
+if (typeof module !== 'undefined' && module.exports) module.exports = { HELD, heldRead, heldLeave, heldAhead, heldPut, heldGet, heldForget, heldCalm, heldNever, heldOver, heldChatUrl, heldChatMark, heldChatKeep, heldChatGet, heldChatJoin };

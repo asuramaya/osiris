@@ -124,7 +124,7 @@ async def test_words_reach_a_running_session_or_the_operator_is_told(actions: Ac
         return False
 
     ok, detail = await send(A, "hello", find_job=claude.find, say=deaf)
-    assert not ok and "not delivered" in detail
+    assert not ok and "not sent" in detail
 
 
 async def test_an_answer_reaches_the_agent_and_clears_the_desk(actions: Actions) -> None:

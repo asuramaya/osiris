@@ -6584,8 +6584,9 @@ async def send(body: str, to: str | None = None, to_agent: str | None = None,
     durable knowledge use record_decision/open_thread.
 
     `desk` triages an operator brief: 'decision' | 'hands' | 'fyi'. `grade`: 'ask' (counted in
-    the recipient's unread) | 'fyi' (an ack settles it); ungraded is never guessed. The result's
-    `dispatch` says what happened on delivery; a direct message echoes `dm_to`/`seat`/
+    the recipient's unread) | 'fyi' (an ack settles it; never wakes); ungraded is never
+    guessed. `dispatch` says what the wake did, not that it was opened (an ask unopened
+    after 5 minutes is reported to you); a direct message echoes `dm_to`/`seat`/
     `lineage_head`: compare against a stale address. `require_seat=True` refuses an unclaimed
     target. `threads` hands ownership of existing thread(s) to a direct message's addressee
     (exact ref only). A direct message or 'ask' also runs a prior-art search.
@@ -6784,8 +6785,8 @@ async def wake_preflight(target: str) -> dict[str, Any]:
     after a real wake() call. `target` accepts anything wake()'s own does: a claimed
     handle, `seat:<id>`, or `agent:<id>`.
 
-    Returns `{mode, status, detail}`. `status` is one of: `resumable` (every gate
-    clears, so a real wake() would resume this addressee now), `fresh-heir-available`
+    Returns `{mode, status, detail}`. `status` is one of: `resumable` (the gates read
+    here clear; later checks such as pause or wake limit are not read), `fresh-heir-available`
     (past its own compaction point, but not a dead end; a real wake() starts a fresh
     successor here rather than refusing), `no-live-body` (vacant, retired, or never
     mounted), or `refused-<gate>` (ceiling / no-anchor / crossed-registry / resident-

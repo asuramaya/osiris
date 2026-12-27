@@ -186,3 +186,13 @@ def test_taking_a_file_out_keeps_the_typing_mark_where_it_was() -> None:
     assert got["before"]["v"] == "Image 1 between Image 2 after" and got["gone"]["v"] == "Image 1 between after"
     assert got["gone"]["c"] == got["gone"]["end"]     # the mark was at the end of "after": it is still at the end
     assert got["later"]["v"] == "between after" and got["later"]["c"] == 0   # inside the name taken out: it goes to where the name stood
+
+
+def test_the_name_of_a_file_is_the_same_in_the_box_and_in_the_chat() -> None:
+    css = (_STATIC / "osiris.css").read_text()
+    mark = next(line for line in css.splitlines() if line.startswith(".talk-mark {"))
+    ref = next(line for line in css.splitlines() if line.startswith(".talk-picref {"))
+    for rule in (mark, ref):
+        assert "color: var(--blue)" in rule and "-webkit-text-stroke: .45px" in rule and "text-decoration: underline" in rule
+        assert "text-underline-offset: 2px" in rule and "font: inherit" in rule
+    assert "cursor: zoom-in" in ref and "'zoom-in'" in (_STATIC / "paste.js").read_text()   # the same pointer over both

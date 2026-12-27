@@ -2282,7 +2282,7 @@ async def test_needs_input_gates_until_the_operators_word(
     d = await dispatch_dm(actions.pool, addressee="agent:abcd1234", msg_id=msg_id,
                           sender="agent:sender", settings=st, spawn=_spawn,
                           windows=_no_windows)
-    assert d["mode"] == "queued-needs-input" and "decision" in d["detail"]
+    assert d["mode"] == "queued-needs-input" and "asked you something" in d["detail"]
     assert spawned == []
     # the human answers (the brief is dismissed): the gate lifts, the queue drains
     await actions.pool.execute(
@@ -2742,7 +2742,7 @@ async def test_a_nudged_message_is_never_renudged(
     # ACCEPTED the injection, never that the turn already ran, 'landed as X's next turn'
     # overclaimed a confirmed outcome from a bare queue success (a related
     # distinction)
-    assert "ACCEPTED" in d1["detail"] and "landed as" not in d1["detail"]
+    assert "took the message" in d1["detail"] and "landed as" not in d1["detail"]
     assert await actions.pool.fetchval(
         "SELECT count(*) FROM agent_wakes WHERE message_id=$1", msg_id) == 1
 
@@ -2780,7 +2780,7 @@ async def test_a_nudge_with_no_confirmed_listener_is_queued_not_nudged(
                           spawn=_spawn, windows=_no_windows, jobs=_jobs, nudge=_nudge,
                           agents_json=_agents_json)
     assert d["mode"] == "queued-no-listener"
-    assert "UNKNOWN" in d["detail"] and "claude agents --json" in d["detail"]
+    assert "not known" in d["detail"] and "no running session" in d["detail"]
 
 
 async def test_queue_semantics_are_unchanged_by_the_listener_check(
@@ -3921,7 +3921,7 @@ async def test_dispatch_dm_never_injects_an_explicitly_attended_seat(actions: Ac
     d = await dispatch_dm(actions.pool, addressee="agent:abcd1234", msg_id=msg_id,
                           sender="agent:sender", settings=_settings(enabled=True),
                           spawn=_boom, nudge=_boom, poke=_boom, windows=_no_windows)
-    assert d["mode"] == "queued-human" and "human-attended" in d["detail"]
+    assert d["mode"] == "queued-human" and "a person works with" in d["detail"]
 
 
 async def test_dispatch_dm_no_longer_infers_attendance_from_managing_someone(

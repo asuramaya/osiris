@@ -217,7 +217,7 @@ async function pasteSend(jobId, text, opts) {
   try { out = await homePost('/sessions/' + encodeURIComponent(key) + '/picture', { text: text || '', numbers: list.map(function(p) { return p.n; }), kinds: list.map(function(p) { return p.kind; }), names: list.map(function(p) { return p.name || ''; }), pictures: await Promise.all(list.map(function(p) { return pasteReadOne(p.file); })), allow_keys: !!(opts && opts.allowKeys) }); }
   catch (e) { out = { ok: false, detail: (e && e.message) || 'A file could not be read.' }; }
   if (out && out.ok) { ['image', 'document'].forEach(function(k) { var ns = list.filter(function(p) { return p.kind === k; }).map(function(p) { return p.n; }); if (ns.length) pasteTop(key, Math.max.apply(null, ns), k); }); pasteClear(key); }
-  return out || { ok: false, detail: 'It was not delivered.' };
+  return out || { ok: false, detail: 'It was not sent.' };
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('click', function(e) {
@@ -235,7 +235,7 @@ if (typeof document !== 'undefined') {
     var m = pasteNames(pasteJob(), t.value).find(function(x) { return x.kind === hit.kind && String(x.n) === String(hit.n) && t.selectionStart >= x.at && t.selectionEnd <= x.end; });
     if (m) pasteOpen(pasteJob(), hit.kind, hit.n, t);   // a caret in the name, or the name itself selected; a drag across more is a selection
   });
-  document.addEventListener('mousemove', function(e) { var t = e.target; if (t && t.id === 'talk-text') t.style.cursor = pasteMarkAt(t, e.clientX, e.clientY) ? 'pointer' : ''; });
+  document.addEventListener('mousemove', function(e) { var t = e.target; if (t && t.id === 'talk-text') t.style.cursor = pasteMarkAt(t, e.clientX, e.clientY) ? 'zoom-in' : ''; });   // the same pointer as the name in the chat
   // a name goes in one press of Backspace (the caret just behind it) or Delete (just before it), like one letter, and Ctrl+Z brings it back
   document.addEventListener('keydown', function(e) {
     var t = e.target; if (t.id !== 'talk-text' || (e.key !== 'Backspace' && e.key !== 'Delete') || t.readOnly || t.selectionStart !== t.selectionEnd || e.ctrlKey || e.metaKey || e.altKey) return;
