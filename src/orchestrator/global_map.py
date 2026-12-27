@@ -90,6 +90,7 @@ class Counted:
     families: list[dict[str, Any]] = field(default_factory=list)
     forks: list[list[str]] = field(default_factory=list)    # [the later project, the earlier]
     who: dict[str, str] = field(default_factory=dict)   # an agent's object id -> person
+    keys: dict[str, str] = field(default_factory=dict)  # an address -> person
 
     def step(self, at: datetime, *, up: bool) -> datetime:
         """`at` moved to the edge of the hour or day it lies in: the smallest span counted."""
@@ -150,7 +151,7 @@ async def count(pool: asyncpg.Pool) -> Counted:
         got.projects.setdefault(name, {})[r["type"]] = one
         if status == "active":
             got.active.add(name)
-    keys = await keys_of(pool, {r[s] for r in mail for s in ("a", "b")})
+    keys = got.keys = await keys_of(pool, {r[s] for r in mail for s in ("a", "b")})
     await asyncio.sleep(0)
     # every generation of a person writes from an address of its own: one line for all of them
     steps: dict[tuple[str, str], dict[int, int]] = {}
@@ -256,11 +257,17 @@ def _families(
     return out, centres - led, led
 
 
-def _groups(got: Counted) -> list[dict[str, Any]]:
-    """Which kinds belong together, for the kinds there are."""
-    there = {k for kinds in (*got.projects.values(), got.unfiled, got.upkeep) for k in kinds}
-    out = [{"key": g.key, "name": g.name,
-            "kinds": sorted(k for k in there if kind_of(k).group == g.key)} for g in GROUPS]
+def _groups(got: Counted, stop: float) -> list[dict[str, Any]]:
+    """Which kinds belong together, for the kinds there are, and how many things of each group
+    there were at the end of the span, in every project and in none."""
+    there: dict[str, int] = {}
+    for kinds in (*got.projects.values(), got.unfiled, got.upkeep):
+        for k, s in kinds.items():
+            there[k] = there.get(k, 0) + s.until(stop)
+    out = []
+    for g in GROUPS:
+        mine = sorted(k for k in there if kind_of(k).group == g.key)
+        out.append({"key": g.key, "name": g.name, "kinds": mine, "n": sum(there[k] for k in mine)})
     return [g for g in out if g["kinds"]]
 
 
@@ -324,7 +331,7 @@ def picture(
         "counted": got.when.isoformat(timespec="seconds"),
         "since": begin.isoformat(), "until": end.isoformat(),
         "projects": sorted(clouds, key=by_size), "quiet": sorted(quiet, key=by_size),
-        "families": families, "forks": got.forks, "groups": _groups(got),
+        "families": families, "forks": got.forks, "groups": _groups(got, stop),
         "unfiled": _cloud(got.unfiled, start, stop), "upkeep": _cloud(got.upkeep, start, stop),
         "agents": sorted(people.values(), key=lambda p: (str(p["project"]), str(p["name"]))),
         "lines": sorted(lines, key=lambda x: (-x[2], x[0], x[1])), "nameless": nameless}

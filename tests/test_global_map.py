@@ -75,7 +75,9 @@ def test_a_family_keeps_its_small_projects_and_its_house_is_no_cloud() -> None:
     # a kind nobody has placed is still in a group
     assert {k for g in out["groups"] for k in g["kinds"]} == {
         "Agent", "Commit", "Decision", "Rarity", "SoftwareProject"}
-    assert out["groups"][-1] == {"key": "other", "name": "Other", "kinds": ["Rarity"]}
+    assert out["groups"][-1] == {"key": "other", "name": "Other", "kinds": ["Rarity"], "n": 1}
+    # every project counts, the quiet ones and a family's house too
+    assert sum(g["n"] for g in out["groups"]) == 40 + 91 + 4 * 2
 
 
 def test_a_span_counts_what_came_within_it_and_the_size_at_its_end() -> None:
