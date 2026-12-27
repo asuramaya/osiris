@@ -97,6 +97,7 @@ async def test_a_page_opened_from_outside_works_but_cannot_read_private_data(
     assert await _status(app, "/health", host="10.0.0.9") != 403
 
 
+@pytest.mark.timeout(120)   # a stream that never ends is a hang; 23 s alone
 async def test_a_stream_keeps_working_for_the_console(actions: Actions) -> None:
     app = _app(actions)
     app.state.shutting_down.set()

@@ -154,6 +154,7 @@ def test_the_live_page_ends_as_a_reload_would(tmp_path: Path, tail: list[str]) -
         assert [(i["id"], i["kind"], i["text"], i.get("midway")) for i in _stream(f, one)] == want
 
 
+@pytest.mark.timeout(120)   # a stream that never ends is a hang; 23 s alone
 async def test_the_servers_stream_says_that_it_was_read(actions: Actions, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from src.api.app import create_app, get_pool
     sid, jobs, projects = "0a1b2c3d-0000-4000-8000-00000000abcd", tmp_path / "jobs", tmp_path / "projects"

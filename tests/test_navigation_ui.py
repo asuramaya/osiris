@@ -1352,6 +1352,9 @@ def test_a_send_whose_answer_is_lost_is_not_sent_twice_and_typed_words_survive_a
                 await page.route("**/home/send", send)
                 await page.route("**/sessions/*/conversation?*", read)
                 await _ada(page)
+                # the page looks three times, 1.5, 3 and 5 s apart, before it says the words did not arrive:
+                # the same three looks, a tenth of a second apart (the array is the page's own, the code is not)
+                await page.evaluate("TALK_LOOKS.splice(0, TALK_LOOKS.length, 60, 120, 200)")
                 await page.locator("#talk-text").click(); await page.keyboard.type("do the thing")
                 kept = await page.evaluate("sessionStorage.getItem('osiris.drafts')")
                 if case == "lost":   # an agent between two steps takes words in at once: not seen means not there
@@ -1471,8 +1474,8 @@ def test_the_foot_of_a_working_conversation_is_patched_where_it_stands_and_nothi
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, [])
             await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
-            await page.reload(); await page.wait_for_timeout(2500)
-            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+            await page.reload(); await _ready(page)
+            await _ada(page)
             out = await page.evaluate("""async () => {
               const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
               const at = new Date(Date.now() - 5000).toISOString(), box = document.getElementById('talk-body');
@@ -1509,8 +1512,8 @@ def test_the_status_is_three_lines_at_most_at_the_foot_of_the_right_and_a_press_
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, [])
             await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
-            await page.reload(); await page.wait_for_timeout(2500)
-            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+            await page.reload(); await _ready(page)
+            await _ada(page)
             out = await page.evaluate("""async () => {
               const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
               HARN.by[TALK.job] = Object.assign(HARN.by[TALK.job] || {}, { recap: { text: 'we are moving the whole workday into the console, ' .repeat(12), at: new Date().toISOString() } });
@@ -1536,8 +1539,8 @@ def test_what_is_read_has_four_text_sizes_and_what_is_pressed_is_32_px_high(chro
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, [])
             await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
-            await page.reload(); await page.wait_for_timeout(2500)
-            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(1500)
+            await page.reload(); await _ready(page)
+            await _ada(page)
             out = await page.evaluate("""() => { const sizes = {}, own = (el) => [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
               for (const root of ['#talk-list', '.talk-head', '#talk-body', '#det-host', '#talk-strip', '.talk-box', '#talk-tools']) for (const el of document.querySelectorAll(root + ' *')) if (own(el) && el.getBoundingClientRect().width) sizes[getComputedStyle(el).fontSize] = 1;
               const small = [...document.querySelectorAll('.talk-pick, .crew-name, .sd-part, .sd-tab, .home-act, .crew-more-btn, .sd-arrow, .model-btn, .hd-seg')].filter(e => e.getBoundingClientRect().width && getComputedStyle(e).display !== 'inline').map(e => [e.className.split(' ')[0], Math.round(e.getBoundingClientRect().height)]).filter(x => x[1] < 32);
@@ -1558,8 +1561,8 @@ def test_the_place_is_said_once_in_the_head_as_one_path_and_the_status_stands_on
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1500, [])
             await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
-            await page.reload(); await page.wait_for_timeout(2500)
-            await page.locator(".crew-nm, .talk-pick-name").filter(has_text="Ada").first.click(); await page.wait_for_timeout(2000)
+            await page.reload(); await _ready(page)
+            await _ada(page)
             out: dict[str, Any] = {"errors": errors}
             look = """() => ({ path: document.querySelector('.hd-path').innerText.replace(/\\s+/g, ' ').trim(), steps: [...document.querySelectorAll('.hd-path .hd-step')].map(b => [b.textContent, b.dataset.id]),
               last: [(document.querySelector('.hd-here') || {}).textContent, getComputedStyle(document.querySelector('.hd-here')).fontWeight, !!document.querySelector('.hd-here .home-dot')],

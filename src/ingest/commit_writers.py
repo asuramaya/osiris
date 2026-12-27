@@ -10,7 +10,8 @@ which an agent, at that time, wrote this title together with this link. One such
 link for all of its commits; two transcripts that both fit tie nothing. A commit without a link is
 looked for by its `git commit` alone. Whoever worked in that session at that time wrote it.
 
-Each commit is worked out once and kept, beside whoever waits for a page."""
+Each commit is worked out once and kept, for all pages together (`WRITERS`). The transcripts are
+read in a process of their own (reader_apart.py), beside whoever waits for a page."""
 from __future__ import annotations
 
 import asyncio
@@ -18,13 +19,17 @@ import logging
 import re
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
+from typing import Any
 
 import asyncpg
 
 from src.ingest.agent_sessions import HARNESS, _find_file, _lines_between, _match, _norm
+from src.ingest.reader_apart import Apart
 
 _log = logging.getLogger(__name__)
 
@@ -131,6 +136,19 @@ def _own_links(path: str, seen: tuple[int, frozenset[str]]) -> tuple[int, frozen
     return max(0, at - OWN_LINK_MOST), frozenset(found)
 
 
+def _says_apart(path: str, at: str, link: str, title: str) -> bool:
+    return _says(path, _Commit("", datetime.fromisoformat(at), False, link, title))
+
+
+def _own_links_apart(path: str, at: int, links: list[str]) -> tuple[int, list[str]]:
+    to, found = _own_links(path, (at, frozenset(links)))
+    return to, sorted(found)
+
+
+# what the process apart is asked, in words that go through a line of text
+ANSWERS: dict[str, Callable[..., Any]] = {"says": _says_apart, "own_links": _own_links_apart}
+
+
 class Writers:
     """What was worked out so far. `of` answers at once; `learn` works out what is missing."""
 
@@ -143,12 +161,14 @@ class Writers:
         self._own: dict[str, tuple[int, frozenset[str]]] = {}   # per file: read to, its links
         self._left: set[str] = set()        # refs already asked for in vain
         self._task: asyncio.Task[None] | None = None
+        self._apart = Apart()
         self._looked = (0.0, datetime.max.replace(tzinfo=UTC))
 
     def warm(self, pool: asyncpg.Pool, since: datetime) -> None:
         """Work out what came since then, behind the reader; one such work at a time."""
         at, reach = self._looked
-        if self._task is not None and not self._task.done():
+        task = self._task
+        if task is not None and not task.done() and not task.get_loop().is_closed():
             return
         if time.monotonic() - at < LOOK_AGAIN_SECS and reach <= since + timedelta(hours=1):
             return
@@ -162,6 +182,7 @@ class Writers:
             await self._learn(pool, since)
         finally:
             self.learned += self._changed
+            self._apart.close()
 
     async def _learn(self, pool: asyncpg.Pool, since: datetime) -> None:
         if len(self.of) > KEPT_MOST:
@@ -233,7 +254,8 @@ class Writers:
                 file = await asyncio.to_thread(_find_file, r["session_id"], r["path"], self._root)
                 if file is None:
                     continue
-                said = await asyncio.to_thread(_says, file, c)
+                said = await self._apart.ask(
+                    "says", [file, c.at.isoformat(), c.link, c.title], partial(_says, file, c))
                 if said:
                     fits.append(str(r["session_id"]))
             if len(fits) == 1:
@@ -255,8 +277,10 @@ class Writers:
                 file = await asyncio.to_thread(_find_file, r["session_id"], r["path"], self._root)
                 if file is None:
                     continue
-                seen = self._own[file] = await asyncio.to_thread(
-                    _own_links, file, self._own.get(file, (0, frozenset())))
+                old = self._own.get(file, (0, frozenset()))
+                to, links = await self._apart.ask(
+                    "own_links", [file, old[0], sorted(old[1])], partial(_own_links, file, old))
+                seen = self._own[file] = (to, frozenset(links))
                 if link in seen[1]:
                     holders.append(str(r["session_id"]))
             if len(holders) == 1:
@@ -269,6 +293,9 @@ class Writers:
         return await pool.fetchval(  # type: ignore[no-any-return]
             "SELECT agent_id FROM agent_sessions WHERE harness = $1 AND session_id = $2 "
             "AND from_at <= $3 ORDER BY from_at DESC LIMIT 1", HARNESS, session, at)
+
+
+WRITERS = Writers()         # the pages' own: what one of them had worked out serves all
 
 
 def _say_failed(task: asyncio.Task[None]) -> None:

@@ -20,6 +20,7 @@ import contextlib
 import json
 import os
 import shutil
+import signal
 import tempfile
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -55,8 +56,14 @@ async def _terminate(proc: asyncio.subprocess.Process) -> None:
     second cancel arriving mid-kill must not leave the child half-dead and unwaited."""
     if proc.returncode is not None:
         return
-    with contextlib.suppress(ProcessLookupError):
-        proc.kill()
+    # the whole group, not only the program we started: a child of it that keeps the pipes open
+    # (a shell script's `sleep`) would otherwise leave the wait below hanging until it ended on
+    # its own, and go on running, billing, after the call was given up
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
     with contextlib.suppress(Exception):
         await asyncio.shield(asyncio.create_task(proc.wait()))
 
@@ -234,7 +241,7 @@ class ClaudeCliClient:
                 "--output-format", "json", "--setting-sources", "",
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                cwd=workdir,
+                cwd=workdir, start_new_session=True,     # its own group: _terminate ends it whole
             )
             try:
                 out, err = await asyncio.wait_for(

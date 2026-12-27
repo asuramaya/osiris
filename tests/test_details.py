@@ -192,28 +192,31 @@ return {more:/more are|under Needs you/.test(html),rows:(html.match(/<li/g)||[])
 
 
 @needs_node
-def test_coming_back_to_a_place_shows_at_once_what_was_read_there() -> None:
+def test_another_place_starts_with_nothing_of_the_one_before_and_what_was_read_there_comes_from_the_page_keeper() -> None:
     got = _run("""
 globalThis.document={querySelector:()=>null,getElementById:()=>null};
 Object.assign(D,{scope:{kind:'project',id:'osiris'},data:{work:{items:[{id:'w1'}]},counted:true},whole:true});
 d.detReset({kind:'global'});const away={work:D.data.work||null,loaded:D.loaded,whole:D.whole};
-d.detReset({kind:'project',id:'osiris'});const back={work:D.data.work,loaded:D.loaded,whole:D.whole,counted:D.data.counted};
+d.detReset({kind:'project',id:'osiris'});const back={work:D.data.work||null,loaded:D.loaded,whole:D.whole};
 return {away,back};""")
-    assert got["away"] == {"work": None, "loaded": False, "whole": False}                  # a place not seen before has nothing to show
-    assert got["back"]["work"]["items"][0]["id"] == "w1" and got["back"]["loaded"] is True   # a place seen a moment ago shows what was read, and is read again
-    assert got["back"]["whole"] is False and got["back"]["counted"] is False
+    assert got["away"] == got["back"] == {"work": None, "loaded": False, "whole": False}     # nothing is copied by the panel itself
 
 
 @needs_node
-def test_a_place_shown_at_once_never_shows_what_waits_for_the_person_as_still_open() -> None:
+def test_a_held_list_shown_at_once_never_shows_what_waits_for_the_person_as_still_open() -> None:
     got = _run("""
-globalThis.document={querySelector:()=>null,getElementById:()=>null};
-const item=(id,pile,can)=>({id,pile,can:can||[]});
-Object.assign(D,{scope:{kind:'project',id:'osiris'},whole:true,data:{needs:[{id:'q1'}],putOff:[{id:'p1'}],mail:{waiting:2,items:[{id:1}]},letters:{agents:{items:[]}},
-  work:{items:[item('a','working'),item('b','yours'),item('c','waiting',['answer'])]}}});
-d.detReset({kind:'global'});d.detReset({kind:'project',id:'osiris'});
-return {keys:Object.keys(D.data).sort(),work:D.data.work.items.map(i=>i.id)};""")
-    assert got["work"] == ["a"] and "needs" not in got["keys"] and "mail" not in got["keys"] and "putOff" not in got["keys"] and "letters" not in got["keys"], got
+globalThis.document={querySelector:()=>null,getElementById:()=>null,addEventListener(){}};
+const h=require(HELD);globalThis.heldRead=h.heldRead;globalThis.netJson=async()=>({items:[]});
+const item=(id,pile)=>({id,pile});
+const url='/work?limit=500';
+h.heldPut(url,{items:[item('a','working'),item('b','yours'),item('c','waiting')]});
+const waiting={};globalThis.netFetch=(u)=>new Promise(ok=>{waiting[u]=()=>ok({ok:true,text:async()=>JSON.stringify(/^\\/work/.test(u)?{items:[item('a','working'),item('d','working')]}:{items:[]})});});
+Object.assign(D,{scope:{kind:'global'},data:{},pending:0,whole:false,loaded:false});d.detForget();
+const a=d.detLoad();await new Promise(r=>setImmediate(r));
+const held=D.data.work.items.map(i=>i.id);
+Object.values(waiting).forEach(f=>f());await a;
+return {held,after:D.data.work.items.map(i=>i.id)};""".replace("HELD", json.dumps(str(_STATIC / "held.js"))))
+    assert got == {"held": ["a", "c"], "after": ["a", "d"]}          # what waits for the person (b) is not shown from memory
 
 
 @needs_node
@@ -228,3 +231,35 @@ const lone=h.harnessSays('j2','',row('O'));
 return {first:first.text,cut:cut.text,next:next.text,lone:lone.text};""".replace("HARNESS", json.dumps(str(_STATIC / "harness.js"))))
     assert got == {"first": "Osiris mail from Ada, answering the walk", "cut": "Osiris mail from Ada, answering the walk",
                    "next": "Running a script", "lone": ""}
+
+
+@needs_node
+def test_the_right_panels_list_stands_at_once_from_the_page_keeper_and_is_then_replaced_by_the_fresh_one() -> None:
+    got = _run("""
+const keep=[];globalThis.document={querySelector:()=>null,getElementById:()=>null};
+globalThis.netJson=async()=>({items:[]});
+let fresh;globalThis.heldRead=(url,draw)=>{if(/^\\/work/.test(url)){draw({items:['held']},true);return new Promise(ok=>{fresh=()=>{draw({items:['fresh']},false);ok({items:['fresh']});};});}return Promise.resolve({items:[]});};
+Object.assign(D,{scope:{kind:'global'},data:{},pending:0,whole:false,loaded:false});
+d.detForget();
+const a=d.detLoad();await new Promise(r=>setImmediate(r));
+const at={work:D.data.work&&D.data.work.items.slice(),loaded:D.loaded};
+fresh();await a;
+return {at, after:D.data.work.items};""")
+    assert got["at"] == {"work": ["held"], "loaded": True} and got["after"] == ["fresh"]
+
+
+@needs_node
+def test_an_answer_that_was_overtaken_never_paints_over_a_newer_one() -> None:
+    got = _run("""
+globalThis.document={querySelector:()=>null,getElementById:()=>null};
+globalThis.netJson=async()=>({items:[]});
+const slow=[];globalThis.heldRead=(url,draw)=>{if(!/^\\/work/.test(url))return Promise.resolve({items:[]});
+  const n=slow.length;return new Promise(ok=>{slow.push(()=>{const v={items:[n?'new':'old']};draw(v,false);ok(v);});});};
+Object.assign(D,{scope:{kind:'global'},data:{},pending:0,whole:false,loaded:false});
+d.detForget();
+const first=d.detLoad();await new Promise(r=>setImmediate(r));
+const second=d.detLoad(true);await new Promise(r=>setImmediate(r));
+slow[1]();await second;const mid=D.data.work.items.slice();
+slow[0]();await first;
+return {mid, last:D.data.work.items};""")
+    assert got == {"mid": ["new"], "last": ["new"]}                 # the slow first answer arrived last and was not drawn

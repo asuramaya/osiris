@@ -116,6 +116,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import hashlib
 import os
 import re
@@ -370,7 +371,32 @@ _SKIP_SUMMARY_DISPLAY_CAP = 2000
 # the thing that runs it on every commit. Picked the conservative end of that range: 4 workers
 # x up to ~5 concurrent agents caps worst-case total workers near today's single-run `-n auto`
 # number, on a host that was already out of swap running less than that.
-_PYTEST_XDIST_CAP = 4
+_PYTEST_XDIST_CAP = 8
+# The cap was 4 when this box had 8 GB and swap was full. It has 61 GB now, a worker takes 0.2 to
+# 0.7 GB, and most of the slow tests wait (a test file of 203 s used 25 s of processor), so on a
+# computer with room more workers finish sooner: four test files alone, 162 s at 4 workers and
+# 106 s at 8. With room taken (two gates at once, other programs) more workers only add
+# contention: two gates together took 153 s on average at 4 and 154 s at 8 (three runs each, load
+# 19 to 25, once 32), so the number follows the 1-minute load: all 8 while the load is under the
+# number of cores, 6 up to 1.5 times the cores, 4 (what it was) beyond.
+_PYTEST_XDIST_BUSY = 6
+_PYTEST_XDIST_FLOOR = 4
+_PYTEST_BUSY_LOAD_PER_CORE = 1.5
+
+
+def _xdist_workers() -> int:
+    """How many pytest workers this run takes, from the 1-minute load now (unknown load takes
+    the cap)."""
+    try:
+        load1 = os.getloadavg()[0]
+    except (OSError, AttributeError):
+        return _PYTEST_XDIST_CAP
+    cores = os.cpu_count() or 1
+    if load1 < cores:
+        return _PYTEST_XDIST_CAP
+    if load1 <= _PYTEST_BUSY_LOAD_PER_CORE * cores:
+        return _PYTEST_XDIST_BUSY
+    return _PYTEST_XDIST_FLOOR
 
 
 def _module_path(src_file: str) -> str | None:
@@ -793,6 +819,40 @@ def shadow_before_use_violations(repo_root: Path, changed_files: list[str]) -> d
 
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+def _junit_path(repo_root: Path, label: str) -> Path:
+    """Where a pytest run's junit file is kept: one per worktree and batch (the main run and
+    the fixture-only batch), beside each other, overwritten by the next run of that worktree."""
+    folder = Path.home() / ".osiris" / "gate-reports"
+    with contextlib.suppress(OSError):
+        folder.mkdir(parents=True, exist_ok=True)
+    return folder / f"{repo_root.name}-{label}.xml"
+
+
+def failed_tests_digest(junit: Path, label: str) -> str:
+    """The tests that failed or broke in one run, each with the first line of what it said, read
+    from the junit file (never from the summary line, which only counts). Empty when the file is
+    missing or holds none."""
+    import xml.etree.ElementTree as ET
+
+    try:
+        root = ET.parse(junit).getroot()
+    except (OSError, ET.ParseError):
+        return ""
+    lines: list[str] = []
+    for case in root.iter("testcase"):
+        for kind in ("failure", "error"):
+            bad = case.find(kind)
+            if bad is None:
+                continue
+            said = (bad.get("message") or bad.text or "").strip().splitlines()
+            first = next((x.strip() for x in said if x.strip()), "")
+            name = f"{case.get('classname', '').replace('.', '/')}.py::{case.get('name', '')}"
+            lines.append(f"  {name}: {first[:200]}")
+    if not lines:
+        return ""
+    return f"FAILED TESTS, {label} ({len(lines)}); the whole file is {junit}:\n" + "\n".join(lines)
+
+
 def _fixture_only_budget() -> int:
     """`_FIXTURE_ONLY_BUDGET_SECS` scaled by live load the way the main run's timeout is
     (same threshold, same cap), so a busy box does not make the batch pointless. The file
@@ -812,7 +872,8 @@ def _run_fixture_only_batch(
     try:
         proc = subprocess.run(
             [str(VENV_BIN / "pytest"), *files, "-q", "-p", "no:cacheprovider",
-             "-n", str(_PYTEST_XDIST_CAP)], cwd=repo_root, capture_output=True, text=True,
+             f"--junitxml={_junit_path(repo_root, 'batch')}",
+             "-n", str(_xdist_workers())], cwd=repo_root, capture_output=True, text=True,
             check=False, env=pytest_env, timeout=budget)
     except subprocess.TimeoutExpired:
         return "timeout", ""
@@ -1037,7 +1098,8 @@ def _run_gates(
             # concurrent gate_hook run in a sibling worktree.
             return subprocess.run(
                 [str(VENV_BIN / "pytest"), *test_files, "-q", "-p", "no:cacheprovider",
-                 "-n", str(_PYTEST_XDIST_CAP)], cwd=repo_root,
+                 f"--junitxml={_junit_path(repo_root, 'main')}",
+                 "-n", str(_xdist_workers())], cwd=repo_root,
                 capture_output=True, text=True, check=False,
                 env=pytest_env, timeout=pytest_timeout,
             )
@@ -1160,6 +1222,12 @@ def _run_gates(
             f"[fixture-only files run inside the {batch_budget}s budget: "
             f"{' '.join(batch_files)}]\n{batch_out}"
             + ("" if main_ok else f"\n--- main run ---\n{main_msg}"))
+    if "pytest" in results and not results["pytest"][0]:
+        digest = "\n".join(d for d in (
+            failed_tests_digest(_junit_path(repo_root, "main"), "main run"),
+            failed_tests_digest(_junit_path(repo_root, "batch"), "fixture-only batch")) if d)
+        if digest:
+            results["pytest"] = (False, f"{digest}\n{results['pytest'][1]}")
     if always_included and "pytest" in results:
         ok_prev, msg_prev = results["pytest"]
         results["pytest"] = (

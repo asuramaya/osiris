@@ -45,7 +45,8 @@ _OLD_RELAX_SQL = (
     "         'MaxWords=20, MinWords=8, MaxFragments=1') AS snippet "
     "FROM top ORDER BY top.rank DESC")
 
-
+# the same statement, saying also which rows stand below for matching one common word only
+_ORDERED = _RELAX_SQL.replace("top.rank, top.taken, ", "top.rank, top.taken, top.lone, ")
 
 _TEXTS = [
     "outbox retention reaper deletes published rows older than thirty days",
@@ -62,7 +63,7 @@ _TEXTS = [
 async def _run(actions: Actions, sql: str, q: str) -> list[Any]:
     words = [w for w in q.split() if w]
     args: list[Any] = [[w.lower() for w in words], " OR ".join(words), 15]
-    if sql is _RELAX_SQL:
+    if sql is not _OLD_RELAX_SQL:
         args.append([1.0] * len(words))  # a weight per word: the question's own words weigh 1
     return await actions.pool.fetch(sql, *args)
 
@@ -83,7 +84,25 @@ async def test_the_pairs_form_ranks_exactly_as_the_form_it_replaced(actions: Act
         for i, a in was.items():
             assert float(now[i]["rank"]) >= float(a["rank"]) - 1e-3
             assert (a["field"], a["snippet"]) == (now[i]["field"], now[i]["snippet"])
-        assert all(float(x["rank"]) >= float(y["rank"]) - 1e-3 for x, y in pairwise(new))
+        # by score; what matches only one common word of a long question comes after the rest
+        rows = await _run(actions, _ORDERED, q)
+        assert [r["id"] for r in rows] == [r["id"] for r in new]
+        assert [r["lone"] for r in rows] == sorted(r["lone"] for r in rows)
+        assert all(float(x["rank"]) >= float(y["rank"]) - 1e-3
+                   for x, y in pairwise(rows) if x["lone"] == y["lone"])
+
+
+async def test_one_common_word_found_twice_scores_higher_and_still_stands_below(
+        actions: Actions) -> None:
+    for t in _TEXTS:
+        await record_decision(actions, t, repo="relaxproj")
+    await record_decision(actions, "the log is read at noon", repo="relaxproj",
+                          rationale="a log that nobody reads tells nothing")
+    rows = await _run(actions, _ORDERED, "compaction audit log megabytes floor lowered retention")
+    rest = [float(r["rank"]) for r in rows if not r["lone"]]
+    lone = [float(r["rank"]) for r in rows if r["lone"]]
+    assert rest and lone and max(lone) > min(rest)
+    assert [r["lone"] for r in rows] == [False] * len(rest) + [True] * len(lone)
 
 
 async def test_the_pairs_form_never_returns_an_unranked_row(actions: Actions) -> None:

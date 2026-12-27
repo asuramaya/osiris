@@ -111,6 +111,35 @@ async def test_a_timed_out_extractor_is_KILLED_not_abandoned(
     assert spawned[0].returncode is not None, "the extractor outlived the call that spawned it"
 
 
+async def test_a_timed_out_extractor_takes_the_children_it_started_with_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wrapper script that starts a child and waits: the call ends at its timeout at once (it
+    did wait for the child's own end, thirty seconds, before) and the child is dead."""
+    import os
+    import time
+
+    pidfile = tmp_path / "child.pid"
+    fake = tmp_path / "claude"
+    fake.write_text(f"#!/bin/sh\nsleep 30 &\necho $! > {pidfile}\nwait\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    _spy(monkeypatch)
+    client = ClaudeCliClient(binary=str(fake), timeout=1.0)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        await client.complete(system="s", prompt="p", model="m")
+    assert time.monotonic() - started < 10
+    child = int(pidfile.read_text())
+    for _ in range(50):                        # the kill has been sent: it is gone within a moment
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        await asyncio.sleep(0.1)
+    else:
+        raise AssertionError("the extractor's child outlived the call")
+
+
 async def test_a_CANCELLED_extractor_is_KILLED_not_abandoned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

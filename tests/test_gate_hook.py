@@ -308,7 +308,22 @@ def test_run_gates_pytest_invocation_passes_the_xdist_cap(
     assert results["pytest"][0] is True
     cmd = captured["cmd"]
     assert "-n" in cmd
-    assert cmd[cmd.index("-n") + 1] == str(gate_hook._PYTEST_XDIST_CAP)
+    assert cmd[cmd.index("-n") + 1] == str(gate_hook._xdist_workers())
+
+
+def test_the_gate_takes_eight_workers_six_when_busy_and_four_when_the_computer_is_full(
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(gate_hook.os, "cpu_count", lambda: 20)
+    for load, want in ((5.0, 8), (19.9, 8), (20.0, 6), (30.0, 6), (30.1, 4), (47.0, 4)):
+        monkeypatch.setattr(gate_hook.os, "getloadavg", lambda load=load: (load, 20.0, 15.0))
+        assert gate_hook._xdist_workers() == want, load
+
+    def _no_load() -> tuple[float, float, float]:
+        raise OSError
+
+    monkeypatch.setattr(gate_hook.os, "getloadavg", _no_load)
+    assert gate_hook._xdist_workers() == 8
 
 
 def test_run_gates_always_includes_a_static_scanner_that_exists(
@@ -1888,3 +1903,26 @@ def test_the_browser_tests_past_the_fan_out_cap_are_named_in_the_receipt_as_not_
     ran, left = set(info["files_run"]), set(info["omitted_files"])
     assert ran and left and not ran & left and (ran | left) >= {"tests/test_search_none.py"}   # each one runs or is named  # noqa: E501
     assert len(ran | left) == gate_hook._PYTEST_FANOUT_CAP + 4
+
+
+def test_a_failed_test_is_named_with_the_first_line_of_what_it_said(tmp_path: Path) -> None:
+    junit = tmp_path / "x.xml"
+    junit.write_text(
+        '<testsuites><testsuite>'
+        '<testcase classname="tests.test_a" name="test_fine"/>'
+        '<testcase classname="tests.test_a" name="test_bad"><failure message="assert 1 == 2\n'
+        '  where 1 = f()">trace</failure></testcase>'
+        '<testcase classname="tests.test_b" name="test_broke"><error message="boom">x</error>'
+        '</testcase></testsuite></testsuites>')
+    said = gate_hook.failed_tests_digest(junit, "fixture-only batch")
+    assert "FAILED TESTS, fixture-only batch (2)" in said and str(junit) in said
+    assert "tests/test_a.py::test_bad: assert 1 == 2" in said
+    assert "test_b.py::test_broke: boom" in said
+    assert "test_fine" not in said
+    assert gate_hook.failed_tests_digest(tmp_path / "missing.xml", "main run") == ""
+
+
+def test_both_batches_write_their_junit_file_beside_each_other(tmp_path: Path) -> None:
+    a = gate_hook._junit_path(tmp_path / "wt", "main")
+    b = gate_hook._junit_path(tmp_path / "wt", "batch")
+    assert a.parent == b.parent and a.name == "wt-main.xml" and b.name == "wt-batch.xml"

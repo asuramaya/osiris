@@ -27,7 +27,7 @@ from typing import Any
 
 import asyncpg
 
-from src.ingest.commit_writers import Writers
+from src.ingest.commit_writers import WRITERS, Writers
 from src.ontology.labels import fetch_label_props, resolve_label
 from src.orchestrator.conversations import keys_of
 from src.orchestrator.filing import maybe_of, projects_of
@@ -391,7 +391,7 @@ class Insides:
 
     def __init__(self) -> None:
         self.filed = Filed()
-        self.writers = Writers()
+        self.writers: Writers = WRITERS
         self._learned = 0
         self._ahead: asyncio.Task[None] | None = None
         self._kept: dict[tuple[str, int], tuple[float, bytes]] = {}

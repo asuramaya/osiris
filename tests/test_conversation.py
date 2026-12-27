@@ -151,6 +151,7 @@ def test_job_ids_cannot_leave_the_jobs_folder(tmp_path: Path) -> None:
     assert conv.find_job("../ok1", tmp_path) is None and conv.find_job("a/b", tmp_path) is None
 
 
+@pytest.mark.timeout(120)   # a stream that never ends is a hang; 23 s alone
 async def test_the_routes_serve_a_page_and_refuse_other_origins(
     actions: Actions, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

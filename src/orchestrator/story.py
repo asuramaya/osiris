@@ -20,7 +20,7 @@ from typing import Any
 
 import asyncpg
 
-from src.ingest.commit_writers import Writers
+from src.ingest.commit_writers import WRITERS
 from src.ingest.stash import SHOWN
 
 CHAIN_MAX = 24            # mails climbed to the root of one exchange, and read below it
@@ -330,7 +330,7 @@ async def _files_of(path: str | None, short: str) -> list[dict[str, str]] | None
 
 # Who wrote a commit, where that is certain (src/ingest/commit_writers.py): one answer for the
 # story, the moment and Before / After. The folder's holder is not taken for the writer.
-_WRITERS = Writers()
+_WRITERS = WRITERS
 
 
 async def _commits(pool: asyncpg.Pool, objs: list[Any], files: Any) -> list[dict[str, Any]]:

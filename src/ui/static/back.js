@@ -20,3 +20,13 @@ function backAhead() {
   BACK.key = key; BACK.page = page;
   page.catch(function() { if (BACK.page === page) { BACK.key = ''; BACK.page = null; } });
 }
+// The first child of the chat that reaches below `line`. The children stand one under the other, so it is found by
+// halving and not by walking them all. A hidden one stands nowhere and tells nothing: the next one is asked.
+function backFirst(box, line) {
+  var c = box.children, a = 0, b = c.length;
+  while (a < b) {
+    var m = (a + b) >> 1, k = m; while (k < b && !c[k].getClientRects().length) k++;
+    if (k === b || c[k].getBoundingClientRect().bottom > line) b = m; else a = k + 1;
+  }
+  return a;
+}

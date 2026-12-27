@@ -286,8 +286,9 @@ async def _search_session(
     path = await asyncio.to_thread(_find_file, session_id, stored, root)
     if path is None:
         return None
-    lines = await asyncio.to_thread(_lines_between, path, lo, hi)
-    hit = _match(lines, text, must_contain)
+    # both beside the loop: the lines of twenty busy minutes take long to read as JSON as well
+    hit = await asyncio.to_thread(
+        lambda: _match(_lines_between(path, lo, hi), text, must_contain))
     if hit is None:
         return None
     sure, off, line = hit

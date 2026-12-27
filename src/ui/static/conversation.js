@@ -708,11 +708,15 @@ function talkSessions() { return (typeof HOME_DATA !== 'undefined' && HOME_DATA 
 // Where the reader is: the first items in view and how far each stands from the top. Several, because the
 // first may be folded away when earlier steps are joined to it.
 function talkPlace(box) {
-  var r0 = box.getBoundingClientRect(), all = box.querySelectorAll('[data-item]'), seen = [];
-  for (var i = 0; i < all.length && seen.length < 12; i++) {
-    var r = all[i].getBoundingClientRect(); if (r.top > r0.bottom) break;
-    // what sits in a closed fold is not on the page, whatever its box says: it cannot be the thing that is held
-    if (r.height && r.bottom > r0.top + 1 && !all[i].parentElement.closest('details:not([open])')) seen.push({ id: all[i].dataset.item, top: r.top - r0.top });
+  var r0 = box.getBoundingClientRect(), seen = [], c = box.children;
+  for (var n = backFirst(box, r0.top + 1); n < c.length && seen.length < 12; n++) {
+    if (c[n].getBoundingClientRect().top > r0.bottom) break;
+    var all = Array.from(c[n].querySelectorAll('[data-item]')); if (c[n].matches('[data-item]')) all.unshift(c[n]);
+    for (var i = 0; i < all.length && seen.length < 12; i++) {
+      var r = all[i].getBoundingClientRect(); if (r.top > r0.bottom) break;
+      // what sits in a closed fold is not on the page, whatever its box says: it cannot be the thing that is held
+      if (r.height && r.bottom > r0.top + 1 && !all[i].parentElement.closest('details:not([open])')) seen.push({ id: all[i].dataset.item, top: r.top - r0.top });
+    }
   }
   return seen.length ? seen : null;
 }
@@ -726,7 +730,7 @@ function talkStand(box, place) {
   }
   return shut;
 }
-function talkItem(box, id) { return Array.from(box.querySelectorAll('[data-item]')).find(function(e) { return e.dataset.item === String(id); }); }
+function talkItem(box, id) { return box.querySelector('[data-item="' + CSS.escape(String(id)) + '"]'); }
 // Stay there while the page settles. A message that was not drawn yet has a guessed height, so one jump to "the
 // end" landed far above it once the real heights came. `place` null is the end. The reader's own scrolling ends it.
 function talkHold(place) {

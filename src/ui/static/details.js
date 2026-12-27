@@ -203,10 +203,22 @@ async function detLoad(quiet) {
       function(e) { if (turn === DET.turn) failed = failed || e; }).then(function() { if (turn === DET.turn) { if (first) DET.pending--; detPaint(); } });
   };
   DET.data = DET.data || {};
+  // A list is read through the page-keeper (held.js): what was read for this address before stands at once (without what only
+  // the moment could say, such as what waits for you), then the fresh answer is drawn, and only when it is another one. Never an
+  // older answer over a newer one: a held copy is drawn only where nothing stands yet, and nothing of a reading that was overtaken.
+  var held = function(path, key, put) {
+    return one(path, put, function(p) {
+      if (typeof heldRead !== 'function') return detGet(p);
+      return heldRead(p, function(got, old) {
+        if (turn !== DET.turn || (old && DET.data[key])) return;
+        put(got); DET.loaded = true; detPaint();
+      }).then(function(got) { return got === undefined ? DET.data[key] : got; });
+    });
+  };
   await Promise.all([
     all ? one('/needs', function() { /* needsRead has handed it out */ }, needsRead) : null,
-    !on('work') ? null : one('/work?limit=500' + (q ? '&' + q : ''), function(g) { DET.data.work = g; }),
-    talks || !(tab === 'mail' || count) ? null : one('/messages?which=mine&limit=100' + (sc.kind === 'project' ? '&project=' + encodeURIComponent(sc.id) : ''), function(g) { DET.data.mail = g; }),
+    !on('work') ? null : held('/work?limit=500' + (q ? '&' + q : ''), 'work', function(g) { DET.data.work = g; }),
+    talks || !(tab === 'mail' || count) ? null : held('/messages?which=mine&limit=100' + (sc.kind === 'project' ? '&project=' + encodeURIComponent(sc.id) : ''), 'mail', function(g) { DET.data.mail = g; }),
     (on('mail') || count) && typeof convosLoad === 'function' ? convosLoad(sc).then(function() { if (turn === DET.turn) detPaint(); }, function(e) { if (turn === DET.turn) failed = failed || e; }) : null,
     !on('history') ? null : one('/needs/since' + (DET.since ? '?since=' + encodeURIComponent(DET.since) : ''), function(g) { DET.data.since = g; }),
   ]);
@@ -310,22 +322,11 @@ function detHost() { return typeof document !== 'undefined' ? document.getElemen
 function detPaint(force) { if (detBaseKnown()) { detLoad(); return; } var host = detHost(); if (host && DET.scope && typeof sidePaint === 'function') sidePaint(host, force); }
 // Another level or another place: nothing of the one before is shown for it.
 // What was read for a place a moment ago is shown at once when one comes back to it, and read again quietly.
-const DETSEEN = { by: {}, keep: 90000 };
-// What is shown at once from the copy of a place: never what waits for the person (a question or a permission may have been answered
-// meanwhile), never the letters; those come only with the fresh read.
-function detKept(data) {
-  var out = Object.assign({}, data, { counted: false });
-  delete out.needs; delete out.putOff; delete out.mail; delete out.letters;
-  if (out.work && Array.isArray(out.work.items)) out.work = Object.assign({}, out.work, { items: out.work.items.filter(function(i) { return i.pile !== 'yours' && !(i.can || []).some(function(c) { return c === 'answer'; }); }) });
-  return out;
-}
+// What was read for a place before is held by the page-keeper (held.js), by address: nothing is copied here.
 function detPlace(scope) { return scope ? scope.kind + ':' + (scope.id || '') : ''; }
 function detReset(scope) {
-  var now = Date.now(), before = DET.scope && DET.data && DET.whole ? detPlace(DET.scope) : '';
-  if (before) DETSEEN.by[before] = { at: now, data: DET.data };
-  var back = DETSEEN.by[detPlace(scope)], fresh = !!back && now - back.at < DETSEEN.keep;
   DET.scope = scope;
-  Object.assign(DET, { data: fresh ? detKept(back.data) : {}, pending: 0, whole: false, old: false, sel: null, said: null, giving: null, laterFor: null, moreOpen: null, error: '', loaded: fresh, filed: false, filter: '' });
+  Object.assign(DET, { data: {}, pending: 0, whole: false, old: false, sel: null, said: null, giving: null, laterFor: null, moreOpen: null, error: '', loaded: false, filed: false, filter: '' });
 }
 // An agent opened before the list of agents was read has no name or project yet: they are filled in when the list is there.
 function detBaseKnown() {
