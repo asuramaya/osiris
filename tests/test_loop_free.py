@@ -43,3 +43,24 @@ def test_the_title_of_a_text_is_worked_out_once(monkeypatch: pytest.MonkeyPatch)
     assert work._waits_on_you.cache_info().misses == 1
     # changed words are another text: the new title shows at once
     assert work._title({**row, "corrected": "The shed has a roof."}) == "The shed has a roof"
+
+
+async def test_the_titles_of_open_threads_are_worked_out_beside_the_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    where: list[bool] = []
+
+    def title(_row: dict[str, Any]) -> str:
+        where.append(threading.current_thread() is threading.main_thread())
+        return "The shed needs a roof"
+
+    async def live(*_a: Any) -> tuple[dict[str, str], set[str]]:
+        return {}, set()
+
+    class Pool:
+        async def fetch(self, *_a: Any) -> list[dict[str, Any]]:
+            return [{"id": "1", "created_at": datetime.now(UTC), "summary": "a roof"}]
+    monkeypatch.setattr(work, "_title", title)
+    monkeypatch.setattr(work, "_live", live)
+    items = await work.read_items(Pool())  # type: ignore[arg-type]
+    assert [i["title"] for i in items] == ["The shed needs a roof"] and where == [False]

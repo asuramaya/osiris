@@ -39,6 +39,7 @@ from typing import Any
 import asyncpg
 
 from src.actions.core import Actions
+from src.ingest.pieces import text_lines
 from src.orchestrator.agents import read_project_label
 
 _log = logging.getLogger("osiris.greatfold")
@@ -85,9 +86,8 @@ def signed_matches_sync(projects_root: Path, handle: str) -> list[list[str]]:
                    key=lambda f: f.stat().st_mtime)
     for f in files:
         try:
-            with f.open(encoding="utf-8", errors="replace") as lines:   # one line at a time
-                matches = [label for line in lines
-                           for pat in _SIGNED for label in pat.findall(line)]
+            matches = [label for line in text_lines(f)
+                       for pat in _SIGNED for label in pat.findall(line)]
         except OSError:
             continue
         if matches:

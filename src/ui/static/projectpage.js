@@ -8,7 +8,7 @@
  *
  * From GET /projects/{name}/conversation (the number) and GET /conversations/{number} (the messages). overview.js calls
  * projectPaint() when a project is on show, in place of its own flow. */
-const PP = { project: '', id: 0, items: [], older: null, total: 0, name: {}, ready: false, busy: false, pick: null, to: null, drafts: {}, said: null, timer: 0, sig: '', loading: false, at: 0, follow: true, user: false, ids: {}, seen: {}, gen: 0, top: null };
+const PP = { project: '', id: 0, items: [], older: null, total: 0, name: {}, ready: false, busy: false, pick: null, later: null, to: null, drafts: {}, said: null, timer: 0, sig: '', loading: false, at: 0, follow: true, user: false, ids: {}, seen: {}, gen: 0, top: null };
 const PP_SAME_MIN = 5;   // the same words from one sender within this many minutes are one message to several
 const PP_SHORT = 600;   // a message of the operator's is shown whole up to here, longer ones keep their first words in sight
 
@@ -50,13 +50,18 @@ function ppDay(at, now) {
   return gone === 0 ? 'Today' : gone === 1 ? 'Yesterday' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: d.getFullYear() === n.getFullYear() ? undefined : 'numeric' });
 }
 function ppWord(m) { return m.ask && (m.open_for || []).indexOf('You') >= 0 ? '<span class="rm-word ask">Question</span>' : ''; }
+// the four times a question can be put off until, as on Global
+function ppLaterHtml(key) {
+  return '<div class="ov-later" role="group" aria-label="Put it off until">' + [['evening', 'this evening'], ['tomorrow', 'tomorrow'], ['week', 'next week'], ['change', 'when it changes']].map(function(w) {
+    return '<button type="button" class="ov-word" data-pp="when" data-id="' + key + '" data-when="' + w[0] + '">' + w[1] + '</button>'; }).join('') + '</div>';
+}
 function ppFullHtml(t, now) {
   var m = t.m, key = ppEsc(String(m.id)), picked = PP.pick === m.id, q = m.ask && (m.open_for || []).indexOf('You') >= 0;
   var body = String(m.text || ''), head = (m.headline && body.indexOf(m.headline) !== 0 ? '<p class="pp-t">' + ppEsc(m.headline) + '</p>' : '');
   var shown = body.length > PP_SHORT && !PP.open[m.id] ? ppMd(body.slice(0, PP_SHORT).replace(/\s+\S*$/, '') + '…') + '<button type="button" class="pp-more" data-pp="open" data-id="' + key + '">Read all</button>' : ppMd(body);
   return '<article class="talk-turn ' + (m.from === 'You' ? 'you' : 'agent') + ' pp-msg' + (picked ? ' picked' : '') + '" id="pp-' + key + '"><header>' + ppEsc(m.from) + ' <span class="talk-when">' + ppEsc([ppToWords(m), ppWhen(m.at, now)].filter(Boolean).join(' · ')) + '</span> ' + ppWord(m) + '</header>' + head + shown +
     t.replies.map(function(r) { return '<div class="pp-re"><b>' + ppEsc(r.from) + '</b> <span class="talk-when">' + ppEsc(ppWhen(r.at, now)) + '</span>' + ppMd(r.text) + '</div>'; }).join('') +
-    '<div class="pp-acts"><button type="button" class="ov-word" data-story="message:' + key + '">Story</button>' + (q ? '<button type="button" class="ov-word" data-pp="pick" data-id="' + key + '" aria-pressed="' + picked + '">' + (picked ? 'Answering' : 'Answer') + '</button>' : '') + '</div></article>';
+    '<div class="pp-acts"><button type="button" class="ov-word" data-story="message:' + key + '">Story</button>' + (q ? '<button type="button" class="ov-word" data-pp="pick" data-id="' + key + '" aria-pressed="' + picked + '">' + (picked ? 'Answering' : 'Answer') + '</button><button type="button" class="ov-word" data-pp="decide" data-id="' + key + '"' + (PP.busy ? ' disabled' : '') + '>You decide</button><button type="button" class="ov-word" data-pp="later" data-id="' + key + '" aria-expanded="' + (PP.later === m.id) + '">Later</button>' : '') + '</div>' + (q && PP.later === m.id ? ppLaterHtml(key) : '') + '</article>';
 }
 function ppLineHtml(t, now) {
   var m = t.m, n = t.replies.length, open = PP.open[m.id] ? ' open' : '';
@@ -93,11 +98,22 @@ function ppFlowHtml(items, now) {
   }).join('');
   return out || '<p class="home-quiet">Nothing has been said in this project yet.</p>';
 }
-// Who the box writes to: the one last written to here, else everyone in the project. `names` are the agents of the project.
-function ppDefaultTo(items, names) {
+// Who the box writes to: the one last written to here, else the project's lead when it has one, else everyone in the project.
+// `names` are the agents of the project; `lead` is the name of the one that leads the others here, or nothing.
+function ppDefaultTo(items, names, lead) {
   for (var i = (items || []).length - 1; i >= 0; i--) { var m = items[i]; if (m.from === 'You' && (m.to || []).length) { var t = m.to.filter(function(n) { return names.indexOf(n) >= 0; }); if (t.length) return t; } }
-  return [];
+  return lead && names.indexOf(lead) >= 0 ? [lead] : [];
 }
+// The one agent of a project that leads the others there (the list's own marks of who leads whom); with none or with two there is no lead.
+function ppLead(sessions, roles, project) {
+  var here = String(project || '').toLowerCase().replace(/^repo:/, ''), found = {};
+  (sessions || []).forEach(function(s) {
+    var r = roles && roles[s.id];
+    if (s && s.name && r && r.role === 'leader' && String(s.project || '').toLowerCase().replace(/^repo:/, '') === here) found[s.name] = 1;
+  });
+  var all = Object.keys(found); return all.length === 1 ? all[0] : '';
+}
+function ppLeadNow() { return ppLead(typeof talkSessions === 'function' ? talkSessions() : [], typeof CREW !== 'undefined' ? CREW.roles : null, TALK.project || PP.project); }
 // The agents the box can write to: those with a name. An agent without a name cannot be asked for, so it is left out.
 function ppReachable(n) { return !!n && n !== 'You' && !/^Everyone/.test(n) && !/without a name|^An unnamed/i.test(n); }
 // A program (a job, a deploy) writes to the project but cannot be written to: the server says so with its messages, so it is left out by that, not by a list of names.
@@ -235,7 +251,7 @@ function ppWatch(box) {
 function ppDraftKeep() { var ta = document.getElementById('pp-say'); if (ta) PP.drafts[ta.dataset.project] = ta.value; }
 function ppBox() {
   var host = document.getElementById('talk-box'); if (!host) return;
-  ppDraftKeep(); var here = TALK.project || PP.project, names = ppNames(PP.items), to = PP.to || ppDefaultTo(PP.items, names), picked = PP.pick != null ? PP.items.find(function(m) { return m.id === PP.pick; }) : null;
+  ppDraftKeep(); var here = TALK.project || PP.project, names = ppNames(PP.items), to = PP.to || ppDefaultTo(PP.items, names, ppLeadNow()), picked = PP.pick != null ? PP.items.find(function(m) { return m.id === PP.pick; }) : null;
   var shape = [here, names.join(','), to.join(','), PP.pick].join('|');
   if (host.dataset.pp === shape && document.getElementById('pp-say')) return;
   var had = document.activeElement && document.activeElement.id === 'pp-say', keep = PP.drafts[here]; host.dataset.pp = shape;
@@ -246,12 +262,34 @@ function ppBox() {
 }
 function ppSay(ok, text) { PP.said = { ok: ok, text: text }; var el = document.getElementById('pp-line'); if (el) el.innerHTML = '<span class="' + (ok ? 'ok' : 'bad') + '">' + ppEsc(text) + '</span>'; }
 
+// ── Putting a question off, or giving the choice back ─────────────────────────
+// The same two answers as on Global (/needs/later and /needs/decide); the question is named as a mail asked of the person.
+async function ppAct(id, path, body, okText, failText) {
+  if (PP.busy) return;
+  PP.busy = true; PP.later = null; PP.sig = ''; projectPaint(true);
+  var out = await homePost(path, body(String(id))), project = PP.project;
+  PP.busy = false;
+  var done = out && ((Array.isArray(out.done) && out.done.length > 0));
+  if (done) { await ppRead(project); if (typeof detPaint === 'function') detPaint(); if (typeof convoReread === 'function') convoReread(); }
+  else PP.sig = '';
+  var why = ((out && (out.failed || out.left) || [])[0] || {}).why || (out && out.detail) || failText;
+  ppSay(!!done, done ? okText(out) : why);
+}
+function ppLater(id, when) {
+  var tz = 'UTC'; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (x) { /* keep UTC */ }
+  return ppAct(id, '/needs/later', function(k) { return { items: [{ source: 'request', id: k }], when: when, tz: tz, date: null }; },
+    function(out) { return 'Put off ' + (out.words || 'until it changes') + '. It comes back by itself.'; }, 'It could not be put off.');
+}
+function ppDecide(id) {
+  return ppAct(id, '/needs/decide', function(k) { return { keys: ['request:' + k] }; }, function() { return 'Handed back. It leaves the list until the agent reports.'; }, 'It could not be handed back.');
+}
+
 // ── Writing ─────────────────────────────────────────────────────────────────
 async function ppSend() {
   var ta = document.getElementById('pp-say'), text = ta ? ta.value.trim() : ''; if (PP.busy) return; if (!text) return ppSay(false, 'Write something first.');
   var project = ta.dataset.project;
   if (!PP.ready || PP.project !== project) return ppSay(false, 'This project is still opening. Send again in a moment.');
-  var names = ppNames(PP.items), to = PP.to || ppDefaultTo(PP.items, names), out;
+  var names = ppNames(PP.items), to = PP.to || ppDefaultTo(PP.items, names, ppLeadNow()), out;
   if (!to.length && names.length === 1) to = names;   // one agent here: nobody to choose
   var at = /(^|[\s(])@([\w-]+)/g, m, named = []; while ((m = at.exec(text))) { var hit = names.filter(function(n) { return n.toLowerCase() === m[2].toLowerCase(); })[0]; if (hit) named.push(hit); }
   PP.busy = true;
@@ -269,8 +307,11 @@ if (typeof document !== 'undefined') {
     var b = e.target.closest && e.target.closest('[data-pp]'); if (!b) return; var d = b.dataset;
     if (d.pp === 'pick') { PP.pick = PP.pick === Number(d.id) ? null : Number(d.id); PP.sig = ''; projectPaint(true); var ta = document.getElementById('pp-say'); if (ta) ta.focus({ preventScroll: true }); }
     else if (d.pp === 'unpick') { PP.pick = null; PP.sig = ''; projectPaint(true); }
+    else if (d.pp === 'later') { PP.later = PP.later === Number(d.id) ? null : Number(d.id); PP.sig = ''; projectPaint(true); }
+    else if (d.pp === 'when') ppLater(d.id, d.when);
+    else if (d.pp === 'decide') ppDecide(d.id);
     else if (d.pp === 'open') { PP.open[Number(d.id)] = true; PP.sig = ''; projectPaint(true); }
-    else if (d.pp === 'to') { var names = ppNames(PP.items), cur = PP.to || ppDefaultTo(PP.items, names); PP.to = d.name === '*' ? [] : cur.indexOf(d.name) >= 0 ? cur.filter(function(n) { return n !== d.name; }) : cur.concat(d.name); projectPaint(true); }
+    else if (d.pp === 'to') { var names = ppNames(PP.items), cur = PP.to || ppDefaultTo(PP.items, names, ppLeadNow()); PP.to = d.name === '*' ? [] : cur.indexOf(d.name) >= 0 ? cur.filter(function(n) { return n !== d.name; }) : cur.concat(d.name); projectPaint(true); }
   });
   document.addEventListener('submit', function(e) { if (e.target.matches && e.target.matches('[data-pp-form]')) { e.preventDefault(); ppSend(); } });
   document.addEventListener('input', function(e) { if (e.target.id === 'pp-say') ppDraftKeep(); });
@@ -287,4 +328,4 @@ if (typeof heldAhead === 'function') heldAhead('.crew-name[data-crew="project"]'
   PP.ids[el.dataset.id] = g.id;
   if (g.said && typeof heldPut === 'function') heldPut(ppSaid(g.id), g.said);
 });
-if (typeof module !== 'undefined' && module.exports) module.exports = { ppRuns, ppRunHtml, ppReachable, projectPaint, ppSpot, ppMoved, ppOlder, ppCrew, ppCrewHtml, ppRead, ppLeave, ppCalm, PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppLast, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout, ppFullHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { ppRuns, ppRunHtml, ppReachable, projectPaint, ppSpot, ppMoved, ppOlder, ppCrew, ppCrewHtml, ppRead, ppLeave, ppCalm, PP, ppBox, ppSend, ppDraftKeep, ppJoined, ppDay, ppThreads, ppLast, ppFlowHtml, ppDefaultTo, ppNames, ppFirst, ppToWords, ppAbout, ppFullHtml, ppLead, ppDefaultTo, ppLater, ppDecide };

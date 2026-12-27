@@ -39,12 +39,14 @@ def _continued(cwd: str) -> Script:
 
 
 @pytest.mark.parametrize("kind", sorted(_INSTALLED))
-def test_it_keeps_its_identity_through_a_server_restart(kind: str) -> None:
+def test_it_keeps_its_identity_through_a_server_restart(
+    kind: str, stack_dsn: str, redis_url: str,
+) -> None:
     program = _INSTALLED[kind]
     if not program:
         pytest.skip(f"needs {kind} installed")
     _, name, configure, run = demo.OTHERS[kind]
-    with throwaway_stack() as stack:
+    with throwaway_stack(dsn=stack_dsn, redis_url=redis_url) as stack:
         project = demo.new_project(stack)
         model = ScriptedModel(name)
         configure(stack, project, model)

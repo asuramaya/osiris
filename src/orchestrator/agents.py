@@ -3618,6 +3618,17 @@ async def fold_existing_zero_turn_phantoms(actions: Actions) -> list[dict[str, A
 # silent class) for a case nobody's been bitten by yet. A successor who is bitten by it
 # finds the gap named here, not rediscovered.
 _SEAM_NOTIFY_REASONS = {"compaction", "context-clear"}
+# what happened to the agent, in words a person reads
+_SEAM_WORDS = {"compaction": "memory was condensed", "context-clear": "conversation was cleared"}
+
+
+def seam_notice_words(handle: str, mint_because: str, heir: str, running: bool) -> str:
+    """The notice a manager gets when a worker came back after losing its memory: who, what
+    happened, which generation it goes on as, and whether it shows as running. No ids."""
+    name = handle[:1].upper() + handle[1:]
+    what = _SEAM_WORDS.get(mint_because, "memory was renewed")
+    return (f"{name}'s {what}; it goes on as generation {_generation(heir)[1]}. "
+            + ("It is running now." if running else "It does not show as running yet."))
 
 
 async def _notify_seam_manager(
@@ -3641,8 +3652,7 @@ async def _notify_seam_manager(
         return
     check = await reachability(actions.pool, heir)
     handle = bound["handle"] or heir
-    body = (f"{handle} just {mint_because.replace('-', ' ')}, new generation {heir}. "
-           f"{check['detail']}")
+    body = seam_notice_words(handle, mint_because, heir, bool(check.get("reachable")))
     await send_message(actions.pool, from_agent=heir, from_project=project,
                        to_agent=manager_seat, body=body, grade="fyi", event=True)
 

@@ -249,3 +249,37 @@ def test_story_and_answer_stand_side_by_side_under_a_question() -> None:
       return {ask:r.ppFullHtml({m:q,replies:[]},Date.now()), plain:r.ppFullHtml({m:M(6,'Bo',['Ada'],'Fine.'),replies:[]},Date.now())};""")
     assert got["ask"].count('class="pp-acts"') == 1 and got["ask"].index("Story</button>") < got["ask"].index(">Answer</button>")
     assert got["plain"].count('class="pp-acts"') == 1 and "Answer</button>" not in got["plain"]
+
+
+@needs_node
+def test_a_question_can_be_put_off_or_given_back_inside_the_project_page() -> None:
+    got = _run("""
+      global.PP=r.PP; r.PP.pick=null; r.PP.open={}; r.PP.later=null;
+      const q=M(5,'Ada',['You'],'Is the lamp in the yard bright enough?',{ask:true,open_for:['You']});
+      const shut=r.ppFullHtml({m:q,replies:[]},Date.now()); r.PP.later=5; const open=r.ppFullHtml({m:q,replies:[]},Date.now());
+      const plain=r.ppFullHtml({m:M(6,'Bo',['Ada'],'Fine.'),replies:[]},Date.now());
+      const sent=[]; global.document={getElementById:()=>null,activeElement:null}; global.netNow=()=>0; global.heldPut=()=>{}; global.heldGet=()=>null;
+      global.heldRead=async()=>({id:7,said:{items:[],older:null}}); r.PP.project='shed'; global.TALK={project:'shed'};
+      global.homePost=async(path,body)=>{ sent.push([path,body]); return path==='/needs/later' ? {done:['request:5'],words:'until tomorrow'} : {done:['request:5']}; };
+      await r.ppLater('5','tomorrow'); await r.ppDecide('5');
+      return {shut,open,plain,sent,said:r.PP.said};""")
+    assert got["shut"].count("data-pp=\"decide\"") == 1 and got["shut"].count("data-pp=\"later\"") == 1 and "data-pp=\"when\"" not in got["shut"]
+    assert got["open"].count("data-pp=\"when\"") == 4 and 'data-when="tomorrow"' in got["open"]
+    assert "You decide" not in got["plain"] and "Later" not in got["plain"]       # only a question waiting for the person has them
+    assert got["sent"][0][0] == "/needs/later" and got["sent"][0][1]["items"] == [{"source": "request", "id": "5"}] and got["sent"][0][1]["when"] == "tomorrow"
+    assert got["sent"][1] == ["/needs/decide", {"keys": ["request:5"]}]
+    assert got["said"]["ok"] and got["said"]["text"].startswith("Handed back")
+
+
+@needs_node
+def test_the_box_writes_to_the_lead_of_a_project_when_it_has_one_and_nobody_was_written_to_yet() -> None:
+    got = _run("""
+      const S=(id,name,project)=>({id,name,project,state:'working'});
+      const sessions=[S('a','Ada','shed'),S('b','Bo','shed'),S('c','Cy','barn')], roles={a:{role:'leader'},b:{role:'worker',leader:'a'},c:{role:'leader'}};
+      const two=[S('a','Ada','shed'),S('b','Bo','shed')], both={a:{role:'leader'},b:{role:'leader'}};
+      const said=[M(1,'You',['Bo'],'Hello.')];
+      return {lead:r.ppLead(sessions,roles,'shed'), barn:r.ppLead(sessions,roles,'barn'), none:r.ppLead(sessions,{},'shed'), two:r.ppLead(two,both,'shed'),
+              fresh:r.ppDefaultTo([],['Ada','Bo'],'Ada'), written:r.ppDefaultTo(said,['Ada','Bo'],'Ada'), nolead:r.ppDefaultTo([],['Ada','Bo'],''),
+              gone:r.ppDefaultTo([],['Bo'],'Ada')};""")
+    assert got["lead"] == "Ada" and got["barn"] == "Cy" and got["none"] == "" and got["two"] == ""      # one lead or none
+    assert got["fresh"] == ["Ada"] and got["written"] == ["Bo"] and got["nolead"] == [] and got["gone"] == []

@@ -29,11 +29,13 @@ def test_the_scripted_model_reads_results_in_every_format() -> None:
 
 
 @pytest.mark.parametrize("kind", sorted(_OTHERS))
-def test_each_program_carries_on_the_others_work(kind: str) -> None:
+def test_each_program_carries_on_the_others_work(
+    kind: str, stack_dsn: str, redis_url: str,
+) -> None:
     other = _OTHERS[kind]
     if not (other and _CLAUDE):
         pytest.skip("needs both programs installed")
-    with throwaway_stack() as stack:
+    with throwaway_stack(dsn=stack_dsn, redis_url=redis_url) as stack:
         entries = demo_handoff.play(stack, other, str(_CLAUDE), say=lambda _: None, kind=kind)
     wrote = {(e["what"], e["harness"], e["model"]) for e in entries}
     for harness, model in (("claude-code", demo_handoff.CLAUDE_MODEL),

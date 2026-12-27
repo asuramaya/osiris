@@ -45,6 +45,8 @@ import json
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 # This ceiling has been raised many times as genuinely new tools and parameters
 # shipped (repair and backfill verbs, object-type dispatchers, read and write doors for
 # new object types), each time only after the touched docstring was trimmed under the
@@ -72,7 +74,7 @@ TOOL_CONTRACT_EXPECTED_COUNT = 88
 # Every past raise or lowering of the two constants below is real history, tracked
 # in the commit log, not repeated here as an in-file changelog. See the module
 # docstring above for the rule that governs the next change.
-TOOL_CONTRACT_CEILING_CHARS = 140058
+TOOL_CONTRACT_CEILING_CHARS = 132327
 
 def test_ceiling_has_exactly_one_executable_assignment() -> None:
     """THE RATCHET'S OWN GUARD. This file used to carry every historical
@@ -149,3 +151,56 @@ async def test_tool_contract_has_the_expected_tool_count() -> None:
     # uses. Recorded history of individual raises lives in the module docstring's general
     # rule rather than as a per-tool changelog here.
     assert len(per_tool) == TOOL_CONTRACT_EXPECTED_COUNT
+
+
+def test_an_optional_dispatcher_parameter_is_one_short_type_list_that_accepts_what_it_did() -> None:
+    import jsonschema
+    import pytest
+    from src import mcp_server as srv
+
+    cases = [(srv._opt_s(), ["x", None], [5]), (srv._opt_int_s(), [3, None], ["x"]),
+             (srv._opt_list_s(), [["a"], None], [["a", 1], "a"])]
+    for schema, good, bad in cases:
+        assert "anyOf" not in schema and "default" not in schema
+        for value in good:
+            jsonschema.validate(value, schema)
+        for value in bad:
+            with pytest.raises(jsonschema.ValidationError):
+                jsonschema.validate(value, schema)
+
+
+_POOL = [None, "x", "", 1, 0, 1.5, True, False, [], ["x"], [1], {}, {"a": 1}]
+
+
+def _compacted_pairs(old: object, new: object, found: list[tuple[dict, dict]]) -> None:
+    if isinstance(old, dict) and isinstance(new, dict):
+        if "anyOf" in old and "anyOf" not in new and isinstance(new.get("type"), list):
+            found.append((old, new))
+        for key, value in old.items():
+            if key in new:
+                _compacted_pairs(value, new[key], found)
+    elif isinstance(old, list) and isinstance(new, list):
+        for a, b in zip(old, new, strict=False):
+            _compacted_pairs(a, b, found)
+
+
+@pytest.mark.asyncio
+async def test_the_compacted_nullable_types_take_and_refuse_the_same_values_as_before() -> None:
+    import jsonschema
+    from mcp.server.fastmcp import FastMCP
+    from src import mcp_server as srv
+
+    raw = {t.name: t for t in await FastMCP.list_tools(srv.mcp)}
+    published = {t.name: t for t in await srv.mcp.list_tools()}
+    found: list[tuple[dict, dict]] = []
+    for name, tool in published.items():
+        if name in srv._HAND_BUILT_SCHEMAS:
+            continue
+        _compacted_pairs(raw[name].inputSchema, tool.inputSchema, found)
+        if tool.outputSchema:
+            _compacted_pairs(raw[name].outputSchema, tool.outputSchema, found)
+    assert len(found) > 100       # the walk really met the nullable types of the tools
+    for old, new in found:
+        old_v, new_v = jsonschema.Draft202012Validator(old), jsonschema.Draft202012Validator(new)
+        for value in _POOL:
+            assert old_v.is_valid(value) == new_v.is_valid(value), (old, new, value)

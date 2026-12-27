@@ -6092,7 +6092,7 @@ async def _list_objects_moved(
     pool: asyncpg.Pool, *, case_id: uuid.UUID | None, types_arr: list[str] | None,
     tokens: list[str] | None, limit: int, exclude_types: list[str] | None,
     proj_canons: list[str] | None, proj_names: list[str] | None, status: str | None,
-    before_moved: datetime | None, before_id: uuid.UUID | None,
+    before_moved: datetime | None, before_id: uuid.UUID | None, quiet: bool = False,
 ) -> list[dict[str, Any]]:
     """Objects by when they last moved, newest first, over all rows.
 
@@ -6152,6 +6152,7 @@ async def _list_objects_moved(
             "             WHERE a.object_id=o.id "
             "             AND a.name IN ('name','summary','title','rationale') "
             "             AND a.value #>> '{}' ILIKE '%' || tok || '%'))) "
+            + (QUIET_SQL if quiet else "") +
             "ORDER BY m.t DESC, o.id DESC) "
             # read in the order the CTE holds, stopping at the page: the (costly) look for a
             # newer event runs only on the candidates actually reached
@@ -6269,7 +6270,7 @@ async def list_objects_scoped(
         return await _list_objects_moved(
             pool, case_id=case_id, types_arr=types_arr, tokens=tokens, limit=limit,
             exclude_types=exclude_types, proj_canons=proj_canons, proj_names=proj_names,
-            status=status, before_moved=before_moved, before_id=before_id)
+            status=status, before_moved=before_moved, before_id=before_id, quiet=quiet)
     quiet_sql = QUIET_SQL if quiet else ""
     if sort in ("made", "name", "kind"):
         # Sorted by the server over ALL rows (no cap per kind): by when it was made or by its

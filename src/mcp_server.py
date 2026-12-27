@@ -147,6 +147,37 @@ def _strip_redundant_titles(schema: Any) -> Any:
     return schema
 
 
+_PLAIN_TYPES = frozenset({"string", "integer", "number", "boolean", "array", "object"})
+_NOT_PLAIN = ("$ref", "enum", "const", "anyOf", "oneOf", "allOf", "not")
+
+
+def _compact_null_types(schema: Any) -> Any:
+    """`{"anyOf": [{"type": "string"}, {"type": "null"}]}` is the same schema as
+    `{"type": ["string", "null"]}`, in the older form every validator reads and in about
+    half the characters (173 of them across the tool list, 11 K wire chars at every agent's
+    start). Only a branch of one plain type (string, integer, number, boolean, array, object,
+    with its own keywords such as `items` kept beside it) beside `{"type": "null"}`; a branch
+    with a `$ref`, an enum, a const, or two real types stays as it is. The parent's other
+    keys (`default`, `description`) stay. Never mutates its input."""
+    if isinstance(schema, list):
+        return [_compact_null_types(v) for v in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out = {k: _compact_null_types(v) for k, v in schema.items()}
+    branches = out.get("anyOf")
+    if isinstance(branches, list) and len(branches) == 2:
+        null = [b for b in branches if b == {"type": "null"}]
+        rest = [b for b in branches if b != {"type": "null"}]
+        if len(null) == 1 and len(rest) == 1 and isinstance(rest[0], dict):
+            plain = rest[0]
+            if plain.get("type") in _PLAIN_TYPES and not any(k in plain for k in _NOT_PLAIN):
+                merged = {k: v for k, v in out.items() if k != "anyOf"}
+                merged.update({k: v for k, v in plain.items() if k != "type"})
+                merged["type"] = [plain["type"], "null"]
+                return merged
+    return out
+
+
 # HAND-BUILT DISCRIMINATED-UNION SCHEMAS: an object-type dispatcher's real inputSchema
 # (a oneOf branch per `action`) cannot come from FastMCP's own signature-driven
 # auto-generation, which only ever emits one flat object schema no matter how a
@@ -179,7 +210,7 @@ def _s(desc: str = "") -> dict[str, Any]:
 
 
 def _opt_s() -> dict[str, Any]:
-    return {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None}
+    return {"type": ["string", "null"]}
 
 
 def _b(default: bool) -> dict[str, Any]:
@@ -191,12 +222,11 @@ def _list_s() -> dict[str, Any]:
 
 
 def _opt_list_s() -> dict[str, Any]:
-    return {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}],
-            "default": None}
+    return {"type": ["array", "null"], "items": {"type": "string"}}
 
 
 def _opt_int_s() -> dict[str, Any]:
-    return {"anyOf": [{"type": "integer"}, {"type": "null"}], "default": None}
+    return {"type": ["integer", "null"]}
 
 
 def _obj_s() -> dict[str, Any]:
@@ -429,10 +459,17 @@ class BoundedMCP(FastMCP):
         change what a call validates against or how it executes, only what a model reads
         before calling. Recursive and blind to key name: `title` means the same
         auto-generated, always-redundant thing at every nesting depth (a property, an
-        array's `items`, an `anyOf` branch); no other key is touched, and the
-        `anyOf`/`null` branches pydantic emits for `Optional[...]` params stay exactly
-        as-is (not the same zero-risk shape: a strict client's validation could
-        legitimately depend on them, unlike a title no client reads)."""
+        array's `items`, an `anyOf` branch).
+
+        THE NULLABLE-TYPE COMPACTION (`_compact_null_types`): the `anyOf` pydantic emits for
+        `Optional[X]` params, `[{"type": "X"}, {"type": "null"}]`, is written as
+        `{"type": ["X", "null"]}` when X is one plain type (string, integer, number, boolean,
+        array, object, its own keywords kept beside it). That is the same JSON Schema in
+        the older form every validator reads (tests/test_tool_contract_diet.py proves with
+        jsonschema, over every tool, that the same values are taken and refused), not the
+        zero-risk shape a title is, so it is limited to exactly that shape: a branch with
+        a `$ref`, an enum, a const or two real types stays as it is, and `default` is
+        left where it was."""
         _note_connection(self.get_context())
         tools = [t for t in await super().list_tools() if not (t.meta or {}).get("deprecated")]
         if self.profile == "core":
@@ -441,8 +478,8 @@ class BoundedMCP(FastMCP):
             return core_view(tools)
         return [t.model_copy(update={
             "inputSchema": (_HAND_BUILT_SCHEMAS[t.name] if t.name in _HAND_BUILT_SCHEMAS
-                            else _strip_redundant_titles(t.inputSchema)),
-            "outputSchema": (_strip_redundant_titles(t.outputSchema)
+                            else _compact_null_types(_strip_redundant_titles(t.inputSchema))),
+            "outputSchema": (_compact_null_types(_strip_redundant_titles(t.outputSchema))
                              if t.outputSchema else t.outputSchema),
         }) for t in tools]
 

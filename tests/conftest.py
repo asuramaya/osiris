@@ -965,3 +965,22 @@ def _no_wait_between_looks(monkeypatch: pytest.MonkeyPatch) -> None:
         mod = sys.modules.get(name)
         for constant in constants if mod is not None else ():
             monkeypatch.setattr(mod, constant, 0.0)
+
+
+@pytest.fixture
+def stack_dsn(pg_dsn: str) -> Iterator[str]:
+    """An empty database of its own in this run's Postgres, for a test that starts a whole
+    server (scripts/handoff_stack.py): the container start (about 7 s) is not paid again, and the
+    test sees nothing of any other. Dropped afterwards."""
+    import uuid
+
+    name = f"stack_{uuid.uuid4().hex[:10]}"
+    admin = pg_dsn.rsplit("/", 1)[0] + "/test"
+    with psycopg.connect(admin, autocommit=True) as conn:
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    try:
+        yield pg_dsn.rsplit("/", 1)[0] + "/" + name
+    finally:
+        with psycopg.connect(admin, autocommit=True) as conn:
+            conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                sql.Identifier(name)))

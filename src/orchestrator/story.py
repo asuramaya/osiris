@@ -565,7 +565,9 @@ def _titled(text: Any) -> str:
 # what a machine wrote in the agent's name: the note a compaction leaves, the line a stop
 # leaves, the notices of the system; they stand in no story of what the agent did
 _AUTOMATIC = re.compile(
-    r"^\s*(?:[\w.-]+ )?just compaction\b|^\s*stopping;|^\s*not delivered yet:|"
+    r"^\s*(?:[\w.-]+ )?just compaction\b|"
+    r"^\s*[\w.-]+'s (?:memory was condensed|conversation was cleared|memory was renewed);|"
+    r"^\s*stopping;|^\s*not delivered yet:|"
     r"^\s*obligation (?:hygiene|stale)|^\s*deploy [0-9a-f]{6,}:|^\s*(?:mount|settle)d? by hook",
     re.I)
 

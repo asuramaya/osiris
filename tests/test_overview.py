@@ -250,3 +250,9 @@ def test_for_you_under_the_table_is_newest_first_and_a_name_the_graph_does_not_g
       o.OV.tabled=true;
       return {order:o.ovNewest([a,b]).map(n=>n.id), who:o.ovWho(a,[]), line:o.ovMsgHtml(a,{kind:'global'},[],Date.now())};""")
     assert got["order"] == ["2", "1"] and got["who"] == "" and "ov-who" not in got["line"]
+
+
+@needs_node
+def test_the_box_of_global_says_in_one_short_line_what_it_does() -> None:
+    got = _run("return {text:o.ovPlaceholder?o.ovPlaceholder({kind:'global'},null,[]):null};")
+    assert got["text"] == "Answer a message, or start with @name" and len(got["text"]) <= 40   # one line on a 360 px phone

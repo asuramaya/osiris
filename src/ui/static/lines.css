@@ -187,7 +187,7 @@
 /* on a phone each closed line is exactly 40 px and the part is as tall as a whole number of them, so it ends between two lines */
 @media (max-width: 720px) {
   .ov-one { height: 40px; min-height: 40px; padding-top: 0; padding-bottom: 0; align-items: center; }
-  .ov-global #ov-flow, .ov-project #ov-flow { max-height: calc(44px + 6 * 40px + 8px); }
+  .ov-global #ov-flow, .ov-project #ov-flow { max-height: calc(38px + 6 * 40px);   /* the head (38) and six whole lines: the part ends between two lines, no seventh peeks out */ }
 }
 .tb-find { padding: 0 12px 8px; }
 .tb-find input { width: 100%; min-height: 32px; box-sizing: border-box; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; font-size: 14px; }
@@ -221,3 +221,6 @@
 .pp-top { padding-top: 4px; }
 .pp-label { line-height: 24px; }
 .tb-h-when { display: flex; gap: 6px; justify-content: flex-end; white-space: nowrap; }
+
+/* a finger needs 40 px: the group chips over a phone's table and the sort words */
+@media (pointer: coarse) { .gm-chip, .gm-kinds .gm-chip { min-height: 40px; } }

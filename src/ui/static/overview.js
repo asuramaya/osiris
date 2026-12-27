@@ -155,7 +155,7 @@ function ovMsgHtml(n, scope, sessions, now) {
 // ── The box ─────────────────────────────────────────────────────────────────
 // The same box as an agent's conversation. It is drawn when its shape changes (who it answers), never while it is typed in.
 function ovBoxKey(scope, n) { return n ? ovKey(n) : 'write:' + scope.kind + ':' + (scope.id || ''); }
-function ovPlaceholder(scope, n, sessions) { return n ? 'Answer ' + ovWho(n, sessions) : scope.kind === 'project' ? 'Message ' + scope.id : 'Press a message to answer it, or start with @name'; }
+function ovPlaceholder(scope, n, sessions) { return n ? 'Answer ' + ovWho(n, sessions) : scope.kind === 'project' ? 'Message ' + scope.id : 'Answer a message, or start with @name'; }
 function ovBoxPaint(scope, n, sessions) {
   var host = document.getElementById('talk-box'); if (!host) return;
   var key = ovBoxKey(scope, n), ta = document.getElementById('ov-answer'), shape = key + '|' + (n ? ovWho(n, sessions) : '');
@@ -373,4 +373,4 @@ if (typeof document !== 'undefined') {
     e.preventDefault(); ovSendNow();
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { OV, overviewPaint, ovPlain, ovWords2, ovWhy, ovUndo, ovDone, ovAnswer, ovLater, ovIsQuestion, ovQuestions, ovWords, ovWho, ovCan, ovMsgHtml, ovAsc, ovNewest, ovPick, ovDecide, ovWrite, ovBoxPaint, ovCurrent };
+if (typeof module !== 'undefined' && module.exports) module.exports = { OV, overviewPaint, ovPlain, ovWords2, ovWhy, ovUndo, ovDone, ovAnswer, ovLater, ovIsQuestion, ovQuestions, ovWords, ovWho, ovCan, ovMsgHtml, ovPlaceholder, ovAsc, ovNewest, ovPick, ovDecide, ovWrite, ovBoxPaint, ovCurrent };

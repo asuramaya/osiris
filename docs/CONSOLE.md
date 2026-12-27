@@ -70,8 +70,10 @@ Press Global, or a project's name, in the path. A browser that has stored nothin
   things it holds, its brightness when it last moved), the agents round the project they work in, and one
   line for each pair that wrote to each other. Press a cloud to step into that project.
 - **A project** has a switch of three: **Conversation | Table | Map**. The conversation is the
-  project's own: what needs you stands in it as messages and you answer in the box at the foot; with nothing
-  waiting it shows the newest messages. The table is every thing of the project. The map is the project
+  project's own: what needs you stands in it as messages and you answer in the box at the foot, or press
+  **You decide** (the choice goes back to the agent) or **Later** (this evening, tomorrow, next week, or when it
+  changes); with nothing waiting it shows the newest messages. The box writes to the one you wrote to last, else to the
+  project's lead when it has one, else to everyone. The table is every thing of the project. The map is the project
   from the inside: its agents, and around each what it made, the newest nearest. What you chose is kept for each
   project in this browser.
 

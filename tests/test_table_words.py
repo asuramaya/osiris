@@ -105,3 +105,27 @@ async def test_a_common_word_is_counted_once_and_not_for_every_page(
     assert first == await compositions._ids_with_words(actions.pool, ["oiled", "hinge"])
     assert first[0] and first[1] == ["oiled"]
     assert list(known) == ["oiled"]
+
+
+@pytest.mark.parametrize("sort", ["made", "moved"])
+async def test_a_notice_of_the_system_is_no_line_of_the_table_in_either_order(
+    actions: Actions, sort: str,
+) -> None:
+    from src.orchestrator.mailbox import send_message
+
+    now = datetime.now(UTC)
+    ids = {}
+    for key, body, event in (
+            ("notice", "Ada's memory was condensed; it goes on as generation 3.", True),
+            ("plain", "The lamp is bright again.", False)):
+        sent = await send_message(actions.pool, from_agent="agent:ada", from_project="barnyard",
+                                  to_agent="agent:bo", body=body, grade="fyi", event=event)
+        oid = await actions.create_or_find_object("Message", f"message:{sent['id']}", "agent:ada")
+        await actions.assert_property(oid, "summary", body, "agent:ada", now, 0.9)
+        ids[key] = f"message:{sent['id']}"
+    rows = await list_objects_scoped(actions.pool, sort=sort, quiet=True, object_types=["Message"])
+    got = {r["canonical"] for r in rows}
+    assert ids["plain"] in got and ids["notice"] not in got
+    every = await list_objects_scoped(
+        actions.pool, sort=sort, quiet=False, object_types=["Message"])
+    assert ids["notice"] in {r["canonical"] for r in every}      # still there for the search

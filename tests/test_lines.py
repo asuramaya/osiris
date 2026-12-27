@@ -96,3 +96,9 @@ def test_no_text_in_the_stylesheets_is_smaller_than_11_px_and_the_files_tree_sha
 def test_the_empty_messages_tab_says_messages_not_letters() -> None:
     side = (_STATIC / "side.js").read_text()
     assert "No messages here." in side and "No letters here" not in side
+
+
+def test_on_a_phone_the_for_you_part_is_its_head_and_six_whole_lines() -> None:
+    from pathlib import Path
+    css = (Path(__file__).resolve().parents[1] / "src" / "ui" / "static" / "lines.css").read_text()
+    assert "#ov-flow { max-height: calc(38px + 6 * 40px);" in css      # the head is 38 px, a line 40: no seventh line peeks out

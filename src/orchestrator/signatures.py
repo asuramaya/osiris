@@ -16,12 +16,21 @@ from __future__ import annotations
 
 import re
 
+# A NAME THAT IS CUT SHORT IS NOT A NAME. A line that ends in the middle of the sender's name (the
+# output of a send piped to `head -c 40`) read as the newest act of the session and named an agent
+# that does not exist, and every wake of that seat was refused as "crossed registry". So an act
+# counts only when its name is followed by its closing quote, and a greeting only when something
+# that cannot belong to a name follows it.
 SIGNED_ACTS = [
-    re.compile(r'\\?"sent\\?":\s*\d+,\s*\\?"from\\?":\s*\\?"(agent:[A-Za-z0-9._-]+)'),
-    re.compile(r'\\?"agent\\?":\s*\\?"(agent:[A-Za-z0-9._-]+)\\?",\s*\\?"project\\?"'),
+    re.compile(
+        r'\\?"sent\\?":\s*\d+,\s*\\?"from\\?":\s*\\?"(agent:[A-Za-z0-9._-]+)\\?"'),
+    re.compile(
+        r'\\?"agent\\?":\s*\\?"(agent:[A-Za-z0-9._-]+)\\?",\s*\\?"project\\?"'),
 ]
 SIGNED_WHISPERS = [
-    re.compile(r"knows you as (agent:[A-Za-z0-9._-]+)"),
+    re.compile(
+        r"knows you as (agent:[A-Za-z0-9._-]*[A-Za-z0-9])"
+        r"(?![A-Za-z0-9_-])(?=\s|[,.;:!?)]|\\?[\"'])"),
 ]
 SIGNED = [*SIGNED_ACTS, *SIGNED_WHISPERS]
 

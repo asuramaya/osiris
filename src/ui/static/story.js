@@ -155,7 +155,7 @@ function storyThingHtml(d) {
 }
 // The thing before and the thing after of the same agent: two buttons, and the arrow keys.
 // What a machine wrote (a notice of a new generation, "stopping; assignment ...") is not a thing the agent did: Before and After leave it out and take the nearest real thing.
-const STORY_MACHINE = /just compaction|new generation|compaction[,.]? |^\s*(stopping|assignment|automatic|auto-|session (ended|started)|heartbeat)\b|^\s*\[?(deploy|cron|hook)\b/i;
+const STORY_MACHINE = /just compaction|new generation|memory was condensed|conversation was cleared|compaction[,.]? |^\s*(stopping|assignment|automatic|auto-|session (ended|started)|heartbeat)\b|^\s*\[?(deploy|cron|hook)\b/i;
 function storyReal(e) { return !(e && e.kind === 'mail' && STORY_MACHINE.test(String(e.words || ''))); }
 function storyNeighbours(d) {
   var a = d && d.around || {}, b = (a.before || []).filter(storyReal).slice(-1)[0], n = (a.after || []).filter(storyReal)[0];

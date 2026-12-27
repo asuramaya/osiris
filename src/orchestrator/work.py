@@ -14,6 +14,7 @@ thread change, signed as the operator, so each can be traced and `close` can be 
 """
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -277,13 +278,9 @@ def _can(pile: str, kind: str | None) -> list[str]:
     return acts
 
 
-async def read_items(pool: asyncpg.Pool, now: datetime | None = None) -> list[dict[str, Any]]:
-    """Every open thread of every project with its pile, its owner and what can be done with it.
-    The same for every filter of `read_work`, so it is read once for all of them."""
-    now = now or datetime.now(UTC)
-    names_live = await _live(pool, now)
-    rows = [dict(r) for r in await pool.fetch(
-        _ROWS, list(_HOUSEKEEPING), list(AUTOMATIC_WRITERS), list(AUTOMATIC_LIKE), OPERATOR)]
+def _items(
+    rows: list[dict[str, Any]], names_live: tuple[dict[str, str], set[str]], now: datetime,
+) -> list[dict[str, Any]]:
     names, live = names_live
     items = []
     for row in rows:
@@ -298,6 +295,17 @@ async def read_items(pool: asyncpg.Pool, now: datetime | None = None) -> list[di
             "automatic": bool(row.get("automatic")), "default_owner": why == _BY_DEFAULT,
             "can": _can(which, kind)})
     return items
+
+
+async def read_items(pool: asyncpg.Pool, now: datetime | None = None) -> list[dict[str, Any]]:
+    """Every open thread of every project with its pile, its owner and what can be done with it.
+    The same for every filter of `read_work`, so it is read once for all of them."""
+    now = now or datetime.now(UTC)
+    names_live = await _live(pool, now)
+    rows = [dict(r) for r in await pool.fetch(
+        _ROWS, list(_HOUSEKEEPING), list(AUTOMATIC_WRITERS), list(AUTOMATIC_LIKE), OPERATOR)]
+    # beside the loop: hundreds of long texts are read for their titles after a start
+    return await asyncio.to_thread(_items, rows, names_live, now)
 
 
 async def read_work(

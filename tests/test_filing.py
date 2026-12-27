@@ -260,3 +260,15 @@ async def test_a_question_about_some_never_reads_all_and_a_placed_one_is_not_ask
     assert asked[0][1] == 4 and {n for _sql, n in asked[1:]} == {1}
     assert not [sql for sql, _n in asked if "$1::uuid[] IS NULL" in sql]
     assert "$1::uuid[] IS NULL" not in filing._of_these(filing._SENDERS, placed)
+
+
+def test_the_notice_of_a_new_generation_is_known_in_old_and_new_words() -> None:
+    from src.orchestrator.conversation_filing import is_notice
+    from src.orchestrator.story import _AUTOMATIC
+
+    for body in ("Ada's memory was condensed; it goes on as generation 3. It is running now.",
+                 "Ada's conversation was cleared; it goes on as generation 4. It is running now.",
+                 "ada just compaction, new generation agent:x-ii. the daemon's job state is live"):
+        assert is_notice("agent:ada", body) and _AUTOMATIC.match(body), body
+    plain = "Ada's memory of the roof is good; it goes on as before."
+    assert not is_notice("agent:ada", plain) and not _AUTOMATIC.match(plain)

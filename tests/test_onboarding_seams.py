@@ -180,7 +180,8 @@ async def test_a_compaction_mint_notifies_the_managed_by_manager(
     assert row["from_agent"] == heir
     assert row["to_agent"] == "seat:cccc9999"
     assert row["grade"] == "fyi"
-    assert "worker1" in row["body"] and "compaction" in row["body"]
+    assert row["body"] == ("Worker1's memory was condensed; it goes on as generation 2. "
+                           "It is running now.")
 
     # THE LOOP CLOSES: the manager's own SEAT-address inbox read surfaces it, not just a
     # row in the table. The whole point of the bug being about PERCEPTION, not storage.
@@ -188,7 +189,8 @@ async def test_a_compaction_mint_notifies_the_managed_by_manager(
                             mark_read=False)
     assert any(m["body"] == row["body"] and m["from"] == heir for m in seen), (
         "the manager's own inbox read must surface the notify, not just the messages table")
-    assert "cccc0001 is live right now" in row["body"], (
+    assert "agent:" not in row["body"] and "cccc0001" not in row["body"]      # no ids
+    assert "It is running now." in row["body"], (
         "the daemon's OWN confirmation must ride inline, not a bare claim")
     assert seat_id != "seat:cccc9999"  # sanity: worker and manager are distinct seats
 

@@ -38,11 +38,13 @@ def test_a_hidden_tab_asks_only_which_version_runs(
             asked: list[str] = []
             page.on("request", lambda r: asked.append(r.url.split("/", 3)[3].split("?")[0]))
             await page.wait_for_timeout(1500)
+            # the page's clock is the test's: the nine seconds are run through, not waited out
+            await page.clock.install()
             for away in (False, True):
                 await page.evaluate(_TAB, away)
-                await page.wait_for_timeout(700)
+                await page.clock.run_for(700)
                 asked.clear()
-                await page.wait_for_timeout(9000)        # every reading comes round in 8 s
+                await page.clock.run_for(9000)           # every reading comes round in 8 s
                 out["hidden" if away else "in front"] = list(asked)
             await browser.close()
         return out

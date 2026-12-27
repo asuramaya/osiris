@@ -20,11 +20,13 @@ _CRUSH, _CLAUDE = demo_handoff.find_crush(), shutil.which("claude")
 
 
 @pytest.mark.skipif(not (_CRUSH and _CLAUDE), reason="needs both programs installed")
-def test_each_program_carries_on_the_others_work_on_the_small_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_each_program_carries_on_the_others_work_on_the_small_profile(
+    monkeypatch: pytest.MonkeyPatch, stack_dsn: str, redis_url: str,
+) -> None:
     monkeypatch.setattr(demo_handoff, "second_session", demo_handoff_core.second_session)
     monkeypatch.setattr(demo_handoff, "third_session", demo_handoff_core.third_session)
     monkeypatch.setattr(demo_handoff, "_config_crush", demo_handoff_core._config_crush)
-    with throwaway_stack(**demo_handoff_core.CORE) as stack:
+    with throwaway_stack(dsn=stack_dsn, redis_url=redis_url, **demo_handoff_core.CORE) as stack:
         entries = demo_handoff.play(stack, str(_CRUSH), str(_CLAUDE), say=lambda _: None)
     wrote = {(e["what"], e["harness"], e["model"]) for e in entries}
     for harness, model in (("claude-code", demo_handoff.CLAUDE_MODEL), ("crush", demo_handoff.CRUSH_MODEL)):

@@ -246,9 +246,15 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         # They are asked once here, in turn, by the console itself, so the first browser finds them
         # kept.
         prime = asyncio.create_task(_prime(app)) if own else None
+        from src.orchestrator.loop_lag import LoopLag
+
+        stalls = LoopLag(say=True)      # one line in the log for each time nobody was answered
+        if own:
+            stalls.start()
         try:
             yield
         finally:
+            stalls.stop()
             if prime is not None:
                 prime.cancel()
                 with suppress(asyncio.CancelledError):

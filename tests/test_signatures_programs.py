@@ -31,3 +31,19 @@ def test_what_an_agent_of_the_registry_looks_like() -> None:
         assert is_agent_id(real)
     for program in ("agent:commit-queue", "agent:sender", "agent:", "cron:undelivered"):
         assert not is_agent_id(program)
+
+
+def test_a_name_cut_short_is_not_the_newest_act() -> None:
+    """The output of a send piped to `head -c 40` ends in the middle of the sender's name; that
+    line named an agent that does not exist and made the daemon refuse every wake of the seat."""
+    whole = '{"sent":27800,"from":"agent:seat-aa11bb22-g73","conversation":1}'
+    cut = '{\\"sent\\":27833,\\"from\\":\\"agent:seat-aa11bb2\\nShell cwd was reset'
+    assert newest_signatures([_sent("agent:seat-aa11bb22-g73"), cut]) == (
+        "agent:seat-aa11bb22-g73", None)
+    assert newest_signatures([whole, cut]) == ("agent:seat-aa11bb22-g73", None)
+    assert newest_signatures([cut]) == (None, None)
+    assert newest_signatures(['{"agent":"agent:seat-aa11bb22-g73","project":"p"}']) == (
+        "agent:seat-aa11bb22-g73", None)
+    greeting = "the server knows you as agent:seat-aa11bb22-g73. Carry on"
+    assert newest_signatures([greeting]) == (None, "agent:seat-aa11bb22-g73")
+    assert newest_signatures(["knows you as agent:seat-aa11bb2\\nShell cwd"]) == (None, None)

@@ -6,38 +6,51 @@ observer a blocked loop cannot freeze) watches it; when the heartbeat is more th
 loop thread's own stack every `sample_ms` until it moves again. Samples are aggregated by the
 innermost frames, so a stall reads as "N ms blocked in X" rather than a wall of stacks.
 
-Nothing here writes or reads the database. `snapshot()` is what tool_traffic hands back."""
+Nothing here writes or reads the database. `snapshot()` is what tool_traffic hands back. With
+`say` each stall is one line in the log as well: the console has no other place that keeps when
+it stood, and in what."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import sys
 import threading
 import time
 from typing import Any
+
+_log = logging.getLogger("osiris.stall")
 
 THRESHOLD_MS = 150
 _INTERVAL_MS = 50
 _SAMPLE_MS = 20
 _FRAMES = 4
 _KEEP = 40  # distinct stall sites kept; the rest fold into "other"
+_SAID_MOST = 200  # lines after one start: a bad day does not fill the log
 
 
 def _site(frame: Any) -> str:
     """The innermost `_FRAMES` frames of a stack, leaf first, as file:function:line. Walks
     f_back directly: traceback.extract_stack reads source lines, and that file I/O inside the
-    sampler would starve it of the very samples it exists to take."""
+    sampler would starve it of the very samples it exists to take. Where those are all a
+    library's, the nearest function of ours that led there stands last."""
     out: list[str] = []
-    while frame is not None and len(out) < _FRAMES:
+    ours = False
+    while frame is not None and (len(out) < _FRAMES or not ours):
         code = frame.f_code
-        name = code.co_filename.split("/site-packages/")[-1].split("/src/")[-1]
-        out.append(f"{name}:{code.co_name}:{frame.f_lineno}")
+        own = "/src/" in code.co_filename and "/site-packages/" not in code.co_filename
+        if len(out) < _FRAMES or own:
+            name = code.co_filename.split("/site-packages/")[-1].split("/src/")[-1]
+            out.append(f"{name}:{code.co_name}:{frame.f_lineno}")
+        ours = ours or own
         frame = frame.f_back
     return " < ".join(out)
 
 
 class LoopLag:
     def __init__(self, threshold_ms: int = THRESHOLD_MS, interval_ms: int = _INTERVAL_MS,
-                 sample_ms: int = _SAMPLE_MS) -> None:
+                 sample_ms: int = _SAMPLE_MS, say: bool = False) -> None:
+        self._say = say
+        self._said = 0
         self.threshold = threshold_ms / 1000
         self.interval = interval_ms / 1000
         self.sample = sample_ms / 1000
@@ -76,6 +89,7 @@ class LoopLag:
     def _watch(self) -> None:
         stall_started: float | None = None
         last_sample = 0.0
+        here: dict[str, float] = {}     # this stall's own sites
         while not self._stop.wait(self.sample if stall_started else self.interval / 2):
             late = time.monotonic() - self._beat - self.interval
             if late > self.threshold:
@@ -90,6 +104,7 @@ class LoopLag:
                 frame = sys._current_frames().get(self._loop_thread or -1)
                 if frame is not None:
                     site = _site(frame)
+                    here[site] = here.get(site, 0.0) + dt_ms
                     with self._lock:
                         row = self._sites.setdefault(site, [0, 0.0])
                         row[0] += 1
@@ -104,6 +119,11 @@ class LoopLag:
                         for k in sorted(self._sites, key=lambda s: self._sites[s][1])[:-_KEEP]:
                             del self._sites[k]
                 stall_started = None
+                if self._say and here and self._said < _SAID_MOST:
+                    self._said += 1
+                    _log.warning("answered nobody for %d ms, most of it in %s", blocked,
+                                 max(here, key=lambda s: here[s]))
+                here = {}
 
     def snapshot(self, top: int = 10) -> dict[str, Any]:
         with self._lock:

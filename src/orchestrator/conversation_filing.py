@@ -18,7 +18,9 @@ from src.orchestrator.mailbox import OPERATOR_ADDR
 
 # what an agent's own hooks sent in its name before a notice was marked as one
 _NOTICE = re.compile(
-    r"^(?:stopping; |[\w.-]+ just [\w ]+, new generation agent:|smoke:|OBLIGATION |"
+    r"^(?:stopping; |[\w.-]+ just [\w ]+, new generation agent:|"
+    r"[\w.-]+'s (?:memory was condensed|conversation was cleared|memory was renewed); |"
+    r"smoke:|OBLIGATION |"
     r"NO-REGROW |obligation )")
 BATCH = 2000
 
