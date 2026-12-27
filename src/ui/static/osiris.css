@@ -3521,7 +3521,7 @@ button.sd-open { cursor: pointer; }
 .df-gap { color: var(--muted); padding: 0 0 0 40px; line-height: 1; user-select: none; }
 /* ---- The Global page and a project's page (overview.js): one question at a time, a tile for each project, a line for each agent ---- */
 /* The Global page and a project's page are made like a conversation: the same frame, the flow filling from the foot, the same box. */
-.ov { display: flex; flex-direction: column; justify-content: flex-end; min-height: 100%; }
+.ov { display: flex; flex-direction: column; justify-content: flex-start; min-height: 100%; }
 .ov-msg { cursor: pointer; border-radius: 8px; }
 .ov-msg:hover { background: var(--panel2); }
 .ov-msg:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }

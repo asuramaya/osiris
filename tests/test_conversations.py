@@ -995,3 +995,41 @@ async def test_former_pointers_are_not_taken_after_the_first_run_and_can_be_fill
     await rr.undo(p)
     assert await p.fetchval("SELECT merged_into FROM conversations WHERE id=$1", gone) is None
     assert await p.fetchval("SELECT merged_into FROM conversations WHERE id=$1", old) == gone
+
+
+async def test_a_bare_read_has_the_same_messages_and_the_same_open_questions(actions: Actions) -> None:
+    from src.orchestrator import conversation_reads as cr
+    from src.orchestrator.messages import Names
+    p = actions.pool
+    await _seed(p, "bare")
+
+    async def say(who: str, body: str, **kw: Any) -> int:
+        return int((await send_message(p, from_agent=who, from_project="bare", to_project="bare", body=body, **kw))["id"])
+    first = await say("agent:aaa", "who paints?", people=["agent:bbb", "agent:ccc"], grade="ask")
+    await say("agent:bbb", "I do", reply_to=first)
+    await say("agent:bbb", "and who oils?", people=["agent:aaa"], grade="ask")
+    done = await say("agent:ccc", "is it dry?", people=["agent:aaa"], grade="ask")
+    await say("agent:aaa", "yes, or is it?", reply_to=done, grade="ask", people=["agent:ccc"])   # an answer is not itself a wait
+    for n in range(6):
+        await say("agent:ddd", f"note {n}")
+    cid = await conv.standing_of(p, "bare")
+    assert cid
+    for limit, before in ((40, None), (3, None), (4, first + 5), (2, first + 1)):
+        whole = await cr.read_conversation(p, Names(), cid, limit=limit, before=before)
+        bare = await cr.read_conversation(p, Names(), cid, limit=limit, before=before, bare=True)
+        assert whole and bare and whole["items"] == bare["items"] and whole["older"] == bare["older"]
+        assert whole["threads"] and "threads" not in bare and "waiting" not in bare
+    owed = {m["id"]: m["open_for"] for m in (await cr.read_conversation(p, Names(), cid, bare=True) or {})["items"] if m["ask"]}
+    assert len(owed[first]) == 1 and owed[done] == []
+
+
+async def test_a_project_in_which_nothing_was_said_opens_empty_and_an_unknown_number_does_not(actions: Actions) -> None:
+    from src.orchestrator import conversation_reads as cr
+    from src.orchestrator.messages import Names
+    p = actions.pool
+    cid = await conv.standing(p, "silent", "console")
+    for bare in (True, False):
+        got = await cr.read_conversation(p, Names(), cid, bare=bare)
+        assert got and got["items"] == [] and got["older"] is None and got["project"] == "silent"
+    assert await cr.read_conversation(p, Names(), cid + 999) is None
+    assert await cr.read_conversation(p, Names(), 1) is None

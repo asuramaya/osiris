@@ -6187,6 +6187,8 @@ QUIET_SQL = (
 # A word that more things than this have is a common one: the newest page is full of it soon, so it
 # is looked for row by row. A rarer one is looked up in the indexes of words.
 _COMMON_WORD = 2000
+_COMMON_FOR = 600.0                    # seconds before a common word is counted again
+_common_words: dict[str, float] = {}   # which only says how it is looked for, never what is found
 
 
 async def _ids_with_words(
@@ -6197,7 +6199,9 @@ async def _ids_with_words(
     found: set[uuid.UUID] | None = None
     left: list[str] = []
     for tok in tokens or []:
-        if len(tok) < 3:             # the index holds three letters at a time
+        word, now = tok.lower(), time.monotonic()
+        # the index holds three letters at a time; and a common word is not counted for every page
+        if len(tok) < 3 or now - _common_words.get(word, -_COMMON_FOR) < _COMMON_FOR:
             left.append(tok)
             continue
         rows = await pool.fetch(
@@ -6207,6 +6211,9 @@ async def _ids_with_words(
             "UNION ALL (SELECT id FROM objects WHERE canonical ILIKE $1 LIMIT $2)",
             f"%{tok}%", _COMMON_WORD)
         if len(rows) >= _COMMON_WORD:
+            if len(_common_words) >= 500:
+                _common_words.clear()
+            _common_words[word] = now
             left.append(tok)
             continue
         ids = {r["id"] for r in rows}
@@ -6285,7 +6292,17 @@ async def list_objects_scoped(
             keyset = (f"({key_value}::{kind} IS NULL OR (o.{col}, o.id) {op} "
                       f"({key_value}, COALESCE($9, '{edge}'::uuid)))")
             order = f"o.{col} {way}, o.id {way}"
-        ids, tokens = await _ids_with_words(pool, tokens)
+        if quiet and types_arr and "Agent" in types_arr and (
+                set(types_arr) <= {"Agent", "Seat", "Person"}):
+            # of the agents only those with a seat are shown, a few of tens of thousands: start
+            # from them instead of going through all, and look for the words in these few
+            ids: list[uuid.UUID] | None = [r["id"] for r in await pool.fetch(
+                "SELECT from_id AS id FROM links WHERE type = 'holds' "
+                "  AND (valid_until IS NULL OR valid_until > now()) "
+                "UNION SELECT id FROM objects WHERE type = ANY($1::text[]) AND type <> 'Agent'",
+                types_arr)]
+        else:
+            ids, tokens = await _ids_with_words(pool, tokens)
         among = " AND o.id = ANY($13::uuid[])" if ids is not None else ""
         rows = await pool.fetch(
             _PROJECT_MEMBERS_CTE + "SELECT id, type, canonical, status, created_at FROM objects o "

@@ -85,6 +85,23 @@ def _project_of(session_dir: Path) -> str | None:
     return decode_claude_project_name(session_dir.parent.name) or None
 
 
+def _lines_of(transcript: Path) -> list[str]:
+    """Its lines, read one at a time: decoding tens of megabytes in one call holds every other
+    thread. Call it from a side thread."""
+    with transcript.open(encoding="utf-8", errors="replace") as f:
+        return list(f)
+
+
+def _models_of(transcript: Path) -> tuple[list[str], str | None]:
+    """The models it ran on, in order, and the one it runs on now."""
+    lines = _lines_of(transcript)
+    return models_in(lines), latest_model(lines)
+
+
+def _tool_use_lines(transcript: Path) -> list[str]:
+    return [line for line in _lines_of(transcript) if '"tool_use"' in line]
+
+
 async def scan_subagents(session_dir: Path) -> list[SubAgent]:
     """Parse a session's `subagents/` tree into SubAgent nodes. Each node's model is read
     from its own transcript tail, which is the fix for the collapse described above. Sorted
@@ -112,10 +129,7 @@ async def scan_subagents(session_dir: Path) -> list[SubAgent]:
         model: str | None = None
         history: list[str] = []
         try:  # read the whole (bounded) sub-agent transcript once: current model + swap history
-            text = await asyncio.to_thread(transcript.read_text, "utf-8", "replace")
-            lines = text.splitlines()
-            history = models_in(lines)
-            model = latest_model(lines)
+            history, model = await asyncio.to_thread(_models_of, transcript)
         except OSError:
             pass
         last_active = datetime.fromtimestamp(transcript.stat().st_mtime, UTC)
@@ -147,11 +161,11 @@ async def _emitted_tool_use_ids(transcript: Path) -> set[str]:
     pre-filtered cheaply so only the few tool_use records are JSON-parsed."""
     ids: set[str] = set()
     try:
-        text = await asyncio.to_thread(transcript.read_text, "utf-8", "replace")
+        lines = await asyncio.to_thread(_tool_use_lines, transcript)
     except OSError:
         return ids
-    for line in text.splitlines():
-        if '"tool_use"' not in line or '"id"' not in line:
+    for line in lines:
+        if '"id"' not in line:
             continue
         try:
             rec = json.loads(line)
@@ -177,12 +191,10 @@ async def _has_own_observation(transcript: Path) -> bool:
     rebuttal reads (it only clamps an ancestor that provably never looked, so a genuine
     verification is never deflated)."""
     try:
-        text = await asyncio.to_thread(transcript.read_text, "utf-8", "replace")
+        lines = await asyncio.to_thread(_tool_use_lines, transcript)
     except OSError:
         return False
-    for line in text.splitlines():
-        if '"tool_use"' not in line:
-            continue
+    for line in lines:
         try:
             rec = json.loads(line)
         except ValueError:
@@ -400,8 +412,7 @@ async def register_spawn(
     model: str | None = None
     if transcript is not None:
         try:
-            text = await asyncio.to_thread(transcript.read_text, "utf-8", "replace")
-            model = latest_model(text.splitlines())
+            _, model = await asyncio.to_thread(_models_of, transcript)
         except OSError:
             model = None
         if model:

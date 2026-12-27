@@ -108,9 +108,11 @@ async def _resolve(pool: asyncpg.Pool, ref: str) -> asyncpg.Record | None:
     ref = (ref or "").strip()
     if not ref:
         return None
-    if ref.isdigit():
-        ref = f"message:{ref}"
     sel = "SELECT id, type, canonical, created_at FROM objects "
+    if ref.isdigit():
+        mail = await pool.fetchrow(sel + "WHERE canonical = $1 LIMIT 1", f"message:{ref}")
+        if mail is not None or not _SHORT.match(ref):
+            return mail             # else digits only by chance: the first letters of an id
     if ":" in ref:
         found = await pool.fetchrow(
             sel + "WHERE canonical = $1 ORDER BY (type IN ('Decision','Thread','Commit',"

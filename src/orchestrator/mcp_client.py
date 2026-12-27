@@ -29,11 +29,18 @@ async def call_mcp_tool(
                 await session.initialize()
                 result = await session.call_tool(name, arguments or {})
         if result.isError:
-            return f"error: {result.content}"
+            return f"error: {tool_error_words(result.content)}"
         data = result.structuredContent
         return data if isinstance(data, dict) else f"error: unexpected shape {data!r}"
     except Exception as e:  # noqa: BLE001 - report, never crash the caller
         return f"error: {e}"
+
+
+def tool_error_words(content: Any) -> str:
+    """The words a refused tool call came back with: the text of each block, not the library's
+    own printout of the block objects."""
+    parts = [str(getattr(block, "text", block)) for block in (content or [])]
+    return " ".join(p for p in parts if p).strip() or "the memory server refused the call"
 
 
 def _tool_fingerprint(description: str | None, input_schema: Any) -> str:

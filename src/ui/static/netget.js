@@ -46,13 +46,46 @@ function netSleep(ms) { return new Promise(function(done) { setTimeout(done, ms)
 var NET_EARLY = {};
 function netEarlyStart() {
   var now = Date.now();
-  // an address that names an agent is opened for its conversation: that is asked for first of all
-  var open = null; try { open = new URLSearchParams(location.search); } catch (e) { /* no address to read */ }
-  var job = open && !open.get('sub') && (/^agent:([\w-]+)$/.exec(open.get('open') || '') || [])[1], talk = job ? ['/sessions/' + job + '/conversation?limit=60', '/sessions/' + job + '/looked'] : [];
-  talk.concat(['/home?happened=no', '/console/list', '/home/startable', '/agents/status', '/agents/roles', '/needs', '/permissions', '/global']).forEach(function(u) {
+  // what will stand in the middle of the page is asked for first of all: a browser has six connections to one address
+  var ask = function(u) {
     var ctl = typeof AbortController === 'function' ? new AbortController() : null;
-    NET_EARLY[u] = { at: now, ctl: ctl, res: fetch(u, ctl ? { signal: ctl.signal } : undefined).catch(function() { return null; }) };
-  });
+    return (NET_EARLY[u] = { at: Date.now(), ctl: ctl, res: fetch(u, ctl ? { signal: ctl.signal } : undefined).catch(function() { return null; }) }).res;
+  };
+  // what an answer names is asked for as soon as it is there; the answer itself is left whole for the page
+  var then = function(res, more) { res.then(function(r) { return r && r.ok ? r.clone().json() : null; }).then(function(d) { if (d) more(d); }).catch(function() { /* the page asks for it itself */ }); };
+  var talk = function(job) { ask('/sessions/' + job + '/conversation?limit=60'); ask('/sessions/' + job + '/looked'); };
+  var middle = netMiddle();
+  if (middle.job) talk(middle.job);
+  else if (middle.project) ask(NET_PROJECT(middle.project));
+  else if (middle.map) ask('/map/global');
+  else if (middle.table) NET_EARLY.table = { at: now, body: NET_TABLE, res: fetch('/compositions/run-spec', { method: 'POST', headers: { 'content-type': 'application/json' }, body: NET_TABLE }).catch(function() { return null; }) };
+  var home = ask('/home?happened=no');
+  if (middle.latest) then(home, function(d) { var job = netLatest(d.sessions); if (job) talk(job); });
+  ['/console/list', '/home/startable', '/agents/status', '/agents/roles', '/needs', '/permissions', '/global'].forEach(ask);
+}
+// A project's number with its newest messages, as projectpage.js asks for them, and the first page of Global's table as table.js
+// does (tests hold them together).
+function NET_PROJECT(name) { return '/projects/' + encodeURIComponent(name) + '/conversation?look=1&said=1'; }
+var NET_TABLE = JSON.stringify({ spec: { op: 'select', scope: { limit: 240, exclude_types: ['Type', 'File'], context: true, lines: true, quiet: true, sort: 'made', direction: 'desc' } }, name: 'table' });
+// What the page will open with, read from its address and from what this browser keeps: {job}, {project}, {map}, {table}, {latest}, or
+// {} where that is not known (then nothing is asked for ahead).
+function netMiddle() {
+  var q, keep = function(store, key) { try { return window[store].getItem(key); } catch (e) { return null; } };
+  try { q = new URLSearchParams(location.search); } catch (e) { return {}; }
+  var open = q.get('open') || '', wide = window.innerWidth || 0, m;
+  if (q.get('page') === 'map' || q.get('v') === 'list' || q.get('sub')) return {};
+  if ((m = /^agent:([\w-]+)$/.exec(open))) return { job: m[1] };
+  if ((m = /^project:(.+)$/.exec(open))) return { project: m[1] };
+  if (open === 'global') return keep('localStorage', 'osiris.global.view') === '"map"' && wide > 820 ? { map: true } : { table: true };
+  if (open || keep('sessionStorage', 'osiris.surface') === 'browse' || (location.hash || '').length > 1) return {};
+  if ((m = /^[\w-]+$/.exec(keep('sessionStorage', 'osiris.conversation') || ''))) return { job: m[0] };
+  return wide > 720 ? { latest: true } : {};
+}
+// The session that was at work last, of those that are not over: the one a page opens with that was told nothing.
+function netLatest(sessions) {
+  var live = (sessions || []).filter(function(s) { return s.state !== 'finished' && s.state !== 'stopped'; }), best = null;
+  (live.length ? live : (sessions || [])).forEach(function(s) { if (!best || String(s.at || '') > String(best.at || '')) best = s; });
+  return best ? best.id : null;
 }
 if (typeof window !== 'undefined' && typeof location !== 'undefined' && /^\/ui\//.test(location.pathname)) { try { netEarlyStart(); } catch (e) { /* the reads start later, as they always did */ } }
 
@@ -147,4 +180,4 @@ if (typeof window !== 'undefined') {
   window.addEventListener('focus', netWakeAll);
   document.addEventListener('visibilitychange', function() { if (!document.hidden) netWakeAll(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { netFetch, netSide, NET_OWN, netJson, netOld, netWake, NET, NET_EARLY, netNow, netSkew };
+if (typeof module !== 'undefined' && module.exports) module.exports = { netEarlyStart, netMiddle, netLatest, NET_TABLE, NET_PROJECT, netFetch, netSide, NET_OWN, netJson, netOld, netWake, NET, NET_EARLY, netNow, netSkew };

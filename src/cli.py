@@ -218,6 +218,10 @@ def _mcp_error_line(prefix: str, result: str) -> str:
     if refused:
         return (f"{prefix}: not available on this install, whose memory server runs the small "
                 f"profile (it does not offer '{refused.group(1)}'). It works on a full install.")
+    if "mount first: mail belongs to an agent" in result:
+        return (f"{prefix}: not available on this install, whose memory server runs the small "
+                "profile: mail there belongs to an agent that has mounted, and a terminal is "
+                "not one. It works on a full install.")
     from src.missing import RUN, small_install
 
     if small_install() and re.search(

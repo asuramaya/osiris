@@ -328,6 +328,8 @@ async def inside(
             if w.joined and by != maker and (
                     name_of := (here.get(by) or got.people.get(by) or {}).get("name")):
                 joined.append([i, name_of])
+        elif r["type"] == "Commit" and r["canonical"] in written:
+            maker = NOBODY      # looked at, no writer proved: the folder's holder is not it
         things.append([r["canonical"], kinds.setdefault(r["type"], len(kinds)),
                        int(r["at"].timestamp()), makers.setdefault(maker, len(makers)),
                        _short(label)])

@@ -22,7 +22,6 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import json
-import mmap
 import os
 import re
 from dataclasses import dataclass
@@ -30,6 +29,8 @@ from pathlib import Path
 from typing import Any
 
 import asyncpg
+
+from src.ingest.pieces import find_in, line_start
 
 HARNESS = "claude-code"
 _MOUNT = re.compile(
@@ -55,30 +56,19 @@ def scan_transcript(path: str | Path) -> list[Span]:
     hold the mount sentence; a file that never says it has no spans."""
     try:
         with open(path, "rb") as f:
-            if os.fstat(f.fileno()).st_size == 0:
-                return []
-            mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
-            try:
-                found: list[tuple[str, dt.datetime]] = []
-                pos = 0
-                while True:
-                    hit = mm.find(b"ALREADY MOUNTED as ", pos)
-                    if hit < 0:
-                        break
-                    start = mm.rfind(b"\n", 0, hit) + 1
-                    end = mm.find(b"\n", hit)
-                    end = len(mm) if end < 0 else end
-                    line = mm[start:end]
-                    pos = end + 1
-                    m = _MOUNT.search(line)
-                    t = _TS.search(line)
-                    if m and t:
-                        found.append((m.group(1).decode(), _when(t.group(1))))
-                tail = mm[max(0, len(mm) - 200_000):]
-                stamps = _TS.findall(tail)
-                last = _when(stamps[-1]) if stamps else None
-            finally:
-                mm.close()
+            found: list[tuple[str, dt.datetime]] = []
+            pos = 0
+            while (hit := find_in(f, b"ALREADY MOUNTED as ", pos)) >= 0:
+                f.seek(line_start(f, hit))
+                line = f.readline()
+                pos = f.tell()
+                m = _MOUNT.search(line)
+                t = _TS.search(line)
+                if m and t:
+                    found.append((m.group(1).decode(), _when(t.group(1))))
+            f.seek(max(0, f.seek(0, os.SEEK_END) - 200_000))
+            stamps = _TS.findall(f.read())
+            last = _when(stamps[-1]) if stamps else None
     except (OSError, ValueError):
         return []
     found.sort(key=lambda x: x[1])

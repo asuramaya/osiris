@@ -135,6 +135,9 @@ _VAULT_SERVICES = (
     "osiris-prune-manifest.service", "osiris-prune-apply.service",
     "osiris-preflight.service",
 )
+# the services of timers outside the backup lane that also work in the vault: they are written
+# out only when a vault is set (nothing written means the shipped file is installed as it is)
+_VAULT_ONLY_SERVICES = ("osiris-offload.service", "osiris-pitr-drill.service")
 
 
 def _unit_path(value: str) -> str:
@@ -258,6 +261,16 @@ def render(deploy_dir: Path, out_dir: Path, values: dict[str, Any]) -> int:
                 if vaulted != text and _looks_like_a_real_unit(vaulted):
                     rendered += 1
                     (out_dir / service_name).write_text(vaulted)
+
+    for service_name in _VAULT_ONLY_SERVICES:
+        service = deploy_dir / service_name
+        if not service.is_file():
+            continue
+        text = service.read_text()
+        vaulted = _sub_vault(text, values.get("backup.vault_path"))
+        if vaulted != text and _looks_like_a_real_unit(vaulted):
+            rendered += 1
+            (out_dir / service_name).write_text(vaulted)
 
     user_dir = deploy_dir / "user"
     if user_dir.is_dir():

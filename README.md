@@ -22,7 +22,7 @@ Measured on one Linux machine, so read every number as "about":
 | What | How much |
 |---|---|
 | Disk | 0.8 GB: 0.2 GB of packages, 0.6 GB for the database's Docker image |
-| Download, once | about 45 MB of packages (summed from the lock), 170 MB for the database image |
+| Download, once | about 45 MB of packages (summed from the lock), 170 MB for the database image, and a Python 3.12 of its own if your computer has none (uv fetches it; the size was not measured) |
 | Memory, running | 0.3 GB in all |
 | Programs running | the memory server and the console (two small Python programs) |
 | Containers running | the database |

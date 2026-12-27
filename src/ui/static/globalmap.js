@@ -235,6 +235,7 @@ function gmBar() {
   } else if (own || view === 'chat') html = '<div class="gm-chips"></div>';
   else html = '<div class="gm-chips" role="group" aria-label="Show only">' + (typeof tbGroups === 'function' ? tbGroups() : []).map(function(g) { return chip({ key: g.key, name: g.name, n: g.count }); }).join('') + '</div>';
   html += view ? tbSwitch(view) : '<div class="gm-seg" role="group" aria-label="How Global is shown"><button type="button" data-gm="table" aria-pressed="' + !map + '">Table</button><button type="button" data-gm="map" aria-pressed="' + !!map + '">Map</button></div>';
+  if (typeof imSoon === 'function') imSoon(view && view !== 'map' && gmWide() ? gmPage() : '');
   if (GM.barred === html && bar.innerHTML) return;
   var had = bar.contains(document.activeElement) && document.activeElement.dataset, name = function(d) { return (d.gm || d.tb) + '/' + (d.id || d.v || ''); }, key = had && name(had);
   bar.innerHTML = html; GM.barred = html;

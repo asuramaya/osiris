@@ -1141,13 +1141,7 @@ async function openConversation(job) {
   await switchSurface('conversations');
 }
 // The session that was active most recently, running ones before ended ones.
-function talkLatest(sessions) {
-  var live = (sessions || []).filter(function(s) { return s.state !== 'finished' && s.state !== 'stopped'; });
-  var pool = live.length ? live : (sessions || []);
-  var best = null;
-  pool.forEach(function(s) { if (!best || String(s.at || '') > String(best.at || '')) best = s; });
-  return best ? best.id : null;
-}
+function talkLatest(sessions) { return netLatest(sessions); }   // netget.js: it is asked for before this file is here
 // The first draw can come before every script has arrived (a slow connection, or an address that
 // opens this page at once). It waits for what it needs, for up to half a minute, and says so.
 function talkParts() {

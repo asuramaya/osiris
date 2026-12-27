@@ -305,6 +305,34 @@ def _do_scan_lines(transcript: Path) -> tuple[list[str], dict[str, int]]:
     return lines, index
 
 
+def _write_sidecar(sidecar: Path, size: int, mtime: float, lines: list[str],
+                   index: dict[str, int]) -> None:
+    """What the scan came to: first what it was of, then the lines, each a json text of its own.
+    One json text of it all is one call that holds every other thread for seconds."""
+    with sidecar.open("w", encoding="utf-8") as f:
+        f.write(json.dumps({"size": size, "mtime": mtime, "count": len(lines),
+                            "canonicals": index}) + "\n")
+        for line in lines:
+            f.write(json.dumps(line) + "\n")
+
+
+def _read_sidecar(
+    sidecar: Path, size: int, mtime: float,
+) -> tuple[list[str], dict[str, int]] | None:
+    """The kept scan, where it is of this very state of the transcript and whole."""
+    if not sidecar.is_file():
+        return None
+    with sidecar.open(encoding="utf-8") as f:
+        head = json.loads(f.readline())
+        if not isinstance(head, dict) or head.get("size") != size or head.get("mtime") != mtime:
+            return None
+        index = head.get("canonicals")
+        if "count" not in head or not isinstance(index, dict):
+            return None
+        lines = [str(json.loads(line)) for line in f]
+    return (lines, index) if len(lines) == head["count"] else None
+
+
 async def _scan_transcript(
     transcript: Path, max_bytes: int,
 ) -> tuple[list[str], dict[str, int]] | None:
@@ -338,14 +366,9 @@ async def _scan_transcript(
         return None
     sidecar = _sidecar_path(transcript)
     try:
-        if await asyncio.to_thread(sidecar.is_file):
-            cached_text = await asyncio.to_thread(sidecar.read_text)
-            cached = json.loads(cached_text)
-            if cached.get("size") == st.st_size and cached.get("mtime") == st.st_mtime:
-                cached_lines = cached.get("lines")
-                cached_index = cached.get("canonicals")
-                if isinstance(cached_lines, list) and isinstance(cached_index, dict):
-                    return cached_lines, cached_index
+        kept = await asyncio.to_thread(_read_sidecar, sidecar, st.st_size, st.st_mtime)
+        if kept is not None:
+            return kept
     except (OSError, ValueError):
         pass  # a corrupt/unreadable sidecar just falls through to a fresh scan
 
@@ -354,9 +377,7 @@ async def _scan_transcript(
     except OSError:
         return None
     try:
-        payload = json.dumps({"size": st.st_size, "mtime": st.st_mtime,
-                               "lines": lines, "canonicals": index})
-        await asyncio.to_thread(sidecar.write_text, payload)
+        await asyncio.to_thread(_write_sidecar, sidecar, st.st_size, st.st_mtime, lines, index)
     except OSError:
         pass
     return lines, index

@@ -17,6 +17,13 @@ from src.ingest import agent_sessions
 from src.orchestrator import story_moment
 from src.orchestrator.story_moment import MomentShelf, second_call, story_with_moment
 
+
+@pytest.fixture(autouse=True)
+def no_hurry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On a busy computer the 50 ms of a first answer run out by chance. A test that is about
+    the wait sets its own."""
+    monkeypatch.setattr(story_moment, "FIRST_ANSWER_S", 20.0)
+
 WORK = dt.datetime(2026, 12, 20, 12, 0, tzinfo=dt.UTC)
 SID = "0123abcd-0000-4000-8000-000000000002"
 
@@ -96,6 +103,7 @@ async def test_a_moment_that_takes_longer_follows_by_its_own_address(
         return _moment(path, offset)
 
     monkeypatch.setattr(agent_sessions, "find_moment", slow)
+    monkeypatch.setattr(story_moment, "FIRST_ANSWER_S", 0.05)
     shelf = MomentShelf()
     first = await story_with_moment(actions.pool, _story(), shelf)
     assert first["moment"] is None and first["moment_pending"] is True

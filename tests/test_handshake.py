@@ -1847,22 +1847,22 @@ async def test_the_ledger_refuses_a_sid_whose_own_transcript_names_another_linea
     proj.mkdir(parents=True)
     t = proj / f"{SID}.jsonl"
     mount_by_owner = _json.dumps(
-        {"type": "user", "text": '{"agent":"agent:0wner001","project":"x"}'})
+        {"type": "user", "text": '{"agent":"agent:0a11e001","project":"x"}'})
     greeting_leaker = _json.dumps(
-        {"type": "attachment", "text": "osiris knows you as agent:1eaker01"})
+        {"type": "attachment", "text": "osiris knows you as agent:1eadef01"})
     t.write_text(mount_by_owner + "\n" + greeting_leaker + "\n")
-    for canon in ("agent:0wner001", "agent:1eaker01"):
+    for canon in ("agent:0a11e001", "agent:1eadef01"):
         await actions.create_or_find_object("Agent", canon, "test")
 
     # the leaker's claim (the greeting was hearsay; the owner's act is the testimony)
     assert await record_session_anchor(
-        actions, agent_id="agent:1eaker01", session_id=SID, actor="test", root=root) is False
+        actions, agent_id="agent:1eadef01", session_id=SID, actor="test", root=root) is False
     filed = await actions.pool.fetchval(
         "SELECT 1 FROM current_assertions WHERE name = 'anchor_sid:' || $1", SID[:8])
     assert filed is None                                      # nothing written
     # the owner's own claim files normally
     assert await record_session_anchor(
-        actions, agent_id="agent:0wner001", session_id=SID, actor="test", root=root) is True
+        actions, agent_id="agent:0a11e001", session_id=SID, actor="test", root=root) is True
 
 
 def _write_transcript_lines(path: Path, lines: list[dict[str, object]]) -> None:
@@ -1964,12 +1964,12 @@ async def test_automount_refuses_an_inherited_job_dirs_leaked_binding(
     falling through rather than greeting the window as the leaker."""
     from src.orchestrator.mounts import save_mount
 
-    await actions.create_or_find_object("Agent", "agent:leaker01", "agent:leaker01")
-    await actions.create_or_find_object("Agent", "agent:0wner002", "agent:0wner002")
+    await actions.create_or_find_object("Agent", "agent:1eadef02", "agent:1eadef02")
+    await actions.create_or_find_object("Agent", "agent:0a11e002", "agent:0a11e002")
     job_dir = str(tmp_path / "jobs" / SID[:8])
     # THE LEAK: a registry row for THIS session's own anchor, but naming the OTHER
     # lineage (exactly what an inherited CLAUDE_JOB_DIR produces).
-    await save_mount(actions.pool, job_dir=job_dir, agent_id="agent:leaker01",
+    await save_mount(actions.pool, job_dir=job_dir, agent_id="agent:1eadef02",
                      project="leakerhouse", cwd="/w/owner-repo", model=None,
                      session_key=None)
     # THE TRUTH: this session's OWN transcript, whose newest act names the real owner.
@@ -1978,11 +1978,11 @@ async def test_automount_refuses_an_inherited_job_dirs_leaked_binding(
     proj.mkdir(parents=True)
     (proj / f"{SID}.jsonl").write_text(
         json.dumps({"type": "user",
-                   "text": '{"agent":"agent:0wner002","project":"ownerhouse"}'}) + "\n")
+                   "text": '{"agent":"agent:0a11e002","project":"ownerhouse"}'}) + "\n")
 
     out = await automount(actions, session_id=SID, cwd="/w/owner-repo",
                           actor="analyst:operator", root=root, jobs_home=tmp_path / "jobs")
-    assert out["agent"] != "agent:leaker01"          # refused the leaked binding
+    assert out["agent"] != "agent:1eadef02"          # refused the leaked binding
 
 
 # ═══ THE THIN-PROJECT FLAG: resolved through the project's own canonical, never a raw ═══

@@ -70,7 +70,7 @@ def dsh_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         str(slug / f"session-{UUID_B}" / "session.jsonl.zstd"): SESSION_LINES_B,
     }
     monkeypatch.setattr(dsh, "_decompress",
-                        lambda p: by_path.get(str(Path(p).resolve()), []))
+                        lambda p, most=0: by_path.get(str(Path(p).resolve()), []))
     monkeypatch.setenv("HOME", str(tmp_path))
     return slug
 

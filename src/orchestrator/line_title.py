@@ -45,6 +45,9 @@ _OPEN_QUOTE = "\"'‘“"
 # and the ids inside the words are taken off or made plain. Only what is shown changes: the text stays whole in the story and
 # search still finds every word. What another column already says (who, day) is dropped; what it does not say (that it is a
 # handoff, that it waits for the person) stays as a sign.
+# A title never ends on one of these: the thought is not finished there
+_OPEN_END = frozenset({"now", "is", "are", "was", "were", "at", "on", "to", "in", "of", "by", "with", "and", "or", "the", "a", "an",
+                       "for", "from", "as", "than", "that", "which", "into", "until", "since", "after", "before", "then", "but", "so"})
 _ACRONYMS = frozenset({"MCP", "API", "CLI", "NAS", "EQ", "PR", "UI", "URL", "HTTP", "SQL", "GPU", "CPU", "RAM", "DB", "ID", "OK", "GO", "SMP",
                        "DAW", "MIDI", "USB", "SSD", "TLS", "SSH", "CI", "AI", "UTC", "CST", "PIV", "FA", "MMS", "NHTSA", "US", "TX"})
 _MACHINE = re.compile(r"^MACHINE-MINTED\b[^:]*(?:HANDOFF)?[^:]*:?")
@@ -130,6 +133,8 @@ def _labels(t: str, names: frozenset[str], owed_here: bool) -> tuple[str, str]:
 def _plain_ids(t: str) -> str:
     """The ids inside the words go: a bracket made of ids, "at <hash>", a bare hash."""
     was = t
+    if re.search(r"\b(?:" + "|".join(sorted(_OPEN_END - {"and", "or"})) + r")\s+" + _HEX + r"\s*(?:$|[.;:(])", t, re.I):
+        return was       # a sentence that ends in its id (or goes on in a bracket) keeps the id: without it the thought stops on "now"
     t = re.sub(r"\s*=\s*" + _HEX + r"(?:\s*\([^()]*\))?", "", t, flags=re.I)     # "Gate 62 = <hash> (tree ...)": the sign goes with the id
     t = _IDS_PAREN.sub("", t)
     t = re.sub(r"\s*" + _HEX + r"\.\." + _HEX, "", t, flags=re.I)
@@ -201,6 +206,20 @@ def _sentence_end(t: str, shortest: int = SHORTEST) -> int:
     return len(t)
 
 
+def _no_open_end(t: str) -> str:
+    """A title that stops short (it ends in an ellipsis) does not stop on a word that opens a thought: the words are taken back."""
+    if not t.endswith("\u2026"):
+        return t
+    body = t[:-1].rstrip()
+    for _ in range(3):
+        last = re.search(r"([A-Za-z']+)$", body)
+        if last and last.group(1).lower() in _OPEN_END and len(body.split()) > 3:
+            body = body[:last.start()].rstrip(" ,;:-\u2014")
+        else:
+            break
+    return body + "\u2026"
+
+
 def _cut(t: str, limit: int) -> str:
     """At most `limit` letters, ending at a clause or a word: never inside a word."""
     if len(t) <= limit:
@@ -213,7 +232,14 @@ def _cut(t: str, limit: int) -> str:
         cut = cut[:cut.rfind("(")]
     if cut.count('"') % 2 and cut.rfind('"') >= limit * 0.15:                  # nor inside a quotation
         cut = cut[:cut.rfind('"')]
-    return cut.rstrip(" ,;:-\u2014") + "\u2026"
+    cut = cut.rstrip(" ,;:-\u2014")
+    for _ in range(3):                                   # not on a word that opens a thought still unfinished
+        last = re.search(r"([A-Za-z']+)$", cut)
+        if last and last.group(1).lower() in _OPEN_END and " " in cut[:last.start()].strip() + " ":
+            cut = cut[:last.start()].rstrip(" ,;:-\u2014")
+        else:
+            break
+    return cut + "\u2026"
 
 
 # A thought that says nothing to a reader: thanks, praise, or "X is being joined". It is skipped for the next thought that
@@ -303,5 +329,6 @@ def line_title(text: object, headline: object = None, limit: int = LIMIT, names:
     stripped = stripped or shown != first
     first = shown
     first = _cut(first, max(30, limit - len(sign) - 2) if sign else limit)
+    first = _no_open_end(first)
     first = first[:1].upper() + first[1:] if first and (stripped or sign) else first
     return f"{sign}: {first}" if sign and first else sign or first

@@ -31,6 +31,7 @@ async def test_words_find_the_same_whether_they_are_looked_up_or_read_row_by_row
 ) -> None:
     await _made(actions)
     monkeypatch.setattr(compositions, "_COMMON_WORD", cap)       # 0: every word is a common one
+    monkeypatch.setattr(compositions, "_common_words", {})
 
     async def found(q: str, **kw: Any) -> set[str]:
         rows = await list_objects_scoped(actions.pool, q=q, sort="made", **kw)
@@ -64,3 +65,43 @@ async def test_a_line_of_the_table_carries_no_long_text(actions: Actions) -> Non
     assert "props" in full and "props" not in line and len(str(line)) < 700
     assert line["title"] == full["title"] and line["title"].startswith("The mast is oiled")
     assert {k: v for k, v in full.items() if k in line} == line
+
+
+async def test_the_agents_of_the_table_are_those_with_a_seat_and_words_are_looked_for_in_them(
+    actions: Actions,
+) -> None:
+    now = datetime.now(UTC)
+    seat = await actions.create_or_find_object("Seat", "seat:s1", "agent:ada")
+    for name, held in (("agent:ada", True), ("agent:bea", False), ("agent:cy", True)):
+        oid = await actions.create_or_find_object("Agent", name, "agent:ada")
+        await actions.assert_property(oid, "name", f"Oiler {name[6:]}", "agent:ada", now, 0.9)
+        if held:
+            await actions.create_link(oid, seat, "holds", "agent:ada", now, 0.9)
+    await actions.pool.execute(          # this one gave its seat back
+        "UPDATE links SET valid_until = now() - interval '1 hour' WHERE type = 'holds' "
+        "AND from_id = (SELECT id FROM objects WHERE canonical = 'agent:cy')")
+
+    async def found(**kw: Any) -> set[str]:
+        rows = await list_objects_scoped(actions.pool, sort="made", quiet=True, **kw)
+        return {r["canonical"] for r in rows}
+
+    group = ["Agent", "Seat", "Person"]
+    assert await found(object_types=group) == {"agent:ada", "seat:s1"}
+    assert await found(object_types=["Agent"]) == {"agent:ada"}
+    assert await found(object_types=group, q="oiler") == {"agent:ada"}
+    assert await found(object_types=group, q="hinge") == set()
+    assert {"agent:ada", "seat:s1"} == {
+        c for c in await found() if c.startswith(("agent:", "seat:"))}      # as with everything
+
+
+async def test_a_common_word_is_counted_once_and_not_for_every_page(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _made(actions)
+    known: dict[str, float] = {}
+    monkeypatch.setattr(compositions, "_COMMON_WORD", 2)
+    monkeypatch.setattr(compositions, "_common_words", known)
+    first = await compositions._ids_with_words(actions.pool, ["oiled", "hinge"])
+    assert first == await compositions._ids_with_words(actions.pool, ["oiled", "hinge"])
+    assert first[0] and first[1] == ["oiled"]
+    assert list(known) == ["oiled"]

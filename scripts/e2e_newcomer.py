@@ -105,6 +105,11 @@ def main() -> int:
                         f"{REAL_PROJECT}_decoy-{os.getpid()}"], check=True, capture_output=True)
     real_before = project_things(REAL_PROJECT)
     env = {"HOME": str(home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8", "UV_CACHE_DIR": uv_cache}
+    # the throwaway home has no Python of its own, and offline nothing can be fetched: the walk
+    # reads the one this computer's uv already holds (read only), as a person's second run would
+    pythons = Path.home() / ".local" / "share" / "uv" / "python"
+    if pythons.is_dir():
+        env["UV_PYTHON_INSTALL_DIR"] = str(pythons)
     for key in ("XDG_RUNTIME_DIR", "DOCKER_HOST", "DOCKER_CONFIG"):
         if key in os.environ:
             env[key] = os.environ[key]

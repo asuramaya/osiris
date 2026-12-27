@@ -1,7 +1,7 @@
 /* A project's page: what was said, in time order. No bar at the left of anything: a state is a small word. */
 /* the whole page is one child of the chat box: a guessed height for it would lose the place */
 .talk-body > .pp { content-visibility: visible; contain-intrinsic-size: none; }
-.pp { display: flex; flex-direction: column; gap: 4px; min-height: 100%; justify-content: flex-end; }
+.pp { display: flex; flex-direction: column; gap: 4px; min-height: 100%; justify-content: flex-start; }
 .pp-msg { margin: 8px 0; padding: 8px 10px; border-radius: 8px; }
 .pp-msg.picked { background: var(--panel2); }
 .pp-t { font-weight: 600; color: var(--text-strong); margin: 2px 0; }

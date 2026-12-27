@@ -112,3 +112,76 @@ def start_redis(databases: int) -> RedisContainer:
         redis = HostRedis("redis:7", databases)
     redis.start()
     return redis
+
+
+# --- containers a run left behind --------------------------------------------------------------
+
+_STALE_AFTER_S = 6 * 3600
+
+
+def describe_standing(rows: list[dict[str, Any]], now: float, *, older_than: float = _STALE_AFTER_S,
+                      own_session: str = "") -> list[str]:
+    """One plain line for each test container that is older than `older_than` seconds and
+    not of this run: its short id, image, state, age and run. Nothing is removed here; a person
+    looks, then decides. `rows` are {id, image, status, created (epoch s), session}."""
+    out: list[str] = []
+    for r in sorted(rows, key=lambda r: r["created"]):
+        age = now - r["created"]
+        if age < older_than or (own_session and r.get("session") == own_session):
+            continue
+        out.append(f"{r['id'][:12]}  {r['image']}  {r['status']}  {int(age // 3600)} h old  "
+                   f"run {str(r.get('session') or 'unknown')[:8]}")
+    return out
+
+
+def standing_containers() -> list[dict[str, Any]]:
+    """The test containers on this computer, read from Docker (labels the library puts on
+    them); an empty list when Docker cannot be asked."""
+    try:
+        from testcontainers.core.docker_client import DockerClient
+
+        found = DockerClient().client.containers.list(
+            all=True, filters={"label": "org.testcontainers=true"})
+    except Exception:  # noqa: BLE001 - a warning must never stop a run
+        return []
+    rows: list[dict[str, Any]] = []
+    for c in found:
+        if c.name.startswith("testcontainers-ryuk"):
+            continue
+        tags = c.image.tags
+        rows.append({"id": c.id, "image": tags[0] if tags else "?",
+                     "status": c.status, "created": _epoch(c.attrs.get("Created", "")),
+                     "session": c.labels.get("org.testcontainers.session-id", "")})
+    return rows
+
+
+def _epoch(stamp: str) -> float:
+    """Docker's "2026-12-27T08:27:10.123456789Z" as seconds since 1970 (0 when unreadable)."""
+    import datetime as dt
+
+    try:
+        return dt.datetime.fromisoformat(stamp[:19]).replace(tzinfo=dt.UTC).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def stop_on_signal(containers: dict[str, Any]) -> None:
+    """A run that is told to stop (a time limit, a closed window) stops its own containers
+    before it goes, instead of leaving that to the library's cleaner alone. The signal's usual
+    effect follows."""
+    import os
+    import signal
+
+    def _go(signum: int, _frame: object) -> None:
+        for name in list(containers):
+            box = containers.pop(name, None)
+            if box is not None:
+                try:
+                    box.stop()
+                except Exception:  # noqa: BLE001 - going down: the cleaner still has it
+                    pass
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):   # Ctrl-C keeps pytest's own way out
+        signal.signal(sig, _go)

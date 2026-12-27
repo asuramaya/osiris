@@ -128,7 +128,8 @@ async def test_what_is_not_certain_stays_where_it_is(
     assert {x.agent for x in w.of.values()} == {None} and len(w.of) == 4
     out = await pm.inside(actions.pool, await gm.count(actions.pool), [], "shed", 4, None, w)
     assert out is not None and out["joined"] == []
-    assert {out["agents"][t[3]]["id"] for t in out["things"]} == {"seat:joiner"}
+    # nobody is proved, so the line shows nobody, not the holder of the folder who joined them
+    assert {out["agents"][t[3]]["id"] for t in out["things"]} == {"nobody"}
     assert set(r.values()) == {t[0] for t in out["things"]}
 
 

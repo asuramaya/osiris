@@ -132,9 +132,9 @@ def test_discovery_decompresses_an_unchanged_session_once_not_every_tick(
     calls: list[Path] = []
     real = dsh._decompress
 
-    def counting(path: Path) -> list[str] | None:
+    def counting(path: Path, most: int = 0) -> list[str] | None:
         calls.append(path)
-        return real(path)
+        return real(path, most)
 
     monkeypatch.setattr(dsh, "_decompress", counting)
 

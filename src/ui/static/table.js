@@ -179,8 +179,12 @@ function tbScope(cursor) {
   return scope;
 }
 function tbAsk(last) {
-  return fetch('/compositions/run-spec', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ spec: { op: 'select', scope: tbScope(last) }, name: 'table' }) })
-    .then(function(r) { return r.ok ? r.json() : null; });
+  var body = JSON.stringify({ spec: { op: 'select', scope: tbScope(last) }, name: 'table' });
+  var ask = function() { return fetch('/compositions/run-spec', { method: 'POST', headers: { 'content-type': 'application/json' }, body: body }).then(function(r) { return r.ok ? r.json() : null; }); };
+  // the page's first lines asked for the first page already (netget.js): that answer is taken once, if it is the same question
+  var early = typeof NET_EARLY !== 'undefined' ? NET_EARLY.table : null; if (early) delete NET_EARLY.table;
+  if (early && early.body === body && Date.now() - early.at < NET.total) return early.res.then(function(r) { return r && r.ok ? r.json() : ask(); });
+  return ask();
 }
 // A table that stays open takes in what was made meanwhile, once a minute: only at its top and with nothing in it held by the keys, so
 // that no line moves under a reader.
@@ -248,4 +252,4 @@ if (typeof document !== 'undefined') {
     e.target.click();
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { TB, tbSwitch, tbPhoneSwitch, tbView, tbBefore, tbRowHtml, tbKindName, tbShort, tbScope, tbTypes, tbHeadHtml, tbKey };
+if (typeof module !== 'undefined' && module.exports) module.exports = { TB, tbSwitch, tbPhoneSwitch, tbView, tbBefore, tbRowHtml, tbKindName, tbShort, tbScope, tbAsk, tbTypes, tbHeadHtml, tbKey };

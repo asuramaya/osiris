@@ -26,7 +26,7 @@ from src.db.redis import create_redis
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
-from tests import real_state_guard
+from tests import host_containers, real_state_guard
 from tests.host_containers import start_postgres, start_redis
 
 real_state_guard.install()
@@ -145,6 +145,11 @@ _RESET_TABLES = (
     # FK-free by construction, same unordered position as its hot-tier sibling above.
     "soul_lines_cold",
     "sweep_ledger", "triggers", "watermarks",
+    # agent_sessions, conversation_pointers, message_moves and seat_tokens were missing: a
+    # session one test recorded was still there for the next (see
+    # tests/test_reset_covers_every_table.py, which shows it and keeps the class out).
+    # All four are FK-free, so they need no place in the order.
+    "agent_sessions", "conversation_pointers", "message_moves", "seat_tokens",
     # these four must come LAST, in this order: each is the PARENT side of an
     # internal FK from a table above it in this tuple (alerts->compositions,
     # handoffs->helper_runs, harness_turns->harness_sessions,
@@ -457,6 +462,21 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     _last_report_at[0] = time.monotonic()
 
 
+def _stop_containers_quickly() -> None:
+    """Before a hung run is ended hard: stop its containers, but wait for that no longer than
+    twenty seconds (the library's cleaner still has them if it takes longer)."""
+    def _stop() -> None:
+        for name in list(_CONTAINER):
+            box = _CONTAINER.pop(name, None)
+            if box is not None:
+                with contextlib.suppress(Exception):
+                    box.stop()
+
+    worker = threading.Thread(target=_stop, daemon=True)
+    worker.start()
+    worker.join(20)
+
+
 def _watchdog_loop() -> None:
     while not _watchdog_stop.wait(_WATCHDOG_POLL_S):
         silent_for = time.monotonic() - _last_report_at[0]
@@ -470,6 +490,7 @@ def _watchdog_loop() -> None:
             sys.stderr.flush()
             faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
             sys.stderr.flush()
+            _stop_containers_quickly()
             os._exit(3)  # not sys.exit: a wedged process needs a hard exit, and this
             # thread's own caller (pytest's own run loop) is exactly what's presumed stuck
 
@@ -502,6 +523,12 @@ def pytest_configure(config: pytest.Config) -> None:
     # fixed ceiling).
     redis = start_redis(databases=64)
     _CONTAINER["redis"] = redis
+    # a run that is told to stop (a time limit, a closed window) stops its containers itself
+    host_containers.stop_on_signal(_CONTAINER)
+    # and says, once, which test containers of earlier runs still stand (it removes none)
+    for line in host_containers.describe_standing(
+            host_containers.standing_containers(), time.time()):
+        sys.stderr.write(f"[test containers left behind] {line}\n")
 
 
 def pytest_configure_node(node: pytest.Item) -> None:  # xdist controller-only hook

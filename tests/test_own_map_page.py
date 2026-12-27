@@ -166,3 +166,23 @@ def test_a_phone_goes_between_a_projects_conversation_and_its_table_with_one_wor
     assert got["chat"]["words"] == ["Table"] and got["table"]["words"] == ["Conversation"] and got["table"]["table"] and got["back"]["words"] == ["Table"] and not got["back"]["table"], got
     assert got["chat"]["high"] == [40] and got["chat"]["head"] == got["global"]["head"] and got["table"]["out"] <= 0, got      # no height is taken for it
     assert got["global"]["words"] == [] and got["wide"]["words"] == ["Conversation", "Table", "Map"], got
+
+
+def test_the_map_is_read_ahead_for_who_stays_on_a_project_and_once(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors, asked = await _open(p, 1440, _answers())
+            maps = lambda: [a for a in asked if a.startswith("GET /map/project/")]  # noqa: E731
+            await page.evaluate("switchSurface('conversations'); talkOpenProject('beta', false)"); await _until(page, "document.querySelector('.tb-switch')")
+            await page.evaluate("talkOpenProject('alpha', false)"); at_once = maps()       # who only passes through asks nothing
+            await _until(page, "IM.kept.get('alpha|' + IM.days) && IM.kept.get('alpha|' + IM.days).got"); ahead = maps()
+            await page.evaluate("gmBar(); gmBar()"); await page.wait_for_timeout(1000)
+            await page.evaluate(_press("map")); await _until(page, "GM.inside && IM.data"); pressed = maps()
+            await browser.close()
+            return {"at_once": at_once, "ahead": ahead, "pressed": pressed, "errors": errors}
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["at_once"] == [] and len(got["ahead"]) == 1 and "/alpha" in got["ahead"][0], got
+    assert got["pressed"] == got["ahead"], got             # the press takes what was read

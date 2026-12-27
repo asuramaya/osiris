@@ -97,6 +97,14 @@ function imAsk(name, days) {   // one question for everybody who asks at once, a
   return one.p;
 }
 function imAhead(name) { imAsk(name, IM.days).catch(function() { /* the press asks again and says so */ }); }
+// Who stays a moment on a project's conversation or table finds its map read when they press Map; resting on the button does the same.
+// A project the server has not drawn lately takes it up to a second.
+function imSoon(name) {
+  if (IM.soon === name) return;
+  IM.soon = name; clearTimeout(IM.soonAt);
+  if (name) IM.soonAt = setTimeout(function() { if (IM.soon === name && !document.hidden) imAhead(name); }, 800);
+}
+if (typeof heldAhead === 'function') heldAhead('.tb-switch [data-v="map"]', function() { if (gmPage() && gmPage() !== '*') imAhead(gmPage()); });
 async function imRead() {
   var mine = ++IM.asked, name = IM.name, days = IM.days, had = IM.kept.get(name + '|' + days);
   if (had && had.got && had.got !== IM.data) imTake(had.got);

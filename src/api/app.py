@@ -3291,10 +3291,13 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     @app.get("/projects/{name}/conversation", response_model=None)
     async def project_conversation_route(
-        name: str, request: Request, look: bool = False, p: asyncpg.Pool = Depends(get_pool),
+        name: str, request: Request, look: bool = False, said: bool = False,
+        p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any] | JSONResponse:
         """The number of a project's conversation (made when it is first asked for). `look` only
-        looks: a page read ahead makes nothing."""
+        looks: a page read ahead makes nothing. `said`: with its newest messages, as the page
+        shows them, so a first visit asks once."""
+        from src.orchestrator import conversation_reads as cr
         from src.orchestrator import conversations as conv
 
         if (denied := _home_guard(request, reading=True)) is not None:
@@ -3302,23 +3305,24 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         if (project := await conv.known_project(p, name)) is None:
             return JSONResponse({"ok": False, "detail": "There is no such project."},
                                 status_code=404)
-        if look:
-            return {"id": await conv.standing_of(p, project), "project": project}
-        return {"id": await conv.standing(p, project, "console"), "project": project}
+        cid = (await conv.standing_of(p, project) if look
+               else await conv.standing(p, project, "console"))
+        words = await cr.read_conversation(p, _names(), cid, bare=True) if said and cid else None
+        return {"id": cid, "project": project, **({"said": words} if words else {})}
 
     @app.get("/conversations/{cid}", response_model=None)
     async def conversation_read_route(
         cid: int, request: Request, before: int | None = None, limit: int = 40,
-        thread: int | None = None, p: asyncpg.Pool = Depends(get_pool),
+        thread: int | None = None, bare: bool = False, p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any] | JSONResponse:
         """One conversation, oldest message first (or one of its threads). Reading settles
-        nothing."""
+        nothing. `bare`: its messages alone, for a page that shows only these."""
         from src.orchestrator import conversation_reads as cr
 
         if (denied := _home_guard(request, reading=True)) is not None:
             return denied
         found = await cr.read_conversation(p, _names(), cid, before=before, limit=limit,
-                                          thread=thread) \
+                                          thread=thread, bare=bare) \
             if cid <= _MAX_NUMBER else None
         return found or JSONResponse({"ok": False, "detail": "There is no such conversation."},
                                      status_code=404)

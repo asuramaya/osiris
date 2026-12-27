@@ -76,10 +76,13 @@ async def waiting_for(
 
 
 async def waiting_detail(
-    pool: asyncpg.Pool, names: Names, cids: list[int],
+    pool: asyncpg.Pool, names: Names, cids: list[int], *, only: list[int] | None = None,
 ) -> tuple[dict[int, list[dict[str, Any]]], dict[int, list[str]]]:
-    """`waiting_for`, and for each ask the names who still owe an answer to that very message."""
-    if not cids:
+    """`waiting_for`, and for each ask the names who still owe an answer to that very message.
+    `only`: just for these asks of one conversation in which a reply alone settles an ask. Then
+    they, what they answer and what answers them are read, not every message of the week; what
+    is said of the conversation as a whole is not to be used."""
+    if not cids or only == []:
         return {}, {}
     cte, args = await kcte(pool, cids)
     # among many conversations only those with an ask are read; one alone is read at once
@@ -93,8 +96,12 @@ async def waiting_detail(
     msgs = await pool.fetch(
         f"{cte} SELECT id, cid, from_agent, to_agent, to_project, multi, grade, event, reply_to, "
         "created_at, moot_at FROM k WHERE cid = ANY($1::bigint[]) AND NOT event "
-        f"AND created_at > now() - interval '{WAIT_DAYS} days' ORDER BY id",
-        *args)
+        f"AND created_at > now() - interval '{WAIT_DAYS} days' "
+        + ("AND (id = ANY($3::bigint[]) OR (id > $4 AND reply_to = ANY($5::bigint[]))) "
+           if only else "") + "ORDER BY id",
+        *args, *([[*only, *[r["reply_to"] for r in await pool.fetch(
+            "SELECT reply_to FROM fleet_messages WHERE id = ANY($1::bigint[]) "
+            "AND reply_to IS NOT NULL", only)]], min(only), only] if only else []))
     if not msgs:
         return {}, {}
     extra = await pool.fetch(
@@ -519,11 +526,12 @@ def _is_program(sender: str) -> bool:
 async def read_conversation(
     pool: asyncpg.Pool, names: Names, cid: int, *, before: int | None = None, limit: int = 40,
     reader_agent: str | None = None, reader_project: str | None = None,
-    thread: int | None = None,
+    thread: int | None = None, bare: bool = False,
 ) -> dict[str, Any] | None:
     """One conversation, oldest message first. With a `reader_agent` it is refused in words to
     anyone not in a private one; with none (the operator) everything reads. With a `thread` only
-    the messages of that exchange are read (the newest `limit` of them)."""
+    the messages of that exchange are read (the newest `limit` of them). `bare` leaves out who the
+    conversation waits for and its list of exchanges, which cost more than all the rest."""
     limit = max(1, min(limit, 100))
     asked = cid
     cid = await resolve(pool, cid)
@@ -532,7 +540,9 @@ async def read_conversation(
         f"{cte} SELECT * FROM k WHERE cid = ($1::bigint[])[1] AND ($3::bigint IS NULL OR id < $3) "
         "AND ($5::bigint IS NULL OR coalesce(thread_id, id) = $5) "
         "ORDER BY id DESC LIMIT $4", *args, before, limit + 1, thread)
-    if not rows:
+    head = await pool.fetchrow("SELECT * FROM conversations WHERE id=$1", cid)
+    # a project's conversation stands before anything was said in it: that is an answer
+    if not rows and not (head and head["kind"] == "project" and before is None and thread is None):
         return None
     if reader_agent is not None and not await can_read(
             pool, cid, reader_agent=reader_agent, reader_project=reader_project):
@@ -540,10 +550,12 @@ async def read_conversation(
                               "shown to you.")
     await names.load(pool)
     page = rows[:limit]
-    head = (await pool.fetchrow("SELECT * FROM conversations WHERE id=$1", cid))
     every = {r["from_agent"] for r in page} | {r["to_agent"] for r in page if r["to_agent"]}
     key = await keys_of(pool, every)
-    waiting, open_for = await waiting_detail(pool, names, [cid])
+    asks = [r["id"] for r in page if r["grade"] == "ask"]
+    by_reply = bool(head and head["kind"] != "private")
+    waiting, open_for = await waiting_detail(
+        pool, names, [cid], only=asks if bare and by_reply else None)
     wait = waiting.get(cid, [])
     titles = await _titles(pool, [{
         "id": cid, "title": head["title"] if head else None,
@@ -565,12 +577,12 @@ async def read_conversation(
             "SELECT message_id, agent_id FROM message_addressees "
             "WHERE message_id = ANY($1::bigint[])", [m["id"] for m in page if m["multi"]]):
         more.setdefault(r["message_id"], []).append(r["agent_id"])
-    threads = await _threads(pool, cid, open_for, names)
+    threads = [] if bare else await _threads(pool, cid, open_for, names)
     return {
         "id": cid, "title": titles[cid], "kind": head["kind"] if head else "private",
         "project": head["project"] if head else None, "work": head["work"] if head else None,
         "state": head["state"] if head else "open", "people": people,
-        "waiting": wait, "old": cid < FIRST_CONVERSATION, "threads": threads,
+        "old": cid < FIRST_CONVERSATION, **({} if bare else {"waiting": wait, "threads": threads}),
         **({"merged_from": asked} if asked != cid and asked >= FIRST_CONVERSATION else {}),
         "items": [{
             "id": m["id"], "from": names.of(m["from_agent"]),

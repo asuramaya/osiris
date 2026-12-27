@@ -1932,3 +1932,40 @@ def test_a_name_in_the_chat_leads_to_its_story_and_back_leads_to_the_same_place(
     assert got["before"]["links"] == ["decision:954bb8ee31df", "9c27176d", "mail 27363"] and got["before"]["code"] == 0 and got["before"]["plain"]
     assert len(got["asked"]) == 1 and "deadbeef1" in got["asked"][0] and "27363" in got["asked"][0]       # one read, and a name nobody knows is asked about, not linked
     assert got["after"]["top"] == got["top"] and "sty-ref" in str(got["after"]["focus"])                  # the chat stands where it stood
+
+
+def test_a_short_project_conversation_starts_under_the_bar_and_a_long_one_stands_at_its_newest_line(chromium_available: bool) -> None:
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            out: dict[str, Any] = {}
+            for count in (3, 60):
+                browser, page, errors = await _console(p, 1440, [])
+
+                def msg(i: int) -> dict[str, Any]:
+                    return {"id": i, "from": f"Ada{i % 9}", "to": [f"Bo{i % 7}"], "text": f"Message {i} about the yard lamp.", "at": _ISO, "ask": False, "event": False, "thread": i, "reply_to": None}
+
+                def serve(count: int) -> Any:
+                    async def more(route: Any) -> None:
+                        bare = route.request.url.replace("http://osiris.test", "").split("?")[0]
+                        if bare.startswith("/projects/") and bare.endswith("/conversation"):
+                            await route.fulfill(status=200, content_type="application/json", body=json.dumps({"id": 7}))
+                        elif bare == "/conversations/7":
+                            await route.fulfill(status=200, content_type="application/json", body=json.dumps({"items": [msg(i) for i in range(1, count + 1)], "older": None, "total": count}))
+                        else:
+                            await route.fallback()
+                    return more
+                await page.route("**/*", serve(count))
+                await page.reload()
+                await _until(page, "!!document.querySelector('#nav-items .lens-item') && !!HOME_DATA")
+                await page.evaluate("talkOpenProject('alpha', false)")
+                await _until(page, "document.querySelector('#talk-body .pp-line')")
+                await page.wait_for_timeout(500)
+                out[str(count)] = await page.evaluate("""() => { const b = document.getElementById('talk-body'), l = [...b.querySelectorAll('.pp-line')], first = l[0].getBoundingClientRect(), last = l[l.length - 1].getBoundingClientRect(), box = b.getBoundingClientRect(); return { gap: Math.round(first.top - box.top), lastIn: last.bottom <= box.bottom + 2 && last.top >= box.top, scrolls: b.scrollHeight > b.clientHeight + 4 }; }""")
+                out[str(count)]["errors"] = errors
+                await browser.close()
+            return out
+    got = _run(go())
+    assert not got["3"]["errors"] and not got["60"]["errors"]
+    assert got["3"]["gap"] < 260 and not got["3"]["scrolls"]            # a few messages begin under the bar: no blank half page above them
+    assert got["60"]["scrolls"] and got["60"]["lastIn"]                  # more than a page: the newest line is in view

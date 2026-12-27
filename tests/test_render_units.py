@@ -439,3 +439,41 @@ def test_the_status_says_when_the_timers_still_use_another_vault(tmp_path: Path)
     assert said and "/mnt/new" in said and "/mnt/old" in said and "Nothing is moved" in said
     assert _vault_in_use_words("/mnt/old", "/mnt/old") is None
     assert _vault_in_use_words(None, "/mnt/old") is None
+
+
+def test_the_offload_and_the_restore_drill_take_the_vault_too_and_only_when_it_is_set(
+        tmp_path: Path) -> None:
+    deploy = _vault_deploy(tmp_path)
+    (deploy / "osiris-offload.service").write_text(
+        "[Unit]\nDescription=fake\n\n[Service]\nExecStart=%h/x offload-runner tick\n"
+        "\n[Install]\nWantedBy=default.target\n")
+    (deploy / "osiris-pitr-drill.service").write_text(
+        "[Unit]\nDescription=fake\n\n[Service]\nExecStart=%h/x drill\n"
+        "ExecStartPost=-%h/x prune --vault %h/osiris-vault\n\n[Install]\nWantedBy=default.target\n")
+    unset = tmp_path / "unset"
+    render(deploy, unset, {})
+    assert not (unset / "osiris-offload.service").exists()     # the shipped file is installed
+    assert not (unset / "osiris-pitr-drill.service").exists()
+    out = tmp_path / "out"
+    render(deploy, out, {"backup.vault_path": "/mnt/safe/vault"})
+    for name in ("osiris-offload", "osiris-pitr-drill"):
+        text = (out / f"{name}.service").read_text()
+        assert 'Environment="OSIRIS_VAULT=/mnt/safe/vault"' in text
+        assert "%h/osiris-vault" not in text
+    assert "--vault /mnt/safe/vault" in (out / "osiris-pitr-drill.service").read_text()
+
+
+def test_the_restore_drill_reads_the_vault_from_the_environment(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib
+
+    import scripts.osiris_pitr_drill as drill
+
+    monkeypatch.setenv("OSIRIS_VAULT", "/mnt/safe/vault")
+    try:
+        fresh = importlib.reload(drill)
+        assert fresh.VAULT_DIR == Path("/mnt/safe/vault")
+        assert fresh.VAULT_WAL_DIR == Path("/mnt/safe/vault/wal_archive")
+    finally:
+        monkeypatch.delenv("OSIRIS_VAULT")
+        importlib.reload(drill)

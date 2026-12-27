@@ -23,6 +23,7 @@ import json
 import re
 import shutil
 import subprocess
+import threading
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -156,22 +157,34 @@ def _session_dir_from_job_dir(job_dir: str | Path | None) -> Path | None:
     return None
 
 
-def _decompress(path: Path) -> list[str] | None:
-    """Decompress a zstd-compressed DSH session file. Returns lines or None."""
+def _decompress(path: Path, most: int = 0) -> list[str] | None:
+    """Decompress a zstd-compressed DSH session file. Returns lines (the first `most` of them,
+    and then no more is read) or None."""
     if not path.is_file():
         return None
     zstd_path = shutil.which("zstd")
     if zstd_path is None:
         return None
+    lines: list[str] = []
     try:
-        result = subprocess.run(
-            [zstd_path, "-dc", str(path)],
-            capture_output=True, text=True, timeout=30,
-        )
-        if result.returncode != 0:
-            return None
-        return [line for line in result.stdout.splitlines() if line.strip()]
-    except (OSError, subprocess.TimeoutExpired):
+        with subprocess.Popen(
+            [zstd_path, "-dc", str(path)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            encoding="utf-8", errors="replace",
+        ) as proc:
+            late = threading.Timer(30, proc.kill)
+            late.start()
+            try:            # line by line: decoding it all in one call holds every other thread
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    if line.strip():
+                        lines.append(line.rstrip("\n"))
+                        if len(lines) == most:
+                            proc.kill()
+                            return lines
+            finally:
+                late.cancel()
+        return lines if proc.returncode == 0 else None
+    except OSError:
         return None
 
 
@@ -199,10 +212,9 @@ def _head_lines(path: Path) -> list[str] | None:
     if (hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size
             and hit[2] == st.st_ino):
         return list(hit[3])
-    lines = _decompress(path)
-    if lines is None:
+    head = _decompress(path, _HEAD_LINES)
+    if head is None:
         return None
-    head = lines[:_HEAD_LINES]
     if len(_HEAD_MEMO) >= _HEAD_MEMO_MAX:
         _HEAD_MEMO.clear()  # bounded: a flood of files costs a re-read, never memory
     _HEAD_MEMO[key] = (st.st_mtime_ns, st.st_size, st.st_ino, head)

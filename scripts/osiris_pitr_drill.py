@@ -43,7 +43,8 @@ DRILL_NAME = "osiris-pitr-drill"
 # deploy/pg/Dockerfile name the same tag; tests/test_compose_drift.py keeps them together).
 FALLBACK_IMAGE = "osiris-pg:16-repack"
 IMAGE_BUILD_DIR = Path(__file__).resolve().parent.parent / "deploy" / "pg"
-VAULT_WAL_DIR = Path.home() / "osiris-vault" / "wal_archive"
+VAULT_DIR = Path(os.environ.get("OSIRIS_VAULT") or Path.home() / "osiris-vault")
+VAULT_WAL_DIR = VAULT_DIR / "wal_archive"
 
 
 
@@ -445,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
     from scripts.osiris_prune_ladder import _scan
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--vault", type=Path, default=Path.home() / "osiris-vault")
+    parser.add_argument("--vault", type=Path, default=VAULT_DIR)
     parser.add_argument("--wal-dir", type=Path, default=None,
                         help="read archived WAL from this directory instead of the vault's "
                              "wal_archive (to drill a prepared archive, for example one "

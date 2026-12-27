@@ -3,6 +3,8 @@
 it took and what the same agent did next to it, in one read-only answer, for every project."""
 from __future__ import annotations
 
+import os
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -13,6 +15,15 @@ from src.actions.core import Actions
 from src.api.app import create_app, get_pool
 from src.orchestrator.mailbox import send_message
 from src.orchestrator.story import read_story
+
+# a commit made in a test has the same hash every run (fixed dates and names), and the two used
+# below have a letter in them: a hash of digits only is passed over on purpose, so a random one
+# failed these about once in forty
+_FIXED_GIT = {**os.environ, "GIT_AUTHOR_DATE": "2026-12-20T12:00:00+00:00",
+              "GIT_COMMITTER_DATE": "2026-12-20T12:00:00+00:00",
+              "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.test",
+              "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.test",
+              "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
 
 T0 = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 
@@ -286,7 +297,8 @@ async def test_a_commit_the_graph_does_not_hold_is_read_from_the_repository(
     repo = tmp_path / "boat"
     repo.mkdir()
     git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True,  # noqa: E731
-                                    capture_output=True, text=True, timeout=30).stdout.strip()
+                                    capture_output=True, text=True, timeout=30,
+                                    env=_FIXED_GIT).stdout.strip()
     git("init", "-q")
     git("config", "user.email", "t@example.test")
     git("config", "user.name", "T")
@@ -294,12 +306,13 @@ async def test_a_commit_the_graph_does_not_hold_is_read_from_the_repository(
     git("add", ".")
     git("commit", "-qm", "Paint the sail blue")
     short = git("rev-parse", "--short=8", "HEAD")
+    assert re.search(r"[a-f]", short), short     # a hash of digits only is not read as a hash
     proj = await _obj(actions, "SoftwareProject", "repo:boat", T0)
     await _say(actions, proj, "on_disk_path", str(repo), "test")
     ask = await _mail(actions, "agent:boss4", "agent:worker4", "Paint the sail.",
-                      datetime.now(UTC) - timedelta(minutes=10))
+                      T0 + timedelta(minutes=1))
     await _mail(actions, "agent:worker4", "agent:boss4", f"Done in {short}.",
-                datetime.now(UTC), reply_to=ask)
+                T0 + timedelta(minutes=11), reply_to=ask)
     story = await read_story(actions.pool, f"message:{ask}")
     assert [(c["hash"], c["title"], c["from_git"]) for c in story["names"]] == [
         (short, "Paint the sail blue", True)]
@@ -491,12 +504,25 @@ async def test_a_things_own_id_opens_its_story_whole_or_by_its_first_letters(
     actions: Actions,
 ) -> None:
     """The console's lists carry the id of a thing, and agents write its first eight letters."""
-    d = await _obj(actions, "Decision", "decision:1d0a1d0a1d0a", T0)
+    d = uuid.UUID("d1d2d3d4-0000-4000-8000-0000000000d1")     # begins with a letter, as it must
+    await actions.pool.execute(
+        "INSERT INTO objects (id, type, canonical, status, created_at) "
+        "VALUES ($1, 'Decision', 'decision:1d0a1d0a1d0a', 'active', $2)", d, T0)
     await _say(actions, d, "summary", "Use felt.", "agent:maker", T0)
     for ref in (str(d), str(d)[:8]):
         story = await read_story(actions.pool, ref, files=_files)
         assert story is not None and story["ref"] == "decision:1d0a1d0a1d0a", ref
     assert await read_story(actions.pool, "00000000-0000-0000-0000-000000000000") is None
+
+
+async def test_first_letters_that_are_all_digits_are_no_mail_number(actions: Actions) -> None:
+    """One id in forty begins with eight digits: it opened nothing."""
+    await actions.pool.execute(
+        "INSERT INTO objects (id, type, canonical, created_at) VALUES "
+        "('12345678-1111-4111-8111-111111111111', 'Decision', 'decision:1d0a1d0a1d0b', $1)", T0)
+    story = await read_story(actions.pool, "12345678", files=_files)
+    assert story is not None and story["ref"] == "decision:1d0a1d0a1d0b"
+    assert await read_story(actions.pool, "87654321", files=_files) is None
 
 
 async def test_every_folder_is_asked_by_one_program_and_an_unknown_hash_hides_no_other(
@@ -514,7 +540,8 @@ async def test_every_folder_is_asked_by_one_program_and_an_unknown_hash_hides_no
         def git(*a: str, repo: Any = repo) -> str:
             return subprocess.run(
                 ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *a],
-                check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+                check=True, capture_output=True, text=True, timeout=30,
+                env=_FIXED_GIT).stdout.strip()
         git("init", "-q")
         git("commit", "-q", "--allow-empty", "-m", f"Work {n}")
         heads.append(git("rev-parse", "HEAD"))
@@ -526,6 +553,7 @@ async def test_every_folder_is_asked_by_one_program_and_an_unknown_hash_hides_no
         started.append(a[0])
         return await real(*a, **k)
     monkeypatch.setattr(mod.asyncio, "create_subprocess_exec", counted)
+    assert all(re.search(r"[a-f]", h[:10]) for h in (heads[3], heads[13]))
     got = await mod._git_has(
         [*paths, str(tmp_path / "gone")], [heads[3][:10], "deadbeef00", heads[13][:10]])
     assert len(started) == 1
@@ -538,8 +566,14 @@ async def test_the_first_eight_letters_of_an_objects_own_id_are_known_as_agents_
         actions: Actions) -> None:
     from src.orchestrator.story_names import known
 
-    first = await _obj(actions, "Decision", "decision:0a0a0a0a0a0a", T0)
-    work = await _obj(actions, "Thread", "thread:0c0c0c0c0c0c", T0)
+    # fixed ids, each beginning with a letter: an id that begins with eight digits is taken for a mail
+    # number on purpose, so a random one made this test fail about once in forty
+    first, work = "a1b2c3d4-0000-4000-8000-000000000001", "c3d4e5f6-0000-4000-8000-000000000002"
+    for oid, kind, name in ((first, "Decision", "decision:0a0a0a0a0a0a"),
+                            (work, "Thread", "thread:0c0c0c0c0c0c")):
+        await actions.pool.execute(
+            "INSERT INTO objects (id, type, canonical, status, created_at) "
+            "VALUES ($1::uuid, $2, $3, 'active', $4)", oid, kind, name, T0)
     eight = str(first)[:8]
     # a second object whose id begins with the same eight letters: the earliest one is named
     await actions.pool.execute(

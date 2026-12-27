@@ -25,8 +25,10 @@ actually carried. `raw_lines()`/`re_materialize()`/`mining_view()` still hand ca
 """
 from __future__ import annotations
 
+import asyncio
 import gzip
 import hashlib
+import io
 import json
 import logging
 import os
@@ -40,6 +42,7 @@ from typing import Any
 import asyncpg
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
+from src.ingest import pieces
 from src.ingest.harness import HarnessAdapter
 from src.ingest.sessions import _COMPACT_BOUNDARY_MARKERS
 from src.ingest.soul_crypto import (
@@ -123,17 +126,8 @@ def _default_adapters() -> list[HarnessAdapter]:
 
 
 def _path_is_file(path: Path) -> bool:
-    """Kept in a sync helper for the blocking-call lint (ASYNC240), same as
-    `_read_source` just below: `verify_round_trip_sample`'s own existence check."""
+    """Kept in a sync helper for the blocking-call lint (ASYNC240)."""
     return path.is_file()
-
-
-def _read_source(source_path: str) -> bytes:
-    """Kept in a sync helper for the blocking-call lint, same as transcript_store.py's
-    own `_stat`. The read is still blocking either way; this only satisfies ASYNC240's
-    syntactic check on the call site. Raw bytes, not text (0052): the ONLY way to carry
-    a source byte (a literal NUL included) through untouched."""
-    return Path(source_path).read_bytes()
 
 
 def _split_lines(content: bytes) -> list[bytes]:
@@ -164,7 +158,7 @@ def _split_lines(content: bytes) -> list[bytes]:
     end = content.rfind(b"\n")
     if end == -1:
         return []  # not even one complete line on disk yet
-    return content[:end].split(b"\n")
+    return pieces.split_lines(content, end)
 
 
 _STREAM_CHUNK_BYTES = 4 * 1024 * 1024  # read granularity, not a line boundary
@@ -187,7 +181,7 @@ def _iter_complete_line_batches(
 
     Pure generator, no I/O interleaved with a caller's own async work inside the loop
     body: the file handle stays open only for the duration of iteration, a sync
-    generator is fine here for the same blocking-call-lint reasoning `_read_source`
+    generator is fine here for the same blocking-call-lint reasoning `_path_is_file`
     already documents (the read is blocking either way).
 
     `start_offset` begins reading there, which the caller guarantees is the first byte of a line
@@ -252,7 +246,7 @@ def _resume_offset(key: tuple[str, str, str], since: int, source_path: str) -> i
 
 
 def _path_mtime(path: Path) -> datetime | None:
-    """Sync helper, same blocking-call-lint reasoning as `_read_source`. None when the
+    """Sync helper, same blocking-call-lint reasoning as `_path_is_file`. None when the
     path doesn't exist (nothing to compare against, never an error)."""
     try:
         return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
@@ -261,8 +255,8 @@ def _path_mtime(path: Path) -> datetime | None:
 
 
 def _write_dest(path: Path, content: bytes) -> None:
-    """Sync helper, same blocking-call-lint reasoning as `_read_source`. Raw bytes
-    (0052): the write side of the same byte-exact promise `_read_source` makes. An
+    """Sync helper, same blocking-call-lint reasoning as `_path_is_file`. Raw bytes
+    (0052): the write side of the same byte-exact promise `_path_is_file` makes. An
     existing file at `path` is parked, never overwritten (`_park_superseded`)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     _park_superseded(path)
@@ -280,7 +274,7 @@ def _open_tmp_writer(target: Path) -> tuple[Any, Path]:
     promise that a broken chain writes NOTHING at `target`. Every line lands in the temp
     file first, verified as it's written, and only a fully clean pass ever gets renamed
     onto the real destination. Sync helper, same blocking-call-lint reasoning as
-    `_read_source`/`_write_dest`."""
+    `_path_is_file`/`_write_dest`."""
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f"{target.name}.osiris-tmp-{uuid.uuid4().hex}")
     return open(tmp, "wb"), tmp  # noqa: SIM115 (lifetime spans a whole async streaming loop)
@@ -421,26 +415,22 @@ def _encrypt_rows(
     return sealed
 
 
-def _cold_content_bytes(harness: str, anchor_sid: str, lines: list[bytes]) -> bytes:
-    """The EXACT byte shape a cold-tier row's `content_gzip` stores once decompressed:
-    every line plus its trailing newline, concatenated (`_stream_verified_write`'s own
-    on-disk shape, sha256'd the same way), so a fold never has to choose between "what
-    the DB held" and "what a rematerialize would have written"; they are the same bytes
-    by construction."""
-    return b"".join(line + b"\n" for line in lines)
+def _cold_lines(plain: bytes) -> list[bytes]:
+    """The lines of an opened cold blob, unpacked in pieces: every line was stored with a line end
+    after it, so what stands before each of these is the raw line as it was, nothing cut off."""
+    out: list[bytes] = []
+    carry = b""
+    with gzip.GzipFile(fileobj=io.BytesIO(plain)) as f:
+        while piece := f.read(pieces.PIECE):
+            *whole, carry = (carry + piece).split(b"\n")
+            out.extend(whole)
+    return [*out, carry] if carry else out
 
 
-def _split_cold_content(content: bytes) -> list[bytes]:
-    """The exact inverse of `_cold_content_bytes`: undo the trailing-\\n-per-line join
-    so a cold session's decompressed content round-trips back to the SAME raw_line list
-    soul_lines held before the fold, not an approximation. Empty content (should never
-    happen, since a cold row is only ever folded from a non-empty session) splits to []."""
-    if not content:
-        return []
-    lines = content.split(b"\n")
-    if lines and lines[-1] == b"":
-        lines = lines[:-1]
-    return lines
+def _open_cold(fernet: Any, blob: bytes) -> list[bytes]:
+    """The lines of a stored cold blob, sealed or from before the sealing. Seconds for a large
+    session: call it from a side thread."""
+    return _cold_lines(fernet.decrypt(blob) if is_encrypted(blob) else blob)
 
 
 def _accumulate_resume_diagnostics(
@@ -575,8 +565,8 @@ def verify_jsonl_chain_boundary(file_a: str, file_b: str) -> str | None:
 
     A file with NO chain-linked entries at all can never be verified as either half of a
     chain: refused, not silently treated as trivially clean."""
-    a = _chain_linked_entries(_split_lines(_read_source(file_a)))
-    b = _chain_linked_entries(_split_lines(_read_source(file_b)))
+    a, b = (_chain_linked_entries([ln for part in _iter_complete_line_batches(f) for ln in part])
+            for f in (file_a, file_b))
     if not a:
         return f"{file_a} has no uuid-bearing entries: nothing to verify"
     if not b:
@@ -904,7 +894,6 @@ class SoulStore:
         skip, never a raised exception, matching `backfill`'s own per-session
         tolerance)."""
         await ensure_dictionaries(self.pool)
-        import asyncio
         import sqlite3
 
         def _read_rows() -> list[tuple[Any, ...]]:
@@ -1025,14 +1014,12 @@ class SoulStore:
         """`ingest_dsh_session`'s body, also saying whether the session was READ: (new lines,
         readable). Unreadable (missing, corrupt, no zstd, a timeout, empty) is False, so the
         sweep never treats a failed read as "nothing new"."""
-        import asyncio
-
         from src.ingest.harness.dsh import _decompress_bytes
 
         content = await asyncio.to_thread(_decompress_bytes, Path(source_path))
         if content is None:
             return 0, False
-        all_lines = _split_lines(content)
+        all_lines = await asyncio.to_thread(_split_lines, content)
         if not all_lines:
             return 0, False
         idx, prev_hash = await self._progress(anchor_sid, harness=_DSH_HARNESS)
@@ -1145,7 +1132,7 @@ class SoulStore:
         idx, prev_hash = await self._progress(anchor_sid, harness=harness)
         all_rows: list[tuple[str, str, int, bytes, str, str | None]] = []
         for source_path in source_paths:
-            lines = _split_lines(_read_source(source_path))
+            lines = [ln for b in _iter_complete_line_batches(source_path) for ln in b]
             rows, idx, prev_hash = _hash_rows(harness, anchor_sid, lines, idx, prev_hash)
             all_rows.extend(rows)
         if not all_rows:
@@ -1208,8 +1195,7 @@ class SoulStore:
         cold = await self._cold_row(harness, anchor_sid)
         if cold is not None:
             blob = bytes(cold["content_gzip"])
-            plain = fernet.decrypt(blob) if is_encrypted(blob) else blob
-            _count(_split_cold_content(gzip.decompress(plain)))
+            _count(await asyncio.to_thread(_open_cold, fernet, blob))
             return counts
         i = 0
         while True:
@@ -1234,8 +1220,7 @@ class SoulStore:
         cold = await self._cold_row(harness, anchor_sid)
         if cold is not None:
             blob = bytes(cold["content_gzip"])
-            plain = fernet.decrypt(blob) if is_encrypted(blob) else blob
-            return _split_cold_content(gzip.decompress(plain))[-n:]
+            return (await asyncio.to_thread(_open_cold, fernet, blob))[-n:]
         rows = await self.pool.fetch(
             "SELECT raw_line FROM soul_lines WHERE harness=$1 AND anchor_sid=$2 "
             "ORDER BY line_idx DESC LIMIT $3", harness, anchor_sid, n)
@@ -1280,8 +1265,7 @@ class SoulStore:
         cold = await self._cold_row(harness, anchor_sid)
         if cold is not None:
             blob = bytes(cold["content_gzip"])
-            plain = fernet.decrypt(blob) if is_encrypted(blob) else blob
-            raws = _split_cold_content(gzip.decompress(plain))[:50]
+            raws = (await asyncio.to_thread(_open_cold, fernet, blob))[:50]
         else:
             rows = await self.pool.fetch(
                 "SELECT raw_line FROM soul_lines WHERE harness=$1 AND anchor_sid=$2 "
@@ -1371,8 +1355,7 @@ class SoulStore:
         cold = await self._cold_row(harness, anchor_sid)
         if cold is not None:
             cold_blob = bytes(cold["content_gzip"])
-            plaintext_blob = fernet.decrypt(cold_blob) if is_encrypted(cold_blob) else cold_blob
-            lines = _split_cold_content(gzip.decompress(plaintext_blob))
+            lines = await asyncio.to_thread(_open_cold, fernet, cold_blob)
             if not lines:
                 return None
             total, count, lines_total, lb, ll = _accumulate_resume_diagnostics(
@@ -1463,7 +1446,7 @@ class SoulStore:
             cold_blob = bytes(cold["content_gzip"])
             if is_encrypted(cold_blob):
                 try:
-                    content = gzip.decompress(fernet.decrypt(cold_blob))
+                    lines_cold = await asyncio.to_thread(_open_cold, fernet, cold_blob)
                 except InvalidToken:
                     raise _ChainBroken({
                         "error": "cold tier decryption failed: no configured key opens "
@@ -1471,7 +1454,8 @@ class SoulStore:
                         "verified_through": -1}) from None
             else:
                 try:
-                    content = gzip.decompress(cold_blob)  # legacy plaintext, pre-migration
+                    # legacy plaintext, pre-migration
+                    lines_cold = await asyncio.to_thread(_cold_lines, cold_blob)
                 except (OSError, EOFError):
                     # NEITHER a Fernet token NOR valid gzip: genuinely corrupted, not a
                     # legacy row this fallback was ever meant to explain away (the gAAAA
@@ -1482,10 +1466,10 @@ class SoulStore:
                         "error": "cold tier chain broken: the stored blob is neither a "
                                  "valid Fernet token nor valid gzip (corrupted)",
                         "verified_through": -1}) from None
-            lines_cold = _split_cold_content(content)
             if not lines_cold:
                 return
-            _, _, final_hash = _hash_rows(harness, anchor_sid, lines_cold, 0, None)
+            _, _, final_hash = await asyncio.to_thread(
+                _hash_rows, harness, anchor_sid, lines_cold, 0, None)
             if final_hash != cold["last_hash"]:
                 raise _ChainBroken({
                     "error": "cold tier chain broken: the recomputed hash does not "
@@ -1658,20 +1642,14 @@ class SoulStore:
         cold = await self._cold_row(harness, anchor_sid)
         if cold is not None:
             cold_blob = bytes(cold["content_gzip"])
-            if is_encrypted(cold_blob):
-                try:
-                    decrypted = fernet.decrypt(cold_blob)
-                except InvalidToken:
-                    return False
-            else:
-                decrypted = cold_blob  # legacy plaintext, pre-migration
             try:
-                lines = _split_cold_content(gzip.decompress(decrypted))
-            except (OSError, EOFError):
-                return False  # neither a Fernet token nor valid gzip, corrupted
+                lines = await asyncio.to_thread(_open_cold, fernet, cold_blob)
+            except (InvalidToken, OSError, EOFError):
+                return False  # no key opens it, or neither sealed nor valid gzip: corrupted
             if not lines:
                 return True  # vacuous, same as the hot-tier read's zero-rows case
-            _, _, final_hash = _hash_rows(harness, anchor_sid, lines, 0, None)
+            _, _, final_hash = await asyncio.to_thread(
+                _hash_rows, harness, anchor_sid, lines, 0, None)
             return bool(final_hash == cold["last_hash"])
         expected_prev: str | None = None
         i = 0
@@ -2053,13 +2031,14 @@ class SoulStore:
                 i += 1
         if i == 0:
             return {"anchor_sid": anchor_sid, "folded": False, "note": "nothing ingested"}
-        content = b"".join(parts)
         # ENCRYPT-AFTER-GZIP: compression works far better on
         # plaintext than on ciphertext, so the whole session compresses first, and the
         # RESULT is wrapped in ONE Fernet call, one cipher operation per fold, not per
         # line, since a cold row is already a single unit. `_iter_verified_lines`'s own
         # cold branch reverses this exact order on read (decrypt, then decompress).
-        compressed = fernet.encrypt(gzip.compress(content))
+        # In a side thread: a large session takes seconds to compress.
+        compressed = await asyncio.to_thread(
+            lambda: fernet.encrypt(gzip.compress(b"".join(parts))))
         async with self.pool.acquire() as conn:
             async with conn.transaction():
                 await conn.execute(
@@ -2157,7 +2136,6 @@ class SoulStore:
         the file on disk, not just that it exists. Gracefully all-hot before any
         session has ever been folded (a fresh install, or one younger than `idle_days`);
         a cold pool of zero is not a failure, just nothing to draw from yet."""
-        import asyncio
         import tempfile
 
         half = max(1, n // 2)
@@ -2243,7 +2221,6 @@ class SoulStore:
         wrong. `skipped_live` stays 0 here: crush has no observed mtime-vs-ingest
         staleness signal the way a JSONL file does; a message row is either there or
         it isn't."""
-        import asyncio
         import sqlite3
 
         rows = await self.pool.fetch(
@@ -2309,8 +2286,6 @@ class SoulStore:
         fresh on every save, so there is no meaningful mtime-vs-last-ingest staleness
         signal the way a growing claude-code JSONL file has; the live re-decompress
         IS the freshness check."""
-        import asyncio
-
         from src.ingest.harness.dsh import _decompress_bytes
 
         rows = await self.pool.fetch(
@@ -2328,7 +2303,7 @@ class SoulStore:
             content = await asyncio.to_thread(_decompress_bytes, src)
             if content is None:
                 continue
-            live_lines = _split_lines(content)
+            live_lines = await asyncio.to_thread(_split_lines, content)
             if live_lines != stored:
                 failures.append({
                     "anchor_sid": anchor_sid,

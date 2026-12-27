@@ -106,7 +106,7 @@ def test_a_project_seen_before_stands_at_once_from_what_was_held_without_a_waiti
       global.document={getElementById:i=>i==='talk-body'?box:i==='pp'&&box.innerHTML.includes('id="pp"')?box:null,activeElement:null};
       global.TALK={project:'shed'}; global.netNow=()=>Date.parse('2026-12-26T12:00:00Z');
       const Q=M(1,'Bo',['You'],'Shall I go on?',{ask:true,open_for:['You']}); const fresh=M(2,'Bo',['You'],'Yes.');
-      const answers={'/projects/shed/conversation':{id:7},'/conversations/7?limit=40':{items:[Q],older:null,total:1}};
+      const answers={'/projects/shed/conversation?look=1&said=1':{id:7},'/conversations/7?limit=40&bare=1':{items:[Q],older:null,total:1}};
       global.heldRead=async(url,draw)=>{asked.push(url); const c=answers[url]; if(url.includes('limit') && r.PP.seen.shed && r.PP.seen.shed.items.length) {} 
         if(draw && url.includes('limit') && r.PP.heldBefore) draw(JSON.parse(JSON.stringify({items:[Object.assign({},Q)],older:null,total:1})),true);
         await new Promise(x=>setTimeout(x,20)); if(draw) draw(c,false); return c;};
@@ -116,7 +116,7 @@ def test_a_project_seen_before_stands_at_once_from_what_was_held_without_a_waiti
       r.PP.project='shed'; r.ppLeave(box); TALK.project='barn'; r.PP.project='barn'; r.PP.ready=false; r.PP.items=[];
       TALK.project='shed'; r.PP.heldBefore=true; r.PP.id=0; r.PP.project='';
       const p=r.ppRead('shed'); const sync=[r.PP.ready, r.PP.items.map(m=>!!m.open_for)]; await p;
-      return {first, sync, numberAsks:asked.filter(u=>u==='/projects/shed/conversation').length, ids:r.PP.ids};""")
+      return {first, sync, numberAsks:asked.filter(u=>u.startsWith('/projects/shed/conversation')).length, ids:r.PP.ids};""")
     assert got["first"] == [True]                                  # the fresh read says the question still waits
     assert got["sync"] == [True, [False]]                          # a project seen before stands in the same moment, not as waiting
     assert got["numberAsks"] == 1 and got["ids"] == {"shed": 7}    # the number is asked once and kept
@@ -213,3 +213,17 @@ def test_a_line_takes_the_title_the_server_made_before_making_one_itself() -> No
       const own=M(2,'Thoth',['Ada'],'Thoth: the shed plan is ready. More.');
       return {served:r.ppFirst(m), own:r.ppFirst(own)};""")
     assert got["served"] == "Go through the roofs" and "shed plan" in got["own"]
+
+
+@needs_node
+def test_a_project_is_only_looked_for_and_gets_its_conversation_when_it_has_none_yet() -> None:
+    got = _run("""
+      const asked=[]; global.document={getElementById:()=>null,activeElement:null}; global.netNow=()=>0;
+      const made={'/projects/shed/conversation?look=1&said=1':{id:7,said:{items:[M(1,'Bo',['You'],'Hello.')],older:null}},'/projects/barn/conversation?look=1&said=1':{id:null},'/projects/barn/conversation':{id:8}}, put=[]; global.heldPut=u=>put.push(u);
+      global.heldGet=()=>null; global.heldRead=async(url,draw)=>{asked.push(url); const c=made[url]||{items:[],older:null}; if(draw) draw(c,false); return c;};
+      global.TALK={project:'shed'}; await r.ppRead('shed'); const shed=r.PP.items.map(m=>m.text); global.TALK={project:'barn'}; await r.ppRead('barn');
+      return {shed, put, asked, ids:r.PP.ids, ready:r.PP.ready};""")
+    assert got["asked"] == ["/projects/shed/conversation?look=1&said=1", "/projects/barn/conversation?look=1&said=1",
+                            "/projects/barn/conversation", "/conversations/8?limit=40&bare=1"]
+    assert got["shed"] == ["Hello."] and got["put"] == ["/conversations/7?limit=40&bare=1"]     # the messages came with the number
+    assert got["ids"] == {"shed": 7, "barn": 8} and got["ready"]

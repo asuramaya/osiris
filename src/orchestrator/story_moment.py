@@ -78,8 +78,7 @@ def route_offset(job: str | None, moment_path: str, offset: int,
     """The line of the moment in the file the conversation route of this job opens. The same
     session can lie in two folders (copies, one of them longer); the route opens one, so the
     line is looked for there by its own id. Not found there: no job, hence no jump."""
-    import mmap
-
+    from src.ingest.pieces import find_in, line_start
     from src.orchestrator import conversation
 
     if not job:
@@ -93,9 +92,9 @@ def route_offset(job: str | None, moment_path: str, offset: int,
             return job, offset
         if not line_uuid:
             return None, offset
-        with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
-            hit = mm.find(b'"uuid":"' + line_uuid.encode() + b'"')
-            return (job, mm.rfind(b"\n", 0, hit) + 1) if hit >= 0 else (None, offset)
+        with open(path, "rb") as f:
+            hit = find_in(f, b'"uuid":"' + line_uuid.encode() + b'"')
+            return (job, line_start(f, hit)) if hit >= 0 else (None, offset)
     except (OSError, ValueError):
         return None, offset
 

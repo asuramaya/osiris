@@ -3,6 +3,8 @@
 was written, else the first whole thought without what stands in front of it, never cut inside a word."""
 from __future__ import annotations
 
+import os
+
 import pytest
 from src.orchestrator import line_title as rule
 from src.orchestrator.line_title import line_title
@@ -103,11 +105,13 @@ async def test_the_titles_of_commits_come_from_git_in_one_call(tmp_path, monkeyp
 
     from src.orchestrator import commit_titles
     def git(*a: str) -> str:
-        return subprocess.run(["git", "-C", str(tmp_path), *a], capture_output=True, text=True, check=True, timeout=30).stdout.strip()
+        return subprocess.run(["git", "-C", str(tmp_path), *a], capture_output=True, text=True, check=True, timeout=30,
+                              env={**os.environ, "GIT_AUTHOR_DATE": "2026-12-20T12:00:00+00:00", "GIT_COMMITTER_DATE": "2026-12-20T12:00:00+00:00"}).stdout.strip()
 
     git("init", "-q"); git("config", "user.email", "a@b.c"); git("config", "user.name", "A")
     (tmp_path / "f").write_text("1"); git("add", "f"); git("commit", "-q", "-m", "The shed door shuts by itself\n\nA longer reason.")
     full = git("rev-parse", "HEAD")
+    assert any(c in "abcdef" for c in full[:8]), full     # a hash of digits only is passed over on purpose
     monkeypatch.setattr(commit_titles, "ROOT", tmp_path)
     monkeypatch.setattr(commit_titles, "_KNOWN", {})
     assert commit_titles.hashes_in([f"{full[:8]} is joined. deadbeef1 is not.", "no hash here"]) == [full[:8], "deadbeef1"]
@@ -216,3 +220,19 @@ def test_the_name_of_the_project_in_front_of_a_colon_goes_where_the_project_colu
 ])
 def test_the_second_round_of_labels(text: str, want: str) -> None:
     assert line_title(text, names=frozenset({"hazel", "basil"})) == want
+
+
+@pytest.mark.parametrize(("text", "want"), [
+    # a sentence that ends in its id keeps the id: without it the title stops on "now"
+    ("Main and the live console are now 5d28bcdb (your last pieces are in it: story names). Merge main into your branch.", "Main and the live console are now 5d28bcdb (your last pieces are in it: story names)"),
+    ("The round is main and live: now 5d28bcdb. Merge it first.", "The round is main and live: now 5d28bcdb"),
+])
+def test_a_sentence_that_ends_in_its_id_keeps_the_id(text: str, want: str) -> None:
+    assert line_title(text) == want
+
+
+def test_a_title_that_stops_short_does_not_stop_on_a_word_that_opens_a_thought() -> None:
+    cut = line_title("The first part of the plan is that every project keeps its own table and that the rest of it is at", limit=60)
+    assert cut.endswith("\u2026") and not cut.rstrip("\u2026").endswith((" at", " is", " the", " of", " that", " and"))
+    shown = line_title("The page lists all of them and the…")
+    assert not shown.rstrip("\u2026").endswith(" the") and not shown.rstrip("\u2026").endswith(" and")

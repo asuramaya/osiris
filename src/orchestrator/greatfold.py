@@ -85,11 +85,11 @@ def signed_matches_sync(projects_root: Path, handle: str) -> list[list[str]]:
                    key=lambda f: f.stat().st_mtime)
     for f in files:
         try:
-            text = f.read_text(encoding="utf-8", errors="replace")
+            with f.open(encoding="utf-8", errors="replace") as lines:   # one line at a time
+                matches = [label for line in lines
+                           for pat in _SIGNED for label in pat.findall(line)]
         except OSError:
             continue
-        matches = [label for line in text.splitlines()
-                   for pat in _SIGNED for label in pat.findall(line)]
         if matches:
             out.append(matches)
     return out

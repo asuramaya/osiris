@@ -172,3 +172,44 @@ const bad=['/needs','/permissions','/agents/status'].map(u=>n.netJson(u).catch((
 const good=await n.netJson('/global');
 process.stdout.write(JSON.stringify({good,bad:await Promise.all(bad),busy:n.NET.busy}));})()""")
     assert out == {"good": {"fine": 1}, "bad": ["failed"] * 3, "busy": 0}
+
+
+@needs_node
+def test_the_page_knows_from_its_address_what_will_stand_in_the_middle() -> None:
+    out = _js("""
+const at=(search,o={})=>{ global.location={search,hash:o.hash||'',pathname:'/ui/'}; global.window={innerWidth:o.wide||1440,localStorage:{getItem:k=>(o.local||{})[k]||null},sessionStorage:{getItem:k=>(o.session||{})[k]||null}}; return n.netMiddle(); };
+process.stdout.write(JSON.stringify([at('?open=agent:j1&v=details'), at('?open=project:a%20b'), at('?open=global'),
+ at('?open=global',{local:{'osiris.global.view':'"map"'}}), at('?open=global',{wide:390,local:{'osiris.global.view':'"map"'}}),
+ at(''), at('',{wide:390}), at('',{session:{'osiris.conversation':'j7'}}), at('',{session:{'osiris.surface':'browse'}}), at('?page=map'), at('?open=who:Ada'), at('?open=agent:j1&sub=helper:h'), at('?open=global&v=list')]));""")
+    assert out == [{"job": "j1"}, {"project": "a b"}, {"table": True}, {"map": True}, {"table": True},
+                   {"latest": True}, {}, {"job": "j7"}, {}, {}, {}, {}, {}]
+
+
+@needs_node
+def test_what_stands_in_the_middle_is_asked_for_first_and_what_an_answer_names_as_soon_as_it_is_there() -> None:
+    out = _js("""(async()=>{
+const run=async(search,answers)=>{ const asked=[]; global.location={search,hash:'',pathname:'/ui/'}; global.window={innerWidth:1440,localStorage:{getItem:()=>null},sessionStorage:{getItem:()=>null}};
+  for(const k of Object.keys(n.NET_EARLY)) delete n.NET_EARLY[k];
+  global.fetch=async(u,o)=>{ asked.push(u); const d=answers[u]; if(d===undefined) return ok({},404); const r=ok(d); r.clone=()=>ok(d); return r; };
+  n.netEarlyStart(); await new Promise(x=>setTimeout(x,20)); return asked; };
+const late={id:'old',state:'working',at:'2026-01-01'}, now={id:'new',state:'idle',at:'2026-01-03'}, over={id:'over',state:'finished',at:'2026-01-09'};
+const project=await run('?open=project:shed',{});
+const plain=await run('',{'/home?happened=no':{sessions:[late,now,over]}}), global_=await run('?open=global',{});
+process.stdout.write(JSON.stringify({project,plain,global_,table:n.NET_EARLY.table.body===n.NET_TABLE}));})()""")
+    project, plain, everything = out["project"], out["plain"], out["global_"]
+    assert project[0] == "/projects/shed/conversation?look=1&said=1"  # type: ignore[index]
+    assert plain[0] == "/home?happened=no" and "/sessions/new/conversation?limit=60" in plain  # type: ignore[index, operator]
+    assert everything[0] == "/compositions/run-spec" and out["table"] is True  # type: ignore[index]
+
+
+@needs_node
+def test_the_table_asks_the_very_question_that_was_asked_ahead_and_takes_its_answer_once() -> None:
+    out = _js("""(async()=>{
+let posts=[]; global.fetch=async(u,o)=>{ posts.push(o.body); return ok({items:[],from:'late'}); };
+Object.assign(global,{NET_EARLY:n.NET_EARLY,NET:n.NET,TALK:{project:'*'},document:undefined}); const t=require('./table.js');
+n.NET_EARLY.table={at:Date.now(),body:n.NET_TABLE,res:Promise.resolve(ok({items:[],from:'early'}))};
+const first=await t.tbAsk(null), second=await t.tbAsk(null);
+n.NET_EARLY.table={at:Date.now(),body:n.NET_TABLE,res:Promise.resolve(null)}; const failed=await t.tbAsk(null);
+n.NET_EARLY.table={at:Date.now(),body:n.NET_TABLE,res:Promise.resolve(ok({from:'early'}))}; TALK.project='shed'; const other=await t.tbAsk(null);
+process.stdout.write(JSON.stringify({got:[first,second,failed,other].map(x=>x.from),same:posts[0]===n.NET_TABLE,posts:posts.length}));})()""")
+    assert out == {"got": ["early", "late", "late", "late"], "same": True, "posts": 3}
