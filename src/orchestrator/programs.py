@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+from collections.abc import Mapping
 
 LONGEST = 120.0   # seconds: no thread waits longer for a program, whatever its caller forgot
 
@@ -50,11 +51,15 @@ def _end_if_started(task: asyncio.Task[subprocess.Popen[bytes]]) -> None:
         task.result().kill()
 
 
-async def start(*argv: str) -> Started:
-    """Start `argv`; what it prints is kept, its complaints are not. OSError when it is missing."""
+async def start(
+    *argv: str, env: Mapping[str, str] | None = None, complaints: bool = False,
+) -> Started:
+    """Start `argv`; what it prints is kept. Its complaints are dropped, or with `complaints` go
+    where the server's own go. OSError when it is missing."""
     def go() -> subprocess.Popen[bytes]:
         return subprocess.Popen(  # noqa: S603 - fixed words from the callers, never a shell
-            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=None if complaints else subprocess.DEVNULL, env=env)
 
     task = asyncio.create_task(asyncio.to_thread(go))
     try:

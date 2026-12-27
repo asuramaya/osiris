@@ -21,7 +21,7 @@ function ppMd(t) {
   PP_MD.set(key, out); if (PP_MD.size > 600) PP_MD.delete(PP_MD.keys().next().value);
   return out;
 }
-function ppFirst(m, names) { return typeof lineTitle === 'function' ? lineTitle(m.headline || m.text, names || PP.names) : String(m.headline || m.text || '').split('\n')[0].slice(0, 140); }
+function ppFirst(m, names) { if (m.line) return m.line; return typeof lineTitle === 'function' ? lineTitle(m.headline || m.text, names || PP.names) : String(m.headline || m.text || '').split('\n')[0].slice(0, 140); }
 function ppToWords(m) { var to = (m.to || []).filter(function(n) { return !/^Everyone/.test(n); }); return to.length ? 'to ' + to.map(function(n) { return n === 'You' ? 'you' : n; }).join(', ') : ''; }
 function ppAbout(m) { return m.from === 'You' || (m.to || []).indexOf('You') >= 0; }   // said to or by the operator
 function ppWhen(at, now) { return typeof homeAgo === 'function' ? homeAgo(at, now) : String(at || ''); }

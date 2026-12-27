@@ -22,6 +22,8 @@ from typing import Any
 
 import asyncpg
 
+from src.orchestrator.line_title import line_title
+
 PAGE = 20
 MAX_PAGE = 100
 
@@ -38,6 +40,13 @@ _BEGAN = (
     ("reanimation-of-retired", "taken over"),
 )
 
+
+
+def _note(handoff: str | None, headline: str | None) -> str:
+    """The title of a generation's handoff (line_title.py); a system-made one has none."""
+    if not handoff or handoff.strip().upper().startswith("MACHINE-MINTED"):
+        return ""
+    return line_title(handoff, headline, limit=150)
 
 def began_words(minted_because: str | None, model_changed: bool, harness_changed: bool) -> str:
     """Why a generation began. What was SEEN (another model, another harness than the one
@@ -204,6 +213,7 @@ async def lineage(pool: asyncpg.Pool, ref: str, *, limit: int = PAGE,
             "wrote_anything": wrote_map.get(h["agent"], False),
             "handoff": notes.get(h["agent"], (None, None))[0],
             "headline": notes.get(h["agent"], (None, None))[1], "held_twice": h["stints"] > 1,
+            "note": _note(*notes.get(h["agent"], (None, None))),
         })
     reached_oldest = bool(page) and page[-1][0] == 0
     next_before = page[-1][1] if page and not reached_oldest else None

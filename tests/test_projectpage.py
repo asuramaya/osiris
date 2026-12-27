@@ -204,3 +204,12 @@ def test_a_program_is_left_out_of_who_the_box_writes_to_by_what_the_server_says_
       const items=[M(1,'Undelivered',['Ada'],'Not delivered yet.',{program:true}), M(2,'Ada',['Undelivered'],'ok'), M(3,'Bo',['Ada'],'hi')];
       return {names:r.ppNames(items), without:r.ppNames(items.map(m=>Object.assign({},m,{program:undefined})))};""")
     assert got["names"] == ["Ada", "Bo"] and "Undelivered" in got["without"]     # left out by the flag the server sets, not by a list of names
+
+
+@needs_node
+def test_a_line_takes_the_title_the_server_made_before_making_one_itself() -> None:
+    got = _run("""
+      const m=M(1,'Thoth',['Ada'],'Thoth: NEW JOB, start now. Go through the roofs.',{line:'Go through the roofs'});
+      const own=M(2,'Thoth',['Ada'],'Thoth: the shed plan is ready. More.');
+      return {served:r.ppFirst(m), own:r.ppFirst(own)};""")
+    assert got["served"] == "Go through the roofs" and "shed plan" in got["own"]

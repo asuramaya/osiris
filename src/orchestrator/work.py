@@ -17,12 +17,14 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from typing import Any
 
 import asyncpg
 
 from src.orchestrator import headline
 from src.orchestrator.automatic import automatic_sql
+from src.orchestrator.line_title import line_title
 
 OLD_AFTER = timedelta(days=30)
 ACTIVE_WITHIN = timedelta(minutes=10)
@@ -147,15 +149,14 @@ async def _live(pool: asyncpg.Pool, now: datetime) -> tuple[dict[str, str], set[
 
 
 def _title(row: dict[str, Any]) -> str:
-    text = str(row.get("corrected") or row.get("summary") or "").strip()
-    text = re.sub(r"\[thread:[^\]]*\]", "", text)
-    text = re.sub(r"[*`#]+", "", text)
-    text = re.sub(r"\s+", " ", text).strip()
-    if not text:
-        return "A thread with no text"
-    first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
-    pick = first if 20 <= len(first) <= 200 else text
-    return pick if len(pick) <= 160 else pick[:159].rsplit(" ", 1)[0] + "…"
+    return _title_of(str(row.get("corrected") or row.get("summary") or ""))
+
+
+# Every open thread is read again every few seconds while somebody looks, and its words hardly ever
+# change: with long texts, working the same titles out again held the server up each time.
+@lru_cache(maxsize=4096)
+def _title_of(words: str) -> str:
+    return line_title(words.strip(), limit=140) or "A thread with no text"
 
 
 _NEEDS_YOU = re.compile(
@@ -178,7 +179,14 @@ def calls_on_operator(summary: str | None, owner: str | None) -> bool:
     answer to its writer says how to put it to them. The word rule is the net for older ones."""
     if str(owner or "").strip().lower() in ("operator", "asuramaya"):
         return False
-    return bool(_NEEDS_YOU.search(str(summary or "")))
+    return _waits_on_you(str(summary or ""))
+
+
+@lru_cache(maxsize=4096)
+def _waits_on_you(words: str) -> bool:
+    return bool(_NEEDS_YOU.search(words))
+
+
 _SET_ASIDE = re.compile(r"\b(?:deferred|parked)\b", re.I)
 
 
@@ -226,7 +234,7 @@ def pile_of(
                        f"untouched for {(now - touched).days} days.")
     if operators:
         return "yours", _BY_DEFAULT
-    if _NEEDS_YOU.search(str(row.get("summary") or "")):
+    if _waits_on_you(str(row.get("summary") or "")):
         return "yours", "It says it is waiting on you."
     if handle and handle in live:
         if now - touched <= ON_IT_WITHIN:

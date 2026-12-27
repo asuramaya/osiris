@@ -36,7 +36,7 @@ function saidHtml(it) {
 }
 function saidLineHtml(it) {
   var out = it.kind === 'sent', view = (it.tool || {}).view || {}, failed = out && saidFailed(it), id = homeText(it.id), text = it.text || '';
-  var title = it.title || (typeof lineTitle === 'function' ? lineTitle(text) : text.split('\n')[0]) || ((it.images || []).length ? 'A picture' : '');
+  var title = it.title || it.line || (typeof lineTitle === 'function' ? lineTitle(text) : text.split('\n')[0]) || ((it.images || []).length ? 'A picture' : '');
   var who = out ? '<span class="said-to">to ' + homeText(it.to || view.sent_to || 'an agent') + '</span>'
     : '<span class="said-who">' + homeText(it.from || 'An agent') + '</span> <span class="said-to">' + (it.helper ? 'helper' : 'agent') + '</span>';
   var line = who + ' <span class="said-title">' + homeText(title) + '</span>' + (failed ? ' <span class="talk-step-state failed">not sent</span>' : '') + ' ' + saidWhen(it.at);

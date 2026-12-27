@@ -15,6 +15,7 @@ from typing import Any
 import asyncpg
 
 from src.orchestrator import programs
+from src.orchestrator.line_title import line_title
 from src.orchestrator.requests import REQUEST_DAYS
 
 JOBS = Path.home() / ".claude" / "jobs"
@@ -26,6 +27,9 @@ ENDED_FOR = timedelta(hours=24)
 REQUEST_FOR = timedelta(days=REQUEST_DAYS)
 LOOK_BACK = timedelta(days=7)
 LINE_FRESH = timedelta(minutes=5)   # how long a session's own status line is taken for "now"
+# A record that says "working" while nothing was written for this long is a dead one (its record
+# moves with every step it takes): it is counted and shown as idle, never as at work.
+WORKING_STALE = timedelta(hours=1)
 
 _NAME_TAG = re.compile(r"^\[[^\]]*\]\s*")
 _MAIL = re.compile(r"┌─ osiris mail.*?from\s*:\s*([\w.-]+)", re.S)
@@ -249,6 +253,8 @@ def sessions(
                 str(job.get("state")), "working")
         else:
             state = _state_of(row, job)
+        if state == "working" and at is not None and now - at > WORKING_STALE:
+            state = "idle"
         name = str(job.get("name") or (row or {}).get("name") or job_id)
         # a wait nobody can answer (the usage limit, its osiris tools away) is said at the agent
         quiet = quiet_wait(job.get("needs") or job.get("detail"), at, now) \
@@ -367,7 +373,8 @@ def needs_you(
                 older += 1
                 continue
             items.append({"kind": "request", "label": label, "id": card["id"], "from": sender,
-                          "title": _short(card["body"], 140), "text": card["body"],
+                          "title": line_title(card["body"], card.get("headline"), limit=140),
+                          "text": card["body"],
                           "headline": card.get("headline"),
                           "project": card["from_project"], "at": card["when"],
                           "can": ["answer"] if sender.startswith("agent:") else []})

@@ -92,3 +92,20 @@ async def test_the_settings_of_one_service_ask_for_it_once(monkeypatch: pytest.M
     assert len(values) == len(SETTINGS) and len(asked) == len(set(asked)) >= 2
     await asyncio.gather(*(settings_service.live_value(None, s) for s in SETTINGS))  # type: ignore[arg-type]
     assert len(asked) == len(set(asked))      # and what was heard is kept for a while
+
+
+async def test_no_reading_of_the_console_starts_a_program_from_the_loop() -> None:
+    """What the pages read (services, timers, git) goes through programs.py. Only acts a person
+    asks for by a click may still start a program directly."""
+    import ast
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "src"
+    readers = ["api/app.py", *(f"orchestrator/{n}.py" for n in (
+        "home", "global_bar", "settings_service", "deploy_status", "compositions", "needs", "work",
+        "conversation", "agent_status", "permissions", "conversations"))]
+    for name in readers:
+        tree = ast.parse((src / name).read_text())
+        found = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Attribute)
+                 and n.attr in ("create_subprocess_exec", "create_subprocess_shell")]
+        assert not found, f"{name} starts a program from the server's loop, lines {found}"

@@ -18,6 +18,7 @@ from typing import Any
 
 import asyncpg
 
+from src.orchestrator.line_title import line_title
 from src.orchestrator.mailbox import _is_automated
 
 # how each source is answered: the acts an entry allows go to the route that source already has
@@ -29,11 +30,8 @@ def _key(title: str) -> str:
 
 
 def plain_title(title: str) -> str:
-    """A title without its shouting prefix ('OPERATOR DECISION:' and the like) and cut short."""
-    shout = r"^(operator decision|operator approvals?|owner [a-z]+)[^:]*:\s*"
-    t = re.sub(shout, "", str(title), flags=re.I)
-    t = re.sub(r"\s+", " ", t).strip() or str(title)
-    return t if len(t) <= 140 else t[:139].rsplit(" ", 1)[0] + "\u2026"
+    """A title in plain words: its first whole thought, nothing in front of it (line_title.py)."""
+    return line_title(title, limit=140) or str(title)
 
 
 def _home_acts(item: dict[str, Any]) -> list[str]:

@@ -21,7 +21,9 @@ from weakref import WeakKeyDictionary
 
 import asyncpg
 
+from src.orchestrator import commit_titles
 from src.orchestrator.conversations import FIRST_CONVERSATION, keys_of
+from src.orchestrator.line_title import line_title
 from src.orchestrator.mailbox import OPERATOR_ADDR
 from src.orchestrator.messages import _WAITS, UNNAMED, Names, _first_line, _like
 
@@ -210,7 +212,7 @@ async def _titles(pool: asyncpg.Pool, rows: list[Any]) -> dict[int, str]:
         for f in await pool.fetch(
                 f"{cte} SELECT DISTINCT ON (cid) cid, headline, body FROM k "
                 "WHERE cid = ANY($1::bigint[]) AND NOT event ORDER BY cid, id", *args):
-            by[f["cid"]] = f["headline"] or _first_line(f["body"], 110)
+            by[f["cid"]] = line_title(f["body"], f["headline"])
             kept.put(("title", f["cid"]), by[f["cid"]])
     return {r["id"]: r["title"] or by.get(r["id"]) or "" for r in rows}
 
@@ -500,7 +502,7 @@ async def _threads(pool: asyncpg.Pool, cid: int, open_for: dict[int, list[str]],
         root = roots.get(r["t"])
         out.append({
             "id": r["t"],
-            "first": (root["headline"] or _first_line(root["body"], 110)) if root else "",
+            "first": line_title(root["body"], root["headline"]) if root else "",
             **({"by": names.of(root["from_agent"])} if root and names else {}),
             "count": r["n"], "ask": bool(r["asks"]),
             "state": "open" if who else "answered",
@@ -555,6 +557,9 @@ async def read_conversation(
     people = (_people(names, head["pair"].split("|")) if head and head["pair"]
               else _people(names, [key[a] for a in [*every, *members] if a]))
     answered = {r["reply_to"] for r in rows if r["reply_to"]}
+    commits = await commit_titles.titles_of(commit_titles.hashes_in([m["body"] for m in page]))
+    _who = frozenset(str(p).lower() for p in people)
+    _who |= frozenset(str(names.of(a)).lower() for a in every)
     more: dict[int, list[str]] = {}
     for r in await pool.fetch(
             "SELECT message_id, agent_id FROM message_addressees "
@@ -571,6 +576,7 @@ async def read_conversation(
             "id": m["id"], "from": names.of(m["from_agent"]),
             "to": [names.of(a) for a in (more.get(m["id"]) or [m["to_agent"] or m["to_project"]])],
             "text": m["body"], **({"headline": m["headline"]} if m["headline"] else {}),
+            "line": line_title(m["body"], m["headline"], names=_who, commits=commits),
             "at": m["created_at"].isoformat(), "ask": m["grade"] == "ask", "event": m["event"],
             **({"open_for": open_for.get(m["id"], [])} if m["grade"] == "ask" else {}),
             "you": m["from_agent"] == OPERATOR_ADDR, "reply_to": m["reply_to"],

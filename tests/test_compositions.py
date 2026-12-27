@@ -4017,3 +4017,44 @@ async def test_select_scope_sorts_by_made_and_by_name_with_a_keyset(actions: Act
     assert [r["canonical"][10:] for r in newest] == ["mango", "apple", "pear"]
     oldest = await list_objects_scoped(actions.pool, **want, sort="made", descending=False)
     assert [r["canonical"][10:] for r in oldest] == ["pear", "apple", "mango"]
+
+
+async def test_select_scope_sorts_by_when_it_last_moved_and_pages_without_repeats(
+    actions: Actions,
+) -> None:
+    from src.orchestrator.compositions import list_objects_scoped
+
+    ids = {}
+    for n in ("one", "two", "three", "four", "five"):
+        ids[n] = await actions.create_or_find_object("Thread", f"movedcheck:{n}", "test")
+    src = "test"
+    # moved last to first: three (a fact), one (a fact), five (a link from it), two (a link to it)
+    await actions.assert_property(ids["four"], "note", "a", src, NOW, 0.9)
+    await actions.assert_property(ids["three"], "note", "a", src, NOW, 0.9)
+    await actions.assert_property(ids["one"], "note", "b", src, NOW, 0.9)
+    await actions.create_link(ids["five"], ids["two"], "cites", src, NOW, 0.9)
+    await actions.assert_property(ids["four"], "note", "c", src, NOW, 0.9)
+    await actions.assert_property(ids["three"], "note", "d", src, NOW, 0.9)
+    want = {"object_type": "Thread", "q": "movedcheck", "limit": 10, "sort": "moved"}
+    rows = await list_objects_scoped(actions.pool, **want)
+    names = [r["canonical"][11:] for r in rows]
+    # the newest event of each object decides: three, four, then the link's two ends
+    assert names[:2] == ["three", "four"] and set(names[2:4]) == {"five", "two"}
+    assert names[4] == "one" and len(names) == 5
+    stamps = [r["last_moved"] for r in rows]
+    assert stamps == sorted(stamps, reverse=True)
+    # pages of two continue from the last key and never repeat an object
+    seen: list[str] = []
+    cursor: dict[str, Any] = {}
+    for _ in range(5):
+        page = await list_objects_scoped(
+            actions.pool, **{**want, "limit": 2}, before_moved=cursor.get("t"),
+            before_id=cursor.get("id"))
+        if not page:
+            break
+        seen += [r["canonical"][11:] for r in page]
+        cursor = {"t": page[-1]["last_moved"], "id": page[-1]["id"]}
+    assert seen == names
+    # least recently moved is not offered: the order stays newest first
+    again = await list_objects_scoped(actions.pool, **want, descending=False)
+    assert [r["canonical"][11:] for r in again] == names

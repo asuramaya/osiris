@@ -314,3 +314,14 @@ async def test_a_request_from_a_retired_seat_is_not_needs_you_and_one_from_a_liv
                                {**card, "id": 2, "from": "agent:llll2222"}]}
     items, older = needs_you([], desk, [], datetime.now(UTC), retired)
     assert [i["id"] for i in items] == [2] and older == 0
+
+
+def test_a_record_that_says_working_but_wrote_nothing_for_an_hour_is_idle_not_at_work() -> None:
+    def state(hours: float, kind: str = "working") -> str:
+        job = _job(kind, hours)
+        row = {"id": "x", "status": "busy" if kind == "working" else "idle"}
+        return str(sessions([row], {"x": job}, {"x": "osiris"}, NOW)[0]["state"])
+
+    assert state(0.1) == "working" and state(0.8) == "working"          # a long step is still at work
+    assert state(1.2) == "idle" and state(10) == "idle"              # nothing written for hours: a dead record
+    assert state(10, "blocked") == "waiting"                        # what waits for the operator is not touched

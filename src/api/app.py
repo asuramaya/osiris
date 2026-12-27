@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.middleware.gzip import GZipMiddleware
 
 from src.actions.core import Actions
+from src.api import first_use
 from src.api.deps import get_pool
 from src.api.merge_words import plain_reason
 from src.config.settings import get_settings
@@ -222,6 +223,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 "project_triggers timed out waiting for a lock on `triggers` (likely a "
                 "concurrent pg_dump or similar); leaving the previous projection in "
                 "place, the console still binds")
+        if own:     # a rebuild of the Map must not hold up the pages: it has its own process
+            from src.orchestrator.graph_build import build_apart
+
+            _snapshot_cache(app, build=build_apart)
         graph_refresher = asyncio.create_task(
             _snapshot_cache(app).run_refresher(app.state.pool, app.state.shutting_down))
         # a small install has no worker to prune the two tables it prunes: this does, the same way
@@ -260,6 +265,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             if own:
                 await app.state.pool.close()
 
+    first_use.load()
     app = FastAPI(title="Osiris Object Set Service", lifespan=lifespan)
 
     @app.exception_handler(MissingPackage)
@@ -3422,6 +3428,28 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return await request.app.state.warm.get(  # type: ignore[no-any-return]
             "needs", lambda: read_needs(p, children=False, home=_kept_home))
 
+    @app.get("/story", response_model=None)
+    async def story_route(
+        request: Request, ref: str = "", guesses: bool = False,
+        p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The story of one decision, commit, mail or work item in one answer: what was asked,
+        what was answered or decided, what changed, how long it took and what the same agent did
+        just before and after (orchestrator/story.py). Every project. The graph's guesses stand
+        in only where `guesses=true` asks for them. Read only, private."""
+        from src.orchestrator.story import read_story
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        if not ref.strip():
+            return JSONResponse({"ok": False, "detail": "Say which one: a decision, a commit, "
+                                 "a mail (message:123) or a work item."}, status_code=400)
+        found = await read_story(p, ref, guesses=guesses)
+        if found is None:
+            return JSONResponse({"ok": False, "detail": "Nothing is called that."},
+                                status_code=404)
+        return found
+
     @app.get("/needs/children", response_model=None)
     async def needs_children_route(
         request: Request, kind: str, p: asyncpg.Pool = Depends(get_pool),
@@ -3740,12 +3768,13 @@ _SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _REPO_DIR = os.environ.get("OSIRIS_REPO_DIR", ".")
 
 
-def _snapshot_cache(app: FastAPI) -> SnapshotCache:
+def _snapshot_cache(app: FastAPI, build: Any = None) -> SnapshotCache:
     """The app's one snapshot cache, made on first use so an app whose lifespan never ran
     (the test fixtures) still has one."""
     cache = getattr(app.state, "graph_snapshots", None)
     if cache is None:
-        cache = app.state.graph_snapshots = SnapshotCache(persist_path=snapshot_file_path())
+        cache = app.state.graph_snapshots = SnapshotCache(
+            persist_path=snapshot_file_path(), build=build)
     return cache
 
 
@@ -3762,15 +3791,13 @@ async def _services_restarted_since_key(key_created_age_seconds: float | None) -
     if key_created_age_seconds is None:
         return None
     from src.cli import _SOUL_KEY_RESTART_UNITS
+    from src.orchestrator import programs
 
     key_created_at = datetime.now(UTC).timestamp() - key_created_age_seconds
     for unit in _SOUL_KEY_RESTART_UNITS:
         try:
-            proc = await asyncio.create_subprocess_exec(
-                "systemctl", "--user", "show", unit, "-p", "ActiveEnterTimestamp",
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-            )
-            out, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+            out = await programs.printed(
+                "systemctl", "--user", "show", unit, "-p", "ActiveEnterTimestamp", limit=5.0)
         except (OSError, TimeoutError):
             return None
         line = out.decode().strip()
@@ -3787,33 +3814,28 @@ async def _services_restarted_since_key(key_created_age_seconds: float | None) -
     return True
 
 
+async def _git_says(*words: str) -> str | None:
+    from src.orchestrator import programs
+
+    try:
+        proc = await programs.start("git", "-C", _REPO_DIR, *words)
+        out, _ = await proc.read(30.0)
+    except (OSError, TimeoutError):
+        return None
+    return out.decode("utf-8", "replace")[:200_000] if proc.returncode == 0 else None
+
+
 async def _git_show(sha: str) -> str | None:
     if not _SHA_RE.match(sha):
         return None
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "git", "-C", _REPO_DIR, "show", "--stat", "-p", "--no-color", sha,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-        )
-        out, _ = await proc.communicate()
-    except OSError:
-        return None
-    return out.decode("utf-8", "replace")[:200_000] if proc.returncode == 0 else None
+    return await _git_says("show", "--stat", "-p", "--no-color", sha)
 
 
 async def _git_file(ref: str) -> str | None:
     """`git show <ref>` for a file (e.g. HEAD:README.md): the repo node's own doc."""
     if not re.match(r"^[\w./:-]+$", ref):
         return None
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "git", "-C", _REPO_DIR, "show", ref,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-        )
-        out, _ = await proc.communicate()
-    except OSError:
-        return None
-    return out.decode("utf-8", "replace")[:200_000] if proc.returncode == 0 else None
+    return await _git_says("show", ref)
 
 
 # Friendly labels for provenance display: generic over every source/class, no vertical.

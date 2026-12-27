@@ -45,7 +45,7 @@ async def test_one_list_once_each_with_duplicates_joined_and_the_count_explained
 
 def test_a_title_loses_its_shouting_prefix_and_is_cut_short() -> None:
     assert needs.plain_title("OPERATOR DECISION: do we want the new logo?") == \
-        "do we want the new logo?"
+        "Do we want the new logo?"
     assert len(needs.plain_title("word " * 80)) <= 141
 
 

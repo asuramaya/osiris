@@ -980,7 +980,8 @@ async def _place_projects(
     anchors = await positions_for(actions, already_placed)
     member_counts = await _project_member_counts(actions, all_ids)
     weights = await _project_link_weights(actions, all_ids)
-    return _relax_projects(unplaced_ids, anchors, member_counts, weights)
+    return await asyncio.to_thread(
+        _relax_projects, unplaced_ids, anchors, member_counts, weights)
 
 
 _LAYOUT_MOVED_EVENT = "layout_moved"  # see graph_stream.deltas_since's own comment: a
@@ -1118,8 +1119,10 @@ async def layout_batch(actions: Actions, *, limit: int | None = None) -> int:
             base[oid] = _centroid_seed(slot, candidates, unfiled_center)
 
         intra = _intra_project_neighbors(unplaced_regular, neighbors, proj_type)
-        placed = relax(
-            unplaced_regular, intra, anchors, iterations=_RELAX_ITERATIONS, init=base)
+        # seconds of calculation for a big batch: a console that places its own graph (an install
+        # without a worker) goes on answering meanwhile
+        placed = await asyncio.to_thread(
+            relax, unplaced_regular, intra, anchors, iterations=_RELAX_ITERATIONS, init=base)
         await _bulk_assert_positions(actions, placed, now)
         placed_count += len(placed)
 

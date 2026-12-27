@@ -428,3 +428,40 @@ def test_pressing_date_or_name_asks_the_server_to_sort_and_the_next_page_continu
     assert not got["errors"], got["errors"]
     assert got["last"][0]["sort"] == "name" and got["last"][0]["direction"] == "asc", got
     assert got["last"][1]["cursor"]["before_name"] == "decision:b" and got["last"][1]["sort"] == "name", got
+
+
+def test_the_date_column_offers_last_moved_beside_made_and_shows_what_it_sorts_by(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1500, calls)
+            specs: list[Any] = []
+
+            async def spec(route: Any) -> None:
+                specs.append(json.loads(route.request.post_data)["spec"]["scope"])
+                await route.fulfill(status=200, content_type="application/json", body='{"items":[{"id":"o1","type":"Decision","canonical":"decision:b","status":"active","created_at":"2026-12-20T10:00:00Z","last_moved":"2026-12-25T10:00:00Z","props":{}}]}')
+
+            await page.route("**/compositions/run-spec", spec)
+            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse'")
+            await page.evaluate("if (!TABLE_DRAWER_OPEN) toggleTableDrawer()")
+            await page.evaluate("setDateKind('moved')"); await _until(page, "SET.length === 1 && !OBJECTS_REFETCHING")
+            heads = await page.evaluate("[...document.querySelectorAll('#browse-table th')].map(t => t.textContent.trim())")
+            day = await page.evaluate("document.querySelector('#browse-table tr.ee-row').textContent")
+            size = await page.evaluate("(() => { const b = document.querySelector('#browse-table .tbl-kind'); return [b.getBoundingClientRect().height >= 32, getComputedStyle(b).fontSize]; })()")
+            await page.evaluate("OBJECTS_HAS_MORE = true; loadMoreObjects()"); await _until(page, "SET.length === 2")
+            await page.evaluate("toggleTableSort('date')")      # newest first is the only order here: no second request
+            n_after = len(specs)
+            await page.evaluate("setDateKind('made')"); await _until(page, "!OBJECTS_REFETCHING && TABLE_DATE_KIND === 'made'")
+            await browser.close()
+            return {"errors": errors, "specs": specs, "heads": heads, "day": day, "size": size, "n_after": n_after}
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    sorted_specs = [x for x in got["specs"] if x.get("sort")]
+    first, nxt = sorted_specs[0], sorted_specs[1]
+    assert first["sort"] == "moved" and first["direction"] == "desc", got
+    assert nxt["cursor"]["before_moved"] == "2026-12-25T10:00:00Z" and nxt["sort"] == "moved", got
+    assert any("Made" in h and "Last moved" in h for h in got["heads"]) and "2026-12-25" in got["day"], got
+    assert got["size"] == [True, "12px"], got
+    assert got["n_after"] == len(got["specs"]) - 1 and got["specs"][-1]["sort"] == "made", got

@@ -25,6 +25,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from src.orchestrator import programs
+
 _SNAPSHOT_DIR_ENV = "OSIRIS_DEPLOY_SNAPSHOT_DIR"
 _DEFAULT_SNAPSHOT_DIR = "~/.local/share/osiris/deployed"
 
@@ -43,11 +45,8 @@ async def _git_head_sha(repo_dir: Path) -> str | None:
     if not repo_dir.is_dir():  # noqa: ASYNC240 - a stat() on a machine-managed path, negligible
         return None
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "git", "-C", str(repo_dir), "rev-parse", "HEAD",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-        )
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+        proc = await programs.start("git", "-C", str(repo_dir), "rev-parse", "HEAD")
+        out, _ = await proc.read(5.0)
     except (OSError, TimeoutError):
         return None
     if proc.returncode != 0:

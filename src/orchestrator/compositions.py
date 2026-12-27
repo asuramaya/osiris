@@ -5449,15 +5449,13 @@ async def _backup_timer_live_state(unit: str) -> dict[str, Any]:
     dev worktree, systemd absent entirely): same "unavailable, not silent" law
     `_fn_fleet_live_agents` already holds, an empty dict rather than a raised
     exception or a fake timestamp."""
-    import asyncio
+    from src.orchestrator import programs
 
     try:
-        proc = await asyncio.create_subprocess_exec(
+        out = await programs.printed(
             "systemctl", "--user", "show", unit,
             "-p", "LastTriggerUSec", "-p", "NextElapseUSecRealtime", "-p", "ActiveState",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-        )
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+            limit=5.0)
     except (OSError, TimeoutError):
         return {}
     fields: dict[str, str] = {}
@@ -5925,6 +5923,8 @@ class Result:
     # for a caller that needs them, e.g. browse's own keyset Load More cursor. False (every
     # other producer of an "objects" Result) is unchanged.
     object_cols: bool = False
+    # When each object last moved (newest assertion or link), set by a `moved` sort only.
+    moved: dict[uuid.UUID, datetime] = field(default_factory=dict)
 
 
 # `group`'s body evaluates against "this partition's members", threaded the same way
@@ -6044,6 +6044,96 @@ _PROJECT_MEMBERS_CTE_BODY = (
 _PROJECT_MEMBERS_CTE = "WITH " + _PROJECT_MEMBERS_CTE_BODY + " "
 
 
+# How many of the newest events each source (assertions, links by from, links by to) a "last
+# moved" page reads on its first try; each retry reads four times as many, up to the cap.
+_MOVED_FIRST_WINDOW = 600
+_MOVED_LAST_WINDOW = 40_000
+
+
+async def _list_objects_moved(
+    pool: asyncpg.Pool, *, case_id: uuid.UUID | None, types_arr: list[str] | None,
+    tokens: list[str] | None, limit: int, exclude_types: list[str] | None,
+    proj_canons: list[str] | None, proj_names: list[str] | None, status: str | None,
+    before_moved: datetime | None, before_id: uuid.UUID | None,
+) -> list[dict[str, Any]]:
+    """Objects by when they last moved, newest first, over all rows.
+
+    An object moved when an assertion was written about it or a link was made from or to it.
+    Nothing is stored per object: the newest events are read from the end of the time indexes
+    (assertions and links, `created_at DESC`), the newest event of each object is kept, and the
+    page is the first `limit` of those that pass the filters. A window of the newest K events
+    per source is complete only down to its oldest time (`horizon`, the latest of the three
+    sources' oldest times); an object last moved at or before the horizon could be missing a
+    newer event outside the window, so it is left for a wider window. The keyset is
+    (last moved, id): the next page asks for objects whose newest event is older than the last
+    row's, and drops those that have a newer one (looked up by object, not by time: the time
+    index would read every newer event of all objects for each candidate), so no object
+    appears twice. Newest first
+    only: the least recently moved cannot be found from the end of an index."""
+    edge = uuid.UUID(int=(1 << 128) - 1)
+    # a filter that keeps few of the objects (a project, a type) starts with a wider window
+    window = _MOVED_FIRST_WINDOW * (10 if proj_canons or types_arr or tokens else 1)
+    window = min(window, _MOVED_LAST_WINDOW)
+    rows: list[Any] = []
+    while True:
+        rows = await pool.fetch(
+            "WITH " + _PROJECT_MEMBERS_CTE_BODY + ", "
+            "wa AS (SELECT object_id AS oid, created_at AS t FROM assertions "
+            "  WHERE created_at <= COALESCE($8::timestamptz, 'infinity') "
+            "  ORDER BY created_at DESC LIMIT $11), "
+            "wf AS (SELECT from_id AS oid, created_at AS t FROM links "
+            "  WHERE created_at <= COALESCE($8::timestamptz, 'infinity') "
+            "  ORDER BY created_at DESC LIMIT $11), "
+            "wt AS (SELECT to_id AS oid, created_at AS t FROM links "
+            "  WHERE created_at <= COALESCE($8::timestamptz, 'infinity') "
+            "  ORDER BY created_at DESC LIMIT $11), "
+            "horizon AS (SELECT GREATEST("
+            "  (SELECT CASE WHEN count(*) = $11 THEN min(t) END FROM wa), "
+            "  (SELECT CASE WHEN count(*) = $11 THEN min(t) END FROM wf), "
+            "  (SELECT CASE WHEN count(*) = $11 THEN min(t) END FROM wt)) AS t), "
+            "m AS (SELECT oid, max(t) AS t FROM ("
+            "  SELECT * FROM wa UNION ALL SELECT * FROM wf UNION ALL SELECT * FROM wt) e "
+            "  GROUP BY oid), "
+            "cand AS MATERIALIZED ("
+            "SELECT o.id, o.type, o.canonical, o.status, o.created_at, m.t AS last_moved "
+            "FROM m JOIN objects o ON o.id = m.oid "
+            "WHERE o.status NOT IN ('archived','merged','retired') "
+            "  AND ($10::text IS NULL OR o.status = $10) "
+            "  AND ((SELECT t FROM horizon) IS NULL OR m.t > (SELECT t FROM horizon)) "
+            "  AND ($8::timestamptz IS NULL OR (m.t, o.id) < ($8, COALESCE($9, $12::uuid))) "
+            "  AND ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM case_objects co "
+            "        WHERE co.object_id = o.id AND co.case_id = $1)) "
+            "  AND ($2::text[] IS NULL OR o.type = ANY($2::text[])) "
+            "  AND ($5::text[] IS NULL OR NOT (o.type = ANY($5::text[]))) "
+            "  AND ($6::text[] IS NULL OR (o.canonical = ANY($6::text[]) "
+            "        OR o.canonical = ANY($7::text[]) OR o.id IN (SELECT id FROM members))) "
+            "  AND ($3::text[] IS NULL OR NOT EXISTS ("
+            "        SELECT 1 FROM unnest($3::text[]) AS tok "
+            "        WHERE o.canonical NOT ILIKE '%' || tok || '%' "
+            "          AND NOT EXISTS (SELECT 1 FROM current_assertions a "
+            "             WHERE a.object_id=o.id "
+            "             AND a.name IN ('name','summary','title','rationale') "
+            "             AND a.value #>> '{}' ILIKE '%' || tok || '%'))) "
+            "ORDER BY m.t DESC, o.id DESC) "
+            # read in the order the CTE holds, stopping at the page: the (costly) look for a
+            # newer event runs only on the candidates actually reached
+            "SELECT * FROM cand c WHERE $8::timestamptz IS NULL OR ("
+            "  NOT EXISTS (SELECT 1 FROM assertions a WHERE a.object_id = c.id "
+            "        AND a.created_at + interval '0' > $8) "
+            "  AND NOT EXISTS (SELECT 1 FROM links l WHERE l.from_id = c.id "
+            "        AND l.created_at + interval '0' > $8) "
+            "  AND NOT EXISTS (SELECT 1 FROM links l WHERE l.to_id = c.id "
+            "        AND l.created_at + interval '0' > $8)) "
+            "LIMIT $4",
+            case_id, types_arr, tokens, limit, exclude_types, proj_canons, proj_names,
+            before_moved, before_id, status, window, str(edge),
+        )
+        if len(rows) >= limit or window >= _MOVED_LAST_WINDOW:
+            return [dict(r) for r in rows]
+        # widen by how short the page fell: the share kept so far says how far to read
+        window = min(_MOVED_LAST_WINDOW, window * min(64, max(4, 2 * limit // max(len(rows), 1))))
+
+
 async def list_objects_scoped(
     pool: asyncpg.Pool,
     *,
@@ -6060,6 +6150,7 @@ async def list_objects_scoped(
     sort: str | None = None,
     descending: bool = True,
     before_name: str | None = None,
+    before_moved: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """The shared object-listing query, extracted so there is one definition and one test
     suite over both callers: case/project scoping (multi-repo, case-insensitive, matching
@@ -6085,6 +6176,11 @@ async def list_objects_scoped(
     tokens = (q.split()[:6] if q else None) or None
     types_arr = list(object_types) if object_types else ([object_type] if object_type else None)
     proj_canons, proj_names = _project_filter_arrays(project)
+    if sort == "moved":
+        return await _list_objects_moved(
+            pool, case_id=case_id, types_arr=types_arr, tokens=tokens, limit=limit,
+            exclude_types=exclude_types, proj_canons=proj_canons, proj_names=proj_names,
+            status=status, before_moved=before_moved, before_id=before_id)
     if sort in ("made", "name"):
         # Sorted by the server over ALL rows (no cap per kind): by when it was made or by its
         # name, with a keyset key (made: created_at then id; name: canonical then id) so the
@@ -6304,6 +6400,7 @@ async def _eval(pool: asyncpg.Pool, node: dict[str, Any], subject: uuid.UUID | N
         # scope-less path), and `where`/props/neighborhood downstream are untouched either
         # way, only the row fetch itself branches here.
         scope = node.get("scope")
+        moved: dict[uuid.UUID, datetime] = {}
         # `is not None`, not truthiness: `scope: {}` is a deliberate opt-in ("use
         # list_objects_scoped, no narrowing beyond its own default rules") a caller like
         # browse sends for its unscoped "All Repos" state. `if scope:` would silently
@@ -6320,11 +6417,14 @@ async def _eval(pool: asyncpg.Pool, node: dict[str, Any], subject: uuid.UUID | N
             cursor = scope.get("cursor") or {}
             raw_before_created_at = cursor.get("before_created_at")
             raw_before_id = cursor.get("before_id")
-            sort = scope.get("sort") if scope.get("sort") in ("made", "name") else None
+            sort = scope.get("sort") if scope.get("sort") in ("made", "name", "moved") else None
+            raw_before_moved = cursor.get("before_moved")
             scope_rows = await list_objects_scoped(
                 pool,
                 sort=sort, descending=scope.get("direction", "desc") != "asc",
                 before_name=cursor.get("before_name"),
+                before_moved=(datetime.fromisoformat(raw_before_moved)
+                              if isinstance(raw_before_moved, str) else raw_before_moved),
                 case_id=(uuid.UUID(raw_case_id) if isinstance(raw_case_id, str)
                         else raw_case_id),
                 object_type=ot, object_types=scope.get("types"), status=scope.get("status"),
@@ -6338,6 +6438,7 @@ async def _eval(pool: asyncpg.Pool, node: dict[str, Any], subject: uuid.UUID | N
                           else raw_before_id),
             )
             rows = [{"id": r["id"]} for r in scope_rows]
+            moved = {r["id"]: r["last_moved"] for r in scope_rows if r.get("last_moved")}
         else:
             # ORDER BY created_at, id: this query carried no order at all, so row order was
             # whatever the planner's physical scan happened to produce, usually insertion
@@ -6408,7 +6509,8 @@ async def _eval(pool: asyncpg.Pool, node: dict[str, Any], subject: uuid.UUID | N
         # winning_props assertions, and no caller before this one ever needed them).
         # Flagged on the Result rather than threaded as a new _package parameter every
         # other op would have to pass None for.
-        return Result("objects", objects=out, object_cols=scope is not None)
+        return Result("objects", objects=out, object_cols=scope is not None,
+                      moved=moved if scope is not None else {})
 
     if op == "traverse":
         base = await _eval(pool, node["from"], subject)
@@ -7177,6 +7279,7 @@ async def list_compositions(
 
 async def object_items(
     pool: asyncpg.Pool, ids: list[uuid.UUID], *, with_object_cols: bool = False,
+    moved: dict[uuid.UUID, datetime] | None = None,
 ) -> list[dict[str, Any]]:
     """Label a result set's objects and carry their compact properties, in two batch
     queries, not N. The view-switcher needs this: the Graph view uses label/type, the
@@ -7220,6 +7323,8 @@ async def object_items(
         if with_object_cols:
             item["status"] = o["status"]
             item["created_at"] = o["created_at"].isoformat() if o["created_at"] else None
+        if moved and oid in moved:
+            item["last_moved"] = moved[oid].isoformat()
         out.append(item)
     disp = disambiguate_labels([(o["id"], o["label"], o["canonical"]) for o in out])
     for o in out:
@@ -7232,7 +7337,8 @@ async def _package(pool: asyncpg.Pool, res: Result) -> Any:
     rows, rows/values/data pass through. Shared by `run_spec` and the `sections` op (a section
     body is packaged exactly as a top-level composition would be)."""
     if res.kind == "objects":
-        return await object_items(pool, res.objects, with_object_cols=res.object_cols)
+        return await object_items(pool, res.objects, with_object_cols=res.object_cols,
+                                  moved=res.moved)
     if res.kind == "rows":
         return res.rows
     if res.kind == "data":

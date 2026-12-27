@@ -230,7 +230,7 @@ async def test_one_number_without_what_is_automatic_or_only_yours_by_default(
     assert out["count"] == 7 and out["made_of"]["written by programs"] == 3
     assert out["made_of"]["open threads yours by default"] == 1
     assert {i["title"] for i in out["items"] if i["automatic"]} == {
-        "a lane was never joined", "A disk is nearly full", "Plug it in"}
+        "A lane was never joined", "A disk is nearly full", "Plug it in"}
     yours = next(p for p in (await work.read_work(actions.pool))["piles"] if p["key"] == "yours")
     assert (yours["count"], yours["automatic"], yours["by_default"]) == (4, 2, 1)
 

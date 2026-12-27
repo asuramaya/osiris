@@ -1,0 +1,183 @@
+# ruff: noqa: E501
+"""One rule for the title of a line that stands for a thing: a thread in Work, a question on Global, a
+message in a project's page, a conversation in Messages.
+
+The title is the writer's own headline where one was written. Otherwise it is the first whole thought of the
+text in plain words: what stands in front of the words and is not part of them (who says it, "NEW JOB", a bare
+commit or mail number, a file path, a date, a list mark) is taken off, the first sentence is taken, and a
+sentence that is too long is cut at a clause or a word, never in the middle of a word, with an ellipsis."""
+from __future__ import annotations
+
+import re
+
+LIMIT = 110
+SHORTEST = 15           # a first sentence shorter than this is joined with the next one
+
+# Labels that look like a speaker's name followed by a colon but are not a person.
+_NOT_A_NAME = frozenset({
+    "note", "notes", "hash", "decision", "question", "warning", "done", "failed", "fix", "todo", "update", "result",
+    "results", "summary", "problem", "why", "what", "how", "step", "steps", "plan", "idea", "ask", "answer", "next",
+    "status", "context", "goal", "mend", "found", "proof", "test", "tests", "before", "after", "now", "today", "also"})
+
+_SHOUT = re.compile(r"^(operator decision|operator approvals?|owner [a-z]+)[^:]*:\s*", re.I)
+_SPEAKER = re.compile(r"^([A-Z][\w-]{1,24})(?:\s*(?:->|→|to)\s*[A-Z][\w-]{1,24})?\s*:\s+")
+# "NEW JOB, ...", "GO ON NOW ...", "JOB 1: ...", "MEND FIRST, ...": an order's heading
+_ORDER = re.compile(r"^(?:GO ON NOW|NEW JOB|JOB NOW|MEND FIRST|START NOW)\b")
+_CAPS_LABEL = re.compile(r"^[A-Z][A-Z']+(?:\s+[A-Z0-9][A-Z0-9']*){0,3}(?=\s*[,:(])")
+_SUBJECT = re.compile(r"^(?:\s*[,:])\s*")
+_HEX = r"#?(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b"
+_HEX_RE = re.compile(_HEX, re.I)
+_COMMIT = re.compile(r"^(?:(?:commit|hash|mail|dm|message|msg)\s*:?\s+)?" + _HEX + r"[:,;.)]*\s*", re.I)
+_COMMIT_SUBJECT = re.compile(r"^(" + _HEX + r"(?:(?:,\s*|\s+and\s+)" + _HEX + r")*)\s+(?=(?:is|are|was|were|has|have|goes|go|on|in|after|from)\b)", re.I)
+_MAIL_NO = re.compile(r"^(?:(?:mail|dm|message|msg)\s+)?#?\d{4,6}\b[:,;.)]*\s+", re.I)
+_PATH = re.compile(r"^(?:[~./]?[\w.@+-]+/)+[\w.@+-]*\.\w{1,6}(?::\d+)?[:,;]?\s+")
+_DATE = re.compile(r"^\(?\d{4}-\d\d-\d\d\)?[:,;]?\s+")
+_MARK = re.compile(r"^(?:[(\[]?(?:\d{1,2}|[a-z])[)\]][,:]?|[-*\u2022\u2013]|\d{1,2}\.)\s+(?!(?:is|are|was|were|has|have)\b)")
+_FROM_TO = re.compile(r"^(?:From [\w-]+ to [\w-]+|[\w-]+ here)\.\s+")
+_OPEN_QUOTE = "\"'‘“"
+
+
+def _clean(text: str) -> str:
+    t = re.sub(r"\[thread:[^\]]*\]", "", str(text or ""))
+    t = re.sub(r"[*`#]+", "", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _strip_front(t: str, names: frozenset[str]) -> str:
+    """What stands in front of the words and is not part of them, taken off one thing at a time."""
+    for _ in range(8):
+        before = t
+        t = _SHOUT.sub("", t)
+        t = _FROM_TO.sub("", t)
+        t = _ROMAN.sub("", t)
+        if m := _SPEAKER.match(t):
+            word = m.group(1).lower()
+            if word in names or (word not in _NOT_A_NAME and len(t) > m.end() + 12):
+                t = t[m.end():]
+        m = _ORDER.match(t) or _CAPS_LABEL.match(t)
+        if m:
+            colon = t[m.end():].lstrip().startswith(":")
+            clause = None if colon else re.search(r"[:.]\s", t[m.end():m.end() + 100])
+            t = t[m.end() + clause.end():] if clause else t[m.end():].lstrip(" ,:")
+        if not _COMMIT_SUBJECT.match(t):   # a hash that is the subject of its sentence stays: the sentence is about that change
+            t = _COMMIT.sub("", t)
+        t = _MAIL_NO.sub("", t)
+        t = _PATH.sub("", t)
+        t = _DATE.sub("", t)
+        t = _MARK.sub("", t)
+        t = t.lstrip(" ,;:-")
+        if t == before:
+            break
+    return t.strip()
+
+
+def _sentence_end(t: str, shortest: int = SHORTEST) -> int:
+    """Where the first whole thought ends: at . ! or ? followed by a space and a capital, a digit, a quote or
+    a bracket, not at a short word with a dot ("e.g.", "vs.") or in a number ("0.8 s")."""
+    at = 0
+    for m in re.finditer(r"[.!?](?=\s|$)", t):
+        end = m.end()
+        word = re.search(r"(\S+)$", t[:m.start()])
+        if word and re.fullmatch(r"(?:e\.g|i\.e|vs|etc|cf|no|approx|fig)", word.group(1).lower()):
+            continue
+        if t[:end].count('"') % 2:   # inside a quotation: the thought goes on to its closing mark
+            continue
+        after = t[end:].lstrip()
+        if after and not re.match(r"[A-Z0-9\"'(\[‘“]", after):
+            continue
+        if end - at < shortest or end < shortest:
+            continue
+        return end
+    return len(t)
+
+
+def _cut(t: str, limit: int) -> str:
+    """At most `limit` letters, ending at a clause or a word: never inside a word."""
+    if len(t) <= limit:
+        return t
+    head = t[:limit + 1]
+    clause = max(head.rfind(", "), head.rfind("; "), head.rfind(" - "), head.rfind(" \u2014 "), head.rfind(": "))
+    space = head.rfind(" ")
+    cut = head[:clause] if clause >= limit * 0.3 else head[:space] if space > 0 else t[:limit]
+    if cut.count("(") > cut.count(")") and cut.rfind("(") >= limit * 0.3:   # not inside a bracket
+        cut = cut[:cut.rfind("(")]
+    if cut.count('"') % 2 and cut.rfind('"') >= limit * 0.15:                  # nor inside a quotation
+        cut = cut[:cut.rfind('"')]
+    return cut.rstrip(" ,;:-\u2014") + "\u2026"
+
+
+# A thought that says nothing to a reader: thanks, praise, or "X is being joined". It is skipped for the next thought that
+# names a subject or a job; a text with no other keeps its first.
+_EMPTY = re.compile(
+    r"^(?:thank(?:s| you)\b|new information only\b|(?:very |really |so )?(?:good|great|excellent|outstanding|perfect|nice|fine|clear|right|exactly|"
+    r"well done)\b|accepted\b|received\b|noted\b|understood\b|ok(?:ay)?\b|yes\b|agreed\b|go on\b|"
+    r"(?:a change|changes?|[^.]{0,60}?)\s*(?:is|are) (?:being )?joined\b|[^.]{0,60}?\b(?:is|are) in the round\b|"
+    r"[^.]{0,60}?\bgo(?:es)? into the (?:next )?round\b|[^.]{0,60}?\b(?:is|are) in its check\b)", re.I)
+# A signature and nothing else: a name with a numeral, "name -> name", a name with its agent in brackets, "X reporting in".
+_SIGNATURE = re.compile(
+    r"^(?=.*(?:\b[IVXLC]{1,5}\b|→|->|\u2014|\(|reporting in|\bhere\b|\bback\b|new information))[\w-]+(?: [IVXLC]+)?(?:\s*(?:→|->|\u2014|-)\s*[\w-]+(?: [IVXLC]+)?)?(?:\s*\((?:agent )?[^)]*\))?"
+    r"(?: (?:reporting in|here|back|new information only))?[.:]?$", re.I)
+_ROMAN = re.compile(r"^(?:[A-Z][\w-]+\s*[\u2014-]\s*)?[A-Z][\w-]+ [IVXLC]{1,5}\s*[\u2014:.-]\s+")   # a name and a numeral before a dash
+_ARROW = re.compile(r"^[\w-]+\s*(?:→|->)\s*[\w-]+\s*[:,.\u2014-]\s+")
+_FILLER = frozenset({"and", "the", "for", "with", "main", "branch", "commit", "read", "handoff", "hash", "on", "in"})
+_GO_ON = re.compile(r"^go on\s*[:,]\s*", re.I)
+
+
+def _thoughts(t: str, names: frozenset[str]) -> list[str]:
+    out = []
+    for _ in range(8):
+        if not t:
+            break
+        end = _sentence_end(t, 3)
+        out.append(t[:end].strip())
+        t = t[end:].strip()
+    return [x for x in out if x]
+
+
+def line_title(text: object, headline: object = None, limit: int = LIMIT, names: frozenset[str] = frozenset(),
+               commits: dict[str, str] | None = None) -> str:
+    """The title of a line: the headline where one was written, else the first thought of the text that names a
+    subject or a job. `names` are the lower-case names of the people in the talk (a "Name:" in front of the
+    words is taken off for them whatever follows). `commits` gives the own title of a commit by its hash, for a
+    thought that begins with one: that title is the line then."""
+    said = _clean(str(headline or ""))
+    if said:
+        return _cut(said.rstrip(".:;,").strip(), limit)
+    plain = _clean(str(text or ""))
+    whole = _strip_front(plain, names)
+    stripped = whole != plain
+    if not whole:
+        whole, stripped = plain, False
+    if whole[:1] in _OPEN_QUOTE:
+        whole = whole[1:].lstrip()
+    thoughts = _thoughts(whole, names)
+    if not thoughts:
+        return ""
+    chosen = ""
+    for i, th in enumerate(thoughts):
+        raw = th
+        if m := _COMMIT_SUBJECT.match(raw):            # a hash begins it: its own title, or the thought is no title
+            own = (commits or {}).get(re.split(r"[,\s]+", m.group(1))[0].lstrip("#").lower())
+            if own:
+                return _cut(own.strip().rstrip(".:;,"), limit)
+            continue
+        th = _GO_ON.sub("", _ARROW.sub("", _strip_front(raw, names) if i else raw)).strip()
+        changed = th != raw
+        if _SIGNATURE.match(th) and len(th) < 45:
+            continue
+        if _HEX_RE.search(th) and len([w for w in _HEX_RE.sub("", th).split() if len(w) > 2 and w.lower() not in _FILLER]) < 3:   # a few words about a hash say nothing
+            continue
+        if len(th) < SHORTEST and i + 1 < len(thoughts):   # too short to be a title alone: with the next one
+            th = th.rstrip(".:;,") + ". " + _strip_front(thoughts[i + 1], names)
+        if th and not _EMPTY.match(th):
+            chosen, stripped = th, stripped or i > 0 or changed
+            break
+    if not chosen:                                     # nothing names a subject: the first thought, as it is
+        first = thoughts[0]
+        if m := _COMMIT_SUBJECT.match(first):
+            first = ("Changes " if re.search(r",|\band\b", m.group(1)) else "A change ") + first[m.end():]
+            stripped = True
+        chosen = first
+    first = chosen.strip().rstrip(".:;,").strip()      # a question or an exclamation keeps its mark
+    first = _cut(first, limit)
+    return first[:1].upper() + first[1:] if first and stripped else first

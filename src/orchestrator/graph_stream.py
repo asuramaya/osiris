@@ -1298,7 +1298,8 @@ class SnapshotCache:
         self._data, self._built_at, self._built_tip = data, self._clock(), tip
         self._really_built_at = self._built_at
         self.builds += 1
-        await asyncio.to_thread(give_memory_back)
+        if self._build is fetch_snapshot:   # built in this process: its leftovers are here too
+            await asyncio.to_thread(give_memory_back)
         if self.persist_path is not None:
             try:
                 await asyncio.to_thread(_write_snapshot_file, self.persist_path, data)

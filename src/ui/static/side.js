@@ -235,7 +235,7 @@ function sideNote(text, name) {
   if (/^MACHINE-MINTED/i.test(String(text || '').trim())) return '';   // written by the system, not by the agent
   var t = sidePlain(String(text || '').replace(/\s+/g, ' ').trim()), was;
   do { was = t; t = t.replace(SIDE_NOTE_HEAD, ''); if (name && t.slice(0, name.length).toLowerCase() === String(name).toLowerCase() && /^[\s,.:()]/.test(t.charAt(name.length))) t = t.slice(name.length); } while (t !== was);
-  var m = /^.{20,150}?[.;](?=\s|$)/.exec(t); t = m ? m[0].replace(/[;.]$/, '') : t.length > 150 ? t.slice(0, 147) + '…' : t.replace(/[\s,;:]+$/, '');
+  var m = /^.{20,150}?[.;](?=\s|$)/.exec(t); t = m ? m[0].replace(/[;.]$/, '') : t.length > 150 ? t.slice(0, 148).replace(/\s+\S*$/, '') + '…' : t.replace(/[\s,;:]+$/, '');
   if ((t.match(/\)/g) || []).length > (t.match(/\(/g) || []).length) t = t.replace(/\)/, '');
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
@@ -307,7 +307,7 @@ function sideEntryHtml(r, st, now) {
   }
   if (r.kind === 'start') return '<li class="sd-it"><button type="button" class="sd-open"' + open + '><span class="sd-mid"><span class="sd-t">' + homeText(r.title) + '</span><small>' + homeText([(st.scope || {}).kind === 'global' ? r.project : '', r.at ? 'last worked ' + homeAgo(r.at, now) : 'has not worked yet'].filter(Boolean).join(' · ')) + '</small></span></button></li>';
   if (r.kind === 'lineage') {   // when it worked first, then what it worked on; the generation's number is small at the end
-    var note = sideNote(raw.handoff, (st.scope || {}).name), made = /^MACHINE-MINTED/i.test(String(raw.handoff || '').trim());
+    var note = typeof raw.note === 'string' ? raw.note : sideNote(raw.handoff, (st.scope || {}).name), made = /^MACHINE-MINTED/i.test(String(raw.handoff || '').trim());
     var how = raw.holds_now ? 'Working now' : made ? 'Ended without a note of its own' : raw.wrote_anything === false ? 'Left nothing behind' : 'Left no note';
     return '<li class="sd-it sd-gen' + (raw.holds_now ? ' now' : '') + '"><button type="button" class="sd-open"' + open + '><span class="sd-mid"><span class="sd-runhead"><b>' + homeText(raw.holds_now ? 'Now' : sideWhen(raw.since, now)) + '</b><em>' + (raw.holds_now ? homeText(sideLong(raw.since, new Date(now).toISOString())) + ' so far' : homeText(sideLong(raw.since, raw.until))) + '</em></span><small class="sd-gentext"><span>' + homeText(note || how) + '</span><i>Generation ' + homeText(raw.number) + '</i></small></span></button></li>';
   }
