@@ -113,6 +113,7 @@ def test_after_an_answer_the_card_and_the_work_tab_count_the_same(chromium_avail
             browser, page, errors = await _console(p, 1500, [], "?open=global&v=details&f=work")
             await page.route("**/work**", route); await page.route("**/needs**", route)
             await page.evaluate("detLoad()"); await page.evaluate("ovLoad(true)")
+            await page.wait_for_selector("#ov .ov-one"); await page.click("#ov .ov-one")      # what waits is one closed line; a press opens it
             await page.wait_for_selector("#ov .ov-msg"); await _until(page, "/^1 for you/.test((document.querySelector('[data-side-part=yours]') || {}).textContent)")
             both = "[document.getElementById('ov-flow').textContent.includes('Nothing waits for you'), (document.querySelector('[data-side-part=yours]') || {}).textContent || '', CREW.needs && CREW.needs.count]"
             res: dict[str, Any] = {"before": await page.evaluate(both)}
