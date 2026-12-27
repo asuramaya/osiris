@@ -215,3 +215,32 @@ async def test_a_link_that_two_conversations_record_names_nobody(
     w = cw.Writers(folder)
     await w.learn(actions.pool, NOW - dt.timedelta(days=1))
     assert w.of[ref].agent is None
+
+
+def _record(link: str) -> str:
+    return json.dumps({"type": "attachment", "attachment": {
+        "type": "remote_session_change", "url": link}}, separators=(",", ":"))
+
+
+def test_a_conversation_is_searched_in_pieces_and_only_what_is_new_is_read_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One search over a whole file held every other thread of the server for as long as it took.
+    A record that two pieces cut is still found, and a file that grew is read from its old end."""
+    monkeypatch.setattr(cw, "PIECE", 64)
+    file = tmp_path / "talk.jsonl"
+    link, late = cw._LINK + "five", cw._LINK + "six"
+    for pad in range(0, 130, 7):                    # the record at every place between pieces
+        file.write_text("x" * pad + "\n" + _record(link) + "\n")
+        assert cw._own_links(str(file), (0, frozenset()))[1] == {link}
+    file.write_text("y" * 3000 + "\n" + _record(link) + "\n" + "z" * 3000 + "\n")
+    seen = cw._own_links(str(file), (0, frozenset()))
+    assert seen[0] > 5000
+    with open(file, "a") as f:
+        f.write(json.dumps({"said": _record(cw._LINK + "quoted")}) + "\n" + _record(late) + "\n")
+    # what was read is not read again: the start is spoiled, and its link is still known
+    with open(file, "r+b") as f:
+        f.write(b"n" * 4000)
+    assert cw._own_links(str(file), seen)[1] == {link, late}
+    file.write_text(_record(late) + "\n")           # shorter than before: another file
+    assert cw._own_links(str(file), seen)[1] == {late}

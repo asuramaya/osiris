@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections import defaultdict
 from dataclasses import dataclass
@@ -34,6 +35,10 @@ LOOK_AGAIN_SECS = 20.0      # a commit comes every few minutes, a page asks ever
 TRIES = 6                   # commits of one link that are looked for before it is left alone
 _BEFORE, _AFTER = timedelta(minutes=20), timedelta(minutes=2)
 _LINK = "https://claude.ai/code/session_"
+_OWN_LINK = re.compile(
+    rb'"type":"remote_session_change","url":"(https://claude\.ai/code/session_\w{1,80})"')
+OWN_LINK_MOST = 200         # longer than such a record's beginning, for one cut by two pieces
+PIECE = 512 * 1024
 _FORMAT = "%h%x1f%at%x1f%P%x1f%(trailers:key=Claude-Session,valueonly,separator=%x2C)%x1f%s"
 
 
@@ -101,25 +106,29 @@ def _says(path: str, c: _Commit) -> bool:
     return hit is not None and hit[0] == "exact"
 
 
-def _names_link(path: str, link: str) -> bool:
-    """True when the conversation records this link as its own: the line the harness writes when
-    the session is connected to the service ("remote_session_change"), not a word that merely
-    mentions the link."""
-    import mmap
+def _own_links(path: str, seen: tuple[int, frozenset[str]]) -> tuple[int, frozenset[str]]:
+    """The links this conversation records as its own: the line the harness writes when the
+    session is connected to the service, not a word that merely mentions a link. `seen` is what
+    an earlier reading came to; only what was written after it is read.
 
+    In pieces: one search over a file of hundreds of megabytes holds every other thread of the
+    server until it is through, and it stood still for 11 seconds."""
+    at, links = seen
+    found = set(links)
     try:
-        with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
-            at = mm.find(link.encode())
-            while at >= 0:
-                start = mm.rfind(b"\n", 0, at) + 1
-                end = mm.find(b"\n", at)
-                line = mm[start:end if end >= 0 else len(mm)]
-                if b"remote_session_change" in line:
-                    return True
-                at = mm.find(link.encode(), at + 1)
-    except (OSError, ValueError):
-        return False
-    return False
+        with open(path, "rb") as f:
+            if f.seek(0, 2) < at:       # shorter than before: another file
+                at, found = 0, set()
+            f.seek(at)
+            tail = b""
+            while piece := f.read(PIECE):
+                text = tail + piece
+                found.update(m.group(1).decode() for m in _OWN_LINK.finditer(text))
+                at += len(piece)
+                tail = text[-OWN_LINK_MOST:]
+    except OSError:
+        return seen
+    return max(0, at - OWN_LINK_MOST), frozenset(found)
 
 
 class Writers:
@@ -131,6 +140,7 @@ class Writers:
         self._root = root
         self._changed = False
         self._links: dict[str, str] = {}
+        self._own: dict[str, tuple[int, frozenset[str]]] = {}   # per file: read to, its links
         self._left: set[str] = set()        # refs already asked for in vain
         self._task: asyncio.Task[None] | None = None
         self._looked = (0.0, datetime.max.replace(tzinfo=UTC))
@@ -243,7 +253,11 @@ class Writers:
             holders = []
             for r in rows:
                 file = await asyncio.to_thread(_find_file, r["session_id"], r["path"], self._root)
-                if file is not None and await asyncio.to_thread(_names_link, file, link):
+                if file is None:
+                    continue
+                seen = self._own[file] = await asyncio.to_thread(
+                    _own_links, file, self._own.get(file, (0, frozenset())))
+                if link in seen[1]:
                     holders.append(str(r["session_id"]))
             if len(holders) == 1:
                 self._links[link] = holders[0]
