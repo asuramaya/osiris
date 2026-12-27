@@ -36,7 +36,7 @@ async def test_a_job_receipt_is_graded_and_replaces_its_own_older_unread_notice(
     unread = [r for r in rows if r["read_at"] is None]
     assert len(rows) == 3 and [r["id"] for r in unread] == [third["id"]]
     assert unread[0]["grade"] == "fyi"
-    assert "(replaces 1 earlier unread notice(s) from this job)" in str(unread[0]["body"])
+    assert "This replaces 1 earlier notice(s) of the same kind" in str(unread[0]["body"])
     assert second["replaced"] == [first["id"]] and third["replaced"] == [second["id"]]
     old = next(r for r in rows if r["id"] == first["id"])
     assert "replaced by a newer notice" in str(old["moot_note"])     # kept, with the reason

@@ -11,8 +11,8 @@ throwaway home and database, in both the light and the dark theme, 1440 px wide,
 
 | Picture | Shows | Made-up data to use |
 |---------|-------|---------------------|
-| `global-table` | Everything: the For you part, the switch Table and Map, the table with its groups, the filter box and the line "new since you last looked" | the stub console's agents and work, with a few lines made newer than the stored "last looked" |
-| `global-map` | Everything as a map: clouds, agents round them, lines between pairs | the same stub, three made-up projects |
+| `global-table` | Global: the For you part, the switch Table and Map, the table with its groups, the filter box and the line "new since you last looked" | the stub console's agents and work, with a few lines made newer than the stored "last looked" |
+| `global-map` | Global as a map: clouds, agents round them, lines between pairs | the same stub, three made-up projects |
 | `project-switch` | A project with Conversation, Table and Map in the switch | one made-up project |
 | `story` | The story of a decision: asked, answered, changed (files by name), Before and After, the conversation at that moment | the `_STORY` example in `tests/test_navigation_ui.py`, with a made-up conversation at the side |
 | `story-other` | The story of a thing that is not a decision (a reference), with its links in words | the `_THING` example in the same file |

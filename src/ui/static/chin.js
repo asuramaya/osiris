@@ -86,8 +86,8 @@ function chinForms(key, f) {
   if (key === 'agents') {
     if (!f.agents) return gone('Agents');
     if (f.agents.programs != null) {
-      var n = f.agents.programs, words = n === 1 ? '1 program, last 10 min' : n + ' programs, last 10 min';
-      return { words: words, short: n + (n === 1 ? ' program' : ' programs'), icons: String(n), say: chinCount(n, 'program has', 'programs have') + ' written in the last 10 minutes.' };
+      var n = f.agents.programs, words = n === 1 ? '1 agent, last 10 min' : n + ' agents, last 10 min';
+      return { words: words, short: n + (n === 1 ? ' agent' : ' agents'), icons: String(n), say: chinCount(n, 'agent has', 'agents have') + ' written in the last 10 minutes.' };
     }
     var w = f.agents.working, i = f.agents.idle;
     return { words: w + ' working, ' + i + ' idle', short: w + ' working', icons: String(w),

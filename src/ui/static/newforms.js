@@ -16,7 +16,7 @@ function newFormFields(kind) {
        { key: 'project', label: 'Project (optional)', hint: 'The project it works under. Leave empty for none.' },
        { key: 'folder', label: 'Work folder (optional)', hint: 'Leave empty to use the folder shown below.' }]
     : [{ key: 'name', label: 'Name', hint: 'A short name with no spaces or slashes.' },
-       { key: 'because', label: 'Why add it', hint: 'One sentence, kept with the project.' }];
+       { key: 'because', label: 'Why add it (optional)', hint: 'One sentence, kept with the project.' }];
 }
 // the projects already in the list beside the form, offered as suggestions
 function newFormProjects() {
@@ -41,6 +41,8 @@ function newFormPlanHtml(plan) {
   if (!plan) return '<span class="o-faint">Fill in the name to see what will happen.</span>';
   var folders = plan.folder
     ? '<div class="newform-folder"><span class="o-faint">' + (plan.folder_exists ? 'Folder it will use' : 'Folder it will create') + '</span> <code>' + nfText(plan.folder) + '</code></div>' : '';
+  // a missing reason is not yet a refusal: it is the next thing to write, said quietly until it is tried
+  if (!plan.ok && /^Say why/.test(String(plan.detail || ''))) return '<span class="o-faint">' + nfText(plan.detail) + '</span>';
   return (plan.ok ? folders + '<div>' + nfText(plan.detail) + '</div>'
     : '<div class="home-result bad">' + nfText(plan.detail) + '</div>');
 }
@@ -51,7 +53,7 @@ function newFormValues(form) {
 }
 function newFormBody(kind, v) {
   return kind === 'agent' ? { name: v.name || '', folder: v.folder || null, project: v.project || null }
-    : { name: v.name || '', because: v.because || '' };
+    : { name: v.name || '', because: (v.because || '').trim() || 'Added from the console' };   // the server's rule asks for a reason; the page writes one when there is none
 }
 async function newFormPreview() {
   var form = document.querySelector('.newform'); if (!form) return;

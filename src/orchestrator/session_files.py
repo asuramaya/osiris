@@ -216,6 +216,42 @@ def _wrote_last(files: dict[str, dict[str, Any]], home: Path) -> Place | None:
     return None
 
 
+_CD = re.compile(
+    rb"(?:\bcd|\bgit -C|\bworktree add)\s+(/[^\s\"\\;&|)'`]+)")
+_CD_TRIES = 60                      # folders named by shell commands looked at, newest first
+
+
+def _entered_last(transcript: Path, home: Path) -> Place | None:
+    """The newest folder of a repository that the shell commands of this conversation went into
+    (cd, git -C): an agent that starts in its seat folder and works in a worktree by absolute paths
+    leaves no edit step, but its commands name the worktree."""
+    seen: set[bytes] = set()
+    tried = 0
+    try:
+        size = transcript.stat().st_size
+        for offset, raw in conversation.newest_first(transcript, size):
+            if size - offset > CWD_REACH or tried >= _CD_TRIES:
+                break
+            if raw is None or (b"cd /" not in raw and b"-C /" not in raw):
+                continue
+            if b'"isSidechain":true' in raw:
+                continue
+            for named in reversed(_CD.findall(raw)):
+                if named in seen:
+                    continue
+                seen.add(named)
+                tried += 1
+                here = Path(named.decode("utf-8", "replace"))
+                if not any((up / ".git").exists() for up in (here, *here.parents)):
+                    continue
+                place = _at(str(here), home)
+                if isinstance(place, Place) and place.git is not None:
+                    return place
+    except OSError:
+        pass
+    return None
+
+
 def place_of(state: dict[str, Any], transcript: Path | None, home: Path | None = None,
              wait: float = GIT_SECS) -> Place | str:
     """Where this session works now, or why nothing of it is shown, in plain words."""
@@ -227,6 +263,8 @@ def place_of(state: dict[str, Any], transcript: Path | None, home: Path | None =
     if files is None:
         return LOOKING
     if (place := _wrote_last(files, home)) is not None:
+        return place
+    if (place := _entered_last(transcript, home)) is not None:
         return place
     start = _at(state.get("cwd"), home)
     return start if isinstance(start, Place) or now in (GONE, WIDE) else UNSEEN

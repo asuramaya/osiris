@@ -21,6 +21,7 @@ from typing import Any
 import asyncpg
 
 from src.ingest.commit_writers import Writers
+from src.ingest.stash import SHOWN
 
 CHAIN_MAX = 24            # mails climbed to the root of one exchange, and read below it
 FILES_MAX = 40            # changed files named for one commit
@@ -89,6 +90,7 @@ async def _links_from(pool: asyncpg.Pool, obj: Any, kinds: list[str]) -> list[as
     return list(await pool.fetch(
         "SELECT l.type, b.id, b.type AS otype, b.canonical, b.created_at FROM links l "
         "JOIN objects b ON b.id = l.to_id WHERE l.from_id = $1 AND l.type = ANY($2::text[]) "
+        + SHOWN.format("b") +
         "AND (l.valid_until IS NULL OR l.valid_until > now()) "
         "ORDER BY l.created_at", obj, kinds))
 
@@ -97,6 +99,7 @@ async def _links_to(pool: asyncpg.Pool, obj: Any, kinds: list[str]) -> list[asyn
     return list(await pool.fetch(
         "SELECT l.type, a.id, a.type AS otype, a.canonical, a.created_at FROM links l "
         "JOIN objects a ON a.id = l.from_id WHERE l.to_id = $1 AND l.type = ANY($2::text[]) "
+        + SHOWN.format("a") +
         "AND (l.valid_until IS NULL OR l.valid_until > now()) "
         "ORDER BY l.created_at", obj, kinds))
 

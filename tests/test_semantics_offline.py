@@ -124,6 +124,31 @@ async def test_warm_reports_whether_the_route_is_ready_and_never_raises(
     assert no_network == []
 
 
+async def test_the_vectors_come_when_somebody_types_and_go_when_nobody_does(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch, no_network: list[str],
+) -> None:
+    from tests.test_semantics import FakeEmbedder, _decision
+
+    await _decision(actions, "decision:offlineleg3", "wakes reach an idle session by mail")
+    fake = FakeEmbedder()
+    await semantics.embed_backfill(actions.pool, fake)
+    semantics.set_embedder_for_tests(fake)
+    monkeypatch.setattr(semantics, "_warm_task", None)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    try:
+        for _ in range(2):          # and once more after they have gone
+            assert "v" not in semantics._matrix_cache
+            semantics.warm_while_searched(actions.pool)
+            semantics.warm_while_searched(actions.pool)     # the next letter starts no second one
+            assert semantics._warm_task is not None and await semantics._warm_task
+            assert "v" in semantics._matrix_cache and semantics._rest is not None
+            semantics._rest.cancel()
+            semantics._let_go()
+    finally:
+        semantics.set_embedder_for_tests(None)
+    assert no_network == []
+
+
 async def test_only_the_background_pass_may_download_the_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

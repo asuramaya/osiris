@@ -396,6 +396,32 @@ def warm_in_background(pool: asyncpg.Pool) -> None:
     _warm_task = asyncio.get_running_loop().create_task(warm(pool))
 
 
+SEARCH_REST_SECS = 1800.0    # nobody searched for this long: the vectors leave the memory
+_rest: asyncio.TimerHandle | None = None
+
+
+def warm_while_searched(pool: asyncpg.Pool) -> None:
+    """For a server where people search now and then: the model and the vectors are loaded when
+    somebody begins to type, not at every start, and go again when nobody searched for a while.
+    They are over a hundred megabytes, and the full search comes only when the typing rests."""
+    global _rest, _warm_task
+    if _rest is not None:
+        _rest.cancel()
+    _rest = asyncio.get_running_loop().call_later(SEARCH_REST_SECS, _let_go)
+    if "v" not in _matrix_cache and _warm_task is not None and _warm_task.done():
+        _warm_task = None
+    warm_in_background(pool)
+
+
+def _let_go() -> None:
+    global _rest
+    _rest = None
+    _matrix_cache.clear()
+    embedder = resolve_embedder()
+    if isinstance(embedder, Model2VecEmbedder):
+        embedder._m = None
+
+
 async def semantic_candidates(
     pool: asyncpg.Pool, embedder: EmbedClient, q: str, *, k: int = 30,
     floor: float = 0.35,

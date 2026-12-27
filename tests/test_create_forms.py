@@ -142,11 +142,17 @@ process.stdout.write(JSON.stringify({
   agent:f.newFormHtml('agent'), project:f.newFormHtml('project'),
   ok:f.newFormPlanHtml({ok:true,folder:'/h/code/henry',detail:'This adds an agent.'}),
   no:f.newFormPlanHtml({ok:false,detail:"'x' names a Person record <b>"}),
+  why:f.newFormPlanHtml({ok:false,detail:'Say why this project is being added, in a sentence.'}),
   body:f.newFormBody('agent',{name:'henry',folder:'',project:''}),
-  pbody:f.newFormBody('project',{name:'n',because:'b'})}));
+  pbody:f.newFormBody('project',{name:'n',because:'b'}),
+  nobody:f.newFormBody('project',{name:'n',because:'  '})}));
 """)
     assert "Add agent" in out["agent"] and 'disabled>Add agent' in out["agent"]  # off until a plan
     assert out["agent"].index("newform-plan") < out["agent"].index("newform-go")
+    # the page writes the reason the server's rule asks for
+    assert out["nobody"] == {"name": "n", "because": "Added from the console"}
+    # a missing reason is said quietly, not as a refusal
+    assert "bad" not in out["why"] and "Say why this project" in out["why"]
     assert "Folder it will create" in out["ok"] and "/h/code/henry" in out["ok"]
     assert "home-result bad" in out["no"] and "&lt;b&gt;" in out["no"]  # the words, escaped
     assert out["body"] == {"name": "henry", "folder": None, "project": None}

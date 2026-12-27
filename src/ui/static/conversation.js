@@ -731,7 +731,7 @@ function talkItem(box, id) { return Array.from(box.querySelectorAll('[data-item]
 // end" landed far above it once the real heights came. `place` null is the end. The reader's own scrolling ends it.
 function talkHold(place) {
   var box = talkEl('talk-body'), mine = TALK.hold = (TALK.hold || 0) + 1, still = 0, n = 0, last = -1, rest = null; if (!box) return;
-  TALK.holding = true;
+  TALK.holding = true; TALK.holdsEnd = !place;
   var step = function() {
     if (mine !== TALK.hold) return;
     if (!box.isConnected) { TALK.holding = false; return; }
@@ -983,10 +983,12 @@ function talkListen(job, after, turn) {
     if (!TALK.follow && !TALK.items.some(function(i) { return i.id === it.id; })) TALK.unseen = true;
     TALK.items = talkMerge(TALK.items, [it]); talkAnnounce(it, turn);
     // a long conversation is not redrawn for every line that streams in: at most four times a second once it is long
-    cancelAnimationFrame(TALK.frame); clearTimeout(TALK.frameTimer);
+    // (a redraw on its way is left alone: lines that come faster than it would put it off again and again)
+    if (TALK.frameDue) return;
+    TALK.frameDue = true;
     // (and as soon as the last redraw was cheap: four times what it took, at most a quarter of a second)
     var wait = TALK.items.length > 300 ? Math.max(0, Math.min(250, 4 * (TALK.paintCost || 60)) - (Date.now() - (TALK.paintedAt || 0))) : 0;
-    TALK.frameTimer = setTimeout(function() { TALK.frame = requestAnimationFrame(function() { TALK.paintedAt = Date.now(); if (typeof heldChatTrim === 'function') heldChatTrim(TALK); talkPaint(); TALK.paintCost = Date.now() - TALK.paintedAt; }); }, wait);
+    TALK.frameTimer = setTimeout(function() { TALK.frame = requestAnimationFrame(function() { TALK.frameDue = false; TALK.paintedAt = Date.now(); if (typeof heldChatTrim === 'function') heldChatTrim(TALK); talkPaint(); TALK.paintCost = Date.now() - TALK.paintedAt; }); }, wait);
   };
   var helper = talkHelper('&');
   TALK.source = liveStream(function(last) {

@@ -198,9 +198,6 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         # ensure_type's keep-prior-on-omission contract makes this safe to run on
         # every boot, idempotent, never blanking an already-richer Type.
         await seed_catalog(Actions(app.state.pool))
-        from src.orchestrator.semantics import warm_in_background
-
-        warm_in_background(app.state.pool)   # first search after a restart is not the cold one
         # manifests = file helpers + search-engine dorking + osint4all suggest sources
         searches = search_manifests()
         app.state.manifests = {**load_manifests(_HELPERS_DIR), **searches, **suggest_manifests()}
@@ -456,6 +453,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         invisible to it. /objects?q= below remains the object BROWSER's typed filter (a
         different job: enumerate by type, not rank knowledge). `quick` is the first answer while
         somebody types (search_quick.py); the page asks this one when the typing rests."""
+        from src.orchestrator.semantics import warm_while_searched
+
+        warm_while_searched(p)
         if quick:
             from src.orchestrator.search_quick import quick_search
 

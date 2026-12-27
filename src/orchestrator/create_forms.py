@@ -131,4 +131,5 @@ async def create_project_form(
     if "error" in out:
         return {"ok": False, "detail": str(out["error"])}
     return {"ok": True, "folder": None,
-            "detail": f"Added the project {name.strip()}. It shows in the project list now."}
+            "detail": f"Added the project {name.strip()}. It is in the table of Global now, "
+                      "and stands in the list at the left once a program works in it."}

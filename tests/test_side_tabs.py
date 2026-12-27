@@ -751,8 +751,11 @@ def test_a_browser_with_nothing_stored_opens_global_and_status_says_the_bars_own
             await page.evaluate("window.CHIN = window.CHIN || {}; CHIN.data = Object.assign(CHIN.data || {}, { working: 8, idle: 4 })")
             line = await page.evaluate("(() => { const d = document.createElement('div'); d.innerHTML = sideStatusHtml({ scope: { kind: 'global' } }); return d.textContent; })()")
             proj = await page.evaluate("(() => { const d = document.createElement('div'); d.innerHTML = sideStatusHtml({ scope: { kind: 'project', id: 'demo' } }); return d.textContent; })()")
+            await page.evaluate("CHIN.data.working = 0; CHIN.data.idle = 0")
+            empty = await page.evaluate("(() => { const d = document.createElement('div'); d.innerHTML = sideStatusHtml({ scope: { kind: 'global' } }); return d.textContent; })()")
             await browser.close()
-            return {"line": line, "proj": proj, "errors": errors}
+            return {"line": line, "proj": proj, "empty": empty, "errors": errors}
     got = _run(go())
     assert "8 agents work, 4 rest." in got["line"] and "ask something" not in got["line"]
     assert got["proj"].startswith("Status") and not got["errors"]
+    assert got["empty"] == "StatusNobody is running here."          # an install nobody has used says that, not "0 agents work, 0 rest"

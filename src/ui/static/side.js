@@ -254,7 +254,7 @@ function sideStatusHtml(st) {
   // Global: the number is the bottom bar's own, read from the same answer, so the two never differ
   var bar = sc.kind !== 'project' && typeof CHIN !== 'undefined' && CHIN.data && typeof CHIN.data.working === 'number' && typeof CHIN.data.idle === 'number' ? CHIN.data : null;
   if (bar) { working = bar.working; rest = bar.idle; }
-  var line = !here.length && !bar ? 'Nobody is running here.' : for_ + sideCount(working, 'agent') + ' ' + (working === 1 ? 'works' : 'work') + ', ' + rest + ' rest' + (rest === 1 ? 's' : '') + (bar ? '' : asks ? '; ' + asks + ' ' + (asks === 1 ? 'asks' : 'ask') + ' something of you' : '; nobody waits for you') + '.';   // on Global what waits for you is the bar's and the part "For you", never a second number
+  var line = (!here.length && !bar) || (bar && !working && !rest) ? 'Nobody is running here.' : for_ + sideCount(working, 'agent') + ' ' + (working === 1 ? 'works' : 'work') + ', ' + rest + ' rest' + (rest === 1 ? 's' : '') + (bar ? '' : asks ? '; ' + asks + ' ' + (asks === 1 ? 'asks' : 'ask') + ' something of you' : '; nobody waits for you') + '.';   // on Global what waits for you is the bar's and the part "For you", never a second number
   return '<div class="hd-status hd-said"><b>Status</b><em>' + homeText(line) + '</em></div>';
 }
 // what the number on a tab counts, in words, for the hover and for a screen reader

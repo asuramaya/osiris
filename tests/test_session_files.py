@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """The files pane (session_files.py): what it names, what it never names, and that a repository
 cannot make reading it run anything."""
 from __future__ import annotations
@@ -641,3 +642,20 @@ async def test_the_routes(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
                  "files/commits/abcdef1", "files/worktrees"):
         assert (await get(f"{JOB}/{path}", host="10.0.0.9", path="a", q="a")).status_code == 403
         assert (await get(f"nobody/{path}", path="a", q="a")).status_code == 404
+
+
+def test_an_agent_that_works_in_a_worktree_by_shell_commands_alone_is_shown_that_worktree(w: World) -> None:
+    w.repo({"a.py": "one\n"})
+    tree = w.home / "code" / "yard-wt"
+    w.git("worktree", "add", "-q", "-b", "side", str(tree))
+    w.state["cwd"] = str(w.home / "seat-gone")       # it starts in a folder that cannot be shown
+    w.say({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {
+        "command": f"cd {tree} && sed -n 1,5p a.py"}}]}})
+    place = sf.place_of(w.state, w.log, home=w.home, wait=10)
+    assert not isinstance(place, str) and place.folder == tree.resolve()
+
+
+def test_where_nothing_names_a_folder_of_a_repository_the_reason_is_still_said(w: World) -> None:
+    w.state["cwd"] = str(w.home / "gone")
+    w.say({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "ls /nowhere; cd /also/nowhere"}}]}})
+    assert sf.place_of(w.state, w.log, home=w.home, wait=10) == sf.GONE

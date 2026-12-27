@@ -3315,7 +3315,7 @@ export async function initSpace(container) {
         : nd.__isCommunity ? "lbl community-label" : "lbl";
       // fallback text now, swapped for the real name async (real nodes only)
       div.textContent = (nd.__isProjectFill || nd.__isCommunity)
-        ? `${nd.name} (${nd.degree})` : labelTextFor(nd);
+        ? `${{ system: "Built in", unfiled: "No project" }[nd.name] || nd.name} (${nd.degree})` : labelTextFor(nd);
       // THE NAME, NEVER THE SLUG: the full canonical on hover, secondary
       if (nd.__isProjectFill) div.title = nd.canonical || "";
       labelsEl.appendChild(div);

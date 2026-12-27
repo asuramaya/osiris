@@ -1837,7 +1837,7 @@ _STORY = {"ref": "message:2", "kind": "mail", "project": "alpha",
                        {"ref": "message:2", "who": "agent:ada-i", "to": "agent:bo-i", "at": _ISO, "text": "Done in aaaaaaaa: the bulb setting was reset."}]}
 _THING = {"ref": "ref:g", "kind": "reference", "project": "alpha", "asked": None, "answered": None, "changed": [], "around": None, "exchange": None,
           "took": {"ask_to_answer_s": None, "answer_to_change_s": None, "ask_to_last_change_s": None},
-          "thing": {"title": "How to mend a shed roof", "text": "Beams first, then felt. The gutter last.", "fields": [{"label": "from", "value": "the yard office"}],
+          "thing": {"title": "How to mend a shed roof", "text": "Beams first, then felt. The gutter last.", "fields": [{"label": "from", "value": "the yard notebook"}],
                     "made_by": "ref:yard", "made_at": _ISO, "changed_at": _ISO},
           "links": [{"direction": "out", "type": "informs", "n": 2, "words": "informs: 2 decisions", "kinds": [{"kind": "Decision", "n": 2}], "sampled": False, "last": _ISO,
                      "examples": [{"ref": "decision:aa", "kind": "Decision", "text": "Use felt on the north shed", "at": _ISO}]},

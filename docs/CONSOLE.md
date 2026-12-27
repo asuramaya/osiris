@@ -35,7 +35,7 @@ edge of the list, or use `Left` / `Right` on it, to change its width.
 
 ### The conversation
 
-- **The path** at the top reads Everything / project / agent. Press a part to change level
+- **The path** at the top reads Global / project / agent. Press a part to change level
   without losing what is open beside it.
 - **Steps.** What an agent does between its answers is folded into rows (read, edited,
   ran, and so on). Press a row to see the command, its output, or the change. Nothing in
@@ -56,16 +56,16 @@ edge of the list, or use `Left` / `Right` on it, to change its width.
   honour it, and the box says when a change is waiting.
 - **Status** says in one or two lines what the agent does now, or what it waits for. It stands at
   the foot of the right side, always the same height, so the tabs above it never move; beside the path
-  when the right side is closed. For everything or a project it says how many agents work and how many
+  when the right side is closed. For Global or a project it says how many agents work and how many
   ask something of you.
 
 ## Global and a project
 
-Press Everything, or a project's name, in the path.
+Press Global, or a project's name, in the path. A browser that has stored nothing yet opens on Global.
 
-- **Everything** (Global) starts with **For you**: what waits for you, as messages from the agents that
-  asked, newest at the foot. Press one and the box at the foot says who you are answering. With nothing
-  waiting the part is not drawn. Under it stands the [table](#the-table) of everything. A switch,
+- **Global** starts with **For you**: what waits for you, as messages from the agents that
+  asked, newest first. Press one and the box at the foot says who you are answering. With nothing
+  waiting the part is not drawn. Under it stands the [table](#the-table) of all things. A switch,
   **Table | Map**, shows the same places as a picture: one cloud for each project (its size is how many
   things it holds, its brightness when it last moved), the agents round the project they work in, and one
   line for each pair that wrote to each other. Press a cloud to step into that project.
@@ -77,14 +77,15 @@ Press Everything, or a project's name, in the path.
 
 ## The table
 
-One line for each thing, newest first: what it is called, who made it, the project (on Everything only), what
+One line for each thing, newest first. The head offers two orders for the last column, **Made** (when it was
+made) and **Moved** (when something last happened to it). Each line: what it is called, who made it, the project (on Global only), what
 kind it is and when. A press on a line opens its [story](#the-story-of-one-thing).
 
 - **The title** is the writer's own headline where one was written. Otherwise it is the first whole thought of
   the words, in plain letters: a label in front (a heading, a branch and its hash), the ids inside, and words
   in capitals are taken out or made plain. Only what is shown changes: the story holds the whole text and
   search finds every word.
-- **Kind** and **When** at the head sort the whole list, not only what is on screen.
+- **Kind**, **Made** and **Moved** at the head sort the whole list, not only what is on screen.
 - **The groups** (Work, Changes, Messages, Agents and people, Knowledge, Suggestions) narrow it. They are the
   same chips as over the Map, and a group you chose stays chosen when you change between Table and Map.
 - **Filter by words** is the box at the top of the table.
@@ -123,7 +124,7 @@ are never changed.
 
 ## Since you last looked
 
-Everything starts, under For you, with one line of what finished or failed since you last looked, and a table says
+Global starts, under For you, with one line of what finished or failed since you last looked, and a table says
 how many things are new (see above). Both are kept in this browser only.
 
 ## Search
@@ -143,12 +144,12 @@ automatic.
 
 ## The right side
 
-Five tabs, the same ones in the same order at three levels (everything, a project, an agent). The tab
+Five tabs, the same ones in the same order at three levels (Global, a project, an agent). The tab
 stays when you change level, and nothing on the right side moves when you do.
 
 | Tab | Holds |
 |-----|-------|
-| Files | the folder and its changes; for a project its worktrees, for everything each project as a line that opens onto its folders |
+| Files | the folder and its changes; for a project its worktrees, for Global each project as a line that opens onto its folders |
 | Work | for you, going on, waiting, maybe done, put off |
 | Messages | open, for you, older, finished, automatic |
 | Running | helpers and commands, each with its time; a finished one has a cross, Clear finished puts them all away, and Undo brings them back |

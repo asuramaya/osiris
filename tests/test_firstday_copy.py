@@ -52,3 +52,10 @@ def test_a_record_from_a_file_says_so_in_its_history_and_escapes_what_the_file_w
     html = json.loads(subprocess.run(["node", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=30, check=True).stdout)
     assert "Came from a file" in html and "the file names agent:somebody" in html and "Written by" not in html
     assert "<i>" not in html and "&lt;i&gt;" in html                          # what a file says is shown, never run
+
+
+def test_the_command_on_the_first_page_breaks_at_its_spaces_not_inside_its_words() -> None:
+    from pathlib import Path
+    css = (Path(__file__).resolve().parents[1] / "src" / "ui" / "static" / "osiris.css").read_text()
+    rule = next(line for line in css.splitlines() if line.startswith(".firstday-line { font-size"))
+    assert "word-break: normal" in rule and "overflow-wrap: anywhere" in rule and "break-all" not in rule

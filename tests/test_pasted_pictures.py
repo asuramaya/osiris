@@ -355,6 +355,8 @@ async def test_the_messages_say_what_a_sent_document_was_called_in_the_page_and_
     def after(*_: Any) -> tuple[list[tuple[str, dict[str, Any], str]], int]:
         nonlocal polls
         polls += 1
+        with log.open("a") as f:
+            f.write("{}\n")          # it is read again only when it has grown
         if polls == 3:
             app.state.shutting_down.set()
         return ([("item", items[0], "3")] if polls == 1 else []), 3

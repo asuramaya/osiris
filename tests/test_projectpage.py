@@ -234,3 +234,9 @@ def test_the_line_of_who_does_what_has_a_label_and_each_doing_ends_at_a_word() -
       const S=(id,name,line)=>({id,name,state:'working',project:'shed',line,open:true});
       return r.ppCrewHtml([S('a','Ada','Landing the new reels on a branch of their own, with every test run twice')],'shed');""")
     assert got.startswith('<span class="pp-label">Right now</span>') and "\u2026" in got and "twice" not in got and "run tw" not in got
+
+
+def test_a_project_nobody_made_is_said_so_and_not_asked_for_again() -> None:
+    js = (_STATIC / "projectpage.js").read_text()
+    assert "There is no project by that name." in js and "none: /no such project|no project of that name/i" in js
+    assert "(PP.failed.none || Date.now() - PP.failed.at < 8000)" in js        # no 8 second window for it: it is not asked again

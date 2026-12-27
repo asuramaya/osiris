@@ -169,7 +169,7 @@ async function ppRead(project) {
     if (gen !== PP.gen || !c) return;
     if (!PP.ready) ppTake(c, project, false);
   } catch (e) {
-    if (gen === PP.gen && !(PP.project === project && PP.ready)) { PP.failed = { project: project, at: Date.now() }; PP.project = ''; PP.id = 0; }   // it says so and waits before it asks again
+    if (gen === PP.gen && !(PP.project === project && PP.ready)) { PP.failed = { project: project, at: Date.now(), none: /no such project|no project of that name/i.test(String(e && e.message)) }; PP.project = ''; PP.id = 0; }   // it says so and waits before it asks again; for a name nobody made it does not ask again
   }
   if (gen !== PP.gen) return;
   PP.loading = false; PP.at = Date.now(); projectPaint(true);
@@ -202,7 +202,7 @@ function ppMoved(box, spot) {
 function projectPaint(force) {
   var box = document.getElementById('talk-body'); if (!box || typeof TALK === 'undefined' || !TALK.project || TALK.project === '*') return;
   if (PP.project !== TALK.project) {
-    if (PP.failed && PP.failed.project === TALK.project && Date.now() - PP.failed.at < 8000) { box.innerHTML = '<p class="home-quiet" role="status">This project could not be read just now. Trying again in a few seconds.</p>'; ppBox(); return; }
+    if (PP.failed && PP.failed.project === TALK.project && (PP.failed.none || Date.now() - PP.failed.at < 8000)) { box.innerHTML = '<p class="home-quiet" role="status">' + (PP.failed.none ? 'There is no project by that name.' : 'This project could not be read just now. Trying again in a few seconds.') + '</p>'; ppBox(); return; }
     PP.failed = null;
     ppDraftKeep(); ppLeave(box); var want = TALK.project; PP.to = null; PP.pick = null; PP.items = []; PP.ready = false; PP.id = 0; PP.project = ''; PP.loading = false; PP.sig = '';
     ppRead(want); if (!PP.ready) box.innerHTML = '<p class="home-quiet" role="status">Opening…</p>'; ppBox(); return;

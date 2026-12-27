@@ -29,6 +29,7 @@ from typing import Any
 from src.actions.core import Actions
 from src.config.settings import get_settings
 from src.db.pool import create_pool
+from src.ingest.stash import hide_stashes, is_stash
 from src.parsers.base import EvidenceClass
 from src.parsers.evidence import confidence_for
 
@@ -113,11 +114,17 @@ def read_commits(path: str, *, limit: int | None = None) -> list[Commit]:
     always include: `follows` links are derived from each commit's own parent SHA
     (`c.parents` below), never from this log's line order, and every object here is
     find-or-create on sha/canonical, so a commit reachable from two branches is
-    ingested once regardless of how many roots `--all` walks it from."""
-    args = ["log", "--all", "--reverse", f"--pretty=format:{_FMT}"]
+    ingested once regardless of how many roots `--all` walks it from.
+
+    Not the commits git makes for itself when work is put aside (stash.py): `--all` would walk
+    them from refs/stash, and a branch made from one by hand still reaches them."""
+    args = ["log", "--exclude=refs/stash", "--all", "--reverse", f"--pretty=format:{_FMT}"]
     if limit:
         args += ["-n", str(limit)]
-    return parse_git_log(_git(path, *args))
+    read = parse_git_log(_git(path, *args))
+    titles = {c.sha: c.subject for c in read}
+    return [c for c in read if not is_stash(
+        c.subject, [(p, titles.get(p, "")) for p in c.parents])]
 
 
 def _dev_canonical(c: Commit) -> str:
@@ -439,6 +446,7 @@ async def ingest_repo(
             )
             await _link(cm, par, "follows", observed)
 
+    await hide_stashes(actions, source_id)
     for key, info in dev_info.items():
         dev, observed, author_email = info["id"], info["observed"], info["email"]
         identity_name = _identity_name(key)

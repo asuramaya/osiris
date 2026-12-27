@@ -128,8 +128,9 @@ function heldChatFrom(t) {
 }
 function heldChatOlder(t, from) { return from ? String(parseInt(t.items[from].id, 10)) : t.older; }
 // Somebody who stays at the end of a chat for hours: what is far above is let go, or every line and every key takes longer.
+// (While lines stream in the end is being held nearly all the time: that hinders nothing, a place further up does.)
 function heldChatTrim(t) {
-  if (!t.follow || t.sub || t.project || t.reading || t.holding || t.items.length < Math.max(300, t.trimAt || 0)) return;
+  if (!t.follow || t.sub || t.project || t.reading || (t.holding && !t.holdsEnd) || t.items.length < Math.max(300, t.trimAt || 0)) return;
   var from = heldChatFrom(t); t.trimAt = t.items.length - from + 100; if (!from) return;
   Object.assign(t, { ownFar: heldChatOwn(t, from), older: heldChatOlder(t, from), items: t.items.slice(from), memo: null });
 }

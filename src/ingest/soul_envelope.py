@@ -176,7 +176,8 @@ def envelope_check(*, path: str | None = None) -> dict[str, Any]:
             flag(rid, f"recipient {rid!r} has a wrapped key that is not a well-formed token")
         if not r.get("last_opened_at"):
             unproven.append(rid)
-            flag(rid, f"recipient {rid!r} has never been proven to open the key; run "
+            flag(rid, f"the backup key {rid!r} has never been proven to open your encrypted "
+                      f"records; to prove it, run "
                       f"`osiris soul-key envelope verify --recipient {rid}`")
     if not records:
         problems.append("the envelope has no recipients")

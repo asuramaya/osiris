@@ -836,7 +836,8 @@ async def _send_core(
             "AND to_agent IS NULL AND read_at IS NULL AND moot_at IS NULL "
             "AND left(body, $4) = $3 ORDER BY id", from_agent, to_p, key, len(key))]
         if rolled:
-            body = f"{body}\n\n(replaces {len(rolled)} earlier unread notice(s) from this job)"
+            body = (f"{body}\n\n(This replaces {len(rolled)} earlier notice(s) of the same kind "
+                    "that nobody had read yet.)")
     # The look above and this write are two steps: the same mail sent several times at one moment
     # passed the look each time. One at a time from here, and each looks again.
     async with pool.acquire() as conn, conn.transaction():

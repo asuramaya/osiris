@@ -14,6 +14,8 @@ from typing import Any
 
 import asyncpg
 
+from src.ingest.stash import SHOWN
+
 EXAMPLES = 3
 GROUP_MAX = 500            # one group asked for in full: its newest, and how many there are
 KIND_SAMPLE = 400          # the other end of a big group is looked at in this many links
@@ -123,14 +125,16 @@ async def _groups(pool: asyncpg.Pool, obj: Any, direction: str) -> list[dict[str
     """The links of one direction, grouped by the kind of link and counted, newest few of each."""
     near, far = ("from_id", "to_id") if direction == "out" else ("to_id", "from_id")
     counts = await pool.fetch(
-        f"SELECT type, count(*) AS n, max(created_at) AS last FROM links WHERE {near} = $1 "
-        "AND (valid_until IS NULL OR valid_until > now()) "
-        "AND type <> 'possible_upstream' GROUP BY type ORDER BY count(*) DESC", obj)
+        f"SELECT l.type, count(*) AS n, max(l.created_at) AS last FROM links l "
+        f"JOIN objects o ON o.id = l.{far} WHERE l.{near} = $1 {SHOWN.format('o')}"
+        "AND (l.valid_until IS NULL OR l.valid_until > now()) "
+        "AND l.type <> 'possible_upstream' GROUP BY l.type ORDER BY count(*) DESC", obj)
     groups: list[dict[str, Any]] = []
     for c in counts:
         rows = await pool.fetch(
             f"SELECT o.id, o.type AS otype, o.canonical, l.created_at FROM links l "
             f"JOIN objects o ON o.id = l.{far} WHERE l.{near} = $1 AND l.type = $2 "
+            + SHOWN.format("o") +
             "AND (l.valid_until IS NULL OR l.valid_until > now()) "
             "ORDER BY l.created_at DESC LIMIT $3", obj, c["type"],
             KIND_SAMPLE if c["n"] > EXAMPLES else EXAMPLES)
@@ -182,6 +186,7 @@ async def one_group(
     rows = await pool.fetch(
         "SELECT o.id, o.type AS otype, o.canonical, l.created_at, count(*) OVER () AS n "
         f"FROM links l JOIN objects o ON o.id = l.{far} WHERE l.{near} = $1 AND l.type = $2 "
+        + SHOWN.format("o") +
         "AND l.type <> 'possible_upstream' "
         "AND (l.valid_until IS NULL OR l.valid_until > now()) "
         "ORDER BY l.created_at DESC, o.id LIMIT $3", obj, link, GROUP_MAX)
