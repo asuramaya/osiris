@@ -414,13 +414,16 @@ async def list_conversations(
         heard = [*r["senders"], *r["readers"], *(r["members"] or [])]
         seats = [key[a] for a in heard if a]
         # a standing conversation of two is those two, whoever was copied or joined in later
-        people = _people(names, r["pair"].split("|")) if r["pair"] else _people(names, seats)
+        # (a "pair" is two projects: the people of it are those who wrote and read in it)
+        people = (_people(names, r["pair"].split("|")) if r["pair"] and r["kind"] != "pair"
+                  else _people(names, seats))
         items.append({
             "id": r["id"], "title": titles[r["id"]], "kind": r["kind"] or "private",
             **({"pair": r["pair"]} if r["kind"] == "pair" else {}),
             "project": r["cproject"] or (r["projects"] or [None])[0], "state": r["state"] or "open",
             "people": people,
             "last": {"from": names.of(r["from_agent"]), "text": _first_line(r["body"]),
+                     "line": line_title(r["body"], names=frozenset(p.lower() for p in people)),
                      "at": r["created_at"].isoformat(), "event": r["last_event"]},
             "waiting": wait.get(r["id"], []), "count": r["count"], "events": r["events"],
             "waits_for_you": sum(w.get("asks", 1) for w in wait.get(r["id"], [])

@@ -3012,7 +3012,7 @@ button.dg-name:hover { color: var(--text-strong); }
 .crew-skel span:nth-child(even) { width: 85%; margin-left: 14px; }
 
 .talk-at { animation: talk-at 3s ease-out; }
-@keyframes talk-at { from { background: var(--chip); box-shadow: -4px 0 0 var(--amber); } to { background: transparent; box-shadow: -4px 0 0 transparent; } }
+@keyframes talk-at { from { background: var(--chip); } to { background: transparent; } }
 
 /* An agent's header on a phone is one row: back arrow, state and name, percent, More. Project,
    generation and model stand in the More menu. */
@@ -3266,10 +3266,10 @@ button.hd-seg:focus-visible, .hd-icon:focus-visible, .hd-model .model-btn:focus-
 .sd-bar i { flex: 1 1 0; min-width: 6px; border-radius: 3px; background: var(--border2); }
 /* Each part has its colour, in the bar and on its count; the part that is shown is full, the others are dim. */
 .sd-bar i { opacity: .4; } .sd-bar i.on { opacity: 1; }
-.sd-bar i.yours { background: var(--amber); } .sd-bar i.working { background: var(--blue); } .sd-bar i.waiting { background: var(--purple); }
-.sd-bar i.finished { background: var(--green); } .sd-bar i.old, .sd-bar i.off { background: var(--muted); }
-.sd-part b.yours { color: var(--amber); } .sd-part b.working { color: var(--blue); } .sd-part b.waiting { color: var(--purple); }
-.sd-part b.finished { color: var(--green); } .sd-part b.old, .sd-part b.off { color: var(--muted); }
+.sd-bar i.yours { background: var(--amber); } .sd-bar i.working { background: var(--green); } .sd-bar i.waiting { background: color-mix(in srgb, var(--amber) 55%, transparent); }   /* one colour per word of state, as the list has them: green works, amber waits (for you: whole, for others: paler) */
+.sd-bar i.finished { background: var(--muted); } .sd-bar i.old, .sd-bar i.off { background: var(--muted); }
+.sd-part b.yours { color: var(--amber); } .sd-part b.working { color: var(--green); } .sd-part b.waiting { color: var(--amber); }
+.sd-part b.finished { color: var(--muted); } .sd-part b.old, .sd-part b.off { color: var(--muted); }
 .sd-part.sd-quiet { opacity: .8; }
 .sd-parts { flex: none; display: flex; flex-wrap: wrap; gap: 2px 12px; margin-bottom: 8px; font-size: 12px; }
 .sd-part { padding: 2px 0; border: 0; background: none; color: var(--muted); cursor: pointer; white-space: nowrap; }

@@ -1033,3 +1033,17 @@ async def test_a_project_in_which_nothing_was_said_opens_empty_and_an_unknown_nu
         assert got and got["items"] == [] and got["older"] is None and got["project"] == "silent"
     assert await cr.read_conversation(p, Names(), cid + 999) is None
     assert await cr.read_conversation(p, Names(), 1) is None
+
+
+async def test_a_conversation_between_two_projects_is_named_by_its_two_people_and_says_what_the_message_says(
+        actions: Actions) -> None:
+    p = actions.pool
+    await _name(p, "agent:aaa", "alpha")
+    await _name(p, "agent:bbb", "beta")
+    sent = await send_message(p, from_agent="agent:aaa", from_project="harbor", to_agent="agent:bbb",
+                              to_project="quay", body="alpha -> beta. The lamp is bright again.", grade="fyi")
+    listed = await cr.list_conversations(Actions(p).pool, Names(), level="all")
+    item = next(i for i in listed["items"] if i["id"] == sent["conversation"])
+    assert item["kind"] == "pair" and item["pair"] == "harbor|quay"
+    assert sorted(item["people"]) == ["Alpha", "Beta"]                    # its two people, not "harbor and quay"
+    assert item["last"]["line"] == "The lamp is bright again"            # the line says what the message says, not who to whom

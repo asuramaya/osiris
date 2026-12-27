@@ -273,3 +273,9 @@ def test_waiting_and_going_on_are_grouped_by_whom_and_every_group_stands_open_an
     assert got["folded"] == 2 + 1 and 'data-side-open="g:waiting:Bo"' in got["html"] and "<b>7</b>" in got["html"]   # a press folds a group, its line stays
 
 
+
+
+def test_the_work_bar_uses_the_colour_of_each_state_word_as_the_list_does() -> None:
+    css = (Path(__file__).parent.parent / "src" / "ui" / "static" / "osiris.css").read_text()
+    assert ".sd-bar i.working { background: var(--green)" in css and ".sd-part b.working { color: var(--green)" in css   # works: green
+    assert ".sd-part b.waiting { color: var(--amber)" in css and ".sd-part b.finished { color: var(--muted)" in css

@@ -74,6 +74,23 @@ process.stdout.write(JSON.stringify({many,front,after:open.map(s=>s.u)}));""")
 
 
 @needs_node
+def test_who_finds_no_place_looks_briefly_until_one_is_free() -> None:
+    out = _js("""
+const tabs=[],got=[];for(let i=0;i<4;i++){const t=tab();tabs.push(t);
+ t.m.liveStream(l=>'/t'+i+'?after='+(l||0),{item:e=>got.push(e.data)},{brief:true});await rest();}
+const four=open.map(s=>s.u);open[3].say('item','7','a');tabs[3].m.liveTick();await rest();
+const same=open.length;tabs[0].document.hidden=true;tabs[0].on.visibilitychange();await rest();
+tabs[3].m.liveTick();await rest();const free=open.map(s=>s.u);
+tabs[0].document.hidden=false;tabs[0].on.focus();await rest();
+process.stdout.write(JSON.stringify({four,got,same,free,front:open.map(s=>s.u),places:held.size}));""")
+    assert out["four"] == ["/t0?after=0", "/t1?after=0", "/t2?after=0", "/t3?after=0&brief=1"]
+    assert out["got"] == ["a"] and out["same"] == 4 and out["places"] == 3
+    assert out["free"] == ["/t1?after=0", "/t2?after=0", "/t3?after=7"]
+    front = sorted(out["front"])  # type: ignore[call-overload]
+    assert len(front) == 4 and front[0] == "/t0?after=0" and sum("brief" in u for u in front) == 1
+
+
+@needs_node
 def test_a_stream_nobody_looks_at_is_closed_and_a_closed_one_stays_closed() -> None:
     out = _js("""
 const t=tab();let look=true;const s=t.m.liveStream(()=>'/map',{message(){}},{wanted:()=>look});

@@ -3,6 +3,7 @@ nothing read whole, tool results folded into their calls, machine text never sho
 the user typed, and the private routes refusing other origins."""
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -196,6 +197,13 @@ async def test_the_routes_serve_a_page_and_refuse_other_origins(
                await get("/sessions/cafe1234/conversation", **{"sec-fetch-site": "cross-site"}),
                await get("/sessions/cafe1234/conversation/stream", host="10.0.0.9")]
     assert [r.status_code for r in refused] == [403] * 5
+    # a brief look gives what there is now, says when to come again, and ends by itself
+    brief = await asyncio.wait_for(
+        get("/sessions/cafe1234/conversation/stream?after=0&brief=1"), 10)
+    assert brief.text.startswith("retry: 1000") and brief.text.count("event: item") == 6
+    none = await asyncio.wait_for(
+        get(f"/sessions/cafe1234/conversation/stream?after={body['latest']}&brief=1"), 10)
+    assert none.text == "retry: 1000\n\n"
     app.state.shutting_down.set()
     # a reconnecting browser's Last-Event-ID beats the old ?after=
     assert (await get("/sessions/cafe1234/conversation/stream?after=0",

@@ -5,6 +5,15 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText } = require('./home.js');
 }
+// Words on their way: they stand in the conversation from the press of Enter on, and say how far they are. The box is empty
+// meanwhile, and has them again if they could not be sent. The line of the record takes their place when it comes.
+function ownHanding(talk) { return talk.handing != null && talk.handing === talk.turn; }
+function ownHand(words) { TALK.pending = words; TALK.handing = TALK.turn; TALK.follow = true; talkPaint(); }
+function ownHanded(ok) { if (!ownHanding(TALK)) return; TALK.handing = null; if (!ok) TALK.pending = null; talkPaint(); }
+function ownPendingHtml(talk) {
+  return talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">' + (ownHanding(talk) ? 'sending…' : 'handed over, not read yet') +
+    '</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '';
+}
 const OWN_OLDER = 6;     // pages read back by themselves to find the last own message; after that a press goes on
 // In the order things happened; what waits to be read stands last, under the step that runs now.
 function ownOrder(items) {
@@ -83,4 +92,4 @@ if (typeof document !== 'undefined') document.addEventListener('click', function
   var b = e.target.closest && e.target.closest('#own-bar, [data-own-jump]'); if (!b) return;
   if (b.id === 'own-bar') ownGo(b.dataset.own); else ownJump(Number(b.dataset.ownJump));
 });
-if (typeof module !== 'undefined' && module.exports) module.exports = { ownOrder, ownMerge, ownFate, ownLine, ownNext };
+if (typeof module !== 'undefined' && module.exports) module.exports = { ownOrder, ownMerge, ownFate, ownLine, ownNext, ownHanding, ownPendingHtml };

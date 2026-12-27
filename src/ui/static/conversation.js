@@ -5,7 +5,7 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homeCan, homePost, pctLevel, pctHtml } = require('./home.js');
   var { harnessModeHtml, harnessTailHtml } = require('./harness.js');
   var { talkThoughtHtml, talkFacts, talkStretches, talkStretchHtml, talkStepHtml, talkPartHtml, talkNoteHtml, talkWorkingLine } = require('./steps.js');
-  var { ownOrder, ownMerge, ownFateHtml } = require('./ownwords.js');
+  var { ownOrder, ownMerge, ownFateHtml, ownHanding, ownPendingHtml } = require('./ownwords.js');
   var { saidHtml, saidKeep, saidRecapHtml } = require('./said.js');
   var { crewPermHtml, crewActsHtml, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml } = require('./crew.js');
   var { inplaceHelperEnded, inplaceHelperLine, inplaceEndedHtml, inplacePathSteps, inplaceStripPaint, inplaceBoxWatch, inplaceCmdShow, inplaceAboutSync } = require('./inplace.js');
@@ -461,7 +461,7 @@ function talkBoxHtml(a, talk) {
   return said + (talk.busy === 'Starting…' ? '<p class="home-quiet" role="status">Starting ' + homeText(a.name) + '…</p>' : '') +
     '<form class="talk-form"><div id="slash-list" class="slash-list" role="listbox" aria-label="Commands" hidden></div>' + '<div id="paste-host">' + (typeof pasteStripHtml === 'function' ? pasteStripHtml(a.id) : '') + '</div>' +
     '<div class="talk-field"><textarea id="talk-text" class="talk-input" rows="1" enterkeyhint="send" aria-label="Message ' + homeText(a.name) + '" aria-controls="slash-list" aria-expanded="false" aria-autocomplete="list"' +
-    (send ? ' placeholder="Message ' + homeText(a.name) + '"' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(talk.drafts[a.id] || '') + '</textarea><div class="talk-mirror" aria-hidden="true"></div></div>' +
+    (send ? ' placeholder="Message ' + homeText(a.name) + '"' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(ownHanding(talk) ? '' : talk.drafts[a.id] || '') + '</textarea><div class="talk-mirror" aria-hidden="true"></div></div>' +
     // on a phone the keyboard's Enter is a new line, so this round button sends; it shows only while there is something to send
     '<button type="submit" class="talk-send" aria-label="Send"' + (talk.busy || !talkHasContent(a, talk) ? ' hidden' : '') + '><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></form>';
 }
@@ -497,7 +497,7 @@ function talkBodyParts(talk, now) {
   var a = talk.about, name = a ? a.name : ''; talk.pics = talkPicsKnown(talk.items); talk.names = talkNamesKnown(talk.items);
   return [talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '']
     .concat(talkBodyGroupParts(talk, name, now, a),
-      [(talk.job && !talk.sub ? crewPermHtml(CREW, talk.job) : '') + (talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">handed over, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
+      [(talk.job && !talk.sub ? crewPermHtml(CREW, talk.job) : '') + ownPendingHtml(talk) +
        (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '') + saidRecapHtml(talk.items) + harnessTailHtml(talk) + talkWorkingLine(talk, name)]);
 }
 // Patch the body: a group whose html is unchanged is left alone (and keeps its folds, scroll and selection);
@@ -608,7 +608,7 @@ function talkBodyHtml(talk, now) {
   return (talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '') +
     talkBodyGroups(talk, name, now, a) +
     (talk.job && !talk.sub ? crewPermHtml(CREW, talk.job) : '') +
-    (talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">handed over, not read yet</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '') +
+    ownPendingHtml(talk) +
     (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '');
 }
 
@@ -984,8 +984,9 @@ function talkListen(job, after, turn) {
     TALK.items = talkMerge(TALK.items, [it]); talkAnnounce(it, turn);
     // a long conversation is not redrawn for every line that streams in: at most four times a second once it is long
     cancelAnimationFrame(TALK.frame); clearTimeout(TALK.frameTimer);
-    var wait = TALK.items.length > 300 ? Math.max(0, 250 - (Date.now() - (TALK.paintedAt || 0))) : 0;
-    TALK.frameTimer = setTimeout(function() { TALK.frame = requestAnimationFrame(function() { TALK.paintedAt = Date.now(); if (typeof heldChatTrim === 'function') heldChatTrim(TALK); talkPaint(); }); }, wait);
+    // (and as soon as the last redraw was cheap: four times what it took, at most a quarter of a second)
+    var wait = TALK.items.length > 300 ? Math.max(0, Math.min(250, 4 * (TALK.paintCost || 60)) - (Date.now() - (TALK.paintedAt || 0))) : 0;
+    TALK.frameTimer = setTimeout(function() { TALK.frame = requestAnimationFrame(function() { TALK.paintedAt = Date.now(); if (typeof heldChatTrim === 'function') heldChatTrim(TALK); talkPaint(); TALK.paintCost = Date.now() - TALK.paintedAt; }); }, wait);
   };
   var helper = talkHelper('&');
   TALK.source = liveStream(function(last) {
@@ -994,6 +995,7 @@ function talkListen(job, after, turn) {
     item: take, update: take,
     reset: function() { if (turn === TALK.turn) talkOpen(job, false, TALK.sub); }
   }, {
+    brief: true,
     wanted: function() { return turn === TALK.turn && talkOpenNow(); },
     refused: function() {
       if (turn !== TALK.turn) return;
@@ -1065,7 +1067,8 @@ async function talkSend(allowKeys) {
   var a = TALK.about, text = a && (TALK.drafts[a.id] || '').trim(), turn = TALK.turn, pics = a && typeof pasteCount === 'function' ? pasteCount(a.id) : 0;
   if ((!text && !pics) || TALK.busy) return;
   TALK.said = null;
-  var done = function(out) { if (turn !== TALK.turn) return false; TALK.busy = ''; TALK.said = out; talkPaintBox(true); return true; };
+  var done = function(out) { if (turn !== TALK.turn) return false; TALK.busy = ''; TALK.said = out; ownHanded(!out || out.ok); talkPaintBox(true); return true; };
+  ownHand(text || (pics > 1 ? pics + ' files' : 'A file'));   // in the conversation at once, not when the session has taken it
   if (!homeCan(a, 'send')) {
     TALK.busy = 'Starting…'; talkPaintBox();
     var woke = await homePost('/home/resume', { sessions: [a.id] }), first = (woke.results || [])[0] || woke;
@@ -1075,6 +1078,7 @@ async function talkSend(allowKeys) {
   var big = text && typeof pasteBigText === 'function' ? pasteBigText(a.id, text) : null;   // too long for words: it goes as a document
   if (big && big.refused) { done({ ok: false, detail: big.refused }); return; }
   if (big) { text = big.words; pics = pasteCount(a.id); }
+  if (turn === TALK.turn && TALK.pending && text) TALK.pending = text;
   TALK.busy = 'Sending…'; if (turn === TALK.turn) talkPaintBox();
   var newest = TALK.items.length ? TALK.items[TALK.items.length - 1].id : null;   // what stood last when this send began
   var out = pics ? await pasteSend(a.id, text, { allowKeys: allowKeys === true }) : await homePost('/home/send', { session: a.id, text: text });
@@ -1088,7 +1092,7 @@ async function talkSend(allowKeys) {
   }
   if (big && !out.ok) big.ids.forEach(function(id) { pasteRemove(id, big.key); });   // the documents made from the text go again: it is sent whole next time
   if (out.ok) { delete TALK.drafts[a.id]; talkDraftsSave(); }  // kept on failure, so nothing typed is ever lost
-  if (done(out.ok ? (big ? { ok: true, detail: big.line } : null) : { ok: false, detail: out.detail || 'It was not sent.', ask: out.ask || '' }) && out.ok) { TALK.pending = text || (pics > 1 ? pics + ' files' : 'A file'); TALK.follow = true; talkPaint(); }
+  done(out.ok ? (big ? { ok: true, detail: big.line } : null) : { ok: false, detail: out.detail || 'It was not sent.', ask: out.ask || '' });
 }
 
 function talkClick(e) {

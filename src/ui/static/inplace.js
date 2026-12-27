@@ -47,7 +47,16 @@ function inplaceReportLast(items) {
   if (n < 0 || n === items.length - 1 || !items[n].report) return items;
   return items.slice(0, n).concat(items.slice(n + 1), [items[n]]);
 }
+// A call nothing was heard from for an hour, in a conversation that is not going on (the agent waits, rests or stopped), is not "going on":
+// no green dot, no counting clock, but when it began and that nothing came back since.
+const INPLACE_STILL = 60 * 60000;
+function inplaceStale(kid, job) {
+  if (!kid || !kid.running || !kid.started || inplaceNow() - kid.started * 1000 <= INPLACE_STILL) return false;
+  var s = typeof talkSessions === 'function' ? talkSessions().find(function(x) { return x.id === (job || kid.job); }) : null;
+  return !!s && s.state !== 'working' && s.state !== 'running';
+}
 function inplaceLong(kid) {
+  if (inplaceStale(kid)) { var at = new Date(kid.started * 1000); return 'no answer since ' + at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
   var now = inplaceNow(), from = kid.started, to = kid.running ? now / 1000 : kid.ended;
   if (!(from && to && to >= from) || typeof sideLong !== 'function') return '';
   var l = sideLong(new Date(from * 1000).toISOString(), new Date(to * 1000).toISOString());
@@ -58,7 +67,7 @@ function inplaceCmdHtml(kid, job, o) {
   o = o || {}; var tag = o.tag || 'div', open = !!INPLACE.open[kid.id], out = INPLACE.out[kid.id] || {}, said = INPLACE.said[kid.id], running = !!kid.running;
   var line = String(out.command || kid.command || kid.label || '').trim().split('\n')[0];
   var head = '<button type="button" class="rm-head" data-inplace-cmd="' + homeText(kid.id) + '" data-of="' + homeText(job) + '" aria-expanded="' + open + '" title="' + (open ? 'Close' : 'Open') + ' what this command printed">' +
-    '<i class="home-dot ' + (running ? 'working' : 'finished') + '" aria-label="' + (running ? 'running' : 'finished') + '"></i><span class="rm-name">' + homeText(kid.name || 'Command') + '</span>' +
+    '<i class="home-dot ' + (running && !inplaceStale(kid, job) ? 'working' : 'finished') + '" aria-label="' + (running && !inplaceStale(kid, job) ? 'running' : inplaceStale(kid, job) ? 'no answer' : 'finished') + '"></i><span class="rm-name">' + homeText(kid.name || 'Command') + '</span>' +
     (o.where ? '<small class="rm-where">' + homeText(o.where) + '</small>' : '') + '<span class="rm-time">' + homeText(inplaceLong(kid)) + '</span></button>';
   var body = '';
   if (open) {
@@ -204,4 +213,4 @@ if (typeof document !== 'undefined' && document.addEventListener) {
     else if (t.dataset.inplaceGo && typeof talkOpen === 'function') { if (typeof switchSurface === 'function' && typeof talkOpenNow === 'function' && !talkOpenNow()) switchSurface('conversations').then(function() { talkOpen(t.dataset.inplaceGo, true); }); else talkOpen(t.dataset.inplaceGo, true); }
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { INPLACE, inplaceStepInSight, inplaceReportLast, inplaceFold, inplaceStripPaint, inplaceShells, inplaceCmdHtml, inplaceFill, inplaceStripHtml, inplaceCmdToggle, inplaceCmdShow, inplaceCmdStop, inplaceFetch, inplaceHelperEnded, inplaceHelperLine, inplaceEndedHtml, inplacePathSteps, inplaceBoxWatch, inplaceAboutSync, inplaceLong };
+if (typeof module !== 'undefined' && module.exports) module.exports = { inplaceStale, INPLACE, inplaceStepInSight, inplaceReportLast, inplaceFold, inplaceStripPaint, inplaceShells, inplaceCmdHtml, inplaceFill, inplaceStripHtml, inplaceCmdToggle, inplaceCmdShow, inplaceCmdStop, inplaceFetch, inplaceHelperEnded, inplaceHelperLine, inplaceEndedHtml, inplacePathSteps, inplaceBoxWatch, inplaceAboutSync, inplaceLong };

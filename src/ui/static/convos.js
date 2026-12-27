@@ -42,7 +42,9 @@ function convoIsOpen(c, now) { return (c.waiting || []).length > 0 || !!c.unread
 function convoYouCount(c) { return c.waits_for_you != null ? c.waits_for_you : convoWaitsForYou(c) ? 1 : 0; }
 function convosCount(sc) { return convosBy(sc).you.reduce(function(n, c) { return n + Math.max(1, convoYouCount(c)); }, 0); }
 // A project is called by its name, a pair of projects by both names in the one order they are kept in
-function convoTitle(c) { return c.kind === 'notices' ? 'Notices' : c.kind === 'project' ? c.project : c.kind === 'pair' && c.pair ? c.pair.split('|').join(' and ') : c.title || convoNames(c.people); }
+function convoTitle(c) { return c.kind === 'notices' ? 'Notices' : c.kind === 'project' ? c.project : c.kind === 'pair' ? (convoAnd(c.people) || (c.pair || '').split('|').join(' and ')) : c.title || convoAnd(c.people); }
+// the people of a conversation, named: "Ada and Bo", "Ada, Bo and Cy"; the person's own name last
+function convoAnd(names) { var l = (names || []).filter(function(n) { return n !== 'You'; }); return l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : l[0] || ''; }
 function convoNames(names) { return (names || []).join(', '); }   // everyone is named: nothing says "and N more"
 // "Waits for Ada", in amber when it is you
 function convoWaits(c) {
@@ -68,7 +70,7 @@ function convoPairOnly(c, from) { return c.kind === 'private' && !c.title && (c.
 function convoEntryHtml(c, now) {
   var last = c.last || {}, quiet = c.kind === 'notices', waits = quiet ? '' : convoWaits(c), yours = !quiet && convoWaitsForYou(c), who = last.event || !last.from || quiet || convoPairOnly(c, last.from) ? '' : last.from + ': ';
   return '<li class="sd-it rm-it' + (quiet ? ' rm-quiet' : '') + '"><button type="button" class="sd-open" data-convo="' + homeText(String(c.id)) + '"' + (String(c.id) === CONVOS.open ? ' aria-current="true"' : '') + '><span class="sd-mid"><span class="rm-top"><b>' + homeText(convoTitle(c)) + '</b><small>' + homeText(last.at ? sideShort(last.at, now) : '') + '</small></span>' +
-    '<span class="rm-last">' + homeText(last.event || quiet ? convoNotice(last.text) : who + convoOneLine(convoSay(last.text, last.from))) + '</span><small' + (yours ? ' class="sd-amber"' : '') + '>' + homeText(quiet ? c.project || '' : [waits || (c.kind === 'project' ? convoNames(c.people, 5) : c.title ? convoNames(c.people) : ''), c.unread_for_you ? c.unread_for_you + ' unread' : ''].filter(Boolean).join(' · ')) + '</small></span></button></li>';
+    '<span class="rm-last">' + homeText(last.event || quiet ? convoNotice(last.text) : who + (last.line ? convoOneLine(last.line) : convoOneLine(convoSay(last.text, last.from)))) + '</span><small' + (yours ? ' class="sd-amber"' : '') + '>' + homeText(quiet ? c.project || '' : [waits || (c.kind === 'project' ? convoNames(c.people, 5) : c.kind === 'pair' ? (c.pair || '').split('|').join(' and ') : c.title ? convoNames(c.people) : ''), c.unread_for_you ? c.unread_for_you + ' unread' : ''].filter(Boolean).join(' · ')) + '</small></span></button></li>';
 }
 
 // ── One conversation ────────────────────────────────────────────────────────
@@ -168,7 +170,7 @@ function convoThreadsHtml(c, now) {
 function convoHeadHtml(c) {
   var waits = convoWaits(c), others = convoNames(c.people, 6), t = convoTitle(c);
   var end = c.kind === 'project' ? '' : c.state === 'finished' ? '<button type="button" class="sd-act rm-end" data-convo-do="reopen">Open again</button>' : '<button type="button" class="sd-act rm-end" data-convo-do="finish" title="Nobody is waited for any more. It can be opened again.">Finish</button>';
-  return '<button type="button" class="hd-icon" data-convo-do="close" aria-label="Close this conversation" title="Close (Esc)">‹</button><div class="rm-h"><h2 id="rm-title">' + homeText(t) + '</h2><p>' + homeText([c.project && c.kind !== 'project' ? c.project : '', others === t ? '' : others, c.kind === 'private' && c.people && c.people.indexOf('You') < 0 ? 'private' : ''].filter(Boolean).join(' · ')) +
+  return '<button type="button" class="hd-icon" data-convo-do="close" aria-label="Close this conversation" title="Close (Esc)">‹</button><div class="rm-h"><h2 id="rm-title">' + homeText(t) + '</h2><p>' + homeText([c.kind === 'pair' && c.pair ? c.pair.split('|').join(' and ') : c.project && c.kind !== 'project' ? c.project : '', others === t ? '' : others, c.kind === 'private' && c.people && c.people.indexOf('You') < 0 ? 'private' : ''].filter(Boolean).join(' · ')) +
     (waits ? ' · <span' + (/\byou\b/.test(waits) ? ' class="sd-amber"' : '') + '>' + homeText(waits.replace(/^W/, 'w')) + '</span>' : '') + (c.state === 'finished' ? ' · finished' : '') + '</p></div>' + end;
 }
 // Who gets what is written, said before it is sent: the people named with @ (also somebody who is not in it yet, who is added),

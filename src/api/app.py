@@ -2526,8 +2526,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     @app.get("/sessions/{job}/conversation/stream", response_model=None)
     async def session_conversation_stream(
         job: str, request: Request, after: str | None = None, helper: str | None = None,
+        brief: bool = False,
     ) -> StreamingResponse | JSONResponse:
-        """The same items as they happen, from the cursor a page gave as `latest`."""
+        """The same items as they happen, from the cursor a page gave as `latest`. `brief`: what
+        there is now, and the end; the browser asks again after a second by itself, so a page
+        that got no lasting connection (livestream.js) still hears everything."""
         from src.orchestrator import conversation, pasted
 
         if (denied := _home_guard(request, reading=True)) is not None:
@@ -2554,7 +2557,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 # asked to replay more than a stream should: the page reloads its newest page
                 yield "event: reset\ndata: {}\n\n"
                 return
-            cursor, quiet, waiting, commands = start, 0, {}, {}
+            if brief:
+                yield "retry: 1000\n\n"
+            cursor, looked, quiet, waiting, commands = start, -1, 0, {}, {}
             follow = conversation.follow_queue(path, intent, helper is not None)
             while (not request.app.state.shutting_down.is_set()
                    and not await request.is_disconnected()):
@@ -2565,8 +2570,12 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 if now < cursor:
                     yield "event: reset\ndata: {}\n\n"
                     return
-                events, cursor = await asyncio.to_thread(
-                    conversation.events_after, path, cursor, intent, helper is not None, follow)
+                events: list[tuple[str, dict[str, Any], int]] = []
+                if now != looked:       # only its size is asked for while nothing is written
+                    looked = now
+                    events, cursor = await asyncio.to_thread(
+                        conversation.events_after, path, cursor, intent, helper is not None,
+                        follow)
                 for kind, body, resume in events:
                     if kind == "item":
                         # once, when the message comes: a quiet stream reads no names
@@ -2588,10 +2597,12 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                             "view": body.get("view", {}), **({"test": ran} if ran else {})}}
                     yield (f"id: {resume}\nevent: {kind}\n"
                            f"data: {_json.dumps(body, ensure_ascii=False)}\n\n")
+                if brief:
+                    return
                 quiet = 0 if events else quiet + 1
-                if quiet and quiet % 30 == 0:
+                if quiet and quiet % 150 == 0:
                     yield ": keep-alive\n\n"
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(0.1)
 
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store"})

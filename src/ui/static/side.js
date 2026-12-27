@@ -86,7 +86,7 @@ function sideRunning(st, ctx) {
   var live = sideNest(all.filter(function(r) { return r.running; }));
   var done = sideNest(all.filter(function(r) { return !r.running && !sideClearedHas(r.raw.job, r.raw.id) && !(r.raw.ended && now - r.raw.ended * 1000 > SIDE_FINISHED_MS); }));
   var undo = (SIDE.undo || []).length, head = done.length || undo ? [{ key: 'h:finished', kind: 'heading', title: 'Finished', count: done.length, cleared: undo }] : [];
-  var out = { on: live.concat(head, done), runN: live.length, done: done, start: [] };
+  var out = { on: live.concat(head, done), runN: live.filter(function(r) { return !(typeof inplaceStale === 'function' && inplaceStale(r.raw)); }).length, done: done, start: [] };
   if (sc.kind !== 'agent') out.start = (ctx.startable || []).filter(function(a) { return sc.kind === 'global' || a.project === sc.id; }).map(function(a) { return { key: 's:' + a.id, kind: 'start', title: a.name, project: a.project, at: a.last_worked, raw: a }; });
   return out;
 }

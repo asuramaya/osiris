@@ -33,6 +33,9 @@ Environment=REDIS_URL=redis://127.0.0.1:6396/0
 # activation until postgres actually answers on :5601 rather than racing it (/dev/tcp is a
 # bash builtin, no extra binary dependency).
 ExecStartPre=/bin/bash -c 'until (echo > /dev/tcp/127.0.0.1/5601) 2>/dev/null; do sleep 1; done'
+# Freed memory goes back to the system: by itself the C library keeps a store of it for every
+# thread, and the console's seventy threads kept several hundred megabytes that nobody used.
+Environment=MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHOLD_=131072
 # --factory: uvicorn calls create_app() (which builds its OWN pool + lifespan), the self-standing
 # form of the app; the module-level `app` is the same surface for the /opt system unit.
 # --timeout-graceful-shutdown (thread 0be2f790's own deploy-reliability follow-up, Thoth DM

@@ -233,3 +233,15 @@ def test_a_foreground_call_is_found_by_when_it_began_not_by_its_words_and_the_re
     assert got["late"] is True                                                # no time near, but its own command line begins the same
     assert got["answered"] is False                                           # a call that has its answer is not a running step
     assert got["moved"] == ["0", "x1", "x2", "1"] and got["same"] == ["1", "z"] and got["agent"] == ["1", "x1"]   # only in a helper, only when automatic lines trail the report
+
+
+@needs_node
+def test_a_call_nothing_came_back_from_for_an_hour_in_a_conversation_that_is_not_going_on_is_not_shown_as_going_on() -> None:
+    got = _node("""
+      global.talkSessions=()=>[{id:'j1',state:'waiting'},{id:'j2',state:'working'}];
+      const old=Date.parse('2026-12-26T06:00:00Z')/1000, k=(job,s)=>({id:'c',job,running:true,started:s,name:'Using Osiris'});
+      process.stdout.write(JSON.stringify({
+        waiting:r.inplaceCmdHtml(k('j1',old),'j1'), working:r.inplaceCmdHtml(k('j2',old),'j2'), fresh:r.inplaceCmdHtml(k('j1',t0),'j1'),
+        stale:[r.inplaceStale(k('j1',old)), r.inplaceStale(k('j2',old)), r.inplaceStale(k('j1',t0))]}));""")
+    assert "no answer since" in got["waiting"] and 'home-dot finished' in got["waiting"] and "working" not in got["waiting"].split("rm-name")[0]
+    assert 'home-dot working' in got["working"] and 'home-dot working' in got["fresh"] and got["stale"] == [True, False, False]

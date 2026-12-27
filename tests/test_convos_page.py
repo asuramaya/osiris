@@ -250,9 +250,9 @@ def test_the_list_is_projects_and_pairs_called_by_their_names_and_a_quiet_pair_i
     got = _run("""const L=(t)=>({from:'Ada',text:'x',at:t});
       r.CONVOS.read['global:']={items:[
         C({id:'p',kind:'project',project:'orchard',title:'',last:L('2026-12-25T10:00:00Z')}),
-        C({id:'a',kind:'pair',pair:'orchard|ferry',title:'',last:L('2026-12-24T10:00:00Z')}),
+        C({id:'a',kind:'pair',pair:'orchard|ferry',title:'',people:[],last:L('2026-12-24T10:00:00Z')}),
         C({id:'q',kind:'pair',pair:'ferry|harbour',title:'',last:L('2026-12-01T10:00:00Z')}),
-        C({id:'w',kind:'pair',pair:'harbour|orchard',title:'',last:L('2026-11-01T10:00:00Z'),waiting:[{person:'You',message:1}]})]};
+        C({id:'w',kind:'pair',pair:'harbour|orchard',title:'',people:[],last:L('2026-11-01T10:00:00Z'),waiting:[{person:'You',message:1}]})]};
       const by=r.convosBy({kind:'global'}), all=by.open.concat(by.older);
       return {ids:all.map(c=>c.id), titles:all.map(r.convoTitle)};""")
     assert "q" not in got["ids"]                                             # nothing said for two weeks: not listed
@@ -264,3 +264,15 @@ def test_the_list_is_projects_and_pairs_called_by_their_names_and_a_quiet_pair_i
 def test_everyone_who_is_waited_for_is_named_and_nothing_says_and_n_more() -> None:
     got = _run("""return {six: r.convoNames(['Ada','Bo','Cy','Di','Ed','Fy'], 3), none: r.convoNames(null)};""")
     assert got["six"] == "Ada, Bo, Cy, Di, Ed, Fy" and got["none"] == ""
+
+
+@needs_node
+def test_a_conversation_of_two_projects_is_named_by_its_people_with_the_projects_small_beside_and_its_line_says_the_message() -> None:
+    got = _run("""const L={from:'Ada',text:'ada -> bo. (1) The lamp.',line:'The lamp is bright again',at:'2026-12-25T11:50:00Z'};
+      const two={id:'a',kind:'pair',pair:'orchard|ferry',project:'ferry',title:'',people:['Ada','Bo'],last:L,waiting:[],count:3,events:0};
+      const three={id:'b',kind:'pair',pair:'orchard|ferry',project:'ferry',title:'',people:['Ada','Bo','Cy','You'],last:L,waiting:[],count:3,events:0};
+      const none={id:'c',kind:'pair',pair:'orchard|ferry',project:'ferry',title:'',people:[],last:L,waiting:[],count:3,events:0};
+      return {two:r.convoTitle(two), three:r.convoTitle(three), none:r.convoTitle(none), html:r.convoEntryHtml(two, now), head:r.convoHeadHtml(two)};""")
+    assert got["two"] == "Ada and Bo" and got["three"] == "Ada, Bo and Cy" and got["none"] == "orchard and ferry"
+    assert "<b>Ada and Bo</b>" in got["html"] and "orchard and ferry" in got["html"] and "The lamp is bright again" in got["html"] and "ada -&gt; bo" not in got["html"]
+    assert "orchard and ferry" in got["head"] and "<h2 id=\"rm-title\">Ada and Bo</h2>" in got["head"]
