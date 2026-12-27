@@ -45,18 +45,20 @@ async def _open(p: Any, width: int, answers: dict[str, Any]) -> tuple[Any, Any, 
     return browser, page, errors, asked
 
 
-def test_a_found_thing_opens_its_story_and_a_project_or_an_agent_the_map(chromium_available: bool) -> None:  # noqa: F811
+def test_a_found_thing_opens_its_story_a_project_its_page_and_an_agent_at_work_the_map(chromium_available: bool) -> None:  # noqa: F811
     async def go() -> Any:
         from playwright.async_api import async_playwright
         async with async_playwright() as p:
             browser, page, errors, asked = await _open(p, 1440, {"/story": _story("closed")})
             await page.evaluate("window.WENT = []; window.focusThing = id => WENT.push(id); window.SHOWN = switchSurface; switchSurface = window.switchSurface = s => { WENT.push(s); }")
             out = await page.evaluate(f"""async () => {{ const got = {{}};
-              for (const t of ['SoftwareProject', 'Agent']) await searchOpenThing({{ id: 'x', type: t }});
-              got.places = WENT.splice(0).filter(Boolean); got.none = !document.getElementById('story-page');
+              const [address, onmap, there] = [openAddress, homeOnMap, talkSessions];
+              openAddress = async a => WENT.push(a.open); homeOnMap = async (o, s) => WENT.push(o + ' ' + s.id); talkSessions = () => [{{ id: 'j1', object: 'x' }}];
+              await searchOpenThing({{ id: 'p', type: 'SoftwareProject', canonical: 'repo:alpha' }}); await searchOpenThing({{ id: 'x', type: 'Agent' }});
+              got.places = WENT.splice(0).filter(Boolean); got.none = !document.getElementById('story-page'); [openAddress, homeOnMap, talkSessions] = [address, onmap, there];
               const found = {{ decisions: [{{ id: '{_ID}', title: 'Use the felt' }}], threads: [{{ id: '{_ID}', title: 'Paint', state: 'closed' }}, {{ id: 'o', title: 'Oil', state: 'open' }}], messages: [] }};
               got.stories = []; for (const r of searchEverything(found, []).filter(r => !/open/.test(r.hint))) {{ await r.run(); got.stories.push([r.label, STORY.ref]); storyClose(); }}
-              for (const t of ['Commit', 'File', 'Seat']) {{ await searchOpenThing({{ id: '{_ID}', type: t }}); got.stories.push([t, STORY.ref]); storyClose(); }}
+              for (const t of ['Commit', 'File', 'Agent']) {{ await searchOpenThing({{ id: '{_ID}', type: t }}); got.stories.push([t, STORY.ref]); storyClose(); }}
               got.went = WENT.splice(0); window.switchSurface = switchSurface = SHOWN; return got; }}""")
             seen = "(e => !!e && e.getBoundingClientRect().width > 200 && e.contains(document.elementFromPoint(e.getBoundingClientRect().left + 90, e.getBoundingClientRect().top + 90)))(document.getElementById('story-page'))"
             hit = f"searchOpenThing({{ id: '{_ID}', type: 'Decision' }})"
@@ -68,8 +70,8 @@ def test_a_found_thing_opens_its_story_and_a_project_or_an_agent_the_map(chromiu
             out["shown"] = shown
             await browser.close(); return out, errors, asked
     out, errors, asked = _run(go())
-    assert not errors and out["places"] == ["browse", "x", "browse", "x"] and out["none"]
-    assert out["stories"] == [[w, _ID] for w in ("Paint", "Use the felt", "Commit", "File", "Seat")] and out["went"] == []
+    assert not errors and out["places"] == ["project:alpha", "x j1"] and out["none"]
+    assert out["stories"] == [[w, _ID] for w in ("Paint", "Use the felt", "Commit", "File", "Agent")] and out["went"] == []
     assert out["shown"] == {"map": True, "gone": True, "list": True, "talk": True}      # in sight wherever it is opened from
     assert asked and all(a.startswith("GET /story?ref=" + _ID) for a in asked)
 

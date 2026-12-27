@@ -1982,7 +1982,7 @@ function runOmniSearch(q) {
         .map(n => ({ n, text: n.label || `${n.type} ${n.id.slice(0, 8)}` }))
         .filter(({ text }) => text.toLowerCase().includes(ql))
         .slice(0, 4)
-        .map(({ n, text }) => ({ label: text, hint: 'Agent', cat: 'Everything', run: () => { switchSurface('browse'); focusThing(n.id); } }));
+        .map(({ n, text }) => ({ label: text, hint: 'Agent', cat: 'Everything', run: () => searchOpenThing(n) }));
     }
     const some = hits.length || (found && ['threads', 'decisions', 'messages'].some(k => (found[k] || []).length));
     OMNI_PENDING = !came.quick || !came.find || (!some && !came.full);   // nothing yet: a misspelling is only found by the full search

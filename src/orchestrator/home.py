@@ -373,7 +373,8 @@ def needs_you(
                 older += 1
                 continue
             items.append({"kind": "request", "label": label, "id": card["id"], "from": sender,
-                          "title": line_title(card["body"], card.get("headline"), limit=140),
+                          "title": line_title(card["body"], card.get("headline"), limit=140,
+                                              owed_here=True),
                           "text": card["body"],
                           "headline": card.get("headline"),
                           "project": card["from_project"], "at": card["when"],

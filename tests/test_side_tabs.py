@@ -300,7 +300,7 @@ def test_on_a_phone_the_last_step_of_the_path_keeps_room_for_its_own_name(chromi
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 390, calls)
             out = {"errors": errors, "m": await page.evaluate("""(() => { const host = document.createElement('div'); host.style.cssText = 'position:fixed;top:0;left:40px;width:270px;z-index:99'; const s = (t) => '<button class="hd-step">' + t + '</button>';
-              host.innerHTML = '<h2 class="det-name hd-path">' + s('Everything') + '<span class="sd-slash">/</span>' + s('monsterhouse') + '<span class="sd-slash">/</span>' + s('Nebbercracker') + '<span class="sd-slash">/</span><span class="hd-here">Research biometrics risk versus reward</span></h2>';
+              host.innerHTML = '<h2 class="det-name hd-path">' + s('Everything') + '<span class="sd-slash">/</span>' + s('monsterhouse') + '<span class="sd-slash">/</span>' + s('Elderwood') + '<span class="sd-slash">/</span><span class="hd-here">Research biometrics risk versus reward</span></h2>';
               document.body.appendChild(host); const r = e => Math.round(e.getBoundingClientRect().width), here = host.querySelector('.hd-here');
               const out = { here: r(here), first: getComputedStyle(host.querySelector('.hd-step')).display, steps: [...host.querySelectorAll('.hd-step')].map(r) }; host.remove(); return out; })()""")}
             await browser.close()
@@ -556,8 +556,8 @@ def test_global_table_draws_120_lines_reads_on_by_itself_filters_by_group_and_so
         s = got["specs"]
         assert s[0]["sort"] == "made" and s[0]["direction"] == "desc" and s[0]["context"] is True and s[0]["exclude_types"] == ["Type", "File"] and "types" not in s[0], s[0]
         assert s[1]["cursor"]["before_created_at"] and s[1]["cursor"]["before_id"], s[1]
-        assert sorted(s[3]["types"]) == ["Decision", "Thread"] and "cursor" not in s[3], s[3]
-        assert s[4]["sort"] == "kind" and s[4]["direction"] == "asc" and s[5]["sort"] == "made", s
+        assert sorted(s[2]["types"]) == ["Decision", "Thread"] and "cursor" not in s[2], s[2]
+        assert s[3]["sort"] == "kind" and s[3]["direction"] == "asc" and s[4]["sort"] == "made", s
         assert str(got["opened"]).startswith("id"), got      # the line carries what story.js opens
 
 
@@ -577,8 +577,8 @@ def test_a_project_page_switches_between_its_conversation_and_a_table_of_its_thi
             await page.route("**/compositions/run-spec", spec)
             await page.evaluate("localStorage.setItem('osiris.project.view.alpha', 'table'); switchSurface('conversations'); talkOpenProject('alpha', false)")
             await _until(page, "document.querySelectorAll('#tb .tb-row').length === 30")
-            table = await page.evaluate("""(() => ({ you: (document.getElementById('tb-you') || {}).textContent, noProjectColumn: !document.querySelector('#tb .tb-pj'), views: [...document.querySelectorAll('.tb-views button')].map(b => b.getAttribute('aria-pressed')), box: !!document.getElementById('ov-answer'), pp: !!document.getElementById('pp') }))()""")
-            await page.evaluate("document.querySelector('.tb-views [data-v=chat]').click()")
+            table = await page.evaluate("""(() => ({ you: (document.getElementById('tb-you') || {}).textContent, noProjectColumn: !document.querySelector('#tb .tb-pj'), views: [...document.querySelectorAll('#gm-bar .tb-switch button')].map(b => b.getAttribute('aria-pressed')), box: !!document.getElementById('ov-answer'), pp: !!document.getElementById('pp') }))()""")
+            await page.evaluate("document.querySelector('#gm-bar .tb-switch [data-v=chat]').click()")
             await _until(page, "!document.getElementById('tb')")
             chat = await page.evaluate("localStorage.getItem('osiris.project.view.alpha')")
             await browser.close()
@@ -688,3 +688,18 @@ def test_the_table_says_how_many_are_new_since_the_last_look_marks_them_and_find
     assert got["line"].startswith("23 new since you last looked, 2 hours ago") and got["dots"] == [True, False], got
     assert "since" not in got["specs"][0] and got["specs"][1]["since"] == got["looked"], got["specs"]
     assert got["specs"][-1]["q"] == "fresh" and got["stored"] > got["looked"], got
+
+
+def test_the_messages_tab_and_the_bottom_bar_say_the_same_unread_number(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, calls)
+            got = await page.evaluate("(() => { CONVOS.on = true; CHIN.data = { unread: 67 }; return [sideConvos(), sideUnread({ scope: { kind: 'global' } }), CONVO_PARTS.filter(p => p[0] === 'you')[0][1]]; })()")
+            await browser.close()
+            return {"errors": errors, "got": got}
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["got"] == [True, 67, "asking you"], got

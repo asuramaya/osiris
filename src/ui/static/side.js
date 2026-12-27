@@ -261,6 +261,8 @@ function sideTabsHtml(st, ctx) {
 }
 // unread letters to the operator at this level; for everything it is the server's own number, the same as the bar's
 function sideUnread(st) {
+  // the one number of what waits to be read: the bar's, from the server; the questions that ask for an answer are the part of the list called "asking you"
+  if (sideConvos() && (st.scope || { kind: 'global' }).kind === 'global' && typeof CHIN !== 'undefined' && CHIN.data && typeof CHIN.data.unread === 'number') return CHIN.data.unread;
   if (sideConvos()) return convosCount(st.scope || { kind: 'global' });
   var read = st.data && st.data.mail; if (!read) return 0;
   if ((st.scope || {}).kind === 'global' && typeof read.waiting === 'number') return read.waiting;

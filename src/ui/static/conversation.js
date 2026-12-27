@@ -334,7 +334,7 @@ function talkHeadHtml(a, line, now, ui) {
   var left = '<div class="hd-left"><div class="hd-l1"><h2 class="det-name hd-path">' + path + '</h2>' + hint + '</div></div>';
   var details = wide && !plain ? '' : '<button type="button" class="hd-icon" data-det-toggle title="Details" aria-label="Details" aria-pressed="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3v10" stroke="currentColor" stroke-width="1.5"/></svg></button>';
   return '<button type="button" class="home-act talk-all" data-talk="list" aria-label="All agents"><span class="talk-all-long">All agents</span><span class="talk-all-short" aria-hidden="true">←</span></button>' + left +
-    '<span class="talk-space"></span><div class="hd-right">' + details + menu + '</div>' + asking;
+    '<span class="talk-space"></span><div class="hd-right">' + (plain && TALK.project !== '*' && typeof tbPhoneSwitch === 'function' ? tbPhoneSwitch() : '') + details + menu + '</div>' + asking;
 }
 // The foot of the message box: whose model it is, what it may do unasked, the commands it has running, and at the right how full its memory
 // is; the bar along the bottom edge (talk-ctx) shows the same number. Drawn apart from the box, so what is being typed is never touched.

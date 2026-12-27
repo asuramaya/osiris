@@ -180,12 +180,13 @@ function overviewPaint() {
   if (typeof document === 'undefined' || typeof TALK === 'undefined' || !TALK.project || (typeof CREW !== 'undefined' && CREW.who)) return;
   var box = document.getElementById('talk-body'); if (!box) return;
   var scope = ovScope(), sessions = typeof talkSessions === 'function' ? talkSessions() : [], now = typeof netNow === 'function' ? netNow() : Date.now();
+  if (scope.kind === 'project' && typeof gmOwn === 'function' && gmOwn()) return;   // its map stands there (globalmap.js)
   var tableOn = scope.kind === 'global' ? typeof tableShell === 'function' : scope.kind === 'project' && typeof tableShell === 'function' && tbProjectTable();
   OV.tabled = tableOn;
   if (scope.kind === 'project' && !tableOn && typeof projectPaint === 'function') { OV.shell = ''; projectPaint(); return; }   // a project is its conversation (projectpage.js), or its table   // a project is its conversation (projectpage.js)
   var shell = scope.kind + ':' + (scope.id || '');
   if (OV.shell !== shell || !document.getElementById('ov')) {
-    OV.shell = shell; OV.sig = {}; OV.cur = null; OV.later = null; OV.line = null; box.innerHTML = '<div class="ov ov-' + scope.kind + '" id="ov">' + (scope.kind === 'project' ? tbViews('table') : '') + '<div id="ov-flow"></div>' + (tableOn ? tableShell() : '') + '<p class="ov-flash" id="ov-flash" role="status"></p></div>'; box.scrollTop = box.scrollHeight;
+    OV.shell = shell; OV.sig = {}; OV.cur = null; OV.later = null; OV.line = null; box.innerHTML = '<div class="ov ov-' + scope.kind + '" id="ov">' + '<div id="ov-flow"></div>' + (tableOn ? tableShell() : '') + '<p class="ov-flash" id="ov-flash" role="status"></p></div>'; box.scrollTop = box.scrollHeight;
   }
   // Coming back to Global, what was read before stands at once for what finished; what waits for you is never shown from before: it may be answered since.
   var held = scope.kind === 'global' && OV.needs !== null && !OV.fresh, qs = held ? [] : ovQuestions(OV.needs, scope, OV.gone);

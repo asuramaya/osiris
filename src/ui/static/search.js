@@ -187,9 +187,14 @@ function searchDate(iso) {
   var t = Date.parse(iso || ''); if (isNaN(t)) return '';
   return new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 }
-// A thing that is found opens its story; a project and an agent are places of their own and are shown on the map.
+// A thing that is found opens its story. A project opens its own page, as it was last looked at; an agent that is here is shown on the
+// map of its project, and one that is gone has a story like everything else.
 function searchOpenThing(h) {
-  if (h.type === 'SoftwareProject' || h.type === 'Agent' || typeof storyOpen !== 'function') { switchSurface('browse'); return focusThing(h.id); }
+  var name = h.type === 'SoftwareProject' && /^repo:/.test(h.canonical || '') ? h.canonical.slice(5) : '';
+  if (name) return openAddress({ open: 'project:' + name });
+  var here = h.type === 'Agent' && typeof talkSessions === 'function' && talkSessions().find(function(s) { return s.object === h.id; });
+  if (here) { if (typeof closeOverlay === 'function') closeOverlay(true); return homeOnMap(h.id, here); }
+  if (typeof storyOpen !== 'function') { switchSurface('browse'); return focusThing(h.id); }
   if (typeof closeAllDropdowns === 'function') closeAllDropdowns();
   if (typeof closeOverlay === 'function') closeOverlay(true);   // a page open over this one gives way
   return storyOpen(h.id);

@@ -14,10 +14,13 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from datetime import datetime, timedelta
+import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import asyncpg
+
+from src.ingest.commit_writers import Writers
 
 CHAIN_MAX = 24            # mails climbed to the root of one exchange, and read below it
 FILES_MAX = 40            # changed files named for one commit
@@ -199,6 +202,11 @@ def _hashes(*texts: str) -> list[str]:
     return found
 
 
+_GIT_SEEN: dict[str, tuple[float, dict[str, Any] | None]] = {}
+_GIT_KEEP_S = 600.0      # a commit found in a repository is remembered this long
+_GIT_NOT_S = 120.0       # a hash found in none is not looked for again for this long
+
+
 async def _repo_paths(pool: asyncpg.Pool, first: str | None) -> list[tuple[str, str]]:
     """(project, folder) of every project whose folder is on this machine, the story's own first."""
     rows = await pool.fetch(
@@ -257,18 +265,32 @@ async def _commit_objects(pool: asyncpg.Pool, hashes: list[str],
         elif all(o.get("id") != r["id"] if isinstance(o, dict) else o["id"] != r["id"]
                  for o in out):
             out.append(r)
+    now = time.monotonic()
+    for h in list(missing):               # what was looked for lately is not looked for again
+        seen = _GIT_SEEN.get(h)
+        if seen is not None and now - seen[0] < (_GIT_KEEP_S if seen[1] else _GIT_NOT_S):
+            missing.remove(h)
+            if seen[1]:
+                out.append(seen[1])
     if missing:
         paths = await _repo_paths(pool, project)
         # the story's own project first; the others only for what it does not hold
         own = 1 if paths and paths[0][0] == project else 0
+        left = set(missing)
         for part in (paths[:own], paths[own:]):
             found = await _git_has([path for _, path in part], list(missing))
             for (repo, path), hits in zip(part, found, strict=True):
                 for h, info in hits.items():
                     if h in missing:
-                        out.append({"id": None, "canonical": f"commit:{info['full']}",
-                                    "git": info, "path": path, "repo": repo})
+                        hit = {"id": None, "canonical": f"commit:{info['full']}",
+                               "git": info, "path": path, "repo": repo}
+                        out.append(hit)
+                        _GIT_SEEN[h] = (now, hit)
                         missing.remove(h)
+        for h in left & set(missing):             # not in any repository here, for a while
+            _GIT_SEEN[h] = (now, None)
+        while len(_GIT_SEEN) > 500:
+            _GIT_SEEN.pop(next(iter(_GIT_SEEN)))
     return out
 
 
@@ -295,10 +317,19 @@ async def _files_of(path: str | None, short: str) -> list[dict[str, str]] | None
     return files
 
 
-async def _commits(pool: asyncpg.Pool, objs: list[asyncpg.Record],
-                   files: Any) -> list[dict[str, Any]]:
+# Who wrote a commit, where that is certain (src/ingest/commit_writers.py): one answer for the
+# story, the moment and Before / After. The folder's holder is not taken for the writer.
+_WRITERS = Writers()
+
+
+async def _commits(pool: asyncpg.Pool, objs: list[Any], files: Any) -> list[dict[str, Any]]:
+    """What each commit is and the files it changed, read beside each other."""
     ids = [o["id"] for o in objs if not isinstance(o, dict)]
     facts = await _facts(pool, ids, ["subject", "authored_date"])
+
+    def written(ref: str) -> tuple[str | None, bool | None]:
+        w = _WRITERS.of.get(ref)
+        return (w.agent, w.joined) if w is not None else (None, None)
 
     async def one(o: Any) -> dict[str, Any]:
         if isinstance(o, dict):         # not in the graph: read from the repository itself
@@ -309,9 +340,8 @@ async def _commits(pool: asyncpg.Pool, objs: list[asyncpg.Record],
                 "repo": o["repo"], "by": None, "from_git": True,
                 "files": changed[:FILES_MAX] if changed is not None else None,
                 "files_n": len(changed) if changed is not None else None}
-        links = await _links_from(pool, o["id"], ["in_repo", "committed_by"])
+        links = await _links_from(pool, o["id"], ["in_repo"])
         repo = next((r["canonical"] for r in links if r["type"] == "in_repo"), None)
-        by = next((r["canonical"] for r in links if r["type"] == "committed_by"), None)
         path = None
         if repo:
             p = await pool.fetchval(
@@ -320,11 +350,13 @@ async def _commits(pool: asyncpg.Pool, objs: list[asyncpg.Record],
             path = _text(p) or None
         short = o["canonical"].removeprefix("commit:")
         changed = await files(path, short)
-        when = facts[o["id"]].get("authored_date")
+        by, joined = written(o["canonical"])
         return {
             "hash": short[:8], "title": facts[o["id"]].get("subject", "")[:300],
-            "at": when, "repo": (repo or "").removeprefix("repo:") or None,
-            "by": by, "files": changed[:FILES_MAX] if changed is not None else None,
+            "at": facts[o["id"]].get("authored_date"),
+            "repo": (repo or "").removeprefix("repo:") or None,
+            "by": by, "joined": joined,
+            "files": changed[:FILES_MAX] if changed is not None else None,
             "files_n": len(changed) if changed is not None else None}
 
     return list(await asyncio.gather(*(one(o) for o in objs[:COMMITS_MAX])))
@@ -361,6 +393,7 @@ async def _around(pool: asyncpg.Pool, agent: str | None, at: datetime | None,
         "  WHERE l.type = 'closed_by' AND t.type = 'Thread' AND g.canonical = $1"
         ") x WHERE ref <> ALL($3::text[]) AND at BETWEEN $2::timestamptz - interval '12 hours' "
         "AND $2::timestamptz + interval '12 hours' ORDER BY at", agent, at, list(skip))
+    rows = [r for r in rows if not _AUTOMATIC.match(_text(r["words"]))]
     before = [r for r in rows if r["at"] < at][-AROUND_EACH:]
     after = [r for r in rows if r["at"] >= at][:AROUND_EACH]
 
@@ -481,7 +514,7 @@ async def _handles(pool: asyncpg.Pool, agents: list[str]) -> dict[str, str]:
                 "ON a.object_id = o.id WHERE o.type = 'Agent' AND o.canonical = ANY($1::text[]) "
                 "AND a.name = 'name' AND a.is_current", rest):
             name = _text(r["v"]).strip()
-            if name and not name.startswith("agent:"):
+            if name and not name.startswith(("agent:", "claude-")):    # an id, a model: no name
                 got.setdefault(r["canonical"], name)
     return got
 
@@ -495,6 +528,14 @@ _ADDRESS_FRONT = re.compile(
 
 def _titled(text: Any) -> str:
     return _ADDRESS_FRONT.sub("", str(text or ""), count=1) or str(text or "")
+
+
+# what a machine wrote in the agent's name: the note a compaction leaves, the line a stop
+# leaves, the notices of the system; they stand in no story of what the agent did
+_AUTOMATIC = re.compile(
+    r"^\s*(?:[\w.-]+ )?just compaction\b|^\s*stopping;|^\s*not delivered yet:|"
+    r"^\s*obligation (?:hygiene|stale)|^\s*deploy [0-9a-f]{6,}:|^\s*(?:mount|settle)d? by hook",
+    re.I)
 
 
 def _agent_of(source: str) -> str:
@@ -684,16 +725,46 @@ async def read_story(
             seen_ids.add(o["canonical"])
             uniq.append(o)
     changed = await _commits(pool, uniq, files)
-    # A hash named in words may still be an earlier piece of work rather than this one: a
-    # commit made long before the question was asked is not its answer. Linked ones stand.
-    if asked and asked.get("_at") is not None and len(uniq) > linked_n:
-        linked = {o["canonical"] for o in commit_objs[:linked_n]}
-        floor = asked["_at"] - timedelta(hours=NAMED_BEFORE_H)
-        changed = [c for o, c in zip(uniq, changed, strict=False)
-                   if o["canonical"] in linked or (_when(c["at"]) or floor) >= floor]
+    # A hash named in words is a subject, not always a change: a commit a report names is shown
+    # as a name beside the story, never under Changed. Only the commits the graph links to the
+    # thing (decided_in, resolved_by) or the commit itself are its changes. A commit made long
+    # before the question was asked is not even its subject.
+    linked = {o["canonical"] for o in commit_objs[:linked_n]}
+    names_in_words: list[dict[str, Any]] = []
+    if len(uniq) > linked_n:
+        floor = asked["_at"] - timedelta(hours=NAMED_BEFORE_H) if (
+            asked and asked.get("_at") is not None) else None
+        for o, c in zip(uniq, changed, strict=False):
+            if o["canonical"] not in linked and (
+                    floor is None or (_when(c["at"]) or floor) >= floor):
+                names_in_words.append(c)
+        changed = [c for o, c in zip(uniq, changed, strict=False) if o["canonical"] in linked]
+    if changed or names_in_words:   # who wrote them is worked out behind the reader, and kept
+        stamps = [t for t in (_when(c["at"]) for c in changed + names_in_words) if t is not None]
+        _WRITERS.warm(pool, (min(stamps) if stamps else datetime.now(UTC))
+                      - timedelta(days=1))
     if project is None and changed and changed[0]["repo"]:
         project = changed[0]["repo"]
 
+    ask_for: dict[str, Any] | None = None       # the ask it was made for (the asked_by link)
+    if kind in ("Decision", "Thread"):
+        link = await pool.fetchrow(
+            "SELECT b.canonical, l.properties FROM links l JOIN objects b ON b.id = l.to_id "
+            "WHERE l.from_id = $1 AND l.type = 'asked_by' ORDER BY l.created_at LIMIT 1",
+            anchor["id"])
+        row = await _mail(pool, _mail_id(link["canonical"]) or 0) if link else None
+        if row is not None and link is not None:
+            props = link["properties"]
+            how = (json.loads(props) if isinstance(props, str) else props or {}).get("how")
+            ask_for = {
+                "kind": "mail", "ref": f"message:{row['id']}", "who": row["from_agent"],
+                "to": row["to_agent"] or row["to_project"], "at": _iso(row["created_at"]),
+                "text": row["body"][:_TEXT_MAX], "grade": row["grade"],
+                "relation": "asked" if how == "named" else "made while working on",
+                "_at": row["created_at"], "_headline": row.get("headline")}
+            sources.append("asked_by")
+            if asked is None:
+                asked = dict(ask_for)
     if asked is None:
         agent = (answered or {}).get("who") or next(
             (c["by"] for c in changed if c.get("by")), "")
@@ -718,34 +789,41 @@ async def read_story(
         "ask_to_last_change_s": _secs(ask_at, last_change) if last_change else None}
 
     who_agent = (answered or {}).get("who") or ""
+    if not who_agent and kind == "Commit" and changed and changed[0].get("by"):
+        # a commit's own story: next to what its writer did then (the one answer for who wrote it)
+        who_agent, ans_at = changed[0]["by"], _when(changed[0]["at"])
     skip = {str(x.get("ref")) for x in (asked, answered) if x}
     around = await _around(pool, who_agent if who_agent.startswith("agent:") else None,
                            ans_at, skip)
     names = await _handles(pool, [
         (asked or {}).get("who", ""), (answered or {}).get("who", ""),
-        str((asked or {}).get("to") or ""), *[c["by"] or "" for c in changed],
-        *( [around["agent"]] if around else [])])
-    for part in (asked, answered):
+        str((asked or {}).get("to") or ""),
+        *[c["by"] or "" for c in changed + names_in_words],
+        (ask_for or {}).get("who", ""), *( [around["agent"]] if around else [])])
+    for part in (asked, answered, ask_for):
         if part:
             part["name"] = names.get(part.get("who") or "") or (
                 "the operator" if part.get("who") in _PERSON else None)
     if asked and asked.get("to"):
         asked["to_name"] = names.get(str(asked["to"]))
-    for c in changed:
+    for c in changed + names_in_words:
         c["by_name"] = names.get(c["by"] or "")
     if around:
         around["name"] = names.get(around["agent"])
 
     from src.orchestrator.line_title import line_title
 
-    for part in (asked, answered):
+    if ask_for is not None:
+        ask_for.pop("_at", None)
+    for part in (asked, answered, ask_for):
         if part:
             part["line"] = line_title(_titled(part.get("text")), part.pop("_headline", None))
 
     story: dict[str, Any] = {
         "ref": canonical,
         "kind": {"Message": "mail", "Thread": "work item"}.get(kind, kind.lower()),
-        "project": project, "asked": asked, "answered": answered, "changed": changed,
+        "project": project, "asked": asked, "asked_by": ask_for, "answered": answered,
+        "changed": changed, "names": names_in_words,
         "took": took, "around": around, "sources": sorted(set(sources)),
         "exchange": [{"ref": f"message:{m['id']}", "who": m["from_agent"], "to": m["to_agent"],
                       "at": _iso(m["created_at"]), "text": str(m["body"] or "")[:_TEXT_MAX],

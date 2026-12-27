@@ -4,7 +4,14 @@ was written, else the first whole thought without what stands in front of it, ne
 from __future__ import annotations
 
 import pytest
+from src.orchestrator import line_title as rule
 from src.orchestrator.line_title import line_title
+
+
+@pytest.fixture(autouse=True)
+def _made_up_seats(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The agents of this machine are made up here, so the outcome never hangs on whose computer it is."""
+    monkeypatch.setattr(rule, "_SEATS", frozenset({"rowan", "basil", "hazel", "cedar", "aspen", "maple", "willow", "elderwood"}))
 
 
 @pytest.mark.parametrize(("text", "want"), [
@@ -30,7 +37,7 @@ from src.orchestrator.line_title import line_title
     ("Done. The roof is mended and the gutter holds in the rain.", "Done. The roof is mended and the gutter holds in the rain"),
 ])
 def test_the_first_whole_thought_without_what_stands_in_front(text: str, want: str) -> None:
-    assert line_title(text) == want
+    assert line_title(text, names=frozenset({"ada", "bo"})) == want
 
 
 def test_the_headline_where_one_was_written_wins_and_is_cut_only_at_a_word() -> None:
@@ -81,7 +88,7 @@ def test_thanks_praise_and_is_being_joined_are_skipped_for_the_next_thought_that
 
 def test_a_thought_that_begins_with_a_hash_takes_the_commits_own_title_when_it_is_known() -> None:
     commits = {"1a2b3c4d": "The row of files has the sizes of the strip."}
-    assert line_title("Ada: 1a2b3c4d is being joined now. More words.", commits=commits) == "The row of files has the sizes of the strip"
+    assert line_title("Ada: 1a2b3c4d is being joined now. More words.", names=frozenset({"ada"}), commits=commits) == "The row of files has the sizes of the strip"
     assert line_title("1a2b3c4d on shed-rooms: windowed rows of the table.", commits=commits) == "The row of files has the sizes of the strip"
     assert line_title("9f8e7d6c on shed-rooms: windowed rows of the table.", commits=commits) == "A change on shed-rooms: windowed rows of the table"
 
@@ -112,7 +119,7 @@ async def test_the_titles_of_commits_come_from_git_in_one_call(tmp_path, monkeyp
 @pytest.mark.parametrize(("text", "want"), [
     ("Ptah IX — your three doubts answered. Two of the three were misplaced and the third is open.", "Your three doubts answered"),
     ("metron → deckard: one more small change in your engine, for review. It is on the branch.", "One more small change in your engine, for review"),
-    ("henry IV → operator. Launched fresh, worked from the graph as instructed.", "Launched fresh, worked from the graph as instructed"),
+    ("hazel IV → operator. Launched fresh, worked from the graph as instructed.", "Launched fresh, worked from the graph as instructed"),
     ("Deckard (agent 122fb23d-xx). New information only. The brake pad is worn through.", "The brake pad is worn through"),
     ("READ 7f16cc8a and handoff afac7be6. The operator wants the roof mended first.", "The operator wants the roof mended first"),
     ("Ra XL — ordinary act, taken alone, telling you rather than asking.", "Ordinary act, taken alone, telling you rather than asking"),
@@ -122,14 +129,54 @@ def test_a_signature_and_a_few_words_about_a_hash_say_nothing_and_are_skipped(te
 
 
 def test_a_full_stop_inside_a_quotation_does_not_end_the_thought() -> None:
-    got = line_title('Thoth: the operator was told "That is too big to send here. Send less" and called it a problem. Next.')
+    got = line_title('Rowan: the operator was told "That is too big to send here. Send less" and called it a problem. Next.')
     assert got == 'The operator was told "That is too big to send here. Send less" and called it a problem'
 
 
 def test_a_row_of_the_maps_table_is_called_by_the_same_title_as_every_other_line() -> None:
     from src.orchestrator.compositions import label_line
-    said = {"summary": "Thoth: NEW JOB, start now. Go through every roof of the north shed. Then the gutter."}
+    said = {"summary": "Rowan: NEW JOB, start now. Go through every roof of the north shed. Then the gutter."}
     assert label_line("Thread", said, "thread:x") == "Go through every roof of the north shed"
     assert label_line("Thread", {**said, "headline": "The roofs of the north shed"}, "thread:x") == "The roofs of the north shed"
     assert label_line("Person", {"name": "Ada Example"}, "person:ada") == "Ada Example"      # a name stays a name
     assert label_line("Thread", {}, "thread:x") == "thread:x"                                 # nothing written: the canonical
+
+
+
+# ── Labels (the rule of the long titles) ────────────────────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize(("text", "want"), [
+    # a heading says what it is once; who and the day are in other columns
+    ("HANDOFF Basil, 2026-12-26 night: branch basil-inside on main 271eaab9 is ready and tested in the full check", "Handoff from Basil: Branch basil-inside on main is ready and tested in the full check"),
+    ("HANDOFF hazel XXXVIII, 2026-12-27 00:28 CST. Log: /home/x/y", "Handoff from Hazel, 2026-12-27"),
+    ("STATE 26 Dec 2026 ~20:45 CST", "State of the work, 26 Dec 2026"),
+    ("MACHINE-MINTED FALLBACK HANDOFF: no complete settle before compaction (session c76ed1da, 2026-12-27 05:54 UTC)", "A handoff the machine wrote when the memory was condensed"),
+    # what waits for the person is a sign where the list does not say it
+    ("OPERATOR owed: try the EQ redesign on localhost (desktop and phone) and give the word to deploy it", "Waits for you: Try the EQ redesign on localhost (desktop and phone) and give the word to deploy it"),
+    ("PINNED by operator (2026-12-11): SMP bank menu redesign (PR 1 of the sampler merge)", "Pinned: SMP bank menu redesign (PR 1 of the sampler merge)"),
+    # a branch and its hash in front of the words are not the words; ids inside them go
+    ("cedar-judge-who 6a94dc01: maple's read of the delta 66aac54d..6a94dc01, gate 57", "Maple's read of the delta, gate 57"),
+    ("aspen-scan-small 989b3ad6 (on mh-gate-70 f0d13975): key pictures' own times", "Key pictures' own times"),
+    ("Confirming-read bench built: cedar-confirm-bench 354b5dc2 (code 0e3c01a1), C0 today", "Confirming-read bench built: cedar-confirm-bench, C0 today"),
+    # capitals: plain letters, the short names that are always capitals stay
+    ("THE 47 NEW FACTORY PRESETS ARE LIVE AND UN-EAR-TESTED", "The 47 new factory presets are live and un-ear-tested"),
+    ("STREAMER mark test read (26 Dec): no labels wrong in 15 of 60", "Streamer mark test read (26 Dec): no labels wrong in 15 of 60"),
+    ("THE MCP SERVICE AND THE NAS ARE DOWN", "The MCP service and the NAS are down"),
+    # an ordinary sentence with a colon is a sentence, not a name
+    ("Decided: no pager for the list", "Decided: no pager for the list"),
+    ("The map: one bar for both", "The map: one bar for both"),
+])
+def test_labels_are_taken_off_and_ids_inside_the_words_go(text: str, want: str) -> None:
+    assert line_title(text) == want
+
+
+def test_a_known_name_in_front_of_a_colon_is_taken_off_and_only_a_known_one() -> None:
+    assert line_title("aspen: judge elderwood's numbers after the first booking", names=frozenset({"aspen"})) == "Judge elderwood's numbers after the first booking"
+    assert line_title("stranger: judge the numbers after the first booking") == "stranger: judge the numbers after the first booking"
+
+
+def test_a_label_is_dropped_only_where_the_list_says_it_and_a_sentence_the_ids_leave_hanging_keeps_them() -> None:
+    assert line_title("OPERATOR owed: try the redesign", owed_here=True) == "Try the redesign"
+    assert line_title("OPERATOR owed: try the redesign") == "Waits for you: Try the redesign"
+    kept = line_title("Willow-table is at fdd38cf1 (table eba81982, project switch bfe2568c) and all mails sent")
+    assert "fdd38cf1" in kept or "Willow-table is and" not in kept          # never "is and"
+    assert "\u2014" not in line_title("HANDOFF Basil, 26 Dec: a thing is ready and tested for the round")

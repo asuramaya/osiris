@@ -71,7 +71,7 @@ STRUCTURAL_LINK_TYPES: frozenset[str] = frozenset({
 # inferred from "not structural."
 SEMANTIC_LINK_TYPES_KNOWN: frozenset[str] = frozenset({
     "follows", "cites", "possible_upstream", "informs",
-    "resolved_by", "closed_by", "decided_in", "answers", "grounded_by", "witnesses",
+    "resolved_by", "closed_by", "decided_in", "answers", "asked_by", "grounded_by", "witnesses",
     "refuted_by", "killed_by", "implements", "rediscovers", "narrows", "peer_of",
     "produced", "derived_from", "authorized_by", "evaluated_by", "ruled_by", "revises",
     "mentions", "noted_in", "not_same_as",

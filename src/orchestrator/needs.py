@@ -31,7 +31,7 @@ def _key(title: str) -> str:
 
 def plain_title(title: str) -> str:
     """A title in plain words: its first whole thought, nothing in front of it (line_title.py)."""
-    return line_title(title, limit=140) or str(title)
+    return line_title(title, limit=140, owed_here=True) or str(title)
 
 
 def _home_acts(item: dict[str, Any]) -> list[str]:

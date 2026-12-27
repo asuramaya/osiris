@@ -6370,7 +6370,7 @@ async def cmd_decide(
     bears_on: list[str] | None = None, narrows: list[str] | None = None,
     cites: list[str] | None = None, ack_prior_art: bool = False,
     unlinked_because: str | None = None, operator_authorized: bool = False,
-    headline: str | None = None, actor: str = _CONSOLE_ACTOR,
+    headline: str | None = None, asked_by: str | None = None, actor: str = _CONSOLE_ACTOR,
     as_json: bool = False, pool: asyncpg.Pool | None = None,
 ) -> int:
     """osiris decide <summary> [--kind K] [--rationale R] ... - the console-script entry point
@@ -6460,7 +6460,7 @@ async def cmd_decide(
                 narrows=_uuids(narrows, "--narrows"), cites=_uuids(cites, "--cites"),
                 refute_id=_uuid1(refutes, "--refutes"),
                 unlinked_because=unlinked_because,
-                operator_authorized=operator_authorized)
+                operator_authorized=operator_authorized, asked_by=asked_by)
             await headlines.put(Actions(pool), did, headline, actor)
         except ValueError as e:
             print(f"osiris decide: refused: {e}", file=sys.stderr)
@@ -10249,6 +10249,8 @@ def _build_parser() -> argparse.ArgumentParser:
                           help="mark this decision as carrying the operator's own "
                                "authority; records a ruled_by edge to the operator's "
                                "Person object")
+    p_decide.add_argument("--asked-by", default=None,
+                          help="the ask (a mail number) this decision was made for")
     p_decide.add_argument("--actor", default=_CONSOLE_ACTOR,
                           help=f"who is deciding. Defaults to {_CONSOLE_ACTOR!r}")
     p_decide.add_argument("--json", action="store_true", dest="as_json",
@@ -11342,7 +11344,7 @@ def _main(argv: list[str] | None = None) -> int:
             cites=args.cites, ack_prior_art=args.ack_prior_art,
             unlinked_because=args.unlinked_because,
             operator_authorized=args.operator_authorized, headline=args.headline,
-            actor=args.actor,
+            asked_by=args.asked_by, actor=args.actor,
             as_json=args.as_json))
     if args.command == "settle":
         return asyncio.run(cmd_settle(

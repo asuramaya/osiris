@@ -82,8 +82,8 @@ function imShow(agents, at) {
 function imNow(a) { return 30 + a.step * Math.sqrt(a.shown); }
 function imLit(n, f) {
   if (!f.group && !f.who) return true;
-  if (n.t === 'i') return f.who ? n.who === f.who : n.kind.group === f.group;
-  return f.who ? n.id === f.who || !!f.near[n.id] : f.group === 'people' || n.mine.some(function(t) { return t.kind.group === f.group; });
+  if (n.t === 'i') return f.who ? n.who === f.who : n.kind.group === f.group && (!f.kind || n.kind.type === f.kind);
+  return f.who ? n.id === f.who || !!f.near[n.id] : (f.group === 'people' && !f.kind) || n.mine.some(function(t) { return t.kind.group === f.group && (!f.kind || t.kind.type === f.kind); });
 }
 function imCounts() { var by = {}; IM.shown.forEach(function(t) { by[t.kind.type] = (by[t.kind.type] || 0) + 1; }); return by; }
 
@@ -122,7 +122,7 @@ function imSet() {
   IM.shown = imShow(IM.agents, IM.at); IM.here = IM.agents.filter(function(a) { return a.shown || !a.stands; }); GM.nodes = IM.shown.concat(IM.here); GM.by = IM.by; GM.lines = IM.lines; GM.hearing = null;
   if (GM.hover) { var h = IM.by[GM.hover.id]; GM.hover = h && (h.t !== 'i' || GM.nodes.indexOf(h) >= 0) ? h : null; if (!GM.hover) { var tip = document.getElementById('gm-tip'); if (tip) tip.hidden = true; } }
 }
-function imEnter(name, family) { IM.name = name; IM.note = ''; IM.family = family || null; IM.at = null; IM.failed = ''; GM.who = ''; GM.group = ''; return imRead(); }
+function imEnter(name, family) { IM.name = name; IM.note = ''; IM.family = family || null; IM.at = null; IM.failed = ''; GM.who = ''; GM.group = ''; GM.kind = ''; return imRead(); }
 function imLeave() { IM.name = ''; IM.note = ''; IM.asked++; IM.data = null; IM.agents = []; IM.here = []; IM.shown = []; IM.by = {}; IM.lines = []; clearTimeout(IM.again); IM.again = 0; GM.inside = false; }
 function imDays(days) { if (days === IM.days) return; IM.days = days; IM.at = null; gmTimeRow(); imRead(); }
 // Where the time shown ends: now, or for a project that rests the day somebody last worked there. Days 0 are all there were.
@@ -154,14 +154,14 @@ function imAgentHtml(n) {
 }
 function imCardHtml() {
   var d = IM.data, step = function(what, id, words) { return '<button type="button" class="gm-word" data-gm="' + what + '" data-id="' + gmText(id) + '">' + gmText(words) + '</button><span aria-hidden="true">/</span>'; };
-  var html = '<div class="gm-path">' + step('out', '', 'Global') + (IM.family ? step('into', IM.family.id, IM.family.name) : '') + '<b>' + gmText(IM.name) + '</b></div>';
+  var own = !!gmOwn(), html = own ? '' : '<div class="gm-path">' + step('out', '', 'Global') + (IM.family ? step('into', IM.family.id, IM.family.name) : '') + '<b>' + gmText(IM.name) + '</b></div>';
   if (IM.failed && !d) return html + '<p>' + gmText(IM.failed) + '</p>'; if (!d) return html + '<p>Reading…</p>';
   var counts = imCounts(), came = Object.keys(d.people).reduce(function(s, k) { return s + (k === 'Agent' ? d.people[k] : 0); }, 0);
   return html + (IM.note ? '<p>' + gmText(IM.note) + '</p>' : '') + '<p>' + imMade(d, IM.shown.length) + ' The project holds ' + gmCount(d.all) + ' in all.</p>' +
     (d.left_out ? '<p>' + gmMany(d.left_out, 'older thing') + (d.days ? ' of this time ' : ' ') + (d.left_out === 1 ? 'is' : 'are') + ' not drawn: ' + (d.days ? 'choose fewer days to see all of them.' : 'the picture holds the newest ' + gmCount(d.things.length) + '.') + '</p>' : '') +
     '<dl>' + d.kinds.filter(function(k) { return counts[k.type]; }).sort(function(a, b) { return counts[b.type] - counts[a.type]; }).map(function(k) { var l = imLook(k); return '<div><dt><i class="im-mark ' + l[0] + ' ' + l[1] + '" aria-hidden="true"></i>' + gmText(k.name) + '</dt><dd>' + gmCount(counts[k.type]) + '</dd></div>'; }).join('') +
     (came && !IM.at ? '<div><dt>Agents that came</dt><dd>' + gmCount(came) + '</dd></div>' : '') + '</dl>' +
-    '<button type="button" class="gm-open" data-gm="open" data-id="' + gmText(IM.name) + '">Open ' + gmText(IM.name) + '</button>';
+    (own ? '' : '<button type="button" class="gm-open" data-gm="open" data-id="' + gmText(IM.name) + '">Open ' + gmText(IM.name) + '</button>');
 }
 // The same as a list, for who does not see the picture. An agent's things are written when it is opened.
 function imHearHtml(open) {

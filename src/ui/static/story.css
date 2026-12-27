@@ -45,6 +45,7 @@ button.sty-file:hover { background: var(--panel2); }
 .sty-lnk { display: block; width: 100%; min-height: 32px; padding: 6px 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
 .sty-lnk:hover { color: var(--blue); }
 .sty-lnk span { display: block; font-size: 13px; color: var(--muted); }
+.sty-flat, .sty-flat:hover { margin: 0; color: var(--text); cursor: default; }
 .sty-say { margin: 10px 0; padding: 10px 14px; border-radius: 12px; background: var(--panel2); overflow-wrap: anywhere; }
 .sty-say.me { margin-left: 22px; }
 .sty-say.at { outline: 2px solid var(--blue); outline-offset: -2px; }

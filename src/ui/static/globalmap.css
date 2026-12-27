@@ -19,6 +19,9 @@
 .gm-tip { position: absolute; left: 0; top: 0; z-index: 2; max-width: 320px; padding: 8px 12px; border: 1px solid var(--border2); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 13px; line-height: 1.45; pointer-events: none; box-shadow: 0 4px 16px rgb(var(--shadow-rgb) / .3); }
 .gm-tip span { display: block; color: var(--muted); overflow-wrap: anywhere; }
 .gm-note { position: absolute; left: 0; right: 0; top: 40%; margin: 0; text-align: center; color: var(--muted); font-size: 14px; pointer-events: none; }
+.gm-kinds { flex: none; display: flex; align-items: center; gap: 2px; padding: 0 2px; border-radius: 16px; background: var(--chip); }
+.gm-kinds .gm-chip { padding: 4px 9px; font-size: 12px; } .gm-kinds .gm-chip[aria-pressed="true"] { background: var(--panel); }
+.gm-apart { position: absolute; left: 14px; right: 14px; bottom: 8px; margin: 0; color: var(--muted); font-size: 12px; pointer-events: none; }
 .gm-card { position: absolute; left: 14px; top: 14px; width: 232px; padding: 12px 14px; border: 1px solid var(--border2); border-radius: 10px; background: var(--panel); font-size: 13px; }
 .gm-card p { margin: 6px 0; color: var(--muted); }
 .gm-path { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); }

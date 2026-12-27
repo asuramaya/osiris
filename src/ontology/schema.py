@@ -563,6 +563,12 @@ _LINK_TYPES: tuple[LinkType, ...] = (
                         "record_decision(resolves=…), which closes the thread in the same act, "
                         "so a ruling that names its question never leaves the question lit.",
              ("Decision",), ("Thread",)),
+    LinkType("asked_by", "The ask (a mail graded ask) this decision or work item was made for. "
+             "properties.how says how that is known: 'named' (the agent said so) or 'derived' "
+             "(exactly one ask was open for the agent at that moment: it was made WHILE WORKING "
+             "ON it, no more). Several decisions may point at one ask, also after an earlier "
+             "one: it does not say the ask was settled (that is `answers`, to a Thread).",
+             ("Decision", "Thread"), ("Message",)),
     LinkType("witnesses", "This Decision/Commit/Thread is EVIDENCE for the Practice, one "
              "witness is a hunch, four is law (Alfred IX's own words, msg 1418). Minted "
              "explicitly by record_decision(confirms=…)/record_practice(witnesses=…), "

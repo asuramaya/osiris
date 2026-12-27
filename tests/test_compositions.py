@@ -4176,3 +4176,20 @@ async def test_a_table_can_ask_for_what_is_new_since_a_time_and_counts_it(action
     assert not await list_objects_scoped(actions.pool, limit=50, sort="made", since=later)
     assert await count_new(actions.pool, since=before) >= 1
     assert await count_new(actions.pool, since=later) == 0
+
+
+async def test_an_agents_row_says_what_it_last_did_and_its_name_stands_under_who(
+    actions: Actions,
+) -> None:
+    from src.orchestrator.compositions import object_items
+
+    seat = await actions.create_or_find_object("Seat", "seat:ld000001", "test")
+    await actions.assert_property(seat, "name", "ldseat", "test", NOW, 0.9)
+    agent = await actions.create_or_find_object("Agent", "agent:ld000001-g1", "test")
+    await actions.create_link(agent, seat, "holds", "test", NOW, 0.9)
+    thread = await actions.create_or_find_object("Thread", "thread:ld1", "test")
+    await actions.assert_property(thread, "summary", "Mend the last replacements of the map",
+                                  "agent:ld000001-g1", NOW, 0.9)
+    got = await object_items(actions.pool, [agent], with_object_cols=True, with_context=True)
+    assert got[0]["title"] == "Mend the last replacements of the map", got
+    assert got[0]["who_name"] == "ldseat", got

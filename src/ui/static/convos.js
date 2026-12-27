@@ -8,7 +8,7 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   Object.assign(globalThis, require('./home.js'), require('./side.js'));
 }
-const CONVO_PARTS = [['open', 'open'], ['you', 'for you'], ['older', 'older'], ['finished', 'finished'], ['auto', 'automatic']];
+const CONVO_PARTS = [['open', 'open'], ['you', 'asking you'], ['older', 'older'], ['finished', 'finished'], ['auto', 'automatic']];
 const CONVO_PAIR_QUIET_DAYS = 14;   // a pair of projects that has said nothing for this long is left out of the list (search still finds it)
 const CONVO_OPEN_DAYS = 3;   // open: somebody is waited for, or somebody spoke in the last three days; the rest is older and is never counted
 // on: does the server have conversations (null: not asked yet). read: the list by level. open: the one in the middle.

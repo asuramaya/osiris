@@ -199,7 +199,7 @@ function projectPaint(force) {
     ppRead(want); if (!PP.ready) box.innerHTML = '<p class="home-quiet" role="status">Opening…</p>'; ppBox(); return;
   }
   var now = typeof netNow === 'function' ? netNow() : Date.now();
-  var html = '<div class="pp" id="pp">' + (typeof tbViews === 'function' ? tbViews('chat') : '') + '<p class="pp-top" id="pp-top">' + ppCrewHtml(typeof talkSessions === 'function' ? talkSessions() : [], PP.project) + '</p>' + ppFlowHtml(PP.items, now) + '</div>';
+  var html = '<div class="pp" id="pp">' + '<p class="pp-top" id="pp-top">' + ppCrewHtml(typeof talkSessions === 'function' ? talkSessions() : [], PP.project) + '</p>' + ppFlowHtml(PP.items, now) + '</div>';
   var sig = html + '|' + PP.pick, low = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   if (sig !== PP.sig || force) {
     var was = box.scrollHeight - box.scrollTop, stood = box.scrollTop, spot = PP.follow || low || PP.top != null ? null : ppSpot(box);

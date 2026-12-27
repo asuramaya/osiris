@@ -82,13 +82,14 @@ async def test_a_mail_story_names_the_ask_the_answer_the_commit_and_the_time_bet
     assert story["asked"]["to"] == "agent:worker1" and story["asked"]["text"].startswith("Please")
     assert story["answered"]["ref"] == f"message:{answer}"
     assert story["answered"]["who"] == "agent:worker1"
-    # only the commit made after the question is what changed; the base it names is not
-    assert [c["hash"] for c in story["changed"]] == ["aaaaaaaa"]
-    assert story["changed"][0]["title"] == "Make the lamp bright"
-    assert [f["path"] for f in story["changed"][0]["files"]] == ["src/a.py", "tests/test_a.py"]
-    # the change was made ten minutes before the answer was written: a minus says so
-    assert story["took"] == {"ask_to_answer_s": 2400, "answer_to_change_s": -600,
-                             "ask_to_last_change_s": 1800}
+    # a hash in a report is a name, not a change: nothing links this mail to a commit; the base
+    # the report names is not even a name
+    assert story["changed"] == []
+    assert [c["hash"] for c in story["names"]] == ["aaaaaaaa"]
+    assert story["names"][0]["title"] == "Make the lamp bright"
+    assert [f["path"] for f in story["names"][0]["files"]] == ["src/a.py", "tests/test_a.py"]
+    assert story["took"] == {"ask_to_answer_s": 2400, "answer_to_change_s": None,
+                             "ask_to_last_change_s": None}
     around = story["around"]
     assert around["agent"] == "agent:worker1"
     assert [e["ref"] for e in around["before"]] == [f"message:{before}"]
@@ -249,10 +250,10 @@ async def test_the_story_route_is_private_and_says_what_is_missing(
 def test_a_hash_that_is_only_a_base_or_the_start_of_a_range_is_not_a_change() -> None:
     from src.orchestrator.story import _hashes
 
-    words = ("Base: agents-page 51a4687e is through. Rebased onto Sekhmet's 98e8ff10, six commits "
+    words = ("Base: agents-page 51a4687e is through. Rebased onto Laurel's 98e8ff10, six commits "
              "on top: b7d4a406 (the question), 10210cb8. Main is 37a1df6e. "
              "Read 9140b8c0..c3e0115a. "
-             "on top of bc49866b. Dated 20261227. Done in f3587246 on khnum-real-model-3.")
+             "on top of bc49866b. Dated 20261227. Done in f3587246 on basil-real-model-3.")
     assert _hashes(words) == ["b7d4a406", "10210cb8", "c3e0115a", "f3587246"]
 
 
@@ -263,11 +264,11 @@ async def test_the_commits_a_mail_asks_about_count_only_where_a_report_was_answe
                          "The fan is done: dddddddd on the branch.", T0)
     # nobody answered: the commit it names is its subject, not a change made because of it
     unanswered = await read_story(actions.pool, f"message:{report}", files=_files)
-    assert unanswered["answered"] is None and unanswered["changed"] == []
+    assert unanswered["answered"] is None and unanswered["names"] == []
     await _mail(actions, "agent:boss3", "agent:worker2", "Received, good.",
                 T0 + timedelta(minutes=2), reply_to=report)
     answered = await read_story(actions.pool, f"message:{report}", files=_files)
-    assert [c["hash"] for c in answered["changed"]] == ["dddddddd"]
+    assert [c["hash"] for c in answered["names"]] == ["dddddddd"]
 
 
 async def test_a_decision_tells_who_made_it_from_the_words_own_source(actions: Actions) -> None:
@@ -299,9 +300,9 @@ async def test_a_commit_the_graph_does_not_hold_is_read_from_the_repository(
     await _mail(actions, "agent:worker4", "agent:boss4", f"Done in {short}.",
                 datetime.now(UTC), reply_to=ask)
     story = await read_story(actions.pool, f"message:{ask}")
-    assert [(c["hash"], c["title"], c["from_git"]) for c in story["changed"]] == [
+    assert [(c["hash"], c["title"], c["from_git"]) for c in story["names"]] == [
         (short, "Paint the sail blue", True)]
-    assert story["changed"][0]["files"] == [{"status": "A", "path": "sail.txt"}]
+    assert story["names"][0]["files"] == [{"status": "A", "path": "sail.txt"}]
 
 
 async def test_a_request_typed_by_a_person_is_taken_from_the_conversation_only_where_certain(
@@ -479,10 +480,10 @@ def test_short_hashes_count_and_the_address_of_a_mail_is_not_its_subject() -> No
 
     assert _hashes("Fixed in 577bcb4 + 200e8a9 on daw-beat-fixes; 1234567 is a number") == [
         "577bcb4", "200e8a9"]
-    assert _titled("From Sekhmet, on mail 23759. BUILT: a seat") == "BUILT: a seat"
-    assert _titled("From Seshat, about mails 12 and 13: the lamp is set") == "the lamp is set"
+    assert _titled("From Laurel, on mail 23759. BUILT: a seat") == "BUILT: a seat"
+    assert _titled("From Willow, about mails 12 and 13: the lamp is set") == "the lamp is set"
     assert _titled("From the harbour: the lamp is set") == "From the harbour: the lamp is set"
-    assert _titled("Thoth: main is live") == "Thoth: main is live"
+    assert _titled("Rowan: main is live") == "Rowan: main is live"
 
 
 async def test_a_things_own_id_opens_its_story_whole_or_by_its_first_letters(
@@ -570,3 +571,87 @@ async def test_the_names_are_asked_for_by_range_on_the_pattern_index(actions: Ac
             await tr.rollback()
             await conn.execute("ANALYZE objects")
     assert "objects_type_canonical_pattern_idx" in plan, plan
+
+
+async def test_what_a_machine_wrote_is_not_what_the_agent_did_next_to_the_answer(
+        actions: Actions) -> None:
+    ask = await _mail(actions, "agent:boss5", "agent:worker5", "Please wire the lamp.", T0)
+    answer = await _mail(actions, "agent:worker5", "agent:boss5", "Wired.",
+                         T0 + timedelta(minutes=10), reply_to=ask)
+    await _mail(actions, "agent:worker5", "agent:boss5", "worker just compaction, new generation 4",
+                T0 + timedelta(minutes=9), grade="fyi")
+    await _mail(actions, "agent:worker5", "agent:boss5", "stopping; assignment 12ab (wire it)",
+                T0 + timedelta(minutes=11), grade="fyi")
+    real_before = await _mail(actions, "agent:worker5", "agent:boss5", "Started on the wiring.",
+                              T0 + timedelta(minutes=2), grade="fyi")
+    real_after = await _mail(actions, "agent:worker5", "agent:boss5", "Next the fan.",
+                             T0 + timedelta(minutes=30), grade="fyi")
+    story = await read_story(actions.pool, f"message:{answer}", files=_files)
+    around = story["around"]
+    assert [e["ref"] for e in around["before"]] == [f"message:{real_before}"]
+    assert [e["ref"] for e in around["after"]] == [f"message:{real_after}"]
+
+
+async def test_a_hash_looked_for_in_the_repositories_is_not_looked_for_again(
+        actions: Actions, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.orchestrator import story as story_mod
+
+    proj = await _obj(actions, "SoftwareProject", "repo:harbor", T0)
+    await _say(actions, proj, "on_disk_path", "/nowhere/harbor", "test")
+    asked: list[list[str]] = []
+
+    async def none_here(paths: list[str], hashes: list[str]) -> list[dict[str, dict[str, str]]]:
+        asked.append(list(hashes))
+        return [{} for _ in paths]
+
+    monkeypatch.setattr(story_mod, "_git_has", none_here)
+    story_mod._GIT_SEEN.clear()
+    assert await story_mod._commit_objects(actions.pool, ["abcdef12"], "harbor") == []
+    looked = len(asked)                            # the story's own folder, then the others
+    assert looked >= 1
+    assert await story_mod._commit_objects(actions.pool, ["abcdef12"], "harbor") == []
+    assert len(asked) == looked                    # the second look asked nobody
+    story_mod._GIT_SEEN.clear()
+
+
+async def test_an_agent_is_headed_as_the_map_names_it_by_its_seat_and_which_holder(
+        actions: Actions) -> None:
+    seat = await _obj(actions, "Seat", "seat:33334444", T0)
+    await _say(actions, seat, "handle", "harbourmaster", "test")
+    agent = await _obj(actions, "Agent", "agent:aa11bb22-iii", T0)
+    await _say(actions, agent, "name", "claude-sonnet-5-5 in harbor", "fleet-observer")
+    await _link(actions, agent, seat, "holds")
+    story = await read_story(actions.pool, "agent:aa11bb22-iii")
+    assert story["thing"]["title"] == "harbourmaster III"
+    assert {"label": "named", "value": "claude-sonnet-5-5 in harbor"} in story["thing"]["fields"]
+    lone = await _obj(actions, "Agent", "agent:cc33dd44", T0)
+    await _say(actions, lone, "name", "claude-sonnet-5-5 in harbor", "fleet-observer")
+    await _say(actions, lone, "project", "harbor", "fleet-observer")
+    assert (await read_story(actions.pool, "agent:cc33dd44"))["thing"]["title"] == (
+        "an agent in harbor")
+
+
+async def test_commits_a_decision_is_linked_to_are_its_changes_and_the_writer_is_not_the_holder(
+        actions: Actions, tmp_path: Any) -> None:
+    from src.ingest.commit_writers import Written
+    from src.orchestrator import story as story_mod
+
+    dec = await _obj(actions, "Decision", "decision:bcbcbcbcbcbc", T0)
+    await _say(actions, dec, "summary", "Build the jetty.", "agent:maker-jetty")
+    proj = await _obj(actions, "SoftwareProject", "repo:jetty", T0)
+    c = await _obj(actions, "Commit", "commit:123456abcdef", T0)
+    await _say(actions, c, "subject", "Jetty planks", "git", T0)
+    await _link(actions, c, proj, "in_repo")
+    holder = await _obj(actions, "Agent", "agent:holder-of-the-folder", T0)
+    await _link(actions, c, holder, "committed_by")          # git's reader credits the holder
+    await _link(actions, dec, c, "decided_in")
+    story_mod._WRITERS.of["commit:123456abcdef"] = Written("agent:real-writer", True)
+    try:
+        story = await read_story(actions.pool, "decision:bcbcbcbcbcbc", files=_files)
+        [change] = story["changed"]
+        assert change["by"] == "agent:real-writer" and change["joined"] is True
+        assert story["names"] == []
+    finally:
+        story_mod._WRITERS.of.clear()
+    unknown = await read_story(actions.pool, "decision:bcbcbcbcbcbc", files=_files)
+    assert unknown["changed"][0]["by"] is None        # not certain: not the holder either

@@ -30,3 +30,5 @@
 .pp-doing { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (pointer: coarse) { .pp-agent { min-height: 40px; } }
 .pp-run > .rm-body { margin-left: 12px; }
+/* a phone: a line of a project that does not fit puts its words and time under its names, whole */
+@media (max-width: 720px) { .pp-line > summary { flex-wrap: wrap; row-gap: 0; } .pp-line .rm-t { flex: 1 1 6em; min-width: 0; } .pp-line .rm-t:empty { display: none; } }

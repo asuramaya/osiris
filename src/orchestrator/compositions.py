@@ -7392,8 +7392,9 @@ async def object_items(
             pool, [(uuid.UUID(x["id"]), x["type"], x["canonical"]) for x in out])
         for o in out:
             o.update(ctx.get(uuid.UUID(o["id"]), {}))
-            if o["type"] == "Agent" and o.get("who_name"):   # an agent stands under its living name
-                o["title"] = o["who_name"][:1].upper() + o["who_name"][1:]
+            if o["type"] == "Agent" and (o.get("last_did") or o.get("who_name")):
+                # an agent's line says what it last did; its name is under Who
+                o["title"] = o.get("last_did") or o["who_name"][:1].upper() + o["who_name"][1:]
     return out
 
 
@@ -7473,11 +7474,19 @@ async def row_context(
     last_work = {r["source_id"]: r["at"] for r in await pool.fetch(
         "SELECT source_id, max(created_at) AS at FROM assertions "
         "WHERE source_id = ANY($1::text[]) GROUP BY source_id", agents)} if agents else {}
+    # and what each last wrote in words (a summary or a subject), to say what it last did
+    last_did = {r["source_id"]: r["v"] for r in await pool.fetch(
+        "SELECT DISTINCT ON (source_id) source_id, value #>> '{}' AS v FROM assertions "
+        "WHERE source_id = ANY($1::text[]) AND name IN ('summary', 'subject') "
+        "ORDER BY source_id, created_at DESC", agents)} if agents else {}
     out: dict[uuid.UUID, dict[str, Any]] = {}
     for oid in ids:
         item: dict[str, Any] = {}
         if kind[oid] == "Agent" and canon[oid] in last_work:
             item["last_work"] = last_work[canon[oid]].isoformat()
+        if kind[oid] == "Agent" and last_did.get(canon[oid]):
+            said = last_did[canon[oid]]
+            item["last_did"] = line_title(said, None, limit=140) or said
         if oid in who:
             person = people.get(who[oid], who[oid])
             item["who"] = person

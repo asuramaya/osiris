@@ -15,8 +15,8 @@
  *   tablePaint()   draws it, reads what is missing
  *   tableGroup()   the chosen group changed (globalmap.js calls it)
  */
-const TB = { q: '', since: null, sinceFor: null, newN: null, newOnly: false, kinds: null, kindsFor: '', rows: [], next: null, has: false, loading: false, failed: false, sort: 'made', dir: 'desc', key: '', seq: 0, shown: 120, kept: {}, drawn: '', ready: false };
-const TB_FIRST = 120, TB_STEP = 240, TB_PAGE = 240;
+const TB = { q: '', since: null, sinceFor: null, newN: null, newOnly: false, kinds: null, kindsFor: '', rows: [], next: null, has: false, loading: false, failed: false, sort: 'made', dir: 'desc', key: '', seq: 0, shown: 120, kept: {}, drawn: '', ready: false, at: 0, top: '', ids: [] };
+const TB_FIRST = 120, TB_STEP = 120, TB_PAGE = 240;
 
 function tbEsc(s) { return typeof homeText === 'function' ? homeText(s) : String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function tbPlace() { return typeof TALK !== 'undefined' && TALK.project && TALK.project !== '*' ? TALK.project : ''; }
@@ -26,14 +26,15 @@ function tbGroups() { return TB.kinds && TB.kindsFor === tbPlace() ? TB.kinds.gr
 function tbTypes() {
   var g = tbGroup(); if (!g) return [];
   var hit = tbGroups().filter(function(x) { return x.key === g; })[0];
-  return hit ? hit.kinds.map(function(k) { return k.type; }) : [];
+  var all = hit ? hit.kinds.map(function(k) { return k.type; }) : [];
+  return GM.kind && all.indexOf(GM.kind) >= 0 ? [GM.kind] : all;   // one kind alone, pressed beside its group
 }
 function tbKindName(type) {
   var found = '';
   tbGroups().forEach(function(g) { g.kinds.forEach(function(k) { if (k.type === type) found = k.name; }); });
   return found ? found.replace(/s$/, '').toLowerCase() : String(type || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
 }
-function tbKey() { return [tbPlace(), tbGroup(), TB.sort, TB.dir, TB.q, TB.newOnly ? 'new' : ''].join('|'); }
+function tbKey() { return [tbPlace(), tbGroup(), tbGroup() ? GM.kind : '', TB.sort, TB.dir, TB.q, TB.newOnly ? 'new' : ''].join('|'); }
 function tbUp(t) { t = String(t || ''); return t.charAt(0).toUpperCase() + t.slice(1); }
 function tbWhen(iso) { return iso && typeof homeAgo === 'function' ? homeAgo(iso, typeof netNow === 'function' ? netNow() : Date.now()).replace(' ago', '') : ''; }
 function tbShort(iso) {
@@ -74,13 +75,13 @@ function tbRowHtml(r) {
 function tbArrow(col) { var on = TB.sort === col; return on ? (TB.dir === 'asc' ? ' \u25b4' : ' \u25be') : ''; }
 function tbHeadHtml() {
   var press = function(col, words) { return '<button type="button" class="tb-sort' + (TB.sort === col ? ' on' : '') + '" data-tb="sort" data-col="' + col + '">' + words + tbArrow(col) + '</button>'; };
-  return '<div class="tb-head" role="row"><span>Title</span><span>Who</span>' + (tbPlace() ? '' : '<span>Project</span>') + press('kind', 'Kind') + press('made', 'When') + '</div>';
+  return '<div class="tb-head" role="row"><span>Title</span><span>Who</span>' + (tbPlace() ? '' : '<span class="tb-h-pj">Project</span>') + press('kind', 'Kind') + press('made', 'When') + '</div>';
 }
 // On a phone the chips over the Map are not there (the Map is not): the same groups stand in a row above the table
 function tbChipsHtml() {
   var g = tbGroup();
   return '<div class="tb-chips" role="group" aria-label="Show only">' + tbGroups().map(function(x) {
-    return '<button type="button" class="gm-chip" data-gm="group" data-id="' + tbEsc(x.key) + '" aria-pressed="' + (g === x.key) + '" title="' + tbEsc(x.name + ', ' + gmCount(x.count)) + '">' + tbEsc(x.name) + '<i>' + gmCount(x.count) + '</i></button>'; }).join('') + '</div>';
+    return '<button type="button" class="gm-chip" data-gm="group" data-id="' + tbEsc(x.key) + '" aria-pressed="' + (g === x.key) + '" title="' + tbEsc(x.name + ', ' + gmCount(x.count)) + '">' + tbEsc(x.name) + '<i>' + gmCount(x.count) + '</i></button>' + (g === x.key ? gmKindsHtml(gmKinds(g)) : ''); }).join('') + '</div>';
 }
 // A project nothing happened in for four days says when it was last worked on, in one quiet line
 function tbRestHtml() {
@@ -97,43 +98,53 @@ function tbEmptyHtml() {
   return TB.rows.length ? '' : '<p class="home-quiet tb-note" role="status">Nothing here' + (tbGroup() ? ' in this group' : '') + '.</p>';
 }
 
-// A project is read as its conversation or as a table of its things; what was chosen is kept in this browser.
+// A project is read as its conversation, as a table of its things or as its map (globalmap.js); what was chosen is kept in this browser,
+// and beside it what stood there before the map: one step back out of the map leads there.
 const TB_VIEW = 'osiris.project.view.';
-function tbProjectTable() { try { return localStorage.getItem(TB_VIEW + tbPlace()) === 'table'; } catch (e) { return false; } }
-// The one switch of a project's page, in the same place and with the same look as Global's Table | Map (the Map joins it when a project has one)
-function tbViews(now) {
+function tbView() { try { return localStorage.getItem(TB_VIEW + tbPlace()) || 'chat'; } catch (e) { return 'chat'; } }
+function tbBefore() { try { return localStorage.getItem(TB_VIEW + tbPlace() + '.before') === 'table' ? 'table' : 'chat'; } catch (e) { return 'chat'; } }
+// Where the map was chosen and there is no room for it (a phone), what stood before it is shown.
+function tbProjectTable() { var v = tbView(); return (v === 'map' ? tbBefore() : v) === 'table'; }
+// The one switch of a project's page, in the same bar as Global's Table | Map (gmBar in globalmap.js), so it stays in sight while the page is scrolled
+function tbSwitch(now) {
   var b = function(v, words) { return '<button type="button" data-tb="view" data-v="' + v + '" aria-pressed="' + (now === v) + '">' + words + '</button>'; };
-  return '<div class="gm-bar tb-views"><div class="gm-chips"></div><div class="gm-seg" role="group" aria-label="How this project is shown">' + b('chat', 'Conversation') + b('table', 'Table') + b('map', 'Map') + '</div></div>';
+  return '<div class="gm-seg tb-switch" role="group" aria-label="How this project is shown">' + b('chat', 'Conversation') + b('table', 'Table') + b('map', 'Map') + '</div>';
+}
+// On a phone there is no bar and no map: one word in the head leads to the other of the two, and takes no height from the page.
+function tbPhoneSwitch() {
+  var to = tbProjectTable() ? ['chat', 'Conversation'] : ['table', 'Table'];
+  return '<span class="tb-switch tb-phone"><button type="button" data-tb="view" data-v="' + to[0] + '">' + to[1] + '</button></span>';
 }
 function tbSetView(v) {
-  if (v === 'map') { tbOpenMap(tbPlace()); return; }
-  try { localStorage.setItem(TB_VIEW + tbPlace(), v); } catch (e) { /* not kept */ }
+  var was = tbView(), held = document.activeElement && document.activeElement.closest && document.activeElement.closest('.tb-switch, #gm');
+  try { if (v === 'map' && was !== 'map') localStorage.setItem(TB_VIEW + tbPlace() + '.before', was); localStorage.setItem(TB_VIEW + tbPlace(), v); } catch (e) { /* not kept */ }
   if (typeof OV !== 'undefined') OV.shell = '';
   if (typeof PP !== 'undefined') PP.sig = '';
   TB.drawn = '';
+  if (typeof talkPaintFrame === 'function') talkPaintFrame();   // the bar, the map and a phone's one word
   if (typeof overviewPaint === 'function') overviewPaint();
+  var seen = held ? Array.from(document.querySelectorAll('.tb-switch button')).filter(function(e) { return e.offsetParent; }) : [], on = seen.find(function(e) { return e.dataset.v === v; }) || seen[0]; if (on) on.focus({ preventScroll: true });
 }
-// The Map of a project is the inside map on Global's page (globalmap.js and insidemap.js): Global opens in Map and steps into the project
-function tbOpenMap(project) {
-  if (!project || typeof gmPick !== 'function' || typeof talkOpenProject !== 'function') return;
-  talkOpenProject('*', false); gmPick(true);
-  var tries = 0, wait = setInterval(function() {
-    if (document.getElementById('gm-stage') && typeof imEnter === 'function') { clearInterval(wait); imEnter(project); }
-    else if (++tries > 50) clearInterval(wait);
-  }, 100);
-}
-function tableShell() { return '<div id="tb" class="tb' + (tbPlace() ? ' tb-in' : '') + '" role="table" aria-label="Everything"><div class="tb-find"><input id="tb-q" type="text" placeholder="Filter by words" aria-label="Filter the table by words" autocomplete="off" enterkeyhint="done"></div><div id="tb-list"></div></div>'; }
+function tableShell() { return '<div id="tb" class="tb' + (tbPlace() ? ' tb-in' : '') + '" role="table" aria-label="Everything"><div id="tb-chips"></div><div class="tb-find"><input id="tb-q" type="text" placeholder="Filter by words" aria-label="Filter the table by words" autocomplete="off" enterkeyhint="done"></div><div id="tb-list"></div></div>'; }
 function tablePaint() {
   var host = document.getElementById('tb-list'); if (!host) return;
   tbSince();
   var key = tbKey();
   if (key !== TB.key) { tbUse(key); }
   if (!TB.kinds || TB.kindsFor !== tbPlace()) tbReadKinds();
-  if (!TB.ready && !TB.loading) tbRead(true);
+  if (!TB.ready && !TB.loading) tbRead(true); else tbFresh();
   var sig = [key, TB.newN, TB.rows.length, TB.shown, TB.has, TB.loading, TB.failed, TB.dir, TB.sort, tbGroups().length].join('|');
   if (TB.drawn === sig && host.firstChild) return;
   TB.drawn = sig;
-  host.innerHTML = tbChipsHtml() + tbNewHtml() + tbRestHtml() + tbHeadHtml() + '<div class="tb-body" id="tb-body">' + TB.rows.slice(0, TB.shown).map(tbRowHtml).join('') + '</div>' + tbEmptyHtml() + tbMoreHtml();
+  var chips = document.getElementById('tb-chips'); if (chips) chips.innerHTML = tbChipsHtml();
+  var top = tbNewHtml() + tbRestHtml() + tbHeadHtml(), rows = TB.rows.slice(0, TB.shown), body = document.getElementById('tb-body'), n = TB.ids.length;
+  var end = '<div id="tb-end">' + tbEmptyHtml() + tbMoreHtml() + '</div>';   // made again each time: lines.js presses a line once
+  // More of the same list: the lines that stand stay as they are, and only the new ones are put under them.
+  if (body && n && TB.top === top && rows.length >= n && TB.ids.every(function(id, i) { return rows[i].id === id; })) {
+    if (rows.length > n) body.insertAdjacentHTML('beforeend', rows.slice(n).map(tbRowHtml).join(''));
+    document.getElementById('tb-end').outerHTML = end;
+  } else host.innerHTML = top + '<div class="tb-body" id="tb-body">' + rows.map(tbRowHtml).join('') + '</div>' + end;
+  TB.top = top; TB.ids = rows.map(function(r) { return r.id; });
 }
 // A change of place, group or order: what was read for it before stands at once, and it is read again from the top.
 function tbUse(key) {
@@ -167,18 +178,34 @@ function tbScope(cursor) {
   if (cursor) scope.cursor = { before_created_at: cursor.created_at, before_id: cursor.id, before_name: TB.sort === 'kind' ? cursor.type : undefined };
   return scope;
 }
+function tbAsk(last) {
+  return fetch('/compositions/run-spec', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ spec: { op: 'select', scope: tbScope(last) }, name: 'table' }) })
+    .then(function(r) { return r.ok ? r.json() : null; });
+}
+// A table that stays open takes in what was made meanwhile, once a minute: only at its top and with nothing in it held by the keys, so
+// that no line moves under a reader.
+async function tbFresh() {
+  var host = document.getElementById('tb-list'), box = document.getElementById('talk-body');
+  if (!TB.ready || TB.loading || TB.failed || TB.sort !== 'made' || TB.dir !== 'desc' || !TB.at || Date.now() - TB.at < 60000 || document.hidden || !host || !host.offsetParent || !box || box.scrollTop > 40 || host.contains(document.activeElement)) return;
+  var seq = TB.seq, key = TB.key, res = null; TB.at = Date.now();
+  try { res = await tbAsk(null); } catch (e) { /* the next minute asks again */ }
+  if (!res || !Array.isArray(res.items) || seq !== TB.seq || TB.loading || box.scrollTop > 40 || host.contains(document.activeElement)) return;
+  var had = {}; TB.rows.forEach(function(r) { had[r.id] = true; });
+  var came = res.items.filter(function(r) { return !had[r.id]; }); if (!came.length) return;
+  TB.rows = tbOrdered(came.concat(TB.rows)); if (TB.kept[key]) TB.kept[key].rows = TB.rows;
+  TB.drawn = ''; tablePaint();
+}
 async function tbRead(reset) {
   if (TB.loading) return;
   var seq = TB.seq, key = TB.key, last = reset ? null : TB.next;
   TB.loading = true; TB.failed = false; tablePaint();
   try {
-    var res = await fetch('/compositions/run-spec', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ spec: { op: 'select', scope: tbScope(last) }, name: 'table' }) })
-      .then(function(r) { return r.ok ? r.json() : null; });
+    var res = await tbAsk(last);
     if (!res || !Array.isArray(res.items)) throw new Error('not read');
     if (seq !== TB.seq) return;   // another place or order was asked for meanwhile
     var end = res.items[res.items.length - 1];
     if (end) TB.next = { created_at: end.created_at, id: end.id, type: end.type };   // the key of the last line the server gave, whatever the lines are shown by
-    TB.rows = tbOrdered(reset ? res.items : TB.rows.concat(res.items)); TB.has = res.items.length >= TB_PAGE; TB.ready = true;
+    TB.rows = tbOrdered(reset ? res.items : TB.rows.concat(res.items)); TB.has = res.items.length >= TB_PAGE; TB.ready = true; if (reset) TB.at = Date.now();
     TB.kept[key] = { rows: TB.rows, next: TB.next, has: TB.has };
   } catch (e) {
     if (seq === TB.seq) { TB.failed = true; TB.has = false; TB.ready = true; }
@@ -187,12 +214,7 @@ async function tbRead(reset) {
 // The end of the lines drawn was scrolled to: draw the ones already read, and when those are all drawn read the next page.
 function tbMore() {
   if (TB.rows.length > TB.shown) {
-    var body = document.getElementById('tb-body'), from = TB.shown; TB.shown = Math.min(TB.rows.length, TB.shown + TB_STEP);
-    if (body) body.insertAdjacentHTML('beforeend', TB.rows.slice(from, TB.shown).map(tbRowHtml).join(''));
-    // the line at the end is made again (lines.js presses a line once), or gone when everything is drawn and read
-    var mark = document.querySelector('#tb .tb-more'), fresh = tbMoreHtml();
-    if (mark) { if (fresh) mark.outerHTML = fresh; else mark.remove(); }
-    TB.drawn = '';
+    TB.shown = Math.min(TB.rows.length, TB.shown + TB_STEP); tablePaint();
     if (TB.has && TB.rows.length - TB.shown < TB_STEP) tbRead(false);
   } else if (TB.has) tbRead(false);
 }
@@ -204,7 +226,7 @@ function tbSort(col) {
 }
 // A press on a line opens its story: story.js opens anything that carries data-story, so the line only has to carry it.
 function tbClick(e) {
-  var t = e.target.closest && e.target.closest('#tb [data-tb], #tb [data-story], .tb-views [data-tb]'); if (!t) return;
+  var t = e.target.closest && e.target.closest('#tb [data-tb], #tb [data-story], .tb-switch [data-tb]'); if (!t) return;
   switch (t.dataset.tb) {
     case 'sort': tbSort(t.dataset.col); return;
     case 'view': tbSetView(t.dataset.v); return;
@@ -226,4 +248,4 @@ if (typeof document !== 'undefined') {
     e.target.click();
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { TB, tbViews, tbRowHtml, tbKindName, tbShort, tbScope, tbTypes, tbHeadHtml, tbKey };
+if (typeof module !== 'undefined' && module.exports) module.exports = { TB, tbSwitch, tbPhoneSwitch, tbView, tbBefore, tbRowHtml, tbKindName, tbShort, tbScope, tbTypes, tbHeadHtml, tbKey };

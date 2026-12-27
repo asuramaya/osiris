@@ -3138,11 +3138,21 @@ code.firstday-line { white-space: nowrap; word-break: normal; overflow-wrap: nor
 .dp-history { padding-top: 6px; }
 .firstday-go { font: inherit; margin: 0 6px 0 0; padding: 0; background: none; border: 0; color: var(--accent); text-decoration: underline; text-align: left; cursor: pointer; }
 
+/* A phone: the table's summary is what a person reads, so it gets the room: the key and the status are left out, the type and the day are narrow */
+@media (max-width: 720px) {
+  .ee-table:not(.ee-form) th:nth-child(2), .ee-table:not(.ee-form) td:nth-child(2), .ee-table:not(.ee-form) th:nth-child(5), .ee-table:not(.ee-form) td:nth-child(5) { display: none; }
+  .ee-table:not(.ee-form) th:first-child, .ee-table:not(.ee-form) td:first-child { width: 84px !important; padding-left: 4px; padding-right: 4px; }
+  .ee-table:not(.ee-form) th:nth-child(4), .ee-table:not(.ee-form) td:nth-child(4) { width: 92px !important; padding-left: 4px; padding-right: 4px; overflow: hidden; }
+  .ee-table:not(.ee-form) td:first-child .ee-type-pill { max-width: 76px; overflow: hidden; text-overflow: ellipsis; }
+}
+
 /* A thumb on a phone: what can be pressed is at least 40 px each way (rows, buttons, the small marks of the list). */
 @media (max-width: 720px) {
   .search-compact-btn, .search-clear-btn, .crew-caret, .nav-btn, .iconbtn { min-width: 40px; min-height: 40px; }
   .talk-pick, .home-act, .talk-copy, .det-menu-item, .dr-open, .omni-row, .tax-tab, .table-drawer-handle, .talk summary { min-height: 40px; }
   .crew summary, .crew .crew-pop > summary, .crew-tools .crew-pop > summary { min-height: 40px; min-width: 40px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; }
+  /* a line that is a summary (a project's lines, steps, notes, thoughts) starts at the left and is as wide as its row: centred, a long one is cut on both sides */
+  .crew .rm-line > summary, .crew .talk-steps > summary, .crew .talk-note > summary, .crew .talk-thought > summary { display: flex; justify-content: flex-start; min-width: 0; }
   .dg-back, .scope-pill { min-height: 40px; min-width: 40px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; }
   .omni-row { align-items: center; }
 }

@@ -37,6 +37,101 @@ _FROM_TO = re.compile(r"^(?:From [\w-]+ to [\w-]+|[\w-]+ here)\.\s+")
 _OPEN_QUOTE = "\"'‘“"
 
 
+# ── Labels: what a line is called by the one who wrote it is not what it is about ─────────────────────────────────────────
+# A heading (HANDOFF, STATE, OPERATOR owed, PINNED by operator), a branch with its hash, a speaker's name, a clause in capitals
+# and the ids inside the words are taken off or made plain. Only what is shown changes: the text stays whole in the story and
+# search still finds every word. What another column already says (who, day) is dropped; what it does not say (that it is a
+# handoff, that it waits for the person) stays as a sign.
+_ACRONYMS = frozenset({"MCP", "API", "CLI", "NAS", "EQ", "PR", "UI", "URL", "HTTP", "SQL", "GPU", "CPU", "RAM", "DB", "ID", "OK", "GO", "SMP",
+                       "DAW", "MIDI", "USB", "SSD", "TLS", "SSH", "CI", "AI", "UTC", "CST", "PIV", "FA", "MMS", "NHTSA", "US", "TX"})
+_MACHINE = re.compile(r"^MACHINE-MINTED\b[^:]*(?:HANDOFF)?[^:]*:?")
+_HEADING = re.compile(r"^(HANDOFF|STATE(?: OF THE BOARD)?)\b((?:[^:.]|(?<=\d):(?=\d)|(?<=\d)\.(?=\d)){0,90})(?:[:.]\s+|\s*\(|$)")
+_OWED = re.compile(r"^(?:OPERATOR(?: [A-Z]+){0,2}\s+(?:owed|OWED)|OWED by [\w-]+)\b(?:\s*\([^)]*\))?\s*:?\s*")
+_PINNED = re.compile(r"^(?:([A-Z]+) )?PINNED(?: by operator)?\s*(?:\([^)]*\)|\d{4}-\d\d-\d\d)?\s*:?\s*")
+_SLUG = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)+(?:\s+[0-9a-f]{7,12})?(?:\s*\([^)]*\))?\s*[:,]\s+")
+_SLUG_WORD = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)+\s+(?=[0-9a-f]{7,12}\b)")
+_DAY = re.compile(r"(\d{1,2} [A-Z][a-z]{2}(?: \d{4})?|\d{4}-\d\d-\d\d)")
+_IDS_PAREN = re.compile(r"\s*\((?:[^()]*\b[0-9a-f]{7,16}\b[^()]*)\)")
+_AT_HASH = re.compile(r"\b(?:at|on|of|from|base|tip|after|before|with|and|by)\s+" + _HEX, re.I)
+_SEATS: frozenset[str] | None = None
+
+
+def _seat_names() -> frozenset[str]:
+    """The handles of the agents this machine knows (the folders of their seats): a lower-case name in front of a colon is
+    taken off only for these and for the names a caller gives."""
+    global _SEATS
+    if _SEATS is None:
+        try:
+            from pathlib import Path
+            _SEATS = frozenset(p.name.lower() for p in (Path.home() / ".osiris" / "seats").iterdir() if p.is_dir())
+        except OSError:
+            _SEATS = frozenset()
+    return _SEATS
+
+
+def _plain_words(t: str) -> int:
+    t = _HEX_RE.sub(" ", t)
+    return len([w for w in re.findall(r"[A-Za-z][a-z']{2,}", t) if w.lower() not in _FILLER])
+
+
+def _sentence_case_caps(t: str) -> str:
+    """Words written in capitals are said in plain letters (a run of two or more, and any word of five letters or more),
+    keeping the short names that are always capitals."""
+    def low(w: str) -> str:
+        return w if w in _ACRONYMS else "-".join(p if p in _ACRONYMS else p.lower() for p in w.split("-"))
+    word = r"[A-Z][A-Z0-9']*(?:-[A-Z][A-Z0-9']*)*"
+    out = re.sub(rf"\b{word}(?:\s+[A-Z0-9][A-Z0-9']*(?:-[A-Z][A-Z0-9']*)*)+", lambda m: " ".join(low(w) for w in m.group(0).split(" ")), t)
+    return re.sub(r"\b[A-Z][A-Z']{4,}\b", lambda m: low(m.group(0)), out)
+
+
+def _labels(t: str, names: frozenset[str], owed_here: bool) -> tuple[str, str]:
+    """(the words without their labels, the sign that stays in front of them)."""
+    sign = ""
+    if _MACHINE.match(t):
+        return "", "A handoff the machine wrote when the memory was condensed"
+    if m := _HEADING.match(t):
+        rest = t[m.end():].strip()
+        head = m.group(1)
+        who = re.match(r"\s*([A-Za-z][\w-]*)\b(?!\s*\d{4})", m.group(2))
+        word = who.group(1) if who and who.group(1).lower() not in ("of", "for", "the", "a", "at", "on", "newer") and not re.fullmatch(r"\d.*|[A-Z][a-z]{2}", who.group(1)) else ""
+        sign = ("Handoff" if head == "HANDOFF" else "State of the work") + (f" from {word[:1].upper() + word[1:]}" if word else "")
+        day = _DAY.search(m.group(2))
+        if _plain_words(rest) < 4:
+            return "", sign + (f", {day.group(1)}" if day else "")
+        t = rest
+    elif m := _OWED.match(t):
+        t, sign = t[m.end():].strip(), "" if owed_here else "Waits for you"
+    elif m := _PINNED.match(t):
+        what = (m.group(1) or "").lower()
+        t, sign = t[m.end():].strip() or what, "Pinned"
+    for _ in range(3):
+        if m := _SLUG.match(t):
+            t = t[m.end():]
+        elif m := _SLUG_WORD.match(t):
+            t = t[m.end():]
+        elif (m := re.match(r"^([a-z][a-z0-9]{2,20}):\s+(?=\S)", t)) and m.group(1) in (names | _seat_names()):
+            t = t[m.end():]
+        else:
+            break
+    return t.strip(), sign
+
+
+def _plain_ids(t: str) -> str:
+    """The ids inside the words go: a bracket made of ids, "at <hash>", a bare hash."""
+    was = t
+    t = _IDS_PAREN.sub("", t)
+    t = re.sub(r"\s*" + _HEX + r"\.\." + _HEX, "", t, flags=re.I)
+    t = _AT_HASH.sub("", t)
+    t = re.sub(r"\s*" + _HEX, "", t, flags=re.I)
+    t = re.sub(r"(?:\s*,){2,}", ",", t)
+    t = re.sub(r"\s+([,.;:)])", r"\1", t)
+    t = re.sub(r"\s{2,}", " ", t).strip(" ,;:")
+    # a sentence the ids leave hanging ("X is and ...") keeps its ids: they are then the honest words
+    if re.search(r"\b(?:is|are|was|were|and|or|of|at|on|by|with)\s*(?:$|[,.;:])|\b(?:is|are|was|were)\s+(?:and|or)\b|=\s*(?:$|[,.;(]|(?:in|on|at|and|of|with)\b)", t, re.I):
+        return was
+    return t
+
+
 def _clean(text: str) -> str:
     t = re.sub(r"\[thread:[^\]]*\]", "", str(text or ""))
     t = re.sub(r"[*`#]+", "", t)
@@ -52,7 +147,7 @@ def _strip_front(t: str, names: frozenset[str]) -> str:
         t = _ROMAN.sub("", t)
         if m := _SPEAKER.match(t):
             word = m.group(1).lower()
-            if word in names or (word not in _NOT_A_NAME and len(t) > m.end() + 12):
+            if word in names or (word in _seat_names() and word not in _NOT_A_NAME and len(t) > m.end() + 12):
                 t = t[m.end():]
         m = _ORDER.match(t) or _CAPS_LABEL.match(t)
         if m:
@@ -135,7 +230,7 @@ def _thoughts(t: str, names: frozenset[str]) -> list[str]:
 
 
 def line_title(text: object, headline: object = None, limit: int = LIMIT, names: frozenset[str] = frozenset(),
-               commits: dict[str, str] | None = None) -> str:
+               commits: dict[str, str] | None = None, owed_here: bool = False) -> str:
     """The title of a line: the headline where one was written, else the first thought of the text that names a
     subject or a job. `names` are the lower-case names of the people in the talk (a "Name:" in front of the
     words is taken off for them whatever follows). `commits` gives the own title of a commit by its hash, for a
@@ -144,8 +239,13 @@ def line_title(text: object, headline: object = None, limit: int = LIMIT, names:
     if said:
         return _cut(said.rstrip(".:;,").strip(), limit)
     plain = _clean(str(text or ""))
+    unlabelled, sign = _labels(plain, names, owed_here)
+    if sign and not unlabelled:
+        return _cut(sign, limit)
+    labelled = unlabelled != plain
+    plain = unlabelled
     whole = _strip_front(plain, names)
-    stripped = whole != plain
+    stripped = whole != plain or labelled
     if not whole:
         whole, stripped = plain, False
     if whole[:1] in _OPEN_QUOTE:
@@ -179,5 +279,9 @@ def line_title(text: object, headline: object = None, limit: int = LIMIT, names:
             stripped = True
         chosen = first
     first = chosen.strip().rstrip(".:;,").strip()      # a question or an exclamation keeps its mark
-    first = _cut(first, limit)
-    return first[:1].upper() + first[1:] if first and stripped else first
+    shown = _plain_ids(_sentence_case_caps(first)) or first
+    stripped = stripped or shown != first
+    first = shown
+    first = _cut(first, max(30, limit - len(sign) - 2) if sign else limit)
+    first = first[:1].upper() + first[1:] if first and (stripped or sign) else first
+    return f"{sign}: {first}" if sign and first else sign or first

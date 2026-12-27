@@ -138,7 +138,7 @@ body:has(#overlay:not([hidden])) #entity-taxonomy-bar, body:has(#overlay:not([hi
 .tb-sort { font: inherit; font-size: 12px; min-height: 32px; padding: 0; border: 0; background: none; color: var(--muted); text-align: left; cursor: pointer; }
 .tb-sort.on { color: var(--text); }
 .tb-sort:focus-visible, .tb-row:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
-.tb-row { min-height: 36px; font-size: 14px; color: var(--text); cursor: pointer; border-radius: 6px; }
+.tb-row { content-visibility: auto; contain-intrinsic-size: auto 36px; min-height: 36px; font-size: 14px; color: var(--text); cursor: pointer; border-radius: 6px; }
 .tb-row:hover { background: var(--chip); }
 .tb-t, .tb-m { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb-m { font-size: 12px; color: var(--muted); }
@@ -158,7 +158,7 @@ body:has(#overlay:not([hidden])) #entity-taxonomy-bar, body:has(#overlay:not([hi
 .ov-global #ov-flow .tb-h, .ov-project #ov-flow .tb-h { position: sticky; top: 0; margin: 0 -12px; padding: 12px 12px 6px; background: var(--panel); z-index: 1; }
 .tb-chips { display: flex; gap: 2px; overflow-x: auto; padding: 0 8px 6px; }
 .tb-chips .gm-chip { flex: none; }
-@media (min-width: 721px) { .tb-chips { display: none; } .tb-in .tb-chips { display: flex; } }
+@media (min-width: 721px) { .tb-chips { display: none; } }
 /* the Map's bar: six groups; a pressed group's kinds stand open beside it in the same row, never on a second line */
 .tax-kinds { display: inline-flex; align-items: stretch; gap: 2px; align-self: center; height: 32px; padding: 0 4px; border-radius: 6px; background: var(--chip); flex: none; }
 .tax-kind { height: 100%; margin-bottom: 0; border-bottom: 0; border-radius: 6px; font-size: 12px; text-transform: none; letter-spacing: 0; }
@@ -167,7 +167,6 @@ body:has(#overlay:not([hidden])) #entity-taxonomy-bar, body:has(#overlay:not([hi
 @media (pointer: coarse) { .tax-kinds { height: 40px; } }
 /* while a group's kinds stand open the other groups keep their names only, so the whole row still fits at 1440 */
 .taxonomy-nav:has(.tax-kinds) .tax-group[aria-expanded="false"] .tax-count { display: none; }
-.tb-views { border-bottom: 0; }
 /* each thing that waits is one closed line; a press opens it */
 .ov-one { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 36px; padding: 6px 0; border: 0; background: none; font: inherit; font-size: 14px; color: var(--text); text-align: left; cursor: pointer; border-radius: 6px; }
 .ov-one:hover { background: var(--chip); }
@@ -182,7 +181,6 @@ body:has(#overlay:not([hidden])) #entity-taxonomy-bar, body:has(#overlay:not([hi
 .gm-chips .gm-chip { flex: none; white-space: nowrap; }
 .ov-global #ov-flow:empty, .ov-project #ov-flow:empty { display: none; }
 .ov-global #ov-flow, .ov-project #ov-flow { margin-top: 8px; }
-.tb-views { margin-bottom: 4px; }
 .tb-rest { margin: 0; padding: 4px 12px 8px; font-size: 12px; color: var(--muted); }
 /* on a phone each closed line is exactly 40 px and the part is as tall as a whole number of them, so it ends between two lines */
 @media (max-width: 720px) {
@@ -195,3 +193,17 @@ body:has(#overlay:not([hidden])) #entity-taxonomy-bar, body:has(#overlay:not([hi
 @media (max-width: 720px) { .tb-find input { min-height: 40px; font-size: 16px; } }
 .tb-newline { margin: 0; padding: 0 12px 4px; font-size: 12px; }
 .tb-dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--blue); vertical-align: middle; }
+/* in a middle that is only about 340 px wide (1024 px screens) the title keeps the room: Kind and Project are left out there */
+@media (min-width: 721px) and (max-width: 1180px) {
+  .tb-head, .tb-row, .tb.tb-in .tb-head, .tb.tb-in .tb-row { grid-template-columns: minmax(0, 1fr) 76px 44px; }
+  .tb-kind, .tb-pj, .tb-h-pj, .tb-sort[data-col="kind"] { display: none; }
+  .ov-one .ov-meta { display: none; }
+}
+/* a phone's way between a project's conversation and its table: one word at the right end of the head */
+.tb-phone { display: none; }
+@media (max-width: 720px) {
+  .tb-phone { display: inline-flex; }
+  .tb-phone button { min-height: 32px; padding: 4px 10px; border: 0; border-radius: 8px; background: none; color: var(--blue); font: inherit; font-size: 14px; cursor: pointer; }
+  .tb-phone button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+}
+@media (max-width: 720px) and (pointer: coarse) { .tb-phone button { min-height: 40px; } }

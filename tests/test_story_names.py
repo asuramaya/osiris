@@ -67,3 +67,12 @@ async def test_an_id_that_begins_with_eight_digits_is_no_mail_number(actions: Ac
         "('40315926-1111-4111-8111-111111111111', 'Decision', 'decision:0e0e0e0e0e0e', 'active')")
     assert await known(actions.pool, ["40315926", "40315927"]) == {
         "40315926": "decision:0e0e0e0e0e0e"}
+
+
+def test_on_a_phone_lines_start_at_the_left_the_projects_words_wrap_and_the_table_keeps_its_summary() -> None:
+    css = (_STATIC / "osiris.css").read_text()
+    assert ".crew .rm-line > summary, .crew .talk-steps > summary, .crew .talk-note > summary, .crew .talk-thought > summary { display: flex; justify-content: flex-start;" in css
+    block = css.split("A phone: the table's summary is what a person reads")[1].split("A thumb on a phone")[0]
+    assert "th:nth-child(2)" in block and "th:nth-child(5)" in block and "display: none" in block and "width: 84px !important" in block
+    page = (_STATIC / "projectpage.css").read_text()
+    assert ".pp-line > summary { flex-wrap: wrap;" in page and ".pp-line .rm-t:empty { display: none; }" in page

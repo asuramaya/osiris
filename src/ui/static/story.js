@@ -104,6 +104,14 @@ function storyChanged(list, job) {
       '<p class="sty-line">' + storyEsc(c.title || '') + '</p>' + (c.files && c.files.length ? storyFiles(c.files, c.hash, job) : c.files == null ? '<p class="sty-none">' + (n ? n + (n === 1 ? ' file' : ' files') + ' changed' : 'The files of this change are not recorded') + '</p>' : '') + '</div>';
   }).join('');
 }
+// Commits that only the words name: one line each, no claim that this thing made them.
+function storyNamed(list) {
+  return '<section><h4>Named in the words</h4>' + list.map(function(c) {
+    var who = c.by_name || c.by ? storyMaker(c.by_name ? 'agent:' + c.by_name : c.by) : '';
+    var words = storyEsc(c.title || c.hash || '') + '<span>' + storyEsc([who, c.at ? storyAgo(c.at) : ''].filter(Boolean).join(', ')) + '</span>';
+    return c.from_git ? '<p class="sty-lnk sty-flat">' + words + '</p>' : '<button type="button" class="sty-lnk" data-story="commit:' + storyEsc(c.hash || '') + '">' + words + '</button>';   // one the graph does not hold has no story to open
+  }).join('') + '</section>';
+}
 function storyAround(a) {
   if (!a || (!(a.before || []).length && !(a.after || []).length)) return '';
   var keep = function(l) { return (l || []).filter(storyReal); }; a = { agent: a.agent, name: a.name, before: keep(a.before), after: keep(a.after) };
@@ -162,10 +170,10 @@ function storyHtml(d) {
   if (d.thing) return top + '<div class="sty-body">' + storyThingHtml(d) + '</div>';
   var tk = d.took || {}, took = tk.ask_to_answer_s != null ? storyLong(Math.abs(tk.ask_to_answer_s)) : '', job = d.moment && (d.moment.job || d.moment.session) || '';
   var ansTitle = d.answered && d.answered.kind === 'decision' ? 'Decided' : d.answered && d.answered.kind === 'closed' ? 'Closed' : 'Answered';
-  var cols = '<div class="sty-cols"><section><h4>Asked</h4>' + storyCard(d.asked, 'Nothing recorded shows who asked for this.') + '</section>' +
+  var cols = '<div class="sty-cols"><section><h4>' + (d.asked_by && d.asked_by.relation !== 'asked' && d.asked && d.asked.ref === d.asked_by.ref ? 'Made while working on' : 'Asked') + '</h4>' + storyCard(d.asked, 'Nothing recorded shows who asked for this.') + '</section>' +
     (d.asked && d.answered && took ? '<p class="sty-gap">' + storyEsc(took) + ' later</p>' : '') +
     '<section><h4>' + ansTitle + '</h4>' + storyCard(d.answered, d.asked ? 'Nothing recorded shows that this was answered.' : 'Nothing recorded shows an answer to this.') + (typeof storyReopen === 'function' ? storyReopen(d) : '') + '</section>' +
-    ((d.changed || []).length ? '<section><h4>Changed</h4>' + storyChanged(d.changed, job) + '</section>' : d.answered && d.answered.why ? '' : '<section><h4>Changed</h4><p class="sty-none">Nothing recorded shows a change or a reason.</p></section>') + '</div>';
+    ((d.changed || []).length ? '<section><h4>Changed</h4>' + storyChanged(d.changed, job) + '</section>' : (d.names || []).length || d.answered && d.answered.why ? '' : '<section><h4>Changed</h4><p class="sty-none">Nothing recorded shows a change or a reason.</p></section>') + ((d.names || []).length ? storyNamed(d.names) : '') + '</div>';
   // The right side: the real conversation at the moment; where it is not yet known nothing is said; the mails where there is no sure moment; nothing, and the full width, where there is truly nothing.
   var mails = (d.exchange || []).length, side = d.moment && d.moment.session ? '<h4>The conversation then</h4><div class="sty-moment" data-moment role="group" aria-label="The conversation at that moment"></div>' :
     d.moment_pending ? '<div class="sty-moment" data-moment-wait></div>' : mails ? '<h4>The mails then</h4>' + storyThread(d) : '';

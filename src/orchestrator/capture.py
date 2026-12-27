@@ -311,6 +311,48 @@ async def _object_source(pool: asyncpg.Pool, obj_id: uuid.UUID) -> str | None:
         "ORDER BY confidence DESC, observed_at DESC, id DESC LIMIT 1", obj_id)
 
 
+_OPEN_ASK_HOURS = 12
+
+
+async def mint_asked_by(
+    a: Actions, obj_id: uuid.UUID, source: str, observed: datetime, named: str | None = None,
+) -> str | None:
+    """Tie a decision, or a work item being closed, to the ask it was made for. NAMED by the agent
+    (`asked_by=` a mail number) is what it said; DERIVED where exactly one ask is open for the
+    agent (graded ask, fetched by it, not settled, fetched within the last hours) is only that
+    the thing was made WHILE WORKING ON it. Several open and none named: nothing, never a guess.
+    Several decisions may point at one ask. Returns 'named', 'derived' or None."""
+    import re
+
+    msg: uuid.UUID | None = None
+    how = None
+    if named:
+        m = re.search(r"(\d+)\s*$", str(named))
+        if m:
+            msg = await a.pool.fetchval(
+                "SELECT id FROM objects WHERE type='Message' AND canonical=$1",
+                f"message:{m.group(1)}")
+            how = "named"
+    if msg is None and source.startswith("agent:"):
+        rows = await a.pool.fetch(
+            "SELECT m.id FROM message_recipients r JOIN fleet_messages m ON m.id = r.message_id "
+            "WHERE r.agent_id = $1 AND m.grade = 'ask' AND r.delivered_at IS NOT NULL "
+            "AND r.read_at IS NULL AND r.delivered_at > now() - make_interval(hours => $2) "
+            "LIMIT 2", source, _OPEN_ASK_HOURS)
+        if len(rows) == 1:
+            msg = await a.pool.fetchval(
+                "SELECT id FROM objects WHERE type='Message' AND canonical=$1",
+                f"message:{rows[0]['id']}")
+            how = "derived"
+    if msg is None or how is None:
+        return None
+    if not await a.pool.fetchval(
+            "SELECT 1 FROM links WHERE from_id=$1 AND to_id=$2 AND type='asked_by'", obj_id, msg):
+        await a.create_link(obj_id, msg, "asked_by", source, observed, _CONF,
+                            properties={"how": how}, evidence_class=_EC)
+    return how
+
+
 async def mint_cites(
     actions: Actions, from_id: uuid.UUID, to_id: uuid.UUID, source: str,
     *, self_referential: bool, origin: str,
@@ -2475,8 +2517,12 @@ async def record_decision(
     narrows: list[uuid.UUID] | None = None, cites: list[uuid.UUID] | None = None,
     refute_id: uuid.UUID | None = None, obsoletes: list[str] | None = None,
     unlinked_because_kind: str | None = None, operator_authorized: bool = False,
+    asked_by: str | None = None,
 ) -> uuid.UUID:
     """Capture a decision at the moment it is made: the why, declared, not mined.
+
+    `asked_by` names the ask (a mail number) it was made for; without it the one ask open for the
+    agent, if there is exactly one, is tied to it as made while working on (see mint_asked_by).
 
     `operator_authorized` (rulings carry
     authorized_by to the operator Person object; the edge itself was renamed
@@ -2795,6 +2841,7 @@ async def record_decision(
             await mint_cites(a, d, cid, source, origin="declared",
                              self_referential=(target_source is not None
                                               and target_source == source))
+        await mint_asked_by(a, d, source, observed, asked_by)
         if operator_authorized:
             # RULINGS CARRY ruled_by TO THE OPERATOR: see this function's own
             # docstring on `operator_authorized`
@@ -4511,6 +4558,7 @@ async def _close_thread(
                                       evidence_class=_EC)
     if target is None:
         await _mint_closed_by(actions, tid, source, observed)
+    await mint_asked_by(actions, tid, source, observed)
 
 
 async def closed_before(

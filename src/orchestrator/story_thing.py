@@ -317,6 +317,19 @@ async def read_thing(pool: asyncpg.Pool, anchor: asyncpg.Record, *,
         title = plain_title(by_name["name"][0]) or title
     if kind == "SoftwareProject":
         title = canonical.removeprefix("repo:").rstrip("/").rsplit("/", 1)[-1] or title
+    if kind == "Agent":      # as the Map names an agent: its seat's name and which holder it was
+        from src.orchestrator.agents import seat_label
+        from src.orchestrator.story import _handles
+
+        handle = (await _handles(pool, [canonical])).get(canonical)
+        said_label = seat_label(canonical, handle) if handle else None
+        if said_label:
+            title = said_label
+        elif title.lower().startswith("claude-"):          # a model, not a name: say what it is
+            title = f"an agent in {by_name.get('project', ('?',))[0]}"
+        if "name" in by_name:
+            fields = [f for f in fields if f["label"] != "name"]
+            fields.insert(0, {"label": "named", "value": by_name["name"][0]})
     thing = {
         "title": title,
         "text": fields[0]["value"] if fields else "",

@@ -9826,7 +9826,7 @@ async def record_decision(
     ack_prior_art: bool = False,
     unlinked_because: str | None = None,
     operator_authorized: bool = False, headline: str | None = None,
-    subagent_id: str | None = None,
+    asked_by: str | None = None, subagent_id: str | None = None,
     subagent_type: str | None = None, session_anchor: str | None = None,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
@@ -9847,6 +9847,7 @@ async def record_decision(
       narrows      scope-bound an earlier decision
       cites        add a facet to an earlier decision
       bears_on     speak to an open Thread without closing it
+      asked_by     the ask (mail number) it was made for
     `ack_prior_art=True` records a dismissed prior_art_flag instead of a silent shrug.
     `unlinked_because` supplies a real reason for a decision with no other link.
     `operator_authorized=True`: this decision carries the operator's own authority, not
@@ -9859,11 +9860,9 @@ async def record_decision(
     confirming your text is the current value (a later write can silently win the
     tie-break). If `false`, see `content_landed_note` and amend_decision.
 
-    Any error on this call, including a dropped connection or a timeout with no
-    response, is safe to retry with the same `summary`. It is idempotent: an exact
-    rewrite, or with `repo` given a near-duplicate reword, reuses the same decision
-    (`reused_existing_decision` in the result names when that happened). Retrying
-    never creates a duplicate."""
+    Any error, a dropped connection or a timeout too, is safe to retry with the same
+    `summary`: an exact rewrite (with `repo` a near-duplicate reword) reuses the same decision
+    (`reused_existing_decision` says so); retrying never makes a duplicate."""
     try:
         headline = headlines.checked(headline)
     except ValueError as e:
@@ -10120,7 +10119,7 @@ async def record_decision(
             refute_id=refute_id, obsoletes=obsoletes,
             unlinked_because_kind=("extension_link_pending" if is_extension_pending
                                    else None),
-            operator_authorized=operator_authorized,
+            operator_authorized=operator_authorized, asked_by=asked_by,
         )
     except ValueError as e:  # e.g. a path-shaped repo: refuse clean, no traceback
         return {"error": str(e)}
