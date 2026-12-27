@@ -258,7 +258,8 @@ def test_refetch_filtered_object_set_clears_and_reloads_the_scoped_set() -> None
 
 def test_entity_toolbar_total_badge_reads_the_scoped_count_when_a_filter_is_active() -> None:
     body = _JS.split("function renderEntityToolbar()", 1)[1].split("\nfunction ", 1)[0]
-    assert "filterActive ? SET.length" in body
+    # the number follows the choice: typed words read the list, chosen kinds add their exact counts
+    assert "textActive ? SET.length" in body and "picked ? kindsChosen()" in body
 
 
 def test_browse_bridges_composition_items_onto_the_shape_rendering_already_expects() -> None:

@@ -465,3 +465,45 @@ def test_the_date_column_offers_last_moved_beside_made_and_shows_what_it_sorts_b
     assert any("Made" in h and "Last moved" in h for h in got["heads"]) and "2026-12-25" in got["day"], got
     assert got["size"] == [True, "12px"], got
     assert got["n_after"] == len(got["specs"]) - 1 and got["specs"][-1]["sort"] == "made", got
+
+
+def test_a_group_in_the_maps_bar_opens_its_kinds_beside_it_and_filters_table_and_picture(chromium_available: bool) -> None:  # noqa: F811
+    async def go(width: int) -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        calls: list[tuple[str, str, Any]] = []
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, width, calls)
+            specs: list[Any] = []
+
+            async def spec(route: Any) -> None:
+                specs.append(json.loads(route.request.post_data)["spec"]["scope"])
+                await route.fulfill(status=200, content_type="application/json", body='{"items":[]}')
+
+            await page.route("**/compositions/run-spec", spec)
+            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse' && KINDS_DATA")
+            bar = "document.getElementById('entity-taxonomy-bar').getBoundingClientRect().height"
+            h0 = await page.evaluate(bar)
+            await page.evaluate("document.querySelector('.tax-group').click()"); await _until(page, "!!document.querySelector('.tax-kinds') && !OBJECTS_REFETCHING")
+            opened = await page.evaluate("""(() => { const g = document.querySelector('.tax-group'), k = [...document.querySelectorAll('.tax-kind')];
+                return { sel: [...SELECTED_ENTITY_TYPES].sort(), kinds: k.map(x => x.textContent.replace(/\\s+/g, ' ').trim()), sameRow: k.every(x => Math.abs(x.getBoundingClientRect().top - g.getBoundingClientRect().top) < 12),
+                  tall: k.every(x => x.getBoundingClientRect().height >= 32), small: [...document.querySelectorAll('#entity-taxonomy-bar *')].filter(e => e.children.length === 0 && e.textContent.trim() && parseFloat(getComputedStyle(e).fontSize) < 11).length,
+                  total: document.querySelector('.taxonomy-total').textContent.replace(/\\s+/g, ' ').trim(), onScreen: k.every(x => x.getBoundingClientRect().right <= innerWidth + 1 || document.getElementById('entity-type-pills').scrollWidth > innerWidth) }; })()""")
+            h1 = await page.evaluate(bar)
+            await page.evaluate("document.querySelector('.tax-kind').click()"); await _until(page, "SELECTED_ENTITY_TYPES.size === 1 && !OBJECTS_REFETCHING")
+            narrowed = await page.evaluate("[[...SELECTED_ENTITY_TYPES], document.querySelector('.taxonomy-total').textContent.replace(/\\s+/g, ' ').trim()]")
+            await page.evaluate("document.querySelector('.tax-kind.on').click()"); await _until(page, "SELECTED_ENTITY_TYPES.size === 2 && !OBJECTS_REFETCHING")
+            await page.evaluate("document.querySelector('.tax-group').click()")           # closes the kinds, keeps the choice
+            closed = await page.evaluate("[!!document.querySelector('.tax-kinds'), SELECTED_ENTITY_TYPES.size]")
+            await page.evaluate("document.querySelector('#entity-type-pills .tax-tab').click()"); await _until(page, "SELECTED_ENTITY_TYPES.size === 0 && !OBJECTS_REFETCHING")
+            await browser.close()
+            return {"errors": errors, "specs": specs, "opened": opened, "h": [h0, h1], "narrowed": narrowed, "closed": closed}
+
+    for width in (1440, 390):
+        got = _run(go(width))
+        assert not got["errors"], got["errors"]
+        assert got["opened"]["sel"] == ["Decision", "Thread"] and got["opened"]["kinds"] == ["Decisions10", "Threads3"], got
+        assert got["opened"]["sameRow"] and got["opened"]["tall"] and got["opened"]["small"] == 0 and got["opened"]["onScreen"], got
+        assert got["opened"]["total"] == "13 of 43" and got["h"][0] == got["h"][1], got      # beside the group, the bar does not grow
+        assert got["narrowed"] == [["Decision"], "10 of 43"] and got["closed"] == [False, 2], got
+        assert any(sorted(s.get("types") or []) == ["Decision", "Thread"] for s in got["specs"]), got["specs"]
+        assert got["specs"][-1].get("types") is None, got["specs"][-1]

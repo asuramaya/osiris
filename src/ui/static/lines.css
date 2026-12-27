@@ -128,3 +128,12 @@ body:has(#overlay:not([hidden])) #entity-taxonomy-bar, body:has(#overlay:not([hi
 .tbl-kind:hover { background: var(--chip); border-radius: 6px; }
 .tbl-kind:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 @media (pointer: coarse) { .tbl-kind { min-height: 40px; } }
+
+/* the Map's bar: six groups; a pressed group's kinds stand open beside it in the same row, never on a second line */
+.tax-kinds { display: inline-flex; align-items: stretch; gap: 2px; align-self: center; height: 32px; padding: 0 4px; border-radius: 6px; background: var(--chip); flex: none; }
+.tax-kind { height: 100%; margin-bottom: 0; border-bottom: 0; border-radius: 6px; font-size: 12px; text-transform: none; letter-spacing: 0; }
+.tax-kind.on { background: var(--panel); color: var(--text-strong); }
+.tax-group[aria-expanded="true"] { color: var(--text-strong); }
+@media (pointer: coarse) { .tax-kinds { height: 40px; } }
+/* while a group's kinds stand open the other groups keep their names only, so the whole row still fits at 1440 */
+.taxonomy-nav:has(.tax-kinds) .tax-group[aria-expanded="false"] .tax-count { display: none; }

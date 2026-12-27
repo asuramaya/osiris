@@ -14,7 +14,8 @@ const esc = s => (s == null ? "" : String(s)).replace(/[<>&]/g, c => ({ "<": "&l
 let FOCUS = null, SET = [], PROJECTS = [], ACTIVE_SURFACE = null;
 let SELECTED_ENTITY_TYPES = new Set(), ENTITY_SEARCH_QUERY = '', ENTITY_VIEW_MODE = 'table';
 let TABLE_SORT_COL = 'date', TABLE_SORT_DIR = 'desc', TABLE_SORT_ASKED = false, TABLE_DATE_KIND = 'made', EXPANDED_ROWS = new Set();
-let SYNCING = false, CONSOLE_REV = 0, SHOW_AGENTS = false, SCOPE_FILTER = '';
+let SYNCING = false, CONSOLE_REV = 0, SHOW_AGENTS = true, SCOPE_FILTER = '';
+let KINDS_DATA = null, OPEN_GROUP = '';   // every kind in its group with counts (/objects/kinds), null until loaded; the group whose kinds stand open in the bar
 let TRUE_COUNTS = null; // uncapped per-type census from /objects/counts, null until loaded
 let OBJECTS_LIMIT = 1500, OBJECTS_HAS_MORE = false, OBJECTS_LOADING_MORE = false, OBJECTS_REFETCHING = false, OBJECTS_FAILED = false, OBJECTS_RETRY_MS = 1500;
 
@@ -343,6 +344,18 @@ async function runBrowseSelect(cursor) {
              name: it.display_label || it.label, display_label: it.display_label };
   });
 }
+// Every kind of thing in its group, over the same scope the list reads: the bar's counts and the list's total are the same numbers.
+function kindsUrl() {
+  var s = objectScopeParams(), url = '/objects/kinds?x=1';
+  if (s.case_id) url += '&case_id=' + encodeURIComponent(s.case_id);
+  for (var i = 0; i < s.project.length; i++) url += '&project=' + encodeURIComponent(s.project[i]);
+  return url;
+}
+function kindsAsCounts(k) {
+  var by = {};
+  (k.groups || []).forEach(function(g) { g.kinds.forEach(function(x) { by[x.type] = x.count; }); });
+  return { by_type: by, total: k.total };
+}
 function objectCountsUrl() {
   var s = objectScopeParams();
   var url = '/objects/counts?' + s.extra.replace(/^&/, '');
@@ -374,7 +387,8 @@ async function loadObjectSet() {
   // /objects cap (measured: 31,189 objects fleet-wide, Agent alone 10,617; the cap is
   // 2000). A failed/slow counts fetch degrades to null, and the toolbar falls back to
   // the old SET-derived count rather than showing nothing.
-  TRUE_COUNTS = await fetch(objectCountsUrl()).then(r => r.json()).catch(() => null);
+  KINDS_DATA = await fetch(kindsUrl()).then(r => r.ok ? r.json() : null).catch(() => null);
+  TRUE_COUNTS = KINDS_DATA ? kindsAsCounts(KINDS_DATA) : null;
   loadEdgeCounts(SET.map(function(o){ return o.id; }));
 }
 // Browse tiles carry an edge-count badge, fetched separately from the object list itself
@@ -432,10 +446,11 @@ function getFilteredEntities() {
     return nm.includes(textQ) || ot.includes(textQ) || ps.includes(textQ);
   });
 }
-// The kinds a person can use on the Map, plural and in our words. Any other kind (the type catalogue,
-// filing suggestions, blind spots, superstitions, tensions, system sources, worktrees, practices,
-// web addresses) is not offered as a button.
-const MAP_KINDS = { Decision: 'Decisions', Thread: 'Threads', Reference: 'References', Commit: 'Commits', File: 'Files', SoftwareProject: 'Projects', Seat: 'Seats', Person: 'People', Message: 'Messages', Practice: 'Practices', Organization: 'Organizations', Agent: 'Agents' };
+// One number for the list and the map: how many things there are, or how many of them the choice holds (their own exact counts).
+function kindsChosen() {
+  if (!KINDS_DATA) return SET.length;
+  return KINDS_DATA.groups.reduce(function(n, g) { return n + g.kinds.reduce(function(m, k) { return m + (SELECTED_ENTITY_TYPES.has(k.type) ? k.count : 0); }, 0); }, 0);
+}
 function renderEntityToolbar() {
   if (ACTIVE_SURFACE !== 'browse') return;
   $('entity-taxonomy-bar').style.display = 'flex';
@@ -458,27 +473,45 @@ function renderEntityToolbar() {
   // scoped to.
   const space = window.OsirisSpace;
   const focused = space && space.pathFocusId;
-  const filterActive = SELECTED_ENTITY_TYPES.size > 0 || !!(ENTITY_SEARCH_QUERY || '').trim();
-  const trueTotal = focused ? space.pathReachable.size
-    : filterActive ? SET.length : (TRUE_COUNTS ? Math.max(0, TRUE_COUNTS.total - ((TRUE_COUNTS.by_type || {}).Type || 0)) : SET.length);
-  const totalWords = OBJECTS_REFETCHING ? '\u2026' : trueTotal.toLocaleString();
-  if ($('entity-total-num')) $('entity-total-num').textContent = totalWords;
-  // Two numbers, each with its own meaning, said in words: what the list holds, and how many things the
-  // map draws (the map also draws the agents, which the list leaves out unless asked).
-  const onMap = space && space.idToNode ? space.idToNode.filter(n => n.type !== 'Type').length : 0;
-  if ($('entity-map-total')) $('entity-map-total').textContent = onMap ? '\u00b7 ' + onMap.toLocaleString() + ' on the map' : '';
-  const typeCounts = TRUE_COUNTS ? Object.assign({}, TRUE_COUNTS.by_type) : {};
-  if (!TRUE_COUNTS) SET.forEach(o => { typeCounts[o.type] = (typeCounts[o.type] || 0) + 1; });
-  const total = trueTotal;
-  const priorityOrder = ['Decision','Thread','Reference','Commit','File','SoftwareProject','Seat','Person','Message','Practice','Organization','Agent'];
-  // only the kinds a person can use are offered as buttons (see MAP_KINDS); the rest still count in All and in the table
-  const availableTypes = Object.keys(typeCounts).filter(t => MAP_KINDS[t]).sort((a,b)=>{const ai=priorityOrder.indexOf(a),bi=priorityOrder.indexOf(b);if(ai!==-1&&bi!==-1)return ai-bi;if(ai!==-1)return-1;if(bi!==-1)return 1;return(typeCounts[b]||0)-(typeCounts[a]||0);});
-  const isAllOn = SELECTED_ENTITY_TYPES.size === 0, nav = $('entity-type-pills'); if (!nav) return;
-  nav.innerHTML = '<button class="tax-tab' + (isAllOn ? ' on' : '') + '" onclick="toggleEntityType(\'All\')"><span class="tax-title">ALL</span><span class="tax-count">' + (OBJECTS_REFETCHING ? '\u2026' : total.toLocaleString()) + '</span></button>' + availableTypes.map(t => {
-    const count = typeCounts[t] || 0, sel = (!isAllOn && SELECTED_ENTITY_TYPES.has(t)) ? ' on' : '';
-    const dl = (t === 'Thread' && typeof firstdayOn === 'function' && firstdayOn()) ? 'Promises' : MAP_KINDS[t];   // the page says Promise
-    return '<button class="tax-tab' + sel + '" onclick="toggleEntityType(\'' + t + '\')"><span class="tax-title">' + esc(dl) + '</span><span class="tax-count">' + count.toLocaleString() + '</span></button>';
+  const textActive = !!(ENTITY_SEARCH_QUERY || '').trim(), picked = SELECTED_ENTITY_TYPES.size > 0, all = KINDS_DATA ? KINDS_DATA.total : SET.length;
+  const trueTotal = focused ? space.pathReachable.size : textActive ? SET.length : picked ? kindsChosen() : all;
+  const narrowed = !!focused || textActive || picked;
+  if ($('entity-total-num')) $('entity-total-num').textContent = OBJECTS_REFETCHING ? '\u2026' : trueTotal.toLocaleString();
+  if ($('entity-total-lbl')) $('entity-total-lbl').textContent = narrowed ? 'of' : 'in all';
+  if ($('entity-map-total')) $('entity-map-total').textContent = narrowed ? all.toLocaleString() : '';
+  const groups = KINDS_DATA ? KINDS_DATA.groups : [], isAllOn = !picked, nav = $('entity-type-pills'); if (!nav) return;
+  const kindLabel = function(k) { return (k.type === 'Thread' && typeof firstdayOn === 'function' && firstdayOn()) ? 'Promises' : k.name; };   // the page says Promise
+  nav.innerHTML = '<button class="tax-tab' + (isAllOn ? ' on' : '') + '" onclick="OPEN_GROUP=\'\';toggleEntityType(\'All\')"><span class="tax-title">ALL</span><span class="tax-count">' + (OBJECTS_REFETCHING ? '\u2026' : all.toLocaleString()) + '</span></button>' + groups.map(function(g) {
+    var types = g.kinds.map(function(k) { return k.type; }), inside = picked && Array.from(SELECTED_ENTITY_TYPES).every(function(t) { return types.indexOf(t) >= 0; });
+    var whole = inside && types.every(function(t) { return SELECTED_ENTITY_TYPES.has(t); }), open = OPEN_GROUP === g.key;
+    var head = '<button class="tax-tab tax-group' + (inside ? ' on' : '') + '" aria-expanded="' + open + '" onclick="pickGroup(\'' + g.key + '\')"><span class="tax-title">' + esc(g.name) + '</span><span class="tax-count">' + g.count.toLocaleString() + '</span></button>';
+    if (!open) return head;
+    return head + '<span class="tax-kinds">' + g.kinds.map(function(k) {
+      var on = inside && !whole && SELECTED_ENTITY_TYPES.has(k.type);
+      return '<button class="tax-tab tax-kind' + (on ? ' on' : '') + '" onclick="pickKind(\'' + g.key + '\',\'' + k.type + '\')"><span class="tax-title">' + esc(kindLabel(k)) + '</span><span class="tax-count">' + k.count.toLocaleString() + '</span></button>';
+    }).join('') + '</span>';
   }).join('');
+  var openKinds = nav.querySelector('.tax-kinds'); if (openKinds && openKinds.scrollIntoView) openKinds.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+}
+// A press on a group chooses all of its kinds (table and picture alike) and opens them beside it; another press closes them and keeps the choice.
+// A press on one of its kinds narrows to that kind; pressing the last narrowed kind again goes back to the whole group.
+function pickGroup(key) {
+  var g = ((KINDS_DATA && KINDS_DATA.groups) || []).filter(function(x) { return x.key === key; })[0]; if (!g) return;
+  if (OPEN_GROUP === key) { OPEN_GROUP = ''; renderEntityToolbar(); return; }
+  OPEN_GROUP = key;
+  var types = g.kinds.map(function(k) { return k.type; });
+  var inside = SELECTED_ENTITY_TYPES.size > 0 && Array.from(SELECTED_ENTITY_TYPES).every(function(t) { return types.indexOf(t) >= 0; });
+  if (!inside) { SELECTED_ENTITY_TYPES.clear(); types.forEach(function(t) { SELECTED_ENTITY_TYPES.add(t); }); }
+  renderEntityExplorer(); syncSpaceTypeFilter(); refetchFilteredObjectSet();
+}
+function pickKind(key, type) {
+  var g = ((KINDS_DATA && KINDS_DATA.groups) || []).filter(function(x) { return x.key === key; })[0]; if (!g) return;
+  var types = g.kinds.map(function(k) { return k.type; });
+  var whole = types.length === SELECTED_ENTITY_TYPES.size && types.every(function(t) { return SELECTED_ENTITY_TYPES.has(t); });
+  if (whole) { SELECTED_ENTITY_TYPES.clear(); SELECTED_ENTITY_TYPES.add(type); }
+  else if (SELECTED_ENTITY_TYPES.has(type)) { SELECTED_ENTITY_TYPES.delete(type); if (!SELECTED_ENTITY_TYPES.size) types.forEach(function(t) { SELECTED_ENTITY_TYPES.add(t); }); }
+  else SELECTED_ENTITY_TYPES.add(type);
+  renderEntityExplorer(); syncSpaceTypeFilter(); refetchFilteredObjectSet();
 }
 // THE TABLE FILTER QUERY SHAPE and THE LEGIBILITY PASS, merged: a pill toggle now does
 // THREE things: re-render locally for immediate pill/search-box feedback, sync the
@@ -507,7 +540,7 @@ function toggleEntityType(t) {
 // allowlist) before handing it to the graph, which speaks "hidden" not "allowed".
 function syncSpaceTypeFilter() {
   const space = window.OsirisSpace; if (!space || !space.setHiddenTypes) return;
-  const base = (typeof firstdayOn === 'function' && firstdayOn()) ? ['Type'] : [];   // an install with no seats: its own type definitions are not drawn
+  const base = ['Type'];   // the definitions of the kinds are not things a person made: never drawn
   if (SELECTED_ENTITY_TYPES.size === 0) { space.setHiddenTypes(new Set(base)); if (typeof firstdayRelabel === 'function') firstdayRelabel(); return; }
   const present = new Set(space.idToNode.map(n => n.type));
   const hidden = new Set([...present].filter(t => !SELECTED_ENTITY_TYPES.has(t)).concat(base));

@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import asyncpg
@@ -23,6 +23,7 @@ CHAIN_MAX = 24            # mails climbed to the root of one exchange, and read 
 FILES_MAX = 40            # changed files named for one commit
 AROUND_EACH = 2           # what the agent did before, and after
 COMMITS_MAX = 8
+NAMED_BEFORE_H = 12       # a hash in the words counts if the commit is at most this much older
 _HASH = re.compile(r"\b[0-9a-f]{8,12}\b")
 _SHORT = re.compile(r"^[0-9a-f]{6,12}$")
 _TEXT_MAX = 1500
@@ -97,8 +98,9 @@ async def _resolve(pool: asyncpg.Pool, ref: str) -> asyncpg.Record | None:
         ref = f"message:{ref}"
     sel = "SELECT id, type, canonical, created_at FROM objects "
     if ":" in ref:
-        return await pool.fetchrow(sel + "WHERE canonical = $1 AND type IN "
-                                   "('Decision','Thread','Commit','Message') LIMIT 1", ref)
+        return await pool.fetchrow(
+            sel + "WHERE canonical = $1 ORDER BY (type IN ('Decision','Thread','Commit',"
+            "'Message')) DESC, type LIMIT 1", ref)
     if _SHORT.match(ref):
         return await pool.fetchrow(
             sel + "WHERE type IN ('Decision','Thread','Commit') AND ("
@@ -153,24 +155,89 @@ async def _exchange(pool: asyncpg.Pool, mail_id: int) -> list[dict[str, Any]]:
     return chain + sorted(below, key=lambda m: (m["created_at"], m["id"]))
 
 
+# words that make the hash after them the place the work started from, not the work
+_BASE = re.compile(
+    r"(\b(on top of|based? on|base:?|onto|rebased on|from|since|after|over|on the)(?!\w)"
+    r"[^.;:\n]{0,24}"
+    r"|\b(main|master)( is| at)?\s*[:(=]?\s*|\bon [\w./-]+\s*|\bat\s*[:(=]?\s*)$")
+
+
 def _hashes(*texts: str) -> list[str]:
+    """The commit hashes these words name, in order, leaving out the hash of a base ("on top of
+    <hash>", "main is <hash>", "on <branch> <hash>", the start of a range) and numbers that only
+    look like one."""
     found: list[str] = []
     for t in texts:
-        for h in _HASH.findall(t or ""):
-            if h not in found:
-                found.append(h)
+        t = t or ""
+        for m in _HASH.finditer(t):
+            h = m.group(0)
+            if not re.search(r"[a-f]", h) or h in found:
+                continue
+            if _BASE.search(t[max(0, m.start() - 36):m.start()].lower()):
+                continue
+            if t[m.end():m.end() + 2] == "..":      # the start of a range is where it began
+                continue
+            found.append(h)
     return found
 
 
-async def _commit_objects(pool: asyncpg.Pool, hashes: list[str]) -> list[asyncpg.Record]:
-    """The commits among these words, by their first letters, in the order they were named."""
-    out: list[asyncpg.Record] = []
+async def _repo_paths(pool: asyncpg.Pool, first: str | None) -> list[tuple[str, str]]:
+    """(project, folder) of every project whose folder is on this machine, the story's own first."""
+    rows = await pool.fetch(
+        "SELECT s.canonical, a.value::text AS v FROM assertions a JOIN objects s "
+        "ON s.id = a.object_id WHERE s.type = 'SoftwareProject' AND a.name = 'on_disk_path' "
+        "AND a.is_current")
+    found = [(r["canonical"].removeprefix("repo:"), _text(r["v"])) for r in rows if _text(r["v"])]
+    return sorted(found, key=lambda x: x[0] != first)
+
+
+async def _git_has(path: str, hashes: list[str]) -> dict[str, dict[str, str]]:
+    """Which of these hashes the repository at `path` holds as a commit, with the title and the
+    day it was made. One git process for all of them."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "git", "-C", path, "log", "--no-walk=unsorted", "--format=%H%x1f%cI%x1f%s%x1f%an",
+            *hashes, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=2.0)
+    except (OSError, TimeoutError):
+        return {}
+    got: dict[str, dict[str, str]] = {}
+    for line in out.decode("utf-8", "replace").splitlines():
+        full, _, rest = line.partition("\x1f")
+        at, _, rest = rest.partition("\x1f")
+        title, _, _by = rest.partition("\x1f")
+        for h in hashes:
+            if full.startswith(h):
+                got[h] = {"full": full, "at": at, "title": title}
+    return got
+
+
+async def _commit_objects(pool: asyncpg.Pool, hashes: list[str],
+                          project: str | None = None) -> list[Any]:
+    """The commits among these words, in the order they were named: those the graph holds, and
+    for the rest (made a minute ago, or in a project the graph no longer follows) the ones the
+    repositories on this machine hold."""
+    out: list[Any] = []
+    missing: list[str] = []
     for h in hashes[:20]:
         r = await pool.fetchrow(
             "SELECT id, canonical, created_at FROM objects WHERE type = 'Commit' "
             "AND canonical LIKE 'commit:' || $1 || '%' LIMIT 1", h[:12])
-        if r is not None and all(r["id"] != o["id"] for o in out):
+        if r is None:
+            missing.append(h)
+        elif all(o.get("id") != r["id"] if isinstance(o, dict) else o["id"] != r["id"]
+                 for o in out):
             out.append(r)
+    if missing:
+        paths = await _repo_paths(pool, project)
+        # every repository at once: one git process each, the answer of the slowest
+        found = await asyncio.gather(*[_git_has(path, list(missing)) for _, path in paths])
+        for (repo, path), hits in zip(paths, found, strict=True):
+            for h, info in hits.items():
+                if h in missing:
+                    out.append({"id": None, "canonical": f"commit:{info['full']}", "git": info,
+                                "path": path, "repo": repo})
+                    missing.remove(h)
     return out
 
 
@@ -181,8 +248,8 @@ async def _files_of(path: str | None, short: str) -> list[dict[str, str]] | None
         return None
     try:
         proc = await asyncio.create_subprocess_exec(
-            "git", "-C", path, "diff-tree", "--no-commit-id", "--name-status", "-r", "-m",
-            "--first-parent", short, stdout=asyncio.subprocess.PIPE,
+            "git", "-C", path, "diff-tree", "--root", "--no-commit-id", "--name-status", "-r",
+            "-m", "--first-parent", short, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL)
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=3.0)
     except (OSError, TimeoutError):
@@ -199,10 +266,19 @@ async def _files_of(path: str | None, short: str) -> list[dict[str, str]] | None
 
 async def _commits(pool: asyncpg.Pool, objs: list[asyncpg.Record],
                    files: Any) -> list[dict[str, Any]]:
-    ids = [o["id"] for o in objs]
+    ids = [o["id"] for o in objs if not isinstance(o, dict)]
     facts = await _facts(pool, ids, ["subject", "authored_date"])
     out: list[dict[str, Any]] = []
     for o in objs[:COMMITS_MAX]:
+        if isinstance(o, dict):         # not in the graph: read from the repository itself
+            short = o["canonical"].removeprefix("commit:")
+            changed = await files(o["path"], short)
+            out.append({
+                "hash": short[:8], "title": o["git"]["title"][:300], "at": o["git"]["at"],
+                "repo": o["repo"], "by": None, "from_git": True,
+                "files": changed[:FILES_MAX] if changed is not None else None,
+                "files_n": len(changed) if changed is not None else None})
+            continue
         links = await _links_from(pool, o["id"], ["in_repo", "committed_by"])
         repo = next((r["canonical"] for r in links if r["type"] == "in_repo"), None)
         by = next((r["canonical"] for r in links if r["type"] == "committed_by"), None)
@@ -274,6 +350,90 @@ async def _guesses(pool: asyncpg.Pool, obj: Any) -> list[dict[str, Any]]:
     return [{"ref": r["canonical"], "type": r["type"], "guess": True} for r in rows]
 
 
+# what a line typed into a conversation is when it was not a person: mail notices the service
+# injects, hook texts, notifications, summaries of an earlier session, commands
+_NOT_A_PERSON = ("┌─ osiris mail", "stop hook feedback", "[system", "<task-notification",
+                 "<command-name", "<local-command", "caveat:", "this session is being continued",
+                 "api error", "[request interrupted", "<pasted_content", "note: the file",
+                 "the summarized conversation")
+_A_TAG = re.compile(r"^<[a-z][\w-]*[ />]")        # a line that opens with a tag is not typed
+_RAW_USER = re.compile(rb'"type"\s*:\s*"user"')
+_RAW_TIME = re.compile(rb'"timestamp"\s*:\s*"([^"]+)"')
+_REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+PERSON_BACK_MIN = 45   # a person's words further back than this are not taken for the request
+PERSON_READ_MAX = 4 * 1024 * 1024
+
+
+def _typed_words(obj: dict[str, Any]) -> str:
+    """The words a person typed in this transcript line, or "" where it was a tool answer, an
+    injected notice or anything else."""
+    if obj.get("type") != "user" or obj.get("isMeta") or obj.get("isSidechain"):
+        return ""
+    content = (obj.get("message") or {}).get("content")
+    if isinstance(content, list):
+        if any(b.get("type") == "tool_result" for b in content if isinstance(b, dict)):
+            return ""
+        content = "\n".join(str(b.get("text", "")) for b in content
+                            if isinstance(b, dict) and b.get("type") == "text")
+    if not isinstance(content, str):
+        return ""
+    text = _REMINDER.sub("", content).strip()
+    if not text or text.lower().startswith(_NOT_A_PERSON) or _A_TAG.match(text):
+        return ""
+    return text
+
+
+def _last_person_words(path: Any, before: datetime) -> dict[str, Any] | None:
+    from src.orchestrator.conversation import newest_first
+
+    read = 0
+    for _start, raw in newest_first(path, path.stat().st_size):
+        if raw is None:
+            continue
+        read += len(raw)
+        if read > PERSON_READ_MAX:
+            return None
+        # the cheap look first: only a person's line, with the time it was written, is parsed
+        if not _RAW_USER.search(raw) or b"tool_result" in raw:
+            continue
+        stamp = _RAW_TIME.search(raw)
+        when = _when(stamp.group(1).decode().replace("Z", "+00:00")) if stamp else None
+        if when is None or when > before:
+            continue
+        if before - when > timedelta(minutes=PERSON_BACK_MIN):
+            return None
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        words = _typed_words(obj)
+        if words:
+            return {"text": words[:_TEXT_MAX], "at": when}
+    return None
+
+
+async def _person_words(pool: asyncpg.Pool, agent: str | None,
+                        before: datetime | None) -> dict[str, Any] | None:
+    """A request typed by a person into an agent's own conversation is not a mail. It is taken
+    only where the link is certain: the conversation of the same session as the agent that did
+    the work, and the last words of a person in it before that work, no notice or hook text
+    between."""
+    if not agent or before is None:
+        return None
+    job_dir = await pool.fetchval(
+        "SELECT job_dir FROM agent_mounts WHERE agent_id = $1 AND job_dir IS NOT NULL "
+        "ORDER BY last_seen DESC LIMIT 1", agent)
+    if not job_dir:
+        return None
+    from src.orchestrator import conversation
+
+    def read() -> dict[str, Any] | None:
+        state = conversation.find_job(str(job_dir).rstrip("/").rsplit("/", 1)[-1])
+        path = conversation.find_transcript(state) if state else None
+        return _last_person_words(path, before) if path else None
+    return await asyncio.to_thread(read)
+
+
 async def _handles(pool: asyncpg.Pool, agents: list[str]) -> dict[str, str]:
     from src.orchestrator.seats import held_seat_handles
 
@@ -296,6 +456,9 @@ async def read_story(
     if anchor is None:
         return None
     kind, canonical = anchor["type"], anchor["canonical"]
+    if kind not in ("Decision", "Thread", "Commit", "Message"):
+        from src.orchestrator.story_thing import THINGS, read_thing
+        return await read_thing(pool, anchor, guesses=guesses) if kind in THINGS else None
     asked: dict[str, Any] | None = None
     answered: dict[str, Any] | None = None
     exchange: list[dict[str, Any]] = []
@@ -306,14 +469,18 @@ async def read_story(
 
     async def thread_ask(t: Any) -> dict[str, Any]:
         words, src, when = await _first_asserted(pool, t, "summary")
-        return {"kind": "work item", "ref": None, "who": _agent_of(src), "to": None,
+        owner = next((r["canonical"] for r in await _links_from(pool, t, ["owned_by"])
+                      if r["otype"] in ("Seat", "Agent")), None)
+        return {"kind": "work item", "ref": None, "who": _agent_of(src), "to": owner,
                 "at": _iso(when or anchor["created_at"]), "text": words[:_TEXT_MAX],
                 "_at": when}
 
     async def decision_answer(d: Any, did: str) -> dict[str, Any]:
         f = (await _facts(pool, [d], ["summary", "rationale", "kind"]))[d]
         links = await _links_from(pool, d, ["recorded_by", "in_repo"])
-        who = next((r["canonical"] for r in links if r["type"] == "recorded_by"), "")
+        _, src, _ = await _first_asserted(pool, d, "summary")
+        who = _agent_of(src) or next(
+            (r["canonical"] for r in links if r["type"] == "recorded_by"), "")
         obj = await pool.fetchrow("SELECT created_at FROM objects WHERE id=$1", d)
         return {"kind": "decision", "ref": did, "who": who, "at": _iso(obj["created_at"]),
                 "text": f.get("summary", "")[:_TEXT_MAX], "why": f.get("rationale", "")[:_TEXT_MAX],
@@ -343,6 +510,8 @@ async def read_story(
                      "at": _iso(ask_m["created_at"]),
                      "text": ask_m["body"][:_TEXT_MAX], "grade": ask_m["grade"],
                      "_at": ask_m["created_at"]}
+            if ask_m["from_agent"].startswith(("cron:", "system:", "deploy:")):
+                asked["automated"] = True        # a notice from the system, not a request
             if ans_m is not None:
                 answered = {"kind": "reply", "ref": f"message:{ans_m['id']}",
                             "who": ans_m["from_agent"], "at": _iso(ans_m["created_at"]),
@@ -442,27 +611,43 @@ async def read_story(
     # the commits the answer names, then what each one changed
     linked_n = len(commit_objs)
     if kind != "Commit":
-        named = await _commit_objects(pool, _hashes(answer_words))
-        commit_objs += [n for n in named if all(n["id"] != o["id"] for o in commit_objs)]
+        # the commits a mail asks about are context, not changes, unless it was answered
+        # (a report that was received names the work it reports)
+        ask_words = (asked or {}).get("text", "") if answered is not None else ""
+        named = await _commit_objects(pool, _hashes(answer_words, ask_words), project)
+        commit_objs += named
         if named:
-            sources.append("commit hash named in the answer")
-    seen_ids: set[Any] = set()
-    uniq = []
+            sources.append("commit hash named in the words")
+    seen_ids: set[str] = set()
+    uniq: list[Any] = []
     for o in commit_objs:
-        if o["id"] not in seen_ids:
-            seen_ids.add(o["id"])
+        if o["canonical"] not in seen_ids:
+            seen_ids.add(o["canonical"])
             uniq.append(o)
     changed = await _commits(pool, uniq, files)
-    # A hash named in words may be the base the work started from, not what it changed: only
-    # a commit made after the question was asked can be its answer. Linked ones stand as they are.
+    # A hash named in words may still be an earlier piece of work rather than this one: a
+    # commit made long before the question was asked is not its answer. Linked ones stand.
     if asked and asked.get("_at") is not None and len(uniq) > linked_n:
-        linked = {o["id"] for o in commit_objs[:linked_n]}
-        floor = asked["_at"]
+        linked = {o["canonical"] for o in commit_objs[:linked_n]}
+        floor = asked["_at"] - timedelta(hours=NAMED_BEFORE_H)
         changed = [c for o, c in zip(uniq, changed, strict=False)
-                   if o["id"] in linked or (_when(c["at"]) or floor) >= floor]
+                   if o["canonical"] in linked or (_when(c["at"]) or floor) >= floor]
     if project is None and changed and changed[0]["repo"]:
         project = changed[0]["repo"]
 
+    if asked is None:
+        agent = (answered or {}).get("who") or next(
+            (c["by"] for c in changed if c.get("by")), "")
+        moment = (answered or {}).get("_at") or next(
+            (t for t in (_when(c["at"]) for c in changed) if t is not None), None)
+        person = await _person_words(pool, agent if agent.startswith("agent:") else None, moment)
+        if person is not None:
+            asked = {"kind": "person", "ref": None, "who": None, "to": agent,
+                     "at": _iso(person["at"]), "text": person["text"], "_at": person["at"],
+                     "before_the_work_s": _secs(person["at"], moment),
+                     "via": "the last words of a person in the conversation of the same "
+                            "session before the work"}
+            sources.append("conversation")
     ask_at = asked.pop("_at", None) if asked else None
     ans_at = answered.pop("_at", None) if answered else None
     commit_times = [t for t in (_when(c["at"]) for c in changed) if t is not None]
@@ -497,7 +682,8 @@ async def read_story(
         "project": project, "asked": asked, "answered": answered, "changed": changed,
         "took": took, "around": around, "sources": sorted(set(sources)),
         "exchange": [{"ref": f"message:{m['id']}", "who": m["from_agent"], "to": m["to_agent"],
-                      "at": _iso(m["created_at"])} for m in exchange] or None,
+                      "at": _iso(m["created_at"]), "text": str(m["body"] or "")[:_TEXT_MAX]}
+                     for m in exchange] or None,
         "guesses_included": bool(guesses)}
     if guesses:
         story["guesses"] = await _guesses(pool, anchor["id"])

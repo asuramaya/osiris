@@ -136,10 +136,16 @@ async def kind_counts(
         "  AND $3::text[] IS NULL AND $4::text[] IS NULL AND $5::text[] IS NULL "
         "GROUP BY o.type",
         case_id, DEFINITION_KIND, None, None, None, canons, names)
+    return _assemble({r["type"]: r["n"] for r in rows})
+
+
+def _assemble(by_type: dict[str, int]) -> dict[str, Any]:
+    """Kinds with their counts into groups, in the order of GROUPS; the totals are sums of what
+    is shown."""
     by_group: dict[str, list[dict[str, Any]]] = {g.key: [] for g in GROUPS}
-    for r in rows:
-        k = kind_of(r["type"])
-        by_group[k.group].append({"type": r["type"], "name": k.plural, "count": r["n"],
+    for t, n in by_type.items():
+        k = kind_of(t)
+        by_group[k.group].append({"type": t, "name": k.plural, "count": n,
                                   "opens": k.opens, "opens_words": k.opens_words})
     groups: list[dict[str, Any]] = []
     for g in GROUPS:
@@ -239,3 +245,59 @@ async def map_overview(
                 break
     return {**await kind_counts(pool, project=scope, case_id=case_id), "families": families,
             "scope": scope}
+
+
+async def families_and_counts(pool: asyncpg.Pool) -> dict[str, Any]:
+    """Every project and every family with its kinds and counts, from ONE read of the links (not
+    one read per scope). A project's scope is what map_overview gives it (the project, and what
+    is linked to it); a family's is the union of its projects and its container, each thing once.
+    A family is headed by its lead's own name. `family_of` answers {project name: family name} for
+    every project of a family (without "repo:", with its own capitals), for pages that only need
+    to know who belongs together; a project shared by two families answers with the larger one."""
+    families = await project_families(pool)
+    for f in families:
+        f["name"] = await _seat_name(pool, f["lead"])
+    pcs: list[str] = []
+    fis: list[int] = []
+    for i, f in enumerate(families):
+        for pc in set(f["projects"]) | ({f["head"]} if f["head"] else set()):
+            pcs.append(pc)
+            fis.append(i)
+    rows = await pool.fetch(
+        "WITH proj AS (SELECT id, canonical FROM objects WHERE type = 'SoftwareProject' "
+        "    AND status NOT IN ('archived','merged','retired')), "
+        "mem AS ("
+        "  SELECT p.canonical AS pc, l.to_id AS oid FROM links l JOIN proj p ON p.id = l.from_id "
+        "   WHERE l.valid_until IS NULL OR l.valid_until > now() "
+        "  UNION SELECT p.canonical, l.from_id FROM links l JOIN proj p ON p.id = l.to_id "
+        "   WHERE l.valid_until IS NULL OR l.valid_until > now() "
+        "  UNION SELECT canonical, id FROM proj), "
+        "typed AS MATERIALIZED (SELECT m.pc, m.oid, o.type FROM mem m "
+        "  JOIN objects o ON o.id = m.oid "
+        " WHERE o.status NOT IN ('archived','merged','retired') AND o.type <> $3), "
+        "fam AS (SELECT * FROM unnest($1::text[], $2::int[]) AS t(pc, fi)) "
+        "SELECT 'p' AS scope, pc AS key, type, count(*) AS n FROM typed GROUP BY pc, type "
+        "UNION ALL "
+        "SELECT 'f', fi::text, type, count(*) FROM (SELECT DISTINCT f.fi, t.oid, t.type "
+        "  FROM typed t JOIN fam f ON f.pc = t.pc) u GROUP BY fi, type",
+        pcs, fis, DEFINITION_KIND)
+    per: dict[tuple[str, str], dict[str, int]] = {}
+    for r in rows:
+        per.setdefault((r["scope"], r["key"]), {})[r["type"]] = r["n"]
+    projects = {k: _assemble(v) for (sc, k), v in per.items() if sc == "p"}
+    for i, f in enumerate(families):
+        f.update(_assemble(per.get(("f", str(i)), {})))
+    family_of: dict[str, str] = {}
+    for f in sorted(families, key=lambda x: len(x["projects"])):   # the larger one wins
+        for pc in set(f["projects"]) | ({f["head"]} if f["head"] else set()):
+            family_of[pc.removeprefix("repo:")] = f["name"]
+    return {"projects": projects, "families": families, "family_of": family_of}
+
+
+async def _seat_name(pool: asyncpg.Pool, seat: str) -> str:
+    """A seat's own name (its current name fact), else the house it sits in, else its label."""
+    got = await pool.fetchval(
+        "SELECT a.value #>> '{}' FROM current_assertions a JOIN objects o ON o.id = a.object_id "
+        "WHERE o.canonical = $1 AND o.type = 'Seat' AND a.name IN ('name', 'house') "
+        "ORDER BY (a.name = 'name') DESC, a.created_at DESC LIMIT 1", seat)
+    return str(got) if got else seat

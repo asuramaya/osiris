@@ -56,6 +56,16 @@ def test_a_project_keeps_its_place_when_others_come_and_when_sizes_change() -> N
 
 
 @needs_node
+def test_a_project_stands_beside_the_one_it_grew_out_of() -> None:
+    got = _run("""
+      const near=(f)=>{const at=g.gmPlaces(many,fams,{},f), a=at['p:p15'], b=at['p:p31']; return Math.hypot(a.x-b.x,a.y-b.y)-a.r-b.r};
+      g.GM.data=D({forks:[['p15','p31']]}); const tip=n=>g.gmTipHtml({t:'p',name:n,p:P(n,5),homes:[]});
+      return {apart:near([]),beside:near([['p15','p31']]),both:near([['p15','p31'],['p31','p15']]),later:tip('p15'),earlier:tip('p31')};""")
+    assert got["apart"] > 60 and 0 <= got["beside"] < 40 and got["both"] == got["beside"]
+    assert "Grew out of p31" in got["later"] and "p15 grew out of it" in got["earlier"]
+
+
+@needs_node
 def test_every_thing_of_the_answer_is_drawn_once_and_only_what_is_there() -> None:
     got = _run("""
       const d=D({projects:[P('Big',900),P('one',9),P('both',3),P('two',9)],quiet:[P('trial',2)],
@@ -72,6 +82,16 @@ def test_every_thing_of_the_answer_is_drawn_once_and_only_what_is_there() -> Non
     assert got["ada"] == "house" and got["cy"] == "Big"                              # a name is the same in any spelling
     assert got["lead"] and got["own"]                                                # the lead is the middle of a family without a house
     assert got["lines"] == [["Ada", "Bo", 5], ["You", "Cy", 2]] and got["quiet"] == 1
+
+
+@needs_node
+def test_two_agents_never_stand_on_each_other_where_clouds_meet() -> None:
+    got = _run("""
+      const d=D({projects:[P('a',900),P('b',900),P('c',900)],agents:[]}); for(const p of 'abc') for(let i=0;i<9;i++) d.agents.push(A('seat:'+p+i,p+i,p,'idle'));
+      const b=g.gmBuild(d,{'p:a':{x:0,y:0},'p:b':{x:62,y:0},'p:c':{x:31,y:55}}), l=b.nodes.filter(n=>n.t==='a'); let least=1e9;
+      for(const x of l) for(const y of l) if(x!==y) least=Math.min(least,Math.hypot(x.x-y.x,x.y-y.y));
+      return {n:l.length,least};""")
+    assert got["n"] == 27 and got["least"] >= 30
 
 
 @needs_node

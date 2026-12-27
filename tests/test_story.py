@@ -96,6 +96,8 @@ async def test_a_mail_story_names_the_ask_the_answer_the_commit_and_the_time_bet
     again = await read_story(actions.pool, f"message:{ask}", files=_files)
     assert again is not None and again["answered"]["ref"] == f"message:{answer}"
     assert [e["ref"] for e in again["exchange"]] == [f"message:{ask}", f"message:{answer}"]
+    assert [e["text"] for e in again["exchange"]] == [
+        "Please make the lamp bright again.", "Done in aaaaaaaa, on top of bbbbbbbb."]
 
 
 async def test_a_decision_story_goes_from_the_thread_it_answers_to_the_commit_it_was_made_in(
@@ -191,3 +193,170 @@ async def test_the_story_route_is_private_and_says_what_is_missing(
                                  timeout=60) as c:
         assert (await c.get("/story", params={"ref": "decision:f5f5f5f5f5f5"})).status_code == 403
     await app.state.warm.close()
+
+
+def test_a_hash_that_is_only_a_base_or_the_start_of_a_range_is_not_a_change() -> None:
+    from src.orchestrator.story import _hashes
+
+    words = ("Base: agents-page 51a4687e is through. Rebased onto Sekhmet's 98e8ff10, six commits "
+             "on top: b7d4a406 (the question), 10210cb8. Main is 37a1df6e. "
+             "Read 9140b8c0..c3e0115a. "
+             "on top of bc49866b. Dated 20261227. Done in f3587246 on khnum-real-model-3.")
+    assert _hashes(words) == ["b7d4a406", "10210cb8", "c3e0115a", "f3587246"]
+
+
+async def test_the_commits_a_mail_asks_about_count_only_where_a_report_was_answered(
+        actions: Actions) -> None:
+    await _commit(actions, "dddddddd", "The reported work", T0 - timedelta(minutes=5), "shipyard")
+    report = await _mail(actions, "agent:worker2", "agent:boss3",
+                         "The fan is done: dddddddd on the branch.", T0)
+    # nobody answered: the commit it names is its subject, not a change made because of it
+    unanswered = await read_story(actions.pool, f"message:{report}", files=_files)
+    assert unanswered["answered"] is None and unanswered["changed"] == []
+    await _mail(actions, "agent:boss3", "agent:worker2", "Received, good.",
+                T0 + timedelta(minutes=2), reply_to=report)
+    answered = await read_story(actions.pool, f"message:{report}", files=_files)
+    assert [c["hash"] for c in answered["changed"]] == ["dddddddd"]
+
+
+async def test_a_decision_tells_who_made_it_from_the_words_own_source(actions: Actions) -> None:
+    dec = await _obj(actions, "Decision", "decision:a6a6a6a6a6a6", T0)
+    await _say(actions, dec, "summary", "Words with no recorded_by link.", "agent:maker6-g3")
+    story = await read_story(actions.pool, "decision:a6a6a6a6a6a6", files=_files)
+    assert story["answered"]["who"] == "agent:maker6-g3"
+
+
+async def test_a_commit_the_graph_does_not_hold_is_read_from_the_repository(
+        actions: Actions, tmp_path: Any) -> None:
+    import subprocess
+
+    repo = tmp_path / "boat"
+    repo.mkdir()
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True,  # noqa: E731
+                                    capture_output=True, text=True, timeout=30).stdout.strip()
+    git("init", "-q")
+    git("config", "user.email", "t@example.test")
+    git("config", "user.name", "T")
+    (repo / "sail.txt").write_text("blue")
+    git("add", ".")
+    git("commit", "-qm", "Paint the sail blue")
+    short = git("rev-parse", "--short=8", "HEAD")
+    proj = await _obj(actions, "SoftwareProject", "repo:boat", T0)
+    await _say(actions, proj, "on_disk_path", str(repo), "test")
+    ask = await _mail(actions, "agent:boss4", "agent:worker4", "Paint the sail.",
+                      datetime.now(UTC) - timedelta(minutes=10))
+    await _mail(actions, "agent:worker4", "agent:boss4", f"Done in {short}.",
+                datetime.now(UTC), reply_to=ask)
+    story = await read_story(actions.pool, f"message:{ask}")
+    assert [(c["hash"], c["title"], c["from_git"]) for c in story["changed"]] == [
+        (short, "Paint the sail blue", True)]
+    assert story["changed"][0]["files"] == [{"status": "A", "path": "sail.txt"}]
+
+
+async def test_a_request_typed_by_a_person_is_taken_from_the_conversation_only_where_certain(
+        actions: Actions, tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from src.orchestrator import conversation, home
+
+    jobs, projects = tmp_path / "jobs", tmp_path / "projects"
+    monkeypatch.setattr(home, "JOBS", jobs)
+    monkeypatch.setattr(conversation, "PROJECTS", projects)
+    sid = "0123abcd-0000-4000-8000-000000000001"
+    (jobs / "job0123").mkdir(parents=True)
+    (jobs / "job0123" / "state.json").write_text(json.dumps({"sessionId": sid}))
+    (projects / "folder").mkdir(parents=True)
+    await actions.pool.execute(
+        "INSERT INTO agent_mounts (job_dir, agent_id, project, cwd) "
+        "VALUES ($1, 'agent:maker7-g1', 'shipyard', '/w')", str(jobs / "job0123"))
+
+    def line(kind: str, content: Any, at: datetime) -> str:
+        return json.dumps({"type": kind, "timestamp": at.isoformat().replace("+00:00", "Z"),
+                           "message": {"role": kind, "content": content}})
+
+    done = T0 + timedelta(hours=2)
+    lines = [
+        line("user", "Please mend the leaking tap by the porch.", done - timedelta(minutes=30)),
+        line("user", [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}],
+             done - timedelta(minutes=20)),
+        line("user", "┌─ osiris mail · DM #5 ──\n│ from : x", done - timedelta(minutes=10)),
+        line("user", "Stop hook feedback: Osiris: 1 deliverable message",
+             done - timedelta(minutes=5)),
+        line("user", "<system-reminder>only a reminder</system-reminder>",
+             done - timedelta(minutes=3)),
+        line("user", "<artifact-content-authored-by-others/> The summarized conversation had a "
+             "page by someone else.", done - timedelta(minutes=2)),
+        line("user", "Nothing typed after the work.", done + timedelta(minutes=5))]
+    (projects / "folder" / f"{sid}.jsonl").write_text("\n".join(lines) + "\n")
+
+    dec = await _obj(actions, "Decision", "decision:b7b7b7b7b7b7", done)
+    await _say(actions, dec, "summary", "The tap is mended.", "agent:maker7-g1", done)
+    story = await read_story(actions.pool, "decision:b7b7b7b7b7b7", files=_files)
+    ask = story["asked"]
+    assert ask["kind"] == "person" and ask["text"] == "Please mend the leaking tap by the porch."
+    assert ask["before_the_work_s"] == 1800 and "conversation" in story["sources"]
+    assert ask["who"] is None and "last words of a person" in ask["via"]
+    # the same decision hours later: the person's words are too far back to be its request
+    late = await _obj(actions, "Decision", "decision:c8c8c8c8c8c8", done + timedelta(hours=3))
+    await _say(actions, late, "summary", "Another thing.", "agent:maker7-g1")
+    assert (await read_story(actions.pool, "decision:c8c8c8c8c8c8", files=_files))["asked"] is None
+    # an agent with no conversation on this machine: empty, never a guess
+    stray = await _obj(actions, "Decision", "decision:d9d9d9d9d9d9", done)
+    await _say(actions, stray, "summary", "By a stranger.", "agent:stranger8-g1")
+    assert (await read_story(actions.pool, "decision:d9d9d9d9d9d9", files=_files))["asked"] is None
+
+
+async def test_a_seat_is_told_in_words_with_its_links_grouped_counted_and_no_guesses(
+        actions: Actions) -> None:
+    seat = await _obj(actions, "Seat", "seat:11112222", T0)
+    await _say(actions, seat, "handle", "Harbourmaster", "agent:maker9-g1")
+    await _say(actions, seat, "house", "harbor", "agent:maker9-g1")
+    for i in range(5):
+        t = await _obj(actions, "Thread", f"thread:own{i}own{i}own{i}", T0 + timedelta(minutes=i))
+        await _say(actions, t, "summary", f"Task number {i}", "agent:maker9-g1")
+        await _link(actions, t, seat, "owned_by", T0 + timedelta(minutes=i))
+    for i in range(2):
+        a = await _obj(actions, "Agent", f"agent:holder{i}-g1", T0)
+        await _link(actions, a, seat, "holds", T0)
+    stray = await _obj(actions, "File", "file:guess.txt", T0)
+    await _link(actions, seat, stray, "possible_upstream")
+
+    story = await read_story(actions.pool, "seat:11112222")
+    assert story["kind"] == "seat" and story["thing"]["title"] == "Harbourmaster"
+    assert story["thing"]["made_by"] == "agent:maker9-g1"
+    assert [f["label"] for f in story["thing"]["fields"]] == ["handle", "house"]
+    words = {link["words"] for link in story["links"]}
+    assert "owns: 5 threads" in words and "held by: 2 agents" in words
+    assert story["links_total"] == 7
+    owns = next(link for link in story["links"] if link["type"] == "owned_by")
+    assert owns["n"] == 5 and len(owns["examples"]) == 3
+    assert owns["examples"][0]["text"] == "Task number 4"          # the newest first
+    assert story["asked"] is None and story["changed"] == [] and "guesses" not in story
+    assert "file:guess.txt" not in str(story)
+    guessed = await read_story(actions.pool, "seat:11112222", guesses=True)
+    assert guessed["guesses"] == [{"ref": "file:guess.txt", "type": "File", "guess": True}]
+    assert guessed["links_total"] == 7                              # a guess is never counted
+
+
+async def test_a_proposal_reads_as_a_sentence_and_a_web_address_gives_its_address(
+        actions: Actions) -> None:
+    import json
+
+    dec = await _obj(actions, "Decision", "decision:fafafafafafa", T0)
+    repo = await _obj(actions, "SoftwareProject", "repo:harbor", T0)
+    prop = await _obj(actions, "Proposal", "proposal:p-1", T0)
+    await _say(actions, prop, "candidate", json.dumps({
+        "kind": "link", "from_id": str(dec), "to_id": str(repo), "signal": "dominance",
+        "link_type": "in_repo"}), "abstention")
+    await _say(actions, prop, "status", "expired", "abstention")
+    story = await read_story(actions.pool, "proposal:p-1")
+    assert story["thing"]["text"] == (
+        "Proposes the link 'in_repo' from decision:fafafafafafa to repo:harbor; "
+        "the signal was dominance")
+    assert [f["value"] for f in story["thing"]["fields"]][1] == "expired"
+    url = await _obj(actions, "URL", "https://example.test/page", T0)
+    await _say(actions, url, "project", "harbor", "graph")
+    seen = await read_story(actions.pool, "https://example.test/page")
+    assert seen["kind"] == "web address" and seen["thing"]["fields"][0] == {
+        "label": "address", "value": "https://example.test/page"}
+    assert seen["project"] == "harbor"

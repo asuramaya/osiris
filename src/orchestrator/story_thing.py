@@ -1,0 +1,237 @@
+"""The story of a thing that is not a request, an answer or a change: an agent, a seat, a person,
+a project, a file, a reference, a practice, a worktree, a web address, a blind spot, a
+superstition, a tension, a proposal. What it is, its words, who made it and when, and its links
+in words, grouped and counted, with the newest few of each. No guess is read unless asked for.
+
+A project can hold tens of thousands of links and an agent thousands: the counts are read from
+the links' own index, never by walking them, and only the first few of each group are looked at."""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+from typing import Any
+
+import asyncpg
+
+EXAMPLES = 3
+KIND_SAMPLE = 400          # the other end of a big group is looked at in this many links
+
+# what each kind of thing is called, and which of its facts are shown, in order, the first
+# of them being its words
+_KINDS: dict[str, tuple[str, list[tuple[str, str]]]] = {
+    "Agent": ("agent", [("name", "name"), ("source_model", "model"), ("project", "project"),
+                        ("session", "session"), ("patronym", "patronym")]),
+    "Seat": ("seat", [("handle", "handle"), ("house", "house"), ("intended_model", "model"),
+                      ("anchor_cwd", "folder")]),
+    "Person": ("person", [("name", "name"), ("role", "role"), ("title", "title")]),
+    "Organization": ("organization", [("description", "what it is"), ("name", "name"),
+                                      ("headquarters", "headquarters"),
+                                      ("funding_type", "funding")]),
+    "SoftwareProject": ("project", [("name", "name"), ("lifecycle", "stage"),
+                                    ("lifecycle_because", "why"), ("on_disk_path", "folder"),
+                                    ("remote_url", "remote")]),
+    "File": ("file", [("name", "name"), ("role", "role"), ("ext", "kind of file")]),
+    "Reference": ("reference", [("body", "words"), ("name", "name"), ("vendor", "from"),
+                                ("topic", "about"), ("source_url", "address")]),
+    "Practice": ("practice", [("statement", "the practice"),
+                              ("failure_prevented", "what it prevents"),
+                              ("surface", "where")]),
+    "Worktree": ("worktree", [("branch", "branch"), ("on_disk_path", "folder")]),
+    "URL": ("web address", [("project", "project")]),
+    "BlindSpot": ("blind spot", [("cannot_see", "cannot see"), ("verify_with", "check with"),
+                                 ("surface", "where")]),
+    "Superstition": ("superstition", [("statement", "the belief"), ("killed_at", "ended"),
+                                      ("killed_by", "ended by")]),
+    "Tension": ("tension", [("pole_a", "one side"), ("pole_b", "the other side"),
+                            ("lean", "leans"), ("lean_why", "why")]),
+    "Proposal": ("proposal", [("candidate", "proposal"), ("status", "status"),
+                              ("miner", "proposed by"), ("owner", "owner"),
+                              ("evidence_pointer", "evidence"), ("expires_at", "expires")]),
+    "Type": ("type", [("description", "what it is"), ("name", "name"), ("kind", "kind")]),
+    "SystemSource": ("source", [("role", "role"), ("project", "project")]),
+}
+THINGS = tuple(_KINDS)
+
+# a link read from its own end ("out") and from the other ("in"), in words
+_WORDS: dict[str, tuple[str, str]] = {
+    "in_repo": ("belongs to", "holds"), "sent_by": ("sent by", "sent"),
+    "addressed_to": ("addressed to", "received"), "broadcast_to": ("broadcast to", "broadcast"),
+    "committed_by": ("committed by", "committed"), "authored_by": ("written by", "wrote"),
+    "recorded_by": ("recorded by", "recorded"), "closed_by": ("closed by", "closed"),
+    "resolved_by": ("settled by", "settled"), "answers": ("answers", "answered by"),
+    "decided_in": ("decided in", "decisions made here"),
+    "replies_to": ("replies to", "answered by"),
+    "owned_by": ("owned by", "owns"), "holds": ("holds", "held by"),
+    "follows": ("follows", "followed by"), "cites": ("cites", "cited by"),
+    "grounded_by": ("rests on", "supports"), "supersedes": ("replaces", "replaced by"),
+    "implements": ("implements", "implemented by"), "narrows": ("narrows", "narrowed by"),
+    "same_as": ("same as", "same as"), "informs": ("informs", "informed by"),
+    "mentions": ("mentions", "mentioned by"), "works_in": ("works in", "worked in by"),
+    "managed_by": ("managed by", "manages"), "spawned_by": ("started by", "started"),
+    "acts_for": ("acts for", "acted for by"), "in_thread": ("in the thread of", "holds mail"),
+    "noted_in": ("noted in", "notes"), "ruled_by": ("ruled by", "rules"),
+}
+
+
+def _plural(kind: str, n: int) -> str:
+    base = {"SoftwareProject": "project", "BlindSpot": "blind spot", "URL": "web address",
+            "SystemSource": "source"}.get(kind, kind.lower())
+    if n == 1:
+        return base
+    return base[:-1] + "ies" if base.endswith("y") else base + "s"
+
+
+def _words(direction: str, link: str, kinds: list[tuple[str, int]], n: int) -> str:
+    out, back = _WORDS.get(link, (link.replace("_", " "), link.replace("_", " ") + " (from)"))
+    phrase = out if direction == "out" else back
+    parts = ", ".join(f"{c:,} {_plural(k, c)}" for k, c in kinds[:3]) or f"{n:,}"
+    return f"{phrase}: {parts}"
+
+
+def _text(value: Any) -> str:
+    import json
+    if value is None:
+        return ""
+    try:
+        value = json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        pass
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+async def _short_words(pool: asyncpg.Pool, ids: list[Any]) -> dict[Any, str]:
+    if not ids:
+        return {}
+    rows = await pool.fetch(
+        "SELECT object_id, name, value::text AS v FROM assertions "
+        "WHERE object_id = ANY($1::uuid[]) AND is_current AND name IN ('summary','subject',"
+        "'statement','body','candidate','handle','name','branch','cannot_see','description') "
+        "ORDER BY object_id", ids)
+    order = ["summary", "subject", "statement", "candidate", "cannot_see", "description",
+             "body", "handle", "name", "branch"]
+    best: dict[Any, tuple[int, str]] = {}
+    for r in rows:
+        rank = order.index(r["name"])
+        if r["object_id"] not in best or rank < best[r["object_id"]][0]:
+            best[r["object_id"]] = (rank, _text(r["v"]))
+    return {k: v[1][:200] for k, v in best.items()}
+
+
+async def _groups(pool: asyncpg.Pool, obj: Any, direction: str) -> list[dict[str, Any]]:
+    """The links of one direction, grouped by the kind of link and counted, newest few of each."""
+    near, far = ("from_id", "to_id") if direction == "out" else ("to_id", "from_id")
+    counts = await pool.fetch(
+        f"SELECT type, count(*) AS n, max(created_at) AS last FROM links WHERE {near} = $1 "
+        "AND type <> 'possible_upstream' GROUP BY type ORDER BY count(*) DESC", obj)
+    groups: list[dict[str, Any]] = []
+    for c in counts:
+        rows = await pool.fetch(
+            f"SELECT o.id, o.type AS otype, o.canonical, l.created_at FROM links l "
+            f"JOIN objects o ON o.id = l.{far} WHERE l.{near} = $1 AND l.type = $2 "
+            "ORDER BY l.created_at DESC LIMIT $3", obj, c["type"],
+            KIND_SAMPLE if c["n"] > EXAMPLES else EXAMPLES)
+        kinds: dict[str, int] = {}
+        for r in rows:
+            kinds[r["otype"]] = kinds.get(r["otype"], 0) + 1
+        sampled = c["n"] > len(rows)
+        if sampled:     # the kinds of a big group are scaled from its newest links
+            scale = c["n"] / max(len(rows), 1)
+            kinds = {k: max(1, round(v * scale)) for k, v in kinds.items()}
+        ranked = sorted(kinds.items(), key=lambda kv: -kv[1])
+        groups.append({
+            "direction": direction, "type": c["type"], "n": int(c["n"]), "last": c["last"],
+            "kinds": ranked, "sampled": sampled, "rows": rows[:EXAMPLES]})
+    return groups
+
+
+async def _proposal_words(pool: asyncpg.Pool, raw: str) -> str:
+    """A proposal's payload as a sentence: the objects it names by their names, not their ids."""
+    import json
+    try:
+        p = json.loads(raw)
+    except ValueError:
+        return raw
+    if not isinstance(p, dict):
+        return raw
+    names: dict[str, str] = {}
+    ids = [p[k] for k in ("from_id", "to_id") if isinstance(p.get(k), str)]
+    if ids:
+        try:
+            for r in await pool.fetch(
+                    "SELECT id::text AS id, canonical FROM objects WHERE id::text = ANY($1)", ids):
+                names[r["id"]] = r["canonical"]
+        except asyncpg.PostgresError:
+            names = {}
+    if p.get("kind") == "link":
+        a = names.get(str(p.get("from_id")), "one thing")
+        b = names.get(str(p.get("to_id")), "another")
+        return (f"Proposes the link '{p.get('link_type', '?')}' from {a} to {b}"
+                + (f"; the signal was {p['signal']}" if p.get("signal") else ""))
+    return "; ".join(f"{k}: {v}" for k, v in p.items())[:600]
+
+
+async def read_thing(pool: asyncpg.Pool, anchor: asyncpg.Record, *,
+                     guesses: bool = False) -> dict[str, Any]:
+    """The story of a thing that is not a request, an answer or a change."""
+    kind, canonical, obj = anchor["type"], anchor["canonical"], anchor["id"]
+    label, wanted = _KINDS[kind]
+    facts = await pool.fetch(
+        "SELECT name, value::text AS v, source_id, observed_at FROM assertions "
+        "WHERE object_id = $1 AND is_current ORDER BY observed_at", obj)
+    by_name: dict[str, tuple[str, str, datetime]] = {}
+    for f in facts:
+        by_name[f["name"]] = (_text(f["v"]), str(f["source_id"] or ""), f["observed_at"])
+    fields = [{"label": lab, "value": by_name[name][0][:600]}
+              for name, lab in wanted if name in by_name and by_name[name][0]]
+    if kind == "Proposal" and fields:
+        fields[0]["value"] = await _proposal_words(pool, by_name["candidate"][0])
+        fields = [f for f in fields if f["label"] != "evidence"]
+    if kind == "URL":                     # its words are the address itself
+        fields.insert(0, {"label": "address", "value": canonical})
+    first = next((by_name[n] for n, _ in wanted if n in by_name), None)
+    made_by = first[1] if first else None
+    changed_at = max((f["observed_at"] for f in facts), default=None)
+
+    out_groups, in_groups = await asyncio.gather(
+        _groups(pool, obj, "out"), _groups(pool, obj, "in"))
+    groups = sorted(out_groups + in_groups, key=lambda g: -g["n"])
+    ids = [r["id"] for g in groups for r in g["rows"]]
+    said = await _short_words(pool, ids)
+    links = [{
+        "direction": g["direction"], "type": g["type"], "n": g["n"],
+        "kinds": [{"kind": k, "n": n} for k, n in g["kinds"]], "sampled": g["sampled"],
+        "words": _words(g["direction"], g["type"], g["kinds"], g["n"]),
+        "last": g["last"].isoformat() if g["last"] else None,
+        "examples": [{"ref": r["canonical"], "kind": r["otype"], "text": said.get(r["id"], ""),
+                      "at": r["created_at"].isoformat()} for r in g["rows"]]}
+        for g in groups]
+    project = None
+    for g in out_groups:
+        if g["type"] == "in_repo" and g["rows"]:
+            project = g["rows"][0]["canonical"].removeprefix("repo:")
+    if kind == "SoftwareProject":
+        project = canonical.removeprefix("repo:")
+    if project is None and "project" in by_name:
+        project = by_name["project"][0] or None
+    thing = {
+        "title": (fields[0]["value"] if fields else canonical)[:300],
+        "text": fields[0]["value"] if fields else "",
+        "fields": fields,
+        "made_by": made_by, "made_at": anchor["created_at"].isoformat(),
+        "changed_at": changed_at.isoformat() if changed_at else None}
+    story: dict[str, Any] = {
+        "ref": canonical, "kind": label, "project": project, "thing": thing,
+        "links": links, "links_total": sum(g["n"] for g in groups),
+        "asked": None, "answered": None, "changed": [],
+        "took": {"ask_to_answer_s": None, "answer_to_change_s": None,
+                 "ask_to_last_change_s": None},
+        "around": None, "exchange": None, "sources": ["links"],
+        "guesses_included": bool(guesses)}
+    if guesses:
+        rows = await pool.fetch(
+            "SELECT b.type, b.canonical FROM links l JOIN objects b ON b.id = l.to_id "
+            "WHERE l.from_id = $1 AND l.type = 'possible_upstream' "
+            "ORDER BY l.created_at DESC LIMIT 12", obj)
+        story["guesses"] = [{"ref": r["canonical"], "type": r["type"], "guess": True}
+                            for r in rows]
+    return story

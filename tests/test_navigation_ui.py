@@ -163,6 +163,15 @@ async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search
             await r.fulfill(**json_body({"commands": [{"name": "compact", "about": "Sum up this conversation"}, {"name": "cost", "about": "What it has cost"}]}))
         elif bare.endswith("/conversation"):
             await r.fulfill(**json_body({"items": [], "older": None, "latest": "0", "name": "Ada"}))
+        elif bare == "/objects/kinds":
+            def _k(t: str, name: str, n: int) -> dict[str, Any]:
+                return {"type": t, "name": name, "count": n, "opens": "page", "opens_words": "its page"}
+            await r.fulfill(**json_body({"total": 43, "families": [], "groups": [
+                {"key": "work", "name": "Work", "count": 13, "kinds": [_k("Decision", "Decisions", 10), _k("Thread", "Threads", 3)]},
+                {"key": "changes", "name": "Changes", "count": 8, "kinds": [_k("File", "Files", 8)]},
+                {"key": "messages", "name": "Messages", "count": 12, "kinds": [_k("Message", "Messages", 12)]},
+                {"key": "people", "name": "Agents and people", "count": 7, "kinds": [_k("Seat", "Seats", 5), _k("Person", "People", 2)]},
+                {"key": "suggestions", "name": "Suggestions", "count": 3, "kinds": [_k("Proposal", "Proposals", 3)]}]}))
         elif bare == "/objects/counts":
             await r.fulfill(**json_body({"total": 50, "by_type": {"Decision": 10, "File": 8, "Seat": 5, "Person": 2, "Message": 12, "Type": 7, "Proposal": 3, "Thread": 3}}))
         elif bare == "/schema":
@@ -957,7 +966,7 @@ def test_the_menu_keeps_its_place_on_the_map(chromium_available: bool) -> None:
     assert without and without == with_types
 
 
-def test_the_map_says_its_two_totals_in_words_and_plural_kinds_in_our_words(chromium_available: bool) -> None:
+def test_the_map_says_one_total_in_words_and_the_six_groups_in_our_words(chromium_available: bool) -> None:
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
         calls: list[tuple[str, str, Any]] = []
@@ -973,8 +982,8 @@ def test_the_map_says_its_two_totals_in_words_and_plural_kinds_in_our_words(chro
             return out
 
     got = _run(go())
-    assert got["total"] == "43 listed \u00b7 82 on the map"   # the 7 type definitions in the fake census are not counted
-    assert got["pills"] == ["ALL", "Decisions", "Threads", "Files", "Seats", "People", "Messages"] or got["pills"] == ["All", "Decisions", "Threads", "Files", "Seats", "People", "Messages"]
+    assert got["total"] == "43 in all"   # one number for the list and the map; the 7 type definitions in the fake census are not counted
+    assert got["pills"] == ["ALL", "Work", "Changes", "Messages", "Agents and people", "Suggestions"]
     assert got["pill"][0] == "All projects" and got["pill"][2] == "All projects" and "project" in got["pill"][1] and "repo" not in got["pill"][1].lower()
     assert not got["errors"], got["errors"]
 

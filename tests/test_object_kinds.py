@@ -99,6 +99,15 @@ async def test_families_come_from_who_governs_and_who_manages_whom(actions: Acti
         "seat:lead1", "seat:worker1", "seat:worker2"]
     assert fams["seat:leadA"]["head"] == "repo:pe" and fams["seat:leadA"]["container"] is False
     assert fams["seat:leadA"]["shared"] == ["repo:pg"] == fams["seat:leadB"]["shared"]
+    await actions.assert_property(lead, "name", "Leadname", "test", NOW, 0.9)
+    allv = await kinds.families_and_counts(pool)
+    fam = next(x for x in allv["families"] if x["lead"] == "seat:lead1")
+    assert fam["name"] == "Leadname"
+    assert allv["family_of"]["pa"] == allv["family_of"]["hub"] == "Leadname" and "solo" not in allv["family_of"]
+    # one read for all scopes gives the same numbers as asking for each scope alone
+    assert allv["projects"]["repo:pa"]["total"] == (await kinds.map_overview(pool, project=["pa"]))["total"]
+    assert fam["total"] == (await kinds.map_overview(pool, project=["hub"]))["total"]
+    assert all(g["count"] == sum(k["count"] for k in g["kinds"]) for g in fam["groups"])
     # asking by the container's name stands for the whole family: its projects and itself
     got = await kinds.map_overview(pool, project=["hub"])
     assert got["scope"] == ["repo:hub", "repo:pa", "repo:pb", "repo:pc", "repo:pd"]

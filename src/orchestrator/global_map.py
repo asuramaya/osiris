@@ -11,7 +11,8 @@ the page can ask again shortly). With no reader nothing runs after the first cou
 
 Projects led from one place are a family (`object_kinds.project_families`). Its projects are always
 clouds, however small; the house its lead keeps for the agents is the family's centre and no cloud
-of its own; a project two families lead is one cloud, named by both."""
+of its own; a project two families lead is one cloud, named by both. A project that grew out of
+another is named with it (`forks`), so the page can put the two side by side."""
 from __future__ import annotations
 
 import asyncio
@@ -87,6 +88,7 @@ class Counted:
     lines: dict[tuple[str, str], Series]            # two people, sorted -> messages
     people: dict[str, dict[str, Any]]               # who can be written to, by key
     families: list[dict[str, Any]] = field(default_factory=list)
+    forks: list[list[str]] = field(default_factory=list)    # [the later project, the earlier]
     who: dict[str, str] = field(default_factory=dict)   # an agent's object id -> person
 
     def step(self, at: datetime, *, up: bool) -> datetime:
@@ -117,18 +119,26 @@ SELECT a, b, max(last) AS last, array_agg(extract(epoch FROM at)::bigint ORDER B
 FROM steps GROUP BY 1, 2"""
 
 
+_FORKS = """
+SELECT DISTINCT n.canonical AS later, o.canonical AS earlier FROM links l
+JOIN objects n ON n.id = l.from_id AND n.type = 'SoftwareProject'
+JOIN objects o ON o.id = l.to_id AND o.type = 'SoftwareProject'
+WHERE l.type = 'forked_from' AND (l.valid_until IS NULL OR l.valid_until > now()) ORDER BY 1, 2"""
+
+
 async def count(pool: asyncpg.Pool) -> Counted:
     """The one heavy read; the database does the work and answers with a few thousand numbers."""
     now = datetime.now(UTC)
     since = (now - HOURLY).replace(hour=0, minute=0, second=0, microsecond=0)
-    rows, mail, reachable, families = await asyncio.gather(
+    rows, mail, reachable, families, forks = await asyncio.gather(
         filing.tally(pool, since), pool.fetch(_LINES, OPERATOR_ADDR, since, timeout=60),
-        messages.people(pool), project_families(pool))
+        messages.people(pool), project_families(pool), pool.fetch(_FORKS))
     names = {r["id"]: (r["canonical"].removeprefix("repo:"), r["status"]) for r in await pool.fetch(
         "SELECT id, canonical, status FROM objects WHERE id = ANY($1::uuid[])",
         [i for i in {r["project_id"] for r in rows} if i])}
     got = Counted(now, since, {}, set(), {}, {}, {}, {p["id"]: p for p in reachable},
-                  families)
+                  families, [[r[k].removeprefix("repo:") for k in ("later", "earlier")]
+                             for r in forks])
     for r in rows:
         if r["type"] == DEFINITION_KIND:
             continue        # what describes the kinds is counted nowhere
@@ -314,7 +324,7 @@ def picture(
         "counted": got.when.isoformat(timespec="seconds"),
         "since": begin.isoformat(), "until": end.isoformat(),
         "projects": sorted(clouds, key=by_size), "quiet": sorted(quiet, key=by_size),
-        "families": families, "groups": _groups(got),
+        "families": families, "forks": got.forks, "groups": _groups(got),
         "unfiled": _cloud(got.unfiled, start, stop), "upkeep": _cloud(got.upkeep, start, stop),
         "agents": sorted(people.values(), key=lambda p: (str(p["project"]), str(p["name"]))),
         "lines": sorted(lines, key=lambda x: (-x[2], x[0], x[1])), "nameless": nameless}

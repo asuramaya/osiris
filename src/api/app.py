@@ -512,6 +512,14 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         return await map_overview(p, project=project, case_id=case_id)
 
+    @app.get("/objects/families")
+    async def object_families(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
+        """Every project and every family with its kinds and counts, from one read; and
+        {project name: family name} for the pages that only need who belongs together."""
+        from src.orchestrator.object_kinds import families_and_counts
+
+        return await families_and_counts(p)
+
     @app.get("/objects")
     async def list_objects(
         p: asyncpg.Pool = Depends(get_pool),

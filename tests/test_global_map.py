@@ -157,6 +157,14 @@ async def test_every_generation_of_a_person_is_one_end_of_one_line(actions: Acti
     assert {p["name"] for p in out["agents"]} == {"One", "Two", None}
 
 
+async def test_a_project_that_grew_out_of_another_is_named_with_it(actions: Actions) -> None:
+    now = datetime.now(UTC)
+    ids = [await actions.create_or_find_object("SoftwareProject", f"repo:{n}", "test")
+           for n in ("later", "earlier", "other")]
+    await actions.create_link(ids[0], ids[1], "forked_from", "test", now, 0.9)
+    assert picture(await gm.count(actions.pool), [])["forks"] == [["later", "earlier"]]
+
+
 async def test_readers_share_one_count_and_get_the_kept_one_at_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -200,7 +208,7 @@ async def test_the_address_answers_the_console_and_refuses_a_wrong_span(actions:
         ok = await c.get("/map/global")
         assert ok.status_code == 200 and set(ok.json()) == {
             "counted", "since", "until", "projects", "quiet", "unfiled", "upkeep", "agents",
-            "lines", "nameless", "families", "groups", "renewing"}
+            "lines", "nameless", "families", "groups", "renewing", "forks"}
         json.dumps(ok.json())
         wrong = await c.get("/map/global", params={"since": "2026-02-02", "until": "2026-01-01"})
         assert wrong.status_code == 400

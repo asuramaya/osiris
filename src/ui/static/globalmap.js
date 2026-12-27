@@ -23,8 +23,9 @@ function gmSize(things) { return 13 + Math.sqrt(things || 0) * 0.5; }
 
 // ── Where things stand ──────────────────────────────────────────────────────
 /* `kept` is what stood somewhere before ({name: [x, y]}): those do not move. The others are put near what they belong to (a
- * family's projects around its centre, a project two families lead between both) and pushed until nothing overlaps. */
-function gmPlaces(projects, families, kept) {
+ * family's projects around its centre, a project two families lead between both, a project beside the one it grew out of)
+ * and pushed until nothing overlaps. */
+function gmPlaces(projects, families, kept, forks) {
   kept = kept || {};
   var all = [], by = {};
   var add = function(key, r, first) { var k = kept[key], n = { key: key, r: r, x: k ? k[0] : first[0], y: k ? k[1] : first[1], fixed: !!k, homes: [] }; by[key] = n; all.push(n); return n; };
@@ -40,18 +41,23 @@ function gmPlaces(projects, families, kept) {
     if (mine.length) { var a = r() * 6.283, d = 60 + gmSize(p.things); at = [mine.reduce(function(s, h) { return s + h.x; }, 0) / mine.length + Math.cos(a) * (mine.length > 1 ? 4 : d), mine.reduce(function(s, h) { return s + h.y; }, 0) / mine.length + Math.sin(a) * (mine.length > 1 ? 4 : d)]; }
     add('p:' + p.name, gmSize(p.things), at).homes = mine;
   });
+  (forks || []).forEach(function(f) {   // the smaller of the two goes to the larger; one that has a family stays in it
+    var a = by['p:' + f[0]], b = by['p:' + f[1]]; if (!a || !b || a === b) return; if (a.r > b.r) { var c = a; a = b; b = c; }
+    if (a.homes.length || a.beside || b.beside === a) return; a.beside = b; if (!a.fixed) { a.x = b.x + a.r; a.y = b.y + b.r + a.r; }
+  });
   if (all.every(function(n) { return n.fixed; })) return by;
   for (var round = 0; round < 420; round++) {
     var pull = 0.05 * (1 - round / 460);
     all.forEach(function(n) {
       if (n.fixed) return;
       if (n.homes.length) n.homes.forEach(function(h) { n.x += (h.x - n.x) * pull * 1.5 / n.homes.length; n.y += (h.y - n.y) * pull * 1.5 / n.homes.length; });
+      else if (n.beside) { n.x += (n.beside.x - n.x) * pull * 1.5; n.y += (n.beside.y - n.y) * pull * 1.5; }
       else if (n.reach) { n.x -= n.x * pull * 0.12; n.y -= n.y * pull * 0.5; }
       else if (n.key !== 'you:') { n.x -= n.x * pull * 0.2; n.y -= n.y * pull * 0.62; }
     });
     for (var i = 0; i < all.length; i++) for (var j = i + 1; j < all.length; j++) {
       var a = all[i], b = all[j]; if (a.fixed && b.fixed) continue;
-      var own = a.homes.indexOf(b) >= 0 || b.homes.indexOf(a) >= 0, need = a.r + b.r + (own ? 8 : 34);
+      var own = a.homes.indexOf(b) >= 0 || b.homes.indexOf(a) >= 0, need = a.r + b.r + (own ? 8 : a.beside === b || b.beside === a ? 12 : 34);
       // who is not of a family keeps off its ground; two families share ground only through a project of both
       if (!own && a.reach && !b.homes.length && !b.reach) need = Math.max(need, a.reach + b.r);
       if (!own && b.reach && !a.homes.length && !a.reach) need = Math.max(need, b.reach + a.r);
@@ -74,8 +80,8 @@ function gmPlaces(projects, families, kept) {
   return by;
 }
 // The kept places: what this browser has seen, and what is new put among it.
-function gmPlacesKept(projects, families) {
-  var kept = gmStore(GM_PLACES), by = gmPlaces(projects, families, kept && typeof kept === 'object' ? kept : {}), out = Object.assign({}, kept || {});
+function gmPlacesKept(projects, families, forks) {
+  var kept = gmStore(GM_PLACES), by = gmPlaces(projects, families, kept && typeof kept === 'object' ? kept : {}, forks), out = Object.assign({}, kept || {});
   Object.keys(by).forEach(function(k) { out[k] = [Math.round(by[k].x), Math.round(by[k].y)]; });
   if (JSON.stringify(out) !== JSON.stringify(kept)) gmStore(GM_PLACES, out);
   return by;
@@ -102,9 +108,14 @@ function gmBuild(d, places) {
     if (lead[a.id]) { var m = lead[a.id]; m.led = put({ id: a.id, t: 'a', name: a.name || 'An agent', a: a, home: m, x: m.x, y: m.y, r: 7, ox: 0, oy: 1, gone: !a.state }); return; }
     var home = a.project && low[String(a.project).toLowerCase()]; if (home) (around[home.id] = around[home.id] || []).push(a); else away.push(a);
   });
-  Object.keys(around).forEach(function(id) {
+  var stands = nodes.filter(function(n) { return n.t === 'a' || n.t === 'y'; });
+  Object.keys(around).sort().forEach(function(id) {
     var home = by[id], list = around[id].sort(function(a, b) { return a.id < b.id ? -1 : 1; }), here = list.filter(function(a) { return a.state; }), gone = list.filter(function(a) { return !a.state; });
-    here.forEach(function(a, i) { var w = i / here.length * 6.283 - 1.2, R = home.r + 17; put({ id: a.id, t: 'a', name: a.name || 'An agent', a: a, home: home, x: home.x + Math.cos(w) * R, y: home.y + Math.sin(w) * R, r: 7, ox: Math.cos(w), oy: Math.sin(w) }); });
+    here.forEach(function(a, i) { var w0 = i / here.length * 6.283 - 1.2, w = w0, R = home.r + 17;
+      // where two clouds meet, the spot may be somebody's already: a little further along the circle then, or on the next one out
+      var taken = function() { return stands.some(function(s) { return Math.hypot(s.x - home.x - Math.cos(w) * R, s.y - home.y - Math.sin(w) * R) < 30; }); };
+      for (var k = 1; k < 200 && taken(); k++) { if (k % 40 === 0) R += 26; w = w0 + (k % 2 ? 1 : -1) * Math.ceil(k % 40 / 2) * 14 / R; }
+      stands.push(put({ id: a.id, t: 'a', name: a.name || 'An agent', a: a, home: home, x: home.x + Math.cos(w) * R, y: home.y + Math.sin(w) * R, r: 7, ox: Math.cos(w), oy: Math.sin(w) })); });
     // who is not at work now stands inside the cloud, small: it is there because of a line
     gone.forEach(function(a) { var r = gmDice(a.id), w = r() * 6.283, R = home.r * (0.35 + 0.5 * r()); put({ id: a.id, t: 'a', name: a.name || 'An agent', a: a, home: home, x: home.x + Math.cos(w) * R, y: home.y + Math.sin(w) * R, r: 3.2, ox: Math.cos(w), oy: Math.sin(w), gone: true }); });
   });
@@ -143,8 +154,8 @@ async function gmRead(at) {
 }
 function gmTake(got, at) {
   var first = !GM.data; GM.data = got; if (!at) GM.live = got;
-  if (!GM.places || !at) GM.places = gmPlacesKept(got.projects, got.families);
-  else { var missing = got.projects.some(function(p) { return !GM.places['p:' + p.name]; }); if (missing) GM.places = Object.assign({}, gmPlaces(got.projects, got.families, gmStore(GM_PLACES) || {}), GM.places); }
+  if (!GM.places || !at) GM.places = gmPlacesKept(got.projects, got.families, got.forks);
+  else { var missing = got.projects.some(function(p) { return !GM.places['p:' + p.name]; }); if (missing) GM.places = Object.assign({}, gmPlaces(got.projects, got.families, gmStore(GM_PLACES) || {}, got.forks), GM.places); }
   var b = gmBuild(got, GM.places); GM.nodes = b.nodes; GM.by = b.by; GM.lines = b.lines; GM.quiet = b.quiet;
   if (GM.hover) GM.hover = GM.by[GM.hover.id] || null;
   if (GM.into && !GM.by[GM.into]) GM.into = '';
@@ -210,7 +221,7 @@ function gmTipHtml(n) {
   if (n.line) { var l = n.line; return '<b>' + gmText(l.a.name) + ' and ' + gmText(l.b.name) + '</b><span>' + gmMany(l.n, 'message') + ', the last ' + gmText(gmAgo(l.last)) + '</span>'; }
   if (n.t === 'p' || n.t === 'q') {
     var f = gmFilter(), g = f.group && GM.data.groups.find(function(x) { return x.key === f.group; }), part = g && n.p.kinds ? gmCount(gmShare(n.p, f.kinds).n) + ' in ' + g.name + ' of ' : '';
-    return '<b>' + gmText(n.name) + '</b><span>' + part + gmMany(n.p.things, 'thing') + ', ' + gmCount(n.p.new) + ' of them new in the seven days before' + (n.p.last ? '. Last moved ' + gmText(gmAgo(n.p.last)) : '') + '</span>' + (n.homes.length > 1 ? '<span>Led by ' + n.homes.map(function(h) { return gmText(h.name); }).join(' and ') + '</span>' : '');
+    return '<b>' + gmText(n.name) + '</b><span>' + part + gmMany(n.p.things, 'thing') + ', ' + gmCount(n.p.new) + ' of them new in the seven days before' + (n.p.last ? '. Last moved ' + gmText(gmAgo(n.p.last)) : '') + '</span>' + (GM.data.forks || []).filter(function(f) { return f[0] === n.name || f[1] === n.name; }).map(function(f) { return '<span>' + (f[0] === n.name ? 'Grew out of ' + gmText(f[1]) : gmText(f[0]) + ' grew out of it') + '</span>'; }).join('') + (n.homes.length > 1 ? '<span>Led by ' + n.homes.map(function(h) { return gmText(h.name); }).join(' and ') + '</span>' : '');
   }
   if (n.t === 'f') return '<b>' + gmText(n.name) + '</b><span>A family of ' + gmMany(n.all.length, 'project') + ': ' + n.all.map(function(p) { return gmText(p.name); }).join(', ') + '</span>';
   if (n.t === 'y') return '<b>You</b><span>' + gmMany(GM.lines.filter(function(l) { return l.a === n || l.b === n; }).length, 'agent') + ' wrote with you</span>';
