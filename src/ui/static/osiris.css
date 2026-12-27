@@ -2311,6 +2311,9 @@ button.home-act:disabled { opacity: .55; cursor: default; }
 .talk-turn.agent pre code { background: none; padding: 0; }
 .talk-steps, .talk-note { color: var(--muted); font-size: 13px; margin-bottom: 14px; overflow-wrap: anywhere; }
 .talk-steps summary, .talk-note summary { cursor: pointer; }
+.talk-thought { color: var(--muted); font-size: 13px; margin-bottom: 14px; overflow-wrap: anywhere; }
+.talk-thought summary { cursor: pointer; display: flex; align-items: center; min-height: 32px; font-style: italic; }
+.talk-thought p { margin: 4px 0 8px 14px; white-space: pre-wrap; }
 details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 14px; }
 .talk-step-name { color: var(--text); }
 .talk-step-state.failed { color: var(--danger-text); }

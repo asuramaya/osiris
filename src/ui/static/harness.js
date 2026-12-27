@@ -5,7 +5,7 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homePost } = require('./home.js');
 }
-var HARN = { by: {}, open: null, busy: null, say: {}, turn: 0, focus: null };
+var HARN = { by: {}, runs: {}, open: null, busy: null, say: {}, turn: 0, focus: null };
 const HARN_EVERY = 20000;
 
 function harnessOf(job) { return HARN.by[job] || {}; }
@@ -75,13 +75,14 @@ function harnessRepaint(focus) {
 // One asking at a time. Who asks while one is on its way gets a fresh one right after it: the answer on its way may be older than a change just made.
 async function harnessRead(job) {
   if (!job) return;
-  if (HARN.reading === job) { HARN.again = job; return HARN.run; }
-  HARN.reading = job; HARN.again = null;
-  HARN.run = (async function() {
-    do { HARN.again = null; await harnessReadOnce(job); } while (HARN.again === job && HARN.reading === job);
-    if (HARN.reading === job) HARN.reading = null;
+  var on = HARN.runs[job];   // each agent has its own: looking at another one never drops this one's second reading
+  if (on) { on.again = true; return on.done; }
+  on = HARN.runs[job] = { again: false, done: null };
+  on.done = (async function() {
+    do { on.again = false; await harnessReadOnce(job); } while (on.again);
+    delete HARN.runs[job];
   })();
-  return HARN.run;
+  return on.done;
 }
 async function harnessReadOnce(job) {
   try {

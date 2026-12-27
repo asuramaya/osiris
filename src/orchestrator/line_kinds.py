@@ -85,8 +85,8 @@ BLOCKS: dict[str, tuple[str, str]] = {
     "text": ("shown", "words"), "image": ("shown", "a picture"),
     "tool_use": ("shown", "a step, a question, a message or a file"),
     "tool_result": ("shown", "what the step gave back"),
-    "thinking": ("left out", "its thoughts are its own; what it says stands in the chat"),
-    "redacted_thinking": ("left out", "the same, and nobody can read it"),
+    "thinking": ("shown", "a quiet folded line, only where the transcript holds its words"),
+    "redacted_thinking": ("left out", "sealed: nobody can read it, so no line is made"),
     "fallback": ("left out", "another model went on; that has a line of its own"),
     "tool_reference": ("left out", _TOOLS),
 }

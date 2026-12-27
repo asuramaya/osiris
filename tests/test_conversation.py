@@ -120,7 +120,7 @@ def test_only_typed_words_are_the_operators(tmp_path: Path) -> None:
         _line("user", "the launch brief"),
         _line("user", "caveat text", isMeta=True),
         _line("user", [{"type": "text", "text": "typed as a block"}]),
-        _line("assistant", [{"type": "thinking", "thinking": "hidden"},
+        _line("assistant", [{"type": "thinking", "thinking": "", "signature": "sealed"},
                             {"type": "text", "text": "visible"}]),
         _line("assistant", [{"type": "text", "text": "side"}], isSidechain=True),
         json.dumps({"type": "queue-operation", "content": "x"}), "not json at all",

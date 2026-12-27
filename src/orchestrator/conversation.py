@@ -35,6 +35,7 @@ DETAIL_LIMIT = 4000
 RESULT_REACH = 4 * 1024 * 1024
 # How far behind the end of the file a stream may start: further than this, the page reloads.
 AFTER_REACH = 4 * 1024 * 1024
+THOUGHT_MAX = 6000      # letters of one thought that are kept
 DEFAULT_LIMIT = 60
 # How far past a page to look for what the last turn on it goes on to do.
 TURN_REACH = 1024 * 1024
@@ -520,6 +521,10 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
                 items.append({"id": f"{offset}.{i}", "at": at, "who": "agent",
                               "text": str(block["text"]), "tool": None,
                               **({"failure": True} if synthetic else {})})
+            elif btype == "thinking" and str(block.get("thinking") or "").strip():
+                # only where the transcript really holds words of it; a sealed block has none
+                items.append({"id": f"{offset}.{i}", "at": at, "who": "thought", "tool": None,
+                              "text": str(block["thinking"]).strip()[:THOUGHT_MAX]})
             elif btype == "tool_use" and helper and block.get("name") == "SubagentHandback" and \
                     str((block.get("input") or {}).get("message") or "").strip():
                 # a helper hands its answer in by this call, not in plain text: the report is
@@ -687,7 +692,7 @@ def read_page(
         oldest = off
         if its or about_queue(raw):
             lines.append((off, raw))
-            count += sum(i["who"] not in ("plain", "recap") for i in its)
+            count += sum(i["who"] not in ("plain", "recap", "thought") for i in its)
         if count >= limit:
             break
     items = _in_order(path, lines, end, follow_queue(path, intent, helper))
@@ -698,9 +703,31 @@ def read_page(
         if it["who"] == "tool" and it["id"] in results:
             _fold(it, results[it["id"]])
     items = line_kinds.once(items, before is None)
+    _time_thoughts(items)
     classify_said(items, _turn_goes_on(path, end, intent, helper))
     return {"items": items, "older": str(oldest) if oldest > 0 and count >= limit else None,
             "latest": str(latest)}
+
+
+def _time_thoughts(items: list[dict[str, Any]]) -> None:
+    """How long a thought took: the time since the line before it, when both are dated and it is
+    under ten minutes. Nothing is said when the page holds nothing before it."""
+    prev: datetime | None = None
+    for it in items:
+        at = _when_of(it.get("at"))
+        if it["who"] == "thought" and at and prev:
+            secs = (at - prev).total_seconds()
+            if 0 < secs < 600:
+                it["seconds"] = round(secs)
+        if at:
+            prev = at
+
+
+def _when_of(raw: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(raw).replace("Z", "+00:00")) if raw else None
+    except ValueError:
+        return None
 
 
 def _in_order(

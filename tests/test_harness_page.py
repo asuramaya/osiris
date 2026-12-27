@@ -78,10 +78,10 @@ def test_a_read_asked_for_while_one_is_on_its_way_is_done_right_after_it(chromiu
         async with async_playwright() as p:
             browser, page, _errors = await _console(p, 1280, [])
             got: list[Any] = await page.evaluate("""async () => {
-              const real = netJson; let n = 0, now = 'old'; HARN.reading = null;
-              netJson = async (u) => { if (!u.endsWith('/zz/harness')) return real(u); n++; const say = now; await new Promise(r => setTimeout(r, 60)); return {mode: {now: say}}; };
-              const first = harnessRead('zz'); now = 'new'; await harnessRead('zz'); await first;
-              const out = [n, HARN.by.zz.mode.now, HARN.reading === 'zz']; netJson = real; return out; }""")
+              const real = netJson; let n = 0, now = 'old';
+              netJson = async (u) => { if (u.endsWith('/yy/harness')) return {}; if (!u.endsWith('/zz/harness')) return real(u); n++; const say = now; await new Promise(r => setTimeout(r, 60)); return {mode: {now: say}}; };
+              const first = harnessRead('zz'); now = 'new'; const second = harnessRead('zz'), other = harnessRead('yy'); await Promise.all([first, second, other]);
+              const out = [n, HARN.by.zz.mode.now, 'zz' in HARN.runs]; netJson = real; return out; }""")
             await browser.close()
             return got
     assert _run(go()) == [2, "new", False]

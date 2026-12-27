@@ -21,6 +21,7 @@ function stepsCount(n, one, many) { return n + ' ' + (n === 1 ? one : many || on
 function talkFacts(items) {
   var f = { steps: 0, failed: 0, commands: 0, read: 0, searches: 0, other: 0, files: {}, added: 0, removed: 0, ran: 0, passed: 0, testFailed: 0, auto: 0, from: null, to: null, first: null, last: null };
   items.forEach(function(i) {
+    if (i.kind === 'thought') return;   // what it reasoned is never part of what the stretch says it did
     if (i.at) { if (!f.from) f.from = i.at; f.to = i.at; }
     if (i.kind === 'automatic') f.auto++;
     if (i.kind !== 'step') return;
@@ -185,7 +186,19 @@ function stepsOpenHtml(it) {
   var t = it.tool || {}; if ((t.view || {}).kind === 'read' && !t.images) return talkStepHtml(it);   // its line says it all
   return '<div class="st now" data-item="' + homeText(it.id) + '"><div class="st-head">' + stepsHeadHtml(it) + '</div><div class="st-body">' + stepsBodyHtml(it) + '</div></div>';
 }
+// What the agent reasoned, where the transcript holds its words: one quiet folded line for a run of thoughts, closed until pressed
+function talkThoughtLabel(secs) { return !secs ? 'Thought' : secs < 90 ? 'Thought for ' + secs + ' s' : 'Thought for ' + Math.round(secs / 60) + ' min'; }
+function talkThoughtHtml(list) {
+  var secs = list.reduce(function(a, i) { return a + (i.seconds || 0); }, 0);
+  return '<details class="talk-thought" data-key="k' + homeText(list[0].id) + '" data-item="' + homeText(list[0].id) + '"><summary>' + talkThoughtLabel(secs) + '</summary>' + list.map(function(i) { return '<p>' + homeText(i.text) + '</p>'; }).join('') + '</details>';
+}
+function talkPartsHtml(items, open) {
+  var out = [], run = [], flush = function() { if (run.length) out.push(talkThoughtHtml(run)); run = []; };
+  items.forEach(function(i) { if (i.kind === 'thought') run.push(i); else { flush(); out.push(open && open[i.id] ? stepsOpenHtml(i) : talkPartHtml(i)); } });
+  flush(); return out.join('');
+}
 function talkPartHtml(it) {
+  if (it.kind === 'thought') return talkThoughtHtml([it]);
   if (it.kind === 'step') return talkStepHtml(it);
   return '<details class="st" data-key="a' + homeText(it.id) + '" data-item="' + homeText(it.id) + '"><summary><span class="talk-step-name">Automatic message</span> <span class="st-what">' + (typeof saidNoteTitle === 'function' ? homeText(saidNoteTitle(it.text)) : '') + '</span></summary><pre class="talk-auto">' + homeText(it.text) + '</pre></details>';
 }
@@ -193,7 +206,7 @@ function talkStretchHtml(g) {
   var id = homeText(g.id);
   if (!g.live) {
     if (g.items.length === 1) return '<div class="talk-stretch one">' + talkPartHtml(g.items[0]) + '</div>';
-    return '<details class="talk-stretch" data-key="t' + id + '"><summary><span class="talk-clock">' + homeText(stepsClock(g.items[0].at)) + '</span> <span>' + talkStretchLine(talkFacts(g.items)) + '</span></summary>' + g.items.map(talkPartHtml).join('') + '</details>';
+    return '<details class="talk-stretch" data-key="t' + id + '"><summary><span class="talk-clock">' + homeText(stepsClock(g.items[0].at)) + '</span> <span>' + talkStretchLine(talkFacts(g.items)) + '</span></summary>' + talkPartsHtml(g.items) + '</details>';
   }
   // the newest step is open, and so is every other that still runs (three at most); the few before it are rows
   var steps = g.items.filter(function(i) { return i.kind === 'step'; }), newest = steps[steps.length - 1], open = {};
@@ -201,8 +214,8 @@ function talkStretchHtml(g) {
   if (newest) open[newest.id] = 1;
   var firstOpen = g.items.findIndex(function(i) { return open[i.id]; }), cut = Math.max(0, (firstOpen < 0 ? g.items.length : firstOpen) - STEP_ROWS); if (cut < 3) cut = 0;
   var early = g.items.slice(0, cut);
-  return '<div class="talk-stretch live">' + (cut ? '<details class="st-early" data-key="t' + id + '"><summary><span>Before this: ' + talkStretchLine(talkFacts(early)) + '</span></summary>' + early.map(talkPartHtml).join('') + '</details>' : '') +
-    g.items.slice(cut).map(function(i) { return open[i.id] ? stepsOpenHtml(i) : talkPartHtml(i); }).join('') + '</div>';
+  return '<div class="talk-stretch live">' + (cut ? '<details class="st-early" data-key="t' + id + '"><summary><span>Before this: ' + talkStretchLine(talkFacts(early)) + '</span></summary>' + talkPartsHtml(early) + '</details>' : '') +
+    talkPartsHtml(g.items.slice(cut), open) + '</div>';
 }
 // Words written on the way: they stay where they were written.
 function talkNoteHtml(it) {
@@ -251,4 +264,4 @@ if (typeof document !== 'undefined') {
   });
   setInterval(stepsTick, 1000);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { talkFacts, talkStretches, talkStretchHtml, talkStepHtml, talkPartHtml, talkNoteHtml, talkWorkingLine, stepsBodyHtml, stepsChanged, stepsDiffHtml, stepsShortPath, stepsSpan };
+if (typeof module !== 'undefined' && module.exports) module.exports = { talkThoughtLabel, talkThoughtHtml, talkPartsHtml, talkFacts, talkStretches, talkStretchHtml, talkStepHtml, talkPartHtml, talkNoteHtml, talkWorkingLine, stepsBodyHtml, stepsChanged, stepsDiffHtml, stepsShortPath, stepsSpan };

@@ -27,7 +27,7 @@ import re
 from typing import Any
 
 KINDS = ("operator", "turn", "peer", "sent", "files", "condensed", "answer", "note",
-         "step", "automatic", "recap", "plain", "question", "failure")
+         "step", "automatic", "recap", "plain", "question", "failure", "thought")
 # a call that puts a question to the operator and waits for the answer
 QUESTION_CALLS = {"AskUserQuestion", "ExitPlanMode"}
 # calls that write a file: the one thing a stretch may truthfully say "changed"
@@ -91,7 +91,7 @@ def classify(items: list[dict[str, Any]], continues: str | None = None) -> None:
             item["kind"] = "peer"
         elif who == "note":
             item["kind"] = "automatic"
-        elif who in ("recap", "plain"):
+        elif who in ("recap", "plain", "thought"):
             item["kind"] = who
         elif item.get("failure"):
             item["kind"] = "failure"
@@ -100,6 +100,6 @@ def classify(items: list[dict[str, Any]], continues: str | None = None) -> None:
                 "question" if tool.get("raw") in QUESTION_CALLS else "step")
         else:
             item["kind"] = "text"
-        if item["kind"] not in ("operator", "peer", "condensed", "recap", "plain"):
+        if item["kind"] not in ("operator", "peer", "condensed", "recap", "plain", "thought"):
             turn.append(item)
     close(continues)

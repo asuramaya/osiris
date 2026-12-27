@@ -4,7 +4,7 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homeCan, homePost, pctLevel, pctHtml } = require('./home.js');
   var { harnessModeHtml, harnessTailHtml } = require('./harness.js');
-  var { talkFacts, talkStretches, talkStretchHtml, talkStepHtml, talkPartHtml, talkNoteHtml, talkWorkingLine } = require('./steps.js');
+  var { talkThoughtHtml, talkFacts, talkStretches, talkStretchHtml, talkStepHtml, talkPartHtml, talkNoteHtml, talkWorkingLine } = require('./steps.js');
   var { ownOrder, ownMerge, ownFateHtml } = require('./ownwords.js');
   var { saidHtml, saidKeep, saidRecapHtml } = require('./said.js');
   var { crewPermHtml, crewActsHtml, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml } = require('./crew.js');
@@ -205,7 +205,7 @@ function talkGroups(items) {
   var out = [];
   items.forEach(function(it) {
     var last = out[out.length - 1];
-    if (it.who === 'tool' || it.who === 'note') {
+    if (it.who === 'tool' || it.who === 'note' || it.who === 'thought') {
       if (last && last.kind === it.who) last.items.push(it);
       else out.push({ kind: it.who, id: it.id, items: [it] });
     } else out.push({ kind: it.who, id: it.id, items: [it] });
@@ -262,6 +262,7 @@ function talkGroupHtml(g, name, now, you) {
       (failed ? ', ' + failed + ' failed' : '') + ' · last: ' + homeText(last.name) + ' ' + homeText(last.summary) + '</summary>' +
       g.items.map(talkStepHtml).join('') + '</details>';
   }
+  if (g.kind === 'thought') return talkThoughtHtml(g.items);
   if (g.kind === 'note') {
     return '<details class="talk-note" data-key="n' + homeText(g.id) + '"><summary>' + (g.items.length === 1 ? 'Automatic message' : g.items.length + ' automatic messages') + '</summary>' +
       g.items.map(function(i) { return '<pre>' + homeText(i.text) + '</pre>'; }).join('') + '</details>';
