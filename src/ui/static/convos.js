@@ -23,7 +23,7 @@ function convosPath(sc, before) {
 async function convosLoad(sc) {
   if (!sc || CONVOS.on === false || (sc.kind === 'agent' && sc.name === sc.id)) return;   // an agent whose name is not read yet is asked for later
   try { CONVOS.read[convosKey(sc)] = await (typeof detGet === 'function' ? detGet(convosPath(sc)) : netJson(convosPath(sc))); CONVOS.on = true; }
-  catch (e) { if (CONVOS.on === null && /404|not found/i.test((e && e.message) || '')) CONVOS.on = false; else throw e; }
+  catch (e) { if (CONVOS.on === null && e && (e.status === 404 || /404|not found/i.test(e.message || ''))) CONVOS.on = false; else throw e; }
 }
 function convoWaitsForYou(c) { return !!c.unread_for_you || (c.waiting || []).some(function(w) { return w.person === 'You' && !w.seen; }); }
 function convosBy(sc) {

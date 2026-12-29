@@ -40,6 +40,7 @@ from src.actions.core import Actions
 from src.api import first_use
 from src.api.deps import get_pool
 from src.api.merge_words import plain_reason
+from src.api.session_words import SESSION_GONE
 from src.config.settings import get_settings
 from src.connectors.leases import LeaseStore
 from src.connectors.osint4all import suggest_manifests
@@ -2419,7 +2420,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         state = await asyncio.to_thread(conversation.find_job, job)
         if state is None:
-            return JSONResponse({"ok": False, "detail": "There is no such session."},
+            return JSONResponse({"ok": False, "detail": SESSION_GONE},
                                 status_code=404)
         if helper is not None:
             found = await asyncio.to_thread(agent_status.helper_transcript, state, helper)
@@ -2445,7 +2446,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return denied
         state = await asyncio.to_thread(conversation.find_job, job)
         if state is None:
-            return JSONResponse({"ok": False, "detail": "There is no such session."},
+            return JSONResponse({"ok": False, "detail": SESSION_GONE},
                                 status_code=404)
         return await asyncio.to_thread(slash.for_session, state)
 
@@ -2489,6 +2490,55 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         await _mark_not_delivered(p, page["items"])
         return {**head, **page, **({"helper_info": about} if about else {})}
 
+    @app.get("/seats/{seat}/conversation", response_model=None)
+    async def seat_conversation_route(
+        seat: str, request: Request, limit: int = 60, before: str | None = None,
+        agent: str | None = None, after: str | None = None,
+        p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """One page of the conversation of an agent that does not run, read from its file or from
+        Osiris's own store, newest first, the cursor going on into the session before
+        (orchestrator/inside.py). Reading starts nothing. Private: this machine, this console."""
+        from src.orchestrator import inside
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        try:
+            inside.parse_joint(before)
+            inside.parse_joint(after)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
+        sessions = await inside.seat_sessions(p, seat)
+        if after is not None:          # reading on, towards the newest
+            more = await inside.seat_forward(p, seat, after=after, limit=limit, sessions=sessions)
+            if more is None:
+                return JSONResponse(
+                    {"ok": False, "detail": "That place is not in this conversation."},
+                    status_code=404)
+            return more
+        if agent and not before:       # one generation's own place: its newest session
+            before = inside.start_of(sessions, agent) or before
+        page = await inside.seat_page(p, seat, before=before, limit=limit, sessions=sessions)
+        if page is None:
+            return JSONResponse(
+                {"ok": False, "detail": "Osiris has no conversation of this agent to show: no "
+                 "session is linked to it, and none was found in its folder.",
+                 "seat": seat}, status_code=404)
+        return {**page, "last_at": inside.last_at(sessions)}
+
+    @app.post("/seats/{seat}/conversation/find", response_model=None)
+    async def seat_conversation_find_route(
+        seat: str, request: Request, body: SeatFindBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """One piece of a search through the conversation of an agent that does not run, over all
+        its sessions (orchestrator/inside.py). The words travel in the body, never in the address.
+        Private: this machine, this console only."""
+        from src.orchestrator import inside
+
+        if (denied := _home_guard(request, reading=False)) is not None:
+            return denied
+        return await inside.find(p, seat, body.q, body.next)
+
     @app.get("/sessions/{job}/own", response_model=None)
     async def session_own_route(
         job: str, request: Request, before: str,
@@ -2520,10 +2570,12 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         this machine, this console only, as the conversation page itself."""
         import threading
 
-        from src.orchestrator import talk_search
+        from src.orchestrator import inside, talk_search
 
         if (denied := _home_guard(request, reading=False)) is not None:
             return denied
+        pool = getattr(request.app.state, "pool", None)   # no database: the running ones only
+        more = await inside.search_rows(pool) if pool is not None else []
         talk_search.begin(body.run)
         gone = threading.Event()
 
@@ -2537,7 +2589,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         watcher = asyncio.create_task(watch())
         try:
             return await asyncio.to_thread(
-                talk_search.search_piece, body.q, body.next, run=body.run, cancelled=gone)
+                talk_search.search_piece, body.q, body.next, run=body.run, cancelled=gone,
+                extra_rows=more)
         finally:
             watcher.cancel()
 
@@ -2567,7 +2620,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         way = await asyncio.to_thread(agent_status.helper_way, state, helper)
         at = time.time()
         ok, detail = await send(job, agent_status.helper_words(
-            found[1], helper, body.text, way, stop=body.stop), list_sessions=_listed)
+            found[1], helper, body.text, way, stop=body.stop), list_sessions=_listed,
+            person=False)       # for the helper: never the answer to its agent's question
         return {"ok": ok, "detail": detail, "at": at}
 
     @app.get("/sessions/{job}/helper/{helper}/handoff", response_model=None)
@@ -2581,7 +2635,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return denied
         state = await asyncio.to_thread(conversation.find_job, job)
         if state is None:
-            return JSONResponse({"ok": False, "detail": "There is no such session."},
+            return JSONResponse({"ok": False, "detail": SESSION_GONE},
                                 status_code=404)
         return await asyncio.to_thread(agent_status.helper_handoff, state, helper, since)
 
@@ -2678,7 +2732,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return denied
         state = await asyncio.to_thread(conversation.find_job, job)
         if state is None:
-            return JSONResponse({"ok": False, "detail": "There is no such session."},
+            return JSONResponse({"ok": False, "detail": SESSION_GONE},
                                 status_code=404)
         path = await asyncio.to_thread(conversation.find_transcript, state)
         return await asyncio.to_thread(read, state, path)
@@ -2725,7 +2779,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         from src.orchestrator import conversation
 
         if await asyncio.to_thread(conversation.find_job, job) is None:
-            return JSONResponse({"ok": False, "detail": "There is no such session."},
+            return JSONResponse({"ok": False, "detail": SESSION_GONE},
                                 status_code=404)
         return await request.app.state.warm.cached(
             ("worktrees", job), lambda: _worktrees(request, [job]), ttl=4.0)
@@ -2981,7 +3035,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return {"ok": False, "detail": "It has already finished.", "at": time.time()}
         at = time.time()
         ok, detail = await send(job, agent_status.shell_stop_words(found["name"], shell),
-                                list_sessions=_listed)
+                                list_sessions=_listed, person=False)
         return {"ok": ok, "detail": detail, "at": at}
 
     @app.get("/agents/status", response_model=None)
@@ -3013,6 +3067,12 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 _log.exception("generation numbers could not be read")
             for job, row in out["sessions"].items():
                 row["generation"] = numbers.get(job)
+            try:
+                from src.orchestrator import condense_points
+
+                await asyncio.to_thread(condense_points.marks_for, out["sessions"])
+            except Exception:  # noqa: BLE001 - a mark that cannot be drawn is left out
+                _log.exception("the mark of the condense point could not be read")
             return out
 
         # the list, the details and the bar ask within the same seconds, each spawning the
@@ -3095,7 +3155,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             sender = await known_agent(p, body.sender)
             if sender is None:
                 return {"ok": False, "detail": "That is not an agent on the roster."}
-        ok, detail = await send(body.session, body.text, sender=sender, list_sessions=_listed)
+        ok, detail = await send(body.session, body.text, sender=sender, list_sessions=_listed,
+                                person=sender is None)
         return {"ok": ok, "detail": detail}
 
     @app.post("/agents/trust", response_model=None)
@@ -3126,6 +3187,105 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         return _home_guard(request) or await agent_acts.restart(
             p, body.session, interrupt=body.interrupt)
+
+    @app.get("/wakes/periods", response_model=None)
+    async def wake_periods_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Every wake period that stands, for the page. This console on this machine only."""
+        from src.orchestrator import wake_periods
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        from src.orchestrator.harness_process import ClaudeAdapter
+
+        plan = await asyncio.to_thread(ClaudeAdapter().limits, absent_ok=True)
+        return {"periods": await wake_periods.live(p),
+                "plan": {k: plan[k] for k in ("five_hour", "seven_day")} if plan.get("known")
+                else None}
+
+    @app.post("/wakes/periods", response_model=None)
+    async def wake_periods_set_route(
+        request: Request, body: WakePeriodBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Make or change the wake period of one agent. The person's click: only this console on
+        this machine; an agent changes its own through its own tool."""
+        from src.orchestrator import wake_periods
+
+        return _home_guard(request) or await wake_periods.set_period(
+            p, seat=body.agent, every_secs=body.every_secs, brief=body.brief,
+            by=wake_periods.OPERATOR, start_if_stopped=body.start_if_stopped)
+
+    @app.post("/wakes/periods/{period}/{act}", response_model=None)
+    async def wake_periods_act_route(
+        request: Request, period: int, act: str, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Pause, resume, stop, or wake now one wake period. The person's click: only this console
+        on this machine."""
+        from src.orchestrator import wake_periods
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        acts = {"pause": wake_periods.pause, "resume": wake_periods.resume,
+                "stop": wake_periods.stop, "now": wake_periods.wake_now}
+        if act not in acts:
+            return JSONResponse({"ok": False, "detail": "That is not something to do with it."},
+                                status_code=404)
+        return await acts[act](p, period, wake_periods.OPERATOR)
+
+    @app.get("/condense/points", response_model=None)
+    async def condense_points_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Where chats are asked to condense, for each model in use and for single agents, with the
+        program's own point beside it. This console on this machine only."""
+        from src.orchestrator import condense_points
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return await condense_points.view(p)
+
+    @app.get("/condense/chat", response_model=None)
+    async def condense_chat_route(
+        request: Request, session: str, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The point of one chat for the row 'Condense at' in This chat. Reads only."""
+        from src.orchestrator import condense_points
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return await condense_points.chat_view(p, session)
+
+    @app.post("/condense/points", response_model=None)
+    async def condense_points_set_route(
+        request: Request, body: CondensePointBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Set Osiris's point for one model or one agent. The person's click only; it condenses
+        nothing now. This console on this machine only."""
+        from src.orchestrator import condense_points
+
+        return _home_guard(request) or await condense_points.set_point(
+            p, scope=body.scope, key=body.key, tokens=body.tokens, held=body.held)
+
+    @app.post("/condense/program", response_model=None)
+    async def condense_program_route(
+        request: Request, body: CondenseProgramBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Change the program's own point for one model: one key of its settings file, the old
+        file kept beside. The person's click only."""
+        from src.orchestrator import condense_points
+
+        return _home_guard(request) or await condense_points.set_program_point(
+            p, model=body.model, tokens=body.tokens)
+
+    @app.post("/condense/program/undo", response_model=None)
+    async def condense_program_undo_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Put the program's settings file back as it stood before the last change."""
+        from src.orchestrator import condense_points
+
+        return _home_guard(request) or await condense_points.undo_program_point(p)
 
     @app.post("/agents/compact", response_model=None)
     async def agents_compact_route(
@@ -3209,7 +3369,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return denied
         state = await asyncio.to_thread(conversation.find_job, job)
         if state is None:
-            return JSONResponse({"ok": False, "detail": "There is no such session."},
+            return JSONResponse({"ok": False, "detail": SESSION_GONE},
                                 status_code=404)
         try:
             rows = await _listed_lately()
@@ -3280,6 +3440,28 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         return _home_guard(request) or await permissions.answer(p, body.id, body.answer)
 
+    @app.get("/sessions/{job}/question", response_model=None)
+    async def session_question_route(
+        job: str, request: Request,
+    ) -> dict[str, Any] | JSONResponse:
+        """The question with choices, or the plan, this session waits on now: {waiting: {id, ask,
+        way, command}} or {waiting: null}. Always read afresh."""
+        from src.orchestrator import questions
+
+        return _home_guard(request, reading=True) or await questions.waiting(job)
+
+    @app.post("/sessions/{job}/question", response_model=None)
+    async def session_question_answer_route(
+        job: str, request: Request, body: QuestionAnswerBody,
+        p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The person's own answers to that question, from their press. Only this console on
+        this machine; nothing else calls it."""
+        from src.orchestrator import questions
+
+        return _home_guard(request) or await questions.answer(
+            p, job, body.id, body.answers, body.plan)
+
     @app.get("/home/startable", response_model=None)
     async def home_startable_route(
         request: Request, p: asyncpg.Pool = Depends(get_pool),
@@ -3302,6 +3484,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         if (denied := _home_guard(request)) is not None:
             return denied
+        if body.pictures:
+            from src.api.pictures import start_with_files
+
+            return await start_with_files(p, body)
         return await start(p, body.seat, body.text)
 
     @app.post("/home/new/agent/preview", response_model=None)
@@ -4421,6 +4607,12 @@ class HomeResumeBody(BaseModel):
     sessions: list[str]
 
 
+class SeatFindBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    q: str = Field(max_length=200)
+    next: dict[str, Any] | None = None
+
+
 class RestartStartBody(BaseModel):
     boot: str
     sessions: list[str]
@@ -4495,6 +4687,12 @@ class AgentTrustBody(BaseModel):
     folder: str
 
 
+class QuestionAnswerBody(BaseModel):
+    id: str
+    answers: dict[str, str | list[str]] = {}
+    plan: str | None = None         # "" is "go ahead", words are what should be different
+
+
 class PermissionAnswerBody(BaseModel):
     id: str
     answer: str
@@ -4508,6 +4706,25 @@ class AgentActBody(BaseModel):
 class AgentContinueBody(BaseModel):
     session: str
     at: str
+
+
+class WakePeriodBody(BaseModel):
+    agent: str
+    every_secs: int
+    brief: str | None = None
+    start_if_stopped: bool | None = None
+
+
+class CondensePointBody(BaseModel):
+    scope: str = "model"
+    key: str
+    tokens: int | str | None = None
+    held: int | None = None
+
+
+class CondenseProgramBody(BaseModel):
+    model: str
+    tokens: int | str | None = None
 
 
 class AgentCompactBody(BaseModel):
@@ -4551,6 +4768,12 @@ class NewProjectBody(BaseModel):
 class HomeStartBody(BaseModel):
     seat: str
     text: str | None = None
+    # pictures and documents that go with the words (base64), as for a running session
+    pictures: list[str] | None = None
+    names: list[str] | None = None
+    kinds: list[str] | None = None
+    numbers: list[int] | None = None
+    allow_keys: bool = False
 
 
 class WorkActBody(BaseModel):

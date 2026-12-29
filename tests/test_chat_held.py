@@ -175,8 +175,9 @@ def test_a_chat_followed_for_hours_stays_short_and_what_is_typed_meanwhile_stays
             for letter in words:
                 await page.keyboard.press("Space" if letter == " " else letter)
                 await page.wait_for_timeout(25)
-            await _until(page, "window.FED")
-            await page.wait_for_timeout(700)
+            # it is cut at the next drawing, which a busy computer does late
+            await _until(page, "window.FED && TALK.items.length < 400")
+            await page.wait_for_timeout(300)
             out: dict[str, Any] = await page.evaluate("""() => {
               const b = document.getElementById('talk-body');
               return { typed: document.getElementById('talk-text').value, most: MOST,

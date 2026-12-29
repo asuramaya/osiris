@@ -20,4 +20,7 @@ the light and the dark theme, 1440 px wide, and at 390 px where marked.
 | `story-other` | The story of a thing that is not a decision (a reference), with its links in words | the `_THING` example in the same file |
 | `name-in-chat` | A conversation with one name drawn as a link | a made-up agent text that names a made-up decision |
 | `phone-map` (390 px) | The Map on a phone, upright | as `global-map` |
+| `global-messages` | Messages on Global: the list of talks (Direct, Projects), one talk as a chat with an answer line and a long message, the box at the foot | made-up talks and turns in `scripts/take_console_pictures.py` |
+| `agent-messages` | The Messages tab of an agent's page: its talks and the chosen one, with its own box | as `global-messages` |
 | `phone-story` (390 px) | A story on a phone, Before and After on a row of their own | as `story` |
+| `not-running` | An agent that does not run: its row with Start, its conversation read from the file, the head "Not running, last at work", the box that says sending starts it | a made-up home page agent (Gil) with a short conversation, in the stub console of the first picture |

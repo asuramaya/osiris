@@ -11,6 +11,8 @@ THE RULES, which the hook and this module hold together:
   carries no permission update, so nothing is remembered and there is no "always".
 - One request, one answer: the hook removes both files when it is done, so a second click finds
   nothing waiting.
+- A question with choices, or a plan, is not a permission: it is answered in full by the person's
+  own press (question_way.py), in a file of its own, and it is not listed here.
 - No answer in time is not a no said for the operator. The hook prints nothing, and the session
   stays at its own question, which can still be answered in a terminal. The same when the hook or
   this console fails.
@@ -33,12 +35,13 @@ import asyncpg
 
 from src.orchestrator import harness_process
 from src.orchestrator.home import ListSessions
+from src.orchestrator.kinds import QUESTION_CALLS
 
 _log = logging.getLogger(__name__)
 OPERATOR = "operator"
-WAIT_SECS = 900
+WAIT_SECS = 6 * 3600        # a question with choices is often answered hours later
 # Claude Code stops waiting for a hook after this; it must be longer than the hook's own wait.
-HOOK_TIMEOUT_SECS = 1800
+HOOK_TIMEOUT_SECS = WAIT_SECS + 900
 _ID = re.compile(r"^[0-9a-f]{8}-[0-9]{10,25}$")
 # Nothing is ever shown cut short: a request longer than this is answered in a terminal instead.
 _SHOWN = 60_000
@@ -65,8 +68,15 @@ mkdir -p "$BASE/pending" "$BASE/answers" || exit 0
 IN="$(cat)"
 ID="$(printf '%s' "$IN" | python3 -c '{_PRINT_ID}')" || exit 0
 printf '%s' "$IN" > "$BASE/pending/$ID.json" || exit 0
-trap 'rm -f "$BASE/pending/$ID.json" "$BASE/answers/$ID"' EXIT
+P="$BASE/pending/$ID"; R="$BASE/answers/$ID"
+trap 'rm -f "$P.json" "$P.says" "$R" "$R.say"' EXIT
+: > "$P.says"   # this hook also takes answers in full (question_way.py)
 for _ in $(seq 1 "$WAIT"); do
+  S="$R.say"
+  if [ -f "$S" ] && [ ! -L "$S" ] && [ -O "$S" ]; then
+    cat "$S"
+    exit 0
+  fi
   F="$BASE/answers/$ID"
   if [ -f "$F" ] && [ ! -L "$F" ] && [ -O "$F" ]; then
     A="$(head -c 16 "$F")"
@@ -77,6 +87,7 @@ for _ in $(seq 1 "$WAIT"); do
     fi
     exit 0
   fi
+  kill -0 "$PPID" 2>/dev/null || exit 0   # the program is gone: nobody is left to tell
   sleep 1
 done
 exit 0
@@ -204,7 +215,7 @@ async def read(
     asking, covered = [], set()
     for req in await asyncio.to_thread(_requests, base):
         row = waiting.get(req["session"])
-        if row is None:
+        if row is None or req["tool"] in QUESTION_CALLS:
             continue
         what, detail = describe(req["tool"], req["input"])
         if len(detail) > _SHOWN:

@@ -220,6 +220,17 @@ function pasteReadOne(file) {
 }
 // The words and the files go together. A failure keeps everything (the words are the caller's, the files stay here).
 // `{ask}` in the answer: a file looks like it holds a key, nothing was sent, and sending anyway is the operator's to say (opts.allowKeys).
+// a small picture of a picture (72 px), to show while it waits; '' where it cannot be made
+function pasteThumb(p) {
+  return new Promise(function(done) {
+    if (p.kind !== 'image' || !p.url || typeof document === 'undefined' || !document.createElement) { done(''); return; }
+    var img = new Image();
+    img.onload = function() {
+      try { var c = document.createElement('canvas'), k = Math.min(1, 72 / Math.max(img.width, img.height, 1)); c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k)); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); done(c.toDataURL('image/jpeg', 0.6)); } catch (e) { done(''); }
+    };
+    img.onerror = function() { done(''); }; img.src = p.url;
+  });
+}
 async function pasteSend(jobId, text, opts) {
   var key = pasteJob(jobId), list = pasteLive(key);
   if (!list.length) return { ok: false, detail: 'There is no file here.' };
@@ -233,7 +244,14 @@ async function pasteSend(jobId, text, opts) {
   var first = list.filter(function(p) { return !named[p.id]; }).map(function(p) { return pasteMark(p.kind, p.n); }).join(' ');
   text = first + (first && said ? '\n' : '') + said;
   var out;
-  try { out = await homePost('/sessions/' + encodeURIComponent(key) + '/picture', { text: text || '', numbers: list.map(function(p) { return p.n; }), kinds: list.map(function(p) { return p.kind; }), names: list.map(function(p) { return p.name || ''; }), pictures: await Promise.all(list.map(function(p) { return pasteReadOne(p.file); })), allow_keys: !!(opts && opts.allowKeys) }); }
+  try {
+    var body = { text: text || '', numbers: list.map(function(p) { return p.n; }), kinds: list.map(function(p) { return p.kind; }), names: list.map(function(p) { return p.name || ''; }), pictures: await Promise.all(list.map(function(p) { return pasteReadOne(p.file); })), allow_keys: !!(opts && opts.allowKeys) };
+    // when the console is away the message waits (outbox.js) with its files, which are kept in the browser; a small picture of each stands with it
+    var wait = { said: said, list: await Promise.all(list.map(async function(p) { return { kind: p.kind, n: p.n, name: p.name || '', type: (p.file && p.file.type) || '', thumb: await pasteThumb(p) }; })) };
+    // to an agent that does not run (opts.seat) the files go with the first words of its start, in one request
+    if (opts && opts.seat) body.seat = opts.seat;
+    out = await homePost(opts && opts.seat ? '/home/start' : '/sessions/' + encodeURIComponent(key) + '/picture', body, Object.assign({ session: (opts && opts.seat) || key, files: wait }, opts && opts.hold ? { hold: opts.hold } : {}));
+  }
   catch (e) { out = { ok: false, detail: (e && e.message) || 'A file could not be read.' }; }
   if (out && out.ok) { ['image', 'document'].forEach(function(k) { var ns = list.filter(function(p) { return p.kind === k; }).map(function(p) { return p.n; }); if (ns.length) pasteTop(key, Math.max.apply(null, ns), k); }); pasteClear(key); }
   return out || { ok: false, detail: 'It was not sent.' };
@@ -263,3 +281,14 @@ if (typeof document !== 'undefined') {
   });
 }
 if (typeof module !== 'undefined' && module.exports) module.exports = { PASTE, pasteBigText, pasteKindOf, pasteNames, pasteMirrorHtml, pasteMirror, pasteMarkAt, pasteRemove, pasteStripHtml, pasteTake, pasteSend, pasteCount, pasteChoose, pasteAdd, pasteClear };
+if (typeof document !== 'undefined') {
+  // files that waited in the outbox and were taken back: they stand in the box again, as they were
+  document.addEventListener('osiris-outbox-back', function(e) {
+    var it = e.detail; if (!it || !it.files || !it.restore || !it.restore.pictures) return;
+    var b = it.restore, files = b.pictures.map(function(data, i) {
+      var raw = atob(data), bytes = new Uint8Array(raw.length); for (var k = 0; k < raw.length; k++) bytes[k] = raw.charCodeAt(k);
+      var meta = it.files[i] || {}; return new File([bytes], b.names[i] || meta.name || 'file', { type: meta.type || '' });
+    });
+    if (typeof pasteAdd === 'function') pasteAdd(files, it.session);
+  });
+}

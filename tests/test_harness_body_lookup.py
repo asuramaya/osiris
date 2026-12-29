@@ -78,9 +78,16 @@ async def test_a_mount_with_no_process_and_an_empty_list_is_a_ghost(
                                             seat_id=seat_id, handle="ghosty")
     assert twin["mounts"] is None and twin["ghost_mount"] is not None
     assert twin["roster_ok"] is True
+    # a stopped session still winding down in its folder is not a body: the list says who runs
     monkeypatch.setattr(census, "live_bodies_by_cwd", lambda: {str(office): [7]})
-    twin = await trigger._launch_twin_check(actions.pool, _empty, str(office),
-                                            seat_id=seat_id, handle="ghosty")
+    twin = await trigger._launch_twin_check(
+        actions.pool, _empty, str(office), seat_id=seat_id, handle="ghosty",
+        read_cmdline=lambda pid: b"claude\0--bg\0--resume\0abcd1234\0")
+    assert twin["mounts"] is None and twin["ghost_mount"] is not None
+    # a one-shot resumed body, which the list never shows, still counts
+    twin = await trigger._launch_twin_check(
+        actions.pool, _empty, str(office), seat_id=seat_id, handle="ghosty",
+        read_cmdline=lambda pid: b"claude\0-p\0hello\0--resume\0abcd1234\0")
     assert twin["mounts"] is not None and twin["ghost_mount"] is None
 
 

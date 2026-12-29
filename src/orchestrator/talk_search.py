@@ -305,6 +305,7 @@ def search_piece(
     query: str, cursor: dict[str, Any] | None, *, run: str,
     cancelled: threading.Event | None = None,
     budget: float = BUDGET, jobs_root: Path | None = None, projects: Path | None = None,
+    extra_rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """One piece of a search: {hits, next, at, count}. `next` is None when everything has been
     read; otherwise it is the cursor for the following piece."""
@@ -313,6 +314,8 @@ def search_piece(
         return {"hits": [], "next": None, "at": None, "count": 0}
     needles = needles_of(words)
     rows = searchable(jobs_root, projects)
+    if extra_rows:       # conversations of agents that do not run: the same rows, one per session
+        rows = sorted(rows + extra_rows, key=lambda r: (-r["mtime_ns"], r["job"]))
     cursor = cursor or {}
     upto = cursor.get("upto")                       # [mtime_ns, job] of the last file started
     # when the search began: a file never started that was written to after that has a newer date
@@ -362,7 +365,10 @@ def search_piece(
                     room=room, intent=row["intent"])
                 with lock:
                     for h in found:
-                        hits.append({**h, "job": row["job"], "name": row["name"]})
+                        hits.append({**h, "job": row["job"], "name": row["name"],
+                                     **(row.get("hit") or {})})
+                        if row.get("opens"):
+                            hits[-1]["cursor"] = row["opens"](h["at_item"])
                     if left is not None:
                         unfinished[row["job"]] = left
         finally:

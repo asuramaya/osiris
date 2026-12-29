@@ -101,7 +101,7 @@ _RESET_TABLES = (
     "agent_mounts", "agent_wakes", "alerts", "audit_log", "backup_settings",
     "body_usage", "case_objects",
     "collection_jobs", "console_state", "cookie_leases", "dev_pulses", "handoffs",
-    "settings",
+    "settings", "wake_periods", "condense_points",
     # harness_messages joined its three siblings here, closing an open obligation. It
     # was missing from the day the table shipped: every OTHER harness_* table was
     # listed, so the omission read as deliberate rather than forgotten, and the only

@@ -167,6 +167,13 @@ class PocketAdapter:
                token: str) -> dict[str, Any]:
         return {"passed": True, "how": "passed", "said": ""}
 
+    def waiting_questions(self, session_id: str) -> dict[str, Any] | None:
+        return None
+
+    async def answer_questions(self, *, session_id: str, id: str, answers: dict[str, str],
+                               plan: str | None = None) -> dict[str, Any]:
+        return {"ok": False, "detail": "pocket asks no such questions"}
+
     def panel(self, state: dict[str, Any], row: dict[str, Any] | None) -> dict[str, Any]:
         return {"mode": {"id": "ask", "name": "Ask first"}, "model": "pocket-small"}
 
@@ -198,6 +205,15 @@ class PocketAdapter:
 
     async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]:
         return {"said": session_id in self.sessions, "why": ""}
+
+    def condense_window(self, model: str) -> dict[str, Any]:
+        return {"known": False, "why": ""}
+
+    def set_condense_window(self, model: str, tokens: int | str | None) -> dict[str, Any]:
+        return {"changed": False, "why": ""}
+
+    def undo_condense_window(self) -> dict[str, Any]:
+        return {"changed": False, "why": ""}
 
     async def fork_plan(self, *, session_id: str, at: str) -> dict[str, Any]:
         return {"possible": True, "ended_at": None, "inside_turn": False}
@@ -258,7 +274,8 @@ def test_every_adapter_has_every_question_the_protocol_names() -> None:
     names = {n for n, _ in inspect.getmembers(hp.ProcessAdapter) if not n.startswith("_")}
     assert {"who_runs", "restart", "where", "reachable", "spawn", "resume", "stop", "say",
             "waiting", "answer", "panel", "change_mode", "is_attended", "commands", "cost",
-            "limits", "login", "version", "update_attempt", "compact", "fork", "fork_plan"} <= names
+            "limits", "login", "version", "update_attempt", "compact", "fork", "fork_plan",
+            "condense_window", "set_condense_window", "undo_condense_window"} <= names
     for cls in (hp.ClaudeAdapter, hp.DshAdapter, hp.CrushAdapter, hp.CursorAdapter, PocketAdapter):
         assert not names - {n for n, _ in inspect.getmembers(cls)}, cls
 

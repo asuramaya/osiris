@@ -63,6 +63,109 @@ SELF_COMPACT_PCT = 70
 MECHANICAL_SETTLE_PCT = 65
 
 
+# ── THE POINT WHERE OSIRIS CONDENSES (the dial) ─────────────────────────────────────────────────
+# One place says where a chat is asked to hand over and condense: a number of tokens set by the
+# person for one agent, else for its model, else 70% of the window (SELF_COMPACT_PCT) as it was
+# before there was a dial. The asking begins ten points under it and the blocking nudge stays
+# under the program's own window. Pure functions over a small file the console writes whenever a
+# point changes, so a hook reads it without a database.
+ASK_BEFORE_PCT = 10
+ARM_BEFORE_PCT = 5
+HARD_ABOVE_PCT = 15
+HARD_CEILING_PCT = 95
+BELOW_PROGRAM = 0.9          # Osiris's point is at most this share of the program's own window
+
+
+def points_path() -> Path:
+    return Path.home() / ".osiris" / "condense-points.json"
+
+
+def read_points(path: Path | None = None) -> dict[str, dict[str, int]]:
+    """{"agent": {id: tokens}, "model": {model: tokens}, "program": {model: tokens}}; empty
+    where the file is missing or unreadable (a hook must never fail on it)."""
+    try:
+        got = json.loads((path or points_path()).read_text())
+    except (OSError, ValueError):
+        return {"agent": {}, "model": {}, "program": {}}
+    out: dict[str, dict[str, int]] = {}
+    for scope in ("agent", "model", "program"):
+        raw = got.get(scope) if isinstance(got, dict) else None
+        out[scope] = {str(k): int(v) for k, v in (raw or {}).items()
+                      if isinstance(v, int) and not isinstance(v, bool) and v > 0}
+    return out
+
+
+def point_for(points: dict[str, dict[str, int]], agent_id: str | None, model: str | None,
+              window: int) -> tuple[int, str]:
+    """(tokens, where it comes from): this agent's point, else its model's, else the default.
+    Never above 90% of the program's own point for that model where that is a number."""
+    own = points.get("agent", {}).get(agent_id or "")
+    by_model = points.get("model", {}).get(model or "")
+    if own:
+        tokens, source = own, "agent"
+    elif by_model:
+        tokens, source = by_model, "model"
+    else:
+        tokens, source = window * SELF_COMPACT_PCT // 100, "default"
+    program = points.get("program", {}).get(model or "")
+    if program and tokens > int(program * BELOW_PROGRAM):
+        tokens, source = int(program * BELOW_PROGRAM), source + ", kept under the program's own"
+    return tokens, source
+
+
+def levels_at(own: int, program_pct: int | None = None) -> dict[str, int]:
+    """The lines for a point that is already a percent on the scale the status line draws. With
+    70 these are 60, 65, 70 and 85. The blocking nudge stays above the point and under the
+    program's own point (`program_pct`, 100 on the status line's own scale)."""
+    own = max(1, min(99, int(own)))
+    hard = min(max(HARD_ALARM_PCT, own + HARD_ABOVE_PCT), HARD_CEILING_PCT)
+    if program_pct:
+        hard = min(hard, max(own + 1, int(program_pct) - 1))
+    return {"ask": max(1, own - ASK_BEFORE_PCT), "settle": max(1, own - ARM_BEFORE_PCT),
+            "compact": own, "hard": hard}
+
+
+def point_pct(session_id: str | None, used: int | None, shown_pct: int | float | None,
+              points: dict[str, Any] | None = None) -> int:
+    """The point for this session as a percent ON THE SCALE THE STATUS LINE DRAWS, for a hook
+    that compares that percent: 70 where nothing is set, where the session is not known, where
+    the numbers to find the scale are missing or on any trouble. The scale is found from the
+    session itself (tokens held over the percent shown), because the program compacts near
+    its own point, not at the window a model reports. Never raises."""
+    try:
+        got = points if points is not None else read_points_raw()
+        tokens = (got.get("session") or {}).get((session_id or "")[:8])
+        if not isinstance(tokens, int) or isinstance(tokens, bool) or tokens <= 0:
+            return SELF_COMPACT_PCT
+        if not used or not shown_pct or used <= 0 or shown_pct <= 0:
+            return SELF_COMPACT_PCT
+        return max(1, min(99, round(tokens * shown_pct / used)))
+    except Exception:  # noqa: BLE001 - a hook never fails on the dial
+        return SELF_COMPACT_PCT
+
+
+def read_points_raw(path: Path | None = None) -> dict[str, Any]:
+    try:
+        got = json.loads((path or points_path()).read_text())
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def levels(tokens: int, window: int, program: int | None = None) -> dict[str, int]:
+    """The lines of the offload ritual in percent of the window for a point of `tokens`: the
+    soft ask ten points under it, the mechanical settle five under, the compact at it, and the
+    blocking nudge above it but under the program's own point. With the default point these are
+    60, 65, 70 and 85, as the constants above say."""
+    window = max(window, 1)
+    own = max(1, min(99, round(100 * tokens / window)))
+    hard = min(max(HARD_ALARM_PCT, own + HARD_ABOVE_PCT), HARD_CEILING_PCT)
+    if program:
+        hard = min(hard, max(own + 1, round(100 * program / window) - 1))
+    return {"ask": max(1, own - ASK_BEFORE_PCT), "settle": max(1, own - ARM_BEFORE_PCT),
+            "compact": own, "hard": hard}
+
+
 def window_for(raw_model: str | None, used: int | None = None) -> tuple[int, bool]:
     """(window tokens, assumed): the tier of this tab's context window. Signals, strongest
     first: the OSIRIS_CONTEXT_WINDOW env override (the operator's word); a `[1m]` display id

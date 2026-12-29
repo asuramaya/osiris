@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,9 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from src.api.read_guard import from_this_machine
+from src.api.session_words import SESSION_GONE
 
+log = logging.getLogger(__name__)
 router = APIRouter()
 BODY_MAX = 12 * 8 * 1024 * 1024 * 4 // 3      # ten pictures of 8 MB in base64, and the words
 
@@ -112,7 +115,7 @@ async def send_picture(job: str, request: Request) -> dict[str, Any] | JSONRespo
         return {"ok": False, "detail": "The files could not be read."}
     state = conversation.find_job(job)
     if state is None or not isinstance(state.get("cwd"), str):
-        return JSONResponse({"ok": False, "detail": "There is no such session."}, status_code=404)
+        return JSONResponse({"ok": False, "detail": SESSION_GONE}, status_code=404)
     numbers = _numbers(body.get("numbers"), kinds)
     for blob, name, want, n in zip(blobs, names, kinds, numbers, strict=True):
         try:
@@ -127,7 +130,62 @@ async def send_picture(job: str, request: Request) -> dict[str, Any] | JSONRespo
     except pasted.Refused as why:
         return {"ok": False, "detail": str(why)}
     await asyncio.to_thread(pasted.sweep_known)      # old pictures go, once an hour
-    ok, detail = await home_actions.send(job, _words(text, paths, numbers, kinds))
+    try:
+        ok, detail = await home_actions.send(job, _words(text, paths, numbers, kinds),
+                                            person=True)
+    except Exception:
+        # the program that runs the agent did not answer: it is not known whether the words went in
+        # and a picture that was delivered must not be taken from under them. It is sent again.
+        log.exception("a picture was saved and the answer of the session was lost: it stays")
+        return JSONResponse(
+            {"ok": False, "detail": "The agent's program did not answer."}, status_code=503)
     if not ok:
-        pasted.remove(paths)      # nothing was delivered: nothing stays on disk
+        pasted.remove(paths)      # the session said plainly that nothing was delivered: none stays
     return {"ok": ok, "detail": detail, "pictures": len(paths) if ok else 0}
+
+
+async def start_with_files(pool: Any, body: Any) -> dict[str, Any] | JSONResponse:
+    """Start an agent that does not run, with pictures and documents together with the words: the
+    files are saved in the agent's own folder (known before the start), their places go into the
+    words that the start sends, and they are taken away only when the start surely did not happen.
+    Files alone start it as well: the list of them is then the message."""
+    from src.orchestrator import home_start, pasted, workspace_trust
+
+    try:
+        blobs = [base64.b64decode(str(p), validate=True) for p in (body.pictures or [])]
+        names = [str(n)[:200] for n in (body.names or [""] * len(blobs))]
+        kinds = [str(k) for k in (body.kinds or ["image"] * len(blobs))]
+    except (ValueError, binascii.Error):
+        return {"ok": False, "detail": "The file could not be read."}
+    if len(names) != len(blobs) or len(kinds) != len(blobs) \
+            or any(k not in ("image", "document") for k in kinds):
+        return {"ok": False, "detail": "The files could not be read."}
+    numbers = _numbers(body.numbers, kinds)
+    for blob, name, want, n in zip(blobs, names, kinds, numbers, strict=True):
+        try:
+            pasted.check(blob, name, want)
+        except pasted.Refused as why:
+            return {"ok": False, "detail": _refusal(why, _label(want, n, name))}
+    if body.allow_keys is not True and (ask := _ask_about_keys(names, blobs, kinds, numbers)):
+        return {"ok": False, "ask": "keys", "detail": ask}
+    ident = await home_start._seat_id(pool, body.seat)
+    if ident is None:
+        return {"ok": False, "detail": "There is no such agent."}
+    folders = [d for d in await workspace_trust.seat_dirs(pool, ident)
+               if await asyncio.to_thread(Path(d).is_dir)]
+    if not folders:
+        return {"ok": False, "detail": "That agent has no folder to keep the files in."}
+    try:
+        paths = pasted.save(folders[0], blobs, names, kinds)
+    except pasted.Refused as why:
+        return {"ok": False, "detail": str(why)}
+    try:
+        out: dict[str, Any] = await home_start.start(
+            pool, body.seat, _words(body.text or "", paths, numbers, kinds))
+    except Exception:
+        # the start did not answer: whether it happened is not known, so the files stay
+        log.exception("an agent was started with files and the answer was lost: they stay")
+        return JSONResponse({"ok": False, "detail": "The start did not answer."}, status_code=503)
+    if not out.get("ok") and out.get("status") != "already-live":
+        pasted.remove(paths)      # nothing was started and nothing was delivered: none stays
+    return out

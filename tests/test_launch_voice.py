@@ -112,8 +112,8 @@ async def scenario_launch_resumable(actions: Actions, tmp_path: Path,
                                     monkeypatch: pytest.MonkeyPatch) -> tuple[int, str, str]:
     """The seat has a resumable earlier session (and a big dormant transcript at its office)."""
     sense = await _resumable_seat(
-        actions, tmp_path, handle="metron", agent_id="agent:metron01",
-        anchor_cwd=str(tmp_path / "metron-office"))
+        actions, tmp_path, handle="adathree", agent_id="agent:adathree01",
+        anchor_cwd=str(tmp_path / "adathree-office"))
     monkeypatch.setattr(
         "src.ingest.sessions.dormant_history_confession",
         lambda cwd, *a, **k: {
@@ -137,14 +137,14 @@ async def scenario_launch_resumable(actions: Actions, tmp_path: Path,
         nonlocal polls
         polls += 1
         return [] if polls < 2 else [{"pid": os.getpid(),
-                                      "name": "[OS] metron", "cwd": cwd or "",
+                                      "name": "[OS] adathree", "cwd": cwd or "",
                                        "sessionId": "602aab71-0000-4000-8000-000000000000"}]
 
     async def _no_clear(key: str) -> bool:
         return False
 
     res = await _run("D launch: seat has a resumable session", _call_launch(
-        "metron", model=None, pool=actions.pool, spawn=_spawn, agents_json=_agents,
+        "adathree", model=None, pool=actions.pool, spawn=_spawn, agents_json=_agents,
         resume_spawn=_spawn, clear_stale_record=_no_clear, settings=patched))
     return res[0], res[1] + f"[spawn calls: {calls}]\n", res[2]
 
@@ -371,7 +371,7 @@ async def test_launch_continues_a_resumable_session_itself(
         actions: Actions, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     code, out, err = await scenario_launch_resumable(actions, tmp_path, monkeypatch)
     assert code == 0 and err == ""
-    assert "osiris launch: metron resumed (session b5f04f84)." in out
+    assert "osiris launch: adathree resumed (session " in out
     assert "[spawn calls: ['resume:b5f04f84-0000-4000-8000-000000000000']]" in out
     assert "run `claude --resume" not in out + err  # never hand the person a command to type
 

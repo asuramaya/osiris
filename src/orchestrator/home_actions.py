@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,10 @@ _LISTED_WITHIN = 20.0
 Respawn = Callable[[str], Awaitable[tuple[bool, str]]]
 FindJob = Callable[[set[str]], Awaitable[dict[str, Any] | None]]
 Say = Callable[[dict[str, Any], str], Awaitable[bool]]
+
+
+WAITS_FOR_ANSWER = ("It waits for your answer to a question, and these words would be taken "
+                    "for it. Nothing was sent. Answer the question first.")
 
 
 async def _respawn(session: str) -> tuple[bool, str]:
@@ -63,8 +68,9 @@ async def resume(
     for sid in list(dict.fromkeys(session_ids))[:RESUME_LIMIT]:
         job = jobs.get(sid)
         if job is None:
-            results.append({"id": sid, "ok": False,
-                            "detail": "Claude Code has no record of this session."})
+            results.append({"id": sid, "ok": False, "detail": (
+                "Claude Code no longer knows this session, so it cannot be brought back from "
+                "here. Start the agent from its row in the list.")})
             continue
         agent, seat, elsewhere = await _whose(pool, sid)
         try:
@@ -114,18 +120,20 @@ async def _resume_one(
     running = await _list(list_sessions)
     if running is None:
         return False, ("Claude Code's list of running sessions could not be read, so this one "
-                       "may still be running. Nothing was started.")
+                       "may still be running. Nothing was started. Try again in a moment.")
     up = set().union(*map(_ids, running))
     if sid in up:
         return True, "It is already running."
     if elsewhere:
-        return False, "Another agent has taken its seat since. Nothing was started."
-    if agent and (twin := await _same_agent_running(pool, agent, up)):
-        return False, (f"The same agent is already running in session {twin}. "
-                       "Nothing was started.")
+        return False, ("Another session now runs this agent. Nothing was started; look for it in "
+                       "the list.")
+    if agent and await _same_agent_running(pool, agent, up):
+        return False, ("The same agent is already running in another session. Nothing was "
+                       "started; look for it in the list.")
     ok, said = await respawn(sid)
     if not ok:
-        return False, f"Claude Code could not start it: {said or 'it gave no reason'}"
+        return False, (f"Claude Code could not start it: {said or 'it gave no reason'}. "
+                       "Try again in a moment.")
     for _ in range(max(1, int(wait))):
         if sid in set().union(*map(_ids, await _list(list_sessions) or [])):
             break
@@ -135,7 +143,7 @@ async def _resume_one(
                       "sessions yet. Look again in a minute."
     if job.get("state") not in ("working", "running"):
         return True, "Running again. It waits for you to say something."
-    sent, _ = await send(sid, _CARRY_ON, find_job=find_job, say=say)
+    sent, _ = await send(sid, _CARRY_ON, find_job=find_job, say=say, person=False)
     return True, ("Running again, and told to carry on." if sent else
                   "Running again, but it could not be told to carry on. Send it a message.")
 
@@ -173,12 +181,13 @@ async def known_agent(pool: asyncpg.Pool, name: str) -> str | None:
 
 async def send(
     session: str, text: str, *, find_job: FindJob | None = None, say: Say | None = None,
-    sender: str | None = None, list_sessions: ListSessions | None = None,
+    sender: str | None = None, list_sessions: ListSessions | None = None, person: bool,
 ) -> tuple[bool, str]:
     """Say `text` to a running session, as the operator typing in its window would, or, when
     `sender` names an agent (already checked against the roster), as that agent. With
     `list_sessions`, the list the page was drawn from, whoever does not run there is refused
-    first: page and answer never differ."""
+    first: page and answer never differ. `person`: these are the words the person typed to it,
+    the only ones that may reach a session that waits for an answer."""
     from src.orchestrator import harness_process
 
     if (wrong := _bad(text)) is not None:
@@ -191,8 +200,10 @@ async def send(
     if job is None:
         return False, harness_process.NOT_RUNNING
     words = peer_words(sender, text) if sender else text.strip()
-    if not await (say or harness_process.speak)(job, words):
-        return False, "Claude Code did not take the message. It was not sent."
+    if not person and await asyncio.to_thread(harness_process.asks_a_person, job):
+        return False, WAITS_FOR_ANSWER
+    if not await (say or partial(harness_process.speak, person=person))(job, words):
+        return False, "Claude Code did not take the message, so it was not sent. Try again."
     return True, "Handed to the session. A busy one reads it after its current step."
 
 
@@ -212,7 +223,7 @@ async def answer(pool: asyncpg.Pool, request: int, text: str, *,
         "SELECT from_agent, thread_id FROM fleet_messages WHERE id=$1 AND to_project=$2 "
         "AND to_agent IS NULL", request, OPERATOR_ADDR)
     if asked is None:
-        return False, "There is no such request."
+        return False, "That question is not there any more, so it cannot be answered."
     if not str(asked["from_agent"]).startswith("agent:"):
         return False, "A scheduled job sent this, and it cannot read an answer."
     # One answer to one request, also when two windows send at the same moment: the check and the
@@ -253,5 +264,6 @@ async def answer(pool: asyncpg.Pool, request: int, text: str, *,
 
 def _bad(text: str) -> str | None:
     if not text.strip():
-        return "Nothing was typed."
-    return f"That is over {TEXT_LIMIT:,} characters." if len(text) > TEXT_LIMIT else None
+        return "There is nothing to send yet. Type something first."
+    return (f"That is over {TEXT_LIMIT:,} characters. Make it shorter, or send it as a "
+            "document." if len(text) > TEXT_LIMIT else None)

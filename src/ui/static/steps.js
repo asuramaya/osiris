@@ -219,7 +219,7 @@ function talkStretchHtml(g) {
 }
 // Words written on the way: they stay where they were written.
 function talkNoteHtml(it) {
-  return '<div class="talk-working" data-item="' + homeText(it.id) + '" title="' + homeText(stepsClock(it.at)) + '">' + (typeof talkMarkdown === 'function' ? talkMarkdown(it.text) : homeText(it.text)) + '</div>';
+  return '<div class="talk-working" data-item="' + homeText(it.id) + '" title="' + homeText(stepsClock(it.at)) + '">' + (typeof talkMarkdown === 'function' ? talkMarkdown(it.text) : homeText(it.text)) + (typeof saidForkHtml === 'function' ? saidForkHtml(it) : '') + '</div>' + (typeof saidForkBoxHtml === 'function' ? saidForkBoxHtml(it) : '');
 }
 // The one place that says it is working: always the last line, where the next thing will appear.
 const STEPS_STILL = 60 * 60000;   // as the server's WORKING_STALE: a record that says working with nothing done for this long shows no running time

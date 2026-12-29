@@ -64,9 +64,9 @@ async def test_a_bad_or_unknown_id_is_refused_and_nothing_is_run(actions: Action
     c = Claude([row(A)])
     for bad in ("", "x", f"{A}; rm -rf ~", "$(reboot)", "../../etc", "aaaa 1111"):
         out = await agent_acts.stop(actions.pool, bad, list_sessions=c.list, run=c.run)
-        assert out == {"ok": False, "detail": "That is not a session id."}, bad
+        assert out["ok"] is False and "not known here" in out["detail"], bad
     out = await agent_acts.stop(actions.pool, B, list_sessions=c.list, run=c.run)
-    assert out["ok"] is False and "no session with that id" in out["detail"]
+    assert out["ok"] is False and "does not know this session" in out["detail"]
     assert c.argv == []
 
 

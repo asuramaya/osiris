@@ -280,10 +280,11 @@ async def compute_stop_offload(
 
 async def compute_self_compaction(
     conn: asyncpg.Pool | asyncpg.Connection, *, session_id: str, pct: int | None,
-    job_for: Any = None, reply: Any = None,
+    threshold: int | None = None, job_for: Any = None, reply: Any = None,
 ) -> dict[str, Any]:
-    """SELF-COMPACTION AT SELF_COMPACT_PCT. The stop hook calls this ONLY after the
-    offload boxes came back complete (settle's own `missing_boxes` rule, the same gate
+    """SELF-COMPACTION AT SELF_COMPACT_PCT (or at `threshold`, the point the hook found for this
+    session from the person's dial, on the status line's scale). The stop hook calls this ONLY
+    after the offload boxes came back complete (settle's own `missing_boxes` rule, the same gate
     /settle confirms with), so the required order (settle first, then compaction) is
     enforced by construction. Never another body: the job is resolved from THIS session's
     own id; compacting a worker from outside is still forbidden. The injected turn rides
@@ -298,8 +299,9 @@ async def compute_self_compaction(
         from src.orchestrator import harness_process
         job_for = job_for or harness_process.find_job
         reply = reply or harness_process.speak
-    out: dict[str, Any] = {"threshold": SELF_COMPACT_PCT, "pct": pct, "compacted": False}
-    if pct is None or pct < SELF_COMPACT_PCT:
+    line = threshold if isinstance(threshold, int) and 1 <= threshold <= 99 else SELF_COMPACT_PCT
+    out: dict[str, Any] = {"threshold": line, "pct": pct, "compacted": False}
+    if pct is None or pct < line:
         return {**out, "why": "below the line"}
     row = await find_session_row(conn, session_id or "")
     if row is None or not row["agent_id"]:
@@ -307,7 +309,7 @@ async def compute_self_compaction(
     job = await job_for({session_id, session_id[:8]})
     if job is None:
         return {**out, "why": "no daemon job wears this session (foreground tab, or bg-cold)"}
-    text = (f"/compact osiris self-compaction at {pct}% (>= {SELF_COMPACT_PCT}%, per the "
+    text = (f"/compact osiris self-compaction at {pct}% (>= {line}%, per the "
             f"settle-first ruling): settle() reported every box complete for "
             f"{row['agent_id']}; the successor should orient() and read the is_handoff "
             "marker first")

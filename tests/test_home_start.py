@@ -108,8 +108,9 @@ async def test_a_refusal_comes_back_in_plain_words(actions: Actions) -> None:
     assert said["detail"] == "That agent is already running; your message was sent to it."
     stopped = await start(actions.pool, seat, launch=cold, resume=_nothing)
     assert "not running" in stopped["detail"]
-    assert (await start(actions.pool, seat, launch=odd, resume=_nothing))["detail"] == (
-        "No folder is set for it.")
+    # a refusal without words of ours says that nothing was started, never the program's own text
+    from src.orchestrator.home_start import NOT_STARTED
+    assert (await start(actions.pool, seat, launch=odd, resume=_nothing))["detail"] == NOT_STARTED
     assert not (await start(actions.pool, seat, "x" * 30_000, launch=odd, resume=_nothing))["ok"]
 
 

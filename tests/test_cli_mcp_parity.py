@@ -1801,6 +1801,9 @@ NEW_TOOL_DECLARATIONS: dict[str, NewToolDeclaration] = {
     # parameterization of ingest_project/ingest_reference or any other tool, no
     # existing door mints this object type or bridges a Person via same_as on demand.
     "declare_machine_identity": {"binding_verb": False},
+    # an agent's own wake period (wake_periods.py): it moves no seat and no project, and no
+    # existing tool holds a period; the operator's door is the console, not the CLI.
+    "wake_every": {"binding_verb": False},
 }
 
 

@@ -107,10 +107,12 @@ function msgsBodyHtml(m) {
   if (MSGB.open[m.id]) return '<div class="mb-text">' + (typeof talkMarkdown === 'function' ? talkMarkdown(full) : '<p>' + msgsEsc(full) + '</p>') + '</div><button type="button" class="mb-more" data-mb="less" data-id="' + id + '">Show less</button>';
   return '<p class="mb-title"><button type="button" class="mb-open" data-mb="more" data-id="' + id + '">' + msgsEsc(title) + '</button> <button type="button" class="mb-more" data-mb="more" data-id="' + id + '">Show all</button></p>';
 }
+// cut at a whole word, so a line never ends in the middle of one
+function msgsCut(t, n) { t = String(t || ''); if (t.length <= n) return t; var c = t.slice(0, n).replace(/\s+\S*$/, '').replace(/[\s,;:.-]+$/, ''); return (c || t.slice(0, n)) + '\u2026'; }
 function msgsAnswers(m, items) {
   if (!m.reply_to) return '';
   var to = (items || []).filter(function(x) { return String(x.id) === String(m.reply_to); })[0];
-  return to ? '<button type="button" class="mb-re" data-mb="jump" data-id="' + msgsEsc(to.id) + '">answers ' + msgsEsc(to.from) + ': ' + msgsEsc(msgsLine(to.text).slice(0, 50)) + '</button>' : '';
+  return to ? '<button type="button" class="mb-re" data-mb="jump" data-id="' + msgsEsc(to.id) + '">answers ' + msgsEsc(to.from) + ': ' + msgsEsc(msgsCut(msgsLine(to.text), 50)) + '</button>' : '';
 }
 function msgsToWords(m) { var to = (m.to || []).filter(function(n) { return n && n !== m.from; }); return to.length ? ' <span class="mb-to">to ' + msgsEsc(to.join(', ')) + '</span>' : ''; }
 function msgsFlowHtml(items, where, place) {
@@ -221,7 +223,7 @@ async function msgsSend() {
   MSGB.busy = true; MSGB.said = null; msgsPaint();
   var out = await homePost('/talks/' + encodeURIComponent(c.id) + '/write', { text: text });
   MSGB.busy = false;
-  if (out && out.queued) { delete MSGB.draft[MSGB.sel]; (MSGB.wait = MSGB.wait || {})[MSGB.sel] = (MSGB.wait[MSGB.sel] || []).concat([{ cid: out.cid, text: text }]); MSGB.said = null; MSGB.sig = {}; msgsPaint(); return; }
+  if (out && out.queued) { delete MSGB.draft[MSGB.sel]; (MSGB.wait = MSGB.wait || {})[MSGB.sel] = (MSGB.wait[MSGB.sel] || []).concat([{ cid: out.cid, text: text }]); MSGB.said = null; MSGB.sig = {}; msgsPaint(); if (typeof outboxPaint === 'function') outboxPaint(); return; }
   if (out && out.ok) { delete MSGB.draft[MSGB.sel]; MSGB.said = { ok: true, text: 'Sent.' }; msgsPaint(); await msgsReadTalk(MSGB.sel); msgsLoadTalks().then(function() { MSGB.sig['mb-list'] = ''; msgsPaint(); }); return; }
   MSGB.said = { ok: false, text: 'Not sent. ' + ((out && out.detail) || 'The console did not say why.') }; msgsPaint();   // the words stay in the box
 }
@@ -266,7 +268,8 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('osiris-outbox-back', function(e) {
     var it = e.detail; if (!it || !MSGB.wait) return;
-    Object.keys(MSGB.wait).forEach(function(k) { if (MSGB.wait[k].some(function(w) { return w.cid === it.cid; })) { MSGB.wait[k] = MSGB.wait[k].filter(function(w) { return w.cid !== it.cid; }); if (!MSGB.draft[k]) MSGB.draft[k] = it.text; } });
+    Object.keys(MSGB.wait).forEach(function(k) { if (MSGB.wait[k].some(function(w) { return w.cid === it.cid; })) { MSGB.wait[k] = MSGB.wait[k].filter(function(w) { return w.cid !== it.cid; }); if (!MSGB.draft[k]) MSGB.draft[k] = it.text;
+      var ta = document.getElementById('mb-say'); if (ta && MSGB.sel === k && !ta.value) ta.value = it.text; } });   // in the box that stands too: the next drawing keeps what stands there
     MSGB.sig = {}; if (msgsOn()) msgsPaint();
   });
   document.addEventListener('click', function(e) {

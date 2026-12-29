@@ -5,6 +5,8 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homePost, homeCan } = require('./home.js');
 }
+var DIAL = { view: {}, busy: null, say: {} };
+var WAKE = { periods: [], plan: null, at: 0, open: null, busy: false, say: null, mins: '60', brief: '', start: false };
 var FORK = { at: null, plan: null, busy: false, say: null };
 var HARN = { by: {}, runs: {}, open: null, busy: null, say: {}, turn: 0, focus: null, chatSay: {}, chatOpen: null, chatBusy: null, chatSure: null, keep: '' };
 const HARN_EVERY = 20000;
@@ -41,7 +43,7 @@ function harnessChatHtml(a, runs) {
     menu = '<div class="model-menu chat-menu" role="menu" aria-label="This chat of ' + homeText(a.name) + '">' +
       '<label class="mode-note" for="chat-keep">Condense this chat now. What should it keep? (optional)</label>' +
       '<input type="text" id="chat-keep" class="chat-keep" maxlength="500" value="' + homeText(HARN.keep || '') + '" data-chat="keep">' +
-      '<button type="button" role="menuitem" class="model-row" data-chat="compact" data-job="' + id + '"' + (busy ? ' disabled' : '') + '>Condense now</button>' +
+      '<button type="button" role="menuitem" class="model-row" data-chat="compact" data-job="' + id + '"' + (busy ? ' disabled' : '') + '>Condense now</button>' + dialRowHtml(a) + wakeStartRowHtml(a) +
       (HARN.chatSure === a.id
         ? '<p class="mode-note">' + homeText(a.name) + '\u2019s chat is stopped and stays readable. A new one starts in the same folder.' + harnessRunsWords(runs) + '</p>' +
           '<button type="button" role="menuitem" class="model-row" data-chat="new-yes" data-job="' + id + '"' + (busy ? ' disabled' : '') + '>Start the new chat</button>' +
@@ -53,6 +55,115 @@ function harnessChatHtml(a, runs) {
   return '<span class="model-pick chat-pick"><button type="button" class="model-btn chat-btn" data-chat="toggle" data-job="' + id + '" aria-haspopup="true" aria-expanded="' + open +
     '" title="Condense this chat, or start a new one in the same place">This chat</button>' + menu +
     '<span class="model-say" role="status" aria-live="polite">' + (!open && said ? homeText(said.detail) : '') + '</span></span>';
+}
+// ── The point where this chat is asked to hand over and condense: Osiris's own, for this agent ──
+function dialWords(t) { return !t ? 'Automatic' : (t % 1000000 === 0 ? (t / 1000000) + 'M' : Math.round(t / 1000) + 'k'); }
+function dialRowHtml(a) {
+  var v = DIAL.view[a.id]; if (!v || !v.known) return '';
+  var say = DIAL.say[a.id];
+  var opts = '<option value="auto"' + (v.tokens ? '' : ' selected') + '>Automatic (' + dialWords(v.osiris) + ')</option>' +
+    (v.tokens && v.choices.indexOf(v.tokens) < 0 ? v.choices.concat([v.tokens]).sort(function(x, y) { return x - y; }) : v.choices).map(function(t) { return '<option value="' + t + '"' + (v.tokens === t ? ' selected' : '') + '>' + dialWords(t) + '</option>'; }).join('');
+  return '<label class="mode-note" for="dial-' + homeText(a.id) + '">Condense at, for this chat</label>' +
+    '<select id="dial-' + homeText(a.id) + '" data-dial="set" data-job="' + homeText(a.id) + '"' + (DIAL.busy === a.id ? ' disabled' : '') + '>' + opts + '</select>' +
+    ' <label class="mode-note">or thousands <input type="text" inputmode="numeric" size="5" data-dial="own" data-job="' + homeText(a.id) + '" aria-label="Own number, in thousands of tokens"></label>' +
+    '<p class="mode-note">' + homeText(v.line) + (v.env_wins ? ' The environment of the service sets the program\u2019s point and wins over its file.' : '') + ' ' + homeText(v.per_model_note) + '</p>' +
+    (say ? '<p class="' + (say.ok ? 'mode-note' : 'model-refused') + '" role="status">' + homeText(say.detail) + '</p>' : '');
+}
+async function dialRead(job) {
+  try { var got = await netJson('/condense/chat?session=' + encodeURIComponent(job)); DIAL.view[job] = got || {}; } catch (e) { /* kept as it was */ }
+}
+async function dialSet(job, value) {
+  DIAL.busy = job; harnessRepaint();
+  var out = await homePost('/condense/points', { scope: 'chat', key: job, tokens: value === 'auto' ? 'auto' : Number(value) });
+  DIAL.busy = null; DIAL.say[job] = { ok: !!out.ok, detail: out.detail || (out.ok ? 'Done.' : 'It could not be done.') };
+  await dialRead(job); harnessRepaint();
+}
+// ── Wake periods: the agent is woken by mail every so often; the word stands only where one is set ──
+const WAKE_CHOICES = [[15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours'], [240, '4 hours'], [480, '8 hours']];
+function wakeOf(a) { return a ? WAKE.periods.find(function(p) { return p.name === a.name; }) || null : null; }
+function wakeEveryWords(secs) {
+  var m = Math.round(secs / 60);
+  if (m === 60) return 'Every hour';
+  if (m % 60 === 0) return 'Every ' + (m / 60) + ' hours';
+  return 'Every ' + m + ' minutes';
+}
+function wakeWords(p) {
+  if (!p) return '';
+  if (p.paused_at) return wakeEveryWords(p.period_secs) + ', paused';
+  var at = new Date(p.next_at);
+  return wakeEveryWords(p.period_secs) + ', next ' + at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+// In the head the word is a button that opens the box; in a list it is only the word.
+function wakeWordHtml(a, plain) {
+  var p = wakeOf(a); if (!p) return '';
+  if (plain) return '<span class="wake-word">' + homeText(wakeWords(p)) + '</span>';
+  return '<button type="button" class="hd-seg wake-word" data-wake="open" data-job="' + homeText(a.id) + '" aria-expanded="' + (WAKE.open === a.id) + '" title="Wake periods of ' + homeText(a.name) + '">' + homeText(wakeWords(p)) + '</button>';
+}
+// Where there is none, a row in the chat menu starts one.
+function wakeStartRowHtml(a) {
+  if (!a || wakeOf(a)) return '';
+  return '<button type="button" role="menuitem" class="model-row" data-wake="open" data-job="' + homeText(a.id) + '">Wake ' + homeText(a.name) + ' every so often</button>';
+}
+function wakeBoxHtml(a, model) {
+  if (!a || WAKE.open !== a.id) return '';
+  var p = wakeOf(a), id = homeText(a.id), name = homeText(a.name), mins = p ? String(Math.round(p.period_secs / 60)) : WAKE.mins;
+  var preset = WAKE_CHOICES.some(function(c) { return String(c[0]) === mins; });
+  var choices = WAKE_CHOICES.map(function(c) { return '<option value="' + c[0] + '"' + (String(c[0]) === mins ? ' selected' : '') + '>' + c[1] + '</option>'; }).join('') +
+    '<option value="own"' + (preset ? '' : ' selected') + '>Own</option>';
+  var perDay = Math.round(1440 / Math.max(15, Number(mins) || 60));
+  var plan = WAKE.plan ? ' The plan now: 5 h ' + Math.round(WAKE.plan.five_hour) + '%, 7 d ' + Math.round(WAKE.plan.seven_day) + '%.' : '';
+  var who = p ? '<p class="mode-note">Set by ' + (p.set_by === 'operator' ? 'you' : homeText(a.name)) + (p.set_at ? ', ' + homeText(new Date(p.set_at).toLocaleString([], { hour: '2-digit', minute: '2-digit', hour12: false, month: 'short', day: 'numeric' })) : '') + '.</p>' : '';
+  var said = WAKE.say ? '<p class="' + (WAKE.say.ok ? 'mode-note' : 'model-refused') + '" role="status">' + homeText(WAKE.say.detail) + '</p>' : '';
+  return '<div class="model-menu wake-menu" role="dialog" aria-label="Wake periods of ' + name + '">' +
+    '<label class="mode-note" for="wake-every">Wake ' + name + '</label>' +
+    '<select id="wake-every" data-wake="every">' + choices + '</select>' +
+    (preset ? '' : '<input type="text" id="wake-own" data-wake="own" value="' + homeText(mins) + '" aria-label="Minutes" inputmode="numeric"> <span class="mode-note">minutes</span>') +
+    '<label class="mode-note" for="wake-brief">What to do</label>' +
+    '<input type="text" id="wake-brief" data-wake="brief" maxlength="2000" placeholder="Look at your mail and your open threads and go on with what is yours." value="' + homeText(p ? p.brief : WAKE.brief) + '">' +
+    '<label class="mode-note"><input type="checkbox" data-wake="start"' + ((p ? p.start_if_stopped : WAKE.start) ? ' checked' : '') + '> Also start it when it is not running</label>' +
+    '<button type="button" class="model-row" data-wake="save" data-job="' + id + '"' + (WAKE.busy ? ' disabled' : '') + '>' + (p ? 'Change it' : 'Wake it every so often') + '</button>' +
+    (p ? (p.paused_at ? '<button type="button" class="model-row" data-wake="resume" data-job="' + id + '">Go on</button>' : '<button type="button" class="model-row" data-wake="pause" data-job="' + id + '">Pause</button>') +
+      '<button type="button" class="model-row" data-wake="now" data-job="' + id + '"' + (WAKE.busy ? ' disabled' : '') + '>Wake now</button>' +
+      '<button type="button" class="model-row" data-wake="stop" data-job="' + id + '">Stop</button>' : '') + who +
+    '<p class="mode-note">About ' + perDay + ' wakes a day, each one turn' + (model ? ' of ' + homeText(model) : '') + '.' + plan + '</p>' + said + '</div>';
+}
+async function wakeRead() {
+  try { var got = await netJson('/wakes/periods'); WAKE.periods = (got && got.periods) || []; WAKE.plan = (got && got.plan) || null; WAKE.at = Date.now(); } catch (e) { /* kept as it was */ }
+}
+async function wakeAct(path, body) {
+  if (WAKE.busy) return; WAKE.busy = true; WAKE.say = null; harnessRepaint();
+  var out = await homePost(path, body || {});
+  WAKE.busy = false; WAKE.say = { ok: !!out.ok, detail: out.ok ? 'Done.' : (out.detail || 'It could not be done.') };
+  await wakeRead(); harnessRepaint();
+}
+function wakeFormSecs() {
+  var sel = document.getElementById('wake-every'), own = document.getElementById('wake-own');
+  var m = sel && sel.value !== 'own' ? Number(sel.value) : Number(own ? own.value : WAKE.mins);
+  return Math.round(m * 60);
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('keydown', function(e) {
+    var d = e.target.dataset || {};
+    if (e.key === 'Enter' && !e.isComposing && d.dial === 'own') {
+      e.preventDefault(); var k = Number(String(e.target.value).replace(/[^0-9]/g, ''));
+      if (k > 0) dialSet(d.job, k * 1000);
+    }
+  });
+  document.addEventListener('change', function(e) {
+    if (e.target.dataset && e.target.dataset.dial === 'set') { dialSet(e.target.dataset.job, e.target.value); return; }
+    var w = e.target.dataset && e.target.dataset.wake; if (!w) return;
+    if (w === 'every') { WAKE.mins = e.target.value === 'own' ? '45' : e.target.value; harnessRepaint(); }
+    if (w === 'start') WAKE.start = e.target.checked;
+  });
+  document.addEventListener('input', function(e) { var w = e.target.dataset && e.target.dataset.wake; if (w === 'brief') WAKE.brief = e.target.value; });
+  document.addEventListener('click', function(e) {
+    var b = e.target.closest && e.target.closest('[data-wake]'); if (!b || b.tagName === 'SELECT' || b.tagName === 'INPUT') return;
+    var w = b.dataset.wake, job = b.dataset.job, p = wakeOf(TALK.about);
+    if (w === 'open') { WAKE.open = WAKE.open === job ? null : job; WAKE.say = null; HARN.chatOpen = null; harnessRepaint(); wakeRead().then(function() { harnessRepaint(); }); }
+    else if (w === 'save') wakeAct('/wakes/periods', { agent: TALK.about.name, every_secs: wakeFormSecs(), brief: (document.getElementById('wake-brief') || {}).value || null, start_if_stopped: !!(document.querySelector('[data-wake="start"]') || {}).checked });
+    else if (p && ['pause', 'resume', 'stop', 'now'].indexOf(w) >= 0) wakeAct('/wakes/periods/' + p.id + '/' + w, {});
+  });
+  setInterval(function() { if (!document.hidden && Date.now() - WAKE.at > 30000) wakeRead().then(function() { if (typeof TALK !== 'undefined' && TALK.about) harnessRepaint(); }); }, 5000);
 }
 // What a new chat takes with it: the commands the agent has running (its tests, a build) end when its chat does.
 function harnessRunsWords(runs) {
@@ -203,7 +314,7 @@ if (typeof document !== 'undefined') {
     var c = e.target.closest && e.target.closest('[data-chat]');
     if (c && c.dataset.job) {
       var cj = c.dataset.job, ck = c.dataset.chat;
-      if (ck === 'toggle') { var was = HARN.chatOpen === cj; HARN.chatOpen = was ? null : cj; HARN.chatSure = null; delete HARN.chatSay[cj]; harnessRepaint(was ? '.chat-btn' : '.chat-menu button:not([disabled])'); }
+      if (ck === 'toggle') { var was = HARN.chatOpen === cj; HARN.chatOpen = was ? null : cj; HARN.chatSure = null; delete HARN.chatSay[cj]; delete DIAL.say[cj]; if (!was) dialRead(cj).then(function() { harnessRepaint(); }); harnessRepaint(was ? '.chat-btn' : '.chat-menu button:not([disabled])'); }
       else if (ck === 'compact') harnessChatDo(cj, '/agents/compact', { session: cj, keep: HARN.keep || '' });
       else if (ck === 'new') { HARN.chatSure = cj; harnessRepaint('.chat-menu [data-chat="new-yes"]'); }
       else if (ck === 'new-no') { HARN.chatSure = null; harnessRepaint('.chat-menu button:not([disabled])'); }
@@ -231,4 +342,4 @@ if (typeof document !== 'undefined') document.addEventListener('click', function
   if (!e.target.closest || !e.target.closest('[data-hd-status]') || String(getSelection() || '')) return;
   HARN.statusOpen = !HARN.statusOpen; if (typeof talkPaintFrame === 'function') talkPaintFrame(); if (typeof detPaint === 'function') detPaint(true);
 });
-if (typeof module !== 'undefined' && module.exports) module.exports = { HARN_HELD, HARN, FORK, harnessForkLinkHtml, harnessForkBoxHtml, harnessChatHtml, harnessRunsWords, harnessModeHtml, harnessTasksHtml, harnessStatusHtml, harnessSays, harnessTailHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { HARN_HELD, HARN, WAKE, DIAL, dialRowHtml, wakeWordHtml, wakeBoxHtml, wakeWords, wakeStartRowHtml, FORK, harnessForkLinkHtml, harnessForkBoxHtml, harnessChatHtml, harnessRunsWords, harnessModeHtml, harnessTasksHtml, harnessStatusHtml, harnessSays, harnessTailHtml };

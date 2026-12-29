@@ -42,7 +42,7 @@ async def test_without_a_process_it_is_not_running_for_everybody(state: str, pid
     got = sessions([row], {_ID: _file(state)}, {}, _NOW)
     assert [(s["state"], s["open"], s["can"], s.get("asked")) for s in got] == [("stopped", False, ["resume"], True if state == "blocked" else None)]
     assert not harness_process.runs(row) and not agent_acts._alive(row)
-    assert await home_actions.send(_ID, "hello", find_job=job, list_sessions=listed) == (False, harness_process.NOT_RUNNING)
+    assert await home_actions.send(_ID, "hello", find_job=job, list_sessions=listed, person=True) == (False, harness_process.NOT_RUNNING)
     assert await home_actions._list(listed) == []          # so Start does not say "it is already running"
     assert await global_bar.agents_part(listed) == {"working": 0, "idle": 0}
     items, _older = needs_you(got, {}, [], _NOW)
@@ -65,7 +65,7 @@ async def test_with_a_process_it_runs_for_everybody_also_when_its_turn_is_done()
 
         got = sessions([row], {_ID: _file(state)}, {}, _NOW)[0]
         assert got["open"] and got["can"] == ["send"] and "asked" not in got
-        assert agent_acts._alive(row) and (await home_actions.send(_ID, "hello", find_job=job, say=say, list_sessions=listed))[0]
+        assert agent_acts._alive(row) and (await home_actions.send(_ID, "hello", find_job=job, say=say, list_sessions=listed, person=True))[0]
         assert sum((await global_bar.agents_part(listed)).values()) == 1
 
 

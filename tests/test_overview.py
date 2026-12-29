@@ -196,7 +196,7 @@ def test_a_mailed_request_goes_to_the_server_which_gives_the_first_answer_back_i
 
 @needs_node
 def test_a_console_that_did_not_answer_is_said_in_plain_words() -> None:
-    got = _run("""return {down:o.ovWhy({ok:false,detail:'Could not reach the console: Failed to fetch.'},'x'), refused:o.ovWhy({ok:false,detail:'That session is not running.'},'x'), why:o.ovWhy({failed:[{why:'There is no such thread.'}]},'x'), none:o.ovWhy(null,'It was refused.')};""")
+    got = _run("""return {down:o.ovWhy({ok:false,detail:'The console did not answer. Check that it is running, then try again.'},'x'), refused:o.ovWhy({ok:false,detail:'That session is not running.'},'x'), why:o.ovWhy({failed:[{why:'There is no such thread.'}]},'x'), none:o.ovWhy(null,'It was refused.')};""")
     assert got == {"down": "The console did not answer, so nothing was sent. What you wrote is kept.", "refused": "That session is not running.", "why": "There is no such thread.", "none": "It was refused."}
 
 

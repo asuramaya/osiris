@@ -79,7 +79,8 @@ async def _deliver(pool: asyncpg.Pool, item: dict[str, Any],
              "thread": f'About your thread "{title}". '}.get(src, "")
     text = about + text
     if src == "session":
-        return await home_actions.send(str(item.get("session") or ident), text)
+        return await home_actions.send(str(item.get("session") or ident), text,
+                                       person=True)     # their own press
     if src == "request":
         return await home_actions.answer(
             pool, int(ident), text, more=text.endswith(TAKE_BACK_TEXT))

@@ -61,7 +61,7 @@ async function mergeRead() {
     else MERGE.plan = out;
   } catch (e) {
     if (turn !== MERGE.turn) return;
-    MERGE.error = 'Could not reach the console: ' + ((e && e.message) || e) + '.';
+    MERGE.error = homeFailWords(0);
   }
   mergePaint('plan');
 }

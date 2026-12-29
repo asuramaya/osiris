@@ -20,7 +20,7 @@ from itertools import takewhile
 from pathlib import Path
 from typing import Any
 
-from src.orchestrator import line_kinds, said_between
+from src.orchestrator import asked, line_kinds, said_between
 from src.orchestrator.kinds import classify, files_of, run_outcome
 from src.orchestrator.said_between import PEER_MARK as PEER_MARK
 from src.orchestrator.sent_midway import Midway, about_queue, find_back, settle
@@ -545,7 +545,8 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
                               "who": "tool", "text": "", **(said_to or {}),
                               "tool": {"name": name, "raw": raw_name, "summary": summary,
                                        "detail": detail, "ok": None,
-                                       "view": call_view(raw_name, block.get("input")),
+                                       "view": call_view(raw_name, block.get("input"))
+                                       | asked.view(raw_name, block.get("input")),
                                        "files": files_of(raw_name, block.get("input")),
                                        "command": str((block.get("input") or {}).get("command")
                                                       or "") if raw_name == "Bash" else ""}})
@@ -565,7 +566,9 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
                     # it nobody can say whose it is
                     "view": result_view(obj.get("toolUseResult") if alone else None, said_back)
                     | said_between.answered(obj.get("toolUseResult") if alone else None,
-                                            said_back),
+                                            said_back)
+                    | asked.answered(obj.get("toolUseResult") if alone else None, said_back,
+                                     not block.get("is_error")),
                     **({"images": shown} if shown else {})}
             elif btype == "text" and str(block.get("text") or "").strip():
                 text = str(block["text"])
@@ -795,7 +798,7 @@ def _last_newline_end(path: Path, end: int) -> int:
 
 
 def events_after(path: Path, after: int, intent: str = "", helper: bool = False,
-                 follow: Midway | None = None) -> tuple[
+                 follow: Midway | None = None, stop: int | None = None) -> tuple[
         list[tuple[str, dict[str, Any], int]], int]:
     """What happened in whole lines at or past `after`, in line order: ("item", item, cursor) and
     ("update", {id, ok, text}, cursor). Each carries the cursor to resume from after IT: the end of
@@ -803,11 +806,11 @@ def events_after(path: Path, after: int, intent: str = "", helper: bool = False,
     ids is harmless, a lost item is not). Also the cursor past everything read. A message sent in
     the middle of a turn gives ("sent", {id, midway or gone, ...}, cursor) when more is known of it.
     `follow` is kept by a caller that comes back for what is new; without it earlier lines are
-    looked up when they are needed."""
+    looked up when they are needed. `stop`: no line is begun at or past this place."""
     events: list[tuple[str, dict[str, Any], int]] = []
     cursor = after
     follow = follow or follow_queue(path, intent, helper)
-    for off, raw, nxt in lines_forward(path, after):
+    for off, raw, nxt in lines_forward(path, after, stop):
         found, res = follow.feed(off, raw)
         found = [(kind, body) for kind, body in found if kind != "item" or not body.get("gone")]
         classify_said([body for _, body in found if "who" in body])

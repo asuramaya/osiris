@@ -1217,6 +1217,8 @@ async def test_cmd_launch_harness_catches_a_resumed_body_the_harness_roster_cann
     office.mkdir()
     # a resumed body is a real process sitting in its directory
     monkeypatch.setattr(census, "live_bodies_by_cwd", lambda: {str(office): [4242]})
+    monkeypatch.setattr(census, "_proc_cmdline",
+                        lambda pid: b"claude\0-p\0hello\0--resume\0abcd1234\0")
     await ensure_seat(actions, house="osiris", handle="resumed-cli",
                       anchor_cwd=str(office), source="test")
     await save_mount(actions.pool, job_dir="/tmp/jobs/resumed-cli-job",
@@ -7765,6 +7767,13 @@ async def test_cmd_launch_harness_sees_a_live_body_of_the_same_lineage_at_anothe
     async def _empty(*a: Any, **k: Any) -> list[dict[str, Any]]:
         return []
 
+    async def _listed(*a: Any, **k: Any) -> list[dict[str, Any]]:
+        import os
+
+        return [{"cwd": "/home/x/code/somewhere-else", "name": "[OS] clilineagetwin",
+                 "id": "1ineage1", "sessionId": "1ineage1-0000", "pid": os.getpid(),
+                 "state": "working", "status": "idle"}]
+
     spawned: list[str] = []
 
     async def _spawn(cwd: str, **k: Any) -> None:
@@ -7773,7 +7782,7 @@ async def test_cmd_launch_harness_sees_a_live_body_of_the_same_lineage_at_anothe
     out_buf, err_buf = io.StringIO(), io.StringIO()
     with redirect_stdout(out_buf), redirect_stderr(err_buf):
         out = await cmd_launch("clilineagetwin", model=None, pool=actions.pool,
-                               spawn=_spawn, agents_json=_empty)
+                               spawn=_spawn, agents_json=_listed)
     assert out == 0
     assert spawned == []
     assert "already running" in out_buf.getvalue()

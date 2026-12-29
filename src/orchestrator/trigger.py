@@ -2444,6 +2444,14 @@ def _wk(msg_id: int) -> int:
     return msg_id if slot == 0 else -(msg_id * 64 + slot)
 
 
+# Words typed in while a session waits on a question of its program would be taken for the person's
+# answer (tried). The sweep tries again every minute, so the message goes out after the answer.
+_WAITS_FOR_PERSON = {
+    "mode": "queued-needs-input",
+    "detail": "it asked the person something and waits for the answer: this message waits until "
+              "that is given"}
+
+
 async def dispatch_dm(
     pool: asyncpg.Pool, *, addressee: str, msg_id: int, sender: str | None, slot: int = 0,
     settings: Settings | None = None, spawn: Any = None, windows: Any = None,
@@ -2762,6 +2770,8 @@ async def _dispatch_dm_body(
         # The crossed-registry case: the registry pointed here, but the session's own
         # signed testimony names someone else (or nobody). Never leak the notice.
         job = None
+    if job is not None and await asyncio.to_thread(harness_process.asks_a_person, job):
+        return dict(_WAITS_FOR_PERSON)
     if job is not None and st.osiris_wake_stale_idle_mins > 0:
         # The wake gap (thread b21fd390): the daemon accepts a reply for a job it still
         # lists after the turn ended, so {ok:true} here proves nothing about a turn
@@ -3017,6 +3027,8 @@ async def _dispatch_dm_body(
             # coming". A holder listed idle/blocked/done whose transcript has had no turn
             # for `osiris_wake_stale_idle_mins` is idle in fact. Only a holder that is
             # genuinely mid-turn earns the pull-only outcome below.
+            if await asyncio.to_thread(harness_process.asks_a_person, {"sessionId": session_id}):
+                return dict(_WAITS_FOR_PERSON)      # never "asleep": a resume would start a copy
             stale = None if busy else await _holder_stale_idle(
                 root, session_id, graph_resume[3], agents_json, st)
             if stale is not None:
@@ -4466,29 +4478,120 @@ async def _launch_twin_check(
                 from_mounts = {"agent_id": lineage_row["agent_id"],
                                "last_seen": lineage_row["last_seen"].isoformat(),
                                "cwd": lineage_row["cwd"]}
-    # A MOUNT RECORD WITH NOTHING BEHIND IT: when the roster was read and shows no body for
-    # this seat, a mount that is merely "recent" is a ghost if no OS process backs its
-    # directory (a body stopped from the harness leaves its mount row looking live for the
-    # whole liveness window). A body the roster cannot show (a resumed non-bg session) still
-    # has a process in its directory, so it still counts. A roster that could not be read,
-    # or a process census that could not be, keeps the mount verdict exactly as it was.
+    # A MOUNT RECORD WITH NOTHING BEHIND IT: a body is running when the program's own list says
+    # so (a row with a process) or when a launch of it is under way (a ticket opened a moment ago
+    # that has not checked in). Where the list was read and shows no body, a mount that is merely
+    # recent is a ghost, however fresh its chat file is: a Stop writes to that file, and the
+    # person who presses Stop and then Start must not wait out the liveness window. Only where
+    # the list could not be read does the mount keep its verdict, as before.
     ghost_mount: dict[str, Any] | None = None
-    if roster_ok and from_harness is None and from_mounts is not None:
-        from src.orchestrator import census
-
+    under_way = bool(seat_id and roster_ok and from_harness is None
+                     and await _launch_under_way(pool, str(seat_id)))
+    if under_way and from_mounts is None:
+        from_mounts = {"agent_id": "a launch under way", "last_seen": datetime.now(UTC).isoformat(),
+                       "cwd": launch_cwd, "launch_under_way": True}
+    if roster_ok and from_harness is None and from_mounts is not None and not under_way:
         row_cwd = str(from_mounts.get("cwd") or launch_cwd)
-
-        def _backed() -> bool | None:
-            by_cwd = (live_by_cwd or census.live_bodies_by_cwd)()
-            if by_cwd is None:
-                return None
-            return row_cwd in by_cwd or os.path.realpath(row_cwd) in by_cwd
-
-        if await asyncio.to_thread(_backed) is False:
+        sessions = await _seat_sessions(pool, seat_id) if seat_id else set()
+        if not (await asyncio.to_thread(_resumed_body_backs, row_cwd, live_by_cwd, read_cmdline)
+                or await asyncio.to_thread(_terminal_body_runs, sessions)):
             ghost_mount, from_mounts = from_mounts, None
     return {"harness": from_harness, "mounts": from_mounts,
             "stale_harness_row": stale_harness_row, "other_seat_rows": other_seat_rows,
             "roster_ok": roster_ok, "ghost_mount": ghost_mount}
+
+
+def _resumed_body_backs(cwd: str, live_by_cwd: Any = None, read_cmdline: Any = None) -> bool:
+    """Whether a one-shot resumed body (the program run with a prompt and --resume, which its own
+    list never shows) is a process in this folder. Any other process there, a stopped session
+    that is still winding down for instance, is not a body: the list is what says who runs."""
+    from src.orchestrator import census
+
+    by_cwd = (live_by_cwd or census.live_bodies_by_cwd)()
+    if not by_cwd:
+        return False
+    read = read_cmdline or census._proc_cmdline
+    for pid in by_cwd.get(cwd, []) + by_cwd.get(os.path.realpath(cwd), []):
+        argv = read(pid).split(b"\0")
+        if b"--resume" in argv and (b"-p" in argv or b"--print" in argv):
+            return True
+    return False
+
+
+async def _list_says_gone(pool: asyncpg.Pool, agents_json: Any, launch_cwd: str, seat_id: str,
+                          handle: str | None) -> bool:
+    """The program's own list was read and shows no body of this seat, no one-shot resumed body
+    runs in its folder and no launch of it is under way: whatever the chat file or the mount says
+    (a Stop writes to the file), it is not running, and a Start may go at once."""
+    twin = await _launch_twin_check(pool, agents_json, launch_cwd, seat_id=seat_id, handle=handle)
+    return bool(twin["roster_ok"] and twin["harness"] is None and twin["mounts"] is None
+                and not await _launch_under_way(pool, seat_id))
+
+
+async def _seat_sessions(pool: asyncpg.Pool, seat_id: str) -> set[str]:
+    """The sessions the seat's lineage ever had, whole ids and the eight letters a job folder
+    is named by."""
+    from src.orchestrator.agents import _generation
+    from src.orchestrator.seats import seat_receipt
+    from src.orchestrator.succession import succession_chain
+
+    holder = ((await seat_receipt(pool, seat_id)) or {}).get("holder")
+    if not holder:
+        return set()
+    out = {str(h["session"]).lower() for h in await succession_chain(pool, holder)
+           if h.get("session")}
+    rows = await pool.fetch(
+        "SELECT job_dir FROM agent_mounts WHERE agent_id = $1 OR agent_id LIKE $1 || '-%'",
+        _generation(holder)[0])
+    out |= {Path(str(r["job_dir"])).name.lower() for r in rows if r["job_dir"]}
+    return {x for x in out if len(x) >= 8}
+
+
+def _terminal_body_runs(sessions: set[str], proc_root: Path | None = None) -> bool:
+    """A session the person runs in a terminal of their own, which the program's list does not
+    show: a process of the program that names one of the seat's sessions in its command line, or
+    holds that session's chat file open. Two bodies in a person's own window is the worst case,
+    so any such process counts as a body."""
+    if not sessions:
+        return False
+    root = proc_root or Path("/proc")
+    wanted = [s.encode() for s in sessions]
+    try:
+        pids = [p for p in root.iterdir() if p.name.isdigit()]
+    except OSError:
+        return False
+    for proc in pids:
+        try:
+            argv = (proc / "cmdline").read_bytes()
+        except OSError:
+            continue
+        # the program itself, or node running it: a shell whose words only name a path like
+        # ~/.claude/jobs/<id> is no body
+        words = [*argv.split(b"\0"), b"", b""]
+        name = words[0].rsplit(b"/", 1)[-1]
+        if not (name.startswith(b"claude")
+                or (name in (b"node", b"bun") and b"claude" in words[1])):
+            continue
+        if any(w in argv.lower() for w in wanted):
+            return True
+        try:
+            held = [os.readlink(fd).lower() for fd in (proc / "fd").iterdir()]
+        except OSError:
+            continue
+        if any(h.endswith(".jsonl") and any(s in h for s in sessions) for h in held):
+            return True
+    return False
+
+
+async def _launch_under_way(pool: asyncpg.Pool, seat_id: str) -> bool:
+    """A launch of this seat that opened its ticket a moment ago and whose session has not yet
+    shown that it is alive: the list may not carry it yet, so it counts as running."""
+    from src.orchestrator.launch_tickets import _CHECKED_IN, LATE_AFTER
+
+    return bool(await pool.fetchval(
+        "SELECT 1 FROM launch_tickets t WHERE t.seat_id = $1 AND t.failed_at IS NULL "
+        f"AND t.created_at > now() - $2::interval AND NOT {_CHECKED_IN} LIMIT 1",
+        seat_id, LATE_AFTER))
 
 
 async def _launch_target_setup(
@@ -4613,6 +4716,9 @@ async def _launch_target_setup(
     from src.orchestrator.mounts import agent_liveness
     current_holder = ((await seat_receipt(pool, target_seat)) or {}).get("holder")
     liveness_verdict = await agent_liveness(pool, current_holder) if current_holder else None
+    if liveness_verdict is not None and liveness_verdict["live"] and await _list_says_gone(
+            pool, agents_json, launch_cwd, target_seat, handle):
+        liveness_verdict = None     # a recent chat file is not a running body: the list decides
     if liveness_verdict is not None and liveness_verdict["live"]:
         seen_via = [f"agent_liveness ({current_holder}, last_seen "
                     f"{liveness_verdict['last_seen']})"]
@@ -4670,7 +4776,7 @@ async def _deliver_brief_to_live_seat(
 
 
 @_spawn_locked(_pool_of_actions, _target_kw, _SPAWN_BUSY_STATUS)
-async def launch_seat(
+async def _launch_seat(
     actions: Actions, *, caller: str, target: str, message: str = "",
     model: str | None = None, settings: Settings | None = None,
     manager: Any = None, windows: Any = None, substrate: str | None = None,
@@ -5096,6 +5202,20 @@ async def launch_seat(
     if tree_note:
         out["tree_restored"] = tree_note
     return out
+
+
+_LAUNCH_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+@functools.wraps(_launch_seat)
+async def launch_seat(
+    actions: Actions, *, caller: str, target: str, **kwargs: Any,
+) -> dict[str, Any]:
+    """Two starts of one seat at once make one body: the second waits for the first, then meets
+    its launch ticket (or its row in the program's list) and answers already-live."""
+    lock = _LAUNCH_LOCKS.setdefault(str(target).strip().lower(), asyncio.Lock())
+    async with lock:
+        return await _launch_seat(actions, caller=caller, target=target, **kwargs)
 
 
 async def _verify_brief_reached_a_turn(
@@ -6753,6 +6873,18 @@ async def trigger_mail_tick(
         report["reminded"] = (await ask_reminder.tick(pool))["reminded"]
     except Exception:  # noqa: BLE001 - a reminder must never stop the pass that wakes the others
         _log.warning("the pass for one-time reminders failed", exc_info=True)
+    try:
+        from src.orchestrator import wake_periods
+
+        report["woken"] = (await wake_periods.tick(pool))["fired"]
+    except Exception:  # noqa: BLE001 - the periods of wakes must never stop the pass
+        _log.warning("the pass for wake periods failed", exc_info=True)
+    try:
+        from src.orchestrator import condense_points
+
+        await condense_points.refresh_file(pool)
+    except Exception:  # noqa: BLE001 - the file for the hooks must never stop the pass
+        _log.warning("the file of condense points was not kept", exc_info=True)
     try:
         from src.orchestrator import program_notes
 

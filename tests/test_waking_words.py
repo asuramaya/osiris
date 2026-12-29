@@ -23,10 +23,10 @@ async def test_a_message_taken_by_the_harness_is_handed_over_not_delivered_and_a
     async def refused(_job: Any, _words: str) -> bool:
         return False
 
-    ok, said = await home_actions.send("abcd1234", "hello", find_job=job_for, say=took)
+    ok, said = await home_actions.send("abcd1234", "hello", find_job=job_for, say=took, person=True)
     assert ok and said.startswith("Handed to the session") and "Delivered" not in said
-    ok, said = await home_actions.send("abcd1234", "hello", find_job=job_for, say=refused)
-    assert not ok and said.endswith("It was not sent.")
+    ok, said = await home_actions.send("abcd1234", "hello", find_job=job_for, say=refused, person=True)
+    assert not ok and "it was not sent" in said and "Delivered" not in said
 
 
 def test_no_text_promises_a_wake_within_a_minute_or_calls_a_handed_over_message_delivered() -> None:

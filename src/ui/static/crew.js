@@ -65,7 +65,7 @@ async function crewSure(job) {
   var of = CREW.acting; if (!of || of.job !== job || of.busy) return;
   var act = of.ask; of.busy = true; talkPaintFrame();
   var out = await homePost('/agents/' + (act === 'interrupt' ? 'restart' : act), { session: job, interrupt: act === 'interrupt' });
-  CREW.acting = act === 'restart' && !out.ok && out.running ? { job: job, ask: 'interrupt' } : { job: job, ok: !!out.ok, said: out.detail || 'It was refused.' };
+  CREW.acting = act === 'restart' && !out.ok && out.running ? { job: job, ask: 'interrupt' } : { job: job, ok: !!out.ok, said: out.detail || 'It did not work. Try again in a moment.' };
   talkPaintFrame();
   if (out.ok) { try { await homeLoad(); } catch (e) { /* the next poll shows it */ } talkFromHome(); }
 }
@@ -105,7 +105,7 @@ function crewPermHtml(ui, session) {
   if (!out && done && done.session === session && Date.now() - done.at < 12000) {
     out += '<div class="home-result ' + (done.ok ? 'ok' : 'bad') + '" role="' + (done.ok ? 'status' : 'alert') + '">' + homeText(done.detail) + '</div>';
   }
-  (p.elsewhere || []).filter(function(e) { return e.session === session; }).forEach(function(e) {
+  (p.elsewhere || []).filter(function(e) { return e.session === session && !(typeof askWaits === 'function' && askWaits(session)); }).forEach(function(e) {
     out += '<div class="crew-perm crew-perm-term" role="group" aria-label="' + homeText(e.agent) + ' is waiting for permission"><p class="crew-perm-q">' + homeText(e.agent) +
       ' is waiting for permission, and this console cannot answer for it. Answer it in a terminal.</p>' +
       (e.needs ? '<p class="home-quiet">' + homeText(e.needs) + '</p>' : '') +
@@ -117,7 +117,7 @@ async function crewPerm(id, answer) {
   var key = 'perm:' + id; if (CREW.busy[key]) return;
   CREW.busy[key] = true; delete CREW.said[key]; talkPaintFrame(); talkPaint();
   var out = await homePost('/permissions/answer', { id: id, answer: answer });
-  delete CREW.busy[key]; CREW.said[key] = { ok: !!out.ok, detail: out.detail || 'It could not be answered.' };
+  delete CREW.busy[key]; CREW.said[key] = { ok: !!out.ok, detail: out.detail || 'It could not be answered. Try again, or answer it in a terminal.' };
   if (out.ok) CREW.permDone = { session: id.slice(0, 8), ok: true, detail: CREW.said[key].detail, at: Date.now() };
   talkPaintFrame(); talkPaint();
   setTimeout(talkPaint, 12500); crewTick();
@@ -143,7 +143,7 @@ function crewAgentHtml(s, live, at, roles) {
   var word = needs ? CREW_NEEDS : key === 'working' ? '' : '<span class="crew-state">' + homeText(typeof markShort === 'function' ? markShort(s) : markWords(s)) + '</span>';
   return '<div class="crew-agent' + (role && role.role === 'worker' && role.leader ? ' crew-worker' : '') + '" draggable="true" data-key="' + homeText(s.name.toLowerCase()) + '" data-state="' + state + '"><button type="button" class="talk-pick crew-row" data-job="' + homeText(s.id) + '"' + (at.job === s.id ? ' aria-current="true"' : '') +   // the agent stays marked while one of its helpers is open
     ' aria-label="' + homeText(tip) + '" title="' + homeText(tip) + '">' + symbol +
-    '<span class="crew-init" aria-hidden="true">' + homeText((CREW.ini && CREW.ini[s.name]) || s.name.charAt(0).toUpperCase()) + '</span><span class="crew-nm">' + homeText(s.name) + '</span>' + (st.context != null ? pctHtml(Math.max(0, Math.min(100, st.context)), 'crew-ctx') : '') +
+    '<span class="crew-init" aria-hidden="true">' + homeText((CREW.ini && CREW.ini[s.name]) || s.name.charAt(0).toUpperCase()) + '</span><span class="crew-nm">' + homeText(s.name) + '</span>' + (typeof wakeWordHtml === 'function' ? wakeWordHtml(s, true) : '') + (st.context != null ? pctHtml(Math.max(0, Math.min(100, st.context)), 'crew-ctx') : '') +
     (STARTING.at[s.id] ? '<span class="crew-right" data-starting="' + homeText(s.id) + '" data-short="1">' + homeText(startingWords(s.id, true)) + '</span>' : word ? '<span class="crew-right" aria-hidden="true">' + word + '</span>' : '') + '</button>' +
     '<button type="button" class="crew-more-btn" data-list="menu" data-key="' + homeText(s.id) + '" aria-label="More for ' + homeText(s.name) + '" aria-expanded="' + (LIST.menu === s.id) + '" title="More">\u22EF</button>' +
     (LIST.menu === s.id ? crewMenuHtml(s) : '') + '</div>' + crewHelperRowsHtml(s, kids, at);
@@ -180,13 +180,13 @@ async function crewTrust(seat) {
   var out = await homePost('/agents/trust', { seat: seat, folder: said.trust.folder });
   delete CREW.busy[key];
   if (out.ok) return crewStart(seat);
-  CREW.said[key] = { ok: false, detail: out.detail || 'It could not be saved.' }; talkPaintFrame();
+  CREW.said[key] = { ok: false, detail: out.detail || 'The folder could not be trusted from here. Open a terminal there, run claude once and accept its question.' }; talkPaintFrame();
 }
 function crewOffHtml(seats, project, ui) {
   return seats.map(function(a) {
     var asked = (ui.asked || {})[String(a.name).toLowerCase()], words = asked ? markWords(asked) : 'Not running';
     var said = ui.said['start:' + a.id], busy = ui.busy['start:' + a.id];
-    return '<div class="crew-off" title="' + homeText(asked ? a.name + ': ' + words.toLowerCase() + (asked.line ? ': ' + asked.line : '') : a.name + ' is not running') + '"><span class="crew-symw">' + markSvg('off') + '</span><span class="crew-init" aria-hidden="true">' + homeText(a.name.charAt(0).toUpperCase()) + '</span>' + (asked ? '<button type="button" class="talk-pick crew-nm crew-askedof" data-job="' + homeText(asked.id) + '" aria-label="' + homeText(a.name + ', ' + words) + '">' + homeText(a.name) + '</button>' : '<span class="talk-pick-name crew-nm">' + homeText(a.name) + '</span>') + '<span class="crew-state">' + homeText(asked ? markShort(asked) : words) + '</span><button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '" title="Continues its last session, or starts a new one. Uses your usage."' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? '<span data-starting="' + homeText(a.id) + '" data-short="1">' + homeText(startingWords(a.id, true) || 'Starting\u2026') + '</span>' : 'Start') + '</button></div>' +
+    return '<div class="crew-off" title="' + homeText(asked ? a.name + ': ' + words.toLowerCase() + (asked.line ? ': ' + asked.line : '') : a.name + ' is not running') + '"><span class="crew-symw">' + markSvg('off') + '</span><span class="crew-init" aria-hidden="true">' + homeText(a.name.charAt(0).toUpperCase()) + '</span>' + (asked ? '<button type="button" class="talk-pick crew-nm crew-askedof" data-job="' + homeText(asked.id) + '" aria-label="' + homeText(a.name + ', ' + words) + '">' + homeText(a.name) + '</button>' : '<button type="button" class="talk-pick crew-nm" data-seat-open="' + homeText(a.id) + '" data-name="' + homeText(a.name) + '" data-project="' + homeText(a.project || '') + '" aria-label="Read the conversation of ' + homeText(a.name) + ', not running">' + homeText(a.name) + '</button>') + '<span class="crew-state">' + homeText(asked ? markShort(asked) : words) + '</span><button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '" title="Continues its last session, or starts a new one. Uses your usage."' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? '<span data-starting="' + homeText(a.id) + '" data-short="1">' + homeText(startingWords(a.id, true) || 'Starting\u2026') + '</span>' : 'Start') + '</button></div>' +
       (said && said.trust ? crewTrustHtml(a, said.trust, busy) : said ? '<div class="home-result ' + (said.ok ? 'ok' : 'bad') + '" role="' + (said.ok ? 'status' : 'alert') + '">' + homeText(said.detail) + (said.again ? ' <button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '">Try again</button>' : '') + '</div>' : '');
   }).join('');
 }
@@ -363,7 +363,7 @@ async function crewAct(id, act, text) {
   var out = await homePost('/work/act', { ids: [id], act: act, text: text || null });
   delete CREW.busy[id];
   if ((out.done || []).indexOf(id) < 0) {
-    CREW.said[id] = ((out.failed || [])[0] || {}).why || out.detail || 'It was refused.';
+    CREW.said[id] = ((out.failed || [])[0] || {}).why || out.detail || 'It did not work. Try again in a moment.';
     talkPaint(); return;
   }
   delete CREW.drafts[id];
@@ -400,7 +400,7 @@ async function crewStart(seat) {
   var out = await homePost('/home/start', { seat: seat });
   startingEnd(seat); delete CREW.busy[key];
   var already = out.status === 'already-live' && !/could not be delivered/.test(out.detail || '');   // somebody opened it meanwhile: it runs, so show it
-  CREW.said[key] = already ? { ok: true, detail: 'It is running already.' } : { ok: !!out.ok, detail: out.detail || 'It could not be started.', trust: out.trust, again: !out.ok && !out.trust };
+  CREW.said[key] = already ? { ok: true, detail: 'It is running already.' } : { ok: !!out.ok, detail: out.detail || 'It could not be started. Try again in a moment.', trust: out.trust, again: !out.ok && !out.trust };
   talkPaintFrame();
   if (!out.ok && !already) return;
   for (var i = 0; i < 8; i++) {   // its session stands in the list a moment after it is up

@@ -220,8 +220,32 @@ function searchOnce() {
 // the box closing, ends the search (here by aborting the read, which the server notices and stops on).
 // The words go in the body of a POST, never in an address.
 const TALKFIND = { run: '', q: '', hits: [], next: null, done: true, started: false, note: '', cap: 20, ctl: null, failed: false, ended: false };
+// the same search through the conversation of the open agent that does not run: its sessions, one after the other, the file or the store
+const SEATFIND = { hits: [], next: null, done: true, run: '' };
+async function seatFindMore(run, repaint, seat, q) {
+  var S = SEATFIND;
+  while (TALKFIND.run === run && S.run === run && !S.done && S.hits.length < 20) {
+    var out = null;
+    try { var res = await fetch('/seats/' + encodeURIComponent(seat) + '/conversation/find', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q: q, next: S.next }), signal: TALKFIND.ctl ? TALKFIND.ctl.signal : undefined }); out = res.ok ? await res.json() : null; } catch (e) { out = null; }
+    if (TALKFIND.run !== run || S.run !== run) return;
+    if (!out) { S.done = true; break; }
+    S.hits = S.hits.concat(out.hits || []); S.next = out.next; S.done = !out.next;
+    if (typeof repaint === 'function') repaint();
+  }
+  if (typeof repaint === 'function' && TALKFIND.run === run) repaint();
+}
+function seatFindRows() {
+  var S = SEATFIND, A = typeof TALK !== 'undefined' && TALK.about, rows = [];
+  if (!A || !A.seat || !S.run) return rows;
+  S.hits.forEach(function(h) {
+    rows.push({ cat: 'In this conversation', label: h.hidden ? 'A line here is hidden, it looks like it holds a key.' : h.line, hint: A.name + ' \u00b7 ' + talkFindWhen(h.at) + (h.who === 'you' ? ' \u00b7 you' : ''),
+      run: function() { return talkOpenSeat(A.seat, A.name, A.project, null, { cursor: h.cursor, at: h.at_item }); } });
+  });
+  if (!S.done) rows.push({ cat: 'In this conversation', label: 'Looking further back\u2026', hint: '', keep: true, run: function() {} });
+  return rows;
+}
 function talkFindStop() { if (TALKFIND.ctl) { try { TALKFIND.ctl.abort(); } catch (e) { /* already over */ } } TALKFIND.ctl = null; TALKFIND.run = ''; }
-function talkFindReset() { talkFindStop(); Object.assign(TALKFIND, { q: '', hits: [], next: null, done: true, started: false, note: '', cap: 20, failed: false, ended: false }); }
+function talkFindReset() { talkFindStop(); Object.assign(SEATFIND, { hits: [], next: null, done: true, run: '' }); Object.assign(TALKFIND, { q: '', hits: [], next: null, done: true, started: false, note: '', cap: 20, failed: false, ended: false }); }
 function talkFindDay(iso) {
   var t = Date.parse(iso || ''); if (isNaN(t)) return '';
   var days = (Date.now() - t) / (24 * 3600 * 1000);
@@ -238,6 +262,8 @@ async function talkFindRun(q, repaint) {
   talkFindReset(); TALKFIND.q = q; TALKFIND.started = true; TALKFIND.done = false;
   var run = Math.random().toString(36).slice(2) + Date.now().toString(36);
   TALKFIND.run = run; TALKFIND.ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  var open = typeof TALK !== 'undefined' && TALK.about && TALK.about.seat && TALK.job;
+  if (open) { Object.assign(SEATFIND, { hits: [], next: null, done: false, run: run }); seatFindMore(run, repaint, open, q); }
   await talkFindMore(run, repaint);
 }
 async function talkFindMore(run, repaint) {
@@ -261,13 +287,17 @@ async function talkFindMore(run, repaint) {
   if (T.run === run) { if (T.done) T.note = ''; if (typeof repaint === 'function') repaint(); }
 }
 function talkFindRows(repaint) {
-  var T = TALKFIND, rows = [];
+  var T = TALKFIND, rows = seatFindRows();
   if (!T.started) return rows;
   var cat = 'In conversations';
   T.hits.forEach(function(h) {
     rows.push({ cat: cat, label: h.hidden ? 'A line here is hidden, it looks like it holds a key.' : h.line,
       hint: h.name + ' \u00b7 ' + talkFindWhen(h.at) + (h.who === 'you' ? ' \u00b7 you' : ''),
-      run: function() { return openAddress({ open: 'agent:' + h.job, v: 'chat', at: h.at_item }); } });
+      run: function() {
+        if (!h.seat) return openAddress({ open: 'agent:' + h.job, v: 'chat', at: h.at_item });
+        // an agent that does not run: its page opens with the place found on it
+        return Promise.resolve(openAddress({ open: 'agent:' + h.seat, v: 'chat' })).then(function() { return talkOpenSeat(h.seat, h.name, h.project || '', null, { cursor: h.cursor, at: h.at_item }); });
+      } });
   });
   if (!T.done && T.hits.length >= T.cap) {
     rows.push({ cat: cat, label: 'Keep looking', hint: 'Older conversations', keep: true,

@@ -89,7 +89,7 @@ async function mailGet(path) {
   try { res = await fetch(path); } catch (e) { if (path in MAIL_GOOD) return MAIL_GOOD[path]; throw e; }
   var out = null;
   try { out = await res.json(); } catch (e) { /* not JSON */ }
-  if (!res.ok || !out) throw new Error((out && typeof out.detail === 'string' && out.detail) || 'The console answered with error ' + res.status + '.');
+  if (!res.ok || !out) throw Object.assign(new Error((out && typeof out.detail === 'string' && out.detail) || (typeof homeFailWords === 'function' ? homeFailWords(res.status) : 'The console did not accept that. Try again.')), { status: res.status });
   MAIL_GOOD[path] = out;
   return out;
 }

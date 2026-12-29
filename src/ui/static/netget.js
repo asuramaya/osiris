@@ -159,9 +159,9 @@ async function netJson(url, init) {
     try { out = init ? await res.json() : JSON.parse(res.text); } catch (e) { out = null; }
     if (res.ok && out !== null) { netKeep(url, out); NET.stamp[url] = Date.now(); NET.failing[url] = false; return out; }
     if (res.status < 500) { // a real answer (4xx): said as it is, never hidden behind an older one
-      throw new Error((out && typeof out.detail === 'string' && out.detail) || (out && typeof out.error === 'string' && out.error) || 'The console answered with error ' + res.status + '.');
+      throw Object.assign(new Error((out && typeof out.detail === 'string' && out.detail) || (out && typeof out.error === 'string' && out.error) || (typeof homeFailWords === 'function' ? homeFailWords(res.status) : 'The console did not accept that. Try again.')), { status: res.status });
     }
-    failed = new Error('The console answered with error ' + res.status + '.');
+    failed = Object.assign(new Error((typeof homeFailWords === 'function' ? homeFailWords(res.status) : 'The console did not accept that. Try again.')), { status: res.status });
   } catch (e) {
     if (!(e instanceof TypeError) && !(e && e.name === 'AbortError')) throw e; // not a dropped read
     failed = e;

@@ -146,7 +146,7 @@ def test_a_page_whose_console_goes_away_and_comes_back_sends_once_and_keeps_word
             await page.keyboard.press("Enter")
             await _until(page, "document.querySelector('.mb-waits')")
             waits = await page.evaluate("document.querySelector('.mb-waits').innerText")
-            strip = await page.evaluate("document.querySelector('#outbox') && document.querySelector('#outbox').innerText")
+            strip = await page.evaluate("!!document.querySelector('#outbox')")             # it stands in the open talk, so not also at the foot
             kept = await page.evaluate("JSON.parse(localStorage.getItem('osiris.outbox') || '[]').length")
             await page.reload()                                                  # the words survive a reload, still away
             await _until(page, "document.getElementById('outbox')")
@@ -158,7 +158,7 @@ def test_a_page_whose_console_goes_away_and_comes_back_sends_once_and_keeps_word
             return {"waits": waits, "strip": strip, "kept": kept, "reloaded": reloaded, "left": left, "gate": gate, "errors": errors}
     got = _go(go())
     assert not got["errors"], got["errors"]
-    assert "Waits, goes out when the console is back" in got["waits"] and "Take back" in got["waits"] and "Is the lamp lit?" in got["strip"]
+    assert "Waits, goes out when the console is back" in got["waits"] and "Take back" in got["waits"] and got["strip"] is False
     assert got["kept"] == 1 and "Is the lamp lit?" in got["reloaded"] and got["left"] == 0
     assert got["gate"]["done"] == ["Is the lamp lit?"]                           # it arrived once
     assert len({t for t in got["gate"]["tries"] if t}) == 1 and len(got["gate"]["tries"]) >= 2   # every try carried the same id
@@ -178,7 +178,7 @@ def test_words_that_wait_can_be_taken_back_into_the_box(chromium_available: bool
             await page.keyboard.press("Enter")
             await _until(page, "document.querySelector('.mb-waits')")
             await page.locator(".mb-waits [data-ob-back]").click()
-            await page.wait_for_timeout(400)
+            await _until(page, "document.getElementById('mb-say') && document.getElementById('mb-say').value === 'Wait, not yet'")
             box = await page.evaluate("document.getElementById('mb-say').value")
             waiting = await page.evaluate("document.querySelectorAll('.mb-waits').length + (document.getElementById('outbox') ? 1 : 0)")
             gate["away"] = False
@@ -215,16 +215,21 @@ def test_a_word_to_an_agent_stands_in_its_chat_as_waiting_and_goes_out_when_the_
             line = await page.evaluate("document.querySelector('.talk-turn.you.waiting').innerText")
             box = await page.evaluate("document.getElementById('talk-text').value")
             await page.evaluate("OUTBOX.maybe = 0")                         # a working agent takes words after its step; the test does not wait a minute for that
+            foot = await page.evaluate("!!document.getElementById('outbox')")            # in the open chat it stands only there
             gate["away"] = False
-            await _until(page, "!document.getElementById('outbox')")
+            for _ in range(100):
+                if gate["done"]:
+                    break
+                await page.wait_for_timeout(100)
+            await _until(page, "JSON.parse(localStorage.getItem('osiris.outbox') || '[]').length === 0")
             await page.wait_for_timeout(300)
             gone = await page.evaluate("!document.querySelector('.talk-turn.you.waiting .ob-back')")
             await browser.close()
-            return {"line": line, "box": box, "gone": gone, "gate": gate, "errors": errors}
+            return {"line": line, "box": box, "gone": gone, "foot": foot, "gate": gate, "errors": errors}
     got = _go(go())
     assert not got["errors"], got["errors"]
     assert "Waits, goes out when the console is back" in got["line"] and "Take back" in got["line"] and "Please look at the lamp" in got["line"]
-    assert got["box"] == "" and got["gone"] is True and got["gate"]["done"] == ["Please look at the lamp"]    # it stood in the chat at once, went out once
+    assert got["foot"] is False and got["box"] == "" and got["gone"] is True and got["gate"]["done"] == ["Please look at the lamp"]    # it stood in the chat at once, went out once
     assert len({t for t in got["gate"]["tries"] if t}) == 1
 
 
@@ -301,3 +306,225 @@ def test_words_typed_into_an_agent_that_were_taken_before_the_console_died_are_n
       away = false; await r.outboxFlush();
       return {sent: sent.map(s => s.body.text), left: r.outboxLoad().length};""")
     assert got["sent"] == ["it did not"] and got["left"] == 0                    # the words seen in the conversation since the first try are not sent again
+
+
+def test_files_sent_with_words_wait_in_the_browser_with_their_pictures_go_out_once_and_come_back_when_taken_back(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        gate: dict[str, Any] = {"away": True, "tries": [], "done": []}
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, [])
+
+            async def route(r: Any) -> None:
+                gate["tries"].append(r.request.headers.get("x-client-id"))
+                if gate["away"]:
+                    return await r.abort("connectionrefused")
+                gate["done"].append(json.loads(r.request.post_data or "{}"))
+                return await r.fulfill(status=200, content_type="application/json", body='{"ok": true}')
+
+            async def read(r: Any) -> None:
+                await r.fulfill(status=200, content_type="application/json", body=json.dumps({"items": [], "older": None, "latest": None, "name": "Ada"}))
+            await page.route("**/sessions/j1/picture", route)
+            await page.route("**/sessions/*/conversation?*", read)
+            await page.evaluate("openConversation('j1')")
+            await _until(page, "TALK.job === 'j1' && !!document.getElementById('talk-text') && !!TALK.ready")
+            await page.evaluate("""(() => { const c = document.createElement('canvas'); c.width = 40; c.height = 30; const x = c.getContext('2d'); x.fillStyle = '#cc3'; x.fillRect(0, 0, 40, 30);
+              return new Promise(done => c.toBlob(b => { pasteAdd([new File([b], 'lamp.png', { type: 'image/png' })], 'j1'); done(); }, 'image/png')); })()""")
+            await page.fill("#talk-text", "Is this the lamp?")
+            await page.keyboard.press("Enter")
+            await _until(page, "document.querySelector('.talk-turn.you.waiting .ob-back')")
+            line = await page.evaluate("document.querySelector('.talk-turn.you.waiting').innerText")
+            thumbs = await page.evaluate("document.querySelectorAll('.talk-turn.you.waiting .ob-thumb').length")
+            kept = await page.evaluate("new Promise(ok => { const q = indexedDB.open('osiris-outbox', 1); q.onsuccess = () => { const g = q.result.transaction('bodies').objectStore('bodies').getAllKeys(); g.onsuccess = () => ok(g.result.length); }; })")
+            left = await page.evaluate("pasteCount('j1')")
+            await page.evaluate("OUTBOX.maybe = 0")
+            foot = await page.evaluate("!!document.getElementById('outbox')")            # in the open chat it stands only there
+            gate["away"] = False
+            for _ in range(100):
+                if gate["done"]:
+                    break
+                await page.wait_for_timeout(100)
+            await _until(page, "JSON.parse(localStorage.getItem('osiris.outbox') || '[]').length === 0")
+            await page.wait_for_timeout(300)
+            after = await page.evaluate("new Promise(ok => { const q = indexedDB.open('osiris-outbox', 1); q.onsuccess = () => { const g = q.result.transaction('bodies').objectStore('bodies').getAllKeys(); g.onsuccess = () => ok(g.result.length); }; })")
+            await browser.close()
+            return {"line": line, "thumbs": thumbs, "kept": kept, "left": left, "after": after, "foot": foot, "gate": gate, "errors": errors}
+    got = _go(go())
+    assert not got["errors"], got["errors"]
+    assert "Waits, goes out when the console is back" in got["line"] and got["thumbs"] == 1 and got["kept"] == 1 and got["left"] == 0 and got["foot"] is False   # kept in the browser, shown with its picture
+    assert len(got["gate"]["done"]) == 1 and got["gate"]["done"][0]["pictures"] and "Is this the lamp?" in got["gate"]["done"][0]["text"] and got["after"] == 0
+    assert len({t for t in got["gate"]["tries"] if t}) == 1                                              # the files went once, under one id
+
+
+
+async def test_an_answer_through_the_work_door_is_found_in_the_store_after_a_restart_and_only_an_answer(actions: Any) -> None:
+    import time
+
+    from src.orchestrator.mailbox import OPERATOR_ADDR, send_message
+
+    since = int(time.time() * 1000) - 1000
+    await send_message(actions.pool, from_agent=OPERATOR_ADDR, from_project=None, to_agent="agent:aa00aa00", body="Yes, paint it.")
+    ran: list[str] = []
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        got = b""
+        while True:
+            m = await receive()
+            got += m.get("body", b"")
+            if not m.get("more_body"):
+                break
+        ran.append(got.decode())
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]})
+        await send({"type": "http.response.body", "body": b'{"ok": true}'})
+
+    fresh = SentOnce(app, pool_of=lambda scope: actions.pool)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fresh), base_url="http://t") as c:
+        said = await c.post("/work/act", headers={"X-Client-Id": "c0000abcdefb", "X-Client-Since": str(since)}, json={"ids": [1], "act": "answer", "text": "Yes, paint it."})
+        other = await c.post("/work/act", headers={"X-Client-Id": "c0000abcdefc", "X-Client-Since": str(since)}, json={"ids": [1], "act": "close", "text": "Yes, paint it."})
+    assert said.json()["arrived_before"] is True and len(ran) == 1               # the answer was in the store: not done again
+    assert other.json() == {"ok": True} and json.loads(ran[0])["act"] == "close"   # a close is not words of the person: it goes through
+
+
+def test_files_that_wait_survive_a_reload_show_at_the_foot_where_their_chat_is_not_open_and_come_back_when_taken_back(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        gate: dict[str, Any] = {"away": True, "done": []}
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, [])
+
+            async def route(r: Any) -> None:
+                if gate["away"]:
+                    return await r.abort("connectionrefused")
+                gate["done"].append(1)
+                return await r.fulfill(status=200, content_type="application/json", body='{"ok": true}')
+
+            async def read(r: Any) -> None:
+                await r.fulfill(status=200, content_type="application/json", body=json.dumps({"items": [], "older": None, "latest": None, "name": "Ada"}))
+            await page.route("**/sessions/j1/picture", route)
+            await page.route("**/sessions/*/conversation?*", read)
+            await page.evaluate("openConversation('j1')")
+            await _until(page, "TALK.job === 'j1' && !!document.getElementById('talk-text') && !!TALK.ready")
+            await page.evaluate("""(() => { const c = document.createElement('canvas'); c.width = 40; c.height = 30; const x = c.getContext('2d'); x.fillStyle = '#3c9'; x.fillRect(0, 0, 40, 30);
+              return new Promise(done => c.toBlob(b => { pasteAdd([new File([b], 'lamp.png', { type: 'image/png' })], 'j1'); done(); }, 'image/png')); })()""")
+            await page.fill("#talk-text", "Is this the lamp?")
+            await page.keyboard.press("Enter")
+            await _until(page, "document.querySelector('.talk-turn.you.waiting .ob-back')")
+            await page.evaluate("talkOpenProject('*', false)")                       # the chat is not open any more: the foot says it
+            await _until(page, "document.querySelector('#outbox .ob-thumb')")
+            await page.reload()                                                       # a reload with the files waiting
+            await _until(page, "document.querySelector('#outbox .ob-thumb')")
+            after_reload = await page.evaluate("document.querySelector('#outbox').innerText")
+            await page.locator("#outbox [data-ob-back]").first.click()               # taken back from the foot
+            await _until(page, "!document.getElementById('outbox')")
+            await page.evaluate("openConversation('j1')")
+            await _until(page, "TALK.job === 'j1' && !!document.getElementById('talk-text') && !!TALK.ready")
+            await _until(page, "pasteCount('j1') === 1")
+            box = await page.evaluate("document.getElementById('talk-text').value")
+            stored = await page.evaluate("new Promise(ok => { const q = indexedDB.open('osiris-outbox', 1); q.onsuccess = () => { const g = q.result.transaction('bodies').objectStore('bodies').getAllKeys(); g.onsuccess = () => ok(g.result.length); }; })")
+            await browser.close()
+            return {"after_reload": after_reload, "box": box, "stored": stored, "done": gate["done"], "errors": errors}
+    got = _go(go())
+    assert not got["errors"], got["errors"]
+    assert "Waits, goes out when the console is back" in got["after_reload"] and "Is this the lamp?" in got["after_reload"]
+    assert got["box"].startswith("Is this the lamp?") and got["stored"] == 0 and got["done"] == []          # the words and the file are the person's again, nothing was sent
+
+
+def test_words_to_an_agent_that_does_not_run_wait_when_the_console_is_away_and_start_it_once_when_it_is_back(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        gate: dict[str, Any] = {"away": True, "tries": [], "done": []}
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, [])
+
+            async def start(r: Any) -> None:
+                gate["tries"].append(r.request.headers.get("x-client-id"))
+                if gate["away"]:
+                    return await r.abort("connectionrefused")
+                gate["done"].append(json.loads(r.request.post_data or "{}"))
+                return await r.fulfill(status=200, content_type="application/json", body='{"ok": true}')
+
+            async def read(r: Any) -> None:
+                await r.fulfill(status=200, content_type="application/json", body=json.dumps({"items": [], "older": None, "latest": None, "name": "Dee"}))
+            await page.route("**/home/start", start)
+            await page.route("**/seats/**", read)
+            await page.evaluate("talkOpenSeat('seat:x', 'Dee', 'alpha')")
+            await _until(page, "!!document.getElementById('talk-text')")
+            await page.fill("#talk-text", "Please carry on")
+            await page.locator(".talk-send").first.click()                       # on a phone Enter is a new line
+            await _until(page, "document.querySelector('.talk-turn.you.waiting .ob-back')")
+            line = await page.evaluate("document.querySelector('.talk-turn.you.waiting').innerText")
+            box = await page.evaluate("document.getElementById('talk-text').value")
+            foot = await page.evaluate("!!document.getElementById('outbox')")
+            await page.evaluate("OUTBOX.maybe = 0")
+            gate["away"] = False
+            for _ in range(100):
+                if gate["done"]:
+                    break
+                await page.wait_for_timeout(100)
+            await browser.close()
+            return {"line": line, "box": box, "foot": foot, "gate": gate, "errors": errors}
+    got = _go(go())
+    assert not got["errors"], got["errors"]
+    assert "Waits, goes out when the console is back" in got["line"] and got["box"] == "" and got["foot"] is False   # in the chat, once, not at the foot
+    assert got["gate"]["done"] == [{"seat": "seat:x", "text": "Please carry on"}] and len({t for t in got["gate"]["tries"] if t}) == 1   # started once, under one id
+
+
+def test_the_box_to_wake_an_agent_opens_inside_the_page_on_a_phone(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 390, [])
+            await page.set_viewport_size({"width": 390, "height": 844})
+            await page.evaluate("openConversation('j1')")
+            await _until(page, "TALK.job === 'j1' && !!document.getElementById('talk-text') && !!TALK.ready")
+            await page.evaluate("WAKE.open = 'j1'; talkPaintFrame()")
+            await _until(page, "document.querySelector('.wake-menu')")
+            box = await page.evaluate("(() => { const r = document.querySelector('.wake-menu').getBoundingClientRect(); return [r.top, r.left, r.right, innerWidth, innerHeight, document.documentElement.scrollWidth]; })()")
+            await browser.close()
+            return {"box": box, "errors": errors}
+    got = _go(go())
+    top, left, right, width, height, scroll = got["box"]
+    assert not got["errors"] and top >= 48 and left >= 0 and right <= width and top < height and scroll <= width    # under the top bar, within the sides, no sideways scroll
+
+
+def test_files_and_words_to_an_agent_that_does_not_run_start_it_together_in_one_request_and_wait_with_the_words(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        gate: dict[str, Any] = {"away": True, "tries": [], "done": []}
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1440, [])
+
+            async def start(r: Any) -> None:
+                gate["tries"].append(r.request.headers.get("x-client-id"))
+                if gate["away"]:
+                    return await r.abort("connectionrefused")
+                gate["done"].append(json.loads(r.request.post_data or "{}"))
+                return await r.fulfill(status=200, content_type="application/json", body='{"ok": true}')
+
+            async def read(r: Any) -> None:
+                await r.fulfill(status=200, content_type="application/json", body=json.dumps({"items": [], "older": None, "latest": None, "name": "Dee"}))
+            await page.route("**/home/start", start)
+            await page.route("**/seats/**", read)
+            await page.evaluate("talkOpenSeat('seat:x', 'Dee', 'alpha')")
+            await _until(page, "!!document.getElementById('talk-text')")
+            await page.evaluate("""(() => { const c = document.createElement('canvas'); c.width = 40; c.height = 30; const x = c.getContext('2d'); x.fillStyle = '#39c'; x.fillRect(0, 0, 40, 30);
+              return new Promise(done => c.toBlob(b => { pasteAdd([new File([b], 'lamp.png', { type: 'image/png' })], 'seat:x'); done(); }, 'image/png')); })()""")
+            await page.fill("#talk-text", "Is this the lamp?")
+            await page.keyboard.press("Enter")
+            await _until(page, "document.querySelector('.talk-turn.you.waiting .ob-back')")
+            line = await page.evaluate("document.querySelector('.talk-turn.you.waiting').innerText")
+            left = await page.evaluate("pasteCount('seat:x')")
+            await page.evaluate("OUTBOX.maybe = 0")
+            gate["away"] = False
+            for _ in range(100):
+                if gate["done"]:
+                    break
+                await page.wait_for_timeout(100)
+            await browser.close()
+            return {"line": line, "left": left, "gate": gate, "errors": errors}
+    got = _go(go())
+    assert not got["errors"], got["errors"]
+    assert "Waits, goes out when the console is back" in got["line"] and got["left"] == 0
+    done = got["gate"]["done"]
+    assert len(done) == 1 and done[0]["seat"] == "seat:x" and done[0]["pictures"] and "Is this the lamp?" in done[0]["text"]      # the start and the files in one request, once
+    assert len({t for t in got["gate"]["tries"] if t}) == 1

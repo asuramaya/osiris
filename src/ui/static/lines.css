@@ -338,3 +338,8 @@ button.mb-where:hover { text-decoration: underline; }
 .ob-back:hover { text-decoration: underline; }
 .ob-back:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 .mb-waits .mb-bubble { opacity: 0.8; }
+.ob-files { display: inline-flex; gap: 4px; align-items: center; }
+.ob-thumb { width: 28px; height: 28px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); }
+.ob-doc { font-size: 12px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the box to wake an agent every so often opens upward from the foot: on a phone it is a sheet with room above it, never cut off at the top */
+@media (max-width: 720px) { .talk-tools .model-menu.wake-menu, .model-menu.wake-menu { position: fixed; left: 8px; right: 8px; bottom: 130px; top: auto; width: auto; max-width: none; min-width: 0; max-height: 60vh; overflow-y: auto; margin: 0; z-index: 50; } }

@@ -92,7 +92,7 @@ async def test_a_restart_that_did_not_happen_is_not_called_one(
 ) -> None:
     got = await _press(actions, [A, "cccc3333"], Claude(starts=False), jobs)
     assert [r["ok"] for r in got] == [False, False]
-    assert "no such version" in got[0]["detail"] and "no record" in got[1]["detail"]
+    assert "no such version" in got[0]["detail"] and "no longer knows" in got[1]["detail"]
 
 
 async def test_one_agent_never_runs_twice_nor_takes_a_seat_back(
@@ -102,29 +102,29 @@ async def test_one_agent_never_runs_twice_nor_takes_a_seat_back(
     await _mounted(actions, B, "agent:aaaa1111-ii")
     claude = Claude([B])
     got = await _press(actions, [A], claude, jobs)
-    assert claude.restarted == [] and B in got[0]["detail"]
+    assert claude.restarted == [] and "already running in another session" in got[0]["detail"]
 
     seat = (await ensure_seat(actions, house="osiris", handle="Ada", source="test"))["seat_id"]
     await actions.create_or_find_object("Agent", "agent:dddd4444", "test")
     await bind_holder(actions, seat_id=seat, agent_id="agent:dddd4444")
     await actions.pool.execute("UPDATE agent_mounts SET seat_id=$1", seat)
     got = await _press(actions, [A], Claude(), jobs)
-    assert not got[0]["ok"] and "taken its seat" in got[0]["detail"]
+    assert not got[0]["ok"] and "now runs this agent" in got[0]["detail"]
 
 
 async def test_words_reach_a_running_session_or_the_operator_is_told(actions: Actions) -> None:
     claude = Claude([A])
-    ok, _ = await send(A, "  look at the map  ", find_job=claude.find, say=claude.say)
+    ok, _ = await send(A, "  look at the map  ", find_job=claude.find, say=claude.say, person=True)
     assert ok and claude.said == [(A, "look at the map")]
     for session, text in ((B, "hello"), (A, "   "), (A, "x" * 20_001)):
-        ok, detail = await send(session, text, find_job=claude.find, say=claude.say)
+        ok, detail = await send(session, text, find_job=claude.find, say=claude.say, person=True)
         assert not ok and detail
     assert len(claude.said) == 1
 
     async def deaf(job: dict[str, Any], text: str) -> bool:
         return False
 
-    ok, detail = await send(A, "hello", find_job=claude.find, say=deaf)
+    ok, detail = await send(A, "hello", find_job=claude.find, say=deaf, person=True)
     assert not ok and "not sent" in detail
 
 
@@ -145,7 +145,7 @@ async def test_an_answer_reaches_the_agent_and_clears_the_desk(actions: Actions)
     assert row["to_agent"] in (seat, "agent:eeee5555") and row["body"] == "Yes, delete it."
 
     ok, detail = await answer(actions.pool, row["id"], "to a letter that was never a request")
-    assert not ok and "no such request" in detail.lower()
+    assert not ok and "not there any more" in detail.lower()
 
 
 def test_each_row_says_what_can_be_done_to_it() -> None:
@@ -176,7 +176,7 @@ async def test_only_this_console_on_this_machine_may_press(
     pressed: list[str] = []
 
     async def fake(session: str, text: str, sender: str | None = None,
-                   list_sessions: Any = None) -> tuple[bool, str]:
+                   list_sessions: Any = None, person: bool = False) -> tuple[bool, str]:
         pressed.append(text)
         return True, "Delivered."
 

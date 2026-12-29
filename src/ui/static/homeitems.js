@@ -100,10 +100,10 @@ async function hiRun(key, path, body, names) {
   HI.busy[key] = true; delete HI.said[key]; hiRepaint();
   var out = await homePost(path, body), lines, ok;
   if (Array.isArray(out.results)) {
-    lines = out.results.map(function(r) { return (names[r.id] ? names[r.id] + ': ' : '') + (typeof r.detail === 'string' && r.detail ? r.detail : (r.ok ? 'Done.' : 'Failed.')); });
+    lines = out.results.map(function(r) { return (names[r.id] ? names[r.id] + ': ' : '') + (typeof r.detail === 'string' && r.detail ? r.detail : (r.ok ? 'Done.' : 'It did not work. Try again in a moment.')); });
     ok = out.results.length > 0 && out.results.every(function(r) { return r.ok; });
     if (!lines.length) { lines = [out.detail || 'The console returned nothing.']; ok = false; }
-  } else { ok = out.ok === true; lines = [typeof out.detail === 'string' && out.detail ? out.detail : (ok ? 'Done.' : 'Failed.')]; }
+  } else { ok = out.ok === true; lines = [typeof out.detail === 'string' && out.detail ? out.detail : (ok ? 'Done.' : 'It did not work. Try again in a moment.')]; }
   delete HI.busy[key];
   var said = HI.said[key] = { ok: ok, lines: lines, trust: out.trust };
   // good news is dropped after a minute; a failure stays until the next try

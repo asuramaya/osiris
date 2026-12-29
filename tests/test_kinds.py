@@ -154,17 +154,17 @@ def test_words_another_agent_sent_through_the_console_are_shown_under_its_name_n
         said.append(text)
         return True
 
-    async def find(_ids: object) -> str:
-        return "job"
+    async def find(_ids: object) -> dict[str, str]:
+        return {"short": "s"}
 
-    ok, _ = asyncio.run(send("s", "Please look at this", find_job=find, say=say, sender="Khnum"))
-    assert ok and said == [peer_words("Khnum", "Please look at this")]
-    ok, _ = asyncio.run(send("s", "Typed by the operator", find_job=find, say=say))
+    ok, _ = asyncio.run(send("s", "Please look at this", find_job=find, say=say, sender="Ada", person=False))
+    assert ok and said == [peer_words("Ada", "Please look at this")]
+    ok, _ = asyncio.run(send("s", "Typed by the operator", find_job=find, say=say, person=True))
     assert said[-1] == "Typed by the operator"       # no sender: the page itself, as before
 
     line = json.dumps({"type": "user", "timestamp": "2026-12-24T01:00:00Z", "message": {"role": "user", "content": [{"type": "text", "text": said[0]}]}}).encode()
     items, _ = parse_line(0, line)
-    assert [(i["who"], i["from"], i["text"]) for i in items] == [("peer", "Khnum", "Please look at this")]
+    assert [(i["who"], i["from"], i["text"]) for i in items] == [("peer", "Ada", "Please look at this")]
     kinds.classify(items)
     assert items[0]["kind"] == "peer" and "peer" in kinds.KINDS
 

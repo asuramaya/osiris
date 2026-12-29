@@ -12,17 +12,22 @@ function ownHand(words) { TALK.pending = words; TALK.handing = TALK.turn; TALK.f
 function ownHanded(ok) { if (!ownHanding(TALK)) return; TALK.handing = null; if (!ok) TALK.pending = null; talkPaint(); }
 function ownPendingHtml(talk) {
   if (!talk.pending) return '';
+  if (talk.waitCid && typeof outboxPaint === 'function') setTimeout(outboxPaint, 0);   // the same words are not also at the foot of the page
   var away = talk.waitCid && typeof OUTBOX_WORDS !== 'undefined' ? OUTBOX_WORDS[talk.waitWhy === 'condensing' ? 'condensing' : 'away'] : '';   // it waits in the outbox (outbox.js)
   return '<article class="talk-turn you waiting"><header>You <span class="talk-when">' + (away || (ownHanding(talk) ? 'sending…' : 'handed over, not read yet')) +
-    '</span>' + (away ? ' <button type="button" class="ob-back" data-ob-back="' + homeText(talk.waitCid) + '">Take back</button>' : '') + '</header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>';
+    '</span>' + (away ? ' <button type="button" class="ob-back" data-ob-back="' + homeText(talk.waitCid) + '">Take back</button>' : '') + '</header><div class="talk-plain">' + homeText(talk.pending) + '</div>' + (away && typeof outboxFind === 'function' && typeof outboxFilesHtml === 'function' ? outboxFilesHtml(outboxFind(talk.waitCid)) : '') + '</article>';
 }
 if (typeof document !== 'undefined') {
   // what waited in the outbox has gone out, or was taken back: the conversation says so
   document.addEventListener('osiris-outbox-sent', function(e) { var it = e.detail && e.detail.item; if (it && typeof TALK !== 'undefined' && TALK.waitCid === it.cid) { TALK.waitCid = null; talkPaint(); } });
   document.addEventListener('osiris-outbox-back', function(e) {
-    var it = e.detail; if (!it || typeof TALK === 'undefined' || TALK.waitCid !== it.cid) return;
-    TALK.waitCid = null; TALK.pending = null; if (TALK.about && !TALK.drafts[TALK.about.id]) { TALK.drafts[TALK.about.id] = it.text; if (typeof talkDraftsSave === 'function') talkDraftsSave(); }
-    talkPaint(); if (typeof talkPaintBox === 'function') talkPaintBox(true);
+    var it = e.detail; if (!it || typeof TALK === 'undefined') return;
+    var words = it.look != null ? it.look : it.text, mine = TALK.waitCid === it.cid;
+    if (mine) { TALK.waitCid = null; TALK.pending = null; }
+    // the words are the person's again, in the box of that agent's chat, whether or not that chat is open
+    var key = mine && TALK.about ? TALK.about.id : (/^\/home\/send$|\/picture$/.test(it.path || '') ? it.session : '');
+    if (key && TALK.drafts && words && String(TALK.drafts[key] || '').indexOf(words) < 0) { TALK.drafts[key] = words + (TALK.drafts[key] ? ' ' + TALK.drafts[key] : ''); if (typeof talkDraftsSave === 'function') talkDraftsSave(); }   // before or after the files' marks were put in the box
+    if (mine) { talkPaint(); if (typeof talkPaintBox === 'function') talkPaintBox(true); }
   });
 }
 // In the order things happened; what waits to be read stands last, under the step that runs now.

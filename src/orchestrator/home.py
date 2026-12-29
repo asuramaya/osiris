@@ -16,7 +16,7 @@ from typing import Any
 
 import asyncpg
 
-from src.orchestrator import condensing, harness_process, program_notes, programs
+from src.orchestrator import asked, condensing, harness_process, program_notes, programs
 from src.orchestrator.line_title import line_title
 from src.orchestrator.requests import REQUEST_DAYS
 
@@ -266,7 +266,7 @@ def _line_of(state: str, job: dict[str, Any], doing: str = "", limit: int = 160)
     result = job.get("output")
     if state == "finished" and isinstance(result, dict) and result.get("result"):
         return _short(result["result"], limit)
-    needs = str(job.get("needs") or "")
+    needs = asked.title(job.get("block")) or str(job.get("needs") or "")
     if state in ("waiting", "stopped") and needs:
         return _short(needs, limit)
     detail = str(job.get("detail") or "")

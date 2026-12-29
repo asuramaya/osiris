@@ -4656,7 +4656,7 @@ async def test_launch_refuses_a_second_body_on_a_seat_a_live_body_already_occupi
 
     d = await trigger_module.launch_seat(
         actions, caller="agent:occm01", target=worker_seat,
-        spawn=_boom, agents_json=_fake_agents_json([[]]))
+        spawn=_boom, agents_json=_fake_agents_json([[_listed_body("/tmp/halcyon-test")]]))
 
     assert d["status"] == "already-live"
     assert d["holder"] == "agent:occ01"
@@ -4693,7 +4693,7 @@ async def test_launch_delivers_the_message_when_already_live_and_the_nudge_lands
 
     d = await trigger_module.launch_seat(
         actions, caller="agent:occm02", target=worker_seat, message="status update?",
-        spawn=_boom, agents_json=_fake_agents_json([[]]))
+        spawn=_boom, agents_json=_fake_agents_json([[_listed_body("/tmp/halcyon-msg")]]))
 
     assert d["status"] == "already-live"
     assert d["brief_delivery"] == {"delivered_via": "dm", "message_id": nudge_calls[0]["msg_id"]}
@@ -4732,7 +4732,7 @@ async def test_launch_reports_brief_dropped_when_already_live_and_the_nudge_fail
 
     d = await trigger_module.launch_seat(
         actions, caller="agent:occm03", target=worker_seat, message="status update?",
-        spawn=_boom, agents_json=_fake_agents_json([[]]))
+        spawn=_boom, agents_json=_fake_agents_json([[_listed_body("/tmp/halcyon-drop")]]))
 
     assert d["status"] == "already-live"
     assert d["brief_delivery"]["brief_dropped"] is True
@@ -4766,7 +4766,7 @@ async def test_launch_already_live_with_no_message_never_touches_mail(
 
     d = await trigger_module.launch_seat(
         actions, caller="agent:occm04", target=worker_seat,
-        spawn=_boom, agents_json=_fake_agents_json([[]]))
+        spawn=_boom, agents_json=_fake_agents_json([[_listed_body("/tmp/halcyon-quiet")]]))
 
     assert d["status"] == "already-live"
     assert "brief_delivery" not in d
@@ -4793,7 +4793,7 @@ async def test_resume_refuses_occupied_when_agent_liveness_says_live(
 
     d = await trigger_module.resume_seat(
         actions, caller="agent:rsocm01", target=worker_seat,
-        agents_json=_fake_agents_json([[]]))
+        agents_json=_fake_agents_json([[_listed_body("/tmp/resume-occupied")]]))
 
     assert d["status"] == "refused-occupied"
     assert d["holder"] == "agent:rsoc01"
@@ -4951,6 +4951,14 @@ async def test_launch_delivers_the_opening_brief_over_the_mail_lane(actions: Act
 # 'harness' is now launch_seat's DEFAULT substrate (no `substrate` argument needed); the PTY
 # lane above only runs when a test (or a caller) asks for it by name. `spawn`/`agents_json`/
 # `cost_reader` are injected fakes: never a real `claude` process or subprocess.
+
+
+def _listed_body(cwd: str) -> dict[str, Any]:
+    """A row of the program's own list for a body that runs (it names a process that is alive)."""
+    import os
+
+    return {"cwd": cwd, "name": "[OS] listed", "id": "c0ffee01", "sessionId": "c0ffee01-0000",
+            "pid": os.getpid(), "state": "working", "status": "idle"}
 
 
 def _fake_agents_json(rows_by_call: list[list[dict[str, Any]]]) -> Any:
@@ -5401,23 +5409,23 @@ async def test_launch_harness_lane_is_idempotent_returns_the_live_body_not_a_twi
     on cwd, not session id: `--bg` assigns its own id and ignores any we present."""
     worker_seat, _manager_seat = await _managed_pair(
         actions, worker_agent="agent:hw02", manager_agent="agent:hm02",
-        worker_handle="Anubis", house="osiris")
-    await _office(actions, worker_seat, "/tmp/anubis")
+        worker_handle="Ada", house="osiris")
+    await _office(actions, worker_seat, "/tmp/ada")
     spawned: list[dict[str, Any]] = []
     d = await trigger_module.launch_seat(
         actions, caller="agent:hm02", target=worker_seat,
         spawn=_fake_spawn(spawned),
         agents_json=_fake_agents_json([[{"pid": os.getpid(),
-                                         "cwd": "/tmp/anubis", "name": "[OS] Anubis"}]]))
+                                         "cwd": "/tmp/ada", "name": "[OS] Ada"}]]))
 
     assert d["status"] == "already-live"
     assert d["body_exists"] is True and d["can_receive"] is True
-    assert d["attach"]["office"] == "/tmp/anubis"
+    assert d["attach"]["office"] == "/tmp/ada"
     assert spawned == []  # NO twin spawned
 
 
 async def test_launch_harness_lane_catches_a_resumed_body_the_harness_roster_cannot_see(
-    actions: Actions,
+    actions: Actions, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Task #148's contested seam 4: `claude agents --json` is invisible to a resumed
     (`-p --resume`) body BY CONSTRUCTION: an EMPTY harness roster used to mean "safe to
@@ -5433,6 +5441,12 @@ async def test_launch_harness_lane_catches_a_resumed_body_the_harness_roster_can
     `already-live` for LAUNCH (`occupied_status="already-live"`, matching cli.py's own
     exit-0 goal-state contract) even though the DETECTION now comes from the shared
     gate rather than `_launch_twin_check`'s own cwd-scoped harness+mounts probe."""
+    from src.orchestrator import census
+
+    # the resumed body is a one-shot process in its folder, which the list never shows
+    monkeypatch.setattr(census, "live_bodies_by_cwd", lambda: {"/tmp/sobek-resumed": [4242]})
+    monkeypatch.setattr(census, "_proc_cmdline",
+                        lambda pid: b"claude\0-p\0hello\0--resume\0abcd1234\0")
     worker_seat, _manager_seat = await _managed_pair(
         actions, worker_agent="agent:hw03", manager_agent="agent:hm03",
         worker_handle="Sobek-Resumed", house="osiris")
@@ -5992,15 +6006,15 @@ async def test_launch_harness_lane_records_the_unpriced_cost_honestly(actions: A
     NULL, not folded into 0."""
     worker_seat, _manager_seat = await _managed_pair(
         actions, worker_agent="agent:hw05", manager_agent="agent:hm05",
-        worker_handle="Khepri", house="osiris")
-    await _office(actions, worker_seat, "/tmp/khepri")
+        worker_handle="Cy", house="osiris")
+    await _office(actions, worker_seat, "/tmp/cy")
     d = await trigger_module.launch_seat(
         actions, caller="agent:hm05", target=worker_seat,
         spawn=_fake_spawn([]),
         agents_json=_fake_agents_json(
             # LEG 3's leading occupancy-check call (see Bastet test above for why).
             [[], [], [{"pid": os.getpid(),
-                       "cwd": "/tmp/khepri", "sessionId": "khepri-sess", "name": "[OS] Khepri"}]]),
+                       "cwd": "/tmp/cy", "sessionId": "cy-sess", "name": "[OS] Cy"}]]),
         cost_reader=_fake_cost_reader(
             {"priced": False, "reason": "claude agents --json carries no cost field"}))
 

@@ -186,8 +186,9 @@ def test_a_post_never_throws_and_says_what_went_wrong_in_words() -> None:
       return {good,down,bad,refused};
     """)
     assert got["good"]["ok"] is True
-    assert not got["down"]["ok"] and "connection refused" in got["down"]["detail"]
-    assert not got["bad"]["ok"] and "500" in got["bad"]["detail"]
+    assert not got["down"]["ok"] and "did not answer" in got["down"]["detail"]
+    assert not got["bad"]["ok"] and "ran into a problem" in got["bad"]["detail"]
+    assert "refused" not in got["down"]["detail"] and "500" not in got["bad"]["detail"]
     assert got["refused"]["ok"] is False and got["refused"]["detail"] == "No seat is held."
 
 

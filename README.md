@@ -109,7 +109,7 @@ Claude Code sessions that run in the background, you can also work with them fro
 terminal closed:
 
 - **Agents**: every session by project, what it is doing now, and its conversation. You write to it
-  in the box at the foot, send it pictures, answer its questions and follow its helpers and commands.
+  in the box at the foot, send it pictures, answer its questions and follow its helpers and commands. An agent that is not running can be read too, all its earlier sessions in one scroll, and searched, without starting it.
 - **Global and a project**: Global starts with what waits for you, and a table of all things under it;
   a project is shown as its conversation, a table or a map, as you choose. A line in a table opens the
   **story** of that thing: what was asked, what was answered, what changed, what the same agent did before and

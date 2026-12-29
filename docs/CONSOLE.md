@@ -31,7 +31,26 @@ terminal except where it says so.
 
 The list on the left holds your agents, grouped by project. Press a name to open its
 conversation. Drag a row, or press `Alt+Up` / `Alt+Down` on it, to pin it higher. Drag the
-edge of the list, or use `Left` / `Right` on it, to change its width.
+edge of the list, or use `Left` / `Right` on it, to change its width. Projects that one agent
+leads are a **system**: one heading, one filter, one page that sums them up.
+
+### How an agent looks
+
+A small mark in front of the name, and the same words in the list, the head of the conversation, the
+right side and the Map. The shape tells the marks apart as well as the colour.
+
+- **Working**: a full green dot.
+- **Waiting for a running command**: a half-full blue dot. Its turn is over, but a command it
+  started still runs, so it is not asleep. After two hours of that it counts as idle.
+- **Condensing its memory**: a ring with a small dot. It is busy with itself; nobody is asked and
+  nothing you write is typed in until it is done (see [Condensing](#condensing)).
+- **Needs you**: a full amber dot. A question waits for you.
+- **Idle**: a hollow ring, with how long (the session is there, nothing runs).
+- **Not running**: a short dash. There is no session; the row has a **Start** button, and its name
+  opens what it said (see [An agent that does not run](#an-agent-that-does-not-run)).
+
+Pressing **Start** says at once that the agent is being started, with the seconds counting. If it does
+not come up the row says why and offers **Try again**.
 
 ### The conversation
 
@@ -42,7 +61,7 @@ edge of the list, or use `Left` / `Right` on it, to change its width.
   a row moves while you read it.
 - **Your words.** Type in the box at the foot and press `Enter` to send; `Shift+Enter`
   (or `Ctrl+Enter`) starts a new line. If the agent is not running, sending starts it
-  again. Words you send while an agent is working stand where you sent them, among its
+  again, with your words as its first message. Words you send while an agent is working stand where you sent them, among its
   steps, and are read at its next pause.
   Your last words stay in sight at the top while the answer runs on; the two arrows beside
   "Yours" step through everything you wrote.
@@ -54,10 +73,87 @@ edge of the list, or use `Left` / `Right` on it, to change its width.
 - **Permission mode** stands beside it: Ask first, Edit freely, Plan only, or Automatic.
   It changes on a click, here and nowhere else. Only the program the agent runs in can
   honour it, and the box says when a change is waiting.
+- **A question with choices** stands in the chat as a card, and the same card in For you: every
+  choice with its description, a line for your own words, and one button that sends all answers.
+  While it waits, what you type in the message box counts as your answer, and nothing else is typed
+  into that agent. A plan stands there with Go ahead and Change it.
+- **This chat** (under the box) holds what you may do with the chat itself, each only on your click:
+  **Condense now** (you may say what it should keep), **Condense at** (the size at which this chat
+  condenses, see [Condensing](#condensing)), **New chat in the same place**, and **Wake it every so
+  often** (see [Wake periods](#wake-periods)). A new chat stops the running one, says which commands
+  stop with it, and leaves the earlier chat readable. All of these are refused in words while the
+  agent is in the middle of a turn.
+- **Continue from here** stands in the head of every message, yours and the agent's. A press asks
+  where the copy would end, and nothing happens before the second click: a copy of the chat up to the
+  end of that message's turn goes on as a new chat. The chat you are in stays readable (and is stopped,
+  the question says so, if it runs); files and changes made after that point stay as they are.
 - **Status** says in one or two lines what the agent does now, or what it waits for. It stands at
   the foot of the right side, always the same height, so the tabs above it never move; beside the path
   when the right side is closed. For Global or a project it says how many agents work and how many
   things wait for you (the number on the Work tab).
+
+### An agent that does not run
+
+An agent's conversation is kept whole, line for line, so it can be read without starting anything.
+Press the name of a row that says **Not running** (or **Read what it said** on a generation in History,
+on the right) and its conversation opens at once, from the file Claude Code wrote or, where that file
+was cleaned away, from Osiris's own copy. Looking never starts a process.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/not-running-dark.png">
+  <img src="images/not-running-light.png" alt="An agent that is not running: its row in the list with Start, its conversation in the middle, and a box that says sending starts it again">
+</picture>
+
+*Made-up agents and words; the page is the real one.*
+
+- **The head** says "Not running, last at work 22 December". On a phone the date is the first quiet
+  line of the conversation.
+- **Older sessions** follow without a break: scrolling up goes on into the session before, as often as
+  there is one, until "This is where it began."
+- **A place found by the search** (see [Search](#search)) opens with that line in view. The round arrow
+  at the edge, **Go to the newest**, goes to the end; scrolling down reads on over the same joints.
+- **A copy kept by Osiris** is opened with the key that seals it, once for each page and forgotten
+  after it, so a page from the copy takes about two seconds and a page from a file a fraction of one.
+  Nothing is written back to the disk.
+- **No session at all.** Where nothing is linked to an agent and nothing is found in its folder, the page
+  says so in words.
+- **The box** says "Sending starts it again". Only sending, or **Start** beside the name, starts the agent.
+
+### Condensing
+
+A chat that has run long is **condensed**: its agent keeps a short account of what it knew and goes on
+from there. Osiris first asks the agent to hand over what it knows (to write down its decisions and a
+note for whoever comes next), then condenses.
+
+- **When.** At a size you can choose. Where nothing is set the point is 70% of what the model holds.
+  **Condense at**, in This chat, sets it for one agent; **Where chats condense**, under This computer in
+  Settings, sets it for a model, and the program's own point beside it (the program condenses by itself
+  at that one). A new value counts at the next hand-over, and changing it condenses nothing. Osiris's
+  point is at most nine tenths of the program's, so the hand-over comes first. **Condense now** does it at
+  once; it never happens without you or the size.
+- **While it runs** the agent's mark is a ring, and a line at the foot of the chat says "Its memory is
+  being condensed since 14:05" and who asked (you, Osiris at a number, or "it was full"). Nothing is
+  asked of the agent meanwhile.
+- **What you write** to it meanwhile stands in the chat at once, says "Goes out when its memory is
+  condensed", has **Take back**, and goes out by itself, once. Its wake periods wait too.
+- **Afterwards** a quiet line stays in the conversation: when, who asked, how long it took, and how much
+  the agent held before and after.
+
+### Wake periods
+
+An agent can be woken again and again, by mail, so that it looks at what is waiting and goes on. Open
+**This chat**, then **Wake the agent every so often**. Choose 15 minutes, 30, 1 hour, 2, 4 or 8 hours, or
+your own number of minutes (not under 15 minutes, not over a week), and say what it should do at each
+wake. The box says how many wakes that is a day and how much of your plan they use.
+
+- The head shows "Every hour, next 14:30" for an agent that has one, and the same words stand in the list.
+  A press on them opens the box again, with **Change it**, **Pause**, **Go on**, **Wake now** and **Stop**.
+  It also says who set it: you, or the agent itself.
+- A wake is held, never lost, while the agent is in the middle of a turn, is condensing, is paused, or
+  is being worked with at its own window. If the computer was off, the agent is woken once and the next
+  time is the next one ahead; wakes that were missed are not made up.
+- An agent that is not running is started by its wake only if you ticked **Also start it when it is not
+  running**.
 
 ## Global and a project
 
@@ -169,13 +265,46 @@ The box at the top searches in this order: what is open (its own lines, work and
 server answers. A hit opens where it lives, and what it finds in the graph opens as a story. The address of the
 page names the place, so Back and reload return to it.
 
+What was said in conversations is searched too, newest first, a second's worth at a time while the box is open;
+**Keep looking** goes further back. This covers the conversations of agents that run and of those that do not.
+When the conversation of an agent that does not run is open, its own hits stand first under **In this
+conversation**, over all its sessions, also those that only Osiris's copy still holds. A line that looks like it
+holds a key or a password is not shown; the hit says so and still opens the place.
+
 ## Messages
 
-Messages are mail between you, agents and projects. Two people have one conversation for
-good; each exchange in it is a thread that folds when answered and is answered where it
-stands. What programs wrote on their own is one quiet row for each project. The
-Messages tab on the right holds the same conversations in groups: open, for you, older, finished and
-automatic.
+Messages are the talks between you, agents and projects, in one place. It is a third view on Global
+beside Table and Map, a fourth on a project's page, and the Messages tab of an agent's page.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/global-messages-dark.png">
+  <img src="images/global-messages-light.png" alt="Messages on Global: a list of talks at the left, the chosen talk as a chat in the middle, one box at the foot">
+</picture>
+
+- **The list** at the left has Everything (all talks in one stream), then **Direct**: one talk for each pair
+  of people, whichever projects they work in, and one for each group; then **Projects**, one for each project,
+  under the heading of its system. A talk nobody has written in for two weeks stands behind one line, "Quiet".
+  What waits for you is a bold name and a number. A button, **System notices**, shows what programs wrote on their
+  own, which never stands between people.
+- **The chat** takes the rest: a round initial for each person, one head for what one person says within five
+  minutes, a line for each day, short messages whole and long ones as a title that opens with **Show all**. The
+  same words sent to several people stand once. A small line says what a message answers, and a click on it goes
+  there. In Everything, a click on a message goes to it in its own talk.
+- **One box** at the foot writes into the chosen talk. It says who gets the words only where the title does not
+  (a group or a project). While Messages is open the side with details is shut; it comes back when you leave.
+- **On an agent's page** the same view shows only that agent's talks, with its own box under the chat.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/agent-messages-dark.png">
+  <img src="images/agent-messages-light.png" alt="The Messages tab of one agent's page: its talks at the left and the chosen talk at the right, with a box under it">
+</picture>
+
+Words you send wait when they cannot go out: when the console is away or starting again, when the agent is
+condensing its memory, or when it does not run (then it is started with them). They stand in the chat at once,
+say what they wait for, and have **Take back** until they have gone out; they go out by themselves, once, and
+are kept if the page is reloaded. Pictures and documents sent with words wait the same way.
+
+<!-- Questions as cards: a section goes here, after Messages and before The right side. -->
 
 ## The right side
 
@@ -277,19 +406,32 @@ move, turn the wheel to come nearer, and press a thing to go one step in:
 
 ## Backups
 
-Opens over the current page. Sections: The copies (where your work is copied to), Restore
-points (what you could go back to, and proof that it works), Tidy-up of old copies (a plan
+Opens over the current page. Sections: The copies (where your work is copied to), Going
+back (what you could go back to, and proof that it works), Clearing out old copies (a plan
 waits for your approval before anything is removed), Keys and recovery codes (nothing
-secret is shown), and What waits on you at home. Every step has a button here except
+secret is shown), and Steps that need you at this computer. Every step has a button here except
 two that need a terminal: checking a recovery key by touch, and the rebuild probe.
 
 ## Settings
 
 Opens over the current page. Menu: Appearance, This computer, then Agents and mail,
-Background jobs, Filing suggestions, Backups, Map, Outside services, Services,
-Troubleshooting. One section failing to load never blanks the others. A setting is changed
+Background jobs, Filing suggestions, Keeping copies, Map, Outside services, Programs of Osiris,
+Troubleshooting. Where chats condense is under This computer. One section failing to load never blanks the others. A setting is changed
 on its row and saved with its own button. A risky one asks "Why are you changing this?"
 and keeps your answer with the change. Details: [`REFERENCE.md`](REFERENCE.md).
+
+## While the console is updated
+
+Every update restarts the console, which takes some seconds. A request that comes meanwhile waits and is
+answered as soon as the console is up again. Nothing is lost and nothing needs doing:
+
+- The page keeps what it showed. A read that fails is tried again quietly after a moment, and the last
+  good answer stands until a new one comes; only after a minute is it marked old.
+- Words you send stand in the chat at once, say "Waits, goes out when the console is back", can be taken
+  back, and go out by themselves, once and in order, when the console answers. They are kept if you reload
+  the page. Pictures and documents wait the same way.
+- Agents go on working: the console is only the window on them.
+- What an agent writes comes back into the open chat by itself when the console is up again.
 
 ## The phone
 

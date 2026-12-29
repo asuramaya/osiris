@@ -235,7 +235,7 @@ const mk=(id,name,project,state)=>({{id,name,project,state,open:true,at:'2026-12
 c.CREW.sys={{systems:[{{name:'ada',lead:'seat:ada',head:'repo:hub',container:true,projects:['repo:alpha','repo:beta','repo:gamma']}}]}};
 {extra}
 const html=c.crewTreeHtml({sessions},{seats},{{live:null,counts:{{}},said:{{}},busy:{{}},roles:{{}},needs:{{}}}},{at});
-const names=(h)=>(h.match(/crew-nm">([^<]*)</g)||[]).map(x=>x.replace(/^[^>]*>/,'').replace('<',''));
+const names=(h)=>(h.match(/crew-nm"[^>]*>([^<]*)</g)||[]).map(x=>x.replace(/^[^>]*>/,'').replace('<',''));
 process.stdout.write(JSON.stringify({{html, heading:(html.match(/class="crew-sname"[^>]*>([^<]*)</g)||[]).map(x=>x.replace(/^[^>]*>/,'').replace('<','')),
   atRest:html.includes('3 at rest'), count:html.includes('3 projects'), restLines:(html.match(/data-crew-rest="([^"]*)"/g)||[]), names:names(html), solo:html.includes('data-id="solo"')}}));"""
     return json.loads(subprocess.run([node, "-e", script], cwd=_STATIC, capture_output=True, text=True, timeout=30, check=True).stdout)  # type: ignore[no-any-return]

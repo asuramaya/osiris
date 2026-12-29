@@ -111,13 +111,15 @@ async def _checked(
 ) -> tuple[dict[str, Any] | None, str | None]:
     """(the session's row in Claude Code's list, or a refusal in plain words)."""
     if not _ID.match(sid or ""):
-        return None, "That is not a session id."
+        return None, "That session is not known here. Reload the page and try again."
     rows = await _list_all(list_sessions)
     if rows is None:
-        return None, "Claude Code's list of sessions could not be read. Nothing was done."
+        return None, ("Claude Code's list of sessions could not be read. Nothing was done. Try "
+                       "again in a moment.")
     row = _find(rows, sid)
     if row is None:
-        return None, "Claude Code has no session with that id."
+        return None, ("Claude Code does not know this session any more. Reload the page; the "
+                       "agent may have been removed.")
     return row, None
 
 
@@ -172,7 +174,8 @@ async def _stop_one(
     if not stopped:
         code, said = await run(["stop", str(row.get("id"))])
         if code != 0:
-            return False, f"Claude Code could not stop {who}: {said or 'it gave no reason'}"
+            return False, (f"Claude Code could not stop {who}: {said or 'it gave no reason'}. Try "
+                       "again in a moment.")
     if not await _gone(sid, list_sessions, wait=wait, want_alive=False):
         return False, (f"Claude Code said {who} was stopped, but it still shows as running. "
                        "Look again in a minute.")
@@ -223,7 +226,8 @@ async def restart(
     typing = await attached(row)
     code, said = await run(["respawn", str(row.get("id"))])
     if code != 0:
-        ok, detail = False, f"Claude Code could not restart {who}: {said or 'it gave no reason'}"
+        ok, detail = False, (f"Claude Code could not restart {who}: {said or 'it gave no reason'}. "
+                             "Try again in a moment.")
     elif not await _gone(sid, list_sessions, wait=wait, want_alive=True):
         ok, detail = False, (f"Claude Code said it restarted {who}, but it is not in the list "
                              "of running sessions yet. Look again in a minute.")
@@ -271,4 +275,5 @@ def _refusal(who: str, said: str) -> str:
         return (f"Claude Code did not remove {who}: its folder holds work that was never "
                 "pushed. Save or push that work first. Throwing it away can only be done "
                 f"in a terminal. Claude Code said: {said}")
-    return f"Claude Code did not remove {who}: {said or 'it gave no reason'}"
+    return (f"Claude Code did not remove {who}: {said or 'it gave no reason'}. Try again, or "
+            "remove it in a terminal.")

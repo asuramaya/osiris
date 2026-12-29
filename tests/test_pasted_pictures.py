@@ -39,7 +39,8 @@ async def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterat
 def said(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
 
-    async def fake(session: str, text: str, sender: str | None = None) -> tuple[bool, str]:
+    async def fake(session: str, text: str, sender: str | None = None, *, person: bool) -> tuple[bool, str]:
+        assert person       # their own words, with a picture: they may answer a waiting question
         out.append((session, text))
         return True, "Delivered."
 
@@ -97,13 +98,23 @@ async def test_forty_in_a_folder_is_the_most(client: httpx.AsyncClient, tmp_path
 
 
 async def test_a_send_that_fails_leaves_no_file(client: httpx.AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def fail(session: str, text: str, sender: str | None = None) -> tuple[bool, str]:
+    async def fail(session: str, text: str, sender: str | None = None, *, person: bool) -> tuple[bool, str]:
         return False, "It is not running, so nothing was sent. Start it first."
 
     monkeypatch.setattr("src.orchestrator.home_actions.send", fail)
     r = await client.post("/sessions/sess1/picture", json={"text": "x", "pictures": [b64(PNG)]})
     assert r.json() == {"ok": False, "detail": "It is not running, so nothing was sent. Start it first.", "pictures": 0}
     assert not list((tmp_path / ".osiris-pasted").glob("p-*"))
+
+
+async def test_a_send_whose_answer_was_lost_keeps_the_file_so_that_one_that_was_delivered_is_not_taken_from_under_its_words(client: httpx.AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def lost(session: str, text: str, sender: str | None = None) -> tuple[bool, str]:
+        raise TimeoutError("the program did not answer")
+
+    monkeypatch.setattr("src.orchestrator.home_actions.send", lost)
+    r = await client.post("/sessions/sess1/picture", json={"text": "x", "pictures": [b64(PNG)]})
+    assert r.status_code == 503 and r.json()["ok"] is False                      # the page holds it and sends it again with its id
+    assert len(list((tmp_path / ".osiris-pasted").glob("p-*"))) == 1             # not known whether it went in: the file stays
 
 
 async def test_the_folder_refuses_to_be_a_link_or_a_file_and_nothing_is_written(client: httpx.AsyncClient, tmp_path: Path, said: list[tuple[str, str]]) -> None:
@@ -387,3 +398,45 @@ async def test_three_megabytes_of_text_attached_as_a_document_reach_the_agent_as
     assert doc.startswith("- {document 1}: ") and doc.endswith(".txt")
     kept = next((tmp_path / ".osiris-pasted").glob("d-*"))
     assert kept.stat().st_size == len(text.encode())                                                 # the whole text is in the file
+
+
+async def test_an_agent_that_does_not_run_is_started_with_its_files_in_its_own_folder_and_they_go_only_if_it_did_not_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from src.api import pictures
+    from src.orchestrator import home_start, workspace_trust
+
+    async def seat_id(pool: object, seat: str) -> str:
+        return "seat:x"
+
+    async def dirs(pool: object, seat: str) -> list[str]:
+        return [str(tmp_path)]
+
+    monkeypatch.setattr(home_start, "_seat_id", seat_id)
+    monkeypatch.setattr(workspace_trust, "seat_dirs", dirs)
+    got: list[str] = []
+    outcome: dict[str, Any] = {"ok": True, "status": "launched"}
+
+    async def start(pool: object, seat: str, text: str | None = None, **kw: Any) -> dict[str, Any]:
+        got.append(str(text))
+        if outcome.get("raise"):
+            raise TimeoutError("no answer")
+        return dict(outcome)
+
+    monkeypatch.setattr(home_start, "start", start)
+
+    def body(text: str) -> Any:
+        return SimpleNamespace(seat="seat:x", text=text, pictures=[b64(PNG)], names=["lamp.png"], kinds=["image"], numbers=[1], allow_keys=False)
+
+    files = lambda: list((tmp_path / ".osiris-pasted").glob("p-*"))  # noqa: E731
+    one = await pictures.start_with_files(object(), body("Is this the lamp?"))
+    assert one["ok"] is True and got[0].startswith("Is this the lamp?") and "{image 1}" in got[0] and str(tmp_path) in got[0] and len(files()) == 1   # together, in the agent's folder
+    alone = await pictures.start_with_files(object(), body(""))
+    assert alone["ok"] is True and got[1].startswith("Pictures the operator pasted:")                        # files alone are the message: nothing is invented
+    outcome.update(ok=False, status="refused-spawn")
+    before = len(files())
+    await pictures.start_with_files(object(), body("again"))
+    assert len(files()) == before                                                                           # it surely did not start: its files do not stay
+    outcome.update(raise_=True, **{"raise": True})
+    lost = await pictures.start_with_files(object(), body("lost"))
+    assert lost.status_code == 503 and len(files()) == before + 1                                          # not known: they stay, and the page sends again

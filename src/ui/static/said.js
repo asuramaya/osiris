@@ -30,9 +30,16 @@ function saidRecapHtml(items) {
   return '';
 }
 // '' for an item that is drawn elsewhere
+// "Continue from here" stands on every message that can have one, shown when the pointer is over it, always on a touch screen
+function saidForkHtml(it) { return typeof harnessForkLinkHtml === 'function' && typeof TALK !== 'undefined' ? harnessForkLinkHtml(TALK.about, it) : ''; }
+function saidForkBoxHtml(it) {
+  if (typeof harnessForkBoxHtml !== 'function' || typeof TALK === 'undefined' || !TALK.about) return '';
+  var runs = typeof talkKids === 'function' ? talkKids(typeof CREW !== 'undefined' ? CREW : null, TALK.about.id).filter(function(c) { return c.kind === 'shell'; }) : [];
+  return harnessForkBoxHtml(TALK.about, it, runs);
+}
 function saidHtml(it) {
-  if (it.kind === 'plain') return '<p class="said-plain" data-item="' + homeText(it.id) + '">' + homeText(it.text) + '</p>';
-  return it.kind === 'peer' || it.kind === 'sent' ? saidLineHtml(it) : it.kind === 'files' ? saidFilesHtml(it) : '';
+  if (it.kind === 'plain') return '<p class="said-plain" data-item="' + homeText(it.id) + '">' + homeText(it.text) + saidForkHtml(it) + '</p>' + saidForkBoxHtml(it);
+  return it.kind === 'peer' || it.kind === 'sent' ? saidLineHtml(it) + saidForkBoxHtml(it) : it.kind === 'files' ? saidFilesHtml(it) : '';
 }
 function saidLineHtml(it) {
   var out = it.kind === 'sent', view = (it.tool || {}).view || {}, failed = out && saidFailed(it), id = homeText(it.id), text = it.text || '';
@@ -40,6 +47,7 @@ function saidLineHtml(it) {
   var who = out ? '<span class="said-to">to ' + homeText(it.to || view.sent_to || 'an agent') + '</span>'
     : '<span class="said-who">' + homeText(it.from || 'An agent') + '</span> <span class="said-to">' + (it.helper ? 'helper' : 'agent') + '</span>';
   var line = who + ' <span class="said-title">' + homeText(title) + '</span>' + (failed ? ' <span class="talk-step-state failed">not sent</span>' : '') + ' ' + saidWhen(it.at);
+  line += saidForkHtml(it);
   if (it.not_delivered) line += ' <span class="said-nd" title="It was not opened after five minutes. The line goes when it is read.">Not delivered yet: ' + homeText(it.not_delivered) + '</span>';
   var why = failed && view.output ? '<p class="st-quiet">' + homeText(view.output) + '</p>' : '';
   var pics = typeof talkImagesHtml === 'function' ? talkImagesHtml(it.images) : '';
@@ -94,4 +102,4 @@ if (typeof document !== 'undefined') {
     if (e.target.closest && e.target.closest('.said-vid')) document.querySelectorAll('.said-vid video').forEach(function(v) { if (v !== e.target) v.pause(); });
   }, true);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { saidHtml, saidKeep, saidNoteTitle, saidRecapHtml, saidSize };
+if (typeof module !== 'undefined' && module.exports) module.exports = { saidForkHtml, saidForkBoxHtml, saidHtml, saidKeep, saidNoteTitle, saidRecapHtml, saidSize };

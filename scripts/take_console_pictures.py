@@ -112,6 +112,28 @@ async def route_more(page: Any) -> None:
                 tie("in", "Message", "named in 1 message", [TITLES[11]]), tie("out", "SoftwareProject", "belongs to 1 project", ["alpha"])]}))
         elif bare == "/story/known":
             await route.fulfill(**ok({"known": {"decision:aaaaaaaaaaaa": "decision:aaaaaaaaaaaa"}}))
+        elif bare == "/messages":
+            await route.fulfill(**ok({"waiting": 2, "items": [], "total": 0}))
+        elif bare == "/talks":
+            def talk(key: str, kind: str, title: str, people: list[str], who: str, text: str, n: int, unread: int = 0, project: str | None = None) -> dict[str, Any]:
+                return {"id": key, "kind": kind, "title": title, "project": project, "people": people, "with_you": "You" in people,
+                        "last": {"from": who, "text": text, "line": text, "at": ISO, "event": False}, "count": n, "unread_for_you": unread, "waiting": [], "state": "open"}
+            await route.fulfill(**ok({"items": [
+                talk("d:ada|operator", "direct", "Ada", ["Ada"], "Ada", "Is the lamp in the yard bright enough?", 3, 1),
+                talk("d:ada|bo", "direct", "Ada and Bo", ["Ada", "Bo"], "Bo", "Good. Please check the lamp in the yard next.", 12),
+                talk("g:ada|bo|cy", "group", "Ada, Bo and Cy", ["Ada", "Bo", "Cy"], "Cy", "The felt for the south roof is ordered.", 5),
+                talk("d:bo|cy", "direct", "Bo and Cy", ["Bo", "Cy"], "Cy", "Thanks, I will take the early shift.", 7),
+                talk("p:alpha", "project", "alpha", [], "Ada", "The gutter on the north shed is mended.", 40, 1, "alpha"),
+                talk("p:beta", "project", "beta", [], "Cy", "The supplier list is checked.", 22, 0, "beta")], "older": None}))
+        elif bare.startswith("/talks/") and bare.count("/") == 2:
+            def say(i: int, frm: str, to: list[str], text: str, **more: Any) -> dict[str, Any]:
+                return {"id": i, "from": frm, "to": to, "text": text, "line": text, "at": ISO, "ask": False, "event": False, "you": frm == "You", "thread": i, "reply_to": None, "answered": False, **more}
+            long = "The lamp was wired to the old switch, which also runs the pump. " * 6
+            await route.fulfill(**ok({"id": bare.split("/")[2], "kind": "direct", "title": "Ada and Bo", "people": ["Ada", "Bo"], "older": None, "items": [
+                say(1, "Ada", ["Bo"], "The gutter on the north shed is mended."),
+                say(2, "Bo", ["Ada"], "Good. Please check the lamp in the yard next.", reply_to=1),
+                say(3, "Ada", ["Bo"], long, line="The lamp was wired to the old switch, which also runs the pump."),
+                say(4, "Bo", ["Ada"], "Understood. I will give it its own switch.", reply_to=3)]}))
         elif bare == "/sessions/j1/conversation":
             items = [{"id": "100.0", "at": ISO, "who": "you", "tool": None, "text": "Make the lamp bright"},
                      {"id": "200.0", "at": ISO, "who": "agent", "tool": None, "text": "The bulb setting was reset. It is written down in decision:aaaaaaaaaaaa."}]
@@ -261,6 +283,26 @@ async def route_console(page: Any) -> None:
     await page.route("**/*", more)
 
 
+async def global_messages(page: Any) -> None:
+    await page.evaluate("talkOpenProject('*', false)")
+    await _until(page, "document.querySelector(\"[data-gm='messages']\")")
+    await page.locator("[data-gm='messages']").first.click()
+    await _until(page, "document.querySelector('#mb .mb-row[data-id=\"d:ada|bo\"]')")
+    await page.locator("#mb-list .mb-row[data-id='d:ada|bo']").click()
+    await _until(page, "document.querySelector('#mb-flow .mb-turn')")
+    await page.wait_for_timeout(600)
+
+
+async def agent_messages(page: Any) -> None:
+    await page.evaluate("talkOpenProject('Ada', true)")
+    await _until(page, "document.querySelector('[data-side-tab=mail]')")
+    await page.locator("[data-side-tab=mail]").first.click()
+    await _until(page, "document.querySelector('.sd-msgs #mb .mb-row[data-id=\"d:ada|bo\"]')")
+    await page.locator(".sd-msgs #mb-list .mb-row[data-id='d:ada|bo']").click()
+    await _until(page, "document.querySelector('#mb-flow .mb-turn')")
+    await page.wait_for_timeout(600)
+
+
 async def console(page: Any) -> None:
     theme = await page.evaluate("document.documentElement.dataset.theme || 'light'")
     await route_console(page)
@@ -272,9 +314,43 @@ async def console(page: Any) -> None:
     await page.wait_for_timeout(1500)
 
 
+# An agent that does not run: its row in the list, its conversation read from the file, and the box that starts it.
+async def not_running(page: Any) -> None:
+    theme = await page.evaluate("document.documentElement.dataset.theme || 'light'")
+    await route_console(page)
+
+    def ok(data: Any) -> dict[str, Any]:
+        return {"status": 200, "content_type": "application/json", "body": json.dumps(data)}
+
+    async def asleep(route: Any) -> None:
+        bare = route.request.url.replace("http://osiris.test", "").replace("%3A", ":").split("?")[0]
+        if bare == "/home/startable":
+            await route.fulfill(**ok({"seats": [{"id": "seat:gil", "name": "Gil", "project": "home-page", "last_worked": EARLIER}]}))
+        elif bare == "/seats/seat:gil/conversation":
+            def line(i: str, who: str, text: str) -> dict[str, Any]:
+                return {"id": i, "at": EARLIER, "who": who, "kind": "operator" if who == "you" else "answer", "tool": None, "text": text}
+            items = [line("100.0", "you", "Which colour should the header of the home page be?"),
+                     _step(110, "Read", "read the style sheet"),
+                     line("200.0", "agent", "The style sheet already has a blue for headers. I will use it, and ask you only if you want another."),
+                     line("300.0", "you", "Blue is fine. Make the links the same blue."),
+                     line("400.0", "agent", "Done: the links and the header use the same blue now. The change is saved.")]
+            await route.fulfill(**ok({"items": items, "older": None, "newer": None, "latest": None, "last_at": EARLIER, "sessions": 2}))
+        else:
+            await route.fallback()
+    await page.route("**/*", asleep)
+    await page.reload()
+    await _until(page, "!!document.querySelector('#nav-items .lens-item') && !!HOME_DATA")
+    await page.evaluate(f"document.documentElement.dataset.theme = '{theme}'")
+    await page.locator("[data-seat-open]").filter(has_text="Gil").first.click()
+    await _until(page, "TALK.items.length >= 3")
+    await page.evaluate("DET.userOpen = false; detLayout()")    # the stub answers the right side for every agent alike: shut
+    await page.wait_for_timeout(900)
+
+
 PICTURES = [("console", 1440, console), ("global-table", 1440, global_table), ("global-map", 1440, global_map), ("project-map", 1440, project_map),
             ("map-ties", 1440, map_ties), ("project-switch", 1440, project_switch), ("story", 1440, story), ("story-other", 1440, story_other),
-            ("name-in-chat", 1440, name_in_chat), ("phone-story", 390, story), ("phone-map", 390, global_map)]
+            ("name-in-chat", 1440, name_in_chat), ("phone-story", 390, story), ("phone-map", 390, global_map),
+            ("global-messages", 1440, global_messages), ("agent-messages", 1440, agent_messages), ("not-running", 1440, not_running)]
 
 
 async def main() -> None:

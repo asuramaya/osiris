@@ -70,11 +70,11 @@ def _tool_chars(t: Any) -> int:
 # against the live tool registration and only ever moves by hand, to the exact new
 # total, after the triggering docstring has first been trimmed under the category
 # rule.
-TOOL_CONTRACT_EXPECTED_COUNT = 88
+TOOL_CONTRACT_EXPECTED_COUNT = 89
 # Every past raise or lowering of the two constants below is real history, tracked
 # in the commit log, not repeated here as an in-file changelog. See the module
 # docstring above for the rule that governs the next change.
-TOOL_CONTRACT_CEILING_CHARS = 123160
+TOOL_CONTRACT_CEILING_CHARS = 123887
 
 def test_ceiling_has_exactly_one_executable_assignment() -> None:
     """THE RATCHET'S OWN GUARD. This file used to carry every historical

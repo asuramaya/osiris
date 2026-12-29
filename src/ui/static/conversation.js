@@ -232,6 +232,7 @@ function talkSayHtml(g, name, now, you) {
   var tag = it.kind === 'question' ? ' question' : it.kind === 'failure' ? ' failure' : '';
   var head = mine ? homeText(you || 'You') : it.kind === 'question' ? homeText(name) + ' <span class="rm-word ask">Question for you</span>' : it.kind === 'failure' ? homeText(name) + ' <span class="rm-word fail">Failed</span>' : homeText(name);
   if (it.kind === 'question') {
+    var card = typeof askHtml === 'function' ? askHtml(it, name, now) : ''; if (card) return card;
     var t = it.tool || {};
     return '<article class="talk-turn agent' + tag + '"><header>' + head + ' ' + when + '</header><div class="talk-plain">' + homeText(t.summary || t.detail || '') + '</div></article>';
   }
@@ -301,6 +302,7 @@ function talkMerge(items, fresh) {
 // ── Page ────────────────────────────────────────────────────────────────────
 // One quiet line: state, name, project (opens the project), then Details and More. What the agent is doing stands in the
 // conversation, and its model, mode and memory at the message box (talkToolsHtml): nothing is said twice.
+function talkAsksNow() { return typeof askOpen === 'function' && !TALK.sub && (TALK.items || []).slice(-6).some(function(i) { return i.kind === 'question' && askOf(i) && askOpen(i); }) || typeof askWaits === 'function' && !TALK.sub && !!askWaits(TALK.job); }
 function talkHeadHtml(a, line, now, ui) {
   if (!a) return '';
   var wide = !!TALK.project, plain = wide && !CREW.who, id = homeText(a.id || '');   // plain: Global and a project, beside their own page like a conversation
@@ -329,7 +331,7 @@ function talkHeadHtml(a, line, now, ui) {
   else if (TALK.project === '*') path = here('Global');
   else if (wide) path = step('Global', '*', 'Global, every project') + slash + here(homeText(TALK.system ? crewSystemName(TALK.project) : TALK.project));
   else path = step('Global', '*', 'Global, every project') + (a.project ? slash + step(a.project, a.project, 'Open the project') : '') + (TALK.sub && typeof inplacePathSteps === 'function' ? inplacePathSteps(a, TALK, slash) : '') + slash +
-    here((a.state ? '<span class="hd-mark" title="' + homeText(markWords(a)) + '">' + markSvg(markKey(a)) + '</span> ' : '') + homeText(a.name) + (a.state && markKey(a) !== 'working' ? ' <small class="hd-state">' + homeText(markWords(a)) + '</small>' : ''));
+    here((a.state ? '<span class="hd-mark" title="' + homeText(markWords(a)) + '">' + markSvg(markKey(a)) + '</span> ' : '') + homeText(a.name) + (a.state && markKey(a) !== 'working' ? (markKey(a) === 'waiting' && talkAsksNow() ? ' <button type="button" class="hd-state hd-ask" data-ask-go title="Go to its question">' + homeText(markWords(a)) + '</button>' : ' <small class="hd-state" title="' + homeText(markWords(a) + (a.seat && talkDay(a.last_at) ? ', last at work ' + talkDay(a.last_at) : '')) + '">' + homeText(markWords(a)) + (a.seat && talkDay(a.last_at) ? '<span class="hd-last">' + homeText(', last at work ' + talkDay(a.last_at)) + '</span>' : '') + '</small>') : ''));
   var recap = !wide && typeof harnessSays === 'function' ? harnessSays(a.id, '', talkSessions().find(function(r) { return r.id === a.id; })).text : '';   // shown only while the right side is shut: a press opens it, where the Status stands
   var hint = !wide ? '<button type="button" class="hd-statushint" data-det-toggle title="' + homeText(recap || 'What it is doing: the Status, on the right') + '">Status</button>' : '';
   var left = '<div class="hd-left"><div class="hd-l1"><h2 class="det-name hd-path">' + path + '</h2>' + hint + '</div></div>';
@@ -383,6 +385,7 @@ function talkToolsHtml(a, line, ui) {
   // commands the running ones; the mode opens its menu (harness.js).
   return '<div class="hd-caps" role="group" aria-label="This conversation">' +
     (line && line.model ? '<span class="hd-seg hd-model"><span class="det-modelname">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</span></span>' : '') +
+    (typeof wakeWordHtml === 'function' && (wakeWordHtml(a) || WAKE.open === a.id) ? '<span class="hd-seg hd-model hd-wake">' + wakeWordHtml(a) + wakeBoxHtml(a, line && line.model) + '</span>' : '') +
     (typeof harnessChatHtml === 'function' && harnessChatHtml(a, runs2) ? '<span class="hd-seg hd-model hd-chat">' + harnessChatHtml(a, runs2) + '</span>' : '') +
     (harnessModeHtml(a) ? '<span class="hd-seg hd-model hd-mode">' + harnessModeHtml(a) + '</span>' : '') +
     (runs2.length ? '<button type="button" class="hd-seg hd-helpers" data-head="helpers" title="Commands running now. Open the list." aria-label="' + runs2.length + (runs2.length === 1 ? ' command' : ' commands') + ' running. Open the list"><span class="hd-word">Commands</span><span class="hd-badge">' + runs2.length + '</span></button>' : '') +
@@ -467,9 +470,10 @@ function talkBoxHtml(a, talk) {
   if (!send && !resume) return said + '<p class="home-quiet">' + talkReadOnly(typeof HOME_DATA !== 'undefined' ? HOME_DATA : null) + '</p>';
   // the whole strip is the text: no label, button or hint around it (the name is there for a screen reader)
   return said + (typeof STARTING !== 'undefined' && STARTING.at[a.id] ? '<p class="home-quiet" role="status" data-starting="' + homeText(a.id) + '">' + homeText(startingWords(a.id)) + '</p>' : '') +
+    (send && talkAsksNow() ? '<p class="home-quiet ask-box" role="status">' + homeText(askBoxWords(a.name, talk.job)) + '</p>' : '') +
     '<form class="talk-form"><div id="slash-list" class="slash-list" role="listbox" aria-label="Commands" hidden></div>' + '<div id="paste-host">' + (typeof pasteStripHtml === 'function' ? pasteStripHtml(a.id) : '') + '</div>' +
     '<div class="talk-field"><textarea id="talk-text" class="talk-input" rows="1" enterkeyhint="send" aria-label="Message ' + homeText(a.name) + '" aria-controls="slash-list" aria-expanded="false" aria-autocomplete="list"' +
-    (send ? ' placeholder="Message ' + homeText(a.name) + '"' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(ownHanding(talk) ? '' : talk.drafts[a.id] || '') + '</textarea><div class="talk-mirror" aria-hidden="true"></div></div>' +
+    (send ? ' placeholder="' + (talkAsksNow() && askBoxAnswers(talk.job) ? 'Answer ' : 'Message ') + homeText(a.name) + '"' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(ownHanding(talk) ? '' : talk.drafts[a.id] || '') + '</textarea><div class="talk-mirror" aria-hidden="true"></div></div>' +
     // on a phone the keyboard's Enter is a new line, so this round button sends; it shows only while there is something to send
     '<button type="submit" class="talk-send" aria-label="Send"' + (talk.busy || !talkHasContent(a, talk) ? ' hidden' : '') + '><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></form>';
 }
@@ -492,7 +496,7 @@ function talkBodyGroupParts(talk, name, now, a) {
 // the object of every item that did not change, so identity is the proof.
 function talkGroupMemo(talk, g, name, now, a) {
   var key = [TALK.job, TALK.sub && TALK.sub.id].join('/'), memo = TALK.memo && TALK.memo.key === key ? TALK.memo : (TALK.memo = { key: key, by: {} });
-  var sig = [Math.floor(now / 60000), name, a && a.of, g.kind, g.live ? 1 : 0, Object.keys(talk.pics || {}).length, typeof SN !== 'undefined' ? SN.version : 0].join('|'), had = memo.by[g.id];
+  var sig = [Math.floor(now / 60000), name, a && a.of, g.kind, g.live ? 1 : 0, Object.keys(talk.pics || {}).length, typeof SN !== 'undefined' ? SN.version : 0, g.items[0].kind === 'question' && typeof askSig === 'function' ? askSig(g.items[0]) : ''].join('|'), had = memo.by[g.id];
   if (had && had.sig === sig && had.items.length === g.items.length && had.items.every(function(it, k) { return it === g.items[k]; })) return had.html;
   var html = g.kind === 'stretch' ? talkStretchHtml(g) : g.kind === 'note' ? talkNoteHtml(g.items[0]) : g.kind === 'condensed' ? talkCondensedHtml(g.items[0], name) : talkSayHtml(g, name, now, a && a.of);
   if ((memo.n = (memo.n || 0) + 1) > 6000) { memo.by = {}; memo.n = 1; }   // a bound, for a conversation that goes on for days
@@ -503,8 +507,8 @@ function talkGroupMemo(talk, g, name, now, a) {
 function talkBodyParts(talk, now) {
   if (talk.project) return null;
   var a = talk.about, name = a ? a.name : ''; talk.pics = talkPicsKnown(talk.items); talk.names = talkNamesKnown(talk.items);
-  return [talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '']
-    .concat(talkBodyGroupParts(talk, name, now, a),
+  return [talkLastLine(talk) + (talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '')]
+    .concat(talkBodyGroupParts(talk, name, now, a), typeof askFootPart === 'function' ? [askFootPart(talk, name)] : [],
       [(talk.job && !talk.sub ? crewPermHtml(CREW, talk.job) : '') + ownPendingHtml(talk) +
        (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '') + saidRecapHtml(talk.items) + harnessTailHtml(talk) + (talk.sub ? '' : condensingLineHtml(a)) + talkWorkingLine(talk, name)]);
 }
@@ -586,7 +590,7 @@ function talkPatch(box, parts, open, drawn) {
   for (i = p; i < parts.length - q; i++) {
     if (i < P.length - q) {
       if (P[i] === parts[i]) { for (k = 0; k < C[i]; k++) node = node.nextSibling; counts.push(C[i]); continue; }
-      if (i >= parts.length - 2) {   // the foot: patched where it stands
+      if (i >= parts.length - 3) {   // the foot (the last group, a question that waits, the working line): patched where it stands
         var tm = document.createElement('template'); tm.innerHTML = parts[i];
         var was = [], nd = node; for (k = 0; k < C[i]; k++) { was.push(nd); nd = nd.nextSibling; }
         if (talkMorphPart(was, Array.from(tm.content.childNodes))) { node = nd; counts.push(C[i]); continue; }
@@ -599,6 +603,7 @@ function talkPatch(box, parts, open, drawn) {
   }
   for (i = Math.max(p, parts.length - q); i < P.length - q; i++) drop(C[i]);
   counts = counts.concat(C.slice(P.length - q));
+  if (typeof askFill === 'function') askFill(box);
   // Out of view a message is not drawn and only has a guessed height, so what came in above would push the text
   // about. Each new one is drawn once, for two frames: the browser then knows its height and keeps it.
   fresh.forEach(function(n) { n.style.contentVisibility = 'visible'; talkColourWatch(n); saidWatch(n); });
@@ -613,7 +618,7 @@ function talkPatch(box, parts, open, drawn) {
 function talkBodyHtml(talk, now) {
   if (talk.project) return crewWorkHtml(CREW.work, CREW, now);
   var a = talk.about, name = a ? a.name : '';
-  return (talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '') +
+  return talkLastLine(talk) + (talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '') +
     talkBodyGroups(talk, name, now, a) +
     (talk.job && !talk.sub ? crewPermHtml(CREW, talk.job) : '') +
     ownPendingHtml(talk) +
@@ -640,6 +645,8 @@ function detLayout(status) {
     bar.hidden = pct == null;
     if (pct != null) {
       bar.style.setProperty('--ctx', pct + '%'); bar.setAttribute('aria-valuenow', pct); bar.setAttribute('aria-valuetext', pct + ' percent'); bar.dataset.level = pctLevel(pct);
+      var mark = status.condense_mark;
+      if (typeof mark === 'number') { bar.style.setProperty('--mark', mark + '%'); bar.dataset.mark = mark; bar.title = 'Osiris asks this chat to hand over and condenses it at ' + mark + ' percent'; } else { bar.style.removeProperty('--mark'); delete bar.dataset.mark; bar.removeAttribute('title'); }
       bar.textContent = '';
     }
   }
@@ -776,8 +783,23 @@ function talkKeepPlace() {
   (TALK.places = TALK.places || {})[TALK.job] = TALK.follow ? null : talkPlace(box);
 }
 // Earlier messages come by themselves, before the top is reached and while the page is not full.
+// Reading on from a place in the middle of a conversation that does not run, towards the newest, over the joints between sessions.
+async function talkNewer() {
+  var turn = TALK.turn, from = TALK.newer; if (!from || TALK.readingNewer || !talkIsSeat(TALK.job)) return;
+  TALK.readingNewer = true;
+  try {
+    var res = await talkNet('/seats/' + encodeURIComponent(TALK.job) + '/conversation?limit=60&after=' + encodeURIComponent(from));
+    var out = await res.json(); if (!res.ok || !Array.isArray(out.items)) throw new Error(out.detail || (typeof homeFailWords === 'function' ? homeFailWords(res.status) : 'The console did not accept that. Try again.'));
+    if (turn !== TALK.turn) return;
+    TALK.items = talkMerge(TALK.items, out.items); TALK.newer = out.newer || null;
+    if (!TALK.newer) TALK.follow = true;
+    talkPaint(); talkLatestShow();
+  } catch (e) { TALK.newerWait = Date.now() + 5000; }
+  finally { TALK.readingNewer = false; }
+}
 function talkFill() {
-  var box = talkEl('talk-body'); if (!box || !TALK.older || TALK.reading || !box.clientHeight || Date.now() < (TALK.olderWait || 0)) return;
+  var box = talkEl('talk-body');
+  if (box && TALK.newer && talkIsSeat(TALK.job) && !TALK.readingNewer && Date.now() >= (TALK.newerWait || 0) && box.scrollHeight - box.scrollTop - box.clientHeight < Math.max(600, box.clientHeight * 2)) talkNewer(); if (!box || !TALK.older || TALK.reading || !box.clientHeight || Date.now() < (TALK.olderWait || 0)) return;
   if (box.scrollTop < backNear(box)) talkOlder();
 }
 // A small arrow at the edge of the text, only while the end is out of sight; it is marked when something new came.
@@ -893,17 +915,86 @@ function talkFromHome() {
   talkPaintFrame();
 }
 
+// An agent that is not running is opened by its seat (seat:…): its conversation is read from the file or the store, and nothing starts.
+function talkIsSeat(job) { return typeof job === 'string' && job.indexOf('seat:') === 0; }
+// On a phone the head has no room for the date: it is the first quiet line of the conversation (hidden where the head says it).
+function talkLastLine(talk) { var a = talk && talk.about; return a && a.seat && talkDay(a.last_at) ? '<p class="home-quiet talk-last">Last at work ' + homeText(talkDay(a.last_at)) + '</p>' : ''; }
+function talkDay(iso) {
+  var d = iso ? new Date(iso) : null; if (!d || isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-GB', Object.assign({ day: 'numeric', month: 'long' }, d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }));
+}
+// The conversation of an agent that does not run, from its last session and the ones before it. Looking starts nothing: Start does that, and so does sending.
+async function talkOpenSeat(seat, name, project, agent, from) {
+  talkClose();
+  var turn = TALK.turn;
+  Object.assign(TALK, { at: null, job: seat, sub: null, project: null, about: { id: seat, seat: seat, name: name, project: project || '', state: 'finished', open: false, can: ['resume'], last_at: null }, items: [], older: null, reading: false, pending: null, busy: '', said: null, follow: true, ownFar: null, trimAt: 0, looked: null, tries: 0 });
+  detScope('agent', seat, name);
+  try { sessionStorage.setItem(TALK_KEY, seat); } catch (e) { /* a reload then asks again */ }
+  talkPicking(false); talkPaintFrame(); talkPaintBox(); talkAddressPush();
+  var body = talkEl('talk-body'); if (body) body.innerHTML = '<p class="home-quiet">Loading…</p>';
+  try {
+    TALK.startAgent = agent || ''; TALK.newer = null;
+    var got = await talkRead(seat, from && from.cursor);
+    if (turn !== TALK.turn) return;
+    TALK.about = Object.assign({}, TALK.about, { last_at: got.last_at || null });
+    Object.assign(TALK, { items: got.items, older: got.older, newer: got.newer || null });
+    if (TALK.newer) TALK.follow = false;   // a place in the middle: the end is further on, and the arrow says so
+    talkPaintFrame(); talkPaintBox(); talkPaint(); talkLatestShow();
+    if (from && from.at) { TALK.follow = false; talkGoTo(from.at); }   // a place found by the search: read back to it, brought into view
+  } catch (e) {
+    if (turn !== TALK.turn || !body) return;
+    body.innerHTML = '<p class="home-quiet" role="status">' + homeText(String(e.message).replace(/Failed to fetch/i, 'The console did not answer.')) + '</p>';
+  }
+}
+// Words typed to an agent that does not run: it is started with them as its first message, and the page goes to it once it stands in the list.
+async function talkSendSeat(a, text, pics, allowKeys) {
+  var turn = TALK.turn;
+  TALK.busy = 'Starting\u2026'; if (typeof startingBegin === 'function') startingBegin(a.seat, a.name); talkPaintBox(); talkPaintFrame();
+  // with words or files it is a message (outbox.js): it waits if the console is away, and goes out once; files go in the same request
+  var out = pics ? await pasteSend(a.id, text, { seat: a.seat, allowKeys: allowKeys === true }) : await homePost('/home/start', { seat: a.seat, text: text }, { session: a.seat });
+  if (typeof startingEnd === 'function') startingEnd(a.seat);
+  if (turn !== TALK.turn) return;
+  TALK.busy = '';
+  if (!out.ok) { TALK.said = { ok: false, detail: out.detail || 'It could not be started.', again: true, ask: out.ask || '' }; talkPaintBox(true); return; }
+  delete TALK.drafts[a.id]; talkDraftsSave(); TALK.said = null;
+  if (out.queued) { TALK.waitCid = out.cid; TALK.waitWhy = out.why; TALK.pending = text; talkPaint(); talkPaintBox(); return; }   // it is started when it goes out (talkWaitUp then)
+  talkWaitUp(a, turn);
+}
+// Once the started agent stands in the list the page goes to it.
+async function talkWaitUp(a, turn) {
+  for (var i = 0; i < 8; i++) {
+    await homeLoad().catch(function() { /* the next look shows it */ });
+    var up = talkSessions().find(function(r) { return r.name.toLowerCase() === a.name.toLowerCase() && r.state !== 'finished'; });
+    if (up) {
+      talkOpen(up.id, true); return;
+    }
+    await new Promise(function(done) { setTimeout(done, 1500); });
+    if (turn !== TALK.turn) return;
+  }
+  talkPaintBox();
+}
+if (typeof document !== 'undefined') {
+  // words that waited to start an agent have gone out: the page goes to the agent once it stands in the list
+  document.addEventListener('osiris-outbox-sent', function(e) {
+    var it = e.detail && e.detail.item; if (!it || it.path !== '/home/start' || typeof TALK === 'undefined' || !TALK.about || TALK.about.seat !== it.session) return;
+    talkWaitUp(TALK.about, TALK.turn);
+  });
+}
 function talkHelper(mark) { return TALK.sub && TALK.sub.kind === 'helper' ? mark + 'helper=' + encodeURIComponent(TALK.sub.id) : ''; }
 // every read of a conversation goes through the one helper that survives a dropped network
 function talkNet(url, init) { return typeof netFetch === 'function' ? netFetch(url, init) : fetch(url, init); }
 async function talkRead(job, before, many) {
-  if (!before && typeof heldAsk === 'function' && !talkHelper('&')) return JSON.parse(await heldAsk(heldChatUrl(job), HELD.page));   // shared with a read ahead of it
-  var res = await talkNet('/sessions/' + encodeURIComponent(job) + '/conversation?limit=' + (many || 60) + (before ? '&before=' + encodeURIComponent(before) : '') + talkHelper('&'), { signal: TALK.reads.signal });
+  if (!before && typeof heldAsk === 'function' && !talkHelper('&') && !talkIsSeat(job)) return JSON.parse(await heldAsk(heldChatUrl(job), HELD.page));   // shared with a read ahead of it
+  var res = await talkNet((talkIsSeat(job) ? '/seats/' : '/sessions/') + encodeURIComponent(job) + '/conversation?limit=' + (many || 60) + (before ? '&before=' + encodeURIComponent(before) : '') + (talkIsSeat(job) && !before && TALK.startAgent ? '&agent=' + encodeURIComponent(TALK.startAgent) : '') + talkHelper('&'), { signal: TALK.reads.signal });
   var out = null; try { out = await res.json(); } catch (e) { /* not JSON */ }
-  if (!res.ok || !out || !Array.isArray(out.items)) throw new Error((out && typeof out.detail === 'string' && out.detail) || 'The console answered with error ' + res.status + '.');
+  if (!res.ok || !out || !Array.isArray(out.items)) throw new Error((out && typeof out.detail === 'string' && out.detail) || (typeof homeFailWords === 'function' ? homeFailWords(res.status) : 'The console did not accept that. Try again.'));
   return out;
 }
 async function talkOpen(job, focus, sub) {
+  if (talkIsSeat(job) && !sub) {   // an address or a press that names an agent that does not run
+    var seen = ((typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable) || []).find(function(x) { return x.id === job; });
+    return talkOpenSeat(job, seen ? seen.name : '', seen && seen.project || '');
+  }
   // a command is never a page: its agent opens, with the command open in place (inplace.js)
   if (sub && sub.kind === 'shell') { if (typeof inplaceCmdShow === 'function') inplaceCmdShow(job, sub.id); sub = null; }
   talkClose();
@@ -1059,11 +1150,11 @@ async function talkOlder() {
     var got = await backRead(TALK.job, before);
     if (turn !== TALK.turn) return;
     TALK.items = got.items.concat(TALK.items); TALK.older = got.older; talkPaint(true); backAhead();
-  } catch (e) { TALK.olderWait = Date.now() + 5000; if (turn === TALK.turn) { TALK.said = { ok: false, detail: 'Earlier messages could not be read: ' + e.message }; talkPaintBox(); } }
+  } catch (e) { TALK.olderWait = Date.now() + 5000; if (turn === TALK.turn) { TALK.said = { ok: false, detail: 'Earlier messages could not be read just now. Scroll up again in a moment.' }; talkPaintBox(); } }
   finally { TALK.reading = false; }
 }
 // A send whose answer never came (the console restarted, the link dropped).
-function talkLost(out) { return /^Could not reach the console|answered with error 5/.test(String((out && out.detail) || '')); }
+function talkLost(out) { return /^The console did not answer|^The console ran into a problem/.test(String((out && out.detail) || '')); }
 // How long after a send with no answer the page looks (the wait before each look, ms).
 const TALK_LOOKS = [1500, 3000, 5000];
 // Did these words arrive? true: they are in the conversation; false: the conversation was read and they are not;
@@ -1088,6 +1179,7 @@ async function talkSend(allowKeys) {
   TALK.said = null;
   var done = function(out) { if (turn !== TALK.turn) return false; TALK.busy = ''; TALK.said = out; ownHanded(!out || out.ok); talkPaintBox(true); return true; };
   ownHand(text || (pics > 1 ? pics + ' files' : 'A file'));   // in the conversation at once, not when the session has taken it
+  if (a.seat) { TALK.said = null; return talkSendSeat(a, text, pics, allowKeys); }
   var condensing = typeof outboxCondensing === 'function' && outboxCondensing(a.id);   // an agent that condenses its memory takes words in after: they wait for it (outbox.js)
   if (!homeCan(a, 'send') && !condensing) {
     TALK.busy = 'Starting…'; if (typeof startingBegin === 'function') startingBegin(a.id, a.name); talkPaintBox(); if (typeof talkPaintFrame === 'function') talkPaintFrame();   // said in this moment, before the answer
@@ -1102,12 +1194,12 @@ async function talkSend(allowKeys) {
   if (turn === TALK.turn && TALK.pending && text) TALK.pending = text;
   TALK.busy = 'Sending…'; if (turn === TALK.turn) talkPaintBox();
   var newest = TALK.items.length ? TALK.items[TALK.items.length - 1].id : null;   // what stood last when this send began
-  var out = pics ? await pasteSend(a.id, text, { allowKeys: allowKeys === true }) : await homePost('/home/send', { session: a.id, text: text }, condensing ? { hold: 'condensing', session: a.id } : { session: a.id });
-  if (!out.ok && !out.queued && !pics && /is not running/i.test(String(out.detail || ''))) {   // the list said it could be written to, but it has no process: started as Start does, then the words go out once
+  var out = pics ? await pasteSend(a.id, text, Object.assign({ allowKeys: allowKeys === true }, condensing ? { hold: 'condensing' } : {})) : await homePost('/home/send', { session: a.id, text: text }, condensing ? { hold: 'condensing', session: a.id } : { session: a.id });
+  if (!out.ok && !out.queued && /is not running/i.test(String(out.detail || ''))) {   // the list said it could be written to, but it has no process: started as Start does, then the words go out once
     if (turn === TALK.turn) { TALK.busy = 'Starting…'; if (typeof startingBegin === 'function') startingBegin(a.id, a.name); talkPaintBox(); if (typeof talkPaintFrame === 'function') talkPaintFrame(); }
     var up = await homePost('/home/resume', { sessions: [a.id] }), came = (up.results || [])[0] || up;
     if (typeof startingEnd === 'function') startingEnd(a.id);
-    out = came.ok ? await homePost('/home/send', { session: a.id, text: text }, { session: a.id }) : { ok: false, detail: came.detail || 'It could not be started.', again: true };
+    out = came.ok ? (pics ? await pasteSend(a.id, text, { allowKeys: allowKeys === true }) : await homePost('/home/send', { session: a.id, text: text }, { session: a.id })) : { ok: false, detail: came.detail || 'It could not be started.', again: true };
     if (came.ok && turn === TALK.turn) TALK.about = Object.assign({}, TALK.about, { can: ['send'], state: 'idle' });
   }
   if (out.queued) { TALK.waitCid = out.cid; TALK.waitWhy = out.why; TALK.pending = text || TALK.pending; }   // it stands in the conversation and goes out by itself
@@ -1154,6 +1246,7 @@ function talkClick(e) {
   }
   if (e.target.closest('[data-det-toggle]') && typeof MP !== 'undefined' && MP.open) { if (!mpSideClose() || MP.side) mpSideShow(MP.side ? '' : 'details'); return; }
   if (e.target.closest('[data-det-toggle]')) { DET.userOpen = !DET.shown; try { sessionStorage.setItem(DET_OPEN_KEY, DET.userOpen ? 'yes' : 'no'); } catch (x) { /* private window */ } detLayout(); talkAddressPush(); return; }
+  var seatPick = e.target.closest('[data-seat-open]'); if (seatPick) { talkOpenSeat(seatPick.dataset.seatOpen, seatPick.dataset.name || (DET.scope && DET.scope.name) || '', seatPick.dataset.project || (TALK.about && TALK.about.project) || '', seatPick.dataset.gen ? ((((DET.data || {}).lineage || {}).rows || []).find(function(g) { return String(g.number) === seatPick.dataset.gen; }) || {}).agent : undefined); return; }
   var pick = e.target.closest('[data-job]'); if (pick) {
     // the agent's own tab, while a file lies over its chat: the chat is still there, nothing is read again
     if (pick.closest('#talk-strip') && typeof fileClose === 'function' && FILES.open === TALK.job && !TALK.sub) { FILES.from = 'chat'; fileClose(); return; }
@@ -1163,7 +1256,7 @@ function talkClick(e) {
   var what = b.dataset.talk;
   if (what === 'retry') talkOpen(TALK.job, false, TALK.sub);
   else if (what === 'list') talkPicking(true);
-  else if (what === 'latest') { talkToEnd(); talkPaint(); }
+  else if (what === 'latest') { if (talkIsSeat(TALK.job) && TALK.newer && TALK.about) { talkOpenSeat(TALK.job, TALK.about.name, TALK.about.project); return; } talkToEnd(); talkPaint(); }
   else if (what === 'map' && TALK.about) homeOnMap(TALK.about.object, TALK.about);
 }
 // From anywhere in the console: open this session's conversation.
@@ -1250,7 +1343,7 @@ async function talkRender(turn) {
 if (typeof document !== 'undefined') {
   // Looking counts only when the page is visible and that agent is open and read to its end.
   setInterval(function() {
-    if (document.hidden || !talkOpenNow() || !TALK.job || TALK.project || TALK.sub || !TALK.follow) return;
+    if (document.hidden || !talkOpenNow() || !TALK.job || talkIsSeat(TALK.job) || TALK.project || TALK.sub || !TALK.follow) return;
     fetch('/sessions/' + encodeURIComponent(TALK.job) + '/looked', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(function() { /* tried again */ });
   }, 15000);
   // the side panel is resized with the mouse or the arrow keys, and remembers its width

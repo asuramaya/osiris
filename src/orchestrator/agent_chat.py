@@ -40,6 +40,12 @@ async def compact(
     ok = bool(got.get("said"))
     detail = (f"Asked {who} to condense its chat" + (f", keeping: {keep}" if keep else "")
               + ". It does it between turns." if ok else str(got.get("why") or "It was not sent."))
+    if ok:      # no scheduled wake of this agent while it condenses
+        seat = await agent_acts._seat_of(pool, sid)
+        if seat is not None:
+            from src.orchestrator import wake_periods
+
+            await wake_periods.hold(pool, seat)
     await agent_acts._record(pool, "compact", sid, row, ok, detail)
     return {"ok": ok, "detail": detail}
 

@@ -11,6 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from src.api.read_guard import from_this_machine
+from src.api.session_words import SESSION_GONE
 
 router = APIRouter()
 BODY_MAX = 4 * 1024 * 1024 + 4096
@@ -33,7 +34,7 @@ async def _session(job: str) -> tuple[dict[str, Any], Any] | JSONResponse:
 
     state = await asyncio.to_thread(conversation.find_job, job)
     if state is None:
-        return JSONResponse({"ok": False, "detail": "There is no such session."}, status_code=404)
+        return JSONResponse({"ok": False, "detail": SESSION_GONE}, status_code=404)
     return state, await asyncio.to_thread(conversation.find_transcript, state)
 
 

@@ -179,13 +179,40 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 _cl_last_usage: Any = None
 _cl_occupancy: Any = None
 _cl_window_for: Any = None
+_cl_levels_at: Any = None
+_cl_point_pct: Any = None
 try:
     from src.orchestrator.context_lens import ALARM_PCT, HARD_ALARM_PCT
     from src.orchestrator.context_lens import last_usage as _cl_last_usage
+    from src.orchestrator.context_lens import levels_at as _cl_levels_at
     from src.orchestrator.context_lens import occupancy as _cl_occupancy
+    from src.orchestrator.context_lens import point_pct as _cl_point_pct
     from src.orchestrator.context_lens import window_for as _cl_window_for
 except Exception:  # noqa: BLE001, fail-open: a hook must never crash the harness
     ALARM_PCT, HARD_ALARM_PCT = 60, 85
+    _cl_levels_at = None
+    _cl_point_pct = None
+
+
+def _levels(session_id: str, transcript: str, pct: int | None) -> dict[str, int]:
+    """The lines of the offload ritual for this session: ask, settle, compact, hard, in percent as
+    the status line draws it. The person's dial (a point in tokens for this agent or its model) is
+    turned into that scale from the session itself; with none set, or on any trouble, they are
+    60, 65, 70 and 85 as they always were. Never raises."""
+    plain = {"ask": ALARM_PCT, "settle": 65, "compact": 70, "hard": HARD_ALARM_PCT}
+    try:
+        if _cl_levels_at is None or _cl_point_pct is None or pct is None or not session_id:
+            return plain
+        used = None
+        if _cl_last_usage is not None and _cl_occupancy is not None and transcript:
+            usage = _cl_last_usage(Path(transcript))
+            used = _cl_occupancy(usage) if usage else None
+        got = _cl_levels_at(_cl_point_pct(session_id, used, pct))
+        return {k: int(got[k]) for k in plain}
+    except Exception:  # noqa: BLE001, a dial never stops the hook
+        return plain
+
+
 _cd_record: Any = None
 try:
     from src.orchestrator.context_disagreement import record_if_different as _cd_record
@@ -837,7 +864,8 @@ def _cmd_stop(hook: dict[str, Any]) -> int:
     # forbids it.
     pct, window_assumed = _offload_pct(hook, window_hint)
     good_pct = pct if (pct is not None and not window_assumed) else None
-    if pct is None or window_assumed or pct < ALARM_PCT:
+    lv = _levels(session_id, str(hook.get("transcript_path") or ""), pct)
+    if pct is None or window_assumed or pct < lv["ask"]:
         _fire_stage_a(hook, session_id, cwd, pct=good_pct)
         return 0  # never alarms on an unknown or assumed window, or below the line
 
@@ -855,16 +883,17 @@ def _cmd_stop(hook: dict[str, Any]) -> int:
     # hook returned at "soft already fired" without re-checking the boxes, so the
     # compaction never came. Once every box is complete the ritual is done; the markers
     # below only govern how often to nag a body that has not settled.
-    if _self_compact_ready(session_id, cwd, marker_dir, pct, transcript=transcript_for_life):
+    if _self_compact_ready(session_id, cwd, marker_dir, pct, transcript=transcript_for_life,
+                           lv=lv):
         _fire_stage_a(hook, session_id, cwd, pct=good_pct)
         return 0
 
     # said once at each line and again for every few points more: two nudges for a whole life went
     # silent for good, and an agent with one box open then ran on to the harness's own limit. A
     # nudge never repeats at the same fill, so it cannot loop.
-    said = max(_nudged_at(soft, ALARM_PCT) if soft_exists else 0,
-               _nudged_at(hard, HARD_ALARM_PCT) if hard_exists else 0)
-    crossed_hard = pct >= HARD_ALARM_PCT and not hard_exists
+    said = max(_nudged_at(soft, lv["ask"]) if soft_exists else 0,
+               _nudged_at(hard, lv["hard"]) if hard_exists else 0)
+    crossed_hard = pct >= lv["hard"] and not hard_exists
     if said and not crossed_hard and pct < said + NUDGE_AGAIN_PCT:
         _fire_stage_a(hook, session_id, cwd, pct=good_pct)
         return 0
@@ -882,7 +911,7 @@ def _cmd_stop(hook: dict[str, Any]) -> int:
         return 0
 
     listed = "; ".join(missing)
-    target = hard if hard_exists else (hard if pct >= HARD_ALARM_PCT else soft)
+    target = hard if hard_exists else (hard if pct >= lv["hard"] else soft)
     is_hard = target is hard
     tier_note = (
         "this is the harder nudge: settle now, before anything else" if is_hard else
@@ -903,16 +932,13 @@ def _cmd_stop(hook: dict[str, Any]) -> int:
                    "pass repo_path naming your code repo if you're a seat-office agent, "
                    "since settle can't see it there otherwise). If your standing orders did "
                    "not change, say so in the call: standing_orders='unchanged' with a "
-                   f"because. When all are done, the compaction at {_SELF_COMPACT_TEXT} comes "
+                   f"because. When all are done, the compaction at {lv['compact']}% comes "
                    f"by itself. {tier_note}."),
     }))
     return 0
 
 
 NUDGE_AGAIN_PCT = 5
-_SELF_COMPACT_TEXT = "70%"
-
-
 def _nudged_at(marker: Path | None, line: int) -> int:
     """The fill at which this marker's nudge was given. An empty one, written before the number
     was kept, counts as given at its own line."""
@@ -953,18 +979,15 @@ def _settle_again(marker_dir: Path | None, pct: int, since: dict[str, Any] | Non
 
 
 def _self_compact_ready(session_id: str, cwd: str, marker_dir: Path | None, pct: int,
-                        *, transcript: str = "") -> bool:
+                        *, transcript: str = "", lv: dict[str, int] | None = None) -> bool:
     """At or past SELF_COMPACT_PCT with no marker yet: ask the offload phase once more and,
     if every box is complete and the last settle covers the newest work, hand the seam to
     `_self_compact_once`. Where work came after it, a new settle is asked for and nothing is
     compacted, up to HARD_ALARM_PCT: from there on it goes all the same, before the program does
     it by itself, and the note _cmd_precompact leaves says what the settle lacks. True when the
     boxes are complete (the caller stops nagging), False otherwise (it keeps its ritual)."""
-    try:
-        from src.orchestrator.context_lens import SELF_COMPACT_PCT
-    except Exception:  # noqa: BLE001, the hook never breaks on an import
-        return False
-    if pct < SELF_COMPACT_PCT:
+    lv = lv or _levels(session_id, transcript, pct)
+    if pct < lv["compact"]:
         return False
     marker = (marker_dir / ".osiris_self_compacted") if marker_dir else None
     if _marker_live(marker, transcript):
@@ -977,32 +1000,30 @@ def _self_compact_ready(session_id: str, cwd: str, marker_dir: Path | None, pct:
     if not isinstance(boxes, dict) or _missing_boxes(boxes):
         return False
     since = _since_settle(transcript)
-    if _uncovered(since) and pct < HARD_ALARM_PCT:
+    if _uncovered(since) and pct < lv["hard"]:
         if words := _settle_again(marker_dir, pct, since):
             print(json.dumps({"decision": "block", "reason": words}))
         return True
-    _self_compact_once(session_id, marker_dir, pct, transcript=transcript)
+    _self_compact_once(session_id, marker_dir, pct, transcript=transcript, lv=lv)
     return True
 
 
 def _self_compact_once(session_id: str, marker_dir: Path | None, pct: int,
-                       *, transcript: str = "") -> None:
+                       *, transcript: str = "", lv: dict[str, int] | None = None) -> None:
     """Self-compaction: reached only from the branch where every offload box is complete,
     settle first, then compact. Asks the server's self_compact phase, which injects
     /compact into this session's own daemon job, at most once per session (marker file),
     and only at or past SELF_COMPACT_PCT. Never blocks the stop: the compaction is the
     daemon's next turn, not this hook's decision."""
-    try:
-        from src.orchestrator.context_lens import SELF_COMPACT_PCT
-    except Exception:  # noqa: BLE001, the hook never breaks on an import
-        return
-    if pct < SELF_COMPACT_PCT:
+    lv = lv or _levels(session_id, transcript, pct)
+    if pct < lv["compact"]:
         return
     marker = (marker_dir / ".osiris_self_compacted") if marker_dir else None
     if _marker_live(marker, transcript):
         return
     resp = _post(_URLS["stop"], {"phase": "self_compact", "session_id": session_id,
-                                  "pct": pct}, timeout=_TIMEOUTS["stop"])
+                                  "pct": pct, "threshold": lv["compact"]},
+                 timeout=_TIMEOUTS["stop"])
     result = (resp.get("result") or {}) if isinstance(resp, dict) else {}
     if isinstance(result, dict) and result.get("compacted") and marker is not None:
         try:
@@ -1090,6 +1111,9 @@ def _offload_pct(hook: dict[str, Any], window_hint: int | None) -> tuple[int | N
     return _own_pct(hook, window_hint)
 
 
+_LOWEST_LINE_PCT = 15       # under this no line of the ritual can be: a status line is not searched
+
+
 def _harness_pct(hook: dict[str, Any]) -> int | None:
     """How full the context is by the harness's own count: in the hook's payload when it carries
     one, else what the last status line drew. The window a model REPORTS is not where the harness
@@ -1111,7 +1135,7 @@ def _harness_pct(hook: dict[str, Any]) -> int | None:
     if not isinstance(raw, int | float) or isinstance(raw, bool):
         return None
     # below the first line nothing acts on it, so the transcript is not searched for a boundary
-    if raw >= ALARM_PCT:
+    if raw >= _LOWEST_LINE_PCT:
         boundary = _last_compaction_epoch(str(hook.get("transcript_path") or ""))
         if boundary is not None and drawn < boundary:
             return None
@@ -1685,12 +1709,9 @@ def _cmd_settle_gate(hook: dict[str, Any]) -> int:
             return 0
     if _helps_settling(tool_name, hook.get("tool_input")):
         return 0
-    try:
-        from src.orchestrator.context_lens import MECHANICAL_SETTLE_PCT
-    except Exception:  # noqa: BLE001, the hook never breaks on an import
-        return 0
     pct = _gate_context_pct(hook)
-    if pct is None or pct < MECHANICAL_SETTLE_PCT:
+    settle_at = _levels(session_id, str(hook.get("transcript_path") or ""), pct)["settle"]
+    if pct is None or pct < settle_at:
         return 0
     boxes = _settle_boxes_now(str(hook.get("cwd") or ""), session_id)
     if boxes is None or not _missing_boxes(boxes):
@@ -1702,7 +1723,7 @@ def _cmd_settle_gate(hook: dict[str, Any]) -> int:
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
         "permissionDecisionReason": (
-            f"settle first: context {pct}% ≥ {MECHANICAL_SETTLE_PCT}% and not written back yet: "
+            f"settle first: context {pct}% ≥ {settle_at}% and not written back yet: "
             f"{'; '.join(_missing_boxes(boxes))}. Call settle() (or `osiris settle` on the "
             "command line if the tool is gone; standing_orders='unchanged' with a because when "
             "they did not change), then go on with your work"),
@@ -1895,6 +1916,8 @@ _SPAWN_AWARE = {
     "mcp__osiris__cite_transcript", "mcp__osiris__read_citation",
     # a spawn asking who it is must not be told its parent's name
     "mcp__osiris__get_status",
+    # a spawn setting its own wake period is not its parent
+    "mcp__osiris__wake_every",
 }
 
 # tools whose server signature accepts `session_anchor`, ported verbatim, same source.

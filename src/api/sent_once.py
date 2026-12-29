@@ -27,7 +27,7 @@ from typing import Any
 _ID = re.compile(rb"^[A-Za-z0-9_-]{8,80}$")
 # the writes whose words stand in the store afterwards (fleet_messages, written by the person)
 _STORED = re.compile(
-    r"^/(talks/[^/]+/write|conversations|conversations/[^/]+/write|messages/send|home/answer)$"
+    r"^/(talks/[^/]+/write|conversations|conversations/[^/]+/write|messages/send|home/answer|work/act)$"
 )
 KEPT_SECS = 600.0
 MOST = 2000
@@ -74,7 +74,10 @@ class SentOnce:
 
         pool = self.pool_of(scope)
         try:
-            text = str(json.loads(whole or b"{}").get("text") or "").strip()
+            said = json.loads(whole or b"{}")
+            text = str(said.get("text") or "").strip()
+            if scope["path"] == "/work/act" and said.get("act") != "answer":
+                text = ""  # only an answer is words of the person
         except (ValueError, AttributeError):
             text = ""
         if pool is None or not text:

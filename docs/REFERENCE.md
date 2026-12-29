@@ -111,14 +111,14 @@ loaded on its own, so one failing never blanks the others.
 | Section | Shows |
 |---------|-------|
 | **Appearance** | light, dark or the device's own (the size of the bar at the foot is chosen in the bar's Status sheet) |
-| **This computer** | the running version and whether an update is ready but not running; the set-up checklist (what is done and what is not, with the reason) |
+| **This computer** | the running version and whether an update is ready but not running; the set-up checklist (what is done and what is not, with the reason); where chats condense, for each model |
 | **Agents and mail** | when mail may wake an agent, and how often |
 | **Background jobs** | what Osiris does by itself on a schedule |
 | **Filing suggestions** | how many suggestions you are asked to judge |
-| **Backups** | how much is kept, when backups run, when you are warned (the copies themselves are on the Backups page) |
+| **Keeping copies** | how much is kept, when copies are made, when you are warned (the copies themselves are on the Backups page) |
 | **Map** | how the map is laid out |
 | **Outside services** | keys for services Osiris reads from |
-| **Services** | memory, connections and addresses of Osiris's own programs |
+| **Programs of Osiris** | memory, connections and addresses of Osiris's own programs |
 | **Troubleshooting** | measuring tools; they slow Osiris down while on |
 
 An install with no agents hides the groups that have nothing to act on. Every setting has

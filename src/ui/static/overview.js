@@ -260,7 +260,7 @@ async function ovAfter() {
 // a refusal in the server's own plain words; a console that did not answer at all is said as that
 function ovWhy(out, fallback) {
   var d = ((out && out.failed || [])[0] || {}).why || (out && out.left && (out.left[0] || {}).why) || (out && out.detail) || fallback;
-  return /^Could not reach the console/.test(d) ? 'The console did not answer, so nothing was sent. What you wrote is kept.' : d;
+  return /^The console did not answer/.test(d) ? 'The console did not answer, so nothing was sent. What you wrote is kept.' : d;
 }
 // a flash above the card says what was done, and offers the way back for what can be taken back
 function ovFlash(text, undo) { OV.flash = { text: text, undo: undo || null }; clearTimeout(OV.flashTimer); OV.flashTimer = setTimeout(function() { OV.flash = null; overviewPaint(); }, 15000); }

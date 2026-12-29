@@ -35,6 +35,11 @@ function homeSince(iso, now) {
 }
 function homeCount(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
 
+// What a person is told when the console itself could not do something: no code, no browser message, a next step.
+function homeFailWords(status) {
+  if (!status) return 'The console did not answer. Check that it is running, then try again.';
+  return status >= 500 ? 'The console ran into a problem with that. Try again in a moment.' : 'The console did not accept that. Reload the page and try again.';
+}
 function homeCan(item, what) { return Array.isArray(item.can) && item.can.indexOf(what) >= 0; }
 
 // The first reading is one for everybody who asks while it is under way (the list and the page both do at the start).
@@ -75,11 +80,11 @@ async function homePost(path, body, opts) {
     if (typeof heldForget === 'function') heldForget('/work');   // a thread closed or given away is not shown from before
     var out = null;
     try { out = await res.json(); } catch (e) { /* not JSON */ }
-    if (!out || typeof out !== 'object') return { ok: false, detail: 'The console answered with error ' + res.status + '.' };
-    return res.ok ? out : { ...out, ok: false, detail: out.detail || 'The console answered with error ' + res.status + '.' };
+    if (!out || typeof out !== 'object') return { ok: false, detail: homeFailWords(res.status) };
+    return res.ok ? out : { ...out, ok: false, detail: out.detail || homeFailWords(res.status) };
   } catch (e) {
     if (send) return outboxHold(cid, path, body, 'away', opts);
-    return { ok: false, detail: 'Could not reach the console: ' + (e && e.message || e) + '.' };
+    return { ok: false, detail: homeFailWords(0) };
   }
 }
 async function homeTick() {

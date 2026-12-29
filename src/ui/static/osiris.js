@@ -1112,7 +1112,7 @@ const Osiris = (() => {
           return again(o.id);
         }
         said = ((out.failed || [])[0] || {}).why || out.detail || "It could not be reopened.";
-      } catch (e) { said = "Could not reach the console: " + ((e && e.message) || e) + "."; }
+      } catch (e) { said = homeFailWords(0); }
       if (stale()) return;
       reopen.disabled = false; reopen.textContent = "Reopen";
       let note = container.querySelector("[data-reopen-said]");

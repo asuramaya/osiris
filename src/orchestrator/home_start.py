@@ -20,15 +20,35 @@ _log = logging.getLogger(__name__)
 
 TEXT_LIMIT = 20_000
 
+_FOLDER = ("The folder that agent works in is not a project folder as it should be, so nothing "
+           "was started. Check the folder in a terminal, then start it again.")
 _SAYS = {
     "already-live": "That agent is already running, so nothing new was started.",
-    "manager-cold": "The part of Osiris that starts agents is not running, so nothing was started.",
-    "refused-occupied": "Somebody is already running that seat, so nothing new was started.",
-    "refused-no-handle": "That seat has no name yet, so it cannot be started.",
-    "refused-no-office": "That seat has no folder to work in yet, so it cannot be started.",
-    "refused-budget": "The spending limit for today is reached, so nothing was started.",
-    "refused-ambiguous": "More than one seat has that name, so nothing was started.",
+    "manager-cold": ("The part of Osiris that starts agents is not running, so nothing was "
+                     "started. Start it again (its service is called osiris-manager), then "
+                     "press Start once more."),
+    "refused-occupied": ("Another session already runs this agent, so nothing new was started. "
+                         "Look for it in the list."),
+    "refused-no-handle": "That agent has no name yet, so it cannot be started. Name it first.",
+    "refused-no-office": ("That agent has no folder to work in yet, so it cannot be started. "
+                          "Give it one first."),
+    "refused-budget": ("The spending limit for today is reached, so nothing was started. Try "
+                       "again when the limit starts over."),
+    "refused-ambiguous": ("More than one agent has that name, so nothing was started. Start it "
+                          "from its own row in the list."),
+    "refused-spawn-in-progress": "It is already being started. Try again in a minute.",
+    "refused-no-tree": _FOLDER,
+    "refused-fabricated-tree": _FOLDER,
+    "refused-fabricated-project": ("The project that agent belongs to and the project of its "
+                                   "folder do not match, so nothing was started. Ask in a "
+                                   "terminal: osiris transition-seat-project, then start it "
+                                   "again."),
+    "refused-harness-list-unreadable": ("Claude Code's list of running agents could not be "
+                                        "read, so Osiris cannot tell whether this one already "
+                                        "runs. Nothing was started. Try again in a moment."),
 }
+NOT_STARTED = ("It could not be started, and nothing was started. Try again in a moment; if it "
+               "does not help, start it in a terminal with osiris launch.")
 
 
 async def startable(pool: asyncpg.Pool, now: datetime | None = None) -> list[dict[str, Any]]:
@@ -89,7 +109,11 @@ async def _refused(
     yet comes back as `trust`, for the page to ask the operator about, when it is the seat's own."""
     from src.orchestrator import workspace_trust
 
-    out: dict[str, Any] = {"ok": False, "status": status, "detail": said}
+    first = (said.strip().splitlines() or [""])[0][:160]
+    out: dict[str, Any] = {"ok": False, "status": status, "detail": (
+        "Claude Code did not start it, so nothing was started. "
+        + (f"It said: {first} " if first else "") + "Try again; if it repeats, start it in a "
+        "terminal.")}
     if "Workspace not trusted" not in said:
         return out
     where = re.search(r"exited \d+ in ([^:]+):", said)
@@ -176,8 +200,7 @@ async def start(
                      if isinstance(sent, dict) and sent.get("delivered") is False
                      else " Its first message is on its way.")
         return {"ok": True, "status": status, "how": "new", "detail": said}
-    detail = _SAYS.get(status) or str(out.get("detail") or out.get("error") or
-                                       "It could not be started.")
+    detail = _SAYS.get(status) or NOT_STARTED
     if "Workspace not trusted" in str(out.get("detail")):
         return await _refused(pool, target, status, str(out["detail"]))
     if status == "already-live" and text:

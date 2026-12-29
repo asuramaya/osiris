@@ -17,6 +17,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from src.api.read_guard import from_this_machine
+from src.api.session_words import SESSION_GONE
 
 router = APIRouter()
 # a preview or a test points this at a temporary file with OSIRIS_LOOKED_FILE, never the real home
@@ -68,7 +69,7 @@ async def looked(job: str, request: Request) -> dict[str, Any] | JSONResponse:
     if (denied := _guard(request, reading=True)) is not None:
         return denied
     if not _JOB.match(job):
-        return JSONResponse({"ok": False, "detail": "There is no such session."}, status_code=404)
+        return JSONResponse({"ok": False, "detail": SESSION_GONE}, status_code=404)
     return {"at": (await asyncio.to_thread(read_marks)).get(job)}
 
 
@@ -78,7 +79,7 @@ async def looked_now(job: str, request: Request) -> dict[str, Any] | JSONRespons
     if (denied := _guard(request, reading=False)) is not None:
         return denied
     if not _JOB.match(job):
-        return JSONResponse({"ok": False, "detail": "There is no such session."}, status_code=404)
+        return JSONResponse({"ok": False, "detail": SESSION_GONE}, status_code=404)
     now = datetime.now(UTC).isoformat()
     # beside the loop: a busy disk held the whole console for eight seconds here
     await asyncio.to_thread(write_mark, job, now)

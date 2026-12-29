@@ -48,7 +48,7 @@ function heldAsk(url, page) {
     var over = function() { if (HELD.going.get(url) === on) HELD.going.delete(url); };
     on.text = (typeof netFetch === 'function' ? netFetch : fetch)(url, { signal: on.ctl.signal }).then(async function(res) {
       var text = await res.text(), out = null; try { out = JSON.parse(text); } catch (e) { /* not JSON */ }
-      if (!res.ok || out === null) throw new Error((out && typeof out.detail === 'string' && out.detail) || 'The console answered with error ' + res.status + '.');
+      if (!res.ok || out === null) throw Object.assign(new Error((out && typeof out.detail === 'string' && out.detail) || (typeof homeFailWords === 'function' ? homeFailWords(res.status) : 'The console did not accept that. Try again.')), { status: res.status });
       if (!heldNever(url)) heldKeep(url, text);
       return text;
     });

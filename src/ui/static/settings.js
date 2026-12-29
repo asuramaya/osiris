@@ -9,7 +9,7 @@ const SET_THEMES = [['system', 'Same as this device'], ['light', 'Light'], ['dar
 // drafts: values typed but not saved, kept while moving between sections. why: the reasons typed.
 // What the two set-up steps done in a terminal still need after the command.
 const SET_TIPS = { recovery_verified: 'It asks for your PIN and a touch of your security key, and changes nothing.', key_tpm_sealed: 'Then log out and back in. Osiris does the rest by itself.' };
-const PREFS = { at: 'look', items: null, groups: [], repairs: [], drafts: {}, why: {}, busy: {}, said: {}, more: {}, checked: {}, box: null, failed: null };
+const PREFS = { at: 'look', items: null, groups: [], repairs: [], drafts: {}, why: {}, busy: {}, said: {}, more: {}, checked: {}, box: null, condense: null, condenseSay: null, failed: null };
 
 // ── Text ────────────────────────────────────────────────────────────────────
 function setShown(s, v) { return s.type === 'int' && s.scale > 1 ? Math.round(v / s.scale * 100) / 100 : v; }
@@ -97,7 +97,42 @@ function setBoxHtml(box) {
   return out + (left.length ? '<ul class="set-steps">' + left.map(setStepHtml).join('') + '</ul>' : '<p>Everything is set up.</p>') +
     (rest.length ? '<details class="set-more"><summary>' + (left.length ? 'Already done' : 'What was set up') + '</summary><ul class="set-steps">' + rest.map(setStepHtml).join('') + '</ul></details>' : '') +
     (can.deploy_units === false ? '<p>Copies of your records are made by hand here. <button type="button" class="set-link" data-set-do="backups">Open Backups</button></p>' : '') +
-    (box.adds ? '<p class="home-quiet">' + homeText(box.adds).replace(/`([^`]+)`/g, '<code>$1</code>') + '</p>' : '');
+    (box.adds ? '<p class="home-quiet">' + homeText(box.adds).replace(/`([^`]+)`/g, '<code>$1</code>') + '</p>' : '') + setDialHtml(PREFS.condense);
+}
+// Where a chat is asked to hand over and condense, for each model in use: Osiris's own point, and the program's own beside it.
+function setDialWords(t) { return !t ? 'Automatic' : (t % 1000000 === 0 ? (t / 1000000) + 'M' : Math.round(t / 1000) + 'k'); }
+const SET_DIAL_STEPS = [100000, 150000, 200000, 300000, 400000, 500000, 700000, 1000000];
+function setDialChoices(m, now, automaticWords) {
+  var steps = SET_DIAL_STEPS.filter(function(x) { return x <= m.maximum; });
+  if (now && steps.indexOf(now) < 0) steps = steps.concat([now]).sort(function(x, y) { return x - y; });
+  return '<option value="auto"' + (now ? '' : ' selected') + '>' + automaticWords + '</option>' +
+    steps.map(function(x) { return '<option value="' + x + '"' + (now === x ? ' selected' : '') + '>' + setDialWords(x) + '</option>'; }).join('');
+}
+function setDialHtml(c) {
+  if (!c || !c.models || !c.models.length) return '';
+  var say = PREFS.condenseSay;
+  return '<h3 class="set-head">Where chats condense</h3><p class="home-quiet">A chat is asked to hand over what it knows and is then condensed. Osiris asks at the first point; the program condenses by itself at the second. A new value counts at the next hand-over; nothing is condensed by changing it. The program\u2019s value counts for a chat from its next start.</p>' +
+    c.models.map(function(m) {
+      var prog = m.program_text !== null && m.program_text !== undefined;
+      return '<div class="set-dial"><strong>' + homeText(m.model) + '</strong> ' +
+        '<label>Osiris asks at <select data-dial-model="' + homeText(m.model) + '">' + setDialChoices(m, m.tokens, 'Automatic (' + homeText(m.osiris_text) + ')') + '</select></label> <label>or a number of thousands <input type="text" inputmode="numeric" size="5" data-dial-own="' + homeText(m.model) + '" aria-label="Own number, in thousands of tokens"></label> ' +
+        (prog && m.program !== null ? '<label>The program at <select data-dial-prog="' + homeText(m.model) + '">' + setDialChoices(m, typeof m.program === 'number' ? m.program : null, 'Automatic') + '</select></label>' :
+          prog ? '<span class="home-quiet">The program condenses by itself, at its own point.</span>' : '<span class="home-quiet">The program\u2019s point is not known.</span>') +
+        (m.env_wins ? '<p class="home-quiet">The environment of this service sets the program\u2019s point and wins over its settings file.</p>' : '') + '</div>';
+    }).join('') +
+    (c.kept ? '<p><button type="button" class="set-link" data-set-do="dial-undo">Put the program\u2019s settings file back as it was before the last change</button></p>' : '') +
+    (say ? '<p class="' + (say.ok ? 'home-quiet' : 'home-result bad') + '" role="status">' + homeText(say.detail) + '</p>' : '');
+}
+async function setDialRead() {
+  try { var r = await fetch('/condense/points'); PREFS.condense = r.ok ? await r.json() : null; } catch (e) { PREFS.condense = null; }
+}
+async function setDialPost(path, body) {
+  try {
+    var r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    var out = await r.json();
+    PREFS.condenseSay = { ok: !!out.ok, detail: out.detail || (out.ok ? 'Done.' : 'It could not be done.') };
+  } catch (e) { PREFS.condenseSay = { ok: false, detail: 'The console did not answer.' }; }
+  await setDialRead(); setPaint(true);
 }
 // A repair answers with counts under program names: read the plain numbers out, keep the rest folded.
 function setCounts(out) {
@@ -154,7 +189,7 @@ function setPaintRow(key, focus) {
 function setPaintFoot(s) { var f = setEl('set-' + s.key + '-foot'); if (f) f.innerHTML = setFootHtml(PREFS, s); }
 async function setLoad() {
   try {
-    var res = await fetch('/settings'); if (!res.ok) throw new Error('The console answered with error ' + res.status + '.');
+    var res = await fetch('/settings'); if (!res.ok) throw new Error((typeof homeFailWords === 'function' ? homeFailWords(res.status) : 'The console did not accept that. Try again.'));
     var got = await res.json();
     // an install with no seats runs no background jobs, no filing, no layout worker: those groups have nothing to act on
     var small = typeof firstdayReady === 'function' && await firstdayReady() && firstdayOn();
@@ -164,6 +199,7 @@ async function setLoad() {
 async function setLoadBox() {
   var read = function(path) { return fetch(path).then(function(r) { return r.ok ? r.json() : {}; }).catch(function() { return {}; }); };
   var got = await Promise.all([read('/readiness'), read('/deploy-status')]);
+  await setDialRead();
   PREFS.box = { steps: got[0].steps, can: got[0].can, adds: got[0].full_adds, version: got[1] };
   if (!setBoxOpen()) return;
   setPaint(true);
@@ -236,6 +272,7 @@ function setClick(e) {
     case 'cancel': delete PREFS.drafts[key]; delete PREFS.why[key]; delete PREFS.said[key]; setPaintRow(key, 'set-' + key); break;
     case 'usual': PREFS.drafts[key] = s.type === 'bool' ? s['default'] : s['default'] === null ? '' : setShown(s, s['default']); if (setAsks(s)) setPaintRow(key, 'set-why-' + key); else setSave(key); break;
     case 'check': setRepair(key, false); break;
+    case 'dial-undo': setDialPost('/condense/program/undo', {}); break;
     case 'copy': homeCopy(act); break;
     case 'backups': openSettings('backups'); break;
     case 'retry': PREFS.failed = null; setPaint(); setLoad().then(function() { setPaint(); });
@@ -256,6 +293,19 @@ async function renderSettings(host) {
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('click', setClick);
+  document.addEventListener('keydown', function(e) {
+    var d = e.target.dataset || {};
+    if (e.key === 'Enter' && !e.isComposing && d.dialOwn) {
+      e.preventDefault(); var k = Number(String(e.target.value).replace(/[^0-9]/g, ''));
+      if (k > 0) setDialPost('/condense/points', { scope: 'model', key: d.dialOwn, tokens: k * 1000 });
+    }
+  });
+  document.addEventListener('change', function(e) {
+    var d = e.target.dataset || {}, v = e.target.value === 'auto' ? 'auto' : Number(e.target.value);
+    if (d.dialOwn) return;
+    if (d.dialModel) setDialPost('/condense/points', { scope: 'model', key: d.dialModel, tokens: v });
+    else if (d.dialProg) setDialPost('/condense/program', { model: d.dialProg, tokens: v });
+  });
   document.addEventListener('submit', function(e) {
     var f = e.target.dataset || {}; if (!f.setForm && !f.repairForm) return;
     e.preventDefault(); if (f.setForm) setSave(f.setForm); else setRepair(f.repairForm, true);
@@ -270,4 +320,4 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('toggle', function(e) { var k = e.target.dataset && e.target.dataset.more; if (k) PREFS.more[k] = e.target.open; }, true);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { setInputHtml, setPageHtml, setRead, setShown, setSay, setRowHtml, setGroupHtml, setMenuHtml, setBoxHtml, setRepairHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { PREFS, setDialHtml, setInputHtml, setPageHtml, setRead, setShown, setSay, setRowHtml, setGroupHtml, setMenuHtml, setBoxHtml, setRepairHtml };

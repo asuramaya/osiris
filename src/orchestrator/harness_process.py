@@ -126,6 +126,12 @@ class ProcessAdapter(Protocol):
         force: bool = False,
     ) -> dict[str, Any]: ...
 
+    # What a session asks a person with choices or a plan, and the person's answers to it.
+    def waiting_questions(self, session_id: str) -> dict[str, Any] | None: ...
+
+    async def answer_questions(self, *, session_id: str, id: str, answers: dict[str, str],
+                               plan: str | None = None) -> dict[str, Any]: ...
+
     # The five questions the rest of the code asks of a program, and nothing else:
     # who runs, start (spawn/resume above), stop and restart, where, reachable.
     async def who_runs(
@@ -169,6 +175,13 @@ class ProcessAdapter(Protocol):
     async def update_attempt(self) -> dict[str, str] | None: ...
 
     async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]: ...
+
+    # The point at which the program condenses a chat by itself, for one model.
+    def condense_window(self, model: str) -> dict[str, Any]: ...
+
+    def set_condense_window(self, model: str, tokens: int | str | None) -> dict[str, Any]: ...
+
+    def undo_condense_window(self) -> dict[str, Any]: ...
 
     async def fork_plan(self, *, session_id: str, at: str) -> dict[str, Any]: ...
 
@@ -340,6 +353,151 @@ def claude_pty_argv(model: str | None) -> list[str]:
     return ["claude", *(["--model", model] if model else [])]
 
 
+def settings_file() -> Path:
+    """The program's own settings file (the person's, never ours)."""
+    return Path.home() / ".claude" / "settings.json"
+
+
+CONDENSE_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+CONDENSE_LOWEST = 100_000
+
+
+def _read_settings() -> tuple[dict[str, Any] | None, str]:
+    """(the file's content, "") or (None, why it cannot be used). A missing file is empty."""
+    import json
+
+    path = settings_file()
+    try:
+        raw = path.read_text()
+    except FileNotFoundError:
+        return {}, ""
+    except OSError as exc:
+        return None, f"The settings file cannot be read: {exc}"
+    if not raw.strip():
+        return {}, ""
+    try:
+        got = json.loads(raw)
+    except ValueError:
+        return None, "The settings file is not valid JSON, so it is left as it is."
+    if not isinstance(got, dict):
+        return None, "The settings file is not an object, so it is left as it is."
+    return got, ""
+
+
+def condense_window_of(model: str) -> dict[str, Any]:
+    """What the program will do for this model: {known, tokens (int or "auto"), from}."""
+    import os
+
+    env = os.environ.get(CONDENSE_ENV, "").strip()
+    got, why = _read_settings()
+    if got is None:
+        return {"known": False, "why": why, "env": env or None}
+    models = got.get("modelSettings")
+    mine = models.get(model) if isinstance(models, dict) else None
+    value = mine.get("autoCompactWindow") if isinstance(mine, dict) else None
+    where = "model setting"
+    if value is None:
+        value = got.get("autoCompactWindow")
+        where = "top-level setting"
+    if value is None:
+        value, where = "auto", "default"
+    if isinstance(value, str) and value.isdigit():
+        value = int(value)
+    if not (value == "auto" or (isinstance(value, int) and not isinstance(value, bool))):
+        value, where = "auto", "default"
+    return {"known": True, "tokens": value, "from": where, "env": env or None,
+            "env_wins": bool(env), "why": ""}
+
+
+def _indent_of(raw: str) -> int | str:
+    for line in raw.splitlines()[1:6]:
+        stripped = line.lstrip(" \t")
+        if stripped and stripped != line:
+            return line[: len(line) - len(stripped)]
+    return 2
+
+
+def set_condense_window_of(model: str, tokens: int | str | None) -> dict[str, Any]:
+    """Write ONLY modelSettings.<model>.autoCompactWindow, every other key and its order as
+    they stood, once the file is kept beside as it was. A file that is not valid JSON is never
+    touched. tokens None or "auto" is automatic."""
+    import json
+    import os
+    import tempfile
+
+    if not model or not isinstance(model, str):
+        return {"changed": False, "why": "There is no model to set it for."}
+    if tokens is None or tokens == "auto":
+        value: int | str = "auto"
+    elif isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= CONDENSE_LOWEST:
+        value = tokens
+    else:
+        return {"changed": False,
+                "why": f"A point is {CONDENSE_LOWEST // 1000}k tokens or more, or Automatic."}
+    path = settings_file()
+    got, why = _read_settings()
+    if got is None:
+        return {"changed": False, "why": why}
+    models = got.get("modelSettings")
+    if models is None:
+        models = got["modelSettings"] = {}
+    if not isinstance(models, dict):
+        return {"changed": False, "why": "The settings file keeps its model settings in a form "
+                "not understood, so it is left as it is."}
+    mine = models.get(model)
+    if mine is None:
+        mine = models[model] = {}
+    if not isinstance(mine, dict):
+        return {"changed": False, "why": "The settings file keeps this model's settings in a "
+                "form not understood, so it is left as it is."}
+    before = mine.get("autoCompactWindow")
+    if before == value:
+        return {"changed": False, "unchanged": True, "why": "It stood so already.",
+                "before": before}
+    mine["autoCompactWindow"] = value
+    try:
+        raw = path.read_text() if path.exists() else ""
+        mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+        path.parent.mkdir(parents=True, exist_ok=True)
+        keep = path.with_name(path.name + ".osiris-before")
+        fd = os.open(keep, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(raw)
+        os.chmod(keep, 0o600)
+        text = json.dumps(got, indent=_indent_of(raw), ensure_ascii=False) + "\n"
+        tmp = tempfile.NamedTemporaryFile(
+            "w", dir=path.parent, prefix=path.name + ".", delete=False)
+        with tmp:
+            tmp.write(text)
+        os.chmod(tmp.name, mode)
+        os.replace(tmp.name, path)
+    except OSError as exc:
+        return {"changed": False, "why": f"The settings file could not be written: {exc}"}
+    return {"changed": True, "model": model, "before": before, "after": value,
+            "kept": str(keep), "why": ""}
+
+
+def undo_condense_window_of() -> dict[str, Any]:
+    """Put the file back as it stood before the last change (the copy kept beside it)."""
+    import os
+
+    path = settings_file()
+    keep = path.with_name(path.name + ".osiris-before")
+    if not keep.is_file():
+        return {"changed": False, "why": "There is nothing kept to go back to."}
+    try:
+        text = keep.read_text()
+        mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+        tmp = path.with_name(path.name + ".osiris-undo")
+        tmp.write_text(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+        keep.unlink()
+    except OSError as exc:
+        return {"changed": False, "why": f"The settings file could not be put back: {exc}"}
+    return {"changed": True, "why": ""}
+
+
 class _Questions:
     """The five questions for a program that cannot be asked about its processes: each
     answers in words that it cannot, and `reachable` says only whether it is installed."""
@@ -385,6 +543,14 @@ class _Questions:
                token: str) -> dict[str, Any]:
         return {"passed": False, "why": f"{self.name} takes no answers from here"}
 
+    def waiting_questions(self, session_id: str) -> dict[str, Any] | None:
+        """A program without such questions says nothing: what it asks is plain text."""
+        return None
+
+    async def answer_questions(self, *, session_id: str, id: str, answers: dict[str, str],
+                               plan: str | None = None) -> dict[str, Any]:
+        return {"ok": False, "detail": f"{self.name} takes no answers from here"}
+
     def panel(self, state: dict[str, Any], row: dict[str, Any] | None) -> dict[str, Any]:
         return {}
 
@@ -418,6 +584,15 @@ class _Questions:
 
     async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]:
         return {"said": False, "why": f"A chat of {self.name} cannot be condensed from here."}
+
+    def condense_window(self, model: str) -> dict[str, Any]:
+        return {"known": False, "why": f"{self.name} has no point of its own to condense at"}
+
+    def set_condense_window(self, model: str, tokens: int | str | None) -> dict[str, Any]:
+        return {"changed": False, "why": "This agent's program cannot do that."}
+
+    def undo_condense_window(self) -> dict[str, Any]:
+        return {"changed": False, "why": "This agent's program cannot do that."}
 
     async def fork_plan(self, *, session_id: str, at: str) -> dict[str, Any]:
         return {"possible": False, "why": "This agent's program cannot do that."}
@@ -599,6 +774,17 @@ class ClaudeAdapter(_Questions):
         how, said = pass_answer(base, request_id, decision, token)
         return {"passed": how == "passed", "how": how, "said": said}
 
+    def waiting_questions(self, session_id: str) -> dict[str, Any] | None:
+        from src.orchestrator import question_way
+
+        return question_way.waiting(session_id)
+
+    async def answer_questions(self, *, session_id: str, id: str, answers: dict[str, str],
+                               plan: str | None = None) -> dict[str, Any]:
+        from src.orchestrator import question_way
+
+        return await question_way.answer(session_id, id, answers, plan)
+
     def panel(self, state: dict[str, Any], row: dict[str, Any] | None) -> dict[str, Any]:
         """Its mode, model and effort, read from what the program leaves on disk."""
         from src.orchestrator import harness_panel
@@ -728,6 +914,15 @@ class ClaudeAdapter(_Questions):
         return await self.say(
             session_id=session_id, text=f"/compact {keep}".strip())
 
+    def condense_window(self, model: str) -> dict[str, Any]:
+        return condense_window_of(model)
+
+    def set_condense_window(self, model: str, tokens: int | str | None) -> dict[str, Any]:
+        return set_condense_window_of(model, tokens)
+
+    def undo_condense_window(self) -> dict[str, Any]:
+        return undo_condense_window_of()
+
     async def fork_plan(self, *, session_id: str, at: str) -> dict[str, Any]:
         """Where a copy from the message `at` would end, without making anything: {possible,
         ended_at, inside_turn} or {possible: False, why}."""
@@ -817,10 +1012,29 @@ async def find_job(ids: set[str]) -> dict[str, Any] | None:
     return await claude_daemon.job_for(ids)
 
 
-async def speak(job: dict[str, Any], text: str) -> bool:
-    """Say `text` to a running session as its next turn. True only when the program took it."""
+def asks_a_person(job: dict[str, Any]) -> bool:
+    """Does this session wait for a person's answer to a question with choices? Any words typed
+    into it then count as that answer (tried), so nobody but the person may type there."""
+    import json
+
+    session = str(job.get("short") or "") or str(job.get("sessionId") or "")[:8]
+    try:
+        state = json.loads((job_folder(session) / "state.json").read_text())
+    except (OSError, ValueError):
+        return False
+    # `block` is there only while the question waits; `state` may still say "working"
+    block = state.get("block") if isinstance(state, dict) else None
+    return isinstance(block, dict) and bool(block.get("questions"))
+
+
+async def speak(job: dict[str, Any], text: str, *, person: bool = False) -> bool:
+    """Say `text` to a running session as its next turn. True only when the program took it.
+    While the session waits for a person's answer only the person's own words (`person`) go in:
+    a letter or a word of Osiris's would be taken for the answer."""
     from src.ingest.harness import claude_daemon
 
+    if not person and await asyncio.to_thread(asks_a_person, job):
+        return False
     return await claude_daemon.reply(job, text)
 
 
@@ -835,6 +1049,17 @@ def needs_of(session: str) -> str | None:
         return None
     said = state.get("needs")
     return str(said)[:300] if said else None
+
+
+def plan_words(file: str) -> str:
+    """The plan a session handed in, from the file the program keeps it in; "" if it has none."""
+    home, path = Path.home() / ".claude" / "plans", Path(file)
+    try:
+        if file and path.suffix == ".md" and path.resolve().parent == home.resolve():
+            return path.read_text(errors="replace")[:200_000]
+    except OSError:
+        pass
+    return ""
 
 
 def pass_answer(base: Path, rid: str, decision: str, token: str) -> tuple[str, str]:

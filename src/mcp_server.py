@@ -6885,6 +6885,24 @@ async def wake(target: str, message: str, subagent_id: str | None = None,
 
 
 @mcp.tool()
+async def wake_every(action: str = "show", every: str | None = None, brief: str | None = None,
+                     subagent_id: str | None = None, subagent_type: str | None = None,
+                     session_anchor: str | None = None,
+                     ctx: Context | None = None) -> dict[str, Any]:
+    """Your own wake period: Osiris mails you `brief` every so often, over restarts and
+    compactions. Use it when the operator says 'wake every hour'. action: show | set
+    (every='1h', '30m'; 15 minutes to 7 days) | pause | resume | stop. A pause by the
+    operator is theirs to lift."""
+    ident = await _ident_for(ctx, session_anchor)
+    if ident is None:
+        return {"error": "mount(cwd, job_dir=<your anchor>) first", "why": _anchorless(ctx)}
+    from src.orchestrator import wake_periods
+
+    return await wake_periods.for_agent(
+        await _pool_get(), ident.agent_id, action, every, brief)
+
+
+@mcp.tool()
 async def launch(target: str, message: str = "", model: str | None = None,
                  subagent_id: str | None = None, subagent_type: str | None = None,
                  session_anchor: str | None = None,
@@ -13177,9 +13195,11 @@ async def stop_route(request: Any) -> Any:
             # Self-compaction: the hook asks only after the offload checklist came back
             # complete; the route resolves this session's own daemon job.
             pct = body.get("pct")
+            line = body.get("threshold")
             out = await compute_self_compaction(
                 pool, session_id=session_id,
-                pct=(int(pct) if isinstance(pct, (int, float)) else None))
+                pct=(int(pct) if isinstance(pct, (int, float)) else None),
+                threshold=(int(line) if isinstance(line, (int, float)) else None))
         elif phase == "stage_a":
             # Combined risk check and practice audit: fire-and-forget from the hook's own
             # point of view. It does not block the stop either way, so this phase always
