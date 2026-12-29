@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import contextvars
 import faulthandler
@@ -550,8 +551,54 @@ def pytest_configure(config: pytest.Config) -> None:
         sys.stderr.write(f"[test containers left behind] {line}\n")
 
 
+_TEMPLATE_DB = "osiris_migrated_template"
+_template_made: list[bool] = []
+
+
+def _make_migrated_template(host: str, port: int) -> None:
+    """Migrate one database to head, once for the whole run, as the template that every worker's
+    own database is copied from (creating a database from a template takes a fifth of a second;
+    migrating one from nothing took 5 s on a quiet computer and up to 29 s on a busy one, once
+    for each worker, all at the same time). Controller side only."""
+    if _template_made:
+        return
+    admin_dsn = f"postgresql://test:test@{host}:{port}/test"
+    with psycopg.connect(admin_dsn, autocommit=True) as conn:
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(_TEMPLATE_DB)))
+    before = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = f"postgresql://test:test@{host}:{port}/{_TEMPLATE_DB}"
+    try:
+        command.upgrade(Config("alembic.ini"), "head")
+    finally:
+        if before is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = before
+    # the Type catalog too: the first test of every worker used to seed it (about 22 s on a busy
+    # computer, four times at once); `actions` finds it there and skips it
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(_seed_template(f"postgresql://test:test@{host}:{port}/{_TEMPLATE_DB}"))
+    finally:
+        loop.close()
+    _template_made.append(True)
+
+
+async def _seed_template(dsn: str) -> None:
+    from src.ontology.catalog import seed_catalog
+
+    pool = await create_pool(dsn)
+    try:
+        await seed_catalog(Actions(pool))
+        await pool.execute("DELETE FROM outbox")      # seeding is not an event a test's watch sees
+    finally:
+        await pool.close()
+
+
 def pytest_configure_node(node: pytest.Item) -> None:  # xdist controller-only hook
     pg = _CONTAINER["pg"]
+    _make_migrated_template(pg.get_container_host_ip(), int(pg.get_exposed_port(5432)))
+    node.workerinput["pg_template"] = _TEMPLATE_DB  # type: ignore[attr-defined]
     node.workerinput["pg_host"] = pg.get_container_host_ip()  # type: ignore[attr-defined]
     node.workerinput["pg_port"] = pg.get_exposed_port(5432)  # type: ignore[attr-defined]
     redis = _CONTAINER["redis"]
@@ -598,12 +645,20 @@ def pg_dsn(request: pytest.FixtureRequest, worker_id: str) -> Iterator[str]:
         # no existence check needed: db_name is unique per (fresh, ephemeral)
         # container per worker, and this fixture body runs at most once per worker
         # process (session scope): nothing else can have created it first.
+        template = (workerinput or {}).get("pg_template")
         with psycopg.connect(admin_dsn, autocommit=True) as conn:
-            conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
+            if template:      # copied from the one database the controller migrated
+                conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
+                    sql.Identifier(db_name), sql.Identifier(template)))
+            else:
+                conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
+    else:
+        template = None
 
     dsn = f"postgresql://test:test@{host}:{port}/{db_name}"
     os.environ["DATABASE_URL"] = dsn  # env.py reads this and converts to a sync psycopg URL
-    command.upgrade(Config("alembic.ini"), "head")
+    if not template:
+        command.upgrade(Config("alembic.ini"), "head")
     yield dsn
 
 
@@ -638,6 +693,24 @@ def _time_machine_reads_nothing_of_this_machines(
         from src.orchestrator import time_machine
 
         monkeypatch.setattr(time_machine, "VAULT_DIR", own / "vault")
+
+
+@pytest.fixture(autouse=True)
+def _the_worker_does_not_ask_the_real_program_about_itself(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The worker's pass keeps notes about the program's login and version for the operator's
+    page (program_notes.py): asking starts the real `claude` and the page would read this
+    machine's saved notes. Every test sees none kept, in its own file, and a pass that asks
+    nothing; tests/test_program_notes.py asks for itself."""
+    from src.orchestrator import program_notes
+
+    monkeypatch.setattr(program_notes, "_path", lambda: tmp_path / "program-notes.json")
+    if request.module.__name__.rsplit(".", 1)[-1] != "test_program_notes":
+        async def nothing() -> bool:
+            return False
+
+        monkeypatch.setattr(program_notes, "refresh_when_due", nothing)
 
 
 @pytest.fixture(autouse=True)

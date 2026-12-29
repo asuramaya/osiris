@@ -1,6 +1,6 @@
 // ── Ctrl+K does things as well as finds them ─────────────────────────────────────────
 // Only what already has a button, and through the button's own code: Start (crewStart), Stop (the same
-// question and crewSure), New project (newFormOpen), Settings (openSettings), Open / Fold every project
+// question and crewSure), New project (newFormOpen), Settings (openSettings), Show / Hide every project
 // (listClick). The finding stays first: these rows come last, under their own heading, in words.
 
 function omniEnded(s) { return s.state === 'finished' || s.state === 'stopped'; }
@@ -40,9 +40,9 @@ function omniActionsFor(q, data) {
     if (!sec || 'backups'.indexOf(sec) === 0) out.push({ act: 'settings', section: 'backups', label: 'Open settings: backups', first: !!sec });
     if (!sec) out.push({ act: 'settings', section: '', label: 'Open settings' });
   }
-  if ('fold every project'.indexOf(ql) === 0) out.push({ act: 'foldall', key: 'fold', label: 'Fold every project', first: ql === 'fold every project' });
-  // a bare "open" offers nothing: the words "open " and something are needed
-  if (ql.indexOf('open ') === 0 && 'open every project'.indexOf(ql) === 0) out.push({ act: 'foldall', key: 'open', label: 'Open every project', first: ql === 'open every project' });
+  if ('hide every project'.indexOf(ql) === 0) out.push({ act: 'foldall', key: 'fold', label: 'Hide every project', first: ql === 'hide every project' });
+  // a bare "show" offers nothing: the words "show " and something are needed
+  if (ql.indexOf('show ') === 0 && 'show every project'.indexOf(ql) === 0) out.push({ act: 'foldall', key: 'open', label: 'Show every project', first: ql === 'show every project' });
   return out;
 }
 

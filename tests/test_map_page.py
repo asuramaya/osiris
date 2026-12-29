@@ -128,7 +128,7 @@ def test_what_is_chosen_goes_from_the_map_to_the_table_and_back(chromium_availab
     assert got["apart"]["apart"] == "upkeep" and got["apart"]["quiet"] is False and "project" not in got["apart"] and "apart" not in got["whole"]
 
 
-def test_an_agent_talks_at_the_side_the_search_lights_the_map_and_a_phone_keeps_its_list(chromium_available: bool) -> None:  # noqa: F811
+def test_an_agent_talks_at_the_side_the_search_lights_the_map(chromium_available: bool) -> None:  # noqa: F811
     async def go() -> Any:
         from playwright.async_api import async_playwright
         async with async_playwright() as p:
@@ -140,13 +140,11 @@ def test_an_agent_talks_at_the_side_the_search_lights_the_map_and_a_phone_keeps_
             await q("switchSurface('conversations')"); await q("mapFind('hinge')"); await _until(page, "MP.open && MP.found && MP.found.n"); out["found"] = [await q("[document.getElementById('mp-q').value, mpHits('beta'), MP.dots]"), scopes[-1]["q"]]
             assert not [a for a in asked if "/graph/stream" in a]
             await browser.close()
-            browser, page, more, asked, _ = await _tab(p, 390)
-            await _until(page, "ACTIVE_SURFACE === 'browse'"); out["phone"] = await page.evaluate("[MP.open, !!document.getElementById('gm-stage'), document.documentElement.scrollWidth <= innerWidth]")
-            await browser.close(); return {**out, "errors": errors + more}
+            await browser.close(); return {**out, "errors": errors}
     got = _run(go())
     assert not got["errors"], got["errors"]
     assert got["talk"] == [True, "conversations", ""] and got["still"] and got["closed"]
-    assert got["found"] == [["hinge", 2, False], "hinge"] and got["phone"] == [False, False, True]
+    assert got["found"] == [["hinge", 2, False], "hinge"]
 
 
 def test_table_and_map_are_one_page_and_the_map_has_the_whole_width(chromium_available: bool) -> None:  # noqa: F811
@@ -214,3 +212,65 @@ def test_no_file_of_the_map_takes_a_name_another_file_has() -> None:
             names.setdefault(name, []).append(f.name)
     mine = {"mappage.js", "tiesmap.js", "globalmap.js", "insidemap.js"}
     assert {n: fs for n, fs in names.items() if len(fs) > 1 and mine & set(fs)} == {}      # all are one script in the browser
+
+
+def test_beside_an_open_story_in_a_narrow_window_the_place_the_thing_and_its_ties_are_whole(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> Any:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors, _, _ = await _tab(p, 1024)
+            q, out = page.evaluate, {}
+            out["row"] = await q("(() => { const a = document.querySelector('#gm-bar .gm-chip').getBoundingClientRect(), b = document.querySelector('#gm-bar .gm-seg').getBoundingClientRect(); return a.top < b.bottom && b.top < a.bottom })()")
+            await q("gmInto('p:alpha')"); await _until(page, "GM.inside && IM.data"); await page.wait_for_timeout(600)
+            await q("(() => { const n = IM.shown[0], s = document.getElementById('gm-stage'); GM.view = { z: 1, x: s.clientWidth - 60 - n.x, y: 10 - n.y }; gmPress(n) })()")   # at the right edge, under the card
+            await _until(page, "STORY.data && STORY.data.id && document.querySelector('#det-side > .story-page')"); await page.wait_for_timeout(700)
+            out["thing"] = await q("(() => { const n = GM.nodes.find(n => n.id === GM.chosen), s = document.getElementById('gm-stage'), c = document.getElementById('gm-card'), x = n.x * GM.view.z + GM.view.x, y = n.y * GM.view.z + GM.view.y; return [x > 60 && x < s.clientWidth - 48, y > c.offsetTop + c.offsetHeight && y < s.clientHeight] })()")
+            out["here"] = await q("(() => { const b = document.querySelector('#mp-path b'); return [b.innerText, b.scrollWidth <= b.clientWidth, b.getBoundingClientRect().right <= document.getElementById('mp-q').getBoundingClientRect().left] })()")
+            await page.click("[data-mp=ties]"); await _until(page, "TIE.ref === 'decision:d1'"); await page.wait_for_timeout(600)
+            out["ties"] = await q("TIE.nodes.concat(TIE.heads).filter(n => !n.mid).every(n => { const w = document.getElementById('gm-stage').clientWidth, z = GM.view.z, x = n.x * z + GM.view.x, far = (14 + TIE.space.wide) * z; return n.side === 'left' ? x - far >= 0 : x + far <= w })")
+            await browser.close(); return {**out, "errors": errors}
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["row"] is True and got["thing"] == [True, True] and got["here"] == ["alpha", True, True] and got["ties"] is True
+
+
+_TOUCH = """(() => { const c = document.getElementById('gm-canvas'), b = c.getBoundingClientRect(), z = GM.view.z; c.setPointerCapture = () => {};
+  const f = (k, id, x, y) => c.dispatchEvent(new PointerEvent(k, { bubbles: true, pointerType: 'touch', pointerId: id, button: 0, clientX: b.x + x, clientY: b.y + y }));
+  f('pointerdown', 1, 150, 200); f('pointerdown', 2, 200, 200); f('pointermove', 1, 100, 200); f('pointermove', 2, 250, 200); f('pointerup', 1, 100, 200); f('pointerup', 2, 250, 200);
+  const near = GM.view.z / z, n = GM.nodes.find(n => n.name === 'Ada'); f('pointerdown', 3, n.x * GM.view.z + GM.view.x + 15, n.y * GM.view.z + GM.view.y + 9); f('pointerup', 3, n.x * GM.view.z + GM.view.x + 15, n.y * GM.view.z + GM.view.y + 9);
+  return [near, MP.chat && MP.chat.name]; })()"""
+
+
+def test_a_phone_has_the_same_map_upright_and_what_opens_lies_over_it(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> Any:
+        from playwright.async_api import async_playwright
+        async with async_playwright() as p:
+            browser, page, errors, asked, _ = await _tab(p, 390)
+            q, out = page.evaluate, {}
+            out["start"] = await q("document.querySelector('.talk.crew').classList.contains('picking')")
+            await _until(page, "MP.open && GM.data && GM.view && GM.nodes.length && MP.kinds"); await page.wait_for_timeout(500)
+            out["map"] = await q("[!!document.getElementById('gm-stage'), document.documentElement.scrollWidth <= innerWidth, document.querySelector('.chin-tab[aria-current]').innerText, document.getElementById('mp-dots').offsetWidth, document.getElementById('browse-drawer').offsetWidth]")
+            out["whole"] = await q("GM.nodes.filter(n => n.t === 'p').every(n => { const s = document.getElementById('gm-stage'), x = n.x * GM.view.z + GM.view.x, y = n.y * GM.view.z + GM.view.y; return x > 0 && y > 0 && x < s.clientWidth && y < s.clientHeight })")
+            out["row"] = await q("(() => { const a = document.querySelector('#gm-bar .gm-chips'), b = document.querySelector('#gm-bar .gm-seg').getBoundingClientRect(); return [getComputedStyle(a).overflowX, getComputedStyle(a).flexWrap, [...document.querySelectorAll('#gm-bar .gm-seg button')].map(x => x.innerText), b.right <= innerWidth] })()")
+            out["touch"] = await q(_TOUCH); await _until(page, "document.querySelector('#mp-chat-body .sty-turn')")
+            over = "(() => { const s = document.getElementById('det-side').getBoundingClientRect(), h = document.getElementById('mp-back').getBoundingClientRect(); return [s.width >= innerWidth - 1, s.top >= h.bottom] })()"
+            out["over"] = await q(over); await page.click("#mp-back"); out["shut"] = await q("[!!document.getElementById('mp-chat'), document.getElementById('det-side').offsetWidth]")
+            await page.click("#mp-head [data-det-toggle]"); out["details"] = await q(over); await page.click("#mp-back"); out["details_shut"] = await q("[MP.side, document.getElementById('mp-back').disabled]")
+            await q("gmInto('p:alpha')"); await _until(page, "GM.inside && IM.data"); await q("gmPress(IM.shown[0])"); await _until(page, "STORY.data && STORY.data.id")
+            await page.click("[data-mp=ties]"); await _until(page, "TIE.ref === 'decision:d1'")
+            out["ties"] = await q("[!!document.getElementById('story-page'), TIE.space.one, TIE.nodes.filter(n => !n.mid).every(n => n.x * GM.view.z + GM.view.x + (14 + TIE.space.wide) * GM.view.z <= innerWidth)]")
+            await q("tiePress(TIE.nodes.find(n => n.ref === 'thread:t0'))"); await _until(page, "TIE.ref === 'thread:t0'"); out["next"] = await q("!!document.getElementById('story-page')")
+            await page.click("#gm-bar [data-gm=table]"); await _until(page, "!MP.open && document.querySelector('#tb .tb-row')")
+            out["table"] = await q("[[...document.querySelectorAll('#gm-bar .gm-seg button')].map(x => x.innerText), document.querySelectorAll('.tb-chips').length === 0 || !document.querySelector('.tb-chips').offsetWidth]")
+            await q("talkPicking(true)"); await page.click(".chin-tab[data-tab=browse]"); await _until(page, "MP.open"); await page.click(".chin-tab[data-tab=conversations]")
+            out["list"] = await q("[MP.open, document.querySelector('.talk.crew').classList.contains('picking')]"); out["dots"] = [a for a in asked if "/graph/stream" in a]
+            await browser.close(); return {**out, "errors": errors}
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["map"] == [True, True, "Map", 0, 0] and got["whole"] is True
+    assert got["row"] == ["auto", "nowrap", ["Table", "Map", "Messages"], True]
+    assert got["touch"][0] == pytest.approx(3) and got["touch"][1] == "Ada"                       # two fingers apart come nearer; a thumb beside a mark meets it
+    assert got["over"] == [True, True] and got["shut"] == [False, 0] and got["details"] == [True, True] and got["details_shut"] == ["", True]
+    assert got["ties"] == [False, True, True] and got["next"] is False
+    assert got["table"] == [["Table", "Map", "Messages"], True]
+    assert got["list"] == [False, True] and got["dots"] == []                                        # the list it came from is there again

@@ -1,7 +1,7 @@
 /* One thing and what it is tied to: the last step into the map (globalmap.js draws, insidemap.js has the shapes).
  *
  * The thing stands in the middle, and at both sides what it is tied to: together by what the tie is, the newest first, each with
- * its title. All of it is stated by the server (GET /story/links, api/story_links.py): how many
+ * its title. A page too narrow for two sides (a phone) has them all under it in one column. All of it is stated by the server (GET /story/links, api/story_links.py): how many
  * there are of each is said even where only the newest are drawn.
  *
  *   tieEnter(id, ref, title)   goes in; tieBack() one thing back; tieLeave() out to what was there before */
@@ -34,15 +34,15 @@ function tieBuild(links, me, space) {
   var sides = { left: [], right: [] }, load = { left: 0, right: 0 };
   tieOnce(links).sort(function(a, b) { return b.examples.length - a.examples.length; }).forEach(function(g) {
     var side = g.direction === 'in' ? 'left' : 'right', other = side === 'left' ? 'right' : 'left', size = g.examples.length + 1.6;
-    if (load[side] > load[other]) side = other;   // the words say which way a tie goes, so both sides are used
+    if (space.one) side = 'right'; else if (load[side] > load[other]) side = other;   // the words say which way a tie goes, so both sides are used
     sides[side].push(g); load[side] += size;
   });
   ['left', 'right'].forEach(function(side) {
-    var way = side === 'left' ? -1 : 1, y = -load[side] * ROW / 2, all = load[side];
+    var way = side === 'left' ? -1 : 1, y = space.one ? 40 : -load[side] * ROW / 2, all = load[side];
     sides[side].forEach(function(g) {
       heads.push({ words: tieWords(g), more: tieMore(g), x: way * REACH, y: y + ROW * 0.6, side: side }); y += ROW * 1.2;
       g.examples.forEach(function(e) {
-        var bow = Math.cos(Math.min(1, Math.abs(y) / Math.max(1, all * ROW / 2)) * 1.3), n = { id: 'k:' + e.ref + (seen[e.ref] ? ':' + nodes.length : ''), t: 'k', ref: e.ref, name: e.ref === 'person:operator' ? 'You' : /^agent:[0-9a-f-]+$/.test(e.text || e.ref) ? 'An agent without a name' : String(e.text || e.ref).replace(/^[#>\s*-]+/, '').replace(/(\*\*|__|`)/g, '').replace(/\s+/g, ' ').trim(), kind: { type: e.kind }, at: e.at, x: way * (REACH + (1 - bow) * -40), y: y + ROW / 2, r: 6, side: side, tie: heads[heads.length - 1].words };
+        var bow = space.one ? 1 : Math.cos(Math.min(1, Math.abs(y) / Math.max(1, all * ROW / 2)) * 1.3), n = { id: 'k:' + e.ref + (seen[e.ref] ? ':' + nodes.length : ''), t: 'k', ref: e.ref, name: e.ref === 'person:operator' ? 'You' : /^agent:[0-9a-f-]+$/.test(e.text || e.ref) ? 'An agent without a name' : String(e.text || e.ref).replace(/^[#>\s*-]+/, '').replace(/(\*\*|__|`)/g, '').replace(/\s+/g, ' ').trim(), kind: { type: e.kind }, at: e.at, x: way * (REACH + (1 - bow) * -40), y: y + ROW / 2, r: 6, side: side, tie: heads[heads.length - 1].words };
         seen[e.ref] = 1; nodes.push(n); lines.push({ a: mid, b: n }); y += ROW;
       });
       y += ROW * 0.4;
@@ -53,8 +53,12 @@ function tieBuild(links, me, space) {
 // The ties fill the space there is: few of them stand far apart and large, many close together.
 function tiePlace(w, h) {
   if (!TIE.links) return; var key = [TIE.ref, w, h].join('|'); if (TIE.placed === key) return; TIE.placed = key;
-  var flat = tieBuild(TIE.links, TIE), rows = Math.max(2, (Math.max.apply(null, flat.nodes.concat(flat.heads).map(function(n) { return Math.abs(n.y); })) * 2 + 40) / TIE_SPACE.row), reach = Math.max(130, Math.min(300, w * 0.17));
-  TIE.space = { row: Math.max(30, Math.min(70, h * 0.9 / rows)), reach: reach, wide: Math.max(150, w / 2 - reach - 34) };
+  if (w < 480) {
+    var n = tieOnce(TIE.links).reduce(function(s, g) { return s + g.examples.length + 1.6; }, 0); TIE.space = { one: true, row: Math.max(44, Math.min(70, (h - 100) / Math.max(1, n))), reach: 30, wide: w - 84 };
+  } else {
+  var flat = tieBuild(TIE.links, TIE), rows = Math.max(2, (Math.max.apply(null, flat.nodes.concat(flat.heads).map(function(n) { return Math.abs(n.y); })) * 2 + 40) / TIE_SPACE.row), reach = Math.max(90, Math.min(300, w * 0.17));
+  TIE.space = { row: Math.max(30, Math.min(70, h * 0.9 / rows)), reach: reach, wide: Math.max(110, w / 2 - reach - 22) };
+  }
   var b = tieBuild(TIE.links, TIE, TIE.space); TIE.nodes = GM.nodes = b.nodes; TIE.heads = b.heads; TIE.lines = b.lines; GM.hover = null;
 }
 function tieWords(g) { var words = g.verbs ? g.verbs.join(' and ') + ' ' + g.kinds.map(function(k) { return typeof storyKindName === 'function' ? k.n + ' ' + storyKindName(k.kind, k.n) : k.n; }).join(', ') : typeof storyLinkWords === 'function' ? storyLinkWords(g) : g.words || g.type; return words.charAt(0).toUpperCase() + words.slice(1); }
@@ -78,7 +82,7 @@ async function tieEnter(id, ref, title, kind, out) {
 // The kind is the first word of a thing's address
 function tieKind(ref) { var k = String(ref).split(':')[0]; return { repo: 'SoftwareProject' }[k] || k.charAt(0).toUpperCase() + k.slice(1); }
 function tieTake(links, me) {
-  gmGhost(true); Object.assign(TIE, me); TIE.links = links; TIE.placed = '';
+  if (!gmWide()) mpSideClose(); gmGhost(true); Object.assign(TIE, me); TIE.links = links; TIE.placed = '';
   GM.hover = null; var tip = document.getElementById('gm-tip'); if (tip) tip.hidden = true;
   document.querySelectorAll('[data-mp="ties"]').forEach(function(b) { b.hidden = b.dataset.ref === me.ref; });
   GM.chosen = 'k:' + me.ref; GM.view = tieGoal(0.8); gmBar(); gmTimeRow(); gmSay(); mpHead(); gmFit(false);
@@ -96,8 +100,11 @@ function tieRow(px, py) {
 }
 // What is pressed becomes the middle, with its own ties around it, and its story stands at the side.
 async function tiePress(n) {
-  if (!n) { if (!mpSideClose()) mpBack(); return; }
+  if (!n) { if (gmWide() && !mpSideClose()) mpBack(); return; }
   if (n.mid) { storyOpen(n.ref, document.getElementById('gm-canvas')); return; }
+  if (!gmWide()) {   // a story would lie over the picture: it opens when the middle is pressed
+    try { var d = await netJson('/story?ref=' + encodeURIComponent(n.ref)); if (d && d.id && TIE.ref) await tieEnter(d.id, n.ref, n.name, n.kind.type); } catch (e) { GM.failed = 'What this is tied to could not be read just now.'; gmSay(); GM.failed = ''; } return;
+  }
   STORY.data = null; await storyOpen(n.ref, document.getElementById('gm-canvas'));
   if (STORY.ref === n.ref && STORY.data && STORY.data.id) await tieEnter(STORY.data.id, n.ref, n.name, n.kind.type);
 }
@@ -113,7 +120,10 @@ function tieRows(x, words, font, space, most) {
 }
 function tiePaint(x, C, V, w, h) {
   var z = V.z, H = GM.hover, X = function(n) { return n.x * z + V.x; }, Y = function(n) { return n.y * z + V.y; }, ink = function(a) { return 'rgb(' + C.ink + ' / ' + a + ')'; }, tall = TIE.space.row >= 42, two = TIE.space.row >= 60, size = Math.max(11, (tall ? 15 : 13) * z), wide = TIE.space.wide * z;
-  TIE.lines.forEach(function(l) {
+  if (TIE.space.one && TIE.lines.length) {
+    var m0 = TIE.nodes[0]; x.strokeStyle = ink(0.25); x.lineWidth = 1.2; x.beginPath();
+    TIE.lines.forEach(function(l) { var ax = X(m0), by = Y(l.b); x.moveTo(ax, Y(m0)); x.lineTo(ax, by - 12 * z); x.quadraticCurveTo(ax, by, ax + 12 * z, by); x.lineTo(X(l.b), by); }); x.stroke();
+  } else TIE.lines.forEach(function(l) {
     var on = H === l.b || GM.chosen === l.b.id, ax = X(l.a), ay = Y(l.a), bx = X(l.b), by = Y(l.b); x.strokeStyle = ink(on ? 0.7 : 0.2); x.lineWidth = on ? 2 : 1.2;
     x.beginPath(); x.moveTo(ax, ay); x.bezierCurveTo(ax + (bx - ax) * 0.55, ay, ax + (bx - ax) * 0.45, by, bx, by); x.stroke();
   });
@@ -126,13 +136,19 @@ function tiePaint(x, C, V, w, h) {
   x.textBaseline = 'middle';
   var fit = function(words, font, space) { if (gmWidth(x, words, font) <= space) return words; var s = words; while (s.length > 6 && gmWidth(x, s + '\u2026', font) > space) s = s.slice(0, Math.max(6, Math.floor(s.length * 0.92))); return s.replace(/\s+\S*$/, '') + '\u2026'; };
   var put = function(words, px, py, side, font, col) { x.font = font; x.fillStyle = col; x.textAlign = side === 'left' ? 'right' : side === 'right' ? 'left' : 'center'; x.fillText(words, px, py); };
-  if (size * z >= 7) TIE.heads.forEach(function(g) { put(fit(g.words, '600 ' + size + 'px ' + C.font, wide - gmWidth(x, g.more, '600 ' + size + 'px ' + C.font)) + g.more, X(g) + (g.side === 'left' ? -14 : 14) * z, Y(g), g.side, '600 ' + size + 'px ' + C.font, C.muted); });
+  if (size * z >= 7) TIE.heads.forEach(function(g) { var bold = '600 ' + size + 'px ' + C.font, px = X(g) + (g.side === 'left' ? -14 : 14) * z;
+    if (two) { var rows = tieRows(x, g.words + g.more, bold, wide, 2); rows.forEach(function(t, i) { put(t, px, Y(g) - (rows.length - 1 - i) * 19 * z, g.side, bold, C.muted); }); return; }   // a second line where one is too short
+    put(fit(g.words, '600 ' + size + 'px ' + C.font, wide - gmWidth(x, g.more, '600 ' + size + 'px ' + C.font)) + g.more, X(g) + (g.side === 'left' ? -14 : 14) * z, Y(g), g.side, '600 ' + size + 'px ' + C.font, C.muted); });
   if (size * z >= 7) TIE.nodes.forEach(function(n) {
     if (n.mid) return; var font = '400 ' + size + 'px ' + C.font, px = X(n) + (n.side === 'left' ? -14 : 14) * Math.max(1, z); var rows = two ? tieRows(x, n.name, font, wide, 2) : [fit(n.name, font, wide)]; rows.forEach(function(t, i) { put(t, px, Y(n) + i * 19 * z, n.side, font, C.text); });
     if (tall) put(tieIs(n), px, Y(n) + rows.length * 19 * z, n.side, '400 12px ' + C.font, C.muted);   // there is space for what it is and when
   });
   var m = TIE.nodes[0]; if (!m) return; var bold = '600 ' + Math.max(13, size + 1) + 'px ' + C.font, rows;
-  rows = tieRows(x, m.name, bold, 250 * Math.max(0.8, z), 3);
+  if (TIE.space.one) {
+    rows = tieRows(x, m.name, bold, TIE.space.wide, 2); rows.forEach(function(s, i) { put(s, X(m) + 24, Y(m) + (i - (rows.length - 1) / 2) * 18, 'right', bold, C.text); });
+    if (TIE.nodes.length === 1) put('Nothing is recorded as tied to this.', X(m) + 24, Y(m) + 44, 'right', '400 13px ' + C.font, C.muted); return;
+  }
+  rows = tieRows(x, m.name, bold, Math.min(250, TIE.space.reach * 2 - 40) * Math.max(0.8, z), 3);
   x.lineJoin = 'round'; x.lineWidth = 5; x.strokeStyle = C.bg; rows.forEach(function(s, i) { var py = Y(m) + 26 + i * 18; x.font = bold; x.textAlign = 'center'; x.strokeText(s, X(m), py); put(s, X(m), py, '', bold, C.text); });
   if (TIE.nodes.length === 1) put('Nothing is recorded as tied to this.', X(m), Y(m) + 40 + rows.length * 18, '', '400 13px ' + C.font, C.muted);
 }

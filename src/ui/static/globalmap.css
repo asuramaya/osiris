@@ -46,7 +46,14 @@
 .gm-time[hidden] { display: none; }
 .gm-time input { flex: 1; min-width: 80px; height: 32px; accent-color: var(--blue); }
 .gm-time output { min-width: 150px; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
-@media (max-width: 720px) { .gm-bar { display: none; } }
+@media (max-width: 720px) {
+  .gm-bar:not(.gm-all) { display: none; }
+  .gm-bar { gap: 6px; padding: 4px 10px; }
+  .gm-bar .gm-chip, .gm-seg button { min-height: 36px; }
+  .ov-global .tb-chips { display: none; }   /* they stand in the bar */
+  .gm-time { flex-wrap: wrap; gap: 4px 10px; padding: 4px 12px; } .gm-time .gm-seg { flex: 1 1 100%; } .gm-time .gm-seg button { flex: 1; padding: 4px 2px; }
+  .gm-time output { min-width: 0; } .gm-time > span { font-size: 12px; }
+}
 /* the list that says the same as the picture is read out, not seen */
 .gm-hear { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* a narrow middle (GM_FLAT in globalmap.js): the card lies flat above the picture */

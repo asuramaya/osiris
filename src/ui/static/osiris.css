@@ -838,24 +838,13 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
 
 /* PHONE WIDTHS: the menu rail and the inspector together are wider than the screen. Below 720px the
    stage always gets the full width: the menu rail is not there (Agents and Map are the tabs in the
-   bottom bar, Backups and Settings are behind its More), and an opened inspector floats over the
-   stage (see the matching setup beside toggleLeft in console.js). */
+   bottom bar, Backups and Settings are behind its More), nor is the panel of the dots, which a phone
+   does not draw. */
 @media (max-width: 720px) {
   #main, #main.railopen, #main.righthidden, #main.railopen.righthidden {
     grid-template-columns: minmax(0, 1fr) 0;
   }
-  #left, #rail-btn { display: none; }
-  #main:not(.righthidden) #right {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: min(300px, 85vw);
-    z-index: 60;
-    background: var(--bg);
-    box-shadow: 0 0 24px rgb(var(--shadow-rgb) / calc(0.6 * var(--shadow-k)));
-    overflow-y: auto;
-  }
-  #main:not(.righthidden) #right { right: 0; }
+  #left, #rail-btn, #right { display: none; }
   .grip { display: none; }
   /* wide lens-result tables scroll sideways inside their own box instead of being cut off */
   .r-table { display: block; max-width: 100%; overflow-x: auto; }
@@ -3153,7 +3142,7 @@ code.firstday-line { white-space: nowrap; word-break: normal; overflow-wrap: nor
 /* A thumb on a phone: what can be pressed is at least 40 px each way (rows, buttons, the small marks of the list). */
 @media (max-width: 720px) {
   .search-compact-btn, .search-clear-btn, .crew-caret, .nav-btn, .iconbtn { min-width: 40px; min-height: 40px; }
-  .talk-pick, .home-act, .talk-copy, .det-menu-item, .dr-open, .omni-row, .tax-tab, .table-drawer-handle, .talk summary { min-height: 40px; }
+  .talk-pick, .home-act, .talk-copy, .det-menu-item, .dr-open, .omni-row, .talk summary { min-height: 40px; }
   .crew summary, .crew .crew-pop > summary, .crew-tools .crew-pop > summary { min-height: 40px; min-width: 40px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; }
   /* a line that is a summary (a project's lines, steps, notes, thoughts) starts at the left and is as wide as its row: centred, a long one is cut on both sides */
   .crew .rm-line > summary, .crew .talk-steps > summary, .crew .talk-note > summary, .crew .talk-thought > summary { display: flex; justify-content: flex-start; min-width: 0; }
@@ -3218,6 +3207,7 @@ button.hd-seg:focus-visible, .hd-icon:focus-visible, .hd-model .model-btn:focus-
 .mode-menu { min-width: 250px; }
 .mode-menu .model-row > span:first-child { display: flex; width: 100%; }
 .mode-menu .model-row[aria-checked="true"] { opacity: 1; cursor: default; font-weight: 600; }
+.chat-menu input { display: block; width: calc(100% - 20px); box-sizing: border-box; margin: 4px 10px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border2); border-radius: 6px; padding: 6px 8px; min-height: 32px; }
 .mode-note { margin: 4px 10px; color: var(--muted); font-size: 12px; white-space: normal; max-width: 280px; }
 .mode-next { color: var(--amber); }
 .talk-tasks { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
@@ -3790,7 +3780,6 @@ button.sd-open { cursor: pointer; }
 .sd-grp > button, .sd-more > button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; background: none; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; text-align: left; }
 .sd-grp > button { margin-top: 6px; color: var(--text); font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--border); }
 .sd-grp b { font-weight: inherit; color: var(--muted); font-variant-numeric: tabular-nums; }
-.sd-grp > button[aria-expanded="true"] .sd-gn::before { content: "\25BE "; } .sd-grp > button[aria-expanded="false"] .sd-gn::before { content: "\25B8 "; }
 .sd-more > button { color: var(--blue); } .sd-older > button { color: var(--muted); }
 .sd-grp > button:hover, .sd-more > button:hover { background: var(--panel2); }
 .sd-nested { margin-left: 16px; }

@@ -98,12 +98,11 @@ def test_panel_tables_wrap_instead_of_clipping_and_browse_keeps_its_one_line_row
     assert "white-space: normal" in form and "overflow: visible" in form
 
 
-def test_phone_widths_drop_the_menu_rail_and_float_the_inspector_over_the_stage() -> None:
+def test_phone_widths_drop_the_menu_rail_and_the_panel_of_the_dots() -> None:
     css = (Path(__file__).parent.parent / "src" / "ui" / "static" / "osiris.css").read_text()
     phone = css.split("PHONE WIDTHS", 1)[1][:1200]
     assert "grid-template-columns: minmax(0, 1fr) 0" in phone
-    assert "#left, #rail-btn { display: none; }" in phone
-    assert "position: absolute" in phone
+    assert "#left, #rail-btn, #right { display: none; }" in phone
     setup = _CONSOLE_JS.split("function closeRailsOnPhone()", 1)[1][:300]
     assert "matchMedia('(max-width: 720px)')" in setup and "m.classList.add('righthidden')" in setup
 

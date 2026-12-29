@@ -422,10 +422,11 @@ def test_on_a_phone_agents_and_map_are_tabs_in_the_bottom_bar(chromium_available
             out["tabs"] = await page.eval_on_selector_all(".chin-tab", "els => els.map(e => [e.textContent, e.getBoundingClientRect().width > 0, e.getAttribute('aria-current')])")
             out["rail"] = await page.is_visible("#left")
             out["items"] = await page.eval_on_selector_all("#chin-bar .chin-item", "els => els.map(e => e.dataset.chin)")
-            await page.click(".chin-tab[data-tab=browse]"); await _until(page, "ACTIVE_SURFACE === 'browse'")
-            out["map"] = await page.evaluate("ACTIVE_SURFACE")
-            await page.click(".chin-tab[data-tab=conversations]"); await _until(page, "ACTIVE_SURFACE === 'conversations'")
-            out["back"] = await page.evaluate("ACTIVE_SURFACE")
+            here = "document.querySelector('.chin-tab[aria-current]').textContent"
+            await page.click(".chin-tab[data-tab=browse]"); await _until(page, "MP.open")
+            out["map"] = await page.evaluate(here)
+            await page.click(".chin-tab[data-tab=conversations]"); await _until(page, "!MP.open")
+            out["back"] = await page.evaluate(here)
             await page.click("[data-chin=more]"); await _seen(page, "#chin-sheet [data-chin-go=needs]")
             out["sheet"] = await page.eval_on_selector_all("#chin-sheet [data-chin-go]", "els => els.map(e => e.dataset.chinGo + ':' + e.textContent.trim())")
             await page.click("#chin-sheet [data-chin-go=needs]"); await _until(page, "location.search.includes('open=global') && location.search.includes('v=chat')")
@@ -437,7 +438,7 @@ def test_on_a_phone_agents_and_map_are_tabs_in_the_bottom_bar(chromium_available
     assert [t[0] for t in got["tabs"]] == ["Agents", "Map"] and all(t[1] for t in got["tabs"]) and got["tabs"][0][2] == "page"
     assert got["rail"] is False
     assert "backup" not in got["items"] and "settings" not in got["items"]       # those two are behind More
-    assert got["map"] == "browse" and got["back"] == "conversations"
+    assert got["map"] == "Map" and got["back"] == "Agents"
     assert "needs:Open what needs you" in got["sheet"] and "mail:Open Mail" in got["sheet"] and "backups:Open Backups" in got["sheet"] and "settings:Open Settings" in got["sheet"]
     assert "v=chat" in got["needs"][0] and "open=global" in got["needs"][0]   # the page itself, which asks one question at a time
     assert not got["errors"], got["errors"]
@@ -1060,22 +1061,19 @@ def test_from_the_map_to_the_list_on_a_phone_the_address_is_the_lists(
         from playwright.async_api import async_playwright
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 390, [])
-            where = "ACTIVE_SURFACE + ' ' + (new URLSearchParams(location.search).get('page') || '')"
-            await page.evaluate("talkPicking(true); TALK.job = null; TALK.project = null")
-            await page.evaluate("switchSurface('browse')")
-            await _until(page, "(ACTIVE_SURFACE + ' ' + (new URLSearchParams(location.search).get('page') || '')) === 'browse map'")
+            where = "[MP.open, document.querySelector('.talk.crew').classList.contains('picking'), new URLSearchParams(location.search).get('v')]"
+            await page.evaluate("talkPicking(true)")
+            await page.evaluate("switchSurface('browse')"); await _until(page, "MP.open")
             out: dict[str, Any] = {"map": await page.evaluate(where)}
-            await page.evaluate("switchSurface('conversations')")
-            await _until(page, "(ACTIVE_SURFACE + ' ' + (new URLSearchParams(location.search).get('page') || '')) === 'conversations '")
+            await page.evaluate("switchSurface('conversations')"); await _until(page, "!MP.open")
             out["list"] = await page.evaluate(where)
-            await page.go_back()
-            await _until(page, "(ACTIVE_SURFACE + ' ' + (new URLSearchParams(location.search).get('page') || '')) === 'browse map'")
+            await page.go_back(); await _until(page, "MP.open")
             out["back"] = await page.evaluate(where)
             await browser.close()
             return out | {"errors": errors}
 
     got = _run(go())
-    assert got == {"map": "browse map", "list": "conversations ", "back": "browse map",
+    assert got == {"map": [True, False, "chat"], "list": [False, True, "list"], "back": [True, False, "chat"],
                    "errors": []}
 
 

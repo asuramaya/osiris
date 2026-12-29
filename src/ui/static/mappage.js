@@ -6,6 +6,8 @@
  * pressed: the story of a thing or the conversation of an agent. The picture stays where it is. The filters are the table's own
  * (GM.group, GM.kind, TB.q and the projects chosen in the bar), so what is chosen here is chosen there.
  *
+ * On a phone it is the same picture, upright, and what opens at the right lies over it there. The dots need a wider page.
+ *
  * "Every dot" is a choice inside it: the drawing of all things at once (space.js). It is read only when it is asked for.
  *
  *   mapGlobal()  opens Global with Map chosen
@@ -13,10 +15,10 @@
  *   mapDots()    every thing as a dot
  *   mapFind(q)   "Show on the map" of the search
  */
-const MP = { open: false, dots: typeof location !== 'undefined' && (/[?&]dots=1/.test(location.search) || (location.hash || '').length > 1), found: null, kinds: null, was: null, seq: 0, timer: 0, chat: null, chosen: '', side: '', still: false, asked: '' };
+const MP = { open: false, dots: typeof location !== 'undefined' && gmWide() && (/[?&]dots=1/.test(location.search) || (location.hash || '').length > 1), found: null, kinds: null, was: null, seq: 0, timer: 0, chat: null, chosen: '', side: '', still: false, asked: '' };
 
 function mpText(s) { return gmText(s); }
-function mpPicture() { return !MP.dots && gmWide(); }
+function mpPicture() { return !MP.dots || !gmWide(); }   // a phone has the picture and not the dots
 function mpKey(name) { return String(name || '').toLowerCase(); }
 
 // ── The page ────────────────────────────────────────────────────────────────
@@ -27,7 +29,7 @@ function mpHeadHtml() {
     (MP.dots ? gmWays('map') : '<button type="button" class="gm-chip" data-det-toggle aria-controls="det-side" aria-pressed="' + !!MP.side + '">Details</button>');
 }
 function mpWanted() {
-  return typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'conversations' && TALK.project === '*' && !CREW.who && GM.on === true && gmWide() && !(typeof msgsIs === 'function' && msgsIs());
+  return typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'conversations' && TALK.project === '*' && !CREW.who && GM.on === true && !document.querySelector('.talk.crew.picking') && !(typeof msgsIs === 'function' && msgsIs());
 }
 // Called before Global's picture is made or taken away (globalmapSync).
 function mpSync() {
@@ -53,6 +55,7 @@ function mpAround() { markSurface(MP.open ? 'browse' : ACTIVE_SURFACE); $('repo-
 function mpPlace() { var was = MP.was; MP.was = null; if (was && MP.open && GM.by[was]) gmInto(was); }
 async function mapGlobal() {
   if (typeof msgsIs === 'function' && msgsIs()) msgsStop();
+  MP.list = !!document.querySelector('.talk.crew.picking'); if (MP.list) talkPicking(false);   // the list of a narrow page gives way, and is there again after
   GM.on = true; gmStore(GM_VIEW, 'map'); MP.dots = false; if (mpWanted()) { globalmapSync(); return; }
   var drawn = !!document.getElementById('talk-list') && TALK.ready;
   if (!drawn) { ADDR.applied = true; Object.assign(TALK, { job: null, sub: null, project: '*', system: false }); CREW.who = false; }
@@ -63,13 +66,13 @@ async function mapGlobal() {
 // The dots are drawn on a page of their own; its bar is the Map's.
 function mapEnter() {
   var stage = document.getElementById('stage'); if (!stage) return;
-  stage.classList.toggle('mp-dots', gmWide()); mpDrop(); mpKindsRead();
-  if (gmWide()) { var el = document.createElement('div'); el.id = 'mp'; el.className = 'mp'; el.innerHTML = '<div class="mp-head">' + mpHeadHtml() + '</div>'; MP.path = ''; stage.prepend(el); }
+  stage.classList.add('mp-dots'); mpDrop(); mpKindsRead();
+  { let el = document.createElement('div'); el.id = 'mp'; el.className = 'mp'; el.innerHTML = '<div class="mp-head">' + mpHeadHtml() + '</div>'; MP.path = ''; stage.prepend(el); }
   mpDotsTake(); mpHead();
 }
 function mpUndot() { if (!MP.dots) return; mpDotsGive(); MP.dots = false; if (location.hash.length > 1) history.replaceState(history.state, '', location.pathname + location.search); }
 // The dots, asked for by something that can only be shown there.
-async function mapDots() { MP.dots = true; if (ACTIVE_SURFACE !== 'browse') await switchSurface('browse'); }
+async function mapDots() { if (!gmWide()) return mapGlobal(); MP.dots = true; if (ACTIVE_SURFACE !== 'browse') await switchSurface('browse'); }
 
 // ── The path ────────────────────────────────────────────────────────────────
 function mpPathHtml() {
@@ -82,13 +85,15 @@ function mpPathHtml() {
 function mpHead() {
   var path = document.getElementById('mp-path'); if (!path) return;
   var html = mpPathHtml(); if (MP.path !== html || !path.firstChild) { path.innerHTML = html; MP.path = html; }
-  document.getElementById('mp-back').hidden = !mpPicture(); document.getElementById('mp-back').disabled = !(GM.into || IM.name || TIE.ref);
+  document.getElementById('mp-back').hidden = !mpPicture(); document.getElementById('mp-back').disabled = !(GM.into || IM.name || TIE.ref || (MP.side && !gmWide()));
   var q = document.getElementById('mp-q'); if (q !== document.activeElement && q.value !== (TB.q || '')) q.value = TB.q || '';
   q.hidden = !mpPicture(); document.getElementById('mp-clear').hidden = !mpPicture() || !(TB.q || GM.group || GM.who || mpChosen().length);
 }
 function mpBack() {
+  if (!gmWide() && MP.side && TIE.ref && mpSideClose()) return true;   // what lies over the picture goes first
   if (TIE.ref) { tieBack(); return true; }   // the story at the side goes along
   if (mpSideClose()) return true;
+  if (MP.side && !gmWide()) { mpSideShow(''); return true; }   // the details lie over the picture
   if (IM.name || GM.into) { var f = IM.name && IM.system; gmInto(f ? f.id : ''); return true; }
   return false;
 }
@@ -171,7 +176,6 @@ function mpDotsGive() {
 }
 // "Show on the map": all projects, lit where the words are found.
 async function mapFind(q) {
-  if (!gmWide()) { await switchSurface('browse'); filterEntitySearch(q); return; }
   mpUndot(); GM.group = GM.kind = GM.who = ''; TB.q = MP.asked = q; TB.drawn = ''; MP.was = null; if (typeof storyClose === 'function') storyClose();
   if (MP.open) { if (TIE.ref) tieLeave(); if (IM.name || GM.into) gmInto(''); mpFindSoon(0); mpAgain(); } else await mapGlobal();
 }
@@ -181,10 +185,10 @@ function mapUnfind() { if (MP.asked && TB.q === MP.asked) mpWords(''); MP.asked 
 // ── The side: a story or a conversation, and the picture stays ──────────────
 function mpSide() { return document.querySelector('#det-side > .story-page, #det-side > .mp-chat'); }
 // How much of the picture the right side lies over: nothing, unless the window is too narrow for both.
-function mpSideWidth() { var el = document.getElementById('det-side'); return MP.side && el && el.closest('.det-over') ? el.offsetWidth : 0; }
+function mpSideWidth() { var el = document.getElementById('det-side'); return MP.side && gmWide() && el && el.closest('.det-over') ? el.offsetWidth : 0; }
 // The right side opens and closes, and the picture is not moved by it.
 function mpSideShow(why) {
-  var el = document.getElementById('gm-stage'), was = el ? el.clientWidth : 0; MP.side = why; detLayout();
+  var el = document.getElementById('gm-stage'), was = el ? el.clientWidth : 0; MP.side = why; detLayout(); mpHead();
   if (el && el.clientWidth !== was && !gmTied()) MP.still = true;
 }
 function mpSideClose() {
@@ -192,10 +196,11 @@ function mpSideClose() {
   if (document.querySelector('#det-side > .story-page')) { storyClose(); had = true; }
   if (had) { GM.chosen = ''; if (MP.side === 'thing') mpSideShow(''); gmDraw(); } return had;
 }
-// Only what the side would cover is moved out from under it.
+// Only what the side or the flat card would cover is moved out from under it, and then so far that what it is tied to is seen too.
 function mpSeen(n) {
   var el = document.getElementById('gm-stage'), V = GM.view; if (!el || !V || !n || !mpSide()) return;
-  var x = n.x * V.z + V.x, space = el.clientWidth - mpSideWidth() - 48; if (x > space) gmGlide({ z: V.z, x: V.x - (x - space), y: V.y });
+  var wide = el.clientWidth - mpSideWidth(), high = el.clientHeight, card = document.getElementById('gm-card'), top = card && !card.hidden && el.clientWidth <= GM_FLAT ? card.offsetHeight + 14 : 0;
+  var x = n.x * V.z + V.x, y = n.y * V.z + V.y, dx = x > wide - 48 ? wide / 2 - x : 0, dy = y < top + 24 ? top + (high - top) / 3 - y : 0; if (dx || dy) gmGlide({ z: V.z, x: V.x + dx, y: V.y + dy });
 }
 // What stands at the side is the one that is chosen in the picture (story.js calls this for every story it opens).
 function mpStory(ref) {
@@ -245,6 +250,6 @@ if (typeof document !== 'undefined') {
   document.addEventListener('click', mpClick);
   document.addEventListener('input', function(e) { if (e.target && e.target.id === 'mp-q') mpWords(e.target.value.trim()); });
   setInterval(function() { if (MP.open && MP.chat && !document.hidden) mpTalkRead(false); }, 10000);
-  if (window.matchMedia) matchMedia('(max-width: 720px)').addEventListener('change', function() { if (typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'browse') { switchSurface('browse'); } else globalmapSync(); });
+  if (window.matchMedia) matchMedia('(max-width: 720px)').addEventListener('change', function() { if (typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'browse' && !gmWide()) mapGlobal(); else globalmapSync(); });
 }
 if (typeof module !== 'undefined' && module.exports) module.exports = { MP, mpOnly, mpFound, mpHas, mpHits, mpFoundWords, mpPathHtml, mpFindKey };

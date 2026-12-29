@@ -333,7 +333,7 @@ async function renderBackups(host) {
       '<div id="settings-restic-credential" class="o-faint" style="margin-top:10px">Loading remote backup password…</div>' +
       '<div id="settings-offload-targets" style="margin-top:12px"></div>' +
       '<details class="adv-section"><summary>Copy now</summary><div style="margin-top:8px">' +
-      '<button class="iconbtn" onclick="runOffloadTick()">Run offload now</button></div></details>' +
+      '<button class="iconbtn" onclick="runOffloadTick()">Copy to the other place now</button></div></details>' +
       '<h4 class="bk-sub">When copies are made</h4><div id="bk-schedule" class="o-faint">Loading…</div>' +
       '<div id="settings-backup-status" class="o-faint" style="margin-top:8px"></div>') +
     bkSection('points', 'Restore points', 'What you could go back to, and proof that it works.',

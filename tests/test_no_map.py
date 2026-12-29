@@ -67,7 +67,7 @@ def _open(width: int, first_day: dict[str, Any], stream: dict[str, Any] | None) 
     return _run(go())  # type: ignore[no-any-return]
 
 
-@pytest.mark.parametrize("width", [1500, 390])
+@pytest.mark.parametrize("width", [1500, 760])
 def test_an_install_without_the_map_is_told_so_and_is_never_asked_for_one(chromium_available: bool, width: int) -> None:  # noqa: F811
     got = _open(width, {"small": False, "no_map": WHY}, None)
     assert "This install does not draw the map" in got["text"] and "which only the full install has" in got["text"]

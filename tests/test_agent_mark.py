@@ -32,7 +32,7 @@ def test_the_five_states_have_five_shapes_and_the_words_say_since_when() -> None
       const all=[ada,bea,cy,dee,eli,fay,gus];
       process.stdout.write(JSON.stringify({keys:all.map(m.markKey), words:all.map(s=>m.markWords(s,now)), svg:['working','awaiting','waiting','idle','off'].map(k=>m.markSvg(k)), str:[m.markKey('idle'),m.markKey('finished'),m.markKey('nope')]}));""")
     assert got["keys"] == ["working", "awaiting", "waiting", "idle", "off", "idle", "off"]
-    assert got["words"] == ["Working", "Waiting for its tests, 12 minutes", "Waits for you", "Idle, 4 minutes", "Not running", "Idle, 10 minutes", "Not running"]
+    assert got["words"] == ["Working", "Waiting for its tests, 12 minutes", "Needs you", "Idle, 4 minutes", "Not running", "Idle, 10 minutes", "Not running"]
     assert got["str"] == ["idle", "off", "off"]
     shapes = [s.split(">", 1)[1] for s in got["svg"]]
     assert len({shapes[0], shapes[1], shapes[3], shapes[4]}) == 4                 # working, waiting for its command, idle and not running differ in shape, not only in colour

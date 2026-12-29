@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -103,44 +102,16 @@ async def unread_part(pool: asyncpg.Pool) -> int:
 def plan_part(renders: Path | None = None, now: float | None = None,
               absent_ok: bool = False) -> dict[str, Any]:
     """The plan's 5 hour and 7 day use (whole percent) and when each window starts over (ISO, or
-    None when the status line did not carry it), from the newest line any session drew. A reading
+    None when the status line did not carry it), as the program's adapter gives it. A reading
     older than a few hours is not shown as current."""
-    from src.orchestrator import agent_status
+    from src.orchestrator.harness_process import ClaudeAdapter
 
-    folder = renders or agent_status.RENDERS
-    now = now or time.time()
-    try:
-        files = sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:40]
-    except FileNotFoundError as exc:
-        if absent_ok:   # only where the plan was never reported from; else it is said
-            raise Absent("no plan reports here") from exc
-        raise Unreadable("The plan's use is not being recorded on this computer.") from exc
-    except OSError as exc:
-        raise Unreadable("The plan's use is not being recorded on this computer.") from exc
-    if not files and absent_ok:
-        raise Absent("no plan reports here")
-    newest: dict[str, Any] | None = None
-    for path in files:
-        try:
-            kept = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        line = agent_status.status_line(path.stem, folder)
-        if not line or line["five_hour"] is None:
-            continue
-        if newest is None or line["at"] > newest["at"]:
-            newest = {**line, "resets": kept.get("limits") or {}}
-    if newest is None:
-        raise Unreadable("No session has reported the plan's use yet.")
-    if now - newest["at"] > LIMITS_FRESH:
-        raise Unreadable("The plan's use was last reported hours ago, so it is not shown.")
-
-    def reset(key: str) -> str | None:
-        value = (newest["resets"].get(key) or {}).get("resets_at") if newest else None
-        return _iso(float(value)) if isinstance(value, int | float) and value > 0 else None
-
-    return {"five_hour": newest["five_hour"], "seven_day": newest["seven_day"],
-            "five_hour_resets": reset("five_hour"), "seven_day_resets": reset("seven_day")}
+    got = ClaudeAdapter().limits(renders=renders, now=now, absent_ok=absent_ok)
+    if not got["known"]:
+        if got.get("state") == "absent":
+            raise Absent(str(got["why"]))
+        raise Unreadable(str(got["why"]))
+    return {k: got[k] for k in ("five_hour", "seven_day", "five_hour_resets", "seven_day_resets")}
 
 
 def backup_part(vault: Path | None = None, now: datetime | None = None,
@@ -211,7 +182,6 @@ def _units_this_install_made(home: Path | None = None) -> set[str] | None:
     ones setup recorded for autostart (none when autostart is off); another osiris-* unit on the
     machine is somebody else's. None where setup.json is missing (the operator's own machine):
     every osiris-* unit counts."""
-    import json
 
     path = (home or Path.home()) / ".local" / "state" / "osiris" / "setup.json"
     try:

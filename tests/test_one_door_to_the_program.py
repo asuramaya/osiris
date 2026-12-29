@@ -183,8 +183,21 @@ class PocketAdapter:
     async def cost(self, *, session_id: str, cwd: str | None = None) -> dict[str, Any]:
         return {"priced": True, "cost_usd": 0.5}
 
-    def limits(self) -> dict[str, Any]:
+    def limits(self, *, renders: Path | None = None, now: float | None = None,
+               absent_ok: bool = False) -> dict[str, Any]:
         return {"known": True, "why": "", "per_day": 10}
+
+    async def login(self) -> dict[str, Any]:
+        return {"known": True, "logged_in": True, "expires": None, "why": ""}
+
+    async def version(self, rows: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        return {"known": True, "current": "1.0", "newest": "1.0", "older": [], "why": ""}
+
+    async def update_attempt(self) -> dict[str, str] | None:
+        return None
+
+    async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]:
+        return {"said": session_id in self.sessions, "why": ""}
 
 
 async def _answers_step_two(adapter: Any, session: str) -> None:
@@ -203,6 +216,11 @@ async def _answers_step_two(adapter: Any, session: str) -> None:
     assert isinstance(cost["priced"], bool)
     limits = adapter.limits()
     assert isinstance(limits["known"], bool) and "why" in limits
+    assert isinstance((await adapter.login())["known"], bool)
+    assert isinstance((await adapter.version())["known"], bool)
+    assert isinstance((await adapter.compact(session_id=session, keep="the plan"))["said"], bool)
+    attempt = await adapter.update_attempt()
+    assert attempt is None or {"result", "on"} <= set(attempt)
 
 
 async def _answers_the_five(adapter: Any, repo: str) -> None:
@@ -228,7 +246,7 @@ def test_every_adapter_has_every_question_the_protocol_names() -> None:
     names = {n for n, _ in inspect.getmembers(hp.ProcessAdapter) if not n.startswith("_")}
     assert {"who_runs", "restart", "where", "reachable", "spawn", "resume", "stop", "say",
             "waiting", "answer", "panel", "change_mode", "is_attended", "commands", "cost",
-            "limits"} <= names
+            "limits", "login", "version", "update_attempt", "compact"} <= names
     for cls in (hp.ClaudeAdapter, hp.DshAdapter, hp.CrushAdapter, hp.CursorAdapter, PocketAdapter):
         assert not names - {n for n, _ in inspect.getmembers(cls)}, cls
 
@@ -278,8 +296,12 @@ def test_claude_answers_what_it_has_and_says_so_when_it_has_not(
     rows[0]["cost_usd"] = 1.25
     assert asyncio.run(adapter.cost(session_id="ada-1-0000")) == {"priced": True, "cost_usd": 1.25}
     assert asyncio.run(adapter.cost(session_id="missing"))["priced"] is False
-    # limits: not known from outside, said in words
-    assert adapter.limits()["known"] is False
+    # limits: from the plan's own reports; none there, none made up, and said in words which way
+    none = adapter.limits(renders=tmp_path / "no-reports", absent_ok=True)
+    assert none["known"] is False and none["state"] == "absent"
+    lost = adapter.limits(renders=tmp_path / "no-reports")
+    assert lost["known"] is False and lost["state"] == "unreadable"
+    assert "No session has reported" in lost["why"]
     # commands: the program's own come first, with whose they are
     names = {c["name"]: c["of"] for c in adapter.commands(None)}
     assert names.get("compact") == "Claude Code"

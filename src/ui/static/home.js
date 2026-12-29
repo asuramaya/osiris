@@ -92,10 +92,11 @@ function homeStart() {
   homeTick();
 }
 // A row's link to its agent on the map, and (from space.js) the ring's link back to the row.
-// Its project is opened from the inside with the agent chosen; where that cannot be (a phone, no project of that name) the old map shows it.
+// Its project is opened from the inside with the agent chosen; where that cannot be (no project of that name) the dots show it, on a phone the picture of everything.
 async function homeOnMap(object, session) {
   if (session && typeof imShowAgent === 'function' && await imShowAgent(session)) return;
   if (!object) return;
+  if (typeof gmWide === 'function' && !gmWide()) return mapGlobal();
   if (typeof mapDots === 'function') await mapDots(); else await switchSurface('browse');
   var space = window.OsirisSpace || (window.osirisMapStart && await window.osirisMapStart());
   if (space) space.showAgent(object);

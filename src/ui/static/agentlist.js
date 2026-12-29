@@ -6,7 +6,7 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homePost } = require('./home.js');
 }
-var LIST_STATES = [['working', 'Working'], ['awaiting', 'Waiting for its command'], ['waiting', 'Waiting for you'], ['idle', 'Idle'], ['stopped', 'Not running']];
+var LIST_STATES = [['working', 'Working'], ['awaiting', 'Waiting for its command'], ['waiting', 'Needs you'], ['idle', 'Idle'], ['stopped', 'Not running']];
 var LIST_ROLES = [['leader', 'Leaders'], ['worker', 'Workers'], ['alone', 'On their own']];
 var LIST_SORTS = [['activity', 'Activity'], ['name', 'Name'], ['context', 'Context used'], ['mine', 'My order']];
 var LIST = { hold: false, memo: {}, view: { states: [], roles: [], sort: 'activity', pins: { projects: [], agents: [] }, folded: [], width: 0 }, q: '', loaded: false, menu: null, wide: false, drag: null, say: '' };
@@ -119,7 +119,7 @@ function listBarParts(view) {
   // a new agent is a seat with its own folders and a program to start: an install with no seats has neither, so only the project is offered
   var small = typeof firstdayOn === 'function' && firstdayOn();
   var plus = (small ? '' : '<button type="button" role="menuitem" class="crew-opt" data-newform-open="agent">New agent</button>') + '<button type="button" role="menuitem" class="crew-opt" data-newform-open="project">New project</button>';
-  var all = '<button type="button" role="menuitem" class="crew-opt" data-list="foldall" data-key="open">Open every project</button><button type="button" role="menuitem" class="crew-opt" data-list="foldall" data-key="fold">Fold every project</button>';
+  var all = '<button type="button" role="menuitem" class="crew-opt" data-list="foldall" data-key="open">Show every project</button><button type="button" role="menuitem" class="crew-opt" data-list="foldall" data-key="fold">Hide every project</button>';
   return { tools: menu('view', 'What the list shows, and in which order', 'View', filt + '<div class="crew-poph">Order</div>' + sort + '<div class="crew-poph">Projects</div>' + all, !!chips) + (small ? '<button type="button" class="crew-pop-plain" data-newform-open="project" title="Add a project">New project</button>' : menu('plus', 'New agent or project', '+', plus)),
     chips: chips ? '<div class="crew-chips">' + chips + '</div>' : '' };
 }

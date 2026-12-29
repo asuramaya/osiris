@@ -3103,6 +3103,27 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return _home_guard(request) or await agent_acts.restart(
             p, body.session, interrupt=body.interrupt)
 
+    @app.post("/agents/compact", response_model=None)
+    async def agents_compact_route(
+        request: Request, body: AgentCompactBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Ask a running session to condense its chat now, keeping what `keep` says. Refused in
+        words while it is in a turn. One click of the person: only this console on this machine,
+        and nothing else calls it."""
+        from src.orchestrator import agent_chat
+
+        return _home_guard(request) or await agent_chat.compact(p, body.session, body.keep)
+
+    @app.post("/agents/new-chat", response_model=None)
+    async def agents_new_chat_route(
+        request: Request, body: AgentActBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """A new chat in the same place: the running one is stopped (never mid-turn) and stays
+        readable, another starts in its folder. Only this console on this machine."""
+        from src.orchestrator import agent_chat
+
+        return _home_guard(request) or await agent_chat.new_chat(p, body.session)
+
     @app.get("/agents/models", response_model=None)
     async def agents_models_route(
         request: Request, current: str | None = None, p: asyncpg.Pool = Depends(get_pool),
@@ -3376,6 +3397,56 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 ("conversations", level, project, agent, q, before, limit), read, ttl=5.0)
         except ValueError as exc:
             return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
+
+    @app.get("/talks", response_model=None)
+    async def talks_route(
+        request: Request, agent: str | None = None, project: str | None = None,
+        notices: bool = False, limit: int = 300, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Every talk, one for each pair of people (whichever projects), each group of people and
+        each project, newest first. A message is in exactly one."""
+        from src.orchestrator import talks
+        from src.orchestrator.mailbox import _name_to_address
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        who = agent
+        if who and not who.startswith(("agent:", "seat:")):
+            try:
+                who = await _name_to_address(p, who)
+            except ValueError as exc:
+                return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
+        return await talks.list_talks(p, _names(), agent=who, project=project,
+                                      notices=notices, limit=max(1, min(limit, 500)))
+
+    @app.get("/talks/{key}", response_model=None)
+    async def talk_read_route(
+        key: str, request: Request, before: int | None = None, limit: int = 40,
+        p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """One talk, oldest message first. The number of an old conversation leads to its talk."""
+        from src.orchestrator import talks
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        found = await talks.read_talk(p, _names(), key, before=before, limit=limit)
+        return found or JSONResponse({"ok": False, "detail": "There is no such talk."},
+                                     status_code=404)
+
+    @app.post("/talks/{key}/write", response_model=None)
+    async def talk_write_route(
+        key: str, request: Request, body: ConversationWriteBody,
+        p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """The operator writes into a talk."""
+        from src.orchestrator import talks
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        ok, detail, more = await talks.write_talk(p, _names(), key, body.text)
+        if not ok:
+            return JSONResponse({"ok": False, "detail": detail}, status_code=400)
+        return {"ok": True, **more}
 
     @app.get("/projects/{name}/conversation", response_model=None)
     async def project_conversation_route(
@@ -4382,6 +4453,11 @@ class PermissionAnswerBody(BaseModel):
 class AgentActBody(BaseModel):
     session: str
     interrupt: bool = False
+
+
+class AgentCompactBody(BaseModel):
+    session: str
+    keep: str = ""
 
 
 class ConsoleListBody(BaseModel):

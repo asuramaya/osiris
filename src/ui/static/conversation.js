@@ -382,6 +382,7 @@ function talkToolsHtml(a, line, ui) {
   // commands the running ones; the mode opens its menu (harness.js).
   return '<div class="hd-caps" role="group" aria-label="This conversation">' +
     (line && line.model ? '<span class="hd-seg hd-model"><span class="det-modelname">' + (typeof modelPickHtml === 'function' ? modelPickHtml(a, crewModel(line.model), line) : homeText(crewModel(line.model))) + '</span></span>' : '') +
+    (typeof harnessChatHtml === 'function' && harnessChatHtml(a, runs2) ? '<span class="hd-seg hd-model hd-chat">' + harnessChatHtml(a, runs2) + '</span>' : '') +
     (harnessModeHtml(a) ? '<span class="hd-seg hd-model hd-mode">' + harnessModeHtml(a) + '</span>' : '') +
     (runs2.length ? '<button type="button" class="hd-seg hd-helpers" data-head="helpers" title="Commands running now. Open the list." aria-label="' + runs2.length + (runs2.length === 1 ? ' command' : ' commands') + ' running. Open the list"><span class="hd-word">Commands</span><span class="hd-badge">' + runs2.length + '</span></button>' : '') +
     (ctx != null ? '<button type="button" class="hd-seg hd-mem" data-head="memory" title="How much of its memory this conversation fills. A full one is summed up and carries on. Open the earlier memories." aria-label="Memory ' + ctx + ' percent full. Open the earlier memories in Details">' + pctHtml(ctx, 'det-pct') + '</button>' : '') +
@@ -988,7 +989,7 @@ function talkOpenProject(name, who, system) {
 // On a phone the tree and the conversation take turns.
 // The list a phone starts on is the first place in the history: the first conversation opened from it is a new
 // entry, so Back comes to the list and not out of the console. (A conversation restored at the start replaces.)
-function talkPicking(on) { var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk'); if (page) page.classList.toggle('picking', on); if (on) { if (ADDR.last === null && !talkAddress().open) ADDR.last = location.search; talkAddressPush(); } }
+function talkPicking(on) { var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk'); var was = page && page.classList.contains('picking'); if (page) page.classList.toggle('picking', on); if (page && was !== on && typeof globalmapSync === 'function') globalmapSync(); if (on) { if (ADDR.last === null && !talkAddress().open) ADDR.last = location.search; talkAddressPush(); } }
 function talkListen(job, after, turn) {
   var take = function(ev) {
     if (turn !== TALK.turn) return;

@@ -70,7 +70,6 @@
 [data-auto-more]:hover { background: none; color: var(--muted); }
 .sd-person .sd-face { display: none; }   /* no round picture before a name: the words of every row start at the same edge */
 .sd-part b { margin-right: 4px; }
-.sd-grp .sd-gn::before { margin-right: 6px; }
 .sd-tabs { padding-left: 20px; padding-right: 20px; }
 @media (max-width: 720px), (pointer: coarse) { .sd-tab { height: 40px; } .sd-tabs { padding-left: 20px; padding-right: 20px; } }
 
@@ -270,3 +269,66 @@ button.crew-scount:focus-visible { outline: 2px solid var(--border-focus); outli
 .ov-sysrow small { flex: none; font-size: 12px; color: var(--muted); }
 @media (pointer: coarse) { .ov-sysrow { min-height: 40px; } }
 .tb-mark { display: inline-grid; place-items: center; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; }
+
+/* Messages on Global (messages.js): a narrow list of talks at the left, the chosen talk as a chat taking the rest */
+.mb { display: grid; grid-template-columns: 240px minmax(0, 1fr); height: 100%; min-height: 0; }
+.mb-list { overflow-y: auto; border-right: 1px solid var(--border); padding: 8px; }
+.mb-find { display: grid; gap: 6px; margin-bottom: 8px; }
+.mb-find input, .mb-find select { min-height: 32px; font: inherit; font-size: 13px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 0 8px; }
+.mb-h { margin: 10px 0 2px; font-size: 12px; }
+.mb-h button { min-height: 32px; width: 100%; text-align: left; font: inherit; font-weight: 600; color: var(--muted); background: none; border: 0; cursor: pointer; padding: 0 4px; }
+.mb-n { font-weight: 400; }
+.mb-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; width: 100%; min-height: 32px; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.mb-row:hover, .mb-row[aria-pressed="true"] { background: var(--chip); }
+.mb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-unread .mb-name { font-weight: 700; color: var(--text-strong); }
+.mb-count { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--blue); color: var(--bg); font-size: 12px; font-weight: 700; text-align: center; }
+.mb-when { font-size: 12px; color: var(--muted); }
+.mb-soft { display: inline-block; width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--muted); vertical-align: middle; }
+.mb-last { grid-column: 1 / -1; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-fold { margin: 2px 0; min-height: 32px; width: 100%; font: inherit; font-size: 12px; color: var(--muted); background: none; border: 0; cursor: pointer; text-align: left; padding: 0 8px; }
+.mb-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.mb-head { padding: 10px 20px 6px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.mb-head h2 { margin: 0; font-size: 14px; }
+.mb-sub { font-size: 12px; color: var(--muted); }
+.mb-flow { flex: 1 1 auto; overflow-y: auto; padding: 4px 20px 12px; min-height: 0; }
+.mb-day { display: flex; align-items: center; gap: 10px; margin: 14px 0 6px; font-size: 12px; color: var(--muted); }
+.mb-day::before, .mb-day::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+.mb-turn { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 0 10px; padding: 4px 0; }
+.mb-more-turn { padding-top: 0; }
+.mb-pic { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; color: var(--text-strong); font-size: 14px; font-weight: 700; }
+.mb-pic-gap { background: none; }
+.mb-turn header { font-size: 13px; }
+.mb-time, .mb-where, .mb-to { font-size: 12px; color: var(--muted); }
+.mb-you .mb-bubble { background: var(--chip); border-radius: 8px; padding: 6px 10px; }
+.mb-text { font-size: 14px; }
+.mb-text p { margin: 2px 0 0; }
+.mb-title { margin: 2px 0 0; font-size: 14px; }
+.mb-open { font: inherit; color: var(--text); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; min-height: 32px; }
+.mb-more, .mb-re { font: inherit; font-size: 12px; color: var(--blue); background: none; border: 0; padding: 0 4px; cursor: pointer; min-height: 32px; }
+.mb-re { display: flex; align-items: flex-end; color: var(--muted); min-height: 32px; margin-bottom: -12px; text-align: left; }
+.mb-fold-line, .mb-none { font-size: 12px; color: var(--muted); }
+.mb-write { margin: 0; }
+.mb-who { margin: 0 0 4px; font-size: 12px; color: var(--muted); }
+.mb-field { display: flex; gap: 8px; align-items: flex-end; }
+.mb-field textarea { flex: 1 1 auto; box-sizing: border-box; font: inherit; font-size: 14px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; resize: none; field-sizing: content; min-height: 36px; max-height: 40vh; }
+.mb-said { margin-left: 10px; }
+.mb-said.bad { color: var(--amber); }
+#talk-box[data-mb] { padding: 6px 20px 10px; }
+.mb-sys { margin: 8px 0 0; font-size: 12px; }
+.mb-sys button { min-height: 32px; width: 100%; text-align: left; font: inherit; color: var(--muted); background: none; border: 0; cursor: pointer; padding: 0 4px; }
+.mb-goes { cursor: pointer; }
+.mb-goes:hover .mb-bubble { background: var(--chip); }
+.mb-where { font: inherit; font-size: 12px; color: var(--muted); background: none; border: 0; padding: 0; cursor: pointer; }
+button.mb-where:hover { text-decoration: underline; }
+.mb-open:hover { text-decoration: underline; }
+.mb-open:focus-visible, .mb-where:focus-visible, .mb-sys button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.mb-hit .mb-bubble { background: var(--chip); }
+.mb-bn { font-style: normal; font-size: 12px; margin-left: 4px; padding: 0 6px; border-radius: 10px; background: var(--blue); color: var(--bg); }
+.mb-head { border-bottom: 1px solid var(--border); }
+
+.sd-msgs { display: none; flex: 1; min-height: 0; flex-direction: column; }
+.sd[data-view="messages"] > .sd-msgs { display: flex; }
+.sd[data-view="messages"] > .sd-body, .sd[data-view="messages"] > .sd-foot { display: none; }
+.sd-msgs .mb { flex: 1; }
+.mb-box { padding: 6px 20px 10px; border-top: 1px solid var(--border); }

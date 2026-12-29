@@ -84,7 +84,7 @@ async function switchSurface(surface) {
   var page = target.page, was = ACTIVE_SURFACE;
   if (typeof MP !== 'undefined') {
     if (page === 'browse' && mpPicture()) return mapGlobal();   // the Map is Global's (mappage.js); only its dots have a page
-    if (page === 'conversations' && was === page && MP.open && !target.details) return gmPick(false);
+    if (page === 'conversations' && was === page && MP.open && !target.details) { if (MP.list) { talkPicking(true); return; } return gmPick(false); }   // back to the list it was opened from
     if (page !== 'browse' && was === 'browse') mpUndot();
   }
   if (page !== was && typeof storyClose === 'function') storyClose();   // a story belongs to the page it was opened on
@@ -1601,6 +1601,7 @@ function jumpToBreadcrumb(i) { if (window.OsirisSpace) window.OsirisSpace.openTr
 // mounting yet (a cold click right at page load).
 // not called `focus`: a function of the page by that name would hide window.focus, which the file editor calls
 async function focusThing(id) {
+  if (typeof gmWide === 'function' && !gmWide()) return storyOpen(id);   // a phone has no dots to fly to
   FOCUS = id; postConsole({ focused_object_id: id });
   if (typeof mapDots === 'function') await mapDots(); else if (ACTIVE_SURFACE !== 'browse') await switchSurface('browse');
   const space = window.OsirisSpace || (window.osirisMapStart && await window.osirisMapStart());

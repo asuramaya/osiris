@@ -129,8 +129,8 @@ def test_the_line_at_the_top_says_who_does_what_in_the_project_and_a_name_opens_
       const list=[S('a','Ada','working','Shed','Cutting the reels'), S('b','Bo','waiting','shed','Needs a word'), S('c','Cy','finished','shed','Done'),
         S('d','Di','working','barn','Elsewhere'), S('e','Ed','idle','repo:shed','',{open:true}), S('f','Fy','stopped','shed','')];
       return {names:r.ppCrew(list,'shed').map(s=>s.name), html:r.ppCrewHtml(list,'shed'), none:r.ppCrewHtml(list,'quay')};""")
-    assert got["names"] == ["Ada", "Bo", "Ed"]                       # at work, waiting or idle here; not finished, stopped or elsewhere
-    assert 'data-job="a"' in got["html"] and "Cutting the reels" in got["html"] and "waits: Needs a word" in got["html"] and got["none"] == ""
+    assert got["names"] == ["Ada"]                                   # only who is at work here: waiting and idle are said by the list, not by this line
+    assert 'data-job="a"' in got["html"] and "Cutting the reels" in got["html"] and "waits" not in got["html"] and "Needs a word" not in got["html"] and "idle" not in got["html"] and got["none"] == ""
 
 
 @needs_node

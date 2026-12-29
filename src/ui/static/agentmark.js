@@ -2,14 +2,14 @@
  * all take their mark and their words from here, so that a state is never drawn two ways.
  *   working   a full green dot       "Working"
  *   awaiting  a half-full blue dot   "Waiting for its tests" (its turn is over, a command it started still runs: not asleep)
- *   waiting   a full amber dot       "Waits for you"
+ *   waiting   a full amber dot       "Needs you"
  *   idle      a hollow ring          "Idle, 4 min" (the session is there, nothing runs)
  *   off       a short dash           "Not running" (nothing is there to message: Start)
  * The shape tells them apart as well as the colour. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeAgo } = require('./home.js');
 }
-const MARK_WORDS = { working: 'Working', awaiting: 'Waiting for a running command', waiting: 'Waits for you', idle: 'Idle', off: 'Not running' };
+const MARK_WORDS = { working: 'Working', awaiting: 'Waiting for a running command', waiting: 'Needs you', idle: 'Idle', off: 'Not running' };
 // An agent (a session of the list) or a plain state word, as one of the five
 function markKey(s) {
   var st = typeof s === 'string' ? s : s && s.state, open = typeof s === 'string' ? false : !(s && s.open === false);

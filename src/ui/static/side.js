@@ -22,7 +22,7 @@ function sideTab(st) { return sideTabAsked(st); }
 function sideTabAsked(st) { return sideTabOf(st.filter) || sideTabOf(detGroupOfKey(st.sel)) || 'work'; }
 // The same five tabs, in the same order, at every level, so a tab never moves. Files: for an agent its folder, for a project the
 // worktrees its agents work in, for everything each project's folders.
-function sideTabs() { return SIDE_TABS; }
+function sideTabs() { return typeof msgsIs === 'function' && msgsIs() ? SIDE_TABS.filter(function(t) { return t[0] !== 'mail'; }) : SIDE_TABS; }   // while the message browser stands in the middle its number is at the Messages button
 
 // Messages are conversations (convos.js) where the server has them, else the letters by person.
 function sideConvos() { return typeof CONVOS !== 'undefined' && CONVOS.on === true; }
@@ -430,7 +430,7 @@ function sideFootHtml(st, d) {
 // ── On the page ─────────────────────────────────────────────────────────────
 function sideFrame(host) {
   if (host.querySelector('.sd')) return;
-  host.innerHTML = '<div class="sd"><div class="sd-tabs" role="tablist" aria-label="What to show"></div><div class="sd-body" role="tabpanel"></div><div class="sd-files"></div><div id="det-mail" class="det-mailhost"></div><div class="sd-foot"></div><div class="sd-status"></div></div>';
+  host.innerHTML = '<div class="sd"><div class="sd-tabs" role="tablist" aria-label="What to show"></div><div class="sd-body" role="tabpanel"></div><div class="sd-files"></div><div class="sd-msgs"></div><div id="det-mail" class="det-mailhost"></div><div class="sd-foot"></div><div class="sd-status"></div></div>';
   SIDE.drawn = {}; SIDE.files = null; SIDE.filesJob = '';
 }
 // only what changed is written, so a quiet refresh moves nothing and takes no focus
@@ -442,7 +442,10 @@ function sidePaint(host, force) {
   if (place !== SIDE.at) { SIDE.at = place; SIDE.limit = SIDE_STEP; }
   sidePut(host, '.sd-status', sideStatusHtml(DET)); sidePut(host, '.sd-tabs', sideTabsHtml(DET, ctx));
   var files = tab === 'files', letter = tab === 'mail' && typeof OsirisMail !== 'undefined' && (/^m:\d+$/.test(DET.sel || '') || OsirisMail.state.writing);
-  host.querySelector('.sd').dataset.view = files ? 'files' : letter ? 'letter' : 'list';
+  var msgs = tab === 'mail' && typeof msgsInTab === 'function' && msgsInTab() && typeof msgsMountIn === 'function';   // an agent's page: its Messages are the browser
+  if (!msgs && typeof msgsLeaveTab === 'function') msgsLeaveTab();
+  host.querySelector('.sd').dataset.view = files ? 'files' : msgs ? 'messages' : letter ? 'letter' : 'list';
+  if (msgs) { msgsMountIn(host.querySelector('.sd-msgs')); return; }
   if (files) { sideMountFiles(host); return; }
   if (letter) { detMountMail(); return; }
   // a half-written answer is never repainted away

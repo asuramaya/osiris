@@ -1,17 +1,18 @@
 # ruff: noqa: E501
 """Take the pictures of docs/images/PICTURES.md again, all of them, from made-up data.
 
-    uv run python scripts/take_console_pictures.py [OUT_DIR]
+    uv run python scripts/take_console_pictures.py [OUT_DIR [NAME ...]]
 
 The console is the real page (src/ui/static) in a browser; every answer it asks the server for is
 made up here (the same stub as the browser tests, tests/test_navigation_ui.py, with more rows). Nothing
 real is read and nothing is written: the pictures are the same each time. Each is taken light and dark
-at 1440 px wide; the phone picture is taken at 390 px. Needs the browser the tests use (Playwright)."""
+at 1440 px wide; the phone pictures are taken at 390 px. Needs the browser the tests use (Playwright)."""
 from __future__ import annotations
 
 import asyncio
 import json
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -69,7 +70,7 @@ async def route_more(page: Any) -> None:
                                       "plan": {"five_hour": 34, "seven_day": 12, "five_hour_resets": None, "seven_day_resets": None},
                                       "backup": {"last_ok": ISO, "late": False, "detail": ""}}))
         elif bare == "/story":
-            made_up = dict(_STORY, exchange=[dict(m, who=("Bo" if m["who"].endswith("bo-i") else "Ada")) for m in _STORY["exchange"]])
+            made_up = dict(_STORY, id=str(uuid.UUID(int=1)), exchange=[dict(m, who=("Bo" if m["who"].endswith("bo-i") else "Ada")) for m in _STORY["exchange"]])
             await route.fulfill(**ok(_THING if "ref%3Aref" in path or "ref=ref" in path else made_up))
         elif bare.endswith("/conversation") and bare.startswith("/projects/"):
             await route.fulfill(**ok({"id": 7}))
@@ -81,22 +82,34 @@ async def route_more(page: Any) -> None:
                 msg(2, "Bo", ["Ada"], "Good. Please check the lamp in the yard next."),
                 msg(3, "Ada", ["You"], "Is the lamp in the yard bright enough?", ask=True, open_for=["You"])], "older": None, "total": 3}))
         elif bare == "/map/global":
-            groups = [{"key": "work", "name": "Work", "kinds": ["Decision", "Thread"], "n": 1500}, {"key": "changes", "name": "Changes", "kinds": ["Commit"], "n": 900},
-                      {"key": "messages", "name": "Messages", "kinds": ["Message"], "n": 400}, {"key": "knowledge", "name": "Knowledge", "kinds": ["Reference"], "n": 120}]
-            projects = [{"name": n, "things": t, "new": 3, "last": ISO, "kinds": {"Decision": t // 4, "Thread": t // 4, "Commit": t // 3, "Message": t // 6}}
-                        for n, t in (("alpha", 1800), ("beta", 900), ("gamma", 420))]
-            agents = [{"id": "agent:ada", "name": "Ada", "project": "alpha", "state": "working", "session": "j1"},
-                      {"id": "agent:bo", "name": "Bo", "project": "alpha"}, {"id": "agent:cy", "name": "Cy", "project": "beta"}, {"id": "agent:dee", "name": "Dee", "project": "gamma"}]
-            await route.fulfill(**ok({"until": ISO, "projects": projects, "quiet": [], "families": [], "agents": agents, "groups": groups,
-                                      "lines": [["agent:ada", "agent:bo", 24, ISO], ["agent:ada", "agent:cy", 6, ISO], ["agent:bo", "agent:dee", 3, ISO]]}))
+            groups = [{"key": "work", "name": "Work", "kinds": ["Decision", "Thread"], "n": 9980}, {"key": "changes", "name": "Changes", "kinds": ["Commit"], "n": 6650},
+                      {"key": "messages", "name": "Messages", "kinds": ["Message"], "n": 3320}, {"key": "knowledge", "name": "Knowledge", "kinds": ["Reference"], "n": 120}]
+            projects = [{"name": n, "things": t, "new": 3, "last": ISO if n in ("alpha", "beta", "harbor") else EARLIER, "kinds": {"Decision": t // 4, "Thread": t // 4, "Commit": t // 3, "Message": t // 6}}
+                        for n, t in (("alpha", 9000), ("beta", 3200), ("gamma", 900), ("harbor", 5200), ("orchard", 700), ("bakery", 420), ("tides", 300), ("letters", 240))]
+            agents = [{"id": f"agent:{n.lower()}", "name": n, "project": p, "state": s, "session": "j1"} for n, p, s in (
+                ("Ada", "alpha", "working"), ("Bo", "alpha", "idle"), ("Eve", "alpha", "working"), ("Cy", "beta", "waiting"), ("Dee", "harbor", "working"), ("Finn", "harbor", "idle"), ("Gus", "orchard", None))]
+            agents.append({"id": "operator", "name": None, "project": None})
+            lines = [["ada", "bo", 24], ["ada", "eve", 12], ["ada", "cy", 6], ["bo", "dee", 3], ["dee", "finn", 15], ["cy", "finn", 2]]
+            await route.fulfill(**ok({"until": ISO, "since": EARLIER, "projects": projects, "quiet": [], "forks": [], "agents": agents, "groups": groups,
+                                      "systems": [{"lead": "agent:cy", "name": "Cy", "projects": ["beta", "gamma", "orchard"]}],
+                                      "unfiled": {"things": 7, "kinds": {}}, "upkeep": {"things": 52, "kinds": {}},
+                                      "lines": [[f"agent:{a}", f"agent:{b}", n, ISO] for a, b, n in lines] + [["agent:ada", "operator", 9, ISO], ["agent:cy", "operator", 4, ISO]]}))
         elif bare.startswith("/map/project/"):
-            agents = [{"id": "agent:ada", "name": "Ada", "state": "working", "session": "j1", "project": "alpha"}, {"id": "agent:bo", "name": "Bo", "state": None, "session": None, "project": "alpha"}]
-            kinds = [{"type": "Decision", "name": "Decisions", "group": "work", "story": True}, {"type": "Commit", "name": "Commits", "group": "changes", "story": True}]
+            agents = [{"id": f"agent:{n.lower()}", "name": n, "state": s, "session": "j1", "sessions": ["j1"], "project": "alpha"} for n, s in (("Ada", "working"), ("Bo", "idle"), ("Eve", "working"))]
+            kinds = [{"type": "Decision", "name": "Decisions", "group": "work", "story": True}, {"type": "Commit", "name": "Commits", "group": "changes", "story": True},
+                     {"type": "Message", "name": "Messages", "group": "messages", "story": True}, {"type": "Thread", "name": "Threads", "group": "work", "story": True}]
             t0 = 1766491200
-            things = [[f"decision:{i:012d}", i % 2, t0 - i * 5400, i % 2, TITLES[i % len(TITLES)]] for i in range(14)]
-            await route.fulfill(**ok({"project": "alpha", "days": 4, "since": EARLIER, "until": ISO, "ended": None, "all": 1800, "people": {"Agent": 2},
-                                      "left_out": 0, "agents": agents, "kinds": kinds, "groups": [{"key": "work", "name": "Work"}, {"key": "changes", "name": "Changes"}],
-                                      "things": things, "lines": [], "joined": [], "links": []}))
+            things = [[f"{kinds[i * 7 % 4]['type'].lower()}:{i:012d}", i * 7 % 4, t0 - i * 700, (0, 0, 1, 2, 0, 1)[i % 6], TITLES[i % len(TITLES)]] for i in range(460)]
+            await route.fulfill(**ok({"project": "alpha", "days": 4, "since": EARLIER, "until": ISO, "ended": None, "all": 9000, "people": {"Agent": 3},
+                                      "left_out": 0, "agents": agents, "kinds": kinds, "groups": [{"key": "work", "name": "Work"}, {"key": "changes", "name": "Changes"}, {"key": "messages", "name": "Messages"}],
+                                      "things": things, "lines": [["agent:ada", "agent:bo", 24, ISO], ["agent:ada", "agent:eve", 12, ISO]], "joined": [], "links": []}))
+        elif bare == "/story/links":
+            def tie(way: str, kind: str, words: str, titles: list[str]) -> dict[str, Any]:
+                return {"direction": way, "type": words.split()[0], "n": len(titles), "kinds": [{"kind": kind, "n": len(titles)}], "words": words, "last": ISO,
+                        "examples": [{"ref": f"{kind.lower()}:{words[:4]}{i}", "kind": kind, "text": t, "at": EARLIER} for i, t in enumerate(titles)]}
+            await route.fulfill(**ok({"links_total": 8, "links": [
+                tie("out", "Decision", "cites 2 decisions", [TITLES[0], TITLES[4]]), tie("out", "Thread", "answers 1 thread", [TITLES[6]]), tie("in", "Commit", "carried out by 3 commits", [TITLES[1], TITLES[5], TITLES[8]]),
+                tie("in", "Message", "named in 1 message", [TITLES[11]]), tie("out", "SoftwareProject", "belongs to 1 project", ["alpha"])]}))
         elif bare == "/story/known":
             await route.fulfill(**ok({"known": {"decision:aaaaaaaaaaaa": "decision:aaaaaaaaaaaa"}}))
         elif bare == "/sessions/j1/conversation":
@@ -142,16 +155,26 @@ async def global_table(page: Any) -> None:
 
 async def global_map(page: Any) -> None:
     await page.evaluate("talkOpenProject('*', false)")
-    await _until(page, "document.querySelector('#tb .tb-row')")
+    await _until(page, "document.querySelector('#tb .tb-row') && document.querySelector(\"#gm-bar [data-gm='map']\")")
     await page.locator("[data-gm='map']").first.click()
-    await _until(page, "document.getElementById('gm-stage')")
+    await _until(page, "GM.data && GM.view && GM.nodes.length")
     await page.wait_for_timeout(1500)
 
 
 async def project_map(page: Any) -> None:
     await global_map(page)
-    await page.evaluate("imEnter('alpha')")
-    await page.wait_for_timeout(2500)
+    await page.evaluate("gmInto('p:alpha')")
+    await _until(page, "GM.inside && IM.data")
+    await page.wait_for_timeout(1500)
+
+
+async def map_ties(page: Any) -> None:
+    await project_map(page)
+    await page.evaluate("gmPress(IM.shown.find(t => t.kind.type === 'Decision'))")
+    await _until(page, "document.querySelector('#det-side [data-mp=ties]')")
+    await page.locator("[data-mp=ties]").click()
+    await _until(page, "TIE.ref")
+    await page.wait_for_timeout(900)
 
 
 async def project_switch(page: Any) -> None:
@@ -249,18 +272,21 @@ async def console(page: Any) -> None:
     await page.wait_for_timeout(1500)
 
 
+PICTURES = [("console", 1440, console), ("global-table", 1440, global_table), ("global-map", 1440, global_map), ("project-map", 1440, project_map),
+            ("map-ties", 1440, map_ties), ("project-switch", 1440, project_switch), ("story", 1440, story), ("story-other", 1440, story_other),
+            ("name-in-chat", 1440, name_in_chat), ("phone-story", 390, story), ("phone-map", 390, global_map)]
+
+
 async def main() -> None:
-    for theme in ("light", "dark"):
-        await take(theme, 1440, "console", console)
-        await take(theme, 1440, "global-table", global_table)
-        await take(theme, 1440, "global-map", global_map)
-        await take(theme, 1440, "project-map", project_map)
-        await take(theme, 1440, "project-switch", project_switch)
-        await take(theme, 1440, "story", story)
-        await take(theme, 1440, "story-other", story_other)
-        await take(theme, 1440, "name-in-chat", name_in_chat)
-        await take(theme, 390, "phone-story", story)
+    only = sys.argv[2:]
+
+    async def one(theme: str) -> None:
+        for name, width, go in PICTURES:
+            if not only or name in only:
+                await take(theme, width, name, go)
+    await asyncio.gather(one("light"), one("dark"))
     print("pictures in", OUT)
+
 
 if __name__ == "__main__":
     asyncio.run(main())

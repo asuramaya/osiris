@@ -44,7 +44,7 @@ def test_stop_names_only_running_agents_and_says_it_asks() -> None:
 def test_the_other_words() -> None:
     assert [a["label"] for a in _acts("new proj")] == ["New project"]
     assert [a["label"] for a in _acts("open settings: back")] == ["Open settings: backups"]
-    assert [a["label"] for a in _acts("fold every")] == ["Fold every project"]
+    assert [a["label"] for a in _acts("hide every")] == ["Hide every project"]
     assert _acts("an ordinary word") == [] and _acts("la") == []
 
 
@@ -84,4 +84,4 @@ def test_an_agent_without_a_name_is_left_out_and_a_bare_open_offers_nothing() ->
     assert [a["label"] for a in _acts("launch", odd)] == ["Launch Wren"]
     assert [a["label"] for a in _acts("stop", odd)] == ["Stop Moss"]
     assert _acts("open") == []
-    assert [a["label"] for a in _acts("open every")] == ["Open every project"]
+    assert [a["label"] for a in _acts("show every")] == ["Show every project"]

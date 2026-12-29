@@ -66,9 +66,7 @@ Press Global, or a project's name, in the path. A browser that has stored nothin
 - **Global** starts with **For you**: what waits for you, as messages from the agents that
   asked, newest first. Press one and the box at the foot says who you are answering. With nothing
   waiting the part is not drawn. Under it stands the [table](#the-table) of all things. A switch,
-  **Table | Map**, shows the same places as a picture: one cloud for each project (its size is how many
-  things it holds, its brightness when it last moved), the agents round the project they work in, and one
-  line for each pair that wrote to each other. Press a cloud to step into that project.
+  **Table | Map**, shows the same things as one picture: the [Map](#map).
 - **A project** has a switch of three: **Conversation | Table | Map**. The conversation is the
   project's own: what needs you stands in it as messages and you answer in the box at the foot, or press
   **You decide** (the choice goes back to the agent) or **Later** (this evening, tomorrow, next week, or when it
@@ -76,6 +74,20 @@ Press Global, or a project's name, in the path. A browser that has stored nothin
   project's lead when it has one, else to everyone. The table is every thing of the project. The map is the project
   from the inside: its agents, and around each what it made, the newest nearest. What you chose is kept for each
   project in this browser.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/global-table-dark.png">
+  <img src="images/global-table-light.png" alt="Global: what waits for you, then the table of all things with its groups, a filter and the line of what is new">
+</picture>
+
+*Made-up agents and words; the page is the real one.*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/project-switch-dark.png">
+  <img src="images/project-switch-light.png" alt="A project with the switch Conversation, Table and Map">
+</picture>
+
+*Made-up agents and words; the page is the real one.*
 
 ## The table
 
@@ -116,6 +128,20 @@ closes it and leaves the page under it as it was. Back goes one step when you we
   known of them and what they are linked with, in words ("used by 3 decisions"). Under a group, **Show all** reads
   every link.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/story-dark.png">
+  <img src="images/story-light.png" alt="The story of a mail: what was asked, what was answered, what changed, what the same agent did before and after, and the mails at the side">
+</picture>
+
+*Made-up agents and words; the page is the real one.*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/story-other-dark.png">
+  <img src="images/story-other-light.png" alt="The story of a reference: what it says, who made it, and what it is linked with in words">
+</picture>
+
+*Made-up agents and words; the page is the real one.*
+
 ## Names in a conversation
 
 Where an agent's words, or a message from another agent, name a decision, a work item, a commit or a message (its
@@ -123,6 +149,13 @@ address, the first letters of its id, a commit hash, or "mail" and a number) and
 quiet link, with a dotted line under it. A press opens its story beside the conversation; `Esc` returns to the same
 place in the conversation. Nothing inside code is linked, a name nobody knows stays plain words, and your own words
 are never changed.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/name-in-chat-dark.png">
+  <img src="images/name-in-chat-light.png" alt="A conversation in which two names are links with a dotted line">
+</picture>
+
+*Made-up agents and words; the page is the real one.*
 
 ## Since you last looked
 
@@ -199,12 +232,48 @@ working, the editor says "NAME is working here".
 
 ## Map
 
-The Map page draws what Osiris knows as a graph. Move to look around, press a thing to see what
-it is and where it came from, and `Esc` clears what you focused. The groups over it (Work, Changes,
-Messages, Agents and people, Knowledge, Suggestions) narrow it, and Today, This week and Everything
-choose how far back. A drawer at the foot holds the [table](#the-table) of what is on the map. Its address is
-`?page=map`, so Back and reload return to it. How it is laid out is a group in Settings.
-(Global and every project have a map of their own: see [Global and a project](#global-and-a-project).)
+Everything in one picture. **Map** in the rail and **Map** beside **Table** on Global open the same one. Drag to
+move, turn the wheel to come nearer, and press a thing to go one step in:
+
+1. **Everything.** One cloud for each project: its size is how many things it holds, its brightness when it last
+   moved. The agents stand round the project they work in, and a line joins each pair that wrote to each other.
+   Projects led by the same agent stand together as that agent's system.
+2. **A system.** Its projects alone, with how much each holds.
+3. **A project.** Its agents, and round each what it made, the newest nearest, in the shape of its kind. 1 day to
+   All at the foot choose how far back.
+4. **One thing and its ties.** Press a thing and its [story](#the-story-of-one-thing) opens at the right while the
+   picture stays. **What it is tied to** then shows it in the middle, with what it cites, answers or belongs to on
+   both sides. Press one of those and it becomes the middle.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/global-map-dark.png">
+  <img src="images/global-map-light.png" alt="Everything as a map: a cloud for each project, the agents round it, a line for each pair that wrote to each other, three projects as one system">
+</picture>
+
+*Made-up agents and words; the page is the real one.*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/project-map-dark.png">
+  <img src="images/project-map-light.png" alt="One project from the inside: its agents, and round each what it made, the newest nearest">
+</picture>
+
+*Made-up agents and words; the page is the real one.*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/map-ties-dark.png">
+  <img src="images/map-ties-light.png" alt="One thing in the middle with what it is tied to on both sides, and its story at the right">
+</picture>
+
+*Made-up agents and words; the page is the real one.*
+
+- **The path** at the top says where you are; press a part of it, **Back** or `Esc` to go out again.
+- **An agent** pressed opens its conversation at the right.
+- **The filters** are the table's: the groups, **Filter by words** and the projects chosen in the bar at the top.
+  What you choose here stays chosen in the table, and the other way round.
+- **The slider** at the foot shows the picture as it was at an earlier time.
+- **What is not drawn** is said under the picture with its number; press the number to see those things as a table.
+- **Every dot** draws every single thing at once, with **Today**, **This week** and **Everything** to choose how far
+  back. How the dots are laid out is a group in Settings.
 
 ## Backups
 
@@ -224,7 +293,24 @@ and keeps your answer with the change. Details: [`REFERENCE.md`](REFERENCE.md).
 
 ## The phone
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/phone-story-dark.png">
+  <img src="images/phone-story-light.png" alt="The story of a mail on a phone, with Before and After on a row of their own">
+</picture>
+
+*Made-up agents and words; the page is the real one.*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/phone-map-dark.png">
+  <img src="images/phone-map-light.png" alt="The Map on a phone: the same clouds and agents, upright, with the groups in one row and the switch Table and Map">
+</picture>
+
+*Made-up agents and words; the page is the real one.*
+
 On a narrow screen the console shows one part at a time: the list, the conversation or the right
 side, with a way back to the list. A story opens over the page it was pressed on, with Before and After on a
-row of their own. In a table the key and the status are left out so the summary has the width. The conversation, the Map
-and the table work the same, with things to press large enough for a thumb.
+row of their own. In a table the key and the status are left out so the summary has the width. The conversation and the
+table work the same, with things to press large enough for a thumb. **Map** there is the
+same picture, held upright: two fingers bring it nearer, a tap goes one step in, and a story, a conversation or
+**Details** opens over it, with **Back** at the top. What a thing is tied to stands under it in one column. **Every
+dot** needs a wider screen.

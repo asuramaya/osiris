@@ -132,7 +132,7 @@ function tbHeadHtml() {
   var press = function(col, words) { return '<button type="button" class="tb-sort' + (TB.sort === col ? ' on' : '') + '" data-tb="sort" data-col="' + col + '"' + (TB.sort === col ? ' aria-sort="' + (TB.dir === 'asc' ? 'ascending' : 'descending') + '" title="' + tbWay(col) + '"' : '') + '>' + words + '</button>'; };
   return '<div class="tb-head" role="row"><span>Title</span><span>Who</span>' + (tbAlone() ? '' : '<span class="tb-h-pj">Project</span>') + press('kind', 'Kind') + '<span class="tb-h-when">' + press('made', 'Made') + press('moved', 'Moved') + '</span></div>';
 }
-// On a phone the chips over the Map are not there (the Map is not): the same groups stand in a row above the table
+// On a phone a project has no bar over it: the same groups stand in a row above its table
 function tbChipsHtml() {
   var g = tbGroup();
   return '<div class="tb-chips" role="group" aria-label="Show only">' + tbGroups().map(function(x) {
@@ -163,7 +163,7 @@ function tbProjectTable() { var v = tbView(); return (v === 'map' ? tbBefore() :
 // The one switch of a project's page, in the same bar as Global's Table | Map (gmBar in globalmap.js), so it stays in sight while the page is scrolled
 function tbSwitch(now) {
   var b = function(v, words) { return '<button type="button" data-tb="view" data-v="' + v + '" aria-pressed="' + (now === v) + '">' + words + '</button>'; };
-  return '<div class="gm-seg tb-switch" role="group" aria-label="How this project is shown">' + b('chat', 'Conversation') + b('table', 'Table') + b('map', 'Map') + '</div>';
+  return '<div class="gm-seg tb-switch" role="group" aria-label="How this project is shown">' + b('chat', 'Conversation') + b('table', 'Table') + b('map', 'Map') + b('messages', 'Messages') + '</div>';
 }
 // On a phone there is no bar and no map: one word in the head leads to the other of the two, and takes no height from the page.
 function tbPhoneSwitch() {

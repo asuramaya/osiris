@@ -199,10 +199,12 @@ function ovSystemHtml(scope, sessions) {
 
 // ── Drawing ─────────────────────────────────────────────────────────────────
 function overviewPaint() {
+  if (typeof msgsGuard === 'function') msgsGuard();
   if (typeof document === 'undefined' || typeof TALK === 'undefined' || !TALK.project || (typeof CREW !== 'undefined' && CREW.who)) return;
   var box = document.getElementById('talk-body'); if (!box) return;
   var scope = ovScope(), sessions = typeof talkSessions === 'function' ? talkSessions() : [], now = typeof netNow === 'function' ? netNow() : Date.now();
   if (scope.kind === 'project' && typeof gmOwn === 'function' && gmOwn()) return;   // its map stands there (globalmap.js)
+  if ((scope.kind === 'global' || scope.kind === 'project') && typeof msgsOn === 'function' && msgsOn()) { msgsPaint(box); return; }   // Messages stand in the middle (messages.js)
   var tableOn = scope.kind === 'global' || scope.kind === 'system' ? typeof tableShell === 'function' : scope.kind === 'project' && typeof tableShell === 'function' && tbProjectTable();
   OV.tabled = tableOn;
   if (scope.kind === 'project' && !tableOn && typeof projectPaint === 'function') { OV.shell = ''; projectPaint(); return; }   // a project is its conversation (projectpage.js), or its table   // a project is its conversation (projectpage.js)

@@ -239,7 +239,7 @@ function crewTreeHtml(sessions, seats, ui, at) {
       if (c && (c.live.length || c.off.length || (!container && pinnedP.indexOf(p) >= 0))) return one(p, c);
       return container ? '' : '<button type="button" class="crew-rest" data-crew-rest="' + homeText(p) + '" aria-label="Open ' + homeText(p) + ', at rest">' + homeText(p) + '<small>at rest</small></button>';
     }).join('');
-    return '<section class="crew-system' + (folded ? ' folded' : '') + '"><div class="crew-shead"><button type="button" class="crew-caret" data-list="fold" data-key="' + homeText(key) + '" aria-expanded="' + !folded + '" aria-label="' + (folded ? 'Open ' : 'Fold ') + homeText(crewSystemName(f.name)) + '">' + (folded ? 'Open' : 'Hide') + '</button>' + name +
+    return '<section class="crew-system' + (folded ? ' folded' : '') + '"><div class="crew-shead"><button type="button" class="crew-caret" data-list="fold" data-key="' + homeText(key) + '" aria-expanded="' + !folded + '" aria-label="' + (folded ? 'Show ' : 'Hide ') + homeText(crewSystemName(f.name)) + '">' + (folded ? 'Open' : 'Hide') + '</button>' + name +
       '<span class="crew-scount">' + crewCount(ps.length, 'project') + '</span></div>' + (folded ? '' : leadHtml + body) + '</section>';
   };
   var bar = listBarParts(LIST.view);

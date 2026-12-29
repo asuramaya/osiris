@@ -120,10 +120,10 @@ def test_a_name_is_text_and_a_line_over_a_cloud_can_be_read_while_a_press_goes_t
     assert got["ask"] == ["/map/global", "/map/global?until=2026-12-20T10%3A00%3A00.000Z"]
 
 
-def test_the_page_loads_it_and_a_narrow_screen_keeps_the_table() -> None:
+def test_the_page_loads_it_and_a_project_on_a_narrow_screen_keeps_its_table() -> None:
     index, frame = (_STATIC / "index.html").read_text(), (_STATIC / "conversation.js").read_text()
     assert index.count("/ui/globalmap.js") == 1 and index.count("/ui/globalmap.css") == 1
     assert "globalmapSync()" in frame
     script, style = (_STATIC / "globalmap.js").read_text(), (_STATIC / "globalmap.css").read_text()
-    assert "(GM.on || gmTab()) && gmWide() : !!gmOwn()" in script and "@media (max-width: 720px) { .gm-bar { display: none; } }" in style
+    assert "(GM.on || gmTab()) : !!gmOwn()" in script and ".gm-bar:not(.gm-all) { display: none; }" in style   # on a phone a project keeps its table
     assert all(int(n) >= 11 for n in re.findall(r"font-size: (\d+)px", style)) and "border-left" not in style

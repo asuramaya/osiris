@@ -128,7 +128,7 @@ def test_on_a_phone_the_tabs_are_40_px_the_status_is_92_and_nothing_runs_off_the
     assert m["names"] == _TABS and m["h"] >= 40 and m["x"] == 20 and m["sh"] == 92 and m["over"] <= 0 and m["side"], m
 
 
-def test_a_count_and_its_word_and_an_arrow_and_its_name_have_a_gap_on_the_drawn_page(chromium_available: bool) -> None:  # noqa: F811
+def test_a_count_and_its_word_have_a_gap_and_a_name_that_opens_has_no_arrow_before_it_on_the_drawn_page(chromium_available: bool) -> None:  # noqa: F811
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
         calls: list[tuple[str, str, Any]] = []
@@ -152,7 +152,7 @@ def test_a_count_and_its_word_and_an_arrow_and_its_name_have_a_gap_on_the_drawn_
     got = _run(go())
     assert not got["errors"], got["errors"]
     assert got["gaps"]["counts"] and min(got["gaps"]["counts"]) >= 3, got      # "1 going on", not "1going on"
-    assert got["gaps"]["arrows"] and min(got["gaps"]["arrows"]) >= 12, got     # the arrow, a gap, then the name
+    assert got["gaps"]["arrows"] and min(got["gaps"]["arrows"]) < 12, got      # no arrow in front of a name that opens: the name stands at the edge
 
 
 def test_a_change_of_page_asks_for_the_needs_the_open_tab_and_one_number_and_each_only_once(chromium_available: bool) -> None:  # noqa: F811
@@ -498,7 +498,7 @@ def test_a_group_in_the_maps_bar_opens_its_kinds_beside_it_and_filters_table_and
             await browser.close()
             return {"errors": errors, "specs": specs, "opened": opened, "h": [h0, h1], "narrowed": narrowed, "closed": closed}
 
-    for width in (1440, 390):
+    for width in (1440, 760):   # a phone has no dots
         got = _run(go(width))
         assert not got["errors"], got["errors"]
         assert got["opened"]["sel"] == ["Decision", "Thread"] and got["opened"]["kinds"] == ["Decisions10", "Threads3"], got
@@ -588,7 +588,7 @@ def test_a_project_page_switches_between_its_conversation_and_a_table_of_its_thi
         got = _run(go(width))
         assert not got["errors"], got["errors"]
         assert got["chat"] == "chat" and not got["table"]["you"] and got["table"]["noProjectColumn"], got
-        assert got["table"]["views"] == ["false", "true", "false"] and got["table"]["box"] and not got["table"]["pp"], got
+        assert got["table"]["views"] == ["false", "true", "false", "false"] and got["table"]["box"] and not got["table"]["pp"], got
         assert got["specs"][0]["project"] == ["alpha"] and got["specs"][0]["context"] is True, got["specs"]
 
 

@@ -158,7 +158,17 @@ class ProcessAdapter(Protocol):
 
     async def cost(self, *, session_id: str, cwd: str | None = None) -> dict[str, Any]: ...
 
-    def limits(self) -> dict[str, Any]: ...
+    def limits(self, *, renders: Path | None = None, now: float | None = None,
+               absent_ok: bool = False) -> dict[str, Any]: ...
+
+    # What the operator is told about the program itself: its login and its version.
+    async def login(self) -> dict[str, Any]: ...
+
+    async def version(self, rows: list[dict[str, Any]] | None = None) -> dict[str, Any]: ...
+
+    async def update_attempt(self) -> dict[str, str] | None: ...
+
+    async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]: ...
 
 
 # ---- Claude Code: the one place that names its program, its folder and its words ----------
@@ -167,6 +177,7 @@ class ProcessAdapter(Protocol):
 # gets shorter). They ask the adapter, or take the argument list from the functions below.
 
 PROGRAM = "claude"
+LIMITS_FRESH = 3 * 3600.0   # a plan-use reading older than this is not shown as now
 
 
 def is_body(exe: str | None) -> bool:
@@ -208,6 +219,57 @@ def command(*words: str) -> list[str]:
 
 def attach_argv(short: str) -> list[str]:
     return [PROGRAM, "attach", short]
+
+
+def auth_status_argv() -> list[str]:
+    """The program's own answer about the login: JSON, and an exit code that is 1 when out."""
+    return [PROGRAM, "auth", "status", "--json"]
+
+
+LOGIN_COMMAND = f"{PROGRAM} auth login"
+UPDATE_COMMAND = f"{PROGRAM} update"
+
+
+def _version_key(name: str) -> tuple[int, ...]:
+    return tuple(int(p) for p in name.split(".") if p.isdigit())
+
+
+def installed_versions() -> list[str]:
+    """The versions of the program on this computer, oldest first."""
+    folder = Path.home() / ".local" / "share" / PROGRAM / "versions"
+    try:
+        names = [p.name for p in folder.iterdir() if p.name[:1].isdigit()]
+    except OSError:
+        return []
+    return sorted(names, key=_version_key)
+
+
+def current_version() -> str | None:
+    """The version a start of the program picks now: where its launcher points."""
+    try:
+        return (Path.home() / ".local" / "bin" / PROGRAM).resolve().name
+    except OSError:
+        return None
+
+
+def version_of_process(pid: int) -> str | None:
+    """The version of the program a running process is, from its own executable."""
+    import os
+
+    try:
+        exe = Path(os.readlink(f"/proc/{pid}/exe"))
+    except OSError:
+        return None
+    return exe.name if exe.parent.name == "versions" and exe.name[:1].isdigit() else None
+
+
+def last_update_attempt(text: str) -> dict[str, str] | None:
+    """What `doctor` says about the last try to update: {result, on}, or None."""
+    import re
+
+    plain = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text).replace("\r", "")
+    found = re.search(r"Last update attempt:\s*(.+?)\s+[\u2014-]\s+(\d{4}-\d{2}-\d{2})", plain)
+    return {"result": found.group(1), "on": found.group(2)} if found else None
 
 
 def stop_argv(key: str) -> list[str]:
@@ -335,8 +397,22 @@ class _Questions:
     async def cost(self, *, session_id: str, cwd: str | None = None) -> dict[str, Any]:
         return {"priced": False, "reason": f"{self.name} gives no cost from outside"}
 
-    def limits(self) -> dict[str, Any]:
-        return {"known": False, "why": f"{self.name} gives no limits from outside"}
+    def limits(self, *, renders: Path | None = None, now: float | None = None,
+               absent_ok: bool = False) -> dict[str, Any]:
+        return {"known": False, "state": "absent",
+                "why": f"{self.name} gives no limits from outside"}
+
+    async def login(self) -> dict[str, Any]:
+        return {"known": False, "why": f"{self.name} says nothing about a login from outside"}
+
+    async def version(self, rows: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        return {"known": False, "why": f"{self.name} says nothing about its version from outside"}
+
+    async def update_attempt(self) -> dict[str, str] | None:
+        return None
+
+    async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]:
+        return {"said": False, "why": f"A chat of {self.name} cannot be condensed from here."}
 
 
 class ClaudeAdapter(_Questions):
@@ -546,11 +622,110 @@ class ClaudeAdapter(_Questions):
                         "session_row": row}
         return {"priced": False, "reason": "session not found in claude agents --json"}
 
-    def limits(self) -> dict[str, Any]:
-        """What the plan allows is shown by the program's own screens only: nothing from outside
-        carries it, and a number is never made up."""
-        return {"known": False,
-                "why": "Claude Code shows the limits of the plan in its own screens only"}
+    def limits(self, *, renders: Path | None = None, now: float | None = None,
+               absent_ok: bool = False) -> dict[str, Any]:
+        """The plan's 5 hour and 7 day use (whole percent) and when each window starts over (ISO,
+        or None when the status line did not carry it), from the newest line any session drew.
+        Where the use is not known the answer says why and in which way: "absent" (this
+        computer never had a report: said only when `absent_ok`) or "unreadable" (it should have,
+        and has not lately). A number is never made up, and one older than a few hours is not
+        given as current."""
+        import json
+        import time
+        from datetime import UTC, datetime
+
+        from src.orchestrator import agent_status
+
+        def unknown(state: str, why: str) -> dict[str, Any]:
+            return {"known": False, "state": state, "why": why}
+
+        def iso(ts: float | None) -> str | None:
+            return datetime.fromtimestamp(ts, UTC).isoformat() if ts else None
+
+        folder = renders or agent_status.RENDERS
+        now = now or time.time()
+        not_recorded = "The plan's use is not being recorded on this computer."
+        try:
+            files = sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime,
+                           reverse=True)[:40]
+        except FileNotFoundError:
+            if absent_ok:   # only where the plan was never reported from; else it is said
+                return unknown("absent", "no plan reports here")
+            return unknown("unreadable", not_recorded)
+        except OSError:
+            return unknown("unreadable", not_recorded)
+        if not files and absent_ok:
+            return unknown("absent", "no plan reports here")
+        newest: dict[str, Any] | None = None
+        for path in files:
+            try:
+                kept = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            line = agent_status.status_line(path.stem, folder)
+            if not line or line["five_hour"] is None:
+                continue
+            if newest is None or line["at"] > newest["at"]:
+                newest = {**line, "resets": kept.get("limits") or {}}
+        if newest is None:
+            return unknown("unreadable", "No session has reported the plan's use yet.")
+        if now - newest["at"] > LIMITS_FRESH:
+            return unknown("unreadable",
+                           "The plan's use was last reported hours ago, so it is not shown.")
+
+        def reset(key: str) -> str | None:
+            value = (newest["resets"].get(key) or {}).get("resets_at") if newest else None
+            return iso(float(value)) if isinstance(value, int | float) and value > 0 else None
+
+        return {"known": True, "five_hour": newest["five_hour"], "seven_day": newest["seven_day"],
+                "five_hour_resets": reset("five_hour"), "seven_day_resets": reset("seven_day")}
+
+    async def login(self) -> dict[str, Any]:
+        """Whether the login is in force and when it ends, as the program itself says."""
+        import json
+
+        from src.orchestrator import programs
+
+        try:
+            raw = await programs.printed(*auth_status_argv(), limit=20)
+            got = json.loads(raw.decode(errors="replace"))
+        except (OSError, TimeoutError, ValueError) as exc:
+            return {"known": False, "why": f"Claude Code did not say: {exc}"}
+        if not isinstance(got, dict) or "loggedIn" not in got:
+            return {"known": False, "why": "Claude Code gave an answer that is not understood"}
+        return {"known": True, "logged_in": bool(got["loggedIn"]),
+                "expires": got.get("loginExpiresAt") or None, "why": ""}
+
+    async def version(self, rows: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        """The version a start picks, the versions on the computer, which running sessions are
+        on an older one, and (from `doctor`, slow, so asked only here) the last try to update."""
+        installed = installed_versions()
+        current = current_version()
+        newest = installed[-1] if installed else None
+        older: list[dict[str, Any]] = []
+        for row in rows or []:
+            pid = row.get("pid")
+            seen = version_of_process(int(pid)) if isinstance(pid, int) else None
+            if seen and newest and _version_key(seen) < _version_key(newest):
+                older.append({"id": row.get("id"), "name": row.get("name"), "version": seen})
+        return {"known": bool(installed or current), "current": current, "newest": newest,
+                "installed": installed, "older": older, "why": ""}
+
+    async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]:
+        """Ask a running session to condense its chat now, keeping what `keep` says."""
+        return await self.say(
+            session_id=session_id, text=f"/compact {keep}".strip())
+
+    async def update_attempt(self) -> dict[str, str] | None:
+        """The last try to update, as `doctor` prints it (it needs a terminal: it is given one)."""
+        from src.orchestrator import programs
+
+        try:
+            raw = await programs.printed(
+                "script", "-qc", f"{PROGRAM} doctor", "/dev/null", limit=45)
+        except (OSError, TimeoutError):
+            return None
+        return last_update_attempt(raw.decode(errors="replace"))
 
 
 async def find_job(ids: set[str]) -> dict[str, Any] | None:

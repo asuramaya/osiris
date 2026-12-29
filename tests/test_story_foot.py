@@ -176,4 +176,4 @@ def test_an_agent_on_the_map_is_chosen_in_its_project_further_back_if_need_be_an
     assert not errors, errors
     assert (out["found"]["who"], out["found"]["name"], out["found"]["days"], out["found"]["old"]) == ("seat:a", "alpha", 14, [])    # nothing in 4 days: found in 14
     assert out["never"]["who"] == "" and out["never"]["days"] == 4 and "Cy has made nothing here yet." in out["never"]["card"] and out["never"]["old"] == []
-    assert out["nowhere"]["name"] == "" and out["nowhere"]["old"] == ["browse", _AGENT] and out["phone"]["old"] == ["browse", _AGENT]
+    assert out["nowhere"]["name"] == "" and out["nowhere"]["old"] == ["browse", _AGENT] and (out["phone"]["who"], out["phone"]["old"]) == ("seat:a", [])   # a phone has the same map

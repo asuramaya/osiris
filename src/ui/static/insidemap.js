@@ -252,7 +252,7 @@ function imPaint(x, C, V, w, h, f) {
 // "On the map" of an agent: its project from the inside, with that agent chosen. One that made nothing in the days shown is looked for
 // further back; false where the picture cannot show it at all, so that the caller can show it another way.
 async function imShowAgent(s) {
-  if (!s.object || !s.project || !gmWide()) return false;
+  if (!s.object || !s.project) return false;
   GM.on = true;
   if (typeof ACTIVE_SURFACE === 'undefined' || ACTIVE_SURFACE !== 'conversations') await switchSurface('conversations');
   talkOpenProject('*', false); globalmapSync();

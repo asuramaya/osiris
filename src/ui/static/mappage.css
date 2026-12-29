@@ -4,7 +4,7 @@
 .mp { display: none; }
 #stage.mp-dots:not(.panel) > .mp { position: absolute; inset: 0 0 auto; z-index: 13; display: block; }
 #stage.mp-dots:not(.panel) > #cy { top: 52px; }
-.mp-head { flex: none; display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; box-sizing: border-box; border-bottom: 1px solid var(--border); background: var(--bg); }
+.mp-head { container-type: inline-size; flex: none; display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; box-sizing: border-box; border-bottom: 1px solid var(--border); background: var(--bg); }
 .mp-back { flex: none; min-height: 32px; padding: 0 12px; border: 1px solid var(--border2); border-radius: 8px; background: var(--chip); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
 .mp-back[hidden] { display: none; }
 .mp-back:hover:not(:disabled) { background: var(--chip-hover); }
@@ -14,7 +14,21 @@
 .mp-path b { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-strong); font-weight: 600; }
 .mp-q { flex: 0 1 240px; min-width: 120px; min-height: 32px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--border2); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; }
 .mp-q[hidden] { display: none; }
+/* a narrow middle says where one is; Back leads out */
+@container (max-width: 700px) { .mp-path > :not(b) { display: none; } .mp-q { flex: 1 1 120px; min-width: 100px; max-width: 200px; } }
+/* the groups share the line with Table and Map for as long as there is space for both */
+.talk.mp-full .gm-bar .gm-chips { flex: 1 1 auto; order: 0; }
 .mp-back:focus-visible, .mp-q:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+/* a phone: the place, then the words to filter by; what else opens lies over the picture, under the path */
+@media (max-width: 720px) {
+  .mp-head { flex-wrap: wrap; height: auto; gap: 6px 8px; padding: 6px 10px; }
+  .mp-back, .mp-head .gm-chip { min-height: 40px; }
+  .mp-q { order: 1; flex: 1 1 100%; max-width: none; min-height: 40px; font-size: 16px; }
+  #mp-dots { display: none; }
+  .det-side > .story-page .sty-step { order: 1; }
+  .talk-main:not(.det-wide):not(.det-shut) .talk-chat:has(.mp-head) { display: flex; }
+  .talk.mp-full .talk-main .det-side { position: absolute; inset: 52px 0 0; z-index: 5; border-top: 1px solid var(--border); }
+}
 /* a story or a conversation stands in the right side itself, over the details */
 .det-side > .story-page, .mp-chat { position: absolute; inset: 0; z-index: 3; background: var(--panel); }
 .mp-full .det-grip { z-index: 4; }

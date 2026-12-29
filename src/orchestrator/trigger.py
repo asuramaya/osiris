@@ -6753,6 +6753,12 @@ async def trigger_mail_tick(
         report["reminded"] = (await ask_reminder.tick(pool))["reminded"]
     except Exception:  # noqa: BLE001 - a reminder must never stop the pass that wakes the others
         _log.warning("the pass for one-time reminders failed", exc_info=True)
+    try:
+        from src.orchestrator import program_notes
+
+        await program_notes.refresh_when_due()
+    except Exception:  # noqa: BLE001 - the notes for the page must never stop the pass
+        _log.warning("the pass that keeps the notes about the program failed", exc_info=True)
     # the later people a message names: the query above sees only its first addressee
     if st.osiris_trigger_enabled:
         from src.orchestrator.conversations import multi_pending

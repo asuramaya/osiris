@@ -71,6 +71,14 @@ function homeitemsFirstHtml(d) {
   }).join('');
 }
 
+// ── About the program itself: its login and its version, a line only when something needs doing ──
+function homeitemsProgramHtml(d) {
+  return (d && Array.isArray(d.program) ? d.program : []).map(function(n) {
+    return '<p class="home-quiet warn hi-program">' + homeText(n.line) +
+      (n.do ? ' To put it right, type in a terminal: <code>' + homeText(n.do) + '</code>' : '') + '</p>';
+  }).join('');
+}
+
 // ── The quiet line ──────────────────────────────────────────────────────────
 function homeitemsUnsureHtml(d) {
   return d && d.unsure ? '<p class="home-quiet warn hi-unsure">These states are from the last saved report and may be out of date.</p>' : '';
@@ -81,7 +89,7 @@ function homeitemsUnsureHtml(d) {
 // level of everything only.
 function homeitemsGroupExtra(key, st, now) {
   if (key !== 'needs' || !st || !st.scope || st.scope.kind !== 'global' || typeof HOME_DATA === 'undefined' || !HOME_DATA) return '';
-  var html = homeitemsResumeHtml(HOME_DATA) + homeitemsFirstHtml(HOME_DATA);
+  var html = homeitemsProgramHtml(HOME_DATA) + homeitemsResumeHtml(HOME_DATA) + homeitemsFirstHtml(HOME_DATA);
   return html ? '<div class="hi">' + html + '</div>' : '';
 }
 
@@ -151,4 +159,4 @@ if (typeof document !== 'undefined') {
     }
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { homeitemsGroupExtra, homeitemsFirstHtml, hiFirstGet, homeitemsResumeHtml, homeitemsStartFormHtml, homeitemsUnsureHtml, homeitemsStopped, HI };
+if (typeof module !== 'undefined' && module.exports) module.exports = { homeitemsProgramHtml, homeitemsGroupExtra, homeitemsFirstHtml, hiFirstGet, homeitemsResumeHtml, homeitemsStartFormHtml, homeitemsUnsureHtml, homeitemsStopped, HI };

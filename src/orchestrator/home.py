@@ -16,7 +16,7 @@ from typing import Any
 
 import asyncpg
 
-from src.orchestrator import harness_process, programs
+from src.orchestrator import harness_process, program_notes, programs
 from src.orchestrator.line_title import line_title
 from src.orchestrator.requests import REQUEST_DAYS
 
@@ -579,6 +579,7 @@ def join_home(core: dict[str, Any], since: datetime, done: Any) -> dict[str, Any
     that does (what happened since `since`), in the order the page has always had them."""
     return {"sessions": core["sessions"], "unsure": core["unsure"], "needs_you": core["needs_you"],
             "older_requests": core["older_requests"], "owed": core["owed"],
+            "program": core.get("program", []),
             "since": since.isoformat(), "happened": done, "now": core["now"]}
 
 
@@ -615,6 +616,7 @@ async def read_home_core(
                for c in desk.get(band, []) if str(c["from"]).startswith("agent:")]
     items, older = needs_you(rows, desk, failed, now, await retired_senders(pool, senders))
     items += await seatless(pool, rows, now)
+    program = await program_notes.read(now)
     # a request is answered where it was asked: point it at the session of the agent behind it
     for item in items:
         if item["kind"] == "request" and (
@@ -623,7 +625,8 @@ async def read_home_core(
             item["command"] = harness_process.attach_command(job)
             item["session"] = job
     return {"sessions": rows, "unsure": listed is None, "needs_you": items,
-            "older_requests": older, "owed": desk.get("owed"), "now": now.isoformat()}
+            "older_requests": older, "owed": desk.get("owed"), "program": program,
+            "now": now.isoformat()}
 
 
 def record_visit(surface: str, path: Path = VISITS, now: datetime | None = None) -> None:

@@ -3,9 +3,9 @@
  * (GET /sessions/{id}/harness, src/orchestrator/harness_panel.py); a part that is not there is not drawn.
  * The mode changes on a click here and nowhere else. */
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
-  var { homeText, homePost } = require('./home.js');
+  var { homeText, homePost, homeCan } = require('./home.js');
 }
-var HARN = { by: {}, runs: {}, open: null, busy: null, say: {}, turn: 0, focus: null };
+var HARN = { by: {}, runs: {}, open: null, busy: null, say: {}, turn: 0, focus: null, chatSay: {}, chatOpen: null, chatBusy: null, chatSure: null, keep: '' };
 const HARN_EVERY = 20000;
 
 function harnessOf(job) { return HARN.by[job] || {}; }
@@ -29,6 +29,47 @@ function harnessMenuHtml(a, m) {
       stuck ? '<p class="mode-note">' + homeText(m.why) + '</p>' :
       m.can_wait ? '<p class="mode-note">It is in the middle of something, so a choice counts when this turn ends.</p>' : '') +
     (said && !said.ok ? '<p class="model-refused" role="alert">' + homeText(said.detail) + '</p>' : '') + '</div>';
+}
+// What the person may do with this agent's chat, each only on their click: condense it now (what to keep is optional), or start a
+// new chat in the same place (the running one is stopped and stays readable). Both are refused in words in the middle of a turn.
+function harnessChatHtml(a, runs) {
+  if (!a || !homeCan(a, 'send')) return '';
+  var id = homeText(a.id), open = HARN.chatOpen === a.id, busy = HARN.chatBusy === a.id, said = HARN.chatSay[a.id];
+  var menu = '';
+  if (open) {
+    menu = '<div class="model-menu chat-menu" role="menu" aria-label="This chat of ' + homeText(a.name) + '">' +
+      '<label class="mode-note" for="chat-keep">Condense this chat now. What should it keep? (optional)</label>' +
+      '<input type="text" id="chat-keep" class="chat-keep" maxlength="500" value="' + homeText(HARN.keep || '') + '" data-chat="keep">' +
+      '<button type="button" role="menuitem" class="model-row" data-chat="compact" data-job="' + id + '"' + (busy ? ' disabled' : '') + '>Condense now</button>' +
+      (HARN.chatSure === a.id
+        ? '<p class="mode-note">' + homeText(a.name) + '\u2019s chat is stopped and stays readable. A new one starts in the same folder.' + harnessRunsWords(runs) + '</p>' +
+          '<button type="button" role="menuitem" class="model-row" data-chat="new-yes" data-job="' + id + '"' + (busy ? ' disabled' : '') + '>Start the new chat</button>' +
+          '<button type="button" role="menuitem" class="model-row" data-chat="new-no" data-job="' + id + '">Not now</button>'
+        : '<button type="button" role="menuitem" class="model-row" data-chat="new" data-job="' + id + '"' + (busy ? ' disabled' : '') + '>New chat in the same place</button>') +
+      (busy ? '<p class="mode-note" role="status">Working\u2026</p>' : '') +
+      (said && !said.ok ? '<p class="model-refused" role="alert">' + homeText(said.detail) + '</p>' : '') + '</div>';
+  }
+  return '<span class="model-pick chat-pick"><button type="button" class="model-btn chat-btn" data-chat="toggle" data-job="' + id + '" aria-haspopup="true" aria-expanded="' + open +
+    '" title="Condense this chat, or start a new one in the same place">This chat</button>' + menu +
+    '<span class="model-say" role="status" aria-live="polite">' + (!open && said ? homeText(said.detail) : '') + '</span></span>';
+}
+// What a new chat takes with it: the commands the agent has running (its tests, a build) end when its chat does.
+function harnessRunsWords(runs) {
+  var live = (runs || []).filter(function(c) { return c && c.running; }); if (!live.length) return '';
+  var now = (typeof netNow === 'function' ? netNow() : Date.now()) / 1000;
+  var mins = live.map(function(c) { return typeof c.started === 'number' ? Math.max(0, Math.round((now - c.started) / 60)) : null; }).filter(function(m) { return m !== null; });
+  var longest = mins.length ? Math.max.apply(null, mins) : null;
+  var since = longest === null ? '' : longest < 1 ? ', just started' : ', ' + longest + (longest === 1 ? ' minute' : ' minutes') + ' in';
+  return live.length === 1 ? ' Its running command' + since + ', is stopped too.' : ' Its ' + live.length + ' running commands' + (longest === null ? '' : ', the longest ' + (longest < 1 ? 'just started' : longest + (longest === 1 ? ' minute' : ' minutes') + ' in')) + ', are stopped too.';
+}
+async function harnessChatDo(job, path, body) {
+  if (HARN.chatBusy) return;
+  HARN.chatBusy = job; delete HARN.chatSay[job]; harnessRepaint();
+  var out = await homePost(path, body);
+  HARN.chatBusy = null; HARN.chatSure = null;
+  HARN.chatSay[job] = { ok: !!out.ok, detail: out.detail || 'It could not be done.' };
+  if (out.ok) { HARN.chatOpen = null; HARN.keep = ''; }
+  harnessRepaint(out.ok ? '.chat-btn' : '.chat-menu button:not([disabled])');
 }
 // The agent's own list of what it means to do: one line with what it does now; opened, what is left and the last few that are done.
 function harnessTasksHtml(job) {
@@ -112,7 +153,19 @@ async function harnessBack(job) {
   await harnessRead(job); harnessRepaint('.mode-menu button:not([disabled])');
 }
 if (typeof document !== 'undefined') {
+  document.addEventListener('input', function(e) { if (e.target.dataset && e.target.dataset.chat === 'keep') HARN.keep = e.target.value; });
   document.addEventListener('click', function(e) {
+    var c = e.target.closest && e.target.closest('[data-chat]');
+    if (c && c.dataset.job) {
+      var cj = c.dataset.job, ck = c.dataset.chat;
+      if (ck === 'toggle') { var was = HARN.chatOpen === cj; HARN.chatOpen = was ? null : cj; HARN.chatSure = null; delete HARN.chatSay[cj]; harnessRepaint(was ? '.chat-btn' : '.chat-menu button:not([disabled])'); }
+      else if (ck === 'compact') harnessChatDo(cj, '/agents/compact', { session: cj, keep: HARN.keep || '' });
+      else if (ck === 'new') { HARN.chatSure = cj; harnessRepaint('.chat-menu [data-chat="new-yes"]'); }
+      else if (ck === 'new-no') { HARN.chatSure = null; harnessRepaint('.chat-menu button:not([disabled])'); }
+      else if (ck === 'new-yes') harnessChatDo(cj, '/agents/new-chat', { session: cj });
+      return;
+    }
+    if (HARN.chatOpen && !(e.target.closest && e.target.closest('.chat-pick'))) { HARN.chatOpen = null; HARN.chatSure = null; harnessRepaint(); }
     var b = e.target.closest && e.target.closest('[data-mode]');
     if (!b) { if (HARN.open && !(e.target.closest && e.target.closest('.mode-pick'))) { HARN.open = null; harnessRepaint(); } return; }
     var job = b.dataset.job, what = b.dataset.mode;
@@ -133,4 +186,4 @@ if (typeof document !== 'undefined') document.addEventListener('click', function
   if (!e.target.closest || !e.target.closest('[data-hd-status]') || String(getSelection() || '')) return;
   HARN.statusOpen = !HARN.statusOpen; if (typeof talkPaintFrame === 'function') talkPaintFrame(); if (typeof detPaint === 'function') detPaint(true);
 });
-if (typeof module !== 'undefined' && module.exports) module.exports = { HARN_HELD, HARN, harnessModeHtml, harnessTasksHtml, harnessStatusHtml, harnessSays, harnessTailHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { HARN_HELD, HARN, harnessChatHtml, harnessRunsWords, harnessModeHtml, harnessTasksHtml, harnessStatusHtml, harnessSays, harnessTailHtml };
