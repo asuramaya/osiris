@@ -5,11 +5,11 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homePost, pctHtml } = require('./home.js');
   var { detWorkState } = require('./details.js');
+  var { markKey, markSvg, markWords } = require('./agentmark.js');
   var { listFilter, listAgentOrder, listProjectOrder, listBarParts, listStable, listInitials, listGone, listOff, LIST } = require('./agentlist.js');
 }
 // What a system is called: the lead's name and the word
 function crewSystemName(lead) { var n = String(lead || ''); return n.charAt(0).toUpperCase() + n.slice(1) + '\u2019s system'; }
-const CREW_STATE = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped' };
 // CREW_WORK_MS: the list no longer shows open counts; /work is read only for the project names
 // (the New agent form), so every ten minutes is plenty (it was a heavy read every minute).
 const CREW_TICK_MS = 8000, CREW_WORK_MS = 600000, CREW_SHELL_MS = 3000;
@@ -74,13 +74,6 @@ async function crewSure(job) {
 // is at work, amber and full needs you (and says so in words at the right), an open ring is idle, no dot is not
 // running. Who leads is the indent. After the name, how full its memory is, in the one colour scale (pctLevel). Helpers, unread mail and the turn's length are in the row's title
 // and on the agent's own page.
-const CREW_SYMBOL = {
-  working: '<svg class="crew-sym working" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4"/></svg>',
-  waiting: '<svg class="crew-sym waiting" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4"/></svg>',
-  idle: '<svg class="crew-sym idle" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="3.4" fill="none" stroke-width="1.2"/></svg>',
-  stopped: '<svg class="crew-sym stopped" viewBox="0 0 12 12" aria-hidden="true"></svg>',
-};
-const CREW_STATE_WORDS = { working: 'working', waiting: 'waiting for you', idle: 'idle', finished: 'finished, still open', stopped: 'stopped' };
 const CREW_ROLE = { leader: 'leader', worker: 'worker' };
 // The row's menu: Message, Stop, Restart, Pin, Move, On the map. Stop and Restart ask first, as before.
 function crewMenuHtml(s) {
@@ -142,15 +135,16 @@ function crewAgentHtml(s, live, at, roles) {
   var running = kids.filter(function(c) { return c.running; }).length, st = mine.status || {}, role = roles && roles[s.id];
   var state = s.state === 'finished' ? (s.open ? 'finished' : 'stopped') : s.state, mark = role && CREW_ROLE[role.role];
   var needs = crewNeeds(s), at0 = Date.parse(s.at || ''), mins = s.state === 'working' && at0 ? Math.floor(((typeof netNow === 'function' ? netNow() : Date.now()) - at0) / 60000) : 0;
-  var tip = s.name + (s.generation && s.generation.number ? ', generation ' + s.generation.number : '') + ' (' + (needs ? 'needs you' + (crewAsked(s) ? ': ' + crewAsked(s) + ' for you' : ': it waits for your answer') : CREW_STATE_WORDS[state]) + (mark ? ', ' + mark : '') + ')' + (s.line ? ': ' + s.line : '') +
+  var tip = s.name + (s.generation && s.generation.number ? ', generation ' + s.generation.number : '') + ' (' + (needs ? 'needs you' + (crewAsked(s) ? ': ' + crewAsked(s) + ' for you' : ': it waits for your answer') : markWords(s).toLowerCase().replace(/^./, function(c) { return c; })) + (mark ? ', ' + mark : '') + ')' + (s.line ? ': ' + s.line : '') +
     (mins >= 1 ? '. This turn has been running ' + (mins >= 60 ? crewCount(Math.floor(mins / 60), 'hour') : crewCount(mins, 'minute')) : '') +
     (st.context != null ? '. Its memory is ' + Math.max(0, Math.min(100, st.context)) + '% full' : '') + (st.mail ? '. ' + crewCount(st.mail, 'unread message') : '') +
     (running ? '. ' + crewCount(running, 'helper or command') + ' running' : '');
-  var symbol = '<span class="crew-symw">' + (needs ? CREW_SYMBOL.waiting : CREW_SYMBOL[state] || CREW_SYMBOL.idle) + '</span>';
+  var key = needs ? 'waiting' : markKey(s), symbol = '<span class="crew-symw">' + markSvg(key) + '</span>';
+  var word = needs ? CREW_NEEDS : key === 'working' ? '' : '<span class="crew-state">' + homeText(markWords(s)) + '</span>';
   return '<div class="crew-agent' + (role && role.role === 'worker' && role.leader ? ' crew-worker' : '') + '" draggable="true" data-key="' + homeText(s.name.toLowerCase()) + '" data-state="' + state + '"><button type="button" class="talk-pick crew-row" data-job="' + homeText(s.id) + '"' + (at.job === s.id ? ' aria-current="true"' : '') +   // the agent stays marked while one of its helpers is open
     ' aria-label="' + homeText(tip) + '" title="' + homeText(tip) + '">' + symbol +
     '<span class="crew-init" aria-hidden="true">' + homeText((CREW.ini && CREW.ini[s.name]) || s.name.charAt(0).toUpperCase()) + '</span><span class="crew-nm">' + homeText(s.name) + '</span>' + (st.context != null ? pctHtml(Math.max(0, Math.min(100, st.context)), 'crew-ctx') : '') +
-    (STARTING.at[s.id] ? '<span class="crew-right" data-starting="' + homeText(s.id) + '" data-short="1">' + homeText(startingWords(s.id, true)) + '</span>' : needs ? '<span class="crew-right" aria-hidden="true">' + CREW_NEEDS + '</span>' : '') + '</button>' +
+    (STARTING.at[s.id] ? '<span class="crew-right" data-starting="' + homeText(s.id) + '" data-short="1">' + homeText(startingWords(s.id, true)) + '</span>' : word ? '<span class="crew-right" aria-hidden="true">' + word + '</span>' : '') + '</button>' +
     '<button type="button" class="crew-more-btn" data-list="menu" data-key="' + homeText(s.id) + '" aria-label="More for ' + homeText(s.name) + '" aria-expanded="' + (LIST.menu === s.id) + '" title="More">\u22EF</button>' +
     (LIST.menu === s.id ? crewMenuHtml(s) : '') + '</div>' + crewHelperRowsHtml(s, kids, at);
 }
@@ -191,7 +185,7 @@ async function crewTrust(seat) {
 function crewOffHtml(seats, project, ui) {
   return seats.map(function(a) {
     var said = ui.said['start:' + a.id], busy = ui.busy['start:' + a.id];
-    return '<div class="crew-off" title="' + homeText(a.name) + ' is not running"><span class="crew-symw">' + CREW_SYMBOL.stopped + '</span><span class="crew-init" aria-hidden="true">' + homeText(a.name.charAt(0).toUpperCase()) + '</span><span class="talk-pick-name crew-nm">' + homeText(a.name) + '</span><button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '" title="Continues its last session, or starts a new one. Uses your usage."' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? '<span data-starting="' + homeText(a.id) + '" data-short="1">' + homeText(startingWords(a.id, true) || 'Starting\u2026') + '</span>' : 'Start') + '</button></div>' +
+    return '<div class="crew-off" title="' + homeText(a.name) + ' is not running"><span class="crew-symw">' + markSvg('off') + '</span><span class="crew-init" aria-hidden="true">' + homeText(a.name.charAt(0).toUpperCase()) + '</span><span class="talk-pick-name crew-nm">' + homeText(a.name) + '</span><span class="crew-state">Not running</span><button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '" title="Continues its last session, or starts a new one. Uses your usage."' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? '<span data-starting="' + homeText(a.id) + '" data-short="1">' + homeText(startingWords(a.id, true) || 'Starting\u2026') + '</span>' : 'Start') + '</button></div>' +
       (said && said.trust ? crewTrustHtml(a, said.trust, busy) : said ? '<div class="home-result ' + (said.ok ? 'ok' : 'bad') + '" role="' + (said.ok ? 'status' : 'alert') + '">' + homeText(said.detail) + (said.again ? ' <button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '">Try again</button>' : '') + '</div>' : '');
   }).join('');
 }
@@ -212,27 +206,41 @@ function crewTreeHtml(sessions, seats, ui, at) {
   var up = function(p) { return by[p].live.length || pinnedP.indexOf(p) >= 0 || LIST.view.sort === 'name'; };
   var ordered = listProjectOrder(names, activity, LIST.view);
   var shown = listStable(ordered.filter(up).concat(ordered.filter(function(p) { return !up(p); })), 'projects', function(p) { return p; });
-  var one = function(p) {
-    var folded = LIST.view.folded.indexOf(p) >= 0, agents = crewOrder(listStable(listAgentOrder(by[p].live, LIST.view, ui.live), 'agents:' + p, function(s) { return s.id; }), ui.roles);
-    return '<section class="crew-project' + (folded ? ' folded' : '') + '"><div class="crew-phead"><button type="button" class="crew-caret" data-list="fold" data-key="' + homeText(p) + '" aria-expanded="' + !folded + '" aria-label="' + (folded ? 'Show' : 'Hide') + ' the agents of ' + homeText(p) + '" title="' + (folded ? 'Show' : 'Hide') + ' the agents"><span aria-hidden="true">' + (folded ? '\u25B8' : '\u25BE') + '</span></button>' +
-      '<button type="button" class="crew-name" data-crew="project" data-id="' + homeText(p) + '"' + (at.project === p ? ' aria-current="true"' : '') + '><span>' + homeText(p) + '</span>' + (folded ? '<span class="crew-right">' + (by[p].live.some(crewNeeds) ? CREW_NEEDS : '') + '</span>' : '') + '</button></div>' +
-      (folded ? '' : agents.map(function(s) { return crewAgentHtml(s, ui.live, at, ui.roles); }).join('') + crewOffHtml(by[p].off, p, ui)) + '</section>';
+  var one = function(p, only) {
+    var mine = only || by[p] || { live: [], off: [] }, folded = LIST.view.folded.indexOf(p) >= 0, agents = crewOrder(listStable(listAgentOrder(mine.live, LIST.view, ui.live), 'agents:' + p, function(s) { return s.id; }), ui.roles);
+    return '<section class="crew-project' + (folded ? ' folded' : '') + '"><div class="crew-phead"><button type="button" class="crew-caret" data-list="fold" data-key="' + homeText(p) + '" aria-expanded="' + !folded + '" aria-label="' + (folded ? 'Show' : 'Hide') + ' the agents of ' + homeText(p) + '" title="' + (folded ? 'Show' : 'Hide') + ' the agents">' + (folded ? crewCount(mine.live.length, 'agent') + ' hidden' : 'Hide') + '</button>' +
+      '<button type="button" class="crew-name" data-crew="project" data-id="' + homeText(p) + '"' + (at.project === p ? ' aria-current="true"' : '') + '><span>' + homeText(p) + '</span>' + (folded ? '<span class="crew-right">' + (mine.live.some(crewNeeds) ? CREW_NEEDS : '') + '</span>' : '') + '</button></div>' +
+      (folded ? '' : agents.map(function(s) { return crewAgentHtml(s, ui.live, at, ui.roles); }).join('') + crewOffHtml(mine.off, p, ui)) + '</section>';
   };
-  // Projects led by the same seat stand under one heading with the lead's name; the ones at rest are one closed line each,
-  // opened by a press. A project of two leads stands under the larger system (the server's answer). Projects of no lead stay as they were.
-  var so = (CREW.sys && CREW.sys.system_of) || {}, heads = [], sysBy = {}, rest = CREW.rest || (CREW.rest = {});
+  // Projects led from one place are a system: one heading with the lead's name, the lead first, then its projects. A system at rest
+  // (nobody works in it, none of it pinned or open) is ONE line, "Ada's system, 9 at rest", opened by a press; the page of the system
+  // keeps all its projects, so they never stand twice on one screen. A project of two systems stands under the larger (the server's order).
+  var drop = function(c) { return String(c).replace(/^repo:/, ''); }, systems = (CREW.sys && CREW.sys.systems) || [], rest = CREW.rest || (CREW.rest = {}), sysOf = {}, led = {};
+  systems.forEach(function(f) { led[f.name.toLowerCase()] = f; f.projects.map(drop).concat(f.head ? [drop(f.head)] : []).forEach(function(p) { if (!sysOf[p]) sysOf[p] = f; }); });
+  var heads = [], sysBy = {};
   shown.forEach(function(p) {
-    var f = so[p]; if (!f) { heads.push({ solo: p }); return; }
-    if (!sysBy[f]) { sysBy[f] = { name: f, ps: [] }; heads.push(sysBy[f]); }
-    sysBy[f].ps.push(p);
+    var f = sysOf[p]; if (!f) { heads.push({ solo: p }); return; }
+    if (!sysBy[f.name]) { sysBy[f.name] = { f: f }; heads.push(sysBy[f.name]); }
   });
-  heads = heads.reduce(function(out, h) { if (h.ps && h.ps.length < 2) h.ps.forEach(function(p) { out.push({ solo: p }); }); else out.push(h); return out; }, []);   // one project of a lead on the list is just that project
-  var resting = function(p) { return !by[p].live.length && pinnedP.indexOf(p) < 0 && at.project !== p && !rest[p]; };
-  var system = function(h) {
-    var key = 'system:' + h.name, folded = LIST.view.folded.indexOf(key) >= 0, n = h.ps.length;
-    return '<section class="crew-system' + (folded ? ' folded' : '') + '"><div class="crew-shead"><button type="button" class="crew-caret" data-list="fold" data-key="' + homeText(key) + '" aria-expanded="' + !folded + '" aria-label="' + (folded ? 'Open ' : 'Fold ') + homeText(crewSystemName(h.name)) + '"></button>' +
-      '<button type="button" class="crew-sname" data-crew="system" data-id="' + homeText(h.name) + '"' + (at.project === h.name && typeof TALK !== 'undefined' && TALK.system ? ' aria-current="true"' : '') + ' title="Open the page of ' + homeText(crewSystemName(h.name)) + ', with the work of all its projects">' + homeText(crewSystemName(h.name)) + '</button><span class="crew-scount">' + crewCount(n, 'project') + '</span></div>' +
-      (folded ? '' : h.ps.map(function(p) { return resting(p) ? '<button type="button" class="crew-rest" data-crew-rest="' + homeText(p) + '" aria-label="Open ' + homeText(p) + ', at rest">' + homeText(p) + '<small>at rest</small></button>' : one(p); }).join('')) + '</section>';
+  systems.forEach(function(f) { if (!sysBy[f.name] && f.projects.length > 1) { sysBy[f.name] = { f: f }; heads.push(sysBy[f.name]); } });   // all at rest and not in the lists: still its one line
+  var pageOf = function(f) { return typeof TALK !== 'undefined' && TALK.system && at.project === f.name; };
+  var isLead = function(f, s) { return String(s.name).toLowerCase() === f.name.toLowerCase(); };
+  var system = function(f) {
+    var ps = f.projects.map(drop), home = f.head ? drop(f.head) : '', key = 'system:' + f.name, folded = LIST.view.folded.indexOf(key) >= 0;
+    var works = ps.concat(home ? [home] : []).some(function(p) { return (by[p] && by[p].live.length) || pinnedP.indexOf(p) >= 0 || (at.project === p && !pageOf(f)); });
+    var name = '<button type="button" class="crew-sname" data-crew="system" data-id="' + homeText(f.name) + '"' + (pageOf(f) ? ' aria-current="true"' : '') + ' title="Open the page of ' + homeText(crewSystemName(f.name)) + ', with the work of all its projects">' + homeText(crewSystemName(f.name)) + '</button>';
+    if (!works && !rest[key]) return '<section class="crew-system rest"><div class="crew-shead">' + name + '<button type="button" class="crew-scount" data-crew-rest="' + homeText(key) + '" aria-label="Open the ' + ps.length + ' projects of ' + homeText(crewSystemName(f.name)) + '">' + ps.length + ' at rest</button></div></section>';
+    var lead = sessions.find(function(s) { return isLead(f, s) && !listGone(s); }), leadSeat = lead ? null : (seats || []).find(function(a) { return String(a.name).toLowerCase() === f.name.toLowerCase(); });
+    var leadHtml = lead ? crewAgentHtml(lead, ui.live, at, ui.roles) : leadSeat ? crewOffHtml([leadSeat], leadSeat.project, ui) : '';
+    // the lead stands first, once: not again in the project it works in
+    var without = function(c) { return { live: c.live.filter(function(s) { return !isLead(f, s); }), off: c.off.filter(function(a) { return String(a.name).toLowerCase() !== f.name.toLowerCase(); }) }; };
+    var body = ps.concat(home && ps.indexOf(home) < 0 ? [home] : []).map(function(p) {
+      var c = by[p] ? without(by[p]) : null, container = p === home && ps.indexOf(p) < 0;
+      if (c && (c.live.length || c.off.length || (!container && pinnedP.indexOf(p) >= 0))) return one(p, c);
+      return container ? '' : '<button type="button" class="crew-rest" data-crew-rest="' + homeText(p) + '" aria-label="Open ' + homeText(p) + ', at rest">' + homeText(p) + '<small>at rest</small></button>';
+    }).join('');
+    return '<section class="crew-system' + (folded ? ' folded' : '') + '"><div class="crew-shead"><button type="button" class="crew-caret" data-list="fold" data-key="' + homeText(key) + '" aria-expanded="' + !folded + '" aria-label="' + (folded ? 'Open ' : 'Fold ') + homeText(crewSystemName(f.name)) + '">' + (folded ? 'Open' : 'Hide') + '</button>' + name +
+      '<span class="crew-scount">' + crewCount(ps.length, 'project') + '</span></div>' + (folded ? '' : leadHtml + body) + '</section>';
   };
   var bar = listBarParts(LIST.view);
   return '<button type="button" class="crew-expand" data-list="wide" aria-expanded="' + !!LIST.wide + '" aria-label="' + (LIST.wide ? 'Close the full list' : 'Open the full list') + '" title="' + (LIST.wide ? 'Close the full list' : 'Open the full list') + '"><span aria-hidden="true">' + (LIST.wide ? '\u2715' : '\u2630') + '</span></button>' +
@@ -241,7 +249,7 @@ function crewTreeHtml(sessions, seats, ui, at) {
     '<span class="crew-tools">' + bar.tools + '</span>' +
     (ui.needs && ui.needs.count ? '<button type="button" class="crew-unread crew-gcount" data-crew="project" data-id="*" title="What needs you, in every project" aria-label="' + ui.needs.count + ' need you, in every project">' + ui.needs.count + '</button>' : '') + '</div>' +
     bar.chips + '<p class="crew-say" role="status" aria-live="polite">' + homeText(LIST.say) + '</p>' +
-    (heads.map(function(h) { return h.solo ? one(h.solo) : system(h); }).join('') || (typeof firstdayOn === 'function' && firstdayOn() ? firstdayListHtml() : '') || '<p class="home-quiet">' + (LIST.view.states.length || LIST.view.roles.length ? 'No agent fits the filter.' : (typeof firstdayOn === 'function' && firstdayOn() ? '' : 'No agent is running.')) + '</p>');
+    (heads.map(function(h) { return h.solo ? one(h.solo) : system(h.f); }).join('') || (typeof firstdayOn === 'function' && firstdayOn() ? firstdayListHtml() : '') || '<p class="home-quiet">' + (LIST.view.states.length || LIST.view.roles.length ? 'No agent fits the filter.' : (typeof firstdayOn === 'function' && firstdayOn() ? '' : 'No agent is running.')) + '</p>');
 }
 
 // ── A project's open work ───────────────────────────────────────────────────

@@ -296,7 +296,7 @@ function gmGroups() {
   var n = {}; IM.shown.forEach(function(t) { n[t.kind.group] = (n[t.kind.group] || 0) + 1; }); n.people = IM.agents.filter(function(a) { return !a.stands; }).length;
   return IM.data.groups.filter(function(g) { return n[g.key] || GM.group === g.key; }).map(function(g) { return { key: g.key, name: g.name, n: n[g.key] || 0 }; });
 }
-function gmState(s) { return { working: 'Working', waiting: 'Waits for you', idle: 'Resting', finished: 'Finished', stopped: 'Stopped' }[s] || 'Not here now'; }
+function gmState(s) { return typeof markWords === 'function' && s ? markWords({ state: s, open: true }) : 'Not here now'; }
 function gmAgo(at) { return at && typeof homeAgo === 'function' ? homeAgo(at, typeof netNow === 'function' ? netNow() : Date.now()) : ''; }
 function gmTipHtml(n) {
   if (n.t === 'k') return tieTipHtml(n);
@@ -456,10 +456,11 @@ function gmPaint() {
   });
   GM.nodes.forEach(function(n) {
     if (n.t !== 'a' && n.t !== 'y') return; var s = n.a.state, r = n.gone ? Math.max(2.2, 3.2 * Math.min(1.4, z)) : Math.max(5, n.r * Math.min(1.5, z)); x.globalAlpha = (gmLit(n, f) || H === n ? 1 : dim) * (gmApartFrom(n) ? 0.12 : 1);
-    var col = n.t === 'y' ? C.text : s === 'working' ? C.green : s === 'waiting' ? C.amber : C.muted;
+    var col = n.t === 'y' ? C.text : s === 'working' ? C.green : s === 'awaiting' ? C.blue : s === 'waiting' ? C.amber : C.muted;
     if (n.gone) { x.fillStyle = C.muted; x.beginPath(); x.arc(X(n), Y(n), r, 0, 7); x.fill(); return; }
     x.fillStyle = C.bg; x.beginPath(); x.arc(X(n), Y(n), r, 0, 7); x.fill(); x.strokeStyle = col; x.lineWidth = 2; x.stroke();
     if (s === 'working' || s === 'waiting' || n.t === 'y') { x.fillStyle = col; x.beginPath(); x.arc(X(n), Y(n), r * 0.5, 0, 7); x.fill(); }
+    else if (s === 'awaiting') { x.fillStyle = col; x.beginPath(); x.arc(X(n), Y(n), r * 0.5, -Math.PI / 2, Math.PI / 2); x.fill(); }   // half full: its turn is over, its command runs
   });
   if (H && !H.line) { x.globalAlpha = 1; x.strokeStyle = C.text; x.lineWidth = 1.5; x.beginPath(); x.arc(X(H), Y(H), H.t === 'p' ? H.r * z + 4 : Math.max(8, H.r * Math.min(1.5, z) + 4), 0, 7); x.stroke(); }
   if (GM.chosen && GM.by[GM.chosen]) { var S = GM.by[GM.chosen]; x.globalAlpha = 1; x.strokeStyle = C.blue; x.lineWidth = 2; x.beginPath(); x.arc(X(S), Y(S), Math.max(8, S.r * Math.min(1.5, z) + 5), 0, 7); x.stroke(); }

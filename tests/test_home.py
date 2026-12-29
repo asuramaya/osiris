@@ -325,3 +325,27 @@ def test_a_record_that_says_working_but_wrote_nothing_for_an_hour_is_idle_not_at
     assert state(0.1) == "working" and state(0.8) == "working"          # a long step is still at work
     assert state(1.2) == "idle" and state(10) == "idle"              # nothing written for hours: a dead record
     assert state(10, "blocked") == "waiting"                        # what waits for the operator is not touched
+
+
+def test_an_agent_whose_turn_is_over_but_whose_own_command_runs_is_awaiting_not_idle() -> None:
+    def one(kinds: list[str], tasks: int = 1, hours: float = 0.1, status: str = "busy", doing: str = "") -> dict[str, Any]:
+        job = {**_job("working", hours), "tempo": "idle", "inFlight": {"tasks": tasks, "queued": 0, "kinds": kinds}}
+        row = {"id": "x", "status": status}
+        return sessions([row], {"x": job}, {"x": "osiris"}, NOW, doing=lambda _j: doing)[0]
+
+    got = one(["local_bash"], doing="Running tests")
+    assert got["state"] == "awaiting" and got["waits"] == "Waiting for its tests" and got["since"]
+    assert one(["local_bash"])["waits"] == "Waiting for a running command"
+    assert one(["local_agent"])["waits"] == "Waiting for a helper"
+    assert one(["monitor"])["state"] == "idle"                      # a monitor watches and holds nothing
+    assert one(["local_bash"], tasks=0)["state"] == "idle"           # nothing counted in flight
+    assert one(["local_bash"], status="idle")["state"] == "idle"     # the list does not say busy
+
+
+def test_a_command_that_has_run_for_hours_does_not_keep_an_agent_looking_busy() -> None:
+    from src.orchestrator import home
+
+    job = {**_job("working", 0.1), "tempo": "idle", "inFlight": {"tasks": 1, "queued": 0, "kinds": ["local_bash"]}}
+    home._FIRST_AWAITED["x"] = NOW - timedelta(hours=3)
+    got = sessions([{"id": "x", "status": "busy"}], {"x": job}, {"x": "osiris"}, NOW)[0]
+    assert got["state"] == "idle" and "x" not in home._FIRST_AWAITED

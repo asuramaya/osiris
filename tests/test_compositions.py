@@ -4193,3 +4193,17 @@ async def test_an_agents_row_says_what_it_last_did_and_its_name_stands_under_who
     got = await object_items(actions.pool, [agent], with_object_cols=True, with_context=True)
     assert got[0]["title"] == "Mend the last replacements of the map", got
     assert got[0]["who_name"] == "ldseat", got
+
+
+async def test_a_mails_row_names_the_seats_it_was_written_to(actions: Actions) -> None:
+    from src.orchestrator.compositions import object_items
+
+    sender = await actions.create_or_find_object("Seat", "seat:mt000001", "test")
+    mail = await actions.create_or_find_object("Message", "message:mt1", "test")
+    for n, name in enumerate(["mtone", "mttwo"], 2):
+        seat = await actions.create_or_find_object("Seat", f"seat:mt00000{n}", "test")
+        await actions.assert_property(seat, "name", name, "test", NOW, 0.9)
+        await actions.create_link(mail, seat, "addressed_to", "test", NOW, 0.9)
+    lone = await actions.create_or_find_object("Message", "message:mt2", "test")
+    got = await object_items(actions.pool, [mail, lone], with_object_cols=True, with_context=True)
+    assert sender and got[0]["to"] == ["mtone", "mttwo"] and "to" not in got[1], got

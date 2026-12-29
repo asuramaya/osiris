@@ -1547,8 +1547,6 @@ select.field:focus, input.field:focus { border-color: var(--border-focus); }
   align-items: center;
   gap: 6px;
 }
-.shelf summary::before { content: "▸"; color: var(--faint); font-size: 11px; }
-.shelf[open] summary::before { content: "▾"; color: var(--muted); }
 .comp {
   display: flex;
   flex-direction: column;
@@ -2300,7 +2298,7 @@ button.home-act:disabled { opacity: .55; cursor: default; }
 .own-bar:hover { color: var(--text-strong); } .own-bar:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 .own-when { flex: none; color: var(--muted); font-size: 12px; } .own-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .own-jump { position: absolute; right: 16px; bottom: 8px; display: flex; align-items: center; border: 1px solid var(--border2); border-radius: 8px; background: var(--panel); color: var(--muted); font-size: 12px; }
-.own-jump button { width: 32px; height: 32px; padding: 0; border: 0; background: none; color: inherit; font-size: 14px; cursor: pointer; }
+.own-jump button { min-width: 32px; height: 32px; padding: 0 8px; border: 0; background: none; color: inherit; font-size: 14px; cursor: pointer; }
 .own-jump button:hover, .own-jump button:focus-visible { color: var(--text-strong); }
 .own-bar[hidden], .own-jump[hidden] { display: none; }
 .talk-plain { white-space: pre-wrap; margin: 0; }
@@ -2595,7 +2593,9 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .crew-phead .crew-name { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; }
 .crew-right { margin-left: auto; display: inline-flex; align-items: center; min-width: 1.6em; justify-content: flex-end; font-size: 12px; }
 .crew-symw { flex: none; display: inline-grid; place-items: center; width: 12px; height: 20px; }
-.crew-off .home-act { margin-left: auto; }
+.crew-off .home-act { margin-left: 0; }
+.crew-state { flex: none; margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.crew-right .crew-state { margin-left: 0; }
 .talk-resize { position: absolute; z-index: 15; top: 0; bottom: 0; left: calc(var(--list-w, 290px) - 3px); width: 6px; cursor: col-resize; touch-action: none; }
 .talk-resize:hover, .talk-resize:focus-visible { background: var(--accent); opacity: .5; outline: none; }
 @media (min-width: 821px) {
@@ -2801,7 +2801,8 @@ details.talk-stretch > .st, details.st-early > .st { margin-left: 0; }
 .crew-sym.working { fill: var(--green); }
 .crew-sym.waiting { fill: var(--amber); }
 .crew-sym.idle { stroke: var(--muted); }
-.crew-sym.stopped { stroke: var(--faint); }
+.crew-sym.awaiting { stroke: var(--blue); fill: var(--blue); }
+.crew-sym.off { stroke: var(--faint); }
 .crew-nm { font-weight: 400; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crew-row[aria-current] .crew-nm { font-weight: 600; color: var(--text-strong); }
 .crew-what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
@@ -2882,8 +2883,8 @@ details.talk-stretch > .st, details.st-early > .st { margin-left: 0; }
 /* the fold arrow stands after the name, and only where it says something: on a folded project, or under the pointer */
 .crew-caret { order: 2; display: grid; place-items: center; width: 24px; height: auto; min-height: 26px; padding: 0; line-height: 1; }
 @media (hover: hover) {
-  .crew-caret[aria-expanded="true"], .crew-off .home-act { opacity: 0; }
-  .crew-phead:hover .crew-caret, .crew-caret:focus-visible, .crew-off:hover .home-act, .crew-off .home-act:is(:focus-visible, [aria-busy="true"]) { opacity: 1; }
+  .crew-caret[aria-expanded="true"] { opacity: 0; }   /* Start beside "Not running" is always in sight: the one thing to do to it */
+  .crew-phead:hover .crew-caret, .crew-caret:focus-visible { opacity: 1; }
 }
 
 /* The model at the foot of the message box: a quiet button with a small menu (modelpick.js) */
@@ -3801,3 +3802,17 @@ button.sd-open { cursor: pointer; }
 .st > summary::before { margin-left: -12px; }
 .st > :not(summary) { margin-left: 14px; }
 @media (prefers-reduced-motion: reduce) { .st > summary::before, .talk-stretch > summary::before, .st-early > summary::before { transition: none; } }
+.hd-mark { display: inline-grid; place-items: center; width: 12px; height: 12px; vertical-align: -1px; }
+.hd-state { font-size: 12px; font-weight: 400; color: var(--muted); }
+
+/* a fold is a word, never a triangle: "Hide" under the pointer, "3 agents hidden" where it is folded */
+.crew-caret { width: auto; min-width: 32px; padding: 0 6px; font-size: 12px; white-space: nowrap; }
+
+/* a line that opens is a line: no triangle in front of it (the browser's own one goes), the pointer and the focus tell it opens */
+details > summary { list-style: none; }
+details > summary::-webkit-details-marker, details > summary::marker { display: none; content: ""; }
+details > summary:hover { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+details > summary:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.own-jump button { font-size: 12px; }
+.own-jump > span { font-size: 12px; color: var(--muted); }
+.sd-arrow { width: auto; min-width: 32px; padding: 0 8px; font-size: 12px; }

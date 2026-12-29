@@ -124,7 +124,7 @@ function firstdayInnerHtml() {
     return '<div class="firstday-empty"><p class="home-quiet">Nothing has been written here yet. Connect a program, then start it in a project folder and say:</p><p class="firstday-say">' + homeText(d.first_sentence || '') + '</p>' + firstdayConnectHtml() + '</div>';
   }
   var chips = d.programs.length ? '<div class="firstday-chips" role="group" aria-label="Which program">' + firstdayProgramsHtml('home-act firstday-chip') + '</div>' : '';
-  return chips + firstdayBackupHtml() + firstdayGroupHtml('Handoff', d.handoffs, '\u2192', (d.more || {}).handoffs) + firstdayGroupHtml('Open promises', d.promises, '\u2026', (d.more || {}).promises, d.kept ? d.kept + ' more kept, so ' + (d.promises.length + ((d.more || {}).promises || 0) + d.kept) + ' in all' : '') + firstdayGroupHtml('Decisions', d.decisions, '\u25CF', (d.more || {}).decisions);
+  return chips + firstdayBackupHtml() + firstdayGroupHtml('Handoff', d.handoffs, '', (d.more || {}).handoffs) + firstdayGroupHtml('Open promises', d.promises, '\u2026', (d.more || {}).promises, d.kept ? d.kept + ' more kept, so ' + (d.promises.length + ((d.more || {}).promises || 0) + d.kept) + ' in all' : '') + firstdayGroupHtml('Decisions', d.decisions, '\u25CF', (d.more || {}).decisions);
 }
 // true once the answer is in (the first read may still be on its way when a page is opened)
 function firstdayReady() { return FIRSTDAY.data ? Promise.resolve(true) : firstdayLoad().then(function() { return !!FIRSTDAY.data; }); }

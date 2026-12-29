@@ -152,7 +152,7 @@ function convoThreadYou(c, t) { return convoThreadMsgs(c, t).filter(function(m) 
 function convoThreadHtml(c, t, rank, now) {
   var open = convoThreadOpen(t, rank), waits = (t.waiting || []).length ? 'Waits for ' + convoNames(t.waiting.map(function(n) { return n === 'You' ? 'you' : n; }), 3) : '', you = (t.waiting || []).indexOf('You') >= 0;
   var meta = [t.by || '', t.count + (t.count === 1 ? ' message' : ' messages'), typeof sideShort === 'function' ? sideShort(t.last_at, now) : ''].filter(Boolean).join(' · ');
-  var head = '<button type="button" class="rm-thh" data-convo-do="thread" data-thread="' + homeText(String(t.id)) + '" data-open="' + open + '" aria-expanded="' + open + '"><span class="rm-thc" aria-hidden="true">' + (open ? '▾' : '▸') + '</span><span class="rm-tht">' + (open ? '' : '<b>' + homeText(t.first || 'A message') + '</b>') +
+  var head = '<button type="button" class="rm-thh" data-convo-do="thread" data-thread="' + homeText(String(t.id)) + '" data-open="' + open + '" aria-expanded="' + open + '"><span class="rm-tht">' + (open ? '' : '<b>' + homeText(t.first || 'A message') + '</b>') +
     '<span class="rm-thm">' + homeText(meta) + '</span></span>' + (waits ? '<span class="rm-thw' + (you ? ' sd-amber' : '') + '">' + homeText(waits) + '</span>' : '') + '</button>';
   if (!open) return '<section class="rm-thread done" data-thread="' + homeText(String(t.id)) + '">' + head + '</section>';
   var msgs = convoThreadMsgs(c, t), say = CONVOS.tsaid && String(CONVOS.tsaid.id) === String(t.id) ? CONVOS.tsaid : null;

@@ -13,7 +13,7 @@ function harnessModeHtml(a) {
   var m = harnessOf(a.id).mode; if (!m) return '';
   var id = homeText(a.id), open = HARN.open === a.id;
   return '<span class="model-pick mode-pick"><button type="button" class="model-btn mode-btn" data-mode="toggle" data-job="' + id + '" aria-haspopup="true" aria-expanded="' + open + '" title="What ' + homeText(a.name) + ' may do without asking you">' +
-    '<span class="mode-now">' + homeText(m.name) + '</span>' + (m.waiting ? '<span class="mode-next"> → ' + homeText(m.waiting.name) + '</span>' : '') + ' <span aria-hidden="true">\u25BE</span></button>' + (open ? harnessMenuHtml(a, m) : '') +
+    '<span class="mode-now">' + homeText(m.name) + '</span>' + (m.waiting ? '<span class="mode-next"> → ' + homeText(m.waiting.name) + '</span>' : '') + '</button>' + (open ? harnessMenuHtml(a, m) : '') +
     '<span class="model-say" role="status" aria-live="polite">' + homeText(HARN.say[a.id] ? HARN.say[a.id].detail : '') + '</span></span>';
 }
 function harnessMenuHtml(a, m) {
@@ -61,7 +61,7 @@ function harnessStatusHtml(job, line, row) {
   // always in the same place, at the top of the right side, with the age of a summary
   var r = harnessSays(job, line, row), text = r.text; if (!text) return '';
   var open = !!HARN.statusOpen, age = r.at && typeof homeAgo === 'function' ? homeAgo(r.at, typeof netNow === 'function' ? netNow() : Date.now()) : '';
-  return '<button type="button" class="hd-status" data-hd-status aria-expanded="' + open + '" title="' + (open ? 'Show less' : 'Show all of it') + '"><b>Status</b><em>' + homeText(text.charAt(0).toUpperCase() + text.slice(1)) + '</em>' + (age ? '<span>' + homeText(age) + '</span>' : '') + '</button>';
+  return '<button type="button" class="hd-status" data-hd-status aria-expanded="' + open + '" title="' + (open ? 'Show less' : 'Show all of it') + '"><b>Status</b>' + (row && row.state && typeof markKey === 'function' && markKey(row) !== 'working' ? '<span class="hd-mark">' + markSvg(markKey(row)) + '</span><span class="hd-state">' + homeText(markWords(row)) + '</span>' : '') + '<em>' + homeText(text.charAt(0).toUpperCase() + text.slice(1)) + '</em>' + (age ? '<span>' + homeText(age) + '</span>' : '') + '</button>';
 }
 function harnessTailHtml(talk) { return talk.job && !talk.sub && !talk.project ? harnessTasksHtml(talk.job) : ''; }
 

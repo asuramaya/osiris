@@ -741,7 +741,7 @@ def test_an_agents_row_says_when_it_last_did_something_never_now(chromium_availa
     assert ">1 min<" in got["agent"] and ">now<" not in got["agent"] and ">now<" in got["message"]
 
 
-def test_a_browser_with_nothing_stored_opens_global_and_status_says_the_bars_own_number(chromium_available: bool) -> None:  # noqa: F811
+def test_a_browser_with_nothing_stored_opens_global_and_status_leaves_the_numbers_to_the_bar(chromium_available: bool) -> None:  # noqa: F811
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
         async with async_playwright() as p:
@@ -756,12 +756,12 @@ def test_a_browser_with_nothing_stored_opens_global_and_status_says_the_bars_own
             await browser.close()
             return {"line": line, "proj": proj, "empty": empty, "errors": errors}
     got = _run(go())
-    assert "8 agents work, 4 rest." in got["line"] and "ask something" not in got["line"]
+    assert got["line"] == ""                    # the numbers are the foot bar's own: they stand once, there
     assert got["proj"].startswith("Status") and not got["errors"]
     assert got["empty"] == "StatusNobody is running here."          # an install nobody has used says that, not "0 agents work, 0 rest"
 
 
-def test_the_status_of_a_project_counts_what_waits_for_you_as_the_work_tab_does(chromium_available: bool) -> None:  # noqa: F811
+def test_the_status_of_a_project_leaves_what_waits_for_you_to_the_work_tabs_own_count(chromium_available: bool) -> None:  # noqa: F811
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
         async with async_playwright() as p:
@@ -779,15 +779,14 @@ def test_the_status_of_a_project_counts_what_waits_for_you_as_the_work_tab_does(
             await page.reload()
             await _until(page, "!!document.querySelector('#nav-items .lens-item') && !!HOME_DATA")
             await page.evaluate("talkOpenProject('alpha', false)")
-            await _until(page, "(document.querySelector('.sd-status') || {}).textContent && /wait for you/.test(document.querySelector('.sd-status').textContent)")
-            status = await page.evaluate("document.querySelector('.sd-status').textContent")
+            await _until(page, "(document.querySelector('[data-side-tab=work] .sd-n') || {}).textContent === '2'")
+            status = await page.evaluate("(document.querySelector('.sd-status') || {}).textContent || ''")
             tab = await page.evaluate("(document.querySelector('[data-side-tab=work] .sd-n') || {}).textContent")
             await browser.close()
             return {"status": status, "tab": tab, "errors": errors}
     got = _run(go())
     assert not got["errors"], got["errors"]
-    assert "2 things wait for you" in got["status"] and "nobody waits" not in got["status"], got
-    assert got["tab"] == "2", got      # the tab and the status are one number
+    assert got["status"] == "" and got["tab"] == "2", got      # the number stands once: on the tab, not again in a sentence
 
 
 def test_the_tables_title_gets_what_the_other_columns_leave_the_same_in_the_head_and_the_rows(chromium_available: bool) -> None:  # noqa: F811
@@ -820,4 +819,4 @@ def test_the_tables_title_gets_what_the_other_columns_leave_the_same_in_the_head
         got = _run(go(width))
         assert not got["errors"] and got["head"] == got["row"] and not got["over"] and got["small"] >= 11, (width, got)
         if width == 1440:
-            assert got["letters"] >= 60, got                  # a title shows at least 60 letters at 1440
+            assert got["letters"] >= 45 and len(got["row"]) == 4, got   # at 1440 with the panel open: the project stays beside the title, which keeps 45 letters or more

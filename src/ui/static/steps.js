@@ -232,7 +232,7 @@ function talkWorkingLine(talk, name) {
   // says when it last did something, never a running time.
   var now = typeof netNow === 'function' ? netNow() : Date.now(), seen = Math.max(Date.parse(last.at) || 0, Date.parse(a.at) || 0);
   if (seen && now - seen > STEPS_STILL) return '<p class="home-quiet talk-writing" role="presentation">' + homeText(name) + ' last did something ' + (typeof homeAgo === 'function' ? homeText(homeAgo(new Date(seen).toISOString(), now)) : 'a while ago') + '</p>';
-  return '<p class="home-quiet talk-writing" role="presentation"><span class="talk-live-dot" aria-hidden="true"></span>' + homeText(name) + ' is working' + (asked ? ' · <span class="st-tick" data-since="' + homeText(asked) + '"></span>' : '') + '</p>';
+  return '<p class="home-quiet talk-writing" role="presentation"><span class="talk-live-dot" aria-hidden="true"></span>' + (asked ? 'This turn has run <span class="st-tick" data-since="' + homeText(asked) + '"></span>' : 'This turn is running') + '</p>';   // the state itself stands once, by the name in the head
 }
 // ── On the page ─────────────────────────────────────────────────────────────
 function stepsFind(id) { return typeof TALK === 'undefined' ? null : TALK.items.find(function(i) { return String(i.id) === String(id); }); }

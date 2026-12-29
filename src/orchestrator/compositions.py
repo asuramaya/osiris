@@ -7588,6 +7588,21 @@ async def row_context(
         "ORDER BY o.canonical, (o.type = 'Seat') DESC, (a.name = 'name') DESC",
         list(named))} if named else {}
     names = {c: v for c, v in names.items() if c.startswith("seat:") or "in " not in v}
+    # whom a message was written to, by name, so that copies of one mail stand as one line
+    mails = [i for i in ids if kind[i] == "Message"]
+    to_of: dict[uuid.UUID, list[str]] = {}
+    if mails:
+        for r in await pool.fetch(
+                "SELECT l.from_id, t.canonical AS seat, "
+                " (SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id = t.id "
+                "   AND a.name IN ('name', 'handle') "
+                "   ORDER BY a.confidence DESC, a.observed_at DESC, a.id DESC LIMIT 1) AS v "
+                "FROM links l JOIN objects t ON t.id = l.to_id "
+                "WHERE l.from_id = ANY($1::uuid[]) AND l.type = 'addressed_to' "
+                "  AND t.type = 'Seat' AND (l.valid_until IS NULL OR l.valid_until > now()) "
+                "ORDER BY l.first_seen", mails):
+            if r["v"] and "in " not in r["v"]:
+                to_of.setdefault(r["from_id"], []).append(r["v"])
     # the last work of the agents drawn: the newest thing each wrote, for all of them in one read
     agents = [canon[i] for i in ids if kind[i] == "Agent"]
     last_work = {r["source_id"]: r["at"] for r in await pool.fetch(
@@ -7610,6 +7625,8 @@ async def row_context(
             person = people.get(who[oid], who[oid])
             item["who"] = person
             item["who_name"] = "You" if person == "operator" else names.get(person) or ""
+        if to_of.get(oid):
+            item["to"] = to_of[oid]
         if oid in where:
             item["project"] = where[oid]
         out[oid] = item

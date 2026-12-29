@@ -148,6 +148,7 @@ function ovMsgHtml(n, scope, sessions, now) {
   var acts = n.away ? '<button type="button" class="ov-word" data-ov="leave">Leave it</button>' :
     (ovCan(n) ? '<button type="button" class="ov-word" data-ov="answer" data-key="' + ovEsc(key) + '" aria-pressed="' + picked + '">Answer</button><button type="button" class="ov-word" data-ov="decide" data-key="' + ovEsc(key) + '">You decide</button>' : '') +
     '<button type="button" class="ov-word" data-ov="later" data-key="' + ovEsc(key) + '" aria-expanded="' + (OV.later === key) + '">Later</button>' +
+    (n.source === 'thread' && !n.away ? '<button type="button" class="ov-word" data-story="' + ovEsc(n.id) + '">Story</button>' : '') +   // the table does not list it while it waits: its story opens from here
     (OV.tabled ? '<button type="button" class="ov-word" data-ov="shut" data-key="' + ovEsc(key) + '">Close</button>' : '') +
     (can.indexOf('close') >= 0 ? '<button type="button" class="ov-word" data-ov="done" data-key="' + ovEsc(key) + '">It is done</button>' : '') +
     (n.session ? '<button type="button" class="ov-word" data-ov="conversation" data-id="' + ovEsc(n.session) + '">Open conversation</button>' : '');
@@ -228,7 +229,7 @@ function overviewPaint() {
   var tabled = tableOn;
   if (scope.kind === 'global' && typeof rsHtml === 'function') { html = rsHtml() + html; if (typeof rsEnsure === 'function') rsEnsure(); }   // after a restart of the computer (restart.js)
   // with nothing for the operator the part is not drawn at all
-  html = tabled ? (qs.length || String(html || '').trim() ? '<h2 class="tb-h" id="tb-you">For you' + (qs.length ? ', ' + qs.length : '') + '</h2>' + html : '') : html;
+  html = tabled ? (qs.length || String(html || '').trim() ? '<h2 class="tb-h" id="tb-you">For you</h2>' + html : '') : html;
   var picked = qs.find(function(n) { return ovKey(n) === OV.cur; }) || null;
   var focus = document.activeElement && document.activeElement.closest && document.activeElement.closest('#ov-flow') ? document.activeElement.dataset.key : null;
   if (OV.sig['ov-flow'] !== html) { ovSet('ov-flow', html); if (!tabled && (low || !OV.drawn)) box.scrollTop = box.scrollHeight; OV.drawn = true; if (focus) { var again = box.querySelector('[data-key="' + CSS.escape(focus) + '"][data-ov="pick"]'); if (again) again.focus({ preventScroll: true }); } }

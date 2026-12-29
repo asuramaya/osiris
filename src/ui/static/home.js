@@ -5,7 +5,9 @@
  * homePost, homeCopy, homeOnMap), and the first page that opens when the console starts. The server side of
  * the numbers is src/orchestrator/home.py. */
 const HOME_URL = '/home?happened=no';   // the list shows who runs and what waits, not what happened
-const HOME_POLL_MS = 8000, HOME_POLL_AWAY_MS = 32000; // on Agents, and on any other page
+const HOME_POLL_MS = 2000, HOME_POLL_AWAY_MS = 32000; // on Agents (a state that changes shows within two seconds), and on any other page
+const HOME_SEATS_EVERY = 5000;   // the seats that are not running change slowly: read them every few seconds, not at each look
+var HOME_SEATS_AT = 0;
 let HOME_TIMER = null, HOME_READ = 0, HOME_DATA = null;
 
 function homeText(t) {
@@ -46,7 +48,9 @@ async function homeRead() {
   // both reads at once, through the helper that survives a dropped network (netget.js): the second
   // used to wait for the first, and the first screen waited for both
   var get = typeof netSide === 'function' ? netSide : typeof netFetch === 'function' ? netFetch : fetch, prevStartable = (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable) || null;
-  var startable = get('/home/startable').then(function(st) { return st.ok ? st.json() : null; }).catch(function() { return null; });
+  var seats = !prevStartable || Date.now() - HOME_SEATS_AT > HOME_SEATS_EVERY;
+  if (seats) HOME_SEATS_AT = Date.now();
+  var startable = seats ? get('/home/startable').then(function(st) { return st.ok ? st.json() : null; }).catch(function() { return null; }) : Promise.resolve({ seats: prevStartable });
   var res = await get(HOME_URL);
   if (!res.ok) throw new Error('error ' + res.status);
   HOME_DATA = await res.json();

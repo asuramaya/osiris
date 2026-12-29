@@ -45,6 +45,7 @@ function sideWork(st, ctx) {
     out[w.state].push(r);
   });
   out.off = ((st.data && st.data.putOff) || []).map(function(i) { return { key: 'n:' + i.source + ':' + i.id, kind: 'off', title: i.headline || i.title, project: i.project, who: i.who, raw: i }; });
+  if (st.scope && st.scope.kind === 'global' && typeof document !== 'undefined' && document.getElementById && document.getElementById('ov-flow')) out.yours = [];   // on Global, where its own "For you" is drawn, it stands once, above the table
   if (st.scope && st.scope.kind !== 'global') out.off = out.off.filter(function(r) { return st.scope.kind === 'project' ? r.project === st.scope.id : false; });
   return out;
 }
@@ -249,14 +250,16 @@ function sideStatusHtml(st) {
   if (sc.kind === 'agent') { var one = rows.find(function(r) { return r.id === sc.id; }); return typeof harnessStatusHtml === 'function' ? harnessStatusHtml(sc.id, '', one) : ''; }
   // everything and a project: one sentence of how many work and how many ask something of you
   var here = rows.filter(function(r) { return (sc.kind !== 'project' || r.project === sc.id) && !(typeof listGone === 'function' && listGone(r)); });
-  var asks = here.filter(function(r) { return typeof crewNeeds === 'function' && crewNeeds(r); }).length, working = here.filter(function(r) { return r.state === 'working' || r.state === 'running'; }).length;
+  var asks = here.filter(function(r) { return typeof crewNeeds === 'function' && crewNeeds(r); }).length, working = here.filter(function(r) { return r.state === 'working' || r.state === 'running'; }).length, awaits = here.filter(function(r) { return r.state === 'awaiting'; }).length;
   // what waits for you is what the Work tab counts (the questions and notices for the person), not only the agents that ask
   if (st.data && st.data.needs && typeof detCtx === 'function') asks = sideRows(st, detCtx(), 'needs').filter(function(r) { return !r.raw.automatic; }).length;
   var rest = here.filter(function(r) { return r.state === 'idle' || r.state === 'finished'; }).length, for_ = sc.kind === 'project' ? 'In ' + sc.id + ': ' : '';
   // Global: the number is the bottom bar's own, read from the same answer, so the two never differ
   var bar = sc.kind !== 'project' && typeof CHIN !== 'undefined' && CHIN.data && typeof CHIN.data.working === 'number' && typeof CHIN.data.idle === 'number' ? CHIN.data : null;
-  if (bar) { working = bar.working; rest = bar.idle; }
-  var line = (!here.length && !bar) || (bar && !working && !rest) ? 'Nobody is running here.' : for_ + sideCount(working, 'agent') + ' ' + (working === 1 ? 'works' : 'work') + ', ' + rest + ' rest' + (rest === 1 ? 's' : '') + (bar ? '' : asks ? '; ' + asks + ' ' + (asks === 1 ? 'thing waits' : 'things wait') + ' for you' : '; nobody waits for you') + '.';   // on Global what waits for you is the bar's and the part "For you", never a second number
+  if (bar) { working = Math.max(0, bar.working - awaits); rest = bar.idle; }   // the bar counts what is busy: an agent that waits for its own command is in it
+  if (bar && (working || rest || awaits) && typeof document !== 'undefined' && document.getElementById && document.getElementById('ov-flow')) return '';   // on Global the numbers are the foot bar's own: they stand once, there
+  if (sc.kind === 'project' && here.length) return '';   // a project's numbers stand in the list's marks and the Work tab's own count, not a third time here
+  var line = (!here.length && !bar) || (bar && !working && !rest && !awaits) ? 'Nobody is running here.' : for_ + sideCount(working, 'agent') + ' ' + (working === 1 ? 'works' : 'work') + (awaits ? ', ' + awaits + ' wait' + (awaits === 1 ? 's' : '') + ' for ' + (awaits === 1 ? 'a command' : 'commands') : '') + ', ' + rest + ' rest' + (rest === 1 ? 's' : '') + (bar ? '' : asks ? '; ' + asks + ' ' + (asks === 1 ? 'thing waits' : 'things wait') + ' for you' : '; nobody waits for you') + '.';   // on Global what waits for you is the bar's and the part "For you", never a second number
   return '<div class="hd-status hd-said"><b>Status</b><em>' + homeText(line) + '</em></div>';
 }
 // what the number on a tab counts, in words, for the hover and for a screen reader
@@ -328,7 +331,9 @@ function sideEntryHtml(r, st, now) {
   var ask = sideAsk(r), can = r.kind === 'needs' ? raw.acts || [] : raw.can || [];
   var when = r.kind === 'needs' ? 'since ' + homeAgo(r.at, now) : 'opened ' + homeAgo(r.opened || r.at, now);
   if (raw.folded) when = '';
-  return '<li class="sd-it"><button type="button" class="sd-open"' + open + '><span class="sd-mid"><span class="sd-t">' + homeText(ask.title) + '</span><small>' +
+  // a piece of work or a question of a thread opens its story, in the same place where the card in "For you" opens it: one home for it
+  var go = r.kind === 'work' && r.pile !== 'yours' && raw.id ? ' data-story="' + homeText(String(raw.id)) + '"' : open;   // (what is asked of you is answered where it is asked)
+  return '<li class="sd-it"><button type="button" class="sd-open"' + go + '><span class="sd-mid"><span class="sd-t">' + homeText(ask.title) + '</span><small>' +
     homeText((r.nobody ? ['nobody yet'].concat(sideWhere(st, '', r.project)) : sideWhere(st, detWho(ask.who), r.project)).concat(when.replace(/^since (.*) ago$/, 'for $1')).filter(Boolean).join(' · ')) + (raw.back_again ? ' · <span class="sd-amber">back again</span>' : '') + '</small></span></button>' +
     (r.nobody && can.indexOf('give') >= 0 ? '<button type="button" class="sd-act sd-quick" data-side-give="' + homeText(r.key) + '" aria-label="Give to somebody: ' + homeText(ask.title.slice(0, 60)) + '">Give</button>' : '') +
     (can.indexOf('close') >= 0 ? '<button type="button" class="sd-act sd-quick" data-side-done="' + homeText(r.key) + '" aria-label="Done: ' + homeText(ask.title.slice(0, 60)) + '">Done</button>' : '') + '</li>';
@@ -394,7 +399,7 @@ var SIDE_EMPTY = { work: 'Nothing is open here.', mail: 'No messages here.', run
 // The middle of the pane and its foot: { body, foot, list: entries may be cut to what fits }
 function sideHtml(st, ctx, now) {
   var tab = sideTab(st), note = st.error ? '<p class="home-quiet sd-note" role="status">' + homeText(st.error) + ' <button type="button" class="sd-act" data-det-retry>Try now</button></p>' : st.old ? '<p class="home-quiet sd-note">This is older than a minute: the console did not answer just now.</p>' : '';
-  var arrows = function(back, on) { return '<button type="button" class="sd-arrow" data-side-turn="-1" aria-label="Before"' + (back ? '' : ' disabled') + '>‹</button><button type="button" class="sd-arrow" data-side-turn="1" aria-label="Next"' + (on ? '' : ' disabled') + '>›</button>'; };
+  var arrows = function(back, on) { return '<button type="button" class="sd-arrow" data-side-turn="-1" aria-label="Before"' + (back ? '' : ' disabled') + '>Before</button><button type="button" class="sd-arrow" data-side-turn="1" aria-label="Next"' + (on ? '' : ' disabled') + '>Next</button>'; };
   var cur = sideCurrent(st, ctx), list = sideList(st, ctx) || [];
   if (cur) {
     var at = list.findIndex(function(r) { return r.key === cur.key; });

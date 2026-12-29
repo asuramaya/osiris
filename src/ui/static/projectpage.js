@@ -128,14 +128,14 @@ function ppNames(items) {
 // One line at the top: who is doing what in the project now, from the sessions the console lists. Each name opens that agent.
 function ppCrew(sessions, project) {
   var here = String(project || '').toLowerCase().replace(/^repo:/, '');
-  return (sessions || []).filter(function(s) { return s && s.name && String(s.project || '').toLowerCase().replace(/^repo:/, '') === here && (s.state === 'working' || s.state === 'waiting' || (s.state === 'idle' && s.open)); });
+  return (sessions || []).filter(function(s) { return s && s.name && String(s.project || '').toLowerCase().replace(/^repo:/, '') === here && (s.state === 'working' || s.state === 'awaiting' || s.state === 'waiting' || (s.state === 'idle' && s.open)); });
 }
 function ppCrewHtml(sessions, project) {
   var who = ppCrew(sessions, project); if (!who.length) return '';
   // each is cut at a whole word, and the line is led by a label, so nothing ends in the middle of a word or stands without saying what it is
   var cut = function(t) { t = String(t || ''); if (t.length <= 40) return t; var c = t.slice(0, 40).replace(/\s+\S*$/, '').replace(/[\s,;:.-]+$/, ''); return (c || t.slice(0, 40)) + '\u2026'; };
   return '<span class="pp-label">Right now</span>' + who.map(function(s) {
-    var what = s.state === 'waiting' ? 'waits' + (s.line ? ': ' + cut(s.line) : '') : s.state === 'idle' ? 'idle' : (cut(s.line) || 'at work');
+    var what = s.state === 'waiting' ? 'waits' + (s.line ? ': ' + cut(s.line) : '') : s.state === 'awaiting' ? markWords(s).toLowerCase() : s.state === 'idle' ? 'idle' : (cut(s.line) || 'at work');
     return '<span class="pp-one"><button type="button" class="pp-agent" data-job="' + ppEsc(s.id) + '">' + ppEsc(s.name) + '</button><span class="pp-doing">' + ppEsc(what) + '</span></span>';
   }).join('');
 }
@@ -317,7 +317,11 @@ if (typeof document !== 'undefined') {
   document.addEventListener('input', function(e) { if (e.target.id === 'pp-say') ppDraftKeep(); });
   document.addEventListener('keydown', function(e) { if (e.target.id === 'pp-say' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !(typeof talkPhone === 'function' && talkPhone())) { e.preventDefault(); ppSend(); } });
   document.addEventListener('toggle', function(e) { var id = e.target.dataset && e.target.dataset.ppId; if (id) PP.open[Number(id)] = e.target.open; }, true);
-  document.addEventListener('scroll', function(e) { if (e.target && e.target.id === 'talk-body' && ppStands() && PP.user && !PP.follow && e.target.scrollTop < 120) ppOlder(); }, true);
+  document.addEventListener('scroll', function(e) {
+    var box = e.target; if (!box || box.id !== 'talk-body' || !ppStands() || !PP.user) return;
+    PP.follow = box.scrollHeight - box.scrollTop - box.clientHeight < 40;   // a wheel turns before the page moves: what counts is where it came to stand
+    if (!PP.follow && box.scrollTop < 120) ppOlder();
+  }, true);
 }
 PP.open = {};
 // A pointer resting on a project's name reads its page ahead: the number, then the newest messages.

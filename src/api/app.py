@@ -22,7 +22,7 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -315,6 +315,19 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         few seconds, so they read Home's and start no program of their own."""
         return await _listed(LIST_LATELY)
 
+    def _home_core(pool: asyncpg.Pool) -> Callable[[], Awaitable[dict[str, Any]]]:
+        """What the agent list is drawn from, read afresh each second while somebody looks: a state
+        that changes (waiting for its own command, done) shows within two."""
+        from src.orchestrator.home import read_home_core
+
+        async def listed() -> list[dict[str, Any]]:
+            return await _listed(1.0)
+
+        async def read() -> dict[str, Any]:
+            return await read_home_core(pool, list_sessions=listed)
+
+        return read
+
     async def _warm_home(
         pool: asyncpg.Pool, since: datetime | None = None, *, with_happened: bool = True,
     ) -> dict[str, Any]:
@@ -322,19 +335,18 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         reader is kept ready (see warm_cache.py), `happened` is the reader's own. The /home route
         and the "needs you" list both read Home through this, so a cold start does the work once,
         not once for each of them."""
-        from src.orchestrator.home import happened, join_home, look_since, read_home_core
+        from src.orchestrator.home import happened, join_home, look_since
 
         warm = app.state.warm
         if not with_happened:   # counting it takes a hundred times as long as all the rest
-            return dict(await warm.get(
-                "home-core", lambda: read_home_core(pool, list_sessions=_listed)))
+            return dict(await warm.get("home-core", _home_core(pool), fresh=1.0))
         start = look_since(since, datetime.now(UTC))
         if since is None:   # no reader's own time: one minute for everyone, so they share a reading
             start = start.replace(second=0, microsecond=0)
         key = ("happened", start.isoformat())
         # the two readings do not wait on one another (cold, each takes most of a second)
         core, done = await asyncio.gather(
-            warm.get("home-core", lambda: read_home_core(pool, list_sessions=_listed)),
+            warm.get("home-core", _home_core(pool), fresh=1.0),
             warm.cached(key, lambda: happened(pool, start), 5.0))
         return join_home(core, start, done)
 

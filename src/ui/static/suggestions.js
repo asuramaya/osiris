@@ -88,7 +88,7 @@ function sugGroups(kids) {
 function sugGroupHtml(g) {
   var open = SUG.open.has(g.key), ids = g.kids.map(function(c) { return c.id; });
   var n = ids.filter(function(i) { return SUG.ticked.has(i); }).length;
-  var head = '<button type="button" class="sug-gh" data-sug-group="' + g.key + '" aria-expanded="' + open + '"><span aria-hidden="true">' + (open ? '\u25BE' : '\u25B8') + '</span> ' + homeText(SUG_GROUPS[g.key](g.kids.length)) + '</button>';
+  var head = '<button type="button" class="sug-gh" data-sug-group="' + g.key + '" aria-expanded="' + open + '">' + homeText(SUG_GROUPS[g.key](g.kids.length)) + '</button>';
   if (!open) return '<section class="sug-group">' + head + '</section>';
   var bar = '<div class="sug-bar" role="group" aria-label="For the ones ticked in this group"><label><input type="checkbox" data-sug-allgroup="' + g.key + '"' + (n === ids.length ? ' checked' : '') + '> Select all ' + ids.length + '</label> ' +
     '<button type="button" class="home-act" data-sug-samebulk="' + g.key + '"' + (n ? '' : ' disabled') + '>Not the same</button> <span class="home-quiet">' + (n ? n + ' ticked' : 'Tick the ones that are not the same') + '</span></div>';

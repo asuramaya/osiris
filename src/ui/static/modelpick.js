@@ -16,7 +16,7 @@ var MODEL = { menu: null, forModel: null, loading: false, open: null, older: fal
 function modelPickHtml(a, name, line) {
   var open = MODEL.open === a.id;
   return '<span class="model-pick"><button type="button" class="model-btn" data-model="toggle" data-job="' + homeText(a.id) + '" data-current="' + homeText((line && line.model) || '') +
-    '" aria-haspopup="true" aria-expanded="' + open + '" title="Change the model of ' + homeText(a.name) + '">' + homeText(name) + ' <span aria-hidden="true">\u25BE</span></button>' +
+    '" aria-haspopup="true" aria-expanded="' + open + '" title="Change the model of ' + homeText(a.name) + '">' + homeText(name) + '</button>' +
     (open ? modelMenuHtml(a, line) : '') + '<span class="model-say" role="status" aria-live="polite">' + homeText(MODEL.say) + '</span></span>';
 }
 function modelRowHtml(a, m) {
@@ -32,7 +32,7 @@ function modelMenuHtml(a, line) {
   (m.newest || []).forEach(function(r) { if (!inUse || r.id !== inUse.id) rows += modelRowHtml(a, r); });
   var older = (m.older || []).filter(function(r) { return !inUse || r.id !== inUse.id; });
   if (older.length) {
-    rows += '<button type="button" role="menuitem" class="model-row model-more" data-model="older" aria-expanded="' + !!MODEL.older + '">Older models <span aria-hidden="true">' + (MODEL.older ? '\u25B4' : '\u25BE') + '</span></button>';
+    rows += '<button type="button" role="menuitem" class="model-row model-more" data-model="older" aria-expanded="' + !!MODEL.older + '">' + (MODEL.older ? 'Fewer models' : 'Older models') + '</button>';
     if (MODEL.older) rows += older.map(function(r) { return modelRowHtml(a, r); }).join('');
   }
   return '<div class="model-menu" role="menu" aria-label="Models for ' + homeText(a.name) + '">' + rows + '</div>';

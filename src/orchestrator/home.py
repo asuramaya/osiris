@@ -34,10 +34,11 @@ LINE_FRESH = timedelta(minutes=5)   # how long a session's own status line is ta
 # A record that says "working" while nothing was written for this long is a dead one (its record
 # moves with every step it takes): it is counted and shown as idle, never as at work.
 WORKING_STALE = timedelta(hours=1)
+AWAITING_LIMIT = timedelta(hours=2)   # a command that ran longer does not keep an agent busy
 
 _NAME_TAG = re.compile(r"^\[[^\]]*\]\s*")
 _MAIL = re.compile(r"┌─ osiris mail.*?from\s*:\s*([\w.-]+)", re.S)
-_ORDER = {"waiting": 0, "working": 1, "idle": 2, "finished": 3, "stopped": 4}
+_ORDER = {"waiting": 0, "working": 1, "awaiting": 2, "idle": 3, "finished": 4, "stopped": 5}
 
 ListSessions = Callable[[], Awaitable[list[dict[str, Any]]]]
 
@@ -78,6 +79,8 @@ def _state_of(row: dict[str, Any] | None, job: dict[str, Any]) -> str:
         return "working"
     if row.get("status") == "waiting" or "blocked" in (row.get("state"), job.get("state")):
         return "waiting"
+    if row.get("status") == "busy" and _holds(job):
+        return "awaiting"   # its turn is over, its own command still runs: not asleep
     return "finished" if "done" in (row.get("state"), job.get("state")) else "idle"
 
 
@@ -93,6 +96,37 @@ def _say_unreadable(why: str) -> None:
     _said_unreadable[:] = [now]
     _log.error("Claude Code's list of sessions cannot be read, so the console can write to "
                "nobody and start nobody: %s", why)
+
+
+_FIRST_AWAITED: dict[str, datetime] = {}   # when each session was first seen waiting
+
+
+def _holds(job: dict[str, Any]) -> str:
+    """What a finished turn still has running that the session itself started: "command" (a shell
+    command), "helper" or "work" (anything else but a monitor, which watches and holds nothing).
+    "" if nothing."""
+    flight = job.get("inFlight")
+    if not isinstance(flight, dict) or int(flight.get("tasks") or 0) < 1:
+        return ""
+    kinds = [str(k) for k in (flight.get("kinds") or [])]
+    real = [k for k in kinds if k != "monitor"]
+    if not real:
+        return ""
+    if "local_bash" in real:
+        return "command"
+    return "helper" if any("agent" in k for k in real) else "work"
+
+
+def _waits_for(held: str, doing: str) -> str:
+    """The words for what it waits for: its tests, its build, a helper, or a running command."""
+    if held == "helper":
+        return "Waiting for a helper"
+    step = (doing or "").lower()
+    if "test" in step:
+        return "Waiting for its tests"
+    if "build" in step:
+        return "Waiting for its build"
+    return "Waiting for a running command"
 
 
 def _can(row: dict[str, Any] | None, job: dict[str, Any], sure: bool) -> list[str]:
@@ -273,6 +307,13 @@ def sessions(
             state = _state_of(row, job)
         if state == "working" and at is not None and now - at > WORKING_STALE:
             state = "idle"
+        since = None
+        if state == "awaiting":
+            since = _FIRST_AWAITED.setdefault(job_id, at or now)
+            if now - since > AWAITING_LIMIT:
+                state = "idle"   # a command this long is no sign of an agent at work
+        if state != "awaiting":
+            _FIRST_AWAITED.pop(job_id, None)
         name = str(job.get("name") or (row or {}).get("name") or job_id)
         # a wait nobody can answer (the usage limit, its osiris tools away) is said at the agent
         quiet = quiet_wait(job.get("needs") or job.get("detail"), at, now) \
@@ -282,9 +323,13 @@ def sessions(
             state, job, now) else ""
         line = quiet["words"] if quiet else _line_of(state, job, now_at)
         whole = line if quiet else _line_of(state, job, now_at, 1000)
+        waits = _waits_for(_holds(job), doing(job) if doing is not None else "") \
+            if state == "awaiting" else ""
         out.append({
             "id": job_id, "session": job_id, "object": (agents or {}).get(job_id),
             "name": _NAME_TAG.sub("", name).capitalize(), "state": state,
+            **({"waits": waits, "since": since.isoformat()} if state == "awaiting" and since
+               else {}),
             "project": projects.get(job_id) or Path(cwd).name or "elsewhere",
             "line": line, **({"whole": whole} if whole != line else {}),
             "needs": bool(job.get("needs")), "quiet": quiet,

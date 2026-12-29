@@ -82,27 +82,19 @@ def test_records_that_could_not_be_read_are_not_called_empty(chromium_available:
     assert got["none"] == ["The records could not be searched just now."] and not [r for r in got["rows"] if "on the map" in r]
 
 
-def test_after_an_answer_the_card_and_the_work_tab_count_the_same(chromium_available: bool) -> None:  # noqa: F811
+def test_what_waits_for_you_on_global_stands_once_the_card_and_not_a_count_in_the_work_tab(chromium_available: bool) -> None:  # noqa: F811
     asks = [{"source": "thread", "id": "q1", "title": "Which colour?", "project": "alpha", "who": "Ada", "since": "2026-12-23T00:00:00Z", "acts": ["answer", "close"], "label": "Waiting on you"}]
     work = [{"id": "q1", "title": "Which colour?", "pile": "yours", "project": "alpha", "who": "Ada", "opened": "2026-12-23T00:00:00Z", "touched": "2026-12-23T00:00:00Z", "can": ["answer", "close"]}]
-    slow = {"late": False}
 
     async def go() -> dict[str, Any]:
-        import asyncio
-
         from playwright.async_api import async_playwright
 
         async def route(r: Any) -> None:
-            url, method = r.request.url.replace("http://osiris.test", ""), r.request.method
-            if method == "POST":
-                asks.clear(); slow["late"] = True      # the work itself is read a while later, as on a busy console
-                out: Any = {"ok": True, "done": ["q1"], "failed": []}
-            elif url.startswith("/work?"):
-                out = {"items": list(work)}
+            url = r.request.url.replace("http://osiris.test", "")
+            if url.startswith("/work?"):
+                out: Any = {"items": list(work)}
             elif url == "/needs":
                 out = {"items": list(asks), "put_off": [], "needs_you": len(asks), "flags": {}}
-                if slow["late"]:
-                    await asyncio.sleep(0.3)
             elif url.startswith("/needs/item"):
                 out = {"text": "The whole text."}
             else:
@@ -114,17 +106,8 @@ def test_after_an_answer_the_card_and_the_work_tab_count_the_same(chromium_avail
             await page.route("**/work**", route); await page.route("**/needs**", route)
             await page.evaluate("detLoad()"); await page.evaluate("ovLoad(true)")
             await page.wait_for_selector("#ov .ov-one"); await page.click("#ov .ov-one")      # what waits is one closed line; a press opens it
-            await page.wait_for_selector("#ov .ov-msg"); await _until(page, "/^1 for you/.test((document.querySelector('[data-side-part=yours]') || {}).textContent)")
-            both = "[!document.querySelector('#ov-flow .ov-one, #ov-flow .ov-msg'), (document.querySelector('[data-side-part=yours]') || {}).textContent || '', CREW.needs && CREW.needs.count]"
-            res: dict[str, Any] = {"before": await page.evaluate(both)}
-            await page.click("#ov .ov-msg .ov-t"); await page.wait_for_selector("#ov-pickline"); await page.fill("#ov-answer", "Green")
-            # every moment from the answer on is looked at: never one saying nothing while the other counts one
-            await page.evaluate("""() => { window.apart = []; window.seen = 0; const t = setInterval(() => { const none = !document.querySelector('#ov-flow .ov-one, #ov-flow .ov-msg'), one = /^[1-9]/.test((document.querySelector('[data-side-part=yours]') || {}).textContent || ''); window.seen++; if (none && one) window.apart.push(Date.now()); }, 10); setTimeout(() => clearInterval(t), 1500); }""")
-            await page.press("#ov-answer", "Enter"); await _until(page, "!document.querySelector('#ov-flow .ov-one, #ov-flow .ov-msg')")
-            await page.wait_for_timeout(900); res["after"] = await page.evaluate(both); res["apart"], res["seen"] = await page.evaluate("[window.apart.length, window.seen]")
-            res["errors"] = errors; await browser.close(); return res
+            await page.wait_for_selector("#ov .ov-msg"); await page.wait_for_timeout(600)
+            res = await page.evaluate("[!!document.querySelector('#ov-flow .ov-msg'), !!document.querySelector('[data-side-part=yours]'), (document.querySelector('#ov-flow .ov-msg [data-story]') || {}).dataset && document.querySelector('#ov-flow .ov-msg [data-story]').dataset.story]")
+            await browser.close(); return {"res": res, "errors": errors}
     got = _run(go())
-    assert not got["errors"], got["errors"]
-    assert got["before"][0] is False and got["before"][1].startswith("1 for you") and got["before"][2] == 1
-    assert got["after"][0] is True and not got["after"][1].startswith("1") and got["after"][2] == 0
-    assert got["apart"] == 0 and got["seen"] > 20
+    assert got["res"] == [True, False, "q1"] and not got["errors"], got    # the card, no second count in the Work tab, and its story one press away

@@ -64,16 +64,20 @@ class WarmCache:
             if self._flight.get(key) is asyncio.current_task():
                 del self._flight[key]
 
-    async def get(self, key: Hashable, compute: Callable[[], Awaitable[Any]]) -> Any:
+    async def get(
+        self, key: Hashable, compute: Callable[[], Awaitable[Any]], *,
+        fresh: float | None = None,
+    ) -> Any:
         entry = self._entries.get(key)
         if entry is None:
             entry = self._entries[key] = _Entry()
         entry.last_used = time.monotonic()
         if entry.task is None or entry.task.done():
-            entry.task = asyncio.create_task(self._keep(key, entry, compute))
+            entry.task = asyncio.create_task(
+                self._keep(key, entry, compute, fresh or self.fresh))
         await entry.ready.wait()
         if entry.cleared:
-            return await self.get(key, compute)   # a change landed while waiting: ask afresh
+            return await self.get(key, compute, fresh=fresh)   # a change landed: ask afresh
         if entry.value is _NONE:
             raise entry.error or RuntimeError("no answer")
         if time.monotonic() - entry.at > self.give_up and entry.error is not None:
@@ -87,7 +91,7 @@ class WarmCache:
             time.monotonic() - entry.at > 4 * self.fresh) else entry.value
 
     async def _keep(
-        self, key: Hashable, entry: _Entry, compute: Callable[[], Awaitable[Any]],
+        self, key: Hashable, entry: _Entry, compute: Callable[[], Awaitable[Any]], fresh: float,
     ) -> None:
         try:
             while True:
@@ -102,7 +106,7 @@ class WarmCache:
                     entry.ready.set()
                 if time.monotonic() - entry.last_used > self.idle:
                     return
-                await asyncio.sleep(self.fresh)
+                await asyncio.sleep(fresh)
         finally:
             if self._entries.get(key) is entry:
                 del self._entries[key]

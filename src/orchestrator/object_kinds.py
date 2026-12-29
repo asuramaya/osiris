@@ -42,7 +42,8 @@ class Group:
 GROUPS: tuple[Group, ...] = (
     Group("work", "Work"),
     Group("changes", "Changes"),
-    Group("messages", "Messages"),
+    # "All mail", not "Messages": that word is the unread number of the foot bar and the right side
+    Group("messages", "All mail"),
     Group("people", "Agents and people"),
     Group("knowledge", "Knowledge"),
     Group("suggestions", "Suggestions"),

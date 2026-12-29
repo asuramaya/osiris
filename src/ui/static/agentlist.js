@@ -6,7 +6,7 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homePost } = require('./home.js');
 }
-var LIST_STATES = [['working', 'Working'], ['waiting', 'Waiting for you'], ['idle', 'Idle'], ['stopped', 'Not running']];
+var LIST_STATES = [['working', 'Working'], ['awaiting', 'Waiting for its command'], ['waiting', 'Waiting for you'], ['idle', 'Idle'], ['stopped', 'Not running']];
 var LIST_ROLES = [['leader', 'Leaders'], ['worker', 'Workers'], ['alone', 'On their own']];
 var LIST_SORTS = [['activity', 'Activity'], ['name', 'Name'], ['context', 'Context used'], ['mine', 'My order']];
 var LIST = { hold: false, memo: {}, view: { states: [], roles: [], sort: 'activity', pins: { projects: [], agents: [] }, folded: [], width: 0 }, q: '', loaded: false, menu: null, wide: false, drag: null, say: '' };
@@ -37,7 +37,7 @@ function listOff(a, view, q) {
   q = String(q || '').trim().toLowerCase();
   return !q || (a.name + ' ' + (a.project || '')).toLowerCase().indexOf(q) >= 0;
 }
-var LIST_RANK = { waiting: 0, working: 1, idle: 2, stopped: 3 };
+var LIST_RANK = { waiting: 0, working: 1, awaiting: 2, idle: 3, stopped: 4 };
 function listAgentOrder(sessions, view, live) {
   var pins = view.pins.agents, at = function(s) { return String(s.at || ''); };
   var ctx = function(s) { var m = live && live.sessions && live.sessions[s.id]; return m && m.status && m.status.context != null ? m.status.context : -1; };

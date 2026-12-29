@@ -15,7 +15,7 @@
  *   tablePaint()   draws it, reads what is missing
  *   tableGroup()   the chosen group changed (globalmap.js calls it)
  */
-const TB = { q: '', since: null, sinceFor: null, newN: null, newOnly: false, kinds: null, kindsFor: '', rows: [], next: null, has: false, loading: false, failed: false, sort: 'made', dir: 'desc', key: '', seq: 0, shown: 120, kept: {}, drawn: '', ready: false, at: 0, top: '', ids: [] };
+const TB = { q: '', since: null, sinceFor: null, newN: null, newOnly: false, kinds: null, kindsFor: '', rows: [], next: null, has: false, loading: false, failed: false, sort: 'made', dir: 'desc', key: '', seq: 0, shown: 120, kept: {}, drawn: '', ready: false, at: 0, top: '', ids: [], joined: {} };
 const TB_FIRST = 120, TB_STEP = 120, TB_PAGE = 240;
 
 function tbEsc(s) { return typeof homeText === 'function' ? homeText(s) : String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -84,10 +84,38 @@ function tbNewHtml() {
   var ago = typeof homeAgo === 'function' ? homeAgo(TB.since, typeof netNow === 'function' ? netNow() : Date.now()) : '';
   return '<p class="tb-newline"><button type="button" class="ov-word" data-tb="new" aria-pressed="' + TB.newOnly + '">' + tbEsc(gmCount(TB.newN || 0) + ' new since you last looked, ' + ago) + '</button></p>';
 }
+// One mail written to several people is one message for each of them, made in the same breath: they stand as one line, which says to whom.
+const TB_MAIL_SECONDS = 10;
+function tbJoinMail(rows) {
+  var kept = [], seen = {};
+  rows.forEach(function(r) {
+    if (r.type !== 'Message' || !r.who || !r.title) { kept.push(r); return; }
+    var key = r.who + '\u0000' + r.title, at = Date.parse(r.created_at), group = seen[key] || (seen[key] = []);
+    var same = group.find(function(g) { return Math.abs(g.at - at) <= TB_MAIL_SECONDS * 1000; });
+    if (!same) { group.push({ at: at, i: kept.length }); kept.push(r); return; }
+    var first = kept[same.i], to = (first.to || []).slice();
+    (r.to || []).forEach(function(n) { if (to.indexOf(n) < 0) to.push(n); });
+    kept[same.i] = Object.assign({}, first, { to: to });
+    TB.joined[r.id] = true;
+  });
+  return kept;
+}
+// "to Ada and Bea", "to A, B and C", "to A, B and 2 more"
+function tbToWords(to) {
+  if (!to || to.length < 2) return '';
+  var names = to.map(tbUp);
+  return 'to ' + (names.length <= 3 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names.slice(0, 2).join(', ') + ' and ' + (names.length - 2) + ' more');
+}
+// an agent's line carries the mark of its state, the same one the list draws
+function tbAgentMark(r) {
+  if (r.type !== 'Agent' || !r.who_name || typeof markSvg !== 'function' || typeof talkSessions !== 'function') return '';
+  var s = talkSessions().find(function(x) { return String(x.name).toLowerCase() === String(r.who_name).toLowerCase() && x.open !== false; }), key = s ? markKey(s) : 'off';
+  return '<span class="tb-mark" title="' + tbEsc(s ? markWords(s) : 'Not running') + '">' + markSvg(key) + '</span>';
+}
 function tbRowHtml(r) {
   var who = r.who_name ? tbUp(r.who_name) : '', day = tbMade(r) ? new Date(tbMade(r)).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   return '<div class="tb-row" role="row" tabindex="0" data-story="' + tbEsc(r.id) + '" data-type="' + tbEsc(r.type) + '">' +
-    '<span class="tb-t" role="cell">' + (tbNew(r) ? '<i class="tb-dot" role="img" aria-label="New"></i>' : '') + tbEsc(r.title || r.display_label || r.label || r.canonical) + '</span>' +
+    '<span class="tb-t' + (tbToWords(r.to) ? ' tb-mail' : '') + '" role="cell">' + (tbNew(r) ? '<i class="tb-dot" role="img" aria-label="New"></i>' : '') + tbAgentMark(r) + (tbToWords(r.to) ? '<span class="tb-tt">' + tbEsc(r.title) + '</span><span class="tb-to">' + tbEsc(tbToWords(r.to)) + '</span>' : tbEsc(r.title || r.display_label || r.label || r.canonical)) + '</span>' +
     '<span class="tb-m tb-who" role="cell">' + tbEsc(who) + '</span>' +
     (tbAlone() ? '' : '<span class="tb-m tb-pj" role="cell">' + tbEsc(r.project || '') + '</span>') +
     '<span class="tb-m tb-kind" role="cell">' + tbEsc(tbUp(tbKindName(r.type))) + '</span>' +
@@ -98,9 +126,10 @@ function tbWhen(r) {
   var t = tbShort(TB.sort === 'moved' && r.last_moved ? r.last_moved : tbMade(r));
   return r.type === 'Agent' && t === 'now' ? '1 min' : t;
 }
-function tbArrow(col) { var on = TB.sort === col; return on ? (TB.dir === 'asc' ? ' \u25b4' : ' \u25be') : ''; }
+// the sorted column is told by its weight and its word, never by an arrow; the way it runs is said to whoever points at it
+function tbWay(col) { return TB.sort !== col ? '' : col === 'kind' ? (TB.dir === 'asc' ? 'Sorted from A to Z' : 'Sorted from Z to A') : (TB.dir === 'asc' ? 'Sorted oldest first' : 'Sorted newest first'); }
 function tbHeadHtml() {
-  var press = function(col, words) { return '<button type="button" class="tb-sort' + (TB.sort === col ? ' on' : '') + '" data-tb="sort" data-col="' + col + '">' + words + tbArrow(col) + '</button>'; };
+  var press = function(col, words) { return '<button type="button" class="tb-sort' + (TB.sort === col ? ' on' : '') + '" data-tb="sort" data-col="' + col + '"' + (TB.sort === col ? ' aria-sort="' + (TB.dir === 'asc' ? 'ascending' : 'descending') + '" title="' + tbWay(col) + '"' : '') + '>' + words + '</button>'; };
   return '<div class="tb-head" role="row"><span>Title</span><span>Who</span>' + (tbAlone() ? '' : '<span class="tb-h-pj">Project</span>') + press('kind', 'Kind') + '<span class="tb-h-when">' + press('made', 'Made') + press('moved', 'Moved') + '</span></div>';
 }
 // On a phone the chips over the Map are not there (the Map is not): the same groups stand in a row above the table
@@ -153,6 +182,12 @@ function tbSetView(v) {
   var seen = held ? Array.from(document.querySelectorAll('.tb-switch button')).filter(function(e) { return e.offsetParent; }) : [], on = seen.find(function(e) { return e.dataset.v === v; }) || seen[0]; if (on) on.focus({ preventScroll: true });
 }
 function tableShell() { return '<div id="tb" class="tb' + (tbAlone() ? ' tb-in' : '') + '" role="table" aria-label="Table"><div id="tb-chips"></div><div class="tb-find"><input id="tb-q" type="text" placeholder="Filter by words" value="' + tbEsc(TB.q) + '" aria-label="Filter the table by words" autocomplete="off" enterkeyhint="done"></div><div id="tb-list"></div></div>'; }
+// What waits for the person stands once, in "For you" above the table: while it waits it is not a line of the table too (its story opens from the card)
+function tbAsked() {
+  if (typeof OV === 'undefined' || !OV.needs || !document.getElementById('tb-you') || tbPlace() && !tbSystem()) return null;
+  var ids = {}, any = false; (OV.needs || []).forEach(function(n) { if (n.source === 'thread' && typeof ovIsQuestion === 'function' && ovIsQuestion(n) && !(OV.gone || {})[n.source + ':' + n.id]) { ids[n.id] = true; any = true; } });
+  return any ? ids : null;
+}
 function tablePaint() {
   var host = document.getElementById('tb-list'); if (!host) return;
   tbSince();
@@ -160,11 +195,12 @@ function tablePaint() {
   if (key !== TB.key) { tbUse(key); }
   if (!TB.kinds || TB.kindsFor !== tbPlace()) tbReadKinds();
   if (!TB.ready && !TB.loading) tbRead(true); else tbFresh();
-  var sig = [key, TB.newN, TB.rows.length, TB.shown, TB.has, TB.loading, TB.failed, TB.dir, TB.sort, tbGroups().length].join('|');
+  var asked = tbAsked(), all = asked ? TB.rows.filter(function(r) { return !asked[r.id]; }) : TB.rows;
+  var sig = [key, TB.newN, all.length, asked ? 'f' : '', TB.shown, TB.has, TB.loading, TB.failed, TB.dir, TB.sort, tbGroups().length].join('|');
   if (TB.drawn === sig && host.firstChild) return;
   TB.drawn = sig;
   var chips = document.getElementById('tb-chips'); if (chips) chips.innerHTML = tbChipsHtml();
-  var top = tbSeveralHtml() + tbApartHtml() + tbNewHtml() + tbRestHtml() + tbHeadHtml(), rows = TB.rows.slice(0, TB.shown), body = document.getElementById('tb-body'), n = TB.ids.length;
+  var top = tbSeveralHtml() + tbApartHtml() + tbNewHtml() + tbRestHtml() + tbHeadHtml(), rows = all.slice(0, TB.shown), body = document.getElementById('tb-body'), n = TB.ids.length;
   var end = '<div id="tb-end">' + tbEmptyHtml() + tbMoreHtml() + '</div>';   // made again each time: lines.js presses a line once
   // More of the same list: the lines that stand stay as they are, and only the new ones are put under them.
   if (body && n && TB.top === top && rows.length >= n && TB.ids.every(function(id, i) { return rows[i].id === id; })) {
@@ -223,8 +259,8 @@ async function tbFresh() {
   try { res = await tbAsk(null); } catch (e) { /* the next minute asks again */ }
   if (!res || !Array.isArray(res.items) || seq !== TB.seq || TB.loading || box.scrollTop > 40 || host.contains(document.activeElement)) return;
   var had = {}; TB.rows.forEach(function(r) { had[r.id] = true; });
-  var came = res.items.filter(function(r) { return !had[r.id]; }); if (!came.length) return;
-  TB.rows = tbOrdered(came.concat(TB.rows)); if (TB.kept[key]) TB.kept[key].rows = TB.rows;
+  var came = res.items.filter(function(r) { return !had[r.id] && !TB.joined[r.id]; }); if (!came.length) return;
+  TB.rows = tbOrdered(tbJoinMail(came.concat(TB.rows))); if (TB.kept[key]) TB.kept[key].rows = TB.rows;
   TB.drawn = ''; tablePaint();
 }
 async function tbRead(reset) {
@@ -237,7 +273,7 @@ async function tbRead(reset) {
     if (seq !== TB.seq) return;   // another place or order was asked for meanwhile
     var end = res.items[res.items.length - 1];
     if (end) TB.next = { created_at: end.created_at, id: end.id, type: end.type, last_moved: end.last_moved };   // the key of the last line the server gave, whatever the lines are shown by
-    TB.rows = tbOrdered(reset ? res.items : TB.rows.concat(res.items)); TB.has = res.items.length >= TB_PAGE; TB.ready = true; if (reset) TB.at = Date.now();
+    TB.rows = tbOrdered(tbJoinMail(reset ? res.items : TB.rows.concat(res.items))); TB.has = res.items.length >= TB_PAGE; TB.ready = true; if (reset) TB.at = Date.now();
     TB.kept[key] = { rows: TB.rows, next: TB.next, has: TB.has };
   } catch (e) {
     if (seq === TB.seq) { TB.failed = true; TB.has = false; TB.ready = true; }
@@ -281,4 +317,4 @@ if (typeof document !== 'undefined') {
     e.target.click();
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { TB, tbSwitch, tbPhoneSwitch, tbView, tbBefore, tbRowHtml, tbSystem, tbKindName, tbShort, tbScope, tbAsk, tbTypes, tbHeadHtml, tbKey };
+if (typeof module !== 'undefined' && module.exports) module.exports = { TB, tbSwitch, tbPhoneSwitch, tbView, tbBefore, tbRowHtml, tbSystem, tbJoinMail, tbToWords, tbKindName, tbShort, tbScope, tbAsk, tbTypes, tbHeadHtml, tbKey };

@@ -157,7 +157,7 @@ const S=[mk('a','Ada','finished',true),
 const html=c.crewTreeHtml(S,[],{live:null,counts:{},said:{},busy:{},roles:{},needs:{}},{});
 process.stdout.write(JSON.stringify({ada:html.includes('data-key="ada" data-state="finished"'),
   bo:html.includes('data-key="bo"'),cy:html.includes('data-key="cy"'),
-  words:html.includes('finished, still open')}));
+  words:html.includes('Idle, ')}));
 """
     out = json.loads(subprocess.run([node, "-e", script], cwd=_STATIC, capture_output=True,
                                     text=True, timeout=30, check=True).stdout)
@@ -225,22 +225,35 @@ def test_an_agent_that_is_not_running_follows_the_filters_too() -> None:
     assert got[4] == ["green", "green", "amber", "amber", "red", "red"]     # one scale everywhere
 
 
-def test_projects_of_one_lead_stand_under_one_heading_and_those_at_rest_are_one_closed_line() -> None:
+def _tree(extra: str, sessions: str, seats: str, at: str = "{}") -> dict[str, Any]:
     node = shutil.which("node")
     if node is None:
         pytest.skip("node not available")
-    script = """
+    script = f"""
 const c=require('./crew.js'); c.LIST.loaded=true;
-const mk=(id,name,project,state)=>({id,name,project,state,open:true,at:'2026-12-24T01:00Z',line:'x'});
-const S=[mk('a','Ada','alpha','working'), mk('z','Zed','solo','working')];
-c.CREW.sys={system_of:{alpha:'Lead',beta:'Lead',gamma:'Lead',lonely:'Other'}};
-const seats=[{name:'Bea',project:'beta'},{name:'Gus',project:'gamma'},{name:'Lou',project:'lonely'}];
-const html=c.crewTreeHtml(S,seats,{live:null,counts:{},said:{},busy:{},roles:{},needs:{}},{});
-process.stdout.write(JSON.stringify({heading:(html.match(/class="crew-sname"[^>]*>([^<]*)</g)||[]).map(x=>x.replace(/^[^>]*>/,'').replace('<','')), count:html.includes('3 projects'),
-  rests:(html.match(/data-crew-rest="([^"]*)"/g)||[]), solo:html.includes('data-id="solo"'), lonelyHeading:html.includes('>Other<')}));
-"""
-    out = json.loads(subprocess.run([node, "-e", script], cwd=_STATIC, capture_output=True,
-                                    text=True, timeout=30, check=True).stdout)
-    assert out["heading"] == ["Lead\u2019s system"] and out["count"], out      # it says it is a system and names its lead
-    assert len(out["rests"]) == 0 or all("alpha" not in r for r in out["rests"]), out
-    assert out["solo"] and not out["lonelyHeading"], out      # one project of a lead on the list is just that project
+const mk=(id,name,project,state)=>({{id,name,project,state,open:true,at:'2026-12-24T01:00Z',line:'x'}});
+c.CREW.sys={{systems:[{{name:'ada',lead:'seat:ada',head:'repo:hub',container:true,projects:['repo:alpha','repo:beta','repo:gamma']}}]}};
+{extra}
+const html=c.crewTreeHtml({sessions},{seats},{{live:null,counts:{{}},said:{{}},busy:{{}},roles:{{}},needs:{{}}}},{at});
+const names=(h)=>(h.match(/crew-nm">([^<]*)</g)||[]).map(x=>x.replace(/^[^>]*>/,'').replace('<',''));
+process.stdout.write(JSON.stringify({{html, heading:(html.match(/class="crew-sname"[^>]*>([^<]*)</g)||[]).map(x=>x.replace(/^[^>]*>/,'').replace('<','')),
+  atRest:html.includes('3 at rest'), count:html.includes('3 projects'), restLines:(html.match(/data-crew-rest="([^"]*)"/g)||[]), names:names(html), solo:html.includes('data-id="solo"')}}));"""
+    return json.loads(subprocess.run([node, "-e", script], cwd=_STATIC, capture_output=True, text=True, timeout=30, check=True).stdout)  # type: ignore[no-any-return]
+
+
+def test_a_system_at_rest_is_one_line_that_counts_all_its_projects_and_nothing_stands_under_it() -> None:
+    out = _tree("", "[mk('z','Zed','solo','working')]", "[{name:'Bea',project:'beta'}]")
+    assert out["heading"] == ["Ada\u2019s system"] and out["atRest"], out      # says it is a system, names its lead, counts the project nobody has a line for
+    assert out["restLines"] == ['data-crew-rest="system:ada"'] and out["names"] == ["Zed"], out   # one line: the three projects and the lead are not under it
+    assert out["solo"], out                                                    # a project of no system stays as it was
+    page = _tree("global.TALK={system:true,project:'ada'};", "[]", "[]", "{project:'ada'}")
+    assert page["atRest"] and page["names"] == [], page                         # with its page open the projects do not stand twice
+
+
+def test_a_system_at_work_opens_with_its_lead_first_and_once() -> None:
+    out = _tree("c.CREW.rest={};", "[mk('l','Ada','hub','working'), mk('a','Ann','alpha','working')]", "[{name:'Gus',project:'gamma'}]")
+    assert out["count"] and not out["atRest"], out
+    assert out["names"][:2] == ["Ada", "Ann"] and out["names"].count("Ada") == 1, out    # the lead first, and not again in the house it works in
+    assert out["restLines"] == ['data-crew-rest="beta"'], out                  # beta has nobody: one closed line; gamma has a seat that can be started
+    unfolded = _tree("c.CREW.rest={'system:ada':true};", "[]", "[{name:'Ada',project:'hub'},{name:'Gus',project:'gamma'}]")
+    assert unfolded["names"][:1] == ["Ada"] and "Start" in unfolded["html"], unfolded   # not running: its mark and Start, first
