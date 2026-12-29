@@ -37,10 +37,8 @@ from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from src.ingest.soul_crypto import (
-    _key_file_path,
     cached_key_fingerprint,
     key_fingerprint,
-    read_key_bytes_at,
     recovery_file_path,
 )
 
@@ -279,18 +277,36 @@ def code_wrap_key(code: str, salt: bytes, params: dict[str, Any]) -> Fernet:
     return Fernet(base64.urlsafe_b64encode(derived))
 
 
-def _live_key(path: str | None) -> bytes:
-    return read_key_bytes_at(_key_file_path(explicit=path), explicit=path is not None)
+ERR_NO_PROOF = ("nothing was added: first prove it is you, with the touch of a security key "
+                "that is already in the envelope, or, if that key is lost, one of its "
+                "recovery codes")
+
+
+def _proof_key(proof: OpenResult | None) -> bytes | None:
+    """The key a proof opened, or None where there is no proof (or it did not open anything).
+    Adding a way in seals THIS key, the one a person just opened with a security key or a
+    recovery code, and never the key the box holds for unattended use."""
+    if proof is None or proof.status != STATUS_OK:
+        return None
+    try:
+        return proof.key
+    except ValueError:
+        return None
 
 
 def envelope_add_code(
-    *, path: str | None = None, label: str = "recovery code", raw_key: bytes | None = None,
+    *, path: str | None = None, label: str = "recovery code", proof: OpenResult | None = None,
 ) -> dict[str, Any]:
     """Seals the key to one more recipient: a recovery code. Returns {"recipient", "code"}: the
     code appears ONCE, in this return value, for the caller to show the person; it is stored
-    nowhere. `raw_key` is the live key (read from this box when not given). Adding re-wraps
-    the KEY only: the encrypted data is not touched. Refuses when there is no envelope yet (a
-    hardware key comes first), or when the file protects an older key than the live one."""
+    nowhere. `proof` is the opening of an existing recipient (`envelope_open`): the key that
+    opening gave is the one sealed, so nothing is written without a security key's touch or a
+    recovery code typed in. Adding re-wraps the KEY only: the encrypted data is not touched.
+    Refuses when there is no envelope yet (a hardware key comes first), or when the file
+    protects an older key than the one the proof opened."""
+    key = _proof_key(proof)
+    if key is None:
+        return {"error": ERR_NO_PROOF}
     recovery_path = recovery_file_path(path=path)
     if not recovery_path.exists():
         return {"error": f"no envelope at {recovery_path} yet: enroll a hardware key first "
@@ -300,7 +316,6 @@ def envelope_add_code(
         blob = _read_blob(recovery_path)
     except (OSError, ValueError) as exc:
         return {"error": f"the recovery file cannot be read: {exc}"}
-    key = raw_key if raw_key is not None else _live_key(path)
     if key_fingerprint(key) != blob.get("key_fingerprint"):
         return {"error": "the envelope protects an older key than the live one (the key was "
                          "rotated since); re-seal the envelope to the current key first"}
@@ -375,17 +390,21 @@ def mark_opened(recipient_id: str, *, path: str | None = None) -> bool:
 
 def envelope_add_key(
     *, path: str | None = None, label: str = "security key", rp_id: str | None = None,
-    raw_key: bytes | None = None,
+    proof: OpenResult | None = None,
 ) -> dict[str, Any]:
     """Seals the key to one more hardware recipient: a FIDO2 security key (hmac-secret / PRF).
     Needs the NEW key plugged in, its PIN and a touch (the same enrollment the first key goes
-    through), and the live key (read from this box when not given) to wrap. The first key of
+    through), and a `proof` (the opening of an existing recipient) whose key it wraps: nothing
+    is written without a security key's touch or a recovery code typed in. The first key of
     all is enrolled by `osiris soul-key enroll-recovery`, which creates the envelope; this adds
     to it. Re-wraps the KEY only; the data is not touched. The new recipient starts
     UNPROVEN on purpose: its enrollment derives the wrap key once, which is not the same as
     opening the stored copy, so `envelope_verify` (a second touch) is what proves it."""
     from src.ingest import soul_crypto
 
+    key = _proof_key(proof)
+    if key is None:
+        return {"error": ERR_NO_PROOF}
     recovery_path = recovery_file_path(path=path)
     if not recovery_path.exists():
         return {"error": f"no envelope at {recovery_path} yet: enroll the first key with "
@@ -394,7 +413,6 @@ def envelope_add_key(
         blob = _read_blob(recovery_path)
     except (OSError, ValueError) as exc:
         return {"error": f"the recovery file cannot be read: {exc}"}
-    key = raw_key if raw_key is not None else _live_key(path)
     if key_fingerprint(key) != blob.get("key_fingerprint"):
         return {"error": "the envelope protects an older key than the live one (the key was "
                          "rotated since); re-seal the envelope to the current key first"}
@@ -427,16 +445,20 @@ def _b64_tolerant(value: str) -> bytes:
 
 def envelope_add_key_from_prf(
     *, credential_id: str, salt: bytes, rp_id: str, prf: bytes, label: str = "security key",
-    path: str | None = None, raw_key: bytes | None = None,
+    path: str | None = None, proof: OpenResult | None = None,
 ) -> dict[str, Any]:
     """Seals the key to a hardware recipient whose credential a BROWSER created and whose PRF
     output (at `salt`) it evaluated: the same record `envelope_add_key` makes from a plugged-in
     key, without this process ever talking to the device. `credential_id` is the browser's
-    base64url id. The live key is wrapped here with HKDF(prf) and never leaves this process; the
-    stored copy is opened once with the same output to prove it round-trips. The new recipient
-    starts unproven, like every other. Refuses on the same grounds as `envelope_add_key`."""
+    base64url id. The key the `proof` opened is wrapped here with HKDF(prf) and never leaves this
+    process; the stored copy is opened once with the same output to prove it round-trips. The
+    new recipient starts unproven, like every other. Refuses on the same grounds as
+    `envelope_add_key`, and without a proof."""
     from src.ingest import soul_crypto
 
+    key = _proof_key(proof)
+    if key is None:
+        return {"error": ERR_NO_PROOF}
     recovery_path = recovery_file_path(path=path)
     if not recovery_path.exists():
         return {"error": f"no envelope at {recovery_path} yet: enroll the first key with "
@@ -445,7 +467,6 @@ def envelope_add_key_from_prf(
         blob = _read_blob(recovery_path)
     except (OSError, ValueError) as exc:
         return {"error": f"the recovery file cannot be read: {exc}"}
-    key = raw_key if raw_key is not None else _live_key(path)
     if key_fingerprint(key) != blob.get("key_fingerprint"):
         return {"error": "the envelope protects an older key than the live one (the key was "
                          "rotated since); re-seal the envelope to the current key first"}

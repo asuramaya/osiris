@@ -242,6 +242,7 @@ function athomeKeysBlockHtml() {
     '<div id="athome-keys"><div class="o-empty">Loading…</div></div>' +
     '<div id="athome-key-msg" class="o-faint" style="margin:4px 0 10px"></div>' +
     '<div id="athome-code"></div>' +
+    '<div id="athome-proof" class="o-faint" style="margin:0 0 8px"></div>' +
     '<div id="athome-key-actions" style="margin:0 0 8px">' +
       '<button class="iconbtn" onclick="athomeAddCode()">Add a recovery code</button> ' +
       '<button class="iconbtn" onclick="athomeShowAddKey()">Add a second key</button>' +
@@ -277,6 +278,7 @@ async function athomeLoadAll() {
   ATHOME_PLAIN.item = plainItem || null;
   if ($('athome-plain')) athomePlainLoad();
   ATHOME_RECIPIENTS = (results[1].body && results[1].body.recipients) || [];
+  athomeFillProof();
   if (keys) keys.innerHTML = results[1].status === 404 ? unavailable
     : (results[1].status >= 400 ? '<div class="o-empty">' + athomeText(athomeErrorText(results[1].body, 'The keys could not be read.')) + '</div>'
        : athomeKeysHtml(results[1].body));
@@ -393,6 +395,7 @@ async function athomeReloadKeys() {
   if (keys && r.status < 400) {
     ATHOME_RECIPIENTS = r.body.recipients || [];
     keys.innerHTML = athomeKeysHtml(r.body);
+    athomeFillProof();
   }
 }
 function athomeJump(id) {
@@ -409,6 +412,69 @@ function athomeActProve() {
 function athomeActCode() { athomeJump('athome-code'); athomeAddCode(); }
 function athomeActKey() { athomeShowAddKey(); athomeJump('athome-addkey'); }
 
+// ── proving it is you, before a way in is added ─────────────────────────────────────
+// Adding a recovery code or a security key first needs the touch of a security key that is already in the
+// vault, or, where that key is lost, one of its recovery codes. The answer is used for one request and dropped.
+function athomeProofHtml(recipients) {
+  var list = (recipients || []).slice().sort(function (a, b) { return (a.kind === 'fido2-prf' ? 0 : 1) - (b.kind === 'fido2-prf' ? 0 : 1); });
+  if (!list.length) return '';
+  var opts = list.map(function (r) {
+    return '<option value="' + athomeAttr(r.id) + '" data-kind="' + athomeAttr(r.kind) + '">' + athomeText(athomeKindLabel(r.kind)) + ' ' + athomeText(r.label || '') + ' (' + athomeText(r.id) + ')</option>';
+  }).join('');
+  return '<div>To add a way in, first prove it is you: touch a security key that is already in the vault. If that key is lost, choose one of its recovery codes and type it. ' +
+    'This stops accidents and casual misuse; it does not stop somebody who controls your account on this computer.</div>' +
+    '<label style="font-size:11px">Prove it with <select id="athome-proof-who" onchange="athomeProofChange()">' + opts + '</select></label> ' +
+    '<input type="password" autocomplete="off" id="athome-proof-code" class="filter" style="width:220px;margin:0 0 0 6px" placeholder="Type the recovery code" hidden />';
+}
+function athomeProofChange() {
+  var sel = $('athome-proof-who'), code = $('athome-proof-code');
+  if (!sel || !code) return;
+  var opt = sel.options[sel.selectedIndex];
+  code.hidden = !(opt && opt.getAttribute('data-kind') === 'recovery-code');
+}
+function athomeFillProof() {
+  var el = $('athome-proof');
+  if (el) { el.innerHTML = athomeProofHtml(ATHOME_RECIPIENTS); athomeProofChange(); }
+}
+// {proof} to send with the add, or {error} in plain words. The touch happens here, in the browser.
+async function athomeProof() {
+  var sel = $('athome-proof-who'), who = sel && sel.value;
+  var r = ATHOME_RECIPIENTS.find(function (x) { return String(x.id) === who; });
+  if (!r) return { error: 'Choose how to prove it is you first.' };
+  var typed = '', codeEl = $('athome-proof-code');
+  if (r.kind === 'recovery-code') {
+    typed = codeEl ? codeEl.value.replace(/\s+/g, '') : '';
+    if (!typed) return { error: 'Type the recovery code you prove it with.' };
+  } else {
+    if (!(window.PublicKeyCredential && navigator.credentials)) return { error: 'This browser cannot talk to a security key.' };
+    if (!athomeHostOk(r.rp_id)) return { error: athomeWrongHost(r.rp_id) };
+  }
+  var ch = await athomeCall('/soul-key/envelope/' + encodeURIComponent(who) + '/challenge');
+  if (ch.status >= 400 || !ch.body.nonce) return { error: athomeErrorText(ch.body, 'The proof could not be started.') };
+  if (r.kind === 'recovery-code') {
+    if (codeEl) codeEl.value = '';
+    return { proof: { recipient: who, nonce: ch.body.nonce, code: typed } };
+  }
+  athomeMsg('Touch the key you prove it with when it blinks.');
+  var assertion;
+  try {
+    assertion = await navigator.credentials.get({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: ch.body.rp_id || r.rp_id,
+      allowCredentials: [{ type: 'public-key', id: b64urlDecodeToBytes(ch.body.credential_id) }],
+      userVerification: 'required',
+      extensions: { prf: { eval: { first: b64urlDecodeToBytes(ch.body.salt) } } },
+    } });
+  } catch (e) { return { error: 'The key was not touched in time, or the browser refused it. Nothing was added.' }; }
+  var out = assertion.getClientExtensionResults().prf;
+  if (!out || !out.results || !out.results.first) return { error: 'This key did not return the secret the vault needs. Nothing was added.' };
+  var bytes = new Uint8Array(out.results.first), proof = { recipient: who, nonce: ch.body.nonce, prf: b64urlEncodeBytes(bytes) };
+  bytes.fill(0);
+  return { proof: proof };
+}
+function athomeNoticeText(body) {
+  return body && body.notice === 'owed' ? ' Your desk could not be told yet; the notice is written down and goes out when the database is back.' : (body && body.notice === 'sent' ? ' Your desk (For you) was told.' : '');
+}
+
 // ── a recovery code, shown once ──────────────────────────────────────────────────────
 function athomeClearCode() {
   ATHOME_CODE_SHOWN = false;
@@ -420,13 +486,17 @@ function athomeWarnLeave(e) { e.preventDefault(); e.returnValue = ''; }
 
 async function athomeAddCode() {
   if (ATHOME_CODE_SHOWN) { athomeMsg('Finish the code on screen first.'); return; }
+  var given = await athomeProof();
+  if (given.error) { athomeMsg(given.error); return; }
   athomeMsg('Making a recovery code…');
-  var r = await athomeCall('/soul-key/envelope/add-code', 'POST', { label: 'Recovery code ' + new Date().toISOString().slice(0, 10) });
+  var payload = { label: 'Recovery code ' + new Date().toISOString().slice(0, 10), proof: given.proof };
+  var r = await athomeCall('/soul-key/envelope/add-code', 'POST', payload);
+  payload.proof = null; given.proof = null;
   if (r.status >= 400 || !r.body.code) {
     athomeMsg(athomeErrorText(r.body, 'A recovery code could not be made (error ' + r.status + ').'));
     return;
   }
-  athomeMsg('');
+  athomeMsg(athomeNoticeText(r.body).trim());
   ATHOME_CODE_SHOWN = true;
   window.addEventListener('beforeunload', athomeWarnLeave);
   var id = r.body.id;
@@ -478,6 +548,8 @@ async function athomeAddKey() {
   if (!(window.PublicKeyCredential && navigator.credentials)) { athomeMsg('This browser cannot talk to a security key.'); return; }
   var labelEl = $('athome-addkey-label');
   var label = (labelEl && labelEl.value.trim()) || 'Second security key';
+  var given = await athomeProof();
+  if (given.error) { athomeMsg(given.error); return; }
   athomeMsg('Starting…');
   var begin = await athomeCall('/soul-key/envelope/add-key/begin', 'POST', { label: label });
   if (begin.status >= 400 || !begin.body.token) {
@@ -516,14 +588,14 @@ async function athomeAddKey() {
   if (!prfBytes) {
     athomeMsg('This key did not return the secret the vault needs. It may not support this feature, so it was not added.'); return;
   }
-  var body = { token: b.token, credential_id: b64urlEncodeBytes(new Uint8Array(created.rawId)), prf: b64urlEncodeBytes(prfBytes) };
+  var body = { token: b.token, credential_id: b64urlEncodeBytes(new Uint8Array(created.rawId)), prf: b64urlEncodeBytes(prfBytes), proof: given.proof };
   prfBytes.fill(0);
   var fin = await athomeCall('/soul-key/envelope/add-key/finish', 'POST', body);
-  body.prf = null;
+  body.prf = null; body.proof = null; given.proof = null;
   if (fin.status >= 400 || (fin.body && fin.body.error)) {
     athomeMsg(athomeErrorText(fin.body, 'The key could not be added (error ' + fin.status + ').')); return;
   }
-  athomeMsg('Second key added.');
+  athomeMsg('Second key added.' + athomeNoticeText(fin.body));
   var el = $('athome-addkey'); if (el) el.innerHTML = '';
   athomeReloadKeys();
 }
@@ -767,5 +839,5 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = { athomeStatusLabel, athomeDays, athomeGroupCode, athomeParseLines, athomeErrorText,
                      athomeChecklistHtml, athomeKeysHtml, athomeRestoreHtml, athomeStepHtml, athomeVerdictLabel,
                      athomeText, athomeAttr, athomeKindLabel, athomePlainHtml, athomeActionHtml, athomeGB, athomeProofState, athomePlainRemoveBlock, athomeWaitingHtml, athomeKeysBlockHtml,
-                     athomeRestoreBlockHtml, athomeWaitingList };
+                     athomeRestoreBlockHtml, athomeWaitingList, athomeProofHtml };
 }

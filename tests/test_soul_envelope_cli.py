@@ -24,6 +24,28 @@ def keyfile(tmp_path: Path) -> str:
     return str(tmp_path / "soul.key")
 
 
+@pytest.fixture(autouse=True)
+def _no_real_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No database (the notice to the desk stays owed, in a temporary record) and a fake security
+    key: the touch is a call that gives back the key, asked for nothing real."""
+    from src.orchestrator import envelope_drill
+
+    monkeypatch.setenv(envelope_drill._RECORD_ENV, str(tmp_path / "drill.json"))
+
+    async def away(pool: Any) -> Any:
+        return None
+
+    monkeypatch.setattr("src.cli._envelope_pool", away)
+    real_open = soul_envelope.envelope_open
+
+    def fake_touch(rid: str, **kw: Any) -> soul_envelope.OpenResult:
+        if kw.get("interactive") and rid == "k1":
+            return soul_envelope.OpenResult(soul_envelope.STATUS_OK, rid, None, KEY)
+        return real_open(rid, **kw)
+
+    monkeypatch.setattr(soul_envelope, "envelope_open", fake_touch)
+
+
 def _hw(rid: str = "k1") -> dict[str, Any]:
     token = Fernet(Fernet.generate_key()).encrypt(KEY)
     return {"id": rid, "kind": "fido2-prf", "label": "yubikey", "added_at": "2026-11-12T00:00:00Z",
@@ -59,7 +81,6 @@ async def test_a_new_recovery_code_is_shown_only_on_a_terminal(
     keyfile: str, capsys: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path = _envelope(keyfile)
-    monkeypatch.setattr(soul_envelope, "_live_key", lambda p: KEY)
     # captured output is not a terminal: refused, nothing written, no code anywhere
     assert await _run("add-code", keyfile) == 1
     out = capsys.readouterr()
@@ -93,7 +114,6 @@ async def test_a_wrong_code_fails_and_a_missing_one_says_nobody_acted(
     keyfile: str, capsys: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _envelope(keyfile)
-    monkeypatch.setattr(soul_envelope, "_live_key", lambda p: KEY)
     import getpass
     import sys
 
@@ -121,7 +141,7 @@ async def test_remove_and_the_plain_refusals(keyfile: str, capsys: Any) -> None:
 
 async def test_add_key_without_an_envelope_refuses_plainly(keyfile: str, capsys: Any) -> None:
     assert await _run("add-key", keyfile) == 1
-    assert "enroll the first key" in capsys.readouterr().err
+    assert "Enroll the first security key" in capsys.readouterr().err
 
 
 async def test_list_and_verify_say_plainly_when_the_file_is_there_but_unreadable(

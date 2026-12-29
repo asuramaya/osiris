@@ -2009,15 +2009,19 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             code=body.get("code")))
 
     @app.post("/soul-key/envelope/add-code")
-    async def soul_key_envelope_add_code_route(request: Request) -> JSONResponse:
-        """Seal the key to a new recovery code. The code is in this response ONCE and stored
+    async def soul_key_envelope_add_code_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> JSONResponse:
+        """Seal the key to a new recovery code, after a proof (`proof`: the touch of a security
+        key already in it, or one of its codes). The code is in this response ONCE and stored
         nowhere."""
         from src.orchestrator import envelope_console
 
         if (denied := _envelope_guard(request)) is not None:
             return denied
         body = await _envelope_body(request)
-        return _envelope_reply(await envelope_console.add_code(body.get("label")))
+        return _envelope_reply(await envelope_console.add_code(
+            body.get("label"), body.get("proof"), p))
 
     @app.post("/soul-key/envelope/add-key/begin")
     async def soul_key_envelope_add_key_begin_route(request: Request) -> JSONResponse:
@@ -2031,18 +2035,23 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         return _envelope_reply(envelope_console.add_key_begin(body.get("label")))
 
     @app.post("/soul-key/envelope/add-key/finish")
-    async def soul_key_envelope_add_key_finish_route(request: Request) -> JSONResponse:
-        """Seal the key to the credential the browser created: `{token, credential_id, prf}`."""
+    async def soul_key_envelope_add_key_finish_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> JSONResponse:
+        """Seal the key to the credential the browser created, after a proof:
+        `{token, credential_id, prf, proof}`."""
         from src.orchestrator import envelope_console
 
         if (denied := _envelope_guard(request)) is not None:
             return denied
         body = await _envelope_body(request)
         return _envelope_reply(await envelope_console.add_key_finish(
-            body.get("token"), body.get("credential_id"), body.get("prf")))
+            body.get("token"), body.get("credential_id"), body.get("prf"), body.get("proof"), p))
 
     @app.post("/soul-key/envelope/remove")
-    async def soul_key_envelope_remove_route(request: Request) -> JSONResponse:
+    async def soul_key_envelope_remove_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> JSONResponse:
         """Remove one recipient (never the last, never the last security key unless told).
         Removing does not revoke a copy already taken: only rotating the key does."""
         from src.orchestrator import envelope_console
@@ -2051,7 +2060,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             return denied
         body = await _envelope_body(request)
         return _envelope_reply(await envelope_console.remove(
-            body.get("recipient"), allow_no_hardware=body.get("allow_no_hardware") is True))
+            body.get("recipient"), allow_no_hardware=body.get("allow_no_hardware") is True,
+            pool=p))
 
     @app.get("/soul-key/at-home")
     async def soul_key_at_home_route(

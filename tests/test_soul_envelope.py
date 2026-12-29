@@ -22,6 +22,12 @@ def _wrapped(secret: bytes = b"k" * 32) -> str:
     return base64.urlsafe_b64encode(token).decode()
 
 
+def _proof(key: bytes) -> soul_envelope.OpenResult:
+    """What opening an existing recipient gives, built directly: the tests stand in for the
+    touch of a security key or a typed code, which is never asked for here."""
+    return soul_envelope.OpenResult(soul_envelope.STATUS_OK, "k1", None, key)
+
+
 def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode()
 
@@ -175,7 +181,7 @@ def _mode(path: Path) -> int:
 
 def test_adding_a_recovery_code_returns_it_once_and_it_opens_the_key(keyfile: str) -> None:
     path = _write(keyfile, {**_v1(key_fingerprint(RAW))})
-    out = soul_envelope.envelope_add_code(path=keyfile, label="paper copy", raw_key=RAW)
+    out = soul_envelope.envelope_add_code(path=keyfile, label="paper copy", proof=_proof(RAW))
     code = out["code"]
     assert len(code.split("-")) == 8 and all(len(g) == 4 for g in code.split("-"))
     assert out["recipient"]["kind"] == "recovery-code" and out["recipient"]["id"] == "c2"
@@ -206,17 +212,17 @@ def test_adding_a_recovery_code_returns_it_once_and_it_opens_the_key(keyfile: st
 
 def test_adding_refuses_without_an_envelope_or_for_an_older_key(keyfile: str) -> None:
     assert "enroll a hardware key first" in soul_envelope.envelope_add_code(
-        path=keyfile, raw_key=RAW)["error"]
+        path=keyfile, proof=_proof(RAW))["error"]
     _write(keyfile, _v1(key_fingerprint(b"an older key")))
-    out = soul_envelope.envelope_add_code(path=keyfile, raw_key=RAW)
+    out = soul_envelope.envelope_add_code(path=keyfile, proof=_proof(RAW))
     assert "older key than the live one" in out["error"]
 
 
 def test_ids_are_never_reused_after_a_removal(keyfile: str) -> None:
     _v2_with_keys(keyfile, _hw("k1"))
-    first = soul_envelope.envelope_add_code(path=keyfile, raw_key=RAW)["recipient"]["id"]
+    first = soul_envelope.envelope_add_code(path=keyfile, proof=_proof(RAW))["recipient"]["id"]
     assert soul_envelope.envelope_remove(first, path=keyfile)["removed"]["id"] == first
-    second = soul_envelope.envelope_add_code(path=keyfile, raw_key=RAW)["recipient"]["id"]
+    second = soul_envelope.envelope_add_code(path=keyfile, proof=_proof(RAW))["recipient"]["id"]
     assert first == "c2" and second == "c3"
 
 
@@ -224,7 +230,7 @@ def test_removal_keeps_one_way_in_and_one_hardware_key(keyfile: str) -> None:
     _v2_with_keys(keyfile, _hw("k1"))
     only = soul_envelope.envelope_remove("k1", path=keyfile)
     assert "only recipient" in only["error"]
-    soul_envelope.envelope_add_code(path=keyfile, raw_key=RAW)
+    soul_envelope.envelope_add_code(path=keyfile, proof=_proof(RAW))
     last_hw = soul_envelope.envelope_remove("k1", path=keyfile)
     assert "last hardware key" in last_hw["error"]
     forced = soul_envelope.envelope_remove("k1", path=keyfile, allow_no_hardware=True)
@@ -315,7 +321,7 @@ def test_a_second_hardware_key_is_added_and_opens_the_key_by_itself(
     assert [r["id"] for r in soul_envelope.envelope_recipients(path=keyfile)] == ["r0"]
 
     fakes.plug_in("B")
-    out = soul_envelope.envelope_add_key(path=keyfile, label="spare key", raw_key=RAW)
+    out = soul_envelope.envelope_add_key(path=keyfile, label="spare key", proof=_proof(RAW))
     rec = out["recipient"]
     assert rec["kind"] == "fido2-prf" and rec["id"] == "k2" and rec["label"] == "spare key"
     blob = json.loads(path.read_text())
@@ -348,14 +354,14 @@ def test_adding_a_key_refuses_cleanly_when_it_cannot(
 ) -> None:
     fakes = _TwoFakeKeys(monkeypatch)
     assert "enroll the first key" in soul_envelope.envelope_add_key(
-        path=keyfile, raw_key=RAW)["error"]
+        path=keyfile, proof=_proof(RAW))["error"]
     _write(keyfile, _v1(key_fingerprint(b"an older key")))
     assert "older key than the live one" in soul_envelope.envelope_add_key(
-        path=keyfile, raw_key=RAW)["error"]
+        path=keyfile, proof=_proof(RAW))["error"]
     _write(keyfile, _v1(key_fingerprint(RAW)))
     fakes.plug_in(None)
     assert "plug in the NEW key" in soul_envelope.envelope_add_key(
-        path=keyfile, raw_key=RAW)["error"]
+        path=keyfile, proof=_proof(RAW))["error"]
 
 
 # --- opening a recipient and proving it -----------------------------------------------------------
@@ -370,7 +376,7 @@ def _enrolled(keyfile: str, fakes: Any) -> Path:
 
 def test_a_code_recipient_opens_the_key_and_the_key_is_zeroed_on_exit(keyfile: str) -> None:
     _v2_with_keys(keyfile, _hw("k1"))
-    code = soul_envelope.envelope_add_code(path=keyfile, raw_key=RAW)["code"]
+    code = soul_envelope.envelope_add_code(path=keyfile, proof=_proof(RAW))["code"]
     with soul_envelope.envelope_open("c2", path=keyfile, code=code.lower()) as opened:
         assert opened.status == "ok" and opened.reason is None
         assert opened.key == RAW and opened.fingerprint == key_fingerprint(RAW)
@@ -416,13 +422,13 @@ def test_opening_a_recipient_never_reads_the_live_key(
 
     fakes = _TwoFakeKeys(monkeypatch)
     _enrolled(keyfile, fakes)
-    code = soul_envelope.envelope_add_code(path=keyfile, raw_key=RAW)["code"]
+    code = soul_envelope.envelope_add_code(path=keyfile, proof=_proof(RAW))["code"]
 
     def forbidden(*a: Any, **k: Any) -> Any:
         raise AssertionError("the live key was read")
 
     for target in (soul_envelope, soul_crypto):
-        for name in ("read_key_bytes_at", "_live_key", "get_soul_key", "get_soul_fernet"):
+        for name in ("read_key_bytes_at", "get_soul_key", "get_soul_fernet"):
             if hasattr(target, name):
                 monkeypatch.setattr(target, name, forbidden)
     assert soul_envelope.envelope_open("r0", path=keyfile, interactive=True).status == "ok"
@@ -433,7 +439,7 @@ def test_verify_proves_one_recipient_and_writes_only_last_opened_at(
     keyfile: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _v2_with_keys(keyfile, _hw("k1"))
-    code = soul_envelope.envelope_add_code(path=keyfile, raw_key=RAW)["code"]
+    code = soul_envelope.envelope_add_code(path=keyfile, proof=_proof(RAW))["code"]
     seen: list[bytes] = []
 
     def on_key(key: bytes) -> bool:
@@ -458,7 +464,7 @@ def test_verify_tells_a_failed_proof_from_a_person_who_did_not_act(
     from src.ingest import soul_crypto
 
     _v2_with_keys(keyfile, _hw("k1"))
-    code = soul_envelope.envelope_add_code(path=keyfile, raw_key=RAW)["code"]
+    code = soul_envelope.envelope_add_code(path=keyfile, proof=_proof(RAW))["code"]
     # no code given: the person did not act, not a failed proof
     nobody = soul_envelope.envelope_verify("c2", path=keyfile)
     assert nobody["ok"] is False and nobody["needs_operator_key"] is True
@@ -490,7 +496,7 @@ def test_verify_reports_a_differing_fingerprint_or_artifact_without_marking_it_p
     keyfile: str,
 ) -> None:
     _v2_with_keys(keyfile, _hw("k1"))
-    code = soul_envelope.envelope_add_code(path=keyfile, raw_key=RAW)["code"]
+    code = soul_envelope.envelope_add_code(path=keyfile, proof=_proof(RAW))["code"]
     # the callback says the key did not decrypt the artifact
     no = soul_envelope.envelope_verify("c2", path=keyfile, code=code, on_key=lambda k: False)
     assert no["ok"] is False and no["artifact_ok"] is False and "did not decrypt" in no["error"]
@@ -525,3 +531,58 @@ def test_the_key_buffer_is_the_one_that_is_zeroed() -> None:
     assert bytes(buf) == RAW
     opened.close()
     assert set(buf) == {0}  # the same buffer was wiped, not a copy left behind
+
+
+# --- adding needs a proof ---------------------------------------------------------------------
+
+def _all_adds(keyfile: str, proof: soul_envelope.OpenResult | None) -> list[dict[str, Any]]:
+    return [
+        soul_envelope.envelope_add_code(path=keyfile, proof=proof),
+        soul_envelope.envelope_add_key(path=keyfile, proof=proof),
+        soul_envelope.envelope_add_key_from_prf(
+            credential_id=_b64(b"c" * 16), salt=b"s" * 32, rp_id="localhost", prf=b"p" * 32,
+            path=keyfile, proof=proof),
+    ]
+
+
+def test_no_proof_writes_nothing_by_any_of_the_three_adds(keyfile: str) -> None:
+    path = _v2_with_keys(keyfile, _hw("k1"))
+    before = path.read_bytes()
+    failed = soul_envelope.OpenResult(soul_envelope.STATUS_NEEDS_OPERATOR, "k1", "touch needed")
+    wrong = soul_envelope.OpenResult(
+        soul_envelope.STATUS_FAILED, "k1", soul_envelope.ERR_WRONG_CODE)
+    for proof in (None, failed, wrong):
+        for out in _all_adds(keyfile, proof):
+            assert out == {"error": soul_envelope.ERR_NO_PROOF}
+    assert path.read_bytes() == before
+    # a proof that was closed (its key zeroed) is no proof either
+    closed = _proof(RAW)
+    closed.close()
+    refused = soul_envelope.envelope_add_code(path=keyfile, proof=closed)
+    assert refused["error"] == soul_envelope.ERR_NO_PROOF
+    assert path.read_bytes() == before
+
+
+def test_what_is_sealed_is_the_key_the_proof_opened_never_the_boxes_own_key(
+    keyfile: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.ingest import soul_crypto
+
+    def boom(*a: Any, **k: Any) -> bytes:
+        raise AssertionError("the key file of this computer was read to add a way in")
+
+    for name in ("read_key_bytes_at", "get_soul_key", "get_soul_fernet"):
+        monkeypatch.setattr(soul_crypto, name, boom, raising=False)
+    _v2_with_keys(keyfile, _hw("k1"))
+    out = soul_envelope.envelope_add_code(path=keyfile, proof=_proof(RAW))
+    with soul_envelope.envelope_open("c2", path=keyfile, code=out["code"]) as opened:
+        assert opened.status == soul_envelope.STATUS_OK and opened.key == RAW
+
+
+def test_a_proof_for_another_key_than_the_envelope_protects_is_refused(keyfile: str) -> None:
+    path = _v2_with_keys(keyfile, _hw("k1"))
+    before = path.read_bytes()
+    other = _proof(b"fedcba9876543210fedcba9876543210")
+    for out in _all_adds(keyfile, other):
+        assert "older key than the live one" in out["error"]
+    assert path.read_bytes() == before

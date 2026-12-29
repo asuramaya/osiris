@@ -23,6 +23,7 @@ The envelope itself (`src/ingest/soul_envelope.py`) is built separately; the thr
 this drill calls are passed in, so the drill runs against fakes in tests."""
 from __future__ import annotations
 
+import asyncio
 import fcntl
 import json
 import os
@@ -384,6 +385,15 @@ async def surface_stale(
     log = logging.getLogger(__name__)
     when = now or datetime.now(UTC)
     told: list[str] = []
+    try:
+        # a way in added or removed past our commands, and every notice still owed (a database
+        # that was away when a command made its change)
+        from src.orchestrator import envelope_notice
+
+        await asyncio.to_thread(envelope_notice.find_changes)
+        told.extend(await envelope_notice.deliver(pool))
+    except Exception:  # noqa: BLE001 - nothing here may fail the run, nor stay silent
+        log.warning("could not tell the desk about a change to the envelope", exc_info=True)
     try:
         section = envelope_section(recipients, check, now=when, stale_days=stale_days)
     except Exception as exc:  # noqa: BLE001 - nothing here may fail the run, nor stay silent

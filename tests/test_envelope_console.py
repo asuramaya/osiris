@@ -50,7 +50,6 @@ def _world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     keyfile = str(tmp_path / "soul.key")
     monkeypatch.setenv("OSIRIS_SOUL_KEY_FILE", keyfile)
     monkeypatch.setenv(envelope_drill._RECORD_ENV, str(tmp_path / "drill.json"))
-    monkeypatch.setattr(soul_envelope, "_live_key", lambda p: KEY)
     envelope_console._PENDING.clear()
     return keyfile
 
@@ -60,6 +59,13 @@ def _write_envelope(recipients: list[dict[str, Any]]) -> Path:
     path.write_text(json.dumps({"version": 2, "key_fingerprint": key_fingerprint(KEY),
                                 "recipients": recipients, "serial": len(recipients)}))
     return path
+
+
+async def _proof(client: httpx.AsyncClient, rid: str = "k1") -> dict[str, Any]:
+    """The proof a browser sends with an add: the touch of an existing key (simulated by its PRF
+    output), against a fresh single-use nonce from that recipient's challenge."""
+    ch = (await client.get(f"/soul-key/envelope/{rid}/challenge")).json()
+    return {"recipient": rid, "nonce": ch["nonce"], "prf": _b64(PRF)}
 
 
 def _app_client(actions: Actions, host: str = "127.0.0.1") -> httpx.AsyncClient:
@@ -164,7 +170,8 @@ async def test_a_recovery_code_is_shown_once_stored_nowhere_and_opens_the_key(
 ) -> None:
     path = _write_envelope([_hardware()])
     with caplog.at_level(logging.DEBUG):
-        added = await client.post("/soul-key/envelope/add-code", json={"label": "paper"})
+        added = await client.post("/soul-key/envelope/add-code", json={
+            "label": "paper", "proof": await _proof(client)})
         body = added.json()
         code = body["code"]
         assert added.headers["cache-control"] == "no-store" and body["id"] == "c2"
@@ -201,13 +208,15 @@ async def test_adding_a_key_wraps_the_live_key_server_side_and_the_token_is_sing
     new_prf = os.urandom(32)
 
     bad = await client.post("/soul-key/envelope/add-key/finish", json={
-        "token": begin["token"], "credential_id": _b64(b"new-cred"), "prf": _b64(b"short")})
+        "token": begin["token"], "credential_id": _b64(b"new-cred"), "prf": _b64(b"short"),
+        "proof": await _proof(client)})
     assert bad.status_code == 400 and len(json.loads(path.read_text())["recipients"]) == 1
 
     begin = (await client.post("/soul-key/envelope/add-key/begin", json={"label": "spare"})).json()
     done = await client.post("/soul-key/envelope/add-key/finish", json={
-        "token": begin["token"], "credential_id": _b64(b"new-cred"), "prf": _b64(new_prf)})
-    assert done.status_code == 200 and done.json() == {
+        "token": begin["token"], "credential_id": _b64(b"new-cred"), "prf": _b64(new_prf),
+        "proof": await _proof(client)})
+    assert done.status_code == 200 and {k: done.json()[k] for k in ("id", "kind", "label")} == {
         "id": "k2", "kind": "fido2-prf", "label": "spare"}
     stored = json.loads(path.read_text())["recipients"][1]
     assert stored["rp_id"] == "localhost" and stored["last_opened_at"] is None
@@ -217,7 +226,8 @@ async def test_adding_a_key_wraps_the_live_key_server_side_and_the_token_is_sing
     assert _b64(new_prf) not in path.read_text() and KEY.decode() not in done.text
 
     again = await client.post("/soul-key/envelope/add-key/finish", json={
-        "token": begin["token"], "credential_id": _b64(b"new-cred"), "prf": _b64(new_prf)})
+        "token": begin["token"], "credential_id": _b64(b"new-cred"), "prf": _b64(new_prf),
+        "proof": await _proof(client)})
     assert again.status_code == 400  # the token is spent
 
 
@@ -233,9 +243,9 @@ async def test_adding_a_key_before_the_first_one_is_enrolled_says_so(
 async def test_remove_keeps_the_cli_guards_and_says_it_does_not_revoke(
     client: httpx.AsyncClient,
 ) -> None:
-    code = soul_envelope.envelope_add_code  # a code recipient made the way the route makes one
     path = _write_envelope([_hardware()])
-    code(label="paper")
+    soul_envelope.envelope_add_code(label="paper", proof=soul_envelope.OpenResult(
+        soul_envelope.STATUS_OK, "k1", None, KEY))
 
     only_hw = await client.post("/soul-key/envelope/remove", json={"recipient": "k1"})
     assert only_hw.status_code == 400 and "last hardware key" in only_hw.json()["error"]

@@ -154,6 +154,11 @@ osiris soul-key envelope list
 osiris soul-key envelope verify --recipient k2
 ```
 
+- Adding either one first asks you to prove it is you: touch a security key that is already in the
+  envelope, or, if that key is lost, type one of its recovery codes (`--proof ID`). Without that,
+  nothing is added. Every add and every removal is told to your desk (For you). This stops
+  accidents and casual misuse; it does not stop somebody who controls your user account (see
+  [KEYS.md](KEYS.md#the-recovery-envelope)).
 - The code is shown once, on the screen only. Write it on paper at that moment. It is stored
   nowhere and nobody can bring it back.
 - At least one security key must stay in the envelope. A code alone is not enough.

@@ -71,8 +71,8 @@ code written down once and kept offline. Losing one recipient never locks the st
 ```bash
 osiris soul-key envelope list                 # who the key is sealed to
 osiris soul-key envelope check                # look the file over, opens nothing
-osiris soul-key envelope add-key  [--label L] # seal to one more security key
-osiris soul-key envelope add-code [--label L] # seal to a recovery code, shown once on screen
+osiris soul-key envelope add-key  [--label L] [--proof ID]  # seal to one more security key
+osiris soul-key envelope add-code [--label L] [--proof ID]  # seal to a recovery code, shown once on screen
 osiris soul-key envelope remove  --recipient ID   # never the last one; the last security key only with --allow-no-hardware
 osiris soul-key envelope verify  --recipient ID   # prove one recipient opens it
 osiris envelope-drill                         # prove every recipient opens it
@@ -80,6 +80,28 @@ osiris envelope-drill                         # prove every recipient opens it
 
 Only you can open a recipient, at a terminal. A daily check puts a line on the desk when a
 recipient has not been proven lately.
+
+**Adding a way in needs a proof.** `add-key` and `add-code` first ask you to prove it is you: touch a
+security key that is already in the envelope, or, if that key is lost, type one of its recovery codes
+(name it with `--proof ID`; the first security key is used when you do not). The key that proof opens
+is the one that gets sealed, never the key this computer holds for unattended use, and nothing is
+written without it. The console asks the same, at both doors. The first security key of a new
+computer is still enrolled with `enroll-recovery`, which asks for no earlier proof because there is
+none.
+
+**Every add and every removal is told to you.** One line goes to the desk (For you) in plain words:
+what was added or removed, its label, when, from the terminal or the console, and what to do if it
+was not you (remove it, and change the master key with `osiris soul-key rotate`, because a copy that
+was taken stays good). It is written down on this computer before the change is made, and kept
+until it has reached the desk, so a database that is away only delays it. The daily check also
+compares who is in the file with who it saw last, so a change made past our commands (the file edited
+by hand, an old copy put back) is told too, in the same words.
+
+**What this stops and what it does not.** It stops accidents and casual misuse: an add by a script
+or by someone at your open terminal who does not hold your key. It does not stop somebody who
+controls your user account on this computer: they can read the key file and the recovery file, and
+could edit the recovery file by hand. That case is what the notice is for: you are told, and you
+rotate the key.
 
 The recovery file is not secret to copy: opening it needs your security key and PIN, or the code.
 The offload runner copies it off the machine on every tick, into the vault and beside every present

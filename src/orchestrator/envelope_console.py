@@ -17,6 +17,14 @@ SINGLE-USE REQUESTS. A drill and a key enrollment each start by asking for a tok
 use): the browser cannot reuse an old answer, and a stale tab cannot finish somebody else's
 enrollment. The tokens live in this process only.
 
+ADDING A WAY IN NEEDS A PROOF. Adding a recovery code or a security key first needs the touch of
+a security key that is already in the envelope, or, where that key is lost, one of its recovery
+codes typed in: the request carries `proof` = {recipient, nonce, prf | code}, the nonce from that
+recipient's challenge, used once. The key that proof opens is the one sealed (never the key the
+box holds for unattended use). This stops accidents and casual misuse: somebody who controls
+the user account can still read the key file on this computer. Every add and every removal is
+told to the operator's desk (`envelope_notice`).
+
 Nothing here talks to a device, so nothing here can hang waiting for a touch."""
 from __future__ import annotations
 
@@ -30,7 +38,7 @@ from typing import Any
 import asyncpg
 
 from src.ingest import soul_envelope
-from src.orchestrator import envelope_drill
+from src.orchestrator import envelope_drill, envelope_notice
 
 TOKEN_TTL_SECONDS = 120.0
 _PENDING: dict[str, dict[str, Any]] = {}
@@ -170,16 +178,58 @@ async def drill(
 
 # --- adding and removing -----------------------------------------------------------------------
 
+_NO_PROOF = soul_envelope.ERR_NO_PROOF
 
-async def add_code(label: object) -> dict[str, Any]:
-    """Seal the key to a new recovery code. The code is in THIS return value and nowhere else:
-    the caller shows it once and the server keeps no copy."""
-    text = label if isinstance(label, str) and label.strip() else "recovery code"
-    out = await asyncio.to_thread(soul_envelope.envelope_add_code, label=text[:80])
+
+def _open_proof(proof: object) -> tuple[soul_envelope.OpenResult | None, str | None]:
+    """Open the recipient the person proves with: (the opening, None), or (None, a plain
+    sentence). The nonce is single use and must be the one issued for this recipient."""
+    if not isinstance(proof, dict):
+        return None, _NO_PROOF
+    rid = proof.get("recipient")
+    pending = _take(proof.get("nonce"), "drill")
+    if not isinstance(rid, str) or pending is None or pending.get("rid") != rid:
+        return None, _STALE
+    material = soul_envelope.envelope_challenge_material(rid)
+    if "error" in material:
+        return None, str(material["error"])
+    code_text: str | None = None
+    prf_raw: bytes | None = None
+    if material.get("kind") == soul_envelope.KIND_CODE:
+        code = proof.get("code")
+        if not isinstance(code, str) or not code.strip() or len(code) > 200:
+            return None, "type the recovery code you prove it with"
+        code_text = code
+    else:
+        prf_raw = _prf_bytes(proof.get("prf"))
+        if prf_raw is None:
+            return None, _BAD_PRF
+    opened = soul_envelope.envelope_open(rid, interactive=False, code=code_text, prf=prf_raw)
+    if opened.status != soul_envelope.STATUS_OK:
+        opened.close()
+        return None, ("that recovery code did not match: nothing was added"
+                      if opened.reason == soul_envelope.ERR_WRONG_CODE
+                      else "that proof did not open the key: nothing was added")
+    return opened, None
+
+
+async def add_code(label: object, proof: object = None, pool: Any = None) -> dict[str, Any]:
+    """Seal the key to a new recovery code, after a proof. The code is in THIS return value and
+    nowhere else: the caller shows it once and the server keeps no copy."""
+    opened, why = _open_proof(proof)
+    if opened is None:
+        return {"error": why}
+    text = (label if isinstance(label, str) and label.strip() else "recovery code")[:80]
+    with opened:
+        out = await envelope_notice.with_notice(
+            envelope_notice.ADDED, label=text, kind=soul_envelope.KIND_CODE,
+            way=envelope_notice.WAY_CONSOLE, pool=pool,
+            change=lambda: soul_envelope.envelope_add_code(label=text, proof=opened))
     if "error" in out:
         return out
     rec = out["recipient"]
-    return {"id": rec["id"], "kind": rec["kind"], "label": rec["label"], "code": out["code"]}
+    return {"id": rec["id"], "kind": rec["kind"], "label": rec["label"], "code": out["code"],
+            "notice": out.get("notice")}
 
 
 def add_key_begin(label: object) -> dict[str, Any]:
@@ -204,24 +254,48 @@ def add_key_begin(label: object) -> dict[str, Any]:
             "timeout": int(TOKEN_TTL_SECONDS * 1000), "user_verification": "required"}
 
 
-async def add_key_finish(token: object, credential_id: object, prf: object) -> dict[str, Any]:
+async def add_key_finish(
+    token: object, credential_id: object, prf: object, proof: object = None, pool: Any = None,
+) -> dict[str, Any]:
     pending = _take(token, "add-key")
     if pending is None:
         return {"error": _STALE}
     prf_raw = _prf_bytes(prf)
     if prf_raw is None or not isinstance(credential_id, str) or not credential_id:
         return {"error": _BAD_PRF}
-    out = await asyncio.to_thread(
-        soul_envelope.envelope_add_key_from_prf, credential_id=credential_id,
-        salt=pending["salt"], rp_id=pending["rp_id"], prf=prf_raw, label=pending["label"])
+    opened, why = _open_proof(proof)
+    if opened is None:
+        return {"error": why}
+    with opened:
+        out = await envelope_notice.with_notice(
+            envelope_notice.ADDED, label=str(pending["label"]), kind=soul_envelope.KIND_HARDWARE,
+            way=envelope_notice.WAY_CONSOLE, pool=pool,
+            change=lambda: soul_envelope.envelope_add_key_from_prf(
+                credential_id=credential_id, salt=pending["salt"], rp_id=pending["rp_id"],
+                prf=prf_raw, label=pending["label"], proof=opened))
     if "error" in out:
         return out
     rec = out["recipient"]
-    return {"id": rec["id"], "kind": rec["kind"], "label": rec["label"]}
+    return {"id": rec["id"], "kind": rec["kind"], "label": rec["label"],
+            "notice": out.get("notice")}
 
 
-async def remove(recipient_id: object, *, allow_no_hardware: bool = False) -> dict[str, Any]:
+async def remove(
+    recipient_id: object, *, allow_no_hardware: bool = False, pool: Any = None,
+) -> dict[str, Any]:
     if not isinstance(recipient_id, str) or not recipient_id:
         return {"error": "name the recipient to remove"}
-    return await asyncio.to_thread(
-        soul_envelope.envelope_remove, recipient_id, allow_no_hardware=allow_no_hardware)
+    known = {r["id"]: r for r in _listed()}.get(recipient_id)
+    return await envelope_notice.with_notice(
+        envelope_notice.REMOVED, label=str((known or {}).get("label") or ""),
+        kind=(known or {}).get("kind"), way=envelope_notice.WAY_CONSOLE, pool=pool,
+        rid=recipient_id,
+        change=lambda: soul_envelope.envelope_remove(
+            recipient_id, allow_no_hardware=allow_no_hardware))
+
+
+def _listed() -> list[dict[str, Any]]:
+    try:
+        return soul_envelope.envelope_recipients()
+    except soul_envelope.EnvelopeUnreadable:
+        return []

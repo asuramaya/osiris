@@ -1167,18 +1167,103 @@ _SOUL_KEY_ACTIONS = (
 _ENVELOPE_ACTIONS = ("list", "check", "add-key", "add-code", "remove", "verify")
 
 
-def _cmd_soul_key_envelope(
+async def _envelope_pool(pool: asyncpg.Pool | None) -> asyncpg.Pool | None:
+    """The database for the notice that goes to the operator's desk, or None when it is away: the
+    envelope commands never need it, and a notice that cannot be sent yet stays owed."""
+    if pool is not None:
+        return pool
+    try:
+        from src.config.dev_env import apply_dev_fallback
+        from src.config.settings import get_settings
+        from src.db.pool import create_pool
+
+        apply_dev_fallback()
+        return await asyncio.wait_for(create_pool(
+            get_settings().database_url, min_size=1, max_size=2,
+            application_name="osiris-cli:envelope"), timeout=5)
+    except Exception:  # noqa: BLE001 - the database being away is a case, not a failure
+        return None
+
+
+def _terminal_proof(path: str | None, proof_id: str | None) -> Any:
+    """Prove it is you before a way in is added: the touch (and PIN) of a security key that is
+    already in the envelope, or, where that key is lost, one of its recovery codes typed in.
+    Returns the opening (the key it opened is the one sealed) or None after a plain line on stderr.
+    Nothing is read from the key file on this computer: only a person can open it."""
+    from src.ingest import soul_envelope
+
+    try:
+        listed = soul_envelope.envelope_recipients(path=path)
+    except soul_envelope.EnvelopeUnreadable as exc:
+        print(f"osiris soul-key envelope: {exc}", file=sys.stderr)
+        return None
+    if not listed:
+        print("osiris soul-key envelope: there is no envelope yet. Enroll the first security key "
+              "with `osiris soul-key enroll-recovery`.", file=sys.stderr)
+        return None
+    chosen = next((r for r in listed if r["id"] == proof_id), None) if proof_id else next(
+        (r for r in listed if r["kind"] == soul_envelope.KIND_HARDWARE), None)
+    if chosen is None:
+        print("osiris soul-key envelope: " + (
+            f"there is no way in named {proof_id!r} (see `osiris soul-key envelope list`)."
+            if proof_id else
+            "this envelope holds no security key to touch. Give a recovery code to prove it with: "
+            "--proof <its id from `osiris soul-key envelope list`>."), file=sys.stderr)
+        return None
+    if chosen["kind"] == soul_envelope.KIND_CODE:
+        import getpass
+
+        typed = getpass.getpass(f"Recovery code of {chosen['id']} (to prove it is you): ")
+        opened = soul_envelope.envelope_open(chosen["id"], path=path, code=typed)
+    else:
+        print(f"Touch security key {chosen['id']} ({chosen['label'] or 'no label'}) to prove it "
+              "is you. If it is lost, run again with --proof <a recovery code's id>.")
+        opened = soul_envelope.envelope_open(chosen["id"], path=path, interactive=True)
+    if opened.status != soul_envelope.STATUS_OK:
+        opened.close()
+        print("osiris soul-key envelope: nothing was added: it was not proven it is you "
+              f"({opened.reason}).", file=sys.stderr)
+        return None
+    return opened
+
+
+async def _cmd_soul_key_envelope(
     envelope_action: str | None, *, path: str | None, recipient: str | None,
     label: str | None, allow_no_hardware: bool, as_json: bool,
+    proof_id: str | None = None, pool: asyncpg.Pool | None = None,
+) -> int:
+    """The envelope command with the database it may use for its notice, closed afterwards when
+    this command opened it."""
+    writes = envelope_action in ("add-key", "add-code", "remove")
+    db = await _envelope_pool(pool) if writes else None
+    try:
+        return await _envelope_command(
+            envelope_action, path=path, recipient=recipient, label=label,
+            allow_no_hardware=allow_no_hardware, as_json=as_json, proof_id=proof_id, db=db)
+    finally:
+        if db is not None and db is not pool:
+            await db.close()
+
+
+async def _envelope_command(
+    envelope_action: str | None, *, path: str | None, recipient: str | None,
+    label: str | None, allow_no_hardware: bool, as_json: bool,
+    proof_id: str | None, db: asyncpg.Pool | None,
 ) -> int:
     """osiris soul-key envelope <list|check|add-key|add-code|remove|verify>: who the soul key is
-    sealed to, and adding, removing and proving each recipient. Pool-free, like init: it only
-    reads and writes the recovery file next to the key. A recovery code is shown ONLY on a
-    terminal and is read back with getpass: it is never an argument, never in the output of a
-    pipe or --json, never logged. A hardware key needs to be plugged in, and its PIN and touch
-    are asked for at the terminal."""
+    sealed to, and adding, removing and proving each recipient. It reads and writes the recovery
+    file next to the key and needs no database: a notice to the operator's desk about every add
+    and remove is written down first and sent when the database is there. A recovery code is shown
+    ONLY on a terminal and is read back with getpass: it is never an argument, never in the output
+    of a pipe or --json, never logged. A hardware key needs to be plugged in, and its PIN and
+    touch are asked for at the terminal.
+
+    Adding a way in (add-key, add-code) first needs a proof: the touch of a security key already in
+    the envelope, or a recovery code of it where that key is lost (--proof). That stops accidents
+    and casual misuse; it does not stop somebody who controls this user account."""
     from src import cli_render as render
     from src.ingest import soul_envelope
+    from src.orchestrator import envelope_notice
 
     if envelope_action not in _ENVELOPE_ACTIONS:
         print(f"osiris soul-key envelope: choose one of {', '.join(_ENVELOPE_ACTIONS)}",
@@ -1199,16 +1284,29 @@ def _cmd_soul_key_envelope(
         return 0 if out["ok"] else 1
     if envelope_action in ("add-key", "add-code", "verify"):
         soul_envelope.harden_process()  # no core dump while a key is in memory
-    if envelope_action == "add-key":
-        out = soul_envelope.envelope_add_key(path=path, label=label or "security key")
-    elif envelope_action == "add-code":
-        if as_json or not sys.stdout.isatty():
+    if envelope_action in ("add-key", "add-code"):
+        if envelope_action == "add-code" and (as_json or not sys.stdout.isatty()):
             print("osiris soul-key envelope add-code: the new code is shown only on a "
                   "terminal, never in --json or a pipe, so it cannot end up in a log. "
                   "Run it in a terminal.", file=sys.stderr)
             return 1
-        out = soul_envelope.envelope_add_code(path=path, label=label or "recovery code")
-        if "error" not in out:
+        opened = await asyncio.to_thread(_terminal_proof, path, proof_id)
+        if opened is None:
+            return 1
+        kind = (soul_envelope.KIND_CODE if envelope_action == "add-code"
+                else soul_envelope.KIND_HARDWARE)
+        name = label or ("recovery code" if envelope_action == "add-code" else "security key")
+        with opened:
+            if envelope_action == "add-key":
+                print("Now plug in the NEW security key and follow its PIN and touch.")
+            out = await envelope_notice.with_notice(
+                envelope_notice.ADDED, label=name, kind=kind,
+                way=envelope_notice.WAY_TERMINAL, pool=db,
+                change=lambda: (
+                    soul_envelope.envelope_add_key(path=path, label=name, proof=opened)
+                    if envelope_action == "add-key" else
+                    soul_envelope.envelope_add_code(path=path, label=name, proof=opened)))
+        if "error" not in out and envelope_action == "add-code":
             code = out.pop("code")
             print("\nWRITE THIS RECOVERY CODE DOWN NOW and keep it somewhere safe and "
                   "offline. It is not stored anywhere and will not be shown again:\n")
@@ -1218,8 +1316,16 @@ def _cmd_soul_key_envelope(
               "(see `osiris soul-key envelope list`)", file=sys.stderr)
         return 1
     elif envelope_action == "remove":
-        out = soul_envelope.envelope_remove(
-            recipient, path=path, allow_no_hardware=allow_no_hardware)
+        try:
+            known = {r["id"]: r for r in soul_envelope.envelope_recipients(path=path)}.get(
+                recipient) or {}
+        except soul_envelope.EnvelopeUnreadable:
+            known = {}
+        out = await envelope_notice.with_notice(
+            envelope_notice.REMOVED, label=str(known.get("label") or ""), kind=known.get("kind"),
+            way=envelope_notice.WAY_TERMINAL, pool=db, rid=recipient,
+            change=lambda: soul_envelope.envelope_remove(
+                recipient, path=path, allow_no_hardware=allow_no_hardware))
     else:  # verify
         try:
             kinds = {r["id"]: r["kind"] for r in soul_envelope.envelope_recipients(path=path)}
@@ -1242,7 +1348,13 @@ def _cmd_soul_key_envelope(
               file=sys.stderr)
         render.emit(out, as_json=as_json, title=title)
         return 1
+    notice = out.pop("notice", None)
     render.emit(out, as_json=as_json, title=title)
+    if notice == "sent":
+        print("Your desk (For you) was told about this change.")
+    elif notice == "owed":
+        print("Your desk could not be told yet (the database is away). The notice is written "
+              "down and goes out as soon as it is back: it is never dropped.")
     return 0
 
 
@@ -1256,7 +1368,7 @@ async def cmd_soul_key(
     exact: bool = False, recovery_file: str | None = None, full: bool = False,
     envelope_action: str | None = None, recipient: str | None = None,
     label: str | None = None, allow_no_hardware: bool = False,
-    pool: asyncpg.Pool | None = None, quiet: bool = False,
+    pool: asyncpg.Pool | None = None, quiet: bool = False, proof_id: str | None = None,
 ) -> int:
     """osiris soul-key <status|init|rotate|restore-drill|enroll-recovery|verify-recovery|
     recover|reseal|envelope>:
@@ -1292,9 +1404,10 @@ async def cmd_soul_key(
     from src.ingest import soul_crypto
 
     if action == "envelope":
-        return _cmd_soul_key_envelope(
+        return await _cmd_soul_key_envelope(
             envelope_action, path=path, recipient=recipient, label=label,
-            allow_no_hardware=allow_no_hardware, as_json=as_json)
+            allow_no_hardware=allow_no_hardware, as_json=as_json, proof_id=proof_id,
+            pool=pool)
     if action == "reseal":
         # pool-free, like init: it only re-seals the same key on this machine's TPM
         out = soul_crypto.soul_key_reseal_tpm(path=path)
@@ -1369,7 +1482,21 @@ async def cmd_soul_key(
 
             rp_id = (await get_setting(pool, "soul_key.rp_id"))["value"]
             if action == "enroll-recovery":
-                out = soul_key_orchestrator.soul_key_enroll_recovery(path=path, rp_id=rp_id)
+                from src.ingest import soul_envelope
+                from src.orchestrator import envelope_notice
+
+                def _first(_done: dict[str, Any]) -> dict[str, Any] | None:
+                    listed = soul_envelope.envelope_recipients(path=path)
+                    return listed[0] if listed else None
+
+                # the first way in is told to the desk like every other (and is not mistaken
+                # later for a change made past our commands)
+                out = await envelope_notice.with_notice(
+                    envelope_notice.ADDED, label="security key",
+                    kind=soul_envelope.KIND_HARDWARE, way=envelope_notice.WAY_TERMINAL,
+                    pool=pool, recipient_of=_first,
+                    change=lambda: soul_key_orchestrator.soul_key_enroll_recovery(
+                        path=path, rp_id=rp_id))
                 if "error" not in out and path is None:
                     # the file leaves the machine now, not at the next offload tick
                     from src.orchestrator import recovery_copies
@@ -9314,12 +9441,20 @@ def _build_parser() -> argparse.ArgumentParser:
         help="envelope only. list: show who the key is sealed to. check: look the file over "
              "without opening anything. add-key: seal the key to one more security key (PIN "
              "plus touch). add-code: seal it to a recovery code, shown once on a terminal. "
+             "Both first ask you to prove it is you: touch a security key already in it, or, "
+             "if that key is lost, type one of its recovery codes (--proof). That stops "
+             "accidents and casual misuse; it does not stop somebody who controls your user "
+             "account. Every add and remove is told to your desk (For you). "
              "remove: drop a recipient (never the last one, nor the last security key). "
              "verify: prove one recipient opens the key (touch, or type its code)")
     p_soul_key.add_argument("--recipient", default=None,
                             help="envelope remove/verify: the recipient id from `envelope list`")
     p_soul_key.add_argument("--label", default=None,
                             help="envelope add-key/add-code: a name for the new recipient")
+    p_soul_key.add_argument("--proof", default=None,
+                            help="envelope add-key/add-code: the id of the way in you prove it is "
+                                 "you with (a security key you touch, or a recovery code you type "
+                                 "in where that key is lost); the first security key when left out")
     p_soul_key.add_argument("--allow-no-hardware", dest="allow_no_hardware",
                             action="store_true",
                             help="envelope remove: allow removing the last security key")
@@ -11217,7 +11352,7 @@ def _main(argv: list[str] | None = None) -> int:
             exact=args.exact, recovery_file=args.recovery_file, full=args.full,
             envelope_action=args.envelope_action, recipient=args.recipient,
             label=args.label, allow_no_hardware=args.allow_no_hardware,
-            quiet=args.quiet))
+            quiet=args.quiet, proof_id=args.proof))
     if args.command == "restic-key":
         return asyncio.run(cmd_restic_key(
             args.action, path=args.path, backend=args.backend, as_json=args.as_json))
