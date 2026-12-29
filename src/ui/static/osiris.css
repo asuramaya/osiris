@@ -3224,7 +3224,12 @@ button.wake-word:hover, button.wake-word:focus-visible { color: var(--text); bac
 .talk-fork-link { margin-left: 10px; padding: 0 4px; font: inherit; font-size: 12px; color: var(--muted); background: none; border: 0; border-radius: 4px; cursor: pointer; opacity: 0; }
 .talk-turn:hover .talk-fork-link, .said:hover .talk-fork-link, .said-plain:hover .talk-fork-link, .talk-working:hover .talk-fork-link, .talk-fork-link:focus-visible { opacity: 1; }
 .talk-fork-link:hover, .talk-fork-link:focus-visible { color: var(--text); background: var(--chip); }
-@media (hover: none) { .talk-fork-link { opacity: 1; } }
+@media (hover: none) { .talk-turn .talk-fork-link { opacity: 1; } }
+/* under a message without a head the words lie in the space below it: they take no line of their own */
+.talk-working, .said-plain { position: relative; }
+.talk-working > :has(+ .talk-fork-link) { margin-bottom: 0; }
+.talk-working > .talk-fork-link, .said-plain > .talk-fork-link { position: absolute; z-index: 1; right: 0; top: 100%; margin: -3px 0 0; line-height: 16px; background: var(--bg); pointer-events: none; }
+.talk-working:hover > .talk-fork-link, .said-plain:hover > .talk-fork-link, .talk-working > .talk-fork-link:focus-visible, .said-plain > .talk-fork-link:focus-visible { pointer-events: auto; }
 .talk-fork { margin: 8px 0 4px; padding: 8px 10px; border: 1px solid var(--border2); border-radius: 8px; background: var(--panel2); font-size: 13px; }
 .talk-fork .mode-note { margin: 4px 0; max-width: none; }
 .talk-fork .fork-title { margin: 0 0 4px; }
@@ -3836,6 +3841,12 @@ details > summary:focus-visible { outline: 2px solid var(--border-focus); outlin
 
 /* Where chats condense: one row for each model, in Settings; one select in the chat menu */
 .set-dial { margin: 0.4rem 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
-.chat-menu select { max-width: 100%; margin: 0.15rem 0; }
-.chat-menu input[data-dial="own"] { width: 5em; display: inline-block; }
+.chat-menu select { max-width: calc(100% - 20px); margin: 0.15rem 10px; }
+.chat-menu .dial-own { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.chat-menu input[data-dial="own"] { width: 5em; margin: 0; }
 .chat-menu select[data-dial="set"] { width: auto; }
+@media (max-width: 720px) {
+  .talk-tools { position: relative; }
+  .talk-tools .chat-pick { position: static; }
+  .talk-tools .chat-menu { left: 8px; right: 8px; width: auto; max-width: none; }
+}

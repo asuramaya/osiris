@@ -65,7 +65,7 @@ function dialRowHtml(a) {
     (v.tokens && v.choices.indexOf(v.tokens) < 0 ? v.choices.concat([v.tokens]).sort(function(x, y) { return x - y; }) : v.choices).map(function(t) { return '<option value="' + t + '"' + (v.tokens === t ? ' selected' : '') + '>' + dialWords(t) + '</option>'; }).join('');
   return '<label class="mode-note" for="dial-' + homeText(a.id) + '">Condense at, for this chat</label>' +
     '<select id="dial-' + homeText(a.id) + '" data-dial="set" data-job="' + homeText(a.id) + '"' + (DIAL.busy === a.id ? ' disabled' : '') + '>' + opts + '</select>' +
-    ' <label class="mode-note">or thousands <input type="text" inputmode="numeric" size="5" data-dial="own" data-job="' + homeText(a.id) + '" aria-label="Own number, in thousands of tokens"></label>' +
+    ' <label class="mode-note dial-own">or thousands <input type="text" inputmode="numeric" size="5" data-dial="own" data-job="' + homeText(a.id) + '" aria-label="Own number, in thousands of tokens"></label>' +
     '<p class="mode-note">' + homeText(v.line) + (v.env_wins ? ' The environment of the service sets the program\u2019s point and wins over its file.' : '') + ' ' + homeText(v.per_model_note) + '</p>' +
     (say ? '<p class="' + (say.ok ? 'mode-note' : 'model-refused') + '" role="status">' + homeText(say.detail) + '</p>' : '');
 }
