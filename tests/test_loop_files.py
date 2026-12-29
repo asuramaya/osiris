@@ -4,6 +4,7 @@ A small file is there at once while it is in memory. When the disk is busy and t
 the thread that reads it waits, up to seconds; when that thread is the loop, nobody is answered."""
 from __future__ import annotations
 
+import asyncio
 import sys
 import threading
 from collections.abc import Iterator
@@ -85,3 +86,47 @@ async def test_opening_the_console_reads_its_files_beside_the_loop(
     assert page.status_code == plain.status_code == scripts.status_code == 200
     assert "joined.js" in page.text and "joined.js" not in plain.text
     assert opened == []
+
+
+async def test_where_somebody_looked_is_kept_beside_the_loop_and_two_at_once_are_both_kept(
+    opened: list[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Any,
+) -> None:
+    """It is written with every conversation that is opened: on a busy disk it held the console
+    for eight seconds."""
+    from src.api import looked
+    from starlette.requests import Request
+
+    monkeypatch.setattr(looked, "FILE", tmp_path / "kept" / "looked.json")
+    monkeypatch.setattr(looked, "_guard", lambda *_a, **_k: None)
+    ask = Request({"type": "http", "headers": []})
+    jobs = [f"job{i}" for i in range(12)]
+    await asyncio.gather(*(looked.looked_now(j, ask) for j in jobs))
+    answers = [await looked.looked(j, ask) for j in jobs]
+    assert all(isinstance(a, dict) and a["at"] for a in answers)
+    assert opened == []
+
+
+async def test_a_page_of_titles_lets_others_in_between(actions: Actions) -> None:
+    from src.orchestrator.compositions import object_items
+
+    ids = [await actions.create_or_find_object("Thread", f"thread:oil{i}", "t") for i in range(48)]
+    turns = 0
+
+    async def other() -> None:
+        nonlocal turns
+        while True:
+            turns += 1
+            await asyncio.sleep(0)
+
+    class Pool:         # answers at once, so every turn of the other is one the titles gave
+        async def fetch(self, sql: str, *_a: Any) -> list[dict[str, Any]]:
+            if "FROM objects" in sql:
+                return [{"id": i, "type": "Thread", "canonical": f"thread:{i}"} for i in ids]
+            return []
+
+    beside = asyncio.create_task(other())
+    try:
+        got = await object_items(Pool(), ids)   # type: ignore[arg-type]
+    finally:
+        beside.cancel()
+    assert [g["id"] for g in got] == [str(i) for i in ids] and turns >= 3

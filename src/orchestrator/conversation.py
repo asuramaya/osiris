@@ -836,11 +836,12 @@ async def header(
     the same row, built by the same function. A stopped or finished session is still described,
     however long ago it ended."""
     from src.orchestrator import home
-    from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
+    from src.orchestrator.harness_process import roster_strict
+    from src.orchestrator.trigger import HarnessListUnreadable
 
     try:
         listed: list[dict[str, Any]] | None = await (
-            list_sessions or _claude_agents_json_strict)()
+            list_sessions or roster_strict)()
     except HarnessListUnreadable:
         listed = None
     projects, _lines = await home._mounted_jobs(pool)

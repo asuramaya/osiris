@@ -3300,7 +3300,9 @@ def _session_anchor(session: str | None) -> str | None:
     sid = (session or "").strip()
     if len(sid) < 8:
         return None
-    return str(Path.home() / ".claude" / "jobs" / sid[:8])
+    from src.orchestrator import harness_process
+
+    return str(harness_process.job_folder(sid[:8]))
 
 
 async def _ack_mail(

@@ -70,6 +70,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
@@ -125,6 +126,121 @@ class ProcessAdapter(Protocol):
         force: bool = False,
     ) -> dict[str, Any]: ...
 
+    # The five questions the rest of the code asks of a program, and nothing else:
+    # who runs, start (spawn/resume above), stop and restart, where, reachable.
+    async def who_runs(
+        self, *, session_id: str | None = None, cwd: str | None = None,
+        include_completed: bool = False, strict: bool = True,
+    ) -> list[dict[str, Any]]: ...
+
+    async def restart(self, *, session_id: str) -> dict[str, Any]: ...
+
+    def where(self, session_id: str) -> dict[str, str]: ...
+
+    async def reachable(self) -> dict[str, Any]: ...
+
+
+# ---- Claude Code: the one place that names its program, its folder and its words ----------
+# Files outside this one build no Claude Code command line and read no folder of its own
+# (tests/test_one_door_to_the_program.py keeps the list of those that still do, and it only
+# gets shorter). They ask the adapter, or take the argument list from the functions below.
+
+PROGRAM = "claude"
+
+
+def is_body(exe: str | None) -> bool:
+    """Whether this executable is really the packaged program (`.../claude/versions/<ver>`) and
+    not another process that shares its cut-short name. A structural check, never a version
+    string: the installer replaces the binary in place at every update. A vanished process
+    (no executable) is refused, never assumed innocent."""
+    if not exe:
+        return False
+    p = Path(exe)
+    return p.parent.name == "versions" and p.parent.parent.name == PROGRAM
+
+
+def is_spare(cmdline: bytes) -> bool:
+    """A pre-warmed process of the program that has run nothing and belongs to nobody. It is
+    told by its command line, never by its folder or executable, which look like a real body's;
+    so it is never the occupant of anything."""
+    return b"bg-spare" in cmdline
+
+
+def jobs_root() -> Path:
+    """The folder where the program keeps one folder for each session it runs or ran."""
+    return Path.home() / ".claude" / "jobs"
+
+
+def job_folder(key: str) -> Path:
+    return jobs_root() / key
+
+
+def attach_command(session: str) -> str:
+    """What a person types in a terminal to look at a running session."""
+    return f"{PROGRAM} attach {session}"
+
+
+def command(*words: str) -> list[str]:
+    """The program and these words after it."""
+    return [PROGRAM, *words]
+
+
+def attach_argv(short: str) -> list[str]:
+    return [PROGRAM, "attach", short]
+
+
+def stop_argv(key: str) -> list[str]:
+    return [PROGRAM, "stop", key]
+
+
+def forget_argv(key: str) -> list[str]:
+    """Takes a stopped session's own record away."""
+    return [PROGRAM, "rm", key]
+
+
+def restart_argv(session: str) -> list[str]:
+    return [PROGRAM, "respawn", session]
+
+
+def roster_argv(*, cwd: str | None = None, include_completed: bool = False) -> list[str]:
+    cmd = [PROGRAM, "agents", "--json"]
+    if cwd:
+        cmd += ["--cwd", cwd]
+    if include_completed:
+        cmd.append("--all")
+    return cmd
+
+
+def background_argv(
+    *, resume_session: str | None = None, name: str | None = None, model: str | None = None,
+    allowed_tools: str | None = None, settings: str | None = None, prompt: str | None = None,
+) -> list[str]:
+    """A session that stays: started in the background, or brought back by its id."""
+    cmd = [PROGRAM, "--bg"]
+    if resume_session:
+        cmd += ["--resume", resume_session]
+    if name:
+        cmd += ["-n", name]
+    if model:
+        cmd += ["--model", model]
+    if allowed_tools:
+        cmd += ["--allowedTools", allowed_tools]
+    if settings:
+        cmd += ["--settings", settings]
+    if prompt:
+        cmd += ["--", prompt]   # `--`: --allowedTools takes every value up to it
+    return cmd
+
+
+def continue_argv(resume_session: str, prompt: str | None) -> list[str]:
+    """A session that keeps its own record continues by it, and any option would start a copy."""
+    return [PROGRAM, "--bg", "--resume", resume_session, *(["--", prompt] if prompt else [])]
+
+
+def headless_argv() -> list[str]:
+    """One answer and the end: the lane of a woken, triaged or extracting call."""
+    return [PROGRAM, "-p", "--output-format", "json"]
+
 
 def claude_pty_argv(model: str | None) -> list[str]:
     """The single argv builder for a `claude` PTY session. trigger.py's own PTY-broker
@@ -136,7 +252,43 @@ def claude_pty_argv(model: str | None) -> list[str]:
     return ["claude", *(["--model", model] if model else [])]
 
 
-class ClaudeAdapter:
+class _Questions:
+    """The five questions for a program that cannot be asked about its processes: each
+    answers in words that it cannot, and `reachable` says only whether it is installed."""
+
+    name = "program"
+
+    def available(self) -> bool:
+        return False
+
+    async def list_sessions(
+        self, *, cwd: str | None = None, include_completed: bool = False,
+    ) -> list[dict[str, Any]]:
+        return []
+
+    async def who_runs(
+        self, *, session_id: str | None = None, cwd: str | None = None,
+        include_completed: bool = False, strict: bool = True,
+    ) -> list[dict[str, Any]]:
+        rows = await self.list_sessions(cwd=cwd, include_completed=include_completed)
+        if session_id is None:
+            return rows
+        return [r for r in rows if str(r.get("sessionId") or r.get("id") or "")
+                .startswith(session_id[:8])]
+
+    async def restart(self, *, session_id: str) -> dict[str, Any]:
+        return _refuse(self.name, "restart", frozenset())
+
+    def where(self, session_id: str) -> dict[str, str]:
+        return {}
+
+    async def reachable(self) -> dict[str, Any]:
+        if self.available():
+            return {"reachable": True, "why": ""}
+        return {"reachable": False, "why": f"{self.name} is not installed on this computer"}
+
+
+class ClaudeAdapter(_Questions):
     """Wraps today's existing behavior: every method below calls trigger.py's own existing
     function verbatim. No new subprocess-invocation logic lives here."""
 
@@ -236,12 +388,77 @@ class ClaudeAdapter:
         return await SoulStore(pool).rematerialize_to_disk(
             anchor_sid, dest=dest, force=force)
 
+    async def who_runs(
+        self, *, session_id: str | None = None, cwd: str | None = None,
+        include_completed: bool = False, strict: bool = True,
+    ) -> list[dict[str, Any]]:
+        """The rows of the program's own list of running sessions; with a session id only
+        the row of that session. With `strict` an unreadable list raises
+        HarnessListUnreadable: it is not an answer of nobody; without it, it reads as []."""
+        from src.orchestrator import trigger
+
+        ask: Any = trigger._claude_agents_json_strict if strict else trigger._claude_agents_json
+        rows: list[dict[str, Any]] = await ask(
+            **({"cwd": cwd} if cwd else {}),
+            **({"include_completed": True} if include_completed else {}))
+        if session_id is None:
+            return rows
+        return [r for r in rows if str(r.get("sessionId") or r.get("id") or "")
+                .startswith(session_id[:8])]
+
+    async def restart(self, *, session_id: str) -> dict[str, Any]:
+        """The program's own restart: same session, model and permissions, and nothing is
+        spent until somebody speaks to it. It would also cut off a session that runs."""
+        from src.orchestrator.trigger import outside_our_service
+
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *outside_our_service(), *restart_argv(session_id), start_new_session=True,
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT)
+        except OSError as exc:
+            return {"restarted": False, "why": str(exc)}
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), 30)
+        except TimeoutError:
+            return {"restarted": False, "why": "Claude Code did not answer within 30 seconds"}
+        return {"restarted": proc.returncode == 0,
+                "why": out.decode(errors="replace").strip()[-300:]}
+
+    def where(self, session_id: str) -> dict[str, str]:
+        """The folder the program keeps for the session, and what to type to look at it."""
+        return {"folder": str(job_folder(session_id[:8])), "attach": attach_command(session_id)}
+
+    async def reachable(self) -> dict[str, Any]:
+        """Installed, and its list of sessions can be read. Neither is guessed."""
+        if not self.available():
+            return {"reachable": False, "why": "Claude Code is not installed on this computer"}
+        from src.orchestrator.trigger import HarnessListUnreadable
+
+        try:
+            await self.who_runs()
+        except HarnessListUnreadable as exc:
+            return {"reachable": False, "why": str(exc)}
+        return {"reachable": True, "why": ""}
+
+
+async def roster_strict() -> list[dict[str, Any]]:
+    """Every running session of Claude Code, or HarnessListUnreadable when the list cannot be
+    read (which is no answer of nobody). The default of every page that lists bodies."""
+    return await ClaudeAdapter().who_runs()
+
+
+async def roster_open() -> list[dict[str, Any]]:
+    """The same, reading as [] when the list cannot be read: for the census, which only
+    wants a roster and never stops for lack of one."""
+    return await ClaudeAdapter().who_runs(strict=False)
+
 
 _DSH_CAPABILITIES = frozenset({"list_sessions"})
 _DSH_CAPABILITIES_WITH_PROFILE = frozenset({"list_sessions", "spawn", "resume"})
 
 
-class DshAdapter:
+class DshAdapter(_Questions):
     """list_sessions is always real, built on DshSessionAdapter.enumerate(). spawn/resume
     are the clearest example of graceful degradation in this module, but are no longer
     an unconditional refusal: dsh's own launcher forwards everything after its own flags
@@ -335,7 +552,7 @@ class DshAdapter:
         return _refuse(self.name, "materialize", self.capabilities())
 
 
-class _StubAdapter:
+class _StubAdapter(_Questions):
     """Crush and Cursor: declared, nothing built. capabilities() is the empty set, so
     every caller refuses by name until a real implementation lands, rather than
     silently no-op'ing."""
@@ -372,7 +589,7 @@ class _StubAdapter:
 _CRUSH_CAPABILITIES = frozenset({"spawn", "list_sessions", "materialize"})
 
 
-class CrushAdapter:
+class CrushAdapter(_Questions):
     """Real spawn and list_sessions on crush's own CLI; resume/reply/stop refuse by
     name, matching DshAdapter's own narrower-than-full-parity shape."""
 

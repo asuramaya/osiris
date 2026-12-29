@@ -16,13 +16,13 @@ from typing import Any
 
 import asyncpg
 
-from src.orchestrator import programs
+from src.orchestrator import harness_process, programs
 from src.orchestrator.line_title import line_title
 from src.orchestrator.requests import REQUEST_DAYS
 
 _log = logging.getLogger(__name__)
 
-JOBS = Path.home() / ".claude" / "jobs"
+JOBS = harness_process.jobs_root()
 VISITS = Path.home() / ".osiris" / "console-visits.jsonl"
 
 # How long an ended session stays on Home, and how long an agent's request does before it only
@@ -291,7 +291,7 @@ def sessions(
             "at": at.isoformat() if at else None,
             # the session still runs (a finished turn, not a closed session): the list keeps it
             "open": row is not None,
-            "url": session_url(job), "command": f"claude attach {job_id}",
+            "url": session_url(job), "command": harness_process.attach_command(job_id),
             "can": _can(row, job, listed is not None)})
     return sorted(out, key=lambda s: (_ORDER[s["state"]], s["project"], s["name"]))
 
@@ -547,14 +547,15 @@ async def read_home_core(
     once for all of them (see the /home route), where `happened` is read per reader."""
     from src.orchestrator import doing_now
     from src.orchestrator.agents import _generation
+    from src.orchestrator.harness_process import roster_strict
     from src.orchestrator.mailbox import read_desk
-    from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
+    from src.orchestrator.trigger import HarnessListUnreadable
 
     now = now or datetime.now(UTC)
 
     async def listing() -> list[dict[str, Any]] | None:
         try:
-            return await (list_sessions or _claude_agents_json_strict)()
+            return await (list_sessions or roster_strict)()
         except HarnessListUnreadable as exc:
             _say_unreadable(str(exc))
             return None
@@ -574,7 +575,7 @@ async def read_home_core(
         if item["kind"] == "request" and (
                 job := lines.get(_generation(str(item["from"]))[0])) in jobs:
             item["url"] = session_url(jobs[job])
-            item["command"] = f"claude attach {job}"
+            item["command"] = harness_process.attach_command(job)
             item["session"] = job
     return {"sessions": rows, "unsure": listed is None, "needs_you": items,
             "older_requests": older, "owed": desk.get("owed"), "now": now.isoformat()}

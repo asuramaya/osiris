@@ -23,6 +23,8 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from src.orchestrator import harness_process
+
 _log = logging.getLogger(__name__)
 
 _KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -31,7 +33,7 @@ Remove = Callable[[str], Awaitable[bool]]
 
 
 def jobs_root() -> Path:
-    return Path.home() / ".claude" / "jobs"
+    return harness_process.jobs_root()
 
 
 def kept_root() -> Path:
@@ -156,7 +158,7 @@ def _put_back(key: str) -> None:
 async def _claude_rm(key: str) -> bool:
     try:
         proc = await asyncio.create_subprocess_exec(
-            "claude", "rm", key,
+            *harness_process.forget_argv(key),
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
     except OSError:
         return False

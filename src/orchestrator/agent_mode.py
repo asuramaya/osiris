@@ -36,7 +36,7 @@ from typing import Any, Protocol
 
 import asyncpg
 
-from src.orchestrator import agent_acts, conversation, harness_panel
+from src.orchestrator import agent_acts, conversation, harness_panel, harness_process
 from src.orchestrator.home import ListSessions
 
 _KEY = b"\x1b[Z"        # Shift+Tab
@@ -74,7 +74,7 @@ class Attached:
         try:
             fcntl.ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 33, 136, 0, 0))
             self._proc = subprocess.Popen(
-                ["claude", "attach", short], stdin=theirs, stdout=theirs, stderr=theirs,
+                harness_process.attach_argv(short), stdin=theirs, stdout=theirs, stderr=theirs,
                 start_new_session=True, env={**os.environ, "TERM": "xterm-256color"})
         except OSError:
             os.close(self._fd)

@@ -42,7 +42,8 @@ from src.ingest.sessions import (
     resume_verdict,
     transcripts_with_prefix,
 )
-from src.orchestrator import programs, session_record
+from src.ingest.soul_crypto import one_key
+from src.orchestrator import harness_process, programs, session_record
 from src.orchestrator.bodies import BodyProvider, LocalProvider
 from src.orchestrator.ceiling import may_spend
 from src.orchestrator.mailbox import OPERATOR_ADDR, send_message
@@ -1911,12 +1912,13 @@ async def _adopt_resumed_body(
         return {"session_id": sid, "copied": False, "adopted": False}
     filed = await record_session_anchor(Actions(pool), agent_id=holder, session_id=sid,
                                         actor="osiris-resume")
-    await save_mount(pool, job_dir=str(Path.home() / ".claude" / "jobs" / sid[:8]),
+    await save_mount(pool, job_dir=str(harness_process.job_folder(sid[:8])),
                      agent_id=holder, project=project, cwd=office, model=None,
                      session_key=None)
     return {"session_id": sid, "copied": True, "adopted": True, "ledgered": filed}
 
 
+@one_key
 async def _lineage_resume_candidate(
     pool: asyncpg.Pool, holder: str, st: Settings, *, repo: str,
     seat_id: str | None = None, materialize: bool = True,
@@ -2020,7 +2022,9 @@ async def _lineage_resume_candidate(
     from src.ingest.soul_store import SoulStore
     from src.ingest.transcript_store import TranscriptStore
     from src.orchestrator.context_lens import _usage_from_store
+    from src.orchestrator.mounts import _harness_slug
     from src.orchestrator.offices import seat_office_target
+    from src.orchestrator.own_transcript import own_transcript
     from src.orchestrator.succession import succession_chain
 
     chain = await succession_chain(pool, holder)
@@ -2033,6 +2037,19 @@ async def _lineage_resume_candidate(
         if not session:
             log.append(f"gen {gen}: minted but never mounted, no session to check")
             continue
+        if session_record.continues_in_place(session):
+            # Its own record and its own file are here: nothing has to go through the store.
+            home = await seat_office_target(pool, seat_id) if materialize and seat_id else None
+            own = await own_transcript(
+                pool, session, root=sense_root, ceiling_bytes=st.osiris_resume_ceiling_bytes,
+                min_tail_bytes=st.osiris_resume_min_tail_bytes,
+                folder=sense_root / _harness_slug(home) if home else None)
+            if own is not None:
+                hop_num = len(log)
+                log.append(f"gen {gen} (session {session[:8]}, "
+                           f"{own.tail_bytes / 1_000_000:.2f}MB tail of its own file): "
+                           f"resumable, {hop_num} hop(s) back")
+                return (own.session_id, repo, own.mtime, "", home, hop_num), log
         anchor_sid = await store.ensure_ingested(
             cwd=None, job_dir=f"jobs/{session}", root=sense_root)
         if anchor_sid is None:
@@ -2130,7 +2147,6 @@ async def _lineage_resume_candidate(
                 log.append(f"gen {gen} (session {session[:8]}): no seat office target to "
                            "materialize into: resumable, but nowhere to emit it")
             else:
-                from src.orchestrator.mounts import _harness_slug
                 # Use `full_sid`, never truncated `session`: naming the destination by the
                 # graph's own 8-char value is exactly how a stray stub could get created in
                 # the first place, and how it could go on to shadow the real transcript in
@@ -3650,7 +3666,7 @@ def _launch_anchor(seat_id: str) -> str:
     anchor, the same per-project discipline _wake_job_dir applies. The seat (via its attach
     token) is the true identity; this is the session anchor the trigger keys its mail-window
     routing on, so it must match the window's own job_dir metadata."""
-    return str(Path.home() / ".claude" / "jobs" / seat_id.replace(":", "-"))
+    return str(harness_process.job_folder(seat_id.replace(":", "-")))
 
 
 async def _trustworthy_fallback_ancestor(
@@ -5145,6 +5161,7 @@ async def _verify_brief_reached_a_turn(
 
 
 @_spawn_locked(_pool_of_actions, _target_kw, _SPAWN_BUSY_STATUS)
+@one_key
 async def resume_seat(
     actions: Actions, *, caller: str, target: str, message: str = "",
     model: str | None = None, settings: Settings | None = None,
@@ -5395,7 +5412,7 @@ async def _real_kill_pid(pid: int, job_dir_key: str | None) -> None:
     if job_dir_key:
         try:
             proc = await asyncio.create_subprocess_exec(
-                "claude", "stop", job_dir_key,
+                *harness_process.stop_argv(job_dir_key),
                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
             stopped = await proc.wait() == 0
         except OSError:
@@ -5417,7 +5434,7 @@ async def _clear_stale_stopped_record(job_dir_key: str, *, put_back: bool = True
     async def rm(key: str) -> bool:
         try:
             proc = await asyncio.create_subprocess_exec(
-                "claude", "rm", key,
+                *harness_process.forget_argv(key),
                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         except OSError:
             return False
@@ -6041,7 +6058,7 @@ async def _spawn_claude(
     # CLAUDE_JOB_DIR hands the wake the spawner's identity. A child's anchor is the
     # one minted for it below, or none at all.
     env.pop("CLAUDE_JOB_DIR", None)
-    cmd = ["claude", "-p", "--output-format", "json"]
+    cmd = harness_process.headless_argv()
     if model:  # Wake economics: triage wakes on a cheaper model; the prompt escalates real work
         cmd += ["--model", model]
     if allowed_tools:
@@ -6179,7 +6196,7 @@ async def _spawn_in_body(
     provider = provider or LocalProvider()
     env = os.environ.copy()
     env.pop("CLAUDE_JOB_DIR", None)  # Same anchor discipline as _spawn_claude: never inherited.
-    cmd = ["claude", "-p", "--output-format", "json"]
+    cmd = harness_process.headless_argv()
     if model:
         cmd += ["--model", model]
     if allowed_tools:
@@ -6306,27 +6323,17 @@ async def _spawn_claude_bg(
                 return resume_session[:8]
             raise SpawnRefused(f"session {resume_session[:8]} is running already and did not "
                                "take the message: nothing was started")
-        return await _run_bg(["claude", "--bg", "--resume", resume_session,
-                              *(["--", prompt] if prompt else [])], repo, env, name)
-    cmd = ["claude", "--bg"]
-    if resume_session:
-        cmd += ["--resume", resume_session]
-    if name:
-        cmd += ["-n", name]
-    if model:
-        cmd += ["--model", model]
-    if allowed_tools:
-        cmd += ["--allowedTools", allowed_tools]
+        return await _run_bg(harness_process.continue_argv(resume_session, prompt),
+                             repo, env, name)
     # The permission hook, for this session only: a settings file Osiris owns, so a question the
     # session stops to ask can be shown in the console. The operator's own Claude settings are
     # not touched, and a session whose hook files cannot be written starts without it.
     from src.orchestrator.permissions import ensure_hook
 
     hook_settings = await asyncio.to_thread(ensure_hook)
-    if hook_settings:
-        cmd += ["--settings", hook_settings]
-    if prompt:
-        cmd += ["--", prompt]  # `--`: --allowedTools takes every value up to it
+    cmd = harness_process.background_argv(
+        resume_session=resume_session, name=name, model=model, allowed_tools=allowed_tools,
+        settings=hook_settings or None, prompt=prompt)
     return await _run_bg(cmd, repo, env, name)
 
 
@@ -6387,11 +6394,7 @@ async def _claude_agents_json(
     resume, stop): a spawn failure, a timeout, a non-zero exit or unparseable output raises
     `HarnessListUnreadable` instead of reading as "no body". Both modes have the same
     deadline and kill and reap the child when it is exceeded."""
-    cmd = ["claude", "agents", "--json"]
-    if cwd:
-        cmd += ["--cwd", cwd]
-    if include_completed:
-        cmd.append("--all")
+    cmd = harness_process.roster_argv(cwd=cwd, include_completed=include_completed)
     try:
         proc = await programs.start(*cmd)
     except OSError as exc:

@@ -13223,8 +13223,10 @@ async def spawn_route(request: Any) -> Any:
         parent = None
         project = None
         if len(session_id) >= 8:
+            from src.orchestrator import harness_process
+
             row = await mounts.find_mount(
-                pool, job_dir=str(Path.home() / ".claude" / "jobs" / session_id[:8]))
+                pool, job_dir=str(harness_process.job_folder(session_id[:8])))
             if row is not None:
                 parent, project = row.agent_id, row.project
         tp = str(body.get("agent_transcript_path") or "")

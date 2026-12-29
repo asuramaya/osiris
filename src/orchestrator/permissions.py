@@ -31,6 +31,7 @@ from typing import Any
 
 import asyncpg
 
+from src.orchestrator import harness_process
 from src.orchestrator.home import ListSessions
 
 _log = logging.getLogger(__name__)
@@ -153,10 +154,11 @@ def _waiting(row: dict[str, Any]) -> bool:
 
 
 async def _live(list_sessions: ListSessions | None) -> list[dict[str, Any]] | None:
-    from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
+    from src.orchestrator.harness_process import roster_strict
+    from src.orchestrator.trigger import HarnessListUnreadable
 
     try:
-        return await (list_sessions or _claude_agents_json_strict)()
+        return await (list_sessions or roster_strict)()
     except HarnessListUnreadable:
         return None
 
@@ -214,7 +216,7 @@ async def read(
         covered.add(req["session"])
     needs = needs_of or _needs_of
     elsewhere = [{"session": sid, "agent": _agent_name(r), "needs": needs(sid),
-                  "command": f"claude attach {sid}"}
+                  "command": harness_process.attach_command(sid)}
                  for sid, r in waiting.items() if sid not in covered]
     return {"asking": asking, "elsewhere": elsewhere}
 
@@ -222,7 +224,7 @@ async def read(
 def _needs_of(session: str) -> str | None:
     """What Claude Code says it needs, from the job's own state file (one line, no details)."""
     try:
-        state = json.loads((Path.home() / ".claude" / "jobs" / session / "state.json").read_text())
+        state = json.loads((harness_process.job_folder(session) / "state.json").read_text())
     except (OSError, ValueError):
         return None
     said = state.get("needs")

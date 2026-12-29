@@ -44,6 +44,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 
+from src.orchestrator import harness_process
 from src.orchestrator.agents import read_project_label
 from src.orchestrator.offices import is_bare_office_root
 
@@ -111,33 +112,13 @@ def _proc_cmdline(pid: int) -> bytes:
 
 
 def _is_bg_spare(cmdline: bytes) -> bool:
-    """Identifies a pre-warmed `claude bg-spare --bg-spare <sock>` process: a real,
-    exe-verified `claude` process sitting at a real cwd (often a seat's own office root,
-    the same "bare container" case `_is_bg_spare_process`'s own docstring names). Both
-    `_is_claude_body` and a cwd match correctly fire on it, so without this check nothing
-    downstream could tell it apart from an actual live agent session. One specimen: pid
-    3750764, 14 hours old, cwd at a seat's directory, no turns ever run; `wake()` refused
-    with `refused-occupied-foreign` and `launch()` refused with `already-live` against a
-    stale generation because this spare process read as the occupant. Classify by cmdline
-    (the same `b"bg-spare" in cmdline` check `osiris_hook.py`'s own `_is_bg_spare_process`
-    already uses for a hook's own parent process), never by cwd or exe alone: a spare is
-    never a genuine occupant of anything, and stays invisible to both `live_bodies` and
-    `live_bodies_by_cwd`."""
-    return b"bg-spare" in cmdline
+    """A pre-warmed process that runs nothing: never counted as anybody's body."""
+    return harness_process.is_spare(cmdline)
 
 
 def _is_claude_body(exe: str | None) -> bool:
-    """Confirms `exe` is really the packaged claude binary (`.../claude/versions/<ver>`) and
-    not some other process that happens to share `claude`'s truncated 15-character `comm`
-    field, the second check that `pgrep -x` alone cannot provide. A structural check (parent
-    directory `versions` under a `claude` directory), never a hardcoded version string: the
-    installer replaces the binary in place on every version bump, so a literal version pin
-    would silently go blind at the next update. `exe=None` (the vanished-process race) is
-    refused, never assumed innocent."""
-    if not exe:
-        return False
-    p = Path(exe)
-    return p.parent.name == "versions" and p.parent.parent.name == "claude"
+    """Whether `exe` is the packaged program itself (asked of the adapter)."""
+    return harness_process.is_body(exe)
 
 
 def live_bodies(

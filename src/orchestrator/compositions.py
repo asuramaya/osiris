@@ -134,6 +134,7 @@ load-tested): `traverse` ≤ 3 hops, `aggregate` ≤ 3 group_by dimensions.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -7451,7 +7452,9 @@ async def object_items(
         props.setdefault(r["object_id"], {})[r["name"]] = r["v"]
     meta = {o["id"]: o for o in objs}
     out: list[dict[str, Any]] = []
-    for oid in ids:  # preserve the composition's order
+    for i, oid in enumerate(ids):  # preserve the composition's order
+        if i % 16 == 15:
+            await asyncio.sleep(0)      # a title is about a millisecond's work, a page has 240
         o = meta.get(oid)
         if o is None:
             continue

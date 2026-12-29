@@ -29,6 +29,7 @@ from typing import Any
 import asyncpg
 
 from src.actions.core import Actions
+from src.orchestrator import harness_process
 
 _log = logging.getLogger("osiris.folds")
 
@@ -739,7 +740,7 @@ async def find_agent_fold_candidates(
     from src.orchestrator.agents import _generation
 
     root = projects_root or Path.home() / ".claude" / "projects"
-    jobs = jobs_home or Path.home() / ".claude" / "jobs"
+    jobs = jobs_home or harness_process.jobs_root()
     sup = await _suppressed(pool)
 
     def _has_body(sid8: str) -> bool:

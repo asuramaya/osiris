@@ -270,9 +270,9 @@ async def registry_census(
     window the census path rides on elsewhere (resolve_seat), since a self-report is weaker
     evidence than a verified census match and earns a tighter leash."""
     from src.orchestrator import census as _census
-    from src.orchestrator.trigger import _claude_agents_json
+    from src.orchestrator.harness_process import roster_open
 
-    agents_json = agents_json or _claude_agents_json
+    agents_json = agents_json or roster_open
     read_exe = read_exe or _census._proc_exe
     read_cwd = read_cwd or _census._proc_cwd
     pulse_rows = await pool.fetch(

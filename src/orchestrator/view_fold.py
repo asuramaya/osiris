@@ -29,6 +29,7 @@ from typing import Any
 import asyncpg
 
 from src.actions.core import Actions
+from src.orchestrator import harness_process
 
 # The sanctioned automatic fold actor fold_agent already accepts: a rule run, not a person typing.
 RULE_ACTOR = "cron:fleet_reconcile_heartbeat"
@@ -90,7 +91,7 @@ async def plan(
     agents of different lineages) and `refused` (with the facts that failed or why it cannot be
     folded). Reads only."""
     projects = projects or Path.home() / ".claude" / "projects"
-    jobs = jobs or Path.home() / ".claude" / "jobs"
+    jobs = jobs or harness_process.jobs_root()
     eligible: list[dict[str, Any]] = []
     refused: list[dict[str, Any]] = []
     rows = await pool.fetch(
@@ -152,7 +153,7 @@ async def apply_rule(
     for row in got["eligible"]:
         again = await failed_facts(pool, row["dupe"], projects=projects or
                                    Path.home() / ".claude" / "projects",
-                                   jobs=jobs or Path.home() / ".claude" / "jobs")
+                                   jobs=jobs or harness_process.jobs_root())
         if again:
             out["failed"].append({**row, "because": "failed at the moment of folding: "
                                   + ", ".join(again)})

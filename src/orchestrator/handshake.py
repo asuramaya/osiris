@@ -32,7 +32,7 @@ from src.ingest.sessions import locate_current_transcript
 from src.ingest.soul_crypto import get_soul_fernet, is_encrypted, open_line
 from src.ingest.soul_dicts import ensure_dictionaries
 from src.ingest.transcript_store import identity_reading
-from src.orchestrator import forks, mounts
+from src.orchestrator import forks, harness_process, mounts
 from src.orchestrator.agents import register_agent, resolve_identity
 from src.orchestrator.mailbox import desk_briefs_from, settle_history_at_join, unread_counts
 
@@ -139,7 +139,7 @@ async def _find_anchor_sid_containing(
     in principle, though this call never actually resumes one (it always runs once,
     start to finish, per `compact_seat` invocation)."""
     await ensure_dictionaries(pool)
-    fernet = get_soul_fernet()
+    fernet = await asyncio.to_thread(get_soul_fernet)
     needle_bytes = needle.encode()
     cursor: tuple[str, int] | None = None
     while True:
@@ -248,7 +248,7 @@ async def compact_seat(
     from src.orchestrator.agents import _generation, lineage_head
     from src.orchestrator.signatures import newest_signatures
 
-    fernet = get_soul_fernet()
+    fernet = await asyncio.to_thread(get_soul_fernet)
     rows = await actions.pool.fetch(
         "SELECT raw_line FROM soul_lines WHERE harness='claude-code' AND anchor_sid=$1 "
         "ORDER BY line_idx DESC LIMIT $2", owner_sid, _COMPACT_SEAT_TAIL_LINES)
@@ -831,7 +831,7 @@ def _derive_job_dir(session_id: str, *, jobs_home: Path | None = None) -> str | 
         if dsh_shaped:
             return None  # a DSH-prefixed id with no dir on disk: no claude-lane
             # fallback; that would mint an anchor for a session that never ran here
-    return str((jobs_home or Path.home() / ".claude" / "jobs") / sid[:8])
+    return str((jobs_home or harness_process.jobs_root()) / sid[:8])
 
 
 def _json_native(value: Any) -> Any:

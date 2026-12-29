@@ -5431,7 +5431,7 @@ async def _verify_transcript_line(
         # the stored line is sealed (and, since the storage redesign, compressed inside the
         # seal); the chain hash is over the plain line, so open it first
         try:
-            raw_line = open_line(get_soul_fernet(), raw_line)
+            raw_line = open_line(await asyncio.to_thread(get_soul_fernet), raw_line)
         except (InvalidToken, SoulKeyMissing) as exc:
             return {"verified": False, "reason": "this line is sealed and the configured "
                     f"key cannot open it ({type(exc).__name__}); it cannot be verified"}

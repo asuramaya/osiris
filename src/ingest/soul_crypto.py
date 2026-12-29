@@ -93,11 +93,14 @@ soul_store.py's own encrypt/decrypt call sites. Today there is exactly one store
 """
 from __future__ import annotations
 
+import functools
 import getpass
 import json
 import os
 import pwd
-from collections.abc import Callable, Mapping
+import threading
+from collections.abc import Callable, Coroutine, Mapping
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -608,6 +611,53 @@ def _disclose_recovery_secret(key: bytes, where: str) -> None:
         flush=True)
 
 
+class _Held:
+    """The key as one piece of work opened it, and the sealed file it came from."""
+
+    __slots__ = ("blob", "key", "lock")
+
+    def __init__(self) -> None:
+        self.blob: bytes | None = None
+        self.key: bytes | None = None
+        self.lock = threading.Lock()
+
+
+_held: ContextVar[_Held | None] = ContextVar("soul_key_held", default=None)
+
+
+def one_key[**P, T](
+    work: Callable[P, Coroutine[Any, Any, T]],
+) -> Callable[P, Coroutine[Any, Any, T]]:
+    """Opening the sealed key takes about two seconds, and one start of an agent asked for it
+    four times. Under this mark a piece of work opens it once, at its first need, and forgets it
+    when it ends, also when it fails. Only this piece of work sees it (a context variable), never
+    the rest of the process; work called inside it shares the same one."""
+
+    @functools.wraps(work)
+    async def marked(*args: P.args, **kwargs: P.kwargs) -> T:
+        if _held.get() is not None:
+            return await work(*args, **kwargs)
+        held = _Held()
+        token = _held.set(held)
+        try:
+            return await work(*args, **kwargs)
+        finally:
+            _held.reset(token)
+            held.blob = held.key = None
+
+    return marked
+
+
+def _open_sealed(blob: bytes) -> bytes:
+    held = _held.get()
+    if held is None:
+        return _decrypt_with_systemd_creds(blob)
+    with held.lock:
+        if held.key is None or held.blob != blob:
+            held.key, held.blob = _decrypt_with_systemd_creds(blob), blob
+        return held.key
+
+
 def get_soul_key(scope: str = "default") -> bytes:  # noqa: ARG001 (extension point, see docstring)
     """Resolve the primary Fernet key. Never generates; raises `SoulKeyMissing`
     (naming the exact `soul-key init` command) when nothing below resolves.
@@ -636,7 +686,7 @@ def get_soul_key(scope: str = "default") -> bytes:  # noqa: ARG001 (extension po
     path = _key_file_path()
     cred_path = _credential_path(path)
     if cred_path.exists():
-        return _decrypt_with_systemd_creds(cred_path.read_bytes())
+        return _open_sealed(cred_path.read_bytes())
     if path.exists():
         return path.read_bytes()
     raise SoulKeyMissing(_init_command_hint(path))

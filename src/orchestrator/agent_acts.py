@@ -35,11 +35,12 @@ async def _run(argv: list[str]) -> tuple[int, str]:
     """Run Claude Code with these arguments (a list, never a shell string) and return its exit
     code and what it said, outside this service's own control group like every other agent
     process."""
+    from src.orchestrator import harness_process
     from src.orchestrator.trigger import outside_our_service
 
     try:
         proc = await asyncio.create_subprocess_exec(
-            *outside_our_service(), "claude", *argv, start_new_session=True,
+            *outside_our_service(), *harness_process.command(*argv), start_new_session=True,
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT)
     except OSError as exc:
@@ -55,12 +56,13 @@ async def _run(argv: list[str]) -> tuple[int, str]:
 
 async def _list_all(list_sessions: ListSessions | None) -> list[dict[str, Any]] | None:
     """Every session Claude Code knows, finished ones too; None when the list cannot be read."""
-    from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json
+    from src.orchestrator.harness_process import ClaudeAdapter
+    from src.orchestrator.trigger import HarnessListUnreadable
 
     try:
         if list_sessions is not None:
             return await list_sessions()
-        return await _claude_agents_json(include_completed=True, strict=True)
+        return await ClaudeAdapter().who_runs(include_completed=True)
     except HarnessListUnreadable:
         return None
 

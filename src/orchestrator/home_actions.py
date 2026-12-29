@@ -27,27 +27,18 @@ async def _respawn(session: str) -> tuple[bool, str]:
     """Claude Code's own restart: same session, model and permissions, and nothing is spent
     until somebody speaks to it. It would also restart a session that is running, cutting its
     work off, so `resume` makes sure first."""
-    from src.orchestrator.trigger import outside_our_service
+    from src.orchestrator.harness_process import ClaudeAdapter
 
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *outside_our_service(), "claude", "respawn", session, start_new_session=True,
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT)
-    except OSError as exc:
-        return False, str(exc)
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(), 30)
-    except TimeoutError:
-        return False, "Claude Code did not answer within 30 seconds"
-    return proc.returncode == 0, out.decode(errors="replace").strip()[-300:]
+    got = await ClaudeAdapter().restart(session_id=session)
+    return bool(got["restarted"]), str(got["why"])
 
 
 async def _list(list_sessions: ListSessions | None) -> list[dict[str, Any]] | None:
-    from src.orchestrator.trigger import HarnessListUnreadable, _claude_agents_json_strict
+    from src.orchestrator.harness_process import roster_strict
+    from src.orchestrator.trigger import HarnessListUnreadable
 
     try:
-        return await (list_sessions or _claude_agents_json_strict)()
+        return await (list_sessions or roster_strict)()
     except HarnessListUnreadable:
         return None
 

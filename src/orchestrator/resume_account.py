@@ -22,6 +22,7 @@ import asyncpg
 
 logger = logging.getLogger(__name__)
 
+OWNER_KEY = b'"ownerAccountUuid"'
 _OWNER = re.compile(rb'"ownerAccountUuid"\s*:\s*"([0-9a-fA-F-]{36})"')
 _BRIEF_CHARS = 7000
 _TURN_CHARS = 500
@@ -38,6 +39,49 @@ def current_account_uuid(home: Path | None = None) -> str | None:
     acct = data.get("oauthAccount") if isinstance(data, dict) else None
     uuid = acct.get("accountUuid") if isinstance(acct, dict) else None
     return str(uuid) if uuid else None
+
+
+def owner_of_line(line: bytes) -> str | None:
+    m = _OWNER.search(line)
+    return m.group(1).decode().lower() if m else None
+
+
+def mismatch_in(counts: dict[str, int], now: str | None) -> dict[str, Any] | None:
+    """The finding when most owned lines belong to another account than `now`, else None
+    (including when either side is unknown)."""
+    if not now or not counts:
+        return None
+    owner = max(counts, key=lambda k: counts[k])
+    if owner == now.lower():
+        return None
+    return {
+        "history_owner": owner, "current_account": now, "owner_lines": counts,
+        "detail": "history belongs to another Claude account; the harness will not load it "
+                  f"(transcript owned by {owner[:8]} on {counts[owner]} line(s), current "
+                  f"account {now[:8]})",
+    }
+
+
+# What the last transcript read in full said about its owners, with the file as it was then.
+_file_owners: dict[str, tuple[Path, tuple[int, int, int], dict[str, int]]] = {}
+
+
+def remember_owners(
+    anchor_sid: str, path: Path, stamp: tuple[int, int, int], counts: dict[str, int],
+) -> None:
+    _file_owners.clear()
+    _file_owners[anchor_sid] = (path, stamp, counts)
+
+
+def _remembered_owners(anchor_sid: str) -> dict[str, int] | None:
+    kept = _file_owners.get(anchor_sid)
+    if kept is None:
+        return None
+    try:
+        st = kept[0].stat()
+    except OSError:
+        return None
+    return kept[2] if (st.st_ino, st.st_size, st.st_mtime_ns) == kept[1] else None
 
 
 def history_owner_sync(path: Path) -> tuple[str | None, dict[str, int]]:
@@ -90,6 +134,9 @@ async def store_account_mismatch(
     now = current or current_account_uuid()
     if not now:
         return None
+    read = _remembered_owners(anchor_sid)
+    if read is not None:                # this very file was read in full a moment ago
+        return mismatch_in(read, now)
     last = await pool.fetchval(
         "SELECT last_line_idx FROM soul_sessions WHERE harness='claude-code' "
         "AND anchor_sid=$1", anchor_sid)
@@ -101,17 +148,7 @@ async def store_account_mismatch(
         counts = await SoulStore(pool).pattern_counts(anchor_sid, _OWNER)
         _store_cache.clear()
         _store_cache[key] = counts
-    if not counts:
-        return None
-    owner = max(counts, key=lambda k: counts[k])
-    if owner == now.lower():
-        return None
-    return {
-        "history_owner": owner, "current_account": now, "owner_lines": counts,
-        "detail": "history belongs to another Claude account; the harness will not load it "
-                  f"(transcript owned by {owner[:8]} on {counts[owner]} line(s), current "
-                  f"account {now[:8]})",
-    }
+    return mismatch_in(counts, now)
 
 
 def _turn_text(entry: dict[str, Any]) -> str:

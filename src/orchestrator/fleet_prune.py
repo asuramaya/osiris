@@ -52,7 +52,7 @@ from typing import Any
 import asyncpg
 
 from src.actions.core import Actions
-from src.orchestrator import fleet_reconcile
+from src.orchestrator import fleet_reconcile, harness_process
 
 # The same 15-minute liveness window fleet_reconcile._LIVE_WINDOW_SECS already uses,
 # reused by name rather than re-declared, so the two modules can never silently drift on
@@ -258,7 +258,7 @@ async def prune_execute(
         plan["note"] = "PLAN ONLY, call with execute=True to write. Nothing touched."
         return plan
 
-    jobs_home = jobs_home or Path.home() / ".claude" / "jobs"
+    jobs_home = jobs_home or harness_process.jobs_root()
     dropped: list[dict[str, Any]] = []
     for item in would_drop:
         try:

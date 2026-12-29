@@ -14,6 +14,7 @@ A dictionary row is never rewritten once stored; a rotation of the soul key re-s
 lines (`soul_store.rewrap_soul_lines_key`)."""
 from __future__ import annotations
 
+import asyncio
 import os
 from typing import Any
 
@@ -50,7 +51,7 @@ async def ensure_dictionaries(pool: asyncpg.Pool) -> None:
     if not rows:
         return
     try:
-        fernet = get_soul_fernet()
+        fernet = await asyncio.to_thread(get_soul_fernet)
     except SoulKeyMissing:
         return
     for r in rows:

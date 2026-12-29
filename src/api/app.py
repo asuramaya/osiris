@@ -305,10 +305,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     async def _listed(ttl: float = 2.0) -> list[dict[str, Any]]:
         """Claude Code's own list of what runs. Asking starts a program (0.13 s of processor time,
         seconds on a busy computer), so readers within two seconds share one asking."""
-        from src.orchestrator.trigger import _claude_agents_json_strict
+        from src.orchestrator.harness_process import roster_strict
 
         return await app.state.warm.cached(  # type: ignore[no-any-return]
-            "claude-agents", _claude_agents_json_strict, ttl=ttl)
+            "claude-agents", roster_strict, ttl=ttl)
 
     async def _listed_lately() -> list[dict[str, Any]]:
         """The same list for a page's side parts: while a console is open Home asks for it every

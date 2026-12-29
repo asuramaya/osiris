@@ -14,6 +14,8 @@ from typing import Any
 
 import asyncpg
 
+from src.ingest.soul_crypto import one_key
+
 _log = logging.getLogger(__name__)
 
 TEXT_LIMIT = 20_000
@@ -129,6 +131,7 @@ async def trust(
     return {"ok": ok, "detail": detail}
 
 
+@one_key
 async def start(
     pool: asyncpg.Pool, seat: str, text: str | None = None, *, launch: Any = None,
     resume: Any = None,

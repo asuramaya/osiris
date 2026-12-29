@@ -33,7 +33,7 @@ import json
 import logging
 import os
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -49,6 +49,7 @@ from src.ingest.soul_crypto import (
     SoulKeyMissing,
     get_soul_fernet,
     is_encrypted,
+    one_key,
     open_line,
     seal_line,
 )
@@ -90,6 +91,12 @@ class _LazyFernet:
 
     def __init__(self) -> None:
         self._fernet: MultiFernet | None = None
+
+    async def ready(self, raws: Iterable[bytes]) -> None:
+        """Open the key in a side thread when one of these lines needs it: unsealing it takes
+        seconds, and on the loop nobody else is answered meanwhile."""
+        if self._fernet is None and any(is_encrypted(r) for r in raws):
+            self._fernet = await asyncio.to_thread(get_soul_fernet)
 
     def decrypt(self, blob: bytes) -> bytes:
         if self._fernet is None:
@@ -433,6 +440,12 @@ def _open_cold(fernet: Any, blob: bytes) -> list[bytes]:
     return _cold_lines(fernet.decrypt(blob) if is_encrypted(blob) else blob)
 
 
+def _open_rows(fernet: Any, rows: list[asyncpg.Record]) -> list[bytes]:
+    """The plain lines of one page of stored rows. Long lines take a while: from a side thread."""
+    return [(open_line(fernet, rl) if is_encrypted(rl) else rl)
+            for rl in (bytes(r["raw_line"]) for r in rows)]
+
+
 def _accumulate_resume_diagnostics(
     lines: list[bytes], total: int, count: int, lines_total: int,
     last_boundary_bytes: int | None, last_boundary_lines: int | None,
@@ -716,6 +729,7 @@ class SoulStore:
             harness, anchor_sid, source_path, idx, prev_hash,
         )
 
+    @one_key
     async def ingest_path(
         self, source_path: str, anchor_sid: str, harness: str | None = None,
     ) -> int:
@@ -753,8 +767,10 @@ class SoulStore:
             inode: int | None = os.stat(source_path).st_ino  # before the read: see _RESUME_POINTS
         except OSError:
             inode = None
-        for batch in _iter_complete_line_batches(
-                source_path, start_offset=start_offset, progress=progress):
+        batches = _iter_complete_line_batches(
+            source_path, start_offset=start_offset, progress=progress)
+        # read in a side thread: a file of hundreds of megabytes is skipped line by line first
+        while (batch := await asyncio.to_thread(next, batches, None)) is not None:
             # skip lines already ingested: counted, never hashed or held past this loop
             skip = max(0, since - seen)
             seen += len(batch)
@@ -767,7 +783,7 @@ class SoulStore:
                 rows.append((harness, anchor_sid, idx, raw_line, line_hash, prev_hash))
                 prev_hash = line_hash
                 idx += 1
-            sealed = _encrypt_rows(rows)
+            sealed = await asyncio.to_thread(_encrypt_rows, rows)
             async with self.pool.acquire() as conn:
                 async with conn.transaction():
                     await conn.executemany(
@@ -922,7 +938,7 @@ class SoulStore:
         lines = [_crush_line_bytes(_crush_row_dict(r)) for r in new_rows]
         hashed, next_idx, next_prev = _hash_rows(
             _CRUSH_HARNESS, anchor_sid, lines, idx, prev_hash)
-        sealed_hashed = _encrypt_rows(hashed)
+        sealed_hashed = await asyncio.to_thread(_encrypt_rows, hashed)
         async with self.pool.acquire() as conn:
             async with conn.transaction():
                 await conn.executemany(
@@ -1137,7 +1153,7 @@ class SoulStore:
             all_rows.extend(rows)
         if not all_rows:
             return 0
-        sealed_all = _encrypt_rows(all_rows)
+        sealed_all = await asyncio.to_thread(_encrypt_rows, all_rows)
         async with self.pool.acquire() as conn:
             async with conn.transaction():
                 await conn.executemany(
@@ -1205,8 +1221,8 @@ class SoulStore:
                 harness, anchor_sid, i, i + _REMATERIALIZE_PAGE_LINES)
             if not rows:
                 return counts
-            _count([(open_line(fernet, rl) if is_encrypted(rl) else rl)
-                    for rl in (bytes(r["raw_line"]) for r in rows)])
+            await fernet.ready(bytes(r["raw_line"]) for r in rows)
+            _count(await asyncio.to_thread(_open_rows, fernet, rows))
             i += len(rows)
 
     async def tail_lines(
@@ -1225,6 +1241,7 @@ class SoulStore:
             "SELECT raw_line FROM soul_lines WHERE harness=$1 AND anchor_sid=$2 "
             "ORDER BY line_idx DESC LIMIT $3", harness, anchor_sid, n)
         raws = [bytes(r["raw_line"]) for r in rows]
+        await fernet.ready(raws)
         return [(open_line(fernet, rl) if is_encrypted(rl) else rl) for rl in reversed(raws)]
 
     async def stream_lines(
@@ -1270,6 +1287,7 @@ class SoulStore:
             rows = await self.pool.fetch(
                 "SELECT raw_line FROM soul_lines WHERE harness=$1 AND anchor_sid=$2 "
                 "AND line_idx < 50 ORDER BY line_idx ASC", harness, anchor_sid)
+            await fernet.ready(bytes(r["raw_line"]) for r in rows)
             raws = [(open_line(fernet, rl) if is_encrypted(rl) else rl)
                     for rl in (bytes(r["raw_line"]) for r in rows)]
         for raw in raws:
@@ -1378,8 +1396,8 @@ class SoulStore:
             if not rows:
                 break
             seen_any = True
-            raws = [(open_line(fernet, rl) if is_encrypted(rl) else rl)
-                    for rl in (bytes(row["raw_line"]) for row in rows)]
+            await fernet.ready(bytes(row["raw_line"]) for row in rows)
+            raws = await asyncio.to_thread(_open_rows, fernet, rows)
             total, count, lines_total, last_boundary_bytes, last_boundary_lines = (
                 _accumulate_resume_diagnostics(
                     raws, total, count, lines_total, last_boundary_bytes, last_boundary_lines))
@@ -1488,7 +1506,10 @@ class SoulStore:
                 harness, anchor_sid, i, i + _REMATERIALIZE_PAGE_LINES)
             if not rows:
                 return
+            await fernet.ready(bytes(row["raw_line"]) for row in rows)
             for row in rows:
+                if i % 32 == 0:
+                    await asyncio.sleep(0)      # a page of long lines takes 400 ms to open
                 if row["line_idx"] != i:
                     raise _ChainBroken({
                         "error": f"chain broken: a GAP at line_idx {i} (expected "
@@ -1661,6 +1682,7 @@ class SoulStore:
                 harness, anchor_sid, i, i + _REMATERIALIZE_PAGE_LINES)
             if not rows:
                 return True
+            await fernet.ready(bytes(row["raw_line"]) for row in rows)
             for row in rows:
                 if row["line_idx"] != i:
                     return False  # a gap in the sequence
@@ -1989,7 +2011,7 @@ class SoulStore:
         # SAME named-receipt shape ("folded": False, "error": ...) every other
         # refusal in this function already uses, never an uncaught raise.
         try:
-            fernet = get_soul_fernet()
+            fernet = await asyncio.to_thread(get_soul_fernet)
         except SoulKeyMissing as exc:
             return {"anchor_sid": anchor_sid, "folded": False,
                     "error": f"no soul-store encryption key configured: refusing to "

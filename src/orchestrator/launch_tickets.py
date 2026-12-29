@@ -19,6 +19,7 @@ from typing import Any
 import asyncpg
 
 from src.actions.core import Actions
+from src.orchestrator import harness_process
 
 # Past this, a launch that never checked in has failed: a cold start takes seconds.
 LAUNCH_WAIT = timedelta(minutes=30)
@@ -35,7 +36,7 @@ _CHECKED_IN = (
 
 
 def job_dir_of(session: str) -> str:
-    return str(Path.home() / ".claude" / "jobs" / session[:8].lower())
+    return str(harness_process.job_folder(session[:8].lower()))
 
 
 async def open_ticket(
