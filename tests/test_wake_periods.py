@@ -235,7 +235,7 @@ async def test_the_condense_click_holds_the_wakes_of_that_agent(actions: Actions
     from src.orchestrator import agent_chat
 
     seat = await _seat(actions)
-    await actions.pool.execute("UPDATE agent_mounts SET job_dir = '/home/x/.claude/jobs/4481a964' WHERE seat_id = $1", seat)
+    await actions.pool.execute("UPDATE agent_mounts SET job_dir = '/home/x/.claude/jobs/dead0001' WHERE seat_id = $1", seat)
     await wp.set_period(actions.pool, seat=seat, every_secs=HOUR, brief=None, by=wp.OPERATOR, now=T0)
 
     class Program:
@@ -245,10 +245,10 @@ async def test_the_condense_click_holds_the_wakes_of_that_agent(actions: Actions
             return {"said": True, "why": ""}
 
     async def listing() -> list[dict[str, Any]]:
-        return [{"id": "4481a964", "sessionId": "4481a964-7cdd-45c4-96bf-3cfbad982d45", "name": "Ada", "cwd": "/w",
+        return [{"id": "dead0001", "sessionId": "dead0001-0000-4000-8000-000000000001", "name": "Ada", "cwd": "/w",
                  "pid": 4242, "state": "working", "status": "idle"}]
 
-    got = await agent_chat.compact(actions.pool, "4481a964", "", list_sessions=listing, adapter=Program())
+    got = await agent_chat.compact(actions.pool, "dead0001", "", list_sessions=listing, adapter=Program())
     assert got["ok"] is True
     held = await actions.pool.fetchval("SELECT hold_until FROM wake_periods WHERE seat_id = $1", seat)
     assert held is not None and held > datetime.now(UTC) + timedelta(minutes=5)

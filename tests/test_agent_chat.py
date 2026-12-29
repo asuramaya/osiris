@@ -14,8 +14,8 @@ from src.orchestrator import agent_chat
 
 from tests.node_page import NODE, js
 
-SID = "4481a964"
-FULL = "4481a964-7cdd-45c4-96bf-3cfbad982d45"
+SID = "dead0001"
+FULL = "dead0001-0000-4000-8000-000000000001"
 
 
 def _row(**kw: Any) -> dict[str, Any]:
@@ -207,7 +207,7 @@ class _Forking(_Program):
             return {"forked": False, "why": why}
         self.first_words = await notice(cut) if callable(notice) else notice
         self.order.append("started")
-        return {"forked": True, "session_id": "c160545d-d4a9-498d-baff-4e4422d28fac",
+        return {"forked": True, "session_id": "beef0002-0000-4000-8000-000000000002",
                 "inside_turn": True, "ended_at": cut.ended_at, "lines": 3}
 
 
@@ -242,7 +242,7 @@ async def test_continue_from_a_message_stops_the_running_chat_only_after_the_cop
 
     got = await agent_chat.continue_from(actions.pool, SID, "120.0", list_sessions=listing, run=run, attached=nobody,
                                          adapter=program, wait=1)
-    assert got["ok"] is True and got["session"].startswith("c160545d")
+    assert got["ok"] is True and got["session"].startswith("beef0002")
     clock = datetime.fromisoformat("2026-12-29T05:01:00+00:00").astimezone().strftime("%H:%M")
     assert got["detail"] == f"Ada continues in a new chat from a message of {clock}. The earlier chat stays readable."
     assert program.order == ["copy written", "stopped", "started"]          # the stop comes after the copy and before the start
@@ -251,8 +251,8 @@ async def test_continue_from_a_message_stops_the_running_chat_only_after_the_cop
     assert words.startswith("System notice: this chat is a copy of an earlier one, up to 2026-12-29T05:01:00+00:00.")
     assert "The folder was not set back" in words
     # the copy is the seat's next session: filed in the ledger and mounted for the same agent
-    filed = await actions.pool.fetchval("SELECT 1 FROM current_assertions WHERE name = 'anchor_sid:c160545d'")
-    mount = await actions.pool.fetchrow("SELECT agent_id FROM agent_mounts WHERE job_dir LIKE '%/jobs/c160545d'")
+    filed = await actions.pool.fetchval("SELECT 1 FROM current_assertions WHERE name = 'anchor_sid:beef0002'")
+    mount = await actions.pool.fetchrow("SELECT agent_id FROM agent_mounts WHERE job_dir LIKE '%/jobs/beef0002'")
     assert filed == 1 and mount is not None and mount["agent_id"] == "agent:aaaa1111"
     audit = await actions.pool.fetchrow("SELECT 1 FROM audit_log WHERE action='operator_continue_session'")
     assert audit is not None
