@@ -72,6 +72,7 @@ def test_it_opens_as_a_picture_with_names_and_every_step_in_has_a_way_out(chromi
             q, out = page.evaluate, {}
             out["first"] = await q(f"[{_WHERE}, document.getElementById('mp-back').disabled, GM.nodes.filter(n => n.t === 'f').map(n => n.name), GM.nodes.filter(n => n.t === 'q').length, !!document.querySelector('#gm-stage canvas')]")
             out["dots"] = [a for a in asked if "/graph/stream" in a]
+            out["under"] = await q("[...document.querySelectorAll('#gm-apart button')].map(b => b.textContent).concat(document.querySelector('#mp-dots').textContent)")
             await page.click("#gm-apart [data-gm=quiet]"); out["quiet"] = await q("[GM.nodes.filter(n => n.t === 'q').map(n => n.name).sort(), document.querySelector('#gm-apart [data-gm=quiet]').getAttribute('aria-expanded')]")
             await page.click("#gm-apart [data-gm=quiet]")
             await q("gmPress(GM.nodes.find(n => n.t === 'f'))"); out["system"] = await q(_WHERE); out["counts"] = await q("gmGroups().map(g => [g.key, g.n])")
@@ -91,6 +92,7 @@ def test_it_opens_as_a_picture_with_names_and_every_step_in_has_a_way_out(chromi
     assert got["first"] == ["Everything", True, ["Cleo\u2019s system"], 0, True] and got["dots"] == []
     assert got["counts"] == [["work", 700 + 500]]                                  # what the system holds, not everything
     assert got["quiet"] == [["sketch", "trial"], "true"]
+    assert got["under"] == ["2 projects with little or no work", "7 things in no project", "5 things from background jobs", "Show all as dots"]
     assert got["system"] == "Everything/Cleo\u2019s system" and got["project"] == "Everything/alpha" and got["story"] == ["Everything/alpha", True]
     assert got["ties"][0].startswith("Everything/alpha/") and got["ties"][1][1:] == ["Oil the hinge 0", "Oil the hinge 1", "alpha"] and got["ties"][3]
     assert got["ties"][2] == ["Cited by 2 threads", "Belongs to 1 project"]
@@ -157,8 +159,10 @@ def test_table_and_map_are_one_page_and_the_map_has_the_whole_width(chromium_ava
             browser, page, errors, _, _ = await _tab(p)
             q, out = page.evaluate, {}
             out["map"], out["wide"] = await q(seen), await q(wide)
-            await q("gmInto(GM.nodes.find(n => n.t === 'f').id)"); await page.wait_for_timeout(600)
-            view = await q("JSON.stringify(GM.view)"); await page.click("#mp-head [data-det-toggle]"); await page.wait_for_timeout(300)
+            await q("gmInto(GM.nodes.find(n => n.t === 'f').id)"); view = ""
+            while view != (view := await q("JSON.stringify(GM.view)")):     # until it stands still
+                await page.wait_for_timeout(300)
+            await page.click("#mp-head [data-det-toggle]"); await page.wait_for_timeout(300)
             out["side"] = [await q("!!document.getElementById('det-side').offsetWidth"), view == await q("JSON.stringify(GM.view)")]
             await page.click("#gm-bar [data-gm=table]"); await _until(page, "!MP.open && !document.getElementById('gm-stage')"); out["table"], out["list"] = await q(seen), await q(wide)
             await page.click("#gm-bar [data-gm=map]"); await _until(page, "MP.open && GM.nodes.length"); out["place"] = await q("GM.into")

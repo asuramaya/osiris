@@ -82,7 +82,7 @@ def test_when_it_changes_means_a_new_note_or_a_new_state_and_nothing_else() -> N
     noted = _item(touched="b")
     shown, _ = later.apply([noted], state, NOW)
     assert shown[0]["back_again"]["why"] == "it changed"
-    stuck = _item(label="Waiting on you")
+    stuck = _item(label="Needs you")
     assert later.apply([stuck], state, NOW)[0][0]["back_again"]["why"] == "it changed"
 
 
@@ -91,12 +91,12 @@ def test_a_change_brings_back_a_dated_item_only_if_it_became_blocking() -> None:
     state = _state(item, (NOW + timedelta(days=3)).isoformat())
     quiet = _item(touched="b")                                   # a note, still nobody stuck
     assert later.apply([quiet], state, NOW)[0] == []
-    blocking = _item(touched="b", label="Waiting on you")
+    blocking = _item(touched="b", label="Needs you")
     shown, _ = later.apply([blocking], state, NOW)
     assert shown[0]["back_again"]["why"] == "it became blocking"
-    already = _item(label="Waiting on you")                      # was blocking when put off
+    already = _item(label="Needs you")                      # was blocking when put off
     st2 = _state(already, (NOW + timedelta(days=3)).isoformat())
-    assert later.apply([_item(touched="c", label="Waiting on you")], st2, NOW)[0] == []
+    assert later.apply([_item(touched="c", label="Needs you")], st2, NOW)[0] == []
 
 
 def test_undone_or_unknown_records_do_not_hide_anything() -> None:

@@ -78,16 +78,16 @@ def test_the_transcript_is_asked_only_where_the_line_tells_little(
         return "Builds the page"
 
     state = job | {"name": "ada", "updatedAt": (NOW - timedelta(minutes=minutes)).isoformat()}
-    row = home.sessions([{"id": "a", "status": "busy"}], {"a": state}, {}, NOW, None, doing)[0]
+    row = home.sessions([{"id": "a", "pid": 1, "status": "busy"}], {"a": state}, {}, NOW, None, doing)[0]
     assert (row["line"], bool(calls)) == (line, asked)
 
 
 def test_a_long_wait_is_there_whole_for_the_one_who_opens_it() -> None:
     needs = "Restart the machine, " * 12 + "then tell me."
     state = {"state": "blocked", "needs": needs, "updatedAt": NOW.isoformat()}
-    row = home.sessions([{"id": "a", "status": "idle"}], {"a": state}, {}, NOW)[0]
+    row = home.sessions([{"id": "a", "pid": 1, "status": "idle"}], {"a": state}, {}, NOW)[0]
     assert len(row["line"]) <= 160 and row["whole"] == needs
-    short = home.sessions([{"id": "a", "status": "idle"}], {"a": state | {"needs": "A or B?"}},
+    short = home.sessions([{"id": "a", "pid": 1, "status": "idle"}], {"a": state | {"needs": "A or B?"}},
                           {}, NOW)[0]
     assert "whole" not in short
 
@@ -118,7 +118,7 @@ def test_the_status_says_what_it_does_now_or_what_it_waits_for(
     assert got["works"] == ["Builds it", None]              # its summary is of before this turn
     assert got["rests"] == ["Summary.", late]               # written after the last thing it did
     assert got["since"] == ["Builds it", None]
-    assert got["waits"] == ["Waits for you: A or B?", None]
+    assert got["waits"] == ["Needs you: A or B?", None]
     assert got["other"] == ["awaiting the review", None]    # not said to be the operator's
     assert got["quiet"] == ["Paused.", None]
     assert got["nothing"] == ["Summary.", old] and got["gone"] == ["Summary.", old]

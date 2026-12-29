@@ -272,7 +272,7 @@ move, turn the wheel to come nearer, and press a thing to go one step in:
   What you choose here stays chosen in the table, and the other way round.
 - **The slider** at the foot shows the picture as it was at an earlier time.
 - **What is not drawn** is said under the picture with its number; press the number to see those things as a table.
-- **Every dot** draws every single thing at once, with **Today**, **This week** and **Everything** to choose how far
+- **Show all as dots** draws every single thing at once, with **Today**, **This week** and **Everything** to choose how far
   back. How the dots are laid out is a group in Settings.
 
 ## Backups

@@ -234,9 +234,10 @@ function imPaint(x, C, V, w, h, f) {
   if (S && S.t !== 'i') { x.strokeStyle = C.blue; x.lineWidth = 2; x.beginPath(); x.arc(X(S), Y(S), Math.max(6, S.r * Math.min(1.4, z)) + 6, 0, 7); x.stroke(); }
   if (H && H.t === 'i') imTies(x, C, H, X, Y, r, ink);
   IM.here.forEach(function(n) {
-    var R = Math.max(6, n.r * Math.min(1.4, z)) * (n.stands ? 0.55 : 1), s = IM.at ? null : n.a.state, col = n.t === 'y' ? C.text : s === 'working' ? C.green : s === 'awaiting' ? C.blue : s === 'waiting' ? C.amber : C.muted; x.globalAlpha = imLit(n, f) ? 1 : 0.25;
+    var R = Math.max(6, n.r * Math.min(1.4, z)) * (n.stands ? 0.55 : 1), s = IM.at ? null : n.a.state, col = n.t === 'y' ? C.text : s === 'working' ? C.green : s === 'awaiting' || s === 'condensing' ? C.blue : s === 'waiting' ? C.amber : C.muted; x.globalAlpha = imLit(n, f) ? 1 : 0.25;
     x.fillStyle = C.bg; x.beginPath(); x.arc(X(n), Y(n), R, 0, 7); x.fill(); x.strokeStyle = col; x.lineWidth = n.stands ? 1.5 : 2.5; x.stroke();
     if (s === 'working' || s === 'waiting' || n.t === 'y') { x.fillStyle = col; x.beginPath(); x.arc(X(n), Y(n), R * 0.5, 0, 7); x.fill(); }
+    else if (s === 'condensing') { x.fillStyle = col; x.beginPath(); x.arc(X(n), Y(n), R * 0.32, 0, 7); x.fill(); }
     else if (s === 'awaiting') { x.fillStyle = col; x.beginPath(); x.arc(X(n), Y(n), R * 0.5, -Math.PI / 2, Math.PI / 2); x.fill(); }
     if (H === n) { x.strokeStyle = C.text; x.lineWidth = 1.5; x.beginPath(); x.arc(X(n), Y(n), R + 5, 0, 7); x.stroke(); }
   });

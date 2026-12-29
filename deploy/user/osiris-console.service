@@ -12,8 +12,11 @@
 # 3-infra) — it is no longer hand-authored or hand-copied.
 [Unit]
 Description=Osiris console (read-only membrane lens + console; :8011)
-After=network-online.target docker.service
+After=network-online.target docker.service osiris-console.socket
 Wants=network-online.target
+# The port is held by osiris-console.socket across a restart (see that file): a request that comes
+# while the new process starts waits in the queue and is answered, instead of being refused.
+Requires=osiris-console.socket
 # REBOOT SURVIVAL (thread 194eac83, operator ruling aaa8e841): disables systemd's own
 # default 5-tries/10s start-limit so a slow-to-answer dependency after a cold boot never
 # permanently strands a unit that would otherwise self-heal via Restart=always.
@@ -50,7 +53,9 @@ Environment=MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHO
 # A service that starts with the computer has no login shell's PATH, so `claude` was not found
 # after a restart: the console could list, write to and start nobody.
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/code/osiris/.venv/bin/uvicorn --factory src.api.app:create_app --loop asyncio --host 127.0.0.1 --port 8011 --timeout-graceful-shutdown 10
+# --fd 3: the listening socket is systemd's (osiris-console.socket), handed over as descriptor 3, so
+# the address and port are that unit's ListenStream, and not --host / --port here.
+ExecStart=%h/code/osiris/.venv/bin/uvicorn --factory src.api.app:create_app --loop asyncio --fd 3 --timeout-graceful-shutdown 10
 Restart=always
 RestartSec=2
 # A read surface holds no truth; a modest cap contains a runaway render without starving the box.

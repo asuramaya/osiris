@@ -5400,12 +5400,12 @@ async def _fn_obligation_backlog(
 
 
 _BACKUP_TIMER_UNITS: list[tuple[str, str]] = [
-    ("osiris-backup.timer", "dumps (pg_dump, daily)"),
-    ("osiris-wal-pull.timer", "WAL pull into the vault (every 15 min)"),
-    ("osiris-base-backup.timer", "base backups (pg_basebackup, weekly)"),
-    ("osiris-prune-manifest.timer", "prune ladder: manifest (dry run, mailed)"),
-    ("osiris-prune-apply.timer", "prune ladder: apply (deletes if the manifest is clear)"),
-    ("osiris-preflight.timer", "weekly preflight: includes the dump-restore drill"),
+    ("osiris-backup.timer", "full copies of the database, daily"),
+    ("osiris-wal-pull.timer", "changes copied to the vault, every 15 minutes"),
+    ("osiris-base-backup.timer", "base copies of the database, weekly"),
+    ("osiris-prune-manifest.timer", "clearing old copies: the list of what would go (mailed)"),
+    ("osiris-prune-apply.timer", "clearing old copies: removes them if the list is clear"),
+    ("osiris-preflight.timer", "the weekly check before backups, with a trial restore"),
 ]
 
 
@@ -5569,10 +5569,10 @@ async def _fn_backup_status(
         from src.orchestrator.missed_runs import section as missed_section
 
         extra_timers: list[dict[str, Any]] = []
-        for unit, label in (("osiris-cleanup.timer", "daily clean-up"),
-                            ("osiris-pg-autotune.timer", "database autotune"),
-                            ("osiris-pitr-drill.timer", "weekly point-in-time restore drill"),
-                            ("osiris-envelope-check.timer", "daily envelope check")):
+        for unit, label in (("osiris-cleanup.timer", "the daily clean-up of old files"),
+                            ("osiris-pg-autotune.timer", "the daily tuning of the database"),
+                            ("osiris-pitr-drill.timer", "the weekly trial restore of the database"),
+                            ("osiris-envelope-check.timer", "the daily check of the vault keys")):
             extra_timers.append({"unit": unit, "label": label,
                                  "schedule": _backup_timer_calendar(unit),
                                  **(await _backup_timer_live_state(unit))})

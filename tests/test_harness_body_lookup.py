@@ -3,6 +3,7 @@ list was actually read, matched by name or directory, behind a real per-seat loc
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from typing import Any
 
@@ -89,7 +90,8 @@ async def test_a_listed_body_matches_by_name_even_at_another_directory(
     office = await _seat(actions, tmp_path, "byname")
 
     async def _roster(**kw: Any) -> list[dict[str, Any]]:
-        return [{"name": "[SC] byname", "cwd": "/elsewhere", "id": "a1b2c3d4",
+        return [{"pid": os.getpid(),
+                 "name": "[SC] byname", "cwd": "/elsewhere", "id": "a1b2c3d4",
                  "sessionId": "a1b2c3d4-0000", "state": "working"}]
 
     twin = await trigger._launch_twin_check(actions.pool, _roster, str(office),
@@ -106,7 +108,8 @@ async def test_two_launches_at_once_spawn_one_body(actions: Actions, tmp_path: P
         spawned.append(name)
 
     async def _roster(**kw: Any) -> list[dict[str, Any]]:
-        return [{"name": n, "cwd": str(tmp_path / "race"), "id": "x1", "state": "working"}
+        return [{"pid": os.getpid(),
+                 "name": n, "cwd": str(tmp_path / "race"), "id": "x1", "state": "working"}
                 for n in spawned]
 
     first, second = await asyncio.gather(
@@ -122,7 +125,8 @@ async def test_fresh_on_a_running_seat_says_it_was_ignored(
     office = await _seat(actions, tmp_path, "freshign")
 
     async def _roster(**kw: Any) -> list[dict[str, Any]]:
-        return [{"name": "[SC] freshign", "cwd": str(office), "id": "f1", "state": "working"}]
+        return [{"pid": os.getpid(),
+                 "name": "[SC] freshign", "cwd": str(office), "id": "f1", "state": "working"}]
 
     out = await cmd_launch("freshign", model=None, pool=actions.pool, spawn=_no_spawn,
                            agents_json=_roster, fresh=True)
@@ -234,7 +238,8 @@ async def test_launch_keeps_the_lock_until_the_listed_body_is_working_or_mounted
             return []
         polls["n"] += 1
         busy = polls["n"] >= 5  # listed idle at first, working a few polls later
-        return [{"name": spawned[0], "cwd": str(office), "id": "s1s1s1s1",
+        return [{"pid": os.getpid(),
+                 "name": spawned[0], "cwd": str(office), "id": "s1s1s1s1",
                  "sessionId": "s1s1s1s1-0000", "status": "busy" if busy else "idle",
                  "state": "working" if busy else "running"}]
 
@@ -252,7 +257,8 @@ async def test_resume_adoption_holds_until_the_listed_body_is_working_or_mounted
     async def _roster(**kw: Any) -> list[dict[str, Any]]:
         polls["n"] += 1
         busy = polls["n"] >= 4
-        return [{"cwd": office, "id": "r1r1r1r1", "sessionId": "r1r1r1r1-0000",
+        return [{"pid": os.getpid(),
+                 "cwd": office, "id": "r1r1r1r1", "sessionId": "r1r1r1r1-0000",
                  "status": "busy" if busy else "idle",
                  "state": "working" if busy else "running"}]
 
@@ -545,10 +551,12 @@ async def test_adoption_skips_a_leftover_row_and_takes_the_one_this_spawn_starte
 
     office = "/tmp/adopt-office"
     spawned_at = time.time()
-    leftover = {"cwd": office, "id": "old11111", "sessionId": "old11111-0000",
+    leftover = {"pid": os.getpid(),
+                "cwd": office, "id": "old11111", "sessionId": "old11111-0000",
                 "status": "idle", "state": "running",
                 "startedAt": int((spawned_at - 3600) * 1000)}
-    fresh = {"cwd": office, "id": "new22222", "sessionId": "new22222-0000",
+    fresh = {"pid": os.getpid(),
+             "cwd": office, "id": "new22222", "sessionId": "new22222-0000",
              "status": "busy", "state": "working",
              "startedAt": int((spawned_at + 1) * 1000)}
 
@@ -570,7 +578,8 @@ async def test_the_hold_fails_closed_on_a_vanished_row_and_a_list_error(
 
     monkeypatch.setattr(trigger, "SPAWN_HOLD_BOUND", 0.6)
     office = "/tmp/hold-office"
-    row = {"cwd": office, "id": "hh111111", "sessionId": "hh111111-0000",
+    row = {"pid": os.getpid(),
+           "cwd": office, "id": "hh111111", "sessionId": "hh111111-0000",
            "status": "idle", "state": "running"}
     calls = {"n": 0}
 
@@ -603,7 +612,8 @@ async def test_a_listed_body_matches_the_handle_whatever_the_case(
     office = await _seat(actions, tmp_path, "casey")
 
     async def _roster(**kw: Any) -> list[dict[str, Any]]:
-        return [{"name": "[SC] Casey", "cwd": "/elsewhere", "id": "ca5e0001",
+        return [{"pid": os.getpid(),
+                 "name": "[SC] Casey", "cwd": "/elsewhere", "id": "ca5e0001",
                  "sessionId": "ca5e0001-0000", "state": "working"}]
 
     twin = await trigger._launch_twin_check(actions.pool, _roster, str(office),

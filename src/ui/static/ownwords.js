@@ -11,8 +11,19 @@ function ownHanding(talk) { return talk.handing != null && talk.handing === talk
 function ownHand(words) { TALK.pending = words; TALK.handing = TALK.turn; TALK.follow = true; talkPaint(); }
 function ownHanded(ok) { if (!ownHanding(TALK)) return; TALK.handing = null; if (!ok) TALK.pending = null; talkPaint(); }
 function ownPendingHtml(talk) {
-  return talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">' + (ownHanding(talk) ? 'sending…' : 'handed over, not read yet') +
-    '</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '';
+  if (!talk.pending) return '';
+  var away = talk.waitCid && typeof OUTBOX_WORDS !== 'undefined' ? OUTBOX_WORDS[talk.waitWhy === 'condensing' ? 'condensing' : 'away'] : '';   // it waits in the outbox (outbox.js)
+  return '<article class="talk-turn you waiting"><header>You <span class="talk-when">' + (away || (ownHanding(talk) ? 'sending…' : 'handed over, not read yet')) +
+    '</span>' + (away ? ' <button type="button" class="ob-back" data-ob-back="' + homeText(talk.waitCid) + '">Take back</button>' : '') + '</header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>';
+}
+if (typeof document !== 'undefined') {
+  // what waited in the outbox has gone out, or was taken back: the conversation says so
+  document.addEventListener('osiris-outbox-sent', function(e) { var it = e.detail && e.detail.item; if (it && typeof TALK !== 'undefined' && TALK.waitCid === it.cid) { TALK.waitCid = null; talkPaint(); } });
+  document.addEventListener('osiris-outbox-back', function(e) {
+    var it = e.detail; if (!it || typeof TALK === 'undefined' || TALK.waitCid !== it.cid) return;
+    TALK.waitCid = null; TALK.pending = null; if (TALK.about && !TALK.drafts[TALK.about.id]) { TALK.drafts[TALK.about.id] = it.text; if (typeof talkDraftsSave === 'function') talkDraftsSave(); }
+    talkPaint(); if (typeof talkPaintBox === 'function') talkPaintBox(true);
+  });
 }
 // In the order things happened; what waits to be read stands last, under the step that runs now.
 function ownOrder(items) {

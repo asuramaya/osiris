@@ -16,7 +16,7 @@ from typing import Any
 
 import asyncpg
 
-from src.orchestrator import harness_process, program_notes, programs
+from src.orchestrator import condensing, harness_process, program_notes, programs
 from src.orchestrator.line_title import line_title
 from src.orchestrator.requests import REQUEST_DAYS
 
@@ -38,7 +38,8 @@ AWAITING_LIMIT = timedelta(hours=2)   # a command that ran longer does not keep 
 
 _NAME_TAG = re.compile(r"^\[[^\]]*\]\s*")
 _MAIL = re.compile(r"┌─ osiris mail.*?from\s*:\s*([\w.-]+)", re.S)
-_ORDER = {"waiting": 0, "working": 1, "awaiting": 2, "idle": 3, "finished": 4, "stopped": 5}
+_ORDER = {"waiting": 0, "working": 1, "condensing": 1, "awaiting": 2, "idle": 3,
+          "finished": 4, "stopped": 5}
 
 ListSessions = Callable[[], Awaitable[list[dict[str, Any]]]]
 
@@ -292,13 +293,14 @@ def sessions(
     of running sessions, or None when it could not be read: the state files alone cannot tell a
     running session from one that died, so each is then marked by its file and `unsure`. `doing`
     reads what a session at work does, asked only where its own line tells little of it."""
-    running = {str(r.get("id") or str(r.get("sessionId"))[:8]): r for r in listed or []}
+    every = {str(r.get("id") or str(r.get("sessionId"))[:8]): r for r in listed or []}
+    running = {k: r for k, r in every.items() if harness_process.runs(r)}
     out = []
-    for job_id in {*jobs, *running}:
+    for job_id in {*jobs, *every}:
         row, job = running.get(job_id), jobs.get(job_id, {})
         at = _when(job.get("updatedAt"))
         if row is None:
-            if at is None or now - at > ENDED_FOR:
+            if job_id not in every and (at is None or now - at > ENDED_FOR):
                 continue
             state = _state_of(row, job) if listed is not None else {
                 "blocked": "waiting", "done": "finished", "stopped": "stopped"}.get(
@@ -307,6 +309,10 @@ def sessions(
             state = _state_of(row, job)
         if state == "working" and at is not None and now - at > WORKING_STALE:
             state = "idle"
+        memory = condensing.now({"sessionId": job.get("sessionId") or row.get("sessionId")},
+                                now) if row is not None else None
+        if memory:      # nobody waits for it and it is not at rest, whatever its list says
+            state = "condensing"
         since = None
         if state == "awaiting":
             since = _FIRST_AWAITED.setdefault(job_id, at or now)
@@ -314,11 +320,14 @@ def sessions(
                 state = "idle"   # a command this long is no sign of an agent at work
         if state != "awaiting":
             _FIRST_AWAITED.pop(job_id, None)
-        name = str(job.get("name") or (row or {}).get("name") or job_id)
+        name = str(job.get("name") or every.get(job_id, {}).get("name") or job_id)
         # a wait nobody can answer (the usage limit, its osiris tools away) is said at the agent
         quiet = quiet_wait(job.get("needs") or job.get("detail"), at, now) \
             if state in ("waiting", "stopped") else None
-        cwd = str(job.get("cwd") or (row or {}).get("cwd") or "")
+        # it stopped with a question that nobody answered: the question still stands
+        asked = state == "stopped" and quiet is None and job.get("state") == "blocked" \
+            and bool(job.get("needs"))
+        cwd = str(job.get("cwd") or every.get(job_id, {}).get("cwd") or "")
         now_at = doing(job) if doing is not None and _tells_little(
             state, job, now) else ""
         line = quiet["words"] if quiet else _line_of(state, job, now_at)
@@ -329,7 +338,8 @@ def sessions(
             "id": job_id, "session": job_id, "object": (agents or {}).get(job_id),
             "name": _NAME_TAG.sub("", name).capitalize(), "state": state,
             **({"waits": waits, "since": since.isoformat()} if state == "awaiting" and since
-               else {}),
+               else {"condensing": memory, "since": memory["since"]} if memory else {}),
+            **({"asked": True} if asked else {}),
             "project": projects.get(job_id) or Path(cwd).name or "elsewhere",
             "line": line, **({"whole": whole} if whole != line else {}),
             "needs": bool(job.get("needs")), "quiet": quiet,

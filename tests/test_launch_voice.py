@@ -84,7 +84,8 @@ async def scenario_launch_fresh(actions: Actions, tmp_path: Path) -> tuple[int, 
     async def _agents(*, cwd: str | None = None, **k: Any) -> list[dict[str, Any]]:
         nonlocal polls
         polls += 1
-        return [] if polls < 2 else [{"name": "[OS] freshone", "cwd": str(office),
+        return [] if polls < 2 else [{"pid": os.getpid(),
+                                      "name": "[OS] freshone", "cwd": str(office),
                                        "sessionId": "sess-fresh-0001"}]
 
     return await _run("B launch: nothing to resume, fresh", cmd_launch(
@@ -97,7 +98,8 @@ async def scenario_launch_already_live(actions: Actions, tmp_path: Path
     office = await _plain_seat(actions, tmp_path, "livealready")
 
     async def _agents(*, cwd: str | None = None, **k: Any) -> list[dict[str, Any]]:
-        return [{"name": "[OS] livealready", "cwd": str(office), "sessionId": "sess-live"}]
+        return [{"pid": os.getpid(),
+                 "name": "[OS] livealready", "cwd": str(office), "sessionId": "sess-live"}]
 
     async def _spawn(*a: Any, **k: Any) -> None:
         raise AssertionError("a live body must never be twinned")
@@ -134,7 +136,8 @@ async def scenario_launch_resumable(actions: Actions, tmp_path: Path,
     async def _agents(*, cwd: str | None = None, **k: Any) -> list[dict[str, Any]]:
         nonlocal polls
         polls += 1
-        return [] if polls < 2 else [{"name": "[OS] metron", "cwd": cwd or "",
+        return [] if polls < 2 else [{"pid": os.getpid(),
+                                      "name": "[OS] metron", "cwd": cwd or "",
                                        "sessionId": "602aab71-0000-4000-8000-000000000000"}]
 
     async def _no_clear(key: str) -> bool:
@@ -235,7 +238,8 @@ async def scenario_resume_other_account(actions: Actions, tmp_path: Path,
     async def _agents(*, cwd: str | None = None, **k: Any) -> list[dict[str, Any]]:
         nonlocal polls
         polls += 1
-        return [] if polls < 5 else [{"name": "[OS] resacct", "cwd": cwd or "",
+        return [] if polls < 5 else [{"pid": os.getpid(),
+                                      "name": "[OS] resacct", "cwd": cwd or "",
                                        "sessionId": "sess-fresh-acct"}]
 
     return await _run("H resume: history belongs to another account", _cmd_resume_harness(
@@ -298,7 +302,8 @@ async def scenario_launch_dormant_not_resumable(actions: Actions, tmp_path: Path
     async def _agents(*, cwd: str | None = None, **k: Any) -> list[dict[str, Any]]:
         nonlocal polls
         polls += 1
-        return [] if polls < 2 else [{"name": "[OS] dormantone", "cwd": str(office),
+        return [] if polls < 2 else [{"pid": os.getpid(),
+                                      "name": "[OS] dormantone", "cwd": str(office),
                                        "sessionId": "sess-dormant-1"}]
 
     return await _run("K launch: old transcript, nothing resumable", cmd_launch(
@@ -391,7 +396,8 @@ async def test_launch_fresh_flag_starts_a_new_session_anyway(
     async def _agents(*, cwd: str | None = None, **k: Any) -> list[dict[str, Any]]:
         nonlocal polls
         polls += 1
-        return [] if polls < 2 else [{"name": "[OS] freshflag", "cwd": cwd or "",
+        return [] if polls < 2 else [{"pid": os.getpid(),
+                                      "name": "[OS] freshflag", "cwd": cwd or "",
                                        "sessionId": "s"}]
 
     code, out, _err = await _run("L launch --fresh", cmd_launch(

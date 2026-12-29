@@ -225,15 +225,15 @@ async def test_missed_runs_reads_the_run_marker_not_the_no_op_fire_at_wake() -> 
     job = {"last_run": at(14, 8, 51).isoformat()}
     marker = {"at": at(13, 3, 0, 5).isoformat(), "kind": "night"}
     out = await missed_runs.section(_Pool(job, marker), [], now=at(14, 9))
-    [problem] = [p for p in out["problems"] if "compaction" in p]
-    assert "has not run yet" in problem and "last ran at 03:00 on 11-13" in problem
+    [problem] = [p for p in out["problems"] if "shrinking of the database" in p]
+    assert "has not run yet" in problem and "last ran at 03:00 on 13 Nov" in problem
 
 
 async def test_missed_runs_says_when_the_run_was_the_daytime_fallback() -> None:
     job = {"last_run": at(15, 10, 20).isoformat()}
     marker = {"at": at(15, 10, 20).isoformat(), "kind": FALLBACK_KIND}
     out = await missed_runs.section(_Pool(job, marker), [], now=at(15, 12))
-    [problem] = [p for p in out["problems"] if "compaction" in p]
+    [problem] = [p for p in out["problems"] if "shrinking of the database" in p]
     assert "ran as a catch-up at 10:20" in problem
 
 

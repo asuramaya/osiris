@@ -250,7 +250,7 @@ function sideStatusHtml(st) {
   if (sc.kind === 'agent') { var one = rows.find(function(r) { return r.id === sc.id; }); return typeof harnessStatusHtml === 'function' ? harnessStatusHtml(sc.id, '', one) : ''; }
   // everything and a project: one sentence of how many work and how many ask something of you
   var here = rows.filter(function(r) { return (sc.kind !== 'project' || r.project === sc.id) && !(typeof listGone === 'function' && listGone(r)); });
-  var asks = here.filter(function(r) { return typeof crewNeeds === 'function' && crewNeeds(r); }).length, working = here.filter(function(r) { return r.state === 'working' || r.state === 'running'; }).length, awaits = here.filter(function(r) { return r.state === 'awaiting'; }).length;
+  var asks = here.filter(function(r) { return typeof crewNeeds === 'function' && crewNeeds(r); }).length, working = here.filter(function(r) { return r.state === 'working' || r.state === 'condensing' || r.state === 'running'; }).length, awaits = here.filter(function(r) { return r.state === 'awaiting'; }).length;
   // what waits for you is what the Work tab counts (the questions and notices for the person), not only the agents that ask
   if (st.data && st.data.needs && typeof detCtx === 'function') asks = sideRows(st, detCtx(), 'needs').filter(function(r) { return !r.raw.automatic; }).length;
   var rest = here.filter(function(r) { return r.state === 'idle' || r.state === 'finished'; }).length, for_ = sc.kind === 'project' ? 'In ' + sc.id + ': ' : '';

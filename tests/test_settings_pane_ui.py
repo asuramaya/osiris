@@ -21,7 +21,7 @@ def test_settings_is_a_line_in_the_menu_and_not_a_gear() -> None:
     assert 'title="Settings"' not in _INDEX_HTML
     surfaces = Path(__file__).parent.parent / "src" / "ui" / "static" / "surfaces.js"
     assert "['settings', 'Settings'" in surfaces.read_text()
-    for label in ("At home…", "Vault keys…", "Backups…", "Browse a past moment…"):
+    for label in ("At home…", "Vault keys…", "Backups…", "Look at an earlier state…"):
         entry = _CONSOLE_JS.split("label: '" + label + "'", 1)[1].split("\n", 1)[0][:400]
         assert "switchSurface('backups')" in entry, label
 
@@ -158,7 +158,7 @@ def test_backups_show_a_thinning_line_from_the_restore_points() -> None:
 def test_thinning_approval_is_one_click_on_the_plan_and_never_on_load() -> None:
     html = _CONSOLE_JS.split("function thinningApprovalHtml(d, nowMs) {", 1)[1].split("\n}\n", 1)[0]
     assert "plan.text" in html and "24 * 3600 * 1000" in html and "plan.problems" in html
-    assert 'data-plan="' in html and "Approve and apply" in html
+    assert 'data-plan="' in html and "Clear out these copies" in html
     load = _CONSOLE_JS.split("async function renderThinningApproval() {", 1)[1].split("\n}\n", 1)[0]
     assert "'POST'" not in load and "athomeRunPost" not in load
     apply = _CONSOLE_JS.split("async function thinningApply(btn) {", 1)[1].split("\n}\n", 1)[0]

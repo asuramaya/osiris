@@ -314,15 +314,18 @@ function gmTipHtml(n) {
   return '<b>' + gmText(n.name) + '</b><span>' + (GM.at ? '' : gmState(n.a.state)) + (n.a.project ? (GM.at ? '' : ', ') + gmText(n.a.project) : '') + '</span>' + (!GM.at && row && row.line ? '<span>' + gmText(row.line) + '</span>' : '');
 }
 // What belongs to no project has no place in the picture: how many there are is said.
+var GM_APART = { unfiled: ' in no project', upkeep: ' from background jobs' };
+// The projects that are not drawn at first: retired, or with fewer than ten pieces of work.
+function gmQuietWords(n) { return gmMany(n, 'project') + ' with little or no work'; }
 function gmApart(d) {
-  var a = d.unfiled && d.unfiled.things, b = d.upkeep && d.upkeep.things, said = (a ? [gmMany(a, 'thing') + ' of no project'] : []).concat(b ? [gmMany(b, 'thing') + ' made for upkeep'] : []);
+  var a = d.unfiled && d.unfiled.things, b = d.upkeep && d.upkeep.things, said = (a ? [gmMany(a, 'thing') + GM_APART.unfiled] : []).concat(b ? [gmMany(b, 'thing') + GM_APART.upkeep] : []);
   return said.length ? 'Not drawn: ' + said.join(' and ') + '.' : '';
 }
 // The line under the picture: the quiet projects, opened by a press, and what is not drawn, which a press shows in the table.
 function gmApartHtml(d) {
-  var one = function(what, n, words) { return n ? ['<button type="button" class="gm-word" data-gm="apart" data-id="' + what + '" title="Show them in the table">' + gmText(gmMany(n, 'thing') + words) + '</button>'] : []; };
-  var said = one('unfiled', d.unfiled && d.unfiled.things, ' of no project').concat(one('upkeep', d.upkeep && d.upkeep.things, ' made for upkeep')), q = (d.quiet || []).length;
-  return (q ? '<button type="button" class="gm-word" data-gm="quiet" aria-expanded="' + !!GM.quietOpen + '">Quiet, ' + gmMany(q, 'project') + '</button>' : '') + (said.length ? '<span>Not drawn: ' + said.join(' and ') + '</span>' : '');
+  var one = function(what, n) { return n ? ['<button type="button" class="gm-word" data-gm="apart" data-id="' + what + '" title="Show them in the table">' + gmText(gmMany(n, 'thing') + GM_APART[what]) + '</button>'] : []; };
+  var said = one('unfiled', d.unfiled && d.unfiled.things).concat(one('upkeep', d.upkeep && d.upkeep.things)), q = (d.quiet || []).length;
+  return (q ? '<button type="button" class="gm-word" data-gm="quiet" aria-expanded="' + !!GM.quietOpen + '">' + gmQuietWords(q) + '</button>' : '') + (said.length ? '<span>Not drawn: ' + said.join(' and ') + '</span>' : '');
 }
 // What the picture says beside itself: that it is being read, and what stands under the project one stepped into.
 function gmSay() {
@@ -458,10 +461,11 @@ function gmPaint() {
   });
   GM.nodes.forEach(function(n) {
     if (n.t !== 'a' && n.t !== 'y') return; var s = n.a.state, r = n.gone ? Math.max(2.2, 3.2 * Math.min(1.4, z)) : Math.max(5, n.r * Math.min(1.5, z)); x.globalAlpha = (gmLit(n, f) || H === n ? 1 : dim) * (gmApartFrom(n) ? 0.12 : 1);
-    var col = n.t === 'y' ? C.text : s === 'working' ? C.green : s === 'awaiting' ? C.blue : s === 'waiting' ? C.amber : C.muted;
+    var col = n.t === 'y' ? C.text : s === 'working' ? C.green : s === 'awaiting' || s === 'condensing' ? C.blue : s === 'waiting' ? C.amber : C.muted;
     if (n.gone) { x.fillStyle = C.muted; x.beginPath(); x.arc(X(n), Y(n), r, 0, 7); x.fill(); return; }
     x.fillStyle = C.bg; x.beginPath(); x.arc(X(n), Y(n), r, 0, 7); x.fill(); x.strokeStyle = col; x.lineWidth = 2; x.stroke();
     if (s === 'working' || s === 'waiting' || n.t === 'y') { x.fillStyle = col; x.beginPath(); x.arc(X(n), Y(n), r * 0.5, 0, 7); x.fill(); }
+    else if (s === 'condensing') { x.fillStyle = col; x.beginPath(); x.arc(X(n), Y(n), r * 0.32, 0, 7); x.fill(); }
     else if (s === 'awaiting') { x.fillStyle = col; x.beginPath(); x.arc(X(n), Y(n), r * 0.5, -Math.PI / 2, Math.PI / 2); x.fill(); }   // half full: its turn is over, its command runs
   });
   if (H && !H.line) { x.globalAlpha = 1; x.strokeStyle = C.text; x.lineWidth = 1.5; x.beginPath(); x.arc(X(H), Y(H), H.t === 'p' ? H.r * z + 4 : Math.max(8, H.r * Math.min(1.5, z) + 4), 0, 7); x.stroke(); }
@@ -494,7 +498,7 @@ function gmNames(x, C, f, w, h, X, Y, z) {
   GM.nodes.forEach(function(n) { if (n.t === 'y' && n !== H) say('You', round({ x: n.x, y: n.y, ox: 0, oy: 1 }, 9), 13, C.text, true, false, bright(n)); });
   GM.nodes.forEach(function(n) { if (n.t === 'a' && !n.gone && n !== H && !(n.home && n.home.led === n)) say(n.name, round(n, 7), 13, C.text, false, false, bright(n)); });
   P.filter(function(n) { return n.r * z <= 34; }).forEach(function(n) { var r = n.r * z; say(named(n), [[X(n), Y(n) + r * 0.6 + 8, 'c'], [X(n), Y(n) - r * 0.6 - 8, 'c'], [X(n), Y(n), 'c'], [X(n) + r + 4, Y(n), 'l'], [X(n) - r - 4, Y(n), 'r']], 13, n.age < 1 ? C.blue : C.muted, false, false, bright(n)); });
-  if (GM.quiet) say('Quiet, ' + gmMany(GM.quiet.n, 'project'), [[GM.quiet.x * z + GM.view.x, GM.quiet.y * z + GM.view.y, 'l']], 12, C.muted, false, false, 1);
+  if (GM.quiet) say(gmQuietWords(GM.quiet.n), [[GM.quiet.x * z + GM.view.x, GM.quiet.y * z + GM.view.y, 'l']], 12, C.muted, false, false, 1);
   if (z > 1.15 || f.who) GM.nodes.forEach(function(n) { if (n.t === 'a' && n.gone && n !== H && n.a.name && (!f.who || f.near[n.id])) say(n.name, round(n, 4), 11, C.muted, false, false, bright(n)); });
   if (z > 0.62) GM.nodes.forEach(function(n) { if (n.t === 'q' && n !== H) say(n.name, [[X(n) + 9, Y(n), 'l']], z > 0.8 ? 12 : 11, C.muted, false, false, gmApartFrom(n) ? 0.35 : 0.9); });
 }

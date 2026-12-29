@@ -7,6 +7,7 @@ spawning a claude process is exactly what these tests must never risk doing by a
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -1168,7 +1169,8 @@ async def test_cmd_launch_harness_returns_the_existing_body_instead_of_twinning(
         raise AssertionError("should never be called, a live body already holds this seat")
 
     async def _agents_json(*, cwd: str | None = None, **k: Any) -> list[dict[str, Any]]:
-        return [{"name": "[OS] already-live-bg", "cwd": cwd, "sessionId": "sess-1"}]
+        return [{"pid": os.getpid(),
+                 "name": "[OS] already-live-bg", "cwd": cwd, "sessionId": "sess-1"}]
 
     out = await cmd_launch("already-live-bg", model=None, pool=actions.pool,
                            spawn=_spawn, agents_json=_agents_json)
@@ -1191,7 +1193,8 @@ async def test_cmd_resume_refuses_an_already_live_seat_same_occupancy_gate_as_la
         raise AssertionError("should never be called, a live body already holds this seat")
 
     async def _agents_json(*, cwd: str | None = None, **k: Any) -> list[dict[str, Any]]:
-        return [{"name": "[OS] already-live-resume", "cwd": cwd, "sessionId": "sess-1"}]
+        return [{"pid": os.getpid(),
+                 "name": "[OS] already-live-resume", "cwd": cwd, "sessionId": "sess-1"}]
 
     out = await cmd_resume("already-live-resume", pool=actions.pool,
                            agents_json=_agents_json, resume_spawn=_boom_resume)
@@ -2013,7 +2016,8 @@ async def test_cmd_launch_harness_idempotency_matches_on_tree_cwd_not_office(
         raise AssertionError("should never be called, a live body already holds this seat")
 
     async def _agents_json(*, cwd: str | None = None, **k: Any) -> list[dict[str, Any]]:
-        return [{"name": "[OS] clitreewalker2", "cwd": str(tree), "sessionId": "sess-live"}]
+        return [{"pid": os.getpid(),
+                 "name": "[OS] clitreewalker2", "cwd": str(tree), "sessionId": "sess-live"}]
 
     out = await cmd_launch("clitreewalker2", model=None, pool=actions.pool,
                            spawn=_unreachable, agents_json=_agents_json)

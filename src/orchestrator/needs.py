@@ -70,7 +70,7 @@ def from_work(item: dict[str, Any]) -> dict[str, Any]:
     return {"source": "thread", "id": item["id"], "title": _plain_of(item),
             "text": "", "project": item.get("project"), "who": item.get("who"),
             "since": item.get("opened"), "touched": item.get("touched"),
-            "label": "Waiting on you" if "waiting on you" in str(item.get("why", "")) else "Yours",
+            "label": "Needs you" if "waiting on you" in str(item.get("why", "")) else "Yours",
             "headline": item.get("headline"), "automatic": bool(item.get("automatic")),
             "acts": list(item.get("can") or []), "via": VIA["thread"],
             "default_owner": "waiting on you" not in str(item.get("why", ""))}

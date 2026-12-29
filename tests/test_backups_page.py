@@ -163,7 +163,7 @@ def test_the_page_paints_each_part_as_it_arrives_and_keeps_the_last_status() -> 
 
 
 def test_wording_names_the_two_terminal_steps_and_the_notices_name_the_page() -> None:
-    assert "except two, which need a terminal" in _JS and "model call" in _JS
+    assert "except two that need a terminal" in _JS and "it uses a model" in _JS
     assert "thinningPlanText(plan.text)" in _CONSOLE
     items = (_STATIC / "homeitems.js").read_text()
     assert "openBackupsAt('bk-sec-waiting')" in items

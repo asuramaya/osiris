@@ -34,11 +34,12 @@ async def _respawn(session: str) -> tuple[bool, str]:
 
 
 async def _list(list_sessions: ListSessions | None) -> list[dict[str, Any]] | None:
-    from src.orchestrator.harness_process import roster_strict
+    """What runs now (harness_process.runs), or None when it could not be read."""
+    from src.orchestrator.harness_process import roster_strict, runs
     from src.orchestrator.trigger import HarnessListUnreadable
 
     try:
-        return await (list_sessions or roster_strict)()
+        return [r for r in await (list_sessions or roster_strict)() if runs(r)]
     except HarnessListUnreadable:
         return None
 
@@ -172,17 +173,23 @@ async def known_agent(pool: asyncpg.Pool, name: str) -> str | None:
 
 async def send(
     session: str, text: str, *, find_job: FindJob | None = None, say: Say | None = None,
-    sender: str | None = None,
+    sender: str | None = None, list_sessions: ListSessions | None = None,
 ) -> tuple[bool, str]:
     """Say `text` to a running session, as the operator typing in its window would, or, when
-    `sender` names an agent (already checked against the roster), as that agent."""
+    `sender` names an agent (already checked against the roster), as that agent. With
+    `list_sessions`, the list the page was drawn from, whoever does not run there is refused
+    first: page and answer never differ."""
     from src.orchestrator import harness_process
 
     if (wrong := _bad(text)) is not None:
         return False, wrong
+    if list_sessions is not None:
+        up = await _list(list_sessions)
+        if up is not None and session not in set().union(*map(_ids, up)):
+            return False, harness_process.NOT_RUNNING
     job = await (find_job or harness_process.find_job)({session}) if session else None
     if job is None:
-        return False, "That session is not running. Resume it first."
+        return False, harness_process.NOT_RUNNING
     words = peer_words(sender, text) if sender else text.strip()
     if not await (say or harness_process.speak)(job, words):
         return False, "Claude Code did not take the message. It was not sent."

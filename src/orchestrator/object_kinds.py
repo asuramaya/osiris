@@ -40,7 +40,7 @@ class Group:
 
 
 GROUPS: tuple[Group, ...] = (
-    Group("work", "Work"),
+    Group("work", "All work"),
     Group("changes", "Changes"),
     # "All mail", not "Messages": that word is the unread number of the foot bar and the right side
     Group("messages", "All mail"),

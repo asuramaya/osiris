@@ -214,8 +214,9 @@ async def test_an_ordinary_run_clears_the_catch_up_mark_and_a_catch_up_shows_in_
 
     sentence = mr.assess("the nightly retention pass", mr.Slot(3, 30), at(12, 10, 59),
                          at(12, 11), catchup=True)["sentence"]
-    assert sentence == ("the nightly retention pass was due at 03:30 on 11-12 and ran as a "
-                        "catch-up at 10:59, 7.5 h late (the box was probably asleep or off)")
+    assert sentence == ("the nightly retention pass should have run at 03:30 on 12 Nov; it ran as "
+                        "a catch-up at 10:59, 7.5 hours late. The computer was probably "
+                        "asleep or off.")
 
 
 def test_the_cron_is_registered_and_the_three_jobs_keep_their_names() -> None:

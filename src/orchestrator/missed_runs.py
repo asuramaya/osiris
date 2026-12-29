@@ -55,29 +55,33 @@ def assess(label: str, slot: Slot, last_run: datetime | None, now: datetime,
     base: dict[str, Any] = {"label": label, "due": due.isoformat(),
                             "ran": last_run.isoformat() if last_run else None}
     if last_run is None:
-        return {**base, "status": "never", "sentence": f"{label} has no run on record"}
-    when_due = f"{due:%H:%M} on {due:%m-%d}"
+        return {**base, "status": "never", "sentence": f"{label} has never run"}
+    when_due = f"{due:%H:%M} on {_day(due)}"
     if last_run >= due:
         if last_run - due <= GRACE:
             return {**base, "status": "on_time",
-                    "sentence": f"{label} ran at {last_run:%H:%M} on {last_run:%m-%d}"}
+                    "sentence": f"{label} ran at {last_run:%H:%M} on {_day(last_run)}"}
         how = "ran as a catch-up at" if catchup else "ran at"
         return {**base, "status": "late", "catchup": catchup, "sentence": (
-            f"{label} was due at {when_due} and {how} {last_run:%H:%M}, "
-            f"{_hours(last_run - due)} late (the box was probably asleep or off)")}
+            f"{label} should have run at {when_due}; it {how} {last_run:%H:%M}, "
+            f"{_hours(last_run - due)} late. The computer was probably asleep or off.")}
     # the latest slot has no run after it
     if now - due <= GRACE:
         return {**base, "status": "on_time", "sentence": (
-            f"{label} is due at {due:%H:%M} (last ran {last_run:%m-%d %H:%M})")}
+            f"{label} is due at {due:%H:%M} (last ran {_day(last_run)}, {last_run:%H:%M})")}
     return {**base, "status": "waiting", "sentence": (
-        f"{label} was due at {when_due} and has not run yet; it last ran at "
-        f"{last_run:%H:%M} on {last_run:%m-%d} (the box was probably off, or the worker "
-        "restarted after the slot)")}
+        f"{label} should have run at {when_due} and has not run yet; it last ran at "
+        f"{last_run:%H:%M} on {_day(last_run)}. The computer was probably off, or the worker "
+        "restarted after that time.")}
+
+
+def _day(moment: datetime) -> str:
+    return f"{moment.day} {moment:%b}"
 
 
 def _hours(delta: timedelta) -> str:
     hours = delta.total_seconds() / 3600
-    return f"{hours:.1f} h" if hours >= 1 else f"{round(delta.total_seconds() / 60)} min"
+    return f"{hours:.1f} hours" if hours >= 1 else f"{round(delta.total_seconds() / 60)} minutes"
 
 
 def recent_problems(
@@ -102,10 +106,10 @@ def recent_problems(
 # The worker's own daily jobs and when its cron starts them (src/workers/arq_worker.py). A test
 # keeps this table equal to the cron definitions, so a moved slot cannot leave it stale.
 WORKER_DAILY_JOBS: tuple[tuple[str, str, Slot], ...] = (
-    ("storage_housekeeping_heartbeat", "the nightly housekeeping", Slot(2, 15)),
-    ("db_compaction_heartbeat", "the nightly database compaction", Slot(3, 0)),
-    ("retention_heartbeat", "the nightly retention pass", Slot(3, 30)),
-    ("soul_cold_tier_heartbeat", "the nightly cold-tier fold", Slot(3, 45)),
+    ("storage_housekeeping_heartbeat", "the nightly tidy-up of storage", Slot(2, 15)),
+    ("db_compaction_heartbeat", "the nightly shrinking of the database", Slot(3, 0)),
+    ("retention_heartbeat", "the nightly clearing of old records", Slot(3, 30)),
+    ("soul_cold_tier_heartbeat", "the nightly move of old records to cheaper storage", Slot(3, 45)),
 )
 
 _DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")

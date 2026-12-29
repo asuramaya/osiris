@@ -11,7 +11,7 @@
 
 var ATHOME_STATUS_WORDS = {
   done: 'Done',
-  waiting: 'Waiting on you',
+  waiting: 'Needs you',
   blocked: 'Waiting for an earlier step',
   optional: 'Only if you want it',
 };
@@ -127,7 +127,7 @@ function athomeActionHtml(it) {
   var k = it.key, open = it.status !== 'done';
   if (!open) return '';
   var btn = function (label, fn) { return '<button class="iconbtn" onclick="' + fn + '">' + athomeText(label) + '</button> '; };
-  if (k === 'envelope_drill') return btn('Prove a key now', 'athomeActProve()');
+  if (k === 'envelope_drill') return btn('Check a key now', 'athomeActProve()');
   if (k === 'envelope_code') return btn('Add a recovery code', 'athomeActCode()');
   if (k === 'envelope_key') return btn('Add a second key', 'athomeActKey()');
   if (k === 'nas_offload') {
@@ -194,8 +194,8 @@ function athomeKeysHtml(env) {
     var verdict = athomeVerdictLabel(r.verdict);
     var button = isKey
       ? '<button class="iconbtn" data-id="' + athomeAttr(r.id) + '" data-rp="' + athomeAttr(r.rp_id || '') +
-        '" onclick="athomeProveKey(this)">Prove this key</button>'
-      : '<button class="iconbtn" data-id="' + athomeAttr(r.id) + '" onclick="athomeShowCodeProof(this)">Prove this code</button>';
+        '" onclick="athomeProveKey(this)">Check that this key works</button>'
+      : '<button class="iconbtn" data-id="' + athomeAttr(r.id) + '" onclick="athomeShowCodeProof(this)">Check that this code works</button>';
     var opensAt = isKey && r.rp_id
       ? '<div class="o-faint">Opens only when the console is at <code>' + athomeText(r.rp_id) + '</code></div>' : '';
     return '<div style="padding:8px 0;border-bottom:1px solid var(--border,#222);' + ATHOME_WRAP + '">' +
@@ -230,7 +230,7 @@ function athomeRestoreHtml(r) {
     (steps ? '<ul style="margin:6px 0 0 18px">' + steps + '</ul>' : '');
 }
 
-// At home lives inside the Settings pane now: the checklist under "Waiting on you", the keys
+// At home lives inside the Settings pane now: the checklist under "Needs you", the keys
 // under "Vault keys", the restore test under "Backups". These return those pieces of markup
 // (the ids are the ones the loaders and the actions below look for).
 function athomeWaitingHtml() {

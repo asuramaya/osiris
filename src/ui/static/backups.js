@@ -294,7 +294,7 @@ function bkScheduleHtml(s, now) {
       (t.next_elapse ? '; next ' + bkText(bkSystemd(t.next_elapse)) : '') + (t.active_state && t.active_state !== 'active' ? ' <span class="bk-bad">(' + bkText(t.active_state) + ')</span>' : '') + '</span></div>';
   }).join('');
   var late = (bkOk(s.missed_runs) && s.missed_runs.problems) || [];
-  return rows + (late.length ? '<h4 class="bk-sub">Ran late</h4><ul class="bk-list">' + late.map(function (p) { return '<li>' + bkText(p) + '</li>'; }).join('') + '</ul>' : '');
+  return rows + (late.length ? '<div class="o-faint">' + bkCount(late.length, 'job', 'jobs') + ' ran late; they are listed at the top of this page.</div>' : '');
 }
 
 // ── the page ─────────────────────────────────────────────────────────────────────────
@@ -325,7 +325,6 @@ async function renderBackups(host) {
   if (typeof athomeClearCode === 'function') athomeClearCode();
   box.innerHTML =
     '<div class="bk-page">' +
-    '<h2 class="bk-title">Backups and keys</h2>' +
     '<div id="bk-top" class="bk-top o-faint">Reading the backup status…</div>' +
     bkSection('copies', 'The copies', 'Where your work is copied to.',
       '<h4 class="bk-sub">On this computer</h4><div id="bk-computer" class="o-faint">Loading…</div>' +
@@ -336,16 +335,16 @@ async function renderBackups(host) {
       '<button class="iconbtn" onclick="runOffloadTick()">Copy to the other place now</button></div></details>' +
       '<h4 class="bk-sub">When copies are made</h4><div id="bk-schedule" class="o-faint">Loading…</div>' +
       '<div id="settings-backup-status" class="o-faint" style="margin-top:8px"></div>') +
-    bkSection('points', 'Restore points', 'What you could go back to, and proof that it works.',
+    bkSection('points', 'Going back', 'What you could go back to, and proof that it works.',
       '<div id="bk-points" class="o-faint">Loading…</div>' +
       (typeof athomeRestoreBlockHtml === 'function' ? athomeRestoreBlockHtml() : '') +
       (typeof tmSlotHtml === 'function' ? tmSlotHtml() : '<div id="settings-past-moment"></div>')) +
-    bkSection('tidy', 'Tidy-up of old copies', 'Old copies are thinned by rule. A plan waits for your approval before anything is removed.',
+    bkSection('tidy', 'Clearing out old copies', 'Old copies are cleared out by a rule. Nothing is removed until you approve a plan.',
       '<div id="bk-tidy" class="o-faint">Loading…</div><div id="settings-thinning" style="margin-top:8px"></div>') +
     bkSection('keys', 'Keys and recovery codes', 'Nothing secret is shown here.',
       (typeof athomeKeysBlockHtml === 'function' ? athomeKeysBlockHtml() : '')) +
-    bkSection('waiting', 'What waits on you at home',
-      'Every step here has its button on this page except two, which need a terminal: checking a recovery key by touch, because it asks for your PIN and a touch of the key, and the rebuild probe, because it makes a model call.',
+    bkSection('waiting', 'Steps that need you at this computer',
+      'Each step has its button here, except two that need a terminal: checking a recovery key by touch (it asks for your PIN and a touch) and the rebuild probe (it uses a model).',
       (typeof athomeWaitingHtml === 'function' ? athomeWaitingHtml() : '')) +
     '</div>';
   // Every part loads at once and paints when it arrives. The last good status is kept in this

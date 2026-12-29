@@ -199,6 +199,16 @@ class PocketAdapter:
     async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]:
         return {"said": session_id in self.sessions, "why": ""}
 
+    async def fork_plan(self, *, session_id: str, at: str) -> dict[str, Any]:
+        return {"possible": True, "ended_at": None, "inside_turn": False}
+
+    async def fork(self, *, session_id: str, at: str, repo: str, notice: str = "",
+                   model: str | None = None) -> dict[str, Any]:
+        copy = f"{session_id}-copy"
+        self.sessions[copy] = {"id": copy, "cwd": repo, "state": "working"}
+        return {"forked": True, "session_id": copy, "inside_turn": False, "ended_at": None,
+                "lines": 1}
+
 
 async def _answers_step_two(adapter: Any, session: str) -> None:
     """Say, waiting, answer, mode and model, attended, commands, cost and limits: each answers
@@ -219,6 +229,8 @@ async def _answers_step_two(adapter: Any, session: str) -> None:
     assert isinstance((await adapter.login())["known"], bool)
     assert isinstance((await adapter.version())["known"], bool)
     assert isinstance((await adapter.compact(session_id=session, keep="the plan"))["said"], bool)
+    forked = await adapter.fork(session_id=session, at="0.0", repo="/work/ada")
+    assert isinstance(forked["forked"], bool) and ("session_id" in forked or "why" in forked)
     attempt = await adapter.update_attempt()
     assert attempt is None or {"result", "on"} <= set(attempt)
 
@@ -246,7 +258,7 @@ def test_every_adapter_has_every_question_the_protocol_names() -> None:
     names = {n for n, _ in inspect.getmembers(hp.ProcessAdapter) if not n.startswith("_")}
     assert {"who_runs", "restart", "where", "reachable", "spawn", "resume", "stop", "say",
             "waiting", "answer", "panel", "change_mode", "is_attended", "commands", "cost",
-            "limits", "login", "version", "update_attempt", "compact"} <= names
+            "limits", "login", "version", "update_attempt", "compact", "fork", "fork_plan"} <= names
     for cls in (hp.ClaudeAdapter, hp.DshAdapter, hp.CrushAdapter, hp.CursorAdapter, PocketAdapter):
         assert not names - {n for n, _ in inspect.getmembers(cls)}, cls
 

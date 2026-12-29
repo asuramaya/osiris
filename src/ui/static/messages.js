@@ -126,6 +126,13 @@ function msgsFlowHtml(items, where, place) {
   });
   return out + (hidden ? '<p class="mb-fold-line">' + hidden + (hidden === 1 ? ' system notice' : ' system notices') + ' folded</p>' : '');
 }
+// words that wait in the outbox (outbox.js) stand at the end of their talk, as sent by the person
+function msgsWaitHtml(id) {
+  return ((MSGB.wait || {})[id] || []).map(function(w) {
+    return '<article class="mb-turn mb-you mb-waits"><span class="mb-pic" aria-hidden="true" style="background:hsl(' + msgsHue('You') + ',45%,38%)">Y</span><div class="mb-bubble"><header><b>You</b> <span class="mb-time">' +
+      msgsEsc((typeof OUTBOX_WORDS !== 'undefined' ? OUTBOX_WORDS.away : 'Waits')) + '</span> <button type="button" class="ob-back" data-ob-back="' + msgsEsc(w.cid) + '">Take back</button></header><div class="mb-text"><p>' + msgsEsc(w.text) + '</p></div></div></article>';
+  }).join('');
+}
 function msgsTalk(id) { return (MSGB.talks || []).filter(function(c) { return String(c.id) === String(id); })[0] || null; }
 function msgsWho(c) {
   if (!c) return 'Choose a talk to write';
@@ -138,7 +145,7 @@ function msgsMainHtml() {
   var c = msgsTalk(MSGB.sel); if (!c) return '<div class="mb-flow"><p class="mb-none">Choose a talk at the left.</p></div>';
   var items = MSGB.turns[MSGB.sel];
   return '<div class="mb-head"><h2>' + msgsEsc(msgsTitle(c)) + '</h2></div>' +
-    '<div class="mb-flow" id="mb-flow">' + (items ? msgsFlowHtml(items, null, c.project) || '<p class="mb-none">Nothing has been said yet.</p>' : '<p class="mb-none">Reading\u2026</p>') + '</div>' + (MSGB.inTab ? '<div class="mb-box" id="mb-box"></div>' : '');
+    '<div class="mb-flow" id="mb-flow">' + (items ? (msgsFlowHtml(items, null, c.project) || (msgsWaitHtml(MSGB.sel) ? '' : '<p class="mb-none">Nothing has been said yet.</p>')) + msgsWaitHtml(MSGB.sel) : '<p class="mb-none">Reading\u2026</p>') + '</div>' + (MSGB.inTab ? '<div class="mb-box" id="mb-box"></div>' : '');
 }
 // the one box of the page, at the foot, writes into the chosen talk
 function msgsBoxHtml() {
@@ -214,6 +221,7 @@ async function msgsSend() {
   MSGB.busy = true; MSGB.said = null; msgsPaint();
   var out = await homePost('/talks/' + encodeURIComponent(c.id) + '/write', { text: text });
   MSGB.busy = false;
+  if (out && out.queued) { delete MSGB.draft[MSGB.sel]; (MSGB.wait = MSGB.wait || {})[MSGB.sel] = (MSGB.wait[MSGB.sel] || []).concat([{ cid: out.cid, text: text }]); MSGB.said = null; MSGB.sig = {}; msgsPaint(); return; }
   if (out && out.ok) { delete MSGB.draft[MSGB.sel]; MSGB.said = { ok: true, text: 'Sent.' }; msgsPaint(); await msgsReadTalk(MSGB.sel); msgsLoadTalks().then(function() { MSGB.sig['mb-list'] = ''; msgsPaint(); }); return; }
   MSGB.said = { ok: false, text: 'Not sent. ' + ((out && out.detail) || 'The console did not say why.') }; msgsPaint();   // the words stay in the box
 }
@@ -250,6 +258,17 @@ function msgsStop() {
   if (typeof gmBar === 'function') gmBar(); if (typeof OV !== 'undefined') OV.shell = ''; if (typeof overviewPaint === 'function') overviewPaint();
 }
 if (typeof document !== 'undefined') {
+  // what waited in the outbox has gone out, or was taken back
+  document.addEventListener('osiris-outbox-sent', function(e) {
+    var it = e.detail && e.detail.item; if (!it || !MSGB.wait) return;
+    Object.keys(MSGB.wait).forEach(function(k) { MSGB.wait[k] = MSGB.wait[k].filter(function(w) { return w.cid !== it.cid; }); });
+    if (msgsOn() && MSGB.sel && MSGB.sel !== 'all') msgsReadTalk(MSGB.sel);
+  });
+  document.addEventListener('osiris-outbox-back', function(e) {
+    var it = e.detail; if (!it || !MSGB.wait) return;
+    Object.keys(MSGB.wait).forEach(function(k) { if (MSGB.wait[k].some(function(w) { return w.cid === it.cid; })) { MSGB.wait[k] = MSGB.wait[k].filter(function(w) { return w.cid !== it.cid; }); if (!MSGB.draft[k]) MSGB.draft[k] = it.text; } });
+    MSGB.sig = {}; if (msgsOn()) msgsPaint();
+  });
   document.addEventListener('click', function(e) {
     var rb = e.target.closest && e.target.closest('[data-det-toggle]'); if (rb && msgsOn()) { setTimeout(function() { try { localStorage.setItem(MSGB_RIGHT, typeof DET !== 'undefined' && DET.shown ? 'open' : 'closed'); } catch (x) { /* not kept */ } }, 0); return; }
     var b = e.target.closest && e.target.closest('[data-mb]'); if (!b) return;

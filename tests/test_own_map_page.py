@@ -140,7 +140,7 @@ def test_one_kind_of_a_group_is_chosen_beside_it_on_the_map_and_in_the_table(chr
     assert got["one_back"] == ["", "work"], got
     assert got["table"] == ["Decisions1", "Threads2"] and got["asked"] == ["Thread"] and got["other"] == [["Message"], []], got
     assert got["held"] == 1 and got["first"] == "r2" and got["again"] == 0 and got["stays"] == [True, 3], got
-    assert got["apart"] == ["Not drawn: 520 things of no project and 1 thing made for upkeep.", "", ""], got
+    assert got["apart"] == ["Not drawn: 520 things in no project and 1 thing from background jobs.", "", ""], got
 
 
 def test_a_phone_goes_between_a_projects_conversation_and_its_table_with_one_word_in_the_head(chromium_available: bool) -> None:  # noqa: F811

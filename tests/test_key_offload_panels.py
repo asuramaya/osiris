@@ -123,7 +123,7 @@ def test_offload_row_disables_mountpoint_for_restic_kind() -> None:
 def test_offload_row_carries_a_remove_control() -> None:
     body = _CONSOLE_JS.split("function offloadRowHtml(t, i) {", 1)[1][:1500]
     assert "removeOffloadRow(" in body
-    assert "Remove</button>" in body
+    assert "Remove this place</button>" in body
 
 
 def test_add_and_remove_offload_rows_sync_the_dom_first() -> None:

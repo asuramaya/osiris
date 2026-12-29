@@ -8,6 +8,7 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { ownOrder, ownMerge, ownFateHtml, ownHanding, ownPendingHtml } = require('./ownwords.js');
   var { saidHtml, saidKeep, saidRecapHtml } = require('./said.js');
   var { markKey, markSvg, markWords } = require('./agentmark.js');
+  var { condensedWords, condensingLineHtml } = require('./condensing.js');
   var { crewPermHtml, crewActsHtml, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml } = require('./crew.js');
   var { inplaceHelperEnded, inplaceHelperLine, inplaceEndedHtml, inplacePathSteps, inplaceStripPaint, inplaceBoxWatch, inplaceCmdShow, inplaceAboutSync } = require('./inplace.js');
 }
@@ -221,9 +222,7 @@ function talkClock(iso) {
 }
 // The agent's memory was condensed: a quiet line, with what it held before and after in plain numbers
 function talkCondensedHtml(it, name) {
-  var c = it.condensed || {}, k = function(v) { return Math.round(v / 1000) + 'k'; };
-  var size = typeof c.before === 'number' && typeof c.after === 'number' ? ' It held about ' + k(c.before) + ' tokens before and about ' + k(c.after) + ' after.' : '';
-  var words = talkClock(it.at) + ' ' + name + ' condensed its memory' + (c.by === 'you' ? ' (asked to).' : ' (it ran full).') + size;
+  var words = condensedWords(it, name);
   return '<div class="talk-condensed" role="separator" data-item="' + homeText(it.id) + '" aria-label="' + homeText(name + ' condensed its memory') + '"><span>' + homeText(words) + '</span></div>';
 }
 function talkSayHtml(g, name, now, you) {
@@ -236,8 +235,10 @@ function talkSayHtml(g, name, now, you) {
     var t = it.tool || {};
     return '<article class="talk-turn agent' + tag + '"><header>' + head + ' ' + when + '</header><div class="talk-plain">' + homeText(t.summary || t.detail || '') + '</div></article>';
   }
-  return '<article class="talk-turn ' + (mine ? 'you' : 'agent') + tag + '" data-item="' + homeText(it.id) + '"' + (it.kind === 'failure' ? ' role="alert"' : '') + '><header>' + head + ' ' + when + '</header>' +
-    (mine ? (it.text ? '<div class="talk-plain">' + talkMineHtml(it.text) + '</div>' : '') : talkMarkdown(it.text)) + talkImagesHtml(it.images) + (mine ? ownFateHtml(it) : '') + '</article>';
+  var cont = typeof harnessForkLinkHtml === 'function' ? harnessForkLinkHtml(TALK.about, it) : '';
+  var forkBox = typeof harnessForkBoxHtml === 'function' ? harnessForkBoxHtml(TALK.about, it, talkKids(typeof CREW !== 'undefined' ? CREW : null, TALK.about && TALK.about.id).filter(function(c) { return c.kind === 'shell'; })) : '';
+  return '<article class="talk-turn ' + (mine ? 'you' : 'agent') + tag + '" data-item="' + homeText(it.id) + '"' + (it.kind === 'failure' ? ' role="alert"' : '') + '><header>' + head + ' ' + when + cont + '</header>' +
+    (mine ? (it.text ? '<div class="talk-plain">' + talkMineHtml(it.text) + '</div>' : '') : talkMarkdown(it.text)) + talkImagesHtml(it.images) + (mine ? ownFateHtml(it) : '') + forkBox + '</article>';
 }
 // Where the operator last looked: a thin line, and the chat opens there.
 function talkNewLine(items, looked) {
@@ -505,7 +506,7 @@ function talkBodyParts(talk, now) {
   return [talk.older ? '<p class="home-quiet talk-older" role="status">Loading earlier…</p>' : talk.items.length ? '<p class="home-quiet talk-older">This is where it began.</p>' : '']
     .concat(talkBodyGroupParts(talk, name, now, a),
       [(talk.job && !talk.sub ? crewPermHtml(CREW, talk.job) : '') + ownPendingHtml(talk) +
-       (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '') + saidRecapHtml(talk.items) + harnessTailHtml(talk) + talkWorkingLine(talk, name)]);
+       (!talk.items.length && !talk.pending ? '<p class="home-quiet">Nothing has been said here yet.</p>' : '') + saidRecapHtml(talk.items) + harnessTailHtml(talk) + (talk.sub ? '' : condensingLineHtml(a)) + talkWorkingLine(talk, name)]);
 }
 // Patch the body: a group whose html is unchanged is left alone (and keeps its folds, scroll and selection);
 // only groups that changed are replaced.
@@ -1087,7 +1088,8 @@ async function talkSend(allowKeys) {
   TALK.said = null;
   var done = function(out) { if (turn !== TALK.turn) return false; TALK.busy = ''; TALK.said = out; ownHanded(!out || out.ok); talkPaintBox(true); return true; };
   ownHand(text || (pics > 1 ? pics + ' files' : 'A file'));   // in the conversation at once, not when the session has taken it
-  if (!homeCan(a, 'send')) {
+  var condensing = typeof outboxCondensing === 'function' && outboxCondensing(a.id);   // an agent that condenses its memory takes words in after: they wait for it (outbox.js)
+  if (!homeCan(a, 'send') && !condensing) {
     TALK.busy = 'Starting…'; if (typeof startingBegin === 'function') startingBegin(a.id, a.name); talkPaintBox(); if (typeof talkPaintFrame === 'function') talkPaintFrame();   // said in this moment, before the answer
     var woke = await homePost('/home/resume', { sessions: [a.id] }), first = (woke.results || [])[0] || woke;
     if (typeof startingEnd === 'function') startingEnd(a.id);
@@ -1100,7 +1102,15 @@ async function talkSend(allowKeys) {
   if (turn === TALK.turn && TALK.pending && text) TALK.pending = text;
   TALK.busy = 'Sending…'; if (turn === TALK.turn) talkPaintBox();
   var newest = TALK.items.length ? TALK.items[TALK.items.length - 1].id : null;   // what stood last when this send began
-  var out = pics ? await pasteSend(a.id, text, { allowKeys: allowKeys === true }) : await homePost('/home/send', { session: a.id, text: text });
+  var out = pics ? await pasteSend(a.id, text, { allowKeys: allowKeys === true }) : await homePost('/home/send', { session: a.id, text: text }, condensing ? { hold: 'condensing', session: a.id } : { session: a.id });
+  if (!out.ok && !out.queued && !pics && /is not running/i.test(String(out.detail || ''))) {   // the list said it could be written to, but it has no process: started as Start does, then the words go out once
+    if (turn === TALK.turn) { TALK.busy = 'Starting…'; if (typeof startingBegin === 'function') startingBegin(a.id, a.name); talkPaintBox(); if (typeof talkPaintFrame === 'function') talkPaintFrame(); }
+    var up = await homePost('/home/resume', { sessions: [a.id] }), came = (up.results || [])[0] || up;
+    if (typeof startingEnd === 'function') startingEnd(a.id);
+    out = came.ok ? await homePost('/home/send', { session: a.id, text: text }, { session: a.id }) : { ok: false, detail: came.detail || 'It could not be started.', again: true };
+    if (came.ok && turn === TALK.turn) TALK.about = Object.assign({}, TALK.about, { can: ['send'], state: 'idle' });
+  }
+  if (out.queued) { TALK.waitCid = out.cid; TALK.waitWhy = out.why; TALK.pending = text || TALK.pending; }   // it stands in the conversation and goes out by itself
   if (!out.ok && !pics && talkLost(out)) {   // the answer was lost, maybe the words were not: look before it can be sent twice
     if (turn === TALK.turn) { TALK.busy = 'Checking whether it arrived…'; talkPaintBox(); }
     var arrived = await talkArrived(a.id, text, newest);

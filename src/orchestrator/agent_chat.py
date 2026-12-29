@@ -7,6 +7,7 @@ middle of a turn) and starts another in the same folder; the earlier chat stays 
 read. What the program is asked comes through the adapter (harness_process.py)."""
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 import asyncpg
@@ -99,3 +100,131 @@ async def new_chat(
         detail = f"{stopped}, but the new chat did not start.{why} Start it again from Home."
     await agent_acts._record(pool, "new_chat", sid, row, ok, detail)
     return {"ok": ok, "detail": detail}
+
+
+async def continue_plan(
+    pool: asyncpg.Pool, sid: str, at: str, *, list_sessions: ListSessions | None = None,
+    adapter: Any = None,
+) -> dict[str, Any]:
+    """What 'Continue from here' on this message would do, for the question before the click:
+    {ok, ended_at, inside_turn, running_command?, who} or {ok: False, detail}. Nothing is made."""
+    adapter = adapter or harness_process.ClaudeAdapter()
+    row, refused = await agent_acts._checked(sid, list_sessions)
+    if row is None:
+        return {"ok": False, "detail": refused}
+    who = agent_acts._name(row)
+    alive = agent_acts._alive(row)
+    if alive and agent_acts._busy(row):
+        return {"ok": False, "detail": _IN_A_TURN.format(who=who)}
+    got = await adapter.fork_plan(session_id=str(row.get("sessionId") or sid), at=at)
+    if not got.get("possible"):
+        return {"ok": False, "detail": str(got.get("why") or "It cannot be copied.")}
+    return {"ok": True, "who": who, "running": alive, "ended_at": got.get("ended_at"),
+            "inside_turn": bool(got.get("inside_turn"))}
+
+
+async def _unseen_mail(pool: asyncpg.Pool, holder: str, after: str) -> list[tuple[int, str]]:
+    """The mail the earlier chat read after `after`: (number, who from), oldest first."""
+    from src.orchestrator.agents import _generation
+
+    line = _generation(holder)[0]
+    when = datetime.fromisoformat(after)
+    rows = await pool.fetch(
+        "SELECT m.id, m.from_agent FROM fleet_messages m "
+        "WHERE (m.to_agent = $1 OR m.to_agent LIKE $1 || '-%') AND m.read_at > $2 UNION "
+        "SELECT m.id, m.from_agent FROM message_recipients r "
+        "JOIN fleet_messages m ON m.id = r.message_id "
+        "WHERE (r.agent_id = $1 OR r.agent_id LIKE $1 || '-%') AND r.read_at > $2 "
+        "ORDER BY id LIMIT 30", line, when)
+    return [(int(r["id"]), str(r["from_agent"])) for r in rows]
+
+
+def notice_words(ended_at: str | None, unseen: list[tuple[int, str]], names: Any) -> str:
+    """The first words of the new chat, from us and marked so: what it is, that the folder did not
+    go back, and what the earlier chat did after the cut (mail it read, by number and sender)."""
+    when = ended_at or "an earlier point"
+    out = (f"System notice: this chat is a copy of an earlier one, up to {when}. The folder was "
+           "not set back to that time: look at it before you trust your memory of it. Whatever "
+           "the earlier chat wrote into the graph after that time stands: look before you "
+           "repeat it.")
+    if unseen:
+        shown = ", ".join(f"{n} from {names.of(who)}" for n, who in unseen)
+        out += f" Mail the earlier chat read after that time, which you have not seen: {shown}."
+    return out
+
+
+async def continue_from(
+    pool: asyncpg.Pool, sid: str, at: str, *, list_sessions: ListSessions | None = None,
+    run: agent_acts.Run = agent_acts._run,
+    attached: agent_acts.Attached = agent_acts._someone_attached,
+    stop_seat: agent_acts.StopSeat | None = None, adapter: Any = None,
+    wait: float = agent_acts._SETTLE_WAIT,
+) -> dict[str, Any]:
+    """A new chat from a message of this one: the chat up to the end of that message's turn is
+    copied, the running chat is stopped (after the copy is written and checked, never in the
+    middle of a turn) and the copy starts in its place. The first chat stays as it was and can be
+    read. For an agent that holds a seat the copy is filed as its next session. {ok, detail}."""
+    from src.actions.core import Actions
+    from src.orchestrator.handshake import record_session_anchor
+    from src.orchestrator.home_actions import _whose
+    from src.orchestrator.messages import Names
+    from src.orchestrator.mounts import save_mount
+
+    adapter = adapter or harness_process.ClaudeAdapter()
+    row, refused = await agent_acts._checked(sid, list_sessions)
+    if row is None:
+        return {"ok": False, "detail": refused}
+    who = agent_acts._name(row)
+    folder = str(row.get("cwd") or "")
+    if not folder:
+        return {"ok": False, "detail": f"The folder {who} works in is not known, so nothing "
+                                       "was copied."}
+    alive = agent_acts._alive(row)
+    if alive and agent_acts._busy(row):
+        return {"ok": False, "detail": _IN_A_TURN.format(who=who)}
+    holder, _seat, elsewhere = await _whose(pool, sid)
+    if elsewhere:
+        return {"ok": False, "detail": "Another agent has taken its seat since. Nothing was "
+                                       "copied."}
+    stopped: list[str] = []
+
+    async def before_start(cut: Any) -> str | None:
+        if not alive:
+            return None
+        ok, detail = await agent_acts._stop_one(
+            pool, sid, row, list_sessions, run, attached, stop_seat, wait)
+        if not ok:
+            return f"{detail} Nothing was started."
+        stopped.append(detail)
+        return None
+
+    names = await Names().load(pool)
+
+    async def notice(cut: Any) -> str:
+        unseen = await _unseen_mail(pool, holder, cut.ended_at) if holder and cut.ended_at else []
+        return notice_words(cut.ended_at, unseen, names)
+
+    got = await adapter.fork(session_id=str(row.get("sessionId") or sid), at=at, repo=folder,
+                             notice=notice, before_start=before_start)
+    if not got.get("forked"):
+        said = str(got.get("why") or "The copy could not be made.")
+        if stopped:
+            said += f" {who}'s earlier chat is stopped; start it again from Home."
+        await agent_acts._record(pool, "continue", sid, row, False, said)
+        return {"ok": False, "detail": said}
+    new = str(got["session_id"])
+    if holder:
+        await record_session_anchor(Actions(pool), agent_id=holder, session_id=new,
+                                    actor="operator-continue")
+        await save_mount(pool, job_dir=str(harness_process.job_folder(new[:8])),
+                         agent_id=holder, project=None, cwd=folder, model=None,
+                         session_key=None)
+    ended = got.get("ended_at")
+    try:
+        clock = datetime.fromisoformat(str(ended)).astimezone().strftime("%H:%M")
+    except (TypeError, ValueError):
+        clock = "an earlier time"
+    detail = (f"{who} continues in a new chat from a message of {clock}. The earlier chat "
+              "stays readable.")
+    await agent_acts._record(pool, "continue", sid, row, True, detail)
+    return {"ok": True, "detail": detail, "session": new}

@@ -62,6 +62,8 @@ _TOOL_NAMES = {"Bash": "Command", "Read": "Read", "Edit": "Edit", "MultiEdit": "
                "CronList": "Listed the schedules", "Workflow": "Ran a workflow",
                "ExitPlanMode": "Finished a plan"}
 # a connection's own name in plain words; any other connection is its own name split into words
+_TASK_TOOLS = frozenset(
+    {"TaskStop", "TaskCreate", "TaskUpdate", "TaskGet", "TaskOutput", "TaskList"})
 _CONNECTIONS = {"claude-in-chrome": "Browser", "osiris": "Osiris", "claude-artifacts": "Artifacts"}
 # what a connection's tool does, where its own name is not plain; any other tool is its own name
 # split into words ("record_decision" is "record decision")
@@ -324,7 +326,7 @@ def command_words(text: str) -> str:
 
 
 # What Osiris itself sends when a memory is nearly full; it arrives like typed words but is not
-_SELF_COMPACT = re.compile(r"/compact osiris self-compaction at \d+%")
+_SELF_COMPACT = re.compile(r"/compact osiris self-compaction at (\d+)%")
 
 
 def _who_typed(text: str, intent: str, obj: dict[str, Any]) -> str:
@@ -448,6 +450,8 @@ def tool_summary(name: str, args: Any) -> tuple[str, str]:
         command = str(args.get("command") or "")
         said = args.get("description") or command_line(command)
         return shown, _short(said, 80)
+    if name in _TASK_TOOLS:   # a task's own words, never its number
+        return shown, _short(args.get("subject") or args.get("description") or "", 80)
     for key in ("file_path", "path", "notebook_path"):
         if args.get(key):
             return shown, _short(args[key])
@@ -495,7 +499,8 @@ def parse_line(offset: int, raw: bytes | None, intent: str = "", helper: bool = 
         by = "you" if meta.get("trigger") == "manual" else "itself"
         return [{"id": f"{offset}.0", "at": obj.get("timestamp"), "who": "condense", "text": "",
                  "tool": None, "condensed": {"before": meta.get("preTokens"),
-                                             "after": meta.get("postTokens"), "by": by}}], {}
+                                             "after": meta.get("postTokens"), "by": by,
+                                             **_took(meta)}}], {}
     msg = obj.get("message")
     if kind == "system" and obj.get("subtype") == "local_command":
         # a command the harness answers by itself (/model, /context): never a turn of the agent's,
@@ -702,11 +707,30 @@ def read_page(
     for it in items:
         if it["who"] == "tool" and it["id"] in results:
             _fold(it, results[it["id"]])
+    _name_asker(items)
     items = line_kinds.once(items, before is None)
     _time_thoughts(items)
     classify_said(items, _turn_goes_on(path, end, intent, helper))
     return {"items": items, "older": str(oldest) if oldest > 0 and count >= limit else None,
             "latest": str(latest)}
+
+
+def _took(meta: dict[str, Any]) -> dict[str, int]:
+    """How long the condensing held the agent up; none where it was made beside its work."""
+    ms = meta.get("durationMs")
+    return {"ms": ms} if isinstance(ms, int) and not meta.get("precomputed") else {}
+
+
+def _name_asker(items: list[dict[str, Any]]) -> None:
+    """The line of a condensing says only that it was asked for by hand. The command itself is
+    written a few lines after it, and names Osiris where Osiris sent it."""
+    for n, it in enumerate(items):
+        if it["who"] != "condense" or it["condensed"].get("by") != "you":
+            continue
+        for later in items[n + 1:n + 8]:
+            if m := _SELF_COMPACT.match(str(later.get("text") or "")):
+                it["condensed"].update(by="osiris", at=int(m.group(1)))
+                break
 
 
 def _time_thoughts(items: list[dict[str, Any]]) -> None:
@@ -793,6 +817,7 @@ def events_after(path: Path, after: int, intent: str = "", helper: bool = False,
         for call, result in res.items():
             events.append(("update", {"id": call, **result}, nxt))
         cursor = nxt
+    _name_asker([body for kind, body, _ in events if kind == "item"])
     return events, cursor
 
 
@@ -807,7 +832,8 @@ def read_after(path: Path, after: int, intent: str = "") -> tuple[
 
 def describe(state: dict[str, Any], row: dict[str, Any] | None) -> dict[str, Any]:
     """The header fields, taken from the same row GET /home gives for the session."""
-    return {k: (row or {}).get(k) for k in ("id", "name", "project", "state", "can", "url")}
+    return {k: (row or {}).get(k) for k in ("id", "name", "project", "state", "can", "url")} | {
+        k: row[k] for k in ("condensing", "since", "asked") if row and k in row}
 
 
 def parse_cursor(value: str | None) -> int | None:

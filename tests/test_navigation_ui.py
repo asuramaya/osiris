@@ -1327,62 +1327,36 @@ def test_the_first_reads_start_with_the_page_and_the_first_real_read_takes_them(
     assert not got["errors"], got["errors"]
 
 
-def test_a_send_whose_answer_is_lost_is_not_sent_twice_and_typed_words_survive_a_reload(chromium_available: bool) -> None:
+def test_a_send_whose_answer_is_lost_waits_in_the_outbox_with_one_id_and_is_not_an_error(chromium_available: bool) -> None:
+    """Before, a send without an answer made the page look in the conversation and say 'did not arrive'. Now it is held with an
+    id (outbox.js), stands in the chat at once, goes out by itself, and the server knows the id (tests/test_outbox.py)."""
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
-        out: dict[str, Any] = {}
         async with async_playwright() as p:
-            for case in ("arrived", "lost", "busy"):
-                posts: list[Any] = []
-                browser, page, errors = await _console(p, 390, [])
-                await page.evaluate("sessionStorage.clear(); history.replaceState({}, '', location.pathname)")
-                await page.reload(); await _ready(page)
-                sent = {"text": ""}
+            posts: list[Any] = []
+            browser, page, errors = await _console(p, 390, [])
+            await page.evaluate("sessionStorage.clear(); localStorage.removeItem('osiris.outbox'); history.replaceState({}, '', location.pathname)")
+            await page.reload(); await _ready(page)
 
-                async def send(route: Any, _req: Any = None, *, posts: list[Any] = posts, sent: dict[str, str] = sent) -> None:
-                    posts.append(route.request.post_data)
-                    sent["text"] = json.loads(route.request.post_data)["text"]
-                    await route.abort("connectionreset")   # the console went away before it answered
+            async def send(route: Any) -> None:
+                posts.append((route.request.post_data, route.request.headers.get("x-client-id")))
+                await route.abort("connectionreset")   # the console went away before it answered
 
-                async def read(route: Any, _req: Any = None, *, sent: dict[str, str] = sent, case: str = case, posts: list[Any] = posts) -> None:
-                    said = [{"id": "9", "kind": "operator", "who": "you", "from": "You", "text": sent["text"], "at": _now_iso()}] if case == "arrived" and posts else []
-                    await route.fulfill(**{"status": 200, "content_type": "application/json", "body": json.dumps({"items": said, "older": None, "latest": "9", "name": "Ada"})})
-
-                await page.route("**/home/send", send)
-                await page.route("**/sessions/*/conversation?*", read)
-                await _ada(page)
-                # the page looks three times, 1.5, 3 and 5 s apart, before it says the words did not arrive:
-                # the same three looks, a tenth of a second apart (the array is the page's own, the code is not)
-                await page.evaluate("TALK_LOOKS.splice(0, TALK_LOOKS.length, 60, 120, 200)")
-                await page.locator("#talk-text").click(); await page.keyboard.type("do the thing")
-                kept = await page.evaluate("sessionStorage.getItem('osiris.drafts')")
-                if case == "lost":   # an agent between two steps takes words in at once: not seen means not there
-                    await page.evaluate("(() => { let v = TALK.about; Object.defineProperty(TALK, 'about', { get: () => v && Object.assign({}, v, { state: 'idle' }), set: x => { v = x; } }); })()")
-                await page.locator(".talk-send").click()
-                await _until(page, {"arrived": "!sessionStorage.getItem('osiris.drafts') && document.getElementById('talk-body').innerText.includes('do the thing')",
-                                    "lost": "document.getElementById('talk-box').innerText.includes('did not arrive')",
-                                    "busy": "document.getElementById('talk-box').innerText.includes('may still have arrived')"}[case])
-                row = {"posts": len(posts), "kept_before": kept, "draft_after": await page.evaluate("TALK.drafts[TALK.about.id] || ''"),
-                       "said": await page.evaluate("document.getElementById('talk-box').innerText"),
-                       "stored_after": await page.evaluate("sessionStorage.getItem('osiris.drafts')"), "errors": errors}
-                if case == "lost":   # a reload brings the unsent words back
-                    await page.reload(); await _ready(page)
-                    if not await page.locator("#talk-text").count():
-                        await _ada(page)
-                    row["after_reload"] = await page.locator("#talk-text").input_value()
-                out[case] = row
-                await browser.close()
-        return out
-
+            await page.route("**/home/send", send)
+            await _ada(page)
+            await page.locator("#talk-text").click(); await page.keyboard.type("do the thing")
+            await page.locator(".talk-send").click()
+            await _until(page, "document.querySelector('.talk-turn.you.waiting .ob-back')")
+            row = {"said": await page.evaluate("document.getElementById('talk-box').innerText"), "box": await page.evaluate("TALK.drafts[TALK.about.id] || ''"),
+                   "line": await page.evaluate("document.querySelector('.talk-turn.you.waiting').innerText"),
+                   "kept": await page.evaluate("JSON.parse(localStorage.getItem('osiris.outbox') || '[]').map(i => i.text)"), "errors": errors}
+            await browser.close()
+            return {"row": row, "posts": posts}
     got = _run(go())
-    assert got["arrived"]["posts"] == 1 and got["arrived"]["draft_after"] == "" and got["arrived"]["stored_after"] is None, got
-    assert "do the thing" in got["arrived"]["kept_before"]
-    assert got["lost"]["posts"] == 1 and got["lost"]["draft_after"] == "do the thing", got
-    assert "did not arrive" in got["lost"]["said"] and got["lost"]["after_reload"] == "do the thing", got
-    # in the middle of a step the words show only after it, so nothing claims they are lost
-    assert got["busy"]["posts"] == 1 and got["busy"]["draft_after"] == "do the thing", got
-    assert "did not arrive" not in got["busy"]["said"] and "may still have arrived" in got["busy"]["said"], got
-    assert not any(got[c]["errors"] for c in got)
+    assert got["posts"][0][1] and "do the thing" in got["posts"][0][0], got                     # the first try carried the page's own id
+    row = got["row"]
+    assert "Waits, goes out when the console is back" in row["line"] and row["kept"] == ["do the thing"] and row["box"] == "", got
+    assert "did not arrive" not in row["said"] and "Could not reach" not in row["said"] and not row["errors"], got
 
 
 def _now_iso() -> str:

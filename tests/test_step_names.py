@@ -81,3 +81,11 @@ def test_every_tool_name_in_the_real_conversations_on_this_machine_gets_a_plain_
         assert not re.search(r"[a-z]_[a-z]", label), (raw, label)         # no snake_case on a page
         if raw.startswith("mcp__") and raw.count("__") == 2:
             assert ": " in label, (raw, label)                             # a connection and what it did
+
+
+def test_a_step_on_a_task_says_the_tasks_own_words_and_never_its_number() -> None:
+    from src.orchestrator.conversation import tool_summary
+
+    assert tool_summary("TaskStop", {"task_id": "b1a2c3d4"}) == ("Stopped a background task", "")
+    assert tool_summary("TaskUpdate", {"taskId": "193", "status": "completed"}) == ("Updated a task", "")
+    assert tool_summary("TaskCreate", {"subject": "Mend the lamp"}) == ("Added a task", "Mend the lamp")

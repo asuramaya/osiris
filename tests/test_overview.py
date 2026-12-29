@@ -20,7 +20,7 @@ _PRE = """
 global.homeText=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
 global.homeAgo=(iso)=>'1 day ago'; global.pctHtml=(p,c)=>'<span class="pct '+(c||'')+'">'+p+'%</span>';
 const o=require(@@);
-const need=(source,id,title,project,extra)=>Object.assign({source,id,title,project,who:'Ada',since:'2026-12-20T00:00:00Z',acts:['answer'],label:'Waiting on you'},extra||{});
+const need=(source,id,title,project,extra)=>Object.assign({source,id,title,project,who:'Ada',since:'2026-12-20T00:00:00Z',acts:['answer'],label:'Needs you'},extra||{});
 """
 
 
@@ -38,7 +38,7 @@ def test_only_what_an_agent_asked_is_a_question() -> None:
       const items=[
         need('session','s1','Ra needs your input','osiris',{session:'s1',acts:['send']}),
         need('request','5','A mailed request','osiris'),
-        need('thread','t1','Waiting on you','monsterhouse'),
+        need('thread','t1','Needs you','harbor'),
         need('thread','t2','Yours only because nobody else owns it','osiris',{default_owner:true}),
         need('notes','n','4 notes to file','osiris',{folded:true}),
         need('duplicates','d','63 possible duplicates','osiris',{folded:true}),

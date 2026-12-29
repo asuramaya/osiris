@@ -4,6 +4,7 @@ catch, or the disambiguation of a stub project sharing a name with a seat (a stu
 project named 'nova' is not the seat of the same name)."""
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -128,7 +129,8 @@ async def test_retire_project_refuses_a_live_mount(actions: Actions) -> None:
                      cwd="/w/live-mount", model="claude-fable-5", session_key=None, alive=True)
     async def _listed(**kw: Any) -> list[dict[str, Any]]:
         # a genuinely live mount has a body the harness list shows at its directory
-        return [{"name": "[OS] live", "cwd": "/w/live-mount", "id": "11aa22bb",
+        return [{"pid": os.getpid(),
+                 "name": "[OS] live", "cwd": "/w/live-mount", "id": "11aa22bb",
                  "sessionId": "11aa22bb-0000", "status": "busy", "state": "working"}]
 
     out = await retire_project(actions, project="live-mount", actor="agent:test",

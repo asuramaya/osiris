@@ -219,3 +219,25 @@ def test_an_agents_page_has_the_browser_as_its_messages_tab_with_its_own_box_and
     assert got["plain"] == "none" and got["left"] is True                       # the tab shows the browser and not its old list; another tab takes the place back
     assert any("agent=Ada" in u for u in got["asked"]), got["asked"]
     assert any(m == "POST" and path == "/talks/d%3Aada%7Cbo/write" and body and body.get("text") == "On my way" for m, path, body in got["calls"]), got["calls"]
+
+
+def test_the_line_saying_what_a_message_answers_does_not_stand_on_the_words_of_the_message(chromium_available: bool) -> None:  # noqa: F811
+    async def go() -> dict[str, Any]:
+        from playwright.async_api import async_playwright
+        at = "2026-12-23T10:00:00+00:00"
+        talks = [{"id": "1", "kind": "direct", "project": None, "title": "Ada and Bo", "people": ["Ada", "Bo"], "last": {"from": "Bo", "text": "Yes", "at": at}, "waiting": []}]
+        turns = {"1": [{"id": 7, "from": "Ada", "to": ["Bo"], "text": "Is the lamp lit?", "line": "Is the lamp lit?", "at": at, "event": False},
+                       {"id": 8, "from": "Bo", "to": ["Ada"], "text": "Yes, it is lit.", "line": "Yes", "at": "2026-12-23T10:09:00+00:00", "event": False, "reply_to": 7}]}
+        async with async_playwright() as p:
+            browser, page, errors = await _page(p, talks, turns, [])
+            await page.locator("[data-gm=messages]").first.click()
+            await _until(page, "document.querySelector('#mb .mb-row[data-id=\"1\"]')")
+            await page.locator("#mb-list .mb-row[data-id='1']").click()
+            await _until(page, "document.querySelector('#mb-flow .mb-re')")
+            gap = await page.evaluate("""(() => { const b = document.querySelector('.mb-re'), r = document.createRange(); r.selectNodeContents(b);
+              const words = r.getBoundingClientRect(), next = b.nextElementSibling.getBoundingClientRect(); return next.top - words.bottom; })()""")
+            await browser.close()
+            return {"gap": gap, "errors": errors}
+    got = _go(go())
+    assert not got["errors"], got["errors"]
+    assert 0 <= got["gap"] <= 8, got["gap"]                                  # close above the message, never on it

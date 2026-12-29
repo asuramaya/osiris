@@ -243,13 +243,13 @@ async def test_matrix_cache_rebuilds_the_moment_the_fingerprint_moves(
     await semantics.embed_backfill(actions.pool, fake_embedder)
     first = await semantics._matrix(actions.pool, fake_embedder.model)
     assert first is not None
-    n_before = len(first[0])
+    n_before = len(first[1])
 
     await _decision(actions, "decision:matrixcache3", "settle every inbox mail before dark")
     await semantics.embed_backfill(actions.pool, fake_embedder)
     second = await semantics._matrix(actions.pool, fake_embedder.model)
     assert second is not None
-    assert len(second[0]) == n_before + 1
+    assert len(second[1]) == n_before + 1
 
 
 async def test_semantic_candidates_rank_by_meaning_and_respect_the_floor(
@@ -333,7 +333,7 @@ async def test_a_moved_fingerprint_serves_the_old_matrix_while_one_rebuild_swaps
     await semantics.embed_backfill(actions.pool, fake_embedder)
     first = await semantics._matrix(actions.pool, fake_embedder.model)
     assert first is not None
-    n_before = len(first[0])
+    n_before = len(first[1])
 
     # a write from "another process": a vector row appears, nothing clears this cache
     obj = await actions.create_or_find_object("Decision", "decision:swr2", "test")
@@ -347,7 +347,7 @@ async def test_a_moved_fingerprint_serves_the_old_matrix_while_one_rebuild_swaps
     task = semantics._rebuilds[fake_embedder.model]
     await task
     after = await semantics._matrix(actions.pool, fake_embedder.model)
-    assert after is not None and len(after[0]) == n_before + 1
+    assert after is not None and len(after[1]) == n_before + 1
 
 
 async def test_callers_with_no_matrix_share_one_build_and_all_get_a_real_matrix(
@@ -405,4 +405,4 @@ async def test_a_failed_rebuild_keeps_serving_the_old_matrix_and_the_next_search
     await semantics._matrix(actions.pool, fake_embedder.model)  # starts the retry
     await semantics._rebuilds[fake_embedder.model]
     after = await semantics._matrix(actions.pool, fake_embedder.model)
-    assert after is not None and len(after[0]) == len(first[0]) + 1
+    assert after is not None and len(after[1]) == len(first[1]) + 1

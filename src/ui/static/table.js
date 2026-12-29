@@ -43,7 +43,7 @@ function tbKey() { return [tbPlace(), tbGroup(), tbGroup() ? GM.kind : '', tbTyp
 // What belongs to no project, from the line under the Map: that alone, until it is taken off again.
 function tbApart() { return tbPlace() ? '' : TB.apart || ''; }
 function tbApartHtml() {
-  return tbApart() ? '<p class="tb-newline">Only what ' + (tbApart() === 'upkeep' ? 'was made for upkeep and belongs to no project' : 'belongs to no project') + '. <button type="button" class="ov-word" data-tb="allapart">Show everything</button></p>' : '';
+  return tbApart() ? '<p class="tb-newline">Only what ' + (tbApart() === 'upkeep' ? 'comes from background jobs and is in no project' : 'is in no project') + '. <button type="button" class="ov-word" data-tb="allapart">Show everything</button></p>' : '';
 }
 async function tbApartShow(which) {
   TB.apart = which; GM.group = GM.kind = ''; TB.q = ''; TB.drawn = '';

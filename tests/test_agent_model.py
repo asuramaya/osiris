@@ -30,7 +30,8 @@ class Claude:
     def __init__(self, status: str = "idle", state: str = "blocked") -> None:
         self.row: dict[str, Any] = {
             "id": SID, "sessionId": SID + "-9e9f-443f-bb0c-e441e31ff240", "status": status,
-            "state": state, "name": "[TRIAL] a", "cwd": "/tmp/x", "kind": "background"}
+            "state": state, "pid": None if state in ("stopped", "done") else 7,
+            "name": "[TRIAL] a", "cwd": "/tmp/x", "kind": "background"}
         self.ran: list[list[str]] = []
         self.spawned: list[dict[str, Any]] = []
 
@@ -40,7 +41,7 @@ class Claude:
     async def run(self, argv: list[str]) -> tuple[int, str]:
         self.ran.append(argv)
         if argv[0] == "stop":
-            self.row["state"] = "done"
+            self.row["state"], self.row["pid"] = "done", None
         return 0, "ok"
 
     async def attached(self, row: dict[str, Any]) -> bool:
@@ -48,7 +49,7 @@ class Claude:
 
     async def spawn(self, repo: str, **kw: Any) -> str:
         self.spawned.append({"repo": repo, **kw})
-        self.row["state"] = "working"
+        self.row["state"], self.row["pid"] = "working", 7
         return SID
 
 
@@ -249,7 +250,7 @@ async def test_when_the_stop_worked_and_the_continue_failed_the_answer_says_it_i
     async def refusing(argv: list[str]) -> tuple[int, str]:
         c2.ran.append(argv)
         if argv[0] == "stop":
-            c2.row["state"] = "done"
+            c2.row["state"], c2.row["pid"] = "done", None
             return 0, "ok"
         return 1, "unpushed work"
 

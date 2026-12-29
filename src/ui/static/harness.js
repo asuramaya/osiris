@@ -5,6 +5,7 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homePost, homeCan } = require('./home.js');
 }
+var FORK = { at: null, plan: null, busy: false, say: null };
 var HARN = { by: {}, runs: {}, open: null, busy: null, say: {}, turn: 0, focus: null, chatSay: {}, chatOpen: null, chatBusy: null, chatSure: null, keep: '' };
 const HARN_EVERY = 20000;
 
@@ -13,7 +14,7 @@ function harnessModeHtml(a) {
   var m = harnessOf(a.id).mode; if (!m) return '';
   var id = homeText(a.id), open = HARN.open === a.id;
   return '<span class="model-pick mode-pick"><button type="button" class="model-btn mode-btn" data-mode="toggle" data-job="' + id + '" aria-haspopup="true" aria-expanded="' + open + '" title="What ' + homeText(a.name) + ' may do without asking you">' +
-    '<span class="mode-now">' + homeText(m.name) + '</span>' + (m.waiting ? '<span class="mode-next"> → ' + homeText(m.waiting.name) + '</span>' : '') + '</button>' + (open ? harnessMenuHtml(a, m) : '') +
+    '<span class="mode-what">Permissions: </span><span class="mode-now">' + homeText(m.name) + '</span>' + (m.waiting ? '<span class="mode-next"> (then ' + homeText(m.waiting.name) + ')</span>' : '') + '</button>' + (open ? harnessMenuHtml(a, m) : '') +
     '<span class="model-say" role="status" aria-live="polite">' + homeText(HARN.say[a.id] ? HARN.say[a.id].detail : '') + '</span></span>';
 }
 function harnessMenuHtml(a, m) {
@@ -62,6 +63,42 @@ function harnessRunsWords(runs) {
   var since = longest === null ? '' : longest < 1 ? ', just started' : ', ' + longest + (longest === 1 ? ' minute' : ' minutes') + ' in';
   return live.length === 1 ? ' Its running command' + since + ', is stopped too.' : ' Its ' + live.length + ' running commands' + (longest === null ? '' : ', the longest ' + (longest < 1 ? 'just started' : longest + (longest === 1 ? ' minute' : ' minutes') + ' in')) + ', are stopped too.';
 }
+// Continue from a message: a copy of the chat up to the end of that message's turn goes on as a new chat. The question stands under the
+// message, short, and says where the copy ends; nothing happens before the second click.
+function harnessForkLinkHtml(a, it) {
+  if (!a || !it || !it.id || !homeCan(a, 'send')) return '';
+  return '<button type="button" class="talk-fork-link" data-fork="open" data-at="' + homeText(it.id) + '" data-job="' + homeText(a.id) + '">Continue from here</button>';
+}
+function harnessForkBoxHtml(a, it, runs) {
+  if (!a || !it || FORK.at !== it.id) return '';
+  var name = homeText(a.name), job = homeText(a.id), plan = FORK.plan, busy = FORK.busy, said = FORK.say;
+  var head = '<p class="fork-title"><strong>Continue ' + name + '\u2019s chat from this message</strong></p>';
+  var no = '<button type="button" class="home-act" data-fork="no">Not now</button>';
+  if (said) return '<div class="talk-fork" role="status">' + head + '<p class="' + (said.ok ? 'mode-note' : 'model-refused') + '">' + homeText(said.detail) + '</p>' + no + '</div>';
+  if (!plan) return '<div class="talk-fork" role="status">' + head + '<p class="mode-note">Looking where the copy would end\u2026</p>' + no + '</div>';
+  if (!plan.ok) return '<div class="talk-fork" role="alert">' + head + '<p class="model-refused">' + homeText(plan.detail) + '</p>' + no + '</div>';
+  var when = typeof talkClock === 'function' && plan.ended_at ? talkClock(plan.ended_at) : (plan.ended_at || 'that time');
+  var runs2 = plan.running ? harnessRunsWords(runs).trim() : '';
+  return '<div class="talk-fork">' + head +
+    '<p class="mode-note">' + name + '\u2019s chat ' + (plan.running ? 'is stopped and ' : '') + 'stays readable. A copy up to ' + homeText(when) + ' goes on as a new chat.</p>' +
+    '<p class="mode-note">Files and changes made after that stay as they are.</p>' + (runs2 ? '<p class="mode-note">' + homeText(runs2) + '</p>' : '') +
+    '<button type="button" class="home-act" data-fork="go" data-job="' + job + '" data-at="' + homeText(it.id) + '"' + (busy ? ' disabled aria-busy="true"' : '') + '>' +
+    (busy ? 'Working\u2026' : plan.running ? 'Stop ' + name + ' and continue from here' : 'Continue from here') + '</button> ' + no + '</div>';
+}
+async function harnessForkOpen(job, at) {
+  FORK.at = at; FORK.plan = null; FORK.say = null; FORK.busy = false; harnessRepaint();
+  var got;
+  try { got = await netJson('/agents/continue/plan?session=' + encodeURIComponent(job) + '&at=' + encodeURIComponent(at)); }
+  catch (e) { got = { ok: false, detail: 'It could not be looked at. Try again in a moment.' }; }
+  if (FORK.at === at) { FORK.plan = got; harnessRepaint('[data-fork="go"]'); }
+}
+async function harnessForkGo(job, at) {
+  if (FORK.busy) return;
+  FORK.busy = true; harnessRepaint();
+  var out = await homePost('/agents/continue', { session: job, at: at });
+  FORK.busy = false; FORK.say = { ok: !!out.ok, detail: out.detail || 'It could not be done.' };
+  harnessRepaint('[data-fork="no"]');
+}
 async function harnessChatDo(job, path, body) {
   if (HARN.chatBusy) return;
   HARN.chatBusy = job; delete HARN.chatSay[job]; harnessRepaint();
@@ -94,13 +131,14 @@ function harnessWhole(job, said) {
 function harnessSays(job, line, row) { return harnessWhole(job, harnessSaysRaw(job, line, row)); }
 function harnessSaysRaw(job, line, row) {
   var r = harnessOf(job).recap, text = (row && (row.whole || row.line)) || line || '', since = r && row && row.at ? Date.parse(r.at) >= Date.parse(row.at) : true;
-  if (row && row.needs && !row.quiet && (row.state === 'waiting' || row.state === 'stopped') && text) return { text: 'Waits for you: ' + text, at: null };
+  if (row && row.needs && !row.quiet && (row.state === 'waiting' || row.state === 'stopped') && text) return { text: 'Needs you: ' + text, at: null };
   if (r && r.text && !(row && (row.quiet || row.state === 'working' || (!since && text)))) return { text: r.text, at: r.at };
   return { text: text, at: null };
 }
 function harnessStatusHtml(job, line, row) {
   // always in the same place, at the top of the right side, with the age of a summary
-  var r = harnessSays(job, line, row), text = r.text; if (!text) return '';
+  var r = harnessSays(job, line, row), text = r.text, busy = typeof condensingNow === 'function' && condensingNow(row); if (busy) { text = condensingWhy(busy); r = { at: null }; }   // what it said before is of before
+  if (!text) return '';
   var open = !!HARN.statusOpen, age = r.at && typeof homeAgo === 'function' ? homeAgo(r.at, typeof netNow === 'function' ? netNow() : Date.now()) : '';
   return '<button type="button" class="hd-status" data-hd-status aria-expanded="' + open + '" title="' + (open ? 'Show less' : 'Show all of it') + '"><b>Status</b>' + (row && row.state && typeof markKey === 'function' && markKey(row) !== 'working' ? '<span class="hd-mark">' + markSvg(markKey(row)) + '</span><span class="hd-state">' + homeText(markWords(row)) + '</span>' : '') + '<em>' + homeText(text.charAt(0).toUpperCase() + text.slice(1)) + '</em>' + (age ? '<span>' + homeText(age) + '</span>' : '') + '</button>';
 }
@@ -153,6 +191,13 @@ async function harnessBack(job) {
   await harnessRead(job); harnessRepaint('.mode-menu button:not([disabled])');
 }
 if (typeof document !== 'undefined') {
+  document.addEventListener('click', function(e) {
+    var f = e.target.closest && e.target.closest('[data-fork]'); if (!f) return;
+    var what = f.dataset.fork;
+    if (what === 'open') harnessForkOpen(f.dataset.job, f.dataset.at);
+    else if (what === 'go') harnessForkGo(f.dataset.job, f.dataset.at);
+    else if (what === 'no') { FORK.at = null; FORK.plan = null; FORK.say = null; harnessRepaint(); }
+  });
   document.addEventListener('input', function(e) { if (e.target.dataset && e.target.dataset.chat === 'keep') HARN.keep = e.target.value; });
   document.addEventListener('click', function(e) {
     var c = e.target.closest && e.target.closest('[data-chat]');
@@ -186,4 +231,4 @@ if (typeof document !== 'undefined') document.addEventListener('click', function
   if (!e.target.closest || !e.target.closest('[data-hd-status]') || String(getSelection() || '')) return;
   HARN.statusOpen = !HARN.statusOpen; if (typeof talkPaintFrame === 'function') talkPaintFrame(); if (typeof detPaint === 'function') detPaint(true);
 });
-if (typeof module !== 'undefined' && module.exports) module.exports = { HARN_HELD, HARN, harnessChatHtml, harnessRunsWords, harnessModeHtml, harnessTasksHtml, harnessStatusHtml, harnessSays, harnessTailHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { HARN_HELD, HARN, FORK, harnessForkLinkHtml, harnessForkBoxHtml, harnessChatHtml, harnessRunsWords, harnessModeHtml, harnessTasksHtml, harnessStatusHtml, harnessSays, harnessTailHtml };

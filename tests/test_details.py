@@ -28,7 +28,7 @@ _DATA = """
 const need=(source,id,title,project,extra)=>Object.assign({source,id,title,project,who:null,since:'2026-12-20T00:00:00Z',acts:['close'],label:'Yours'},extra||{});
 D.data={needs:[
   need('thread','t1','An old yours thread','osiris',{default_owner:true}),
-  need('thread','t2','Waiting on you thread','osiris',{label:'Waiting on you',since:'2026-12-22T00:00:00Z'}),
+  need('thread','t2','Needs you thread','osiris',{label:'Needs you',since:'2026-12-22T00:00:00Z'}),
   need('request','5','A request to answer','alpha',{since:'2026-12-23T00:00:00Z',acts:['answer']}),
   need('session','s1','Cy needs your input','osiris',{label:'Waiting',session:'s1',since:'2026-12-23T12:00:00Z',acts:['send']}),
   need('failure','f1','A job failed','osiris',{label:'Failed',since:'2026-12-21T00:00:00Z'})],

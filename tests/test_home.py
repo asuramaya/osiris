@@ -35,7 +35,7 @@ def _job(state: str, hours_ago: float = 0, **kw: Any) -> dict[str, Any]:
 
 
 def _one(row: dict[str, Any] | None, job: dict[str, Any], listed: bool = True) -> dict[str, Any]:
-    rows = sessions(([{"id": "a", **row}] if row else []) if listed else None,
+    rows = sessions(([{"id": "a", "pid": 1, **row}] if row else []) if listed else None,
                     {"a": job}, {}, NOW)
     return rows[0]
 
@@ -68,7 +68,7 @@ def test_a_session_reads_as_what_it_is(
 
 def test_ended_sessions_leave_after_a_day_and_running_ones_never() -> None:
     jobs = {"old": _job("done", 30), "new": _job("done", 2), "run": _job("working", 90)}
-    got = sessions([{"id": "run", "status": "busy"}], jobs, {"run": "osiris"}, NOW)
+    got = sessions([{"id": "run", "pid": 1, "status": "busy"}], jobs, {"run": "osiris"}, NOW)
     assert [(s["id"], s["project"]) for s in got] == [("run", "osiris"), ("new", "tree")]
 
 
@@ -87,8 +87,8 @@ def test_only_what_the_operator_can_move_needs_them() -> None:
         return {"id": str(n), "from": sender, "from_project": "p", "body": f"**ask** {n}",
                 "when": (NOW - timedelta(days=days)).isoformat()}
 
-    rows = sessions([{"id": "w", "status": "idle", "state": "blocked"},
-                     {"id": "r", "status": "busy"}],
+    rows = sessions([{"id": "w", "pid": 1, "status": "idle", "state": "blocked"},
+                     {"id": "r", "pid": 1, "status": "busy"}],
                     {"w": _job("blocked"), "r": _job("working"), "s": _job("stopped", needs="key"),
                      "q": _job("stopped")}, {}, NOW)
     desk = {"needs_decision": [card("agent:x", 1, 1), card("system:prune", 1, 2),
@@ -235,7 +235,7 @@ def test_times_read_in_words() -> None:
 
 def test_a_finished_turn_in_a_session_that_still_runs_is_open_and_a_closed_one_is_not() -> None:
     jobs = {"still": _job("done", 2), "gone": _job("done", 2)}
-    got = {s["id"]: s for s in sessions([{"id": "still", "status": "idle", "state": "done"}],
+    got = {s["id"]: s for s in sessions([{"id": "still", "pid": 1, "status": "idle", "state": "done"}],
                                         jobs, {}, NOW)}
     assert got["still"]["state"] == "finished" and got["still"]["open"] is True
     assert got["gone"]["state"] == "finished" and got["gone"]["open"] is False
@@ -319,7 +319,7 @@ async def test_a_request_from_a_retired_seat_is_not_needs_you_and_one_from_a_liv
 def test_a_record_that_says_working_but_wrote_nothing_for_an_hour_is_idle_not_at_work() -> None:
     def state(hours: float, kind: str = "working") -> str:
         job = _job(kind, hours)
-        row = {"id": "x", "status": "busy" if kind == "working" else "idle"}
+        row = {"id": "x", "pid": 1, "status": "busy" if kind == "working" else "idle"}
         return str(sessions([row], {"x": job}, {"x": "osiris"}, NOW)[0]["state"])
 
     assert state(0.1) == "working" and state(0.8) == "working"          # a long step is still at work
@@ -330,7 +330,7 @@ def test_a_record_that_says_working_but_wrote_nothing_for_an_hour_is_idle_not_at
 def test_an_agent_whose_turn_is_over_but_whose_own_command_runs_is_awaiting_not_idle() -> None:
     def one(kinds: list[str], tasks: int = 1, hours: float = 0.1, status: str = "busy", doing: str = "") -> dict[str, Any]:
         job = {**_job("working", hours), "tempo": "idle", "inFlight": {"tasks": tasks, "queued": 0, "kinds": kinds}}
-        row = {"id": "x", "status": status}
+        row = {"id": "x", "pid": 1, "status": status}
         return sessions([row], {"x": job}, {"x": "osiris"}, NOW, doing=lambda _j: doing)[0]
 
     got = one(["local_bash"], doing="Running tests")
@@ -347,5 +347,5 @@ def test_a_command_that_has_run_for_hours_does_not_keep_an_agent_looking_busy() 
 
     job = {**_job("working", 0.1), "tempo": "idle", "inFlight": {"tasks": 1, "queued": 0, "kinds": ["local_bash"]}}
     home._FIRST_AWAITED["x"] = NOW - timedelta(hours=3)
-    got = sessions([{"id": "x", "status": "busy"}], {"x": job}, {"x": "osiris"}, NOW)[0]
+    got = sessions([{"id": "x", "pid": 1, "status": "busy"}], {"x": job}, {"x": "osiris"}, NOW)[0]
     assert got["state"] == "idle" and "x" not in home._FIRST_AWAITED

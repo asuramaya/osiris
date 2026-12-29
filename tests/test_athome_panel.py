@@ -73,7 +73,7 @@ def test_no_browser_dialogs_and_no_banned_words() -> None:
 def test_statuses_read_in_plain_words() -> None:
     assert _node("[a.athomeStatusLabel('done'), a.athomeStatusLabel('waiting'),"
                  " a.athomeStatusLabel('blocked'), a.athomeStatusLabel('optional')]") == [
-        "Done", "Waiting on you", "Waiting for an earlier step", "Only if you want it"]
+        "Done", "Needs you", "Waiting for an earlier step", "Only if you want it"]
 
 
 def test_a_code_is_grouped_for_copying_by_hand() -> None:
@@ -120,7 +120,8 @@ def test_keys_show_proof_dates_and_the_right_button_for_each_kind() -> None:
                  " check:{problems:[],warnings:['One key was never proved.']}})")
     assert isinstance(html, str)
     assert "Security key" in html and "Recovery code" in html and "never" in html
-    assert html.count("Prove this key") == 1 and html.count("Prove this code") == 1
+    assert html.count("Check that this key works") == 1
+    assert html.count("Check that this code works") == 1
     assert "Not proved in a while" in html and "Never proved" in html
     assert "One key was never proved." in html
     assert "Opens only when the console is at <code>localhost</code>" in html
@@ -152,7 +153,7 @@ def test_each_open_item_has_a_button_that_does_it_and_the_command_is_a_small_det
     html = str(_node(_items(("envelope_drill", "waiting"), ("envelope_code", "waiting"),
                             ("envelope_key", "waiting"), ("nas_offload", "waiting"),
                             ("plaintext_copy", "blocked"))))
-    for label in ("Prove a key now", "Add a recovery code", "Add a second key", "Check",
+    for label in ("Check a key now", "Add a recovery code", "Add a second key", "Check",
                   "Make the first copy"):
         assert label in html, label
     assert 'id="athome-plain"' in html

@@ -1252,7 +1252,7 @@ function offloadRowHtml(t, i) {
     '<td data-label="Schedule"><input id="off-sched-' + i + '" value="' + esc(t.schedule || '') + '" style="width:110px" placeholder="e.g. daily" /></td>' +
     '<td data-label="Enabled"><input type="checkbox" id="off-enabled-' + i + '"' + (t.enabled ? ' checked' : '') + ' /></td>' +
     '<td data-label="Status">' + offloadPresenceCell(t) + '</td>' +
-    '<td><button class="iconbtn" onclick="removeOffloadRow(' + i + ')">Remove</button></td></tr>';
+    '<td><button class="iconbtn" onclick="removeOffloadRow(' + i + ')">Remove this place</button></td></tr>';
 }
 function renderOffloadPanel_refreshRow(i) {
   // The target's kind was flipped client-side only; re-render so the folder field's
@@ -1293,7 +1293,7 @@ function renderOffloadPanelHtml() {
     '<th>Expected folder</th><th>Schedule</th><th>Enabled</th><th>Status</th><th></th></tr></thead>' +
     '<tbody>' + rows + '</tbody></table></div>' +
     '<div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
-    '<button class="iconbtn" onclick="addOffloadRow()">Add target</button> ' +
+    '<button class="iconbtn" onclick="addOffloadRow()">Add a place</button> ' +
     '<label for="offload-reason">Reason for this change:</label>' +
     '<input id="offload-reason" class="filter" style="width:260px;margin:0" oninput="' +
     '$(\'offload-save-btn\').disabled = !this.value.trim()" />' +
@@ -1474,12 +1474,12 @@ function thinningApprovalHtml(d, nowMs) {
   var blocked = old || problems.length > 0;
   var why = old ? 'This plan is more than a day old. Make a fresh one.'
     : (problems.length ? 'It cannot be applied yet: ' + problems.map(esc).join(' ') : '');
-  return '<div style="overflow-wrap:anywhere"><strong>Waiting for your approval:</strong> ' + esc(thinningPlanText(plan.text)) + '</div>' +
-    '<div>' + esc(thinningEffectText(plan)) + '</div>' +
-    '<div class="o-faint">Made ' + esc(fmtWhen(plan.at)) + ', good for 24 hours. It only runs at home, and stops if anything changed.</div>' +
+  return '<div style="overflow-wrap:anywhere"><strong>Needs your approval:</strong> ' + esc(thinningEffectText(plan)) + '</div>' +
+    '<details class="o-faint"><summary>What the plan says</summary><div style="overflow-wrap:anywhere">' + esc(thinningPlanText(plan.text)) + '</div></details>' +
+    '<div class="o-faint">Made ' + esc(fmtWhen(plan.at)) + ', and good for 24 hours. It runs only while you are at this computer, and stops if anything has changed.</div>' +
     (why ? '<div style="overflow-wrap:anywhere">' + esc(why) + '</div>' : '') +
     '<div style="margin:6px 0"><button class="iconbtn" id="thinning-apply" data-plan="' + esc(plan.id) + '"' +
-    (blocked ? ' disabled style="opacity:0.45"' : '') + ' onclick="thinningApply(this)">Approve and apply</button>' + fresh + '</div>';
+    (blocked ? ' disabled style="opacity:0.45"' : '') + ' onclick="thinningApply(this)">Clear out these copies</button>' + fresh + '</div>';
 }
 async function renderThinningApproval() {
   var el = $('settings-thinning');
@@ -1797,7 +1797,7 @@ const POWER_TOOLS = [
   { label: 'Settings', hint: 'Colours, this computer, and every setting', cat: 'Admin', run: () => openSettings() },
   { label: 'Vault keys…', hint: 'Backups: the keys that open the vault, a recovery code, a second key', cat: 'Admin', run: () => switchSurface('backups') },
   { label: 'Backups…', hint: 'Last backup, where the copies are, the restore test', cat: 'Admin', run: () => switchSurface('backups') },
-  { label: 'Browse a past moment…', hint: 'Backups: open an earlier state of the database and bring one item back', cat: 'Admin', run: () => switchSurface('backups') },
+  { label: 'Look at an earlier state…', hint: 'Backups: open an earlier state of the database and bring one item back', cat: 'Admin', run: () => switchSurface('backups') },
   { label: 'To decide…', hint: 'What needs you: filing suggestions, possible duplicates and open questions', cat: 'Admin', run: () => openNeeds() },
   { label: 'At home…', hint: 'What waits on you: vault keys, a recovery code, the first offload, the restore test', cat: 'Admin', run: () => switchSurface('backups') },
 ];
@@ -1942,7 +1942,7 @@ function runOmniSearch(q) {
   // them (see search.js). Order: In <what is open>, In mail, Agents, then Everything.
   const qwords = ql.split(/\s+/).filter(Boolean), every = text => qwords.every(w => String(text || '').toLowerCase().includes(w));
   // an install with no seats has no vault keys, no past moments to browse, no at-home steps and no repairs: those entries lead nowhere
-  const GONE_WHEN_SMALL = ['Vault keys…', 'Browse a past moment…', 'At home…', 'Repairs…'];
+  const GONE_WHEN_SMALL = ['Vault keys…', 'Look at an earlier state…', 'At home…', 'Repairs…'];
   const small = typeof firstdayOn === 'function' && firstdayOn();
   const toolHits = POWER_TOOLS.filter(t => !(small && GONE_WHEN_SMALL.includes(t.label))).filter(t => every(t.label + ' ' + (t.hint || ''))).slice(0, 6)
     .map(t => Object.assign({}, t, { cat: 'Everything', hint: 'Command' + (t.hint ? ' · ' + t.hint : '') }));

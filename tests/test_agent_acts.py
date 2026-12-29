@@ -32,9 +32,9 @@ class Claude:
             return 1, self.fail
         row = next(r for r in self.rows if r["id"] == argv[1])
         if argv[0] == "stop":
-            row["state"], row["status"] = "stopped", None
+            row["state"], row["status"], row["pid"] = "stopped", None, None
         elif argv[0] == "respawn":
-            row["state"], row["status"] = "working", "idle"
+            row["state"], row["status"], row["pid"] = "working", "idle", 99
         elif argv[0] == "rm":
             self.rows.remove(row)
         return 0, ""
@@ -45,7 +45,8 @@ class Claude:
 
 def row(sid: str, state: str = "working", status: str | None = "idle") -> dict[str, Any]:
     return {"id": sid, "sessionId": f"{sid}-0000-4000-8000-000000000000",
-            "name": f"[OS] seat {sid[:2]}", "state": state, "status": status, "pid": 99}
+            "name": f"[OS] seat {sid[:2]}", "state": state, "status": status,
+            "pid": 99 if state not in ("stopped", "done") else None}
 
 
 def payload(got: Any) -> dict[str, Any]:

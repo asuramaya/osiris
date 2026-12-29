@@ -250,7 +250,7 @@ async function chinStandIn() {
   try {
     var home = typeof HOME_DATA !== 'undefined' && HOME_DATA ? HOME_DATA : await chinGet('/home');
     var s = home.sessions || [];
-    out.working = s.filter(function(x) { return x.state === 'working'; }).length;
+    out.working = s.filter(function(x) { return x.state === 'working' || x.state === 'condensing'; }).length;
     out.idle = s.filter(function(x) { return x.state === 'idle' || x.state === 'waiting'; }).length;
     // NOT the number of live prompts: Home knows only those (5 where the truth was 14), and a smaller number
     // that looks true is worse than none. "Needs you" says it could not be read yet, and the next /global gives it.

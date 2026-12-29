@@ -689,6 +689,7 @@ def _time_machine_reads_nothing_of_this_machines(
     monkeypatch.setenv("OSIRIS_TM_RESTIC_FILE", str(own / "time_machine_restic.json"))
     monkeypatch.setenv("OSIRIS_TM_SCRATCH", str(own / "scratch"))
     monkeypatch.setenv("OSIRIS_TM_DRILL_FILE", str(own / "time_machine_drill.json"))
+    monkeypatch.setenv("OSIRIS_CONDENSING_DIR", str(own / "condensing"))
     if request.module.__name__.rsplit(".", 1)[-1].startswith("test_time_machine"):
         from src.orchestrator import time_machine
 
@@ -711,6 +712,23 @@ def _the_worker_does_not_ask_the_real_program_about_itself(
             return False
 
         monkeypatch.setattr(program_notes, "refresh_when_due", nothing)
+
+
+@pytest.fixture(autouse=True)
+def _a_deploy_under_test_touches_no_real_socket_unit(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`osiris deploy` makes sure the socket units are listening (systemctl --user). A test of the
+    deploy must not enable or start one on this machine: it sees none, unless it hands in its own
+    (tests/test_console_socket.py asks for itself)."""
+    if request.module.__name__.rsplit(".", 1)[-1] == "test_console_socket":
+        return
+    from src import cli
+
+    async def none(root: object, systemctl: object = None) -> list[str]:
+        return []
+
+    monkeypatch.setattr(cli, "_real_ensure_sockets", none)
 
 
 @pytest.fixture(autouse=True)

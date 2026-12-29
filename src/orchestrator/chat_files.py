@@ -249,6 +249,16 @@ def _kind_of_image(name: str, head: bytes) -> str | None:
     return mime if any(head.startswith(m) for m in _MAGIC.get(mime, ())) else None
 
 
+def _sent_here(path: Path, root: Path | None) -> bool:
+    """A file the person sent this very session from its message box: directly inside the
+    session's own pasted folder, with a name only the console makes (pasted.py). An agent whose
+    folder is its office lives inside `.osiris`, and what was sent to it is still shown."""
+    from src.orchestrator import pasted
+
+    return root is not None and path.parent == root / pasted.FOLDER and bool(
+        pasted.NAME.match(path.name))
+
+
 def _open_regular(real: Path) -> tuple[int, os.stat_result] | dict[str, Any]:
     """An open descriptor on a regular file, or the words for why not. A pipe or a device is
     never opened for reading (it could block or run on forever)."""
@@ -321,6 +331,8 @@ def read_file(text: str, *, cwd: Path | None, transcript: Path | None, page: int
     seen = occurs(transcript, [w for w, _, _ in reals] + [str(r) for _, _, r in reals])
     refusal = "It is not in this session's project folder, and the conversation never names it."
     for written, norm, real in reals:
+        if _sent_here(real, root):
+            continue
         why = forbidden(real, home, root) or forbidden(norm, home, root)
         if why is not None:
             return {"kind": "not_shown", "name": written, "why": why}

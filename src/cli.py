@@ -3551,7 +3551,8 @@ async def _rendered_user_unit_contents(repo_root: Path) -> dict[str, str]:
             rendered_dir = out_dir / "user"
             if not rendered_dir.is_dir():
                 return {}
-            return {p.name: p.read_text() for p in rendered_dir.glob("*.service")}
+            return {p.name: p.read_text() for p in [*rendered_dir.glob("*.service"),
+                                                    *rendered_dir.glob("*.socket")]}
     except OSError:
         return {}
 
@@ -3603,7 +3604,7 @@ async def _real_install_user_units(repo_root: Path) -> list[str]:
     changed: list[str] = []
     for src in [*sources, *sockets]:
         dest = target_dir / src.name
-        new_content = contents.get(src.name) or src.read_text()
+        new_content = contents.get(src.name) or rendered.get(src.name) or src.read_text()
         old_content = dest.read_text() if dest.exists() else None
         if old_content == new_content:
             continue
@@ -3728,6 +3729,52 @@ def commit_deployed_notes(status: list[tuple[str, str]], oneshot: dict[str, str]
         notes.append(f"{path} (backs oneshot timer {unit!r}, status {code.strip() or '??'}): "
                      "read fresh from disk at every fire. NOT gated by a restart or a hold. "
                      "Whatever's there now is already effectively live. Review it directly.")
+    return notes
+
+
+async def _systemctl_user(*args: str) -> tuple[int, str]:
+    proc = await asyncio.create_subprocess_exec(
+        "systemctl", "--user", *args,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    out, _ = await asyncio.wait_for(
+        proc.communicate(),  # unbounded-wait-ok: bounded by the wait_for around it
+        timeout=60.0)
+    return proc.returncode or 0, out.decode(errors="replace").strip()
+
+
+async def _real_ensure_sockets(
+    repo_root: Path, systemctl: Callable[..., Awaitable[tuple[int, str]]] = _systemctl_user,
+) -> list[str]:
+    """Every socket unit of deploy/user is enabled and listening before the services restart, so
+    that a restart is a wait and not a refusal. Idempotent: one that is active and enabled is
+    left alone and said to be. One that is not (the first deploy after the unit came, or a fresh
+    install) is enabled and started; a service that still holds the port itself is stopped first
+    (stop the service, start the socket, and the restart that follows starts the service on it).
+    A line starting `socket: ... FAILED` means the socket is not there."""
+    notes: list[str] = []
+    for sock in user_socket_sources(repo_root):
+        name = sock.name
+        service = name.removesuffix(".socket") + ".service"
+        active = (await systemctl("is-active", name))[0] == 0
+        enabled = (await systemctl("is-enabled", name))[0] == 0
+        if active and enabled:
+            notes.append(f"socket: {name} is listening and enabled")
+            continue
+        rc, out = await systemctl("enable", "--now", name)
+        stopped = False
+        if rc != 0:       # the service may hold the port itself: let it go, then take the port
+            await systemctl("stop", service)
+            stopped = True
+            notes.append(f"socket: stopped {service} so that {name} can take its port")
+            rc, out = await systemctl("enable", "--now", name)
+        if rc == 0:
+            notes.append(f"socket: enabled and started {name}")
+            continue
+        notes.append(f"socket: {name} FAILED to start: {out}")
+        if stopped:      # the console must not stay down for it: the service is started again
+            back, said = await systemctl("start", service)
+            notes.append(f"socket: {service} started again, as it was" if back == 0
+                         else f"socket: {service} could NOT be started again, it is DOWN: {said}")
     return notes
 
 
@@ -4775,6 +4822,7 @@ async def cmd_deploy(
     wait_for_health: WaitForHealth = _wait_for_health,
     wait_for_smoke: WaitForSmoke = _wait_for_smoke,
     install_units: InstallUserUnits = _real_install_user_units,
+    ensure_sockets: Callable[[Path], Awaitable[list[str]]] | None = None,
     unit_start_timestamps: UnitStartTimestamps = _real_unit_start_timestamps,
     check_whisper_probe: CheckWhisperProbe = _real_check_whisper_probe,
     wait_for_mcp_socket: WaitForMcpSocket = _wait_for_mcp_socket,
@@ -4980,6 +5028,14 @@ async def cmd_deploy(
                       f"{pg_dump_waited:.0f}s. Proceeding anyway (project_triggers' "
                       "own lock_timeout protects startup)")
 
+        socket_notes = await (ensure_sockets or _real_ensure_sockets)(root)
+        for note in socket_notes:
+            print(note)
+        if any(note.startswith("socket:") and "FAILED" in note for note in socket_notes):
+            print("osiris deploy: refused. A socket unit could not be started, so the services "
+                  "that take their port from it cannot start. The deploy restarted nothing "
+                  "itself; what it did to the console is in the lines above.", file=sys.stderr)
+            return 1
         units = deploy_unit_names(root)
         rc, out = await restart(units)
         if rc != 0:

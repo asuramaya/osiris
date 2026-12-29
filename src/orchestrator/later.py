@@ -71,7 +71,7 @@ def when_instant(kind: str, now: datetime, tz: ZoneInfo, day: str | None = None,
 def is_blocking(item: dict[str, Any]) -> bool:
     """Someone is stuck until the operator answers: a running session, a request, or a thread
     that says it is waiting on them. A thread that is theirs only by default is not."""
-    return item.get("source") in ("session", "request") or item.get("label") == "Waiting on you"
+    return item.get("source") in ("session", "request") or item.get("label") == "Needs you"
 
 
 def fingerprint(item: dict[str, Any]) -> str:

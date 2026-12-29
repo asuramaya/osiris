@@ -17,7 +17,7 @@ def item(**kw: Any) -> dict[str, Any]:
 
 def test_an_ordinary_question_may_go_back_and_each_exclusion_is_refused_in_words() -> None:
     assert decide.refusal(item()) is None
-    assert decide.refusal(item(source="thread", label="Waiting on you")) is None
+    assert decide.refusal(item(source="thread", label="Needs you")) is None
     for words, area in (
             ("May I run the migration? I need your permission", "a permission"),
             ("Rotate the API key and the database password", "security"),
@@ -49,7 +49,7 @@ async def test_handed_back_by_the_route_answer_uses_then_off_the_list_until_it_r
 
     async def fake_send(session: str, text: str, **_: Any) -> tuple[bool, str]:
         told.append((f"session:{session}", text))
-        return False, "That session is not running. Resume it first."
+        return False, "It is not running, so nothing was sent. Start it first."
 
     monkeypatch.setattr(home_actions, "answer", fake_answer)
     monkeypatch.setattr(home_actions, "send", fake_send)

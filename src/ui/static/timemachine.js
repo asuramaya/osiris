@@ -393,12 +393,12 @@ function tmRender() {
     return;
   }
   if (TM.shown && TM.moments) {
-    root.innerHTML = '<h4 class="o-faint" style="margin:0 0 4px">Browse a past moment</h4>' +
+    root.innerHTML = '<h4 class="o-faint" style="margin:0 0 4px">Look at an earlier state</h4>' +
       '<div class="o-faint" style="margin-bottom:6px">Opens a throwaway copy you can look through. Only one is open at a time and it closes itself after two hours.</div>' +
       tmMomentsHtml(TM.moments);
     return;
   }
-  root.innerHTML = '<button class="iconbtn" onclick="tmShowList()">Browse a past moment</button> ' +
+  root.innerHTML = '<button class="iconbtn" onclick="tmShowList()">Look at an earlier state</button> ' +
     '<span class="o-faint">Look at an earlier state of the database, and bring one item back.</span>';
 }
 function tmInit() {

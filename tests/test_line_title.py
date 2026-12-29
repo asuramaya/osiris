@@ -156,7 +156,7 @@ def test_a_row_of_the_maps_table_is_called_by_the_same_title_as_every_other_line
     ("STATE 26 Dec 2026 ~20:45 CST", "State of the work, 26 Dec 2026"),
     ("MACHINE-MINTED FALLBACK HANDOFF: no complete settle before compaction (session c76ed1da, 2026-12-27 05:54 UTC)", "A handoff the machine wrote when the memory was condensed"),
     # what waits for the person is a sign where the list does not say it
-    ("OPERATOR owed: try the EQ redesign on localhost (desktop and phone) and give the word to deploy it", "Waits for you: Try the EQ redesign on localhost (desktop and phone) and give the word to deploy it"),
+    ("OPERATOR owed: try the EQ redesign on localhost (desktop and phone) and give the word to deploy it", "Needs you: Try the EQ redesign on localhost (desktop and phone) and give the word to deploy it"),
     ("PINNED by operator (2026-12-11): SMP bank menu redesign (PR 1 of the sampler merge)", "Pinned: SMP bank menu redesign (PR 1 of the sampler merge)"),
     # a branch and its hash in front of the words are not the words; ids inside them go
     ("cedar-judge-who 6a94dc01: maple's read of the delta 66aac54d..6a94dc01, gate 57", "Maple's read of the delta, gate 57"),
@@ -181,7 +181,7 @@ def test_a_known_name_in_front_of_a_colon_is_taken_off_and_only_a_known_one() ->
 
 def test_a_label_is_dropped_only_where_the_list_says_it_and_a_sentence_the_ids_leave_hanging_keeps_them() -> None:
     assert line_title("OPERATOR owed: try the redesign", owed_here=True) == "Try the redesign"
-    assert line_title("OPERATOR owed: try the redesign") == "Waits for you: Try the redesign"
+    assert line_title("OPERATOR owed: try the redesign") == "Needs you: Try the redesign"
     kept = line_title("Willow-table is at fdd38cf1 (table eba81982, project switch bfe2568c) and all mails sent")
     assert "fdd38cf1" in kept or "Willow-table is and" not in kept          # never "is and"
     assert "\u2014" not in line_title("HANDOFF Basil, 26 Dec: a thing is ready and tested for the round")
@@ -240,8 +240,8 @@ def test_a_title_that_stops_short_does_not_stop_on_a_word_that_opens_a_thought()
 
 
 def test_a_title_that_begins_with_what_the_list_says_loses_it_where_the_list_is_that_one() -> None:
-    assert line_title("Waits for you: Try the new curve on a phone", limit=140, owed_here=True) == "Try the new curve on a phone"
-    assert line_title("Waits for you: Try the new curve on a phone", limit=140).startswith("Waits for you")   # elsewhere it stays as the sign
+    assert line_title("Needs you: Try the new curve on a phone", limit=140, owed_here=True) == "Try the new curve on a phone"
+    assert line_title("Needs you: Try the new curve on a phone", limit=140).startswith("Needs you")   # elsewhere it stays as the sign
 
 
 @pytest.mark.parametrize(("text", "want"), [

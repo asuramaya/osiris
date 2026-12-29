@@ -62,17 +62,23 @@ async function homeRead() {
   HOME_READ = Date.now();
 }
 // One POST. Never throws: whatever happens comes back as {ok, detail} so the page can show it.
-async function homePost(path, body) {
+// A post that is a message (outbox.js) never ends as an error when the console is away: it waits and goes out by itself.
+// `opts.session` names the agent it is for, `opts.hold` says it waits for something ('condensing') before it is tried.
+async function homePost(path, body, opts) {
+  var send = typeof outboxIs === 'function' && outboxIs(path, body), cid = send ? outboxId() : '';
+  if (send && opts && opts.hold) return outboxHold(cid, path, body, opts.hold, opts);
   try {
     if (typeof NET !== 'undefined') NET.wrote++;   // what is being read now may be from before this: nobody else joins it
-    var res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    var res = await fetch(path, { method: 'POST', headers: cid ? { 'Content-Type': 'application/json', 'X-Client-Id': cid } : { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (typeof NET !== 'undefined') NET.wrote++;
+    if (send && outboxLostStatus(res.status)) return outboxHold(cid, path, body, 'away', opts);
     if (typeof heldForget === 'function') heldForget('/work');   // a thread closed or given away is not shown from before
     var out = null;
     try { out = await res.json(); } catch (e) { /* not JSON */ }
     if (!out || typeof out !== 'object') return { ok: false, detail: 'The console answered with error ' + res.status + '.' };
     return res.ok ? out : { ...out, ok: false, detail: out.detail || 'The console answered with error ' + res.status + '.' };
   } catch (e) {
+    if (send) return outboxHold(cid, path, body, 'away', opts);
     return { ok: false, detail: 'Could not reach the console: ' + (e && e.message || e) + '.' };
   }
 }

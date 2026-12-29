@@ -1,0 +1,23 @@
+# The console's own socket (systemd socket activation), as deploy/user/osiris-mcp.socket is for the
+# memory server.
+#
+# Every deploy restarts osiris-console.service. Measured on the deploy of 29 December: the old process
+# stopped at 00:22:15.8 and was gone at 16.2, the service was started at 18.5, uvicorn began at 21.2,
+# the app finished starting at 28.9 and only then listened: the port refused every connection for
+# about 13 seconds (0.4 s stopping, 2.3 s before the start, 2.7 s importing, 7.7 s starting the app).
+# This unit keeps the port open across the restart: a request that comes meanwhile waits in the queue
+# and is answered when the new process is up, and the page that asked sees a slow answer, not a
+# refusal. The service takes the socket as file descriptor 3 (uvicorn --fd 3).
+# The address is the settings daemon.osiris_console.host and .port: `osiris deploy` writes them into
+# the ListenStream line below (scripts/render_units.py), as it once wrote them on the service's
+# command line.
+[Unit]
+Description=Osiris console socket (dev, :8011, held open across restarts)
+
+[Socket]
+ListenStream=127.0.0.1:8011
+# a deploy's wait is queued here; it is a few seconds of the page's requests
+Backlog=512
+
+[Install]
+WantedBy=sockets.target

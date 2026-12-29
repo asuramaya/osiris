@@ -26,8 +26,8 @@ def test_it_is_loaded_after_athome_and_lives_on_the_backups_page() -> None:
     assert _INDEX.index("/ui/athome.js") < _INDEX.index("/ui/timemachine.js")
     backups = (_STATIC / "backups.js").read_text()  # the Backups page holds the slot now
     assert "tmSlotHtml()" in backups and "tmInit()" in backups
-    assert "label: 'Browse a past moment…'" in _CONSOLE
-    entry = _CONSOLE.split("label: 'Browse a past moment…'", 1)[1][:300]
+    assert "label: 'Look at an earlier state…'" in _CONSOLE
+    entry = _CONSOLE.split("label: 'Look at an earlier state…'", 1)[1][:300]
     assert "switchSurface('backups')" in entry
 
 

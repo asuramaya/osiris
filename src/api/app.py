@@ -197,7 +197,15 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         # the Type catalog: schema.py's declared types as graph objects.
         # ensure_type's keep-prior-on-omission contract makes this safe to run on
         # every boot, idempotent, never blanking an already-richer Type.
-        await seed_catalog(Actions(app.state.pool))
+        # On a boot after the first the catalog is there and seeding it again adds nothing, but it
+        # took 7 of the 10 seconds before the console listened (measured: 7.1 s on a busy
+        # computer, the rest of the lifespan about 2 s). So it runs beside, after the console
+        # listens; on a first boot (no type yet) it still comes first.
+        catalog_seeding: asyncio.Task[None] | None = None
+        if await app.state.pool.fetchval("SELECT 1 FROM objects WHERE type = 'Type' LIMIT 1"):
+            catalog_seeding = asyncio.create_task(_seed_catalog_beside(app.state.pool))
+        else:
+            await seed_catalog(Actions(app.state.pool))
         # manifests = file helpers + search-engine dorking + osint4all suggest sources
         searches = search_manifests()
         app.state.manifests = {**load_manifests(_HELPERS_DIR), **searches, **suggest_manifests()}
@@ -255,6 +263,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             yield
         finally:
             stalls.stop()
+            if catalog_seeding is not None:
+                catalog_seeding.cancel()
+                with suppress(asyncio.CancelledError):
+                    await catalog_seeding
             if prime is not None:
                 prime.cancel()
                 with suppress(asyncio.CancelledError):
@@ -272,6 +284,16 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
                 await app.state.redis.aclose()
             if own:
                 await app.state.pool.close()
+
+    async def _seed_catalog_beside(pool: asyncpg.Pool) -> None:
+        """The catalog of types, seeded again after the console listens. It is idempotent: a
+        failure is one line in the log and the types already there stay."""
+        try:
+            await seed_catalog(Actions(pool))
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - the console must not stop for it
+            _log.warning("the catalog of types could not be seeded again at start", exc_info=True)
 
     first_use.load()
     app = FastAPI(title="Osiris Object Set Service", lifespan=lifespan)
@@ -2545,7 +2567,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         way = await asyncio.to_thread(agent_status.helper_way, state, helper)
         at = time.time()
         ok, detail = await send(job, agent_status.helper_words(
-            found[1], helper, body.text, way, stop=body.stop))
+            found[1], helper, body.text, way, stop=body.stop), list_sessions=_listed)
         return {"ok": ok, "detail": detail, "at": at}
 
     @app.get("/sessions/{job}/helper/{helper}/handoff", response_model=None)
@@ -2958,7 +2980,8 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         if not found["running"]:
             return {"ok": False, "detail": "It has already finished.", "at": time.time()}
         at = time.time()
-        ok, detail = await send(job, agent_status.shell_stop_words(found["name"], shell))
+        ok, detail = await send(job, agent_status.shell_stop_words(found["name"], shell),
+                                list_sessions=_listed)
         return {"ok": ok, "detail": detail, "at": at}
 
     @app.get("/agents/status", response_model=None)
@@ -2969,6 +2992,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         and its generation on its seat: {number, rests_on_offset, seat, agent}, or null when the
         session never mounted or its agent never held a seat."""
         from src.orchestrator import agent_status
+        from src.orchestrator.harness_process import runs
         from src.orchestrator.trigger import HarnessListUnreadable
 
         if (denied := _home_guard(request, reading=True)) is not None:
@@ -2976,7 +3000,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         async def read() -> dict[str, Any]:
             try:
                 running = {str(r.get("id") or str(r.get("sessionId"))[:8])
-                           for r in await _listed_lately()}
+                           for r in await _listed_lately() if runs(r)}
             except HarnessListUnreadable:
                 running = None
             out = await asyncio.to_thread(agent_status.read_status, running)
@@ -3071,7 +3095,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             sender = await known_agent(p, body.sender)
             if sender is None:
                 return {"ok": False, "detail": "That is not an agent on the roster."}
-        ok, detail = await send(body.session, body.text, sender=sender)
+        ok, detail = await send(body.session, body.text, sender=sender, list_sessions=_listed)
         return {"ok": ok, "detail": detail}
 
     @app.post("/agents/trust", response_model=None)
@@ -3113,6 +3137,29 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         from src.orchestrator import agent_chat
 
         return _home_guard(request) or await agent_chat.compact(p, body.session, body.keep)
+
+    @app.get("/agents/continue/plan", response_model=None)
+    async def agents_continue_plan_route(
+        request: Request, session: str, at: str, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Where a copy from this message would end, for the question before the click. Writes
+        nothing. This console on this machine only."""
+        from src.orchestrator import agent_chat
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return await agent_chat.continue_plan(p, session, at)
+
+    @app.post("/agents/continue", response_model=None)
+    async def agents_continue_route(
+        request: Request, body: AgentContinueBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """A new chat from a message of this one: the chat is copied up to the end of that turn,
+        the running one is stopped after the copy is checked, the copy starts. One click of the
+        person: only this console on this machine, and nothing else calls it."""
+        from src.orchestrator import agent_chat
+
+        return _home_guard(request) or await agent_chat.continue_from(p, body.session, body.at)
 
     @app.post("/agents/new-chat", response_model=None)
     async def agents_new_chat_route(
@@ -3903,6 +3950,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     from src.api.unchanged import Unchanged
 
     app.add_middleware(Unchanged)       # a list the page already holds is not sent again
+    from src.api.sent_once import SentOnce
+
+    app.add_middleware(SentOnce)        # a message sent again after a lost answer is not done twice
     # Text over the wire is compressed: the page's scripts and styles are about 970 kB raw and went
     # out uncompressed (JSON answers too). Event streams are left alone by the middleware itself.
     # Level 5, not the default 9: the cost is the server's, on every request.
@@ -4453,6 +4503,11 @@ class PermissionAnswerBody(BaseModel):
 class AgentActBody(BaseModel):
     session: str
     interrupt: bool = False
+
+
+class AgentContinueBody(BaseModel):
+    session: str
+    at: str
 
 
 class AgentCompactBody(BaseModel):

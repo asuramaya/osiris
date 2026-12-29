@@ -98,11 +98,11 @@ async def test_forty_in_a_folder_is_the_most(client: httpx.AsyncClient, tmp_path
 
 async def test_a_send_that_fails_leaves_no_file(client: httpx.AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     async def fail(session: str, text: str, sender: str | None = None) -> tuple[bool, str]:
-        return False, "That session is not running. Resume it first."
+        return False, "It is not running, so nothing was sent. Start it first."
 
     monkeypatch.setattr("src.orchestrator.home_actions.send", fail)
     r = await client.post("/sessions/sess1/picture", json={"text": "x", "pictures": [b64(PNG)]})
-    assert r.json() == {"ok": False, "detail": "That session is not running. Resume it first.", "pictures": 0}
+    assert r.json() == {"ok": False, "detail": "It is not running, so nothing was sent. Start it first.", "pictures": 0}
     assert not list((tmp_path / ".osiris-pasted").glob("p-*"))
 
 

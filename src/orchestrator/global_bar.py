@@ -70,15 +70,16 @@ async def agents_part(
     list_sessions: Callable[[], Awaitable[list[dict[str, Any]]]] | None = None,
 ) -> dict[str, Any]:
     """How many agents are working and how many are idle, from Claude Code's own list."""
-    from src.orchestrator.harness_process import roster_strict
+    from src.orchestrator.harness_process import roster_strict, runs
     from src.orchestrator.trigger import HarnessListUnreadable
 
     try:
         listed = await (list_sessions or roster_strict)()
     except HarnessListUnreadable as exc:
         raise Unreadable("Claude Code's list of running agents could not be read.") from exc
-    working = sum(1 for r in listed if r.get("status") == "busy")
-    return {"working": working, "idle": len(listed) - working}
+    up = [r for r in listed if runs(r)]
+    working = sum(1 for r in up if r.get("status") == "busy")
+    return {"working": working, "idle": len(up) - working}
 
 
 async def needs_you_part(needs: Callable[[], Awaitable[dict[str, Any]]]) -> int:

@@ -2266,8 +2266,8 @@ async def _confirm_listener(job: dict[str, Any], agents_json: Any) -> bool:
     except (OSError, TimeoutError, ValueError):
         return False
     for r in rows:
-        if not isinstance(r, dict):
-            continue
+        if not isinstance(r, dict) or not harness_process.runs(r):
+            continue        # listed with its process gone: nobody is there to read anything
         rsid = str(r.get("sessionId") or "")
         rid = str(r.get("id") or "")
         if rid in ids or rsid in ids or (rsid and rsid[:8] in ids):
@@ -4201,14 +4201,15 @@ def _harness_row_is_live(
     row: dict[str, Any], *, read_cmdline: Any = None, claimed: bool = False,
 ) -> bool:
     """A `claude agents --json` row counts as a genuinely live session only when its own
-    `state` is not failed/completed and (when the row names one) its own `pid` is actually
+    `state` is not failed/completed and it names a `pid` (harness_process.runs) that is actually
     alive on this box, checked against `/proc`, never assumed from a static roster line.
     This fixes a real specimen: one row for a session kept naming `"status": "idle",
     "state": "failed"`, its pid long dead, and never left the harness's own roster, so
     `_launch_twin_check` kept refusing every relaunch as `already-live` forever, off a
-    process that no longer existed. A row with no `pid` at all (a harness version that
-    doesn't report one) is trusted on `state` alone, never refused for a signal it never
-    carried.
+    process that no longer existed. A row with no `pid` is a session whose process is gone: after a
+    restart of the computer the harness goes on listing it as blocked or working. Trusting its
+    `state` made it a twin of itself, so it could be neither started nor woken. A body that is
+    being started is listed with its pid from the first moment on (measured over a respawn).
 
     A background-spare process is never a real session, regardless of state: one dead pid's
     argv turned out to be a warm-spare claim process (`claude bg-spare --bg-spare <sock>`),
@@ -4220,11 +4221,10 @@ def _harness_row_is_live(
     `/proc`)."""
     if row.get("state") in ("failed", "completed"):
         return False
-    pid = row.get("pid")
-    if pid is None:
-        return True
+    if not harness_process.runs(row):
+        return False
     try:
-        pid_int = int(pid)
+        pid_int = int(row["pid"])
     except (TypeError, ValueError):
         return False
     if not Path(f"/proc/{pid_int}").exists():

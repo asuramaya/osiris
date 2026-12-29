@@ -149,7 +149,7 @@ function ovMsgHtml(n, scope, sessions, now) {
     (ovCan(n) ? '<button type="button" class="ov-word" data-ov="answer" data-key="' + ovEsc(key) + '" aria-pressed="' + picked + '">Answer</button><button type="button" class="ov-word" data-ov="decide" data-key="' + ovEsc(key) + '">You decide</button>' : '') +
     '<button type="button" class="ov-word" data-ov="later" data-key="' + ovEsc(key) + '" aria-expanded="' + (OV.later === key) + '">Later</button>' +
     (n.source === 'thread' && !n.away ? '<button type="button" class="ov-word" data-story="' + ovEsc(n.id) + '">Story</button>' : '') +   // the table does not list it while it waits: its story opens from here
-    (OV.tabled ? '<button type="button" class="ov-word" data-ov="shut" data-key="' + ovEsc(key) + '">Close</button>' : '') +
+    (OV.tabled ? '<button type="button" class="ov-word" data-ov="shut" data-key="' + ovEsc(key) + '">Hide</button>' : '') +
     (can.indexOf('close') >= 0 ? '<button type="button" class="ov-word" data-ov="done" data-key="' + ovEsc(key) + '">It is done</button>' : '') +
     (n.session ? '<button type="button" class="ov-word" data-ov="conversation" data-id="' + ovEsc(n.session) + '">Open conversation</button>' : '');
   var later = OV.later === key ? '<div class="ov-later" role="group" aria-label="Put it off until">' + [['evening', 'this evening'], ['tomorrow', 'tomorrow'], ['week', 'next week'], ['change', 'when it changes']].map(function(w) {

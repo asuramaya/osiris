@@ -84,6 +84,18 @@ def _sub_console_port(text: str, value: Any) -> str:
     return re.sub(r"--port \d+", f"--port {int(value)}", text)
 
 
+def _sub_console_listen(text: str, values: dict[str, Any]) -> str:
+    """The console's socket unit: its `ListenStream=` is the address the settings name (the
+    service itself takes the socket as descriptor 3 and has no --host or --port)."""
+    host = values.get("daemon.osiris_console.host")
+    port = values.get("daemon.osiris_console.port")
+    if host is None and port is None:
+        return text
+    return re.sub(r"(?m)^ListenStream=(\S+):(\d+)$",
+                  lambda m: f"ListenStream={host if host is not None else m.group(1)}:"
+                            f"{int(port) if port is not None else m.group(2)}", text)
+
+
 def _sub_console_graceful_timeout(text: str, value: Any) -> str:
     """THE CONSOLE GRACEFUL SHUTDOWN: same shape as `_sub_console_host`/
     `_sub_console_port` above. A plain regex replace against the flag's own literal on
@@ -292,6 +304,16 @@ def render(deploy_dir: Path, out_dir: Path, values: dict[str, Any]) -> int:
             if new_text != text:
                 rendered += 1
             (out_user_dir / name).write_text(new_text)
+
+    # the sockets beside the services: written out where a setting changes them
+    sock = user_dir / "osiris-console.socket"
+    if user_dir.is_dir() and sock.is_file():
+        text = sock.read_text()
+        new_text = _sub_console_listen(text, values)
+        if new_text != text:
+            rendered += 1
+            (out_dir / "user").mkdir(parents=True, exist_ok=True)
+            (out_dir / "user" / sock.name).write_text(new_text)
 
     return rendered
 

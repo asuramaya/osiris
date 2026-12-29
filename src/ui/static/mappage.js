@@ -8,7 +8,7 @@
  *
  * On a phone it is the same picture, upright, and what opens at the right lies over it there. The dots need a wider page.
  *
- * "Every dot" is a choice inside it: the drawing of all things at once (space.js). It is read only when it is asked for.
+ * "Show all as dots" is a choice inside it: the drawing of all things at once (space.js). It is read only when it is asked for.
  *
  *   mapGlobal()  opens Global with Map chosen
  *   mpSync()     Global was drawn, or something else was: the Map takes the width, or gives it back
@@ -25,7 +25,7 @@ function mpKey(name) { return String(name || '').toLowerCase(); }
 function mpHeadHtml() {
   return '<button type="button" id="mp-back" class="mp-back" data-mp="back">Back</button><nav id="mp-path" class="mp-path" aria-label="Where on the map"></nav>' +
     '<input id="mp-q" class="mp-q" type="text" placeholder="Filter by words" aria-label="Filter the map by words" autocomplete="off" enterkeyhint="done"><button type="button" id="mp-clear" class="gm-chip" data-mp="clear" hidden>Clear the filter</button>' +
-    '<button type="button" id="mp-dots" class="gm-chip" data-mp="dots" aria-pressed="' + !!MP.dots + '" title="Every single thing as a dot">Every dot</button>' +
+    '<button type="button" id="mp-dots" class="gm-chip" data-mp="dots" aria-pressed="' + !!MP.dots + '" title="Every single thing drawn as a dot of its own">Show all as dots</button>' +
     (MP.dots ? gmWays('map') : '<button type="button" class="gm-chip" data-det-toggle aria-controls="det-side" aria-pressed="' + !!MP.side + '">Details</button>');
 }
 function mpWanted() {

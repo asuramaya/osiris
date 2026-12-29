@@ -11,11 +11,12 @@ GROUPS: tuple[tuple[str, str, str], ...] = (
     ("agents", "Agents and mail", "When mail may wake an agent, and how often."),
     ("jobs", "Background jobs", "What Osiris does by itself on a schedule."),
     ("filing", "Filing suggestions", "How many suggestions you are asked to judge."),
-    ("storage", "Backups", "How much is kept, when backups run, and when you are warned. The "
-     "copies themselves, and the places they go, are on the Backups page."),
+    ("storage", "Keeping copies", "How much is kept, when copies are made, and when you are "
+     "warned. The copies themselves, and the places they go, are on the Backups page."),
     ("map", "Map", "How the map is laid out."),
     ("keys", "Outside services", "Keys for services Osiris reads from."),
-    ("services", "Services", "Memory, connections and addresses of Osiris's own programs."),
+    ("services", "Programs of Osiris",
+     "Memory, connections and addresses of Osiris's own programs."),
     ("trouble", "Troubleshooting", "Measuring tools. They slow Osiris down while they are on."),
 )
 

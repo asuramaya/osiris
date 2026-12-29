@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
 import scripts.osiris_hook as osiris_hook
 from scripts.osiris_hook import (
     ALARM_PCT,
@@ -1415,6 +1416,17 @@ def test_statusline_retries_once_before_giving_up(monkeypatch: Any, tmp_path: Pa
     assert "team 7" in out and "ago" not in out   # and it counts as LIVE, not stale
 
 
+def _settle_lines(at: str = "2026-12-24T10:00:00.000Z", *, complete: bool = True,
+                  call: str = "t1") -> str:
+    """What a conversation holds of one settle: the call and its answer."""
+    return "".join(json.dumps(e) + "\n" for e in (
+        {"type": "assistant", "timestamp": at, "message": {"content": [
+            {"type": "tool_use", "id": call, "name": "mcp__osiris__settle", "input": {}}]}},
+        {"type": "user", "timestamp": at, "message": {"content": [
+            {"type": "tool_result", "tool_use_id": call,
+             "content": json.dumps({"complete": complete, "boxes": {}})}]}}))
+
+
 def test_cmd_stop_self_compacts_once_when_every_box_is_complete(
     monkeypatch: Any, tmp_path: Path,
 ) -> None:
@@ -1426,7 +1438,7 @@ def test_cmd_stop_self_compacts_once_when_every_box_is_complete(
     t.write_text(json.dumps({
         "type": "assistant",
         "message": {"model": "claude-sonnet-5", "usage": {"input_tokens": 180000}},
-    }) + "\n")
+    }) + "\n" + _settle_lines())
     phases: list[str] = []
 
     def _fake_post(url: str, data: dict[str, Any], timeout: int = 3) -> dict[str, Any] | None:
@@ -1466,7 +1478,7 @@ def test_cmd_stop_self_compacts_even_after_the_soft_nudge_already_fired(
     t.write_text(json.dumps({
         "type": "assistant",
         "message": {"model": "claude-sonnet-5", "usage": {"input_tokens": 184000}},
-    }) + "\n")
+    }) + "\n" + _settle_lines())
     phases: list[str] = []
 
     def _fake_post(url: str, data: dict[str, Any], timeout: int = 3) -> dict[str, Any] | None:
@@ -1589,6 +1601,8 @@ def test_self_compacted_marker_from_a_dead_life_does_not_mute_the_seam(
     import os as _os
     t = tmp_path / "t.jsonl"
     _boundary_transcript(t, used=180000, boundary_ts="2026-09-07T12:00:00.000Z")
+    with t.open("a") as fh:
+        fh.write(_settle_lines("2026-09-07T13:00:00.000Z"))
     phases: list[str] = []
 
     def _fake_post(url: str, data: dict[str, Any], timeout: int = 3) -> dict[str, Any] | None:
@@ -2075,6 +2089,32 @@ def test_precompact_fallback_stays_silent_when_already_settled(
     assert seen == []
 
 
+def test_the_note_before_a_compaction_says_what_the_last_settle_does_not_cover(
+    tmp_path: Path, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(osiris_hook, "_post",
+                        lambda *a, **k: {"result": {"decisions recorded this session": True}})
+    seen: list[list[str]] = []
+    monkeypatch.setattr(osiris_hook.subprocess, "run",
+                        lambda args, **kw: seen.append(args)
+                        or subprocess.CompletedProcess(args, 0, stdout="", stderr=""))
+    t = tmp_path / "t.jsonl"
+    hook = {"session_id": "settled00-0000-4000-8000-000000000000", "cwd": "/repo",
+            "transcript_path": str(t)}
+    t.write_text(_settle_lines())
+    assert _cmd_precompact(hook) == 0
+    notes = [a for a in seen if "--decisions" in a]
+    assert notes == []
+    t.write_text(_settle_lines() + _call("Edit") + _asked("One thing more"))
+    assert _cmd_precompact(hook) == 0
+    (note,) = json.loads([a for a in seen if "--decisions" in a][0][3])
+    assert note["summary"].startswith("MACHINE-MINTED FALLBACK HANDOFF: work after the last "
+                                      "settle (10:00 UTC) is in no hand-over")
+    assert "The hand-over of 10:00 UTC stands: read it first" in note["rationale"]
+    assert "1 tool call and 1 new message" in note["rationale"]
+
+
 # --- /mail with fyi rows and the ack act: through a real (fake) CLI -----------------------------
 
 def _fake_cli(tmp_path: Path, canned: str) -> tuple[str, Path]:
@@ -2147,6 +2187,10 @@ class _Life:
         if shown is not None:
             self.show(shown)
 
+    def add(self, lines: str) -> None:
+        with self.transcript.open("a") as fh:
+            fh.write(lines)
+
     def show(self, pct: int, *, ts: float | None = None) -> None:
         sig = json.dumps(["/x", "claude-opus-5-6", pct, 1_000_000, [1, 2], ""])
         (self.renders / f"{_SID}.json").write_text(
@@ -2216,9 +2260,86 @@ def test_a_settled_session_past_the_line_is_compacted_at_the_end_of_a_forced_tur
     monkeypatch: Any, tmp_path: Path,
 ) -> None:
     life = _Life(monkeypatch, tmp_path, shown=74, boxes={"decisions": True, "orders": None})
+    life.add(_settle_lines())
     assert life.stop(stop_hook_active=True) == ""
     assert "self_compact" in life.calls and life.pct == 74
     assert life.stop() == "" and "self_compact" not in life.calls  # once a life
+
+
+def _call(name: str, call: str = "w1", at: str = "2026-12-24T10:05:00.000Z", **given: Any) -> str:
+    return json.dumps({"type": "assistant", "timestamp": at, "message": {"content": [
+        {"type": "tool_use", "id": call, "name": name, "input": given}]}}) + "\n"
+
+
+def _asked(words: str, **more: Any) -> str:
+    return json.dumps({"type": "user", "timestamp": "2026-12-24T10:06:00.000Z",
+                       "message": {"content": words}, **more}) + "\n"
+
+
+@pytest.mark.parametrize(("after", "words"), [
+    ("", ""),
+    (_call("Read") + _call("mcp__osiris__inbox") + _call("ToolSearch"), ""),
+    (_call("mcp__osiris__thread", action="annotate"), ""),
+    (_asked("Stop hook feedback: go on", isMeta=True) + _asked("<command-name>/x")
+     + _asked("<task-notification>done") + _asked("\u250c\u2500 osiris mail"), ""),
+    (_call("Edit"), "1 tool call"),
+    (_call("mcp__osiris__record_decision") + _call("Bash", command="make"), "2 tool calls"),
+    (_asked("One thing more"), "1 new message"),
+    (_call("mcp__osiris__send") + _asked("And this"), "1 tool call and 1 new message"),
+    (_settle_lines("2026-12-24T11:00:00.000Z", complete=False, call="t2") + _call("Edit"),
+     "1 tool call"),
+    (_call("Edit") + _settle_lines("2026-12-24T11:00:00.000Z", call="t2"), ""),
+])
+def test_what_came_after_the_last_complete_settle(tmp_path: Path, after: str, words: str) -> None:
+    t = tmp_path / "t.jsonl"
+    copy = json.loads(_call("Edit")) | {"type": "api-request-blob"}     # not a call of its own
+    t.write_text(_call("Edit") + _settle_lines() + json.dumps(copy) + "\n" + after)
+    got = osiris_hook._uncovered(osiris_hook._since_settle(str(t)))
+    assert got == (f"since the settle at 10:00 UTC: {words}" if words else "")
+
+
+def test_a_settle_on_the_command_line_counts_and_one_of_an_earlier_life_does_not(
+    tmp_path: Path,
+) -> None:
+    t = tmp_path / "t.jsonl"
+    t.write_text(_call("Bash", call="b1", command="osiris settle --standing-orders unchanged")
+                 + json.dumps({"type": "user", "message": {"content": [
+                     {"type": "tool_result", "tool_use_id": "b1",
+                      "content": [{"type": "text", "text": "  complete     yes\n"}]}]}}) + "\n")
+    assert osiris_hook._uncovered(osiris_hook._since_settle(str(t))) == ""
+    with t.open("a") as fh:
+        fh.write(json.dumps({"type": "system", "subtype": "compact_boundary"}) + "\n")
+    assert osiris_hook._uncovered(osiris_hook._since_settle(str(t))) == \
+        "no complete settle in this life"
+    assert osiris_hook._since_settle(str(tmp_path / "gone")) is None
+
+
+def test_no_compaction_is_sent_until_a_settle_covers_the_newest_work(
+    monkeypatch: Any, tmp_path: Path,
+) -> None:
+    life = _Life(monkeypatch, tmp_path, shown=74, boxes={"decisions": True})
+    life.add(_settle_lines() + _call("Edit"))
+    said = life.stop()
+    assert "since the settle at 10:00 UTC: 1 tool call" in said and "settle() once more" in said
+    assert "self_compact" not in life.calls
+    assert life.stop() == "" and "self_compact" not in life.calls     # said once, still held
+    life.add(_settle_lines("2026-12-24T11:00:00.000Z", call="t2"))
+    assert life.stop(stop_hook_active=True) == "" and "self_compact" in life.calls
+
+
+def test_a_habit_of_working_after_each_settle_cannot_loop_and_at_85_it_goes_anyway(
+    monkeypatch: Any, tmp_path: Path,
+) -> None:
+    life = _Life(monkeypatch, tmp_path, shown=74, boxes={"decisions": True})
+    said = []
+    for n in range(5):
+        life.add(_settle_lines(f"2026-12-24T1{n}:00:00.000Z", call=f"s{n}") + _call("Edit"))
+        said.append(bool(life.stop(stop_hook_active=n > 0)))
+    assert said == [True, True, False, False, False] and "self_compact" not in life.calls
+    life.show(84)
+    assert life.stop() == "" and "self_compact" not in life.calls
+    life.show(85)       # the program would soon do it by itself: now it goes all the same
+    assert life.stop() == "" and "self_compact" in life.calls
 
 
 def test_an_unsettled_session_is_never_compacted(monkeypatch: Any, tmp_path: Path) -> None:

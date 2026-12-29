@@ -35,8 +35,8 @@ def test_the_dump_that_caught_up_at_wake_is_reported_late_with_how_late() -> Non
     got = mr.assess("the 04:30 dump", DUMP, at(12, 10, 54), at(12, 17))
 
     assert got["status"] == "late"
-    assert got["sentence"] == ("the 04:30 dump was due at 04:30 on 11-12 and ran at 10:54, "
-                               "6.4 h late (the box was probably asleep or off)")
+    assert got["sentence"] == ("the 04:30 dump should have run at 04:30 on 12 Nov; it ran at "
+                               "10:54, 6.4 hours late. The computer was probably asleep or off.")
 
 
 def test_a_run_within_the_grace_is_on_time() -> None:
@@ -49,9 +49,9 @@ def test_a_job_that_is_due_and_has_not_run_is_waiting() -> None:
     got = mr.assess("the nightly housekeeping", mr.Slot(2, 15), at(11, 2, 15), at(12, 10, 54))
 
     assert got["status"] == "waiting"
-    assert got["sentence"] == ("the nightly housekeeping was due at 02:15 on 11-12 and has not "
-                               "run yet; it last ran at 02:15 on 11-11 (the box was probably "
-                               "off, or the worker restarted after the slot)")
+    assert got["sentence"] == ("the nightly housekeeping should have run at 02:15 on 12 Nov and "
+                               "has not run yet; it last ran at 02:15 on 11 Nov. The computer was "
+                               "probably off, or the worker restarted after that time.")
 
 
 def test_a_slot_that_has_only_just_come_due_is_not_yet_a_problem() -> None:
@@ -121,7 +121,7 @@ class _Pool:
 
 async def test_the_section_lists_a_late_timer_and_a_worker_job_that_has_not_run() -> None:
     timers: list[dict[str, Any]] = [
-        {"unit": "osiris-backup.timer", "label": "dumps (pg_dump, daily)",
+        {"unit": "osiris-backup.timer", "label": "full copies of the database, daily",
          "schedule": "*-*-* 04:30:00", "active_state": "active",
          "last_trigger": "Thu 2026-11-12 10:54:47 CST"},
         {"unit": "osiris-wal-pull.timer", "label": "WAL pull", "schedule": "*:0/15",
@@ -136,13 +136,14 @@ async def test_the_section_lists_a_late_timer_and_a_worker_job_that_has_not_run(
 
     assert out["checked"] == 5  # the every-15-minute timer has no slot to miss
     assert out["problems"] == [
-        "the nightly housekeeping was due at 02:15 on 11-12 and has not run yet; it last ran "
-        "at 02:15 on 11-11 (the box was probably off, or the worker restarted after the slot)",
-        "the nightly database compaction was due at 03:00 on 11-12 and has not run yet; it "
-        "last ran at 03:00 on 11-11 (the box was probably off, or the worker restarted after "
-        "the slot)",
-        "dumps (pg_dump, daily) was due at 04:30 on 11-12 and ran at 10:54, 6.4 h late "
-        "(the box was probably asleep or off)"]
+        "the nightly tidy-up of storage should have run at 02:15 on 12 Nov and has not run "
+        "yet; it last ran at 02:15 on 11 Nov. The computer was probably off, or the worker "
+        "restarted after that time.",
+        "the nightly shrinking of the database should have run at 03:00 on 12 Nov and has not "
+        "run yet; it last ran at 03:00 on 11 Nov. The computer was probably off, or the worker "
+        "restarted after that time.",
+        "full copies of the database, daily should have run at 04:30 on 12 Nov; it ran at "
+        "10:54, 6.4 hours late. The computer was probably asleep or off."]
 
 
 async def test_an_unreadable_job_record_is_named_and_never_raises() -> None:

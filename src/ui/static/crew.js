@@ -5,7 +5,7 @@
 if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { homeText, homeAgo, homePost, pctHtml } = require('./home.js');
   var { detWorkState } = require('./details.js');
-  var { markKey, markSvg, markWords } = require('./agentmark.js');
+  var { markKey, markShort, markSvg, markWords } = require('./agentmark.js');
   var { listFilter, listAgentOrder, listProjectOrder, listBarParts, listStable, listInitials, listGone, listOff, LIST } = require('./agentlist.js');
 }
 // What a system is called: the lead's name and the word
@@ -53,7 +53,7 @@ function crewActsHtml(a, ui) {
   if (!a || !a.can) return '';
   var of = ui.acting && ui.acting.job === a.id ? ui.acting : null, id = homeText(a.id);
   if (of && of.ask) {
-    return '<div class="crew-ask" role="group" aria-label="Confirm"><p>' + homeText(CREW_ASK[of.ask].ask(a.name)) + '</p><button type="button" class="home-act" data-crew="sure" data-id="' + id + '"' + (of.busy ? ' disabled aria-busy="true"' : '') + '>' + (of.busy ? 'Working…' : CREW_ASK[of.ask].words) + '</button> ' +
+    return '<div class="crew-ask" role="group" aria-label="Confirm"><p>' + homeText((a.state === 'condensing' && of.ask !== 'remove' ? 'Its memory is being condensed right now, and that would be cut off. ' : '') + CREW_ASK[of.ask].ask(a.name)) + '</p><button type="button" class="home-act" data-crew="sure" data-id="' + id + '"' + (of.busy ? ' disabled aria-busy="true"' : '') + '>' + (of.busy ? 'Working…' : CREW_ASK[of.ask].words) + '</button> ' +
       (of.busy ? '' : '<button type="button" class="home-act" data-crew="unsure">Cancel</button>') + '</div>';
   }
   var runs = a.can.indexOf('send') >= 0, ended = a.can.indexOf('resume') >= 0;
@@ -125,7 +125,7 @@ async function crewPerm(id, answer) {
 // Does this agent need the operator: it waits for an answer, or Global counts something of its.
 // Once what is asked of the operator is read, an agent needs you when something is asked of you in its name (the same questions as the
 // "for you" of the Work tab); until then, when it waits. The number beside it is how many.
-function crewNeeds(s) { var f = CREW.needs && CREW.needs.count != null ? CREW.needs.flags : null; return f ? !!f[s.id] : s.state === 'waiting'; }
+function crewNeeds(s) { var f = CREW.needs && CREW.needs.count != null ? CREW.needs.flags : null; return markKey(s) !== 'off' && (f ? !!f[s.id] : s.state === 'waiting'); }   // whoever does not run is said to be not running; its question stands in Needs you
 // The number beside Global, the one at the foot and the one on the Work tab are one number: whichever read is newer is given to the others.
 function crewNeedsShare(n) { if (typeof n === 'number' && typeof CHIN !== 'undefined' && CHIN.data && !CHIN.standIn && CHIN.data.needs_you !== n) { CHIN.data.needs_you = n; if (typeof chinPaint === 'function') chinPaint(); } }
 function crewAsked(s) { var f = CREW.needs && CREW.needs.count != null ? CREW.needs.flags : null; return f && f[s.id] ? Number(f[s.id]) || 0 : 0; }
@@ -140,7 +140,7 @@ function crewAgentHtml(s, live, at, roles) {
     (st.context != null ? '. Its memory is ' + Math.max(0, Math.min(100, st.context)) + '% full' : '') + (st.mail ? '. ' + crewCount(st.mail, 'unread message') : '') +
     (running ? '. ' + crewCount(running, 'helper or command') + ' running' : '');
   var key = needs ? 'waiting' : markKey(s), symbol = '<span class="crew-symw">' + markSvg(key) + '</span>';
-  var word = needs ? CREW_NEEDS : key === 'working' ? '' : '<span class="crew-state">' + homeText(markWords(s)) + '</span>';
+  var word = needs ? CREW_NEEDS : key === 'working' ? '' : '<span class="crew-state">' + homeText(typeof markShort === 'function' ? markShort(s) : markWords(s)) + '</span>';
   return '<div class="crew-agent' + (role && role.role === 'worker' && role.leader ? ' crew-worker' : '') + '" draggable="true" data-key="' + homeText(s.name.toLowerCase()) + '" data-state="' + state + '"><button type="button" class="talk-pick crew-row" data-job="' + homeText(s.id) + '"' + (at.job === s.id ? ' aria-current="true"' : '') +   // the agent stays marked while one of its helpers is open
     ' aria-label="' + homeText(tip) + '" title="' + homeText(tip) + '">' + symbol +
     '<span class="crew-init" aria-hidden="true">' + homeText((CREW.ini && CREW.ini[s.name]) || s.name.charAt(0).toUpperCase()) + '</span><span class="crew-nm">' + homeText(s.name) + '</span>' + (st.context != null ? pctHtml(Math.max(0, Math.min(100, st.context)), 'crew-ctx') : '') +
@@ -184,8 +184,9 @@ async function crewTrust(seat) {
 }
 function crewOffHtml(seats, project, ui) {
   return seats.map(function(a) {
+    var asked = (ui.asked || {})[String(a.name).toLowerCase()], words = asked ? markWords(asked) : 'Not running';
     var said = ui.said['start:' + a.id], busy = ui.busy['start:' + a.id];
-    return '<div class="crew-off" title="' + homeText(a.name) + ' is not running"><span class="crew-symw">' + markSvg('off') + '</span><span class="crew-init" aria-hidden="true">' + homeText(a.name.charAt(0).toUpperCase()) + '</span><span class="talk-pick-name crew-nm">' + homeText(a.name) + '</span><span class="crew-state">Not running</span><button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '" title="Continues its last session, or starts a new one. Uses your usage."' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? '<span data-starting="' + homeText(a.id) + '" data-short="1">' + homeText(startingWords(a.id, true) || 'Starting\u2026') + '</span>' : 'Start') + '</button></div>' +
+    return '<div class="crew-off" title="' + homeText(asked ? a.name + ': ' + words.toLowerCase() + (asked.line ? ': ' + asked.line : '') : a.name + ' is not running') + '"><span class="crew-symw">' + markSvg('off') + '</span><span class="crew-init" aria-hidden="true">' + homeText(a.name.charAt(0).toUpperCase()) + '</span>' + (asked ? '<button type="button" class="talk-pick crew-nm crew-askedof" data-job="' + homeText(asked.id) + '" aria-label="' + homeText(a.name + ', ' + words) + '">' + homeText(a.name) + '</button>' : '<span class="talk-pick-name crew-nm">' + homeText(a.name) + '</span>') + '<span class="crew-state">' + homeText(asked ? markShort(asked) : words) + '</span><button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '" title="Continues its last session, or starts a new one. Uses your usage."' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? '<span data-starting="' + homeText(a.id) + '" data-short="1">' + homeText(startingWords(a.id, true) || 'Starting\u2026') + '</span>' : 'Start') + '</button></div>' +
       (said && said.trust ? crewTrustHtml(a, said.trust, busy) : said ? '<div class="home-result ' + (said.ok ? 'ok' : 'bad') + '" role="' + (said.ok ? 'status' : 'alert') + '">' + homeText(said.detail) + (said.again ? ' <button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '">Try again</button>' : '') + '</div>' : '');
   }).join('');
 }
@@ -195,6 +196,7 @@ function crewTreeHtml(sessions, seats, ui, at) {
   // before the first answer about the agents the list says nothing: quiet placeholder rows, never "No agent is running."
   if (sessions === null) return '<div class="crew-skel" role="status" aria-label="Reading the agents"><span></span><span></span><span></span><span></span><span></span></div>';
   CREW.ini = listInitials(sessions.filter(function(s) { return !listGone(s); }).map(function(s) { return s.name; }));
+  ui.asked = {}; sessions.forEach(function(s) { if (s.asked && listGone(s)) ui.asked[s.name.toLowerCase()] = s; });   // stopped with a question: it stands at its line
   sessions = listFilter(sessions, LIST.view, LIST.q, ui.roles);
   var activity = {}; sessions.forEach(function(s) { if (String(s.at || '') > String(activity[s.project] || '')) activity[s.project] = s.at; });
   var by = {}, get = function(p) { return by[p] || (by[p] = { live: [], off: [] }); }, here = {};

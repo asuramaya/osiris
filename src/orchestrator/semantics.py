@@ -30,7 +30,9 @@ import asyncio
 import hashlib
 import logging
 import os
+import sys
 import time
+import uuid
 from typing import Any, Protocol
 
 import asyncpg
@@ -251,13 +253,13 @@ async def embed_backfill(
 
 # --- query side: the cached matrix + brute-force cosine ---------------------------------
 
-_matrix_cache: dict[str, Any] = {}  # fingerprint → (ids, fields, numpy matrix)
+_matrix_cache: dict[str, Any] = {}  # fingerprint → (ids of 16 bytes, fields, matrix)
 
 
 _rebuilds: dict[str, asyncio.Task[Any]] = {}  # model -> the one rebuild in flight
 
 
-async def _matrix(pool: asyncpg.Pool, model: str) -> tuple[list[Any], list[str], Any] | None:
+async def _matrix(pool: asyncpg.Pool, model: str) -> tuple[bytes, list[str], Any] | None:
     """The whole vector index in memory (~7MB at current scale), keyed by a cheap DB
     fingerprint (row count + freshest embedded_at), refreshed when THAT moves, exactly
     as this module's own docstring says, never on a wall clock.
@@ -291,13 +293,13 @@ async def _matrix(pool: asyncpg.Pool, model: str) -> tuple[list[Any], list[str],
     fp = f"{model}:{fp_row['n']}:{fp_row['latest']}"
     hit = _matrix_cache.get("v")
     if hit and hit[0] == fp:
-        cached: tuple[list[Any], list[str], Any] = hit[1]
+        cached: tuple[bytes, list[str], Any] = hit[1]
         return cached
     task = _start_rebuild(pool, model, fp)
     if hit and str(hit[0]).startswith(f"{model}:"):
-        stale: tuple[list[Any], list[str], Any] = hit[1]
+        stale: tuple[bytes, list[str], Any] = hit[1]
         return stale
-    built: tuple[list[Any], list[str], Any] = await asyncio.shield(task)
+    built: tuple[bytes, list[str], Any] = await asyncio.shield(task)
     return built
 
 
@@ -321,40 +323,64 @@ def _start_rebuild(pool: asyncpg.Pool, model: str, fp: str) -> asyncio.Task[Any]
     return task
 
 
+_AT_ONCE = 1000         # vectors read in one step
+
+
 async def _build_matrix(pool: asyncpg.Pool, model: str, fp: str) -> Any:
-    # Built in slices: converting 39k Python float lists to numpy holds the GIL, so a
-    # worker thread would not free the loop; instead each slice is fetched, converted and
-    # followed by a yield, so no one step blocks the loop for more than a slice (the single
-    # fetch + convert blocked it ~1.6 s).
+    """The vectors as the database keeps them, written straight into the one matrix they end in.
+
+    Read as lists they were 25 million Python numbers on the way, joined from pieces and divided
+    into another copy: three times the memory for a moment, and the rows' ids, made between the
+    numbers, then held the emptied pages in the process for as long as the matrix lived."""
     import numpy as np
 
-    ids: list[Any] = []
+    ids = bytearray()           # 16 bytes for each row
     fields: list[str] = []
-    parts: list[Any] = []
+    mat: Any = None
     async with pool.acquire() as conn, conn.transaction():
+        room = await conn.fetchval("SELECT count(*) FROM search_vectors WHERE model=$1", model)
         cur = await conn.cursor(
-            "SELECT object_id, field, vec FROM search_vectors WHERE model=$1", model)
-        while chunk := await cur.fetch(1000):
-            ids.extend(r["object_id"] for r in chunk)
-            fields.extend(r["field"] for r in chunk)
-            parts.append(np.asarray([r["vec"] for r in chunk], dtype=np.float32))
+            "SELECT uuid_send(object_id) AS id, field, array_send(vec) AS vec "
+            "FROM search_vectors WHERE model=$1", model)
+        while chunk := await cur.fetch(_AT_ONCE):
+            part, n = _numbers([r["vec"] for r in chunk]), len(fields)
+            if mat is None:
+                mat = np.empty((max(room, len(chunk)), part.shape[1]), dtype=np.float32)
+            if n + len(chunk) > len(mat):       # written since they were counted
+                more = np.empty((len(chunk) + _AT_ONCE, mat.shape[1]), dtype=np.float32)
+                mat = np.concatenate([mat[:n], more])
+            mat[n:n + len(chunk)] = part
+            ids += b"".join(r["id"] for r in chunk)
+            fields.extend(sys.intern(r["field"]) for r in chunk)
             await asyncio.sleep(0)
-    # The concatenate, the row norms and the divide are whole-matrix numpy work that
-    # releases the GIL, so a worker thread keeps the loop free for the ~190 ms they take.
-    packed = (ids, fields, await asyncio.to_thread(_unit_rows, parts))
+    if mat is None:
+        raise LookupError(f"no vectors of {model}")
+    # whole-matrix numpy work releases the GIL, so a worker thread keeps the loop free for it
+    packed = (bytes(ids), fields, await asyncio.to_thread(_unit_rows, mat[:len(fields)]))
     _matrix_cache["v"] = (fp, packed)
     return packed
 
 
-def _unit_rows(parts: list[Any]) -> Any:
-    """The stacked chunks as one matrix with every row scaled to unit length (a zero row
-    stays zero), so a query is one matrix-vector product."""
+def _numbers(sent: list[bytes]) -> Any:
+    """One row of numbers for each `real[]` in the form the database sends it: 20 bytes about the
+    array, then for each number its length (4 bytes) and the number."""
     import numpy as np
 
-    mat = np.concatenate(parts)
-    norms = np.linalg.norm(mat, axis=1, keepdims=True)
+    each = np.dtype([("length", ">i4"), ("number", ">f4")])
+    count = (len(sent[0]) - 20) // each.itemsize
+    rows = np.frombuffer(b"".join(sent), dtype=[("about", "V20"), ("each", each, (count,))])
+    return rows["each"]["number"]
+
+
+def _unit_rows(mat: Any) -> Any:
+    """The matrix itself, every row scaled to unit length (a zero row stays zero), so a query is
+    one matrix-vector product."""
+    import numpy as np
+
+    norms = np.sqrt(np.einsum("ij,ij->i", mat, mat))
     norms[norms == 0] = 1.0
-    return mat / norms
+    mat /= norms[:, None]
+    return mat
 
 
 def _top_k(mat: Any, qv: list[float], k: int, floor: float) -> list[tuple[int, float]]:
@@ -396,14 +422,14 @@ def warm_in_background(pool: asyncpg.Pool) -> None:
     _warm_task = asyncio.get_running_loop().create_task(warm(pool))
 
 
-SEARCH_REST_SECS = 1800.0    # nobody searched for this long: the vectors leave the memory
+SEARCH_REST_SECS = 300.0     # nobody searched for this long: the vectors leave the memory
 _rest: asyncio.TimerHandle | None = None
 
 
 def warm_while_searched(pool: asyncpg.Pool) -> None:
     """For a server where people search now and then: the model and the vectors are loaded when
     somebody begins to type, not at every start, and go again when nobody searched for a while.
-    They are over a hundred megabytes, and the full search comes only when the typing rests."""
+    They are about 170 megabytes, and the full search comes only when the typing rests."""
     global _rest, _warm_task
     if _rest is not None:
         _rest.cancel()
@@ -436,6 +462,7 @@ async def semantic_candidates(
         ids, fields, mat = packed
         (qv,) = await embedder.embed([q[:_MAX_CHARS]])
         top = await asyncio.to_thread(_top_k, mat, qv, k, floor)
-        return [{"object_id": ids[i], "field": fields[i], "cos": cos} for i, cos in top]
+        return [{"object_id": uuid.UUID(bytes=ids[16 * i:16 * i + 16]), "field": fields[i],
+                 "cos": cos} for i, cos in top]
     except Exception:  # noqa: BLE001 -- the semantic route fails closed, never loudly
         return []

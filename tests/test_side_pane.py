@@ -31,7 +31,7 @@ _DATA = """
 const need=(source,id,title,project,extra)=>Object.assign({source,id,title,project,who:null,since:'2026-12-20T00:00:00Z',acts:['close'],label:'Yours'},extra||{});
 D.data={needs:[
   need('thread','t1','Nobody was asked this','osiris',{default_owner:true}),
-  need('thread','t2','Which colour should it be?','osiris',{who:'Ada',label:'Waiting on you',acts:['answer','close','give','keep']}),
+  need('thread','t2','Which colour should it be?','osiris',{who:'Ada',label:'Needs you',acts:['answer','close','give','keep']}),
   need('session','s1','Cy needs your input','osiris',{label:'Waiting',session:'s1',text:'May I restart the box?',acts:['send']})],
  work:{items:[
   {id:'t1',title:'Nobody was asked this',pile:'yours',project:'osiris',who:null,opened:'2026-12-20T00:00:00Z',can:['close']},
@@ -130,7 +130,7 @@ def test_an_agent_whose_name_is_not_read_yet_is_not_said_to_have_nothing() -> No
 
 def test_in_the_page_nothing_scrolls_and_an_entry_is_answered_finished_and_brought_back(chromium_available: bool) -> None:  # noqa: F811
     items = [{"id": f"w{i}", "title": f"Thing number {i} " + "with a few more words " * 6, "pile": "working", "project": "alpha", "who": "Ada", "opened": "2026-12-23T00:00:00Z", "touched": f"2026-12-23T00:00:{59 - i:02d}Z", "can": ["close", "give"]} for i in range(20)]
-    asks = [{"source": "thread", "id": "q1", "title": "Which colour?", "project": "alpha", "who": "Ada", "since": "2026-12-23T00:00:00Z", "acts": ["answer", "close"], "label": "Waiting on you"}]
+    asks = [{"source": "thread", "id": "q1", "title": "Which colour?", "project": "alpha", "who": "Ada", "since": "2026-12-23T00:00:00Z", "acts": ["answer", "close"], "label": "Needs you"}]
     posts: list[Any] = []
 
     async def go() -> dict[str, Any]:

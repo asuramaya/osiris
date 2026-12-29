@@ -45,7 +45,7 @@ async def test_skip_set_names_live_and_foreign_sessions(
         lambda c, root=None: transcript_stems_by_cwd(c, root=tmp_path))
 
     async def _roster(*, cwd: str | None = None, **k: Any) -> list[dict[str, Any]]:
-        return [{"sessionId": RUNNING, "state": "running"},
+        return [{"sessionId": RUNNING, "state": "running", "pid": os.getpid()},
                 {"sessionId": "dead", "state": "failed"}]
 
     async def _seat(pool: Any, row: dict[str, Any]) -> str | None:

@@ -109,6 +109,7 @@ async def test_sixty_thousand_messages_are_read_once_in_seconds_and_a_page_after
     one = time.monotonic() - began
     print(f"\n60000 rows: first reading {cold:.2f}s (made in {first['took']}s), list again {warm:.3f}s, one talk {one:.3f}s, {len(first['items'])} talks")
     assert again["items"] and page is not None and page["items"]
+    await pool.execute("TRUNCATE fleet_messages CASCADE")      # at once: the cleaning after a test takes them out row by row, which can last minutes
     assert cold < 20 and warm < 1.0 and one < 1.0
 
 

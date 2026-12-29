@@ -115,7 +115,7 @@ async def client(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[httpx.AsyncCl
 async def test_stop_for_a_command_goes_to_its_agent_only_while_it_runs(client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
     said: list[tuple[str, str]] = []
 
-    async def fake(session: str, text: str, sender: str | None = None) -> tuple[bool, str]:
+    async def fake(session: str, text: str, sender: str | None = None, **_: Any) -> tuple[bool, str]:
         said.append((session, text))
         return True, "Delivered."
 

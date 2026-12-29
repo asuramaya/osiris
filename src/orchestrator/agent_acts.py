@@ -24,7 +24,6 @@ OPERATOR = "operator"
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{3,63}$")
 _RUN_DEADLINE = 30.0
 _SETTLE_WAIT = 15.0
-_DEAD = ("done", "stopped", "failed", "completed")
 
 Run = Callable[[list[str]], Awaitable[tuple[int, str]]]
 Attached = Callable[[dict[str, Any]], Awaitable[bool]]
@@ -78,8 +77,8 @@ def _name(row: dict[str, Any]) -> str:
 
 
 def _alive(row: dict[str, Any]) -> bool:
-    """Claude Code still has a process for it (working, or waiting on somebody)."""
-    return str(row.get("state") or "").lower() not in _DEAD
+    """Claude Code still has a process for it: the same answer the agent list gives."""
+    return harness_process.runs(row)
 
 
 def _busy(row: dict[str, Any]) -> bool:

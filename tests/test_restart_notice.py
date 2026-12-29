@@ -74,7 +74,7 @@ async def test_the_starts_run_one_after_another_and_each_says_running_or_why_not
     order: list[str] = []
 
     async def listing() -> list[dict[str, Any]]:
-        return [{"id": s} for s in up]
+        return [{"id": s, "pid": 1} for s in up]
 
     async def starter(sid: str) -> tuple[bool, str]:          # a made-up starter: nothing real is started
         order.append(sid)

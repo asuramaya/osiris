@@ -45,7 +45,7 @@ function needsGone(n) { return typeof OV !== 'undefined' && !!OV.gone[n.source +
 // Who is blocked comes first, then questions, then failures, then the rest.
 function detRank(n) {
   if (n.source === 'session' || n.label === 'Stopped') return 0;
-  if (n.source === 'request' || n.label === 'Waiting on you') return 1;
+  if (n.source === 'request' || n.label === 'Needs you') return 1;
   if (n.source === 'failure' || n.source === 'seat') return 2;
   return 3;
 }

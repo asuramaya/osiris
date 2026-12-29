@@ -74,8 +74,8 @@ def test_the_comparison_key_is_memoized_so_a_second_call_normalizes_nothing_new(
 def test_unit_rows_scales_every_row_to_length_one_and_leaves_a_zero_row_zero() -> None:
     import numpy as np
 
-    mat = semantics._unit_rows([np.array([[3.0, 4.0], [0.0, 0.0]], dtype=np.float32),
-                                np.array([[0.0, 2.0]], dtype=np.float32)])
+    mat = semantics._unit_rows(
+        np.array([[3.0, 4.0], [0.0, 0.0], [0.0, 2.0]], dtype=np.float32))
     assert mat.shape == (3, 2)
     assert np.allclose(mat[0], [0.6, 0.8])
     assert np.allclose(mat[1], [0.0, 0.0])
@@ -95,10 +95,10 @@ async def test_the_matrix_build_normalizes_on_a_worker_thread_and_the_loop_keeps
     seen: list[int] = []
     real = semantics._unit_rows
 
-    def slow(parts: Any) -> Any:
+    def slow(mat: Any) -> Any:
         seen.append(threading.get_ident())
         time.sleep(0.15)  # stands in for the ~190 ms of whole-matrix numpy work
-        return real(parts)
+        return real(mat)
 
     monkeypatch.setattr(semantics, "_unit_rows", slow)
     ticks = 0

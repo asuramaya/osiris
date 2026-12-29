@@ -49,7 +49,7 @@ c.LIST.loaded=true; const off=c.crewTreeHtml([],[{{id:'seat:x',name:'Bea',projec
 process.stdout.write(JSON.stringify({{awaiting:row({{state:'awaiting',waits:'Waiting for a running command',since:'2026-12-29T11:48:00Z'}}), idle:row({{state:'idle'}}), work:row({{state:'working'}}), off}}));"""
     done = subprocess.run([_NODE, "-e", script], cwd=_STATIC, capture_output=True, text=True, timeout=30, check=True)
     got = json.loads(done.stdout)
-    assert "crew-sym awaiting" in got["awaiting"] and "Waiting for a running command, 12 minutes" in got["awaiting"]
-    assert "crew-sym idle" in got["idle"] and "Idle, 10 minutes" in got["idle"]
+    assert "crew-sym awaiting" in got["awaiting"] and "Running a command, 12 min" in got["awaiting"]
+    assert "crew-sym idle" in got["idle"] and "Idle, 10 min" in got["idle"]
     assert "crew-sym working" in got["work"] and "crew-state" not in got["work"]
     assert "crew-sym off" in got["off"] and "Not running" in got["off"] and "data-crew=\"start\"" in got["off"]

@@ -319,3 +319,34 @@ async def test_the_route_is_for_this_computer_only_and_says_the_same_things(
     assert refused["kind"] == "not_shown"
     assert (await get("/sessions/nope/file?path=n.txt")).status_code == 404
     assert (await get("/sessions/j1/file?path=n.txt", host="10.0.0.9")).status_code == 403
+
+
+def test_what_was_sent_to_an_agent_inside_the_vault_folder_is_shown_and_nothing_else(
+        w: World) -> None:
+    office = w.home / ".osiris" / "seats" / "ada"
+    pasted = office / ".osiris-pasted"
+    pasted.mkdir(parents=True)
+    other = w.home / ".osiris" / "seats" / "bo" / ".osiris-pasted"
+    other.mkdir(parents=True)
+    png, name = b"\x89PNG\r\n\x1a\n" + b"x" * 40, "p-" + "ab12" * 6 + ".png"
+    for folder in (pasted, other):
+        (folder / name).write_bytes(png)
+    (office / "token.png").write_bytes(png)
+    (pasted / "token.png").write_bytes(png)
+    (pasted / "p").mkdir()
+    (pasted / "p" / name).write_bytes(png)
+    linked = "p-" + "cd34" * 6 + ".png"
+    (pasted / linked).symlink_to(office / "token.png")
+
+    def read(path: Path) -> str:
+        w.say(path)                     # even a path the conversation names is not enough
+        got = cf.read_file(str(path), cwd=office, transcript=w.transcript, home=w.home)
+        return str(got["kind"])
+
+    assert read(pasted / name) == "image"
+    raw = cf.read_image_bytes(str(pasted / name), cwd=office, transcript=w.transcript, home=w.home)
+    assert raw is not None and raw[0] == png
+    for never in (other / name, office / "token.png", pasted / "token.png", pasted / "p" / name,
+                  pasted / linked, pasted / ".gitignore"):
+        assert read(never) == "not_shown", never
+    assert cf.forbidden(pasted / name, w.home, office) is not None     # read only: never written to

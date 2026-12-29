@@ -28,7 +28,8 @@ class Claude:
         from src.orchestrator.trigger import HarnessListUnreadable
         if self.running is None:
             raise HarnessListUnreadable("no answer")
-        return [{"id": i, "sessionId": f"{i}-0000", "status": "idle"} for i in self.running]
+        return [{"id": i, "pid": 1, "sessionId": f"{i}-0000", "status": "idle"}
+                for i in self.running]
 
     async def respawn(self, session: str) -> tuple[bool, str]:
         self.restarted.append(session)
@@ -155,8 +156,8 @@ def test_each_row_says_what_can_be_done_to_it() -> None:
     def can(listed: list[dict[str, Any]] | None) -> list[str]:
         return list(sessions(listed, {A: job}, {}, now)[0]["can"])
 
-    assert can([{"id": A, "status": "busy", "kind": "background"}]) == ["send"]
-    assert can([{"id": A, "status": "busy", "kind": "interactive"}]) == []
+    assert can([{"id": A, "pid": 1, "status": "busy", "kind": "background"}]) == ["send"]
+    assert can([{"id": A, "pid": 1, "status": "busy", "kind": "interactive"}]) == []
     assert can([]) == ["resume"]
     assert can(None) == []                                  # not sure it stopped
     card = {"id": 1, "body": "b", "when": now.isoformat(), "from_project": "p"}
@@ -174,7 +175,8 @@ async def test_only_this_console_on_this_machine_may_press(
     app.dependency_overrides[get_pool] = lambda: actions.pool
     pressed: list[str] = []
 
-    async def fake(session: str, text: str, sender: str | None = None) -> tuple[bool, str]:
+    async def fake(session: str, text: str, sender: str | None = None,
+                   list_sessions: Any = None) -> tuple[bool, str]:
         pressed.append(text)
         return True, "Delivered."
 

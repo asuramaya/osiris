@@ -83,7 +83,7 @@ def test_records_that_could_not_be_read_are_not_called_empty(chromium_available:
 
 
 def test_what_waits_for_you_on_global_stands_once_the_card_and_not_a_count_in_the_work_tab(chromium_available: bool) -> None:  # noqa: F811
-    asks = [{"source": "thread", "id": "q1", "title": "Which colour?", "project": "alpha", "who": "Ada", "since": "2026-12-23T00:00:00Z", "acts": ["answer", "close"], "label": "Waiting on you"}]
+    asks = [{"source": "thread", "id": "q1", "title": "Which colour?", "project": "alpha", "who": "Ada", "since": "2026-12-23T00:00:00Z", "acts": ["answer", "close"], "label": "Needs you"}]
     work = [{"id": "q1", "title": "Which colour?", "pile": "yours", "project": "alpha", "who": "Ada", "opened": "2026-12-23T00:00:00Z", "touched": "2026-12-23T00:00:00Z", "can": ["answer", "close"]}]
 
     async def go() -> dict[str, Any]:

@@ -2593,7 +2593,8 @@ async def test_the_daemon_reply_rung_leads_and_wears_the_envelope(
         return True
 
     async def _agents_json() -> list[dict[str, Any]]:
-        return [{"id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
+        return [{"pid": os.getpid(),
+                 "id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
 
     async def _spawn(repo: str, prompt: str, **kw: Any) -> None:
         raise AssertionError("a daemon-held addressee must be nudged, never resumed")
@@ -2730,7 +2731,8 @@ async def test_a_nudged_message_is_never_renudged(
         return True
 
     async def _agents_json() -> list[dict[str, Any]]:
-        return [{"id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
+        return [{"pid": os.getpid(),
+                 "id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
 
     async def _spawn(repo: str, prompt: str, **kw: Any) -> None:
         raise AssertionError("nothing may spawn in this test")
@@ -2835,13 +2837,15 @@ async def test_confirm_listener_matches_by_short_full_or_prefix_session_id() -> 
     from src.orchestrator.trigger import _confirm_listener
 
     async def _rows_by_short() -> list[dict[str, Any]]:
-        return [{"id": "abcd1234", "cwd": "/x"}]
+        return [{"id": "abcd1234", "cwd": "/x", "pid": 7}]
 
     async def _rows_by_full_sid() -> list[dict[str, Any]]:
-        return [{"sessionId": FULL_SID, "cwd": "/x"}]
+        return [{"pid": os.getpid(),
+                 "sessionId": FULL_SID, "cwd": "/x"}]
 
     async def _rows_no_match() -> list[dict[str, Any]]:
-        return [{"id": "ffffffff", "sessionId": "ffffffff-0000-0000-0000-000000000000"}]
+        return [{"id": "ffffffff", "sessionId": "ffffffff-0000-0000-0000-000000000000",
+                 "pid": 7}]
 
     job = {"short": "abcd1234", "sessionId": FULL_SID}
     assert await _confirm_listener(job, _rows_by_short) is True
@@ -3478,7 +3482,8 @@ async def test_dispatch_dm_refuses_to_fork_a_body_confirmed_via_agents_json(
                              "be forked by a second -p --resume")
 
     async def _agents_json(**kw: Any) -> list[dict[str, Any]]:
-        return [{"sessionId": FULL_SID, "id": FULL_SID[:8], "cwd": "/somewhere/else"}]
+        return [{"pid": os.getpid(),
+                 "sessionId": FULL_SID, "id": FULL_SID[:8], "cwd": "/somewhere/else"}]
 
     d = await dispatch_dm(actions.pool, addressee="agent:abcd1234", msg_id=msg_id,
                           sender="agent:sender",
@@ -3526,7 +3531,8 @@ async def test_self_branch_idle_holder_is_nudged_through_the_daemon_reply_lane(
         return True
 
     async def _agents_json() -> list[dict[str, Any]]:
-        return [{"id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
+        return [{"pid": os.getpid(),
+                 "id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
 
     async def _boom(*a: Any, **kw: Any) -> None:
         raise AssertionError("an idle self-holder must be nudged, never resumed or forked")
@@ -3563,7 +3569,8 @@ async def test_self_branch_idle_holder_nudge_is_never_renudged(
         return True
 
     async def _agents_json() -> list[dict[str, Any]]:
-        return [{"id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
+        return [{"pid": os.getpid(),
+                 "id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
 
     async def _boom(*a: Any, **kw: Any) -> None:
         raise AssertionError("nothing may spawn in this test")
@@ -3606,7 +3613,8 @@ async def test_self_branch_busy_holder_is_never_nudged_or_resumed(
         raise AssertionError("a busy addressee must never be nudged, resumed, or forked")
 
     async def _agents_json() -> list[dict[str, Any]]:
-        return [{"id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
+        return [{"pid": os.getpid(),
+                 "id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
 
     d = await dispatch_dm(actions.pool, addressee="agent:abcd1234", msg_id=msg_id,
                           sender="agent:sender",
@@ -3723,7 +3731,8 @@ async def test_178_acceptance_replays_the_incident_shape_neither_door_mints_a_st
 
     # THE HARNESS'S OWN LISTING: one row satisfies BOTH doors' distinct matchers: launch's
     # twin_check matches by `cwd`, dispatch's occupancy gate matches by `sessionId`.
-    listing = _fake_agents_json([[{"sessionId": FULL_SID, "id": FULL_SID[:8],
+    listing = _fake_agents_json([[{"pid": os.getpid(),
+                                   "sessionId": FULL_SID, "id": FULL_SID[:8],
                                   "cwd": "/repo/demo"}]])
 
     async def _boom(*a: Any, **kw: Any) -> None:
@@ -5398,7 +5407,8 @@ async def test_launch_harness_lane_is_idempotent_returns_the_live_body_not_a_twi
     d = await trigger_module.launch_seat(
         actions, caller="agent:hm02", target=worker_seat,
         spawn=_fake_spawn(spawned),
-        agents_json=_fake_agents_json([[{"cwd": "/tmp/anubis", "name": "[OS] Anubis"}]]))
+        agents_json=_fake_agents_json([[{"pid": os.getpid(),
+                                         "cwd": "/tmp/anubis", "name": "[OS] Anubis"}]]))
 
     assert d["status"] == "already-live"
     assert d["body_exists"] is True and d["can_receive"] is True
@@ -5553,8 +5563,8 @@ async def test_harness_row_is_live_checks_state_then_a_real_proc_pid() -> None:
     """The predicate in isolation: `state` in failed/completed refuses outright (never
     even reaching the pid check); a live-looking state with a pid that does not exist
     on THIS box (checked against /proc, never assumed) also refuses; a row with no pid
-    at all is trusted on `state` alone: a harness version that doesn't report one is
-    not treated as evidence of death it never actually carried. A live pid whose own
+    at all is a session whose process is gone, which the harness goes on listing with the
+    state it last wrote (after a restart of the computer). A live pid whose own
     argv (`read_cmdline`, injected, never a real `/proc` read here) is a
     `claude bg-spare` warm-spare refuses too, regardless of `state` (an earlier
     addendum): a genuine `claude` body's cmdline is what makes it True."""
@@ -5569,8 +5579,8 @@ async def test_harness_row_is_live_checks_state_then_a_real_proc_pid() -> None:
     assert _harness_row_is_live({"state": "failed", "pid": os.getpid()}) is False
     assert _harness_row_is_live({"state": "completed"}) is False
     assert _harness_row_is_live({"state": "running", "pid": 999999999}) is False
-    assert _harness_row_is_live({"state": "running"}) is True
-    assert _harness_row_is_live({}) is True
+    assert _harness_row_is_live({"state": "running"}) is False
+    assert _harness_row_is_live({"state": "blocked", "pid": None}) is False
     assert _harness_row_is_live(
         {"state": "running", "pid": os.getpid()}, read_cmdline=_body_cmdline) is True
     # THE ADDENDUM: "running" state, a genuinely alive pid, still refused,
@@ -5899,7 +5909,8 @@ async def test_launch_harness_lane_can_receive_true_when_the_session_comes_up_li
             # LEG 3: launch_seat now runs an occupancy check
             # (is_occupied_by_a_live_body) BEFORE the twin check, one extra leading
             # agents_json() call, empty because this seat's holder is unoccupied.
-            [[], [], [{"cwd": "/tmp/bastet", "sessionId": "real-abc", "name": "[OS] Bastet"}]]))
+            [[], [], [{"pid": os.getpid(),
+                       "cwd": "/tmp/bastet", "sessionId": "real-abc", "name": "[OS] Bastet"}]]))
 
     assert d["status"] == "launched"
     assert d["body_exists"] is True and d["can_receive"] is True
@@ -5988,7 +5999,8 @@ async def test_launch_harness_lane_records_the_unpriced_cost_honestly(actions: A
         spawn=_fake_spawn([]),
         agents_json=_fake_agents_json(
             # LEG 3's leading occupancy-check call (see Bastet test above for why).
-            [[], [], [{"cwd": "/tmp/khepri", "sessionId": "khepri-sess", "name": "[OS] Khepri"}]]),
+            [[], [], [{"pid": os.getpid(),
+                       "cwd": "/tmp/khepri", "sessionId": "khepri-sess", "name": "[OS] Khepri"}]]),
         cost_reader=_fake_cost_reader(
             {"priced": False, "reason": "claude agents --json carries no cost field"}))
 
@@ -6036,7 +6048,8 @@ async def test_launch_harness_lane_records_a_real_price_if_the_reader_has_one(
         spawn=_fake_spawn([]),
         agents_json=_fake_agents_json(
             # LEG 3's leading occupancy-check call (see Bastet test above for why).
-            [[], [], [{"cwd": "/tmp/wadjet", "sessionId": "wadjet-sess", "name": "[OS] Wadjet"}]]),
+            [[], [], [{"pid": os.getpid(),
+                       "cwd": "/tmp/wadjet", "sessionId": "wadjet-sess", "name": "[OS] Wadjet"}]]),
         cost_reader=_fake_cost_reader({"priced": True, "cost_usd": 0.17}))
 
     assert d["status"] == "launched"
@@ -6817,7 +6830,8 @@ async def test_launch_harness_lane_idempotency_matches_on_tree_cwd_not_office(
     d = await trigger_module.launch_seat(
         actions, caller="agent:tm04", target=worker_seat,
         spawn=_fake_spawn(spawned),
-        agents_json=_fake_agents_json([[{"cwd": str(tree), "name": "[OS] Treewalker3"}]]))
+        agents_json=_fake_agents_json([[{"pid": os.getpid(),
+                                         "cwd": str(tree), "name": "[OS] Treewalker3"}]]))
     assert d["status"] == "already-live"
     assert spawned == []                                # no twin
 
@@ -6876,7 +6890,8 @@ async def test_vacate_dead_seat_refuses_when_agent_liveness_says_live(
 
     async def _listed(**kw: Any) -> list[dict[str, Any]]:
         # a genuinely live holder has a body the harness list shows at its directory
-        return [{"name": "[OS] Sekhmet-Alive", "cwd": "/tmp/sekhmet-alive", "id": "vd3b0001",
+        return [{"pid": os.getpid(),
+                 "name": "[OS] Sekhmet-Alive", "cwd": "/tmp/sekhmet-alive", "id": "vd3b0001",
                  "sessionId": "vd3b0001-0000", "status": "busy", "state": "working"}]
 
     d = await tm.vacate_dead_seat(
@@ -6954,7 +6969,8 @@ async def test_vacate_dead_seat_uses_the_real_agent_liveness_by_default(
                      session_key=None)
 
     async def _listed(**kw: Any) -> list[dict[str, Any]]:
-        return [{"name": "[OS] Anubis-Fresh", "cwd": "/tmp/anubis-fresh", "id": "vd7b0001",
+        return [{"pid": os.getpid(),
+                 "name": "[OS] Anubis-Fresh", "cwd": "/tmp/anubis-fresh", "id": "vd7b0001",
                  "sessionId": "vd7b0001-0000", "status": "busy", "state": "working"}]
 
     d = await tm.vacate_dead_seat(actions, seat_id=worker_seat, actor="test", because="dead",
@@ -8001,7 +8017,8 @@ async def test_adopt_resumed_body_adopts_a_harness_copy_and_leaves_a_true_resume
     await actions.create_or_find_object("Agent", "agent:ad0p7ee1", "test")
 
     async def _copy(*, cwd: str | None = None, **k: Any) -> list[dict[str, Any]]:
-        return [{"id": copy[:8], "sessionId": copy, "cwd": office, "name": "[AD] Adopt"}]
+        return [{"pid": os.getpid(),
+                 "id": copy[:8], "sessionId": copy, "cwd": office, "name": "[AD] Adopt"}]
 
     out = await _adopt_resumed_body(actions.pool, agents_json=_copy, office=office,
                                     requested_sid=requested, holder="agent:ad0p7ee1",
@@ -8016,7 +8033,8 @@ async def test_adopt_resumed_body_adopts_a_harness_copy_and_leaves_a_true_resume
     assert bound is not None and bound["agent_id"] == "agent:ad0p7ee1" and bound["cwd"] == office
 
     async def _same(*, cwd: str | None = None, **k: Any) -> list[dict[str, Any]]:
-        return [{"id": requested[:8], "sessionId": requested, "cwd": office}]
+        return [{"pid": os.getpid(),
+                 "id": requested[:8], "sessionId": requested, "cwd": office}]
 
     out = await _adopt_resumed_body(actions.pool, agents_json=_same, office=office,
                                     requested_sid=requested, holder="agent:ad0p7ee1",
@@ -8375,7 +8393,8 @@ def _last_turn(sense: Path, minutes_ago: float) -> Path:
 
 
 def _listing(**row: Any) -> Any:
-    return _fake_agents_json([[{"sessionId": FULL_SID, "id": FULL_SID[:8],
+    return _fake_agents_json([[{"pid": os.getpid(),
+                                "sessionId": FULL_SID, "id": FULL_SID[:8],
                                 "cwd": "/repo/demo", **row}]])
 
 
@@ -8597,7 +8616,8 @@ async def test_wake_reaches_a_stale_listed_holder_by_a_path_that_starts_a_turn(
         return await landing(job, text)
 
     async def _fake_agents(**kw: Any) -> list[dict[str, Any]]:
-        return [{"sessionId": FULL_SID, "id": FULL_SID[:8], "cwd": "/repo/demo",
+        return [{"pid": os.getpid(),
+                 "sessionId": FULL_SID, "id": FULL_SID[:8], "cwd": "/repo/demo",
                  "status": "idle", "state": "blocked"}]
 
     # wake() hands its own agents_json to nothing: dispatch_dm reads the real roster, so
@@ -9050,7 +9070,8 @@ async def test_each_person_a_message_names_has_their_own_once_per_message_wake(
         return True
 
     async def _agents_json() -> list[dict[str, Any]]:
-        return [{"id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
+        return [{"pid": os.getpid(),
+                 "id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
 
     async def _spawn(repo: str, prompt: str, **kw: Any) -> None:
         raise AssertionError("nothing may spawn in this test")
@@ -9118,7 +9139,8 @@ async def test_dispatching_the_second_person_records_who_was_woken(
         return True
 
     async def _agents_json() -> list[dict[str, Any]]:
-        return [{"id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
+        return [{"pid": os.getpid(),
+                 "id": "abcd1234", "sessionId": FULL_SID, "cwd": "/wherever"}]
 
     async def _spawn(repo: str, prompt: str, **kw: Any) -> None:
         raise AssertionError("nothing may spawn in this test")

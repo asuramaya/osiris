@@ -170,6 +170,11 @@ class ProcessAdapter(Protocol):
 
     async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]: ...
 
+    async def fork_plan(self, *, session_id: str, at: str) -> dict[str, Any]: ...
+
+    async def fork(self, *, session_id: str, at: str, repo: str, notice: Any = "",
+                   model: str | None = None, before_start: Any = None) -> dict[str, Any]: ...
+
 
 # ---- Claude Code: the one place that names its program, its folder and its words ----------
 # Files outside this one build no Claude Code command line and read no folder of its own
@@ -414,6 +419,13 @@ class _Questions:
     async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]:
         return {"said": False, "why": f"A chat of {self.name} cannot be condensed from here."}
 
+    async def fork_plan(self, *, session_id: str, at: str) -> dict[str, Any]:
+        return {"possible": False, "why": "This agent's program cannot do that."}
+
+    async def fork(self, *, session_id: str, at: str, repo: str, notice: Any = "",
+                   model: str | None = None, before_start: Any = None) -> dict[str, Any]:
+        return {"forked": False, "why": "This agent's program cannot do that."}
+
 
 class ClaudeAdapter(_Questions):
     """Wraps today's existing behavior: every method below calls trigger.py's own existing
@@ -572,7 +584,7 @@ class ClaudeAdapter(_Questions):
         """Say `text` to a running session as its next turn."""
         job = await find_job({session_id, session_id[:8]}) if session_id else None
         if job is None:
-            return {"said": False, "why": "That session is not running. Resume it first."}
+            return {"said": False, "why": NOT_RUNNING}
         if not await speak(job, text):
             return {"said": False, "why": "Claude Code did not take the message."}
         return {"said": True, "why": ""}
@@ -716,6 +728,76 @@ class ClaudeAdapter(_Questions):
         return await self.say(
             session_id=session_id, text=f"/compact {keep}".strip())
 
+    async def fork_plan(self, *, session_id: str, at: str) -> dict[str, Any]:
+        """Where a copy from the message `at` would end, without making anything: {possible,
+        ended_at, inside_turn} or {possible: False, why}."""
+        path = await asyncio.to_thread(self._chat_file, session_id)
+        if isinstance(path, str):
+            return {"possible": False, "why": path}
+        import re
+
+        from src.orchestrator import transcript_cut
+
+        place = re.match(r"^(\d+)(?:\.\d+)?$", at or "")
+        if place is None:
+            return {"possible": False, "why": "That is not a message of this chat."}
+        try:
+            cut = await asyncio.to_thread(
+                transcript_cut.cut_after_turn, path, int(place.group(1)))
+        except transcript_cut.CannotCut as exc:
+            return {"possible": False, "why": str(exc)}
+        return {"possible": True, "ended_at": cut.ended_at, "inside_turn": cut.inside_turn}
+
+    @staticmethod
+    def _chat_file(session_id: str) -> Path | str:
+        """Where the chat's file is (never read whole: chats reach hundreds of megabytes)."""
+        from src.orchestrator import conversation
+
+        state = conversation.find_job(session_id[:8]) or conversation.find_job(session_id)
+        path = conversation.find_transcript(state) if state else None
+        if path is None or not path.is_file():
+            return "This chat was not kept where it can be copied from."
+        return path
+
+    async def fork(self, *, session_id: str, at: str, repo: str, notice: Any = "",
+                   model: str | None = None, before_start: Any = None) -> dict[str, Any]:
+        """A new chat made of the first part of this one: the chat file is cut at the end of the
+        turn of the message `at` (the page's id for it, "<place in the file>.<n>") and written as
+        the file of a new session, which is started with `notice` as its first words (or a
+        function of the cut that makes them once the copy is checked). Nothing of the first chat
+        is touched. Refused in words where the file is not there or the turn has not finished.
+        `before_start(cut)` is awaited once the copy is written and checked, before anything
+        starts (the running chat is stopped there); it returns None to go on, or a reason in
+        words, which leaves the copy unused and says so."""
+        import re
+        import uuid
+
+        from src.orchestrator import transcript_cut
+
+        found = re.match(r"^(\d+)(?:\.\d+)?$", at or "")
+        path = await asyncio.to_thread(self._chat_file, session_id)
+        if found is None or isinstance(path, str):
+            return {"forked": False, "why": path if isinstance(path, str)
+                    else "That is not a message of this chat."}
+        try:
+            cut = await asyncio.to_thread(
+                transcript_cut.cut_after_turn, path, int(found.group(1)))
+        except transcript_cut.CannotCut as exc:
+            return {"forked": False, "why": str(exc)}
+        new_id = str(uuid.uuid4())
+        target = path.with_name(f"{new_id}.jsonl")
+        await asyncio.to_thread(transcript_cut.copy_of, path, cut, path.stem, new_id, target)
+        if before_start is not None and (stop := await before_start(cut)):
+            return {"forked": False, "why": str(stop), "file": str(target)}
+        try:
+            words = await notice(cut) if callable(notice) else notice
+            await self.resume(repo=repo, session_id=new_id, prompt=words or None, model=model)
+        except Exception as exc:  # noqa: BLE001 - the program said no: the copy stays, the reason is said
+            return {"forked": False, "why": f"Claude Code did not start the copy: {exc}",
+                    "file": str(target)}
+        return {"forked": True, "session_id": new_id, "inside_turn": cut.inside_turn,
+                "ended_at": cut.ended_at, "lines": cut.lines, "file": str(target)}
+
     async def update_attempt(self) -> dict[str, str] | None:
         """The last try to update, as `doctor` prints it (it needs a terminal: it is given one)."""
         from src.orchestrator import programs
@@ -799,6 +881,17 @@ def someone_attached(row: dict[str, Any], name: str) -> bool:
             if any(w in ids or w == name for w in words[words.index("attach") + 1:]):
                 return True
     return False
+
+
+def runs(row: dict[str, Any] | None) -> bool:
+    """Is there a living process behind this row of the program's list? The one answer to "is it
+    running" for the agent list, the head, the Map, the counts at the foot, Start, Stop and the way
+    a message goes. The program keeps an agent in its list after the computer restarted, with the
+    state it last wrote (waiting for an answer, at work), and only then leaves its process out."""
+    return bool(row and row.get("pid"))
+
+
+NOT_RUNNING = "It is not running, so nothing was sent. Start it first."
 
 
 async def roster_strict() -> list[dict[str, Any]]:

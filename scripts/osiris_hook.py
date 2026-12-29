@@ -755,7 +755,8 @@ def _cmd_stop(hook: dict[str, Any]) -> int:
             return 0
         # an agent settles in the very turn a nudge or a letter forced: this stop is where its
         # boxes are first complete, and returning here left the compaction to a later turn that
-        # an idle agent never takes. Nothing is blocked, so nothing can loop.
+        # an idle agent never takes. A new settle is asked
+        # for at most twice in a life, so nothing can loop.
         pct, assumed = _offload_pct(hook, None)
         if pct is not None and not assumed:
             sid8 = session_id[:8]
@@ -876,8 +877,7 @@ def _cmd_stop(hook: dict[str, Any]) -> int:
         return 0
     boxes = (resp2.get("result") or resp2)
     missing = _missing_boxes(boxes) if isinstance(boxes, dict) else []
-    if not missing:
-        _self_compact_once(session_id, marker_dir, pct, transcript=transcript_for_life)
+    if not missing:       # below the line, or compacted already: the seam above decides the rest
         _fire_stage_a(hook, session_id, cwd, pct=good_pct)
         return 0
 
@@ -923,11 +923,43 @@ def _nudged_at(marker: Path | None, line: int) -> int:
     return int(text) if text.isdigit() else line
 
 
+SETTLE_AGAIN_TIMES = 2
+
+
+def _settle_again(marker_dir: Path | None, pct: int, since: dict[str, Any] | None) -> str:
+    """The words that ask for a new settle, or "" when they were said already: at most twice in a
+    life, and the second time only for another settle or after NUDGE_AGAIN_PCT more of fill. An
+    agent that always does one thing more after its settle is therefore never held in a loop."""
+    if since is None or marker_dir is None:
+        return ""
+    marker, settled = marker_dir / ".osiris_settle_again", str(since["settled"])
+    try:
+        before, at, times = marker.read_text().split("|")
+        said, count = int(at), int(times)
+    except (OSError, ValueError):
+        before, said, count = "", 0, 0
+    if count >= SETTLE_AGAIN_TIMES or (
+            count and before == settled and pct < said + NUDGE_AGAIN_PCT):
+        return ""
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(f"{settled}|{pct}|{count + 1}")
+    except OSError:
+        return ""       # cannot count: never risk a loop
+    return (f"Osiris: your memory is {pct}% full and will be condensed next, but your hand-over "
+            f"does not cover your newest work: {_uncovered(since)}. Call settle() once more, with "
+            "what is done, what is left and what to avoid as it stands now, and make it the last "
+            "thing you do in this turn. The condensing comes by itself after it, not before.")
+
+
 def _self_compact_ready(session_id: str, cwd: str, marker_dir: Path | None, pct: int,
                         *, transcript: str = "") -> bool:
     """At or past SELF_COMPACT_PCT with no marker yet: ask the offload phase once more and,
-    if every box is complete, hand the seam to `_self_compact_once`. True when the boxes are
-    complete (the caller stops nagging), False otherwise (the caller keeps its ritual)."""
+    if every box is complete and the last settle covers the newest work, hand the seam to
+    `_self_compact_once`. Where work came after it, a new settle is asked for and nothing is
+    compacted, up to HARD_ALARM_PCT: from there on it goes all the same, before the program does
+    it by itself, and the note _cmd_precompact leaves says what the settle lacks. True when the
+    boxes are complete (the caller stops nagging), False otherwise (it keeps its ritual)."""
     try:
         from src.orchestrator.context_lens import SELF_COMPACT_PCT
     except Exception:  # noqa: BLE001, the hook never breaks on an import
@@ -944,6 +976,11 @@ def _self_compact_ready(session_id: str, cwd: str, marker_dir: Path | None, pct:
     boxes = (resp.get("result") or resp)
     if not isinstance(boxes, dict) or _missing_boxes(boxes):
         return False
+    since = _since_settle(transcript)
+    if _uncovered(since) and pct < HARD_ALARM_PCT:
+        if words := _settle_again(marker_dir, pct, since):
+            print(json.dumps({"decision": "block", "reason": words}))
+        return True
     _self_compact_once(session_id, marker_dir, pct, transcript=transcript)
     return True
 
@@ -1291,6 +1328,7 @@ def _cmd_whisper(hook: dict[str, Any]) -> int:
         return 0
     session_id = str(hook.get("session_id") or "")
     cwd = str(hook.get("cwd") or "")
+    _condensed(session_id)      # a session that starts, also after a condensing, is done with it
     if not session_id or not cwd:
         return 0
     body: dict[str, str] = {"session_id": session_id, "cwd": cwd}
@@ -1354,7 +1392,7 @@ def _cmd_session_end(hook: dict[str, Any]) -> int:
 
 
 _LIFE_MARKERS = (".osiris_offload_blocked", ".osiris_offload_blocked_hard",
-                 ".osiris_self_compacted", ".osiris_settle_refused")
+                 ".osiris_self_compacted", ".osiris_settle_refused", ".osiris_settle_again")
 
 
 def _last_compaction_epoch(transcript: str, *, tail_bytes: int = 8_000_000) -> float | None:
@@ -1391,6 +1429,99 @@ def _last_compaction_epoch(transcript: str, *, tail_bytes: int = 8_000_000) -> f
             continue
         latest = epoch if latest is None or epoch > latest else latest
     return latest
+
+
+# After a settle these change nothing that a hand-over would have to tell.
+_NOT_WORK = frozenset({
+    "Read", "Grep", "Glob", "LSP", "ToolSearch", "TaskList", "TaskGet", "TodoWrite",
+    "mcp__osiris__settle", "mcp__osiris__get_status", "mcp__osiris__get_mail",
+    "mcp__osiris__inbox", "mcp__osiris__orient", "mcp__osiris__mount", "mcp__osiris__recall",
+    "mcp__osiris__search", "mcp__osiris__graph_search", "mcp__osiris__threads",
+    "mcp__osiris__ack_handoff",
+})
+# Turns that begin by themselves: a slash command, the end of an own command, a letter. What is
+# done about them counts as work; that they came does not.
+_NOBODY_ASKED = ("<command-", "<local-", "<task-notification", "\u250c\u2500 osiris mail")
+_COMPLETE = re.compile(r'"complete"\s*:\s*true|^\s*complete\s*[:=]?\s*(?:true|yes)\b',
+                       re.IGNORECASE | re.MULTILINE)
+_SETTLES = re.compile(r"(?:^|[/\s])osiris settle\b")
+
+
+def _since_settle(transcript: str, *, tail_bytes: int = 32_000_000) -> dict[str, Any] | None:
+    """What this life did after its last complete settle: {settled: when or None, work: how many
+    tool calls that did something, asked: how many new messages}. The boxes only say that
+    something was written since the session began, so one early settle held for a whole life and
+    the hand-over was older than the work. None when the conversation cannot be read."""
+    if not transcript:
+        return None
+    try:
+        with open(transcript, "rb") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, size - tail_bytes))
+            if size > tail_bytes:
+                fh.readline()       # the rest of a line that began before
+            lines = fh.read().split(b"\n")
+    except OSError:
+        return None
+    done: list[tuple[str, str, str]] = []       # (what, when, which call), in order
+    good: set[str] = set()                      # settle calls answered with "complete"
+    for raw in lines:
+        if b'"compact_boundary"' in raw or b'"tool_use"' in raw or b'"user"' in raw:
+            try:
+                e = json.loads(raw)
+            except ValueError:
+                continue
+            _read_event(e, done, good)
+    last = max((i for i, (what, _at, call) in enumerate(done)
+                if what == "settle" and call in good), default=None)
+    after = done if last is None else done[last + 1:]
+    return {"settled": None if last is None else done[last][1],
+            "work": sum(what == "work" for what, _at, _call in after),
+            "asked": sum(what == "asked" for what, _at, _call in after)}
+
+
+def _read_event(e: dict[str, Any], done: list[tuple[str, str, str]], good: set[str]) -> None:
+    if e.get("subtype") == "compact_boundary":
+        done.clear()
+        good.clear()
+        return
+    # the program also keeps a copy of what it asked for: the same calls once more, with no time
+    if e.get("isSidechain") or e.get("type") not in ("user", "assistant"):
+        return
+    at = str(e.get("timestamp") or "")
+    content = (e.get("message") or {}).get("content")
+    if e.get("type") == "user" and not e.get("isMeta") and not e.get("isCompactSummary"):
+        words = content if isinstance(content, str) else "".join(
+            str(b.get("text") or "") for b in content or [] if b.get("type") == "text")
+        if words.strip() and not words.lstrip().startswith(_NOBODY_ASKED):
+            done.append(("asked", at, ""))
+    for b in content if isinstance(content, list) else []:
+        if b.get("type") == "tool_use":
+            name, given = str(b.get("name") or ""), b.get("input") or {}
+            command = str(given.get("command") or "") if name == "Bash" else ""
+            if name == "mcp__osiris__settle" or _SETTLES.search(_QUOTED.sub("''", command)):
+                done.append(("settle", at, str(b.get("id") or "")))
+            elif name not in _NOT_WORK and not (
+                    name == "mcp__osiris__thread" and given.get("action") == "annotate"):
+                done.append(("work", at, str(b.get("id") or "")))
+        elif b.get("type") == "tool_result":
+            said = b.get("content")
+            if isinstance(said, list):
+                said = "\n".join(str(c.get("text") or "") for c in said if isinstance(c, dict))
+            if _COMPLETE.search(str(said or "")):
+                good.add(str(b.get("tool_use_id") or ""))
+
+
+def _uncovered(since: dict[str, Any] | None) -> str:
+    """What the last settle does not cover, in words; "" when it covers everything."""
+    if since is None:
+        return "the conversation could not be read, so nobody knows what came after the last settle"
+    if since["settled"] is None:
+        return "no complete settle in this life"
+    did = [f"{since['work']} tool call{'s' if since['work'] != 1 else ''}"] if since["work"] else []
+    if since["asked"]:
+        did.append(f"{since['asked']} new message{'s' if since['asked'] != 1 else ''}")
+    return f"since the settle at {since['settled'][11:16]} UTC: {' and '.join(did)}" if did else ""
 
 
 def _marker_live(marker: Path | None, transcript: str) -> bool:
@@ -1597,7 +1728,8 @@ def _git_status_porcelain(repo_dir: str, *, timeout_s: float = 2.0) -> str:
     return proc.stdout if proc.returncode == 0 else ""
 
 
-def _mint_machine_handoff(hook: dict[str, Any], boxes: dict[str, Any]) -> None:
+def _mint_machine_handoff(hook: dict[str, Any], boxes: dict[str, Any],
+                          since: dict[str, Any] | None = None) -> None:
     """The last resort: compaction is about to destroy this session's own context and no
     complete settle happened first, so mint a pointer for the successor anyway, tagged
     plainly as machine-assembled so nobody mistakes it for a mind's own judgment. Built
@@ -1614,12 +1746,19 @@ def _mint_machine_handoff(hook: dict[str, Any], boxes: dict[str, Any]) -> None:
     # which session, and when: the same words are the same decision, so one fixed sentence made
     # each such handoff write its reason over the last one's, already picked up or not
     at = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
-    summary = ("MACHINE-MINTED FALLBACK HANDOFF: no complete settle before compaction "
+    settled = since["settled"] if since is not None else None
+    # an agent's own hand-over exists and comes first; this one says only what it does not cover
+    what = (f"work after the last settle ({settled[11:16]} UTC) is in no hand-over" if settled
+            else "no complete settle before compaction")
+    summary = (f"MACHINE-MINTED FALLBACK HANDOFF: {what} "
                f"(session {session_id[:8] or 'unknown'}, {at})")
-    rationale = (
+    lead = (f"The hand-over of {settled[11:16]} UTC stands: read it first. Not covered, "
+            f"{_uncovered(since)}; look at the last messages before the compaction. " if settled
+            else f"{_uncovered(since).capitalize()}. " if since is not None else "")
+    rationale = lead + (
         f"Assembled by scripts/osiris_hook.py's own PreCompact fallback, not judged by "
         f"a mind, a pointer only, never a full record. Missing settle box(es): "
-        f"{', '.join(missing) if missing else '(unknown)'}. "
+        f"{', '.join(missing) if missing else '(none)' if boxes else '(unknown)'}. "
         f"Last {len(calls)} tool call(s), oldest first: "
         f"{', '.join(calls) if calls else '(none logged)'}. "
         f"git status --porcelain at {cwd!r}: "
@@ -1638,7 +1777,47 @@ def _mint_machine_handoff(hook: dict[str, Any], boxes: dict[str, Any]) -> None:
         pass
 
 
+def _condensing_file(session_id: str) -> Path | None:
+    """The record that this session's memory is being condensed; read by the console
+    (src/orchestrator/condensing.py)."""
+    if not re.fullmatch(r"[0-9A-Za-z-]{8,64}", session_id):
+        return None
+    where = os.environ.get("OSIRIS_CONDENSING_DIR") or "~/.local/state/osiris/condensing"
+    return Path(where).expanduser() / f"{session_id}.json"
+
+
+def _say_condensing(hook: dict[str, Any]) -> None:
+    """Which session, since when, who asked, and where its conversation ended: never its words."""
+    record = _condensing_file(str(hook.get("session_id") or ""))
+    if record is None:
+        return
+    transcript = str(hook.get("transcript_path") or "")
+    asked = re.match(r"\s*osiris self-compaction at (\d{1,3})%",
+                     str(hook.get("custom_instructions") or ""))
+    said = {"since": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()),
+            "by": "osiris" if asked else "you" if hook.get("trigger") == "manual" else "itself",
+            "at": int(asked.group(1)) if asked else None, "transcript": transcript}
+    try:
+        said["size"] = os.stat(transcript).st_size if transcript else 0
+        record.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        tmp = record.with_suffix(f".{os.getpid()}")
+        tmp.write_text(json.dumps(said))
+        tmp.replace(record)
+    except OSError:
+        pass        # the console then says what it said before; condensing goes on
+
+
+def _condensed(session_id: str) -> None:
+    record = _condensing_file(session_id)
+    try:
+        if record is not None:
+            record.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _cmd_precompact(hook: dict[str, Any]) -> int:
+    _say_condensing(hook)
     transcript = str(hook.get("transcript_path") or "")
     sid8 = str(hook.get("session_id") or "")[:8]
     _clear_life_markers(Path.home() / ".claude" / "jobs" / sid8 if len(sid8) == 8 else None)
@@ -1656,8 +1835,11 @@ def _cmd_precompact(hook: dict[str, Any]) -> int:
     # exists to close, and a redundant handoff costs nothing a real one wouldn't have
     # superseded.
     boxes = _settle_boxes_now(str(hook.get("cwd") or ""), str(hook.get("session_id") or ""))
-    if boxes is None or _missing_boxes(boxes):
-        _mint_machine_handoff(hook, boxes or {})
+    # A settle that work came after is not enough either: the note says since when, and how much.
+    since = _since_settle(transcript)
+    gap = _uncovered(since) if since is not None else ""
+    if boxes is None or _missing_boxes(boxes) or gap:
+        _mint_machine_handoff(hook, boxes or {}, since)
     return 0
 
 
