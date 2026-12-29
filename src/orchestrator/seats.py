@@ -1550,8 +1550,8 @@ async def reachability(pool: asyncpg.Pool, agent_id: str) -> dict[str, Any]:
     claude_daemon's own convention: a dark daemon or an unknown lineage reads
     unreachable-by-this-check, never treated as proof of death, only as "this read
     couldn't confirm it"."""
-    from src.ingest.harness.claude_daemon import job_for
     from src.orchestrator.agents import _generation
+    from src.orchestrator.harness_process import find_job as job_for
 
     base = _generation(agent_id)[0]
     rows = await pool.fetch(

@@ -177,12 +177,14 @@ function storyNeighbours(d) {
 }
 function storyStep(d) {
   var n = storyNeighbours(d); if (!n.prev && !n.next) return '';
-  return '<div class="sty-step" role="group" aria-label="The same agent, before and after"><button type="button" class="sty-back" data-story="' + storyEsc(n.prev || '') + '"' + (n.prev ? '' : ' disabled') + ' title="What the same agent did just before (left arrow)">\u2190 Before</button><button type="button" class="sty-back" data-story="' + storyEsc(n.next || '') + '"' + (n.next ? '' : ' disabled') + ' title="What the same agent did just after (right arrow)">After \u2192</button></div>';
+  return '<div class="sty-step" role="group" aria-label="The same agent, before and after"><button type="button" class="sty-back" data-story="' + storyEsc(n.prev || '') + '"' + (n.prev ? '' : ' disabled') + ' title="What the same agent did just before (left arrow)">Before</button><button type="button" class="sty-back" data-story="' + storyEsc(n.next || '') + '"' + (n.next ? '' : ' disabled') + ' title="What the same agent did just after (right arrow)">After</button></div>';
 }
+// On the Map: one step further in, to the thing and what it is tied to.
+function storyTies(d) { return typeof gmTab === 'function' && gmTab() && d.id && TIE.ref !== STORY.ref ? '<button type="button" class="sty-back" data-mp="ties" data-id="' + storyEsc(d.id) + '" data-ref="' + storyEsc(STORY.ref) + '" data-title="' + storyEsc(storyTitle(d)) + '">What it is tied to</button>' : ''; }
 function storyHtml(d) {
   var kind = d.kind || '', head = storyTitle(d);
   var top = '<div class="sty-head"><button type="button" class="sty-back" data-story-back>' + (STORY.history.length ? 'Back' : 'Close') + '</button><div class="sty-title"><h2>' + storyEsc(head) + '</h2>' +
-    '<div class="sty-meta">' + storyEsc([storyKindName(kind === 'commit' ? 'Commit' : kind === 'decision' ? 'Decision' : kind === 'thread' ? 'Thread' : kind === 'message' ? 'Message' : kind, 1), d.project].filter(Boolean).join(' in ')) + '</div></div>' + storyStep(d) + '</div>';
+    '<div class="sty-meta">' + storyEsc([storyKindName(kind === 'commit' ? 'Commit' : kind === 'decision' ? 'Decision' : kind === 'thread' ? 'Thread' : kind === 'message' ? 'Message' : kind, 1), d.project].filter(Boolean).join(' in ')) + '</div></div>' + storyStep(d) + storyTies(d) + '</div>';
   if (d.thing) return top + '<div class="sty-body">' + storyThingHtml(d) + '</div>';
   var tk = d.took || {}, took = tk.ask_to_answer_s != null ? storyLong(Math.abs(tk.ask_to_answer_s)) : '', job = d.moment && (d.moment.job || d.moment.session) || '';
   var ansTitle = d.answered && d.answered.kind === 'decision' ? 'Decided' : d.answered && d.answered.kind === 'closed' ? 'Closed' : 'Answered';
@@ -232,9 +234,10 @@ async function storyMoment(d, el) {
 }
 function storyLayer() {
   // beside the list where the conversation stands; over the whole middle where that is not in sight (the map, the list on a phone)
-  var talk = document.querySelector('.talk-main'), host = talk && talk.getClientRects().length ? talk : document.getElementById('stage') || document.body;
+  var map = typeof gmTab === 'function' && gmTab() ? document.getElementById('det-side') : null, talk = document.querySelector('.talk-main'), host = map || (talk && talk.getClientRects().length) ? map || talk : document.getElementById('stage') || document.body;
   var el = document.getElementById('story-page');
   if (!el) { el = document.createElement('div'); el.id = 'story-page'; el.className = 'story-page'; el.setAttribute('role', 'group'); el.setAttribute('aria-label', 'The story of one thing'); host.appendChild(el); }
+  if (map && !MP.side) mpSideShow('thing');
   return el;
 }
 async function storyOpen(ref, opener) {
@@ -242,7 +245,7 @@ async function storyOpen(ref, opener) {
   if (STORY.ref && STORY.ref !== ref && document.getElementById('story-page')) STORY.history.push(STORY.ref);
   else if (!document.getElementById('story-page')) STORY.history = [];
   STORY.ref = ref; if (opener) STORY.opener = opener;
-  var el = storyLayer(); el.innerHTML = '<p class="sty-none" role="status">Opening…</p>';
+  var el = storyLayer(); el.innerHTML = '<p class="sty-none" role="status">Opening…</p>'; if (typeof mpStory === 'function' && gmTab()) mpStory(ref);
   var draw = function(d) { if (STORY.ref !== ref || !document.getElementById('story-page')) return; STORY.data = d; var pg = document.getElementById('story-page'); pg.innerHTML = storyHtml(d); if (d.moment && d.moment.session) storyMoment(d, pg); else if (d.moment_pending) storyWait(d, ref, draw); };
   try {
     var url = '/story?ref=' + encodeURIComponent(ref);
@@ -254,7 +257,7 @@ async function storyOpen(ref, opener) {
 }
 function storyClose() {
   var el = document.getElementById('story-page'); if (!el) return false;
-  el.remove(); STORY.ref = ''; STORY.history = []; var o = STORY.opener; STORY.opener = null; if (o && document.contains(o) && o.focus) o.focus({ preventScroll: true }); return true;
+  el.remove(); STORY.ref = ''; STORY.history = []; if (typeof gmTab === 'function' && gmTab()) { GM.chosen = ''; if (MP.side === 'thing') mpSideShow(''); gmDraw(); } var o = STORY.opener; STORY.opener = null; if (o && document.contains(o) && o.focus) o.focus({ preventScroll: true }); return true;
 }
 function storyBack() { var prev = STORY.history.pop(); if (prev) { var ref = prev; STORY.ref = ''; var el = document.getElementById('story-page'); if (el) el.remove(); STORY.history = STORY.history.slice(); storyOpen(ref); } else storyClose(); }
 if (typeof document !== 'undefined') {

@@ -28,7 +28,8 @@ function tbGroups() { return TB.kinds && TB.kindsFor === tbPlace() ? TB.kinds.gr
 // The kinds of the chosen group, as the server calls them
 function tbTypes() {
   var g = tbGroup(); if (!g) return [];
-  var hit = tbGroups().filter(function(x) { return x.key === g; })[0];
+  var known = tbGroups(); if (!known.length && typeof MP !== 'undefined' && MP.kinds) known = MP.kinds.groups;   // read for the Map already
+  var hit = known.filter(function(x) { return x.key === g; })[0];
   var all = hit ? hit.kinds.map(function(k) { return k.type; }) : [];
   return GM.kind && all.indexOf(GM.kind) >= 0 ? [GM.kind] : all;   // one kind alone, pressed beside its group
 }
@@ -37,7 +38,24 @@ function tbKindName(type) {
   tbGroups().forEach(function(g) { g.kinds.forEach(function(k) { if (k.type === type) found = k.name; }); });
   return found ? found.replace(/s$/, '').toLowerCase() : String(type || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
 }
-function tbKey() { return [tbPlace(), tbGroup(), tbGroup() ? GM.kind : '', TB.sort, TB.dir, TB.q, TB.newOnly ? 'new' : ''].join('|'); }
+// The kinds are part of it: what was read before they were known holds every kind, and is read again.
+function tbKey() { return [tbPlace(), tbGroup(), tbGroup() ? GM.kind : '', tbTypes().join(','), TB.sort, TB.dir, TB.q, TB.newOnly ? 'new' : '', tbSeveral().join(','), tbApart()].join('|'); }
+// What belongs to no project, from the line under the Map: that alone, until it is taken off again.
+function tbApart() { return tbPlace() ? '' : TB.apart || ''; }
+function tbApartHtml() {
+  return tbApart() ? '<p class="tb-newline">Only what ' + (tbApart() === 'upkeep' ? 'was made for upkeep and belongs to no project' : 'belongs to no project') + '. <button type="button" class="ov-word" data-tb="allapart">Show everything</button></p>' : '';
+}
+async function tbApartShow(which) {
+  TB.apart = which; GM.group = GM.kind = ''; TB.q = ''; TB.drawn = '';
+  await gmPick(false);
+  tablePaint();
+}
+// Several projects at once, chosen on the Map or in the bar: Global's table then holds those alone, and says so.
+function tbSeveral() { return !tbPlace() && typeof SELECTED_REPOS !== 'undefined' && SELECTED_REPOS ? SELECTED_REPOS : []; }
+function tbSeveralHtml() {
+  var some = tbSeveral(); if (!some.length) return '';
+  return '<p class="tb-newline">Only ' + tbEsc(some.join(', ')) + '. <button type="button" class="ov-word" data-mp="noprojects">Show all projects</button></p>';
+}
 function tbUp(t) { t = String(t || ''); return t.charAt(0).toUpperCase() + t.slice(1); }
 function tbWhen(iso) { return iso && typeof homeAgo === 'function' ? homeAgo(iso, typeof netNow === 'function' ? netNow() : Date.now()).replace(' ago', '') : ''; }
 function tbShort(iso) {
@@ -134,7 +152,7 @@ function tbSetView(v) {
   if (typeof overviewPaint === 'function') overviewPaint();
   var seen = held ? Array.from(document.querySelectorAll('.tb-switch button')).filter(function(e) { return e.offsetParent; }) : [], on = seen.find(function(e) { return e.dataset.v === v; }) || seen[0]; if (on) on.focus({ preventScroll: true });
 }
-function tableShell() { return '<div id="tb" class="tb' + (tbAlone() ? ' tb-in' : '') + '" role="table" aria-label="Table"><div id="tb-chips"></div><div class="tb-find"><input id="tb-q" type="text" placeholder="Filter by words" aria-label="Filter the table by words" autocomplete="off" enterkeyhint="done"></div><div id="tb-list"></div></div>'; }
+function tableShell() { return '<div id="tb" class="tb' + (tbAlone() ? ' tb-in' : '') + '" role="table" aria-label="Table"><div id="tb-chips"></div><div class="tb-find"><input id="tb-q" type="text" placeholder="Filter by words" value="' + tbEsc(TB.q) + '" aria-label="Filter the table by words" autocomplete="off" enterkeyhint="done"></div><div id="tb-list"></div></div>'; }
 function tablePaint() {
   var host = document.getElementById('tb-list'); if (!host) return;
   tbSince();
@@ -146,7 +164,7 @@ function tablePaint() {
   if (TB.drawn === sig && host.firstChild) return;
   TB.drawn = sig;
   var chips = document.getElementById('tb-chips'); if (chips) chips.innerHTML = tbChipsHtml();
-  var top = tbNewHtml() + tbRestHtml() + tbHeadHtml(), rows = TB.rows.slice(0, TB.shown), body = document.getElementById('tb-body'), n = TB.ids.length;
+  var top = tbSeveralHtml() + tbApartHtml() + tbNewHtml() + tbRestHtml() + tbHeadHtml(), rows = TB.rows.slice(0, TB.shown), body = document.getElementById('tb-body'), n = TB.ids.length;
   var end = '<div id="tb-end">' + tbEmptyHtml() + tbMoreHtml() + '</div>';   // made again each time: lines.js presses a line once
   // More of the same list: the lines that stand stay as they are, and only the new ones are put under them.
   if (body && n && TB.top === top && rows.length >= n && TB.ids.every(function(id, i) { return rows[i].id === id; })) {
@@ -181,7 +199,8 @@ function tbOrdered(rows) {
 function tbScope(cursor) {
   var scope = { limit: TB_PAGE, exclude_types: tbGroup() ? ['Type'] : ['Type', 'File'], context: true, lines: true, quiet: true, sort: TB.sort === 'kind' ? 'kind' : TB.sort === 'moved' ? 'moved' : 'made', direction: TB.dir };
   var types = tbTypes(); if (types.length) scope.types = types;
-  var place = tbPlace(); if (place) scope.project = [place];
+  var place = tbPlace(); if (place) scope.project = [place]; else if (tbSeveral().length) scope.project = tbSeveral().slice();
+  if (tbApart()) { scope.apart = tbApart(); scope.quiet = false; scope.exclude_types = ['Type']; }   // all that were counted
   if (TB.q) scope.q = TB.q;
   if (TB.newOnly && TB.since) scope.since = TB.since;
   if (cursor) scope.cursor = TB.sort === 'moved' ? { before_moved: cursor.last_moved, before_id: cursor.id } : { before_created_at: cursor.created_at, before_id: cursor.id, before_name: TB.sort === 'kind' ? cursor.type : undefined };
@@ -241,6 +260,7 @@ function tbSort(col) {
 function tbClick(e) {
   var t = e.target.closest && e.target.closest('#tb [data-tb], #tb [data-story], .tb-switch [data-tb]'); if (!t) return;
   switch (t.dataset.tb) {
+    case 'allapart': TB.apart = ''; TB.drawn = ''; tablePaint(); return;
     case 'sort': tbSort(t.dataset.col); return;
     case 'view': tbSetView(t.dataset.v); return;
     case 'new': TB.newOnly = !TB.newOnly; TB.drawn = ''; tablePaint(); return;

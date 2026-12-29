@@ -11,11 +11,11 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 from typing import Any
 
 import asyncpg
 
+from src.orchestrator import harness_process
 from src.orchestrator.home import ListSessions
 
 _log = logging.getLogger(__name__)
@@ -35,7 +35,6 @@ async def _run(argv: list[str]) -> tuple[int, str]:
     """Run Claude Code with these arguments (a list, never a shell string) and return its exit
     code and what it said, outside this service's own control group like every other agent
     process."""
-    from src.orchestrator import harness_process
     from src.orchestrator.trigger import outside_our_service
 
     try:
@@ -92,23 +91,8 @@ def _busy(row: dict[str, Any]) -> bool:
 
 
 async def _someone_attached(row: dict[str, Any]) -> bool:
-    """Is a person looking at this session through `claude attach` in a terminal right now?"""
-    ids = {str(row.get("id") or ""), str(row.get("sessionId") or "")[:8],
-           str(row.get("name") or "")} - {""}
-
-    def scan() -> bool:
-        for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
-            try:
-                argv = cmdline.read_bytes().split(b"\0")
-            except OSError:
-                continue
-            words = [a.decode(errors="replace") for a in argv if a]
-            if "attach" in words and any(Path(w).name == "claude" for w in words[:3]):
-                if any(w in ids or w == _name(row) for w in words[words.index("attach") + 1:]):
-                    return True
-        return False
-
-    return await asyncio.to_thread(scan)
+    """Is a person looking at this session in a terminal of their own right now?"""
+    return bool(await harness_process.ClaudeAdapter().is_attended(row))
 
 
 async def _record(pool: asyncpg.Pool, act: str, sid: str, row: dict[str, Any],

@@ -92,7 +92,7 @@ function homeStart() {
 async function homeOnMap(object, session) {
   if (session && typeof imShowAgent === 'function' && await imShowAgent(session)) return;
   if (!object) return;
-  await switchSurface('browse');
+  if (typeof mapDots === 'function') await mapDots(); else await switchSurface('browse');
   var space = window.OsirisSpace || (window.osirisMapStart && await window.osirisMapStart());
   if (space) space.showAgent(object);
 }
@@ -104,6 +104,7 @@ async function homeCopy(b) {
 // Once every script of the page has run (it uses all of them), not before the graph's lists.
 if (typeof document !== 'undefined') {
   var homeFirstPage = function() {
+    if (ACTIVE_SURFACE) return;   // the first page is up already
     var first = firstSurface(), place = surfaceTarget(first);
     if (place && place.page === 'conversations') switchSurface(first);
     else markSurface(place ? place.page : first); // still loading, but say which page is coming

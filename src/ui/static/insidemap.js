@@ -81,8 +81,9 @@ function imShow(agents, at) {
 // How far an agent's things reach at the time that is looked at.
 function imNow(a) { return 30 + a.step * Math.sqrt(a.shown); }
 function imLit(n, f) {
-  if (!f.group && !f.who) return true;
-  if (n.t === 'i') return f.who ? n.who === f.who : n.kind.group === f.group && (!f.kind || n.kind.type === f.kind);
+  if (!f.group && !f.who && !f.q) return true;
+  if (n.t === 'i') return f.who ? n.who === f.who : (!f.group || n.kind.group === f.group && (!f.kind || n.kind.type === f.kind)) && (!f.q || mpHas(n));
+  if (f.q) return !f.who ? n.mine.some(function(t) { return imLit(t, f); }) : n.id === f.who || !!f.near[n.id];
   return f.who ? n.id === f.who || !!f.near[n.id] : (f.group === 'people' && !f.kind) || n.mine.some(function(t) { return t.kind.group === f.group && (!f.kind || t.kind.type === f.kind); });
 }
 function imCounts() { var by = {}; IM.shown.forEach(function(t) { by[t.kind.type] = (by[t.kind.type] || 0) + 1; }); return by; }
@@ -116,21 +117,23 @@ async function imRead() {
   } catch (e) { if (mine === IM.asked && IM.name === name) { IM.failed = e && /no project of that name/.test(e.message) ? 'There is nothing to show of this project yet.' : 'This project could not be read just now. This tries again by itself.'; gmSay(); } }
 }
 function imTake(d) {
+  if (gmTied()) return;   // one thing is looked at; read again when it is left
   var all = gmStore(IM_PLACES) || {}, b = imBuild(d, all[d.project] || {}), first = !IM.data || IM.data.project !== d.project || IM.data.days !== d.days, text = JSON.stringify(b.kept), was = GM.inside;
   if (JSON.stringify(all[d.project]) !== text) { delete all[d.project]; all[d.project] = b.kept; var names = Object.keys(all); if (names.length > 40) delete all[names[0]]; gmStore(IM_PLACES, all); }
   IM.data = d; IM.agents = b.agents; IM.by = b.by; IM.lines = b.lines; GM.inside = true; imSet();
   gmSay();
+  if (first && !was) gmGhost(true);
   if (first) {   // it opens from a little further away, and a change of days goes from where one is
     if (!was) { var to = gmGoal(), el = document.getElementById('gm-stage'), cx = el.clientWidth / 2, cy = el.clientHeight / 2; GM.view = { z: to.z * 0.82, x: cx - (cx - to.x) * 0.82, y: cy - (cy - to.y) * 0.82 }; }
     gmFit(false);
   }
-  gmBar(); gmTimeRow(); gmDraw();
+  gmBar(); gmTimeRow(); gmDraw(); if (first && gmWords()) mpFindSoon(0);
 }
 function imSet() {
   IM.shown = imShow(IM.agents, IM.at); IM.here = IM.agents.filter(function(a) { return a.shown || !a.stands; }); GM.nodes = IM.shown.concat(IM.here); GM.by = IM.by; GM.lines = IM.lines; GM.hearing = null;
   if (GM.hover) { var h = IM.by[GM.hover.id]; GM.hover = h && (h.t !== 'i' || GM.nodes.indexOf(h) >= 0) ? h : null; if (!GM.hover) { var tip = document.getElementById('gm-tip'); if (tip) tip.hidden = true; } }
 }
-function imEnter(name, system) { IM.name = name; IM.note = ''; IM.system = system || null; IM.at = null; IM.failed = ''; GM.who = ''; GM.group = ''; GM.kind = ''; return imRead(); }
+function imEnter(name, system) { IM.name = name; IM.note = ''; IM.system = system || null; IM.at = null; IM.failed = ''; GM.who = ''; return imRead(); }   // what is filtered goes along
 function imLeave() { IM.name = ''; IM.note = ''; IM.asked++; IM.data = null; IM.agents = []; IM.here = []; IM.shown = []; IM.by = {}; IM.lines = []; clearTimeout(IM.again); IM.again = 0; GM.inside = false; }
 function imDays(days) { if (days === IM.days) return; IM.days = days; IM.at = null; gmTimeRow(); imRead(); }
 // Where the time shown ends: now, or for a project that rests the day somebody last worked there. Days 0 are all there were.
@@ -162,14 +165,14 @@ function imAgentHtml(n) {
 }
 function imCardHtml() {
   var d = IM.data, step = function(what, id, words) { return '<button type="button" class="gm-word" data-gm="' + what + '" data-id="' + gmText(id) + '">' + gmText(words) + '</button><span aria-hidden="true">/</span>'; };
-  var own = !!gmOwn(), html = own ? '' : '<div class="gm-path">' + step('out', '', 'Global') + (IM.system ? step('into', IM.system.id, IM.system.name) : '') + '<b>' + gmText(IM.name) + '</b></div>';
+  var own = !!gmOwn(), html = own || gmTab() ? '' : '<div class="gm-path">' + step('out', '', 'Global') + (IM.system ? step('into', IM.system.id, IM.system.name) : '') + '<b>' + gmText(IM.name) + '</b></div>';
   if (IM.failed && !d) return html + '<p>' + gmText(IM.failed) + '</p>'; if (!d) return html + '<p>Reading…</p>';
   var counts = imCounts(), came = Object.keys(d.people).reduce(function(s, k) { return s + (k === 'Agent' ? d.people[k] : 0); }, 0);
   return html + (IM.note ? '<p>' + gmText(IM.note) + '</p>' : '') + '<p>' + imMade(d, IM.shown.length) + ' The project holds ' + gmCount(d.all) + ' in all.</p>' +
     (d.left_out ? '<p>' + gmMany(d.left_out, 'older thing') + (d.days ? ' of this time ' : ' ') + (d.left_out === 1 ? 'is' : 'are') + ' not drawn: ' + (d.days ? 'choose fewer days to see all of them.' : 'the picture holds the newest ' + gmCount(d.things.length) + '.') + '</p>' : '') +
     '<dl>' + d.kinds.filter(function(k) { return counts[k.type]; }).sort(function(a, b) { return counts[b.type] - counts[a.type]; }).map(function(k) { var l = imLook(k); return '<div><dt><i class="im-mark ' + l[0] + ' ' + l[1] + '" aria-hidden="true"></i>' + gmText(k.name) + '</dt><dd>' + gmCount(counts[k.type]) + '</dd></div>'; }).join('') +
     (came && !IM.at ? '<div><dt>Agents that came</dt><dd>' + gmCount(came) + '</dd></div>' : '') + '</dl>' +
-    (own ? '' : '<button type="button" class="gm-open" data-gm="open" data-id="' + gmText(IM.name) + '">Open ' + gmText(IM.name) + '</button>');
+    (own || gmTab() ? '' : '<button type="button" class="gm-open" data-gm="open" data-id="' + gmText(IM.name) + '">Open ' + gmText(IM.name) + '</button>');
 }
 // The same as a list, for who does not see the picture. An agent's things are written when it is opened.
 function imHearHtml(open) {
@@ -188,11 +191,32 @@ function imShape(x, shape, X, Y, r) {
   else if (shape === 'triangle') { r *= 1.2; x.moveTo(X, Y - r); x.lineTo(X + r, Y + r * 0.8); x.lineTo(X - r, Y + r * 0.8); x.closePath(); }
   else { x.moveTo(X + r, Y); x.arc(X, Y, r, 0, 7); }
 }
+// A thing with a line to who made it and to each thing it is linked with.
+function imTies(x, C, H, X, Y, r, ink) {
+  var home = IM.by[H.who]; x.strokeStyle = ink(0.35); x.lineWidth = 1; x.beginPath(); x.moveTo(X(home), Y(home)); x.lineTo(X(H), Y(H)); x.stroke();
+  x.strokeStyle = C.text; x.lineWidth = 1.5; H.links.forEach(function(l) { var o = l[1]; if (IM.at && o.at > IM.at) return; x.beginPath(); x.moveTo(X(H), Y(H)); x.lineTo(X(o), Y(o)); x.stroke(); x.beginPath(); x.arc(X(o), Y(o), r + 3, 0, 7); x.stroke(); });
+  x.lineWidth = 2; x.beginPath(); x.arc(X(H), Y(H), r + 4, 0, 7); x.stroke();
+}
+// Thousands of things while the picture moves: small squares put straight into the points of a picture of their own, which takes
+// a tenth of the time their shapes take. The shapes are drawn when it rests.
+const IM_MANY = 4000;
+function imRgb(col) {
+  var had = (IM.rgb = IM.rgb || {})[col]; if (had) return had; var c = document.createElement('canvas'), x; c.width = c.height = 1; x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = col; x.fillRect(0, 0, 1, 1); var d = x.getImageData(0, 0, 1, 1).data;
+  return (IM.rgb[col] = d[0] | d[1] << 8 | d[2] << 16);
+}
+function imDust(x, heaps, C, w, h, r) {
+  var c = IM.dust = IM.dust || document.createElement('canvas'); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } var y = c.getContext('2d'), pic = y.createImageData(w, h), to = new Uint32Array(pic.data.buffer), half = Math.max(1, Math.round(r * 0.8));
+  heaps.forEach(function(list, key) {
+    var k = key.split('|'), v = (imRgb(C[k[1]]) | Math.round(Number(k[2]) * 25.5) << 24) >>> 0;
+    for (var i = 0; i < list.length; i += 2) { var x0 = Math.max(0, Math.round(list[i] - half)), x1 = Math.min(w, Math.round(list[i] + half)), y1 = Math.min(h, Math.round(list[i + 1] + half)); for (var b = Math.max(0, Math.round(list[i + 1] - half)); b < y1; b++) to.fill(v, b * w + x0, b * w + Math.max(x0, x1)); }
+  });
+  y.putImageData(pic, 0, 0); x.globalAlpha = 1; x.drawImage(c, 0, 0);
+}
 function imPaint(x, C, V, w, h, f) {
   var z = V.z, H = GM.hover, X = function(n) { return n.x * z + V.x; }, Y = function(n) { return n.y * z + V.y; }, ink = function(a) { return 'rgb(' + C.ink + ' / ' + a + ')'; };
   var end = IM.at || imEnd(), span = imHours() * 36e5, r = Math.max(1.5, 4.4 * Math.min(2, z)), heaps = new Map(), old = IM.shown.length <= 40 ? 6 : 3;      // among few things the oldest is not made faint
   GM.lines.forEach(function(l) {
-    var on = H && (H === l.a || H === l.b), lit = f.who ? l.a.id === f.who || l.b.id === f.who : !f.group || f.group === 'messages';
+    var on = H && (H === l.a || H === l.b), lit = f.who ? l.a.id === f.who || l.b.id === f.who : !f.q && (!f.group || f.group === 'messages');
     x.strokeStyle = ink(on ? 0.5 : lit ? (f.who ? 0.4 : 0.13) : 0.03); x.lineWidth = Math.min(5, 0.8 + Math.sqrt(l.n) / 6) * Math.max(0.7, Math.min(1.4, z)); x.beginPath(); x.moveTo(X(l.a), Y(l.a)); x.quadraticCurveTo(l.mx * z + V.x, l.my * z + V.y, X(l.b), Y(l.b)); x.stroke();
   });
   // alike things are drawn with one stroke: there can be thousands
@@ -200,16 +224,15 @@ function imPaint(x, C, V, w, h, f) {
     var a = X(t), b = Y(t); if (a < -9 || b < -9 || a > w + 9 || b > h + 9) return;
     var look = imLook(t.kind), lit = imLit(t, f), dim = lit ? Math.max(old, Math.round(10 - Math.max(0, end - t.at) / span * (10 - old))) : 1, key = look[0] + '|' + look[1] + '|' + dim, heap = heaps.get(key); if (!heap) heaps.set(key, heap = []); heap.push(a, b);
   });
-  heaps.forEach(function(list, key) {
+  if (GM.moving && IM.shown.length > IM_MANY) imDust(x, heaps, C, w, h, r);
+  else heaps.forEach(function(list, key) {
     var k = key.split('|'), hollow = k[0] === 'ring' || k[0] === 'frame', col = C[k[1]]; x.globalAlpha = Number(k[2]) / 10; x.beginPath(); for (var i = 0; i < list.length; i += 2) imShape(x, k[0], list[i], list[i + 1], hollow ? r * 0.85 : r);
     if (hollow) { x.strokeStyle = col; x.lineWidth = Math.max(1, r * 0.4); x.stroke(); } else { x.fillStyle = col; x.fill(); }
   });
   x.globalAlpha = 1;
-  if (H && H.t === 'i') {
-    var home = IM.by[H.who]; x.strokeStyle = ink(0.35); x.lineWidth = 1; x.beginPath(); x.moveTo(X(home), Y(home)); x.lineTo(X(H), Y(H)); x.stroke();
-    x.strokeStyle = C.text; x.lineWidth = 1.5; H.links.forEach(function(l) { var o = l[1]; if (IM.at && o.at > IM.at) return; x.beginPath(); x.moveTo(X(H), Y(H)); x.lineTo(X(o), Y(o)); x.stroke(); x.beginPath(); x.arc(X(o), Y(o), r + 3, 0, 7); x.stroke(); });
-    x.lineWidth = 2; x.beginPath(); x.arc(X(H), Y(H), r + 4, 0, 7); x.stroke();
-  }
+  var S = GM.chosen ? IM.by[GM.chosen] : null; if (S && S.t === 'i' && S !== H && GM.nodes.indexOf(S) >= 0) imTies(x, C, S, X, Y, r, ink);
+  if (S && S.t !== 'i') { x.strokeStyle = C.blue; x.lineWidth = 2; x.beginPath(); x.arc(X(S), Y(S), Math.max(6, S.r * Math.min(1.4, z)) + 6, 0, 7); x.stroke(); }
+  if (H && H.t === 'i') imTies(x, C, H, X, Y, r, ink);
   IM.here.forEach(function(n) {
     var R = Math.max(6, n.r * Math.min(1.4, z)) * (n.stands ? 0.55 : 1), s = IM.at ? null : n.a.state, col = n.t === 'y' ? C.text : s === 'working' ? C.green : s === 'waiting' ? C.amber : C.muted; x.globalAlpha = imLit(n, f) ? 1 : 0.25;
     x.fillStyle = C.bg; x.beginPath(); x.arc(X(n), Y(n), R, 0, 7); x.fill(); x.strokeStyle = col; x.lineWidth = n.stands ? 1.5 : 2.5; x.stroke();
@@ -217,7 +240,7 @@ function imPaint(x, C, V, w, h, f) {
     if (H === n) { x.strokeStyle = C.text; x.lineWidth = 1.5; x.beginPath(); x.arc(X(n), Y(n), R + 5, 0, 7); x.stroke(); }
   });
   // a title never lies on a mark, nor an agent's newest thing on the things of another
-  var marks = [], titles = z >= 1.7 || (z > 0.9 && IM.shown.length <= 40); if (titles) IM.shown.forEach(function(t) { var a = X(t), b = Y(t); if (a > 0 && b > 0 && a < w && b < h) marks.push([a - r, b - r, a + r, b + r]); });
+  var marks = [], titles = !(GM.moving && IM.shown.length > IM_MANY) && z >= 1.7 || (z > 0.9 && IM.shown.length <= 40); if (titles) IM.shown.forEach(function(t) { var a = X(t), b = Y(t); if (a > 0 && b > 0 && a < w && b < h) marks.push([a - r, b - r, a + r, b + r]); });
   if (titles) IM.here.forEach(function(n) { var q = Math.max(6, n.r * Math.min(1.4, z)) + 1; marks.push([X(n) - q, Y(n) - q, X(n) + q, Y(n) + q]); });
   var over = function(X0, Y0, n) { return IM.here.some(function(o) { if (o === n) return false; var q = imNow(o) * z + 8, dx = Math.max(0, Math.abs(X(o) - X0) - 130), dy = Y(o) - Y0; return dx * dx + dy * dy < q * q; }); };
   var say = gmSayer(x, C, w, h, marks), short = function(s, n) { return s.length > n ? s.slice(0, n).replace(/\s\S*$/, '') + '…' : s; };
@@ -245,8 +268,12 @@ async function imShowAgent(s) {
   return true;
 }
 function imPress(n) {
-  if (n.t === 'i') { if (n.kind.story && typeof storyOpen === 'function') storyOpen(n.ref, document.getElementById('gm-canvas')); return; }
-  if (n.a.session && typeof openConversation === 'function') { openConversation(n.a.session); return; }
+  if (n.t === 'i') {
+    if (!n.kind.story || typeof storyOpen !== 'function') return;
+    if (gmTab() && GM.chosen === n.id && STORY.ref === n.ref && STORY.data && STORY.data.id) { tieEnter(STORY.data.id, n.ref, n.name, n.kind.type); return; }   // pressed again: one step in
+    storyOpen(n.ref, document.getElementById('gm-canvas')); return;
+  }
+  if (n.a.session && typeof openConversation === 'function') { gmTalk(n); return; }
   GM.who = GM.who === n.id ? '' : n.id; gmBar(); gmDraw();
 }
 function imCan(n) { return n.t !== 'i' || (!!n.kind.story && typeof storyOpen === 'function'); }

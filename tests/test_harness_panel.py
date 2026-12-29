@@ -336,7 +336,12 @@ def test_only_the_consoles_route_can_change_a_mode() -> None:
     users = {p.relative_to(ROOT).as_posix() for d in ("src", "scripts")
              for p in (ROOT / d).rglob("*.py")
              if re.search(r"\bagent_mode\b", p.read_text())}
-    assert users == {"src/api/app.py"}
+    # the adapter holds the one door to it; the route is the only one that goes through it
+    assert users == {"src/api/app.py", "src/orchestrator/harness_process.py"}
+    callers = {p.relative_to(ROOT).as_posix() for d in ("src", "scripts")
+               for p in (ROOT / d).rglob("*.py")
+               if re.search(r"\bchange_mode\(", p.read_text())}
+    assert callers == {"src/api/app.py", "src/orchestrator/harness_process.py"}
 
 
 async def test_the_routes_answer_this_console_only(

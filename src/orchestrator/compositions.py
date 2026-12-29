@@ -6094,6 +6094,7 @@ async def _list_objects_moved(
     tokens: list[str] | None, limit: int, exclude_types: list[str] | None,
     proj_canons: list[str] | None, proj_names: list[str] | None, status: str | None,
     before_moved: datetime | None, before_id: uuid.UUID | None, quiet: bool = False,
+    among: list[uuid.UUID] | None = None,
 ) -> list[dict[str, Any]]:
     """Objects by when they last moved, newest first, over all rows.
 
@@ -6112,7 +6113,7 @@ async def _list_objects_moved(
     edge = uuid.UUID(int=(1 << 128) - 1)
     # a filter that keeps few of the objects (a project, a type) starts with a wider window
     window = _MOVED_FIRST_WINDOW * (10 if proj_canons or types_arr or tokens else 1)
-    window = min(window, _MOVED_LAST_WINDOW)
+    window = min(window, _MOVED_LAST_WINDOW) if among is None else _MOVED_LAST_WINDOW
     rows: list[Any] = []
     while True:
         rows = await pool.fetch(
@@ -6153,7 +6154,8 @@ async def _list_objects_moved(
             "             WHERE a.object_id=o.id "
             "             AND a.name IN ('name','summary','title','rationale') "
             "             AND a.value #>> '{}' ILIKE '%' || tok || '%'))) "
-            + (QUIET_SQL if quiet else "") +
+            + (QUIET_SQL if quiet else "")
+            + (" AND o.id = ANY($13::uuid[]) " if among is not None else "") +
             "ORDER BY m.t DESC, o.id DESC) "
             # read in the order the CTE holds, stopping at the page: the (costly) look for a
             # newer event runs only on the candidates actually reached
@@ -6167,6 +6169,7 @@ async def _list_objects_moved(
             "LIMIT $4",
             case_id, types_arr, tokens, limit, exclude_types, proj_canons, proj_names,
             before_moved, before_id, status, window, str(edge),
+            *([among] if among is not None else []),
         )
         if len(rows) >= limit or window >= _MOVED_LAST_WINDOW:
             return [dict(r) for r in rows]
@@ -6223,6 +6226,15 @@ async def _ids_with_words(
     return (None if found is None else list(found)), (left or None)
 
 
+async def _apart(pool: asyncpg.Pool, which: Any) -> list[uuid.UUID] | None:
+    """`apart` of a scope: "unfiled" is what belongs to no project, "upkeep" what was made for
+    upkeep and belongs to none; the two the map says it does not draw."""
+    if which not in ("unfiled", "upkeep"):
+        return None
+    from src.orchestrator.global_map import apart
+    return await apart(pool, upkeep=which == "upkeep")
+
+
 async def list_objects_scoped(
     pool: asyncpg.Pool,
     *,
@@ -6242,6 +6254,7 @@ async def list_objects_scoped(
     before_moved: datetime | None = None,
     quiet: bool = False,
     since: datetime | None = None,
+    only: list[uuid.UUID] | None = None,
 ) -> list[dict[str, Any]]:
     """The shared object-listing query, extracted so there is one definition and one test
     suite over both callers: case/project scoping (multi-repo, case-insensitive, matching
@@ -6270,11 +6283,14 @@ async def list_objects_scoped(
         from src.orchestrator.object_kinds import expand_systems
         project = await expand_systems(pool, project)   # a system's name: all its projects
     proj_canons, proj_names = _project_filter_arrays(project)
+    if only is not None and sort is None:
+        sort = "made"       # the plain listing has no place for a list of things
     if sort == "moved":
         return await _list_objects_moved(
             pool, case_id=case_id, types_arr=types_arr, tokens=tokens, limit=limit,
             exclude_types=exclude_types, proj_canons=proj_canons, proj_names=proj_names,
-            status=status, before_moved=before_moved, before_id=before_id, quiet=quiet)
+            status=status, before_moved=before_moved, before_id=before_id, quiet=quiet,
+            among=only)
     quiet_sql = QUIET_SQL if quiet else ""
     if sort in ("made", "name", "kind"):
         # Sorted by the server over ALL rows (no cap per kind): by when it was made or by its
@@ -6308,6 +6324,8 @@ async def list_objects_scoped(
                 types_arr)]
         else:
             ids, tokens = await _ids_with_words(pool, tokens)
+        if only is not None:    # these things and no others
+            ids = only if ids is None else list(set(only) & set(ids))
         among = " AND o.id = ANY($13::uuid[])" if ids is not None else ""
         rows = await pool.fetch(
             _PROJECT_MEMBERS_CTE + "SELECT id, type, canonical, status, created_at FROM objects o "
@@ -6551,6 +6569,7 @@ async def _eval(pool: asyncpg.Pool, node: dict[str, Any], subject: uuid.UUID | N
                 object_type=ot, object_types=scope.get("types"), status=scope.get("status"),
                 q=scope.get("q"),
                 exclude_types=scope.get("exclude_types"), project=scope.get("project"),
+                only=await _apart(pool, scope.get("apart")),
                 limit=int(scope.get("limit", 100)),
                 before_created_at=(datetime.fromisoformat(raw_before_created_at)
                                    if isinstance(raw_before_created_at, str)

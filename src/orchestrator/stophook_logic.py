@@ -295,9 +295,9 @@ async def compute_self_compaction(
     from src.orchestrator.mounts import find_session_row
 
     if job_for is None or reply is None:
-        from src.ingest.harness import claude_daemon
-        job_for = job_for or claude_daemon.job_for
-        reply = reply or claude_daemon.reply
+        from src.orchestrator import harness_process
+        job_for = job_for or harness_process.find_job
+        reply = reply or harness_process.speak
     out: dict[str, Any] = {"threshold": SELF_COMPACT_PCT, "pct": pct, "compacted": False}
     if pct is None or pct < SELF_COMPACT_PCT:
         return {**out, "why": "below the line"}

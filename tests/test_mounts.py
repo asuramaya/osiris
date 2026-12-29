@@ -3627,10 +3627,15 @@ async def test_a_slow_fleet_logs_which_probe_was_slow(
         with caplog.at_level(logging.INFO, logger="osiris.mcp"):
             await srv.fleet()
         slow = [r.getMessage() for r in caplog.records if r.getMessage().startswith("fleet ")]
-        assert len(slow) == 1 and "steps (ms): live_bodies=" in slow[0]  # the slow probe leads
+        assert len(slow) == 1 and "live_bodies=" in slow[0]   # the slow probe is named
+        took = [int(w.split("=")[1]) for w in slow[0].split("steps (ms): ")[1].split(", ")]
+        assert took == sorted(took, reverse=True)           # slowest first, whoever that is
 
         caplog.clear()
         monkeypatch.setattr(census, "live_bodies", real)
+        # a fast call logs nothing: the line is moved far off, so a crowded computer that is slow
+        # for other reasons cannot fail this
+        monkeypatch.setattr(srv, "_FLEET_SLOW_SECS", 120.0)
         with caplog.at_level(logging.INFO, logger="osiris.mcp"):
             await srv.fleet()
         assert not [r for r in caplog.records if r.getMessage().startswith("fleet ")]

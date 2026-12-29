@@ -115,4 +115,6 @@ def commands(cwd: str | None, *, harness: str = "claude", home: Path | None = No
 
 def for_session(state: dict[str, Any]) -> dict[str, Any]:
     cwd = state.get("cwd")
-    return {"commands": commands(cwd if isinstance(cwd, str) else None)}
+    from src.orchestrator.harness_process import ClaudeAdapter
+
+    return {"commands": ClaudeAdapter().commands(cwd if isinstance(cwd, str) else None)}

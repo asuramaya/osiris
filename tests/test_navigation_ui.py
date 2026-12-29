@@ -299,7 +299,8 @@ def test_old_names_open_global_details_on_the_right_filter(chromium_available: b
             await page.evaluate("openMail(1)"); await _until(page, "DET.filter === 'mail' && location.search.includes('i=m%3A1') && !!document.querySelector('#det-mail .talk-turn')")
             out["mail1"] = await page.evaluate(state)
             out["read"] = await page.evaluate("!!document.querySelector('#det-mail .talk-turn')")
-            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse' && document.getElementById('page-title').textContent === 'Map'")
+            await page.evaluate("switchSurface('browse')"); await _until(page, "MP.open && !MP.dots && ACTIVE_SURFACE === 'conversations' && new URLSearchParams(location.search).get('open') === 'global'")   # the picture stands in Global
+            await page.evaluate("mapDots()"); await _until(page, "ACTIVE_SURFACE === 'browse' && document.getElementById('page-title').textContent === 'Map'")
             out["map"] = await page.evaluate("[ACTIVE_SURFACE, document.getElementById('page-title').textContent]")
             await page.evaluate("switchSurface('nonsense')"); await page.wait_for_timeout(200)   # checks that nothing happens: a fixed wait is right here
             out["typo"] = await page.evaluate("ACTIVE_SURFACE")
@@ -892,14 +893,14 @@ def test_typing_never_filters_the_map_and_escape_empties_the_box(chromium_availa
             out["first_escape"] = await page.evaluate("[document.getElementById('search').value, document.activeElement.id, ENTITY_SEARCH_QUERY]")
             await page.keyboard.press("Escape"); await _until(page, "document.activeElement.id !== 'search'")
             out["second_escape"] = await page.evaluate("document.activeElement.id")
-            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse'")
-            out["map"] = await page.evaluate("ENTITY_SEARCH_QUERY")
+            await page.evaluate("switchSurface('browse')"); await _until(page, "MP.open")
+            out["map"] = await page.evaluate("TB.q")
             # the deliberate entry is the only way to filter it, and emptying the box lifts it again
             await page.click("#search"); await page.keyboard.type("logs"); await _asked(page, "logs")
-            await page.evaluate("execOmniItem(OMNI_ITEMS.findIndex(x => x.hint === 'Map'))"); await _until(page, "ENTITY_SEARCH_QUERY === 'logs'")
-            out["shown"] = await page.evaluate("ENTITY_SEARCH_QUERY")
-            await page.click("#search"); await page.keyboard.press("Escape"); await _until(page, "document.getElementById('search').value === '' && ENTITY_SEARCH_QUERY === ''")
-            out["lifted"] = await page.evaluate("[document.getElementById('search').value, ENTITY_SEARCH_QUERY]")
+            await page.evaluate("execOmniItem(OMNI_ITEMS.findIndex(x => x.hint === 'Map'))"); await _until(page, "TB.q === 'logs'")
+            out["shown"] = await page.evaluate("TB.q")
+            await page.click("#search"); await page.keyboard.press("Escape"); await _until(page, "document.getElementById('search').value === '' && TB.q === ''")
+            out["lifted"] = await page.evaluate("[document.getElementById('search').value, TB.q]")
             await browser.close()
             return out
 
@@ -975,7 +976,7 @@ def test_the_map_says_one_total_in_words_and_the_six_groups_in_our_words(chromiu
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("switchSurface('browse')"); await _seen(page, "#entity-type-pills .tax-title")
+            await page.evaluate("MP.dots = true, switchSurface('browse')"); await _seen(page, "#entity-type-pills .tax-title")
             out: dict[str, Any] = {"errors": errors}
             out["total"] = await page.evaluate("document.querySelector('.taxonomy-total').textContent.replace(/\\s+/g, ' ').trim()")
             out["pills"] = await page.eval_on_selector_all("#entity-type-pills .tax-title", "els => els.map(e => e.textContent)")
@@ -999,14 +1000,14 @@ def test_the_right_panel_stays_closed_until_something_is_clicked_and_the_hint_sh
             browser, page, errors = await _console(p, 1440, calls)
             out: dict[str, Any] = {"errors": errors}
             main = "document.getElementById('main').classList.contains('righthidden')"
-            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse' && !document.getElementById('map-hint').hidden")
+            await page.evaluate("MP.dots = true, switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse' && !document.getElementById('map-hint').hidden")
             out["first"] = await page.evaluate(f"[{main}, !document.getElementById('map-hint').hidden, localStorage.getItem('osiris.maphint')]")
             await page.evaluate("onSpaceFocus('abc')"); await _until(page, "document.getElementById('map-hint').hidden")
             out["clicked"] = await page.evaluate(f"[{main}, document.getElementById('map-hint').hidden]")
             await page.evaluate("toggleRight()")
             out["closed_again"] = await page.evaluate(main)
             await page.evaluate("switchSurface('conversations')"); await _until(page, "ACTIVE_SURFACE === 'conversations'")
-            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse'")
+            await page.evaluate("MP.dots = true, switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse'")
             out["second_open"] = await page.evaluate("document.getElementById('map-hint').hidden")
             await browser.close()
             return out
@@ -1029,7 +1030,7 @@ def test_the_map_and_back_never_leaves_the_conversation_blank(chromium_available
             browser, page, errors = await _console(p, 1440, calls)
             out: dict[str, Any] = {"errors": errors}
             # opened with no address at all: the page itself picks the conversation
-            await page.evaluate("ADDR.applied = false; TALK.project = null; switchSurface('browse')")
+            await page.evaluate("ADDR.applied = false; TALK.project = null; MP.dots = true; switchSurface('browse')")
             await _until(page, "ACTIVE_SURFACE === 'browse'")
             await page.evaluate("history.replaceState({}, '', '?open=agent:j1&v=chat'); TALK.job = 'j1';"
                                 " switchSurface('conversations')")
@@ -1049,7 +1050,7 @@ def test_the_map_has_an_address_of_its_own_and_the_two_ways_of_leaving_it_are_wi
     assert _node(f"{first}('browse', '?page=map&open=global', '')") == "browse"
     console = (Path(__file__).parent.parent / "src" / "ui" / "static" / "console.js").read_text()
     talk = (Path(__file__).parent.parent / "src" / "ui" / "static" / "conversation.js").read_text()
-    assert "'?page=map'" in console and "talkAddressPush();   // coming back from the Map" in console
+    assert "'?page=map' +" in console and "talkAddressPush();   // coming back from the Map" in console
     assert "TALK.ready" in console and "get('page') === 'map'" in talk and "TALK.ready = false" in talk
 
 
@@ -1175,7 +1176,7 @@ def test_opening_the_map_still_shows_all_of_it(chromium_available: bool) -> None
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
             before = await page.evaluate("[document.getElementById('stage').classList.contains('panel'), document.getElementById('entity-taxonomy-bar').style.display]")
-            await page.evaluate("switchSurface('browse')"); await _seen(page, ".taxonomy-total")
+            await page.evaluate("MP.dots = true, switchSurface('browse')"); await _seen(page, ".taxonomy-total")
             after = await page.evaluate("[document.getElementById('stage').classList.contains('panel'), document.getElementById('entity-taxonomy-bar').style.display, getComputedStyle(document.getElementById('repo-pill')).visibility, document.getElementById('inspector-btn').hidden, getComputedStyle(document.querySelector('#cy')).visibility, getComputedStyle(document.getElementById('browse-drawer')).display, document.getElementById('main').classList.contains('on-home')]")
             await browser.close()
             return {"before": before, "after": after, "errors": errors}

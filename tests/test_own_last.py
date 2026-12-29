@@ -148,3 +148,49 @@ def test_opening_reads_one_page_and_a_press_goes_there_in_the_largest_ones(
     assert got["sight"] and got["drawn"] == 1
     far = [w for w in got["way"] if "limit=200" in w]
     assert len(far) == 4 and got["ids"] == sorted(set(got["ids"])) and got["ids"][-1] == 10899
+
+
+def test_nothing_older_is_asked_for_before_the_first_page_is_drawn(
+    chromium_available: bool,  # noqa: F811
+) -> None:
+    """How far somebody had read is answered late, and the window changes its size meanwhile."""
+    if not chromium_available:
+        pytest.skip("no browser")
+    asked: list[str] = []
+
+    async def go() -> dict[str, Any]:
+        import asyncio
+
+        from playwright.async_api import async_playwright
+        answered = asyncio.Event()
+
+        async def talk(r: Any) -> None:
+            asked.append(r.request.url.split("?")[1])
+            await r.fulfill(status=200, content_type="application/json", body=json.dumps({
+                "id": "aaaa1111", "name": "Ada", "project": "alpha", "state": "done", "can": [],
+                "url": "", "items": [_item(i) for i in range(LINES - 60, LINES)],
+                "older": str(10000 + LINES - 60), "latest": str(10000 + LINES)}))
+
+        async def looked(r: Any) -> None:
+            await answered.wait()
+            await r.fulfill(status=200, content_type="application/json", body='{"at": null}')
+
+        async with async_playwright() as p:
+            browser, page, errors = await _console(p, 1500, [])
+            await page.route("**/sessions/*/conversation?*", talk)
+            await page.route("**/sessions/*/looked", looked)
+            await page.evaluate("void talkOpen('aaaa1111')")
+            await _until(page, "TALK.about && TALK.about.latest")
+            await page.evaluate("talkHold(null)")
+            await _until(page, "!TALK.holding")
+            await page.wait_for_timeout(300)   # nothing happens here: a fixed wait is right
+            early = list(asked)
+            answered.set()
+            await _until(page, "document.querySelectorAll('[data-item]').length && !TALK.holding")
+            await page.wait_for_timeout(300)
+            await browser.close()
+            return {"early": early, "errors": errors}
+
+    got = _run(go())
+    assert not got["errors"], got["errors"]
+    assert got["early"] == asked == ["limit=60"]

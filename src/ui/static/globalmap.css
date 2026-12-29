@@ -1,5 +1,6 @@
 /* Global as a picture (globalmap.js). The picture itself is a canvas; here is what stands around it. */
 .gm-bar { flex: none; container-type: inline-size; display: flex; align-items: center; gap: 12px; padding: 8px var(--talk-gap, 20px); border-bottom: 1px solid var(--border); }
+.gm-bar[hidden] { display: none; }
 .gm-chips { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; }
 .gm-chip { min-height: 32px; padding: 4px 11px; border: 0; border-radius: 16px; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
 .gm-chip i { margin-left: 6px; font-style: normal; font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -12,7 +13,7 @@
 .gm-seg button[aria-pressed="true"] { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgb(var(--shadow-rgb) / .25); }
 .gm-chip:focus-visible, .gm-seg button:focus-visible, .gm-word:focus-visible, .gm-row:focus-visible, .gm-open:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 .gm { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.gm-shown > :not(.gm-bar):not(.gm) { display: none; }
+.gm-shown > :not(.gm-bar):not(.gm):not(.mp-head) { display: none; }
 .gm-stage { container-type: inline-size; position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .gm-stage canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
 .gm-stage canvas:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
@@ -21,7 +22,9 @@
 .gm-note { position: absolute; left: 0; right: 0; top: 40%; margin: 0; text-align: center; color: var(--muted); font-size: 14px; pointer-events: none; }
 .gm-kinds { flex: none; display: flex; align-items: center; gap: 2px; padding: 0 2px; border-radius: 16px; background: var(--chip); }
 .gm-kinds .gm-chip { padding: 4px 9px; font-size: 12px; } .gm-kinds .gm-chip[aria-pressed="true"] { background: var(--panel); }
-.gm-apart { position: absolute; left: 14px; right: 14px; bottom: 8px; margin: 0; color: var(--muted); font-size: 12px; pointer-events: none; }
+.gm-apart { position: absolute; left: 14px; right: 14px; bottom: 2px; margin: 0; display: flex; flex-wrap: wrap; align-items: center; column-gap: 18px; color: var(--muted); font-size: 12px; pointer-events: none; }
+.gm-apart button { pointer-events: auto; color: inherit; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border2); }
+.gm-apart button:hover { color: var(--text); }
 .gm-card { position: absolute; left: 14px; top: 14px; width: 232px; padding: 12px 14px; border: 1px solid var(--border2); border-radius: 10px; background: var(--panel); font-size: 13px; }
 .gm-card p { margin: 6px 0; color: var(--muted); }
 .gm-path { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); }
@@ -40,6 +43,7 @@
 .gm-open { width: 100%; min-height: 34px; padding: 6px 12px; border: 0; border-radius: 8px; background: var(--chip); color: var(--text); font: inherit; cursor: pointer; }
 .gm-open:hover { background: var(--chip-hover); }
 .gm-time { flex: none; display: flex; align-items: center; gap: 12px; padding: 6px var(--talk-gap, 20px); border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; min-height: 46px; box-sizing: border-box; }
+.gm-time[hidden] { display: none; }
 .gm-time input { flex: 1; min-width: 80px; height: 32px; accent-color: var(--blue); }
 .gm-time output { min-width: 150px; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
 @media (max-width: 720px) { .gm-bar { display: none; } }

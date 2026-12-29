@@ -28,6 +28,8 @@ _EXEC = {"create_subprocess_exec", "Popen", "run", "start", "check_output", "che
 STILL_OUTSIDE = {
     "installer.py": "adds Osiris to the program's list of tools",
     "installer_boot.py": "takes Osiris from the program's list of tools",
+    "orchestrator/harness_panel.py": "reads the program's own task files for the panel of mode "
+                                     "and model, which the adapter's `panel` asks of it",
 }
 
 
@@ -54,11 +56,16 @@ def _outside_the_door(root: Path = SRC) -> dict[str, list[str]]:
                     and any(_is_program(a) for a in node.args):
                 what = "a start of the program"
             elif (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)
-                  and isinstance(node.right, ast.Constant) and node.right.value == "jobs"
+                  and isinstance(node.right, ast.Constant)
+                  and node.right.value in ("jobs", "tasks")
                   and isinstance(node.left, ast.BinOp)
                   and isinstance(node.left.right, ast.Constant)
                   and node.left.right.value == ".claude"):
                 what = "the program's folder of sessions"
+            elif (isinstance(node, (ast.Import, ast.ImportFrom))
+                  and "claude_daemon" in ast.dump(node)
+                  and not rel.startswith("ingest/harness/")):
+                what = "the program's daemon, spoken to directly"
             if what:
                 found.setdefault(rel, []).append(f"{node.lineno}: {what}")
     return found
@@ -80,15 +87,16 @@ def test_the_scan_sees_each_kind_of_place(tmp_path: Path) -> None:
         'import asyncio\nfrom pathlib import Path\n'
         'a = ["claude", "stop", "x"]\n'
         'b = Path.home() / ".claude" / "jobs" / "x"\n'
+        'from src.ingest.harness import claude_daemon\n'
         'async def f():\n    await asyncio.create_subprocess_exec("claude", "rm")\n')
     (tmp_path / "orchestrator").mkdir()
     (tmp_path / DOOR).write_text('a = ["claude", "stop", "x"]\n')
     got = _outside_the_door(tmp_path)
     assert list(got) == ["somewhere.py"]
-    assert len(got["somewhere.py"]) == 3
+    assert len(got["somewhere.py"]) == 4
     assert {w.split(": ", 1)[1] for w in got["somewhere.py"]} == {
         "a command line of the program", "the program's folder of sessions",
-        "a start of the program"}
+        "a start of the program", "the program's daemon, spoken to directly"}
 
 
 class PocketAdapter:
@@ -99,6 +107,7 @@ class PocketAdapter:
 
     def __init__(self) -> None:
         self.sessions: dict[str, dict[str, Any]] = {}
+        self.said: list[tuple[str, str]] = []
 
     def capabilities(self) -> frozenset[str]:
         return frozenset({"spawn", "resume", "list_sessions", "stop"})
@@ -147,6 +156,54 @@ class PocketAdapter:
     async def reachable(self) -> dict[str, Any]:
         return {"reachable": True, "why": ""}
 
+    async def say(self, *, session_id: str, text: str) -> dict[str, Any]:
+        self.said.append((session_id, text))
+        return {"said": session_id in self.sessions, "why": ""}
+
+    def waiting(self, session_id: str) -> dict[str, Any]:
+        return {"needs": "a tool it may not use" if session_id == "ada-1" else None}
+
+    def answer(self, *, base: Path, request_id: str, decision: str,
+               token: str) -> dict[str, Any]:
+        return {"passed": True, "how": "passed", "said": ""}
+
+    def panel(self, state: dict[str, Any], row: dict[str, Any] | None) -> dict[str, Any]:
+        return {"mode": {"id": "ask", "name": "Ask first"}, "model": "pocket-small"}
+
+    async def change_mode(self, pool: Any, session: str, mode: str,
+                          **how: Any) -> dict[str, Any]:
+        return {"ok": True, "detail": f"{session} is now in {mode}", "mode": mode}
+
+    async def is_attended(self, row: dict[str, Any]) -> bool:
+        return False
+
+    def commands(self, cwd: str | None) -> list[dict[str, str]]:
+        return [{"name": "tidy", "about": "Tidy the pocket", "of": "Pocket"}]
+
+    async def cost(self, *, session_id: str, cwd: str | None = None) -> dict[str, Any]:
+        return {"priced": True, "cost_usd": 0.5}
+
+    def limits(self) -> dict[str, Any]:
+        return {"known": True, "why": "", "per_day": 10}
+
+
+async def _answers_step_two(adapter: Any, session: str) -> None:
+    """Say, waiting, answer, mode and model, attended, commands, cost and limits: each answers
+    in a dict or a list of its own shape, whatever the program is."""
+    said = await adapter.say(session_id=session, text="Hello.")
+    assert isinstance(said["said"], bool) and "why" in said
+    assert "needs" in adapter.waiting(session)
+    got = adapter.answer(base=Path("/nowhere"), request_id="r1", decision="allow", token="t")
+    assert "passed" in got
+    assert isinstance(adapter.panel({}, None), dict)
+    assert "ok" in await adapter.change_mode(None, session, "ask")
+    assert isinstance(await adapter.is_attended({"id": session}), bool)
+    assert all({"name", "about", "of"} <= set(c) for c in adapter.commands(None))
+    cost = await adapter.cost(session_id=session)
+    assert isinstance(cost["priced"], bool)
+    limits = adapter.limits()
+    assert isinstance(limits["known"], bool) and "why" in limits
+
 
 async def _answers_the_five(adapter: Any, repo: str) -> None:
     """The same questions of any program, and the same shape of answer."""
@@ -169,7 +226,9 @@ async def _answers_the_five(adapter: Any, repo: str) -> None:
 
 def test_every_adapter_has_every_question_the_protocol_names() -> None:
     names = {n for n, _ in inspect.getmembers(hp.ProcessAdapter) if not n.startswith("_")}
-    assert {"who_runs", "restart", "where", "reachable", "spawn", "resume", "stop"} <= names
+    assert {"who_runs", "restart", "where", "reachable", "spawn", "resume", "stop", "say",
+            "waiting", "answer", "panel", "change_mode", "is_attended", "commands", "cost",
+            "limits"} <= names
     for cls in (hp.ClaudeAdapter, hp.DshAdapter, hp.CrushAdapter, hp.CursorAdapter, PocketAdapter):
         assert not names - {n for n, _ in inspect.getmembers(cls)}, cls
 
@@ -178,6 +237,52 @@ def test_a_made_up_second_program_answers_the_same_questions() -> None:
     pocket = PocketAdapter()
     asyncio.run(_answers_the_five(pocket, "/work/ada"))
     assert pocket.sessions == {}      # stopped at the end
+    asyncio.run(pocket.spawn(repo="/work/ada", name="ada-1"))
+    asyncio.run(_answers_step_two(pocket, "ada-1"))
+    assert pocket.said == [("ada-1", "Hello.")]
+
+
+def test_a_program_that_cannot_be_asked_answers_in_words_and_never_makes_up_a_number() -> None:
+    for cls in (hp.DshAdapter, hp.CrushAdapter, hp.CursorAdapter):
+        adapter = cls()
+        asyncio.run(_answers_step_two(adapter, "x"))
+        assert adapter.limits()["known"] is False
+        assert asyncio.run(adapter.cost(session_id="x"))["priced"] is False
+        assert asyncio.run(adapter.say(session_id="x", text="hi"))["said"] is False
+
+
+def test_claude_answers_what_it_has_and_says_so_when_it_has_not(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.orchestrator import trigger
+
+    adapter = hp.ClaudeAdapter()
+    # waiting: from the session's own state file
+    monkeypatch.setattr(hp, "jobs_root", lambda: tmp_path)
+    (tmp_path / "ada-1-00").mkdir()
+    (tmp_path / "ada-1-00" / "state.json").write_text('{"needs": "to run a command"}')
+    assert adapter.waiting("ada-1-00") == {"needs": "to run a command"}
+    assert adapter.waiting("nobody") == {"needs": None}
+    # answer: the first one stands
+    (tmp_path / "answers").mkdir()
+    one = adapter.answer(base=tmp_path, request_id="r1", decision="allow", token="a")
+    two = adapter.answer(base=tmp_path, request_id="r1", decision="deny", token="b")
+    assert one["passed"] is True and two == {"passed": False, "how": "already", "said": "allow"}
+    # cost: unpriced and honest, a real number passed on when it appears
+    rows = [{"id": "ada-1-00", "sessionId": "ada-1-0000", "state": "idle"}]
+
+    async def roster(**kw: Any) -> list[dict[str, Any]]:
+        return rows
+
+    monkeypatch.setattr(trigger, "_claude_agents_json", roster)
+    assert asyncio.run(adapter.cost(session_id="ada-1-0000"))["priced"] is False
+    rows[0]["cost_usd"] = 1.25
+    assert asyncio.run(adapter.cost(session_id="ada-1-0000")) == {"priced": True, "cost_usd": 1.25}
+    assert asyncio.run(adapter.cost(session_id="missing"))["priced"] is False
+    # limits: not known from outside, said in words
+    assert adapter.limits()["known"] is False
+    # commands: the program's own come first, with whose they are
+    names = {c["name"]: c["of"] for c in adapter.commands(None)}
+    assert names.get("compact") == "Claude Code"
 
 
 def test_the_adapter_of_claude_answers_them_too(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -5947,6 +5947,10 @@ _FLEET_ROWS_SQL = (
     "ORDER BY ag.canonical "
 )
 
+# A fleet() call past this many seconds logs which probe was slow; a faster one logs nothing.
+_FLEET_SLOW_SECS = 1.0
+
+
 
 @mcp.tool()
 async def fleet(full: bool = False) -> dict[str, Any]:
@@ -6332,7 +6336,7 @@ async def fleet(full: bool = False) -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
     _lap("agent_classes")
-    if time.monotonic() - _began > 1.0:
+    if time.monotonic() - _began > _FLEET_SLOW_SECS:
         logging.getLogger("osiris.mcp").info(
             "fleet %.1fs; steps (ms): %s", time.monotonic() - _began,
             ", ".join(f"{k}={v}" for k, v in sorted(_laps.items(), key=lambda kv: -kv[1])))

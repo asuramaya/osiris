@@ -19,6 +19,7 @@ import asyncio
 import logging
 import time
 import uuid
+import weakref
 from bisect import bisect_left
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -91,6 +92,8 @@ class Counted:
     forks: list[list[str]] = field(default_factory=list)    # [the later project, the earlier]
     who: dict[str, str] = field(default_factory=dict)   # an agent's object id -> person
     keys: dict[str, str] = field(default_factory=dict)  # an address -> person
+    # the things of no project themselves, by whether they were made for upkeep
+    apart: dict[bool, list[uuid.UUID]] = field(default_factory=dict)
 
     def step(self, at: datetime, *, up: bool) -> datetime:
         """`at` moved to the edge of the hour or day it lies in: the smallest span counted."""
@@ -127,6 +130,11 @@ JOIN objects o ON o.id = l.to_id AND o.type = 'SoftwareProject'
 WHERE l.type = 'forked_from' AND (l.valid_until IS NULL OR l.valid_until > now()) ORDER BY 1, 2"""
 
 
+# The last count of each database, for the table of what the picture does not draw
+_LAST: weakref.WeakKeyDictionary[asyncpg.Pool, Counted] = weakref.WeakKeyDictionary()
+_LAST_FOR = timedelta(minutes=10)
+
+
 async def count(pool: asyncpg.Pool) -> Counted:
     """The one heavy read; the database does the work and answers with a few thousand numbers."""
     now = datetime.now(UTC)
@@ -146,6 +154,7 @@ async def count(pool: asyncpg.Pool) -> Counted:
         one = Series.of(r["at"], r["n"], r["last"].timestamp())
         if r["project_id"] is None:
             (got.upkeep if r["upkeep"] else got.unfiled)[r["type"]] = one
+            got.apart.setdefault(r["upkeep"], []).extend(r["ids"])
             continue
         name, status = names[r["project_id"]]
         got.projects.setdefault(name, {})[r["type"]] = one
@@ -171,7 +180,17 @@ async def count(pool: asyncpg.Pool) -> Counted:
             await asyncio.sleep(0)
         ats = sorted(line)
         got.lines[pair] = Series.of(ats, [line[at] for at in ats], last[pair])
+    _LAST[pool] = got
     return got
+
+
+async def apart(pool: asyncpg.Pool, *, upkeep: bool) -> list[uuid.UUID]:
+    """The things that belong to no project: made for upkeep, or simply filed nowhere. The same
+    ones the picture counts beside itself."""
+    got = _LAST.get(pool)
+    if got is None or datetime.now(UTC) - got.when > _LAST_FOR:
+        got = await count(pool)
+    return got.apart.get(upkeep, [])
 
 
 class Kept:

@@ -223,12 +223,7 @@ async def read(
 
 def _needs_of(session: str) -> str | None:
     """What Claude Code says it needs, from the job's own state file (one line, no details)."""
-    try:
-        state = json.loads((harness_process.job_folder(session) / "state.json").read_text())
-    except (OSError, ValueError):
-        return None
-    said = state.get("needs")
-    return str(said)[:300] if said else None
+    return harness_process.needs_of(session)
 
 
 # ── The answer ──────────────────────────────────────────────────────────────
@@ -252,29 +247,15 @@ async def answer(
     if ask is None:
         return {"ok": False, "detail": "That question is not waiting any more. If the session "
                                        "is still stopped on it, answer it in a terminal."}
-    target = base / "answers" / rid
-    # a file of its own: a second window never touches it
-    tmp = base / "answers" / f"{rid}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
-    try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            fh.write(decision)
-        try:
-            os.link(tmp, target)   # the first answer stands: a second window cannot change it
-        except FileExistsError:
-            tmp.unlink(missing_ok=True)
-            try:
-                first = target.read_text().strip()
-            except OSError:   # the session already took it
-                first = decision
-            return {"ok": False, "detail": "That was already answered in another window: "
-                    + ("allowed" if first == "allow" else "not allowed")
-                    + ". Nothing more was passed on."}
-        tmp.unlink(missing_ok=True)
-    except OSError as exc:
-        tmp.unlink(missing_ok=True)
-        return {"ok": False, "detail": f"The answer could not be passed on ({exc}). The "
-                                       "session is still waiting."}
+    got = harness_process.ClaudeAdapter().answer(
+        base=base, request_id=rid, decision=decision, token=secrets.token_hex(6))
+    if got["how"] == "already":
+        return {"ok": False, "detail": "That was already answered in another window: "
+                + ("allowed" if got["said"] == "allow" else "not allowed")
+                + ". Nothing more was passed on."}
+    if got["how"] == "failed":
+        return {"ok": False, "detail": f"The answer could not be passed on ({got['said']}). "
+                                       "The session is still waiting."}
     try:
         await pool.execute(
             "INSERT INTO audit_log (action, actor, payload) VALUES ($1,$2,$3)",

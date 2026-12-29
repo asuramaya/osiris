@@ -176,15 +176,15 @@ async def send(
 ) -> tuple[bool, str]:
     """Say `text` to a running session, as the operator typing in its window would, or, when
     `sender` names an agent (already checked against the roster), as that agent."""
-    from src.ingest.harness import claude_daemon
+    from src.orchestrator import harness_process
 
     if (wrong := _bad(text)) is not None:
         return False, wrong
-    job = await (find_job or claude_daemon.job_for)({session}) if session else None
+    job = await (find_job or harness_process.find_job)({session}) if session else None
     if job is None:
         return False, "That session is not running. Resume it first."
     words = peer_words(sender, text) if sender else text.strip()
-    if not await (say or claude_daemon.reply)(job, words):
+    if not await (say or harness_process.speak)(job, words):
         return False, "Claude Code did not take the message. It was not sent."
     return True, "Handed to the session. A busy one reads it after its current step."
 

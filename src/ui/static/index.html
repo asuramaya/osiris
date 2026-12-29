@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="/ui/inplace.css" />
 <link rel="stylesheet" href="/ui/globalpage.css" />
 <link rel="stylesheet" href="/ui/globalmap.css" />
+<link rel="stylesheet" href="/ui/mappage.css" />
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
 <script src="/ui/vendor/marked.min.js"></script>
 <style>
@@ -244,6 +245,8 @@
 <script src="/ui/globalmap.js"></script>
 <script src="/ui/insidemap.js"></script>
 <script src="/ui/restart.js"></script>
+<script src="/ui/tiesmap.js"></script>
+<script src="/ui/mappage.js"></script>
 <script src="/ui/overview.js"></script>
 <script src="/ui/convos.js"></script>
 <script src="/ui/titles.js"></script>
@@ -267,7 +270,7 @@
       const l = document.createElement("link"); l.rel = "modulepreload"; l.href = "/ui/" + f; document.head.append(l);
     });
   };
-  heldAhead('[data-surface="browse"], [data-tab="browse"]', () => { if (!window.OsirisSpace && !mapNo()) osirisMapAhead(); });
+  heldAhead('[data-surface="browse"], [data-tab="browse"]', () => { if (MP.dots && !window.OsirisSpace && !mapNo()) osirisMapAhead(); else if (!MP.dots && !GM.live) gmRead(null); });
   const mapRead = () => {
     osirisMapAhead(); window.osirisMapRead = fetch("/graph/stream"); window.osirisMapRead.catch(() => { /* said by the one who waits for it */ });
     return null;
@@ -283,7 +286,7 @@
       mapNone("", true);
       return null;
     });
-  if (ACTIVE_SURFACE === 'browse') window.osirisMapStart();
+  if (ACTIVE_SURFACE === 'browse' && !mpPicture()) window.osirisMapStart();
 </script>
 </body>
 </html>

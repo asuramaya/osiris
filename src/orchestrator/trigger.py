@@ -2566,9 +2566,8 @@ async def _dispatch_dm_body(
         # break without notice, so this is the swap point for whatever replaces it, kept as
         # operational insurance. `jobs` (job_for) is a benign read of daemon liveness (the
         # authoritative state a reachability check consults).
-        from src.ingest.harness import claude_daemon
-        jobs = jobs or claude_daemon.job_for
-        nudge = nudge or claude_daemon.reply
+        jobs = jobs or harness_process.find_job
+        nudge = nudge or harness_process.speak
     if not st.osiris_trigger_enabled:
         return {"mode": "trigger-dark", "detail": "the trigger is dark (osiris_trigger_enabled=0)"}
     mrow = await pool.fetchrow(
@@ -6316,10 +6315,8 @@ async def _spawn_claude_bg(
         # its record holds the options it was started with; any option here would start a copy,
         # and so would continuing one that runs: that one is given the words instead
         if not await session_record.let_go(resume_session):
-            from src.ingest.harness import claude_daemon
-
-            job = await claude_daemon.job_for({resume_session, resume_session[:8]})
-            if job is not None and prompt and await claude_daemon.reply(job, prompt):
+            job = await harness_process.find_job({resume_session, resume_session[:8]})
+            if job is not None and prompt and await harness_process.speak(job, prompt):
                 return resume_session[:8]
             raise SpawnRefused(f"session {resume_session[:8]} is running already and did not "
                                "take the message: nothing was started")
@@ -6444,15 +6441,7 @@ async def _bg_session_cost(
     `{'priced': False, ...}` rather than a guess. If a future harness version adds a
     cost field, this starts reporting it (`cost_usd`/`total_cost_usd`, checked
     first)."""
-    for row in await _claude_agents_json(cwd=cwd, include_completed=True):
-        if row.get("sessionId") == session_id or row.get("id") == session_id[:8]:
-            cost = row.get("cost_usd") or row.get("total_cost_usd")
-            if cost is not None:
-                return {"priced": True, "cost_usd": cost}
-            return {"priced": False,
-                    "reason": "claude agents --json carries no cost field for this session",
-                    "session_row": row}
-    return {"priced": False, "reason": "session not found in claude agents --json"}
+    return await harness_process.ClaudeAdapter().cost(session_id=session_id, cwd=cwd)
 
 
 async def dispatch_broadcast(

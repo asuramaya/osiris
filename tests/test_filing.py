@@ -229,6 +229,12 @@ async def test_the_count_and_the_filing_give_one_answer(actions: Actions) -> Non
         key = (filed.get(r["id"]), upkeep, r["type"])
         want[key] = want.get(key, 0) + 1
     assert await _tallied(actions) == want
+    # those of no project are named one by one, and they are the same ones
+    apart = {i: r["upkeep"] for r in await tally(actions.pool, NOW) for i in r["ids"] or ()}
+    live = {r["id"] for r in await actions.pool.fetch(
+        "SELECT id FROM objects WHERE status NOT IN ('archived','merged','retired')")}
+    assert apart.keys() == live - filed.keys()
+    assert sum(apart.values()) == sum(n for (p, up, _), n in want.items() if p is None and up)
     # and the case means something: all three answers are there, and the fold is followed
     assert want[here, False, "Commit"] == 1 and want[here, False, "Message"] == 1
     assert any(p is None and up for p, up, _ in want)

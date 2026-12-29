@@ -119,5 +119,5 @@ def test_no_page_script_opens_a_stream_past_this_file() -> None:
 def test_the_map_is_built_when_it_is_first_opened() -> None:
     html = (_STATIC / "index.html").read_text()
     assert "window.osirisMapStart = () =>" in html
-    assert "if (ACTIVE_SURFACE === 'browse') window.osirisMapStart();" in html
+    assert "if (ACTIVE_SURFACE === 'browse' && !mpPicture()) window.osirisMapStart();" in html
     assert "window.osirisMapStart()" in (_STATIC / "console.js").read_text()

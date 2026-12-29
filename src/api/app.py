@@ -3122,7 +3122,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     ) -> dict[str, Any] | JSONResponse:
         """What the program this session runs in can tell about it: mode, helpers, tasks, recap,
         effort (orchestrator/harness_panel.py has the shape). A part not known is missing."""
-        from src.orchestrator import agent_mode, conversation, harness_panel
+        from src.orchestrator import agent_mode, conversation
         from src.orchestrator.trigger import HarnessListUnreadable
 
         if (denied := _home_guard(request, reading=True)) is not None:
@@ -3136,8 +3136,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         except HarnessListUnreadable:
             rows = []
         row = next((r for r in rows if r.get("id") == job), None)
+        from src.orchestrator.harness_process import ClaudeAdapter
+
         out = await asyncio.to_thread(
-            lambda: harness_panel.read(state, row))
+            lambda: ClaudeAdapter().panel(state, row))
         if "mode" in out:
             out["mode"] |= agent_mode.waiting(job)
         return out
@@ -3149,9 +3151,10 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         """Change how much a running session may do without asking (orchestrator/agent_mode.py).
         One person's click: only this console on this machine, and nothing else calls it. With
         `later` it waits for the turn to end, ten minutes at most."""
-        from src.orchestrator import agent_mode
 
-        return _home_guard(request) or await agent_mode.change(
+        from src.orchestrator.harness_process import ClaudeAdapter
+
+        return _home_guard(request) or await ClaudeAdapter().change_mode(
             p, body.session, body.mode, later=body.later)
 
     @app.post("/agents/mode/take-back", response_model=None)

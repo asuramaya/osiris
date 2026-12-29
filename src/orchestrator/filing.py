@@ -196,21 +196,29 @@ def _tally_sql() -> str:
         "    coalesce(own.project_id, sent.project_id) AS project_id "
         "  FROM objects o JOIN own ON own.id = o.id LEFT JOIN sent ON sent.object_id = o.id "
         "  WHERE o.status NOT IN ('archived','merged','retired')), "
-        "said AS (SELECT o.type, o.created_at, o.project_id, "
+        "said AS (SELECT o.id, o.type, o.created_at, o.project_id, "
         f"    CASE WHEN o.project_id IS NOT NULL THEN false ELSE {HOUSEKEEPING} END AS upkeep "
         "  FROM filed o), "
         "steps AS (SELECT project_id, upkeep, type, date_trunc("
         "      CASE WHEN created_at >= $5 THEN 'hour' ELSE 'day' END, created_at, 'UTC') AS at, "
-        "    count(*) AS n, max(created_at) AS last FROM said GROUP BY 1, 2, 3, 4) "
-        "SELECT project_id, upkeep, type, max(last) AS last, "
-        "  array_agg(extract(epoch FROM at)::bigint ORDER BY at) AS at, "
-        "  array_agg(n ORDER BY at) AS n FROM steps GROUP BY 1, 2, 3")
+        "    count(*) AS n, max(created_at) AS last, "
+        "    array_agg(id) FILTER (WHERE project_id IS NULL) AS ids "
+        "  FROM said GROUP BY 1, 2, 3, 4), "
+        # those of no project one by one: they are few, and a page lists them
+        "apart AS (SELECT upkeep, type, array_agg(i) AS ids FROM steps, unnest(ids) i "
+        "  WHERE project_id IS NULL GROUP BY 1, 2) "
+        "SELECT s.project_id, s.upkeep, s.type, max(s.last) AS last, "
+        "  array_agg(extract(epoch FROM s.at)::bigint ORDER BY s.at) AS at, "
+        "  array_agg(s.n ORDER BY s.at) AS n, "
+        "  CASE WHEN s.project_id IS NULL THEN (SELECT a.ids FROM apart a "
+        "    WHERE a.upkeep = s.upkeep AND a.type = s.type) END AS ids "
+        "FROM steps s GROUP BY 1, 2, 3")
 
 
 async def tally(pool: asyncpg.Pool, hourly_since: datetime) -> list[asyncpg.Record]:
     """How many live objects were made when, by project and kind: `(project_id, upkeep, type, last,
-    at[], n[])`, `at` being the start of each hour from `hourly_since` on and of each day (UTC)
-    before it. No project is housekeeping (`upkeep`) or unfiled."""
+    at[], n[], ids[])`, `at` being the start of each hour from `hourly_since` on and of each day
+    (UTC) before it. No project is housekeeping (`upkeep`) or unfiled; only those carry `ids`."""
     raw = [r["id"] for r in await pool.fetch("SELECT id FROM objects WHERE type='SoftwareProject'")]
     survivors = await resolve_merge_survivors(pool, set(raw))
     living = [survivors.get(i, i) for i in raw]

@@ -82,6 +82,11 @@ async function switchSurface(surface) {
   if (target.overlay) return openOverlay(target.overlay);
   closeOverlay();
   var page = target.page, was = ACTIVE_SURFACE;
+  if (typeof MP !== 'undefined') {
+    if (page === 'browse' && mpPicture()) return mapGlobal();   // the Map is Global's (mappage.js); only its dots have a page
+    if (page === 'conversations' && was === page && MP.open && !target.details) return gmPick(false);
+    if (page !== 'browse' && was === 'browse') mpUndot();
+  }
   if (page !== was && typeof storyClose === 'function') storyClose();   // a story belongs to the page it was opened on
   if (page !== 'conversations') talkClose();  // a live connection never outlives its page
   if (typeof athomeClearCode === 'function') athomeClearCode();  // a recovery code never outlives its screen
@@ -90,20 +95,23 @@ async function switchSurface(surface) {
   ACTIVE_SURFACE = page;
   // The Map has no conversation open, so its address says none: Back and a reload then land on the Map, and a way back to Agents is its own entry
   var stepping = typeof ADDR !== 'undefined' && ADDR.busy;
-  if (page === 'browse' && !stepping && new URLSearchParams(location.search).get('page') !== 'map') {
-    try { history.pushState({ osiris: 'map' }, '', location.pathname + '?page=map' + location.hash); } catch (e) { /* a page that cannot change its address */ }
+  var dots = typeof MP !== 'undefined' && MP.dots;
+  if (page === 'browse' && !stepping && (new URLSearchParams(location.search).get('page') !== 'map' || (dots && !/[?&]dots=1/.test(location.search)))) {
+    try { history.pushState({ osiris: 'map' }, '', location.pathname + '?page=map' + (dots ? '&dots=1' : '') + location.hash); } catch (e) { /* a page that cannot change its address */ }
     if (typeof ADDR !== 'undefined') ADDR.last = '';
   }
   var wide = page !== 'browse'; // only the map has a detail panel and a project to pick
   $('main').classList.toggle('on-home', wide);
   $('repo-pill').style.visibility = wide ? 'hidden' : '';
   markSurface(page);
+  if (page === 'browse' && typeof mapEnter === 'function') { mpSync(); mapEnter(); }
   if (page === 'browse') {
     $('entity-taxonomy-bar').style.display = 'flex';
     showBoard(); // the space canvas (#cy) + browse's own table drawer, never the shared #result panel
     if (window.OsirisSpace) window.OsirisSpace.resume(); // render-on-demand: don't render an invisible canvas
     else if (window.osirisMapStart) window.osirisMapStart(); // its first opening builds it
     await ensureMapData();
+    if (typeof MP !== 'undefined' && MP.stale) { MP.stale = false; syncSpaceTypeFilter(); syncSpaceProjectFilter(); await loadObjectSet(); }
     if (!SET.length) await loadObjectSet();
     // the reader may have gone to another page while the list loaded: that page keeps the screen
     if (ACTIVE_SURFACE !== 'browse') return;
@@ -116,6 +124,7 @@ async function switchSurface(surface) {
     if (window.OsirisSpace) window.OsirisSpace.pause();
     // Agents already drawn is kept as it is (its place, its half-written words)
     if (was !== 'conversations' || !document.getElementById('talk-list') || (typeof TALK !== 'undefined' && !TALK.ready)) await renderConversations();
+    if (typeof globalmapSync === 'function') globalmapSync();   // Global with its Map takes the width again
     if (was === 'browse' && !stepping && typeof talkAddressPush === 'function') talkAddressPush();   // coming back from the Map: the address says what is open again
     // nothing open (the list on a phone): the plain address, or a reload would go to the Map again
     if (was === 'browse' && !stepping && new URLSearchParams(location.search).get('page') === 'map') {
@@ -236,6 +245,7 @@ function applyRepoFilter() {
   var pill = document.getElementById("repo-pill-label");
   if (pill) pill.textContent = SELECTED_REPOS.length ? SELECTED_REPOS.join(", ") : "All projects";
   SCOPE_FILTER = SELECTED_REPOS.join(",");
+  if (typeof mpProjects === 'function' && mpProjects()) { MP.stale = true; return; }   // the picture shows them; the dots take them over when they are opened
   syncSpaceProjectFilter();
   refetchFilteredObjectSet();   // empties the list, says it is reading, reads it again
 }
@@ -1592,7 +1602,7 @@ function jumpToBreadcrumb(i) { if (window.OsirisSpace) window.OsirisSpace.openTr
 // not called `focus`: a function of the page by that name would hide window.focus, which the file editor calls
 async function focusThing(id) {
   FOCUS = id; postConsole({ focused_object_id: id });
-  if (ACTIVE_SURFACE !== 'browse') await switchSurface('browse');
+  if (typeof mapDots === 'function') await mapDots(); else if (ACTIVE_SURFACE !== 'browse') await switchSurface('browse');
   const space = window.OsirisSpace || (window.osirisMapStart && await window.osirisMapStart());
   if (space) await space.focusObject(id); else await inspect(id);
 }
@@ -1900,7 +1910,7 @@ function closeSearchPhone() { $('search').value = ''; handleOmniSearchInput('');
 function collapseSearchIfUnfocused() { if (document.activeElement !== $('search')) $('search-container').classList.remove('expanded'); }
 // Typing in the search never filters the map: only the entry "Show on the map" does that, on purpose.
 // Emptying the box takes off any map filter the search put there.
-function handleOmniSearchInput(val) { const clear = $('search-clear-btn'); if (clear) clear.style.display = val ? 'block' : 'none'; if (!val && ENTITY_SEARCH_QUERY) filterEntitySearch(''); runOmniSearch(val); }
+function handleOmniSearchInput(val) { const clear = $('search-clear-btn'); if (clear) clear.style.display = val ? 'block' : 'none'; if (!val && typeof mapUnfind === 'function') mapUnfind(); if (!val && ENTITY_SEARCH_QUERY) filterEntitySearch(''); runOmniSearch(val); }
 // Run the search again for what is in the box (when something it waited for has arrived).
 function omniRefresh() { const i = $('search'); if (i && i.value && document.activeElement === i) runOmniSearch(i.value); }
 function clearOmniSearch(e) { if (e) e.stopPropagation(); $('search').value = ''; handleOmniSearchInput(''); }
@@ -1942,7 +1952,7 @@ function runOmniSearch(q) {
     const more = typeof searchEverything === 'function' ? searchEverything(found, quick.mail) : [];
     // pages, settings and commands stand above what the server and the graph found; "Show on the map" is last,
     // and only for something that was found
-    const onMap = mapNo() || !(quick.agents.length + more.length + (graph || []).length) ? [] : [{ cat: 'Everything', label: 'Show \u201c' + q.trim() + '\u201d on the map', hint: 'Map', run: () => { switchSurface('browse').then(() => filterEntitySearch(q.trim())); } }];
+    const onMap = mapNo() || !(quick.agents.length + more.length + (graph || []).length) ? [] : [{ cat: 'Everything', label: 'Show \u201c' + q.trim() + '\u201d on the map', hint: 'Map', run: () => { closeAllDropdowns(); mapFind(q.trim()); } }];
     const acts = typeof omniActionItems === 'function' ? omniActionItems(q) : []; // a whole command stands first, the rest last
     const talk = typeof talkFindRows === 'function' ? talkFindRows(omniTalkRepaint) : [];
     const hits = quick.open.length + quick.mail.length + quick.agents.length + more.length + (graph || []).length + talk.filter(i => !i.keep).length;

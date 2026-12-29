@@ -125,5 +125,5 @@ def test_the_page_loads_it_and_a_narrow_screen_keeps_the_table() -> None:
     assert index.count("/ui/globalmap.js") == 1 and index.count("/ui/globalmap.css") == 1
     assert "globalmapSync()" in frame
     script, style = (_STATIC / "globalmap.js").read_text(), (_STATIC / "globalmap.css").read_text()
-    assert "GM.on && gmWide() : !!gmOwn()" in script and "@media (max-width: 720px) { .gm-bar { display: none; } }" in style
+    assert "(GM.on || gmTab()) && gmWide() : !!gmOwn()" in script and "@media (max-width: 720px) { .gm-bar { display: none; } }" in style
     assert all(int(n) >= 11 for n in re.findall(r"font-size: (\d+)px", style)) and "border-left" not in style

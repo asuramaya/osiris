@@ -40,7 +40,7 @@ def _open(width: int, first_day: dict[str, Any], stream: dict[str, Any] | None) 
             await page.route("**/first-day*", day)
             await page.route("**/graph/stream*", graph)
             await page.evaluate("() => { FIRSTDAY.data = null; FIRSTDAY.stamp = null; window.__spaceReady = null; window.OsirisSpace = null; }")
-            await page.evaluate("switchSurface('browse')")
+            await page.evaluate("MP.dots = true, switchSurface('browse')")
             await _until(page, "!document.getElementById('map-none').hidden")
             q = page.evaluate
             out: dict[str, Any] = {"errors": errors, "text": await q("document.getElementById('map-none').innerText"),
@@ -54,7 +54,7 @@ def _open(width: int, first_day: dict[str, Any], stream: dict[str, Any] | None) 
             out["offered"] = await q("OMNI_ITEMS.some(i => /on the map/.test(i.label))")
             before = len(asked)
             await q("switchSurface('conversations')")
-            await q("switchSurface('browse')")
+            await q("MP.dots = true, switchSurface('browse')")
             await page.wait_for_timeout(200)
             out.update(asked=before, later=len(asked), said=list(said))
             if await page.locator("#map-none button").count():

@@ -139,6 +139,27 @@ class ProcessAdapter(Protocol):
 
     async def reachable(self) -> dict[str, Any]: ...
 
+    # Step two: say, waiting, answer; mode and model; attended; commands; cost and limits.
+    async def say(self, *, session_id: str, text: str) -> dict[str, Any]: ...
+
+    def waiting(self, session_id: str) -> dict[str, Any]: ...
+
+    def answer(self, *, base: Path, request_id: str, decision: str,
+               token: str) -> dict[str, Any]: ...
+
+    def panel(self, state: dict[str, Any], row: dict[str, Any] | None) -> dict[str, Any]: ...
+
+    async def change_mode(self, pool: asyncpg.Pool, session: str, mode: str,
+                          **how: Any) -> dict[str, Any]: ...
+
+    async def is_attended(self, row: dict[str, Any]) -> bool: ...
+
+    def commands(self, cwd: str | None) -> list[dict[str, str]]: ...
+
+    async def cost(self, *, session_id: str, cwd: str | None = None) -> dict[str, Any]: ...
+
+    def limits(self) -> dict[str, Any]: ...
+
 
 # ---- Claude Code: the one place that names its program, its folder and its words ----------
 # Files outside this one build no Claude Code command line and read no folder of its own
@@ -286,6 +307,36 @@ class _Questions:
         if self.available():
             return {"reachable": True, "why": ""}
         return {"reachable": False, "why": f"{self.name} is not installed on this computer"}
+
+    async def say(self, *, session_id: str, text: str) -> dict[str, Any]:
+        return {"said": False, "why": f"{self.name} cannot be spoken to from here"}
+
+    def waiting(self, session_id: str) -> dict[str, Any]:
+        return {"needs": None}
+
+    def answer(self, *, base: Path, request_id: str, decision: str,
+               token: str) -> dict[str, Any]:
+        return {"passed": False, "why": f"{self.name} takes no answers from here"}
+
+    def panel(self, state: dict[str, Any], row: dict[str, Any] | None) -> dict[str, Any]:
+        return {}
+
+    async def change_mode(self, pool: asyncpg.Pool, session: str, mode: str,
+                          **how: Any) -> dict[str, Any]:
+        return {"ok": False, "detail": f"The mode of a session of {self.name} cannot be "
+                                       "changed from here."}
+
+    async def is_attended(self, row: dict[str, Any]) -> bool:
+        return False
+
+    def commands(self, cwd: str | None) -> list[dict[str, str]]:
+        return []
+
+    async def cost(self, *, session_id: str, cwd: str | None = None) -> dict[str, Any]:
+        return {"priced": False, "reason": f"{self.name} gives no cost from outside"}
+
+    def limits(self) -> dict[str, Any]:
+        return {"known": False, "why": f"{self.name} gives no limits from outside"}
 
 
 class ClaudeAdapter(_Questions):
@@ -440,6 +491,139 @@ class ClaudeAdapter(_Questions):
         except HarnessListUnreadable as exc:
             return {"reachable": False, "why": str(exc)}
         return {"reachable": True, "why": ""}
+
+    async def say(self, *, session_id: str, text: str) -> dict[str, Any]:
+        """Say `text` to a running session as its next turn."""
+        job = await find_job({session_id, session_id[:8]}) if session_id else None
+        if job is None:
+            return {"said": False, "why": "That session is not running. Resume it first."}
+        if not await speak(job, text):
+            return {"said": False, "why": "Claude Code did not take the message."}
+        return {"said": True, "why": ""}
+
+    def waiting(self, session_id: str) -> dict[str, Any]:
+        """What the session says it is waiting for, if anything."""
+        return {"needs": needs_of(session_id)}
+
+    def answer(self, *, base: Path, request_id: str, decision: str,
+               token: str) -> dict[str, Any]:
+        """Pass on an answer to a question the session stopped to ask."""
+        how, said = pass_answer(base, request_id, decision, token)
+        return {"passed": how == "passed", "how": how, "said": said}
+
+    def panel(self, state: dict[str, Any], row: dict[str, Any] | None) -> dict[str, Any]:
+        """Its mode, model and effort, read from what the program leaves on disk."""
+        from src.orchestrator import harness_panel
+
+        return harness_panel.read(state, row)
+
+    async def change_mode(self, pool: asyncpg.Pool, session: str, mode: str,
+                          **how: Any) -> dict[str, Any]:
+        from src.orchestrator import agent_mode
+
+        return await agent_mode.change(pool, session, mode, **how)
+
+    async def is_attended(self, row: dict[str, Any]) -> bool:
+        from src.orchestrator.agent_acts import _name
+
+        return await asyncio.to_thread(someone_attached, row, _name(row))
+
+    def commands(self, cwd: str | None) -> list[dict[str, str]]:
+        from src.orchestrator import slash
+
+        return slash.commands(cwd, harness="claude")
+
+    async def cost(self, *, session_id: str, cwd: str | None = None) -> dict[str, Any]:
+        """Never a guess: the program's list carries no cost, so a session is unpriced until it
+        does, and a real number is passed on if it ever appears."""
+        for row in await self.who_runs(cwd=cwd, include_completed=True, strict=False):
+            if row.get("sessionId") == session_id or row.get("id") == session_id[:8]:
+                cost = row.get("cost_usd") or row.get("total_cost_usd")
+                if cost is not None:
+                    return {"priced": True, "cost_usd": cost}
+                return {"priced": False,
+                        "reason": "claude agents --json carries no cost field for this session",
+                        "session_row": row}
+        return {"priced": False, "reason": "session not found in claude agents --json"}
+
+    def limits(self) -> dict[str, Any]:
+        """What the plan allows is shown by the program's own screens only: nothing from outside
+        carries it, and a number is never made up."""
+        return {"known": False,
+                "why": "Claude Code shows the limits of the plan in its own screens only"}
+
+
+async def find_job(ids: set[str]) -> dict[str, Any] | None:
+    """The program's own record of a running session by any of these names, or None."""
+    from src.ingest.harness import claude_daemon
+
+    return await claude_daemon.job_for(ids)
+
+
+async def speak(job: dict[str, Any], text: str) -> bool:
+    """Say `text` to a running session as its next turn. True only when the program took it."""
+    from src.ingest.harness import claude_daemon
+
+    return await claude_daemon.reply(job, text)
+
+
+def needs_of(session: str) -> str | None:
+    """What the program says a session needs, from the session's own state file: one line, no
+    details."""
+    import json
+
+    try:
+        state = json.loads((job_folder(session) / "state.json").read_text())
+    except (OSError, ValueError):
+        return None
+    said = state.get("needs")
+    return str(said)[:300] if said else None
+
+
+def pass_answer(base: Path, rid: str, decision: str, token: str) -> tuple[str, str]:
+    """Hand one answer, `allow` or `deny`, to the session that asks under `rid`, in the file the
+    program's hook reads. The first answer stands: a second window cannot change it. Returns
+    ("passed", "") or ("already", what the first said) or ("failed", why)."""
+    import os
+
+    target = base / "answers" / rid
+    # a file of its own: a second window never touches it
+    tmp = base / "answers" / f"{rid}.{os.getpid()}.{token}.tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(decision)
+        try:
+            os.link(tmp, target)
+        except FileExistsError:
+            tmp.unlink(missing_ok=True)
+            try:
+                first = target.read_text().strip()
+            except OSError:   # the session already took it
+                first = decision
+            return "already", first
+        tmp.unlink(missing_ok=True)
+    except OSError as exc:
+        tmp.unlink(missing_ok=True)
+        return "failed", str(exc)
+    return "passed", ""
+
+
+def someone_attached(row: dict[str, Any], name: str) -> bool:
+    """Is a person looking at this session through `claude attach` in a terminal right now?
+    Reads the computer's process list; call it off the event loop."""
+    ids = {str(row.get("id") or ""), str(row.get("sessionId") or "")[:8],
+           str(row.get("name") or "")} - {""}
+    for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            argv = cmdline.read_bytes().split(b"\0")
+        except OSError:
+            continue
+        words = [a.decode(errors="replace") for a in argv if a]
+        if "attach" in words and any(Path(w).name == PROGRAM for w in words[:3]):
+            if any(w in ids or w == name for w in words[words.index("attach") + 1:]):
+                return True
+    return False
 
 
 async def roster_strict() -> list[dict[str, Any]]:

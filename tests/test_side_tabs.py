@@ -388,7 +388,7 @@ def test_the_maps_table_draws_the_first_rows_at_once_and_the_rest_as_it_is_scrol
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1500, calls)
-            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse'")
+            await page.evaluate("MP.dots = true, switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse'")
             out = {"errors": errors, "m": await page.evaluate("""(() => {
               const items = Array.from({ length: 5000 }, (_, i) => ({ id: 'id' + i, type: ['Decision', 'Message', 'Commit', 'Thread'][i % 4], canonical: 'x:' + i, status: 'active', created_at: new Date(Date.now() - i * 60000).toISOString(), props: { summary: 'Row ' + i + ' words' }, display_label: 'Row ' + i }));
               const c = document.getElementById('browse-table'), t0 = performance.now(); renderTableProjection(c, items); const ms = performance.now() - t0;
@@ -418,7 +418,7 @@ def test_pressing_date_or_name_asks_the_server_to_sort_and_the_next_page_continu
                 await route.fulfill(status=200, content_type="application/json", body='{"items":[{"id":"o1","type":"Decision","canonical":"decision:b","status":"active","created_at":"2026-12-26T10:00:00Z","props":{}}]}')
 
             await page.route("**/compositions/run-spec", spec)
-            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse'")
+            await page.evaluate("MP.dots = true, switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse'")
             await page.evaluate("toggleTableSort('name')"); await _until(page, "SET.length === 1 && !OBJECTS_REFETCHING")
             await page.evaluate("OBJECTS_HAS_MORE = true; loadMoreObjects()"); await _until(page, "SET.length === 2")
             await browser.close()
@@ -443,7 +443,7 @@ def test_the_date_column_offers_last_moved_beside_made_and_shows_what_it_sorts_b
                 await route.fulfill(status=200, content_type="application/json", body='{"items":[{"id":"o1","type":"Decision","canonical":"decision:b","status":"active","created_at":"2026-12-20T10:00:00Z","last_moved":"2026-12-25T10:00:00Z","props":{}}]}')
 
             await page.route("**/compositions/run-spec", spec)
-            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse'")
+            await page.evaluate("MP.dots = true, switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse'")
             await page.evaluate("if (!TABLE_DRAWER_OPEN) toggleTableDrawer()")
             await page.evaluate("setDateKind('moved')"); await _until(page, "SET.length === 1 && !OBJECTS_REFETCHING")
             heads = await page.evaluate("[...document.querySelectorAll('#browse-table th')].map(t => t.textContent.trim())")
@@ -480,7 +480,7 @@ def test_a_group_in_the_maps_bar_opens_its_kinds_beside_it_and_filters_table_and
                 await route.fulfill(status=200, content_type="application/json", body='{"items":[]}')
 
             await page.route("**/compositions/run-spec", spec)
-            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse' && KINDS_DATA")
+            await page.evaluate("MP.dots = true, switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse' && KINDS_DATA")
             bar = "document.getElementById('entity-taxonomy-bar').getBoundingClientRect().height"
             h0 = await page.evaluate(bar)
             await page.evaluate("document.querySelector('.tax-group').click()"); await _until(page, "!!document.querySelector('.tax-kinds') && !OBJECTS_REFETCHING")
@@ -610,7 +610,7 @@ def test_the_maps_bar_shows_no_total_and_no_numbers_until_the_counts_are_read(ch
 
             await page.route("**/objects/kinds*", slow_kinds)
             await page.route("**/compositions/run-spec", rows)
-            await page.evaluate("switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse' && SET.length === 5 && !OBJECTS_REFETCHING")
+            await page.evaluate("MP.dots = true, switchSurface('browse')"); await _until(page, "ACTIVE_SURFACE === 'browse' && SET.length === 5 && !OBJECTS_REFETCHING")
             waiting = await page.evaluate("({ total: document.querySelector('.taxonomy-total').textContent.replace(/\\s+/g, ' ').trim(), groups: [...document.querySelectorAll('#entity-type-pills .tax-group')].map(b => [b.textContent.trim(), b.disabled]), all: document.querySelector('#entity-type-pills .tax-tab .tax-count').textContent })")
             gate.set()
             await _until(page, "KINDS_DATA && document.querySelector('.taxonomy-total').textContent.includes('43')")

@@ -625,6 +625,7 @@ function detLayout(status) {
   var wide = !!TALK.project && !!CREW.who;   // the open work of one agent still fills the page; Global and a project have a page of their own beside Details
   DET.shown = wide || (DET.userOpen == null ? (function() { if (window.matchMedia && matchMedia('(max-width: 720px)').matches) return false; /* a phone opens on the chat */ try { return sessionStorage.getItem(DET_OPEN_KEY) !== 'no'; } catch (e) { return true; } })() : DET.userOpen);
   if (typeof firstdayHidesDetails === 'function' && firstdayHidesDetails()) DET.shown = false;
+  if (typeof MP !== 'undefined' && MP.open) DET.shown = !!MP.side;   // beside the Map the right side opens when something is pressed
   document.body.classList.toggle('firstday-bare', typeof firstdayHidesDetails === 'function' && firstdayHidesDetails());   // an install with no seats: nothing to show there yet
   main.classList.toggle('det-wide', wide); main.classList.toggle('det-shut', !DET.shown);
   var avail = main.clientWidth || 1200, narrow = avail < 900;   // a narrow page shares its width: 320 px of details, the rest chat
@@ -642,7 +643,7 @@ function detLayout(status) {
   }
   document.querySelectorAll('[data-det-tab]').forEach(function(b) { var on = (b.dataset.detTab === 'details') === !!DET.shown; b.setAttribute('aria-selected', String(on)); b.classList.toggle('on', on); });
   var chatTab = document.querySelector('[data-det-tab="chat"]'); if (chatTab) chatTab.textContent = TALK.project && !CREW.who ? 'Overview' : 'Chat';
-  var tog = document.querySelector('[data-det-toggle]'); if (tog) tog.setAttribute('aria-pressed', String(!!DET.shown));
+  document.querySelectorAll('[data-det-toggle]').forEach(function(tog) { tog.setAttribute('aria-pressed', String(!!DET.shown)); });
 }
 // ── The address says what is open: back, forward and reload work ────────────
 // ?open=global | project:NAME | who:NAME | agent:JOB, v=list|chat|details, f=filter, i=open row, p=the file in the
@@ -931,10 +932,10 @@ async function talkOpen(job, focus, sub) {
     var got = await reading;
     if (turn !== TALK.turn) return;
     TALK.tries = 0; TALK.about = Object.assign({}, got, { items: null }, row || {});
+    // waited for before the words are taken over: a page that is known and not drawn yet stands at its top, and more would be asked for
+    if (!kept) TALK.looked = null; var at = await looked; if (turn !== TALK.turn) return; TALK.looked = at;
     if (kept) TALK.reading = false;
     Object.assign(TALK, kept ? heldChatJoin(TALK, kept.whole, got) : { items: got.items, older: got.older }); TALK.helperInfo = got.helper_info || null; if (TALK.sub && !TALK.about.of && TALK.helperInfo && TALK.helperInfo.parent) { TALK.about.of = TALK.helperInfo.parent; } if (TALK.sub && TALK.sub.kind === 'helper') setTimeout(talkHelperWatch, 0);
-    if (!kept) TALK.looked = null; var at = await looked; if (turn === TALK.turn) TALK.looked = at;
-    if (turn !== TALK.turn) return;
     var place = !sub && TALK.places && TALK.places[job];
     if ((!place || TALK.want) && body) body.classList.remove('placing');
     if (!kept) { TALK.follow = !place; TALK.unseen = false; }
@@ -1140,6 +1141,7 @@ function talkClick(e) {
     if (DET.data && DET.data.lineage !== undefined) { DET.want = null; detWant({ f: group }); }   // ... and at once when it has
     talkAddressPush(); return;
   }
+  if (e.target.closest('[data-det-toggle]') && typeof MP !== 'undefined' && MP.open) { if (!mpSideClose() || MP.side) mpSideShow(MP.side ? '' : 'details'); return; }
   if (e.target.closest('[data-det-toggle]')) { DET.userOpen = !DET.shown; try { sessionStorage.setItem(DET_OPEN_KEY, DET.userOpen ? 'yes' : 'no'); } catch (x) { /* private window */ } detLayout(); talkAddressPush(); return; }
   var pick = e.target.closest('[data-job]'); if (pick) {
     // the agent's own tab, while a file lies over its chat: the chat is still there, nothing is read again
@@ -1256,6 +1258,7 @@ if (typeof document !== 'undefined') {
     var a = talkAddress();
     if (!a.open) {   // an entry with no conversation: the Map's (or the very first); go where it says
       var toMap = new URLSearchParams(location.search).get('page') === 'map';
+      if (toMap && typeof MP !== 'undefined' && /[?&]dots=1/.test(location.search)) MP.dots = true;
       if (toMap !== (typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'browse')) { ADDR.busy = true; Promise.resolve(switchSurface(toMap ? 'browse' : 'conversations')).finally(function() { ADDR.busy = false; ADDR.last = location.search; }); }
       else if (!toMap && talkOpenNow() && window.matchMedia && matchMedia('(max-width: 720px)').matches) {   // Back from a conversation on a phone: the list, as it was
         ADDR.last = location.search; var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk'); if (page) page.classList.add('picking');
