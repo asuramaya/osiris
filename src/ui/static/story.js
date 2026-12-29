@@ -48,16 +48,30 @@ function storyMaker(ref) {
   return r;
 }
 // The text of a card opens with its line title in bold, then the text itself; a long text is cut and whole behind Read all.
+// A question that says what is recommended and what changes for the person: the two stand under it with their own labels.
+var STORY_REC = /(?:^|[\n.!?]\s*)(Recommended|My recommendation|Recommendation)\s*:\s*/i, STORY_CHG = /(?:^|[\n.!?]\s*)(What changes(?: for you)?)\s*:\s*/i;
+function storyAdvice(text) {
+  var t = String(text || ''), rec = STORY_REC.exec(t), chg = STORY_CHG.exec(t);
+  if (!rec && !chg) return { ask: t, recommended: '', changes: '' };
+  var marks = [rec && { at: rec.index, end: rec.index + rec[0].length, key: 'recommended' }, chg && { at: chg.index, end: chg.index + chg[0].length, key: 'changes' }].filter(Boolean).sort(function(a, b) { return a.at - b.at; });
+  var out = { ask: t.slice(0, marks[0].at + (/^[.!?]/.test(t.slice(marks[0].at)) ? 1 : 0)).trim(), recommended: '', changes: '' };
+  marks.forEach(function(m, i) { out[m.key] = t.slice(m.end, i + 1 < marks.length ? marks[i + 1].at + (/^[.!?]/.test(t.slice(marks[i + 1].at)) ? 1 : 0) : t.length).trim(); });
+  return out;
+}
+function storyAdviceHtml(a) {
+  return (a.recommended ? '<p class="sty-advice"><b>Recommended</b> ' + storyEsc(a.recommended) + '</p>' : '') + (a.changes ? '<p class="sty-advice"><b>What changes</b> ' + storyEsc(a.changes) + '</p>' : '');
+}
 function storyCard(part, none, extra, md) {
   if (!part) return '<p class="sty-none">' + storyEsc(none) + '</p>';
   var who = storyWho(part) || (part.kind === 'decision' ? 'Nobody is named' : ''), text = String(part.text || ''), long = text.length > 420 || text.split('\n').length > 7;
   // the bold line is the server's own (the one rule for a line's title); where it is not sent there is none, and the same words are not said twice
+  var advice = storyAdvice(text); if (advice.recommended || advice.changes) text = advice.ask;
   var line = String(part.line || ''), rest = text, head = line.replace(/\u2026$/, '');
   if (head && text.replace(/\s+/g, ' ').indexOf(head.replace(/\s+/g, ' ')) === 0) rest = text.slice(Math.min(text.length, head.length)).replace(/^[\s.:;,\u2014-]+/, '');
   return '<div class="sty-card' + (extra || '') + '">' + (who || part.at ? '<div class="sty-by"><b>' + storyEsc(who) + '</b> <span class="sty-when">' + storyEsc(storyWhen(part.at)) + '</span></div>' : '') +
     (line ? '<p class="sty-line">' + storyEsc(line) + '</p>' : '') +
     (rest ? (md && typeof talkMarkdown === 'function' ? '<div class="sty-text sty-md' + (long ? ' sty-clamp' : '') + '">' + talkMarkdown(rest) + '</div>' : '<p class="sty-text' + (long ? ' sty-clamp' : '') + '">' + storyEsc(rest) + '</p>') : '') + (long ? '<button type="button" class="sty-all" data-story-all aria-expanded="false">Read all</button>' : '') +
-    (part.why ? '<p class="sty-why">' + storyEsc(part.why) + '</p>' : '') + '</div>';
+    storyAdviceHtml(advice) + (part.why ? '<p class="sty-why">' + storyEsc(part.why) + '</p>' : '') + '</div>';
 }
 // What the page calls the story: the commit's own title, the decision's first thought, or what was asked, in plain words.
 function storyTitle(d) {
@@ -261,4 +275,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape' && document.getElementById('story-page') && !document.getElementById('talk-lightbox')) { e.preventDefault(); storyClose(); } });
   if (typeof heldAhead === 'function') heldAhead('[data-story]', function(el, ask) { return ask('/story?ref=' + encodeURIComponent(el.dataset.story)); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { STORY, storyClock, storyFiles, storyMid, storyKindName, storyLinkWords, storyNeighbours, storyTitle, storyHtml, storyThingHtml, storyLong, storyWho, storyThread, storyCard, storyChanged, storyAround };
+if (typeof module !== 'undefined' && module.exports) module.exports = { STORY, storyAdvice, storyCard, storyClock, storyFiles, storyMid, storyKindName, storyLinkWords, storyNeighbours, storyTitle, storyHtml, storyThingHtml, storyLong, storyWho, storyThread, storyCard, storyChanged, storyAround };

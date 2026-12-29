@@ -451,14 +451,20 @@ async function talkHelperWatch() {
   if (list.some(function(x) { return !x.answered; })) TALK.helperTimer = setTimeout(talkHelperWatch, 5000);
 }
 function talkHelperTrail() { var h = document.querySelector('.hd-hsent'); if (!h || !TALK.sub) return; var tmp = document.createElement('div'); tmp.innerHTML = talkHelperBoxHtml(TALK.about, TALK); var n = tmp.querySelector('.hd-hsent'); if (n) h.innerHTML = n.innerHTML; }
+// Why nothing can be written here. A list that could not be fetched is no window of anybody's: after a restart of the computer the
+// page once said so of every agent, while the console only could not find the program
+function talkReadOnly(home) {
+  return home && home.unsure ? 'Osiris cannot reach the agents at the moment, so nothing can be sent from here. It keeps trying.'
+    : 'This session runs in a terminal window of its own, so it can only be read here.';
+}
 function talkBoxHtml(a, talk) {
   if (!a || talk.project) return '';
   if (talk.sub && talk.sub.kind === 'helper') return talkHelperBoxHtml(a, talk);
   var send = homeCan(a, 'send'), resume = homeCan(a, 'resume');
-  var said = talk.said ? '<div class="home-result ' + (talk.said.ok ? 'ok' : 'bad') + '" role="' + (talk.said.ok ? 'status' : 'alert') + '">' + homeText(talk.said.detail) + (talk.said.ask === 'keys' ? ' <button type="button" class="home-act" data-talk-send-anyway>Send anyway</button>' : '') + '</div>' : '';
-  if (!send && !resume) return said + '<p class="home-quiet">This session is open in a window of its own, so it can only be read here.</p>';
+  var said = talk.said ? '<div class="home-result ' + (talk.said.ok ? 'ok' : 'bad') + '" role="' + (talk.said.ok ? 'status' : 'alert') + '">' + homeText(talk.said.detail) + (talk.said.ask === 'keys' ? ' <button type="button" class="home-act" data-talk-send-anyway>Send anyway</button>' : '') + (talk.said.again ? ' <button type="button" class="home-act" data-talk-again>Try again</button>' : '') + '</div>' : '';
+  if (!send && !resume) return said + '<p class="home-quiet">' + talkReadOnly(typeof HOME_DATA !== 'undefined' ? HOME_DATA : null) + '</p>';
   // the whole strip is the text: no label, button or hint around it (the name is there for a screen reader)
-  return said + (talk.busy === 'Starting…' ? '<p class="home-quiet" role="status">Starting ' + homeText(a.name) + '…</p>' : '') +
+  return said + (typeof STARTING !== 'undefined' && STARTING.at[a.id] ? '<p class="home-quiet" role="status" data-starting="' + homeText(a.id) + '">' + homeText(startingWords(a.id)) + '</p>' : '') +
     '<form class="talk-form"><div id="slash-list" class="slash-list" role="listbox" aria-label="Commands" hidden></div>' + '<div id="paste-host">' + (typeof pasteStripHtml === 'function' ? pasteStripHtml(a.id) : '') + '</div>' +
     '<div class="talk-field"><textarea id="talk-text" class="talk-input" rows="1" enterkeyhint="send" aria-label="Message ' + homeText(a.name) + '" aria-controls="slash-list" aria-expanded="false" aria-autocomplete="list"' +
     (send ? ' placeholder="Message ' + homeText(a.name) + '"' : ' placeholder="' + homeText(a.name) + ' is not running. Sending starts it again."') + (talk.busy ? ' readonly aria-busy="true"' : '') + '>' + homeText(ownHanding(talk) ? '' : talk.drafts[a.id] || '') + '</textarea><div class="talk-mirror" aria-hidden="true"></div></div>' +
@@ -951,6 +957,7 @@ async function talkBackTo(place, turn) {
   // The newest page is not where this reader was: it is kept out of sight while the way back is read, so that
   // nothing is seen to move. The way back is read in the largest pages the console gives.
   try {
+    var known = place.find(function(p) { return /^\d+\.\d+$/.test(p.id); }); if (known && box && !talkStand(box, place)) await backReach(known.id, turn);
     for (var n = 0; n < 10 && box && !talkStand(box, place) && TALK.older && turn === TALK.turn; n++) {
       if (TALK.reading) { await talkOlder(); continue; }
       TALK.reading = true;
@@ -1027,6 +1034,7 @@ function talkAnnounce(it, turn) {
 async function talkGoTo(id) {
   // a message sent in the middle of a turn has a second line in the record, which the search finds: it stands at the first
   var turn = TALK.turn, box = talkEl('talk-body'), find = function() { var own = TALK.items.find(function(i) { return i.alias === String(id); }); if (own) id = own.id; return box && talkItem(box, id); };
+  if (!find()) await backReach(id, turn);
   for (var n = 0; n < 40 && !find() && TALK.older && turn === TALK.turn; n++) await talkOlder();
   if (turn !== TALK.turn) return;
   var el = find();
@@ -1076,9 +1084,10 @@ async function talkSend(allowKeys) {
   var done = function(out) { if (turn !== TALK.turn) return false; TALK.busy = ''; TALK.said = out; ownHanded(!out || out.ok); talkPaintBox(true); return true; };
   ownHand(text || (pics > 1 ? pics + ' files' : 'A file'));   // in the conversation at once, not when the session has taken it
   if (!homeCan(a, 'send')) {
-    TALK.busy = 'Starting…'; talkPaintBox();
+    TALK.busy = 'Starting…'; if (typeof startingBegin === 'function') startingBegin(a.id, a.name); talkPaintBox(); if (typeof talkPaintFrame === 'function') talkPaintFrame();   // said in this moment, before the answer
     var woke = await homePost('/home/resume', { sessions: [a.id] }), first = (woke.results || [])[0] || woke;
-    if (!first.ok) { done({ ok: false, detail: first.detail || 'It could not be started.' }); return; }
+    if (typeof startingEnd === 'function') startingEnd(a.id);
+    if (!first.ok) { done({ ok: false, detail: first.detail || 'It could not be started.', again: true }); talkPaintFrame(); return; }
     if (turn === TALK.turn) TALK.about = Object.assign({}, TALK.about, { can: ['send'], state: 'idle' });
   }
   var big = text && typeof pasteBigText === 'function' ? pasteBigText(a.id, text) : null;   // too long for words: it goes as a document
@@ -1111,6 +1120,7 @@ function talkClick(e) {
     return;
   }
   if (e.target.closest && e.target.closest('[data-talk-send-anyway]')) { e.preventDefault(); talkSend(true); return; }
+  if (e.target.closest && e.target.closest('[data-talk-again]')) { e.preventDefault(); talkSend(); return; }
   var chg = e.target.closest && e.target.closest('[data-st-files], [data-st-change]'); if (chg && stepsOpenChange(chg)) { e.preventDefault(); return; }
   var pth = e.target.closest && e.target.closest('[data-talk-path]'); if (pth) { e.preventDefault(); detOpenFile(pth.dataset.talkPath, Number(pth.dataset.line) || 0); return; }
   var img = e.target.closest && e.target.closest('[data-talk-img]'); if (img) { talkLightbox(img.dataset.talkImg, (img.querySelector('img') || {}).alt, img); return; }
@@ -1286,4 +1296,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('drop', function(e) { mark(false); if (drops(e)) { e.preventDefault(); if (!TALK.busy) pasteTake(e); } });
   document.addEventListener('selectionchange', function() { if (TALK.behind && !String(window.getSelection())) talkPaint(); });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { TALK, talkStripHtml, talkHelperSay, talkHelperStop, talkHelperBoxHtml, talkHandedState, talkHelperHeadHtml, talkTokens, talkWorkingLine, talkStepHtml, TALK_LOOKS, talkArrived, talkPasted, talkPicsKnown, talkNamesKnown, talkCutName, talkPicHtml, talkMineHtml, openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyParts, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { TALK, talkReadOnly, talkStripHtml, talkHelperSay, talkHelperStop, talkHelperBoxHtml, talkHandedState, talkHelperHeadHtml, talkTokens, talkWorkingLine, talkStepHtml, TALK_LOOKS, talkArrived, talkPasted, talkPicsKnown, talkNamesKnown, talkCutName, talkPicHtml, talkMineHtml, openAddress, openDetails, talkStretches, talkStretchHtml, talkNewLine, talkFacts, talkSayHtml, detLayout, talkLatest, talkMarkdown, talkGroups, talkGroupHtml, talkMerge, talkBoxHtml, talkBodyParts, talkBodyHtml, talkHeadHtml, talkLinkPaths, talkIsPath, talkLocalPath, talkImagesHtml, talkCondensedHtml };

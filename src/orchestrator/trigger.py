@@ -5290,6 +5290,26 @@ async def resume_seat(
     # safely ordered by the boot lag alone. A resumed body has no such lag: its first
     # turn is the inbox() check (_DM_RESUME_PROMPT), so the mail row must exist first,
     # the same "ledger before spawn" discipline dispatch_dm's own resume branch follows.
+    # A BODY OF THIS SEAT IS ALREADY LISTED, ALREADY MOUNTED, OR BEING STARTED (the console's press
+    # a moment before this one, after a restart of the computer): a second `--resume` of the same
+    # session makes the harness start a COPY of it. Under the seat's lock (the first start is over
+    # when this one gets here) the roster and the mounts are read once more; a body found is not
+    # started again, and the words that came with this call go to it as mail.
+    twin = await _launch_twin_check(pool, agents_json, launch_cwd, seat_id=target_seat,
+                                    handle=handle)
+    if twin["harness"] or twin["mounts"]:
+        said_to_it: int | None = None
+        if message.strip():
+            sent_to = await send_message(
+                pool, from_agent=caller, from_project=await project_of(pool, caller),
+                to_agent=target_seat, body=message, grade="ask")
+            said_to_it = sent_to.get("id")
+        return {"status": "refused-occupied", "seat": target_seat, "body_exists": True,
+                "can_receive": True, "attach": attach, "message_id": said_to_it,
+                "detail": f"a body of {handle} is already running (listed by the harness or "
+                          "mounted a moment ago): nothing was started, a second start would "
+                          "make a copy of the session"
+                          + ("; your message was sent to it as mail" if said_to_it else "")}
     resume_brief_id: int | None = None
     if message.strip():
         sent = await send_message(

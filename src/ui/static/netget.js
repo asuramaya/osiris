@@ -15,7 +15,7 @@
 //   netOld(url)          true when the data last given for url is older than a minute and fresh reads fail
 //   netWake(fn)          fn is called at once on window focus, on returning to the tab and on "online"
 
-var NET = { retry: [300, 1000, 3000], total: 10000, oldAfter: 60000, good: {}, stamp: {}, failing: {}, wakers: [], at: 0, going: {}, wrote: 0, join: 400, most: 200, side: 3, busy: 0, line: [] };
+var NET = { retry: [300, 1000, 3000], total: 10000, oldAfter: 60000, good: {}, stamp: {}, failing: {}, wakers: [], at: 0, going: {}, wrote: 0, join: 400, most: 200, side: 3, busy: 0, line: [], held: {}, heldMost: 40 };
 
 // The phone's clock may be an hour off. The server's own clock comes with every answer (its Date header);
 // the difference, when it is more than two minutes, is kept and every "x minutes ago" is worked out
@@ -119,6 +119,17 @@ async function netFetch(url, init) {
 // those go at a time and the rest wait in line, so what a person opens (any other address) never waits for them. `sent` is called when
 // the request goes out.
 var NET_OWN = /^\/(home(\?|\/startable)|agents\/(status|roles)$|needs$|permissions$|console(\/list)?$|global$|work\?|conversations\?level=|sessions\/[^/]+\/harness$)/;
+// Most of these are what they were eight seconds ago. The page says which answer it holds, and gets 304 and no words when
+// that is still the answer. It is asked for every time all the same; what is held lives in this page only.
+async function netOwn(url, sent) {
+  var had = NET.held[url], res = await netSide(url, { headers: { 'If-None-Match': had ? had.tag : '""' } }, sent);
+  if (res.status === 304 && had) return { ok: true, status: 200, text: had.text };
+  var out = await netWords(res), tag = res.headers && typeof res.headers.get === 'function' && res.headers.get('etag');
+  delete NET.held[url];
+  if (out.ok && tag) { var all = Object.keys(NET.held); if (all.length >= NET.heldMost) delete NET.held[all[0]]; NET.held[url] = { tag: tag, text: out.text }; }
+  return out;
+}
+async function netWords(res) { return { ok: res.ok, status: res.status, text: typeof res.text === 'function' ? await res.text() : JSON.stringify(await res.json()) }; }
 async function netSide(url, init, sent) {
   if (!NET_EARLY[url] && NET.busy >= NET.side) await new Promise(function(go) { NET.line.push(go); });
   else NET.busy++;
@@ -132,8 +143,7 @@ function netShared(url) {
   if (on && (on.waits || (on.wrote === NET.wrote && Date.now() - on.at < NET.join))) return on.res;   // one that still waits has not been sent: it is as new as any
   var mine = on = NET.going[url] = { at: Date.now(), wrote: NET.wrote, waits: true };
   var sent = function() { mine.waits = false; mine.at = Date.now(); mine.wrote = NET.wrote; };
-  on.res = (NET_OWN.test(url) ? netSide(url, undefined, sent) : (sent(), netFetch(url))).then(async function(res) {
-    return { ok: res.ok, status: res.status, text: typeof res.text === 'function' ? await res.text() : JSON.stringify(await res.json()) }; });
+  on.res = NET_OWN.test(url) ? netOwn(url, sent) : (sent(), netFetch(url).then(netWords));
   var over = function() { if (NET.going[url] === mine) delete NET.going[url]; };
   on.res.then(over, over); return on.res;
 }

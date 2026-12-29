@@ -207,6 +207,7 @@ function overviewPaint() {
   }
   // On Global what waits for you is one part of its own on top, "For you, 9", and the table of all things stands under it
   var tabled = tableOn;
+  if (scope.kind === 'global' && typeof rsHtml === 'function') { html = rsHtml() + html; if (typeof rsEnsure === 'function') rsEnsure(); }   // after a restart of the computer (restart.js)
   // with nothing for the operator the part is not drawn at all
   html = tabled ? (qs.length || String(html || '').trim() ? '<h2 class="tb-h" id="tb-you">For you' + (qs.length ? ', ' + qs.length : '') + '</h2>' + html : '') : html;
   var picked = qs.find(function(n) { return ovKey(n) === OV.cur; }) || null;

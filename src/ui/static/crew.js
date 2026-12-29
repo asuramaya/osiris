@@ -148,7 +148,7 @@ function crewAgentHtml(s, live, at, roles) {
   return '<div class="crew-agent' + (role && role.role === 'worker' && role.leader ? ' crew-worker' : '') + '" draggable="true" data-key="' + homeText(s.name.toLowerCase()) + '" data-state="' + state + '"><button type="button" class="talk-pick crew-row" data-job="' + homeText(s.id) + '"' + (at.job === s.id ? ' aria-current="true"' : '') +   // the agent stays marked while one of its helpers is open
     ' aria-label="' + homeText(tip) + '" title="' + homeText(tip) + '">' + symbol +
     '<span class="crew-init" aria-hidden="true">' + homeText((CREW.ini && CREW.ini[s.name]) || s.name.charAt(0).toUpperCase()) + '</span><span class="crew-nm">' + homeText(s.name) + '</span>' + (st.context != null ? pctHtml(Math.max(0, Math.min(100, st.context)), 'crew-ctx') : '') +
-    (needs ? '<span class="crew-right" aria-hidden="true">' + CREW_NEEDS + '</span>' : '') + '</button>' +
+    (STARTING.at[s.id] ? '<span class="crew-right" data-starting="' + homeText(s.id) + '" data-short="1">' + homeText(startingWords(s.id, true)) + '</span>' : needs ? '<span class="crew-right" aria-hidden="true">' + CREW_NEEDS + '</span>' : '') + '</button>' +
     '<button type="button" class="crew-more-btn" data-list="menu" data-key="' + homeText(s.id) + '" aria-label="More for ' + homeText(s.name) + '" aria-expanded="' + (LIST.menu === s.id) + '" title="More">\u22EF</button>' +
     (LIST.menu === s.id ? crewMenuHtml(s) : '') + '</div>' + crewHelperRowsHtml(s, kids, at);
 }
@@ -189,8 +189,8 @@ async function crewTrust(seat) {
 function crewOffHtml(seats, project, ui) {
   return seats.map(function(a) {
     var said = ui.said['start:' + a.id], busy = ui.busy['start:' + a.id];
-    return '<div class="crew-off" title="' + homeText(a.name) + ' is not running"><span class="crew-symw">' + CREW_SYMBOL.stopped + '</span><span class="crew-init" aria-hidden="true">' + homeText(a.name.charAt(0).toUpperCase()) + '</span><span class="talk-pick-name crew-nm">' + homeText(a.name) + '</span><button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '" title="Continues its last session, or starts a new one. Uses your usage."' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? 'Starting\u2026' : 'Start') + '</button></div>' +
-      (said && said.trust ? crewTrustHtml(a, said.trust, busy) : said ? '<div class="home-result ' + (said.ok ? 'ok' : 'bad') + '" role="' + (said.ok ? 'status' : 'alert') + '">' + homeText(said.detail) + '</div>' : '');
+    return '<div class="crew-off" title="' + homeText(a.name) + ' is not running"><span class="crew-symw">' + CREW_SYMBOL.stopped + '</span><span class="crew-init" aria-hidden="true">' + homeText(a.name.charAt(0).toUpperCase()) + '</span><span class="talk-pick-name crew-nm">' + homeText(a.name) + '</span><button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '" title="Continues its last session, or starts a new one. Uses your usage."' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? '<span data-starting="' + homeText(a.id) + '" data-short="1">' + homeText(startingWords(a.id, true) || 'Starting\u2026') + '</span>' : 'Start') + '</button></div>' +
+      (said && said.trust ? crewTrustHtml(a, said.trust, busy) : said ? '<div class="home-result ' + (said.ok ? 'ok' : 'bad') + '" role="' + (said.ok ? 'status' : 'alert') + '">' + homeText(said.detail) + (said.again ? ' <button type="button" class="home-act" data-crew="start" data-id="' + homeText(a.id) + '">Try again</button>' : '') + '</div>' : '');
   }).join('');
 }
 function crewTreeHtml(sessions, seats, ui, at) {
@@ -342,13 +342,44 @@ async function crewAct(id, act, text) {
   CREW.countedAt = 0; crewTick();
   if (project === TALK.project) crewWork(project);
 }
+// An agent being started stands in words where the person looks (over the writing box and in the list) in the same
+// moment the press is made, with the seconds counting; past this many it says it is taking long.
+const STARTING = { at: {}, name: {}, timer: 0 };
+const STARTING_LONG = 20;
+// `short` is the form for the narrow list at the left.
+function startingWords(id, short) {
+  var at = STARTING.at[id]; if (!at) return '';
+  var s = Math.max(0, Math.floor((Date.now() - at) / 1000)), name = STARTING.name[id] || 'the agent', long = s >= STARTING_LONG;
+  if (short) return long ? 'Taking long, ' + s + ' s' : 'Starting ' + s + ' s';
+  return long ? 'Starting ' + name + ' is taking long: ' + s + ' s. It may still come up.' : 'Starting ' + name + '\u2026 ' + s + ' s';
+}
+function startingBegin(id, name) { STARTING.at[id] = Date.now(); STARTING.name[id] = name; startingTick(); }
+function startingEnd(id) { delete STARTING.at[id]; delete STARTING.name[id]; }
+// The words change where they stand; nothing is redrawn, so nothing moves.
+function startingTick() {
+  clearTimeout(STARTING.timer);
+  if (typeof document !== 'undefined' && document.querySelectorAll) Array.prototype.forEach.call(document.querySelectorAll('[data-starting]'), function(el) {
+    var w = startingWords(el.dataset.starting, el.dataset.short === '1'); if (w && el.textContent !== w) el.textContent = w;
+  });
+  if (Object.keys(STARTING.at).length) STARTING.timer = setTimeout(startingTick, 1000);
+}
 async function crewStart(seat) {
   var key = 'start:' + seat; if (CREW.busy[key]) return;
-  CREW.busy[key] = true; delete CREW.said[key]; talkPaintFrame();
+  var seats = (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable) || [], seen = seats.find(function(x) { return x.id === seat; }), name = seen ? seen.name : '';
+  CREW.busy[key] = true; delete CREW.said[key]; startingBegin(seat, name); talkPaintFrame();
   var out = await homePost('/home/start', { seat: seat });
-  delete CREW.busy[key]; CREW.said[key] = { ok: !!out.ok, detail: out.detail || 'It could not be started.', trust: out.trust };
+  startingEnd(seat); delete CREW.busy[key];
+  var already = out.status === 'already-live' && !/could not be delivered/.test(out.detail || '');   // somebody opened it meanwhile: it runs, so show it
+  CREW.said[key] = already ? { ok: true, detail: 'It is running already.' } : { ok: !!out.ok, detail: out.detail || 'It could not be started.', trust: out.trust, again: !out.ok && !out.trust };
   talkPaintFrame();
-  if (out.ok) { try { await homeLoad(); } catch (e) { /* the next poll shows it */ } crewTick(); }
+  if (!out.ok && !already) return;
+  for (var i = 0; i < 8; i++) {   // its session stands in the list a moment after it is up
+    try { await homeLoad(); } catch (e) { /* the next look shows it */ }
+    var up = talkSessions().find(function(s) { return name && s.name.toLowerCase() === name.toLowerCase() && s.state !== 'finished'; });
+    if (up) { crewTick(); if (typeof talkOpen === 'function') talkOpen(up.id, false); return; }
+    await new Promise(function(done) { setTimeout(done, 1500); });
+  }
+  crewTick();
 }
 function crewClick(e) {
   var b = e.target.closest && e.target.closest('.crew [data-crew]'); if (!b) return;
@@ -389,4 +420,4 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('input', function(e) { var id = e.target.dataset && e.target.dataset.crewDraft; if (id) CREW.drafts[id] = e.target.value; });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { CREW, crewAgentHtml, crewNeeds, crewAsked, crewNeedsShare, crewPileCount, crewPermHtml, crewModel, crewActsHtml, crewLine, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml, LIST };
+if (typeof module !== 'undefined' && module.exports) module.exports = { STARTING, startingWords, startingBegin, startingEnd, crewStart, crewOffHtml, CREW, crewAgentHtml, crewNeeds, crewAsked, crewNeedsShare, crewPileCount, crewPermHtml, crewModel, crewActsHtml, crewLine, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml, LIST };

@@ -40,6 +40,9 @@ Environment=OSIRIS_DEV_REPOS=%h/code/osiris
 ExecStartPre=/bin/bash -c 'until (echo > /dev/tcp/127.0.0.1/5601) 2>/dev/null; do sleep 1; done'
 # Sense HEAD every 600s. The digest/staleness verdict is computed on READ (the pulse-digest
 # lens), so a dead loop is visible in the digest even if this unit stops (the dead-man's-switch).
+# A service that starts with the computer has no login shell's PATH, so `claude` was not found
+# after a restart: the console could list, write to and start nobody.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/code/osiris/.venv/bin/python -m src.orchestrator.pulse --watch 600
 Restart=always
 RestartSec=10

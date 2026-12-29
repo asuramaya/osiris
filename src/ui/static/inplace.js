@@ -96,7 +96,9 @@ function inplaceStripHtml(job) {
 }
 function inplaceStripPaint() {
   var host = document.getElementById('inplace-cmds'); if (!host) return;
-  var show = typeof TALK !== 'undefined' && TALK.job && !TALK.project && !TALK.sub, html = show ? inplaceStripHtml(TALK.job) : '';
+  // the strip stands once the chat's lines are in: which command already has its running step in the chat is not known before (a
+  // strip drawn too early lost a row a moment later and moved the foot of the page, 75 px to 41)
+  var show = typeof TALK !== 'undefined' && TALK.job && !TALK.project && !TALK.sub && TALK.items && TALK.items.length > 0, html = show ? inplaceStripHtml(TALK.job) : '';
   if (host.dataset.html !== html) { host.dataset.html = html; host.innerHTML = html; }
   host.hidden = !html; inplaceFill(host); inplaceWatch();
 }
@@ -156,7 +158,7 @@ function inplaceHelperEnded(talk) {
 // What the box of a helper says in its first line: plain whether it can be written to, and once, small, what happens to the words
 function inplaceHelperLine(a, talk, can, wake) {
   var parent = a.of || a.name || 'its agent', way = (talk.helperInfo && talk.helperInfo.way) || [];
-  if (!can && !wake) return { plain: 'This helper can only be read here.', small: parent + ' is open in a window of its own.', go: true };
+  if (!can && !wake) return { plain: 'This helper can only be read here.', small: parent + ' cannot be written to from here at the moment.', go: true };
   var small = wake ? parent + ' is not running. Sending starts it again.' : parent + ' passes your words on' + (way.length ? ', through ' + way.map(function(w) { return w.name; }).join(', then ') : '') + (a.state === 'working' ? ', after its current step' : '') + '.';
   return { plain: 'You can write to this helper.', small: small, go: false };
 }

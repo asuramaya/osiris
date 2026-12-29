@@ -151,7 +151,7 @@ _KEEP = {
     "record_decision": ("id", "kind", "similar_earlier", "reused_existing_decision"),
     "open_thread": ("id", "summary", "status", "similar_earlier", "already_open", "owner_note", "operator_note", "reopened"),
     "settle": ("complete", "accepted", "missing", "open_promises", "rejected", "rejected_note", "what_it_means"),
-    "send": ("sent", "conversation", "dm_to", "seat", "to", "dedup", "warning", "headline_note"),
+    "send": ("sent", "conversation", "dm_to", "seat", "to", "dedup", "warning", "headline_note", "advice_note"),
 }
 # what settle says of each item it wrote
 _ROW = ("id", "is_handoff", "summary", "owner_note", "operator_note", "not_linked", "reopened", "ignored", "did_you_mean")

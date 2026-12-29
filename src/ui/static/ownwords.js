@@ -14,7 +14,6 @@ function ownPendingHtml(talk) {
   return talk.pending ? '<article class="talk-turn you waiting"><header>You <span class="talk-when">' + (ownHanding(talk) ? 'sending…' : 'handed over, not read yet') +
     '</span></header><div class="talk-plain">' + homeText(talk.pending) + '</div></article>' : '';
 }
-const OWN_OLDER = 6;     // pages read back by themselves to find the last own message; after that a press goes on
 // In the order things happened; what waits to be read stands last, under the step that runs now.
 function ownOrder(items) {
   var waits = function(i) { return !!(i.midway && i.midway.waiting); };
@@ -76,20 +75,32 @@ function ownShow() {
 function ownPaint() {
   var bar = talkEl('own-bar'), jump = talkEl('own-jump'), box = talkEl('talk-body'); if (!bar || !jump || !box) return;
   var on = !!TALK.job && !TALK.sub && !TALK.project && !!box.clientHeight, tops = on ? ownTops(box) : [];
-  var above = tops.filter(function(t) { return t.bottom < 4; }).pop(), it = above ? TALK.items.find(function(i) { return i.id === above.id; }) : on && TALK.older && !(tops[0] && tops[0].top < 0) ? TALK.ownFar : null;
+  var above = tops.filter(function(t) { return t.bottom < 4; }).pop(), it = above ? TALK.items.find(function(i) { return i.id === above.id; }) : on && !(tops[0] && tops[0].top < 0) ? ownFar(TALK) : null;
   jump.hidden = !tops.length && !(on && TALK.older);
   bar.hidden = !it;
   if (it) {
-    var html = '<span class="own-when">' + homeText('You, ' + ownClock(it.at)) + '</span> <span class="own-words">' + homeText(ownLine(it)) + '</span>';
+    var html = '<span class="own-when">' + homeText(TALK.ownGoing === it.id ? 'Reading back…' : 'You, ' + ownClock(it.at)) + '</span> <span class="own-words">' + homeText(ownLine(it)) + '</span>';
     if (bar.dataset.own !== it.id || TALK.ownHtml !== html) { bar.innerHTML = html; TALK.ownHtml = html; bar.dataset.own = it.id; }
   } else if (on && !above && TALK.older && !TALK.reading && TALK.items.length && !(tops[0] && tops[0].top < 0)) {
-    // the message all this work belongs to is further back than what is loaded: it is looked for, a few pages at most
+    // the message all this work belongs to is further back than what is loaded: the console is asked for it alone, once
     if (!TALK.ownLook || TALK.ownLook.turn !== TALK.turn) TALK.ownLook = { turn: TALK.turn, n: 0 };
-    if (TALK.ownLook.n < OWN_OLDER && Date.now() >= (TALK.olderWait || 0)) { TALK.ownLook.n++; talkOlder().then(ownShow); }
+    if (!TALK.ownLook.n && Date.now() >= (TALK.ownLook.wait || 0)) ownAsk(TALK.ownLook, TALK.job, TALK.turn);
   }
+}
+// The one that is known without what stands between: only while it is further up than what is loaded.
+function ownFar(t) { return t.older && t.ownFar && parseInt(t.ownFar.id, 10) < Number(t.older) ? t.ownFar : null; }
+async function ownAsk(look, job, turn) {
+  look.n = 1;
+  try {
+    var res = await talkNet('/sessions/' + encodeURIComponent(job) + '/own?before=' + encodeURIComponent(TALK.older), { signal: TALK.reads.signal }), got = await res.json();
+    if (!res.ok) throw new Error(String(res.status));
+    if (turn === TALK.turn && got.own) { TALK.ownFar = got.own; ownShow(); }
+  } catch (e) { look.n = 0; look.wait = Date.now() + 10000; }   // asked again when the page is next looked at
 }
 if (typeof document !== 'undefined') document.addEventListener('click', function(e) {
   var b = e.target.closest && e.target.closest('#own-bar, [data-own-jump]'); if (!b) return;
-  if (b.id === 'own-bar') ownGo(b.dataset.own); else ownJump(Number(b.dataset.ownJump));
+  if (b.id !== 'own-bar') { ownJump(Number(b.dataset.ownJump)); return; }
+  var id = b.dataset.own, over = function() { TALK.ownGoing = null; ownShow(); };
+  TALK.ownGoing = id; ownPaint(); ownGo(id).then(over, over);
 });
-if (typeof module !== 'undefined' && module.exports) module.exports = { ownOrder, ownMerge, ownFate, ownLine, ownNext, ownHanding, ownPendingHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { ownFar, ownOrder, ownMerge, ownFate, ownLine, ownNext, ownHanding, ownPendingHtml };

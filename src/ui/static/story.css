@@ -18,6 +18,8 @@
 .sty-card b { font-size: 13px; color: var(--text-strong); }
 .sty-card p { margin: 4px 0 0; font-size: 14px; white-space: pre-wrap; }
 .sty-why { color: var(--muted); }
+.sty-advice { margin: 6px 0 0; }
+.sty-advice b { margin-right: 6px; }
 .sty-when { font-size: 12px; font-weight: 400; color: var(--muted); }
 .sty-none { margin: 4px 0 12px; font-size: 14px; color: var(--muted); }
 .sty-files { margin: 8px 0 0; font-size: 13px; }

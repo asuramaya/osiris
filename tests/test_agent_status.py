@@ -370,7 +370,7 @@ def test_the_box_of_a_helper_says_in_one_line_whether_it_can_be_written_to_and_n
     assert "Handed to Ada &lt;x&gt; 2 minutes ago, not yet passed on" in got["h"] and "Use &lt;b&gt;the second&lt;/b&gt; file" in got["h"]
     assert "Passed on to the helper 2 minutes ago, not answered yet" in got["p"] and "Answered " not in got["p"] and "Handed to" not in got["p"]
     assert "Answered " in got["d"] and "not answered" not in got["d"]
-    assert "can only be read here" in got["off"] and "is open in a window of its own" in got["off"] and "<textarea" not in got["off"] and "data-job=\"j1\"" in got["off"]
+    assert "can only be read here" in got["off"] and "cannot be written to from here at the moment" in got["off"] and "<textarea" not in got["off"] and "data-job=\"j1\"" in got["off"]
     assert "Not sent. That session is not running." in got["bad"] and 'role="alert"' in got["bad"]
     assert "This helper has finished." in got["ended"] and "<textarea" not in got["ended"] and "Go on in Ada &lt;x&gt;'s conversation" in got["ended"]   # the one thing that works
     assert "one more thing" in got["ended"]                                                   # what was said to it stays in sight

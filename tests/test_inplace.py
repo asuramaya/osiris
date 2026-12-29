@@ -245,3 +245,17 @@ def test_a_call_nothing_came_back_from_for_an_hour_in_a_conversation_that_is_not
         stale:[r.inplaceStale(k('j1',old)), r.inplaceStale(k('j2',old)), r.inplaceStale(k('j1',t0))]}));""")
     assert "no answer since" in got["waiting"] and 'home-dot finished' in got["waiting"] and "working" not in got["waiting"].split("rm-name")[0]
     assert 'home-dot working' in got["working"] and 'home-dot working' in got["fresh"] and got["stale"] == [True, False, False]
+
+
+@needs_node
+def test_the_strip_of_commands_waits_for_the_lines_of_the_chat_so_it_never_loses_a_row_afterwards() -> None:
+    got = _node("""
+      const host={dataset:{},innerHTML:'',hidden:true,querySelectorAll:()=>[]};
+      global.document.getElementById=(id)=>id==='inplace-cmds'?host:null;
+      global.TALK={job:'j1',project:null,sub:null,items:[]};
+      r.INPLACE.kids=undefined;
+      const seen=[];
+      r.inplaceStripPaint&&r.inplaceStripPaint(); seen.push(host.hidden);
+      global.TALK.items=[{id:'1'}]; r.inplaceStripPaint&&r.inplaceStripPaint(); seen.push(host.hidden);
+      process.stdout.write(JSON.stringify({exported:!!r.inplaceStripPaint, seen}));""")
+    assert got["exported"] and got["seen"][0] is True            # no lines of the chat yet: nothing is drawn that could change

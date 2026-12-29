@@ -6742,9 +6742,12 @@ notice.
                               "the parent seat instead (see the spawn's spawned_by link)")
     else:  # a broadcast: the project channel, who's live, is anyone actually being woken
         dest = res["to"]
-        if (dest == mailbox.OPERATOR_ADDR and headline is None
-                and mailbox.classify_brief(body, desk, grade, actor) != "fyi"):
+        asks_person = (dest == mailbox.OPERATOR_ADDR
+                       and mailbox.classify_brief(body, desk, grade, actor) != "fyi")
+        if asks_person and headline is None:
             out["headline_note"] = headlines.MISSING
+        if asks_person and (gap := headlines.advice_missing(body)):
+            out["advice_note"] = gap
         last_seen = await mounts.project_last_seen(pool, dest)
         out["to"] = dest
         if want_listener:

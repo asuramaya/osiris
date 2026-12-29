@@ -6323,9 +6323,12 @@ async def cmd_send(
             out["to"] = dest
             from src.orchestrator import headline as headlines
             from src.orchestrator.mailbox import OPERATOR_ADDR, classify_brief
-            if (dest == OPERATOR_ADDR and headline is None
-                    and classify_brief(body, desk, grade, actor) != "fyi"):
+            asks_person = (dest == OPERATOR_ADDR
+                           and classify_brief(body, desk, grade, actor) != "fyi")
+            if asks_person and headline is None:
                 out["headline_note"] = headlines.MISSING
+            if asks_person and (gap := headlines.advice_missing(body)):
+                out["advice_note"] = gap
             if want_listener:
                 from datetime import UTC, datetime, timedelta
 

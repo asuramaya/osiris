@@ -275,3 +275,27 @@ async def test_giving_one_does_not_count_as_working_on_it(actions: Actions, ctx:
     assert await clocks() == before
     await srv.thread(tid, "annotate", note="The seal is in the post", ctx=ctx)
     assert (await clocks())[0] > before[0]          # a note is work
+
+
+def test_a_question_without_a_recommendation_or_what_changes_is_pointed_out_in_one_line() -> None:
+    both = headline.advice_missing("Which drive should the photos go to?")
+    assert both and both.startswith("This question has no recommendation and no word on what")
+    assert "\n" not in both and "sent as it is" in both
+    only_changes = headline.advice_missing("Which drive? I recommend the big one.")
+    assert only_changes and "no recommendation" not in only_changes
+    assert "no word on what changes for the person" in only_changes
+    assert headline.advice_missing(
+        "Which drive? Recommended: the big one. What changes: the photos move tonight.") is None
+    assert headline.advice_missing("Which drive? I suggest the big one; if yes it moves.") is None
+
+
+async def test_the_send_says_it_and_still_sends_where_the_question_has_no_advice(
+    actions: Actions, ctx: Any,
+) -> None:
+    bare = await srv.send("Decide: which drive?", to="operator", grade="ask", ctx=ctx)
+    assert bare["sent"] and bare["advice_note"] == headline.advice_missing("Decide: which drive?")
+    words = "Decide: which drive? Recommended: the big one. What changes: the photos move tonight."
+    full = await srv.send(words, to="operator", grade="ask", ctx=ctx)
+    assert full["sent"] and "advice_note" not in full
+    told = await srv.send("All done here", to="operator", grade="fyi", ctx=ctx)
+    assert "advice_note" not in told

@@ -2455,6 +2455,28 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         await _mark_not_delivered(p, page["items"])
         return {**head, **page, **({"helper_info": about} if about else {})}
 
+    @app.get("/sessions/{job}/own", response_model=None)
+    async def session_own_route(
+        job: str, request: Request, before: str,
+    ) -> dict[str, Any] | JSONResponse:
+        """The person's newest own message before this place, `own`, or None (orchestrator/
+        own_last.py). Private: this machine, this console only."""
+        from src.orchestrator import conversation, own_last, pasted
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        found = await _conversation_of(job)
+        if isinstance(found, JSONResponse):
+            return found
+        state, path = found
+        try:
+            cursor = conversation.parse_cursor(before) or 0
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "detail": str(exc)}, status_code=400)
+        own = await asyncio.to_thread(
+            own_last.newest_own, path, cursor, str(state.get("intent") or ""))
+        return {"own": pasted.with_names([own])[0] if own else None}
+
     @app.post("/find/conversations", response_model=None)
     async def find_conversations_route(
         body: TalkSearchBody, request: Request,
@@ -2987,6 +3009,40 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         from src.orchestrator.home_actions import resume
 
         return _home_guard(request) or {"results": await resume(p, body.sessions)}
+
+    @app.get("/home/restart", response_model=None)
+    async def home_restart_route(
+        request: Request, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """After the computer restarted: when, and who was at work before it. Read only, private:
+        this console on this machine only."""
+        from src.orchestrator import restart_notice
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return {"restart": await restart_notice.read_restart(p)}
+
+    @app.post("/home/restart/start", response_model=None)
+    async def home_restart_start_route(
+        request: Request, body: RestartStartBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Start the chosen agents again, one after another, on the operator's click only. The reply
+        comes at once; each agent's progress is read from /home/restart."""
+        from src.orchestrator import restart_notice
+
+        if (denied := _home_guard(request)) is not None:
+            return denied
+        restart_notice.begin(p, body.boot, body.sessions)
+        return {"ok": True, "started": len(set(body.sessions))}
+
+    @app.post("/home/restart/later", response_model=None)
+    async def home_restart_later_route(
+        request: Request, body: RestartLaterBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Put the line about the restart off. Only this console on this machine."""
+        from src.orchestrator import restart_notice
+
+        return _home_guard(request) or await restart_notice.put_off(p, body.boot)
 
     @app.post("/home/send", response_model=None)
     async def home_send_route(
@@ -3758,6 +3814,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     app.add_middleware(BodyLimit)       # added first, so the guard below answers before it reads
     app.add_middleware(ReadGuard)
+    from src.api.unchanged import Unchanged
+
+    app.add_middleware(Unchanged)       # a list the page already holds is not sent again
     # Text over the wire is compressed: the page's scripts and styles are about 970 kB raw and went
     # out uncompressed (JSON answers too). Event streams are left alone by the middleware itself.
     # Level 5, not the default 9: the cost is the server's, on every request.
@@ -4224,6 +4283,15 @@ class SoulKeyRecoverFromBrowserBody(BaseModel):
 
 class HomeResumeBody(BaseModel):
     sessions: list[str]
+
+
+class RestartStartBody(BaseModel):
+    boot: str
+    sessions: list[str]
+
+
+class RestartLaterBody(BaseModel):
+    boot: str
 
 
 async def _mark_not_delivered(pool: asyncpg.Pool, items: list[dict[str, Any]]) -> None:

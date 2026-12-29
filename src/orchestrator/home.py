@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
+import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -17,6 +19,8 @@ import asyncpg
 from src.orchestrator import programs
 from src.orchestrator.line_title import line_title
 from src.orchestrator.requests import REQUEST_DAYS
+
+_log = logging.getLogger(__name__)
 
 JOBS = Path.home() / ".claude" / "jobs"
 VISITS = Path.home() / ".osiris" / "console-visits.jsonl"
@@ -75,6 +79,20 @@ def _state_of(row: dict[str, Any] | None, job: dict[str, Any]) -> str:
     if row.get("status") == "waiting" or "blocked" in (row.get("state"), job.get("state")):
         return "waiting"
     return "finished" if "done" in (row.get("state"), job.get("state")) else "idle"
+
+
+_said_unreadable: list[float] = []
+
+
+def _say_unreadable(why: str) -> None:
+    """Write down why Claude Code's list could not be read, once in ten minutes: with no list
+    nobody can be written to or started, and for ten hours nothing said so."""
+    now = time.monotonic()
+    if _said_unreadable and now - _said_unreadable[0] < 600:
+        return
+    _said_unreadable[:] = [now]
+    _log.error("Claude Code's list of sessions cannot be read, so the console can write to "
+               "nobody and start nobody: %s", why)
 
 
 def _can(row: dict[str, Any] | None, job: dict[str, Any], sure: bool) -> list[str]:
@@ -537,7 +555,8 @@ async def read_home_core(
     async def listing() -> list[dict[str, Any]] | None:
         try:
             return await (list_sessions or _claude_agents_json_strict)()
-        except HarnessListUnreadable:
+        except HarnessListUnreadable as exc:
+            _say_unreadable(str(exc))
             return None
 
     agents_read = asyncio.ensure_future(_agent_objects(pool))

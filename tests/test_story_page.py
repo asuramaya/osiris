@@ -201,3 +201,19 @@ def test_asked_and_answered_stand_on_one_soft_ground_and_the_marks_of_a_file_are
     css = (_STATIC / "story.css").read_text()
     assert ".sty-say.at { background: var(--chip); }" in css and "outline: 2px solid var(--blue)" not in css
     assert ".sty-fm { flex: none; width: 56px; font-size: 12px; color: var(--text); }" in css
+
+
+@needs_node
+def test_a_question_that_says_what_is_recommended_and_what_changes_shows_both_under_it() -> None:
+    got = _run("""
+      const ask='Which drive should the photos go to? Recommended: the big one, it has room. What changes: the photos move tonight and the small drive is free.';
+      const a=s.storyAdvice(ask), none=s.storyAdvice('Which drive should the photos go to?'), one=s.storyAdvice('Which drive? What changes: nothing is moved.');
+      const html=s.storyCard({text:ask,who:'Ada',at:'2026-12-23T12:00:00+00:00'},'none');
+      const plain=s.storyCard({text:'Which drive should the photos go to?',who:'Ada'},'none');
+      return {a,none,one,html,plain};""")
+    assert got["a"] == {"ask": "Which drive should the photos go to?", "recommended": "the big one, it has room.",
+                        "changes": "the photos move tonight and the small drive is free."}
+    assert got["none"]["recommended"] == "" and got["none"]["changes"] == "" and got["none"]["ask"].startswith("Which drive")
+    assert got["one"]["changes"] == "nothing is moved." and got["one"]["recommended"] == ""
+    assert got["html"].count('class="sty-advice"') == 2 and "<b>Recommended</b>" in got["html"] and "<b>What changes</b>" in got["html"]
+    assert "Recommended:" not in got["html"] and "sty-advice" not in got["plain"]     # said once, under the question

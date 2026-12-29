@@ -20,6 +20,28 @@ HOW = (f"Write one plain sentence that a person understands at a glance, at most
 MISSING = (f"No headline given: headline= takes one plain sentence (at most {LIMIT} letters) for "
            "the operator's list.")
 
+# A question for the person is easier to answer when it says what the writer recommends and what
+# changes for them. Only pointed out, in one line; the question is sent as it is.
+_RECOMMENDS = re.compile(
+    r"\brecommend|\bi suggest\b|\bmy advice\b|\bi propose\b|\bmy proposal\b", re.I)
+_CHANGES = re.compile(
+    r"\bwhat changes\b|\bchanges for you\b|\bif you (?:say|answer|agree|choose)\b|"
+    r"\bif (?:yes|no)\b", re.I)
+
+
+def advice_missing(body: str) -> str | None:
+    """One plain line when a question for the person says neither what is recommended nor what
+    changes for them, or only one of the two; nothing when it has both."""
+    text = str(body or "")
+    checks = (("recommendation", _RECOMMENDS), ("word on what changes for the person", _CHANGES))
+    lacks = [name for name, pattern in checks if not pattern.search(text)]
+    if not lacks:
+        return None
+    return ("This question has no " + " and no ".join(lacks) + ": it is sent as it is. Next time "
+            "end it with 'Recommended: ...' and 'What changes: ...' so the person can answer in "
+            "one word.")
+
+
 _FILES = ("bash|cfg|conf|css|csv|db|html?|ini|ipynb|java|jsonl?|jsx?|lock|log|md|mjs|pdf|php|png|"
           "jpe?g|py|rb|rs|service|sh|sql|svg|timer|toml|tsx?|txt|xml|ya?ml|zip")
 _BAD: tuple[tuple[str, re.Pattern[str]], ...] = (

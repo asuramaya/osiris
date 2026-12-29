@@ -52,6 +52,9 @@ Environment=REDIS_URL=redis://127.0.0.1:6396/0
 # until :5601 actually answers, rather than racing it and relying on Restart=always to paper
 # over a fast-failing first attempt.
 ExecStartPre=/bin/bash -c 'until (echo > /dev/tcp/127.0.0.1/5601) 2>/dev/null; do sleep 1; done'
+# A service that starts with the computer has no login shell's PATH, so `claude` was not found
+# after a restart: the console could list, write to and start nobody.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/code/osiris/.venv/bin/python -m src.manager.daemon
 Restart=always
 RestartSec=2

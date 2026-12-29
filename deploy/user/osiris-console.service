@@ -47,6 +47,9 @@ Environment=MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHO
 # --loop asyncio: uvloop, which uvicorn takes by itself where it is installed, starts a program by
 # copying the whole process. At half a gigabyte that is 25 ms and more for each, one after the
 # other, and nobody is answered meanwhile. Python's own loop needs about 1 ms at any size.
+# A service that starts with the computer has no login shell's PATH, so `claude` was not found
+# after a restart: the console could list, write to and start nobody.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/code/osiris/.venv/bin/uvicorn --factory src.api.app:create_app --loop asyncio --host 127.0.0.1 --port 8011 --timeout-graceful-shutdown 10
 Restart=always
 RestartSec=2

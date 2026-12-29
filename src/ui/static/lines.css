@@ -230,3 +230,6 @@
 
 /* a finger needs 40 px: the group chips over a phone's table and the sort words */
 @media (pointer: coarse) { .gm-chip, .gm-kinds .gm-chip { min-height: 40px; } }
+.rs-agents { list-style: none; margin: 6px 0; padding: 0; }
+.rs-agent { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-height: 32px; }
+.rs-said { color: var(--muted); }
