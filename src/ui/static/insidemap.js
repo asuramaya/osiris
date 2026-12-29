@@ -6,7 +6,7 @@
  *
  * A thing keeps its direction for as long as it is shown: a new one comes in at the middle and the others move outwards by
  * one place, and the slider only takes the newest away. So nothing turns or jumps. */
-const IM = { name: '', family: null, days: 4, at: null, data: null, shown: [], here: [], agents: [], by: {}, lines: [], kept: new Map(), asked: 0, marks: null, failed: '', said: null };
+const IM = { name: '', system: null, days: 4, at: null, data: null, shown: [], here: [], agents: [], by: {}, lines: [], kept: new Map(), asked: 0, marks: null, failed: '', said: null };
 const IM_PLACES = 'osiris.global.inside', IM_SPANS = [1, 4, 14, 30, 0], IM_TURN = 2.39996;
 const IM_LOOKS = { Decision: ['diamond', 'purple'], Thread: ['ring', 'purple'], Commit: ['square', 'blue'], File: ['frame', 'blue'], Artifact: ['frame', 'blue'], Message: ['dot', 'muted'] };
 const IM_WORDS = { replies_to: 'Answers', answers: 'Settles', decided_in: 'Decided in', resolved_by: 'Settled by', supersedes: 'Replaces', implements: 'Carries out', narrows: 'Narrows', rediscovers: 'Found again', grounded_by: 'Rests on', noted_in: 'Noted in', cites: 'Names', witnesses: 'Speaks for', refuted_by: 'Refuted by' };
@@ -130,7 +130,7 @@ function imSet() {
   IM.shown = imShow(IM.agents, IM.at); IM.here = IM.agents.filter(function(a) { return a.shown || !a.stands; }); GM.nodes = IM.shown.concat(IM.here); GM.by = IM.by; GM.lines = IM.lines; GM.hearing = null;
   if (GM.hover) { var h = IM.by[GM.hover.id]; GM.hover = h && (h.t !== 'i' || GM.nodes.indexOf(h) >= 0) ? h : null; if (!GM.hover) { var tip = document.getElementById('gm-tip'); if (tip) tip.hidden = true; } }
 }
-function imEnter(name, family) { IM.name = name; IM.note = ''; IM.family = family || null; IM.at = null; IM.failed = ''; GM.who = ''; GM.group = ''; GM.kind = ''; return imRead(); }
+function imEnter(name, system) { IM.name = name; IM.note = ''; IM.system = system || null; IM.at = null; IM.failed = ''; GM.who = ''; GM.group = ''; GM.kind = ''; return imRead(); }
 function imLeave() { IM.name = ''; IM.note = ''; IM.asked++; IM.data = null; IM.agents = []; IM.here = []; IM.shown = []; IM.by = {}; IM.lines = []; clearTimeout(IM.again); IM.again = 0; GM.inside = false; }
 function imDays(days) { if (days === IM.days) return; IM.days = days; IM.at = null; gmTimeRow(); imRead(); }
 // Where the time shown ends: now, or for a project that rests the day somebody last worked there. Days 0 are all there were.
@@ -162,7 +162,7 @@ function imAgentHtml(n) {
 }
 function imCardHtml() {
   var d = IM.data, step = function(what, id, words) { return '<button type="button" class="gm-word" data-gm="' + what + '" data-id="' + gmText(id) + '">' + gmText(words) + '</button><span aria-hidden="true">/</span>'; };
-  var own = !!gmOwn(), html = own ? '' : '<div class="gm-path">' + step('out', '', 'Global') + (IM.family ? step('into', IM.family.id, IM.family.name) : '') + '<b>' + gmText(IM.name) + '</b></div>';
+  var own = !!gmOwn(), html = own ? '' : '<div class="gm-path">' + step('out', '', 'Global') + (IM.system ? step('into', IM.system.id, IM.system.name) : '') + '<b>' + gmText(IM.name) + '</b></div>';
   if (IM.failed && !d) return html + '<p>' + gmText(IM.failed) + '</p>'; if (!d) return html + '<p>Reading…</p>';
   var counts = imCounts(), came = Object.keys(d.people).reduce(function(s, k) { return s + (k === 'Agent' ? d.people[k] : 0); }, 0);
   return html + (IM.note ? '<p>' + gmText(IM.note) + '</p>' : '') + '<p>' + imMade(d, IM.shown.length) + ' The project holds ' + gmCount(d.all) + ' in all.</p>' +

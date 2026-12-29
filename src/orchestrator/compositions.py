@@ -6265,6 +6265,9 @@ async def list_objects_scoped(
     unchanged from today."""
     tokens = (q.split()[:6] if q else None) or None
     types_arr = list(object_types) if object_types else ([object_type] if object_type else None)
+    if project:
+        from src.orchestrator.object_kinds import expand_systems
+        project = await expand_systems(pool, project)   # a system's name: all its projects
     proj_canons, proj_names = _project_filter_arrays(project)
     if sort == "moved":
         return await _list_objects_moved(

@@ -1,4 +1,4 @@
-"""The kinds of things in six groups, and the families of projects, worked out from the graph."""
+"""The kinds of things in six groups, and the systems of projects, worked out from the graph."""
 # ruff: noqa: E501
 from __future__ import annotations
 
@@ -61,9 +61,9 @@ async def test_counts_add_up_for_everything_and_for_one_project_and_leave_defini
     assert kinds_total["total"] == listed
 
 
-async def test_families_come_from_who_governs_and_who_manages_whom(actions: Actions) -> None:
+async def test_systems_come_from_who_governs_and_who_manages_whom(actions: Actions) -> None:
     pool = actions.pool
-    # a lead whose own house is a container, with two workers under it: a family of four
+    # a lead whose own house is a container, with two workers under it: a system of four
     lead = await _seat(actions, "lead1", house="hub")
     w1, w2 = await _seat(actions, "worker1"), await _seat(actions, "worker2")
     await _project(actions, "hub")
@@ -90,7 +90,7 @@ async def test_families_come_from_who_governs_and_who_manages_whom(actions: Acti
     for s, ps in ((la, (pe, pg)), (lb, (pf, pg))):
         for p in ps:
             await actions.create_link(s, p, "governs", "test", NOW, 0.9)
-    fams = {f["lead"]: f for f in await kinds.project_families(pool)}
+    fams = {f["lead"]: f for f in await kinds.project_systems(pool)}
     assert set(fams) == {"seat:lead1", "seat:leadA", "seat:leadB"}, set(fams)
     f = fams["seat:lead1"]
     assert f["projects"] == ["repo:pa", "repo:pb", "repo:pc", "repo:pd"]
@@ -100,17 +100,21 @@ async def test_families_come_from_who_governs_and_who_manages_whom(actions: Acti
     assert fams["seat:leadA"]["head"] == "repo:pe" and fams["seat:leadA"]["container"] is False
     assert fams["seat:leadA"]["shared"] == ["repo:pg"] == fams["seat:leadB"]["shared"]
     await actions.assert_property(lead, "name", "Leadname", "test", NOW, 0.9)
-    allv = await kinds.families_and_counts(pool)
-    fam = next(x for x in allv["families"] if x["lead"] == "seat:lead1")
+    allv = await kinds.systems_and_counts(pool)
+    fam = next(x for x in allv["systems"] if x["lead"] == "seat:lead1")
     assert fam["name"] == "Leadname"
-    assert allv["family_of"]["pa"] == allv["family_of"]["hub"] == "Leadname" and "solo" not in allv["family_of"]
+    assert allv["system_of"]["pa"] == allv["system_of"]["hub"] == "Leadname" and "solo" not in allv["system_of"]
     # one read for all scopes gives the same numbers as asking for each scope alone
     assert allv["projects"]["repo:pa"]["total"] == (await kinds.map_overview(pool, project=["pa"]))["total"]
     assert fam["total"] == (await kinds.map_overview(pool, project=["hub"]))["total"]
     assert all(g["count"] == sum(k["count"] for k in g["kinds"]) for g in fam["groups"])
-    # asking by the container's name stands for the whole family: its projects and itself
+    # asking by the container's name stands for the whole system: its projects and itself
     got = await kinds.map_overview(pool, project=["hub"])
     assert got["scope"] == ["repo:hub", "repo:pa", "repo:pb", "repo:pc", "repo:pd"]
     # and by a plain project's name for that project only
     assert (await kinds.map_overview(pool, project=["solo"]))["scope"] == ["solo"]
+    # a system's own name is a place: it stands for its projects and its container, a project's name for that project
+    assert await kinds.expand_systems(pool, ["Leadname"]) == ["repo:hub", "repo:pa", "repo:pb", "repo:pc", "repo:pd"]
+    assert await kinds.expand_systems(pool, ["pa"]) == ["pa"] and await kinds.expand_systems(pool, None) is None
+    assert (await kinds.kind_counts(pool, project=["Leadname"]))["total"] == got["total"]
 

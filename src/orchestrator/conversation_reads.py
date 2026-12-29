@@ -594,6 +594,8 @@ async def read_conversation(
             "line": line_title(m["body"], m["headline"], names=_who, commits=commits),
             "at": m["created_at"].isoformat(), "ask": m["grade"] == "ask", "event": m["event"],
             **({"open_for": open_for.get(m["id"], [])} if m["grade"] == "ask" else {}),
+            **({"reminded": m["reminded_at"].isoformat()}
+               if m["grade"] == "ask" and m.get("reminded_at") else {}),
             "you": m["from_agent"] == OPERATOR_ADDR, "reply_to": m["reply_to"],
             **({"program": True} if _is_program(m["from_agent"]) else {}),
             "thread": m["thread_id"] or m["id"],

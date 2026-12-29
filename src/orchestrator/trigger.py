@@ -6755,6 +6755,12 @@ async def trigger_mail_tick(
             if d["mode"] in ("nudged", "nudged-live-holder", "resumed", "poked"):
                 report["renudged"] = report.get("renudged", 0) + 1
     report["told"] = (await undelivered.sweep(pool))["told"]
+    try:
+        from src.orchestrator import ask_reminder
+
+        report["reminded"] = (await ask_reminder.tick(pool))["reminded"]
+    except Exception:  # noqa: BLE001 - a reminder must never stop the pass that wakes the others
+        _log.warning("the pass for one-time reminders failed", exc_info=True)
     # the later people a message names: the query above sees only its first addressee
     if st.osiris_trigger_enabled:
         from src.orchestrator.conversations import multi_pending

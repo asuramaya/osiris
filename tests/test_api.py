@@ -1064,6 +1064,6 @@ async def test_the_kinds_endpoint_and_the_counts_endpoint_leave_definitions_out(
     r = await client.get("/objects/kinds")
     assert r.status_code == 200
     body = r.json()
-    assert body["total"] == sum(g["count"] for g in body["groups"]) and "families" in body
+    assert body["total"] == sum(g["count"] for g in body["groups"]) and "systems" in body
     counts = (await client.get("/objects/counts")).json()
     assert "Type" not in counts["by_type"] and counts["total"] == body["total"]

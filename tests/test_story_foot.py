@@ -158,7 +158,7 @@ def test_an_agent_on_the_map_is_chosen_in_its_project_further_back_if_need_be_an
 
         def inside(req: Any) -> tuple[int, Any]:
             return (200, _inside(int(req.url.split("days=")[1]))) if "/alpha" in req.url else (404, {"detail": "no project of that name"})
-        world = {"projects": [], "families": [], "forks": [], "quiet": [], "agents": [], "lines": [], "groups": [], "until": _AT}
+        world = {"projects": [], "systems": [], "forks": [], "quiet": [], "agents": [], "lines": [], "groups": [], "until": _AT}
         async with async_playwright() as p:
             browser, page, errors, asked = await _open(p, 1440, {"/map/project/": inside, "/map/global": world})
             await page.evaluate("window.OLD = []; imOld = switchSurface; switchSurface = window.switchSurface = async s => { OLD.push(s); return s === 'browse' ? null : imOld(s); }; window.OsirisSpace = { showAgent: o => OLD.push(o), pause() {}, resume() {} }")

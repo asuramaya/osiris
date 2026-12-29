@@ -520,7 +520,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         project: list[str] | None = Query(None),
     ) -> dict[str, Any]:
         """Every kind of thing in the graph in its group, with counts that add up to the total
-        for the whole graph or the project (or family) asked, and the families of projects."""
+        for the whole graph or the project (or system) asked, and the systems of projects."""
         from src.orchestrator.object_kinds import map_overview
 
         return await map_overview(p, project=project, case_id=case_id)
@@ -535,13 +535,13 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         return {"n": await count_new(p, since=since, project=project)}
 
-    @app.get("/objects/families")
-    async def object_families(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
-        """Every project and every family with its kinds and counts, from one read; and
-        {project name: family name} for the pages that only need who belongs together."""
-        from src.orchestrator.object_kinds import families_and_counts
+    @app.get("/objects/systems")
+    async def object_systems(p: asyncpg.Pool = Depends(get_pool)) -> dict[str, Any]:
+        """Every project and every system with its kinds and counts, from one read; and
+        {project name: system name} for the pages that only need who belongs together."""
+        from src.orchestrator.object_kinds import systems_and_counts
 
-        return await families_and_counts(p)
+        return await systems_and_counts(p)
 
     @app.get("/objects")
     async def list_objects(

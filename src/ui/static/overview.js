@@ -43,7 +43,7 @@ function ovRank(n) { return n.source === 'session' ? 0 : n.source === 'failure' 
 // the questions for the page's own scope, the ones that block an agent first, the newest first among equals
 function ovQuestions(needs, scope, gone) {
   gone = gone || {};
-  return (needs || []).filter(function(n) { return ovIsQuestion(n) && !gone[ovKey(n)] && (!scope || scope.kind !== 'project' || n.project === scope.id); })
+  return (needs || []).filter(function(n) { return ovIsQuestion(n) && !gone[ovKey(n)] && (!scope || (scope.kind === 'project' ? n.project === scope.id : scope.kind !== 'system' || scope.homes.indexOf(n.project) >= 0)); })
     .sort(function(a, b) { return ovRank(a) - ovRank(b) || String(b.since || '').localeCompare(String(a.since || '')); });
 }
 function ovCan(n) { return (n.acts || []).indexOf('answer') >= 0 || (n.acts || []).indexOf('send') >= 0; }
@@ -116,7 +116,16 @@ function ovSet(id, html) { var el = document.getElementById(id); if (el && OV.si
 const OV_SEND = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 // ── The flow ────────────────────────────────────────────────────────────────
-function ovScope() { return typeof TALK !== 'undefined' && TALK.project && TALK.project !== '*' ? { kind: 'project', id: TALK.project } : { kind: 'global' }; }
+// A system (projects led from one place) has a page of its own: Global's flow and table, narrowed to its projects
+// (its projects, and with `home` the lead's own house too, where the agents of the lead stand)
+function ovSystemProjects(name, home) {
+  var all = (typeof CREW !== 'undefined' && CREW.sys && CREW.sys.systems) || [], f = all.find(function(x) { return x.name === name; }), drop = function(c) { return String(c).replace(/^repo:/, ''); };
+  return f ? f.projects.map(drop).concat(home && f.head ? [drop(f.head)] : []).filter(function(p, i, a) { return a.indexOf(p) === i; }) : [];
+}
+function ovScope() {
+  if (typeof TALK === 'undefined' || !TALK.project || TALK.project === '*') return { kind: 'global' };
+  return TALK.system ? { kind: 'system', id: TALK.project, projects: ovSystemProjects(TALK.project), homes: ovSystemProjects(TALK.project, true) } : { kind: 'project', id: TALK.project };
+}
 // What needs you, as messages: the oldest first and the newest at the foot, like any conversation.
 function ovAsc(qs) { return qs.slice().sort(function(a, b) { return String(a.since || '').localeCompare(String(b.since || '')) || ovRank(b) - ovRank(a); }); }
 // Under the table, "For you" reads as a list: the newest first
@@ -177,18 +186,28 @@ function ovLinePaint() {
   if (OV.sig['ov-line'] !== html) { el.innerHTML = html; OV.sig['ov-line'] = html; }
 }
 
+// The projects of a system, one line each: how many agents run in it and how many need you
+function ovSystemHtml(scope, sessions) {
+  var live = ovLive(sessions), rows = scope.projects.slice().sort(function(a, b) { return a.localeCompare(b); }).map(function(p) {
+    var here = live.filter(function(s) { return s.project === p; }), run = here.filter(function(s) { return s.state === 'working'; }).length, ask = here.filter(ovWaits).length;
+    var words = [run ? run + ' working' : '', ask ? ask + ' need you' : '', !here.length ? 'at rest' : ''].filter(Boolean).join(', ');
+    return '<button type="button" class="ov-sysrow" data-ov="project" data-id="' + ovEsc(p) + '"><span class="ov-sysname">' + ovEsc(p) + '</span><small>' + ovEsc(words) + '</small></button>';
+  });
+  return '<h2 class="tb-h">' + ovEsc(crewSystemName(scope.id)) + ', ' + rows.length + (rows.length === 1 ? ' project' : ' projects') + '</h2><div class="ov-syslist">' + rows.join('') + '</div>';
+}
+
 // ── Drawing ─────────────────────────────────────────────────────────────────
 function overviewPaint() {
   if (typeof document === 'undefined' || typeof TALK === 'undefined' || !TALK.project || (typeof CREW !== 'undefined' && CREW.who)) return;
   var box = document.getElementById('talk-body'); if (!box) return;
   var scope = ovScope(), sessions = typeof talkSessions === 'function' ? talkSessions() : [], now = typeof netNow === 'function' ? netNow() : Date.now();
   if (scope.kind === 'project' && typeof gmOwn === 'function' && gmOwn()) return;   // its map stands there (globalmap.js)
-  var tableOn = scope.kind === 'global' ? typeof tableShell === 'function' : scope.kind === 'project' && typeof tableShell === 'function' && tbProjectTable();
+  var tableOn = scope.kind === 'global' || scope.kind === 'system' ? typeof tableShell === 'function' : scope.kind === 'project' && typeof tableShell === 'function' && tbProjectTable();
   OV.tabled = tableOn;
   if (scope.kind === 'project' && !tableOn && typeof projectPaint === 'function') { OV.shell = ''; projectPaint(); return; }   // a project is its conversation (projectpage.js), or its table   // a project is its conversation (projectpage.js)
   var shell = scope.kind + ':' + (scope.id || '');
   if (OV.shell !== shell || !document.getElementById('ov')) {
-    OV.shell = shell; OV.sig = {}; OV.cur = null; OV.later = null; OV.line = null; box.innerHTML = '<div class="ov ov-' + scope.kind + '" id="ov">' + '<div id="ov-flow"></div>' + (tableOn ? tableShell() : '') + '<p class="ov-flash" id="ov-flash" role="status"></p></div>'; box.scrollTop = box.scrollHeight;
+    OV.shell = shell; OV.sig = {}; OV.cur = null; OV.later = null; OV.line = null; box.innerHTML = '<div class="ov ov-' + scope.kind + '" id="ov">' + (scope.kind === 'system' ? '<div id="ov-sys"></div>' : '') + '<div id="ov-flow"></div>' + (tableOn ? tableShell() : '') + '<p class="ov-flash" id="ov-flash" role="status"></p></div>'; box.scrollTop = box.scrollHeight;
   }
   // Coming back to Global, what was read before stands at once for what finished; what waits for you is never shown from before: it may be answered since.
   var held = scope.kind === 'global' && OV.needs !== null && !OV.fresh, qs = held ? [] : ovQuestions(OV.needs, scope, OV.gone);
@@ -214,6 +233,7 @@ function overviewPaint() {
   var focus = document.activeElement && document.activeElement.closest && document.activeElement.closest('#ov-flow') ? document.activeElement.dataset.key : null;
   if (OV.sig['ov-flow'] !== html) { ovSet('ov-flow', html); if (!tabled && (low || !OV.drawn)) box.scrollTop = box.scrollHeight; OV.drawn = true; if (focus) { var again = box.querySelector('[data-key="' + CSS.escape(focus) + '"][data-ov="pick"]'); if (again) again.focus({ preventScroll: true }); } }
   ovSet('ov-flash', OV.flash ? ovEsc(OV.flash.text) + (OV.flash.undo ? ' <button type="button" class="ov-word" data-ov="undo">Undo</button>' : '') : '');
+  if (scope.kind === 'system') ovSet('ov-sys', ovSystemHtml(scope, sessions));
   ovBoxPaint(scope, picked, sessions); ovLinePaint();
   if (tabled) tablePaint();
   qs.forEach(ovText);
@@ -321,8 +341,8 @@ async function ovWrite() {
   if (!text) return say(false, 'Write something first.');
   if (typeof convoWho !== 'function') return say(false, 'This cannot be sent from here.');
   if (!CONVOS.all && typeof convosAll === 'function') await convosAll();
-  var all = CONVOS.all || [], sessions = typeof talkSessions === 'function' ? talkSessions() : [], project = scope.id || '';
-  var names = sessions.filter(function(s) { return !project || s.project === project; }).map(function(s) { return s.name; });
+  var all = CONVOS.all || [], sessions = typeof talkSessions === 'function' ? talkSessions() : [], project = scope.kind === 'project' ? scope.id : '';
+  var names = sessions.filter(function(s) { return !project && scope.kind !== 'system' || s.project === project || (scope.homes || []).indexOf(s.project) >= 0; }).map(function(s) { return s.name; });
   var who = convoWho(text, { kind: 'project', project: project, people: names.concat('You') }, all, true);
   if (!who.ok) return say(false, who.line);
   if (!project) {   // on Global the project is the one the first named agent is in
@@ -342,6 +362,7 @@ function ovClick(e) {
   var what = t.dataset.ov, onButton = e.target.closest('button');
   if (what === 'pick') { if (onButton || (getSelection && String(getSelection()))) return; ovPick(t.dataset.key); return; }
   if (what === 'unpick') { OV.cur = null; OV.later = null; OV.line = null; overviewPaint(); }
+  else if (what === 'project') talkOpenProject(t.dataset.id, false);
   else if (what === 'open') { OV.open[t.dataset.key] = true; OV.sig['ov-flow'] = null; overviewPaint(); }
   else if (what === 'shut') { delete OV.open[t.dataset.key]; if (OV.cur === t.dataset.key) OV.cur = null; OV.later = null; OV.sig['ov-flow'] = null; overviewPaint(); }
   else if (what === 'later') { OV.later = OV.later === t.dataset.key ? null : t.dataset.key; overviewPaint(); }
@@ -374,4 +395,4 @@ if (typeof document !== 'undefined') {
     e.preventDefault(); ovSendNow();
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { OV, overviewPaint, ovPlain, ovWords2, ovWhy, ovUndo, ovDone, ovAnswer, ovLater, ovIsQuestion, ovQuestions, ovWords, ovWho, ovCan, ovMsgHtml, ovPlaceholder, ovAsc, ovNewest, ovPick, ovDecide, ovWrite, ovBoxPaint, ovCurrent };
+if (typeof module !== 'undefined' && module.exports) module.exports = { OV, overviewPaint, ovPlain, ovWords2, ovWhy, ovUndo, ovDone, ovAnswer, ovLater, ovIsQuestion, ovQuestions, ovWords, ovWho, ovCan, ovMsgHtml, ovPlaceholder, ovAsc, ovNewest, ovPick, ovDecide, ovWrite, ovBoxPaint, ovCurrent, ovScope, ovSystemHtml, ovSystemProjects };

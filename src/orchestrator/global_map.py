@@ -9,9 +9,9 @@ totals, so any span of time a page names is answered from memory. Readers share 
 the next reader still gets the kept one at once and a new one is read behind them (`renewing`, so
 the page can ask again shortly). With no reader nothing runs after the first count at the start.
 
-Projects led from one place are a family (`object_kinds.project_families`). Its projects are always
-clouds, however small; the house its lead keeps for the agents is the family's centre and no cloud
-of its own; a project two families lead is one cloud, named by both. A project that grew out of
+Projects led from one place are a system (`object_kinds.project_systems`). Its projects are always
+clouds, however small; the house its lead keeps for the agents is the system's centre and no cloud
+of its own; a project two systems lead is one cloud, named by both. A project that grew out of
 another is named with it (`forks`), so the page can put the two side by side."""
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ from src.orchestrator.object_kinds import (
     DEFINITION_KIND,
     GROUPS,
     kind_of,
-    project_families,
+    project_systems,
 )
 
 _log = logging.getLogger(__name__)
@@ -87,7 +87,7 @@ class Counted:
     upkeep: dict[str, Series]
     lines: dict[tuple[str, str], Series]            # two people, sorted -> messages
     people: dict[str, dict[str, Any]]               # who can be written to, by key
-    families: list[dict[str, Any]] = field(default_factory=list)
+    systems: list[dict[str, Any]] = field(default_factory=list)
     forks: list[list[str]] = field(default_factory=list)    # [the later project, the earlier]
     who: dict[str, str] = field(default_factory=dict)   # an agent's object id -> person
     keys: dict[str, str] = field(default_factory=dict)  # an address -> person
@@ -131,14 +131,14 @@ async def count(pool: asyncpg.Pool) -> Counted:
     """The one heavy read; the database does the work and answers with a few thousand numbers."""
     now = datetime.now(UTC)
     since = (now - HOURLY).replace(hour=0, minute=0, second=0, microsecond=0)
-    rows, mail, reachable, families, forks = await asyncio.gather(
+    rows, mail, reachable, systems, forks = await asyncio.gather(
         filing.tally(pool, since), pool.fetch(_LINES, OPERATOR_ADDR, since, timeout=60),
-        messages.people(pool), project_families(pool), pool.fetch(_FORKS))
+        messages.people(pool), project_systems(pool), pool.fetch(_FORKS))
     names = {r["id"]: (r["canonical"].removeprefix("repo:"), r["status"]) for r in await pool.fetch(
         "SELECT id, canonical, status FROM objects WHERE id = ANY($1::uuid[])",
         [i for i in {r["project_id"] for r in rows} if i])}
     got = Counted(now, since, {}, set(), {}, {}, {}, {p["id"]: p for p in reachable},
-                  families, [[r[k].removeprefix("repo:") for k in ("later", "earlier")]
+                  systems, [[r[k].removeprefix("repo:") for k in ("later", "earlier")]
                              for r in forks])
     for r in rows:
         if r["type"] == DEFINITION_KIND:
@@ -237,13 +237,13 @@ def _cloud(kinds: dict[str, Series], start: float, stop: float) -> dict[str, Any
             "kinds": dict(sorted(now.items(), key=lambda k: (-k[1], k[0])))}
 
 
-def _families(
+def _systems(
     got: Counted, start: float, stop: float,
 ) -> tuple[list[dict[str, Any]], set[str], set[str]]:
-    """The families as the page needs them, the names that are only a family's centre, and the
+    """The systems as the page needs them, the names that are only a system's centre, and the
     projects that belong to one."""
     out, centres, led = [], set(), set()
-    for f in got.families:
+    for f in got.systems:
         head = f["head"].removeprefix("repo:") if f["head"] else None
         projects = [p.removeprefix("repo:") for p in f["projects"]]
         led.update(projects)
@@ -286,7 +286,7 @@ def picture(
     # a session that ended is somebody here only while its window is open, as in the list
     sessions = [{**s, "state": "idle"} if s["state"] in _ENDED else s for s in sessions
                 if s["state"] not in _ENDED or s.get("open")]
-    families, centres, led = _families(got, start, stop)
+    systems, centres, led = _systems(got, start, stop)
     here = {str(s["project"]).lower() for s in sessions if s.get("project")}
     clouds: list[dict[str, Any]] = []
     quiet: list[dict[str, Any]] = []
@@ -331,7 +331,7 @@ def picture(
         "counted": got.when.isoformat(timespec="seconds"),
         "since": begin.isoformat(), "until": end.isoformat(),
         "projects": sorted(clouds, key=by_size), "quiet": sorted(quiet, key=by_size),
-        "families": families, "forks": got.forks, "groups": _groups(got, stop),
+        "systems": systems, "forks": got.forks, "groups": _groups(got, stop),
         "unfiled": _cloud(got.unfiled, start, stop), "upkeep": _cloud(got.upkeep, start, stop),
         "agents": sorted(people.values(), key=lambda p: (str(p["project"]), str(p["name"]))),
         "lines": sorted(lines, key=lambda x: (-x[2], x[0], x[1])), "nameless": nameless}

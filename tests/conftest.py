@@ -451,6 +451,23 @@ _WATCHDOG_SILENCE_LIMIT_S = 600  # ten minutes with no test report at all = hung
 _WATCHDOG_POLL_S = 20
 
 
+def _say_who_held_the_lock(nodeid: str) -> None:
+    """A test failed on a lock timeout: write what the database's log says about waits for locks
+    (who waited, who held), the one thing a rerun alone would not show. Controller side."""
+    pg = _CONTAINER.get("pg")
+    if pg is None:
+        return
+    try:
+        out = pg.get_wrapped_container().logs(tail=400).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 - this is only a help for reading the failure
+        return
+    lines = [ln for ln in out.splitlines() if "lock" in ln.lower() or "DETAIL" in ln
+             or "STATEMENT" in ln][-40:]
+    if lines:
+        sys.stderr.write(f"\n[lock timeout in {nodeid}] the database's log about lock waits:\n"
+                         + "\n".join(lines) + "\n")
+
+
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     """Fires for EVERY report (setup/call/teardown, every outcome) in the process that
     collects it: the controller too, under xdist, since it re-fires this hook for
@@ -459,6 +476,8 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     process, see `pytest_configure` below) reads this same box; a worker process
     rebinding it too is harmless, nothing there ever reads it, since no watchdog
     thread runs in a worker."""
+    if report.failed and "lock timeout" in str(getattr(report, "longreprtext", "")):
+        _say_who_held_the_lock(report.nodeid)
     _last_report_at[0] = time.monotonic()
 
 

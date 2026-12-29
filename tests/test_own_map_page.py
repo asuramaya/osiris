@@ -22,7 +22,7 @@ def _press(view: str) -> str:
 def _answers() -> dict[str, Any]:
     talk = {"id": 7, "items": [{"id": 1, "from": "Ada", "to": [], "at": "2026-12-23T12:00:00+00:00", "text": "The mast is painted.", "body": "The mast is painted."}], "older": None, "total": 1}
     return {"/projects/alpha/conversation": {"id": 7}, "/conversations/7": talk, "/map/project/alpha": _inside(4), "/map/project/beta": {**_inside(30), "project": "beta"},
-            "/map/global": {"projects": [], "families": [], "agents": [], "groups": [], "lines": [], "forks": []}}
+            "/map/global": {"projects": [], "systems": [], "agents": [], "groups": [], "lines": [], "forks": []}}
 
 
 def test_the_map_of_a_project_stands_on_its_own_page_and_one_step_back_leads_to_what_was_there(chromium_available: bool) -> None:  # noqa: F811
@@ -91,7 +91,7 @@ def test_one_kind_of_a_group_is_chosen_beside_it_on_the_map_and_in_the_table(chr
     inside = _inside(30)
     inside["kinds"] = [{"type": "Decision", "name": "Decisions", "group": "work", "story": True}, {"type": "Thread", "name": "Threads", "group": "work", "story": True}]
     inside["things"][0][1] = 1
-    kinds = {"total": 3, "families": [], "groups": [{"key": "work", "name": "Work", "count": 3, "kinds": [{"type": "Decision", "name": "Decisions", "count": 1}, {"type": "Thread", "name": "Threads", "count": 2}, {"type": "Rare", "name": "Rares", "count": 0}]},
+    kinds = {"total": 3, "systems": [], "groups": [{"key": "work", "name": "Work", "count": 3, "kinds": [{"type": "Decision", "name": "Decisions", "count": 1}, {"type": "Thread", "name": "Threads", "count": 2}, {"type": "Rare", "name": "Rares", "count": 0}]},
                                                     {"key": "messages", "name": "Messages", "count": 1, "kinds": [{"type": "Message", "name": "Messages", "count": 1}]}]}
 
     async def go() -> dict[str, Any]:

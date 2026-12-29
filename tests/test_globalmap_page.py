@@ -18,7 +18,7 @@ _PRE = """const g=require(@@);
 const P=(name,things,kinds,last)=>({name,things,new:1,last:last||'2026-12-20T10:00:00+00:00',kinds:kinds||{Commit:things}});
 const A=(id,name,project,state)=>Object.assign({id,name,project},state?{state,session:'s-'+id}:{});
 const F=(lead,name,projects,house)=>Object.assign({lead,name,projects},house?{centre:{name:house,things:9,new:0,last:null,kinds:{}}}:{});
-const D=(o)=>Object.assign({until:'2026-12-20T12:00:00+00:00',projects:[],quiet:[],families:[],agents:[],lines:[],groups:[{key:'work',name:'Work',kinds:['Decision']},{key:'changes',name:'Changes',kinds:['Commit']},{key:'messages',name:'Messages',kinds:['Message']}]},o);
+const D=(o)=>Object.assign({until:'2026-12-20T12:00:00+00:00',projects:[],quiet:[],systems:[],agents:[],lines:[],groups:[{key:'work',name:'Work',kinds:['Decision']},{key:'changes',name:'Changes',kinds:['Commit']},{key:'messages',name:'Messages',kinds:['Message']}]},o);
 const many=[]; for(let i=0;i<40;i++) many.push(P('p'+i,i<2?40000-i*9000:1800-i*44));
 const fams=[F('seat:a','house',['p5','p9','p20','p30','p33','p38'],'house'),F('seat:b','Bo',['p7','p36']),F('seat:c','Cy',['p8','p36'])];
 """
@@ -34,7 +34,7 @@ def _run(script: str) -> Any:
 
 
 @needs_node
-def test_nothing_overlaps_a_shared_project_stands_between_and_no_stranger_stands_in_a_family() -> None:
+def test_nothing_overlaps_a_shared_project_stands_between_and_no_stranger_stands_in_a_system() -> None:
     got = _run("""
       const at=g.gmPlaces(many,fams,{}), all=many.map(p=>at['p:'+p.name]), over=[], strange=[];
       for(const a of all) for(const b of all) if(a.key<b.key&&Math.hypot(a.x-b.x,a.y-b.y)<a.r+b.r) over.push(a.key+b.key);
@@ -69,10 +69,10 @@ def test_a_project_stands_beside_the_one_it_grew_out_of() -> None:
 def test_every_thing_of_the_answer_is_drawn_once_and_only_what_is_there() -> None:
     got = _run("""
       const d=D({projects:[P('Big',900),P('one',9),P('both',3),P('two',9)],quiet:[P('trial',2)],
-        families:[F('seat:a','house',['one','both'],'house'),F('seat:b','Bo',['both','two'])],
+        systems:[F('seat:a','house',['one','both'],'house'),F('seat:b','Bo',['both','two'])],
         agents:[A('seat:a','Ada','house','working'),A('seat:b','Bo','two','waiting'),A('seat:c','Cy','big','idle'),A('seat:d','Di','trial'),A('seat:e','Ed',null),A('operator',null,null)],
         lines:[['seat:a','seat:b',5,'2026-12-20T11:00:00+00:00'],['operator','seat:c',2,null],['seat:a','seat:gone',9,null]]});
-      const b=g.gmBuild(d,g.gmPlaces(d.projects,d.families,{})), of=t=>b.nodes.filter(n=>n.t===t).map(n=>n.name).sort();
+      const b=g.gmBuild(d,g.gmPlaces(d.projects,d.systems,{})), of=t=>b.nodes.filter(n=>n.t===t).map(n=>n.name).sort();
       return {p:of('p'),q:of('q'),f:of('f'),a:of('a'),y:of('y'),lines:b.lines.map(l=>[l.a.name,l.b.name,l.n]),
         homes:b.by['p:both'].homes.map(h=>h.name),ada:b.by['seat:a'].home.name,cy:b.by['seat:c'].home.name,
         lead:b.by['seat:b'].x===b.by['f:seat:b'].x&&!!b.by['f:seat:b'].led,own:!b.by['f:seat:a'].led,quiet:b.quiet.n,here:b.nodes.filter(n=>n.t==='a'&&!n.gone).length};""")
@@ -80,7 +80,7 @@ def test_every_thing_of_the_answer_is_drawn_once_and_only_what_is_there() -> Non
     assert got["f"] == ["Bo", "house"] and got["homes"] == ["house", "Bo"]           # led by two, drawn once
     assert got["a"] == ["Ada", "Bo", "Cy", "Di", "Ed"] and got["here"] == 3 and got["y"] == ["You"]
     assert got["ada"] == "house" and got["cy"] == "Big"                              # a name is the same in any spelling
-    assert got["lead"] and got["own"]                                                # the lead is the middle of a family without a house
+    assert got["lead"] and got["own"]                                                # the lead is the middle of a system without a house
     assert got["lines"] == [["Ada", "Bo", 5], ["You", "Cy", 2]] and got["quiet"] == 1
 
 

@@ -1,4 +1,5 @@
 """The agent list: a time is never followed by a second 'ago'."""
+# ruff: noqa: E501
 from __future__ import annotations
 
 import json
@@ -222,3 +223,24 @@ def test_an_agent_that_is_not_running_follows_the_filters_too() -> None:
                                     timeout=30, check=True).stdout)
     assert got[:4] == [True, True, False, False]
     assert got[4] == ["green", "green", "amber", "amber", "red", "red"]     # one scale everywhere
+
+
+def test_projects_of_one_lead_stand_under_one_heading_and_those_at_rest_are_one_closed_line() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not available")
+    script = """
+const c=require('./crew.js'); c.LIST.loaded=true;
+const mk=(id,name,project,state)=>({id,name,project,state,open:true,at:'2026-12-24T01:00Z',line:'x'});
+const S=[mk('a','Ada','alpha','working'), mk('z','Zed','solo','working')];
+c.CREW.sys={system_of:{alpha:'Lead',beta:'Lead',gamma:'Lead',lonely:'Other'}};
+const seats=[{name:'Bea',project:'beta'},{name:'Gus',project:'gamma'},{name:'Lou',project:'lonely'}];
+const html=c.crewTreeHtml(S,seats,{live:null,counts:{},said:{},busy:{},roles:{},needs:{}},{});
+process.stdout.write(JSON.stringify({heading:(html.match(/class="crew-sname"[^>]*>([^<]*)</g)||[]).map(x=>x.replace(/^[^>]*>/,'').replace('<','')), count:html.includes('3 projects'),
+  rests:(html.match(/data-crew-rest="([^"]*)"/g)||[]), solo:html.includes('data-id="solo"'), lonelyHeading:html.includes('>Other<')}));
+"""
+    out = json.loads(subprocess.run([node, "-e", script], cwd=_STATIC, capture_output=True,
+                                    text=True, timeout=30, check=True).stdout)
+    assert out["heading"] == ["Lead\u2019s system"] and out["count"], out      # it says it is a system and names its lead
+    assert len(out["rests"]) == 0 or all("alpha" not in r for r in out["rests"]), out
+    assert out["solo"] and not out["lonelyHeading"], out      # one project of a lead on the list is just that project

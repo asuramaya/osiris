@@ -7,6 +7,8 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined') {
   var { detWorkState } = require('./details.js');
   var { listFilter, listAgentOrder, listProjectOrder, listBarParts, listStable, listInitials, listGone, listOff, LIST } = require('./agentlist.js');
 }
+// What a system is called: the lead's name and the word
+function crewSystemName(lead) { var n = String(lead || ''); return n.charAt(0).toUpperCase() + n.slice(1) + '\u2019s system'; }
 const CREW_STATE = { working: 'Working', waiting: 'Waiting on you', idle: 'Idle', finished: 'Finished', stopped: 'Stopped' };
 // CREW_WORK_MS: the list no longer shows open counts; /work is read only for the project names
 // (the New agent form), so every ten minutes is plenty (it was a heavy read every minute).
@@ -216,6 +218,22 @@ function crewTreeHtml(sessions, seats, ui, at) {
       '<button type="button" class="crew-name" data-crew="project" data-id="' + homeText(p) + '"' + (at.project === p ? ' aria-current="true"' : '') + '><span>' + homeText(p) + '</span>' + (folded ? '<span class="crew-right">' + (by[p].live.some(crewNeeds) ? CREW_NEEDS : '') + '</span>' : '') + '</button></div>' +
       (folded ? '' : agents.map(function(s) { return crewAgentHtml(s, ui.live, at, ui.roles); }).join('') + crewOffHtml(by[p].off, p, ui)) + '</section>';
   };
+  // Projects led by the same seat stand under one heading with the lead's name; the ones at rest are one closed line each,
+  // opened by a press. A project of two leads stands under the larger system (the server's answer). Projects of no lead stay as they were.
+  var so = (CREW.sys && CREW.sys.system_of) || {}, heads = [], sysBy = {}, rest = CREW.rest || (CREW.rest = {});
+  shown.forEach(function(p) {
+    var f = so[p]; if (!f) { heads.push({ solo: p }); return; }
+    if (!sysBy[f]) { sysBy[f] = { name: f, ps: [] }; heads.push(sysBy[f]); }
+    sysBy[f].ps.push(p);
+  });
+  heads = heads.reduce(function(out, h) { if (h.ps && h.ps.length < 2) h.ps.forEach(function(p) { out.push({ solo: p }); }); else out.push(h); return out; }, []);   // one project of a lead on the list is just that project
+  var resting = function(p) { return !by[p].live.length && pinnedP.indexOf(p) < 0 && at.project !== p && !rest[p]; };
+  var system = function(h) {
+    var key = 'system:' + h.name, folded = LIST.view.folded.indexOf(key) >= 0, n = h.ps.length;
+    return '<section class="crew-system' + (folded ? ' folded' : '') + '"><div class="crew-shead"><button type="button" class="crew-caret" data-list="fold" data-key="' + homeText(key) + '" aria-expanded="' + !folded + '" aria-label="' + (folded ? 'Open ' : 'Fold ') + homeText(crewSystemName(h.name)) + '"></button>' +
+      '<button type="button" class="crew-sname" data-crew="system" data-id="' + homeText(h.name) + '"' + (at.project === h.name && typeof TALK !== 'undefined' && TALK.system ? ' aria-current="true"' : '') + ' title="Open the page of ' + homeText(crewSystemName(h.name)) + ', with the work of all its projects">' + homeText(crewSystemName(h.name)) + '</button><span class="crew-scount">' + crewCount(n, 'project') + '</span></div>' +
+      (folded ? '' : h.ps.map(function(p) { return resting(p) ? '<button type="button" class="crew-rest" data-crew-rest="' + homeText(p) + '" aria-label="Open ' + homeText(p) + ', at rest">' + homeText(p) + '<small>at rest</small></button>' : one(p); }).join('')) + '</section>';
+  };
   var bar = listBarParts(LIST.view);
   return '<button type="button" class="crew-expand" data-list="wide" aria-expanded="' + !!LIST.wide + '" aria-label="' + (LIST.wide ? 'Close the full list' : 'Open the full list') + '" title="' + (LIST.wide ? 'Close the full list' : 'Open the full list') + '"><span aria-hidden="true">' + (LIST.wide ? '\u2715' : '\u2630') + '</span></button>' +
     // Global's own line: its name, then the three quiet buttons, then its number
@@ -223,7 +241,7 @@ function crewTreeHtml(sessions, seats, ui, at) {
     '<span class="crew-tools">' + bar.tools + '</span>' +
     (ui.needs && ui.needs.count ? '<button type="button" class="crew-unread crew-gcount" data-crew="project" data-id="*" title="What needs you, in every project" aria-label="' + ui.needs.count + ' need you, in every project">' + ui.needs.count + '</button>' : '') + '</div>' +
     bar.chips + '<p class="crew-say" role="status" aria-live="polite">' + homeText(LIST.say) + '</p>' +
-    (shown.map(one).join('') || (typeof firstdayOn === 'function' && firstdayOn() ? firstdayListHtml() : '') || '<p class="home-quiet">' + (LIST.view.states.length || LIST.view.roles.length ? 'No agent fits the filter.' : (typeof firstdayOn === 'function' && firstdayOn() ? '' : 'No agent is running.')) + '</p>');
+    (heads.map(function(h) { return h.solo ? one(h.solo) : system(h); }).join('') || (typeof firstdayOn === 'function' && firstdayOn() ? firstdayListHtml() : '') || '<p class="home-quiet">' + (LIST.view.states.length || LIST.view.roles.length ? 'No agent fits the filter.' : (typeof firstdayOn === 'function' && firstdayOn() ? '' : 'No agent is running.')) + '</p>');
 }
 
 // ── A project's open work ───────────────────────────────────────────────────
@@ -297,6 +315,8 @@ async function crewTick() {
     if (CREW.tick % 4 === 1 || !CREW.roles) {
       try { CREW.roles = (await crewGet('/agents/roles')).roles || {}; } catch (e) { /* roles are a nicety: the list still shows */ }
     }
+    // which projects belong together (a lead's system, worked out by the server from the graph), now and then
+    if (CREW.tick % 8 === 1 || !CREW.sys) { try { CREW.sys = await crewGet('/objects/systems'); } catch (e) { /* the list stands without systems */ } }
     try { await needsRead(); } catch (e) { /* the count stays as it was */ }
     var before = JSON.stringify(CREW.perm || null);
     try { CREW.perm = await crewGet('/permissions'); } catch (e) { /* keep the last answer */ }
@@ -382,9 +402,11 @@ async function crewStart(seat) {
   crewTick();
 }
 function crewClick(e) {
+  var open = e.target.closest && e.target.closest('[data-crew-rest]'); if (open) { (CREW.rest = CREW.rest || {})[open.dataset.crewRest] = true; talkPaintFrame(); return; }
   var b = e.target.closest && e.target.closest('.crew [data-crew]'); if (!b) return;
   var what = b.dataset.crew, id = b.dataset.id;
   if (what === 'project' || what === 'owes') talkOpenProject(id, what === 'owes');
+  else if (what === 'system') talkOpenProject(id, false, true);
   else if (what === 'helper' || what === 'shell') talkOpen(b.dataset.of, false, { kind: what, id: id });
   else if (what === 'ask') { CREW.acting = { job: id, ask: b.dataset.act }; talkPaintFrame(); }
   else if (what === 'unsure') { CREW.acting = null; talkPaintFrame(); }
@@ -420,4 +442,4 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('input', function(e) { var id = e.target.dataset && e.target.dataset.crewDraft; if (id) CREW.drafts[id] = e.target.value; });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { STARTING, startingWords, startingBegin, startingEnd, crewStart, crewOffHtml, CREW, crewAgentHtml, crewNeeds, crewAsked, crewNeedsShare, crewPileCount, crewPermHtml, crewModel, crewActsHtml, crewLine, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml, LIST };
+if (typeof module !== 'undefined' && module.exports) module.exports = { crewSystemName, STARTING, startingWords, startingBegin, startingEnd, crewStart, crewOffHtml, CREW, crewAgentHtml, crewNeeds, crewAsked, crewNeedsShare, crewPileCount, crewPermHtml, crewModel, crewActsHtml, crewLine, crewStatusHtml, crewTreeHtml, crewWorkHtml, crewShellHtml, LIST };

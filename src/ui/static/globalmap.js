@@ -25,17 +25,18 @@ function gmSize(things) { return 13 + Math.sqrt(things || 0) * 0.5; }
 
 // ── Where things stand ──────────────────────────────────────────────────────
 /* `kept` is what stood somewhere before ({name: [x, y]}): those do not move. The others are put near what they belong to (a
- * family's projects around its centre, a project two families lead between both, a project beside the one it grew out of)
+ * system's projects around its centre, a project two systems lead between both, a project beside the one it grew out of)
  * and pushed until nothing overlaps. */
-function gmPlaces(projects, families, kept, forks) {
+// (the places a reader's browser keeps are under 'family:' keys, from before the word was system: the key stays so that nobody's map is moved)
+function gmPlaces(projects, systems, kept, forks) {
   kept = kept || {};
   var all = [], by = {};
   var add = function(key, r, first) { var k = kept[key], n = { key: key, r: r, x: k ? k[0] : first[0], y: k ? k[1] : first[1], fixed: !!k, homes: [] }; by[key] = n; all.push(n); return n; };
   var spiral = function(i, step) { var a = i * 2.39996, d = step * Math.sqrt(i); return [Math.cos(a) * d * 1.4, Math.sin(a) * d * 0.8]; };
   add('you:', 24, [0, 0]);
-  var homes = {}, wide = families.map(function(f) { return f.projects.reduce(function(s, p) { var c = projects.find(function(x) { return x.name === p; }); return s + (c ? Math.pow(gmSize(c.things) + 26, 2) : 0); }, 1600); });
-  families.forEach(function(f, i) {
-    var a = -2.2 + i * 6.283 / Math.max(1, families.length), n = add('family:' + f.lead, 42, [Math.cos(a) * 480, Math.sin(a) * 230]);
+  var homes = {}, wide = systems.map(function(f) { return f.projects.reduce(function(s, p) { var c = projects.find(function(x) { return x.name === p; }); return s + (c ? Math.pow(gmSize(c.things) + 26, 2) : 0); }, 1600); });
+  systems.forEach(function(f, i) {
+    var a = -2.2 + i * 6.283 / Math.max(1, systems.length), n = add('family:' + f.lead, 42, [Math.cos(a) * 480, Math.sin(a) * 230]);
     n.reach = Math.sqrt(wide[i]) * 1.12; f.projects.forEach(function(p) { (homes[p] = homes[p] || []).push(n); });
   });
   projects.slice().sort(function(a, b) { return b.things - a.things || (a.name < b.name ? -1 : 1); }).forEach(function(p, i) {
@@ -43,7 +44,7 @@ function gmPlaces(projects, families, kept, forks) {
     if (mine.length) { var a = r() * 6.283, d = 60 + gmSize(p.things); at = [mine.reduce(function(s, h) { return s + h.x; }, 0) / mine.length + Math.cos(a) * (mine.length > 1 ? 4 : d), mine.reduce(function(s, h) { return s + h.y; }, 0) / mine.length + Math.sin(a) * (mine.length > 1 ? 4 : d)]; }
     add('p:' + p.name, gmSize(p.things), at).homes = mine;
   });
-  (forks || []).forEach(function(f) {   // the smaller of the two goes to the larger; one that has a family stays in it
+  (forks || []).forEach(function(f) {   // the smaller of the two goes to the larger; one that has a system stays in it
     var a = by['p:' + f[0]], b = by['p:' + f[1]]; if (!a || !b || a === b) return; if (a.r > b.r) { var c = a; a = b; b = c; }
     if (a.homes.length || a.beside || b.beside === a) return; a.beside = b; if (!a.fixed) { a.x = b.x + a.r; a.y = b.y + b.r + a.r; }
   });
@@ -60,7 +61,7 @@ function gmPlaces(projects, families, kept, forks) {
     for (var i = 0; i < all.length; i++) for (var j = i + 1; j < all.length; j++) {
       var a = all[i], b = all[j]; if (a.fixed && b.fixed) continue;
       var own = a.homes.indexOf(b) >= 0 || b.homes.indexOf(a) >= 0, need = a.r + b.r + (own ? 8 : a.beside === b || b.beside === a ? 12 : 34);
-      // who is not of a family keeps off its ground; two families share ground only through a project of both
+      // who is not of a system keeps off its ground; two systems share ground only through a project of both
       if (!own && a.reach && !b.homes.length && !b.reach) need = Math.max(need, a.reach + b.r);
       if (!own && b.reach && !a.homes.length && !a.reach) need = Math.max(need, b.reach + a.r);
       if (a.reach && b.reach) need = Math.max(need, (a.reach + b.reach) * (all.some(function(n) { return n.homes.indexOf(a) >= 0 && n.homes.indexOf(b) >= 0; }) ? 0.86 : 1.05));
@@ -69,7 +70,7 @@ function gmPlaces(projects, families, kept, forks) {
       var f = (need - d) / d * 0.5, fa = a.fixed || a.key === 'you:' ? 0 : b.fixed || b.key === 'you:' ? 1 : b.r * b.r / (a.r * a.r + b.r * b.r), fb = b.fixed || b.key === 'you:' ? 0 : 1 - fa;
       a.x -= dx * f * fa; a.y -= dy * f * fa; b.x += dx * f * fb; b.y += dy * f * fb;
     }
-    // a family's ground runs from its middle to each of its projects: nobody else stands on it
+    // a system's ground runs from its middle to each of its projects: nobody else stands on it
     all.forEach(function(m) { m.homes.forEach(function(h) {
       all.forEach(function(n) {
         if (n.fixed || n.reach || n === m || n.key === 'you:' || n.homes.indexOf(h) >= 0) return;
@@ -82,8 +83,8 @@ function gmPlaces(projects, families, kept, forks) {
   return by;
 }
 // The kept places: what this browser has seen, and what is new put among it.
-function gmPlacesKept(projects, families, forks) {
-  var kept = gmStore(GM_PLACES), by = gmPlaces(projects, families, kept && typeof kept === 'object' ? kept : {}, forks), out = Object.assign({}, kept || {});
+function gmPlacesKept(projects, systems, forks) {
+  var kept = gmStore(GM_PLACES), by = gmPlaces(projects, systems, kept && typeof kept === 'object' ? kept : {}, forks), out = Object.assign({}, kept || {});
   Object.keys(by).forEach(function(k) { out[k] = [Math.round(by[k].x), Math.round(by[k].y)]; });
   if (JSON.stringify(out) !== JSON.stringify(kept)) gmStore(GM_PLACES, out);
   return by;
@@ -95,9 +96,9 @@ function gmBuild(d, places) {
   var put = function(n) { nodes.push(n); by[n.id] = n; return n; };
   var age = function(at) { return at ? Math.max(0, (end - Date.parse(at)) / 864e5) : 99; };
   d.projects.forEach(function(p) { var at = places['p:' + p.name]; if (at) low[p.name.toLowerCase()] = put({ id: 'p:' + p.name, t: 'p', name: p.name, p: p, x: at.x, y: at.y, r: gmSize(p.things), age: age(p.last), homes: [] }); });
-  d.families.forEach(function(f) {
+  d.systems.forEach(function(f) {
     var at = places['family:' + f.lead]; if (!at) return;
-    var n = put({ id: 'f:' + f.lead, t: 'f', name: f.name || 'A family', f: f, x: at.x, y: at.y, r: 24, all: [] });
+    var n = put({ id: 'f:' + f.lead, t: 'f', name: f.name || 'A system', f: f, x: at.x, y: at.y, r: 24, all: [] });
     f.projects.forEach(function(p) { var q = low[p.toLowerCase()]; if (q) { n.all.push(q); q.homes.push(n); } });
     if (f.centre) low[f.centre.name.toLowerCase()] = n;
   });
@@ -158,8 +159,8 @@ async function gmRead(at) {
 }
 function gmTake(got, at) {
   var first = !GM.data; GM.data = got; if (!at) GM.live = got; if (GM.inside) return;
-  if (!GM.places || !at) GM.places = gmPlacesKept(got.projects, got.families, got.forks);
-  else { var missing = got.projects.some(function(p) { return !GM.places['p:' + p.name]; }); if (missing) GM.places = Object.assign({}, gmPlaces(got.projects, got.families, gmStore(GM_PLACES) || {}, got.forks), GM.places); }
+  if (!GM.places || !at) GM.places = gmPlacesKept(got.projects, got.systems, got.forks);
+  else { var missing = got.projects.some(function(p) { return !GM.places['p:' + p.name]; }); if (missing) GM.places = Object.assign({}, gmPlaces(got.projects, got.systems, gmStore(GM_PLACES) || {}, got.forks), GM.places); }
   var b = gmBuild(got, GM.places); GM.nodes = b.nodes; GM.by = b.by; GM.lines = b.lines; GM.quiet = b.quiet; GM.hearing = null;
   if (GM.hover) GM.hover = GM.by[GM.hover.id] || null;
   if (GM.into && !GM.by[GM.into]) GM.into = '';
@@ -234,7 +235,7 @@ function gmBar() {
     html = '<div class="gm-chips" role="group" aria-label="Show only">' + gmGroups().map(chip).join('') + '</div>';
   } else if (own || view === 'chat') html = '<div class="gm-chips"></div>';
   else html = '<div class="gm-chips" role="group" aria-label="Show only">' + (typeof tbGroups === 'function' ? tbGroups() : []).map(function(g) { return chip({ key: g.key, name: g.name, n: g.count }); }).join('') + '</div>';
-  html += view ? tbSwitch(view) : '<div class="gm-seg" role="group" aria-label="How Global is shown"><button type="button" data-gm="table" aria-pressed="' + !map + '">Table</button><button type="button" data-gm="map" aria-pressed="' + !!map + '">Map</button></div>';
+  html += view ? (typeof tbSystem === 'function' && tbSystem() ? '' : tbSwitch(view)) : '<div class="gm-seg" role="group" aria-label="How Global is shown"><button type="button" data-gm="table" aria-pressed="' + !map + '">Table</button><button type="button" data-gm="map" aria-pressed="' + !!map + '">Map</button></div>';
   if (typeof imSoon === 'function') imSoon(view && view !== 'map' && gmWide() ? gmPage() : '');
   if (GM.barred === html && bar.innerHTML) return;
   var had = bar.contains(document.activeElement) && document.activeElement.dataset, name = function(d) { return (d.gm || d.tb) + '/' + (d.id || d.v || ''); }, key = had && name(had);
@@ -267,7 +268,7 @@ function gmTipHtml(n) {
     var f = gmFilter(), g = f.group && GM.data.groups.find(function(x) { return x.key === f.group; }), part = g && n.p.kinds ? gmCount(gmShare(n.p, f.kinds).n) + ' in ' + g.name + ' of ' : '';
     return '<b>' + gmText(n.name) + '</b><span>' + part + gmMany(n.p.things, 'thing') + ', ' + gmCount(n.p.new) + ' of them new in the seven days before' + (n.p.last ? '. Last moved ' + gmText(gmAgo(n.p.last)) : '') + '</span>' + (GM.data.forks || []).filter(function(f) { return f[0] === n.name || f[1] === n.name; }).map(function(f) { return '<span>' + (f[0] === n.name ? 'Grew out of ' + gmText(f[1]) : gmText(f[0]) + ' grew out of it') + '</span>'; }).join('') + (n.homes.length > 1 ? '<span>Led by ' + n.homes.map(function(h) { return gmText(h.name); }).join(' and ') + '</span>' : '');
   }
-  if (n.t === 'f') return '<b>' + gmText(n.name) + '</b><span>A family of ' + gmMany(n.all.length, 'project') + ': ' + n.all.map(function(p) { return gmText(p.name); }).join(', ') + '</span>';
+  if (n.t === 'f') return '<b>' + gmText(n.name) + '</b><span>A system of ' + gmMany(n.all.length, 'project') + ': ' + n.all.map(function(p) { return gmText(p.name); }).join(', ') + '</span>';
   if (n.t === 'y') return '<b>You</b><span>' + gmMany(GM.lines.filter(function(l) { return l.a === n || l.b === n; }).length, 'agent') + ' wrote with you</span>';
   var row = n.a.session && typeof talkSessions === 'function' ? talkSessions().find(function(s) { return s.id === n.a.session; }) : null;
   return '<b>' + gmText(n.name) + '</b><span>' + (GM.at ? '' : gmState(n.a.state)) + (n.a.project ? (GM.at ? '' : ', ') + gmText(n.a.project) : '') + '</span>' + (!GM.at && row && row.line ? '<span>' + gmText(row.line) + '</span>' : '');
@@ -300,7 +301,7 @@ function gmHear(open) {
   if (open !== undefined) { GM.heard = GM.heard === open ? '' : open; GM.hearing = null; } if (GM.hearing === (IM.name || '*')) return; GM.hearing = IM.name || '*';
   if (list.contains(document.activeElement) && open === undefined) return;   // somebody is reading it: it stays as it is
   list.innerHTML = IM.name ? imHearHtml(GM.heard) : GM.nodes.filter(function(n) { return !n.led && n.t !== 'y' && !n.gone; }).map(function(n) {
-    var words = n.t === 'a' ? n.name + ', ' + gmState(n.a.state) + (n.a.project ? ', ' + n.a.project : '') : n.t === 'f' ? n.name + ', a family of ' + gmMany(n.all.length, 'project') : n.name + ', ' + gmMany(n.p.things, 'thing') + ', ' + gmCount(n.p.new) + ' new' + (n.t === 'q' ? ', quiet' : '');
+    var words = n.t === 'a' ? n.name + ', ' + gmState(n.a.state) + (n.a.project ? ', ' + n.a.project : '') : n.t === 'f' ? n.name + ', a system of ' + gmMany(n.all.length, 'project') : n.name + ', ' + gmMany(n.p.things, 'thing') + ', ' + gmCount(n.p.new) + ' new' + (n.t === 'q' ? ', quiet' : '');
     return '<li>' + (n.t === 'a' && !n.a.session ? gmText(words) : '<button type="button" tabindex="-1" data-gm="' + (n.t === 'a' ? 'talk' : 'into') + '" data-id="' + gmText(n.t === 'a' ? n.a.session : n.id) + '">' + gmText(words) + '</button>') + '</li>';
   }).join('');
   if (open) { var b = Array.from(list.querySelectorAll('[data-gm="hear"]')).find(function(e) { return e.dataset.id === open; }); if (b) b.focus({ preventScroll: true }); }
@@ -328,7 +329,7 @@ function gmFit(now) {
   };
   GM.move = requestAnimationFrame(run);
 }
-// One step in: to a family, to a project from the inside; and out again to all of them.
+// One step in: to a system, to a project from the inside; and out again to all of them.
 function gmInto(id) {
   if (gmOwn()) { if (!id) tbSetView(tbBefore()); return; }
   var was = IM.name && GM.into;
@@ -359,7 +360,7 @@ function gmCloud(n, C, live, part) {
   if (Object.keys(GM.sprites).length > 260) GM.sprites = {};
   return (GM.sprites[key] = GM.sprites[about] = c);
 }
-// A family's ground: one soft patch under all of its projects, drawn small and shown large, so it has no edge.
+// A system's ground: one soft patch under all of its projects, drawn small and shown large, so it has no edge.
 function gmGround(C) {
   var fams = GM.nodes.filter(function(n) { return n.t === 'f' && n.all.length; }), key = fams.map(function(f) { return f.id + f.all.map(function(p) { return p.name + Math.round(p.r); }); }).join(';'); if (GM.ground && GM.ground.key === key) return GM.ground.list;
   var list = fams.map(function(f) {
@@ -494,12 +495,12 @@ function gmKey(e) {
   } else if (e.key === '+' || e.key === '=' || e.key === '-') { e.preventDefault(); cancelAnimationFrame(GM.move); gmZoom(e.key === '-' ? 1 / 1.25 : 1.25); }
   else if (e.key === 'Enter' && GM.hover) { e.preventDefault(); gmPress(GM.hover); }
 }
-// One step back: first what is pressed, then out of a project into its family, then to all of them.
+// One step back: first what is pressed, then out of a project into its system, then to all of them.
 function gmEscape() {
   if (GM.kind && GM.inside) { GM.kind = ''; gmBar(); gmDraw(); return true; }
   if (GM.who || GM.group) { GM.who = ''; GM.group = ''; GM.kind = ''; gmBar(); gmDraw(); return true; }
   if (gmOwn()) { tbSetView(tbBefore()); return true; }
-  if (IM.name) { gmInto(IM.family ? IM.family.id : ''); return true; }
+  if (IM.name) { gmInto(IM.system ? IM.system.id : ''); return true; }
   if (GM.into) { gmInto(''); return true; }
   return false;
 }

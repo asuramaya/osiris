@@ -63,7 +63,7 @@ def test_a_new_thing_turns_nobody_and_so_does_the_slider_and_a_later_visit() -> 
 @needs_node
 def test_the_card_says_how_much_there_is_and_what_is_not_drawn() -> None:
     got = _run("""
-      take(D({'seat:ada':5,'nobody':2})); m.IM.family={id:'f:x',name:'house'}; const all=m.imCardHtml(); m.IM.family=null;
+      take(D({'seat:ada':5,'nobody':2})); m.IM.system={id:'f:x',name:'house'}; const all=m.imCardHtml(); m.IM.system=null;
       take(D({'seat:ada':5},{left_out:1200,days:30})); const cut=m.imCardHtml(); take(D({'seat:ada':5},{ended:'2026-07-11T12:00:00+00:00',since:'2026-07-07T12:00:00+00:00'})); const rests=m.imCardHtml(), end=m.imEnd(); take(D({'seat:ada':5},{ended:'2026-07-11T12:00:00+00:00',since:'2026-05-11T12:00:00+00:00'})); const wide=[m.imCardHtml(),m.imWider(),m.imHours()]; take(D({'seat:ada':5},{days:0,left_out:9,since:'2026-03-02T12:00:00+00:00'})); const ever=m.imCardHtml(), hours=m.imHours(); m.IM.days=4; m.IM.data=null; const wait=m.imCardHtml(); m.IM.failed='No.'; return {all,cut,rests,wide,end,ever,hours,wait,fail:m.imCardHtml()};""")
     text = re.sub(r"<[^>]+>", " ", got["all"])
     assert "7 things made in the last 4 days. The project holds 900 in all." in text and "Agents that came 7" in re.sub(r"\s+", " ", text)

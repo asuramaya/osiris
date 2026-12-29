@@ -9,10 +9,10 @@ and left out of another:
 - A kind nobody has put in the table lands in "Other", named by its own word, visible. A test
   fails when the schema declares a kind that is not in the table.
 
-A project's family is worked out from what is there, nothing more is stored: a seat that governs
+A project's system is worked out from what is there, nothing more is stored: a seat that governs
 several projects, or manages seats that govern them. The seat's own house, when it is not one of
-those projects, is the family's head: a container that is never counted as one more project.
-Seats that only share one project (two governors, a lead and its workers) make no family.
+those projects, is the system's head: a container that is never counted as one more project.
+Seats that only share one project (two governors, a lead and its workers) make no system.
 
 `map_overview` is the one function the Map's read and the pages call.
 """
@@ -124,7 +124,7 @@ async def kind_counts(
     """How many things there are of each kind, grouped, over the whole graph or one project (or
     several, as one set): live objects only (not archived, merged or retired), type definitions
     never. Group totals and the total are sums of what is shown, so they always agree."""
-    canons, names = _project_filter_arrays(project)
+    canons, names = _project_filter_arrays(await expand_systems(pool, project))
     rows = await pool.fetch(
         _PROJECT_MEMBERS_CTE +
         "SELECT o.type, count(*) AS n FROM objects o "
@@ -156,16 +156,17 @@ def _assemble(by_type: dict[str, int]) -> dict[str, Any]:
     return {"groups": groups, "total": sum(g["count"] for g in groups)}
 
 
-# --- families ----------------------------------------------------------------------------
+# --- systems ----------------------------------------------------------------------------
 
-async def project_families(pool: asyncpg.Pool) -> list[dict[str, Any]]:
-    """The families of projects, from what is in the graph: a seat that governs several
+async def project_systems(pool: asyncpg.Pool) -> list[dict[str, Any]]:
+    """The systems of projects, from what is in the graph: a seat that governs several
     projects, or manages seats that do. Only the top seat of such a group is a lead (a seat
-    managed by another that already has a family is part of it). A family lists its projects,
-    its seats, and its head: the lead's own house, when that is a project; `container` is true
-    when the head is none of the projects the family governs (it holds the agents' entries, not
+    managed by another that already has a system is part of it). A system lists its projects,
+    its seats, its `name` (the lead's own name: what the system is called) and its head:
+    the lead's own house, when that is a project; `container` is true
+    when the head is none of the projects the system governs (it holds the agents' entries, not
     work of its own, and is never counted as one more project). A project governed from two
-    families stays in both, marked `shared`. A project with several governors that manage each
+    systems stays in both, marked `shared`. A project with several governors that manage each
     other, or none of which leads, is just a project."""
     seats = {r["id"]: r["canonical"] for r in await pool.fetch(
         "SELECT id, canonical FROM objects WHERE type = 'Seat' "
@@ -214,7 +215,8 @@ async def project_families(pool: asyncpg.Pool) -> list[dict[str, Any]]:
         house = houses.get(s)
         head = next((c for c in (f"repo:{house}", house) if c in live), None) if house else None
         out.append({
-            "lead": seats[s], "head": head, "container": bool(head and head not in reach[s]),
+            "lead": seats[s], "name": await _seat_name(pool, seats[s]), "head": head,
+            "container": bool(head and head not in reach[s]),
             "projects": projects, "seats": sorted(seats[w] for w in under[s]) + [seats[s]],
         })
     owners: dict[str, int] = {}
@@ -227,39 +229,60 @@ async def project_families(pool: asyncpg.Pool) -> list[dict[str, Any]]:
     return out
 
 
+async def expand_systems(pool: asyncpg.Pool, project: list[str] | None) -> list[str] | None:
+    """The projects a place stands for. A name that is no project but the name of a system's lead
+    stands for the whole system: its projects and its container, so that a system has a page, a
+    table and counts as a project has. Anything else is returned as it came. Whoever scopes a read
+    by project passes the names through here first."""
+    if not project:
+        return project
+    wanted = {p.removeprefix("repo:") for p in project}
+    known = {str(r["c"]).removeprefix("repo:").lower() for r in await pool.fetch(
+        "SELECT canonical AS c FROM objects WHERE type = 'SoftwareProject' "
+        "AND lower(regexp_replace(canonical, '^repo:', '')) = ANY($1::text[])",
+        [w.lower() for w in wanted])}
+    loose = {w for w in wanted if w.lower() not in known}
+    if not loose:
+        return project
+    out = [p for p in project if p.removeprefix("repo:") not in loose]
+    for f in await project_systems(pool):
+        if f["name"] in loose or f["name"].lower() in {w.lower() for w in loose}:
+            out += sorted(set(f["projects"]) | ({f["head"]} if f["head"] else set()))
+            loose -= {w for w in loose if w.lower() == f["name"].lower()}
+    return out + sorted(loose) if out or loose else project
+
+
 async def map_overview(
     pool: asyncpg.Pool, *, project: list[str] | None = None, case_id: Any = None,
 ) -> dict[str, Any]:
     """The one read for the Map and the pages: the kinds in their groups with counts for the
-    scope asked (the whole graph, or the project or family named), and the families of projects.
-    A name that is a family's lead or head (its seat or its container) stands for the whole
-    family: its projects and the container together."""
-    families = await project_families(pool)
+    scope asked (the whole graph, or the project or system named), and the systems of projects.
+    A name that is a system's lead or head (its seat or its container) stands for the whole
+    system: its projects and the container together."""
+    systems = await project_systems(pool)
     scope = project
     if project:
         wanted = {p.removeprefix("repo:") for p in project}
-        for f in families:
+        for f in systems:
             stands_for = {f["lead"]} | ({f["head"].removeprefix("repo:")} if f["head"] else set())
             if wanted & stands_for:
                 scope = sorted(set(f["projects"]) | ({f["head"]} if f["head"] else set()))
                 break
-    return {**await kind_counts(pool, project=scope, case_id=case_id), "families": families,
+    return {**await kind_counts(pool, project=scope, case_id=case_id), "systems": systems,
             "scope": scope}
 
 
-async def families_and_counts(pool: asyncpg.Pool) -> dict[str, Any]:
-    """Every project and every family with its kinds and counts, from ONE read of the links (not
+async def systems_and_counts(pool: asyncpg.Pool) -> dict[str, Any]:
+    """Every project and every system with its kinds and counts, from ONE read of the links (not
     one read per scope). A project's scope is what map_overview gives it (the project, and what
-    is linked to it); a family's is the union of its projects and its container, each thing once.
-    A family is headed by its lead's own name. `family_of` answers {project name: family name} for
-    every project of a family (without "repo:", with its own capitals), for pages that only need
-    to know who belongs together; a project shared by two families answers with the larger one."""
-    families = await project_families(pool)
-    for f in families:
-        f["name"] = await _seat_name(pool, f["lead"])
+    is linked to it); a system's is the union of its projects and its container, each thing once.
+    A system is headed by its lead's own name. `system_of` answers {project name: system name} for
+    every project of a system (without "repo:", with its own capitals), for pages that only need
+    to know who belongs together; a project shared by two systems answers with the larger one."""
+    systems = await project_systems(pool)
     pcs: list[str] = []
     fis: list[int] = []
-    for i, f in enumerate(families):
+    for i, f in enumerate(systems):
         for pc in set(f["projects"]) | ({f["head"]} if f["head"] else set()):
             pcs.append(pc)
             fis.append(i)
@@ -285,13 +308,13 @@ async def families_and_counts(pool: asyncpg.Pool) -> dict[str, Any]:
     for r in rows:
         per.setdefault((r["scope"], r["key"]), {})[r["type"]] = r["n"]
     projects = {k: _assemble(v) for (sc, k), v in per.items() if sc == "p"}
-    for i, f in enumerate(families):
+    for i, f in enumerate(systems):
         f.update(_assemble(per.get(("f", str(i)), {})))
-    family_of: dict[str, str] = {}
-    for f in sorted(families, key=lambda x: len(x["projects"])):   # the larger one wins
+    system_of: dict[str, str] = {}
+    for f in sorted(systems, key=lambda x: len(x["projects"])):   # the larger one wins
         for pc in set(f["projects"]) | ({f["head"]} if f["head"] else set()):
-            family_of[pc.removeprefix("repo:")] = f["name"]
-    return {"projects": projects, "families": families, "family_of": family_of}
+            system_of[pc.removeprefix("repo:")] = f["name"]
+    return {"projects": projects, "systems": systems, "system_of": system_of}
 
 
 async def _seat_name(pool: asyncpg.Pool, seat: str) -> str:
@@ -310,7 +333,7 @@ async def count_new(
     no single files) were recorded after `since`, in the whole graph or one project."""
     from src.orchestrator.compositions import QUIET_SQL
 
-    canons, names = _project_filter_arrays(project)
+    canons, names = _project_filter_arrays(await expand_systems(pool, project))
     got = await pool.fetchval(
         _PROJECT_MEMBERS_CTE +
         "SELECT count(*) FROM objects o "

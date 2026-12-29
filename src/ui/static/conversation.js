@@ -326,7 +326,7 @@ function talkHeadHtml(a, line, now, ui) {
   var inside = TALK.project === '*' && typeof gmProject === 'function' ? gmProject() : '';   // a project seen from the inside on the map
   if (inside) path = '<button type="button" class="hd-step" data-gm="out" title="Global, every project">Global</button>' + slash + here(homeText(inside));
   else if (TALK.project === '*') path = here('Global');
-  else if (wide) path = step('Global', '*', 'Global, every project') + slash + here(homeText(TALK.project));
+  else if (wide) path = step('Global', '*', 'Global, every project') + slash + here(homeText(TALK.system ? crewSystemName(TALK.project) : TALK.project));
   else path = step('Global', '*', 'Global, every project') + (a.project ? slash + step(a.project, a.project, 'Open the project') : '') + (TALK.sub && typeof inplacePathSteps === 'function' ? inplacePathSteps(a, TALK, slash) : '') + slash +
     here((a.state ? '<span class="home-dot ' + state + '" title="' + homeText(TALK_STATE[a.state] || '') + '"></span> ' : '') + homeText(a.name));
   var recap = !wide && typeof harnessSays === 'function' ? harnessSays(a.id, '', talkSessions().find(function(r) { return r.id === a.id; })).text : '';   // shown only while the right side is shut: a press opens it, where the Status stands
@@ -653,7 +653,7 @@ function talkAddress() {
   return { open: q.get('open'), v: q.get('v'), f: q.get('f'), i: q.get('i'), at: q.get('at'), sub: q.get('sub'), c: q.get('c'), p: q.get('p'), pm: q.get('pm'), pc: q.get('pc'), pt: q.get('pt') };
 }
 function talkAddressHere() {
-  var open = TALK.project ? (TALK.project === '*' ? 'global' : (CREW.who ? 'who:' : 'project:') + TALK.project) : TALK.job ? 'agent:' + TALK.job : '';
+  var open = TALK.project ? (TALK.project === '*' ? 'global' : (CREW.who ? 'who:' : TALK.system ? 'system:' : 'project:') + TALK.project) : TALK.job ? 'agent:' + TALK.job : '';
   var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk');
   var v = page && page.classList.contains('picking') ? 'list' : (TALK.project && CREW.who) || DET.shown ? 'details' : 'chat';
   var file = typeof fileHere === 'function' ? fileHere() : {};
@@ -682,6 +682,7 @@ function talkApplyAddress(a) {
         if (o === 'global') talkOpenProject('*', false);
         else if (o.indexOf('project:') === 0) talkOpenProject(o.slice(8), false);
         else if (o.indexOf('who:') === 0) talkOpenProject(o.slice(4), true);
+        else if (o.indexOf('system:') === 0) talkOpenProject(o.slice(7), false, true);
         else if (o.indexOf('agent:') === 0) talkOpen(o.slice(6), false, TALK.wantSub || undefined);
       } else if (o.indexOf('agent:') === 0 && (TALK.wantSub ? !TALK.sub || TALK.sub.id !== TALK.wantSub.id : !!TALK.sub)) { talkOpen(o.slice(6), false, TALK.wantSub || undefined); }   // Back and Forward between an agent and its helper
       else if (a.at && o.indexOf('agent:') === 0) { talkGoTo(a.at); } else detWant({ f: a.f, i: a.i });
@@ -974,9 +975,10 @@ async function talkBackTo(place, turn) {
 }
 // A project instead of a session: everything open in it, to act on here.
 // With `who`, an agent's own open work in every project.
-function talkOpenProject(name, who) {
+// `system`: the name is a system's (projects led from one place): its page is Global's table and questions narrowed to its projects
+function talkOpenProject(name, who, system) {
   talkClose();
-  Object.assign(TALK, { job: null, sub: null, project: name, about: { name: who ? 'Open work of ' + name : name === '*' ? 'Global' : name, project: '' }, items: [], older: null, pending: null, busy: '', said: null, follow: false });
+  Object.assign(TALK, { job: null, sub: null, project: name, system: !!system && !who, about: { name: who ? 'Open work of ' + name : name === '*' ? 'Global' : system ? crewSystemName(name) : name, project: '' }, items: [], older: null, pending: null, busy: '', said: null, follow: false });
   CREW.work = null; CREW.undo = null; CREW.who = !!who;
   detScope(name === '*' ? 'global' : who ? 'agent' : 'project', name === '*' ? null : name, name === '*' ? 'Global' : name);
   var body = talkEl('talk-body'); if (body) { body.innerHTML = ''; body.scrollTop = 0; }
@@ -1220,7 +1222,7 @@ async function talkRender(turn) {
   // the page was just drawn empty: nothing in it is open yet, whatever was open before (else going to the
   // Map and back found "already open" and left the conversation blank)
   if (addr.open && !ADDR.applied) { ADDR.applied = true; TALK.job = null; TALK.sub = null; TALK.project = null; talkApplyAddress(addr); return; }
-  if (TALK.project) { talkOpenProject(TALK.project, CREW.who); return; }
+  if (TALK.project) { talkOpenProject(TALK.project, CREW.who, TALK.system); return; }
   if (TALK.job && TALK.sub) { talkOpen(TALK.job, false, TALK.sub); return; }
   var job = TALK.job; if (!job) try { job = sessionStorage.getItem(TALK_KEY); } catch (e) { /* none kept */ }
   if (!job && homeReady) { await homeReady; if (turn !== PANEL_TURN) return; } // picking the latest needs the session list

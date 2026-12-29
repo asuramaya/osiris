@@ -217,7 +217,7 @@
   .tb-phone button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 }
 @media (max-width: 720px) and (pointer: coarse) { .tb-phone button { min-height: 40px; } }
-.ov-global, .ov-project { justify-content: flex-start; }   /* a table with few lines stands at the top, not at the foot like a conversation */
+.ov-global, .ov-project, .ov-system { justify-content: flex-start; }   /* a table with few lines stands at the top, not at the foot like a conversation */
 /* in a middle that is only about 340 px wide the groups take a line of their own and wrap, so all six can be pressed and the switch never stands on them */
 @media (min-width: 721px) and (max-width: 1180px) {
   .gm-bar { flex-wrap: wrap; row-gap: 4px; }
@@ -233,3 +233,25 @@
 .rs-agents { list-style: none; margin: 6px 0; padding: 0; }
 .rs-agent { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-height: 32px; }
 .rs-said { color: var(--muted); }
+
+/* the list at the left: projects of one lead stand under one heading; those at rest are one closed line each */
+.crew-shead { display: flex; align-items: center; gap: 6px; min-height: 32px; margin-top: 12px; padding: 3px 8px; }
+.crew-sname { flex: 1; min-width: 0; min-height: 32px; padding: 0; border: 0; background: none; text-align: left; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; color: var(--label-project); cursor: pointer; }
+.crew-sname:hover, .crew-sname[aria-current] { color: var(--text); }
+.crew-sname:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.crew-scount { flex: none; font-size: 12px; color: var(--muted); }
+.crew-system > .crew-project { margin-left: 10px; }
+.crew-rest { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: calc(100% - 10px); min-height: 32px; margin-left: 10px; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.crew-rest small { font-size: 12px; color: var(--faint); }
+.crew-rest:hover { background: var(--chip); }
+.crew-rest:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+@media (pointer: coarse) { .crew-rest, .crew-shead { min-height: 40px; } }
+
+/* the page of a system: its projects one line each, above Global's flow and table narrowed to them */
+.ov-syslist { display: flex; flex-direction: column; padding: 0 12px 8px; }
+.ov-sysrow { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-height: 36px; padding: 4px 8px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 14px; color: var(--text); text-align: left; cursor: pointer; }
+.ov-sysrow:hover { background: var(--chip); }
+.ov-sysrow:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.ov-sysname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-sysrow small { flex: none; font-size: 12px; color: var(--muted); }
+@media (pointer: coarse) { .ov-sysrow { min-height: 40px; } }

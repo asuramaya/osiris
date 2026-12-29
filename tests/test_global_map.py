@@ -60,7 +60,7 @@ def test_a_family_keeps_its_small_projects_and_its_house_is_no_cloud() -> None:
                   "alone": small, "big": {"Commit": _many(90, 5), "Rarity": _many(1, 5)}},
         active={"one", "both", "two", "house", "alone", "big"},
         people={"seat:b": {"id": "seat:b", "name": "B", "project": "big"}},
-        families=[
+        systems=[
             {"lead": "seat:a", "head": "repo:house", "container": True,
              "projects": ["repo:both", "repo:one"], "seats": ["seat:a"], "shared": ["repo:both"]},
             {"lead": "seat:b", "head": "repo:two", "container": False,
@@ -68,15 +68,15 @@ def test_a_family_keeps_its_small_projects_and_its_house_is_no_cloud() -> None:
     out = picture(got, [])
     assert [p["name"] for p in out["projects"]] == ["big", "both", "one", "two"]
     assert [p["name"] for p in out["quiet"]] == ["alone"]
-    first, second = out["families"]
+    first, second = out["systems"]
     assert (first["name"], first["centre"]["things"]) == ("house", 40)
     assert second["name"] == "B" and "centre" not in second
-    assert [f["projects"] for f in out["families"]] == [["both", "one"], ["both", "two"]]
+    assert [f["projects"] for f in out["systems"]] == [["both", "one"], ["both", "two"]]
     # a kind nobody has placed is still in a group
     assert {k for g in out["groups"] for k in g["kinds"]} == {
         "Agent", "Commit", "Decision", "Rarity", "SoftwareProject"}
     assert out["groups"][-1] == {"key": "other", "name": "Other", "kinds": ["Rarity"], "n": 1}
-    # every project counts, the quiet ones and a family's house too
+    # every project counts, the quiet ones and a system's house too
     assert sum(g["n"] for g in out["groups"]) == 40 + 91 + 4 * 2
 
 
@@ -210,7 +210,7 @@ async def test_the_address_answers_the_console_and_refuses_a_wrong_span(actions:
         ok = await c.get("/map/global")
         assert ok.status_code == 200 and set(ok.json()) == {
             "counted", "since", "until", "projects", "quiet", "unfiled", "upkeep", "agents",
-            "lines", "nameless", "families", "groups", "renewing", "forks"}
+            "lines", "nameless", "systems", "groups", "renewing", "forks"}
         json.dumps(ok.json())
         wrong = await c.get("/map/global", params={"since": "2026-02-02", "until": "2026-01-01"})
         assert wrong.status_code == 400

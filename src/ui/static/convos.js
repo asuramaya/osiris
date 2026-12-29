@@ -91,7 +91,7 @@ function convoNamed(text, people) { return (people || []).filter(function(n) { r
 function convoStateHtml(m, c, now) {
   if (!m.ask || !Array.isArray(m.open_for)) return '';
   if (!m.open_for.length) return '<p class="rm-state ok">Answered</p>';
-  return '<p class="rm-state">' + homeText('Waits for ' + convoNames(m.open_for.map(function(n) { return n === 'You' ? 'you' : n; }), 3) + ', asked ' + homeAgo(m.at, now)) + '</p>';
+  return '<p class="rm-state">' + homeText('Waits for ' + convoNames(m.open_for.map(function(n) { return n === 'You' ? 'you' : n; }), 3) + ', asked ' + homeAgo(m.at, now) + (m.reminded ? ', reminded ' + homeAgo(m.reminded, now) : '')) + '</p>';
 }
 // Whose words stand on the right, as in any messaging app: yours; where you are not in it and two talk, the one whose
 // page is open, else the second of the two. In a larger one without you everybody stands on the left.

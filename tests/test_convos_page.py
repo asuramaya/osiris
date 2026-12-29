@@ -53,6 +53,15 @@ def test_a_message_is_one_sentence_and_the_rest_is_folded() -> None:
 
 
 @needs_node
+def test_an_ask_that_got_a_reminder_says_so_under_it() -> None:
+    got = _run("""const ask=M(5,'Ada','Please look.',{ask:true,to:['Bo'],open_for:['Bo']}), h=(m)=>r.convoMsgHtml(m,C({}),now);
+      return {plain:h(ask),reminded:h(Object.assign({},ask,{reminded:'2026-12-25T11:55:00Z'})),done:h(Object.assign({},ask,{open_for:[],reminded:'2026-12-25T11:55:00Z'}))};""")
+    assert "reminded" not in got["plain"]
+    assert "Waits for Bo, asked 10 minutes ago, reminded 5 minutes ago" in got["reminded"]
+    assert "reminded" not in got["done"]   # once answered, the label says Answered and no more
+
+
+@needs_node
 def test_what_a_program_reports_is_one_quiet_line_in_plain_words() -> None:
     got = _run("""const E=(id,t)=>M(id,'Osiris',t,{event:true}); const c=C({items:[E(1,'deploy 4941ad27: osiris-mcp restarted and is back up. More'),E(2,'bo just compaction, new generation agent:x'),M(3,'Ada','Hello.'),E(4,'stopping; assignment 1a2b3c4d (Finish the lists): in progress')]});
       return {n:r.convoRuns(c.items).map(x=>x.m?'m':x.events.length),html:r.convoFlowHtml(c,now)};""")

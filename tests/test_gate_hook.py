@@ -1926,3 +1926,13 @@ def test_both_batches_write_their_junit_file_beside_each_other(tmp_path: Path) -
     a = gate_hook._junit_path(tmp_path / "wt", "main")
     b = gate_hook._junit_path(tmp_path / "wt", "batch")
     assert a.parent == b.parent and a.name == "wt-main.xml" and b.name == "wt-batch.xml"
+
+
+def test_the_names_of_failed_tests_are_split_off_the_head_and_never_cut_by_a_long_output() -> None:
+    head = ("FAILED TESTS, main run (2); the whole file is /x/main.xml:\n"
+            "  tests/test_a.py::test_one: assert 1 == 2\n  tests/test_b.py::test_two: boom\n")
+    long_rest = "\n".join(f"line {i}" for i in range(60))
+    names, rest = gate_hook._split_failed_names(head + long_rest)
+    assert names[0].startswith("FAILED TESTS, main run (2)") and len(names) == 3
+    assert rest[0] == "line 0" and len(rest) == 60
+    assert gate_hook._split_failed_names("2 failed\nmore") == ([], ["2 failed", "more"])

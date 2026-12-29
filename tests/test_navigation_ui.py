@@ -169,7 +169,7 @@ async def _console(p: Any, width: int, calls: list[tuple[str, str, Any]], search
         elif bare == "/objects/kinds":
             def _k(t: str, name: str, n: int) -> dict[str, Any]:
                 return {"type": t, "name": name, "count": n, "opens": "page", "opens_words": "its page"}
-            await r.fulfill(**json_body({"total": 43, "families": [], "groups": [
+            await r.fulfill(**json_body({"total": 43, "systems": [], "groups": [
                 {"key": "work", "name": "Work", "count": 13, "kinds": [_k("Decision", "Decisions", 10), _k("Thread", "Threads", 3)]},
                 {"key": "changes", "name": "Changes", "count": 8, "kinds": [_k("File", "Files", 8)]},
                 {"key": "messages", "name": "Messages", "count": 12, "kinds": [_k("Message", "Messages", 12)]},

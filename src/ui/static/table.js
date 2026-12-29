@@ -20,6 +20,9 @@ const TB_FIRST = 120, TB_STEP = 120, TB_PAGE = 240;
 
 function tbEsc(s) { return typeof homeText === 'function' ? homeText(s) : String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function tbPlace() { return typeof TALK !== 'undefined' && TALK.project && TALK.project !== '*' ? TALK.project : ''; }
+// A system's page is a table of its projects' things, with their project named on every line, never a conversation
+function tbSystem() { return typeof TALK !== 'undefined' && !!TALK.system && !!TALK.project && TALK.project !== '*'; }
+function tbAlone() { return !!tbPlace() && !tbSystem(); }   // a place that is one project: the column of the project would only repeat it
 function tbGroup() { return typeof GM !== 'undefined' && GM.group ? GM.group : ''; }
 function tbGroups() { return TB.kinds && TB.kindsFor === tbPlace() ? TB.kinds.groups || [] : []; }
 // The kinds of the chosen group, as the server calls them
@@ -68,7 +71,7 @@ function tbRowHtml(r) {
   return '<div class="tb-row" role="row" tabindex="0" data-story="' + tbEsc(r.id) + '" data-type="' + tbEsc(r.type) + '">' +
     '<span class="tb-t" role="cell">' + (tbNew(r) ? '<i class="tb-dot" role="img" aria-label="New"></i>' : '') + tbEsc(r.title || r.display_label || r.label || r.canonical) + '</span>' +
     '<span class="tb-m tb-who" role="cell">' + tbEsc(who) + '</span>' +
-    (tbPlace() ? '' : '<span class="tb-m tb-pj" role="cell">' + tbEsc(r.project || '') + '</span>') +
+    (tbAlone() ? '' : '<span class="tb-m tb-pj" role="cell">' + tbEsc(r.project || '') + '</span>') +
     '<span class="tb-m tb-kind" role="cell">' + tbEsc(tbUp(tbKindName(r.type))) + '</span>' +
     '<span class="tb-m tb-when" role="cell" title="' + tbEsc(day) + '">' + tbEsc(tbWhen(r)) + '</span></div>';
 }
@@ -80,7 +83,7 @@ function tbWhen(r) {
 function tbArrow(col) { var on = TB.sort === col; return on ? (TB.dir === 'asc' ? ' \u25b4' : ' \u25be') : ''; }
 function tbHeadHtml() {
   var press = function(col, words) { return '<button type="button" class="tb-sort' + (TB.sort === col ? ' on' : '') + '" data-tb="sort" data-col="' + col + '">' + words + tbArrow(col) + '</button>'; };
-  return '<div class="tb-head" role="row"><span>Title</span><span>Who</span>' + (tbPlace() ? '' : '<span class="tb-h-pj">Project</span>') + press('kind', 'Kind') + '<span class="tb-h-when">' + press('made', 'Made') + press('moved', 'Moved') + '</span></div>';
+  return '<div class="tb-head" role="row"><span>Title</span><span>Who</span>' + (tbAlone() ? '' : '<span class="tb-h-pj">Project</span>') + press('kind', 'Kind') + '<span class="tb-h-when">' + press('made', 'Made') + press('moved', 'Moved') + '</span></div>';
 }
 // On a phone the chips over the Map are not there (the Map is not): the same groups stand in a row above the table
 function tbChipsHtml() {
@@ -106,7 +109,7 @@ function tbEmptyHtml() {
 // A project is read as its conversation, as a table of its things or as its map (globalmap.js); what was chosen is kept in this browser,
 // and beside it what stood there before the map: one step back out of the map leads there.
 const TB_VIEW = 'osiris.project.view.';
-function tbView() { try { return localStorage.getItem(TB_VIEW + tbPlace()) || 'chat'; } catch (e) { return 'chat'; } }
+function tbView() { if (tbSystem()) return 'table'; try { return localStorage.getItem(TB_VIEW + tbPlace()) || 'chat'; } catch (e) { return 'chat'; } }
 function tbBefore() { try { return localStorage.getItem(TB_VIEW + tbPlace() + '.before') === 'table' ? 'table' : 'chat'; } catch (e) { return 'chat'; } }
 // Where the map was chosen and there is no room for it (a phone), what stood before it is shown.
 function tbProjectTable() { var v = tbView(); return (v === 'map' ? tbBefore() : v) === 'table'; }
@@ -117,6 +120,7 @@ function tbSwitch(now) {
 }
 // On a phone there is no bar and no map: one word in the head leads to the other of the two, and takes no height from the page.
 function tbPhoneSwitch() {
+  if (tbSystem()) return '';
   var to = tbProjectTable() ? ['chat', 'Conversation'] : ['table', 'Table'];
   return '<span class="tb-switch tb-phone"><button type="button" data-tb="view" data-v="' + to[0] + '">' + to[1] + '</button></span>';
 }
@@ -130,7 +134,7 @@ function tbSetView(v) {
   if (typeof overviewPaint === 'function') overviewPaint();
   var seen = held ? Array.from(document.querySelectorAll('.tb-switch button')).filter(function(e) { return e.offsetParent; }) : [], on = seen.find(function(e) { return e.dataset.v === v; }) || seen[0]; if (on) on.focus({ preventScroll: true });
 }
-function tableShell() { return '<div id="tb" class="tb' + (tbPlace() ? ' tb-in' : '') + '" role="table" aria-label="Table"><div id="tb-chips"></div><div class="tb-find"><input id="tb-q" type="text" placeholder="Filter by words" aria-label="Filter the table by words" autocomplete="off" enterkeyhint="done"></div><div id="tb-list"></div></div>'; }
+function tableShell() { return '<div id="tb" class="tb' + (tbAlone() ? ' tb-in' : '') + '" role="table" aria-label="Table"><div id="tb-chips"></div><div class="tb-find"><input id="tb-q" type="text" placeholder="Filter by words" aria-label="Filter the table by words" autocomplete="off" enterkeyhint="done"></div><div id="tb-list"></div></div>'; }
 function tablePaint() {
   var host = document.getElementById('tb-list'); if (!host) return;
   tbSince();
@@ -257,4 +261,4 @@ if (typeof document !== 'undefined') {
     e.target.click();
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { TB, tbSwitch, tbPhoneSwitch, tbView, tbBefore, tbRowHtml, tbKindName, tbShort, tbScope, tbAsk, tbTypes, tbHeadHtml, tbKey };
+if (typeof module !== 'undefined' && module.exports) module.exports = { TB, tbSwitch, tbPhoneSwitch, tbView, tbBefore, tbRowHtml, tbSystem, tbKindName, tbShort, tbScope, tbAsk, tbTypes, tbHeadHtml, tbKey };

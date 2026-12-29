@@ -1465,9 +1465,29 @@ def _report(
                        if info else out)
             _print_skip_detail(out)
         elif not ok:
-            for line in out.splitlines()[-15:]:
+            names, rest = _split_failed_names(out)
+            for line in names[:_FAILED_NAMES_SHOWN]:
+                print(f"    {line}")
+            if len(names) > _FAILED_NAMES_SHOWN:
+                print(f"    ... {len(names) - _FAILED_NAMES_SHOWN} more, all in the junit files")
+            for line in rest[-15:]:
                 print(f"    {line}")
     return all_ok
+
+
+_FAILED_NAMES_SHOWN = 40
+
+
+def _split_failed_names(out: str) -> tuple[list[str], list[str]]:
+    """The head of a failed pytest message that names the failed tests (the blocks that
+    `failed_tests_digest` writes) apart from the rest: the log shows the names whole and then only
+    the end of what pytest said, so a long output never cuts the names off."""
+    lines = out.splitlines()
+    n = 0
+    while n < len(lines) and (lines[n].startswith("FAILED TESTS") or (
+            n and lines[n].startswith("  ") and lines[n - 1].startswith(("FAILED TESTS", "  ")))):
+        n += 1
+    return lines[:n], lines[n:]
 
 
 def cmd_precommit(*, enforce: bool | None = None) -> int:

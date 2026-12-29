@@ -31,7 +31,7 @@
 .gm-card dl div { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; }
 .gm-card dt { display: flex; align-items: center; gap: 8px; color: var(--muted); }
 .gm-card dd { margin: 0; font-variant-numeric: tabular-nums; }
-/* a card never covers the whole height: a long family is scrolled in it */
+/* a card never covers the whole height: a long system is scrolled in it */
 .gm-list { max-height: 300px; overflow-y: auto; margin: 4px -8px 0; }
 .gm-row { display: flex; justify-content: space-between; gap: 12px; width: 100%; min-height: 32px; align-items: center; padding: 2px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .gm-row:hover { background: var(--chip-hover); }

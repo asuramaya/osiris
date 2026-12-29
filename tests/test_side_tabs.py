@@ -516,7 +516,7 @@ def test_global_table_draws_120_lines_reads_on_by_itself_filters_by_group_and_so
         async with async_playwright() as p:
             browser, page, errors = await _console(p, width, calls)
             specs: list[Any] = []
-            kinds = {"total": 9, "families": [], "groups": [
+            kinds = {"total": 9, "systems": [], "groups": [
                 {"key": "work", "name": "Work", "count": 6, "kinds": [{"type": "Decision", "name": "Decisions", "count": 4}, {"type": "Thread", "name": "Threads", "count": 2}]},
                 {"key": "changes", "name": "Changes", "count": 3, "kinds": [{"type": "Commit", "name": "Commits", "count": 3}]}]}
 
@@ -603,7 +603,7 @@ def test_the_maps_bar_shows_no_total_and_no_numbers_until_the_counts_are_read(ch
 
             async def slow_kinds(route: Any) -> None:
                 await gate.wait()
-                await route.fulfill(status=200, content_type="application/json", body=json.dumps({"total": 43, "families": [], "groups": [{"key": "work", "name": "Work", "count": 43, "kinds": [{"type": "Decision", "name": "Decisions", "count": 43}]}]}))
+                await route.fulfill(status=200, content_type="application/json", body=json.dumps({"total": 43, "systems": [], "groups": [{"key": "work", "name": "Work", "count": 43, "kinds": [{"type": "Decision", "name": "Decisions", "count": 43}]}]}))
 
             async def rows(route: Any) -> None:
                 await route.fulfill(status=200, content_type="application/json", body=json.dumps({"items": [{"id": f"x{i}", "type": "Decision", "canonical": f"decision:{i}", "status": "active", "created_at": "2026-12-26T10:00:00Z", "props": {}} for i in range(5)]}))
@@ -795,7 +795,7 @@ def test_the_tables_title_gets_what_the_other_columns_leave_the_same_in_the_head
         from playwright.async_api import async_playwright
         async with async_playwright() as p:
             browser, page, errors = await _console(p, width, [])
-            kinds = {"total": 9, "families": [], "groups": [{"key": "work", "name": "Work", "count": 9, "kinds": [{"type": "Thread", "name": "Threads", "count": 9}]}]}
+            kinds = {"total": 9, "systems": [], "groups": [{"key": "work", "name": "Work", "count": 9, "kinds": [{"type": "Thread", "name": "Threads", "count": 9}]}]}
 
             async def kinds_route(route: Any) -> None:
                 await route.fulfill(status=200, content_type="application/json", body=json.dumps(kinds))

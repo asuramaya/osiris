@@ -53,7 +53,11 @@ class HostPostgres(_OnHost, PostgresContainer):
         PostgresContainer.__init__(self, image, **kw)
         self._use_host()
         self.with_env("PGPORT", str(self.host_port))  # the server and its own psql read it
-        self.with_command("postgres -c listen_addresses=127.0.0.1")
+        # log_lock_waits: a statement that waits more than a second for a lock is written to the
+        # server's log with who holds it, so a failure "canceling statement due to lock timeout"
+        # can be answered (conftest prints those lines beside the failure)
+        self.with_command("postgres -c listen_addresses=127.0.0.1 -c log_lock_waits=on "
+                          "-c deadlock_timeout=1s")
 
 
 class HostRedis(_OnHost, RedisContainer):
