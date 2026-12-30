@@ -421,7 +421,7 @@ function athomeProofHtml(recipients) {
   var opts = list.map(function (r) {
     return '<option value="' + athomeAttr(r.id) + '" data-kind="' + athomeAttr(r.kind) + '">' + athomeText(athomeKindLabel(r.kind)) + ' ' + athomeText(r.label || '') + ' (' + athomeText(r.id) + ')</option>';
   }).join('');
-  return '<div>To add a way in, first prove it is you: touch a security key that is already in the vault. If that key is lost, choose one of its recovery codes and type it. ' +
+  return '<div>To add or remove a way in, first prove it is you: touch a security key that is already in the vault. If that key is lost, choose one of its recovery codes and type it. ' +
     'This stops accidents and casual misuse; it does not stop somebody who controls your account on this computer.</div>' +
     '<label style="font-size:11px">Prove it with <select id="athome-proof-who" onchange="athomeProofChange()">' + opts + '</select></label> ' +
     '<input type="password" autocomplete="off" id="athome-proof-code" class="filter" style="width:220px;margin:0 0 0 6px" placeholder="Type the recovery code" hidden />';
@@ -472,6 +472,7 @@ async function athomeProof() {
   return { proof: proof };
 }
 function athomeNoticeText(body) {
+  if (body && body.notice === 'lost') return ' ' + (body.notice_note || 'The notice to your desk could not be written down.');
   return body && body.notice === 'owed' ? ' Your desk could not be told yet; the notice is written down and goes out when the database is back.' : (body && body.notice === 'sent' ? ' Your desk (For you) was told.' : '');
 }
 
@@ -521,8 +522,12 @@ function athomeConfirmCode() {
 async function athomeCancelCode(btn) {
   var box = $('athome-cancel-confirm');
   if (!box || !box.checked) { athomeMsg('Tick "I do not want this code" first.'); return; }
+  var given = await athomeProof();
+  if (given.error) { athomeMsg(given.error.replace('nothing was added', 'nothing was removed')); return; }
   btn.disabled = true;
-  var r = await athomeCall('/soul-key/envelope/remove', 'POST', { recipient: btn.getAttribute('data-id') });
+  var payload = { recipient: btn.getAttribute('data-id'), proof: given.proof };
+  var r = await athomeCall('/soul-key/envelope/remove', 'POST', payload);
+  payload.proof = null; given.proof = null;
   if (r.status >= 400 || (r.body && r.body.error)) {
     btn.disabled = false;
     athomeMsg(athomeErrorText(r.body, 'The code could not be removed. It is still on screen.'));

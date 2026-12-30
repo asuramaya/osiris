@@ -17,13 +17,14 @@ SINGLE-USE REQUESTS. A drill and a key enrollment each start by asking for a tok
 use): the browser cannot reuse an old answer, and a stale tab cannot finish somebody else's
 enrollment. The tokens live in this process only.
 
-ADDING A WAY IN NEEDS A PROOF. Adding a recovery code or a security key first needs the touch of
-a security key that is already in the envelope, or, where that key is lost, one of its recovery
-codes typed in: the request carries `proof` = {recipient, nonce, prf | code}, the nonce from that
-recipient's challenge, used once. The key that proof opens is the one sealed (never the key the
-box holds for unattended use). This stops accidents and casual misuse: somebody who controls
-the user account can still read the key file on this computer. Every add and every removal is
-told to the operator's desk (`envelope_notice`).
+ADDING OR REMOVING A WAY IN NEEDS A PROOF. Adding a recovery code or a security key, and
+removing one, first needs the touch of a security key that is already in the envelope, or, where
+that key is lost, one of its recovery codes typed in: the request carries `proof` =
+{recipient, nonce, prf | code}, the nonce from that recipient's challenge, used once. The key
+that proof opens is the one sealed (never the key the box holds for unattended use). This
+stops accidents and casual misuse: somebody who controls the user account can still read the
+key file on this computer. Every add and every removal is told to the operator's desk
+(`envelope_notice`).
 
 Nothing here talks to a device, so nothing here can hang waiting for a touch."""
 from __future__ import annotations
@@ -229,7 +230,7 @@ async def add_code(label: object, proof: object = None, pool: Any = None) -> dic
         return out
     rec = out["recipient"]
     return {"id": rec["id"], "kind": rec["kind"], "label": rec["label"], "code": out["code"],
-            "notice": out.get("notice")}
+            "notice": out.get("notice"), "notice_note": out.get("notice_note")}
 
 
 def add_key_begin(label: object) -> dict[str, Any]:
@@ -277,21 +278,27 @@ async def add_key_finish(
         return out
     rec = out["recipient"]
     return {"id": rec["id"], "kind": rec["kind"], "label": rec["label"],
-            "notice": out.get("notice")}
+            "notice": out.get("notice"), "notice_note": out.get("notice_note")}
 
 
 async def remove(
-    recipient_id: object, *, allow_no_hardware: bool = False, pool: Any = None,
+    recipient_id: object, *, allow_no_hardware: bool = False, proof: object = None,
+    pool: Any = None,
 ) -> dict[str, Any]:
+    """Remove one way in, after the same proof as an add. Told to the desk like every change."""
     if not isinstance(recipient_id, str) or not recipient_id:
         return {"error": "name the recipient to remove"}
+    opened, why = _open_proof(proof)
+    if opened is None:
+        return {"error": str(why).replace("nothing was added", "nothing was removed")}
     known = {r["id"]: r for r in _listed()}.get(recipient_id)
-    return await envelope_notice.with_notice(
-        envelope_notice.REMOVED, label=str((known or {}).get("label") or ""),
-        kind=(known or {}).get("kind"), way=envelope_notice.WAY_CONSOLE, pool=pool,
-        rid=recipient_id,
-        change=lambda: soul_envelope.envelope_remove(
-            recipient_id, allow_no_hardware=allow_no_hardware))
+    with opened:
+        return await envelope_notice.with_notice(
+            envelope_notice.REMOVED, label=str((known or {}).get("label") or ""),
+            kind=(known or {}).get("kind"), way=envelope_notice.WAY_CONSOLE, pool=pool,
+            rid=recipient_id,
+            change=lambda: soul_envelope.envelope_remove(
+                recipient_id, allow_no_hardware=allow_no_hardware, proof=opened))
 
 
 def _listed() -> list[dict[str, Any]]:

@@ -2052,8 +2052,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
     async def soul_key_envelope_remove_route(
         request: Request, p: asyncpg.Pool = Depends(get_pool),
     ) -> JSONResponse:
-        """Remove one recipient (never the last, never the last security key unless told).
-        Removing does not revoke a copy already taken: only rotating the key does."""
+        """Remove one recipient (never the last, never the last security key unless told), after
+        the same proof as an add. Removing does not revoke a copy already taken: only rotating the
+        key does."""
         from src.orchestrator import envelope_console
 
         if (denied := _envelope_guard(request)) is not None:
@@ -2061,7 +2062,7 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         body = await _envelope_body(request)
         return _envelope_reply(await envelope_console.remove(
             body.get("recipient"), allow_no_hardware=body.get("allow_no_hardware") is True,
-            pool=p))
+            proof=body.get("proof"), pool=p))
 
     @app.get("/soul-key/at-home")
     async def soul_key_at_home_route(

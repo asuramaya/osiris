@@ -247,14 +247,18 @@ async def test_remove_keeps_the_cli_guards_and_says_it_does_not_revoke(
     soul_envelope.envelope_add_code(label="paper", proof=soul_envelope.OpenResult(
         soul_envelope.STATUS_OK, "k1", None, KEY))
 
-    only_hw = await client.post("/soul-key/envelope/remove", json={"recipient": "k1"})
+    only_hw = await client.post("/soul-key/envelope/remove", json={
+        "recipient": "k1", "proof": await _proof(client)})
     assert only_hw.status_code == 400 and "last hardware key" in only_hw.json()["error"]
-    unknown = await client.post("/soul-key/envelope/remove", json={"recipient": "zz"})
+    unknown = await client.post("/soul-key/envelope/remove", json={
+        "recipient": "zz", "proof": await _proof(client)})
     assert unknown.status_code == 404
-    removed = await client.post("/soul-key/envelope/remove", json={"recipient": "c2"})
+    removed = await client.post("/soul-key/envelope/remove", json={
+        "recipient": "c2", "proof": await _proof(client)})
     assert removed.status_code == 200 and "does not revoke" in removed.json()["note"]
     assert [r["id"] for r in json.loads(path.read_text())["recipients"]] == ["k1"]
-    last = await client.post("/soul-key/envelope/remove", json={"recipient": "k1"})
+    last = await client.post("/soul-key/envelope/remove", json={
+        "recipient": "k1", "proof": await _proof(client)})
     assert last.status_code == 400 and "only recipient" in last.json()["error"]
 
 

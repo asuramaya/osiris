@@ -109,11 +109,36 @@ def cancel(note: str) -> None:
     _edit(drop)
 
 
+def _compare(record: dict[str, Any], now_in: dict[str, dict[str, Any]], when: datetime,
+             *, own: str | None = None) -> int:
+    """Make every difference between who was last seen and who is in the file an owed notice (the
+    way: outside our commands), and bring the list of who was seen up to date. `own` is a way in
+    that a command of ours has just added or removed: it is not told as a change past our
+    commands. The first look (nothing seen yet) only remembers. Returns how many were made owed."""
+    seen = (record.get(_SEEN) or {}).get("recipients")
+    made = 0
+    if isinstance(seen, dict):
+        owed_now = dict(record.get(_OWED) or {})
+        for rid, info in now_in.items():
+            if rid not in seen and rid != own:
+                owed_now[secrets.token_hex(4)] = _owed_entry(ADDED, rid, info, when)
+                made += 1
+        for rid, info in seen.items():
+            if rid not in now_in and rid != own:
+                owed_now[secrets.token_hex(4)] = _owed_entry(REMOVED, rid, info, when)
+                made += 1
+        record[_OWED] = owed_now
+    record[_SEEN] = {"recipients": now_in, "at": when.isoformat()}
+    return made
+
+
 def confirm(note: str, *, recipient: dict[str, Any]) -> None:
-    """The change was made: the notice is now owed in full words, and the list of who is in the
-    envelope that the regular check compares with is brought up to date, so our own change is not
-    told a second time as one made past our commands."""
+    """The change was made: the notice is now owed in full words. Whatever else differs between
+    the file and who was last seen (a way in added or removed past our commands, not told yet) is
+    made owed at this moment, before our own change is remembered, so a command of ours never
+    swallows what the check has not looked at yet."""
     when = _now()
+    now_in = _recipients()
 
     def settle(record: dict[str, Any]) -> None:
         owed = dict(record.get(_OWED) or {})
@@ -127,7 +152,8 @@ def confirm(note: str, *, recipient: dict[str, Any]) -> None:
             way=str(entry["way"]), when=when))
         owed[note] = entry
         record[_OWED] = owed
-        record[_SEEN] = {"recipients": _recipients() or {}, "at": when.isoformat()}
+        if now_in is not None:
+            _compare(record, now_in, when, own=rid)
     _edit(settle)
 
 
@@ -213,21 +239,7 @@ def find_changes() -> int:
 
     def compare(record: dict[str, Any]) -> None:
         nonlocal made
-        seen = (record.get(_SEEN) or {}).get("recipients")
-        if not isinstance(seen, dict):
-            record[_SEEN] = {"recipients": now_in, "at": when.isoformat()}
-            return
-        owed_now = dict(record.get(_OWED) or {})
-        for rid, info in now_in.items():
-            if rid not in seen:
-                owed_now[secrets.token_hex(4)] = _owed_entry(ADDED, rid, info, when)
-                made += 1
-        for rid, info in seen.items():
-            if rid not in now_in:
-                owed_now[secrets.token_hex(4)] = _owed_entry(REMOVED, rid, info, when)
-                made += 1
-        record[_OWED] = owed_now
-        record[_SEEN] = {"recipients": now_in, "at": when.isoformat()}
+        made = _compare(record, now_in, when)
     _edit(compare)
     return made
 
@@ -239,6 +251,9 @@ def _owed_entry(action: str, rid: str, info: dict[str, Any], when: datetime) -> 
                           rid=rid, way=WAY_PAST, when=when)}
 
 
+NOT_WRITTEN = ("the change was made, but the notice to your desk could not be written down. Tell "
+               "your desk yourself, and check the envelope with `osiris soul-key envelope list`: "
+               "the daily check will also tell a change it finds there")
 NOT_PROMISED = ("nothing was changed: the notice to you could not be written down first, and a "
                 "way in is never changed without one")
 
@@ -269,7 +284,14 @@ async def with_notice(
     if "error" in out or not isinstance(made, dict):
         await asyncio.to_thread(cancel, note)
         return out
-    await asyncio.to_thread(confirm, note, recipient=made)
+    try:
+        await asyncio.to_thread(confirm, note, recipient=made)
+    except Exception:  # noqa: BLE001 - the change was made: its result (a new code) must come back
+        log.warning("a notice about the envelope could not be written down after the change",
+                    exc_info=True)
+        out["notice"] = "lost"
+        out["notice_note"] = NOT_WRITTEN
+        return out
     out["notice"] = "owed"
     if pool is not None:
         try:

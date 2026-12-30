@@ -1185,7 +1185,7 @@ async def _envelope_pool(pool: asyncpg.Pool | None) -> asyncpg.Pool | None:
         return None
 
 
-def _terminal_proof(path: str | None, proof_id: str | None) -> Any:
+def _terminal_proof(path: str | None, proof_id: str | None, doing: str = "added") -> Any:
     """Prove it is you before a way in is added: the touch (and PIN) of a security key that is
     already in the envelope, or, where that key is lost, one of its recovery codes typed in.
     Returns the opening (the key it opened is the one sealed) or None after a plain line on stderr.
@@ -1221,7 +1221,7 @@ def _terminal_proof(path: str | None, proof_id: str | None) -> Any:
         opened = soul_envelope.envelope_open(chosen["id"], path=path, interactive=True)
     if opened.status != soul_envelope.STATUS_OK:
         opened.close()
-        print("osiris soul-key envelope: nothing was added: it was not proven it is you "
+        print(f"osiris soul-key envelope: nothing was {doing}: it was not proven it is you "
               f"({opened.reason}).", file=sys.stderr)
         return None
     return opened
@@ -1258,9 +1258,12 @@ async def _envelope_command(
     of a pipe or --json, never logged. A hardware key needs to be plugged in, and its PIN and
     touch are asked for at the terminal.
 
-    Adding a way in (add-key, add-code) first needs a proof: the touch of a security key already in
-    the envelope, or a recovery code of it where that key is lost (--proof). That stops accidents
-    and casual misuse; it does not stop somebody who controls this user account."""
+    Adding or removing a way in (add-key, add-code, remove) first needs a proof: the touch of a
+    security key already in the envelope, or a recovery code of it where that key is lost
+    (--proof). That stops accidents and casual misuse; it does not stop somebody who controls this
+    user account. If every security key and every recovery code is lost, none can be added or
+    removed with these commands: the key on this computer still works, and `osiris soul-key
+    rotate`, which needs no proof, makes every old copy useless."""
     from src import cli_render as render
     from src.ingest import soul_envelope
     from src.orchestrator import envelope_notice
@@ -1321,11 +1324,16 @@ async def _envelope_command(
                 recipient) or {}
         except soul_envelope.EnvelopeUnreadable:
             known = {}
-        out = await envelope_notice.with_notice(
-            envelope_notice.REMOVED, label=str(known.get("label") or ""), kind=known.get("kind"),
-            way=envelope_notice.WAY_TERMINAL, pool=db, rid=recipient,
-            change=lambda: soul_envelope.envelope_remove(
-                recipient, path=path, allow_no_hardware=allow_no_hardware))
+        soul_envelope.harden_process()  # no core dump while a key is in memory
+        opened = await asyncio.to_thread(_terminal_proof, path, proof_id, "removed")
+        if opened is None:
+            return 1
+        with opened:
+            out = await envelope_notice.with_notice(
+                envelope_notice.REMOVED, label=str(known.get("label") or ""),
+                kind=known.get("kind"), way=envelope_notice.WAY_TERMINAL, pool=db, rid=recipient,
+                change=lambda: soul_envelope.envelope_remove(
+                    recipient, path=path, allow_no_hardware=allow_no_hardware, proof=opened))
     else:  # verify
         try:
             kinds = {r["id"]: r["kind"] for r in soul_envelope.envelope_recipients(path=path)}
@@ -1348,9 +1356,11 @@ async def _envelope_command(
               file=sys.stderr)
         render.emit(out, as_json=as_json, title=title)
         return 1
-    notice = out.pop("notice", None)
+    notice, note = out.pop("notice", None), out.pop("notice_note", None)
     render.emit(out, as_json=as_json, title=title)
-    if notice == "sent":
+    if notice == "lost":
+        print(f"Note: {note}", file=sys.stderr)
+    elif notice == "sent":
         print("Your desk (For you) was told about this change.")
     elif notice == "owed":
         print("Your desk could not be told yet (the database is away). The notice is written "
@@ -9445,16 +9455,20 @@ def _build_parser() -> argparse.ArgumentParser:
              "if that key is lost, type one of its recovery codes (--proof). That stops "
              "accidents and casual misuse; it does not stop somebody who controls your user "
              "account. Every add and remove is told to your desk (For you). "
-             "remove: drop a recipient (never the last one, nor the last security key). "
+             "remove: drop a recipient (never the last one, nor the last security key); it asks "
+             "for the same proof. If every security key and every recovery code is lost, "
+             "nothing can be added or removed here: the key on this computer still works, and "
+             "`osiris soul-key rotate`, which needs no proof, makes every old copy useless. "
              "verify: prove one recipient opens the key (touch, or type its code)")
     p_soul_key.add_argument("--recipient", default=None,
                             help="envelope remove/verify: the recipient id from `envelope list`")
     p_soul_key.add_argument("--label", default=None,
                             help="envelope add-key/add-code: a name for the new recipient")
     p_soul_key.add_argument("--proof", default=None,
-                            help="envelope add-key/add-code: the id of the way in you prove it is "
-                                 "you with (a security key you touch, or a recovery code you type "
-                                 "in where that key is lost); the first security key when left out")
+                            help="envelope add-key/add-code/remove: the id of the way in you "
+                                 "prove it is you with (a security key you touch, or a recovery "
+                                 "code you type in where that key is lost); the first security "
+                                 "key when left out")
     p_soul_key.add_argument("--allow-no-hardware", dest="allow_no_hardware",
                             action="store_true",
                             help="envelope remove: allow removing the last security key")

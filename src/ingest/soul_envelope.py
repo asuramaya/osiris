@@ -280,6 +280,24 @@ def code_wrap_key(code: str, salt: bytes, params: dict[str, Any]) -> Fernet:
 ERR_NO_PROOF = ("nothing was added: first prove it is you, with the touch of a security key "
                 "that is already in the envelope, or, if that key is lost, one of its "
                 "recovery codes")
+ERR_NO_PROOF_REMOVE = ERR_NO_PROOF.replace("nothing was added", "nothing was removed")
+
+
+_OLDER_KEY = ("the envelope protects an older key than the live one (the key was rotated "
+              "since); re-seal the envelope to the current key first")
+
+
+def _older_key_error(path: str | None, blob: dict[str, Any], key: bytes) -> dict[str, str] | None:
+    """The refusal when the envelope protects an older key than the one in use. Two checks: the key
+    the proof opened against the envelope's record, and the fingerprint of the key in use (the
+    cached one, never the key itself) against it: a proof always opens the envelope's own key, so
+    after a rotate only the second one can tell. Where the live key's fingerprint is not known, it
+    cannot be told and the first check stands, as in `envelope_check`."""
+    recorded = blob.get("key_fingerprint")
+    live = cached_key_fingerprint(path=path)
+    if key_fingerprint(key) != recorded or (live is not None and live != recorded):
+        return {"error": _OLDER_KEY}
+    return None
 
 
 def _proof_key(proof: OpenResult | None) -> bytes | None:
@@ -316,9 +334,8 @@ def envelope_add_code(
         blob = _read_blob(recovery_path)
     except (OSError, ValueError) as exc:
         return {"error": f"the recovery file cannot be read: {exc}"}
-    if key_fingerprint(key) != blob.get("key_fingerprint"):
-        return {"error": "the envelope protects an older key than the live one (the key was "
-                         "rotated since); re-seal the envelope to the current key first"}
+    if (stale := _older_key_error(path, blob, key)) is not None:
+        return stale
     code = generate_recovery_code()
     salt = secrets.token_bytes(_SCRYPT_SALT_BYTES)
     token = code_wrap_key(code, salt, _SCRYPT).encrypt(key)
@@ -333,13 +350,22 @@ def envelope_add_code(
 
 def envelope_remove(
     recipient_id: str, *, path: str | None = None, allow_no_hardware: bool = False,
+    proof: OpenResult | None = None,
 ) -> dict[str, Any]:
     """Drops one recipient from the envelope: only the file changes, the data stays as it is.
     Refuses to remove the last recipient (that would lock the store for good) or the last
     hardware recipient (unless `allow_no_hardware`). THIS DOES NOT REVOKE A COPY someone
     already took: a recipient that held a wrapped copy of the key could still have kept it.
     Only rotating the key (`osiris soul-key rotate`) makes an old copy useless; the result
-    says so."""
+    says so.
+
+    A removal needs the same proof as an add (`proof`, the opening of an existing recipient): a
+    removal gives nobody access, but it is how somebody at an open terminal could lock the
+    operator out. If every security key and every recovery code is lost, no way in can be added or
+    removed with these commands; the key on this computer still works, and `osiris soul-key
+    rotate`, which needs no proof, makes every old copy useless."""
+    if _proof_key(proof) is None:
+        return {"error": ERR_NO_PROOF_REMOVE}
     recovery_path = recovery_file_path(path=path)
     if not recovery_path.exists():
         return {"error": f"no envelope at {recovery_path}"}
@@ -347,6 +373,9 @@ def envelope_remove(
         blob = _read_blob(recovery_path)
     except (OSError, ValueError) as exc:
         return {"error": f"the recovery file cannot be read: {exc}"}
+    proved = _proof_key(proof)
+    if proved is not None and (stale := _older_key_error(path, blob, proved)) is not None:
+        return stale
     records = blob["recipients"]
     target = next((r for r in records if r.get("id") == recipient_id), None)
     if target is None:
@@ -413,9 +442,8 @@ def envelope_add_key(
         blob = _read_blob(recovery_path)
     except (OSError, ValueError) as exc:
         return {"error": f"the recovery file cannot be read: {exc}"}
-    if key_fingerprint(key) != blob.get("key_fingerprint"):
-        return {"error": "the envelope protects an older key than the live one (the key was "
-                         "rotated since); re-seal the envelope to the current key first"}
+    if (stale := _older_key_error(path, blob, key)) is not None:
+        return stale
     use_rp = rp_id or next((str(r["rp_id"]) for r in blob["recipients"]
                             if r.get("kind") == KIND_HARDWARE and r.get("rp_id")),
                            soul_crypto._DEFAULT_RP_ID)
@@ -467,9 +495,8 @@ def envelope_add_key_from_prf(
         blob = _read_blob(recovery_path)
     except (OSError, ValueError) as exc:
         return {"error": f"the recovery file cannot be read: {exc}"}
-    if key_fingerprint(key) != blob.get("key_fingerprint"):
-        return {"error": "the envelope protects an older key than the live one (the key was "
-                         "rotated since); re-seal the envelope to the current key first"}
+    if (stale := _older_key_error(path, blob, key)) is not None:
+        return stale
     try:
         cred = _b64_tolerant(credential_id)
     except (ValueError, TypeError):

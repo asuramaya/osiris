@@ -173,6 +173,11 @@ def _v2_with_keys(keyfile: str, *recipients: dict[str, Any]) -> Path:
                             "recipients": list(recipients), "serial": len(recipients)})
 
 
+def _remove(rid: str, **kw: Any) -> dict[str, Any]:
+    """A removal after a proof (the key stands in for a touch or a typed code)."""
+    return soul_envelope.envelope_remove(rid, proof=_proof(RAW), **kw)
+
+
 def _mode(path: Path) -> int:
     import stat
 
@@ -221,31 +226,30 @@ def test_adding_refuses_without_an_envelope_or_for_an_older_key(keyfile: str) ->
 def test_ids_are_never_reused_after_a_removal(keyfile: str) -> None:
     _v2_with_keys(keyfile, _hw("k1"))
     first = soul_envelope.envelope_add_code(path=keyfile, proof=_proof(RAW))["recipient"]["id"]
-    assert soul_envelope.envelope_remove(first, path=keyfile)["removed"]["id"] == first
+    assert _remove(first, path=keyfile)["removed"]["id"] == first
     second = soul_envelope.envelope_add_code(path=keyfile, proof=_proof(RAW))["recipient"]["id"]
     assert first == "c2" and second == "c3"
 
 
 def test_removal_keeps_one_way_in_and_one_hardware_key(keyfile: str) -> None:
     _v2_with_keys(keyfile, _hw("k1"))
-    only = soul_envelope.envelope_remove("k1", path=keyfile)
+    only = _remove("k1", path=keyfile)
     assert "only recipient" in only["error"]
     soul_envelope.envelope_add_code(path=keyfile, proof=_proof(RAW))
-    last_hw = soul_envelope.envelope_remove("k1", path=keyfile)
+    last_hw = _remove("k1", path=keyfile)
     assert "last hardware key" in last_hw["error"]
-    forced = soul_envelope.envelope_remove("k1", path=keyfile, allow_no_hardware=True)
+    forced = _remove("k1", path=keyfile, allow_no_hardware=True)
     assert forced["removed"]["id"] == "k1" and forced["remaining"] == ["c2"]
     assert "does not revoke a copy" in forced["note"] and "rotate" in forced["note"]
-    assert "no recipient" in soul_envelope.envelope_remove("zz", path=keyfile)["error"]
-    assert "no envelope" in soul_envelope.envelope_remove(
-        "k1", path=keyfile + "-nope")["error"]
+    assert "no recipient" in _remove("zz", path=keyfile)["error"]
+    assert "no envelope" in _remove("k1", path=keyfile + "-nope")["error"]
 
 
 def test_removing_a_second_hardware_key_is_fine_and_the_legacy_mirror_follows(
     keyfile: str,
 ) -> None:
     path = _v2_with_keys(keyfile, _hw("k1"), _hw("k2"))
-    out = soul_envelope.envelope_remove("k1", path=keyfile)
+    out = _remove("k1", path=keyfile)
     assert out["remaining"] == ["k2"]
     blob = json.loads(path.read_text())
     assert blob["credential_id"] == _b64(b"cred-k2")      # the version 1 reader follows k2
@@ -264,7 +268,7 @@ def test_a_failed_write_leaves_the_old_file_and_no_temp_file(
 
     monkeypatch.setattr(os, "replace", boom)
     with pytest.raises(OSError):
-        soul_envelope.envelope_remove("k2", path=keyfile)
+        _remove("k2", path=keyfile)
     assert path.read_bytes() == before
     assert not [p for p in path.parent.iterdir() if p.name.startswith(".envelope-")]
 
@@ -586,3 +590,16 @@ def test_a_proof_for_another_key_than_the_envelope_protects_is_refused(keyfile: 
     for out in _all_adds(keyfile, other):
         assert "older key than the live one" in out["error"]
     assert path.read_bytes() == before
+
+
+def test_removing_needs_the_same_proof_and_writes_nothing_without_it(keyfile: str) -> None:
+    path = _v2_with_keys(keyfile, _hw("k1"), _hw("k2"))
+    before = path.read_bytes()
+    failed = soul_envelope.OpenResult(soul_envelope.STATUS_NEEDS_OPERATOR, "k1", "touch needed")
+    for proof in (None, failed):
+        out = soul_envelope.envelope_remove("k2", path=keyfile, proof=proof)
+        assert out == {"error": soul_envelope.ERR_NO_PROOF_REMOVE}
+    other = _proof(b"fedcba9876543210fedcba9876543210")
+    assert "older key" in soul_envelope.envelope_remove("k2", path=keyfile, proof=other)["error"]
+    assert path.read_bytes() == before
+    assert _remove("k2", path=keyfile)["removed"]["id"] == "k2"

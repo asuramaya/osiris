@@ -73,7 +73,7 @@ osiris soul-key envelope list                 # who the key is sealed to
 osiris soul-key envelope check                # look the file over, opens nothing
 osiris soul-key envelope add-key  [--label L] [--proof ID]  # seal to one more security key
 osiris soul-key envelope add-code [--label L] [--proof ID]  # seal to a recovery code, shown once on screen
-osiris soul-key envelope remove  --recipient ID   # never the last one; the last security key only with --allow-no-hardware
+osiris soul-key envelope remove  --recipient ID [--proof ID]  # never the last one; the last security key only with --allow-no-hardware
 osiris soul-key envelope verify  --recipient ID   # prove one recipient opens it
 osiris envelope-drill                         # prove every recipient opens it
 ```
@@ -81,13 +81,18 @@ osiris envelope-drill                         # prove every recipient opens it
 Only you can open a recipient, at a terminal. A daily check puts a line on the desk when a
 recipient has not been proven lately.
 
-**Adding a way in needs a proof.** `add-key` and `add-code` first ask you to prove it is you: touch a
+**Adding or removing a way in needs a proof.** `add-key`, `add-code` and `remove` first ask you to prove it is you: touch a
 security key that is already in the envelope, or, if that key is lost, type one of its recovery codes
 (name it with `--proof ID`; the first security key is used when you do not). The key that proof opens
 is the one that gets sealed, never the key this computer holds for unattended use, and nothing is
 written without it. The console asks the same, at both doors. The first security key of a new
 computer is still enrolled with `enroll-recovery`, which asks for no earlier proof because there is
 none.
+
+**If every security key and every recovery code is lost,** nothing can be added or removed with these
+commands: they cannot be proven. The key on this computer still opens the store. Run
+`osiris soul-key rotate`, which needs no proof, so that every copy taken before is useless, then
+enroll again (see Rotating the key below).
 
 **Every add and every removal is told to you.** One line goes to the desk (For you) in plain words:
 what was added or removed, its label, when, from the terminal or the console, and what to do if it

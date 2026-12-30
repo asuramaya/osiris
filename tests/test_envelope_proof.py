@@ -108,7 +108,8 @@ async def test_every_add_and_every_removal_reaches_the_desk_in_plain_words_witho
     _write_envelope([_hardware()])
     added = (await client.post("/soul-key/envelope/add-code", json={
         "label": "paper", "proof": await _proof(client)})).json()
-    removed = await client.post("/soul-key/envelope/remove", json={"recipient": "c2"})
+    removed = await client.post("/soul-key/envelope/remove", json={
+        "recipient": "c2", "proof": await _proof(client)})
     assert removed.status_code == 200 and removed.json()["notice"] == "sent"
     first, second = await _desk(actions)
     assert 'a recovery code named "paper" (c2)' in first and "from the console" in first
@@ -159,7 +160,7 @@ async def test_a_refused_change_leaves_no_notice_behind(actions: Actions) -> Non
     out = await envelope_notice.with_notice(
         envelope_notice.REMOVED, label="yubikey", kind=soul_envelope.KIND_HARDWARE,
         way=envelope_notice.WAY_TERMINAL, pool=actions.pool, rid="k1",
-        change=lambda: soul_envelope.envelope_remove("k1"))     # the only recipient: refused
+        change=lambda: soul_envelope.envelope_remove("k1", proof=PROOF_OF_K1))   # only recipient: refused
     assert "error" in out and not envelope_notice.owed() and await _desk(actions) == []
 
 
@@ -310,6 +311,9 @@ async def test_the_terminal_keeps_working_with_the_database_away_and_the_notice_
         return None
 
     monkeypatch.setattr("src.cli._envelope_pool", away)
+    real_open = soul_envelope.envelope_open
+    monkeypatch.setattr(soul_envelope, "envelope_open", lambda rid, **kw: (
+        real_open(rid, path=kw.get("path"), prf=PRF) if kw.get("interactive") else real_open(rid, **kw)))
     out = await cmd_soul_key("envelope", path=None, envelope_action="remove", recipient="c2")
     assert out == 0 and "could not be told yet" in capsys.readouterr().out
     (note,) = envelope_notice.owed().values()
@@ -352,3 +356,108 @@ async def test_the_first_enrollment_is_told_too_and_is_not_taken_for_a_change_pa
     assert out["notice"] == "sent" and envelope_notice.find_changes() == 0
     (line,) = await _desk(actions)
     assert 'a security key named "yubikey" (k1)' in line and "from the terminal" in line
+
+
+# --- removing needs the same proof -------------------------------------------------------------
+
+async def test_no_proof_removes_nothing_at_any_door_and_a_removal_after_a_proof_is_told(
+    client: httpx.AsyncClient, actions: Actions, monkeypatch: pytest.MonkeyPatch, capsys: Any,
+) -> None:
+    path = _write_envelope([_hardware()])
+    paper = soul_envelope.envelope_add_code(label="paper", proof=PROOF_OF_K1)["code"]
+    before = path.read_bytes()
+    assert soul_envelope.envelope_remove("c2")["error"] == soul_envelope.ERR_NO_PROOF_REMOVE
+    bare = await client.post("/soul-key/envelope/remove", json={"recipient": "c2"})
+    assert bare.status_code == 400 and "nothing was removed" in bare.json()["error"]
+    wrong = await client.post("/soul-key/envelope/remove", json={
+        "recipient": "c2", "proof": {**await _proof(client), "prf": _b64(b"x" * 32)}})
+    assert wrong.status_code == 400 and "nothing was removed" in wrong.json()["error"]
+    # the terminal: no key to touch means nothing is removed
+    from src.ingest import soul_crypto
+
+    monkeypatch.setattr(soul_crypto, "_find_fido2_device", lambda: None)
+    monkeypatch.setattr("src.cli._envelope_pool", _no_pool)
+    assert await cmd_soul_key("envelope", path=None, envelope_action="remove", recipient="c2",
+                              pool=actions.pool) == 1
+    assert "nothing was removed" in capsys.readouterr().err
+    assert path.read_bytes() == before and await _desk(actions) == []
+    # a lost key: a recovery code proves it, and the removal is told
+    soul_envelope.envelope_add_code(label="second", proof=PROOF_OF_K1)           # c3
+    ch = (await client.get("/soul-key/envelope/c2/challenge")).json()
+    done = await client.post("/soul-key/envelope/remove", json={"recipient": "c3", "proof": {
+        "recipient": "c2", "nonce": ch["nonce"], "code": paper}})
+    assert done.status_code == 200 and done.json()["notice"] == "sent"
+    assert [r["id"] for r in json.loads(path.read_text())["recipients"]] == ["k1", "c2"]
+    (line,) = await _desk(actions)
+    assert "was removed" in line and 'named "second" (c3)' in line and paper not in line
+
+
+# --- three gaps found in review of the first commit ----------------------------------------------
+
+async def test_a_change_past_our_commands_is_not_swallowed_by_a_later_command_of_ours(
+    actions: Actions,
+) -> None:
+    path = _write_envelope([_hardware()])
+    assert envelope_notice.find_changes() == 0                      # who is there is remembered
+    blob = json.loads(path.read_text())
+    blob["recipients"].append({**_hardware("k9"), "label": "edited in by hand"})   # at 10
+    path.write_text(json.dumps(blob))
+    out = await envelope_notice.with_notice(                                        # at 11
+        envelope_notice.ADDED, label="paper", kind=soul_envelope.KIND_CODE,
+        way=envelope_notice.WAY_TERMINAL, pool=actions.pool,
+        change=lambda: soul_envelope.envelope_add_code(label="paper", proof=PROOF_OF_K1))
+    assert out["notice"] == "sent"
+    lines = await _desk(actions)
+    assert len(lines) == 2
+    by_hand = next(x for x in lines if "k9" in x)
+    assert "outside our commands" in by_hand and "edited in by hand" in by_hand
+    assert any('named "paper" (c2)' in x and "from the terminal" in x for x in lines)
+    assert envelope_notice.find_changes() == 0 and await envelope_notice.deliver(actions.pool) == []
+
+
+async def test_an_envelope_of_an_older_key_takes_no_new_way_in_and_loses_none_after_a_rotate(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = _write_envelope([_hardware()])
+    soul_envelope.envelope_add_code(label="paper", proof=PROOF_OF_K1)
+    before = path.read_bytes()
+    from src.ingest.soul_crypto import key_fingerprint
+
+    # the key in use is a newer one than the one the envelope protects (a rotate happened)
+    monkeypatch.setattr(soul_envelope, "cached_key_fingerprint",
+                        lambda path=None: key_fingerprint(b"a newer key"))
+    results = [
+        soul_envelope.envelope_add_code(proof=PROOF_OF_K1),
+        soul_envelope.envelope_add_key(proof=PROOF_OF_K1),
+        soul_envelope.envelope_add_key_from_prf(
+            credential_id=_b64(b"c" * 16), salt=b"s" * 32, rp_id="localhost", prf=b"p" * 32,
+            proof=PROOF_OF_K1),
+        soul_envelope.envelope_remove("c2", proof=PROOF_OF_K1),
+    ]
+    for out in results:
+        assert "older key than the live one" in out["error"]
+    assert path.read_bytes() == before
+
+
+async def test_the_code_is_never_lost_when_the_notice_cannot_be_written_or_sent(
+    client: httpx.AsyncClient, actions: Actions, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = _write_envelope([_hardware()])
+
+    def breaks(*a: Any, **k: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(envelope_notice, "confirm", breaks)
+    out = await envelope_notice.with_notice(
+        envelope_notice.ADDED, label="paper", kind=soul_envelope.KIND_CODE,
+        way=envelope_notice.WAY_TERMINAL, pool=actions.pool,
+        change=lambda: soul_envelope.envelope_add_code(label="paper", proof=PROOF_OF_K1))
+    assert len(out["code"].split("-")) == 8 and out["recipient"]["id"] == "c2"   # the person gets it
+    assert out["notice"] == "lost" and "could not be written down" in out["notice_note"]
+    assert [r["id"] for r in json.loads(path.read_text())["recipients"]] == ["k1", "c2"]
+    # the same at the console door: the code still comes back, with the plain note
+    added = await client.post("/soul-key/envelope/add-code", json={
+        "label": "again", "proof": await _proof(client)})
+    body = added.json()
+    assert added.status_code == 200 and len(body["code"].split("-")) == 8
+    assert body["notice"] == "lost" and "could not be written down" in body["notice_note"]
