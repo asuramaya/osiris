@@ -12,8 +12,16 @@ function condensingWhy(c) {
 function condensingNow(a) { return a && a.state === 'condensing' && a.condensing || null; }
 function condensingClock(iso) { var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
 // The live line at the foot of the chat; '' when nothing is condensed
+// Settling and condensing as one act (orchestrator/condense_act.py): while the program's own condensing has not begun, one line says
+// where the act is (waiting for the turn to end, saving its hand-over, or that no hand-over came, with the choice).
+function condenseActHtml(a) {
+  var c = a && a.condense_act; if (!c || condensingNow(a)) return '';
+  var job = homeText(a.id);
+  return '<p class="talk-condensing" role="status" data-condense-act="' + homeText(c.phase) + '">' + markSvg('condensing') + '<span>' + homeText(c.line) + '</span>' +
+    (c.phase === 'unsaved' ? ' <button type="button" class="home-act" data-condense="anyway" data-job="' + job + '">Condense anyway</button> <button type="button" class="home-act" data-condense="leave" data-job="' + job + '">Leave it</button>' : '') + '</p>';
+}
 function condensingLineHtml(a) {
-  var c = condensingNow(a); if (!c) return '';
+  var c = condensingNow(a); if (!c) return condenseActHtml(a);
   return '<p class="talk-condensing" role="status">' + markSvg('condensing') + '<span>' + homeText('Its memory is being condensed since ' + condensingClock(c.since) + '. ' + condensingWhy(c)) + '</span></p>';
 }
 function condensedTook(ms) {
@@ -27,4 +35,4 @@ function condensedWords(it, name) {
   return condensingClock(it.at) + ' ' + name + ' condensed its memory. ' + why + condensedTook(c.ms) +
     (typeof c.before === 'number' && typeof c.after === 'number' ? ' It held about ' + k(c.before) + ' tokens before and about ' + k(c.after) + ' after.' : '');
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { condensingNow, condensingWhy, condensingLineHtml, condensedWords };
+if (typeof module !== 'undefined' && module.exports) module.exports = { condensingNow, condensingWhy, condensingLineHtml, condenseActHtml, condensedWords };

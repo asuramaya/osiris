@@ -690,6 +690,7 @@ def _time_machine_reads_nothing_of_this_machines(
     monkeypatch.setenv("OSIRIS_TM_SCRATCH", str(own / "scratch"))
     monkeypatch.setenv("OSIRIS_TM_DRILL_FILE", str(own / "time_machine_drill.json"))
     monkeypatch.setenv("OSIRIS_CONDENSING_DIR", str(own / "condensing"))
+    monkeypatch.setenv("OSIRIS_CONDENSE_ACTS_DIR", str(own / "condense-acts"))
     if request.module.__name__.rsplit(".", 1)[-1].startswith("test_time_machine"):
         from src.orchestrator import time_machine
 

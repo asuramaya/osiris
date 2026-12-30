@@ -44,11 +44,12 @@ function outboxDbPut(cid, v) { return outboxDbDo('readwrite', function(s) { retu
 function outboxDbGet(cid) { return outboxDbDo('readonly', function(s) { return s.get(cid); }); }
 function outboxDbDel(cid) { return outboxDbDo('readwrite', function(s) { return s.delete(cid); }).catch(function() { /* gone already */ }); }
 function outboxSave() { try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(OUTBOX.items || [])); } catch (e) { /* not kept */ } }
-// Is this agent condensing its memory? (the list of sessions says so: state 'condensing', with `condensing: {since, by, at}`)
+// Is this agent condensing its memory, or about to (the act of condense_act.py)? (the list of sessions says so: state 'condensing', with `condensing: {since, by, at}`)
 function outboxCondensing(session) {
   var list = typeof talkSessions === 'function' ? talkSessions() : [];
   var s = list.find(function(x) { return String(x.id) === String(session); });
-  return !!s && (s.state === 'condensing' || !!s.condensing);
+  var phase = s && s.condense_act ? s.condense_act.phase : '';   // settling and condensing as one act: words wait while it saves and while it condenses; not while it waits for the turn to end (the agent is at work and takes them as always), nor where the person must choose
+  return !!s && (s.state === 'condensing' || !!s.condensing || phase === 'saving' || phase === 'condensing');
 }
 // Take the words in: they wait. `why` is 'away' (no console) or 'condensing'.
 function outboxHold(cid, path, body, why, opts) {

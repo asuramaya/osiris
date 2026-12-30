@@ -207,6 +207,11 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             catalog_seeding = asyncio.create_task(_seed_catalog_beside(app.state.pool))
         else:
             await seed_catalog(Actions(app.state.pool))
+        # an act of settling and condensing that was going on when the console last stopped is
+        # taken up again from its file (its work was a task of the old process)
+        from src.orchestrator import condense_act
+
+        app.state.acts_resumed = asyncio.create_task(condense_act.resume_all(app.state.pool))
         # manifests = file helpers + search-engine dorking + osint4all suggest sources
         searches = search_manifests()
         app.state.manifests = {**load_manifests(_HELPERS_DIR), **searches, **suggest_manifests()}
@@ -3312,9 +3317,27 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
         """Ask a running session to condense its chat now, keeping what `keep` says. Refused in
         words while it is in a turn. One click of the person: only this console on this machine,
         and nothing else calls it."""
-        from src.orchestrator import agent_chat
+        from src.orchestrator import condense_act
 
-        return _home_guard(request) or await agent_chat.compact(p, body.session, body.keep)
+        return _home_guard(request) or await condense_act.start(p, body.session, body.keep)
+
+    @app.post("/agents/compact/anyway", response_model=None)
+    async def agents_compact_anyway_route(
+        request: Request, body: AgentActBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Condense without a hand-over, after the hand-over did not come. The person's word."""
+        from src.orchestrator import condense_act
+
+        return _home_guard(request) or await condense_act.go_on(p, body.session)
+
+    @app.post("/agents/compact/leave", response_model=None)
+    async def agents_compact_leave_route(
+        request: Request, body: AgentActBody,
+    ) -> dict[str, Any] | JSONResponse:
+        """Leave it: the line goes and nothing is condensed."""
+        from src.orchestrator import condense_act
+
+        return _home_guard(request) or condense_act.leave(body.session)
 
     @app.get("/agents/continue/plan", response_model=None)
     async def agents_continue_plan_route(

@@ -2284,7 +2284,9 @@ def _asked(words: str, **more: Any) -> str:
      + _asked("<task-notification>done") + _asked("\u250c\u2500 osiris mail"), ""),
     (_call("Edit"), "1 tool call"),
     (_call("mcp__osiris__record_decision") + _call("Bash", command="make"), "2 tool calls"),
-    (_asked("One thing more"), "1 new message"),
+    (_asked("One thing more"), ""),         # a message alone: unread mail, not work
+    (_call("mcp__osiris__team") + _call("mcp__osiris__roster") + _call("mcp__osiris__backlog")
+     + _call("mcp__osiris__practices") + _call("mcp__osiris__dossier"), ""),
     (_call("mcp__osiris__send") + _asked("And this"), "1 tool call and 1 new message"),
     (_settle_lines("2026-12-24T11:00:00.000Z", complete=False, call="t2") + _call("Edit"),
      "1 tool call"),

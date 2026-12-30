@@ -302,6 +302,16 @@ async function harnessBack(job) {
   await harnessRead(job); harnessRepaint('.mode-menu button:not([disabled])');
 }
 if (typeof document !== 'undefined') {
+  // after the hand-over did not come: condense anyway, or leave it
+  document.addEventListener('click', async function(e) {
+    var b = e.target.closest && e.target.closest('[data-condense]'); if (!b) return;
+    var path = b.dataset.condense === 'anyway' ? '/agents/compact/anyway' : '/agents/compact/leave';
+    b.disabled = true;
+    var out = await homePost(path, { session: b.dataset.job });
+    HARN.chatSay[b.dataset.job] = { ok: !!out.ok, detail: out.detail || 'It could not be done.' };
+    if (typeof homeLoad === 'function') { try { await homeLoad(); } catch (err) { /* the next look shows it */ } }
+    harnessRepaint();
+  });
   document.addEventListener('click', function(e) {
     var f = e.target.closest && e.target.closest('[data-fork]'); if (!f) return;
     var what = f.dataset.fork;

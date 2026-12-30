@@ -140,7 +140,9 @@ async def test_only_the_console_on_this_machine_can_ask_for_either(actions: Acti
         seen.append(("new", session))
         return {"ok": True, "detail": "done"}
 
-    monkeypatch.setattr(agent_chat, "compact", compact)
+    from src.orchestrator import condense_act
+
+    monkeypatch.setattr(condense_act, "start", compact)
     monkeypatch.setattr(agent_chat, "new_chat", new_chat)
 
     async def call(path: str, body: Any, host: str = "127.0.0.1", **h: str) -> Any:
@@ -160,7 +162,9 @@ def test_nothing_but_the_two_routes_condenses_or_starts_a_new_chat() -> None:
     root = Path(__file__).resolve().parents[1]
     callers = {p.relative_to(root).as_posix() for d in ("src", "scripts") for p in (root / d).rglob("*.py")
                if "agent_chat" in p.read_text() or ".compact(" in p.read_text()}
-    assert callers == {"src/api/app.py", "src/orchestrator/agent_chat.py"}
+    # condense_act.py is the Condense now button's act (hand-over first, then the condensing)
+    assert callers == {"src/api/app.py", "src/orchestrator/agent_chat.py",
+                       "src/orchestrator/condense_act.py"}
 
 
 @pytest.mark.skipif(NODE is None, reason="node not available in this environment")

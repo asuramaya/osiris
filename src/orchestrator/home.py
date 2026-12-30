@@ -16,7 +16,14 @@ from typing import Any
 
 import asyncpg
 
-from src.orchestrator import asked, condensing, harness_process, program_notes, programs
+from src.orchestrator import (
+    asked,
+    condense_act,
+    condensing,
+    harness_process,
+    program_notes,
+    programs,
+)
 from src.orchestrator.line_title import line_title
 from src.orchestrator.requests import REQUEST_DAYS
 
@@ -366,6 +373,9 @@ def sessions(
                                 now) if row is not None else None
         if memory:      # nobody waits for it and it is not at rest, whatever its list says
             state = "condensing"
+        act = condense_act.read(job_id) if row is not None else None
+        if act is not None:
+            condense_act.end_if_over(job_id, bool(memory))
         since = None
         if state == "awaiting":
             since = _FIRST_AWAITED.setdefault(job_id, at or now)
@@ -393,6 +403,8 @@ def sessions(
             **({"waits": waits, "since": since.isoformat()} if state == "awaiting" and since
                else {"condensing": memory, "since": memory["since"]} if memory else {}),
             **({"asked": True} if asked else {}),
+            **({"condense_act": {"phase": act["phase"], "line": condense_act.line(act),
+                                 "since": act["since"], "by": act.get("by")}} if act else {}),
             "project": projects.get(job_id) or Path(cwd).name or "elsewhere",
             "line": line, **({"whole": whole} if whole != line else {}),
             "needs": bool(job.get("needs")), "quiet": quiet,

@@ -12768,6 +12768,8 @@ practice(record|amend) call closes it too. More: consult_canon('settle').
     # prose `_seam_field` puts on every other tool's result (see `_raw_context_pct`'s own
     # docstring). scripts/osiris_hook.py's PreToolUse gate needs a number to compare
     # against MECHANICAL_SETTLE_PCT, not a sentence to parse.
+    from src.orchestrator import context_lens
+
     context_pct = await _raw_context_pct(ctx)
     out: dict[str, Any] = {
         "complete": complete,
@@ -12782,6 +12784,9 @@ practice(record|amend) call closes it too. More: consult_canon('settle').
         "rejected": rejected,
         **({"headline_note": headlines.MISSING} if no_headline else {}),
         "closure_edges_wired": cross_wired,
+        **({"then": "complete: condensing follows"}
+           if complete and context_pct is not None and context_pct >= context_lens.ALARM_PCT
+           else {}),
         "note": ((f"compaction-safe by construction{carried_note}" if complete else
                  f"still unsettled ({', '.join(reasons)}), settle again once they're "
                  "closed, or accept them in your next call")

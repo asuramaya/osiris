@@ -314,6 +314,10 @@ async def compute_self_compaction(
             f"{row['agent_id']}; the successor should orient() and read the is_handoff "
             "marker first")
     ok = bool(await reply(job, text))
+    if ok:      # the same line in the chat as the button's, by Osiris
+        from src.orchestrator import condense_act
+
+        condense_act.mark_condensing(session_id, by="osiris")
     return {**out, "compacted": ok, "agent_id": str(row["agent_id"]),
             "job_short": str(job.get("short") or ""),
             "why": None if ok else "daemon refused the reply"}

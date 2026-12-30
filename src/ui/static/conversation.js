@@ -1216,6 +1216,15 @@ async function talkSend(allowKeys) {
   if ((!text && !pics) || TALK.busy) return;
   TALK.said = null;
   var done = function(out) { if (turn !== TALK.turn) return false; TALK.busy = ''; TALK.said = out; ownHanded(!out || out.ok); talkPaintBox(true); return true; };
+  // /compact typed in the box is the same act as the Condense now button: it writes its hand-over, then condenses, with its one line in the chat; the typed words are not a message that waits to be read
+  var typed = text && !pics && !a.seat && homeCan(a, 'send') ? /^\/compact(?:\s+([\s\S]*))?$/i.exec(text) : null;
+  if (typed) {
+    TALK.busy = 'Sending…'; talkPaintBox();
+    var said = await homePost('/agents/compact', { session: a.id, keep: (typed[1] || '').trim() });
+    if (said.ok) { delete TALK.drafts[a.id]; talkDraftsSave(); }   // refused: what was typed stays in the box
+    done({ ok: !!said.ok, detail: said.detail || 'It could not be done.' });
+    return;
+  }
   ownHand(text || (pics > 1 ? pics + ' files' : 'A file'));   // in the conversation at once, not when the session has taken it
   if (a.seat) { TALK.said = null; return talkSendSeat(a, text, pics, allowKeys); }
   var condensing = typeof outboxCondensing === 'function' && outboxCondensing(a.id);   // an agent that condenses its memory takes words in after: they wait for it (outbox.js)

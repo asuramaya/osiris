@@ -933,7 +933,9 @@ def _cmd_stop(hook: dict[str, Any]) -> int:
                    "since settle can't see it there otherwise). If your standing orders did "
                    "not change, say so in the call: standing_orders='unchanged' with a "
                    f"because. When all are done, the compaction at {lv['compact']}% comes "
-                   f"by itself. {tier_note}."),
+                   "by itself: this is the one request, and settle() answers 'complete: "
+                   "condensing follows'. You are asked again only if you do more work after "
+                   f"it. {tier_note}."),
     }))
     return 0
 
@@ -1462,6 +1464,14 @@ _NOT_WORK = frozenset({
     "mcp__osiris__inbox", "mcp__osiris__orient", "mcp__osiris__mount", "mcp__osiris__recall",
     "mcp__osiris__search", "mcp__osiris__graph_search", "mcp__osiris__threads",
     "mcp__osiris__ack_handoff",
+    # the rest of the tools that only look (nothing in the graph or on disk changes)
+    "mcp__osiris__team", "mcp__osiris__roster", "mcp__osiris__fleet", "mcp__osiris__fleet_digest",
+    "mcp__osiris__backlog", "mcp__osiris__practices", "mcp__osiris__peer_seats",
+    "mcp__osiris__dossier", "mcp__osiris__describe", "mcp__osiris__current_flags",
+    "mcp__osiris__get_object_list", "mcp__osiris__list_assertions", "mcp__osiris__get_schema",
+    "mcp__osiris__object_events", "mcp__osiris__trace_evidence", "mcp__osiris__read_citation",
+    "mcp__osiris__succession_chain", "mcp__osiris__handoff_briefing",
+    "mcp__osiris__context_window", "mcp__osiris__wake_preflight",
 })
 # Turns that begin by themselves: a slash command, the end of an own command, a letter. What is
 # done about them counts as work; that they came does not.
@@ -1542,10 +1552,14 @@ def _uncovered(since: dict[str, Any] | None) -> str:
         return "the conversation could not be read, so nobody knows what came after the last settle"
     if since["settled"] is None:
         return "no complete settle in this life"
-    did = [f"{since['work']} tool call{'s' if since['work'] != 1 else ''}"] if since["work"] else []
+    if not since["work"]:
+        # a new message alone makes no hand-over old: if nothing was done for it, it is unread mail
+        # that the successor finds in its box
+        return ""
+    did = [f"{since['work']} tool call{'s' if since['work'] != 1 else ''}"]
     if since["asked"]:
         did.append(f"{since['asked']} new message{'s' if since['asked'] != 1 else ''}")
-    return f"since the settle at {since['settled'][11:16]} UTC: {' and '.join(did)}" if did else ""
+    return f"since the settle at {since['settled'][11:16]} UTC: {' and '.join(did)}"
 
 
 def _marker_live(marker: Path | None, transcript: str) -> bool:
