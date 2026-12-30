@@ -463,27 +463,11 @@ async def _bad_owner(pool: asyncpg.Pool, to: str) -> str | None:
 
 
 async def _reopen(acts: Any, tid: str, because: str) -> bool:
-    """Undo a close: the thread is open again and the operator's close no longer stands anywhere
-    it was written: its reason and place are blanked and its closing link is ended, so nothing
-    reads the thread as closed too. The history of the close stays in the record."""
-    from src.orchestrator.capture import _CONF, _EC, annotate_thread, ensure_operator_person
+    """Undo a close, whoever closed it: see `reopen_thread`."""
+    from src.orchestrator.capture import reopen_thread
 
-    observed = datetime.now(UTC)
-    thread = uuid.UUID(tid)
-    await acts.assert_singular_property(thread, "status", "open", OPERATOR, observed, _CONF,
-                                        evidence_class=_EC)
-    for name in ("resolved_because", "resolved_in", "resolved_artifact"):
-        if await acts.pool.fetchval(
-                "SELECT 1 FROM current_assertions WHERE object_id=$1 AND name=$2 LIMIT 1",
-                thread, name):
-            await acts.assert_singular_property(thread, name, "", OPERATOR, observed, _CONF,
-                                                evidence_class=_EC)
-    closer = await ensure_operator_person(acts, OPERATOR)
-    await acts.invalidate_link(thread, closer, "closed_by", OPERATOR, observed,
-                               reason="Opened again from the Work page")
-    await annotate_thread(acts, tid, because or "Opened again from the Work page.",
-                          source=OPERATOR)
-    return True
+    return bool(await reopen_thread(acts, tid, because=because or "from the Work page",
+                                    source=OPERATOR))
 
 
 async def _answer(pool: asyncpg.Pool, acts: Any, tid: str, text: str) -> tuple[bool, str]:

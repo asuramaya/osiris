@@ -197,7 +197,10 @@ async def resolve_threads(
         "AND (SELECT value #>> '{}' FROM winning_props(ARRAY[o.id]::uuid[]) "
         "     WHERE name='status') = 'open' "
         "AND EXISTS (SELECT 1 FROM assertions own WHERE own.object_id=o.id "
-        "  AND own.name='summary' AND own.source_id=$1)",
+        "  AND own.name='summary' AND own.source_id=$1) "
+        # opened again by somebody else: the commit that closed it before must not do it again
+        "AND NOT EXISTS (SELECT 1 FROM current_assertions r WHERE r.object_id=o.id "
+        "  AND r.name='status' AND r.value #>> '{}' = 'open' AND r.source_id<>$1)",
         source_id,
     )
     commit_rows = await pool.fetch(

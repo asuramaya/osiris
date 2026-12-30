@@ -11260,6 +11260,9 @@ THREAD_INPUT_SCHEMA: dict[str, Any] = {
             "action": _action_const("file"), "ref": _s(), "repo": _s(),
             "because": _opt_s(), **_SUBAGENT_TRIO,
         }, ["action", "ref", "repo"]),
+        _dispatcher_action_schema({
+            "action": _action_const("reopen"), "ref": _s(), "because": _s(), **_SUBAGENT_TRIO,
+        }, ["action", "ref", "because"]),
     ],
 }
 _HAND_BUILT_SCHEMAS["thread"] = THREAD_INPUT_SCHEMA
@@ -11270,6 +11273,7 @@ _THREAD_ACTION_PARAMS: dict[str, tuple[list[str], list[str]]] = {
     "correct_summary": (["ref", "corrected_summary", "headline", "because"], ["ref"]),
     "reclassify": (["ref", "kind", "because", "owner", "arc"], ["ref", "kind"]),
     "file": (["ref", "repo", "because"], ["ref", "repo"]),
+    "reopen": (["ref", "because"], ["ref", "because"]),
 }
 
 
@@ -11468,8 +11472,51 @@ async def _thread_action_impl(
                 Actions(pool), str(tid), f"filed under {target}: {because.strip()}",
                 source=actor)
         return out
+    if action == "reopen":
+        assert isinstance(ref, str)
+        assert because is not None
+        if (why := await _not_theirs(pool, uuid.UUID(ref), ctx, actor)) is not None:
+            return {"error": why}
+        try:
+            await capture.reopen_thread(Actions(pool), ref, because=because, source=actor)
+        except ValueError as e:
+            return {"error": str(e)}
+        return {"id": ref, "status": "open", "because": because.strip()}
     return {"error": f"unknown action {action!r}: one of resolve/annotate/"
-                     "correct_summary/reclassify/file"}
+                     "correct_summary/reclassify/file/reopen"}
+
+
+async def _not_theirs(
+    pool: asyncpg.Pool, tid: uuid.UUID, ctx: Context | None, actor: str,
+) -> str | None:
+    """Why this caller may not open the thread again, or None: it must be in the caller's own
+    project, or in one that the caller's seat governs, and not closed by the operator."""
+    from src.orchestrator.charter import charter_of
+    from src.orchestrator.seats import _OPERATOR_ACTORS, held_seat
+
+    if await capture._thread_resolved_in(pool, tid) in _OPERATOR_ACTORS:
+        return ("the operator closed this, and their word stands: ask them with "
+                "send(to='operator')")
+
+    where = {r["canonical"].removeprefix("repo:").lower() for r in await pool.fetch(
+        "SELECT o.canonical FROM links l JOIN objects o ON o.id=l.to_id "
+        "WHERE l.from_id=$1 AND l.type='in_repo' "
+        "AND (l.valid_until IS NULL OR l.valid_until > now())", tid)}
+    if not where:
+        return ("this is in no project, so nobody's to open again: put it under one first with "
+                "action='file'")
+    caller = await _ident_for(ctx)
+    if caller is None:
+        return "mount first: only an agent of its project may open it again"
+    mine = {caller.project} if caller.project else set()
+    seat = await held_seat(pool, actor)
+    mine |= set(await charter_of(pool, seat["seat_id"])) if seat else set()
+    homes = {str(await pool.fetchval("SELECT canonical FROM objects WHERE id=$1", p))
+             for m in mine if (p := await capture._resolve_repo(pool, m)) is not None}
+    if where & {h.removeprefix("repo:").lower() for h in homes}:
+        return None
+    return (f"this belongs to {', '.join(sorted(where))}, not to your project: ask an agent there, "
+            "or the operator")
 
 
 @mcp.tool()
@@ -11498,6 +11545,7 @@ fix the headline in the same call.
 (claims it) and arc (osiris only) are optional.
 - file (ref, repo): put it under an existing project (unknown project is refused); because is
 kept as a note.
+- reopen (ref, because): undo a closing; only in your own project, never the operator's.
 `ref` is a UUID, canonical, short-id prefix or summary substring.
 """
     return await _thread_action_impl(

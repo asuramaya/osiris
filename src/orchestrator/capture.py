@@ -2798,8 +2798,8 @@ async def record_decision(
             # lens that already renders a resolved thread renders this one unchanged. A
             # batch just runs this once per thread in the set: same act, same transaction.
             exists = await a.pool.fetchval(
-                "SELECT 1 FROM links WHERE from_id=$1 AND to_id=$2 AND type='answers'",
-                d, thread_id)
+                "SELECT 1 FROM links WHERE from_id=$1 AND to_id=$2 AND type='answers' "
+                "AND (valid_until IS NULL OR valid_until > now())", d, thread_id)
             if not exists:
                 await a.create_link(d, thread_id, "answers", source, observed, _CONF,
                                     evidence_class=_EC)
@@ -4223,9 +4223,10 @@ async def _thread_resolved_in(pool: asyncpg.Pool, thread_id: uuid.UUID) -> str |
     mechanism (capture.py:450, the same shape, deliberately). Purely informational: the
     MCP tool's receipt uses this to tell a caller plainly when their call landed on an
     already-resolved thread, rather than looking identical to a fresh close. It does not
-    gate or skip anything; resolve_thread always writes regardless of what this reads."""
+    gate or skip anything; resolve_thread always writes regardless of what this reads. A
+    thread that was opened again has an empty one, which is None here."""
     return await pool.fetchval(  # type: ignore[no-any-return]
-        "SELECT a.value #>> '{}' FROM current_assertions a WHERE a.object_id=$1 "
+        "SELECT NULLIF(a.value #>> '{}', '') FROM current_assertions a WHERE a.object_id=$1 "
         "AND a.name='resolved_in' ORDER BY a.confidence DESC, a.observed_at DESC, "
         "a.id DESC LIMIT 1",
         thread_id,
@@ -4552,13 +4553,62 @@ async def _close_thread(
         await actions.assert_property(tid, "resolved_artifact", artifact.strip(), source,
                                       observed, _CONF, evidence_class=_EC)
         if target is not None and not await actions.pool.fetchval(
-                "SELECT 1 FROM links WHERE from_id=$1 AND to_id=$2 "
-                "AND type='resolved_by' LIMIT 1", tid, target):
+                "SELECT 1 FROM links WHERE from_id=$1 AND to_id=$2 AND type='resolved_by' "
+                "AND (valid_until IS NULL OR valid_until > now()) LIMIT 1", tid, target):
             await actions.create_link(tid, target, "resolved_by", source, observed, _CONF,
                                       evidence_class=_EC)
     if target is None:
         await _mint_closed_by(actions, tid, source, observed)
     await mint_asked_by(actions, tid, source, observed)
+
+
+async def reopen_thread(
+    actions: Actions, ref: str, *, because: str, source: str = _SOURCE,
+) -> uuid.UUID | None:
+    """Undo a closing, whoever closed it and with whatever proof: the thread is open again, its
+    closing reason, place and proof are blank, and the links that say it is closed are ended
+    (never deleted, so the record keeps the closing). `because` stays on it as a note. Returns
+    the thread, or None when `ref` names none; a thread that is not closed is a ValueError.
+
+    `closed_by` and `resolved_by` only ever mean a closing. An `answers` link can also mean that
+    a decision merely speaks to the thread (`mint_bears_on`), so it is ended only where the
+    decision closed the thread by it: written by the same hand at the same moment."""
+    if not because.strip():
+        raise ValueError("say why it is open again")
+    tid = await _find_thread(actions.pool, ref)
+    if tid is None:
+        return None
+    if actions._conn is not None:  # the caller's own transaction
+        await _reopen_thread(actions, tid, because.strip(), source)
+    else:
+        async with actions.atomic() as a:
+            await _reopen_thread(a, tid, because.strip(), source)
+    return tid
+
+
+async def _reopen_thread(actions: Actions, tid: uuid.UUID, because: str, source: str) -> None:
+    pool, observed = actions.pool, datetime.now(UTC)
+    state = await _thread_named_properties(pool, tid, ("status",))
+    if state.get("status", "open") == "open":
+        raise ValueError("this is open already, so nothing was changed")
+    ended = await pool.fetch(
+        "SELECT DISTINCT from_id, to_id, type FROM links l "
+        "WHERE (valid_until IS NULL OR valid_until > now()) AND ("
+        "  (from_id = $1 AND type IN ('resolved_by', 'closed_by')) "
+        "  OR (to_id = $1 AND type = 'answers' AND EXISTS (SELECT 1 FROM assertions s "
+        "      WHERE s.object_id = $1 AND s.name = 'status' AND s.value #>> '{}' = 'resolved' "
+        "      AND s.source_id = l.source_id AND s.observed_at = l.first_seen)))", tid)
+    await actions.assert_singular_property(tid, "status", "open", source, observed, _CONF,
+                                           evidence_class=_EC)
+    for name in ("resolved_because", "resolved_in", "resolved_artifact"):
+        if await pool.fetchval("SELECT 1 FROM current_assertions WHERE object_id=$1 AND name=$2 "
+                               "LIMIT 1", tid, name):
+            await actions.assert_singular_property(tid, name, "", source, observed, _CONF,
+                                                   evidence_class=_EC)
+    for r in ended:
+        await actions.invalidate_link(r["from_id"], r["to_id"], r["type"], source, observed,
+                                      reason=f"opened again: {because}")
+    await annotate_thread(actions, str(tid), f"Opened again: {because}", source=source)
 
 
 async def closed_before(
@@ -4686,8 +4736,8 @@ async def _mint_closed_by(
     else:
         closer = await actions.create_or_find_object("Agent", source, source)
     if not await actions.pool.fetchval(
-            "SELECT 1 FROM links WHERE from_id=$1 AND to_id=$2 "
-            "AND type='closed_by' LIMIT 1", tid, closer):
+            "SELECT 1 FROM links WHERE from_id=$1 AND to_id=$2 AND type='closed_by' "
+            "AND (valid_until IS NULL OR valid_until > now()) LIMIT 1", tid, closer):
         await actions.create_link(tid, closer, "closed_by", source, observed, _CONF,
                                   evidence_class=_EC)
 
@@ -5649,7 +5699,8 @@ async def mint_bears_on(
     actions: Actions, decision_id: uuid.UUID, thread_id: uuid.UUID, source: str = _SOURCE,
 ) -> bool:
     """Route a fresh Decision back to the stale board row it speaks to, without closing
-    it. Mints the identical `answers` edge record_decision(resolves=...) mints, same link
+    it. So an `answers` link alone is no proof that a thread is done: ask its `status`.
+    Mints the identical `answers` edge record_decision(resolves=...) mints, same link
     type, same dedup-checked existence check, through a route that is by construction
     incapable of acting on the row: this function touches only the `links` table, never
     `status` or any other property, and is called from the MCP wrapper only, never
@@ -5668,8 +5719,8 @@ async def mint_bears_on(
     (`new_link`), so a caller can tell "your citation landed" from "already linked,
     nothing needed" in the same turn."""
     exists = await actions.pool.fetchval(
-        "SELECT 1 FROM links WHERE from_id=$1 AND to_id=$2 AND type='answers'",
-        decision_id, thread_id)
+        "SELECT 1 FROM links WHERE from_id=$1 AND to_id=$2 AND type='answers' "
+        "AND (valid_until IS NULL OR valid_until > now())", decision_id, thread_id)
     if exists:
         return False
     await actions.create_link(decision_id, thread_id, "answers", source,

@@ -75,7 +75,8 @@ ACTIONS = {
         "wake_preflight": [],
         "walk_in": [],
     },
-    "thread": {"annotate": [], "correct_summary": [], "file": [], "reclassify": [], "resolve": []},
+    "thread": {"annotate": [], "correct_summary": [], "file": [], "reclassify": [],
+               "reopen": [], "resolve": []},
 }
 
 NAMED = {
