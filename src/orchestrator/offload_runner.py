@@ -497,6 +497,14 @@ async def _run_offload_tick_locked(
         if isinstance(target, dict) and target.get("enabled"):
             _ensure_tracked(str(target.get("name", "<unnamed>")), now)
 
+    # The NAS answered: write down whether the two old plaintext folders are still on it (the
+    # checklist says "done" only from this, never from a work item that was closed).
+    from src.orchestrator import plaintext_copy
+
+    for target in present:
+        if target.get("kind") == "restic":
+            await plaintext_copy.record_look(target, by="the offload check")
+
     extra: dict[str, Any] = {}
     copies = await recovery_copies.sync_recovery_copies(present, source)
     if copies:

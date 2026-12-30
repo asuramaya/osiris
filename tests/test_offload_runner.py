@@ -31,6 +31,20 @@ def _restic_password(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OSIRIS_RESTIC_PASSWORD", "a-test-password")
 
 
+@pytest.fixture(autouse=True)
+def _no_ssh_look(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """The tick looks at the NAS for the two old folders; here nothing goes over ssh."""
+    from src.orchestrator import plaintext_copy
+
+    looks: list[tuple[str, str]] = []
+
+    async def record(target: dict[str, Any], by: str, deps: Any = None) -> None:
+        looks.append((str(target.get("name")), by))
+
+    monkeypatch.setattr(plaintext_copy, "record_look", record)
+    return looks
+
+
 def test_the_first_successful_offload_is_stamped_once_and_kept() -> None:
     offload_runner._write_receipt("nas", {"last_attempt_at": "T0", "last_error": "unreachable"})
     assert "first_successful_offload" not in offload_runner.offload_receipts()["nas"]
@@ -283,3 +297,17 @@ def test_run_restic_backup_real_round_trip_against_a_local_repository(tmp_path: 
     assert fail is None, fail
     assert repo.exists()
 
+
+
+async def test_a_tick_that_reaches_the_nas_writes_down_a_look_at_the_old_folders(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch, _no_ssh_look: list[tuple[str, str]],
+) -> None:
+    monkeypatch.setattr(offload_runner, "_run_restic_backup", lambda **kw: None)
+    await write_backup_settings(
+        actions.pool, actor="operator", because="x",
+        offload_targets=[{"name": "nas", "kind": "restic", "path_or_url": "sftp://nas/repo",
+                          "schedule": "*-*-* 03:00:00", "enabled": True},
+                         {"name": "off", "kind": "restic", "path_or_url": "sftp://off/repo",
+                          "schedule": "*-*-* 03:00:00", "enabled": False}])
+    await offload_runner.run_offload_tick(actions.pool)
+    assert _no_ssh_look == [("nas", "the offload check")]  # only a target that answered

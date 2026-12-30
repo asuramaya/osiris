@@ -49,6 +49,16 @@ shows them.
 | `footprint` | Username, Email, Account, Person, Domain, URL | ✅ | GitHub/social/web identifiers via the cascade |
 | `etherscan` | CryptoAddress | ⚠️ keyed | an EVM address's top counterparties, balance, token flow, contract identity |
 
+### Load a whole list by hand
+
+These are run from a terminal by whoever wants the list; nothing starts them. What they load is
+read by the screens in the next table, by the dossier and by the address lens.
+
+  * `uv run python -m src.ingest.opensanctions <url or file.ftm.json>`: the OpenSanctions
+    sanctions and PEP list (licence in `../RESPONSIBLE_USE.md`).
+  * `uv run python -m src.ingest.edgar`: the SEC list of registered companies, keyed by CIK.
+  * `uv run python -m src.ontology.ingest_cli [enterprise|mobile|ics]`: the MITRE ATT&CK bundle.
+
 ### Analyze (read-model lenses)
 
 | id | applies to | yields |

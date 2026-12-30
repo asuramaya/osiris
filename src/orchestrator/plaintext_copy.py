@@ -568,6 +568,38 @@ def _import_history(
 # ---- removing --------------------------------------------------------------------------------
 
 
+def look(deps: Deps, host: str) -> list[str] | None:
+    """Which of the two old folders are still on the NAS, or None when the NAS could not say (it
+    did not answer, or the root is not there). Reads only; nothing is touched."""
+    checks = "; ".join(f'if [ -e {d} ]; then echo "present {d}"; else echo "gone {d}"; fi'
+                       for d in SOURCE_DIRS)
+    lines, rc, _err = _drain(deps, host, _in_root(checks))
+    if rc != 0:
+        return None
+    seen = {ln.split(" ", 1)[1]: ln.split(" ", 1)[0] for ln in lines if " " in ln}
+    if set(seen) != set(SOURCE_DIRS):
+        return None
+    return sorted(d for d, state in seen.items() if state == "present")
+
+
+async def record_look(target: dict[str, Any], by: str, deps: Deps | None = None) -> None:
+    """Look at the NAS once and write down what was found, with the time. Never raises: a NAS that
+    does not answer leaves the last look as it was."""
+    from src.orchestrator import at_home
+
+    try:
+        host = ssh_host(str(target.get("path_or_url") or ""))
+        if host is None:
+            return
+        use = deps or real_deps()
+        found = await asyncio.to_thread(look, use, host)
+        if found is None:
+            return
+        at_home.write_look(present=found, looked_at=use.now().isoformat(timespec="seconds"), by=by)
+    except Exception:  # noqa: BLE001 - a look is a courtesy; the tick must go on
+        return
+
+
 async def remove(
     target: dict[str, Any], password: bytes, deps: Deps, *, confirm: object,
     say: Callable[[str], None],
@@ -646,6 +678,10 @@ async def remove(
             why = err or "a directory was missing or a link"
             return stop(f"the NAS did not remove them ({why}).",
                         "look at the NAS by hand; nothing else was touched.")
+    from src.orchestrator import at_home
+
+    at_home.write_look(present=[], looked_at=deps.now().isoformat(timespec="seconds"),
+                       by="the removal step")
     say("done: the old plaintext copy is gone.")
     return 0
 

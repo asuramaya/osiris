@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """The old plaintext NAS copy, handled from the console (src/orchestrator/plaintext_copy.py): the
 choice is recorded as an operator-authorized decision; the backup runs on the NAS and is proved to
 hold every file by path and size; removal needs the recorded choice, its typed confirmation and a
@@ -7,6 +8,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -52,7 +54,10 @@ class FakeNas:
                result: dict[str, Any]) -> Iterator[str]:
         self.commands.append((command, stdin))
         result["rc"], result["err"] = 0, ""
-        if "find " in command:
+        if 'echo "present' in command:
+            for d in plaintext_copy.SOURCE_DIRS:
+                yield f"{'gone' if self.removed else 'present'} {d}"
+        elif "find " in command:
             for p, sz in self.plain.items():
                 yield f"{p}\t{sz}\t{self.DAYS.get(p, 1_756_000_000.0)}"
         elif "cat > " in command:
@@ -106,6 +111,7 @@ def _deps(nas: FakeNas, tmp_path: Path, *, choice: str | None, home: bool = True
 def _world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OSIRIS_AT_HOME_PLAINTEXT_CHOICE_FILE", str(tmp_path / "choice.json"))
     monkeypatch.setenv("OSIRIS_AT_HOME_COVERAGE_FILE", str(tmp_path / "cover.json"))
+    monkeypatch.setenv("OSIRIS_AT_HOME_PLAINTEXT_LOOK_FILE", str(tmp_path / "look.json"))
 
 
 PLAIN = {"vault/a.sql": 100, "vault/b.dump": 200, "checkout-backups/c.sql": 300}
@@ -523,6 +529,46 @@ async def test_the_checklist_item_carries_the_recorded_choice(tmp_path: Path) ->
         envelope=lambda: {}, nas_target=lambda: None, offload_receipt=lambda n: {},
         drill_receipt=lambda u: {}, presence=lambda t: {}, plaintext_thread_open=lambda: True)
 
-    item = at_home.plaintext_item(src, {"status": at_home.WAITING})
+    item = at_home.plaintext_item(src, {"status": at_home.WAITING}, datetime.now(UTC))
 
     assert item["choice"] == "delete" and item["key"] == "plaintext_copy"
+
+
+# --- the look at the NAS is written down, with its time, and the checklist reads only that ---
+
+async def test_a_look_at_the_nas_is_recorded_with_its_time_and_what_is_still_there(tmp_path: Path) -> None:
+    nas = FakeNas(PLAIN, PLAIN)
+    await plaintext_copy.record_look(TARGET, "the offload check", _deps(nas, tmp_path, choice=None))
+    got = at_home.read_look()
+    assert got is not None and got["present"] == ["checkout-backups", "vault"] and got["by"] == "the offload check"
+    assert got["looked_at"].startswith("20") and not nas.removed  # a look removes nothing
+    assert not any("rm " in c for c, _s in nas.commands)
+
+
+async def test_a_nas_that_does_not_answer_leaves_the_last_look_as_it_was(tmp_path: Path) -> None:
+    nas = FakeNas(PLAIN, PLAIN)
+    at_home.write_look(present=["vault"], looked_at="2026-12-01T00:00:00+00:00", by="the offload check")
+    real = nas.stream
+
+    def dead(host: str, command: str, stdin: bytes | None, result: dict[str, Any]) -> Iterator[str]:
+        result["rc"], result["err"] = 255, "no route"
+        return iter(())
+
+    nas.stream = dead  # type: ignore[method-assign]
+    await plaintext_copy.record_look(TARGET, "the offload check", _deps(nas, tmp_path, choice=None))
+    assert at_home.read_look()["looked_at"] == "2026-12-01T00:00:00+00:00"  # type: ignore[index]
+    nas.stream = real  # type: ignore[method-assign]
+
+
+async def test_the_removal_step_writes_down_that_both_folders_are_gone(tmp_path: Path) -> None:
+    nas = FakeNas(PLAIN, PLAIN)
+    _proved(tmp_path)
+    rc, _ = await run_remove(nas, tmp_path, "Remove", choice=plaintext_copy.ENCRYPT)
+    got = at_home.read_look()
+    assert rc == 0 and got is not None and got["present"] == [] and got["by"] == "the removal step"
+
+
+async def test_a_removal_that_stopped_writes_no_look(tmp_path: Path) -> None:
+    nas = FakeNas(PLAIN, PLAIN)
+    rc, _ = await run_remove(nas, tmp_path, "wrong", choice=plaintext_copy.ENCRYPT)
+    assert rc == 1 and at_home.read_look() is None

@@ -67,9 +67,6 @@ each with a structural reason:
     The miner may only heal threads it authored, so a cross-agent relay of the status it reads
     cannot enter the window; also a batch EXISTS filter inside the tick's inner loop, where a
     per-object Python round trip is real cost for zero reachable divergence.
-  * ingest/backfill_source_model.py: resolves an agent's own `source_model`. Self-facts are
-    never relayed up an ancestry tree (an ancestor asserting a descendant's model would be a
-    swap-detector event, not a credence event).
   * orchestrator/compositions.py, three call sites (object detail, watch read, batch briefing
     lists): render lenses over text, not confidence-bearing winner picks. The one surface
     where a clamped winner changes what the operator concludes (laundering plus disputes)

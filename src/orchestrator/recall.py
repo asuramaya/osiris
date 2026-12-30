@@ -53,9 +53,10 @@ from src.orchestrator.temporary import is_temporary
 
 _KINDS = ("thread", "decision")
 
-# The migrated-board address form (roadmap_migration.py's legacy_task_ref; the acceptance
-# test is that after a migration applies, an old task number like "#42" must resolve to
-# the object). A bare decimal, with or without the leading '#' mail always writes it with.
+# The migrated-board address form: an old task number like "#42" resolves to the object that
+# carries it as `legacy_task_ref`. The one-time import that made those objects (August 2026) has
+# been taken out; this reading STAYS, for the objects it left in the graph. A bare decimal, with
+# or without the leading '#' mail always writes it with.
 _LEGACY_TASK_ID_RE = re.compile(r"^#?(\d+)$")
 
 

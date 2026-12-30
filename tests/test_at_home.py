@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """`osiris at-home`: the jobs that wait only on the operator, with live status and the exact
 command, cheapest first; read-only; told to the desk once per state."""
 from __future__ import annotations
@@ -23,6 +24,8 @@ def _recipient(rid: str, kind: str, proved: str | None) -> dict[str, Any]:
 
 
 CLEAN = {"only_files": 0, "only_bytes": 0, "checked_at": "2026-11-16"}
+STILL = {"looked_at": (NOW - timedelta(hours=3)).isoformat(), "present": ["vault", "checkout-backups"], "by": "the offload check"}
+GONE = {"looked_at": (NOW - timedelta(hours=3)).isoformat(), "present": [], "by": "the removal step"}
 ONLY = {"only_files": 2615, "only_bytes": 283_276_939_223, "oldest": "2026-08-25",
         "newest": "2026-09-21", "what": "dumps, log files and a basebackup",
         "checked_at": "2026-11-16"}
@@ -39,7 +42,7 @@ def sources(**over: Any) -> at_home.Sources:
                                    "first_successful_offload": _days(30)},
         drill_receipt=lambda u: {"last_passed_at": _days(1)},
         presence=lambda t: {"present": True, "reason": None, "dev": "enp0s31f6"},
-        plaintext_thread_open=lambda: True, stale_days=7,
+        plaintext_thread_open=lambda: True, plaintext_look=lambda: dict(STILL), stale_days=7,
         plaintext_coverage=lambda: dict(CLEAN))
     base.update(over)
     return at_home.Sources(**base)
@@ -50,7 +53,7 @@ def by_key(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def test_when_everything_is_done_nothing_is_pending() -> None:
-    result = at_home.checklist(sources(plaintext_thread_open=lambda: False), now=NOW)
+    result = at_home.checklist(sources(plaintext_look=lambda: dict(GONE)), now=NOW)
 
     assert result["pending"] == 0 and result["next"] is None
     lines = at_home.render(result)
@@ -106,10 +109,10 @@ def test_the_plaintext_removal_is_blocked_until_the_nas_is_done_then_needs_your_
     assert ready["status"] == "waiting" and "needs your word" in ready["why"]
     assert ready["command"] == "reply on the operator desk: delete the old plaintext NAS copy"
 
-    gone = by_key(at_home.checklist(sources(plaintext_thread_open=lambda: False), now=NOW))
+    gone = by_key(at_home.checklist(sources(plaintext_look=lambda: dict(GONE)), now=NOW))
     assert gone["plaintext_copy"]["status"] == "done"
-    unknown = by_key(at_home.checklist(sources(plaintext_thread_open=lambda: None), now=NOW))
-    assert unknown["plaintext_copy"]["status"] == "waiting"  # unreadable: still shown
+    unknown = by_key(at_home.checklist(sources(plaintext_look=lambda: None), now=NOW))
+    assert unknown["plaintext_copy"]["status"] == "waiting"  # never looked at: not done
 
 
 def test_the_envelope_jobs_each_read_the_real_recipients() -> None:
@@ -226,7 +229,7 @@ async def test_nothing_pending_clears_the_memory_so_the_next_wait_is_told_afresh
     actions: Any,
 ) -> None:
     await at_home.surface(actions.pool, _pending(), now=NOW)
-    clear = at_home.checklist(sources(plaintext_thread_open=lambda: False), now=NOW)
+    clear = at_home.checklist(sources(plaintext_look=lambda: dict(GONE)), now=NOW)
 
     assert await at_home.surface(actions.pool, clear, now=NOW) is None
     assert await at_home.surface(actions.pool, _pending(), now=NOW) is not None
@@ -295,12 +298,16 @@ async def test_the_real_sources_read_the_live_shapes(
     monkeypatch.setattr(at_home_readers, "read_scratch", lambda: [])
     monkeypatch.setenv("OSIRIS_AT_HOME_COVERAGE_FILE", str(tmp_path / "none.json"))
     monkeypatch.setenv("OSIRIS_PRUNE_HELD_FILE", str(tmp_path / "held.json"))
+    monkeypatch.setenv("OSIRIS_AT_HOME_PLAINTEXT_LOOK_FILE", str(tmp_path / "look.json"))
+    monkeypatch.setenv("OSIRIS_AT_HOME_PLAINTEXT_CHOICE_FILE", str(tmp_path / "choice.json"))
+    at_home.write_look(present=["vault"], looked_at=NOW.isoformat(), by="the offload check")
     src = await at_home.real_sources(actions.pool, now=NOW)
     result = at_home.checklist(src, now=NOW)
 
     assert src.plaintext_thread_open() is True  # the thread is open
-    assert [i["key"] for i in result["items"]][-6] == "plaintext_copy"
-    assert result["items"][-6]["status"] in ("blocked", "waiting")
+    # a database with no NAS target is an install that never had the old copy: no line about it
+    assert "plaintext_copy" not in [i["key"] for i in result["items"]]
+    assert [i["key"] for i in result["items"]][-5] == "rollback_container"
 
 
 BOX = {"status": "exited", "image": "postgres:16", "size": 28672}
@@ -309,7 +316,7 @@ SCRATCH = [{"path": "~/code/zzscratch-imh", "exists": True, "size": 8192},
 
 
 def test_the_word_only_items_show_what_is_there_and_never_delete() -> None:
-    result = at_home.checklist(sources(plaintext_thread_open=lambda: False,
+    result = at_home.checklist(sources(plaintext_look=lambda: dict(GONE),
                                        rollback_container=lambda: BOX, scratch=lambda: SCRATCH),
                                now=NOW)
     items = by_key(result)
@@ -328,7 +335,7 @@ def test_the_word_only_items_show_what_is_there_and_never_delete() -> None:
 
 def test_they_are_done_when_the_things_are_absent() -> None:
     result = at_home.checklist(
-        sources(plaintext_thread_open=lambda: False,
+        sources(plaintext_look=lambda: dict(GONE),
                 scratch=lambda: [{"path": "a", "exists": False, "size": None}]), now=NOW)
     items = by_key(result)
 
@@ -338,8 +345,8 @@ def test_they_are_done_when_the_things_are_absent() -> None:
 
 
 def test_the_probe_is_optional_until_its_obligation_closes_and_is_never_counted() -> None:
-    open_ = at_home.checklist(sources(plaintext_thread_open=lambda: False), now=NOW)
-    closed = at_home.checklist(sources(plaintext_thread_open=lambda: False,
+    open_ = at_home.checklist(sources(plaintext_look=lambda: dict(GONE)), now=NOW)
+    closed = at_home.checklist(sources(plaintext_look=lambda: dict(GONE),
                                        probe_thread_open=lambda: False), now=NOW)
 
     assert by_key(open_)["rebuild_probe"]["status"] == at_home.OPTIONAL
@@ -360,7 +367,7 @@ def test_an_unreadable_word_source_shows_unreadable_not_done() -> None:
 
 
 def test_the_probe_does_not_make_the_desk_line_fire() -> None:
-    result = at_home.checklist(sources(plaintext_thread_open=lambda: False), now=NOW)
+    result = at_home.checklist(sources(plaintext_look=lambda: dict(GONE)), now=NOW)
 
     assert [i["key"] for i in result["items"] if i["status"] == at_home.WAITING] == []
 
@@ -456,3 +463,66 @@ def test_the_prune_hold_waits_only_past_its_ceiling() -> None:
     assert over["prune_hold"]["status"] == at_home.WAITING
     assert "over the 150 GB limit" in over["prune_hold"]["why"]
     assert "home network" in over["prune_hold"]["command"]
+
+
+# --- the removal is "done" only from a look at the NAS, never from a closed work item ---
+
+def test_a_closed_work_item_is_not_the_fact_while_the_folders_are_still_on_the_nas() -> None:
+    item = by_key(at_home.checklist(sources(plaintext_thread_open=lambda: False), now=NOW))["plaintext_copy"]
+    assert item["status"] != "done" and "recorded as done" not in item["why"]
+    one_left = dict(GONE, present=["vault"])
+    item = by_key(at_home.checklist(sources(plaintext_look=lambda: one_left), now=NOW))["plaintext_copy"]
+    assert item["status"] != "done"  # one of the two folders is still there
+
+
+def test_done_needs_a_fresh_look_that_found_both_folders_gone_and_says_when() -> None:
+    item = by_key(at_home.checklist(sources(plaintext_look=lambda: dict(GONE)), now=NOW))["plaintext_copy"]
+    assert item["status"] == "done" and GONE["looked_at"] in item["why"]
+
+
+def test_a_look_that_is_old_or_missing_reads_as_not_looked_at_lately() -> None:
+    old = dict(STILL, looked_at=(NOW - timedelta(days=9)).isoformat())
+    for look in (old, None):
+        item = by_key(at_home.checklist(sources(plaintext_look=lambda look=look: look), now=NOW))["plaintext_copy"]
+        assert item["status"] == "waiting" and "not looked at lately" in item["why"]
+    assert "2026-11-05" in by_key(at_home.checklist(sources(plaintext_look=lambda: old), now=NOW))["plaintext_copy"]["why"]
+
+
+def test_the_look_is_written_down_atomically_and_unreadable_never_reads_as_gone(tmp_path: Any, monkeypatch: Any) -> None:
+    monkeypatch.setenv("OSIRIS_AT_HOME_PLAINTEXT_LOOK_FILE", str(tmp_path / "look.json"))
+    assert at_home.read_look() is None
+    at_home.write_look(present=["vault"], looked_at="2026-12-30T10:00:00+00:00", by="the offload check")
+    assert at_home.read_look() == {"looked_at": "2026-12-30T10:00:00+00:00", "present": ["vault"], "by": "the offload check"}
+    (tmp_path / "look.json").write_text("{not json")
+    assert at_home.read_look() is None
+
+
+def test_one_opening_of_a_recovery_code_counts_as_the_proof() -> None:
+    opened = {"id": "c3", "label": "c3", "kind": "recovery-code", "last_proved_at": None,
+              "last_opened_at": _days(0.1), "verdict": "current: opened (fingerprint only) 0 days ago; never proved on a real sealed line"}
+    proved = _recipient("k1", "fido2-prf", _days(1))
+    drill = at_home.envelope_items({"configured": True, "recipients": [proved, opened]})[0]
+    assert drill["status"] == "done"
+    stale = dict(opened, last_opened_at=_days(30), verdict="stale: last activity 30 days ago (limit 7): x; needs the operator's key")
+    again = at_home.envelope_items({"configured": True, "recipients": [proved, stale]})[0]
+    assert again["status"] == "waiting" and "c3" in again["why"] and "1 of 2" in again["why"]
+    never = dict(opened, last_opened_at=None, verdict="never proved: needs the operator's key")
+    assert at_home.envelope_items({"configured": True, "recipients": [proved, never]})[0]["status"] == "waiting"
+
+
+def test_a_look_that_found_both_folders_gone_never_gets_old() -> None:
+    long_ago = dict(GONE, looked_at=(NOW - timedelta(days=200)).isoformat())
+    item = by_key(at_home.checklist(sources(plaintext_look=lambda: long_ago), now=NOW))["plaintext_copy"]
+    assert item["status"] == "done"
+
+
+def test_an_install_that_never_had_the_copy_gets_no_line_about_it(tmp_path: Any, monkeypatch: Any) -> None:
+    monkeypatch.setenv("OSIRIS_AT_HOME_PLAINTEXT_CHOICE_FILE", str(tmp_path / "choice.json"))
+    nothing = dict(plaintext_coverage=lambda: None, plaintext_look=lambda: None)
+    fresh = at_home.checklist(sources(nas_target=lambda: None, **nothing), now=NOW)  # no NAS at all
+    with_nas = at_home.checklist(sources(**nothing), now=NOW)  # a NAS, but none of this history
+    for result in (fresh, with_nas):
+        assert "plaintext_copy" not in by_key(result)
+        assert all(i["key"] != "plaintext_copy" for i in result["items"])
+    (tmp_path / "choice.json").write_text('{"choice": "keep"}')  # a recorded choice means it had it
+    assert "plaintext_copy" in by_key(at_home.checklist(sources(**nothing), now=NOW))

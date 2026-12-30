@@ -21,6 +21,17 @@ VIA_GATEWAY = f"{NAS} via 172.20.20.1 dev wlp0s20f3 src 172.20.20.5 uid 1000\n  
 
 
 @pytest.fixture(autouse=True)
+def _no_look_at_the_nas(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tick looks at the NAS for the old folders; these tests send nothing over ssh."""
+    from src.orchestrator import plaintext_copy
+
+    async def record(target: dict[str, Any], by: str, deps: Any = None) -> None:
+        return None
+
+    monkeypatch.setattr(plaintext_copy, "record_look", record)
+
+
+@pytest.fixture(autouse=True)
 def _receipts_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(offload_runner._RECEIPTS_ENV, str(tmp_path / "receipts.json"))
     monkeypatch.setenv("OSIRIS_RESTIC_PASSWORD", "a-test-password")

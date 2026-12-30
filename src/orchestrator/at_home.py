@@ -42,6 +42,8 @@ PROBE_COMMAND = ("cd ~/code/zzprobe-rebuild && "
 PLAINTEXT_COPY_THREAD = "thread:5dc7ea2b"
 _COVERAGE_ENV = "OSIRIS_AT_HOME_COVERAGE_FILE"
 _DEFAULT_COVERAGE = "~/.local/state/osiris/plaintext_coverage.json"
+_LOOK_ENV = "OSIRIS_AT_HOME_PLAINTEXT_LOOK_FILE"
+_DEFAULT_LOOK = "~/.local/state/osiris/plaintext_look.json"
 _STATE_ENV = "OSIRIS_AT_HOME_STATE_FILE"
 _DEFAULT_STATE = "~/.local/state/osiris/at_home.json"
 RETELL_DAYS = 7
@@ -67,6 +69,8 @@ class Sources:
     prune_hold: Callable[[], dict[str, Any] | None] = lambda: None
     # the monthly Time Machine drill's receipt (time_machine_drill.read_receipt)
     time_machine_drill: Callable[[], dict[str, Any]] = lambda: {}
+    # the last time anything looked at the NAS for the two old folders, or None (see read_look)
+    plaintext_look: Callable[[], dict[str, Any] | None] = lambda: None
 
 
 # the steps that have their own button on the console's Backups page; every other step needs a
@@ -94,8 +98,11 @@ def envelope_items(section: dict[str, Any]) -> list[dict[str, Any]]:
     recipients = section.get("recipients") or []
     hardware = [r for r in recipients if r.get("kind") == "fido2-prf"]
     codes = [r for r in recipients if r.get("kind") == "recovery-code"]
-    unproven = [r for r in recipients if not r.get("last_proved_at")
-                or str(r.get("verdict", "")).startswith(("stale", "never"))]
+    # One opening is a proof: a recipient whose key opened the envelope lately (the drill's own
+    # proof on a real sealed line, or the envelope's `last_opened_at` from a check that unwrapped
+    # the key) counts. The verdict already takes the later of the two and names which it was.
+    unproven = [r for r in recipients if str(r.get("verdict", "")).startswith(("stale", "never"))
+                or not (r.get("last_proved_at") or r.get("last_opened_at"))]
     out = []
     out.append(_item(
         "envelope_drill", 1, "Prove each envelope key opens it",
@@ -161,19 +168,45 @@ def _gb(n: object) -> str:
         return "an unknown amount"
 
 
-def plaintext_item(src: Sources, nas: dict[str, Any]) -> dict[str, Any]:
+def had_plaintext_copy(src: Sources) -> bool:
+    """Does this install have, or ever have had, the old plaintext NAS copy? One with no NAS
+    target, or with no coverage record, no recorded choice and no look at the NAS, never did, and
+    gets no line about it at all (nothing to wait for)."""
+    from src.orchestrator.plaintext_copy import read_choice
+
+    if src.nas_target() is None:
+        return False
+    return bool(src.plaintext_coverage() or read_choice() or src.plaintext_look())
+
+
+def plaintext_item(src: Sources, nas: dict[str, Any], now: datetime) -> dict[str, Any]:
     """The item, with the operator's recorded choice (None when none) for the panel's buttons."""
     from src.orchestrator.plaintext_copy import read_choice
 
     chosen = read_choice()
-    return {**_plaintext_item(src, nas), "choice": chosen.get("choice") if chosen else None}
+    return {**_plaintext_item(src, nas, now), "choice": chosen.get("choice") if chosen else None}
 
 
-def _plaintext_item(src: Sources, nas: dict[str, Any]) -> dict[str, Any]:
+def _plaintext_item(src: Sources, nas: dict[str, Any], now: datetime) -> dict[str, Any]:
     title = "Remove the old plaintext NAS copy"
-    still_open = src.plaintext_thread_open()
-    if still_open is False:
-        return _item("plaintext_copy", 5, title, DONE, "the removal is recorded as done.")
+    # A work item that was closed is not the fact. The fact is the last look at the NAS, written
+    # down with its time by the removal step and by the offload tick when the NAS answers.
+    look = src.plaintext_look()
+    looked = _when(look.get("looked_at")) if look else None
+    # Gone stays gone: a look that found both folders gone never gets old. Only "still there"
+    # and "no look" can be stale.
+    if look is not None and looked is not None and not look.get("present"):
+        return _item("plaintext_copy", 5, title, DONE,
+                     f"the NAS was looked at on {look.get('looked_at')} and both old folders "
+                     "were gone.")
+    fresh = looked is not None and (now - looked).days < src.stale_days
+    if look is None or looked is None or not fresh:
+        said = (f"the last look at the NAS was {look.get('looked_at')}" if look and looked
+                else "nobody has looked at the NAS yet")
+        return _item("plaintext_copy", 5, title, WAITING,
+                     f"not looked at lately: {said}. Whether the old copy is still there is "
+                     "written down when the NAS answers (the hourly offload check, or the "
+                     "removal step), and the NAS only answers on the home network.")
     cover = src.plaintext_coverage()
     if cover is None:
         return _item("plaintext_copy", 5, title, BLOCKED,
@@ -199,6 +232,34 @@ def _plaintext_item(src: Sources, nas: dict[str, Any]) -> dict[str, Any]:
                  "the NAS now holds a restorable one, so the copy can go. This needs your word; "
                  "nothing deletes it by itself.",
                  "reply on the operator desk: delete the old plaintext NAS copy")
+
+
+def look_path() -> Path:
+    return Path(os.environ.get(_LOOK_ENV) or _DEFAULT_LOOK).expanduser()
+
+
+def read_look() -> dict[str, Any] | None:
+    """The last look at the NAS for the two old folders: {"looked_at", "present": [names still
+    there], "by"}. None when there is none or it cannot be read (that never reads as "gone")."""
+    try:
+        body = json.loads(look_path().read_text())
+    except (OSError, ValueError):
+        return None
+    ok = isinstance(body, dict) and isinstance(body.get("present"), list) and body.get("looked_at")
+    return body if ok else None
+
+
+def write_look(*, present: list[str], looked_at: str, by: str) -> Path:
+    """Write down what a look at the NAS found, with its time. Atomic; the newest look wins."""
+    path = look_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps({"looked_at": looked_at, "present": sorted(present), "by": by}))
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return path
 
 
 def coverage_path() -> Path:
@@ -337,7 +398,8 @@ def checklist(src: Sources, *, now: datetime | None = None) -> dict[str, Any]:
                     "osiris backup-status")
     items.append(nas)
     try:
-        items.append(plaintext_item(src, nas))
+        if had_plaintext_copy(src):
+            items.append(plaintext_item(src, nas, now))
     except Exception as exc:  # noqa: BLE001
         items.append(_item("plaintext_copy", 5, "Remove the old plaintext NAS copy", WAITING,
                            f"its state could not be read ({type(exc).__name__}).", None))
@@ -532,4 +594,4 @@ async def real_sources(pool: Any, *, now: datetime | None = None) -> Sources:
         rollback_container=lambda: box(), scratch=lambda: scratch(),
         probe_thread_open=lambda: None, plaintext_coverage=read_coverage,
         prune_hold=offload_confirm.read_held,
-        time_machine_drill=time_machine_drill.read_receipt)
+        time_machine_drill=time_machine_drill.read_receipt, plaintext_look=read_look)
