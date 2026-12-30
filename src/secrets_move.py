@@ -23,6 +23,7 @@ import secrets as _secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 PUBLIC = "osiris"
 # the steps, in order; the journal says which was done last
@@ -30,6 +31,7 @@ STEPS = (
     "planned",
     "secrets",
     "kept",
+    "stopped",
     "database",
     "redis",
     "env",
@@ -249,8 +251,9 @@ class Plan:
     db_host: str = "127.0.0.1"
     db_port: str = "5601"
     redis_port: str = "6396"
-    # the services in the order they are started again
+    # the services in the order they are started again, and the sockets that hold their ports
     services: list[str] = field(default_factory=list)
+    sockets: list[str] = field(default_factory=list)
 
 
 # ---- files: every write is made beside and renamed, so a cut leaves the old or the new, never half
@@ -329,8 +332,38 @@ def _backing(plan: Plan) -> bool:
         return False
 
 
+def _body(plan: Plan) -> dict[str, Any]:
+    try:
+        body = json.loads(_journal(plan).read_text())
+    except (OSError, ValueError):
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 def _mark(plan: Plan, stage: str, back: bool = False) -> None:
-    _private(_journal(plan), json.dumps({"stage": stage, "back": back}))
+    body = _body(plan)
+    body.update({"stage": stage, "back": back})
+    _private(_journal(plan), json.dumps(body))
+
+
+def _ran(plan: Plan) -> list[str] | None:
+    """The services that were running when the move began (they are stopped during it and started
+    again at the end, or on the way back); None before they were noted."""
+    got = _body(plan).get("ran")
+    return [str(x) for x in got] if isinstance(got, list) else None
+
+
+def _set_ran(plan: Plan, names: list[str]) -> None:
+    body = _body(plan)
+    body["ran"] = names
+    body.setdefault("stage", "planned")
+    body.setdefault("back", False)
+    _private(_journal(plan), json.dumps(body))
+
+
+def _services(plan: Plan) -> list[str]:
+    ran = _ran(plan)
+    return ran if ran is not None else plan.services
 
 
 def _keepname(path: Path) -> str:
@@ -441,10 +474,32 @@ def _is_new_redis(box: Box) -> bool:
     return any(m.dest == REDIS_CONF_AT for m in box.mounts)
 
 
-def _services_again(plan: Plan, ops: Ops) -> None:
+def _stop_services(
+    names: list[str], sockets: list[str], ops: Ops, strict: bool = True
+) -> list[str]:
+    """Stop the services (and the sockets that would start them again at the first caller) and wait
+    for it: `systemctl stop` returns when they are down. Returns those that are still active."""
+    for sock in sockets:
+        ops.systemctl(["--user", "stop", sock])
+    for s in reversed(names):
+        ops.systemctl(["--user", "stop", s])
+    still = [s for s in names if ops.systemctl(["--user", "is-active", "--quiet", s]) == 0]
+    return still if strict else []
+
+
+def _start_services(names: list[str], sockets: list[str], ops: Ops) -> None:
+    """Start each service ONCE, never restart one that systemd is starting by itself. A leftover empty
+    credentials folder of a stopped unit is removed first (see src/unit_credentials.py)."""
+    from src.unit_credentials import clear_leftover
+
     ops.systemctl(["--user", "daemon-reload"])
-    for s in plan.services:
-        ops.systemctl(["--user", "restart", s])
+    for s in names:
+        active = ops.systemctl(["--user", "is-active", "--quiet", s]) == 0
+        clear_leftover(s, active=active, say=ops.say)
+    for sock in sockets:
+        ops.systemctl(["--user", "start", sock])
+    for s in names:
+        ops.systemctl(["--user", "start", s])
 
 
 def needed(plan: Plan, ops: Ops) -> bool:
@@ -556,6 +611,16 @@ def move(plan: Plan, ops: Ops) -> tuple[bool, str]:
                 _private(keep / "install.env.none", "")
         _advance(plan, "kept")
 
+        # the services that use the database or Redis are stopped (and waited for) before either is
+        # touched, so nothing restarts by itself on a Redis that is away; the journal says which
+        # ran, so a hard stop in between starts them again
+        if _ran(plan) is None:
+            _set_ran(plan, list(plan.services))
+        _advance(plan, "stopped")
+        still = _stop_services(_services(plan), plan.sockets, ops)
+        if still:
+            raise Refused(f"{', '.join(still)} would not stop, so everything was put back.")
+
         # the database: the new password is set from inside, the stored data is not touched
         _advance(plan, "database")
         if not _set_role_password(ops, plan.pg, secrets_["postgres_password"]):
@@ -588,7 +653,7 @@ def move(plan: Plan, ops: Ops) -> tuple[bool, str]:
             text = p.read_text()
             if _holds_address(text):
                 _write_atomic(p, rewrite_unit(text, str(plan.install_env), Reader(p).app_name()))
-        _services_again(plan, ops)
+        _start_services(_services(plan), plan.sockets, ops)
         _advance(plan, "readers")
 
         # prove: every reader's address answers, Redis answers, and each service is up and answering
@@ -603,7 +668,7 @@ def move(plan: Plan, ops: Ops) -> tuple[bool, str]:
         )
         if code != 0 or "PONG" not in out:
             raise Refused("Redis did not answer with its new password, so everything was put back.")
-        for s in plan.services:
+        for s in _services(plan):
             if not ops.alive(s):
                 raise Refused(
                     f"{s} did not come up and answer with the new password, so everything was put back."
@@ -666,6 +731,10 @@ def _back(plan: Plan, ops: Ops) -> list[str]:
     _mark(plan, stage, back=True)
     problems: list[str] = []
     keep = plan.state_dir / "before"
+    ran = _services(plan)
+    stopped = STEPS.index(stage) >= STEPS.index("stopped")
+    if stopped:  # nothing runs while Redis, the database and the files are being put back
+        _stop_services(ran, plan.sockets, ops, strict=False)
     try:
         for p in plan.units:
             kept = keep / _keepname(p)
@@ -691,8 +760,11 @@ def _back(plan: Plan, ops: Ops) -> list[str]:
             problems.append("the database password")
         elif not ops.connect(_address(plan, PUBLIC)):
             problems.append("the database does not answer to the public password")
-    if STEPS.index(stage) >= STEPS.index("kept"):
-        _services_again(plan, ops)
+    if stopped:
+        _start_services(ran, plan.sockets, ops)
+        for s in ran:
+            if not ops.alive(s):
+                problems.append(f"{s} is not up")
     if problems:
         return problems
     for f in keep.glob("*"):
@@ -722,6 +794,7 @@ class SetupPlan:
     # the service files setup made for autostart, and their names
     units: list[Path] = field(default_factory=list)
     services: list[str] = field(default_factory=list)
+    sockets: list[str] = field(default_factory=list)
 
 
 def rewrite_setup_unit(text: str, sp: SetupPlan) -> str:
@@ -841,6 +914,12 @@ def move_setup(sp: SetupPlan, ops: Ops) -> tuple[bool, str]:
             else:
                 _private(keep / "install.env.none", "")
         _advance(plan, "kept")
+        if _ran(plan) is None:
+            _set_ran(plan, list(sp.services))
+        _advance(plan, "stopped")
+        still = _stop_services(_ran(plan) or [], sp.sockets, ops)
+        if still:
+            raise Refused(f"{', '.join(still)} would not stop, so everything was put back.")
         _advance(plan, "database")
         if not _set_role_password(ops, pg, secrets_["postgres_password"]):
             raise Refused("The database would not take a new password, so nothing was changed.")
@@ -866,10 +945,7 @@ def move_setup(sp: SetupPlan, ops: Ops) -> tuple[bool, str]:
             if new and new != text:
                 _write_atomic(p, new)
         _set_record(sp, "random", sp.secure_file)
-        if sp.units:
-            ops.systemctl(["--user", "daemon-reload"])
-            for s in sp.services:
-                ops.systemctl(["--user", "restart", s])
+        _start_services(_ran(plan) or [], sp.sockets, ops)
         _advance(plan, "readers")
         if not ops.connect(_address(plan, secrets_["postgres_password"])):
             raise Refused(
@@ -885,7 +961,7 @@ def move_setup(sp: SetupPlan, ops: Ops) -> tuple[bool, str]:
                 raise Refused(
                     "Redis did not answer with its new password, so everything was put back."
                 )
-        for s in sp.services:
+        for s in _ran(plan) or []:
             if not ops.alive(s):
                 raise Refused(
                     f"{s} did not come up with the new password, so everything was put back."
@@ -915,6 +991,9 @@ def _back_setup(sp: SetupPlan, ops: Ops) -> list[str]:
     _mark(plan, stage, back=True)
     problems: list[str] = []
     keep = plan.state_dir / "before"
+    ran = _ran(plan) or []
+    if STEPS.index(stage) >= STEPS.index("stopped"):
+        _stop_services(ran, sp.sockets, ops, strict=False)
     try:
         if (keep / "install.env.had").exists():
             _private(sp.install_env, (keep / "install.env.had").read_text())
@@ -935,10 +1014,11 @@ def _back_setup(sp: SetupPlan, ops: Ops) -> list[str]:
             problems.append("the database does not answer to the public password")
     if STEPS.index(stage) >= STEPS.index("redis") and not _compose_up(sp, ops, sp.legacy_file):
         problems.append("the containers (the old file would not start them)")
-    if sp.units and STEPS.index(stage) >= STEPS.index("units"):
-        ops.systemctl(["--user", "daemon-reload"])
-        for s in sp.services:
-            ops.systemctl(["--user", "restart", s])
+    if STEPS.index(stage) >= STEPS.index("stopped"):
+        _start_services(ran, sp.sockets, ops)
+        for s in ran:
+            if not ops.alive(s):
+                problems.append(f"{s} is not up")
     if problems:
         return problems
     for f in keep.glob("*"):
@@ -1007,6 +1087,7 @@ def real_plan(
             home, units, ours if ours is not None else Path(__file__).resolve().parents[1]
         ),
         services=running,
+        sockets=[f"{n}.socket" for n in names if (unit_dir / f"{n}.socket").exists()],
     )
 
 

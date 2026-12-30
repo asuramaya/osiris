@@ -3920,6 +3920,13 @@ async def _real_ensure_sockets(
 async def _real_restart_services(units: list[str]) -> tuple[int, str]:
     """The one place this module ever actually restarts a service: `systemctl --user
     restart`. Every test of the surrounding deploy logic injects a fake here instead."""
+    from src.unit_credentials import clear_leftover
+
+    for unit in units:  # a stopped unit may have left an empty credentials folder that blocks it
+        probe = await asyncio.create_subprocess_exec(
+            "systemctl", "--user", "is-active", "--quiet", unit,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        clear_leftover(unit, active=(await probe.wait()) == 0, say=print)
     proc = await asyncio.create_subprocess_exec(
         "systemctl", "--user", "restart", *units,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)

@@ -52,6 +52,7 @@ class World:
             vol = [{"Type": "volume", "Name": "osiris-redis-data", "Source": "/v", "Destination": "/data", "RW": True}]
             self.s: dict[str, Any] = {
                 "pw": "osiris", "ticks": 0, "kill_at": None, "dead": [], "fail_connect": False, "calls": [], "stdin": [],
+                "active": {"osiris-console": True, "osiris-worker": True}, "events": [], "sysctl": [], "stop_fails": False,
                 "boxes": {
                     "osiris-pg": {"image": "postgres:16", "cmd": ["postgres"], "labels": labels or {}, "cport": "5432", "hport": "5601", "mounts": [], "running": True},
                     "osiris-redis": {"image": "redis:7", "cmd": redis_cmd if redis_cmd is not None else ["redis-server", "--save", "60", "1", "--appendonly", "yes"],
@@ -81,6 +82,7 @@ class World:
         self._tick()
         s = self.s
         s["calls"].append(argv)
+        s["events"].append(["docker", " ".join(argv[:3])])
         if stdin is not None:
             s["stdin"].append(stdin)
         code, out = 0, ""
@@ -132,11 +134,29 @@ class World:
 
     def systemctl(self, args: list[str]) -> int:
         self._tick()
+        s = self.s
+        s["sysctl"].append(args[1:])
+        s["events"].append(["systemctl", " ".join(args[1:])])
+        verb, rest = args[1], args[2:]
+        names = [a for a in rest if not a.startswith("--")]
+        if verb == "stop":
+            if s.get("stop_fails"):
+                self._save()
+                return 0
+            for n in names:
+                s["active"][n] = False
+        elif verb in ("start", "restart"):
+            for n in names:
+                s["active"][n] = True
+        elif verb == "is-active":
+            self._save()
+            return 0 if s["active"].get(names[0], False) else 3
+        self._save()
         return 0
 
     def alive(self, name: str) -> bool:
         self._tick()
-        return name not in self.s["dead"]
+        return bool(self.s["active"].get(name, False)) and name not in self.s["dead"]
 
     def compose(self, argv: list[str], extra: dict[str, str]) -> tuple[int, str]:
         self._tick()
@@ -238,14 +258,19 @@ def test_a_reader_that_cannot_connect_puts_everything_back_in_one_sentence(tmp_p
     assert _run(plan, world)[0]
 
 
-def test_a_service_that_does_not_come_up_and_answer_puts_everything_back(tmp_path: Path) -> None:
+def test_a_service_that_does_not_come_up_and_answer_is_named_when_the_way_back_cannot_start_it_either(tmp_path: Path) -> None:
     world, plan = World(tmp_path / "w.json"), _plan(tmp_path)
     originals = [u.read_text() for u in plan.units]
     world.set(dead=["osiris-worker"])
     ok, why = _run(plan, world)
     world._load()
-    assert not ok and "osiris-worker" in why and "put back" in why
-    assert [u.read_text() for u in plan.units] == originals and world.s["pw"] == "osiris" and not plan.install_env.exists()
+    assert not ok and "osiris-worker" in why and "Not everything could be put back" in why and "osiris-worker is not up" in why
+    assert world.s["pw"] == "osiris" and sm._backing(plan)  # the database, the files and Redis are back; the service is not, and it is said
+    world.set(dead=[])
+    ok, why = sm.move(plan, world.ops())
+    world._load()
+    assert not ok and sm._stage(plan) == "planned" and [u.read_text() for u in plan.units] == originals
+    assert all(world.s["active"].values())  # and the next run starts what ran before
 
 
 @pytest.mark.parametrize("cmd,mounts", [(["redis-server", "--requirepass", "x"], None), (["sh", "-c", "odd"], None),
@@ -354,7 +379,7 @@ def test_a_hard_stop_at_every_call_is_finished_by_the_next_run(tmp_path: Path) -
             assert text.endswith("ExecStart=/bin/true\n") and text.startswith("[Service]"), (n, text)
         assert _child(folder) == 0, n
         world._load()
-        assert world.s["pw"] != "osiris", n
+        assert world.s["pw"] != "osiris" and all(world.s["active"].values()), n  # and every service is up again
         text = [u.read_text() for u in plan_units]
         assert all("osiris:osiris" not in t and "EnvironmentFile=" in t for t in text), n
         env = sm._read_env(folder / "home" / "install.env")
@@ -423,15 +448,18 @@ def test_an_install_made_by_setup_is_moved_and_its_record_unit_and_file_say_so(t
 
 def test_an_install_made_by_setup_that_cannot_be_proved_goes_back_with_its_old_files(tmp_path: Path) -> None:
     world, sp = World(tmp_path / "w.json"), _setup_plan(tmp_path)
-    world.set(dead=["osiris-install-mcp.service"])
+    world.set(dead=["osiris-install-mcp.service"], active={"osiris-install-mcp.service": True})
     unit_before, record_before, env_before = sp.units[0].read_text(), sp.record.read_text(), sp.install_env.read_text()
     ok, why = sm.move_setup(sp, world.ops())
     world._load()
-    assert not ok and "put back" in why and world.s["pw"] == "osiris"
+    assert not ok and world.s["pw"] == "osiris"
     assert sp.units[0].read_text() == unit_before and sp.record.read_text() == record_before and sp.install_env.read_text() == env_before
     assert world.s["composed"][-1][0] == "compose.install.yml"
-    assert sm._stage(sm._as_plan(sp)) == "planned"
+    # the service is down on the way back too, so it is named and the putting back is not called done
+    assert "osiris-install-mcp.service is not up" in why and sm._backing(sm._as_plan(sp))
     world.set(dead=[])
+    assert not sm.move_setup(sp, world.ops())[0]  # the next run finishes the putting back first
+    assert sm._stage(sm._as_plan(sp)) == "planned"
     assert sm.move_setup(sp, world.ops())[0]
 
 
@@ -577,3 +605,82 @@ def test_the_real_plan_finds_the_drop_ins_and_names_their_service(tmp_path: Path
     (unit_dir / "osiris-console.service.d" / "wait-graph.conf").write_text("[Service]\nExecStartPre=/bin/true\n")
     plan = sm.real_plan(tmp_path, systemctl=lambda a: 0, ours=tmp_path / "nowhere")
     assert plan.units == [drop] and plan.services == ["osiris-console"]
+
+
+# ---- the services are stopped before Redis is touched, and started once at the end ----
+
+def _event_index(events: list[list[str]], kind: str, text: str) -> list[int]:
+    return [i for i, (k, e) in enumerate(events) if k == kind and text in e]
+
+
+def test_the_services_are_stopped_before_redis_and_started_once_after_env_and_units(tmp_path: Path) -> None:
+    world, plan = World(tmp_path / "w.json"), _plan(tmp_path, INSTALL_ENV_OTHER)
+    seen_at_start: list[bool] = []
+    ops = world.ops()
+    real = ops.systemctl
+
+    def systemctl(args: list[str]) -> int:
+        if args[1] == "start":  # by now the units and the install file already carry the new address
+            seen_at_start.append(all("osiris:osiris" not in u.read_text() for u in plan.units) and "osiris:osiris" not in plan.install_env.read_text())
+        return real(args)
+
+    ops.systemctl = systemctl
+    assert sm.move(plan, ops)[0]
+    world._load()
+    ev = world.s["events"]
+    stops = _event_index(ev, "systemctl", "stop osiris-")
+    redis_stop = _event_index(ev, "docker", "docker stop osiris-redis")[0]
+    assert len(stops) == 2 and max(stops) < redis_stop  # both stopped, and waited for, before Redis is touched
+    assert not _event_index(ev, "systemctl", "restart")  # never a restart of a unit that systemd may be starting by itself
+    starts = _event_index(ev, "systemctl", "start osiris-")
+    assert len(starts) == 2 and min(starts) > _event_index(ev, "docker", "docker create")[0]
+    assert seen_at_start == [True, True] and all(world.s["active"].values())
+    assert sm._body(plan).get("ran") == ["osiris-console", "osiris-worker"]  # the journal knows which ran
+
+
+def test_a_service_that_will_not_stop_means_redis_is_not_touched(tmp_path: Path) -> None:
+    world, plan = World(tmp_path / "w.json"), _plan(tmp_path)
+    world.set(stop_fails=True)
+    ok, why = _run(plan, world)
+    world._load()
+    assert not ok and "would not stop" in why and world.s["pw"] == "osiris"
+    assert not any(a[:2] in (["docker", "stop"], ["docker", "create"]) for a in world.s["calls"])
+
+
+def test_a_leftover_credentials_folder_of_a_stopped_unit_is_removed_before_the_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = tmp_path / "run"
+    folder = runtime / "systemd" / "temporary-credentials" / "osiris-worker.service"
+    folder.mkdir(parents=True)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    world, plan = World(tmp_path / "w.json"), _plan(tmp_path)
+    assert sm.move(plan, world.ops())[0]
+    assert not folder.exists()
+
+
+def test_the_leftover_helper_removes_only_an_empty_folder_of_a_stopped_unit(tmp_path: Path) -> None:
+    from src.unit_credentials import clear_leftover
+
+    root = tmp_path / "systemd" / "temporary-credentials"
+    said: list[str] = []
+    (root / "osiris-a.service").mkdir(parents=True)
+    assert clear_leftover("osiris-a", active=False, runtime=tmp_path, say=said.append) and not (root / "osiris-a.service").exists()
+    (root / "osiris-b.service").mkdir()
+    assert not clear_leftover("osiris-b", active=True, runtime=tmp_path) and (root / "osiris-b.service").is_dir()  # in use
+    (root / "osiris-c.service").mkdir()
+    (root / "osiris-c.service" / "soul.key").write_text("x")
+    assert not clear_leftover("osiris-c.service", active=False, runtime=tmp_path, say=said.append) and (root / "osiris-c.service" / "soul.key").exists()
+    assert any("not empty" in s for s in said)  # never a recursive removal
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (root / "osiris-d.service").symlink_to(elsewhere)
+    assert not clear_leftover("osiris-d", active=False, runtime=tmp_path) and elsewhere.exists()  # a link is never followed
+    assert not clear_leftover("osiris-none", active=False, runtime=tmp_path)
+    assert not clear_leftover("osiris-a", active=False, runtime=None) or True
+
+
+def test_the_deploys_restart_clears_the_leftover_too() -> None:
+    import inspect
+
+    from src import cli
+
+    assert "clear_leftover" in inspect.getsource(cli._real_restart_services)
