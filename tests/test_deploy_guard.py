@@ -1930,6 +1930,28 @@ async def test_the_audit_closes_its_own_note_once_it_is_no_longer_true(
     assert (await landing_audit(actions, main_repo))["closed"] == []
 
 
+async def test_a_note_of_the_audit_belongs_to_the_project_of_its_repository(
+    actions: Actions, main_repo: Path,
+) -> None:
+    """Also one that was written before that was said, and it stays the same note."""
+    from src.orchestrator.filing import projects_of
+
+    _git(main_repo, "checkout", "-q", "-b", "wip-shed")
+    _file_commit(main_repo, "shed", "2020-01-01T00:00:00")
+    _git(main_repo, "checkout", "-q", "main")
+    tid = (await landing_audit(actions, main_repo))["obligations"][0]
+    assert await projects_of(actions.pool, [uuid.UUID(tid)]) == {}     # a folder nobody registered
+    shed = await actions.create_or_find_object("SoftwareProject", "repo:shed", "test")
+    for name, value in (("name", "shed"), ("on_disk_path", str(main_repo))):
+        await actions.assert_property(shed, name, value, "test", datetime.now(UTC), 0.9,
+                                      evidence_class="self_declared")
+    for _ in range(2):
+        assert (await landing_audit(actions, main_repo))["obligations"] == [tid]
+    assert await projects_of(actions.pool, [uuid.UUID(tid)]) == {uuid.UUID(tid): shed}
+    assert await actions.pool.fetchval(
+        "SELECT count(*) FROM links WHERE from_id=$1 AND type='in_repo'", uuid.UUID(tid)) == 1
+
+
 async def test_a_note_the_audit_closed_itself_opens_again_when_it_is_true_again(
     actions: Actions, main_repo: Path,
 ) -> None:

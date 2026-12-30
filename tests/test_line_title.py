@@ -306,3 +306,23 @@ def test_the_kept_titles_have_a_limit(monkeypatch: pytest.MonkeyPatch) -> None:
 ])
 def test_where_a_thought_ends(text: str, first: str) -> None:
     assert text[:rule._sentence_end(text, 3)] == first
+
+
+# --- the same titles, worked out cheaper (the first list of hundreds after a start) ---
+
+def test_a_front_anchored_pattern_is_dropped_the_same_way_by_match_as_by_sub() -> None:
+    from src.orchestrator import line_title as lt
+
+    for pattern in (lt._SHOUT, lt._FROM_TO, lt._ROMAN, lt._COMMIT, lt._MAIL_NO, lt._PATH, lt._DATE, lt._MARK):
+        assert pattern.pattern.startswith(("^", "^(")), pattern.pattern
+        for text in ("", "Operator decision 3: go on", "From Ada to Bo. Next", "Ada III - the plan", "commit abcdef1 was good",
+                     "mail 28543: the table", "src/a/b.py:12: is wrong", "2026-12-30 started", "1) first. 2) second",
+                     "nothing at the front 2026-12-30 inside"):
+            assert lt._drop(pattern, text) == pattern.sub("", text), (pattern.pattern, text)
+
+
+def test_texts_with_no_id_in_them_skip_the_id_patterns_and_come_out_the_same() -> None:
+    from src.orchestrator import line_title as lt
+
+    assert "abcdef12" not in lt._plain_ids("Gate 62 = abcdef12 (tree 99ab12cd): done")
+    assert lt._plain_ids("A plain thought, with no id in it.") == "A plain thought, with no id in it."

@@ -163,3 +163,23 @@ def test_what_is_in_a_message_is_shown_and_never_run() -> None:
     html = subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30,
                           check=True).stdout
     assert "Needs you" in html and "<img" not in html and html.count("</textarea>") == 1
+
+
+@pytest.mark.skipif(_NODE is None, reason="node is not installed")
+def test_the_first_line_of_a_long_message_is_whole_sentences_never_a_list_number() -> None:
+    whole = ("Next two, both in your own folder from main: (1) the talk names, (2) the rail. "
+             "More words follow.")
+    fits = "Your reading was right. The rest is for Bo to check on the harbor side."
+    long = "A long one " * 20
+    texts = [whole, f"{fits} {long}ends here.", "From Ada to Bo: Short one. Second one here.",
+             "Just one word", f"The first is short. {long}ends here. Choose one and say why."]
+    script = (f"globalThis.lineTitle=require({json.dumps(str(_STATIC / 'titles.js'))}).lineTitle;"
+              f"const m=require({json.dumps(str(_STATIC / 'messages.js'))});"
+              f"const t={json.dumps(texts)};"
+              "process.stdout.write(JSON.stringify(t.map(x=>m.msgsPiece(x,160))))")
+    assert _NODE is not None
+    got = json.loads(subprocess.run([_NODE, "-e", script], capture_output=True, text=True,
+                                    timeout=30, check=True).stdout)
+    # a sentence that does not fit ends it: none after it is joined on
+    assert got == [whole, fits, "Short one. Second one here.", "Just one word",
+                   "The first is short."]

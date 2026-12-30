@@ -13,11 +13,8 @@ const MSGB_QUIET_DAYS = 14, MSGB_RIGHT = 'osiris.messages.right', MSGB_SHORT = 2
 
 function msgsEsc(s) { return typeof homeText === 'function' ? homeText(s) : String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
 // the page of one project shows the same view with only its talks; Global shows all
-function msgsProjectOn() { return typeof TALK !== 'undefined' && !!TALK.project && TALK.project !== '*' && !(typeof CREW !== 'undefined' && CREW.who) && typeof tbView === 'function' && !(typeof tbSystem === 'function' && tbSystem()) && tbView() === 'messages'; }
-// one agent's conversation has it as its second view, Messages beside Conversation (conversation.js, talkView)
-function msgsAgentOn() { return typeof TALK !== 'undefined' && !TALK.project && !!TALK.job && !TALK.sub && TALK.view === 'messages' && !!(TALK.about && TALK.about.name); }
-function msgsOn() { return (MSGB.on && typeof TALK !== 'undefined' && TALK.project === '*') || msgsProjectOn() || msgsAgentOn(); }
-function msgsScope() { return msgsAgentOn() ? 'a:' + TALK.about.name : msgsProjectOn() ? 'p:' + TALK.project : ''; }
+function msgsOn() { return MSGB.on && typeof TALK !== 'undefined' && TALK.project === '*'; }
+function msgsScope() { return MSGB.place && MSGB.of ? (MSGB.of.kind === 'agent' ? 'a:' : 'p:') + MSGB.of.name : ''; }
 function msgsNow() { return typeof netNow === 'function' ? netNow() : Date.now(); }
 async function msgsLoadTalks() {
   try { var got = await netJson('/talks?limit=300' + (MSGB.notes ? '&notices=true' : '') + (MSGB.scope ? '&' + (MSGB.scope.charAt(0) === 'a' ? 'agent=' : 'project=') + encodeURIComponent(MSGB.scope.slice(2)) : '')); MSGB.talks = (got && got.items) || []; try { MSGB.unread = (await netJson('/messages')).waiting;   // the one number of the bar, the tab and this button
@@ -47,11 +44,20 @@ function msgsLine(text) { var t = typeof lineTitle === 'function' ? lineTitle(St
 function msgsAgo(at) { return typeof homeAgo === 'function' ? homeAgo(at, msgsNow()) : ''; }
 // a name an agent does not have is said by the place it speaks in
 function msgsName(from, place) { return /^an? (?:unnamed|agent without a name)|^agent without a name/i.test(String(from || '')) && place ? place : String(from || ''); }
+// on a narrow screen the list and the chat take turns: a press on a talk shows the chat, this word shows the list again
+function msgsToListHtml() { return '<button type="button" class="mb-fold mb-tolist" data-mb="tolist">Talks</button>'; }
+// a short time for the second line of a talk: "now", "17 min", "2 h", "3 d"
+function msgsShortAgo(at) {
+  if (!at) return '';
+  var m = Math.max(0, Math.round((msgsNow() - Date.parse(at)) / 60000));
+  return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + ' d';
+}
 function msgsRowHtml(c) {
   var n = Number(c.unread_for_you || 0), soft = !n && (c.waiting || []).some(function(w) { return w.person !== 'You' && !w.seen; });
   return '<button type="button" class="mb-row' + (n ? ' mb-unread' : '') + '" data-mb="open" data-id="' + msgsEsc(c.id) + '" aria-pressed="' + (MSGB.sel === String(c.id)) + '">' +
-    '<span class="mb-name">' + msgsEsc(msgsTitle(c)) + '</span>' + (n ? '<span class="mb-count" aria-label="' + n + ' unread">' + n + '</span>' : '<span class="mb-when">' + msgsEsc(msgsAgo((c.last || {}).at)) + (soft ? ' <span class="mb-soft" role="img" aria-label="open between agents"></span>' : '') + '</span>') +
-    '<span class="mb-last">' + msgsEsc(c.last && c.last.from ? msgsName(c.last.from, c.project) + ': ' : '') + msgsEsc(msgsLine((c.last || {}).text)) + '</span></button>';
+    '<span class="mb-name">' + msgsEsc(msgsTitle(c)) + '</span>' + (n ? '<span class="mb-count" aria-label="' + n + ' unread">' + n + '</span>' : '') +
+    '<span class="mb-last">' + msgsEsc(c.last && c.last.from ? msgsName(c.last.from, c.project) + ': ' : '') + msgsEsc(msgsLine((c.last || {}).text)) + '</span>' +
+    '<span class="mb-when">' + msgsEsc(msgsShortAgo((c.last || {}).at)) + (soft ? ' <span class="mb-soft" role="img" aria-label="open between agents"></span>' : '') + '</span></button>';
 }
 // projects of one lead stand under the lead's system, as in the list of agents; a lone project stands by itself
 function msgsSystems(talks) {
@@ -77,6 +83,7 @@ function msgsListHtml() {
   var s = msgsSplit((MSGB.talks || []).filter(msgsKeep)), projects = msgsProjects(MSGB.talks);
   return '<div class="mb-find"><input id="mb-q" type="search" placeholder="Search the talks" aria-label="Search the talks" value="' + msgsEsc(MSGB.q) + '">' +
     (MSGB.scope ? '' : '<select id="mb-proj" aria-label="Only one project"><option value="">All projects</option>' + projects.map(function(p) { return '<option' + (MSGB.proj === p ? ' selected' : '') + '>' + msgsEsc(p) + '</option>'; }).join('') + '</select>') + '</div>' +
+    (MSGB.of || MSGB.back ? '<p class="mb-chip">' + (MSGB.of ? '<b>' + msgsEsc(MSGB.of.name) + '</b><button type="button" class="mb-fold" data-mb="unfilter">Show all talks</button>' : '') + (MSGB.back ? '<button type="button" class="mb-fold" data-mb="back">Back</button>' : '') + '</p>' : '') +
     '<button type="button" class="mb-fold mb-notes" data-mb="notes" aria-pressed="' + !!MSGB.notes + '">System notices</button>' +
     (MSGB.notes ? (s.notices.map(msgsRowHtml).join('') || '<p class="mb-none">No notices.</p>')
       : '<button type="button" class="mb-row mb-all" data-mb="open" data-id="all" aria-pressed="' + (MSGB.sel === 'all') + '"><span class="mb-name">Everything</span><span class="mb-last">All talks in one stream</span></button>' +
@@ -100,10 +107,27 @@ function msgsMerge(items) {
 function msgsHue(name) { var h = 0, s = String(name || ''); for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h % 360; }
 function msgsInitial(name) { return '<span class="mb-pic" aria-hidden="true" style="background:hsl(' + msgsHue(name) + ',45%,38%)">' + msgsEsc(String(name || '?').trim().charAt(0).toUpperCase()) + '</span>'; }
 function msgsShort(text) { var t = String(text || ''); return t.length <= MSGB_SHORT && t.split('\n').length <= 3; }
+// the first whole sentences of a message, up to about 160 letters, never ending in a list number or a colon
+function msgsPiece(text, max) {
+  var limit = max || 160, base = String(text || '').replace(/^[-*#>\s]+/, '').replace(/\s+/g, ' ').trim(), t = base;
+  if (typeof lineTitle === 'function') { var f = lineTitle(base, null, 100000).replace(/\u2026$/, ''), at = f ? base.indexOf(f) : -1; if (at > 0) t = base.slice(at); }   // a "From Ada to Bo:" opening is left off
+  var words = t.split(' '), sents = [], cur = [];
+  words.forEach(function(w, i) {
+    cur.push(w);
+    var last = /[.?!]["')\]]*$/.test(w) && !/^\(?\d+[.)]?$/.test(w) && !/^(?:e\.g|i\.e|etc|vs|no)\.$/i.test(w), next = words[i + 1];
+    if (last && next && /^[A-Z("'`\d]/.test(next) || i === words.length - 1) { sents.push(cur.join(' ')); cur = []; }
+  });
+  var out = '';
+  for (var k = 0; k < sents.length && (!out || (out + ' ' + sents[k]).length <= limit); k++) out = out ? out + ' ' + sents[k] : sents[k];   // the first ones in a row: none is left out between two
+  if (out.length > limit) out = msgsCut(out, limit);
+  var plain = out.replace(/\u2026$/, '');
+  while (/(?:[:;,\u2014-]|\(\d+\)|\b\d+[.)])\s*$/.test(plain)) plain = plain.replace(/\s*(?:[:;,\u2014-]|\(\d+\)|\b\d+[.)])\s*$/, '');
+  return plain === out.replace(/\u2026$/, '') ? out : plain + (plain.length < t.length ? '\u2026' : '');
+}
 function msgsBodyHtml(m) {
   var full = String(m.text || ''), id = msgsEsc(m.id);
   if (msgsShort(full)) return '<div class="mb-text">' + (typeof talkMarkdown === 'function' ? talkMarkdown(full) : '<p>' + msgsEsc(full) + '</p>') + '</div>';
-  var title = String(m.line || msgsLine(full)).replace(/\u2026$/, '');
+  var title = msgsPiece(full, 160);
   if (MSGB.open[m.id]) return '<div class="mb-text">' + (typeof talkMarkdown === 'function' ? talkMarkdown(full) : '<p>' + msgsEsc(full) + '</p>') + '</div><button type="button" class="mb-more" data-mb="less" data-id="' + id + '">Show less</button>';
   return '<p class="mb-title"><button type="button" class="mb-open" data-mb="more" data-id="' + id + '">' + msgsEsc(title) + '</button> <button type="button" class="mb-more" data-mb="more" data-id="' + id + '">Show all</button></p>';
 }
@@ -143,10 +167,10 @@ function msgsWho(c) {
   return c.kind === 'project' ? 'Goes to: everyone in ' + c.project : 'Goes to: ' + (names.join(', ') || 'the others');
 }
 function msgsMainHtml() {
-  if (MSGB.sel === 'all') return '<div class="mb-head"><h2>Everything</h2><span class="mb-sub">The newest messages of every talk, each saying where it belongs.</span></div><div class="mb-flow" id="mb-flow">' + (MSGB.stream ? msgsFlowHtml(MSGB.stream, function(m) { return m.where; }) || '<p class="mb-none">Nothing has been said yet.</p>' : '<p class="mb-none">Reading\u2026</p>') + '</div>';
+  if (MSGB.sel === 'all') return '<div class="mb-head">' + msgsToListHtml() + '<h2>Everything</h2><span class="mb-sub">The newest messages of every talk, each saying where it belongs.</span></div><div class="mb-flow" id="mb-flow">' + (MSGB.stream ? msgsFlowHtml(MSGB.stream, function(m) { return m.where; }) || '<p class="mb-none">Nothing has been said yet.</p>' : '<p class="mb-none">Reading\u2026</p>') + '</div>';
   var c = msgsTalk(MSGB.sel); if (!c) return '<div class="mb-flow"><p class="mb-none">Choose a talk at the left.</p></div>';
   var items = MSGB.turns[MSGB.sel];
-  return '<div class="mb-head"><h2>' + msgsEsc(msgsTitle(c)) + '</h2></div>' +
+  return '<div class="mb-head">' + msgsToListHtml() + '<h2>' + msgsEsc(msgsTitle(c)) + '</h2></div>' +
     '<div class="mb-flow" id="mb-flow">' + (items ? (msgsFlowHtml(items, null, c.project) || (msgsWaitHtml(MSGB.sel) ? '' : '<p class="mb-none">Nothing has been said yet.</p>')) + msgsWaitHtml(MSGB.sel) : '<p class="mb-none">Reading\u2026</p>') + '</div>' + (MSGB.inTab ? '<div class="mb-box" id="mb-box"></div>' : '');
 }
 // the one box of the page, at the foot, writes into the chosen talk
@@ -178,6 +202,7 @@ function msgsPaint(box) {
     if (id === 'mb-list' && document.activeElement && document.activeElement.id === 'mb-q') return;     // typing in the search box is never redrawn under the hand
     MSGB.sig[id] = html; document.getElementById(id).innerHTML = html;
   };
+  var mbEl = document.getElementById('mb'); if (mbEl) mbEl.classList.toggle('mb-chat', !!MSGB.chat);
   put('mb-list', MSGB.talks ? msgsListHtml() : '<p class="mb-none">Reading the talks\u2026</p>');
   var flow = document.getElementById('mb-flow'), low = flow ? flow.scrollHeight - flow.scrollTop - flow.clientHeight < 80 : true;
   put('mb-main', msgsMainHtml());
@@ -248,6 +273,37 @@ function msgsRelease() {
 // called whenever the middle is drawn: where Messages no longer stands, the side comes back
 function msgsGuard() { if (!msgsOn()) msgsRelease(); }
 // the Messages tab of an agent's page: painted into the tab, and left again when another tab is chosen
+// The Messages place: the page of everything with the talks as its list (the agents' list is not drawn), set to one project or agent when it is opened from one.
+function msgsPlaceOn() { return !!MSGB.place && !!MSGB.on; }
+async function msgsPlaceOpen(of) {
+  MSGB.place = true; MSGB.of = of || null; MSGB.scope = null; MSGB.chat = false;
+  if (!(typeof TALK !== 'undefined' && TALK.project === '*' && !(typeof CREW !== 'undefined' && CREW.who))) talkOpenProject('*', false);
+  var root = document.querySelector('.talk'); if (root) root.classList.add('place-messages');
+  if (typeof markPlace === 'function') markPlace();
+  await msgsStart();
+  if (typeof markPlace === 'function') markPlace();
+}
+function msgsPlaceClose() {
+  MSGB.place = false; MSGB.of = null; MSGB.scope = null;
+  var root = document.querySelector('.talk'); if (root) root.classList.remove('place-messages');
+  msgsStop(); if (typeof markPlace === 'function') markPlace();
+}
+// Opened from a head (Global, a project, an agent): the place is set to it, and Back returns to where it was pressed.
+function msgsOpenFrom(kind, name) {
+  var back = null;
+  if (typeof TALK !== 'undefined') {
+    if (TALK.project && TALK.project !== '*') { var pj = TALK.project, who = typeof CREW !== 'undefined' && CREW.who, sys = TALK.system; back = function() { talkOpenProject(pj, who, sys); }; }
+    else if (TALK.project === '*') back = function() { talkOpenProject('*', false); };
+    else if (TALK.job) { var job = TALK.job, seat = typeof talkIsSeat === 'function' && talkIsSeat(job), about = TALK.about || {}; back = function() { if (seat) talkOpenSeat(job, about.name, about.project); else talkOpen(job, false); }; }
+  }
+  MSGB.back = back;
+  return msgsPlaceOpen(kind === 'all' ? null : { kind: kind, name: name });
+}
+function msgsBack() {
+  var back = MSGB.back; MSGB.back = null;
+  if (typeof switchSurface === 'function') switchSurface('conversations');
+  if (back) setTimeout(back, 0);
+}
 async function msgsStart() {
   MSGB.on = true; if (typeof gmBar === 'function') gmBar(); msgsPaint();
   if (!MSGB.talks) await msgsLoadTalks();
@@ -271,13 +327,17 @@ if (typeof document !== 'undefined') {
     MSGB.sig = {}; if (msgsOn()) msgsPaint();
   });
   document.addEventListener('click', function(e) {
-    var rb = e.target.closest && e.target.closest('[data-det-toggle]'); if (rb && msgsOn()) { setTimeout(function() { try { localStorage.setItem(MSGB_RIGHT, typeof DET !== 'undefined' && DET.shown ? 'open' : 'closed'); } catch (x) { /* not kept */ } }, 0); return; }
+    var mo = e.target.closest && e.target.closest('[data-msgs-open]'); if (mo) { msgsOpenFrom(mo.dataset.msgsOpen, mo.dataset.name); return; }
+  var rb = e.target.closest && e.target.closest('[data-det-toggle]'); if (rb && msgsOn()) { setTimeout(function() { try { localStorage.setItem(MSGB_RIGHT, typeof DET !== 'undefined' && DET.shown ? 'open' : 'closed'); } catch (x) { /* not kept */ } }, 0); return; }
     var b = e.target.closest && e.target.closest('[data-mb]'); if (!b) return;
     var d = b.dataset;
-    if (d.mb === 'open') msgsOpen(d.id);
+    if (d.mb === 'open') { MSGB.chat = true; msgsOpen(d.id); }
+    else if (d.mb === 'tolist') { MSGB.chat = false; var mbx = document.getElementById('mb'); if (mbx) mbx.classList.remove('mb-chat'); }
     else if (d.mb === 'fold') { MSGB.fold[d.id] = !MSGB.fold[d.id]; MSGB.sig['mb-list'] = ''; msgsPaint(); }
     else if (d.mb === 'quiet') { MSGB.quiet[d.id] = !MSGB.quiet[d.id]; MSGB.sig['mb-list'] = ''; msgsPaint(); }
     else if (d.mb === 'notes') { MSGB.notes = !MSGB.notes; MSGB.sel = MSGB.notes ? '' : 'all'; MSGB.sig = {}; msgsLoadTalks().then(function() { msgsPaint(); if (!MSGB.notes) msgsOpen('all'); }); }
+    else if (d.mb === 'unfilter') { MSGB.of = null; MSGB.scope = null; MSGB.sig = {}; MSGB.talks = null; msgsPaint(); }
+    else if (d.mb === 'back') msgsBack();
     else if (d.mb === 'more' || d.mb === 'less') { MSGB.open[d.id] = d.mb === 'more'; MSGB.sig['mb-main'] = ''; MSGB.sig.keep = 'still'; msgsPaint(); MSGB.sig.keep = ''; }
     else if (d.mb === 'goto') msgsGoto(d.id, d.m);
     else if (d.mb === 'jump') { var el = document.getElementById('mb-m-' + d.id); if (el) el.scrollIntoView({ block: 'center' }); }
@@ -291,4 +351,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', function(e) { if (e.target.id === 'mb-say' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); msgsSend(); } });
   document.addEventListener('scroll', function(e) { if (e.target && e.target.id === 'mb-flow' && e.target.scrollTop < 120) msgsOlder(); }, true);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { MSGB, msgsAgentOn, msgsScope, msgsGuard, msgsPreload, msgsUnread, msgsOnce, msgsSystems, msgsSplit, msgsKeep, msgsQuiet, msgsMerge, msgsFlowHtml, msgsListHtml, msgsMainHtml, msgsBoxHtml, msgsWho, msgsProjects, msgsName, msgsShort };
+if (typeof module !== 'undefined' && module.exports) module.exports = { msgsPiece, MSGB, msgsScope, msgsGuard, msgsPreload, msgsUnread, msgsOnce, msgsSystems, msgsSplit, msgsKeep, msgsQuiet, msgsMerge, msgsFlowHtml, msgsListHtml, msgsMainHtml, msgsBoxHtml, msgsWho, msgsProjects, msgsName, msgsShort };

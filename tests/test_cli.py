@@ -2727,6 +2727,48 @@ async def test_cmd_deploy_records_normally_when_the_whisper_probe_succeeds(
     assert out == 0
 
 
+async def test_the_compiled_files_are_made_before_the_restart(
+    actions: Actions, tmp_path: Path,
+) -> None:
+    order: list[str] = []
+
+    async def _compile(root: Path) -> str:
+        order.append("compile")
+        return "compiled files: made before the restart (0.1s)"
+
+    async def _restart(units: list[str]) -> tuple[int, str]:
+        order.append("restart")
+        return 0, "done"
+
+    import io
+    from contextlib import redirect_stdout
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        await cmd_deploy(repo_root=tmp_path, git_status=lambda root: [], restart=_restart,
+                         pool=actions.pool, compile_sources=_compile,
+                         wait_for_health=_fake_wait_for_health, wait_for_smoke=_fake_wait_for_smoke,
+                         wait_for_mcp_socket=_fake_wait_for_mcp_socket,
+                         check_whisper_probe=_fake_check_whisper_ok)
+    assert order == ["compile", "restart"]
+    assert "compiled files: made before the restart" in buf.getvalue()
+
+
+async def test_the_real_compile_step_writes_the_compiled_files_of_the_source_tree(
+    tmp_path: Path,
+) -> None:
+    from src.cli import _real_compile_sources
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "__init__.py").write_text("")
+    (tmp_path / "src" / "one.py").write_text("X = 1\n")
+    said = await _real_compile_sources(tmp_path)
+    assert said.startswith("compiled files: made before the restart")
+    assert list((tmp_path / "src" / "__pycache__").glob("one.*.pyc"))
+    (tmp_path / "src" / "two.py").write_text("def broken(:\n")
+    assert "could not be made" in await _real_compile_sources(tmp_path)
+
+
 async def _deploy_order(actions: Actions, tmp_path: Path, *, smoke_fails: bool = False,
                         keep: bool = False) -> tuple[list[str], str]:
     order: list[str] = []

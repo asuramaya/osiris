@@ -190,14 +190,14 @@ function tbProjectTable() { var v = tbView(); return (v === 'map' ? tbBefore() :
 // The one switch of a project's page, in the same bar as Global's Table | Map (gmBar in globalmap.js), so it stays in sight while the page is scrolled
 function tbSwitch(now) {
   var b = function(v, words) { return '<button type="button" data-tb="view" data-v="' + v + '" aria-pressed="' + (now === v) + '">' + words + '</button>'; };
-  return '<div class="gm-seg tb-switch" role="group" aria-label="How this project is shown">' + b('chat', 'With you') + b('table', 'Table') + b('map', 'Map') + b('messages', 'Messages') + '</div>';
+  return '<div class="gm-seg tb-switch" role="group" aria-label="How this project is shown">' + b('chat', 'With you') + b('table', 'Table') + b('map', 'Map') + '</div><button type="button" class="home-act tb-msgs" data-msgs-open="project" data-name="' + homeText(TALK.project) + '">Messages</button>';
 }
 // On a phone there is no bar and no map: the other views stand as words in the head, and take no height from the page.
 function tbPhoneSwitch() {
   if (tbSystem()) return '';
   // the other views, as words: With you, Table and Messages (the Map has no room on a phone; it is the Map place's)
-  var here = tbView() === 'messages' ? 'messages' : tbProjectTable() ? 'table' : 'chat';
-  return '<span class="tb-switch tb-phone">' + [['chat', 'With you'], ['table', 'Table'], ['messages', 'Messages']].filter(function(w) { return w[0] !== here; }).map(function(w) { return '<button type="button" data-tb="view" data-v="' + w[0] + '">' + w[1] + '</button>'; }).join('') + '</span>';
+  var here = tbProjectTable() ? 'table' : 'chat';
+  return '<span class="tb-switch tb-phone">' + [['chat', 'With you'], ['table', 'Table']].filter(function(w) { return w[0] !== here; }).map(function(w) { return '<button type="button" data-tb="view" data-v="' + w[0] + '">' + w[1] + '</button>'; }).join('') + '<button type="button" data-msgs-open="project" data-name="' + homeText(TALK.project) + '">Messages</button></span>';
 }
 function tbSetView(v) {
   var was = tbView(), held = document.activeElement && document.activeElement.closest && document.activeElement.closest('.tb-switch, #gm');

@@ -184,7 +184,7 @@
 @media (pointer: coarse) { .ov-one { min-height: 40px; } }
 @media (max-width: 720px) { .ov-one .ov-meta { display: none; } }
 /* the six groups stand on one line, or the row is scrolled sideways */
-.gm-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+@media (min-width: 721px) { .gm-chips { flex-wrap: wrap; row-gap: 4px; min-width: 0; } }   /* the words wrap onto a second line, they are never cut off */
 .gm-chips .gm-chip { flex: none; white-space: nowrap; }
 .ov-global #ov-flow:empty, .ov-project #ov-flow:empty { display: none; }
 .ov-global #ov-flow, .ov-project #ov-flow { margin-top: 8px; }
@@ -278,12 +278,14 @@ button.crew-scount:focus-visible { outline: 2px solid var(--border-focus); outli
 .mb-n { font-weight: 400; }
 .mb-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; width: 100%; min-height: 32px; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
 .mb-row:hover, .mb-row[aria-pressed="true"] { background: var(--chip); }
-.mb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-name { grid-column: 1; grid-row: 1; overflow-wrap: anywhere; }   /* the name of a talk stands whole on its first line */
 .mb-unread .mb-name { font-weight: 700; color: var(--text-strong); }
-.mb-count { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--blue); color: var(--bg); font-size: 12px; font-weight: 700; text-align: center; }
-.mb-when { font-size: 12px; color: var(--muted); }
+.mb-count { grid-column: 2; grid-row: 1; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--blue); color: var(--bg); font-size: 12px; font-weight: 700; text-align: center; }
+.mb-when { grid-column: 2; grid-row: 2; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.mb-chip { display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; margin: 0; padding: 0 8px; font-size: 12px; }
+.mb-chip .mb-fold { width: auto; padding: 0 4px; margin: 0; }
 .mb-soft { display: inline-block; width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--muted); vertical-align: middle; }
-.mb-last { grid-column: 1 / -1; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-last { grid-column: 1; grid-row: 2; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mb-fold { margin: 2px 0; min-height: 32px; width: 100%; font: inherit; font-size: 12px; color: var(--muted); background: none; border: 0; cursor: pointer; text-align: left; padding: 0 8px; }
 .mb-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .mb-head { padding: 10px 20px 6px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
@@ -304,7 +306,7 @@ button.crew-scount:focus-visible { outline: 2px solid var(--border-focus); outli
 .mb-title { margin: 2px 0 0; font-size: 14px; }
 .mb-open { font: inherit; color: var(--text); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; min-height: 32px; }
 .mb-more, .mb-re { font: inherit; font-size: 12px; color: var(--blue); background: none; border: 0; padding: 0 4px; cursor: pointer; min-height: 32px; }
-.mb-re { display: flex; align-items: flex-start; color: var(--muted); min-height: 32px; margin-bottom: -16px; text-align: left; }
+.mb-re { display: flex; align-items: center; color: var(--muted); min-height: 32px; margin-bottom: -4px; text-align: left; }
 .mb-fold-line, .mb-none { font-size: 12px; color: var(--muted); }
 .mb-write { margin: 0; }
 .mb-who { margin: 0 0 4px; font-size: 12px; color: var(--muted); }
@@ -340,3 +342,13 @@ button.mb-where:hover { text-decoration: underline; }
 .ob-doc { font-size: 12px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* the box to wake an agent every so often opens upward from the foot: on a phone it is a sheet with room above it, never cut off at the top */
 @media (max-width: 720px) { .talk-tools .model-menu.wake-menu, .model-menu.wake-menu { position: fixed; left: 8px; right: 8px; bottom: 130px; top: auto; width: auto; max-width: none; min-width: 0; max-height: 60vh; overflow-y: auto; margin: 0; z-index: 50; } }
+
+/* a narrow screen: the list of talks and the chat take turns */
+.mb-tolist { display: none; }
+@media (max-width: 720px) {
+  .mb { display: block; }
+  .mb:not(.mb-chat) .mb-main { display: none; }
+  .mb.mb-chat .mb-list { display: none; }
+  .mb-tolist { display: inline-flex; margin-right: 8px; }
+  .talk.place-messages .det-tabs { display: none; }
+}

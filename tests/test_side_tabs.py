@@ -588,7 +588,7 @@ def test_a_project_page_switches_between_its_conversation_and_a_table_of_its_thi
         got = _run(go(width))
         assert not got["errors"], got["errors"]
         assert got["chat"] == "chat" and not got["table"]["you"] and got["table"]["noProjectColumn"], got
-        assert got["table"]["views"] == ["false", "true", "false", "false"] and got["table"]["box"] and not got["table"]["pp"], got
+        assert got["table"]["views"] == ["false", "true", "false"] and got["table"]["box"] and not got["table"]["pp"], got
         assert got["specs"][0]["project"] == ["alpha"] and got["specs"][0]["context"] is True, got["specs"]
 
 

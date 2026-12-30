@@ -93,7 +93,7 @@ async def _page(p: Any, talks: list[dict[str, Any]], turns: dict[str, list[dict[
     await page.reload()
     await _until(page, "!!document.querySelector('#nav-items .lens-item') && !!HOME_DATA")
     await page.evaluate("talkOpenProject('*', false)")
-    await _until(page, "document.querySelector('[data-gm=messages]')")
+    await _until(page, "document.querySelector('#nav-messages')")
     return browser, page, errors
 
 
@@ -108,13 +108,13 @@ def test_messages_open_in_the_middle_with_the_talks_at_the_left_one_box_and_the_
         async with async_playwright() as p:
             browser, page, errors = await _page(p, talks, turns, calls)
             await page.evaluate("localStorage.removeItem('osiris.messages.right')")
-            await page.locator("[data-gm=messages]").first.click()
+            await page.locator("#nav-messages").click()
             await _until(page, "document.querySelector('#mb .mb-row[data-id=\"1\"]')")
             names = await page.evaluate("Array.from(document.querySelectorAll('#mb-list .mb-name')).map(e => e.textContent.trim())")
             width = await page.evaluate("document.getElementById('mb-list').getBoundingClientRect().width")
             hidden = await page.evaluate("document.querySelector('.talk-main').classList.contains('det-shut') && getComputedStyle(document.getElementById('det-side')).display === 'none'")
             tab = await page.evaluate("Array.from(document.querySelectorAll('.sd-tab')).map(e => e.textContent.trim())")
-            number = await page.evaluate("(document.querySelector('[data-gm=messages] .mb-bn') || {}).textContent || ''")
+            marked = await page.evaluate("document.getElementById('nav-messages').classList.contains('sel') && !document.getElementById('talk-list').offsetParent")
             await page.locator("#mb-list .mb-row[data-id='1']").click()
             await _until(page, "document.querySelector('#mb-flow .mb-turn')")
             chat = await page.evaluate("document.getElementById('mb-flow').innerText")
@@ -124,17 +124,17 @@ def test_messages_open_in_the_middle_with_the_talks_at_the_left_one_box_and_the_
             await page.keyboard.press("Enter")
             await _until(page, "true")
             await page.wait_for_timeout(400)
-            await page.locator("[data-gm=table]").first.click()
+            await page.locator("#nav-conversations").click()
             await page.wait_for_timeout(300)
             back = await page.evaluate("!document.querySelector('.talk-main').classList.contains('det-shut')")
             await browser.close()
-            return {"tab": tab, "number": number, "back": back, "names": names, "width": width, "hidden": hidden, "chat": chat, "who": who, "boxes": boxes, "calls": calls, "errors": errors}
+            return {"tab": tab, "marked": marked, "back": back, "names": names, "width": width, "hidden": hidden, "chat": chat, "who": who, "boxes": boxes, "calls": calls, "errors": errors}
     got = _go(go())
     assert not got["errors"], got["errors"]
     assert got["names"][0] == "Everything" and "barn" in got["names"] and "Ada and Cy" in got["names"]
     assert 230 <= got["width"] <= 260 and got["hidden"] is True                 # the list is narrow; the right side starts closed
-    assert got["back"] is True                                               # Table brings the right side back as it was
-    assert not any(t.startswith("Messages") for t in got["tab"]) and got["number"] == "2"   # its Messages tab is gone: the number stands at the button
+    assert got["back"] is True                                               # Agents brings the right side back as it was
+    assert not any(t.startswith("Messages") for t in got["tab"]) and got["marked"] is True   # no Messages tab; the rail marks the place and the agents' list is not drawn
     assert "The lamp is bright again" in got["chat"] and got["who"] == "Goes to: everyone in barn" and got["boxes"] == 1
     assert any(m == "POST" and path == "/talks/1/write" and body and body.get("text") == "Thank you" for m, path, body in got["calls"]), got["calls"]
 
@@ -162,7 +162,7 @@ def test_projects_of_one_lead_stand_under_that_systems_heading_and_a_lone_one_by
     assert "Ada\u2019s system" in got["html"] and "Bo\u2019s system" not in got["html"]
 
 
-def test_a_projects_page_has_the_same_view_with_only_its_talks_and_gives_the_side_back(chromium_available: bool) -> None:  # noqa: F811
+def test_a_projects_messages_press_opens_the_place_set_to_it_and_back_returns(chromium_available: bool) -> None:  # noqa: F811
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
         at = "2026-12-23T10:00:00+00:00"
@@ -172,23 +172,24 @@ def test_a_projects_page_has_the_same_view_with_only_its_talks_and_gives_the_sid
             browser, page, errors = await _page(p, talks, {}, [])
             page.on("request", lambda r: asked.append(r.url) if "/talks" in r.url else None)
             await page.evaluate("talkOpenProject('alpha', false)")
-            await _until(page, "document.querySelector('.tb-switch:not(.tb-phone) [data-v=messages]')")
-            await page.locator(".tb-switch:not(.tb-phone) [data-v=messages]").first.click()
+            await _until(page, "document.querySelector('.tb-msgs[data-msgs-open=project]')")
+            await page.locator(".tb-msgs[data-msgs-open=project]").first.click()
             await _until(page, "document.querySelector('#mb .mb-row[data-id=\"p:alpha\"]')")
             shut = await page.evaluate("document.querySelector('.talk-main').classList.contains('det-shut')")
             select = await page.evaluate("document.querySelectorAll('#mb-proj').length")
-            await page.locator(".tb-switch:not(.tb-phone) [data-v=chat]").first.click()
-            await page.wait_for_timeout(500)
-            back = await page.evaluate("!document.querySelector('.talk-main').classList.contains('det-shut') && !document.getElementById('mb')")
+            chip = await page.evaluate("(document.querySelector('.mb-chip b') || {}).textContent || ''")
+            await page.locator("[data-mb=back]").click()
+            await _until(page, "TALK.project === 'alpha' && !document.getElementById('mb')")
+            back = await page.evaluate("!document.querySelector('.talk-main').classList.contains('det-shut')")
             await browser.close()
-            return {"shut": shut, "select": select, "back": back, "asked": asked, "errors": errors}
+            return {"shut": shut, "select": select, "chip": chip, "back": back, "asked": asked, "errors": errors}
     got = _go(go())
     assert not got["errors"], got["errors"]
-    assert got["shut"] is True and got["select"] == 0 and got["back"] is True      # no list of projects on a project's page; the side comes back with the conversation
+    assert got["shut"] is True and got["select"] == 0 and got["chip"] == "alpha" and got["back"] is True   # set to the project, no list of projects, the side comes back with the page it was pressed on
     assert any("/talks?" in u and "project=alpha" in u for u in got["asked"]), got["asked"]
 
 
-def test_an_agents_conversation_has_the_browser_as_its_second_view_with_its_own_box_and_only_that_agents_talks(chromium_available: bool) -> None:  # noqa: F811
+def test_an_agents_messages_press_opens_the_place_set_to_it_with_its_own_box_and_only_that_agents_talks(chromium_available: bool) -> None:  # noqa: F811
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
         at = "2026-12-23T10:00:00+00:00"
@@ -201,7 +202,7 @@ def test_an_agents_conversation_has_the_browser_as_its_second_view_with_its_own_
             page.on("request", lambda r: asked.append(r.url) if "/talks" in r.url else None)
             await _ada(page)
             tabs = await page.evaluate("[...document.querySelectorAll('#det-host .sd-tab')].map(e => e.textContent.replace(/\\d+$/, ''))")
-            await page.locator("[data-talk-view=messages]").first.click()
+            await page.locator("[data-msgs-open=agent]").first.click()
             await _until(page, "document.querySelector('#mb .mb-row[data-id=\"d:ada|bo\"]')")
             await page.locator("#mb-list .mb-row[data-id='d:ada|bo']").click()
             await _until(page, "document.querySelector('#talk-box #mb-say') && document.querySelector('#mb-flow .mb-turn')")
@@ -209,7 +210,7 @@ def test_an_agents_conversation_has_the_browser_as_its_second_view_with_its_own_
             await page.fill("#mb-say", "On my way")
             await page.keyboard.press("Enter")
             await page.wait_for_timeout(500)
-            await page.locator("[data-talk-view=chat]").first.click()
+            await page.locator("[data-mb=back]").click()
             await _until(page, "document.getElementById('talk-text') && !document.getElementById('mb')")
             await browser.close()
             return {"tabs": tabs, "chat_gone": chat_gone, "asked": asked, "calls": calls, "errors": errors}
@@ -230,7 +231,7 @@ def test_the_line_saying_what_a_message_answers_does_not_stand_on_the_words_of_t
                        {"id": 8, "from": "Bo", "to": ["Ada"], "text": "Yes, it is lit.", "line": "Yes", "at": "2026-12-23T10:09:00+00:00", "event": False, "reply_to": 7}]}
         async with async_playwright() as p:
             browser, page, errors = await _page(p, talks, turns, [])
-            await page.locator("[data-gm=messages]").first.click()
+            await page.locator("#nav-messages").click()
             await _until(page, "document.querySelector('#mb .mb-row[data-id=\"1\"]')")
             await page.locator("#mb-list .mb-row[data-id='1']").click()
             await _until(page, "document.querySelector('#mb-flow .mb-re')")

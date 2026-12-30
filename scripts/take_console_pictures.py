@@ -284,9 +284,7 @@ async def route_console(page: Any) -> None:
 
 
 async def global_messages(page: Any) -> None:
-    await page.evaluate("talkOpenProject('*', false)")
-    await _until(page, "document.querySelector(\"[data-gm='messages']\")")
-    await page.locator("[data-gm='messages']").first.click()
+    await page.locator("#nav-messages:visible, .chin-tab[data-tab=messages]:visible").first.click()
     await _until(page, "document.querySelector('#mb .mb-row[data-id=\"d:ada|bo\"]')")
     await page.locator("#mb-list .mb-row[data-id='d:ada|bo']").click()
     await _until(page, "document.querySelector('#mb-flow .mb-turn')")
@@ -295,8 +293,8 @@ async def global_messages(page: Any) -> None:
 
 async def agent_messages(page: Any) -> None:
     await page.evaluate("talkOpen('j1', false)")
-    await _until(page, "document.querySelector('[data-talk-view=messages]')")
-    await page.locator("[data-talk-view=messages]").first.click()
+    await _until(page, "document.querySelector('[data-msgs-open=agent]')")
+    await page.locator("[data-msgs-open=agent]").first.click()
     await _until(page, "document.querySelector('#mb .mb-row[data-id=\"d:ada|bo\"]')")
     await page.locator("#mb-list .mb-row[data-id='d:ada|bo']").click()
     await _until(page, "document.querySelector('#mb-flow .mb-turn')")

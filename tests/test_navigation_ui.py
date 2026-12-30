@@ -36,7 +36,7 @@ def test_every_old_name_leads_to_the_right_place() -> None:
     assert _node("s.surfaceTarget('browse')") == {"page": "browse", "details": None}
     for old in ("home", "work"):
         assert _node(f"s.surfaceTarget('{old}')") == {"page": "conversations", "details": "needs"}
-    assert _node("s.surfaceTarget('messages')") == {"page": "conversations", "details": "mail"}
+    assert _node("s.surfaceTarget('messages')") == {"page": "conversations", "place": "messages"}
     for over in ("backups", "settings"):
         assert _node(f"s.surfaceTarget('{over}')") == {"overlay": over}
     assert _node("s.surfaceTarget('projects')") is None and _node("s.surfaceTarget('')") is None
@@ -52,12 +52,14 @@ def test_the_bare_address_opens_agents_with_what_was_open_last() -> None:
     assert _node(f"{first}('home', '', '')") == "home"                  # an old stored page is mapped when opened
     assert _node(f"{first}('backups', '', '')") == "conversations"      # a page that opens over another is not a place to start
     assert _node(f"{first}('browse', '?open=global&v=details', '')") == "conversations"
+    assert _node(f"{first}(null, '?page=messages', '')") == "messages"   # the Messages place has an address of its own
+    assert _node(f"{first}('browse', '?page=messages', '')") == "messages"
 
 
 @needs_node
 def test_the_pages_are_named_agents_and_map() -> None:
-    assert _node("[s.surfaceLabel('conversations'), s.surfaceLabel('browse'), s.surfaceLabel('backups'), s.surfaceLabel('settings')]") == ["Agents", "Map", "Backups", "Settings"]
-    assert [p[0] for p in _node("s.SURFACE_PAGES")] == ["conversations", "browse"]
+    assert _node("[s.surfaceLabel('conversations'), s.surfaceLabel('messages'), s.surfaceLabel('browse'), s.surfaceLabel('backups'), s.surfaceLabel('settings')]") == ["Agents", "Messages", "Map", "Backups", "Settings"]
+    assert [p[0] for p in _node("s.SURFACE_PAGES")] == ["conversations", "messages", "browse"]
 
 
 _ISO = "2026-12-23T12:00:00+00:00"
@@ -276,7 +278,7 @@ def test_the_menu_is_a_slim_rail_that_opens_and_is_remembered(chromium_available
             return out
 
     got = _run(go())
-    assert got["items"] == [["conversations", "Agents", "Agents"], ["browse", "Map", "Map"], ["backups", "Backups", "Backups"], ["settings", "Settings", "Settings"]]
+    assert got["items"] == [["conversations", "Agents", "Agents"], ["messages", "Messages", "Messages"], ["browse", "Map", "Map"], ["backups", "Backups", "Backups"], ["settings", "Settings", "Settings"]]
     assert got["slim"] == 48 and got["open"] > 150 and got["expanded"] == "true" and got["kept"] is True
     assert got["title"] == "Agents" and got["current"] == ["conversations"] and got["top_tabs"] is False
     assert not got["errors"], got["errors"]
@@ -290,10 +292,11 @@ def test_old_names_open_global_details_on_the_right_filter(chromium_available: b
             browser, page, errors = await _console(p, 1440, calls)
             out: dict[str, Any] = {"errors": errors}
             state = "[location.search, DET.scope && DET.scope.kind, DET.filter, ACTIVE_SURFACE, document.getElementById('page-title').textContent]"
-            for old in ("home", "work", "messages"):
-                await page.evaluate(f"switchSurface('{old}')"); await _until(page, "ACTIVE_SURFACE === 'conversations' && DET.scope && DET.scope.kind === 'global' && DET.filter === ({home: 'work', work: 'work', messages: 'mail'})[a] && location.search.startsWith('?open=global') && document.getElementById('page-title').textContent === 'Agents'", old)
+            for old in ("home", "work"):
+                await page.evaluate(f"switchSurface('{old}')"); await _until(page, "ACTIVE_SURFACE === 'conversations' && DET.scope && DET.scope.kind === 'global' && DET.filter === 'work' && location.search.startsWith('?open=global') && document.getElementById('page-title').textContent === 'Agents'", old)
                 out[old] = await page.evaluate(state)
-            out["mail_drawn"] = await page.evaluate("!!document.querySelector('.sd-list [data-side-person]')")
+            await page.evaluate("switchSurface('messages')"); await _until(page, "MSGB.place === true && document.getElementById('page-title').textContent === 'Messages'")
+            out["messages"] = await page.evaluate("[document.getElementById('nav-messages').classList.contains('sel'), ACTIVE_SURFACE]")
             await page.evaluate("openNeeds()"); await _until(page, "DET.filter === 'work' && location.search.includes('f=work')")
             out["needs"] = await page.evaluate(state)
             await page.evaluate("openMail(1)"); await _until(page, "DET.filter === 'mail' && location.search.includes('i=m%3A1') && !!document.querySelector('#det-mail .talk-turn')")
@@ -312,7 +315,7 @@ def test_old_names_open_global_details_on_the_right_filter(chromium_available: b
     got = _run(go())
     for old in ("home", "work"):
         assert got[old][0].startswith("?open=global") and got[old][1:4] == ["global", "work", "conversations"] and got[old][4] == "Agents"
-    assert got["messages"][2] == "mail" and "f=mail" in got["messages"][0] and got["mail_drawn"] is True
+    assert got["messages"] == [True, "conversations"]                        # the old name Messages leads to the place of that name
     assert got["needs"][2] == "work" and "f=work" in got["needs"][0]
     assert got["mail1"][2] == "mail" and "i=m%3A1" in got["mail1"][0] and got["read"] is True
     assert got["map"] == ["browse", "Map"] and got["typo"] == "browse"
@@ -328,8 +331,8 @@ def test_an_old_stored_page_and_the_bare_address(chromium_available: bool) -> No
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
             await page.evaluate("sessionStorage.setItem('osiris.surface', 'messages')")
-            await page.goto("http://osiris.test/ui/index.html"); await _until(page, "ACTIVE_SURFACE === 'conversations' && DET.scope && DET.scope.kind === 'global' && DET.filter === 'mail'")
-            out = await page.evaluate("[ACTIVE_SURFACE, DET.filter, DET.scope && DET.scope.kind]")
+            await page.goto("http://osiris.test/ui/index.html"); await _until(page, "ACTIVE_SURFACE === 'conversations' && MSGB.place === true")
+            out = await page.evaluate("[ACTIVE_SURFACE, MSGB.place]")
             await page.evaluate("sessionStorage.setItem('osiris.surface', 'work')")
             await page.goto("http://osiris.test/ui/index.html"); await _until(page, "ACTIVE_SURFACE === 'conversations' && DET.scope && DET.scope.kind === 'global' && DET.filter === 'work'")
             out2 = await page.evaluate("[ACTIVE_SURFACE, DET.filter, DET.scope && DET.scope.kind]")
@@ -340,7 +343,7 @@ def test_an_old_stored_page_and_the_bare_address(chromium_available: bool) -> No
             return {"messages": out, "work": out2, "bare": out3, "errors": errors}
 
     got = _run(go())
-    assert got["messages"] == ["conversations", "mail", "global"]
+    assert got["messages"] == ["conversations", True]                         # a stored Messages opens the place again
     assert got["work"] == ["conversations", "work", "global"]
     assert got["bare"][0] == "conversations"
     assert not got["errors"], got["errors"]
@@ -435,7 +438,7 @@ def test_on_a_phone_agents_and_map_are_tabs_in_the_bottom_bar(chromium_available
             return out
 
     got = _run(go())
-    assert [t[0] for t in got["tabs"]] == ["Agents", "Map"] and all(t[1] for t in got["tabs"]) and got["tabs"][0][2] == "page"
+    assert [t[0] for t in got["tabs"]] == ["Agents", "Messages", "Map"] and all(t[1] for t in got["tabs"]) and got["tabs"][0][2] == "page"
     assert got["rail"] is False
     assert "backup" not in got["items"] and "settings" not in got["items"]       # those two are behind More
     assert got["map"] == "Map" and got["back"] == "Agents"

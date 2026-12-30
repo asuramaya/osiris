@@ -3861,3 +3861,8 @@ details > summary:focus-visible { outline: 2px solid var(--border-focus); outlin
 @media (max-width: 720px) { .gm-seg.hd-view { display: none; } }
 
 .talk.in-messages #own-bar, .talk.in-messages #own-jump, .talk.in-messages #talk-latest, .talk.in-messages #talk-tools, .talk.in-messages #talk-ctx, .talk.in-messages #inplace-cmds, .talk.in-messages #talk-strip { display: none !important; }
+
+/* the Messages place: the talks are its list, the agents' list is not drawn */
+.talk.place-messages #talk-list, .talk.place-messages .talk-resize { display: none; }
+.talk.crew.place-messages { grid-template-columns: minmax(0, 1fr); }
+.talk.place-messages .talk-head, .talk.place-messages #gm-bar { display: none; }   /* the place has no Global head over it */

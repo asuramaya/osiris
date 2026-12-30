@@ -73,6 +73,8 @@ function markSurface(surface) {
   // the detail panel belongs to the map; no other page has one
   var inspector = $('inspector-btn'); if (inspector) inspector.hidden = surface !== 'browse';
 }
+// Messages is a place of its own that stands in the Agents shell; the rail marks it while the talks are shown there
+function markPlace() { markSurface(typeof msgsPlaceOn === 'function' && msgsPlaceOn() && ACTIVE_SURFACE === 'conversations' ? 'messages' : ACTIVE_SURFACE); }
 async function switchSurface(surface) {
   // a name that is not a place (a typo, an old link) must never leave the previous page showing
   // under a new title; an old name (Home, Work, Messages) leads to where its things live now
@@ -131,6 +133,8 @@ async function switchSurface(surface) {
       try { history.pushState({ osiris: 'list' }, '', location.pathname + location.hash); } catch (e) { /* a page that cannot change its address */ }
       if (typeof ADDR !== 'undefined') ADDR.last = '';
     }
+    if (target.place === 'messages' && typeof msgsPlaceOpen === 'function') await msgsPlaceOpen(null);
+    else if (typeof msgsPlaceOn === 'function' && msgsPlaceOn()) msgsPlaceClose();
     if (target.details === 'mail' && typeof openMail === 'function') openMail();
     else if (target.details && typeof openNeeds === 'function') openNeeds();
   }

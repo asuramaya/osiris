@@ -334,7 +334,7 @@ function talkHeadHtml(a, line, now, ui) {
     here((a.state ? '<span class="hd-mark" title="' + homeText(markWords(a)) + '">' + markSvg(markKey(a)) + '</span> ' : '') + homeText(a.name) + (a.state && markKey(a) !== 'working' ? (markKey(a) === 'waiting' && talkAsksNow() ? ' <button type="button" class="hd-state hd-ask" data-ask-go title="Go to its question">' + homeText(markWords(a)) + '</button>' : ' <small class="hd-state" title="' + homeText(markWords(a) + (a.seat && talkDay(a.last_at) ? ', last at work ' + talkDay(a.last_at) : '')) + '">' + homeText(markWords(a)) + (a.seat && talkDay(a.last_at) ? '<span class="hd-last">' + homeText(', last at work ' + talkDay(a.last_at)) + '</span>' : '') + '</small>') : ''));
   var recap = !wide && typeof harnessSays === 'function' ? harnessSays(a.id, '', talkSessions().find(function(r) { return r.id === a.id; })).text : '';   // shown only while the right side is shut: a press opens it, where the Status stands
   var hint = !wide ? '<button type="button" class="hd-statushint" data-det-toggle title="' + homeText(recap || 'What it is doing: the Status, on the right') + '">Status</button>' : '';
-  var left = '<div class="hd-left"><div class="hd-l1"><h2 class="det-name hd-path">' + path + '</h2>' + hint + '</div></div>', view = !wide ? talkViewHtml(a) : CREW.who && !plain ? '<button type="button" class="home-act hd-agentmsgs" data-talk-agent-messages="' + homeText(TALK.project) + '">Messages</button>' : '';
+  var left = '<div class="hd-left"><div class="hd-l1"><h2 class="det-name hd-path">' + path + '</h2>' + hint + '</div></div>', view = !wide ? talkViewHtml(a) : CREW.who && !plain ? '<button type="button" class="home-act hd-agentmsgs" data-msgs-open="agent" data-name="' + homeText(TALK.project) + '">Messages</button>' : '';
   var details = wide && !plain ? '' : '<button type="button" class="hd-icon" data-det-toggle title="Details" aria-label="Details" aria-pressed="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3v10" stroke="currentColor" stroke-width="1.5"/></svg></button>';
   return '<button type="button" class="home-act talk-all" data-talk="list" aria-label="All agents"><span class="talk-all-long">All agents</span><span class="talk-all-short" aria-hidden="true">←</span></button>' + left +
     view + '<span class="talk-space"></span><div class="hd-right">' + (plain && TALK.project !== '*' && typeof tbPhoneSwitch === 'function' ? tbPhoneSwitch() : '') + details + menu + '</div>' + asking;
@@ -719,7 +719,7 @@ async function openAddress(a) {
 }
 function talkEl(id) { return document.getElementById(id); }
 function talkOpenNow() { return typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'conversations'; }
-function talkClose() { if (typeof convoClose === 'function') convoClose(true); if (typeof fileClose === 'function') fileClose(true); talkKeepPlace(); heldChatKeep(TALK); heldLeave(); if (TALK.reads) TALK.reads.abort(); TALK.reads = new AbortController(); if (TALK.source) { TALK.source.close(); TALK.source = null; } TALK.view = 'chat'; talkViewClass(); if (typeof msgsGuard === 'function') msgsGuard(); TALK.turn++; }
+function talkClose() { if (typeof convoClose === 'function') convoClose(true); if (typeof fileClose === 'function') fileClose(true); talkKeepPlace(); heldChatKeep(TALK); heldLeave(); if (TALK.reads) TALK.reads.abort(); TALK.reads = new AbortController(); if (TALK.source) { TALK.source.close(); TALK.source = null; } if (typeof msgsGuard === 'function') msgsGuard(); TALK.turn++; }
 function talkSessions() { return (typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.sessions) || []; }
 
 // Where the reader is: the first items in view and how far each stands from the top. Several, because the
@@ -815,7 +815,6 @@ function talkToEnd() { TALK.follow = true; talkHold(null); talkLatestShow(); }
 // Redraw the words. Whoever is reading further up stays where they are.
 function talkPaint(older) {
   var box = talkEl('talk-body'); if (!box) return;
-  if (TALK.view === 'messages' && typeof msgsAgentOn === 'function' && msgsAgentOn()) { msgsPaint(box); return; }   // the agent's Messages stand in the middle (messages.js)
   if (TALK.project) { if (!CREW.who && typeof overviewPaint === 'function') overviewPaint(); talkLatestShow(); return; } // the open work of an agent is Details alone; Global and a project draw their own page (overview.js)
   var sel = window.getSelection();
   if (String(sel) && box.contains(sel.anchorNode) && !older) { TALK.behind = true; return; } // a selection is not pulled away
@@ -892,7 +891,6 @@ function talkGrow(t) {
 }
 function talkPaintBox(focus) {
   var box = talkEl('talk-box'); if (!box) return;
-  if (TALK.view === 'messages' && typeof msgsAgentOn === 'function' && msgsAgentOn()) { msgsBoxPaint(); return; }
   var had = document.activeElement && document.activeElement.id === 'talk-text' ? document.activeElement.selectionStart : null;
   var hadHelper = document.activeElement && document.activeElement.id === 'helper-say' ? document.activeElement.selectionStart : null;
   box.innerHTML = talkBoxHtml(TALK.about, TALK);
@@ -988,35 +986,10 @@ if (typeof document !== 'undefined') {
   });
 }
 // One agent shows two things in the middle: its conversation and its Messages (the talks it is in). The right side is for what is about it.
-// While the talks stand in the middle, what belongs to the conversation (its foot, the way through your own words, the arrow to its end) is not drawn.
-function talkViewClass() { var root = typeof document !== 'undefined' && typeof document.querySelector === 'function' && document.querySelector('.talk'); if (root) root.classList.toggle('in-messages', TALK.view === 'messages'); }
-function talkView(v) {
-  if (!TALK.job || TALK.project || TALK.sub || (TALK.view || 'chat') === v) return;
-  TALK.view = v; talkViewClass();
-  var box = talkEl('talk-body');
-  if (v === 'messages') { talkPaintFrame(); msgsPaint(box); msgsBoxPaint(); return; }
-  if (typeof msgsGuard === 'function') msgsGuard();    // the Messages leave, the right side comes back
-  TALK.drawn = null; if (box) box.innerHTML = '';
-  talkPaintFrame(); talkPaintBox(); talkPaint();
-}
-// From the page of one agent's open work: the talks of that agent, in the Messages view of its conversation.
-async function talkAgentMessages(name) {
-  var row = talkSessions().find(function(r) { return String(r.name).toLowerCase() === String(name).toLowerCase() && !(typeof listGone === 'function' && listGone(r)); });
-  if (row) await talkOpen(row.id, false);
-  else {
-    var seat = ((typeof HOME_DATA !== 'undefined' && HOME_DATA && HOME_DATA.startable) || []).find(function(x) { return String(x.name).toLowerCase() === String(name).toLowerCase(); });
-    if (!seat) return;
-    await talkOpenSeat(seat.id, seat.name, seat.project || '');
-  }
-  talkView('messages');
-}
+// One agent shows its conversation; its talks are the Messages place, opened from here set to this agent (messages.js).
 function talkViewHtml(a) {
   if (!a || !a.id || TALK.project || TALK.sub) return '';
-  var on = TALK.view === 'messages' ? 'messages' : 'chat';   // the number of unread messages stands once, in the bar
-  return '<div class="gm-seg hd-view" role="group" aria-label="What is shown of ' + homeText(a.name) + '"><button type="button" data-talk-view="chat" aria-pressed="' + (on === 'chat') + '">Conversation</button>' +
-    '<button type="button" data-talk-view="messages" aria-pressed="' + (on === 'messages') + '">Messages</button></div>' +
-    // on a phone one word leads to the other of the two and takes no width from the name (as a project's head does)
-    '<span class="tb-switch tb-phone"><button type="button" data-talk-view="' + (on === 'chat' ? 'messages' : 'chat') + '">' + (on === 'chat' ? 'Messages' : 'Conversation') + '</button></span>';
+  return '<button type="button" class="home-act hd-agentmsgs" data-msgs-open="agent" data-name="' + homeText(a.name) + '">Messages</button>';
 }
 function talkHelper(mark) { return TALK.sub && TALK.sub.kind === 'helper' ? mark + 'helper=' + encodeURIComponent(TALK.sub.id) : ''; }
 // every read of a conversation goes through the one helper that survives a dropped network
@@ -1299,8 +1272,6 @@ function talkClick(e) {
     if (pick.closest('#talk-strip') && typeof fileClose === 'function' && FILES.open === TALK.job && !TALK.sub) { FILES.from = 'chat'; fileClose(); return; }
     talkOpen(pick.dataset.job, true); return;
   }
-  var vw = e.target.closest('[data-talk-view]'); if (vw) { talkView(vw.dataset.talkView); return; }
-  var am = e.target.closest('[data-talk-agent-messages]'); if (am) { talkAgentMessages(am.dataset.talkAgentMessages); return; }
   var b = e.target.closest('[data-talk]'); if (!b) return;
   var what = b.dataset.talk;
   if (what === 'retry') talkOpen(TALK.job, false, TALK.sub);

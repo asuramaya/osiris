@@ -284,11 +284,11 @@ function gmTime(hoursAgo) {
 function gmNode() { return GM.into ? GM.by[GM.into] : null; }
 // The ways Global is shown: one row, also above the drawing of every dot.
 function gmWays(which) {
-  return '<div class="gm-seg" role="group" aria-label="How Global is shown">' + [['table', 'Table'], ['map', 'Map'], ['messages', 'Messages']].map(function(w) { return '<button type="button" data-gm="' + w[0] + '" aria-pressed="' + (w[0] === which) + '">' + w[1] + (w[0] === 'messages' && typeof msgsUnread === 'function' && msgsUnread() ? ' <i class="mb-bn" aria-label="' + msgsUnread() + ' unread">' + msgsUnread() + '</i>' : '') + '</button>'; }).join('') + '</div>';
+  return '<div class="gm-seg" role="group" aria-label="How Global is shown">' + [['table', 'Table'], ['map', 'Map']].map(function(w) { return '<button type="button" data-gm="' + w[0] + '" aria-pressed="' + (w[0] === which) + '">' + w[1] + '</button>'; }).join('') + '</div>';
 }
 function gmBar() {
   var bar = document.getElementById('gm-bar'); if (!bar) return;
-  var all = gmPage() === '*', own = gmOwn(), view = all ? '' : own ? 'map' : tbProjectTable() ? 'table' : tbView() === 'messages' ? 'messages' : 'chat', map = all ? !!(GM.on || gmTab()) : !!own, chip = function(g) { return '<button type="button" class="gm-chip" data-gm="group" data-id="' + gmText(g.key) + '" aria-pressed="' + (GM.group === g.key) + '" title="' + gmText(g.name + ', ' + gmCount(g.n)) + '">' + gmText(g.name) + '<i>' + gmCount(g.n) + '</i></button>' + (GM.group === g.key ? gmKindsHtml(gmKinds(g.key)) : ''); };
+  var all = gmPage() === '*', own = gmOwn(), view = all ? '' : own ? 'map' : tbProjectTable() ? 'table' : 'chat', map = all ? !!(GM.on || gmTab()) : !!own, chip = function(g) { return '<button type="button" class="gm-chip" data-gm="group" data-id="' + gmText(g.key) + '" aria-pressed="' + (GM.group === g.key) + '" title="' + gmText(g.name + ', ' + gmCount(g.n)) + '">' + gmText(g.name) + '<i>' + gmCount(g.n) + '</i></button>' + (GM.group === g.key ? gmKindsHtml(gmKinds(g.key)) : ''); };
   var html = ''; bar.classList.toggle('gm-all', all);   // on a phone only Global has this bar
   if (gmTied()) html = '<div class="gm-chips"></div>';
   else if (own ? GM.inside : map && GM.data) {
@@ -636,7 +636,6 @@ function msgsIs() { return typeof msgsOn === 'function' && msgsOn(); }
 function gmClick(e) {
   var t = e.target.closest && e.target.closest('[data-gm]'); if (!t) return; var id = t.dataset.id || '';
   switch (t.dataset.gm) {
-    case 'messages': if (typeof msgsStart === 'function') { if (typeof GM !== 'undefined' && (GM.on || gmTab())) gmPick(false); msgsStart(); } break;
     case 'table': if (msgsIs()) msgsStop(); gmPick(false); break;
     case 'map': if (msgsIs()) msgsStop(); gmPick(true); break;
     case 'kind': case 'group': if (t.dataset.gm === 'kind') GM.kind = GM.kind === id ? '' : id; else { GM.group = GM.group === id ? '' : id; GM.kind = ''; } GM.who = ''; gmBar(); gmDraw(); if (gmTab()) mpAgain(); else if (!gmOwn() && typeof tableGroup === 'function') tableGroup(); break;

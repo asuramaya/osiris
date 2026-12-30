@@ -31,6 +31,7 @@ import logging
 import re
 import subprocess
 import time
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -1598,21 +1599,18 @@ async def landing_audit(actions: Actions, repo_root: Path) -> dict[str, Any]:
     NEVER REFUSES: every sub-check already fails open to an empty result on its own; a
     thread-mint failure here is swallowed the same way `alarm_schema_drift`'s desk-brief
     is, rather than compounding one alarm into a second, louder failure."""
-    from src.orchestrator.capture import open_held_work
+    from src.orchestrator.capture import link_repo, open_held_work
+    from src.orchestrator.project_identity import project_name_for_disk_path
 
     held = await open_held_work(actions.pool)
     claimed = {h["branch"] for h in held if h.get("branch")}
     stale = await stale_unmerged_branches(repo_root, claimed=claimed)
     claims = await audit_graph_merge_claims(actions.pool, repo_root)
+    project = await project_name_for_disk_path(actions.pool, str(repo_root))
     minted: list[str] = []
     still: set[str] = set()
-    for s in stale:
-        # STABLE TEXT, OR THE IDEMPOTENCY ABOVE IS A LIE (operator 2026-09-06: 70 open
-        # threads for six branches, one per hourly run, the old summary embedded
-        # `~{age}h`, so every run read as a new specimen and open_thread's own dedup on the
-        # summary never fired). The age stays in this function's summary text, never in the key.
-        summary = (f"LANDING AUDIT: branch {s['branch']!r} has sat unmerged into main for "
-                  "longer than the 48h stale window with no open held-work claim naming it")
+
+    async def note(summary: str) -> None:
         still.add(summary)
         with contextlib.suppress(Exception):
             # NEVER pass branch= here: open_held_work() treats ANY open Thread naming a
@@ -1620,15 +1618,23 @@ async def landing_audit(actions: Actions, repo_root: Path) -> dict[str, Any]:
             # exempt the very branch it is flagging from ever being re-swept, a self-
             # referential blind spot found live by this function's own idempotency test.
             minted.append(await open_or_annotate_persisting_alarm(
-                actions, summary, kind="obligation", owner="thoth",
-                source=_AUDITOR))
+                actions, summary, kind="obligation", owner="thoth", source=_AUDITOR))
+            # linked afterwards, not opened with repo=: that is part of what a note is known by,
+            # and every note there is would be opened a second time
+            if project:
+                await link_repo(actions, uuid.UUID(minted[-1]), project, datetime.now(UTC),
+                                source=_AUDITOR)
+
+    for s in stale:
+        # STABLE TEXT, OR THE IDEMPOTENCY ABOVE IS A LIE (operator 2026-09-06: 70 open
+        # threads for six branches, one per hourly run, the old summary embedded
+        # `~{age}h`, so every run read as a new specimen and open_thread's own dedup on the
+        # summary never fired). The age stays in this function's summary text, never in the key.
+        summary = (f"LANDING AUDIT: branch {s['branch']!r} has sat unmerged into main for "
+                  "longer than the 48h stale window with no open held-work claim naming it")
+        await note(summary)
     for c in claims:
-        summary = f"LANDING AUDIT: {c['canonical']} {c['note']}"
-        still.add(summary)
-        with contextlib.suppress(Exception):
-            minted.append(await open_or_annotate_persisting_alarm(
-                actions, summary, kind="obligation", owner="thoth",
-                source=_AUDITOR))
+        await note(f"LANDING AUDIT: {c['canonical']} {c['note']}")
     return {"stale_unmerged_branches": stale, "graph_claim_mismatches": claims,
             "obligations": minted,
             "closed": await _close_what_no_longer_holds(actions, repo_root, claimed, still)}

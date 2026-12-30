@@ -272,9 +272,9 @@ def test_a_phone_has_the_same_map_upright_and_what_opens_lies_over_it(chromium_a
     got = _run(go())
     assert not got["errors"], got["errors"]
     assert got["map"] == [True, True, "Map", 0, 0] and got["whole"] is True
-    assert got["row"] == ["auto", "nowrap", ["Table", "Map", "Messages"], True]
+    assert got["row"] == ["auto", "nowrap", ["Table", "Map"], True]
     assert got["touch"][0] == pytest.approx(3) and got["touch"][1] == "Ada"                       # two fingers apart come nearer; a thumb beside a mark meets it
     assert got["over"] == [True, True] and got["shut"] == [False, 0] and got["details"] == [True, True] and got["details_shut"] == ["", True]
     assert got["ties"] == [False, True, True] and got["next"] is False
-    assert got["table"] == [["Table", "Map", "Messages"], True]
+    assert got["table"] == [["Table", "Map"], True]
     assert got["list"] == [False, True] and got["dots"] == []                                        # the list it came from is there again

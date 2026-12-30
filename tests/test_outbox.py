@@ -128,7 +128,7 @@ async def _page(p: Any, calls: list[tuple[str, str, Any]], gate: dict[str, Any])
     await page.reload()
     await _until(page, "!!document.querySelector('#nav-items .lens-item') && !!HOME_DATA")
     await page.evaluate("talkOpenProject('*', false)")
-    await _until(page, "document.querySelector('[data-gm=messages]')")
+    await _until(page, "document.querySelector('#nav-messages')")
     return browser, page, errors
 
 
@@ -138,7 +138,7 @@ def test_a_page_whose_console_goes_away_and_comes_back_sends_once_and_keeps_word
         gate: dict[str, Any] = {"away": True, "tries": [], "done": []}
         async with async_playwright() as p:
             browser, page, errors = await _page(p, [], gate)
-            await page.locator("[data-gm=messages]").first.click()
+            await page.locator("#nav-messages").first.click()
             await _until(page, "document.querySelector('#mb .mb-row[data-id=\"d:ada|bo\"]')")
             await page.locator("#mb-list .mb-row[data-id='d:ada|bo']").click()
             await _until(page, "document.querySelector('#mb-say')")
@@ -170,7 +170,7 @@ def test_words_that_wait_can_be_taken_back_into_the_box(chromium_available: bool
         gate: dict[str, Any] = {"away": True, "tries": [], "done": []}
         async with async_playwright() as p:
             browser, page, errors = await _page(p, [], gate)
-            await page.locator("[data-gm=messages]").first.click()
+            await page.locator("#nav-messages").first.click()
             await _until(page, "document.querySelector('#mb .mb-row[data-id=\"d:ada|bo\"]')")
             await page.locator("#mb-list .mb-row[data-id='d:ada|bo']").click()
             await _until(page, "document.querySelector('#mb-say')")

@@ -142,31 +142,50 @@ _HOLE = re.compile(
     r"|[,;:]\s*[,;:]|\(\s*[,;:]|\(\s*\)|(?:^|[.;]\s+)(?:is|are|was|were)\b", re.I)
 
 
+# Built once: `re.sub("..." + _HEX, ...)` inside the function looked every pattern up (and joined the open-end words
+# anew) at each call, which was half the time of a list of hundreds of titles the first time they were asked for.
+_ENDS_IN_ID = re.compile(r"\b(?:" + "|".join(sorted(_OPEN_END - {"and", "or"})) + r")\s+" + _HEX + r"\s*(?:$|[.;:(])", re.I)
+_ID_EQUALS = re.compile(r"\s*=\s*" + _HEX + r"(?:\s*\([^()]*\))?", re.I)    # "Gate 62 = <hash> (tree ...)": the sign goes with the id
+_ID_RANGE = re.compile(r"\s*" + _HEX + r"\.\." + _HEX, re.I)
+_ID_LIST = re.compile(r"\s*:?\s*" + _HEX + r"(?:\s*(?:,|and|\+|&)\s*" + _HEX + r")+(?=\s*[;,.]|$)", re.I)   # "taken: <id>, <id>; ..." is "taken; ..."
+_ID_ONE = re.compile(r"\s*" + _HEX, re.I)
+_ID_LIKE = re.compile(r"[0-9a-fA-F]{7}")   # no run of seven hex letters: none of the id patterns above can match
+_MARKS_AFTER_MARK = re.compile(r"([:,;])\s*([;,.])")
+_COMMA_BEFORE_BRACKET = re.compile(r"(?<=[a-z]),\s*(?=\([A-Za-z]{3})")
+_MANY_COMMAS = re.compile(r"(?:\s*,){2,}")
+_SPACE_BEFORE_MARK = re.compile(r"\s+([,.;:)])")
+_MANY_SPACES = re.compile(r"\s{2,}")
+_COLON_BEFORE_BRACKET = re.compile(r"\s*:\s*(?=\()")
+_EMPTY_BRACKET = re.compile(r"\s*\(\s*\)")
+_HANGING = re.compile(r"\(\s*[;,:]|\(\s*\)|\b(?:is|are|was|were|and|or|of|at|on|by|with)\s*(?:$|[,.;:])|\b(?:is|are|was|were)\s+(?:and|or)\b|=\s*(?:$|[,.;(]|(?:in|on|at|and|of|with)\b)", re.I)
+
+
 def _plain_ids(t: str) -> str:
     """The ids inside the words go: a bracket made of ids, "at <hash>", a bare hash."""
     was = t
-    if re.search(r"\b(?:" + "|".join(sorted(_OPEN_END - {"and", "or"})) + r")\s+" + _HEX + r"\s*(?:$|[.;:(])", t, re.I):
-        return was       # a sentence that ends in its id (or goes on in a bracket) keeps the id: without it the thought stops on "now"
-    t = re.sub(r"\s*=\s*" + _HEX + r"(?:\s*\([^()]*\))?", "", t, flags=re.I)     # "Gate 62 = <hash> (tree ...)": the sign goes with the id
-    t = _IDS_PAREN.sub("", t)
-    t = re.sub(r"\s*" + _HEX + r"\.\." + _HEX, "", t, flags=re.I)
-    t = re.sub(r"\s*:?\s*" + _HEX + r"(?:\s*(?:,|and|\+|&)\s*" + _HEX + r")+(?=\s*[;,.]|$)", "", t, flags=re.I)   # "taken: <id>, <id>; ..." is "taken; ..."
-    t = _AT_HASH.sub("", t)
-    t = re.sub(r"\s*" + _HEX, "", t, flags=re.I)
-    t = re.sub(r"([:,;])\s*([;,.])", r"\2", t)
-    t = re.sub(r"(?<=[a-z]),\s*(?=\([A-Za-z]{3})", " ", t)
-    t = re.sub(r"(?:\s*,){2,}", ",", t)
-    t = re.sub(r"\s+([,.;:)])", r"\1", t)
-    t = re.sub(r"\s{2,}", " ", t).strip(" ,;:")
+    if _ID_LIKE.search(t):
+        if _ENDS_IN_ID.search(t):
+            return was       # a sentence that ends in its id (or goes on in a bracket) keeps the id: without it the thought stops on "now"
+        t = _ID_EQUALS.sub("", t)
+        t = _IDS_PAREN.sub("", t)
+        t = _ID_RANGE.sub("", t)
+        t = _ID_LIST.sub("", t)
+        t = _AT_HASH.sub("", t)
+        t = _ID_ONE.sub("", t)
+    t = _MARKS_AFTER_MARK.sub(r"\2", t)
+    t = _COMMA_BEFORE_BRACKET.sub(" ", t)
+    t = _MANY_COMMAS.sub(",", t)
+    t = _SPACE_BEFORE_MARK.sub(r"\1", t)
+    t = _MANY_SPACES.sub(" ", t).strip(" ,;:")
     t = _MEND_NOW.sub(r"\1 \2 now", t)        # "Main is now, live" (the id stood after "now") is "Main is live now"
     if ": (" not in was and ":(" not in was:
-        t = re.sub(r"\s*:\s*(?=\()", " ", t)   # "landed: (gate passed)" (the id stood after the colon) is "landed (gate passed)"
-    if "(" not in was or not re.search(r"\(\s*\)", was):
-        t = re.sub(r"\s*\(\s*\)", "", t)       # a bracket the ids emptied goes
+        t = _COLON_BEFORE_BRACKET.sub(" ", t)   # "landed: (gate passed)" (the id stood after the colon) is "landed (gate passed)"
+    if "(" not in was or not _EMPTY_BRACKET.search(was):
+        t = _EMPTY_BRACKET.sub("", t)           # a bracket the ids emptied goes
     if any(m.group(0).lower() not in was.lower() for m in _HOLE.finditer(t)):
         return was                              # an id taken out leaves a hole the grammar cannot close: when unsure, the words stay as written
     # a sentence the ids leave hanging ("X is and ...") keeps its ids: they are then the honest words
-    if re.search(r"\(\s*[;,:]|\(\s*\)|\b(?:is|are|was|were|and|or|of|at|on|by|with)\s*(?:$|[,.;:])|\b(?:is|are|was|were)\s+(?:and|or)\b|=\s*(?:$|[,.;(]|(?:in|on|at|and|of|with)\b)", t, re.I):
+    if _HANGING.search(t):
         return was
     return was if t.count("(") != t.count(")") else t
 
@@ -177,13 +196,20 @@ def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+def _drop(pattern: re.Pattern[str], t: str) -> str:
+    """The same as pattern.sub("", t) for a pattern that begins with ^: it looks at the front only and does
+    not walk the whole text for a place the anchor cannot match."""
+    m = pattern.match(t)
+    return t[m.end():] if m else t
+
+
 def _strip_front(t: str, names: frozenset[str]) -> str:
     """What stands in front of the words and is not part of them, taken off one thing at a time."""
     for _ in range(8):
         before = t
-        t = _SHOUT.sub("", t)
-        t = _FROM_TO.sub("", t)
-        t = _ROMAN.sub("", t)
+        t = _drop(_SHOUT, t)
+        t = _drop(_FROM_TO, t)
+        t = _drop(_ROMAN, t)
         if m := _SPEAKER.match(t):
             word = m.group(1).lower()
             if word in names or (word in _seat_names() and word not in _NOT_A_NAME and len(t) > m.end() + 12):
@@ -194,12 +220,12 @@ def _strip_front(t: str, names: frozenset[str]) -> str:
             clause = None if colon else re.search(r"[:.]\s", t[m.end():m.end() + 100])
             t = t[m.end() + clause.end():] if clause else t[m.end():].lstrip(" ,:")
         if not _COMMIT_SUBJECT.match(t):   # a hash that is the subject of its sentence stays: the sentence is about that change
-            t = _COMMIT.sub("", t)
-        t = _MAIL_NO.sub("", t)
-        if (without := _PATH.sub("", t)) == t or not _NO_SUBJECT.match(without.lstrip(" ,;:-")):
+            t = _drop(_COMMIT, t)
+        t = _drop(_MAIL_NO, t)
+        if (without := _drop(_PATH, t)) == t or not _NO_SUBJECT.match(without.lstrip(" ,;:-")):
             t = without    # a path that is the subject of its sentence stays: without it the words begin with "is"
-        t = _DATE.sub("", t)
-        t = _MARK.sub("", t)
+        t = _drop(_DATE, t)
+        t = _drop(_MARK, t)
         t = t.lstrip(" ,;:-")
         if t == before:
             break

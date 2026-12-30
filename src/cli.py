@@ -4952,6 +4952,30 @@ async def _real_move_secrets() -> int:
     return await asyncio.to_thread(secrets_move.run)
 
 
+async def _real_compile_sources(root: Path) -> str:
+    """Before the services restart: the compiled files of the program (src/**/__pycache__) are made
+    now, in about two seconds, so the console does not compile them one by one while it answers its
+    first requests (measured: its first import 2.5 s without them, 1.3 s with; the modules loaded
+    later, 3.0 s against 1.7 s)."""
+    import time
+
+    started = time.monotonic()
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "compileall", "-q", "src", cwd=str(root),
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+    try:
+        # unbounded-wait-ok: wait_for bounds it
+        _, err = await asyncio.wait_for(proc.communicate(), timeout=120)
+    except TimeoutError:
+        proc.kill()
+        return "compiled files: not made within two minutes; the console makes them as it goes"
+    took = time.monotonic() - started
+    if proc.returncode:
+        why = err.decode(errors="replace").strip()[:120]
+        return f"compiled files: could not be made ({why}); the console makes them as it goes"
+    return f"compiled files: made before the restart ({took:.1f}s)"
+
+
 async def _real_adopt_secrets() -> None:
     """Before the new service files go in: the install file gets the address the services use."""
     from src import secrets_move
@@ -5019,6 +5043,7 @@ async def cmd_deploy(
     ensure_key_setup: EnsureKeySetup | None = None,
     move_secrets: Callable[[], Awaitable[int]] | None = None,
     adopt_secrets: Callable[[], Awaitable[None]] | None = None,
+    compile_sources: Callable[[Path], Awaitable[str]] | None = None,
     keep_passwords: bool = False,
     chaos_gate: ChaosGate = _real_chaos_gate,
     check_false_mint_live: CheckFalseMintLive = _real_check_false_mint_live,
@@ -5153,6 +5178,9 @@ async def cmd_deploy(
 
         if archive_script is not None:  # the real one is handed in by `osiris deploy` only
             print(await archive_script(root))
+
+        if compile_sources is not None:
+            print(await compile_sources(root))
 
         expects_unit_install = bool(user_unit_sources(root))
         unit_notes = await install_units(root)
@@ -11583,6 +11611,7 @@ def _main(argv: list[str] | None = None) -> int:
         return asyncio.run(cmd_deploy(archive_script=bring_up_to_date,
                                       move_secrets=_real_move_secrets,
                                       adopt_secrets=_real_adopt_secrets,
+                                      compile_sources=_real_compile_sources,
                                       keep_passwords=args.keep_passwords))
     if args.command == "merge":
         return asyncio.run(cmd_merge(args.dupe, args.into, args.evidence, actor=args.actor,
