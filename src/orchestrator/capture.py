@@ -535,7 +535,7 @@ async def derive_or_abstain(
             stale = await actions.pool.fetch(
                 "SELECT id FROM assertions WHERE object_id=$1 AND name=$2 "
                 "AND NOT (value ? 'resolved') "
-                "AND NOT EXISTS (SELECT 1 FROM assertions s WHERE s.supersedes=id)",
+                "AND NOT EXISTS (SELECT 1 FROM assertions s WHERE s.supersedes=assertions.id)",
                 from_id, f"derivation_abstained_{link_type}")
             for s in stale:
                 await actions.supersede_assertion(
@@ -560,7 +560,7 @@ async def derive_or_abstain(
     live = await actions.pool.fetch(
         "SELECT value FROM assertions WHERE object_id=$1 AND name=$2 "
         "AND NOT (value ? 'resolved') "
-        "AND NOT EXISTS (SELECT 1 FROM assertions s WHERE s.supersedes=id)",
+        "AND NOT EXISTS (SELECT 1 FROM assertions s WHERE s.supersedes=assertions.id)",
         from_id, f"derivation_abstained_{link_type}")
     for row in live:
         value = row["value"]
@@ -709,7 +709,7 @@ async def _supersede_stale_in_repo_abstention(
     stale = await actions.pool.fetch(
         "SELECT id FROM assertions WHERE object_id=$1 "
         "AND name='derivation_abstained_in_repo' AND NOT (value ? 'resolved') "
-        "AND NOT EXISTS (SELECT 1 FROM assertions s WHERE s.supersedes=id)",
+        "AND NOT EXISTS (SELECT 1 FROM assertions s WHERE s.supersedes=assertions.id)",
         object_id)
     if not stale:
         return

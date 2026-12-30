@@ -68,3 +68,30 @@ async def test_sweep_twice_leaves_one_abstention_row(actions: Actions) -> None:
     await apply_provenance_sweep_heartbeat(actions)
     await apply_provenance_sweep_heartbeat(actions)
     assert await actions.pool.fetchval(_ROWS, thread) == 1
+
+
+async def test_a_note_that_was_settled_before_is_not_settled_again(actions: Actions) -> None:
+    """Two notes, one after the other, then one certain place: the older note is history and must
+    not be taken for an open one (it stopped a repair halfway, "already superseded")."""
+    obj = await actions.create_or_find_object("Decision", "idem-c", "test")
+    a = await actions.create_or_find_object("SoftwareProject", "repo:idem-c1", "test")
+    b = await actions.create_or_find_object("SoftwareProject", "repo:idem-c2", "test")
+    c = await actions.create_or_find_object("SoftwareProject", "repo:idem-c3", "test")
+    await derive_or_abstain(actions, obj, "in_repo", [a, b], "one")
+    await derive_or_abstain(actions, obj, "in_repo", [a, b, c], "one")
+    got = await derive_or_abstain(actions, obj, "in_repo", [a], "two")
+    assert got["minted"] is True
+    live = await actions.pool.fetch(
+        "SELECT value FROM current_assertions WHERE object_id=$1 "
+        "AND name='derivation_abstained_in_repo'", obj)
+    assert [r["value"]["resolved"] for r in live] == [True]
+
+
+async def test_an_older_answer_does_not_silence_a_changed_one(actions: Actions) -> None:
+    obj = await actions.create_or_find_object("Decision", "idem-d", "test")
+    a = await actions.create_or_find_object("SoftwareProject", "repo:idem-d1", "test")
+    b = await actions.create_or_find_object("SoftwareProject", "repo:idem-d2", "test")
+    c = await actions.create_or_find_object("SoftwareProject", "repo:idem-d3", "test")
+    for places in ([a, b], [a, b, c], [a, b]):
+        await derive_or_abstain(actions, obj, "in_repo", places, "one")
+    assert await actions.pool.fetchval(_ROWS, obj) == 3
