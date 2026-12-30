@@ -3917,9 +3917,28 @@ async def _real_ensure_sockets(
     return notes
 
 
-async def _real_restart_services(units: list[str]) -> tuple[int, str]:
+_BOOT_HEAL = "osiris-boot-heal"
+
+
+async def _systemctl_restart(units: list[str]) -> tuple[int, str]:
+    proc = await asyncio.create_subprocess_exec(
+        "systemctl", "--user", "restart", *units,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    out, _ = await proc.communicate()
+    return proc.returncode or 0, out.decode(errors="replace")
+
+
+async def _real_restart_services(
+    units: list[str],
+    restart: Callable[[list[str]], Awaitable[tuple[int, str]]] = _systemctl_restart,
+) -> tuple[int, str]:
     """The one place this module ever actually restarts a service: `systemctl --user
-    restart`. Every test of the surrounding deploy logic injects a fake here instead."""
+    restart`. Every test of the surrounding deploy logic injects a fake here instead.
+
+    The repair of the units runs by itself first, while the services still answer. In one
+    command with them it cost a person one to two seconds of a console that is away: the services
+    are ordered after it, so all of them were stopped and then waited until it had ended. When it
+    fails, the services are restarted all the same, as before, and the failure is told."""
     from src.unit_credentials import clear_leftover
 
     for unit in units:  # a stopped unit may have left an empty credentials folder that blocks it
@@ -3927,11 +3946,14 @@ async def _real_restart_services(units: list[str]) -> tuple[int, str]:
             "systemctl", "--user", "is-active", "--quiet", unit,
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         clear_leftover(unit, active=(await probe.wait()) == 0, say=print)
-    proc = await asyncio.create_subprocess_exec(
-        "systemctl", "--user", "restart", *units,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-    out, _ = await proc.communicate()
-    return proc.returncode or 0, out.decode(errors="replace")
+    first = [u for u in units if u.removesuffix(".service") == _BOOT_HEAL]
+    rest = [u for u in units if u not in first]
+    code, said = 0, ""
+    for group in (first, rest):
+        if group:
+            rc, out = await restart(group)
+            code, said = code or rc, said + out
+    return code, said
 
 
 # --- smoke --reboot: the REBOOT SURVIVAL drill ---------------------------------------------
