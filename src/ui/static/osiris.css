@@ -2426,7 +2426,7 @@ details.talk-steps > details, details.talk-steps > .talk-step { margin: 4px 0 0 
 .set-pick { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .set-pick button { padding: 5px 10px; border: 1px solid var(--border2); border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
 .set-pick button[aria-pressed="true"] { border-color: var(--blue); color: var(--text-strong); font-weight: 600; }
-.set-steps { list-style: none; margin: 4px 0; padding: 0; }
+.set-steps { list-style: none; margin-block: 4px; padding: 0; }
 .set-steps li { padding: 6px 0 6px 20px; position: relative; }
 .set-steps li::before { content: "○"; position: absolute; left: 0; color: var(--faint); }
 .set-steps li.done::before { content: "✓"; color: var(--green); }
@@ -3841,8 +3841,9 @@ details > summary:focus-visible { outline: 2px solid var(--border-focus); outlin
 .crew-row .crew-right, .crew-row .crew-state { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Where chats condense: one row for each model, in Settings; one select in the chat menu */
-.set-dial { margin: 0.4rem 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
+.set-dial { margin-block: 0.4rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
 .chat-menu select { max-width: calc(100% - 20px); margin: 0.15rem 10px; }
+.chat-menu label.mode-note:not(.dial-own) { display: block; margin: 8px 10px 2px; }
 .chat-menu .dial-own { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .chat-menu input[data-dial="own"] { width: 5em; margin: 0; }
 .chat-menu select[data-dial="set"] { width: auto; }

@@ -142,7 +142,7 @@ function setConnectedHtml(c) {
     return '<li><strong>' + homeText(t.name) + '</strong> ' + homeText(t.how) + (t.what ? ' (' + homeText(t.what) + ')' : '') + ', ' + homeText(t.where) + '</li>';
   }).join('');
   var plugRows = plugins.map(function(p) {
-    return '<li><strong>' + homeText(p.name) + '</strong>' + (p.version ? ' ' + homeText(p.version) : '') + ', ' + (p.on ? 'on' : 'off') + (p.from ? ', from ' + homeText(p.from) : '') + '</li>';
+    return '<li><strong>' + homeText(p.name) + '</strong>' + (p.version && p.version !== 'unknown' ? ' ' + homeText(p.version) : '') + ', ' + (p.on ? 'on' : 'off') + (p.from ? ', from ' + homeText(p.from) : '') + '</li>';
   }).join('');
   return '<h3 class="set-head">Connected tools and plugins</h3><p class="home-quiet">What Claude Code has connected on this computer. This only shows them: nothing is started to ask, and nothing here changes them.</p>' +
     '<h4 class="set-head">Tools</h4>' + (toolRows ? '<ul class="set-steps">' + toolRows + '</ul>' : '<p class="home-quiet">None are connected.</p>') +
