@@ -298,7 +298,7 @@ async def compute_self_compaction(
     if job_for is None or reply is None:
         from src.orchestrator import harness_process
         job_for = job_for or harness_process.find_job
-        reply = reply or harness_process.speak
+        reply = reply or harness_process.order      # /compact is a command, not words
     line = threshold if isinstance(threshold, int) and 1 <= threshold <= 99 else SELF_COMPACT_PCT
     out: dict[str, Any] = {"threshold": line, "pct": pct, "compacted": False}
     if pct is None or pct < line:

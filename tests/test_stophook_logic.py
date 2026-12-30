@@ -520,3 +520,33 @@ async def test_compute_self_compaction_settle_first_then_the_seam(actions: Actio
     stranger = await compute_self_compaction(actions.pool, session_id="nobody-0000",
                                              pct=99, job_for=_job_for, reply=_reply)
     assert stranger["compacted"] is False and len(sent) == 1  # never another body
+
+
+async def test_osiris_s_own_condensing_reaches_the_program_as_a_command(
+    actions: Actions, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """Through the real door, not a made-up one: words from others get a space in front, so that
+    the program never runs them, and Osiris's own command must not get it. With the space nobody
+    was condensed any more: the command stood in the chat as words."""
+    from src.ingest.harness import claude_daemon
+    from src.orchestrator.stophook_logic import compute_self_compaction
+
+    a, sid = "agent:selfcompact2", "selfcmp2-0000-4000-8000-000000000000"
+    await actions.create_or_find_object("Agent", a, a)
+    await save_mount(actions.pool, job_dir="/j/jobs/selfcmp2", agent_id=a, project="scproj",
+                     cwd="/sc/office", model="claude-fable-5", session_key=None)
+    sent: list[str] = []
+
+    async def job_for(ids: set[str]) -> dict[str, Any]:
+        return {"short": "selfcmp2", "sessionId": sid, "_sock": "/made/up.sock"}
+
+    async def call(_sock: Any, msg: dict[str, Any], **_: Any) -> dict[str, Any]:
+        sent.append(msg["text"])
+        return {"ok": True}
+
+    monkeypatch.setenv("OSIRIS_CONDENSE_ACTS_DIR", str(tmp_path / "acts"))
+    monkeypatch.setattr(claude_daemon, "_call", call)
+    monkeypatch.setattr(claude_daemon, "_control_key", lambda: "made-up")
+    got = await compute_self_compaction(actions.pool, session_id=sid, pct=90, job_for=job_for)
+    assert got["compacted"] is True and len(sent) == 1
+    assert sent[0].startswith("/compact osiris self-compaction at 90%"), sent[0][:40]

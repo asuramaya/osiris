@@ -1250,6 +1250,12 @@ async def speak(job: dict[str, Any], text: str, *, person: bool = False,
     return await claude_daemon.reply(job, text, command=command)
 
 
+async def order(job: dict[str, Any], text: str) -> bool:
+    """Say a command of Osiris's own to a running session (its condensing after the hand-over).
+    Only for texts Osiris writes itself: whatever comes from somebody else goes by `speak`."""
+    return await speak(job, text, command=True)
+
+
 def needs_of(session: str) -> str | None:
     """What the program says a session needs, from the session's own state file: one line, no
     details."""
