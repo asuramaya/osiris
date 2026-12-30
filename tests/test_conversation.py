@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -142,6 +143,18 @@ def test_the_transcript_is_found_by_the_sessions_own_id(tmp_path: Path) -> None:
     assert conv.find_transcript({"sessionId": "../../etc/passwd"}, tmp_path) is None
     assert conv.find_transcript({"sessionId": "1" + SID[1:]}, tmp_path) is None
     assert conv.find_transcript({}, tmp_path) is None
+
+
+def test_of_two_copies_the_one_written_last_is_read(tmp_path: Path) -> None:
+    old, new = tmp_path / "-a-seat" / f"{SID}.jsonl", tmp_path / "-z-work" / f"{SID}.jsonl"
+    for at, f in ((1_000, old), (2_000, new)):
+        f.parent.mkdir()
+        f.write_text("{}")
+        os.utime(f, (at, at))
+    gone = tmp_path / "-moved-away" / f"{SID}.jsonl"      # the session has just changed folders
+    assert conv.find_transcript({"sessionId": SID, "linkScanPath": str(gone)}, tmp_path) == new
+    os.utime(old, (3_000, 3_000))
+    assert conv.find_transcript({"sessionId": SID}, tmp_path) == old
 
 
 def test_job_ids_cannot_leave_the_jobs_folder(tmp_path: Path) -> None:

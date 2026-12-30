@@ -59,10 +59,9 @@ def _find_file(sid: str, stored: str | None, projects: Path) -> Path | None:
         candidate = Path(stored)
         if candidate.name == f"{sid}.jsonl" and candidate.is_file():
             return candidate
-    for candidate in projects.glob(f"*/{sid}.jsonl"):
-        if candidate.is_file():
-            return candidate
-    return None
+    from src.orchestrator.conversation import newest_copy
+
+    return newest_copy(projects, f"{sid}.jsonl")
 
 
 def _folder_of(cwd: str) -> str:

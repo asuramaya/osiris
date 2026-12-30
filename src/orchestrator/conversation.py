@@ -145,6 +145,21 @@ def find_job(job: str, root: Path | None = None) -> dict[str, Any] | None:
     return state if isinstance(state, dict) else None
 
 
+def newest_copy(root: Path, name: str) -> Path | None:
+    """The file `<root>/<folder>/<name>` that was written last. A session has its file under the
+    folder it works in, and the file moves when the session changes folders; an older copy can lie
+    under another one, and the first that is found may be days old."""
+    best: tuple[float, Path] | None = None
+    for candidate in root.glob(f"*/{name}"):
+        try:
+            at = candidate.stat().st_mtime if candidate.is_file() else None
+        except OSError:         # it moved while it was looked at
+            continue
+        if at is not None and (best is None or at > best[0]):
+            best = (at, candidate)
+    return best[1] if best else None
+
+
 def find_transcript(state: dict[str, Any], projects: Path | None = None) -> Path | None:
     """The transcript of the session this job is running now: `<projects>/<folder>/<id>.jsonl`
     for the session id in its state file. Matching on the id, not on the folder."""
@@ -157,10 +172,7 @@ def find_transcript(state: dict[str, Any], projects: Path | None = None) -> Path
         candidate = Path(named)
         if candidate.parent.parent == root and candidate.is_file():
             return candidate
-    for candidate in root.glob(f"*/{sid}.jsonl"):
-        if candidate.is_file():
-            return candidate
-    return None
+    return newest_copy(root, f"{sid}.jsonl")
 
 
 # ---- reading a file without reading the file ---------------------------------------------------

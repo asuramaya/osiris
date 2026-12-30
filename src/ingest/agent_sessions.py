@@ -275,8 +275,10 @@ def _match(
 def _find_file(session_id: str, stored: str | None, root: Path | None) -> str | None:
     if stored and os.path.exists(stored):
         return stored
-    hits = sorted((root or _PROJECTS).glob(f"*/{session_id}*.jsonl"))
-    return str(hits[0]) if hits else None
+    from src.orchestrator.conversation import newest_copy
+
+    hit = newest_copy(root or _PROJECTS, f"{session_id}*.jsonl")
+    return str(hit) if hit else None
 
 
 async def _search_session(
