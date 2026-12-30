@@ -55,14 +55,21 @@ async def new_chat(
     run: agent_acts.Run = agent_acts._run,
     attached: agent_acts.Attached = agent_acts._someone_attached,
     stop_seat: agent_acts.StopSeat | None = None, launch: Any = None, adapter: Any = None,
-    wait: float = agent_acts._SETTLE_WAIT,
+    wait: float = agent_acts._SETTLE_WAIT, mode: str | None = None,
 ) -> dict[str, Any]:
     """Start a new chat in the folder of this session. A running one is stopped first, never in
-    the middle of a turn, and stays readable. {ok, detail}."""
+    the middle of a turn, and stays readable. {ok, detail}. `mode` is what the new chat may start
+    in (the person's click): only a mode of harness_panel.MODES, never the one that skips every
+    question, and only here, where a NEW session begins: any option on a resume makes a copy."""
     from src.actions.core import Actions
+    from src.orchestrator import harness_panel
     from src.orchestrator.home_start import _SAYS, _handle_of
 
     adapter = adapter or harness_process.ClaudeAdapter()
+    try:
+        word = harness_panel.start_word(mode)
+    except ValueError as exc:
+        return {"ok": False, "detail": f"{exc} Nothing was started."}
     row, refused = await agent_acts._checked(sid, list_sessions)
     if row is None:
         return {"ok": False, "detail": refused}
@@ -91,13 +98,13 @@ async def new_chat(
             return {"ok": False, "detail": f"{stopped}, and its seat has no name, so no new chat "
                                            "was started."}
         out = await launch(Actions(pool), caller="operator", target=handle, message="",
-                           operator_authorized=True)
+                           operator_authorized=True, **({"permission_mode": word} if word else {}))
         status = str(out.get("status") or "")
         ok = status == "launched"
         why = "" if ok else " " + str(_SAYS.get(status) or out.get("detail") or out.get("error")
                                       or "It could not be started.")
     else:
-        got = await adapter.spawn(repo=folder)
+        got = await adapter.spawn(repo=folder, **({"permission_mode": word} if word else {}))
         ok = "error" not in got
         why = "" if ok else " " + str(got["error"])
     if ok:
@@ -108,6 +115,51 @@ async def new_chat(
     return {"ok": ok, "detail": detail}
 
 
+def _chat_file_row(sid: str) -> dict[str, Any] | None:
+    """A stopped session the program's list no longer knows (taken out with Remove, or very old)
+    but whose chat file is still on this computer: a row for it made from that file, so a copy can
+    still be made from any message of it. None where there is no such file or its folder is
+    not known."""
+    import json
+    import re
+
+    if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f-]{27})?", sid or ""):
+        return None
+    from src.orchestrator import conversation
+
+    path, cwd = conversation.newest_copy(conversation.PROJECTS, f"{sid[:8]}*.jsonl"), ""
+    if path is None:
+        return None
+    try:
+        with path.open("rb") as fh:
+            for _ in range(60):
+                line = fh.readline()
+                if not line:
+                    break
+                try:
+                    got = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(got, dict) and isinstance(got.get("cwd"), str):
+                    cwd = got["cwd"]
+                    break
+    except OSError:
+        return None
+    return {"id": sid[:8], "sessionId": path.stem, "cwd": cwd, "name": sid[:8], "state": "stopped",
+            "status": "idle", "pid": None}
+
+
+async def _row_for_copy(
+    sid: str, list_sessions: ListSessions | None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """The session's row for a copy: from the program's list, or, where the list does not know it,
+    from its chat file."""
+    row, refused = await agent_acts._checked(sid, list_sessions)
+    if row is None and (made := _chat_file_row(sid)) is not None:
+        return made, None
+    return row, refused
+
+
 async def continue_plan(
     pool: asyncpg.Pool, sid: str, at: str, *, list_sessions: ListSessions | None = None,
     adapter: Any = None,
@@ -115,7 +167,7 @@ async def continue_plan(
     """What 'Continue from here' on this message would do, for the question before the click:
     {ok, ended_at, inside_turn, running_command?, who} or {ok: False, detail}. Nothing is made."""
     adapter = adapter or harness_process.ClaudeAdapter()
-    row, refused = await agent_acts._checked(sid, list_sessions)
+    row, refused = await _row_for_copy(sid, list_sessions)
     if row is None:
         return {"ok": False, "detail": refused}
     who = agent_acts._name(row)
@@ -177,7 +229,7 @@ async def continue_from(
     from src.orchestrator.mounts import save_mount
 
     adapter = adapter or harness_process.ClaudeAdapter()
-    row, refused = await agent_acts._checked(sid, list_sessions)
+    row, refused = await _row_for_copy(sid, list_sessions)
     if row is None:
         return {"ok": False, "detail": refused}
     who = agent_acts._name(row)

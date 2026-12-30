@@ -97,7 +97,7 @@ function setBoxHtml(box) {
   return out + (left.length ? '<ul class="set-steps">' + left.map(setStepHtml).join('') + '</ul>' : '<p>Everything is set up.</p>') +
     (rest.length ? '<details class="set-more"><summary>' + (left.length ? 'Already done' : 'What was set up') + '</summary><ul class="set-steps">' + rest.map(setStepHtml).join('') + '</ul></details>' : '') +
     (can.deploy_units === false ? '<p>Copies of your records are made by hand here. <button type="button" class="set-link" data-set-do="backups">Open Backups</button></p>' : '') +
-    (box.adds ? '<p class="home-quiet">' + homeText(box.adds).replace(/`([^`]+)`/g, '<code>$1</code>') + '</p>' : '') + setDialHtml(PREFS.condense);
+    (box.adds ? '<p class="home-quiet">' + homeText(box.adds).replace(/`([^`]+)`/g, '<code>$1</code>') + '</p>' : '') + setDialHtml(PREFS.condense) + setConnectedHtml(PREFS.connected);
 }
 // Where a chat is asked to hand over and condense, for each model in use: Osiris's own point, and the program's own beside it.
 function setDialWords(t) { return !t ? 'Automatic' : (t % 1000000 === 0 ? (t / 1000000) + 'M' : Math.round(t / 1000) + 'k'); }
@@ -133,6 +133,23 @@ async function setDialPost(path, body) {
     PREFS.condenseSay = { ok: !!out.ok, detail: out.detail || (out.ok ? 'Done.' : 'It could not be done.') };
   } catch (e) { PREFS.condenseSay = { ok: false, detail: 'The console did not answer.' }; }
   await setDialRead(); setPaint(true);
+}
+// What is connected to the program on this computer, to look at: tools it can use and plugins it has. Nothing here changes them.
+function setConnectedHtml(c) {
+  if (!c || !c.known) return '';
+  var tools = c.tools || [], plugins = c.plugins || [];
+  var toolRows = tools.map(function(t) {
+    return '<li><strong>' + homeText(t.name) + '</strong> ' + homeText(t.how) + (t.what ? ' (' + homeText(t.what) + ')' : '') + ', ' + homeText(t.where) + '</li>';
+  }).join('');
+  var plugRows = plugins.map(function(p) {
+    return '<li><strong>' + homeText(p.name) + '</strong>' + (p.version ? ' ' + homeText(p.version) : '') + ', ' + (p.on ? 'on' : 'off') + (p.from ? ', from ' + homeText(p.from) : '') + '</li>';
+  }).join('');
+  return '<h3 class="set-head">Connected tools and plugins</h3><p class="home-quiet">What Claude Code has connected on this computer. This only shows them: nothing is started to ask, and nothing here changes them.</p>' +
+    '<h4 class="set-head">Tools</h4>' + (toolRows ? '<ul class="set-steps">' + toolRows + '</ul>' : '<p class="home-quiet">None are connected.</p>') +
+    '<h4 class="set-head">Plugins</h4>' + (plugRows ? '<ul class="set-steps">' + plugRows + '</ul>' : '<p class="home-quiet">' + homeText(c.why || 'None are installed.') + '</p>');
+}
+async function setConnectedRead() {
+  try { var r = await fetch('/computer/connected'); PREFS.connected = r.ok ? await r.json() : null; } catch (e) { PREFS.connected = null; }
 }
 // A repair answers with counts under program names: read the plain numbers out, keep the rest folded.
 function setCounts(out) {
@@ -203,6 +220,7 @@ async function setLoadBox() {
   PREFS.box = { steps: got[0].steps, can: got[0].can, adds: got[0].full_adds, version: got[1] };
   if (!setBoxOpen()) return;
   setPaint(true);
+  if (!PREFS.connected) setConnectedRead().then(function() { if (PREFS.connected && setBoxOpen()) setPaint(true); });   // the program needs a moment to list its plugins: the page does not wait for it
   // steps Osiris is still working on are read again, sooner while one reports its progress
   var can = got[0].can || {}, left = (got[0].steps || []).filter(function(s) { return (!s.needs || can[s.needs] !== false) && s.mode === 'auto' && s.status !== 'done'; });
   clearTimeout(PREFS.again);
@@ -320,4 +338,4 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('toggle', function(e) { var k = e.target.dataset && e.target.dataset.more; if (k) PREFS.more[k] = e.target.open; }, true);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { PREFS, setDialHtml, setInputHtml, setPageHtml, setRead, setShown, setSay, setRowHtml, setGroupHtml, setMenuHtml, setBoxHtml, setRepairHtml };
+if (typeof module !== 'undefined' && module.exports) module.exports = { PREFS, setDialHtml, setConnectedHtml, setInputHtml, setPageHtml, setRead, setShown, setSay, setRowHtml, setGroupHtml, setMenuHtml, setBoxHtml, setRepairHtml };

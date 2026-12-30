@@ -129,6 +129,7 @@ def test_the_adapter_writes_the_copy_beside_the_first_chat_and_starts_it(
 def test_the_adapter_refuses_in_words_and_a_program_that_cannot_says_so(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(conversation, "find_job", lambda job: None)
+    monkeypatch.setattr(conversation, "PROJECTS", tmp_path / "no-chats-here")
     gone = asyncio.run(hp.ClaudeAdapter().fork(session_id=OLD, at="0.0", repo="/x"))
     assert gone == {"forked": False, "why": "This chat was not kept where it can be copied from."}
     for cls in (hp.DshAdapter, hp.CrushAdapter, hp.CursorAdapter):

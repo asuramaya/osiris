@@ -3310,6 +3310,28 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
         return _home_guard(request) or await condense_points.undo_program_point(p)
 
+    @app.post("/agents/effort", response_model=None)
+    async def agents_effort_route(
+        request: Request, body: AgentEffortBody, p: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any] | JSONResponse:
+        """Ask a running session to think at another level from its next turn on. Refused in words
+        in the middle of a turn. One click of the person: only this console on this machine."""
+        from src.orchestrator import agent_terminal
+
+        return _home_guard(request) or await agent_terminal.set_effort(p, body.session, body.level)
+
+    @app.get("/computer/connected", response_model=None)
+    async def computer_connected_route(
+        request: Request, folder: str | None = None,
+    ) -> dict[str, Any] | JSONResponse:
+        """The tools and plugins connected to the program on this computer, to look at. Read only,
+        nothing is started to ask. This console on this machine only."""
+        from src.orchestrator import agent_terminal
+
+        if (denied := _home_guard(request, reading=True)) is not None:
+            return denied
+        return await agent_terminal.connected(folder)
+
     @app.post("/agents/compact", response_model=None)
     async def agents_compact_route(
         request: Request, body: AgentCompactBody, p: asyncpg.Pool = Depends(get_pool),
@@ -3364,13 +3386,13 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
 
     @app.post("/agents/new-chat", response_model=None)
     async def agents_new_chat_route(
-        request: Request, body: AgentActBody, p: asyncpg.Pool = Depends(get_pool),
+        request: Request, body: AgentNewChatBody, p: asyncpg.Pool = Depends(get_pool),
     ) -> dict[str, Any] | JSONResponse:
         """A new chat in the same place: the running one is stopped (never mid-turn) and stays
         readable, another starts in its folder. Only this console on this machine."""
         from src.orchestrator import agent_chat
 
-        return _home_guard(request) or await agent_chat.new_chat(p, body.session)
+        return _home_guard(request) or await agent_chat.new_chat(p, body.session, mode=body.mode)
 
     @app.get("/agents/models", response_model=None)
     async def agents_models_route(
@@ -3423,6 +3445,9 @@ def create_app(pool: asyncpg.Pool | None = None) -> FastAPI:
             lambda: ClaudeAdapter().panel(state, row))
         if "mode" in out:
             out["mode"] |= agent_mode.waiting(job)
+        levels = ClaudeAdapter().effort_levels()
+        if levels:
+            out["effort_levels"] = levels
         return out
 
     @app.post("/agents/mode", response_model=None)
@@ -4771,6 +4796,16 @@ class CondensePointBody(BaseModel):
 class CondenseProgramBody(BaseModel):
     model: str
     tokens: int | str | None = None
+
+
+class AgentNewChatBody(BaseModel):
+    session: str
+    mode: str | None = None
+
+
+class AgentEffortBody(BaseModel):
+    session: str
+    level: str
 
 
 class AgentCompactBody(BaseModel):

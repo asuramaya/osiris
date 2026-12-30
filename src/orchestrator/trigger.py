@@ -4783,6 +4783,7 @@ async def _launch_seat(
     spawn: Any = None, agents_json: Any = None, cost_reader: Any = None,
     operator_authorized: bool = False, sleep: Any = None, read_cmdline: Any = None,
     brief_poll_attempts: int = 3, brief_poll_delay_secs: float | None = None,
+    permission_mode: str | None = None,
 ) -> dict[str, Any]:
     """Gives a seat a session. Downward-only, managed_by-gated (a manager can start a session
     for a seat it manages), unless `operator_authorized=True`. Idempotent: a live window for
@@ -5067,8 +5068,9 @@ async def _launch_seat(
                 seat_id=target_seat, read_cmdline=read_cmdline))
 
         try:
-            spawned_id = await spawn(launch_cwd, name=name, model=argv_model,
-                                     prompt=boot_prompt)
+            spawned_id = await spawn(
+                launch_cwd, name=name, model=argv_model, prompt=boot_prompt,
+                **({"permission_mode": permission_mode} if permission_mode else {}))
         except OSError as exc:
             await fail_ticket(pool, bound["ticket"])
             fix = (f" Fix (the operator's to grant): run `claude` once in {launch_cwd} and "
@@ -6366,7 +6368,7 @@ _BG_WAIT_SECS = 30.0
 async def _spawn_claude_bg(
     repo: str, *, name: str | None = None, model: str | None = None,
     prompt: str | None = None, allowed_tools: str | None = None,
-    resume_session: str | None = None,
+    resume_session: str | None = None, permission_mode: str | None = None,
 ) -> str | None:
     """`claude --bg` in `repo`: the harness's own documented background-session
     surface. Same fire-and-forget discipline as `_spawn_claude`/`_spawn_in_body` (a
@@ -6450,6 +6452,7 @@ async def _spawn_claude_bg(
     hook_settings = await asyncio.to_thread(ensure_hook)
     cmd = harness_process.background_argv(
         resume_session=resume_session, name=name, model=model, allowed_tools=allowed_tools,
+        permission_mode=permission_mode,
         settings=hook_settings or None, prompt=prompt)
     return await _run_bg(cmd, repo, env, name)
 

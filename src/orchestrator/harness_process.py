@@ -101,6 +101,7 @@ class ProcessAdapter(Protocol):
     async def spawn(
         self, *, repo: str, prompt: str | None = None, job_dir: str | None = None,
         model: str | None = None, allowed_tools: str | None = None, name: str | None = None,
+        permission_mode: str | None = None,
     ) -> dict[str, Any]: ...
 
     async def resume(
@@ -176,6 +177,14 @@ class ProcessAdapter(Protocol):
     async def update_attempt(self) -> dict[str, str] | None: ...
 
     async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]: ...
+
+    # What the program lets a person choose for one chat: how hard it thinks.
+    def effort_levels(self) -> list[str]: ...
+
+    async def set_effort(self, *, session_id: str, level: str) -> dict[str, Any]: ...
+
+    # What is connected to the program on this computer, to look at: tools (servers) and plugins.
+    async def connected(self, cwd: str | None = None) -> dict[str, Any]: ...
 
     # The point at which the program condenses a chat by itself, for one model.
     def condense_window(self, model: str) -> dict[str, Any]: ...
@@ -332,8 +341,10 @@ def roster_argv(*, cwd: str | None = None, include_completed: bool = False) -> l
 def background_argv(
     *, resume_session: str | None = None, name: str | None = None, model: str | None = None,
     allowed_tools: str | None = None, settings: str | None = None, prompt: str | None = None,
+    permission_mode: str | None = None,
 ) -> list[str]:
-    """A session that stays: started in the background, or brought back by its id."""
+    """A session that stays: started in the background, or brought back by its id. A permission
+    mode is for a NEW session only: any option on a resume starts a copy, so it is refused here."""
     cmd = [PROGRAM, "--bg"]
     if resume_session:
         cmd += ["--resume", resume_session]
@@ -343,6 +354,10 @@ def background_argv(
         cmd += ["--model", model]
     if allowed_tools:
         cmd += ["--allowedTools", allowed_tools]
+    if permission_mode:
+        if resume_session:
+            raise ValueError("A permission mode is chosen for a new chat, never for a resumed one.")
+        cmd += ["--permission-mode", permission_mode]
     if settings:
         cmd += ["--settings", settings]
     if prompt:
@@ -515,6 +530,88 @@ def undo_condense_window_of() -> dict[str, Any]:
     return {"changed": True, "why": ""}
 
 
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+_PLUGIN_LIST_SECONDS = 20.0
+
+
+def plugin_list_argv() -> list[str]:
+    """The program's own list of installed plugins: JSON, reads and writes nothing."""
+    return [PROGRAM, "plugin", "list", "--json"]
+
+
+def _server_row(name: str, spec: Any, where: str) -> dict[str, Any] | None:
+    """One connected tool for the page: its name, how it connects and from where it comes. A
+    program's arguments, its environment and the path or query of an address can hold a secret, so
+    only the program's own name or the address's host is kept."""
+    from urllib.parse import urlsplit
+
+    if not isinstance(spec, dict):
+        return None
+    url = spec.get("url")
+    if isinstance(url, str) and url:
+        host = urlsplit(url).hostname or ""
+        return {"name": name, "how": "an address", "what": host, "where": where}
+    command = spec.get("command")
+    if isinstance(command, str) and command:
+        return {"name": name, "how": "a program on this computer",
+                "what": Path(command).name, "where": where}
+    return {"name": name, "how": "unknown", "what": "", "where": where}
+
+
+def servers_of(cwd: str | None, *, home: Path | None = None) -> list[dict[str, Any]]:
+    """The tools connected for this folder, read from the program's own files and never started:
+    asking the program to list them would start each one to see whether it answers. Those the
+    person set up for themselves, and those a folder asks for in `.mcp.json`."""
+    import json
+
+    root = home or Path.home()
+    rows: list[dict[str, Any]] = []
+    try:
+        mine = json.loads((root / ".claude.json").read_text())
+    except (OSError, ValueError):
+        mine = {}
+    if isinstance(mine, dict):
+        scopes = [(mine.get("mcpServers"), "set up by you")]
+        projects = mine.get("projects")
+        if cwd and isinstance(projects, dict) and isinstance(projects.get(cwd), dict):
+            scopes.append((projects[cwd].get("mcpServers"), "set up by you for this folder"))
+        for table, where in scopes:
+            for name, spec in sorted((table or {}).items()) if isinstance(table, dict) else []:
+                if (row := _server_row(str(name), spec, where)) is not None:
+                    rows.append(row)
+    if cwd:
+        try:
+            asked = json.loads((Path(cwd) / ".mcp.json").read_text())
+        except (OSError, ValueError):
+            asked = {}
+        table = asked.get("mcpServers") if isinstance(asked, dict) else None
+        for name, spec in sorted(table.items()) if isinstance(table, dict) else []:
+            if (row := _server_row(str(name), spec, "asked for by the folder")) is not None:
+                rows.append(row)
+    return rows
+
+
+def plugins_of(raw: bytes) -> list[dict[str, Any]]:
+    """The installed plugins out of the program's JSON list: name, version, whether it is on."""
+    import json
+
+    try:
+        got = json.loads(raw.decode(errors="replace"))
+    except ValueError:
+        return []
+    items = got.get("installed", got) if isinstance(got, dict) else got
+    out: list[dict[str, Any]] = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("id") or "").split("@")[0]
+        if name:
+            out.append({"name": name, "version": str(item.get("version") or ""),
+                        "on": item.get("enabled") is not False,
+                        "from": str(item.get("marketplace") or item.get("source") or "")})
+    return sorted(out, key=lambda p: p["name"])
+
+
 class _Questions:
     """The five questions for a program that cannot be asked about its processes: each
     answers in words that it cannot, and `reachable` says only whether it is installed."""
@@ -602,6 +699,16 @@ class _Questions:
     async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]:
         return {"said": False, "why": f"A chat of {self.name} cannot be condensed from here."}
 
+    def effort_levels(self) -> list[str]:
+        return []
+
+    async def set_effort(self, *, session_id: str, level: str) -> dict[str, Any]:
+        return {"said": False, "why": "This agent's program cannot do that."}
+
+    async def connected(self, cwd: str | None = None) -> dict[str, Any]:
+        return {"known": False, "why": "This agent's program shows nothing about what is "
+                                       "connected to it."}
+
     def condense_window(self, model: str) -> dict[str, Any]:
         return {"known": False, "why": f"{self.name} has no point of its own to condense at"}
 
@@ -641,11 +748,13 @@ class ClaudeAdapter(_Questions):
     async def spawn(
         self, *, repo: str, prompt: str | None = None, job_dir: str | None = None,
         model: str | None = None, allowed_tools: str | None = None, name: str | None = None,
+        permission_mode: str | None = None,
     ) -> dict[str, Any]:
         from src.orchestrator.trigger import _spawn_claude_bg
 
+        extra = {"permission_mode": permission_mode} if permission_mode else {}
         await _spawn_claude_bg(repo, name=name, model=model, prompt=prompt,
-                               allowed_tools=allowed_tools)
+                               allowed_tools=allowed_tools, **extra)
         return {"spawned": True, "repo": repo, "name": name}
 
     async def resume(
@@ -931,6 +1040,30 @@ class ClaudeAdapter(_Questions):
         return await self.say(
             session_id=session_id, text=f"/compact {keep}".strip())
 
+    def effort_levels(self) -> list[str]:
+        return list(EFFORT_LEVELS)
+
+    async def set_effort(self, *, session_id: str, level: str) -> dict[str, Any]:
+        """Ask a running session to think at this level from its next turn on."""
+        if level not in EFFORT_LEVELS:
+            return {"said": False, "why": "That is not a level it has."}
+        return await self.say(session_id=session_id, text=f"/effort {level}")
+
+    async def connected(self, cwd: str | None = None) -> dict[str, Any]:
+        """The tools and plugins of this program on this computer. Tools are read from files
+        (nothing is started to ask); plugins from the program's own list."""
+        from src.orchestrator import programs
+
+        tools = await asyncio.to_thread(servers_of, cwd)
+        plugins: list[dict[str, Any]] = []
+        why = ""
+        try:
+            plugins = plugins_of(await programs.printed(
+                *plugin_list_argv(), limit=_PLUGIN_LIST_SECONDS))
+        except (OSError, TimeoutError):
+            why = "The list of plugins could not be read just now."
+        return {"known": True, "tools": tools, "plugins": plugins, "why": why}
+
     def condense_window(self, model: str) -> dict[str, Any]:
         return condense_window_of(model)
 
@@ -967,6 +1100,9 @@ class ClaudeAdapter(_Questions):
 
         state = conversation.find_job(session_id[:8]) or conversation.find_job(session_id)
         path = conversation.find_transcript(state) if state else None
+        if path is None:
+            # the program no longer lists it (taken out with Remove): its chat file is still there
+            path = conversation.newest_copy(conversation.PROJECTS, f"{session_id[:8]}*.jsonl")
         if path is None or not path.is_file():
             return "This chat was not kept where it can be copied from."
         return path
@@ -1183,6 +1319,7 @@ class DshAdapter(_Questions):
     async def spawn(
         self, *, repo: str, prompt: str | None = None, job_dir: str | None = None,
         model: str | None = None, allowed_tools: str | None = None, name: str | None = None,
+        permission_mode: str | None = None,
     ) -> dict[str, Any]:
         from src.config.settings import get_settings
 
@@ -1302,6 +1439,7 @@ class CrushAdapter(_Questions):
     async def spawn(
         self, *, repo: str, prompt: str | None = None, job_dir: str | None = None,
         model: str | None = None, allowed_tools: str | None = None, name: str | None = None,
+        permission_mode: str | None = None,
     ) -> dict[str, Any]:
         if not prompt:
             return {"error": "adapter 'crush' spawn needs a prompt"}

@@ -45,6 +45,18 @@ _SKIPS = ("--dangerously-skip-permissions", "--allow-dangerously-skip-permission
 _ADVERT = re.compile(r"\s*\(turn off recaps in /config\)\s*$")
 
 
+def start_word(mode: str | None) -> str | None:
+    """The program's word for a mode a NEW chat may start in, from our id; None for no choice (the
+    program's own default). Only the modes of MODES: the one that skips every question is not
+    among them and is refused here, wherever the id came from."""
+    if not mode:
+        return None
+    for ident, word, _name, _says in MODES:
+        if ident == mode:
+            return word
+    raise ValueError("That is not a mode a new chat can start in.")
+
+
 def name_of(ident: str) -> str:
     return next((name for i, name in _BY_WORD.values() if i == ident), ident)
 

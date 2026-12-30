@@ -206,6 +206,15 @@ class PocketAdapter:
     async def compact(self, *, session_id: str, keep: str = "") -> dict[str, Any]:
         return {"said": session_id in self.sessions, "why": ""}
 
+    def effort_levels(self) -> list[str]:
+        return []
+
+    async def set_effort(self, *, session_id: str, level: str) -> dict[str, Any]:
+        return {"said": False, "why": ""}
+
+    async def connected(self, cwd: str | None = None) -> dict[str, Any]:
+        return {"known": False, "why": ""}
+
     def condense_window(self, model: str) -> dict[str, Any]:
         return {"known": False, "why": ""}
 
@@ -275,7 +284,8 @@ def test_every_adapter_has_every_question_the_protocol_names() -> None:
     assert {"who_runs", "restart", "where", "reachable", "spawn", "resume", "stop", "say",
             "waiting", "answer", "panel", "change_mode", "is_attended", "commands", "cost",
             "limits", "login", "version", "update_attempt", "compact", "fork", "fork_plan",
-            "condense_window", "set_condense_window", "undo_condense_window"} <= names
+            "condense_window", "set_condense_window", "undo_condense_window", "effort_levels",
+            "set_effort", "connected"} <= names
     for cls in (hp.ClaudeAdapter, hp.DshAdapter, hp.CrushAdapter, hp.CursorAdapter, PocketAdapter):
         assert not names - {n for n, _ in inspect.getmembers(cls)}, cls
 
