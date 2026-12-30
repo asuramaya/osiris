@@ -110,7 +110,7 @@ function ppCrewHtml(sessions, project) {
   // each is cut at a whole word, and the line is led by a label, so nothing ends in the middle of a word or stands without saying what it is
   var cut = function(t) { t = String(t || ''); if (t.length <= 40) return t; var c = t.slice(0, 40).replace(/\s+\S*$/, '').replace(/[\s,;:.-]+$/, ''); return (c || t.slice(0, 40)) + '\u2026'; };
   return '<span class="pp-label">Right now</span>' + who.map(function(s) {
-    var what = cut(s.line) || 'at work';
+    var what = cut(s.says && s.says.words) || 'at work';
     return '<span class="pp-one"><button type="button" class="pp-agent" data-job="' + ppEsc(s.id) + '">' + ppEsc(s.name) + '</button><span class="pp-doing">' + ppEsc(what) + '</span></span>';
   }).join('');
 }

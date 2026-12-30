@@ -234,24 +234,24 @@ function harnessTasksHtml(job) {
 // written: "Osiri" for "Osiris mail ...") is not shown; the last whole words stay until the whole new ones are there.
 const HARN_HELD = {};
 function harnessWhole(job, said) {
-  var held = HARN_HELD[job], now = String(said.text || '');
-  if (held && now && now.length < held.length && held.toLowerCase().indexOf(now.toLowerCase()) === 0) return { text: held, at: said.at };
-  if (!held && now.length <= 2) return { text: '', at: null };
-  HARN_HELD[job] = now; return said;
+  var held = HARN_HELD[job], now = String(said.words || ''), of = function(words) { return { text: words && said.before ? said.before + ' ' + words : words, at: words ? said.at : null, kind: said.kind }; };
+  if (held && now && now.length < held.length && held.toLowerCase().indexOf(now.toLowerCase()) === 0) return of(held);
+  if (!held && now.length <= 2) return of('');
+  HARN_HELD[job] = now; return of(now);
 }
 function harnessSays(job, line, row) { return harnessWhole(job, harnessSaysRaw(job, line, row)); }
 function harnessSaysRaw(job, line, row) {
-  var r = harnessOf(job).recap, text = (row && (row.whole || row.line)) || line || '', since = r && row && row.at ? Date.parse(r.at) >= Date.parse(row.at) : true;
-  if (row && row.needs && !row.quiet && (row.state === 'waiting' || row.state === 'stopped') && text) return { text: 'Needs you: ' + text, at: null };
-  if (r && r.text && !(row && (row.quiet || row.state === 'working' || (!since && text)))) return { text: r.text, at: r.at };
-  return { text: text, at: null };
+  var r = harnessOf(job).recap, says = (row && row.says) || { before: '', words: line || '', at: null, kind: '' }, since = r && row && row.at ? Date.parse(r.at) >= Date.parse(row.at) : true;
+  // while it rests, its own summary is the fuller word for what it did last
+  if (r && r.text && (!row || ((says.kind === 'last' || says.kind === 'none') && (since || !says.words || says.kind === 'none')))) return { before: row ? 'Last:' : '', words: r.text, at: r.at, kind: row ? 'last' : '' };
+  return says;
 }
 function harnessStatusHtml(job, line, row) {
   // always in the same place, at the top of the right side, with the age of a summary
-  var r = harnessSays(job, line, row), text = r.text, busy = typeof condensingNow === 'function' && condensingNow(row); if (busy) { text = condensingWhy(busy); r = { at: null }; }   // what it said before is of before
+  var r = harnessSays(job, line, row), text = r.text, busy = typeof condensingNow === 'function' && condensingNow(row); if (busy) text += ' ' + condensingWhy(busy);
   if (!text) return '';
   var open = !!HARN.statusOpen, age = r.at && typeof homeAgo === 'function' ? homeAgo(r.at, typeof netNow === 'function' ? netNow() : Date.now()) : '';
-  return '<button type="button" class="hd-status" data-hd-status aria-expanded="' + open + '" title="' + (open ? 'Show less' : 'Show all of it') + '"><b>Status</b>' + (row && row.state && typeof markKey === 'function' && markKey(row) !== 'working' ? '<span class="hd-mark">' + markSvg(markKey(row)) + '</span><span class="hd-state">' + homeText(markWords(row)) + '</span>' : '') + '<em>' + homeText(text.charAt(0).toUpperCase() + text.slice(1)) + '</em>' + (age ? '<span>' + homeText(age) + '</span>' : '') + '</button>';
+  return '<button type="button" class="hd-status" data-hd-status aria-expanded="' + open + '" title="' + (open ? 'Show less' : 'Show all of it') + '"><b>Status</b>' + (row && row.state && typeof markKey === 'function' && markKey(row) !== 'working' ? '<span class="hd-mark">' + markSvg(markKey(row)) + '</span>' + (r.kind === 'last' || r.kind === 'none' || r.kind === 'paused' || !r.kind ? '<span class="hd-state">' + homeText(r.at ? MARK_WORDS[markKey(row)] || '' : markWords(row)) + '</span>' : '') : '') + '<em>' + homeText(text.charAt(0).toUpperCase() + text.slice(1)) + '</em>' + (age ? '<span class="hd-age">' + homeText(age) + '</span>' : '') + '</button>';
 }
 function harnessTailHtml(talk) { return talk.job && !talk.sub && !talk.project ? harnessTasksHtml(talk.job) : ''; }
 

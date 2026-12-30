@@ -95,11 +95,11 @@ def test_a_long_wait_is_there_whole_for_the_one_who_opens_it() -> None:
 SAYS = """() => {
   const old = '2026-12-22T10:00:00Z', late = '2026-12-22T12:30:00Z', at = '2026-12-22T12:00:00Z';
   const says = (when, row) => { HARN.by.j = when ? {recap: {text: 'Summary.', at: when}} : {}; const r = harnessSays('j', '', row); return [r.text, r.at]; };
-  const row = x => Object.assign({id: 'j', state: 'working', line: 'Builds it', at: at, needs: false, quiet: null}, x);
-  const wait = row({state: 'waiting', needs: true, line: 'A or', whole: 'A or B?'});
-  return { works: says(late, row()), rests: says(late, row({state: 'idle'})), since: says(old, row({state: 'idle'})),
-    waits: says(late, wait), other: says(null, row({state: 'waiting', line: 'awaiting the review'})), quiet: says(late, row({state: 'waiting', needs: true, line: 'Paused.', quiet: {kind: 'paused'}})),
-    nothing: says(old, row({state: 'finished', line: ''})), gone: says(old, undefined), silent: harnessStatusHtml('j', '', row({line: ''})) }; }"""
+  const row = (state, kind, before, words, own) => ({id: 'j', state: state, at: at, says: {before: before, words: words, at: own ? at : null, kind: kind}});
+  const wait = row('waiting', 'asks', 'Asks you:', 'A or B?', true), rest = row('idle', 'last', 'Last:', 'Builds it', true);
+  return { works: says(late, row('working', 'works', '', 'Builds it')), rests: says(late, rest), since: says(old, rest),
+    waits: says(late, wait), other: says(null, row('waiting', 'waits', 'Waiting:', 'the review', true)), quiet: says(late, row('waiting', 'paused', '', 'Paused.')),
+    nothing: says(old, row('finished', 'none', '', 'Has said nothing yet.')), gone: says(old, undefined), html: (() => { HARN.by.j = {}; const d = document.createElement('div'); d.innerHTML = harnessStatusHtml('j', '', rest); return d.innerText; })(), silent: harnessStatusHtml('j', '', undefined) }; }"""
 
 
 def test_the_status_says_what_it_does_now_or_what_it_waits_for(
@@ -115,11 +115,13 @@ def test_the_status_says_what_it_does_now_or_what_it_waits_for(
 
     got = _run(go())
     late, old = "2026-12-22T12:30:00Z", "2026-12-22T10:00:00Z"
+    at = "2026-12-22T12:00:00Z"
     assert got["works"] == ["Builds it", None]              # its summary is of before this turn
-    assert got["rests"] == ["Summary.", late]               # written after the last thing it did
-    assert got["since"] == ["Builds it", None]
-    assert got["waits"] == ["Needs you: A or B?", None]
-    assert got["other"] == ["awaiting the review", None]    # not said to be the operator's
+    assert got["rests"] == ["Last: Summary.", late]               # written after the last thing it did
+    assert got["since"] == ["Last: Builds it", at]
+    assert got["waits"] == ["Asks you: A or B?", at]
+    assert got["other"] == ["Waiting: the review", at]    # not said to be the operator's
     assert got["quiet"] == ["Paused.", None]
-    assert got["nothing"] == ["Summary.", old] and got["gone"] == ["Summary.", old]
+    assert got["nothing"] == ["Last: Summary.", old] and got["gone"] == ["Summary.", old]
     assert got["silent"] == ""
+    assert got["html"].count("ago") == 1 and "Idle" in got["html"]      # its age once

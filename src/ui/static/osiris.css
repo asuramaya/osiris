@@ -3690,7 +3690,7 @@ button.sd-open { cursor: pointer; }
 .hd-status > span { flex: none; font-size: 13px; }
 .hd-status:hover em { color: var(--text); }
 .hd-tab:focus-visible, .hd-status:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; border-radius: 4px; }
-@media (max-width: 720px) { .hd-tab { height: 42px; } .hd-status > span { display: none; } }
+@media (max-width: 720px) { .hd-tab { height: 42px; } .hd-status > span:not(.hd-age) { display: none; } }
 
 /* Things to press are at least 32 px high on a computer (40 on a touch screen, above), with the text where it was: rows get air, not borders. */
 .talk-pick, .crew-name, .crew-opt, .home-act, .crew-more-btn, .crew-caret, .sd-part, .sd-tab, .sd-arrow, .sd-act, .iconbtn, .model-btn, .hd-seg, .nav-btn, .chin-item, .chin-more, .ov-word, .ov-work { min-height: 32px; box-sizing: border-box; }

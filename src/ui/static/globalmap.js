@@ -343,7 +343,7 @@ function gmTipHtml(n) {
   if (n.t === 'f') return '<b>' + gmText(n.name) + '</b><span>A system of ' + gmMany(n.all.length, 'project') + ': ' + n.all.map(function(p) { return gmText(p.name); }).join(', ') + '</span>';
   if (n.t === 'y') return '<b>You</b><span>' + gmMany(GM.lines.filter(function(l) { return l.a === n || l.b === n; }).length, 'agent') + ' wrote with you' + gmSpan() + '</span>';
   var row = n.a.session && typeof talkSessions === 'function' ? talkSessions().find(function(s) { return s.id === n.a.session; }) : null;
-  return '<b>' + gmText(n.name) + '</b><span>' + (GM.at ? '' : gmState(n.a.state)) + (n.a.project ? (GM.at ? '' : ', ') + gmText(n.a.project) : '') + '</span>' + (!GM.at && row && row.line ? '<span>' + gmText(row.line) + '</span>' : '');
+  return '<b>' + gmText(n.name) + '</b><span>' + (GM.at ? '' : gmState(n.a.state)) + (n.a.project ? (GM.at ? '' : ', ') + gmText(n.a.project) : '') + '</span>' + (!GM.at && row && row.says ? '<span>' + gmText((row.says.before ? row.says.before + ' ' : '') + row.says.words) + '</span>' : '');
 }
 // What belongs to no project has no place in the picture: how many there are is said.
 var GM_APART = { unfiled: ' in no project', upkeep: ' from background jobs' };

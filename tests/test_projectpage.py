@@ -123,7 +123,7 @@ def test_a_project_seen_before_stands_at_once_from_what_was_held_without_a_waiti
 @needs_node
 def test_the_line_at_the_top_says_who_does_what_in_the_project_and_a_name_opens_that_agent() -> None:
     got = _run("""
-      const S=(id,name,state,project,line,x)=>Object.assign({id,name,state,project,line,open:true},x||{});
+      const S=(id,name,state,project,line,x)=>Object.assign({id,name,state,project,says:{before:'',words:line,at:null,kind:'works'},open:true},x||{});
       const list=[S('a','Ada','working','Shed','Cutting the reels'), S('b','Bo','waiting','shed','Needs a word'), S('c','Cy','finished','shed','Done'),
         S('d','Di','working','barn','Elsewhere'), S('e','Ed','idle','repo:shed','',{open:true}), S('f','Fy','stopped','shed','')];
       return {names:r.ppCrew(list,'shed').map(s=>s.name), html:r.ppCrewHtml(list,'shed'), none:r.ppCrewHtml(list,'quay')};""")
@@ -213,7 +213,7 @@ def test_a_project_is_only_looked_for_and_gets_its_conversation_when_it_has_none
 
 def test_the_line_of_who_does_what_has_a_label_and_each_doing_ends_at_a_word() -> None:
     got = _run("""
-      const S=(id,name,line)=>({id,name,state:'working',project:'shed',line,open:true});
+      const S=(id,name,line)=>({id,name,state:'working',project:'shed',says:{before:'',words:line,at:null,kind:'works'},open:true});
       return r.ppCrewHtml([S('a','Ada','Landing the new reels on a branch of their own, with every test run twice')],'shed');""")
     assert got.startswith('<span class="pp-label">Right now</span>') and "\u2026" in got and "twice" not in got and "run tw" not in got
 

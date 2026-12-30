@@ -52,8 +52,10 @@ NOT_STARTED = ("It could not be started, and nothing was started. Try again in a
 
 
 async def startable(pool: asyncpg.Pool, now: datetime | None = None) -> list[dict[str, Any]]:
-    """Every seat with nobody running it: {id, name, project, last_worked}, most recent first."""
+    """Every seat with nobody running it: {id, name, project, last_worked, says}, most recent
+    first. `says` is the one sentence on it, as home.says gives it for a session."""
     from src.orchestrator.agents import _generation
+    from src.orchestrator.home import says_off
     from src.orchestrator.mounts import is_live
 
     now = now or datetime.now(UTC)
@@ -76,18 +78,55 @@ async def startable(pool: asyncpg.Pool, now: datetime | None = None) -> list[dic
         base = _generation(r["agent_id"])[0] if r["agent_id"] else None
         if base and r["at"] and (base not in seen or r["at"] > seen[base]):
             seen[base] = r["at"]
-    out = []
+    away = []
     for r in seats:
-        if not r["handle"]:
-            continue
         at = seen.get(_generation(r["holder"])[0]) if r["holder"] else None
-        if is_live(at, now=now):
-            continue
+        if r["handle"] and not is_live(at, now=now):
+            away.append((r, at))
+    left = await _left_off(pool, [r["holder"] for r, _ in away if r["holder"]])
+    out = []
+    for r, at in away:
+        wrote, over, headline = left.get(r["holder"], (None, None, None))
+        at = max((t for t in (at, wrote) if t), default=None)
         project = str(r["project"] or "").removeprefix("repo:").removeprefix("project:")
         out.append({"id": r["seat"], "name": str(r["handle"]).capitalize(),
                     "project": project or None,
-                    "last_worked": at.isoformat() if at else None})
+                    "last_worked": at.isoformat() if at else None,
+                    "says": says_off(headline, over, at, now)})
     return sorted(out, key=lambda s: (s["last_worked"] is None, _neg(s["last_worked"]), s["name"]))
+
+
+async def _left_off(
+    pool: asyncpg.Pool, holders: list[str],
+) -> dict[str, tuple[datetime | None, datetime | None, str | None]]:
+    """For each agent that holds a seat: when it last wrote anything, and when and with which
+    headline its newest hand-over was written, by itself or by the three generations before it (a
+    new generation that did nothing yet has none). Mounts are cleared after a while; what an agent
+    wrote is not."""
+    from src.orchestrator.agents import _generation, _to_roman
+
+    of: dict[str, str] = {}
+    for holder in holders:
+        root, n = _generation(holder)
+        of[holder] = holder
+        for k in range(max(1, n - 3), n):
+            of[root if k == 1 else f"{root}-{_to_roman(k)}"] = holder
+    wrote: dict[str, datetime] = {}
+    for r in await pool.fetch(
+            "SELECT source_id, max(created_at) AS at FROM assertions "
+            "WHERE source_id = ANY($1::text[]) GROUP BY source_id", list(of)):
+        holder = of[r["source_id"]]
+        wrote[holder] = max(wrote.get(holder, r["at"]), r["at"])
+    over: dict[str, tuple[datetime, str | None]] = {}
+    for r in await pool.fetch(
+            "SELECT h.source_id, h.created_at AS at, (SELECT t.value #>> '{}' "
+            "  FROM current_assertions t WHERE t.object_id = h.object_id AND t.name = 'headline' "
+            "  ORDER BY t.confidence DESC, t.observed_at DESC, t.id DESC LIMIT 1) AS headline "
+            "FROM current_assertions h WHERE h.source_id = ANY($1::text[]) "
+            "  AND h.name = 'is_handoff' AND h.value #>> '{}' = 'true' "
+            "ORDER BY h.created_at", list(of)):
+        over[of[r["source_id"]]] = (r["at"], r["headline"])       # the newest stands
+    return {h: (wrote.get(h), *over.get(h, (None, None))) for h in holders}
 
 
 def _neg(iso: str | None) -> float:

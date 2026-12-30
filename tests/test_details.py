@@ -223,7 +223,7 @@ return {held,after:D.data.work.items.map(i=>i.id)};""".replace("HELD", json.dump
 def test_the_status_never_shows_only_the_beginning_of_the_words_shown_a_moment_ago() -> None:
     got = _run("""
 const h=require(HARNESS);
-const row=(line)=>({state:'working',line,at:'2026-12-26T10:00:00Z'});
+const row=(line)=>({state:'working',says:{before:'',words:line,at:null,kind:'works'},at:'2026-12-26T10:00:00Z'});
 const first=h.harnessSays('j1','',row('Osiris mail from Ada, answering the walk'));
 const cut=h.harnessSays('j1','',row('Osiri'));
 const next=h.harnessSays('j1','',row('Running a script'));

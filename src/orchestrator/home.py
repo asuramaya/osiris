@@ -320,13 +320,18 @@ def _tells_little(state: str, job: dict[str, Any], now: datetime) -> bool:
             or plain_status(str(job.get("detail") or "")) in GENERIC_STEPS | {""})
 
 
+def asked_words(job: dict[str, Any]) -> str:
+    """What the session asks the person, or ""."""
+    return asked.title(job.get("block")) or str(job.get("needs") or "")
+
+
 def _line_of(state: str, job: dict[str, Any], doing: str = "", limit: int = 160) -> str:
     """One line on what the session does now, or what it waits for, in its own words. `doing` is
     what its transcript says of the turn that goes on (doing_now.py), if the line tells little."""
     result = job.get("output")
     if state == "finished" and isinstance(result, dict) and result.get("result"):
         return _short(result["result"], limit)
-    needs = asked.title(job.get("block")) or str(job.get("needs") or "")
+    needs = asked_words(job)
     if state in ("waiting", "stopped") and needs:
         return _short(needs, limit)
     detail = str(job.get("detail") or "")
@@ -342,6 +347,53 @@ def _line_of(state: str, job: dict[str, Any], doing: str = "", limit: int = 160)
 def _short(text: Any, limit: int = 160) -> str:
     flat = re.sub(r"\s+", " ", re.sub(r"[*`#]+", "", str(text))).strip()
     return flat if len(flat) <= limit else flat[:limit - 1].rsplit(" ", 1)[0] + "…"
+
+
+def says(
+    state: str, words: str, at: str | None, *, asks: bool = False, waits: str = "",
+    quiet: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The one sentence on what an agent does now: {before, words, at, kind}. `words` are the
+    agent's own, `before` is what makes them readable, and either can be empty. `at` is there only
+    where it is the time of these very words, so a page prints an age only then. The pages print
+    this and put nothing together themselves."""
+    def out(kind: str, before: str, text: str = "", when: str | None = None) -> dict[str, Any]:
+        text = text if before else text[:1].upper() + text[1:]
+        return {"before": before, "words": text, "at": when, "kind": kind}
+
+    if quiet is not None:
+        return out("paused", "", str(quiet["words"]))
+    if state == "condensing":       # what it said before is of before
+        return out("condenses", "", "Its memory is being condensed.")
+    if asks and state in ("waiting", "stopped"):
+        return out("asks", "Asks you:", words, at)
+    if state == "waiting":          # for whom is not known: it may be somebody else
+        return out("waits", "Waiting:", words, at) if words else out("waits", "", "Waiting.", at)
+    if state == "awaiting":
+        waits = waits or "Waiting for a running command"
+        return out("waits", f"{waits}:", words) if words else out("waits", "", f"{waits}.")
+    if state == "working":          # its words may be of the turn that goes on, `at` is not
+        return out("works", "", words) if words else out("begins", "", "Has just begun.")
+    if state == "stopped":
+        return out("off", "Not running. Left off:", words, at) if words \
+            else out("off", "", "Not running.")
+    return out("last", "Last:", words, at) if words else out("none", "", "Has said nothing yet.")
+
+
+def says_off(
+    headline: str | None, left: datetime | None, seen: datetime | None, now: datetime,
+) -> dict[str, Any]:
+    """The same for an agent that nobody runs: where its newest hand-over (`left`) says it left
+    off, else since when it is away, else only that it does not run."""
+    if headline and left:
+        return {"before": "Not running. Left off:", "words": headline, "at": left.isoformat(),
+                "kind": "off"}
+    words = "Not running."
+    if last := max((t for t in (left, seen) if t), default=None):
+        day = last.astimezone()
+        year = f" {day.year}" if day.year != now.astimezone().year else ""
+        words = f"Not running since {day.day} {day:%B}{year}."
+    return {"before": "", "words": words, "at": None, "kind": "off"}
 
 
 def sessions(
@@ -395,6 +447,7 @@ def sessions(
             state, job, now) else ""
         line = quiet["words"] if quiet else _line_of(state, job, now_at)
         whole = line if quiet else _line_of(state, job, now_at, 1000)
+        asked_of = asked_words(job) if state in ("waiting", "stopped") else ""
         waits = _waits_for(_holds(job), doing(job) if doing is not None else "") \
             if state == "awaiting" else ""
         out.append({
@@ -407,6 +460,8 @@ def sessions(
                                  "since": act["since"], "by": act.get("by")}} if act else {}),
             "project": projects.get(job_id) or Path(cwd).name or "elsewhere",
             "line": line, **({"whole": whole} if whole != line else {}),
+            "says": says(state, whole, at.isoformat() if at else None,
+                         asks=bool(asked_of), waits=waits, quiet=quiet),
             "needs": bool(job.get("needs")), "quiet": quiet,
             "at": at.isoformat() if at else None,
             # the session still runs (a finished turn, not a closed session): the list keeps it
