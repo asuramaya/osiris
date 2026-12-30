@@ -386,6 +386,19 @@ async def test_compute_stop_stage_a_stamps_context_pct_even_for_an_unseated_agen
     assert pct == "45"
 
 
+async def test_a_session_that_did_nothing_is_not_made_an_agent_by_its_context_number(
+    actions: Actions, tmp_path: Path,
+) -> None:
+    agent = "agent:51a9e0a3"
+    await save_mount(actions.pool, job_dir=str(tmp_path / "jobs" / "51a9e0a3"), agent_id=agent,
+                     project="testhouse", cwd=str(tmp_path / "x"), model=None, session_key=None)
+    await compute_stop_stage_a(
+        actions.pool, payload={}, session_id="51a9e0a3-0000-4000-8000-000000000000",
+        cwd=str(tmp_path / "x"), pct=45)
+    assert not await actions.pool.fetchval(
+        "SELECT count(*) FROM objects WHERE canonical=$1", agent)
+
+
 async def test_compute_stop_stage_a_no_identity_is_a_silent_noop(
     actions: Actions, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

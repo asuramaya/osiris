@@ -198,7 +198,10 @@ kind it is and when. A press on a line opens its [story](#the-story-of-one-thing
 - **Kind**, **Made** and **Moved** at the head sort the whole list, not only what is on screen.
 - **The groups** (Work, Changes, Messages, Agents and people, Knowledge, Suggestions) narrow it. They are the
   same chips as over the Map, and a group you chose stays chosen when you change between Table and Map.
+- **Show also**: the table starts with what is open. Two buttons add the closed work and the closed notes that
+  programs wrote, each with its number, and stay pressed. Many notes alike are one line; press it to see each.
 - **Filter by words** is the box at the top of the table.
+  It looks in everything, closed work too, and says so beside a line.
 - **New since you last looked.** Where there is something new a line says how many, and a press shows only those;
   new lines carry a small dot. What you looked at last is kept for each place in this browser only, and moves
   on when you leave the page, never while you read.

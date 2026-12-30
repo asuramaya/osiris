@@ -89,6 +89,24 @@ def resolve_database_url() -> str:
     return NO_OSIRIS_URL
 
 
+def nameless_live_db(dsn: str, name: str | None) -> str | None:
+    """Why a connection to the live graph is refused to a program that does not say who it is, or
+    None. Every part of Osiris names itself when it opens the database; a few lines typed to look
+    into a fault do not, and two such trials left made-up agents with thousands of made-up values
+    in the live graph."""
+    from urllib.parse import urlsplit
+
+    if name or os.environ.get("OSIRIS_ALLOW_LIVE") == "1" or not _deployed_copy().exists():
+        return None
+    there, live = urlsplit(dsn), urlsplit(DEV_DATABASE_URL)
+    if (there.port, there.path) != (live.port, live.path) or there.hostname not in (
+            "127.0.0.1", "localhost", "::1"):
+        return None
+    return ("refusing: this is the live graph, and the program that asks for it does not say "
+            "who it is. Try it out in a test (the `actions` fixture has a database of its own), "
+            "or set OSIRIS_ALLOW_LIVE=1 if you mean the live graph.")
+
+
 def refuse_silent_live_db(caller: str) -> str | None:
     """A shared guard for one-off, human-run scripts: on this box there is no isolated
     dev instance -- `DEV_DATABASE_URL` above (5601) is the same database every deployed

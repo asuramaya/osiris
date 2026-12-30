@@ -646,10 +646,15 @@ async def compute_stop_stage_a(
     agent_id = identity["agent_id"]
     if pct is not None:
         actions = Actions(pool)
-        obj = await actions.create_or_find_object("Agent", agent_id, agent_id)
-        await actions.assert_property(
-            obj, "context_pct", str(pct), agent_id, datetime.now(UTC), 1.0,
-            evidence_class="direct_observation")
+        # only on an agent that is there: a session that never mounted, wrote or mailed anything
+        # was made one by this number alone, and stood nameless in the lists for ever
+        obj = await pool.fetchval(
+            "SELECT id FROM objects WHERE type='Agent' AND canonical=$1 "
+            "AND merged_into IS NULL", agent_id)
+        if obj is not None:
+            await actions.assert_property(
+                obj, "context_pct", str(pct), agent_id, datetime.now(UTC), 1.0,
+                evidence_class="direct_observation")
     if not identity.get("seat_id"):
         return  # unclaimed seat: nothing further to confess
     seat_id = identity["seat_id"]

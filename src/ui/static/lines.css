@@ -145,6 +145,7 @@
 .tb-mail { display: flex; gap: 8px; }   /* a mail to several: the title gives way, who it went to stays in sight */
 .tb-tt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tb-to { flex: none; font-size: 12px; color: var(--muted); }
+.tb-to.tb-says { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; align-self: center; }
 .tb-when { text-align: right; }
 .tb-more, .tb-note { padding: 12px; font-size: 12px; color: var(--muted); text-align: center; }
 @media (pointer: coarse) { .tb-row, .tb-sort { min-height: 40px; } }

@@ -31,3 +31,35 @@ def automatic_sql(oid: str, also: tuple[str, ...] = ()) -> str:
     return (f"(EXISTS (SELECT 1 FROM current_assertions w WHERE w.object_id={oid} "
             f"AND w.name='summary' AND {who}) AND NOT EXISTS (SELECT 1 FROM current_assertions w "
             f"WHERE w.object_id={oid} AND w.name = ANY({_list(_WORDS + also)}) AND NOT {who}))")
+
+
+# What a person reads when a program stands where a name would.
+_CALLED = {"landing-auditor": "Landing check", "half-heal-detect": "Check for half repaired agents",
+           "session-miner": "Reader of the conversations"}
+
+
+def is_program(source: str | None) -> bool:
+    """The same answer as `is_program_sql`, for one writer that was read already."""
+    said = source or ""
+    return said in PROGRAMS or any(
+        said.startswith(p[:-1]) if p.endswith("%") else said.endswith(p[1:])
+        for p in PROGRAMS_LIKE)
+
+
+def called(source: str) -> str:
+    """A program in words."""
+    return _CALLED.get(source) or " ".join(
+        ["Program", source.replace(":", " ").replace("-", " ").replace("_", " ")])
+
+
+def closed_sql(alias: str) -> str:
+    """SQL: this object is a piece of work that is closed."""
+    return (f"({alias}.type = 'Thread' AND COALESCE((SELECT s.value #>> '{{}}' "
+            f"  FROM current_assertions s WHERE s.object_id = {alias}.id AND s.name = 'status' "
+            "   ORDER BY s.confidence DESC, s.observed_at DESC, s.id DESC LIMIT 1), 'open') "
+            "  <> 'open')")
+
+
+def closed_note_sql(alias: str) -> str:
+    """SQL: the same, and a program wrote it."""
+    return f"({closed_sql(alias)} AND {automatic_sql(alias + '.id')})"

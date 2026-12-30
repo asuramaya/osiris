@@ -337,6 +337,45 @@ def normalize_spawn_id(raw: str | None) -> str | None:
     return rid or None
 
 
+async def _agent_of_session(pool: Any, session: str) -> str | None:
+    """The agent that a session belongs to, where Osiris knows it: by its mount, else by the first
+    eight letters an agent is called by."""
+    said = session.strip()[:8]
+    if not re.fullmatch(r"[0-9a-f]{8}", said):
+        return None
+    got = await pool.fetchval(
+        "SELECT agent_id FROM agent_mounts WHERE job_dir LIKE '%/.claude/jobs/' || $1 "
+        "ORDER BY last_seen DESC LIMIT 1", said)
+    if got and await pool.fetchval(
+            "SELECT 1 FROM objects WHERE type = 'Agent' AND canonical = $1", got):
+        return str(got)
+    return await pool.fetchval(     # type: ignore[no-any-return]
+        "SELECT canonical FROM objects WHERE type = 'Agent' AND canonical = 'agent:' || $1", said)
+
+
+async def link_helpers_to_their_agents(actions: Actions, *, dry_run: bool = False) -> int:
+    """Helpers that carry the session they ran in and no word of who spawned them get that link,
+    where the session's agent is known. Returns how many."""
+    n, now = 0, datetime.now(UTC)
+    for r in await actions.pool.fetch(
+            "SELECT DISTINCT ON (o.id) o.id, a.value #>> '{}' AS session FROM objects o "
+            "JOIN current_assertions a ON a.object_id = o.id AND a.name = 'session' "
+            "WHERE o.type = 'Agent' AND o.merged_into IS NULL AND EXISTS (SELECT 1 "
+            "  FROM current_assertions s WHERE s.object_id = o.id AND s.name = 'is_sidechain') "
+            "AND NOT EXISTS (SELECT 1 FROM links l WHERE l.from_id = o.id "
+            "  AND l.type = 'spawned_by') "
+            "ORDER BY o.id, a.confidence DESC, a.observed_at DESC, a.id DESC"):
+        parent = await _agent_of_session(actions.pool, r["session"] or "")
+        if parent is None:
+            continue
+        n += 1
+        if not dry_run:
+            p = await actions.create_or_find_object("Agent", parent, _SOURCE)
+            if p != r["id"]:
+                await _link_once(actions, r["id"], p, "spawned_by", now)
+    return n
+
+
 async def register_spawn(
     actions: Actions, raw_id: str, *,
     agent_type: str | None = None, parent_agent: str | None = None,
@@ -376,6 +415,8 @@ async def register_spawn(
         await actions.assert_property(a, name, value, _SOURCE, now, _CONF,
                                       evidence_class=_EC.value)
 
+    if not parent_agent and session:    # seen after the fact: its session says whose it was
+        parent_agent = await _agent_of_session(actions.pool, session)
     await prop("is_sidechain", True)
     if agent_type:
         await prop("agent_type", agent_type)

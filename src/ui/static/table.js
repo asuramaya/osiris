@@ -15,7 +15,7 @@
  *   tablePaint()   draws it, reads what is missing
  *   tableGroup()   the chosen group changed (globalmap.js calls it)
  */
-const TB = { q: '', since: null, sinceFor: null, newN: null, newOnly: false, kinds: null, kindsFor: '', rows: [], next: null, has: false, loading: false, failed: false, sort: 'made', dir: 'desc', key: '', seq: 0, shown: 120, kept: {}, drawn: '', ready: false, at: 0, top: '', ids: [], joined: {} };
+const TB = { also: null, unfold: {}, q: '', since: null, sinceFor: null, newN: null, newOnly: false, kinds: null, kindsFor: '', rows: [], next: null, has: false, loading: false, failed: false, sort: 'made', dir: 'desc', key: '', seq: 0, shown: 120, kept: {}, drawn: '', ready: false, at: 0, top: '', ids: [], joined: {} };
 const TB_FIRST = 120, TB_STEP = 120, TB_PAGE = 240;
 
 function tbEsc(s) { return typeof homeText === 'function' ? homeText(s) : String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -39,12 +39,33 @@ function tbKindName(type) {
   return found ? found.replace(/s$/, '').toLowerCase() : String(type || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
 }
 // The kinds are part of it: what was read before they were known holds every kind, and is read again.
-function tbKey() { return [tbPlace(), tbGroup(), tbGroup() ? GM.kind : '', tbTypes().join(','), TB.sort, TB.dir, TB.q, TB.newOnly ? 'new' : '', tbSeveral().join(','), tbApart()].join('|'); }
+function tbKey() { return [tbPlace(), tbGroup(), tbGroup() ? GM.kind : '', tbTypes().join(','), TB.sort, TB.dir, TB.q, TB.newOnly ? 'new' : '', tbSeveral().join(','), tbApart(), tbAlso().closed ? 'closed' : '', tbAlso().programs ? 'notes' : ''].join('|'); }
 // What belongs to no project, from the line under the Map: that alone, until it is taken off again.
 function tbApart() { return tbPlace() ? '' : TB.apart || ''; }
 function tbApartHtml() {
   return tbApart() ? '<p class="tb-newline">Only what ' + (tbApart() === 'upkeep' ? 'comes from background jobs and is in no project' : 'is in no project') + '. <button type="button" class="ov-word" data-tb="allapart">Show everything</button></p>' : '';
 }
+// Closed work and the closed notes of programs are not in the list until they are asked for: one line says how many each are, and
+// what was pressed is kept in this browser. A search by words looks in everything.
+const TB_ALSO = 'osiris.table.also';
+function tbAlso() { if (!TB.also) { try { TB.also = JSON.parse(localStorage.getItem(TB_ALSO) || '{}') || {}; } catch (e) { TB.also = {}; } } return TB.also; }
+function tbAlsoSet(what) { tbAlso()[what] = !tbAlso()[what]; try { localStorage.setItem(TB_ALSO, JSON.stringify(TB.also)); } catch (e) { /* not kept */ } TB.drawn = ''; tablePaint(); }
+function tbNotesHtml() {
+  var k = TB.kinds && TB.kindsFor === tbPlace() ? TB.kinds : {}, types = tbTypes(), also = tbAlso();
+  if (!(k.closed || k.notes) || TB.q || tbSeveral().length || tbApart() || (types.length && types.indexOf('Thread') < 0)) return '';
+  var b = function(what, n, words) { return n ? '<button type="button" class="ov-word" data-tb="also" data-what="' + what + '" aria-pressed="' + !!also[what] + '">' + gmCount(n) + ' ' + words + '</button>' : ''; };
+  return '<p class="tb-newline tb-also">Show also ' + [b('closed', k.closed, 'closed work'), b('programs', k.notes, 'notes of programs')].filter(Boolean).join(' ') + '</p>';
+}
+// What a program says again and again (the same words about another branch, another day) is one line until it is pressed.
+function tbAlikeKey(r) { return r.type === 'Thread' && r.program ? r.program + '|' + String(r.title || '').replace(/'[^']*'|"[^"]*"|\b[0-9a-f]{7,}\b|\d+/g, '').slice(0, 30) : ''; }
+function tbAlike(rows) {
+  var n = {}, seen = {}; rows.forEach(function(r) { var k = tbAlikeKey(r); if (k) n[k] = (n[k] || 0) + 1; });
+  return rows.map(function(r) {
+    var k = tbAlikeKey(r); if (!k || n[k] < 3 || TB.unfold[k]) return r;
+    if (seen[k]) return null; seen[k] = true; return Object.assign({}, r, { alike: n[k], key: k });
+  }).filter(Boolean);
+}
+function tbLineId(r) { return r.id + (r.alike ? '+' + r.alike : ''); }
 async function tbApartShow(which) {
   TB.apart = which; GM.group = GM.kind = ''; TB.q = ''; TB.drawn = '';
   await gmPick(false);
@@ -112,10 +133,15 @@ function tbAgentMark(r) {
   var s = talkSessions().find(function(x) { return String(x.name).toLowerCase() === String(r.who_name).toLowerCase() && x.open !== false; }), key = s ? markKey(s) : 'off';
   return '<span class="tb-mark" title="' + tbEsc(s ? markWords(s) : 'Not running') + '">' + markSvg(key) + '</span>';
 }
+function tbAlikeHtml(r) {
+  return '<div class="tb-row" role="row"><span class="tb-t tb-mail" role="cell"><button type="button" class="ov-word" data-tb="alike" data-key="' + tbEsc(r.key) + '">' + tbEsc(r.program + ': ' + gmCount(r.alike) + ' notes alike') + '</button> <span class="tb-to tb-says">' + tbEsc(r.title || '') + '</span></span>' +
+    '<span class="tb-m tb-who" role="cell"></span>' + (tbAlone() ? '' : '<span class="tb-m tb-pj" role="cell"></span>') + '<span class="tb-m tb-kind" role="cell">' + tbEsc(tbUp(tbKindName(r.type))) + '</span><span class="tb-m tb-when" role="cell">' + tbEsc(tbWhen(r)) + '</span></div>';
+}
 function tbRowHtml(r) {
+  if (r.alike) return tbAlikeHtml(r);
   var who = r.who_name ? tbUp(r.who_name) : '', day = tbMade(r) ? new Date(tbMade(r)).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   return '<div class="tb-row" role="row" tabindex="0" data-story="' + tbEsc(r.id) + '" data-type="' + tbEsc(r.type) + '">' +
-    '<span class="tb-t' + (tbToWords(r.to) ? ' tb-mail' : '') + '" role="cell">' + (tbNew(r) ? '<i class="tb-dot" role="img" aria-label="New"></i>' : '') + tbAgentMark(r) + (tbToWords(r.to) ? '<span class="tb-tt">' + tbEsc(r.title) + '</span><span class="tb-to">' + tbEsc(tbToWords(r.to)) + '</span>' : tbEsc(r.title || r.display_label || r.label || r.canonical)) + '</span>' +
+    '<span class="tb-t' + (tbToWords(r.to) || r.says || r.closed ? ' tb-mail' : '') + '" role="cell">' + (tbNew(r) ? '<i class="tb-dot" role="img" aria-label="New"></i>' : '') + tbAgentMark(r) + (tbToWords(r.to) ? '<span class="tb-tt">' + tbEsc(r.title) + '</span><span class="tb-to">' + tbEsc(tbToWords(r.to)) + '</span>' : r.says || r.closed ? '<span class="tb-tt">' + tbEsc(r.title) + '</span><span class="tb-to' + (r.says ? ' tb-says' : '') + '">' + tbEsc(r.says || 'closed') + '</span>' : tbEsc(r.title || r.display_label || r.label || r.canonical)) + '</span>' +
     '<span class="tb-m tb-who" role="cell">' + tbEsc(who) + '</span>' +
     (tbAlone() ? '' : '<span class="tb-m tb-pj" role="cell">' + tbEsc(r.project || '') + '</span>') +
     '<span class="tb-m tb-kind" role="cell">' + tbEsc(tbUp(tbKindName(r.type))) + '</span>' +
@@ -195,19 +221,19 @@ function tablePaint() {
   if (key !== TB.key) { tbUse(key); }
   if (!TB.kinds || TB.kindsFor !== tbPlace()) tbReadKinds();
   if (!TB.ready && !TB.loading) tbRead(true); else tbFresh();
-  var asked = tbAsked(), all = asked ? TB.rows.filter(function(r) { return !asked[r.id]; }) : TB.rows;
-  var sig = [key, TB.newN, all.length, asked ? 'f' : '', TB.shown, TB.has, TB.loading, TB.failed, TB.dir, TB.sort, tbGroups().length].join('|');
+  var asked = tbAsked(), all = tbAlike(asked ? TB.rows.filter(function(r) { return !asked[r.id]; }) : TB.rows);
+  var sig = [key, TB.newN, all.length, TB.rows.length, Object.keys(TB.unfold).length, TB.kinds && TB.kinds.notes, TB.kinds && TB.kinds.closed, asked ? 'f' : '', TB.shown, TB.has, TB.loading, TB.failed, TB.dir, TB.sort, tbGroups().length].join('|');
   if (TB.drawn === sig && host.firstChild) return;
   TB.drawn = sig;
   var chips = document.getElementById('tb-chips'); if (chips) chips.innerHTML = tbChipsHtml();
-  var top = tbSeveralHtml() + tbApartHtml() + tbNewHtml() + tbRestHtml() + tbHeadHtml(), rows = all.slice(0, TB.shown), body = document.getElementById('tb-body'), n = TB.ids.length;
+  var top = tbSeveralHtml() + tbApartHtml() + tbNotesHtml() + tbNewHtml() + tbRestHtml() + tbHeadHtml(), rows = all.slice(0, TB.shown), body = document.getElementById('tb-body'), n = TB.ids.length;
   var end = '<div id="tb-end">' + tbEmptyHtml() + tbMoreHtml() + '</div>';   // made again each time: lines.js presses a line once
   // More of the same list: the lines that stand stay as they are, and only the new ones are put under them.
-  if (body && n && TB.top === top && rows.length >= n && TB.ids.every(function(id, i) { return rows[i].id === id; })) {
+  if (body && n && TB.top === top && rows.length >= n && TB.ids.every(function(id, i) { return tbLineId(rows[i]) === id; })) {
     if (rows.length > n) body.insertAdjacentHTML('beforeend', rows.slice(n).map(tbRowHtml).join(''));
     document.getElementById('tb-end').outerHTML = end;
   } else host.innerHTML = top + '<div class="tb-body" id="tb-body">' + rows.map(tbRowHtml).join('') + '</div>' + end;
-  TB.top = top; TB.ids = rows.map(function(r) { return r.id; });
+  TB.top = top; TB.ids = rows.map(tbLineId);
 }
 // A change of place, group or order: what was read for it before stands at once, and it is read again from the top.
 function tbUse(key) {
@@ -233,7 +259,7 @@ function tbOrdered(rows) {
   return rows.slice().sort(function(a, b) { return way * (Date.parse(tbMade(a)) - Date.parse(tbMade(b))); });
 }
 function tbScope(cursor) {
-  var scope = { limit: TB_PAGE, exclude_types: tbGroup() ? ['Type'] : ['Type', 'File'], context: true, lines: true, quiet: true, sort: TB.sort === 'kind' ? 'kind' : TB.sort === 'moved' ? 'moved' : 'made', direction: TB.dir };
+  var scope = { limit: TB_PAGE, exclude_types: tbGroup() ? ['Type'] : ['Type', 'File'], context: true, lines: true, quiet: true, closed: !!tbAlso().closed, programs: !!tbAlso().programs, sort: TB.sort === 'kind' ? 'kind' : TB.sort === 'moved' ? 'moved' : 'made', direction: TB.dir };
   var types = tbTypes(); if (types.length) scope.types = types;
   var place = tbPlace(); if (place) scope.project = [place]; else if (tbSeveral().length) scope.project = tbSeveral().slice();
   if (tbApart()) { scope.apart = tbApart(); scope.quiet = false; scope.exclude_types = ['Type']; }   // all that were counted
@@ -299,6 +325,8 @@ function tbClick(e) {
     case 'allapart': TB.apart = ''; TB.drawn = ''; tablePaint(); return;
     case 'sort': tbSort(t.dataset.col); return;
     case 'view': tbSetView(t.dataset.v); return;
+    case 'also': tbAlsoSet(t.dataset.what); return;
+    case 'alike': TB.unfold[t.dataset.key] = true; TB.drawn = ''; tablePaint(); return;
     case 'new': TB.newOnly = !TB.newOnly; TB.drawn = ''; tablePaint(); return;
     case 'more': tbMore(); return;
     case 'again': TB.failed = false; tbRead(TB.rows.length === 0); return;
@@ -317,4 +345,4 @@ if (typeof document !== 'undefined') {
     e.target.click();
   });
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { TB, tbSwitch, tbPhoneSwitch, tbView, tbBefore, tbRowHtml, tbSystem, tbJoinMail, tbToWords, tbKindName, tbShort, tbScope, tbAsk, tbTypes, tbHeadHtml, tbKey };
+if (typeof module !== 'undefined' && module.exports) module.exports = { TB, tbSwitch, tbPhoneSwitch, tbView, tbBefore, tbRowHtml, tbSystem, tbJoinMail, tbToWords, tbKindName, tbShort, tbAlike, tbNotesHtml, tbScope, tbAsk, tbTypes, tbHeadHtml, tbKey };

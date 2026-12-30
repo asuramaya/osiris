@@ -10,7 +10,9 @@ Strongest statement first; a later rule only speaks for objects no earlier rule 
   4. another live link that names one project: a worktree's repository, a seat's charge, the
      project a message was broadcast to;
   5. for an agent, the project it works in, or last worked in;
-  6. for a message, the project its sender was working in when it was sent.
+  6. an agent that names none itself belongs where it came from: to the agent that spawned it or
+     that it succeeds, or to the seat it held, a few steps up, where that is one project;
+  7. for a message, the project its sender was working in when it was sent.
 
 Nothing here is written back and nothing is inferred from similarity: an object with none of
 these is honestly unfiled."""
@@ -62,6 +64,23 @@ _IMPLIED: tuple[str, ...] = (
     f"ORDER BY l.from_id, {_LIVE} DESC, l.created_at DESC, l.id DESC",
 )
 
+# Where an agent came from: (object_id, kin_id), the kin an agent or a seat.
+_KIN = (
+    "SELECT l.from_id AS object_id, l.to_id AS kin_id FROM links l "
+    "JOIN objects f ON f.id = l.from_id AND f.type = 'Agent' "
+    "WHERE l.type IN ('spawned_by','succeeded_from','succeeds_seat','holds') "
+    "  AND l.to_id <> l.from_id AND ($1::uuid[] IS NULL OR l.from_id = ANY($1)) "
+    "UNION SELECT a.object_id, k.id FROM current_assertions a "
+    "JOIN objects f ON f.id = a.object_id AND f.type = 'Agent' "
+    "JOIN objects k ON k.type = 'Agent' AND k.canonical = a.value #>> '{}' "
+    "WHERE a.name = 'succeeded_from' AND k.id <> a.object_id "
+    "  AND ($1::uuid[] IS NULL OR a.object_id = ANY($1))"
+)
+# the same from the other end: who came from these
+_KIN_OF = (_KIN.replace("$1::uuid[] IS NULL OR l.from_id = ANY($1)", "l.to_id = ANY($1::uuid[])")
+           .replace("$1::uuid[] IS NULL OR a.object_id = ANY($1)", "k.id = ANY($1::uuid[])"))
+KIN_STEPS = 6
+
 _SENDERS = (
     "SELECT DISTINCT ON (l.from_id) l.from_id AS object_id, l.to_id AS sender_id, "
     "  (SELECT w.to_id FROM links w JOIN objects p ON p.id=w.to_id AND p.type='SoftwareProject' "
@@ -97,6 +116,69 @@ async def projects_of(
     into another is answered as the survivor. An object missing from the result is unfiled."""
     if ids is not None and not ids:
         return {}
+    filed = await _own(pool, ids)
+    rest = None if ids is None else [x for x in ids if x not in filed]
+    if rest == []:
+        return filed
+    lost = [r["id"] for r in await pool.fetch(_of_these(
+        "SELECT id FROM objects WHERE type='Agent' AND ($1::uuid[] IS NULL OR id = ANY($1))",
+        rest), rest) if r["id"] not in filed]
+    filed |= await _inherited(pool, lost, filed if ids is None else None)
+
+    rest = None if rest is None else [x for x in rest if x not in filed]
+    unsaid = [r["id"] for r in await pool.fetch(_of_these(
+        "SELECT id FROM objects WHERE type='Message' AND ($1::uuid[] IS NULL OR id = ANY($1))",
+        rest), rest) if r["id"] not in filed]
+    if unsaid:
+        sent = await pool.fetch(_of_these(_SENDERS, unsaid), unsaid)
+        await _add_active(pool, filed, [r for r in sent if r["project_id"] is not None])
+        # a sender with no recorded place of work can still name its project itself
+        senders = {r["sender_id"] for r in sent if r["object_id"] not in filed}
+        named = filed if ids is None else await projects_of(pool, list(senders))
+        for r in sent:
+            if r["sender_id"] in named:
+                filed.setdefault(r["object_id"], named[r["sender_id"]])
+    return filed
+
+
+async def _inherited(
+    pool: asyncpg.Pool, lost: list[uuid.UUID], own: dict[uuid.UUID, uuid.UUID] | None,
+) -> dict[uuid.UUID, uuid.UUID]:
+    """The projects of agents that name none, from where they came from. The nearest step at which
+    anybody has a project decides: one project is the answer, two are none. `own`: what everybody
+    says of themselves, where the caller has it already."""
+    out: dict[uuid.UUID, uuid.UUID] = {}
+    at = {i: {i} for i in lost}
+    met = {i: {i} for i in lost}
+    known: dict[uuid.UUID, uuid.UUID] = {} if own is None else own
+    for _ in range(KIN_STEPS):
+        ask = list({k for ks in at.values() for k in ks})
+        if not ask:
+            break
+        kin: dict[uuid.UUID, set[uuid.UUID]] = {}
+        for r in await pool.fetch(_of_these(_KIN, ask), ask):
+            kin.setdefault(r["object_id"], set()).add(r["kin_id"])
+        if own is None:
+            known |= await _own(pool, list({k for ks in kin.values() for k in ks}))
+        higher: dict[uuid.UUID, set[uuid.UUID]] = {}
+        for i, here in at.items():
+            up = {k for h in here for k in kin.get(h, ())} - met[i]
+            there = {known[k] for k in up if k in known}
+            if len(there) == 1:
+                out[i] = there.pop()
+            elif not there and up:
+                higher[i] = up
+                met[i] |= up
+        at = higher
+    return out
+
+
+async def _own(
+    pool: asyncpg.Pool, ids: list[uuid.UUID] | None,
+) -> dict[uuid.UUID, uuid.UUID]:
+    """What the first five rules say: what each object states or implies of itself."""
+    if ids is not None and not ids:
+        return {}
     filed: dict[uuid.UUID, uuid.UUID] = {}
 
     def unplaced() -> list[uuid.UUID] | None:
@@ -113,21 +195,6 @@ async def projects_of(
     for sql in _IMPLIED:
         if (rest := unplaced()) != []:
             await _add_active(pool, filed, await pool.fetch(_of_these(sql, rest), rest))
-
-    if (rest := unplaced()) == []:
-        return filed
-    unsaid = [r["id"] for r in await pool.fetch(_of_these(
-        "SELECT id FROM objects WHERE type='Message' AND ($1::uuid[] IS NULL OR id = ANY($1))",
-        rest), rest) if r["id"] not in filed]
-    if unsaid:
-        sent = await pool.fetch(_of_these(_SENDERS, unsaid), unsaid)
-        await _add_active(pool, filed, [r for r in sent if r["project_id"] is not None])
-        # a sender with no recorded place of work can still name its project itself
-        senders = {r["sender_id"] for r in sent if r["object_id"] not in filed}
-        named = filed if ids is None else await projects_of(pool, list(senders))
-        for r in sent:
-            if r["sender_id"] in named:
-                filed.setdefault(r["object_id"], named[r["sender_id"]])
     return filed
 
 
@@ -150,6 +217,11 @@ async def maybe_of(pool: asyncpg.Pool, project: uuid.UUID) -> list[uuid.UUID]:
         "('in_repo','worktree_of','governs','broadcast_to','works_in') UNION "
         "SELECT object_id FROM current_assertions "
         "WHERE name = 'project' AND value #>> '{}' = ANY($2::text[])", ids, list(called)))}
+    heirs = found
+    for _ in range(KIN_STEPS):      # and whoever came from one of these, down the same steps
+        heirs = {r["object_id"] for r in await pool.fetch(
+            f"SELECT object_id FROM ({_KIN_OF}) q", list(heirs))} - found if heirs else set()
+        found |= heirs
     found |= {r["id"] for r in await pool.fetch(
         "SELECT from_id AS id FROM links WHERE type = 'sent_by' AND to_id = ANY($1::uuid[])",
         list(found))}
@@ -185,16 +257,29 @@ def _tally_sql() -> str:
     joined = " ".join(f"LEFT JOIN r{i} ON r{i}.object_id = o.id" for i in range(len(rules)))
     first = ", ".join(f"r{i}.project_id" for i in range(len(rules)))
     return (
-        "WITH m AS MATERIALIZED (SELECT * FROM unnest($2::uuid[], $3::uuid[], $4::bool[]) "
+        "WITH RECURSIVE m AS MATERIALIZED (SELECT * "
+        "  FROM unnest($2::uuid[], $3::uuid[], $4::bool[]) "
         f"  AS t(raw, living, active)), {named}, "
         f"own AS MATERIALIZED (SELECT o.id, coalesce({first}) AS project_id "
         f"  FROM objects o {joined}), "
-        f"sent AS MATERIALIZED (SELECT q.object_id, coalesce(m.living, s.project_id) AS project_id "
+        f"kin AS MATERIALIZED ({_KIN}), "
+        "up AS (SELECT own.id, own.id AS at, 0 AS step FROM own JOIN objects o ON o.id = own.id "
+        "    AND o.type = 'Agent' WHERE own.project_id IS NULL "
+        "  UNION SELECT up.id, kin.kin_id, up.step + 1 FROM up JOIN kin ON kin.object_id = up.at "
+        f"  JOIN own w ON w.id = up.at AND w.project_id IS NULL WHERE up.step < {KIN_STEPS}), "
+        # the nearest step at which anybody has a project, where that is one project
+        "heir AS MATERIALIZED (SELECT id, (array_agg(project_id))[1] AS project_id FROM ("
+        "  SELECT up.id, w.project_id, rank() OVER (PARTITION BY up.id ORDER BY up.step) AS near "
+        "  FROM up JOIN own w ON w.id = up.at AND w.project_id IS NOT NULL) n "
+        "  WHERE near = 1 GROUP BY id HAVING count(DISTINCT project_id) = 1), "
+        "sent AS MATERIALIZED (SELECT q.object_id, "
+        "    coalesce(m.living, s.project_id, hs.project_id) AS project_id "
         f"  FROM ({_SENDERS}) q LEFT JOIN m ON m.raw = q.project_id AND m.active "
-        "  LEFT JOIN own s ON s.id = q.sender_id), "
+        "  LEFT JOIN own s ON s.id = q.sender_id LEFT JOIN heir hs ON hs.id = q.sender_id), "
         "filed AS (SELECT o.id, o.type, o.created_at, "
-        "    coalesce(own.project_id, sent.project_id) AS project_id "
-        "  FROM objects o JOIN own ON own.id = o.id LEFT JOIN sent ON sent.object_id = o.id "
+        "    coalesce(own.project_id, heir.project_id, sent.project_id) AS project_id "
+        "  FROM objects o JOIN own ON own.id = o.id LEFT JOIN heir ON heir.id = o.id "
+        "    LEFT JOIN sent ON sent.object_id = o.id "
         "  WHERE o.status NOT IN ('archived','merged','retired')), "
         "said AS (SELECT o.id, o.type, o.created_at, o.project_id, "
         f"    CASE WHEN o.project_id IS NOT NULL THEN false ELSE {HOUSEKEEPING} END AS upkeep "

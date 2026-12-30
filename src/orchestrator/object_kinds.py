@@ -23,6 +23,7 @@ from typing import Any
 
 import asyncpg
 
+from src.orchestrator.automatic import closed_note_sql, closed_sql
 from src.orchestrator.compositions import (
     _PROJECT_MEMBERS_CTE,
     _project_filter_arrays,
@@ -128,7 +129,9 @@ async def kind_counts(
     canons, names = _project_filter_arrays(await expand_systems(pool, project))
     rows = await pool.fetch(
         _PROJECT_MEMBERS_CTE +
-        "SELECT o.type, count(*) AS n FROM objects o "
+        "SELECT o.type, count(*) AS n, "
+        f"  count(*) FILTER (WHERE {closed_sql('o')}) AS closed, "
+        f"  count(*) FILTER (WHERE {closed_note_sql('o')}) AS notes FROM objects o "
         "WHERE o.status NOT IN ('archived','merged','retired') AND o.type <> $2 "
         "  AND ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM case_objects co "
         "        WHERE co.object_id = o.id AND co.case_id = $1)) "
@@ -137,7 +140,10 @@ async def kind_counts(
         "  AND $3::text[] IS NULL AND $4::text[] IS NULL AND $5::text[] IS NULL "
         "GROUP BY o.type",
         case_id, DEFINITION_KIND, None, None, None, canons, names)
-    return _assemble({r["type"]: r["n"] for r in rows})
+    # what the table leaves out until it is asked for: closed work, and what programs noted
+    notes = sum(r["notes"] for r in rows)
+    return {**_assemble({r["type"]: r["n"] for r in rows}),
+            "closed": sum(r["closed"] for r in rows) - notes, "notes": notes}
 
 
 def _assemble(by_type: dict[str, int]) -> dict[str, Any]:
@@ -332,7 +338,7 @@ async def count_new(
 ) -> int:
     """How many things (as a table lists them: no definitions, notices or agents that hold no seat,
     no single files) were recorded after `since`, in the whole graph or one project."""
-    from src.orchestrator.compositions import QUIET_SQL
+    from src.orchestrator.compositions import OPEN_SQL, QUIET_SQL
 
     canons, names = _project_filter_arrays(await expand_systems(pool, project))
     got = await pool.fetchval(
@@ -343,5 +349,5 @@ async def count_new(
         "  AND ($6::text[] IS NULL OR (o.canonical = ANY($6::text[]) "
         "        OR o.canonical = ANY($7::text[]) OR o.id IN (SELECT id FROM members))) "
         "  AND $2::text IS NULL AND $3::text IS NULL AND $4::text IS NULL AND $5::text IS NULL "
-        + QUIET_SQL, since, None, None, None, None, canons, names)
+        + QUIET_SQL + OPEN_SQL, since, None, None, None, None, canons, names)
     return int(got or 0)

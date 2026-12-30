@@ -8,6 +8,8 @@ from typing import Any, cast
 import asyncpg
 import asyncpg.pool as _asyncpg_pool_module
 
+from src.config.dev_env import nameless_live_db
+
 # ACQUIRE-WAIT INSTRUMENTATION (thread e4a5755a): the only existing pool_health surface
 # (pg_activity_by_app) reads pg_stat_activity — an INSTANTANEOUS backend-count snapshot,
 # which cannot answer "does anything actually queue for a connection," because queueing
@@ -248,6 +250,8 @@ async def create_pool(
     # /stop is costed at ~16 million by the planner (a hashed SubPlan multiplied per row), far
     # past jit_above_cost, so Postgres spent 257 of its 305 ms compiling the query and ran it
     # in 48 ms. JIT pays off on long analytic scans; this house runs short transactional reads.
+    if refusal := nameless_live_db(dsn, application_name):
+        raise RuntimeError(refusal)
     server_settings = {"jit": "off"}
     if application_name:
         server_settings["application_name"] = application_name

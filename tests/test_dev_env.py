@@ -107,3 +107,27 @@ def test_refuse_silent_live_db_never_prints_or_exits_itself(
     assert msg is not None
     captured = capsys.readouterr()
     assert captured.out == "" and captured.err == ""
+
+
+async def test_the_live_graph_is_closed_to_a_program_that_does_not_say_who_it_is(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """Two debugging trials wrote made-up agents into it. Nothing here connects anywhere."""
+    from src.config import dev_env
+    from src.db import pool as db
+
+    live = dev_env.DEV_DATABASE_URL
+    monkeypatch.delenv("OSIRIS_ALLOW_LIVE", raising=False)
+    monkeypatch.setattr(dev_env, "_deployed_copy", lambda: tmp_path)
+    for dsn in (live, live + "?default_transaction_read_only=on",
+                live.replace("127.0.0.1", "localhost")):
+        assert "live graph" in str(dev_env.nameless_live_db(dsn, None))
+        with pytest.raises(RuntimeError, match="live graph"):
+            await db.create_pool(dsn)
+    assert dev_env.nameless_live_db(live, "osiris-console") is None
+    assert dev_env.nameless_live_db(live.replace("5601", "5999"), None) is None
+    monkeypatch.setenv("OSIRIS_ALLOW_LIVE", "1")
+    assert dev_env.nameless_live_db(live, None) is None
+    monkeypatch.delenv("OSIRIS_ALLOW_LIVE")
+    monkeypatch.setattr(dev_env, "_deployed_copy", lambda: tmp_path / "none")
+    assert dev_env.nameless_live_db(live, None) is None         # not the operator's own box

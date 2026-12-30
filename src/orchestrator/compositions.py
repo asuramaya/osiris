@@ -158,6 +158,7 @@ from src.ontology.labels import (
 )
 from src.ontology.resolution import screen_network
 from src.orchestrator.agents import _generation
+from src.orchestrator.automatic import called, closed_note_sql, closed_sql, is_program
 from src.orchestrator.coinvest import coinvestment_ties
 from src.orchestrator.discrepancy import _HOME_PROPS, country_of
 from src.orchestrator.frontier import subject_report
@@ -6094,7 +6095,7 @@ async def _list_objects_moved(
     tokens: list[str] | None, limit: int, exclude_types: list[str] | None,
     proj_canons: list[str] | None, proj_names: list[str] | None, status: str | None,
     before_moved: datetime | None, before_id: uuid.UUID | None, quiet: bool = False,
-    among: list[uuid.UUID] | None = None,
+    among: list[uuid.UUID] | None = None, left_out: str = "",
 ) -> list[dict[str, Any]]:
     """Objects by when they last moved, newest first, over all rows.
 
@@ -6154,7 +6155,7 @@ async def _list_objects_moved(
             "             WHERE a.object_id=o.id "
             "             AND a.name IN ('name','summary','title','rationale') "
             "             AND a.value #>> '{}' ILIKE '%' || tok || '%'))) "
-            + (QUIET_SQL if quiet else "")
+            + (QUIET_SQL if quiet else "") + left_out
             + (" AND o.id = ANY($13::uuid[]) " if among is not None else "") +
             "ORDER BY m.t DESC, o.id DESC) "
             # read in the order the CTE holds, stopping at the page: the (costly) look for a
@@ -6187,6 +6188,20 @@ QUIET_SQL = (
     " AND (o.type <> 'Agent' OR EXISTS (SELECT 1 FROM links hl WHERE hl.from_id = o.id "
     "   AND hl.type = 'holds' AND (hl.valid_until IS NULL OR hl.valid_until > now()))) "
 )
+# and no closed work, unless it is asked for
+OPEN_SQL = f" AND NOT {closed_sql('o')} "
+
+
+def _left_out_sql(closed: bool, programs: bool) -> str:
+    """What a scope leaves out: `closed` is the closed work of people and agents, `programs` the
+    closed notes of programs."""
+    if closed and programs:
+        return ""
+    if not closed and not programs:
+        return OPEN_SQL
+    note = closed_note_sql("o")
+    return f" AND NOT {note} " if closed else f" AND (NOT {closed_sql('o')} OR {note}) "
+
 
 
 # A word that more things than this have is a common one: the newest page is full of it soon, so it
@@ -6253,6 +6268,7 @@ async def list_objects_scoped(
     before_name: str | None = None,
     before_moved: datetime | None = None,
     quiet: bool = False,
+    left_out: str = "",
     since: datetime | None = None,
     only: list[uuid.UUID] | None = None,
 ) -> list[dict[str, Any]]:
@@ -6290,8 +6306,8 @@ async def list_objects_scoped(
             pool, case_id=case_id, types_arr=types_arr, tokens=tokens, limit=limit,
             exclude_types=exclude_types, proj_canons=proj_canons, proj_names=proj_names,
             status=status, before_moved=before_moved, before_id=before_id, quiet=quiet,
-            among=only)
-    quiet_sql = QUIET_SQL if quiet else ""
+            among=only, left_out=left_out)
+    quiet_sql = (QUIET_SQL if quiet else "") + left_out
     if sort in ("made", "name", "kind"):
         # Sorted by the server over ALL rows (no cap per kind): by when it was made or by its
         # name, with a keyset key (made: created_at then id; name: canonical then id) so the
@@ -6561,6 +6577,9 @@ async def _eval(pool: asyncpg.Pool, node: dict[str, Any], subject: uuid.UUID | N
                 pool,
                 sort=sort, descending=scope.get("direction", "desc") != "asc",
                 before_name=cursor.get("before_name"), quiet=bool(scope.get("quiet")),
+                # looking for words looks in everything
+                left_out="" if scope.get("q") else _left_out_sql(
+                    scope.get("closed") is not False, scope.get("programs") is not False),
                 since=(datetime.fromisoformat(scope["since"]) if scope.get("since") else None),
                 before_moved=(datetime.fromisoformat(raw_before_moved)
                               if isinstance(raw_before_moved, str) else raw_before_moved),
@@ -7488,6 +7507,8 @@ async def object_items(
         if moved and oid in moved:
             item["last_moved"] = moved[oid].isoformat()
         if with_context:
+            if o["type"] == "Thread" and p.get("status", "open") != "open":
+                item["closed"] = True
             title = label_line(o["type"], p, o["canonical"])
             if title == o["canonical"]:   # no name rule for the kind: the first written line it has
                 said = next((p[k] for k in _TITLE_FACTS if p.get(k)), "")
@@ -7505,9 +7526,14 @@ async def object_items(
             pool, [(uuid.UUID(x["id"]), x["type"], x["canonical"]) for x in out])
         for o in out:
             o.update(ctx.get(uuid.UUID(o["id"]), {}))
-            if o["type"] == "Agent" and (o.get("last_did") or o.get("who_name")):
+            if o["type"] == "Agent" and o.get("who_name"):
                 # an agent's line says what it last did; its name is under Who
                 o["title"] = o.get("last_did") or o["who_name"][:1].upper() + o["who_name"][1:]
+            elif o["type"] == "Agent":
+                # without a name beside it those words would read as if they were the thing itself
+                o["title"] = o.get("program") or "An agent without a name"
+                o["says"] = (f"last wrote: {o['last_did']}" if o.get("last_did")
+                             else o["canonical"].removeprefix("agent:"))
     if lines:
         out = [{k: v for k, v in o.items() if k not in _NOT_IN_A_LINE} for o in out]
     return out
@@ -7621,6 +7647,10 @@ async def row_context(
         if kind[oid] == "Agent" and last_did.get(canon[oid]):
             said = last_did[canon[oid]]
             item["last_did"] = line_title(said, None, limit=140) or said
+        if kind[oid] == "Agent" and is_program(canon[oid]):
+            item["program"] = called(canon[oid])
+        elif kind[oid] == "Thread" and is_program(writers.get(oid)):
+            item["program"] = called(str(writers[oid]))
         if oid in who:
             person = people.get(who[oid], who[oid])
             item["who"] = person

@@ -64,7 +64,8 @@ function netEarlyStart() {
 function NET_PROJECT(name) { return '/projects/' + encodeURIComponent(name) + '/conversation?look=1&said=1'; }
 // Global's picture for the time that was chosen last (globalmap.js keeps the choice: 14 days, 30 days, or 0 for all of it).
 function NET_MAP() { var d = null; try { d = window.localStorage.getItem('osiris.global.days'); } catch (e) { /* the usual one */ } return '/map/global?days=' + (d === '30' || d === '0' ? d : '14'); }
-var NET_TABLE = JSON.stringify({ spec: { op: 'select', scope: { limit: 240, exclude_types: ['Type', 'File'], context: true, lines: true, quiet: true, sort: 'made', direction: 'desc' } }, name: 'table' });
+function NET_ALSO(what) { try { return !!(JSON.parse(window.localStorage.getItem('osiris.table.also') || '{}') || {})[what]; } catch (e) { return false; } }
+var NET_TABLE = JSON.stringify({ spec: { op: 'select', scope: { limit: 240, exclude_types: ['Type', 'File'], context: true, lines: true, quiet: true, closed: NET_ALSO('closed'), programs: NET_ALSO('programs'), sort: 'made', direction: 'desc' } }, name: 'table' });
 // What the page will open with, read from its address and from what this browser keeps: {job}, {project}, {map}, {table}, or
 // {} where that is not known (then nothing is asked for ahead).
 function netMiddle() {
