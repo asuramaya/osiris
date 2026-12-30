@@ -3,12 +3,14 @@
 # restore-tested dump before it goes live (the entity graph is event-sourced; a lost DB
 # is a lost case file). Writes a timestamped, compressed pg_dump and prunes old ones.
 #
-#   DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:5432/osiris \
+#   DATABASE_URL=postgresql://osiris:<password>@127.0.0.1:5432/osiris \
 #     OSIRIS_BACKUP_DIR=/var/backups/osiris KEEP=14 deploy/backup.sh
 #
 # Cron it daily:  0 3 * * *  DATABASE_URL=... OSIRIS_BACKUP_DIR=... /opt/osiris/deploy/backup.sh
 set -euo pipefail
 
+. "$(dirname "$0")/install_env.sh"
+osiris_prefer_install_env fallback
 : "${DATABASE_URL:?set DATABASE_URL to the Postgres DSN to back up}"
 BACKUP_DIR="${OSIRIS_BACKUP_DIR:-/var/backups/osiris}"
 KEEP="${KEEP:-14}"   # how many daily dumps to retain

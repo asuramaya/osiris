@@ -2,12 +2,14 @@
 # Restore an Osiris graph from a pg_dump produced by deploy/backup.sh. A backup you have
 # never restored is a backup you do not have — test this against a throwaway DB.
 #
-#   DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:5432/osiris \
+#   DATABASE_URL=postgresql://osiris:<password>@127.0.0.1:5432/osiris \
 #     deploy/restore.sh /var/backups/osiris/osiris-20260628-030000.dump
 #
 # DESTRUCTIVE: drops + recreates the public schema of the TARGET DATABASE_URL first.
 set -euo pipefail
 
+. "$(dirname "$0")/install_env.sh"
+osiris_prefer_install_env
 : "${DATABASE_URL:?set DATABASE_URL to the TARGET Postgres DSN (will be overwritten)}"
 DUMP="${1:?usage: restore.sh <dump-file>}"
 [ -f "$DUMP" ] || { echo "[restore] no such dump: $DUMP" >&2; exit 1; }

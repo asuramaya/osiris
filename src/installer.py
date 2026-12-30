@@ -67,6 +67,9 @@ class Env:
     # "random": its own passwords in files only the person can read (new installs);
     # "default": the fixed ones an install made before this change still uses
     passwords: str = "random"
+    # gives an install that still has the public password its own random ones (None: nothing is
+    # done; the real door sets it, a test gives its own); True when the install now has them
+    password_move: Callable[[Env, Callable[[str], None]], bool] | None = None
     redis_port: int = REDIS_PORT
     # the background worker and the Redis it needs: off in a small install, because nothing a
     # newcomer does goes through them (see work_queue.optional_queue_pool)
@@ -879,6 +882,28 @@ def _wait_http(url: str, seconds: float) -> bool:
     return False
 
 
+def _real_password_move(env: Env, say: Callable[[str], None]) -> bool:
+    """The install is moved off the public password by src/secrets_move.py; False when it was not
+    (the install then goes on exactly as before)."""
+    from src import secrets_move as sm
+
+    sp = sm.SetupPlan(
+        project=env.project, repo=env.repo, state_dir=env.state_dir,
+        install_env=_install_env_path(env), record=env.record,
+        db_port=str(env.db_port), redis_port=str(env.redis_port), worker=env.worker)
+    boot = (read_record(env) or {}).get("autostart")
+    if isinstance(boot, dict) and boot.get("kind") == "systemd":
+        sp.units = [Path(str(f)) for f in boot.get("files", []) if str(f).endswith(".service")]
+        sp.services = [str(u) for u in boot.get("units", []) if str(u).endswith(".service")]
+    ops = sm.real_ops()
+    ops.say = say
+    if not sm.setup_needed(sp, ops):
+        return False
+    ok, sentence = sm.move_setup(sp, ops)
+    say(sentence)
+    return ok
+
+
 def group_flags(worker: bool, profile: str) -> list[str]:
     """The uv flags that keep a small install small. An install with a background worker, or
     the full tool set, names the `full` group; every other `uv run` leaves out the developer
@@ -1007,6 +1032,10 @@ def apply(env: Env, rep: Report, *, mcp_port: int, console_port: int, offline: b
     """Do the plan. The record is written BEFORE the first thing is made and updated as each
     thing is made, so a run that stops half way is repaired by the next run, never mistaken
     for a foreign install. Each step is safe to repeat. Returns a process exit code."""
+    if env.passwords != "random" and env.password_move is not None:
+        # an install made before random passwords gets its own, once, with a way back
+        if env.password_move(env, say):
+            env.passwords = "random"
     if env.passwords == "random":
         _make_secrets(env)
     e = _env_for(env, mcp_port, offline)
@@ -1547,6 +1576,7 @@ def main(**kw: Any) -> int:
         repo = Path(__file__).resolve().parent.parent
         env = kw["env"] = Env(
             home=Path.home(), repo=repo, revision=lambda: _fingerprint(repo),
+            password_move=_real_password_move,
             known_revision=lambda rev: any((repo / "alembic" / "versions").glob(f"{rev}_*")))
     fd: int | None = None
     if not (kw.get("check") or kw.get("backup_check")):
@@ -1608,6 +1638,7 @@ def _main(*, check: bool, yes: bool, offline: bool, mcp_port: int, console_port:
     if env is None:
         repo = Path(__file__).resolve().parent.parent
         env = Env(home=Path.home(), repo=repo, revision=lambda: _fingerprint(repo),
+                  password_move=_real_password_move,
                   known_revision=lambda rev: any((repo / "alembic" / "versions").glob(f"{rev}_*")))
     if stop_servers:
         return stop(env, say)

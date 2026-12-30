@@ -92,9 +92,20 @@ def received(text: str, origin: Any = None) -> dict[str, Any] | None:
     return _message(name, body, helper)
 
 
+_TAG = re.compile(r"^\[[^\]]*\]\s*")
+_KIND = re.compile(r"\s+agent$", re.IGNORECASE)
+
+
+def _called(name: str) -> str:
+    """The name alone: a tag before it ("[MH] Ada agent") and the word "agent" after it are the
+    harness's frame, not the name; what is left is kept only if something is."""
+    bare = _KIND.sub("", _TAG.sub("", name.strip())).strip()
+    return bare or name.strip()
+
+
 def _message(name: str, body: str, helper: bool = False) -> dict[str, Any]:
     text = _REMINDER.sub("", body).strip()
-    return {"from": name.strip() or ("A helper" if helper else "An agent"), "text": text,
+    return {"from": _called(name) or ("A helper" if helper else "An agent"), "text": text,
             "title": title_of(text), **({"helper": True} if helper else {})}
 
 

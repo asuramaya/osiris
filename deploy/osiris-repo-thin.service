@@ -4,8 +4,10 @@ Description=Osiris repo thinning plan (Time Machine style; plans only and tells 
 [Service]
 Type=oneshot
 WorkingDirectory=%h/code/osiris
-Environment=DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:5601/osiris?application_name=osiris-repo-thin
-Environment=REDIS_URL=redis://127.0.0.1:6396/0
+# The address of the database and Redis, with their own random passwords, is in one private file made by
+# the install (never in this file). The name below shows in the database's list of connections.
+EnvironmentFile=%h/.config/osiris/install.env
+Environment=OSIRIS_APPLICATION_NAME=osiris-repo-thin
 # makes the plan (a dry run), puts it on the operator's desk and refreshes the restore map; the
 # apply is the operator's, by plan id (osiris repo-thin --apply <id> or the console's Apply button)
 TimeoutStartSec=1h

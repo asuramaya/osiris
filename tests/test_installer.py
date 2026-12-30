@@ -6,6 +6,7 @@ from __future__ import annotations
 import itertools
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -759,6 +760,41 @@ def test_an_install_made_before_keeps_its_old_way(tmp_path: Path) -> None:
     assert compose[compose.index("-f") + 1].endswith("compose.install.yml")
     assert any(e.get("DATABASE_URL", "").startswith("postgresql://osiris:osiris@")
                for e in fake.exec_env)
+
+
+def test_an_install_made_before_is_moved_to_random_passwords_when_the_door_says_so(
+        tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    fake.env.state_dir.mkdir(parents=True)
+    fake.env.record.write_text(json.dumps({"state": "done", "project": "osiris-install",
+        "db_port": 15432, "redis_port": 16379, "mcp_port": 28790, "console_port": 28011,
+        "profile": "core", "made": []}))
+    fake.env.project_exists = lambda p: True
+    asked: list[str] = []
+
+    def move(env: installer.Env, say: Callable[[str], None]) -> bool:
+        asked.append(env.passwords)
+        return True
+
+    fake.env.password_move = move
+    assert fake.run() == 0
+    assert asked == ["default"] and fake.env.passwords == "random"
+    assert (fake.env.state_dir / "secrets" / "postgres_password").exists()
+    compose = next(c for c in fake.cmds if "compose" in c)
+    assert compose[compose.index("-f") + 1].endswith("compose.install.secure.yml")
+
+
+def test_a_move_that_did_not_happen_leaves_an_install_made_before_as_it_was(
+        tmp_path: Path) -> None:
+    fake = Fake(tmp_path)
+    fake.env.state_dir.mkdir(parents=True)
+    fake.env.record.write_text(json.dumps({"state": "done", "project": "osiris-install",
+        "db_port": 15432, "redis_port": 16379, "mcp_port": 28790, "console_port": 28011,
+        "profile": "core", "made": []}))
+    fake.env.project_exists = lambda p: True
+    fake.env.password_move = lambda env, say: False
+    assert fake.run() == 0
+    assert fake.env.passwords == "default" and not (fake.env.state_dir / "secrets").exists()
 
 
 def test_a_lost_password_file_with_the_data_volume_still_there_stops_setup(

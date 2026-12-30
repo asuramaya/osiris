@@ -163,8 +163,8 @@ def test_a_phone_goes_between_a_projects_conversation_and_its_table_with_one_wor
 
     got = _run(go())
     assert not got["errors"], got["errors"]
-    assert got["chat"]["words"] == ["Table"] and got["table"]["words"] == ["With you"] and got["table"]["table"] and got["back"]["words"] == ["Table"] and not got["back"]["table"], got
-    assert got["chat"]["high"] == [40] and got["chat"]["head"] == got["global"]["head"] and got["table"]["out"] <= 0, got      # no height is taken for it
+    assert got["chat"]["words"] == ["Table", "Messages"] and got["table"]["words"] == ["With you", "Messages"] and got["table"]["table"] and got["back"]["words"] == ["Table", "Messages"] and not got["back"]["table"], got
+    assert got["chat"]["high"] == [40, 40] and got["chat"]["head"] == got["global"]["head"] and got["table"]["out"] <= 0, got      # no height is taken for it
     assert got["global"]["words"] == [] and got["wide"]["words"] == ["With you", "Table", "Map", "Messages"], got
 
 

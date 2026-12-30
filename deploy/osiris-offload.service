@@ -12,12 +12,14 @@ Description=Osiris opportunistic offload runner (docked drive / NAS, one tick)
 [Service]
 Type=oneshot
 WorkingDirectory=%h/code/osiris
-# Same dev-instance DSN osiris-mcp.service/osiris-worker.service carry inline —
+# Same dev-instance address osiris-mcp.service/osiris-worker.service read from the file:
 # this unit needs the DB pool (backup_settings.get_backup_settings reads
 # offload_targets), unlike the manifest/prune-apply oneshots beside it which never
 # touch Postgres at all.
-Environment=DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:5601/osiris?application_name=osiris-offload
-Environment=REDIS_URL=redis://127.0.0.1:6396/0
+# The address of the database and Redis, with their own random passwords, is in one private file made by
+# the install (never in this file). The name below shows in the database's list of connections.
+EnvironmentFile=%h/.config/osiris/install.env
+Environment=OSIRIS_APPLICATION_NAME=osiris-offload
 # THE RESTIC REPOSITORY PASSWORD (KEY CUSTODY REWRITTEN, ruling e0b98ff2, "same
 # shape for the restic repository password"; THE FIRST KEY MUST COME FROM THE
 # NORMAL CLI, Thoth mail 13065, replacing an earlier `LoadCredentialEncrypted=

@@ -439,6 +439,9 @@ NEEDS_SAFE_INVOCATION: dict[str, str] = {
                 "with no --owner given, this test process is never root), rotate "
                 "genuinely mints and re-wraps for real, no dry-run flag on either: "
                 "same devops-bootstrap class as seed/bootstrap",
+    "secrets": "requires a positional action (move), which changes the passwords of the real "
+               "database and Redis and restarts services; its whole flow, with a stand-in for "
+               "docker and a hard stop at every step, is in test_secrets_move.py",
     "restic-key": "requires a positional action (status/init); init genuinely writes a "
                   "real credential to disk unconditionally (restic_key_init's own "
                   "refusal is only 'a credential already exists', not reachable on a "

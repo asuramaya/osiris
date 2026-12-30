@@ -33,7 +33,17 @@ target_metadata = None
 
 
 def _sync_url() -> str:
-    url = os.environ.get("DATABASE_URL", "postgresql://osiris:osiris@127.0.0.1:5432/osiris")
+    try:  # the install file of this home, as the osiris command reads it
+        from src.config.dev_env import install_database_url, prefer_install_env
+
+        prefer_install_env()
+        found = os.environ.get("DATABASE_URL") or install_database_url()
+    except ImportError:
+        found = os.environ.get("DATABASE_URL")
+    url = found or "postgresql://osiris:osiris@127.0.0.1:5432/osiris"
+    if found:
+        # four older migrations open their own connection from the environment
+        os.environ["DATABASE_URL"] = found
     # asyncpg/plain scheme -> sync psycopg scheme for migrations
     if url.startswith("postgresql+asyncpg://"):
         url = url.replace("postgresql+asyncpg://", "postgresql+psycopg://", 1)

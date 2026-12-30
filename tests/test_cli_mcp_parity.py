@@ -114,6 +114,9 @@ NO_MCP_EQUIVALENT = {
         "DO touch Postgres/restic (unlike the original init-only door), but stay off "
         "the agent-callable surface for the same human-hands-only reason, matching "
         "THE KEY DOOR's own REST layer (operator-only authority, never an MCP tool).",
+    "secrets": "changes the passwords of the live database and Redis and restarts the services "
+        "that read them: a person's act in their own terminal, like soul-key above, never an "
+        "agent's call (and the memory server itself goes away while it runs)",
     "restic-key": "THE OFFLOAD RUNNER's own credential door ('s 'same "
         "shape for the restic repository password'), same reasoning as soul-key above "
         ", init mints a credential, meant to be run by a human in their own terminal, "

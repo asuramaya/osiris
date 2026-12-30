@@ -61,6 +61,34 @@ async def test_closed_work_and_notes_of_programs_come_only_when_asked_and_the_co
     assert await count_new(pool, since=NOW - timedelta(hours=1)) == before + 1      # what the table shows at the start
 
 
+async def test_what_a_hook_wrote_in_an_agents_name_is_a_note_and_never_what_the_agent_last_did(actions: Actions) -> None:
+    pool, scope = actions.pool, {"limit": 50, "context": True, "lines": True, "quiet": True, "sort": "made"}
+    seat = await actions.create_or_find_object("Seat", "seat:0000ada0", "agent:ada")
+    await actions.assert_property(seat, "name", "Ada", "agent:ada", NOW, 0.9)
+    ada = await actions.create_or_find_object("Agent", "agent:ada", "agent:ada")
+    await actions.create_link(ada, seat, "holds", "agent:ada", NOW, 0.9)
+    before = await count_new(pool, since=NOW - timedelta(hours=1))
+    kinds = await kind_counts(pool)
+    for n, words in enumerate(("Mend the roof", "MACHINE-MINTED FALLBACK HANDOFF: no complete settle before compaction (session 0000ada0, today)")):
+        oid = await actions.create_or_find_object("Decision", f"decision:{n}", "agent:ada")
+        await actions.assert_property(oid, "summary", words, "agent:ada", NOW, 0.9)
+    for n, words in enumerate(("stopping; assignment 1234abcd (Mend the roof): in progress", "Ada's memory was condensed; it goes on as generation 3.")):
+        oid = await actions.create_or_find_object("Message", f"message:{n}", "agent:ada")
+        await actions.assert_property(oid, "summary", words, "agent:ada", NOW, 0.9)
+
+    async def rows(**more: Any) -> dict[str, str]:
+        got = await run_spec(pool, {"op": "select", "scope": {**scope, "types": ["Agent", "Decision"], **more}})
+        return {r["canonical"]: r["title"] for r in got["items"]}
+    for sort in ("made", "moved", "kind"):
+        for closed in (False, True):
+            assert await rows(sort=sort, closed=closed, programs=False) == {"agent:ada": "Mend the roof", "decision:0": "Mend the roof"}
+            assert "decision:1" in await rows(sort=sort, closed=closed, programs=True)
+    assert "decision:1" in await rows(closed=False, programs=False, q="FALLBACK")       # words are looked for in everything
+    got = await kind_counts(pool)
+    assert (got["closed"], got["notes"], got["notes_of"]) == (kinds["closed"], 1, {"Decision": 1})
+    assert await count_new(pool, since=NOW - timedelta(hours=1)) == before + 3           # the decision and the two messages
+
+
 async def test_a_helper_seen_later_belongs_to_the_agent_of_its_session(actions: Actions) -> None:
     a, pool = actions, actions.pool
     shed = await a.create_or_find_object("SoftwareProject", "repo:shed", "test")

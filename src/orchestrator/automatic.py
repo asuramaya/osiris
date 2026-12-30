@@ -52,6 +52,27 @@ def called(source: str) -> str:
         ["Program", source.replace(":", " ").replace("-", " ").replace("_", " ")])
 
 
+# What an agent's own hooks send in its name: the line a stop leaves, the notice of a new
+# generation. One pattern, for Python and for the database.
+NOTICE = (r"^(?:stopping; |[\w.-]+ just [\w ]+, new generation agent:|"
+          r"[\w.-]+'s (?:memory was condensed|conversation was cleared|memory was renewed); |"
+          r"smoke:|OBLIGATION |NO-REGROW |obligation )")
+# How the handoff begins that a hook writes when nobody wrote one before the memory was condensed.
+_MACHINE_HANDOFF = "MACHINE-MINTED%"
+
+
+def not_a_notice_sql(words: str) -> str:
+    """SQL: these words are the writer's own, not a hook's in its name."""
+    return f"({words} !~ $w${NOTICE}$w$ AND {words} NOT LIKE '{_MACHINE_HANDOFF}')"
+
+
+def machine_handoff_sql(alias: str) -> str:
+    """SQL: this object is a handoff that a hook wrote, in an agent's name."""
+    return (f"({alias}.type = 'Decision' AND EXISTS (SELECT 1 FROM current_assertions h "
+            f"  WHERE h.object_id = {alias}.id AND h.name = 'summary' "
+            f"  AND h.value #>> '{{}}' LIKE '{_MACHINE_HANDOFF}'))")
+
+
 def closed_sql(alias: str) -> str:
     """SQL: this object is a piece of work that is closed."""
     return (f"({alias}.type = 'Thread' AND COALESCE((SELECT s.value #>> '{{}}' "

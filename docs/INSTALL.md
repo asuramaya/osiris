@@ -81,13 +81,28 @@ uv sync --group full
 
 ### Option A: Docker
 
-```bash
-# PostgreSQL 16 and Redis 7, own volumes, reachable from this computer only
-docker compose -f deploy/compose.install.yml up -d
+`./osiris setup` does all of this for you, with its own random passwords. By hand, make the
+passwords once (files only you can read), then start the containers that read them:
 
-export DATABASE_URL="postgresql://osiris:osiris@127.0.0.1:15432/osiris"
-export REDIS_URL="redis://127.0.0.1:16379/0"
+```bash
+export OSIRIS_SECRETS_DIR="$HOME/.local/state/osiris/secrets"
+(umask 077; mkdir -p "$OSIRIS_SECRETS_DIR"
+ for n in postgres_password redis_password; do head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$OSIRIS_SECRETS_DIR/$n"; done
+ printf 'requirepass %s\nappendonly yes\nsave 60 1\n' "$(cat "$OSIRIS_SECRETS_DIR/redis_password")" > "$OSIRIS_SECRETS_DIR/redis.conf")
+
+# PostgreSQL 16 and Redis 7, own volumes, reachable from this computer only
+docker compose -f deploy/compose.install.secure.yml up -d
+
+export DATABASE_URL="postgresql://osiris:$(cat "$OSIRIS_SECRETS_DIR/postgres_password")@127.0.0.1:15432/osiris"
+export REDIS_URL="redis://:$(cat "$OSIRIS_SECRETS_DIR/redis_password")@127.0.0.1:16379/0"
 ```
+
+No install keeps the public password `osiris`. An older install that still has it is moved by
+itself at the next `osiris deploy` (or by hand with `osiris secrets move`): it says first what it
+will do, asks nothing, changes the password of the running database and not its data, and puts
+everything back if a step fails. Files of other people that name the old address (another
+project's `.env`, say) are not changed; the move names them. After a restore, the passwords are
+made again and set on the fresh containers the same way.
 
 Do not use the `docker-compose.yml` in the root of the repository. It is not for new installs.
 
@@ -102,7 +117,7 @@ export REDIS_URL="redis://127.0.0.1:<port>/0"
 
 ## 4. Database Migrations & Initial Seeding
 
-Every command below reads `DATABASE_URL` and `REDIS_URL` from your shell. `uv sync` does not put
+Every command below reads `DATABASE_URL` and `REDIS_URL` from your shell. `uv sync --group full` does not put
 `osiris` on your PATH: write `uv run osiris ...` in the clone.
 
 ```bash

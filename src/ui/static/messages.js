@@ -17,8 +17,6 @@ function msgsProjectOn() { return typeof TALK !== 'undefined' && !!TALK.project 
 // one agent's conversation has it as its second view, Messages beside Conversation (conversation.js, talkView)
 function msgsAgentOn() { return typeof TALK !== 'undefined' && !TALK.project && !!TALK.job && !TALK.sub && TALK.view === 'messages' && !!(TALK.about && TALK.about.name); }
 function msgsOn() { return (MSGB.on && typeof TALK !== 'undefined' && TALK.project === '*') || msgsProjectOn() || msgsAgentOn(); }
-// no tab at the right any more: the talks of an agent stand in the middle
-function msgsInTab() { return false; }
 function msgsScope() { return msgsAgentOn() ? 'a:' + TALK.about.name : msgsProjectOn() ? 'p:' + TALK.project : ''; }
 function msgsNow() { return typeof netNow === 'function' ? netNow() : Date.now(); }
 async function msgsLoadTalks() {
@@ -159,7 +157,7 @@ function msgsBoxHtml() {
     '<button type="submit" class="ov-word"' + (MSGB.busy ? ' disabled' : '') + '>Send</button></div></form>';
 }
 function msgsBoxPaint() {
-  var host = document.getElementById(MSGB.inTab ? 'mb-box' : 'talk-box'); if (!host) return;
+  var host = document.getElementById('talk-box'); if (!host) return;
   var html = msgsBoxHtml(), had = document.activeElement && document.activeElement.id === 'mb-say';
   if (host.dataset.mb === html) return;
   var keep = document.getElementById('mb-say'); if (keep) MSGB.draft[MSGB.sel] = keep.value;
@@ -167,13 +165,13 @@ function msgsBoxPaint() {
   if (had) { var t = document.getElementById('mb-say'); if (t) { t.focus({ preventScroll: true }); t.setSelectionRange(t.value.length, t.value.length); } }
 }
 function msgsPaint(box) {
-  if (!box) box = MSGB.inTab ? document.querySelector('.sd-msgs') : document.getElementById('talk-body'); if (!box) return;
+  if (!box) box = document.getElementById('talk-body'); if (!box) return;
   var scope = msgsScope();
   if (MSGB.scope !== scope) {                                   // another place: its own talks are read
     MSGB.scope = scope; MSGB.talks = null; MSGB.unread = null; MSGB.sel = 'all'; MSGB.turns = {}; MSGB.older = {}; MSGB.stream = null; MSGB.sig = {}; MSGB.proj = '';
     msgsLoadTalks().then(function() { msgsPaint(); msgsOpen('all'); });
   }
-  if (!MSGB.inTab) msgsHold();
+  msgsHold();
   if (!document.getElementById('mb')) { box.innerHTML = '<div class="mb" id="mb"><nav class="mb-list" id="mb-list" aria-label="Talks"></nav><section class="mb-main" id="mb-main"></section></div>'; MSGB.sig = {}; }
   var put = function(id, html) {
     if (MSGB.sig[id] === html) return;
@@ -250,8 +248,6 @@ function msgsRelease() {
 // called whenever the middle is drawn: where Messages no longer stands, the side comes back
 function msgsGuard() { if (!msgsOn()) msgsRelease(); }
 // the Messages tab of an agent's page: painted into the tab, and left again when another tab is chosen
-function msgsMountIn(el) { MSGB.inTab = true; msgsPaint(el); }
-function msgsLeaveTab() { MSGB.inTab = false; }
 async function msgsStart() {
   MSGB.on = true; if (typeof gmBar === 'function') gmBar(); msgsPaint();
   if (!MSGB.talks) await msgsLoadTalks();
@@ -295,4 +291,4 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown', function(e) { if (e.target.id === 'mb-say' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); msgsSend(); } });
   document.addEventListener('scroll', function(e) { if (e.target && e.target.id === 'mb-flow' && e.target.scrollTop < 120) msgsOlder(); }, true);
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { MSGB, msgsAgentOn, msgsInTab, msgsMountIn, msgsScope, msgsGuard, msgsPreload, msgsUnread, msgsOnce, msgsSystems, msgsSplit, msgsKeep, msgsQuiet, msgsMerge, msgsFlowHtml, msgsListHtml, msgsMainHtml, msgsBoxHtml, msgsWho, msgsProjects, msgsName, msgsShort };
+if (typeof module !== 'undefined' && module.exports) module.exports = { MSGB, msgsAgentOn, msgsScope, msgsGuard, msgsPreload, msgsUnread, msgsOnce, msgsSystems, msgsSplit, msgsKeep, msgsQuiet, msgsMerge, msgsFlowHtml, msgsListHtml, msgsMainHtml, msgsBoxHtml, msgsWho, msgsProjects, msgsName, msgsShort };

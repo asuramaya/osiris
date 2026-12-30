@@ -31,8 +31,10 @@ StartLimitIntervalSec=0
 [Service]
 Type=oneshot
 WorkingDirectory=%h/code/osiris
-Environment=DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:5601/osiris?application_name=osiris-boot-heal
-Environment=REDIS_URL=redis://127.0.0.1:6396/0
+# The address of the database and Redis, with their own random passwords, is in one private file made by
+# the install (never in this file). The name below shows in the database's list of connections.
+EnvironmentFile=%h/.config/osiris/install.env
+Environment=OSIRIS_APPLICATION_NAME=osiris-boot-heal
 # The LLM provider is resolved with shutil.which('claude') at RUN time, and a user
 # unit does not inherit a login shell's PATH — matches every sibling unit's own pin.
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin

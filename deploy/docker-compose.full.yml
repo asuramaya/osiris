@@ -16,7 +16,7 @@ services:
     build: ./pg
     environment:
       POSTGRES_USER: osiris
-      POSTGRES_PASSWORD: osiris
+      POSTGRES_PASSWORD: "${OSIRIS_DB_PASSWORD:?set OSIRIS_DB_PASSWORD to the password in your secrets folder (see docs/INSTALL.md)}"
       POSTGRES_DB: osiris
     ports: ["127.0.0.1:5432:5432"]
     volumes:
@@ -58,7 +58,7 @@ services:
     build: { context: .., dockerfile: Dockerfile }
     command: ["uv", "run", "alembic", "upgrade", "head"]
     environment: &app_env
-      DATABASE_URL: postgresql://osiris:osiris@postgres:5432/osiris
+      DATABASE_URL: "postgresql://osiris:${OSIRIS_DB_PASSWORD:?set OSIRIS_DB_PASSWORD to the password in your secrets folder (see docs/INSTALL.md)}@postgres:5432/osiris"
       REDIS_URL: redis://redis:6379/0
       OSIRIS_ACTOR: analyst:operator
       OSIRIS_ARTIFACT_DIR: /var/lib/osiris/artifacts

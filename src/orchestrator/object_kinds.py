@@ -23,7 +23,7 @@ from typing import Any
 
 import asyncpg
 
-from src.orchestrator.automatic import closed_note_sql, closed_sql
+from src.orchestrator.automatic import closed_note_sql, closed_sql, machine_handoff_sql
 from src.orchestrator.compositions import (
     _PROJECT_MEMBERS_CTE,
     _project_filter_arrays,
@@ -131,7 +131,8 @@ async def kind_counts(
         _PROJECT_MEMBERS_CTE +
         "SELECT o.type, count(*) AS n, "
         f"  count(*) FILTER (WHERE {closed_sql('o')}) AS closed, "
-        f"  count(*) FILTER (WHERE {closed_note_sql('o')}) AS notes FROM objects o "
+        f"  count(*) FILTER (WHERE {closed_note_sql('o')}) AS notes, "
+        f"  count(*) FILTER (WHERE {machine_handoff_sql('o')}) AS handoffs FROM objects o "
         "WHERE o.status NOT IN ('archived','merged','retired') AND o.type <> $2 "
         "  AND ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM case_objects co "
         "        WHERE co.object_id = o.id AND co.case_id = $1)) "
@@ -141,9 +142,10 @@ async def kind_counts(
         "GROUP BY o.type",
         case_id, DEFINITION_KIND, None, None, None, canons, names)
     # what the table leaves out until it is asked for: closed work, and what programs noted
-    notes = sum(r["notes"] for r in rows)
+    closed = sum(r["closed"] - r["notes"] for r in rows)
+    notes = {r["type"]: r["notes"] + r["handoffs"] for r in rows if r["notes"] + r["handoffs"]}
     return {**_assemble({r["type"]: r["n"] for r in rows}),
-            "closed": sum(r["closed"] for r in rows) - notes, "notes": notes}
+            "closed": closed, "notes": sum(notes.values()), "notes_of": notes}
 
 
 def _assemble(by_type: dict[str, int]) -> dict[str, Any]:

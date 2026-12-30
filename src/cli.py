@@ -30,6 +30,8 @@ rather than re-deriving it:
   osiris nas-first-offload [--check]  the NAS's first offload for the day you are home on the
                                      LAN: route, repository, offload, snapshot, restore test,
                                      recovery file; one plain line per step
+  osiris secrets move                gives an older install, which still uses the public database
+                                     password, random ones of its own; can be run again
   osiris envelope-drill [--recipient id]  with you present, prove each recipient the vault key
                                      is sealed to opens the envelope by itself and its key
                                      decrypts a real sealed line (touch, PIN or typed code)
@@ -4906,6 +4908,28 @@ async def _real_update_deploy_snapshot(root: Path, sha: str) -> str:
     return out or "deploy snapshot: ran, no output"
 
 
+def cmd_secrets() -> int:
+    """osiris secrets move: random passwords for an install that still has the public one."""
+    from src import secrets_move
+
+    return secrets_move.run()  # unbounded-wait-ok: every step in it has a limit of its own
+
+
+async def _real_move_secrets() -> int:
+    """An older install still uses the public database password: give it random ones (see
+    src/secrets_move.py). In a thread, because it waits on docker and on the database."""
+    from src import secrets_move
+
+    return await asyncio.to_thread(secrets_move.run)
+
+
+async def _real_adopt_secrets() -> None:
+    """Before the new service files go in: the install file gets the address the services use."""
+    from src import secrets_move
+
+    await asyncio.to_thread(secrets_move.adopt_only)
+
+
 async def _real_ensure_key_setup() -> dict[str, Any]:
     """The automatic key and backup setup (`src.orchestrator.key_setup`), off the event loop
     because minting shells out to systemd-creds. Resolved at call time inside `cmd_deploy`
@@ -4964,6 +4988,9 @@ async def cmd_deploy(
     check_whisper_probe: CheckWhisperProbe = _real_check_whisper_probe,
     wait_for_mcp_socket: WaitForMcpSocket = _wait_for_mcp_socket,
     ensure_key_setup: EnsureKeySetup | None = None,
+    move_secrets: Callable[[], Awaitable[int]] | None = None,
+    adopt_secrets: Callable[[], Awaitable[None]] | None = None,
+    keep_passwords: bool = False,
     chaos_gate: ChaosGate = _real_chaos_gate,
     check_false_mint_live: CheckFalseMintLive = _real_check_false_mint_live,
     full_suite_gate: FullSuiteGate = _real_full_suite_gate,
@@ -5041,6 +5068,12 @@ async def cmd_deploy(
 
     for note in commit_deployed_notes(status, oneshot_deployed_scripts(root)):
         print(f"NOTE: {note}")
+
+    # BEFORE the units are installed: they read the private address file, so it is given the address
+    # the services use now (no password changes here). The move itself is the LAST step, after the
+    # new copy is deployed and smoke is green: until then everything runs as it did.
+    if adopt_secrets is not None:
+        await adopt_secrets()
 
     owns_pool = pool is None
     if pool is None:
@@ -5438,6 +5471,17 @@ async def cmd_deploy(
         # repo_root, or record_deploy's own failure, both already left deployed_head None).
         if not fails and deployed_head:
             print(await update_deploy_snapshot(root, deployed_head))
+
+        # THE PASSWORDS, LAST: only a deploy that is green all the way moves the database and Redis
+        # to their own random passwords (see src/secrets_move.py); a failed deploy never does.
+        if not fails and move_secrets is not None:
+            if keep_passwords:
+                print("passwords: --keep-passwords, the public database password is still used "
+                      "(`osiris secrets move` changes it).")
+            elif await move_secrets() != 0:
+                print("osiris deploy: the database password was not moved (said above); "
+                      "everything runs as before.", file=sys.stderr)
+                return 1
 
         return 1 if fails else 0
     finally:
@@ -9165,7 +9209,7 @@ COMMANDS, GROUPED BY WHAT YOU'RE TRYING TO DO:
                         for correct-agent-project, one release only)
   operate               setup, deploy, migrate, seed, soul-key, restic-key, offload-runner,
                         nas-first-offload, envelope-drill, at-home, repo-thin,
-                        time-machine, bootstrap, retention, rematerialize,
+                        time-machine, secrets, bootstrap, retention, rematerialize,
                         rebuild-transcript, fleet-reconcile, view-fold, export-records,
                         import-records, fleet-prune, backfill,
                         graph-migrate, layout
@@ -10105,10 +10149,21 @@ def _build_parser() -> argparse.ArgumentParser:
     p_setup.add_argument("--crush", action="store_true",
                          help="also register the memory server with Crush")
 
-    sub.add_parser("deploy", description=_d("Run the full deploy sequence as one command: "
-                               "check for a dirty tree, migrate, restart, run the smoke "
-                               "test, and report which step didn't run if any."),
-                   epilog="example: osiris deploy")
+    p_secrets = sub.add_parser("secrets", description=_d(
+        "Passwords of the database and Redis. `move` gives an older install, which still uses the "
+        "public password, random ones made on this computer: it says first what it will do, asks "
+        "nothing, can be run again, and puts everything back if a step fails."),
+        epilog="example: osiris secrets move")
+    p_secrets.add_argument("action", choices=["move"])
+
+    p_deploy = sub.add_parser(
+        "deploy", description=_d("Run the full deploy sequence as one command: "
+                                 "check for a dirty tree, migrate, restart, run the smoke "
+                                 "test, and report which step didn't run if any."),
+                   epilog="example: osiris deploy\nexample: osiris deploy --keep-passwords")
+    p_deploy.add_argument("--keep-passwords", action="store_true",
+                          help="do not move the database and Redis off the public password at the "
+                               "end of this deploy (`osiris secrets move` does it when you say)")
 
     p_merge = sub.add_parser(
         "merge", description=_d("Fold `dupe` into `into`: declare that two labels of "
@@ -11491,10 +11546,15 @@ def _main(argv: list[str] | None = None) -> int:
             with_worker=args.with_worker, restore=args.restore,
             accept_code=args.accept_code,
             register=[t for t in ("claude", "crush", "codex", "opencode") if getattr(args, t)])
+    if args.command == "secrets":
+        return cmd_secrets()
     if args.command == "deploy":
         from src.orchestrator.archive_script import bring_up_to_date
 
-        return asyncio.run(cmd_deploy(archive_script=bring_up_to_date))
+        return asyncio.run(cmd_deploy(archive_script=bring_up_to_date,
+                                      move_secrets=_real_move_secrets,
+                                      adopt_secrets=_real_adopt_secrets,
+                                      keep_passwords=args.keep_passwords))
     if args.command == "merge":
         return asyncio.run(cmd_merge(args.dupe, args.into, args.evidence, actor=args.actor,
                                      force=args.force, because=args.because))

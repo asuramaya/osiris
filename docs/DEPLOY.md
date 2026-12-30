@@ -34,7 +34,10 @@ Run it from the checkout after you pull new code. It:
 3. makes the encryption key and the backup password if they are missing,
 4. installs changed service files and timers,
 5. restarts the services and checks that they answer,
-6. says what is still to be done, for example `osiris seed`.
+6. as the very last step, after smoke is green, moves an older install off the public database
+   password (`osiris secrets move`; it says what it will do first, and puts everything back if it
+   cannot finish; `osiris deploy --keep-passwords` leaves it for you to run when you say),
+7. says what is still to be done, for example `osiris seed`.
 
 The full process is in [`CLI.md`](CLI.md#osiris-deploy). Do not restart the services by hand to
 bring new code live: that skips all of these checks.
@@ -84,7 +87,7 @@ sudo useradd -r -s /usr/sbin/nologin osiris
 sudo install -d -o osiris /opt/osiris /var/lib/osiris/artifacts /etc/osiris
 sudo cp deploy/osiris.env.example /etc/osiris/osiris.env   # then edit it, and uncomment
                                                            # OSIRIS_SOUL_KEY_FILE=/etc/osiris/soul.key
-# put the clone into /opt/osiris, run `uv sync` there, then with DATABASE_URL set
+# put the clone into /opt/osiris, run `uv sync --group full` there, then with DATABASE_URL set
 # `uv run alembic upgrade head` and `uv run python -m src.init`
 
 # the encryption key: the memory server and the worker do not start without it
@@ -97,7 +100,7 @@ sudo systemctl enable --now osiris-api osiris-worker osiris-mcp
 
 Here the console is called `osiris-api`. Postgres and Redis run as their own services or
 containers. `osiris deploy` serves the user services only. Here you update by hand: stop the three
-services, pull, `uv sync`, migrate, start them.
+services, pull, `uv sync --group full`, migrate, start them.
 
 ## Postgres tuning
 

@@ -17,10 +17,11 @@ them again on the new ones; the records stay in their volume.
 
 ```bash
 export OSIRIS_DB_PORT=5601 OSIRIS_REDIS_PORT=6396
-docker compose -f deploy/compose.install.yml up -d
+export OSIRIS_SECRETS_DIR="$HOME/.local/state/osiris/secrets"   # made by `osiris setup`, `deploy/up.sh` or `osiris secrets move`
+docker compose -f deploy/compose.install.secure.yml up -d
 
-export DATABASE_URL="postgresql://osiris:osiris@127.0.0.1:5601/osiris"
-export REDIS_URL="redis://127.0.0.1:6396/0"
+export DATABASE_URL="postgresql://osiris:$(cat "$OSIRIS_SECRETS_DIR/postgres_password")@127.0.0.1:5601/osiris"
+export REDIS_URL="redis://:$(cat "$OSIRIS_SECRETS_DIR/redis_password")@127.0.0.1:6396/0"
 uv run alembic upgrade head
 uv run python -m src.init
 ```

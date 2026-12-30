@@ -2727,6 +2727,77 @@ async def test_cmd_deploy_records_normally_when_the_whisper_probe_succeeds(
     assert out == 0
 
 
+async def _deploy_order(actions: Actions, tmp_path: Path, *, smoke_fails: bool = False,
+                        keep: bool = False) -> tuple[list[str], str]:
+    order: list[str] = []
+
+    async def _restart(units: list[str]) -> tuple[int, str]:
+        order.append("restart")
+        return 0, "done"
+
+    async def _record(pool: Any, repo_root: Path) -> str | None:
+        return "cafef00d"
+
+    async def _adopt() -> None:
+        order.append("adopt")
+
+    async def _move() -> int:
+        order.append("move")
+        return 0
+
+    async def _units(root: Path) -> list[str]:
+        order.append("units")
+        return ["unit: osiris-console.service installed"]
+
+    async def _snapshot(root: Path, head: str) -> str:
+        order.append("snapshot")
+        return "deploy snapshot: ok"
+
+    async def _smoke() -> tuple[list[str], float]:
+        order.append("smoke")
+        return (["console: down"] if smoke_fails else []), 0.0
+
+    import io
+    from contextlib import redirect_stdout
+
+    (tmp_path / "deploy" / "user").mkdir(parents=True)
+    (tmp_path / "deploy" / "user" / "osiris-console.service").write_text("[Service]\n")
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        await cmd_deploy(repo_root=tmp_path, git_status=lambda root: [], restart=_restart,
+                         pool=actions.pool, record_deploy=_record, install_units=_units,
+                         update_deploy_snapshot=_snapshot, adopt_secrets=_adopt,
+                         move_secrets=_move, keep_passwords=keep,
+                         wait_for_health=_fake_wait_for_health, wait_for_smoke=_smoke,
+                         wait_for_mcp_socket=_fake_wait_for_mcp_socket,
+                         check_whisper_probe=_fake_check_whisper_ok)
+    return order, buf.getvalue()
+
+
+async def test_the_passwords_move_last_after_the_snapshot_and_a_green_smoke(
+    actions: Actions, tmp_path: Path,
+) -> None:
+    order, _ = await _deploy_order(actions, tmp_path)
+    assert order[0] == "adopt" and order.index("adopt") < order.index("units")
+    assert order.index("units") < order.index("restart") < order.index("smoke")
+    assert order.index("snapshot") < order.index("move") and order[-1] == "move"
+
+
+async def test_a_failed_smoke_means_no_move_of_the_passwords(
+    actions: Actions, tmp_path: Path,
+) -> None:
+    order, _ = await _deploy_order(actions, tmp_path, smoke_fails=True)
+    assert "adopt" in order and "move" not in order
+
+
+async def test_keep_passwords_says_one_line_and_moves_nothing(
+    actions: Actions, tmp_path: Path,
+) -> None:
+    order, out = await _deploy_order(actions, tmp_path, keep=True)
+    assert "move" not in order and "adopt" in order
+    assert out.count("--keep-passwords") == 1 and "public database password is still used" in out
+
+
 # --- THE ANCHOR INVARIANT (informational, never gating ----
 
 async def test_cmd_deploy_notes_but_never_blocks_on_an_anchor_invariant_violation(
@@ -4046,24 +4117,27 @@ async def test_cmd_deploy_name_alias_automerge_opts_out_under_the_env_flag(
 
 _REQUIRED_UNIT_ENV = {
     "osiris-mcp.service": [
-        "DATABASE_URL=", "application_name=osiris-mcp", "REDIS_URL=",
+        "EnvironmentFile=%h/.config/osiris/install.env", "OSIRIS_APPLICATION_NAME=osiris-mcp",
         "OOMScoreAdjust=-500",  # thread #175: the 19:08:32 CDT system-wide OOM took this
         # daemon down alongside osiris-worker even though neither was the actual hog.
     ],
     "osiris-worker.service": [
-        "DATABASE_URL=", "application_name=osiris-worker", "REDIS_URL=",
+        "EnvironmentFile=%h/.config/osiris/install.env", "OSIRIS_APPLICATION_NAME=osiris-worker",
         "OSIRIS_WORKER_ROLE=primary", "OSIRIS_PHANTOM_HEAL_ENABLED=1",
         "OOMScoreAdjust=-500",  # thread #175, systemd's own "Failed with result 'oom-kill'"
         "HF_HUB_OFFLINE=1",  # cached model, skip the HF CDN round-trip
     ],
-    "osiris-console.service": ["DATABASE_URL=", "application_name=osiris-console", "REDIS_URL="],
-    "osiris-pulse.service": ["DATABASE_URL=", "application_name=osiris-pulse", "REDIS_URL="],
+    "osiris-console.service": [
+        "EnvironmentFile=%h/.config/osiris/install.env", "OSIRIS_APPLICATION_NAME=osiris-console"],
+    "osiris-pulse.service": [
+        "EnvironmentFile=%h/.config/osiris/install.env", "OSIRIS_APPLICATION_NAME=osiris-pulse"],
     "osiris-manager.service": [
-        "DATABASE_URL=", "application_name=osiris-manager", "REDIS_URL=",
+        "EnvironmentFile=%h/.config/osiris/install.env",
+        "OSIRIS_APPLICATION_NAME=osiris-manager",
         "OOMScoreAdjust=-900", "MemoryLow=64M",  # the sacred proc's own near-immunity
     ],
     "osiris-boot-heal.service": [
-        "DATABASE_URL=", "application_name=osiris-boot-heal", "REDIS_URL=",
+        "EnvironmentFile=%h/.config/osiris/install.env", "OSIRIS_APPLICATION_NAME=osiris-boot-heal",
         "Type=oneshot",  # runs once, then stops, never Restart=always (see the sibling
         # hardening test below, which deliberately excludes this unit from that check)
     ],
@@ -4078,7 +4152,7 @@ _RESTART_ALWAYS_UNITS = frozenset(_REQUIRED_UNIT_ENV) - {"osiris-boot-heal.servi
 def test_deploy_user_units_contract_every_required_env_line_present() -> None:
     """Reads the REAL deploy/user/*.service files this repo ships (not a fixture standing in
     for them), a contract test in the literal sense: if a future edit drops
-    OSIRIS_WORKER_ROLE=primary or an application_name tag, this fails at the source of truth,
+    OSIRIS_WORKER_ROLE=primary or an OSIRIS_APPLICATION_NAME tag, this fails at the source of truth,
     not at a copy of it."""
     repo_root = _find_repo_root(Path(__file__).resolve().parent)
     assert repo_root is not None

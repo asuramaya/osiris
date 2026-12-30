@@ -41,6 +41,50 @@ def _deployed_copy() -> Path:
     return Path.home() / ".local" / "share" / "osiris" / "deployed"
 
 
+PUBLIC_DATABASE_PREFIX = "postgresql://osiris:osiris@127.0.0.1:"
+
+
+def _install_values() -> dict[str, str]:
+    values: dict[str, str] = {}
+    try:
+        for line in _install_env().read_text().splitlines():
+            key, sep, value = line.partition("=")
+            if sep and key in ("DATABASE_URL", "REDIS_URL"):
+                values[key] = value.strip()
+    except OSError:
+        pass
+    return values
+
+
+def _host_port(url: str) -> str:
+    return url.split("@", 1)[-1].split("/", 1)[0]
+
+
+def install_database_url() -> str | None:
+    """The database address of this home's install file, if it has one."""
+    return _install_values().get("DATABASE_URL")
+
+
+def prefer_install_env() -> None:
+    """An address exported by an old shell or an old settings file still carries the public
+    password of this computer's own database port (every agent session of this project exports
+    it). Once the install file holds another password for the same port, the install file wins:
+    the exported one would only be refused. Any other exported address is left alone."""
+    url = os.environ.get("DATABASE_URL", "")
+    if not url.startswith(PUBLIC_DATABASE_PREFIX):
+        return
+    mine = _install_values()
+    theirs = mine.get("DATABASE_URL", "")
+    if not theirs or theirs.startswith(PUBLIC_DATABASE_PREFIX):
+        return
+    if _host_port(theirs) != _host_port(url):
+        return
+    os.environ["DATABASE_URL"] = theirs
+    redis = os.environ.get("REDIS_URL", "")
+    if mine.get("REDIS_URL") and redis.startswith("redis://127.0.0.1:"):
+        os.environ["REDIS_URL"] = mine["REDIS_URL"]
+
+
 def apply_dev_fallback() -> None:
     """Decide which database a bare `osiris` command uses, in this order, first match wins:
 
@@ -55,6 +99,7 @@ def apply_dev_fallback() -> None:
     Found the hard way: an install's own file lost to this fallback (an environment variable
     beats a file) and `osiris decide` in a throwaway home wrote to the box's live graph.
     REDIS_URL follows the same order, but is never a reason to stop on its own."""
+    prefer_install_env()
     if url := os.environ.get("DATABASE_URL"):
         # the dev queue only beside the dev database: a trial that names its own database
         # must not hand its jobs to this box's live worker
@@ -75,6 +120,7 @@ def resolve_database_url() -> str:
     this home's install file, else the dev address on the operator's own box, else an address
     that can never connect (never an exception here: scripts call this at import, and
     `--help` must keep working)."""
+    prefer_install_env()
     url = os.environ.get("DATABASE_URL")
     if url:
         return url

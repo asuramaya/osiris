@@ -9,8 +9,10 @@ Description=Osiris monthly Time Machine drill (reads the NAS only, home network 
 [Service]
 Type=oneshot
 WorkingDirectory=%h/code/osiris
-Environment=DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:5601/osiris?application_name=osiris-time-machine-drill
-Environment=REDIS_URL=redis://127.0.0.1:6396/0
+# The address of the database and Redis, with their own random passwords, is in one private file made by
+# the install (never in this file). The name below shows in the database's list of connections.
+EnvironmentFile=%h/.config/osiris/install.env
+Environment=OSIRIS_APPLICATION_NAME=osiris-time-machine-drill
 # the scratch server it starts carries its own memory cap; the file cache of a base backup and
 # its log is charged here, so throttle it and keep it out of the daemons' way
 MemoryHigh=8G

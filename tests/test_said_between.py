@@ -336,3 +336,12 @@ def test_in_the_page_videos_stand_side_by_side_and_load_nothing_until_they_are_n
     assert len(set(got["tops"])) == 1 and "cannot be played" in got["lost"] and "c9.0.9.webm" in got["lost"]
     assert got["height"] >= 28 and got["open"] is True and got["wide"] is True
     assert got["row"][0] == (4 if width > 1000 else 2) and got["row"][1] >= 130, got["row"]
+
+
+def test_a_name_is_the_name_alone_without_its_tag_and_its_word_agent() -> None:
+    from src.orchestrator.said_between import _called, received
+
+    assert _called("[MH] Ada agent") == "Ada" and _called("Bo") == "Bo" and _called("[X]") == "[X]"
+    assert _called("agent") == "agent"                       # nothing is left of it: it is kept as it was
+    got = received("hello", {"kind": "peer", "name": "[MH] Ada agent"})
+    assert got is not None and got["from"] == "Ada"

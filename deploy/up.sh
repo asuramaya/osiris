@@ -9,8 +9,19 @@ cd "$(dirname "$0")/.."
 
 PG_PORT="${PG_PORT:-5432}"
 REDIS_PORT="${REDIS_PORT:-6379}"
-export DATABASE_URL="postgresql://osiris:osiris@127.0.0.1:${PG_PORT}/osiris"
-export REDIS_URL="redis://127.0.0.1:${REDIS_PORT}/0"
+
+# Random passwords, made once on this computer and kept in files only you can read (the same
+# files `osiris setup` and `osiris secrets move` use). They are never put in an argument of a
+# command: the database reads its password from a mounted file, Redis reads a config file.
+SECRETS="${OSIRIS_STATE_DIR:-$HOME/.local/state/osiris}/secrets"
+(umask 077; mkdir -p "$SECRETS")
+for name in postgres_password redis_password; do
+  [ -s "$SECRETS/$name" ] || (umask 077; head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$SECRETS/$name")
+done
+[ -s "$SECRETS/redis.conf" ] || (umask 077; printf 'requirepass %s\nappendonly yes\nsave 60 1\n' \
+  "$(cat "$SECRETS/redis_password")" >"$SECRETS/redis.conf")
+export DATABASE_URL="postgresql://osiris:$(cat "$SECRETS/postgres_password")@127.0.0.1:${PG_PORT}/osiris"
+export REDIS_URL="redis://:$(cat "$SECRETS/redis_password")@127.0.0.1:${REDIS_PORT}/0"
 
 echo "[up] infra (Postgres + Redis) as containers"
 # COMPOSE DRIFT FIX (Thoth mail 9122 item 2, wave 16): this used to run --rm with no
@@ -48,7 +59,8 @@ echo "[up] infra (Postgres + Redis) as containers"
 # osiris-pg is postgres:16 plus pg_repack (deploy/pg/Dockerfile); build it first.
 docker build -q -t osiris-pg:16-repack deploy/pg >/dev/null
 docker run -d --name osiris-pg --restart unless-stopped \
-  -e POSTGRES_USER=osiris -e POSTGRES_PASSWORD=osiris -e POSTGRES_DB=osiris \
+  -e POSTGRES_USER=osiris -e POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password -e POSTGRES_DB=osiris \
+  -v "$SECRETS/postgres_password:/run/secrets/postgres_password:ro" \
   -p "127.0.0.1:${PG_PORT}:5432" \
   -v osiris-pg-data:/var/lib/postgresql/data \
   -v "$(pwd)/scripts/osiris_archive_wal.sh:/var/lib/postgresql/data/osiris_archive_wal.sh:ro" \
@@ -57,7 +69,9 @@ docker run -d --name osiris-pg --restart unless-stopped \
   -c archive_command='bash /var/lib/postgresql/data/osiris_archive_wal.sh %p %f' \
   -c wal_compression=lz4 -c archive_timeout=300 >/dev/null
 docker run -d --name osiris-redis --restart unless-stopped \
-  -p "127.0.0.1:${REDIS_PORT}:6379" -v osiris-redis-data:/data redis:7 >/dev/null
+  -p "127.0.0.1:${REDIS_PORT}:6379" -v osiris-redis-data:/data \
+  -v "$SECRETS/redis.conf:/run/secrets/redis_conf:ro" redis:7 \
+  sh -c 'cp /run/secrets/redis_conf /data/redis.conf && chmod 600 /data/redis.conf && exec docker-entrypoint.sh redis-server /data/redis.conf' >/dev/null
 
 echo "[up] waiting for Postgres"
 for _ in $(seq 1 30); do docker exec osiris-pg pg_isready -U osiris >/dev/null 2>&1 && break; sleep 0.5; done

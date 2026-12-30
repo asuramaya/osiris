@@ -13,15 +13,12 @@ from typing import Any
 import asyncpg
 
 from src.orchestrator import conversations as conv
+from src.orchestrator.automatic import NOTICE
 from src.orchestrator.conversations import keys_of
 from src.orchestrator.mailbox import OPERATOR_ADDR
 
 # what an agent's own hooks sent in its name before a notice was marked as one
-_NOTICE = re.compile(
-    r"^(?:stopping; |[\w.-]+ just [\w ]+, new generation agent:|"
-    r"[\w.-]+'s (?:memory was condensed|conversation was cleared|memory was renewed); |"
-    r"smoke:|OBLIGATION |"
-    r"NO-REGROW |obligation )")
+_NOTICE = re.compile(NOTICE)
 BATCH = 2000
 
 

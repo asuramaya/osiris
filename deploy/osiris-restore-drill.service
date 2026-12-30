@@ -13,8 +13,10 @@ Description=Osiris scheduled restore test (bounded, never delays an offload tick
 [Service]
 Type=oneshot
 WorkingDirectory=%h/code/osiris
-Environment=DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:5601/osiris?application_name=osiris-restore-drill
-Environment=REDIS_URL=redis://127.0.0.1:6396/0
+# The address of the database and Redis, with their own random passwords, is in one private file made by
+# the install (never in this file). The name below shows in the database's list of connections.
+EnvironmentFile=%h/.config/osiris/install.env
+Environment=OSIRIS_APPLICATION_NAME=osiris-restore-drill
 # Same custody as osiris-offload.service: the backup password is imported from the per-user
 # credential store when present; a missing entry degrades the pass to one named error.
 ImportCredential=restic.password

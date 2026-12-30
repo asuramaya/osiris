@@ -325,10 +325,6 @@ button.mb-where:hover { text-decoration: underline; }
 .mb-bn { font-style: normal; font-size: 12px; margin-left: 4px; padding: 0 6px; border-radius: 10px; background: var(--blue); color: var(--bg); }
 .mb-head { border-bottom: 1px solid var(--border); }
 
-.sd-msgs { display: none; flex: 1; min-height: 0; flex-direction: column; }
-.sd[data-view="messages"] > .sd-msgs { display: flex; }
-.sd[data-view="messages"] > .sd-body, .sd[data-view="messages"] > .sd-foot { display: none; }
-.sd-msgs .mb { flex: 1; }
 .mb-box { padding: 6px 20px 10px; border-top: 1px solid var(--border); }
 /* what waits to go out (outbox.js) */
 .outbox { position: fixed; right: 16px; bottom: 44px; z-index: 40; max-width: min(420px, calc(100vw - 32px)); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; }

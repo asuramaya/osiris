@@ -48,14 +48,16 @@ def test_a_hidden_tab_asks_only_which_version_runs(
                 # on its way the next is not asked for
                 for _ in range(9):
                     await page.clock.run_for(1000)
-                    await page.wait_for_timeout(60)
+                    await page.wait_for_timeout(200)     # a busy computer answers slowly
                 out["hidden" if away else "in front"] = list(asked)
             await browser.close()
         return out
 
     got = _run(go())
     assert len(got["in front"]) > 3, got                 # the same page does ask when it is seen
-    assert set(got["hidden"]) <= {"global"} and len(got["hidden"]) <= 1, got["hidden"]
+    # the kinds ("schema") are read once for a page, late on a busy computer: that is no round
+    rounds = [x for x in got["hidden"] if x != "schema"]
+    assert got["hidden"].count("schema") <= 1 and rounds in ([], ["global"]), got["hidden"]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

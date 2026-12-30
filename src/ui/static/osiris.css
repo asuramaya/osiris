@@ -3858,3 +3858,5 @@ details > summary:focus-visible { outline: 2px solid var(--border-focus); outlin
 .gm-seg.hd-view button { min-height: 28px; padding: 2px 14px; }
 @media (pointer: coarse) { .gm-seg.hd-view { padding: 0; } .gm-seg.hd-view button { min-height: 40px; } }
 @media (max-width: 720px) { .gm-seg.hd-view { display: none; } }
+
+.talk.in-messages #own-bar, .talk.in-messages #own-jump, .talk.in-messages #talk-latest, .talk.in-messages #talk-tools, .talk.in-messages #talk-ctx, .talk.in-messages #inplace-cmds, .talk.in-messages #talk-strip { display: none !important; }

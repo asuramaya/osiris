@@ -158,7 +158,14 @@ from src.ontology.labels import (
 )
 from src.ontology.resolution import screen_network
 from src.orchestrator.agents import _generation
-from src.orchestrator.automatic import called, closed_note_sql, closed_sql, is_program
+from src.orchestrator.automatic import (
+    called,
+    closed_note_sql,
+    closed_sql,
+    is_program,
+    machine_handoff_sql,
+    not_a_notice_sql,
+)
 from src.orchestrator.coinvest import coinvestment_ties
 from src.orchestrator.discrepancy import _HOME_PROPS, country_of
 from src.orchestrator.frontier import subject_report
@@ -6188,19 +6195,21 @@ QUIET_SQL = (
     " AND (o.type <> 'Agent' OR EXISTS (SELECT 1 FROM links hl WHERE hl.from_id = o.id "
     "   AND hl.type = 'holds' AND (hl.valid_until IS NULL OR hl.valid_until > now()))) "
 )
-# and no closed work, unless it is asked for
-OPEN_SQL = f" AND NOT {closed_sql('o')} "
+# and no closed work and no note of a program, unless it is asked for
+OPEN_SQL = f" AND NOT {closed_sql('o')} AND NOT {machine_handoff_sql('o')} "
 
 
 def _left_out_sql(closed: bool, programs: bool) -> str:
     """What a scope leaves out: `closed` is the closed work of people and agents, `programs` the
-    closed notes of programs."""
+    notes of programs: the closed ones, and the handoffs that a hook wrote."""
     if closed and programs:
         return ""
     if not closed and not programs:
         return OPEN_SQL
     note = closed_note_sql("o")
-    return f" AND NOT {note} " if closed else f" AND (NOT {closed_sql('o')} OR {note}) "
+    if closed:
+        return f" AND NOT {note} AND NOT {machine_handoff_sql('o')} "
+    return f" AND (NOT {closed_sql('o')} OR {note}) "
 
 
 
@@ -7638,6 +7647,7 @@ async def row_context(
     last_did = {r["source_id"]: r["v"] for r in await pool.fetch(
         "SELECT DISTINCT ON (source_id) source_id, value #>> '{}' AS v FROM assertions "
         "WHERE source_id = ANY($1::text[]) AND name IN ('summary', 'subject') "
+        f"  AND {not_a_notice_sql("value #>> '{}'")} "
         "ORDER BY source_id, created_at DESC", agents)} if agents else {}
     out: dict[uuid.UUID, dict[str, Any]] = {}
     for oid in ids:

@@ -22,7 +22,7 @@ services:
     build: ./deploy/pg
     environment:
       POSTGRES_USER: osiris
-      POSTGRES_PASSWORD: osiris
+      POSTGRES_PASSWORD: "${OSIRIS_DB_PASSWORD:?set OSIRIS_DB_PASSWORD to the password in your secrets folder (see docs/INSTALL.md)}"
       POSTGRES_DB: osiris
     ports:
       - "127.0.0.1:5432:5432"

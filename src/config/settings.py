@@ -627,6 +627,9 @@ def get_settings() -> Settings:
     kept while its inputs are unchanged. Every caller still gets its own copy, so one caller
     changing a field never shows up in another's."""
     global _settings_cache
+    from src.config.dev_env import prefer_install_env
+
+    prefer_install_env()
     sig = _settings_signature()
     if _settings_cache is not None and _settings_cache[0] == sig:
         return _settings_cache[1].model_copy()

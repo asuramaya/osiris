@@ -45,16 +45,17 @@ function tbApart() { return tbPlace() ? '' : TB.apart || ''; }
 function tbApartHtml() {
   return tbApart() ? '<p class="tb-newline">Only what ' + (tbApart() === 'upkeep' ? 'comes from background jobs and is in no project' : 'is in no project') + '. <button type="button" class="ov-word" data-tb="allapart">Show everything</button></p>' : '';
 }
-// Closed work and the closed notes of programs are not in the list until they are asked for: one line says how many each are, and
+// Closed work and the notes of programs (closed ones, and handoffs a hook wrote) are not in the list until they are asked for: one line says how many each are, and
 // what was pressed is kept in this browser. A search by words looks in everything.
 const TB_ALSO = 'osiris.table.also';
 function tbAlso() { if (!TB.also) { try { TB.also = JSON.parse(localStorage.getItem(TB_ALSO) || '{}') || {}; } catch (e) { TB.also = {}; } } return TB.also; }
 function tbAlsoSet(what) { tbAlso()[what] = !tbAlso()[what]; try { localStorage.setItem(TB_ALSO, JSON.stringify(TB.also)); } catch (e) { /* not kept */ } TB.drawn = ''; tablePaint(); }
 function tbNotesHtml() {
-  var k = TB.kinds && TB.kindsFor === tbPlace() ? TB.kinds : {}, types = tbTypes(), also = tbAlso();
-  if (!(k.closed || k.notes) || TB.q || tbSeveral().length || tbApart() || (types.length && types.indexOf('Thread') < 0)) return '';
+  var k = TB.kinds && TB.kindsFor === tbPlace() ? TB.kinds : {}, types = tbTypes(), also = tbAlso(), of = k.notes_of || {};
+  var closed = !types.length || types.indexOf('Thread') >= 0 ? k.closed : 0, notes = types.length ? types.reduce(function(n, t) { return n + (of[t] || 0); }, 0) : k.notes;
+  if (!(closed || notes) || TB.q || tbSeveral().length || tbApart()) return '';
   var b = function(what, n, words) { return n ? '<button type="button" class="ov-word" data-tb="also" data-what="' + what + '" aria-pressed="' + !!also[what] + '">' + gmCount(n) + ' ' + words + '</button>' : ''; };
-  return '<p class="tb-newline tb-also">Show also ' + [b('closed', k.closed, 'closed work'), b('programs', k.notes, 'notes of programs')].filter(Boolean).join(' ') + '</p>';
+  return '<p class="tb-newline tb-also">Show also ' + [b('closed', closed, 'closed work'), b('programs', notes, 'notes of programs')].filter(Boolean).join(' ') + '</p>';
 }
 // What a program says again and again (the same words about another branch, another day) is one line until it is pressed.
 function tbAlikeKey(r) { return r.type === 'Thread' && r.program ? r.program + '|' + String(r.title || '').replace(/'[^']*'|"[^"]*"|\b[0-9a-f]{7,}\b|\d+/g, '').slice(0, 30) : ''; }
@@ -191,11 +192,12 @@ function tbSwitch(now) {
   var b = function(v, words) { return '<button type="button" data-tb="view" data-v="' + v + '" aria-pressed="' + (now === v) + '">' + words + '</button>'; };
   return '<div class="gm-seg tb-switch" role="group" aria-label="How this project is shown">' + b('chat', 'With you') + b('table', 'Table') + b('map', 'Map') + b('messages', 'Messages') + '</div>';
 }
-// On a phone there is no bar and no map: one word in the head leads to the other of the two, and takes no height from the page.
+// On a phone there is no bar and no map: the other views stand as words in the head, and take no height from the page.
 function tbPhoneSwitch() {
   if (tbSystem()) return '';
-  var to = tbProjectTable() ? ['chat', 'With you'] : ['table', 'Table'];
-  return '<span class="tb-switch tb-phone"><button type="button" data-tb="view" data-v="' + to[0] + '">' + to[1] + '</button></span>';
+  // the other views, as words: With you, Table and Messages (the Map has no room on a phone; it is the Map place's)
+  var here = tbView() === 'messages' ? 'messages' : tbProjectTable() ? 'table' : 'chat';
+  return '<span class="tb-switch tb-phone">' + [['chat', 'With you'], ['table', 'Table'], ['messages', 'Messages']].filter(function(w) { return w[0] !== here; }).map(function(w) { return '<button type="button" data-tb="view" data-v="' + w[0] + '">' + w[1] + '</button>'; }).join('') + '</span>';
 }
 function tbSetView(v) {
   var was = tbView(), held = document.activeElement && document.activeElement.closest && document.activeElement.closest('.tb-switch, #gm');

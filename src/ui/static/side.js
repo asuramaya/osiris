@@ -55,12 +55,6 @@ function sideWork(st, ctx) {
   if (st.scope && st.scope.kind !== 'global') out.off = out.off.filter(function(r) { return st.scope.kind === 'project' ? r.project === st.scope.id : false; });
   return out;
 }
-function sideConvoPart(st) { var own = SIDE.part.mail, by = convosBy(st.scope); return by[own] && (by[own].length || own === 'open') ? own : 'open'; }
-// ── What each tab holds ─────────────────────────────────────────────────────
-function sideRows(st, ctx, filter) { return detRowsFor(Object.assign({}, st, { filter: filter, filed: false }), ctx); }
-// Work: what waits for the operator (asked by someone), and the open pieces of work by how they stand. A piece that
-// is the operator's only because nobody else was named stands under "unassigned": nobody asked anything.
-// What a program wrote stands apart ("written by programs"): it is not counted, in the bar or on a number, and not as waiting for anyone.
 // Helpers and commands: the running ones first, then the finished ones under their own heading. A finished one the operator cleared, or that ended
 // over a day ago, is left out here (it only hides: History keeps what happened). The mark is kept per agent in this browser, so it lasts a reload.
 const SIDE_CLEARED = 'osiris.helperCleared', SIDE_FINISHED_MS = 36e5;   // a finished helper or command goes from this list by itself after an hour
@@ -437,7 +431,7 @@ function sideFootHtml(st, d) {
 // ── On the page ─────────────────────────────────────────────────────────────
 function sideFrame(host) {
   if (host.querySelector('.sd')) return;
-  host.innerHTML = '<div class="sd"><div class="sd-tabs" role="tablist" aria-label="What to show"></div><div class="sd-body" role="tabpanel"></div><div class="sd-files"></div><div class="sd-msgs"></div><div id="det-mail" class="det-mailhost"></div><div class="sd-foot"></div><div class="sd-status"></div></div>';
+  host.innerHTML = '<div class="sd"><div class="sd-tabs" role="tablist" aria-label="What to show"></div><div class="sd-body" role="tabpanel"></div><div class="sd-files"></div><div id="det-mail" class="det-mailhost"></div><div class="sd-foot"></div><div class="sd-status"></div></div>';
   SIDE.drawn = {}; SIDE.files = null; SIDE.filesJob = '';
 }
 // only what changed is written, so a quiet refresh moves nothing and takes no focus
@@ -450,10 +444,7 @@ function sidePaint(host, force) {
   if (tab === 'running' && typeof leftSoon === 'function') leftSoon();
   sidePut(host, '.sd-status', sideStatusHtml(DET)); sidePut(host, '.sd-tabs', sideTabsHtml(DET, ctx));
   var files = tab === 'files', letter = tab === 'mail' && typeof OsirisMail !== 'undefined' && (/^m:\d+$/.test(DET.sel || '') || OsirisMail.state.writing);
-  var msgs = tab === 'mail' && typeof msgsInTab === 'function' && msgsInTab() && typeof msgsMountIn === 'function';   // an agent's page: its Messages are the browser
-  if (!msgs && typeof msgsLeaveTab === 'function') msgsLeaveTab();
-  host.querySelector('.sd').dataset.view = files ? 'files' : msgs ? 'messages' : letter ? 'letter' : 'list';
-  if (msgs) { msgsMountIn(host.querySelector('.sd-msgs')); return; }
+  host.querySelector('.sd').dataset.view = files ? 'files' : letter ? 'letter' : 'list';
   if (files) { sideMountFiles(host); return; }
   if (letter) { detMountMail(); return; }
   // a half-written answer is never repainted away

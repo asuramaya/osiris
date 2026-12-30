@@ -29,8 +29,10 @@ ExecStartPre=/bin/bash -c 'until (echo > /dev/tcp/127.0.0.1/5601) 2>/dev/null; d
 # application_name identifies this daemon's own connections in pg_stat_activity — asyncpg
 # forwards any DSN query param it doesn't recognize straight into server_settings
 # (connect_utils.py), so no code change was needed.
-Environment=DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:5601/osiris?application_name=osiris-worker
-Environment=REDIS_URL=redis://127.0.0.1:6396/0
+# The address of the database and Redis, with their own random passwords, is in one private file made by
+# the install (never in this file). The name below shows in the database's list of connections.
+EnvironmentFile=%h/.config/osiris/install.env
+Environment=OSIRIS_APPLICATION_NAME=osiris-worker
 # THE ONE REAL WORKER (decision 8a830336): the boot-time deploy-guard checks in
 # arq_worker.startup() only run when this is set — an ad hoc/local/test `arq` invocation
 # leaves it unset and stays silent, never confessing a spurious "UNREVIEWED BOOT" against

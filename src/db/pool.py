@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections import deque
 from typing import Any, cast
@@ -253,6 +254,9 @@ async def create_pool(
     if refusal := nameless_live_db(dsn, application_name):
         raise RuntimeError(refusal)
     server_settings = {"jit": "off"}
+    # A unit names itself in OSIRIS_APPLICATION_NAME: the address it connects with holds only
+    # the secrets, and no name (see src/secrets_move.py).
+    application_name = application_name or os.environ.get("OSIRIS_APPLICATION_NAME") or None
     if application_name:
         server_settings["application_name"] = application_name
     real_pool_cls = _asyncpg_pool_module.Pool

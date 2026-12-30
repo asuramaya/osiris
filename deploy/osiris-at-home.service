@@ -4,7 +4,9 @@ Description=Osiris at-home list (read-only; tells the operator's desk once what 
 [Service]
 Type=oneshot
 WorkingDirectory=%h/code/osiris
-Environment=DATABASE_URL=postgresql://osiris:osiris@127.0.0.1:5601/osiris?application_name=osiris-at-home
-Environment=REDIS_URL=redis://127.0.0.1:6396/0
+# The address of the database and Redis, with their own random passwords, is in one private file made by
+# the install (never in this file). The name below shows in the database's list of connections.
+EnvironmentFile=%h/.config/osiris/install.env
+Environment=OSIRIS_APPLICATION_NAME=osiris-at-home
 TimeoutStartSec=300
 ExecStart=%h/code/osiris/.venv/bin/python -m src.cli at-home --notify
