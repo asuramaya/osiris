@@ -174,7 +174,7 @@ def test_table_and_map_are_one_page_and_the_map_has_the_whole_width(chromium_ava
     assert not got["errors"], got["errors"]
     assert got["map"] == got["icon"] == [True, "conversations", "Map", "global"] and got["wide"] == [False, False, 1]
     assert got["side"] == [True, True]                                   # it opens on a press, and the picture stays
-    assert got["table"] == [False, "conversations", "Agents", "global"] and got["list"][0] and got["list"][2] == 1
+    assert got["table"] == [False, "conversations", "Map", "global"] and got["list"][0] and got["list"][2] == 1
     assert got["place"] == "f:seat:c" or got["place"].startswith("f"), got["place"]
     assert got["old"] is False
 

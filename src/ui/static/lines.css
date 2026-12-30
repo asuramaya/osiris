@@ -352,8 +352,8 @@ button.mb-where:hover { text-decoration: underline; }
   .mb-tolist { display: inline-flex; margin-right: 8px; }
   .talk.place-messages .det-tabs { display: none; }
 }
-#ov-now, #ov-since { margin: 8px 8px 0; background: var(--panel); border-radius: 8px; padding: 0 12px 8px; }
-#ov-now:empty, #ov-since:empty { display: none; }
+#ov-hi, #ov-now, #ov-since { margin: 8px 8px 0; background: var(--panel); border-radius: 8px; padding: 0 12px 8px; }
+#ov-hi:empty, #ov-now:empty, #ov-since:empty { display: none; }
 .gn .tb-h { margin: 0 -12px; padding: 12px 12px 6px; }
 /* Global, Now: the name and the one sentence on what an agent does now */
 .gn { margin-top: 8px; }

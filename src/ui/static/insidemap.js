@@ -256,6 +256,7 @@ async function imShowAgent(s) {
   if (!s.object || !s.project) return false;
   GM.on = true;
   if (typeof ACTIVE_SURFACE === 'undefined' || ACTIVE_SURFACE !== 'conversations') await switchSurface('conversations');
+  GM.place = true; GM.on = true;   // this is the Map place, and opening Agents above left it
   talkOpenProject('*', false); globalmapSync();
   if (!document.getElementById('gm-stage')) return false;
   if (IM.name) gmInto('');   // out of the one that was open, so that nothing of it is left

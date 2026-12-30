@@ -284,25 +284,24 @@ def test_the_menu_is_a_slim_rail_that_opens_and_is_remembered(chromium_available
     assert not got["errors"], got["errors"]
 
 
-def test_old_names_open_global_details_on_the_right_filter(chromium_available: bool) -> None:
+def test_old_names_open_global_and_mail_opens_messages(chromium_available: bool) -> None:
     async def go() -> dict[str, Any]:
         from playwright.async_api import async_playwright
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
             out: dict[str, Any] = {"errors": errors}
-            state = "[location.search, DET.scope && DET.scope.kind, DET.filter, ACTIVE_SURFACE, document.getElementById('page-title').textContent]"
+            state = "[location.search, DET.scope && DET.scope.kind, DET.shown, ACTIVE_SURFACE, document.getElementById('page-title').textContent]"
             for old in ("home", "work"):
-                await page.evaluate(f"switchSurface('{old}')"); await _until(page, "ACTIVE_SURFACE === 'conversations' && DET.scope && DET.scope.kind === 'global' && DET.filter === 'work' && location.search.startsWith('?open=global') && document.getElementById('page-title').textContent === 'Agents'", old)
+                await page.evaluate(f"switchSurface('{old}')"); await _until(page, "ACTIVE_SURFACE === 'conversations' && DET.scope && DET.scope.kind === 'global' && location.search.startsWith('?open=global') && document.getElementById('page-title').textContent === 'Agents'", old)
                 out[old] = await page.evaluate(state)
             await page.evaluate("switchSurface('messages')"); await _until(page, "MSGB.place === true && document.getElementById('page-title').textContent === 'Messages'")
             out["messages"] = await page.evaluate("[document.getElementById('nav-messages').classList.contains('sel'), ACTIVE_SURFACE]")
-            await page.evaluate("openNeeds()"); await _until(page, "DET.filter === 'work' && location.search.includes('f=work')")
+            await page.evaluate("switchSurface('conversations')"); await page.evaluate("openNeeds()"); await _until(page, "location.search.includes('v=chat') && location.search.includes('open=global')")
             out["needs"] = await page.evaluate(state)
-            await page.evaluate("openMail(1)"); await _until(page, "DET.filter === 'mail' && location.search.includes('i=m%3A1') && !!document.querySelector('#det-mail .talk-turn')")
+            await page.evaluate("openMail(1)"); await _until(page, "MSGB.place === true && document.getElementById('page-title').textContent === 'Messages'")
             out["mail1"] = await page.evaluate(state)
-            out["read"] = await page.evaluate("!!document.querySelector('#det-mail .talk-turn')")
-            await page.evaluate("switchSurface('browse')"); await _until(page, "MP.open && !MP.dots && ACTIVE_SURFACE === 'conversations' && new URLSearchParams(location.search).get('open') === 'global'")   # the picture stands in Global
+            await page.evaluate("switchSurface('browse')"); await _until(page, "MP.open && !MP.dots && ACTIVE_SURFACE === 'conversations'")   # the picture stands in Global
             await page.evaluate("mapDots()"); await _until(page, "ACTIVE_SURFACE === 'browse' && document.getElementById('page-title').textContent === 'Map'")
             out["map"] = await page.evaluate("[ACTIVE_SURFACE, document.getElementById('page-title').textContent]")
             await page.evaluate("switchSurface('nonsense')"); await page.wait_for_timeout(200)   # checks that nothing happens: a fixed wait is right here
@@ -314,10 +313,10 @@ def test_old_names_open_global_details_on_the_right_filter(chromium_available: b
 
     got = _run(go())
     for old in ("home", "work"):
-        assert got[old][0].startswith("?open=global") and got[old][1:4] == ["global", "work", "conversations"] and got[old][4] == "Agents"
+        assert got[old][0].startswith("?open=global") and got[old][1] == "global" and got[old][2] is False and got[old][3:] == ["conversations", "Agents"]   # Global has no right side
     assert got["messages"] == [True, "conversations"]                        # the old name Messages leads to the place of that name
-    assert got["needs"][2] == "work" and "f=work" in got["needs"][0]
-    assert got["mail1"][2] == "mail" and "i=m%3A1" in got["mail1"][0] and got["read"] is True
+    assert "v=chat" in got["needs"][0] and got["needs"][2] is False        # what is for you stands on Global's own page
+    assert got["mail1"][4] == "Messages"                                    # mail is read in Messages
     assert got["map"] == ["browse", "Map"] and got["typo"] == "browse"
     assert "conversations" in got["visits"] and "browse" in got["visits"]      # the visit note is still sent
     assert all("surface" not in (b or {}) for b in got["console_posts"])       # and the page name no longer is
@@ -334,8 +333,8 @@ def test_an_old_stored_page_and_the_bare_address(chromium_available: bool) -> No
             await page.goto("http://osiris.test/ui/index.html"); await _until(page, "ACTIVE_SURFACE === 'conversations' && MSGB.place === true")
             out = await page.evaluate("[ACTIVE_SURFACE, MSGB.place]")
             await page.evaluate("sessionStorage.setItem('osiris.surface', 'work')")
-            await page.goto("http://osiris.test/ui/index.html"); await _until(page, "ACTIVE_SURFACE === 'conversations' && DET.scope && DET.scope.kind === 'global' && DET.filter === 'work'")
-            out2 = await page.evaluate("[ACTIVE_SURFACE, DET.filter, DET.scope && DET.scope.kind]")
+            await page.goto("http://osiris.test/ui/index.html"); await _until(page, "ACTIVE_SURFACE === 'conversations' && DET.scope && DET.scope.kind === 'global' && location.search.includes('open=global')")
+            out2 = await page.evaluate("[ACTIVE_SURFACE, DET.shown, DET.scope && DET.scope.kind]")
             await page.evaluate("sessionStorage.clear()")
             await page.goto("http://osiris.test/ui/index.html"); await _until(page, "ACTIVE_SURFACE === 'conversations' && !!HOME_DATA")
             out3 = await page.evaluate("[ACTIVE_SURFACE, location.search]")
@@ -344,7 +343,7 @@ def test_an_old_stored_page_and_the_bare_address(chromium_available: bool) -> No
 
     got = _run(go())
     assert got["messages"] == ["conversations", True]                         # a stored Messages opens the place again
-    assert got["work"] == ["conversations", "work", "global"]
+    assert got["work"] == ["conversations", False, "global"]                   # an old stored Work is Global's own page, with no right side
     assert got["bare"][0] == "conversations"
     assert not got["errors"], got["errors"]
 
@@ -355,13 +354,9 @@ def test_backups_and_settings_close_with_the_button_and_escape_and_give_the_plac
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("openMail()"); await _seen(page, ".sd-list .sd-open")
-            await page.click(".sd-list .sd-open >> nth=0"); await _until(page, "!!document.querySelector(\".sd-list [data-det-open^='m:']\") || !!document.getElementById('mail-text')")
-            if await page.query_selector(".sd-list [data-det-open^='m:']"):
-                await page.click(".sd-list [data-det-open^='m:'] >> nth=0")
-            await page.wait_for_selector("#mail-text")
-            await page.fill("#mail-text", "half a thought")
-            await page.evaluate("document.querySelector('#det-mail').dataset.mark = 'same node'")
+            await page.evaluate("openConversation('j1')"); await page.wait_for_selector("#talk-text")
+            await page.fill("#talk-text", "half a thought")
+            await page.evaluate("document.querySelector('#talk-box').dataset.mark = 'same node'")
             before = await page.evaluate("location.search")
             out: dict[str, Any] = {"errors": errors}
             await page.click("#nav-backups"); await page.wait_for_selector(".bk-page", state="attached", timeout=20000)
@@ -369,14 +364,14 @@ def test_backups_and_settings_close_with_the_button_and_escape_and_give_the_plac
             out["closebtn"] = await page.is_visible("#overlay-close")
             await page.keyboard.press("Escape"); await _until(page, "document.getElementById('overlay').hidden")
             out["after_escape"] = await page.evaluate("[document.getElementById('overlay').hidden, document.getElementById('overlay-body').innerHTML === '']")
-            out["draft"] = await page.eval_on_selector("#mail-text", "e => e.value")
-            out["node"] = await page.evaluate("document.querySelector('#det-mail').dataset.mark")
+            out["draft"] = await page.eval_on_selector("#talk-text", "e => e.value")
+            out["node"] = await page.evaluate("document.querySelector('#talk-box').dataset.mark")
             out["same_place"] = (await page.evaluate("location.search")) == before
             await page.click("#nav-settings"); await page.wait_for_selector(".settings", state="attached", timeout=20000)
             out["settings_open"] = await page.evaluate("[!document.getElementById('overlay').hidden, document.getElementById('overlay-title').textContent, !!document.querySelector('.settings')]")
             await page.click("#overlay-close"); await _until(page, "document.getElementById('overlay').hidden")
             out["after_button"] = await page.evaluate("document.getElementById('overlay').hidden")
-            out["draft2"] = await page.eval_on_selector("#mail-text", "e => e.value")
+            out["draft2"] = await page.eval_on_selector("#talk-text", "e => e.value")
             # the at-home link lands on its anchor inside Backups
             await page.evaluate("openBackupsAt('bk-sec-waiting')"); await page.wait_for_selector("#bk-sec-waiting", state="attached", timeout=20000)
             out["anchor"] = await page.evaluate("[document.getElementById('overlay-title').textContent, !!document.getElementById('bk-sec-waiting')]")
@@ -474,19 +469,19 @@ def test_resume_all_start_box_digest_and_the_quiet_line_in_the_page(chromium_ava
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("openDetails('global', '', null)"); await _seen(page, "[data-hi=confirm-all]")
+            await page.evaluate("switchSurface('conversations')"); await page.evaluate("openAddress({open: 'global', v: 'chat'})"); await _seen(page, "[data-hi=confirm-all]")
             out: dict[str, Any] = {"errors": errors}
             out["resume"] = await page.inner_text("[data-hi=confirm-all]")
             await page.click("[data-hi=confirm-all]")
             out["ask"] = await page.inner_text(".home-confirm")
             await page.click("[data-hi=resume-all]"); await _posted(page, calls, "/home/resume")
-            await _seen(page, "[data-seat-open]")
-            await page.locator("[data-seat-open]").first.click(); await _until(page, "!!document.getElementById('talk-text') && TALK.job && TALK.job.indexOf('seat:') === 0")
+            await _seen(page, "[data-ov=gnfold]"); await page.click("[data-ov=gnfold]")
+            await page.locator(".gn-row[data-ov=seat]").first.click(); await _until(page, "!!document.getElementById('talk-text') && TALK.job && TALK.job.indexOf('seat:') === 0")
             out["ask_first"] = await page.get_attribute("#talk-text", "placeholder")
             await page.fill("#talk-text", "Please carry on")
             await page.keyboard.press("Enter"); await _posted(page, calls, "/home/start")
             out["posts"] = [(pth, b) for m, pth, b in calls if m == "POST" and pth.startswith("/home/")]
-            await page.evaluate("openDetails('global', '', null)"); await _seen(page, "[data-hi=confirm-all]")
+            await page.evaluate("switchSurface('conversations')"); await page.evaluate("openAddress({open: 'global', v: 'chat'})"); await _seen(page, "[data-hi=confirm-all]")
             # in one step: the regular reading of Home may come in between and bring its own answer
             out["unsure"] = await page.evaluate("(() => { HOME_DATA.unsure = true; talkPaintFrame(); return document.querySelector('.hi-unsure').innerText; })()")
             await browser.close()
@@ -502,14 +497,15 @@ def test_resume_all_start_box_digest_and_the_quiet_line_in_the_page(chromium_ava
 
 
 @needs_node
-def test_openmail_and_opennedes_exist_and_set_the_right_filter() -> None:
+def test_openmail_and_opennedes_exist_and_open_the_right_pages() -> None:
     assert _NODE is not None
     script = (f"const d=require({json.dumps(str(_STATIC / 'details.js'))});"
-              "const calls=[]; global.openDetails=(...a)=>{calls.push(a)};"
+              "const calls=[]; global.switchSurface=(...a)=>{calls.push(['surface',...a])}; global.openAddress=(a)=>{calls.push(['address',a])};"
               "d.openMail(); d.openMail(5); d.openNeeds();"
               "process.stdout.write(JSON.stringify(calls))")
     done = subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=30, check=True)
-    assert json.loads(done.stdout) == [["global", "mail", None], ["global", "mail", "m:5"], ["global", "work", None]]
+    # mail is read in Messages; what is for you stands on Global's own page, neither is a filter of a right side
+    assert json.loads(done.stdout) == [["surface", "messages"], ["surface", "messages"], ["address", {"open": "global", "v": "chat"}]]
 
 
 def test_a_first_message_survives_the_trust_question(chromium_available: bool) -> None:
@@ -518,11 +514,11 @@ def test_a_first_message_survives_the_trust_question(chromium_available: bool) -
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("openDetails('global', 'running', null)"); await _until(page, "typeof homeLoad === 'function' && typeof detPaint === 'function' && !!HOME_DATA")
+            await page.evaluate("openAddress({open: 'global', v: 'chat'})"); await _until(page, "typeof homeLoad === 'function' && typeof overviewPaint === 'function' && !!HOME_DATA")
             # the agents not running arrive a moment after the first answer on a busy machine: read again and wait for them
-            await page.evaluate("homeLoad().then(() => detPaint(true))"); await page.wait_for_selector("[data-seat-open]", state="attached", timeout=20000)
+            await page.evaluate("homeLoad().then(() => overviewPaint())"); await page.wait_for_selector("[data-ov=gnfold]", state="attached", timeout=20000)
             out: dict[str, Any] = {"errors": errors}
-            await page.locator("[data-seat-open]").first.click(); await _until(page, "!!document.getElementById('talk-text') && TALK.job && TALK.job.indexOf('seat:') === 0")
+            await page.click("[data-ov=gnfold]"); await page.locator(".gn-row[data-ov=seat]").first.click(); await _until(page, "!!document.getElementById('talk-text') && TALK.job && TALK.job.indexOf('seat:') === 0")
             await page.fill("#talk-text", "trusty")
             await page.keyboard.press("Enter")
             # the refusal comes back when it comes back: a busy computer needs longer than a fixed wait
@@ -533,7 +529,7 @@ def test_a_first_message_survives_the_trust_question(chromium_available: bool) -
             # the agent is started from the list after the trust answer: it now runs, the words are offered again
             await page.evaluate("window.homeLoad = async () => {}")   # the poll must not overwrite what the test sets up, however slow the computer is
             await page.evaluate("HOME_DATA.startable = []; HOME_DATA.sessions.push({id: 'j9', name: 'Dee', project: 'alpha', state: 'idle', line: '', at: new Date().toISOString(), can: ['send'], object: null, url: '', session: 'j9'}); detPaint(true)")
-            await page.evaluate("openDetails('global', '', null)"); await _seen(page, ".hi-first-msg")
+            await page.evaluate("openAddress({open: 'global', v: 'chat'})"); await _seen(page, ".hi-first-msg")
             out["offer"] = await page.inner_text(".hi-first-msg")
             await page.click("[data-hi=send-first]")
             for _ in range(40):   # until it is sent: a busy computer needs longer than a fixed wait
@@ -583,7 +579,7 @@ def test_unread_means_one_thing_in_the_bar_and_at_the_messages_button(chromium_a
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("openDetails('global', '', null)"); await _until(page, "!!DET.data && !!DET.data.mail && !!document.querySelector('[data-side-tab]')")
+            await page.evaluate("openConversation('j1')"); await _until(page, "!!DET.data && !!document.querySelector('[data-side-tab]')")
             out: dict[str, Any] = {"errors": errors}
             out["tab"] = await page.evaluate("!!document.querySelector('[data-side-tab=mail]')")      # Messages are not a tab at the right
             out["chin"] = await page.evaluate("(document.querySelector('.chin-unread .chin-text') || {}).textContent || ''")
@@ -652,8 +648,8 @@ def test_agents_not_running_are_not_in_the_running_tab_their_row_in_the_list_has
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, _errors = await _console(p, 1440, calls)
-            await page.evaluate("openDetails('global', '', null)"); await _seen(page, "[data-hi=confirm-all]")
-            await page.evaluate("openDetails('global', 'running', null)"); await _until(page, "!!document.querySelector('#det-host .sd-tab[aria-selected=true]')")
+            await page.evaluate("switchSurface('conversations')"); await page.evaluate("openAddress({open: 'global', v: 'chat'})"); await _seen(page, "[data-hi=confirm-all]")
+            await page.evaluate("openDetails('project:alpha', 'running', null)"); await _until(page, "!!document.querySelector('#det-host .sd-tab[aria-selected=true]')")
             await page.wait_for_timeout(600)
             order = await page.evaluate("[...document.querySelectorAll('.sd-part')].map(e => e.dataset.sidePart)")
             row = await page.evaluate("!!document.querySelector('.crew-off [data-crew=start]')")
@@ -674,7 +670,7 @@ def test_the_one_search_has_its_groups_in_order_and_instant_ones_come_first(chro
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, calls)
-            await page.evaluate("openDetails('global', '', null)"); await _until(page, "!!DET.data && !!HOME_DATA && !!document.querySelector('[data-hi=confirm-all]')")
+            await page.evaluate("openAddress({open: 'global', v: 'chat'})"); await _until(page, "!!HOME_DATA && !!document.querySelector('[data-hi=confirm-all]')")
             out: dict[str, Any] = {"errors": errors}
             # an agent by a few letters, at once (no server): Agents group only
             await _type(page, "cy")
@@ -816,19 +812,20 @@ def test_there_is_no_other_search_box_on_the_page(chromium_available: bool) -> N
             browser, page, errors = await _console(p, 1440, calls)
             out: dict[str, Any] = {"errors": errors}
             seen = "[...document.querySelectorAll('input[type=search], input[placeholder*=Find], input[placeholder*=find]')].map(e => e.id || e.placeholder)"
-            await page.evaluate("openMail()"); await _until(page, "!!DET.data && DET.filter === 'mail' && !!document.querySelector('.sd-list')")
+            await page.evaluate("openMail()"); await _until(page, "MSGB.place === true && !!document.getElementById('mb-list')")
             out["mail"] = await page.evaluate(seen)
             await page.click("#nav-settings"); await _until(page, "!document.getElementById('overlay').hidden && !!document.querySelector('.settings')")
             out["settings"] = await page.evaluate(seen)
             await page.keyboard.press("Escape")
-            await page.evaluate("openDetails('global', '', null)"); await _seen(page, "[data-hi=confirm-all]")
+            await page.evaluate("switchSurface('conversations')"); await page.evaluate("openAddress({open: 'global', v: 'chat'})"); await _seen(page, "[data-hi=confirm-all]")
             out["details"] = await page.evaluate(seen)
             out["agents"] = await page.evaluate("[!!document.querySelector('.crew-find'), (document.getElementById('talk-list').textContent.indexOf('Find an agent') >= 0)]")
             await browser.close()
             return out
 
     got = _run(go())
-    assert got["mail"] == [] and got["settings"] == [] and got["details"] == [] and got["agents"] == [False, False]
+    # Messages has the one filter of its own list (still under the Settings page), nothing else is a second search
+    assert got["mail"] == ["mb-q"] and got["settings"] == ["mb-q"] and got["details"] == [] and got["agents"] == [False, False]
     assert not got["errors"], got["errors"]
 
 
@@ -941,7 +938,7 @@ def test_global_on_a_phone_keeps_the_way_back_to_the_list(chromium_available: bo
         calls: list[tuple[str, str, Any]] = []
         async with async_playwright() as p:
             browser, page, _errors = await _console(p, 390, calls)
-            await page.evaluate("openDetails('global', '', null)"); await _seen(page, ".talk-head .talk-all")
+            await page.evaluate("openAddress({open: 'global', v: 'chat'})"); await _seen(page, ".talk-head .talk-all")
             back = "document.querySelector('.talk-head .talk-all').getBoundingClientRect()"
             out: dict[str, Any] = {"height": await page.evaluate(back + ".height")}
             out["head"] = await page.evaluate(
@@ -1717,7 +1714,7 @@ def test_the_tabs_at_the_right_keep_their_place_whatever_the_counts_on_them(chro
         from playwright.async_api import async_playwright
         async with async_playwright() as p:
             browser, page, errors = await _console(p, 1440, [])
-            await page.evaluate("openDetails('global', '', null)"); await _until(page, "!!DET.data && !!document.querySelector('[data-side-tab=work]')")
+            await page.evaluate("openDetails('project:alpha', '', null)"); await _until(page, "!!DET.data && !!document.querySelector('[data-side-tab=work]')")
             at = "[...document.querySelectorAll('[data-side-tab]')].map(e => Math.round(e.getBoundingClientRect().left))"
             ask = ("n => { DET.data.needs = Array.from({length: n}, (_, i) => ({ source: 'thread', id: 'q' + i, title: 'Which colour?', project: 'alpha', "
                    "who: 'Ada', since: new Date().toISOString(), acts: ['answer'], label: 'Needs you' })); detPaint(true); }")
@@ -1974,7 +1971,7 @@ def test_the_table_can_be_sorted_by_when_a_thing_last_moved_and_reads_on_from_th
             await page.route("**/*", more)
             await page.reload()
             await _until(page, "!!document.querySelector('#nav-items .lens-item') && !!HOME_DATA")
-            await page.evaluate("talkOpenProject('*', false)")
+            await page.evaluate("mapGlobal().then(() => gmPick(false))")
             await _until(page, "document.querySelectorAll('#tb .tb-row').length === 3")
             heads = await page.evaluate("[...document.querySelectorAll('#tb .tb-head button')].map(b => b.textContent.trim())")
             await page.locator("#tb .tb-sort[data-col='moved']").click()

@@ -3,8 +3,8 @@
 # The web console
 
 A guide for the person who uses it. The console is a web page served by your own Osiris,
-on your own computer. It has two pages (Agents and Map) and two that open over them
-(Backups and Settings). Everything on screen is in plain words; nothing here needs a
+on your own computer. It has three places (Agents, Messages and Map) and two pages that open
+over them (Backups and Settings). Everything on screen is in plain words; nothing here needs a
 terminal except where it says so.
 
 <picture>
@@ -16,8 +16,10 @@ terminal except where it says so.
 
 ## The frame
 
-- **The rail** on the left names the pages: Agents, Map, then (after a rule) Backups and
-  Settings. `[` shows or hides the names. `]` shows or hides the right side.
+- **The rail** on the left names the places: Agents, Messages, Map, then (after a rule) Backups and
+  Settings. Each has a plain line sign of one hand (two people, a speech frame, a folded map, a stack,
+  three sliders); the same signs stand in the bar at the foot and in the search list. On a phone the
+  three places are the tabs of the bar at the bottom. `[` shows or hides the names. `]` shows or hides the right side.
 - **The search box** at the top finds agents, work, mail, settings and commands, and, as the answer
   comes in, threads, decisions and messages. `Ctrl+K` (or `/` when you are not typing) opens it. `Esc`
   closes it. See [Search](#search).
@@ -90,7 +92,7 @@ not come up the row says why and offers **Try again**.
 - **Status** says in one or two lines what the agent does now, or what it waits for. It stands at
   the foot of the right side, always the same height, so the tabs above it never move; beside the path
   when the right side is closed. For Global or a project it says how many agents work and how many
-  things wait for you (the number on the Work tab).
+  things wait for you (the number is also in the bar at the foot).
 
 ### An agent that does not run
 
@@ -169,24 +171,21 @@ wake. The box says how many wakes that is a day and how much of your plan they u
 
 Press Global, or a project's name, in the path. A browser that has stored nothing yet opens on Global.
 
-- **Global** starts with **For you**: what waits for you, as messages from the agents that
-  asked, newest first. Press one and the box at the foot says who you are answering. With nothing
-  waiting the part is not drawn. Under it stands the [table](#the-table) of all things. A switch,
-  **Table | Map**, shows the same things as one picture: the [Map](#map).
-- **A project** has a switch of four: **With you | Table | Map | Messages**. **With you** is what is said to you or
+- **Global** is a page of its own for what needs you and what goes on, with no right side. It starts
+  with **For you**: what waits for you, as messages from the agents that asked, newest first. Press one
+  and the box at the foot says who you are answering. With nothing waiting the part is not drawn.
+  Under it stand what else waits for you (agents to start again after a restart, a program that has
+  stopped, a first message that did not go out), then [Now](#now), one line for each agent with what it
+  does, and [Since you last looked](#since-you-last-looked). The table of all things and the picture of
+  them are not here: they are the two looks of the [Map](#map).
+- **A project** has a switch of three, **With you | Table | Map**, and beside it a press, **Messages**,
+  which opens the [Messages](#messages) place set to that project. **With you** is what is said to you or
   by you in the project: what is for you stands in it as messages and you answer in the box at the foot, or press
   **You decide** (the choice goes back to the agent) or **Later** (this evening, tomorrow, next week, or when it
-  changes). What the agents say to each other is not here: it stands under **Messages**, the one home of the talks. The box writes to the one you wrote to last, else to the
+  changes). What the agents say to each other is not here: it stands in **Messages**, the one home of the talks. The box writes to the one you wrote to last, else to the
   project's lead when it has one, else to everyone. The table is every thing of the project. The map is the project
   from the inside: its agents, and around each what it made, the newest nearest. What you chose is kept for each
   project in this browser.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="images/global-table-dark.png">
-  <img src="images/global-table-light.png" alt="Global: what waits for you, then the table of all things with its groups, a filter and the line of what is new">
-</picture>
-
-*Made-up agents and words; the page is the real one.*
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/project-switch-dark.png">
@@ -197,7 +196,8 @@ Press Global, or a project's name, in the path. A browser that has stored nothin
 
 ## The table
 
-One line for each thing, newest first. The head offers two orders for the last column, **Made** (when it was
+The table is the second look of the [Map](#map) place: press **Table** beside **Map** over the picture, and **Map**
+again to go back. A project has its own table in its switch. One line for each thing, newest first. The head offers two orders for the last column, **Made** (when it was
 made) and **Moved** (when something last happened to it). Each line: what it is called, who made it, the project (on Global only), what
 kind it is and when. A press on a line opens its [story](#the-story-of-one-thing).
 
@@ -217,6 +217,13 @@ kind it is and when. A press on a line opens its [story](#the-story-of-one-thing
   new lines carry a small dot. What you looked at last is kept for each place in this browser only, and moves
   on when you leave the page, never while you read.
 - Long lists are read in as you scroll; nothing is paged.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/global-table-dark.png">
+  <img src="images/global-table-light.png" alt="The Map place in its second look: the table of all things with its groups, a filter and the line of what is new">
+</picture>
+
+*Made-up agents and words; the page is the real one.*
 
 ## The story of one thing
 
@@ -267,9 +274,27 @@ are never changed.
 
 *Made-up agents and words; the page is the real one.*
 
+## Now
+
+Under **For you**, Global has a part **Now**: one row for each agent, its name and its project, and one
+sentence on what it does now. The sentence is made by Osiris, not by the page, and it says one of a few
+things: the agent **asks you** (and what), it **works** (and at what), it **waits** (and for whom or what), its
+memory is being **condensed**, it is **paused**, or what it **last** said. An age stands in the first word,
+for example "Asks you, 2 h:". Where the agent's own question already stands in For you, its row says only
+that it asks, and since when. The rows with an agent that asks stand first. Press a row to open that agent. On
+a phone a row holds two lines; the whole sentence is in the conversation. The agents that nobody runs stand
+behind one line, **Not running**, and press open from it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/global-now-dark.png">
+  <img src="images/global-now-light.png" alt="Global: what waits for you, then Now with one row for each agent and its sentence">
+</picture>
+
+*Made-up agents and words; the page is the real one.*
+
 ## Since you last looked
 
-Global starts, under For you, with one line of what finished or failed since you last looked, and a table says
+Global has, under Now, a part with one line of what finished or failed since you last looked, and a table says
 how many things are new (see above). Both are kept in this browser only.
 
 ## Search
@@ -287,31 +312,39 @@ holds a key or a password is not shown; the hit says so and still opens the plac
 
 ## Messages
 
-Messages are the talks between you, agents and projects, in one place: the middle of the page. It is a third view
-on Global beside Table and Map, a fourth on a project's page, and the second view of an agent's conversation,
-**Conversation | Messages**. There is no Messages tab at the right.
+Messages are the talks between you, agents and projects. They have a place of their own: **Messages** in the
+rail (and in the bar at the bottom of a phone). Its list at the left holds the talks and nothing else; the chat
+takes the rest of the page. There is no Messages view on Global, on a project or on an agent, and no Messages
+tab at the right: one home, one list.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/global-messages-dark.png">
-  <img src="images/global-messages-light.png" alt="Messages on Global: a list of talks at the left, the chosen talk as a chat in the middle, one box at the foot">
+  <img src="images/global-messages-light.png" alt="The Messages place: a list of talks at the left, the chosen talk as a chat in the middle, one box at the foot">
 </picture>
 
 - **The list** at the left has Everything (all talks in one stream), then **Direct**: one talk for each pair
   of people, whichever projects they work in, and one for each group; then **Projects**, one for each project,
   under the heading of its system. A talk nobody has written in for two weeks stands behind one line, "Quiet".
-  What waits for you is a bold name and a number. A button, **System notices**, shows what programs wrote on their
-  own, which never stands between people.
+  The name of a talk stands whole on the first line; under it are the last words and, at the right, a short
+  time ("17 min", "2 h", "6 d"). What waits for you is a bold name and a number. A button, **System notices**,
+  shows what programs wrote on their own, which never stands between people.
 - **The chat** takes the rest: a round initial for each person, one head for what one person says within five
-  minutes, a line for each day, short messages whole and long ones as a title that opens with **Show all**. The
-  same words sent to several people stand once. A small line says what a message answers, and a click on it goes
-  there. In Everything, a click on a message goes to it in its own talk.
+  minutes, a line for each day, short messages whole and long ones as their first whole sentences, up to about
+  160 letters, that open with **Show all**. The same words sent to several people stand once. A small line says
+  what a message answers, and a click on it goes there. In Everything, a click on a message goes to it in its own
+  talk.
 - **One box** at the foot writes into the chosen talk. It says who gets the words only where the title does not
-  (a group or a project). While Messages is open the side with details is shut; it comes back when you leave.
-- **On an agent's page** the same view shows only that agent's talks, with its own box under the chat.
+  (a group or a project). The side with details is shut in this place.
+- **Set to a project or an agent.** The head of a project and the head of an agent have a press, **Messages**.
+  It opens this place with only that project's or that agent's talks, the name on a line of its own with **Show
+  all talks** and **Back**. **Back** returns to the page you came from; **Show all talks** keeps you here and
+  takes the choice away. Global has no such press: the rail is its way in.
+- **On a phone** the list and the chat take turns. A press on a talk shows the chat; **Talks** at its top shows
+  the list again.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/agent-messages-dark.png">
-  <img src="images/agent-messages-light.png" alt="The Messages of one agent: its talks at the left and the chosen talk at the right, with a box under it">
+  <img src="images/agent-messages-light.png" alt="The Messages place set to one agent: its talks at the left and the chosen talk as a chat, with Show all talks and Back above the list">
 </picture>
 
 Words you send wait when they cannot go out: when the console is away or starting again, when the agent is
@@ -323,12 +356,13 @@ are kept if the page is reloaded. Pictures and documents sent with words wait th
 
 ## The right side
 
-Four tabs, the same ones in the same order at three levels (Global, a project, an agent). The tab
-stays when you change level, and nothing on the right side moves when you do.
+Four tabs, the same ones in the same order at a project and at an agent (Global has no right side; the
+Table look of the Map place has the same four). The tab stays when you change level, and nothing on the
+right side moves when you do.
 
 | Tab | Holds |
 |-----|-------|
-| Files | the folder and its changes; for a project its worktrees, for Global each project as a line that opens onto its folders |
+| Files | the folder and its changes; for a project its worktrees, in the Table look each project as a line that opens onto its folders |
 | Work | for you, going on, waiting, maybe done, put off |
 | Running | helpers and commands, each with its time (one command stands above the box with its name, several are one line that opens this list); a finished one has a cross, Clear finished puts them all away, and Undo brings them back. A program that still runs though the session that started it is over stands under **Left over from sessions that are over**, with **End**, which asks first |
 | History | what happened, newest first, as one timeline |
@@ -375,7 +409,10 @@ working, the editor says "NAME is working here".
 
 ## Map
 
-Everything in one picture. **Map** in the rail and **Map** beside **Table** on Global open the same one. Drag to
+Everything in one picture, and the place of the table as well. **Map** in the rail opens it: the picture first, and
+**Table | Map** at the right of its bar shows the same things as the [table](#the-table) instead. The groups,
+the words and the projects you chose stay chosen when you change between the two, and the address of the page
+says which one is open, so Back and a reload return to it. Drag to
 move, turn the wheel to come nearer, and press a thing to go one step in:
 
 1. **Everything.** One cloud for each project: its size is how many things it holds, its brightness when it last
@@ -466,7 +503,7 @@ answered as soon as the console is up again. Nothing is lost and nothing needs d
 *Made-up agents and words; the page is the real one.*
 
 On a narrow screen the console shows one part at a time: the list, the conversation or the right
-side, with a way back to the list. A story opens over the page it was pressed on, with Before and After on a
+side, with a way back to the list. The bar at the bottom has the three places, Agents, Messages and Map. A story opens over the page it was pressed on, with Before and After on a
 row of their own. In a table the key and the status are left out so the summary has the width. The conversation and the
 table work the same, with things to press large enough for a thumb. **Map** there is the
 same picture, held upright: two fingers bring it nearer, a tap goes one step in, and a story, a conversation or

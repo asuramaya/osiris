@@ -322,7 +322,7 @@ async def test_only_this_console_can_ask_again_and_it_only_reads(monkeypatch: py
     assert asked == [True, True]
 
 
-def test_the_lines_stand_in_the_global_work_tab_with_copy_and_look_again_wide_and_narrow(chromium_available: bool) -> None:  # noqa: F811
+def test_the_lines_stand_once_on_global_with_copy_and_look_again_wide_and_narrow(chromium_available: bool) -> None:  # noqa: F811
     from tests import test_navigation_ui as nav
 
     notes = [{"kind": "update", "line": "Claude Code 2.1.358 is installed; 2.1.360 is the newest.", "do": "claude update"},
@@ -338,15 +338,15 @@ def test_the_lines_stand_in_the_global_work_tab_with_copy_and_look_again_wide_an
                     posts: list[str] = []
                     await page.evaluate("""() => { const real = window.fetch; window.__posts = [];
                       window.fetch = async (u, o) => { if (String(u).startsWith('/program/look-again')) { window.__posts.push(String(u)); return new Response(JSON.stringify({ok: true, detail: 'Looked again: what it says is above.'}), {status: 200}); } return real(u, o); }; }""")
-                    await page.evaluate("openDetails('global', '', null)")
+                    await page.evaluate("openAddress({open: 'global', v: 'chat'})")
                     await nav._seen(page, ".hi-program")
                     out: dict[str, Any] = await page.evaluate("""() => { const ps = [...document.querySelectorAll('.hi-program')];
-                      const box = document.querySelector('#det-host').getBoundingClientRect();
+                      const box = document.querySelector('#ov-hi').getBoundingClientRect();
                       return {n: ps.length, warn: ps.map(p => p.classList.contains('warn')), copies: ps.map(p => (p.querySelector('[data-copy]') || {}).dataset && p.querySelector('[data-copy]').dataset.copy),
                               looks: ps.map(p => !!p.querySelector('[data-hi=look-again]')), look: !!document.querySelector('.hi-program-look [data-hi=look-again]'), inside: ps.every(p => { const r = p.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })}; }""")
                     await page.locator("[data-hi=look-again]").first.click()
                     await nav._until(page, "window.__posts.length === 1")
-                    await nav._until(page, "document.querySelector('#det-host').innerText.includes('Looked again: what it says is above.')")
+                    await nav._until(page, "document.querySelector('#ov-hi').innerText.includes('Looked again: what it says is above.')")
                     out["posts"] = await page.evaluate("window.__posts")
                     await browser.close()
                     return out | {"errors": errors, "posts_seen": posts}

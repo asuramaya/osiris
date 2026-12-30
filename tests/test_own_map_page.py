@@ -70,7 +70,7 @@ def test_every_page_has_its_own_picture_and_global_keeps_its_choice(chromium_ava
             await _until(page, "GM.inside && IM.data.project === 'beta'"); out["beta"] = await page.evaluate(_SEEN)
             await page.evaluate("talkOpenProject('*', false)"); await _until(page, "TALK.project === '*' && !document.getElementById('gm-stage')")
             out["global"] = await page.evaluate(_SEEN)
-            await page.evaluate("gmPick(true)"); await _until(page, "document.getElementById('gm-stage') && GM.data")
+            await page.evaluate("mapGlobal()"); await _until(page, "document.getElementById('gm-stage') && GM.data")
             out["global_map"] = await page.evaluate(_SEEN)
             await page.evaluate("talkOpenProject('alpha', false)"); await _until(page, "GM.inside && IM.data.project === 'alpha'")
             await page.set_viewport_size({"width": 390, "height": 800})                 # no room for it: what stood before is shown

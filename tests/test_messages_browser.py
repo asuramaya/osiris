@@ -133,7 +133,7 @@ def test_messages_open_in_the_middle_with_the_talks_at_the_left_one_box_and_the_
     assert not got["errors"], got["errors"]
     assert got["names"][0] == "Everything" and "barn" in got["names"] and "Ada and Cy" in got["names"]
     assert 230 <= got["width"] <= 260 and got["hidden"] is True                 # the list is narrow; the right side starts closed
-    assert got["back"] is True                                               # Agents brings the right side back as it was
+    assert got["back"] is False                                              # Global in Agents has no right side to bring back
     assert not any(t.startswith("Messages") for t in got["tab"]) and got["marked"] is True   # no Messages tab; the rail marks the place and the agents' list is not drawn
     assert "The lamp is bright again" in got["chat"] and got["who"] == "Goes to: everyone in barn" and got["boxes"] == 1
     assert any(m == "POST" and path == "/talks/1/write" and body and body.get("text") == "Thank you" for m, path, body in got["calls"]), got["calls"]

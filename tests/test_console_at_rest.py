@@ -43,6 +43,7 @@ def test_a_hidden_tab_asks_only_which_version_runs(
             for away in (False, True):
                 await page.evaluate(_TAB, away)
                 await page.clock.run_for(700)
+                await page.wait_for_timeout(500)         # what was under way before is over
                 asked.clear()
                 # every reading comes round in 8 s; an answer needs real time, and while one is
                 # on its way the next is not asked for
@@ -123,7 +124,11 @@ def test_after_an_hour_no_timer_and_no_request_has_piled_up(
                 await page.wait_for_timeout(5)
             await page.clock.fast_forward(3_120_000)
             await page.clock.run_for(20000)
-            await page.wait_for_timeout(200)
+            # a busy computer answers the last one late; one that hangs is never answered
+            for _ in range(100):
+                if await page.evaluate("KEPT.open") == 0:
+                    break
+                await page.wait_for_timeout(100)
             last = await page.evaluate(read)
             await browser.close()
             return first, last

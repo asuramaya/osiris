@@ -106,7 +106,7 @@ def test_a_cut_question_nobody_picked_opens_to_its_whole_text_with_a_press() -> 
       global.localStorage={getItem:()=>'0',setItem(){}};
       const asked=[]; global.netJson=async u=>{asked.push(u); return {text:'Faster loading between pages, so it feels instant. Tell me when a seen page opens under 100 ms and what is left.'}};
       const q={source:'thread',id:'t',title:'Faster loading between pages, so it feels instant. Tell me…',project:'osiris',who:'Ada',since:'2026-12-26T10:00:00Z',acts:['answer']};
-      o.OV.shell='global:'; o.OV.needs=[q]; o.OV.fresh=true; o.OV.marked=true; o.OV.looked=1;
+      o.OV.shell='global:'; o.OV.needs=[q]; o.OV.fresh=true; o.OV.marked=true; o.OV.looked=1; o.OV.open['thread:t']=true;      // the line was pressed open
       o.overviewPaint(); const first=flow.innerHTML;                      // nobody picked it: the whole text is read all the same
       await new Promise(r=>setTimeout(r,20)); const read=flow.innerHTML;
       o.OV.whole['thread:t']=true; o.OV.sig={}; o.overviewPaint(); const whole=flow.innerHTML;

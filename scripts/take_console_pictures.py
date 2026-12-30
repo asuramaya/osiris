@@ -171,14 +171,14 @@ async def take(theme: str, width: int, name: str, go: Any) -> None:
 
 async def global_table(page: Any) -> None:
     await page.evaluate("localStorage.setItem('osiris.table.looked.*', '2026-12-22T00:00:00+00:00')")
-    await page.evaluate("talkOpenProject('*', false)")
+    await page.locator("#nav-browse:visible, .chin-tab[data-tab=browse]:visible").first.click()
+    await _until(page, "document.querySelector(\"#gm-bar [data-gm='table']\")")
+    await page.locator("[data-gm='table']").first.click()
     await _until(page, "document.querySelectorAll('#tb .tb-row').length > 3")
 
 
 async def global_map(page: Any) -> None:
-    await page.evaluate("talkOpenProject('*', false)")
-    await _until(page, "document.querySelector('#tb .tb-row') && document.querySelector(\"#gm-bar [data-gm='map']\")")
-    await page.locator("[data-gm='map']").first.click()
+    await page.locator("#nav-browse:visible, .chin-tab[data-tab=browse]:visible").first.click()
     await _until(page, "GM.data && GM.view && GM.nodes.length")
     await page.wait_for_timeout(1500)
 

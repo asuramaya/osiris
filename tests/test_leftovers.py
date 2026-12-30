@@ -209,6 +209,7 @@ def test_they_stand_in_running_only_when_there_are_any_and_end_asks_first(chromi
                     items.clear()
                 await r.fulfill(status=200, content_type="application/json", body=json.dumps({"ok": True, "detail": "Ended.", "items": items}))
             await page.route(re.compile(r"/leftovers(/end)?$"), answer)
+            await page.evaluate("mapGlobal().then(() => gmPick(false))")
             await page.evaluate("openDetails('global', 'running', null)")
             await _until(page, "LEFT.at > 0 && !LEFT.reading && document.querySelectorAll('#det-host .sd-tab').length === 4")
             text = "document.querySelector('#det-host .sd-body').innerText"

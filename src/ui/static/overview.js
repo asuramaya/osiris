@@ -205,12 +205,13 @@ function overviewPaint() {
   var scope = ovScope(), sessions = typeof talkSessions === 'function' ? talkSessions() : [], now = typeof netNow === 'function' ? netNow() : Date.now();
   if (scope.kind === 'project' && typeof gmOwn === 'function' && gmOwn()) return;   // its map stands there (globalmap.js)
   if ((scope.kind === 'global' || scope.kind === 'project') && typeof msgsOn === 'function' && msgsOn()) { msgsPaint(box); return; }   // Messages stand in the middle (messages.js)
-  var tableOn = scope.kind === 'global' || scope.kind === 'system' ? typeof tableShell === 'function' : scope.kind === 'project' && typeof tableShell === 'function' && tbProjectTable();
-  OV.tabled = tableOn;
+  var inPlace = scope.kind === 'global' && typeof gmPlace === 'function' && gmPlace();   // the Table is the second look of the Map place: it stands alone there
+  var tableOn = scope.kind === 'global' ? inPlace && typeof tableShell === 'function' : scope.kind === 'system' ? typeof tableShell === 'function' : scope.kind === 'project' && typeof tableShell === 'function' && tbProjectTable();
+  OV.tabled = tableOn || scope.kind === 'global';   // on Global a question is one closed line, a press opens it
   if (scope.kind === 'project' && !tableOn && typeof projectPaint === 'function') { OV.shell = ''; projectPaint(); return; }   // a project is its conversation (projectpage.js), or its table   // a project is its conversation (projectpage.js)
-  var shell = scope.kind + ':' + (scope.id || '');
+  var shell = scope.kind + ':' + (scope.id || '') + (tableOn && scope.kind === 'global' ? ':table' : '');
   if (OV.shell !== shell || !document.getElementById('ov')) {
-    OV.shell = shell; OV.sig = {}; OV.cur = null; OV.later = null; OV.line = null; box.innerHTML = '<div class="ov ov-' + scope.kind + '" id="ov">' + (scope.kind === 'system' ? '<div id="ov-sys"></div>' : '') + '<div id="ov-flow"></div>' + (scope.kind === 'global' ? '<div id="ov-now"></div><div id="ov-since"></div>' : '') + (tableOn ? tableShell() : '') + '<p class="ov-flash" id="ov-flash" role="status"></p></div>'; box.scrollTop = box.scrollHeight;
+    OV.shell = shell; OV.sig = {}; OV.cur = null; OV.later = null; OV.line = null; box.innerHTML = '<div class="ov ov-' + scope.kind + '" id="ov">' + (scope.kind === 'system' ? '<div id="ov-sys"></div>' : '') + '<div id="ov-flow"></div>' + (scope.kind === 'global' ? '<div id="ov-hi"></div><div id="ov-now"></div><div id="ov-since"></div>' : '') + (tableOn ? tableShell() : '') + '<p class="ov-flash" id="ov-flash" role="status"></p></div>'; box.scrollTop = box.scrollHeight;
   }
   // Coming back to Global, what was read before stands at once for what finished; what waits for you is never shown from before: it may be answered since.
   var held = scope.kind === 'global' && OV.needs !== null && !OV.fresh, qs = held ? [] : ovQuestions(OV.needs, scope, OV.gone);
@@ -220,24 +221,27 @@ function overviewPaint() {
   else if (OV.cur && !qs.some(function(n) { return ovKey(n) === OV.cur; })) { OV.cur = null; OV.later = null; }
   OV.left = false;
   var low = box.scrollHeight - box.scrollTop - box.clientHeight < 80, html;
-  if (qs.length) html = (tableOn ? ovNewest(qs) : ovAsc(qs)).map(function(n) { return ovMsgHtml(n, scope, sessions, now); }).join('');
+  if (qs.length) html = (tableOn || scope.kind === 'global' ? ovNewest(qs) : ovAsc(qs)).map(function(n) { return ovMsgHtml(n, scope, sessions, now); }).join('');
   else if (OV.needs === null && !tableOn) html = '<p class="home-quiet" role="status">' + ovEsc(OV.loadErr || 'Reading the questions…') + '</p>';
   else html = '';
   if (scope.kind === 'global' && OV.needs !== null && typeof glHtml === 'function') {
     html += (qs.length || tableOn ? '' : held ? '<p class="home-quiet" role="status">Looking for what waits for you…</p>' : '<p class="home-quiet ov-none" role="status">Nothing waits for you.</p>');
     // under the questions, each in a part of its own: what every agent does now, and what happened since the person last looked
-    ovSet('ov-now', typeof gnHtml === 'function' ? gnHtml(sessions, typeof HOME_DATA !== 'undefined' && HOME_DATA ? HOME_DATA.startable : null, qs, now, OV.gnOpen) : '');
-    ovSet('ov-since', glHtml(held ? [] : OV.needs, sessions, OV.looked, now));
+    // what waits for the person apart from questions: a program that is stopped, agents to resume, a first message that did not go
+    ovSet('ov-hi', tableOn || typeof homeitemsGroupExtra !== 'function' ? '' : homeitemsGroupExtra('needs', { scope: { kind: 'global' } }, now));
+    ovSet('ov-now', tableOn ? '' : typeof gnHtml === 'function' ? gnHtml(sessions, typeof HOME_DATA !== 'undefined' && HOME_DATA ? HOME_DATA.startable : null, qs, now, OV.gnOpen) : '');
+    ovSet('ov-since', tableOn ? '' : glHtml(held ? [] : OV.needs, sessions, OV.looked, now));
     if (!OV.marked) { OV.marked = true; glLook(Date.now()); }
   }
   // On Global what waits for you is one part of its own on top, "For you, 9", and the table of all things stands under it
   var tabled = tableOn;
   if (scope.kind === 'global' && typeof rsHtml === 'function') { html = rsHtml() + html; if (typeof rsEnsure === 'function') rsEnsure(); }   // after a restart of the computer (restart.js)
+  if (tableOn && scope.kind === 'global') html = '';   // in the Map place the Table stands alone: what is for you is Global's, in Agents
   // with nothing for the operator the part is not drawn at all
-  html = tabled ? (qs.length || String(html || '').trim() ? '<h2 class="tb-h" id="tb-you">For you</h2>' + html : '') : html;
+  html = tabled ? ((qs.length && scope.kind !== 'global') || String(html || '').trim() ? '<h2 class="tb-h" id="tb-you">For you</h2>' + html : '') : scope.kind === 'global' && qs.length ? '<h2 class="tb-h" id="tb-you">For you</h2>' + html : html;
   var picked = qs.find(function(n) { return ovKey(n) === OV.cur; }) || null;
   var focus = document.activeElement && document.activeElement.closest && document.activeElement.closest('#ov-flow') ? document.activeElement.dataset.key : null;
-  if (OV.sig['ov-flow'] !== html) { ovSet('ov-flow', html); if (!tabled && (low || !OV.drawn)) box.scrollTop = box.scrollHeight; OV.drawn = true; if (focus) { var again = box.querySelector('[data-key="' + CSS.escape(focus) + '"][data-ov="pick"]'); if (again) again.focus({ preventScroll: true }); } }
+  if (OV.sig['ov-flow'] !== html) { ovSet('ov-flow', html); if (scope.kind === 'global') { if (!OV.drawn) box.scrollTop = 0; } else if (!tabled && (low || !OV.drawn)) box.scrollTop = box.scrollHeight; OV.drawn = true; if (focus) { var again = box.querySelector('[data-key="' + CSS.escape(focus) + '"][data-ov="pick"]'); if (again) again.focus({ preventScroll: true }); } }
   ovSet('ov-flash', OV.flash ? ovEsc(OV.flash.text) + (OV.flash.undo ? ' <button type="button" class="ov-word" data-ov="undo">Undo</button>' : '') : '');
   if (scope.kind === 'system') ovSet('ov-sys', ovSystemHtml(scope, sessions));
   ovBoxPaint(scope, picked, sessions); ovLinePaint();

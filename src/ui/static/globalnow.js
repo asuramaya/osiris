@@ -19,11 +19,12 @@ function gnSays(says, asked, now) {
   return (before ? '<span class="gn-state">' + gnEsc(before) + (age ? ', ' + gnEsc(age) : '') + (says.words ? ':' : '') + '</span> ' : '') + (says.words ? '<span class="gn-words">' + gnEsc(says.words) + '</span>' : '');
 }
 function gnRows(sessions, startable) {
-  var run = (sessions || []).filter(function(s) { return s && s.says; });
+  // a session that is over and closed is nobody's work now: the agents' list leaves it out too (agentlist.js, listGone)
+  var run = (sessions || []).filter(function(s) { return s && !((s.state === 'finished' || s.state === 'stopped') && !s.open); });
   var ids = {}; run.forEach(function(s) { ids[s.id] = true; });
   var rank = function(r) { var k = GN_ORDER[(r.says || {}).kind]; return k === undefined ? 5 : k; };
   run.sort(function(a, b) { return rank(a) - rank(b) || String(a.name).localeCompare(String(b.name)); });
-  var off = (startable || []).filter(function(x) { return x && x.says && !ids[x.id]; }).sort(function(a, b) { return String(b.last_worked || '').localeCompare(String(a.last_worked || '')); });
+  var off = (startable || []).filter(function(x) { return x && !ids[x.id]; }).sort(function(a, b) { return String(b.last_worked || '').localeCompare(String(a.last_worked || '')); });
   return { run: run, off: off };
 }
 function gnRowHtml(r, asked, now, seat) {

@@ -335,7 +335,8 @@ function talkHeadHtml(a, line, now, ui) {
   var recap = !wide && typeof harnessSays === 'function' ? harnessSays(a.id, '', talkSessions().find(function(r) { return r.id === a.id; })).text : '';   // shown only while the right side is shut: a press opens it, where the Status stands
   var hint = !wide ? '<button type="button" class="hd-statushint" data-det-toggle title="' + homeText(recap || 'What it is doing: the Status, on the right') + '">Status</button>' : '';
   var left = '<div class="hd-left"><div class="hd-l1"><h2 class="det-name hd-path">' + path + '</h2>' + hint + '</div></div>', view = !wide ? talkViewHtml(a) : CREW.who && !plain ? '<button type="button" class="home-act hd-agentmsgs" data-msgs-open="agent" data-name="' + homeText(TALK.project) + '">Messages</button>' : '';
-  var details = wide && !plain ? '' : '<button type="button" class="hd-icon" data-det-toggle title="Details" aria-label="Details" aria-pressed="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3v10" stroke="currentColor" stroke-width="1.5"/></svg></button>';
+  var noSide = TALK.project === '*' && !CREW.who && typeof gmPlace === 'function' && !gmPlace();   // Global in Agents has no right side to open
+  var details = (wide && !plain) || noSide ? '' : '<button type="button" class="hd-icon" data-det-toggle title="Details" aria-label="Details" aria-pressed="' + !!(typeof DET !== 'undefined' && DET.shown) + '" aria-controls="det-side"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3v10" stroke="currentColor" stroke-width="1.5"/></svg></button>';
   return '<button type="button" class="home-act talk-all" data-talk="list" aria-label="All agents"><span class="talk-all-long">All agents</span><span class="talk-all-short" aria-hidden="true">←</span></button>' + left +
     view + '<span class="talk-space"></span><div class="hd-right">' + (plain && TALK.project !== '*' && typeof tbPhoneSwitch === 'function' ? tbPhoneSwitch() : '') + details + menu + '</div>' + asking;
 }
@@ -633,6 +634,7 @@ function detLayout(status) {
   DET.shown = wide || (DET.userOpen == null ? (function() { if (window.matchMedia && matchMedia('(max-width: 720px)').matches) return false; /* a phone opens on the chat */ try { return sessionStorage.getItem(DET_OPEN_KEY) !== 'no'; } catch (e) { return true; } })() : DET.userOpen);
   if (typeof firstdayHidesDetails === 'function' && firstdayHidesDetails()) DET.shown = false;
   if (typeof MP !== 'undefined' && MP.open) DET.shown = !!MP.side;   // beside the Map the right side opens when something is pressed
+  else if (TALK.project === '*' && !CREW.who && typeof gmPlace === 'function' && !gmPlace() && !(typeof msgsPlaceOn === 'function' && msgsPlaceOn())) DET.shown = false;   // Global in Agents has no right side: For you, Now and Since you last looked fill the page
   document.body.classList.toggle('firstday-bare', typeof firstdayHidesDetails === 'function' && firstdayHidesDetails());   // an install with no seats: nothing to show there yet
   main.classList.toggle('det-wide', wide); main.classList.toggle('det-shut', !DET.shown);
   var avail = main.clientWidth || 1200, narrow = avail < 900;   // a narrow page shares its width: 320 px of details, the rest chat
@@ -660,21 +662,21 @@ function detLayout(status) {
 const ADDR = { busy: false, last: null, applied: false };
 function talkAddress() {
   var q = new URLSearchParams(location.search);
-  return { open: q.get('open'), v: q.get('v'), f: q.get('f'), i: q.get('i'), at: q.get('at'), sub: q.get('sub'), c: q.get('c'), p: q.get('p'), pm: q.get('pm'), pc: q.get('pc'), pt: q.get('pt') };
+  return { m: q.get('m'), open: q.get('open'), v: q.get('v'), f: q.get('f'), i: q.get('i'), at: q.get('at'), sub: q.get('sub'), c: q.get('c'), p: q.get('p'), pm: q.get('pm'), pc: q.get('pc'), pt: q.get('pt') };
 }
 function talkAddressHere() {
   var open = TALK.project ? (TALK.project === '*' ? 'global' : (CREW.who ? 'who:' : TALK.system ? 'system:' : 'project:') + TALK.project) : TALK.job ? 'agent:' + TALK.job : '';
   var page = talkEl('talk-list') && talkEl('talk-list').closest('.talk');
   var v = page && page.classList.contains('picking') ? 'list' : (TALK.project && CREW.who) || DET.shown ? 'details' : 'chat';
   var file = typeof fileHere === 'function' ? fileHere() : {};
-  return { p: file.p, pm: file.pm, pc: file.pc, pt: file.pt, open: open, v: v, f: DET.filter, i: DET.sel, at: TALK.job && !TALK.project ? TALK.at : null, sub: TALK.job && TALK.sub ? TALK.sub.kind + ':' + TALK.sub.id : null, c: typeof CONVOS !== 'undefined' ? CONVOS.open : null };
+  return { m: open === 'global' && typeof gmPlace === 'function' && gmPlace() ? (GM.on ? 'map' : 'table') : null, p: file.p, pm: file.pm, pc: file.pc, pt: file.pt, open: open, v: v, f: DET.filter, i: DET.sel, at: TALK.job && !TALK.project ? TALK.at : null, sub: TALK.job && TALK.sub ? TALK.sub.kind + ':' + TALK.sub.id : null, c: typeof CONVOS !== 'undefined' ? CONVOS.open : null };
 }
 // A new entry for each place the reader goes; the same place twice is one.
 function talkAddressPush(replace) {
   if (ADDR.busy || typeof history === 'undefined') return;
   if (typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE !== 'conversations') return;   // the Map's address is the Map's, whatever is opened behind it
   var here = talkAddressHere(); if (!here.open) return;
-  var q = new URLSearchParams(); q.set('open', here.open); q.set('v', here.v); if (here.f) q.set('f', here.f); if (here.i) q.set('i', here.i); if (here.at) q.set('at', here.at); if (here.sub) q.set('sub', here.sub); if (here.c) q.set('c', here.c); ['p', 'pm', 'pc', 'pt'].forEach(function(k) { if (here[k]) q.set(k, here[k]); });
+  var q = new URLSearchParams(); q.set('open', here.open); q.set('v', here.v); if (here.m) q.set('m', here.m); if (here.f) q.set('f', here.f); if (here.i) q.set('i', here.i); if (here.at) q.set('at', here.at); if (here.sub) q.set('sub', here.sub); if (here.c) q.set('c', here.c); ['p', 'pm', 'pc', 'pt'].forEach(function(k) { if (here[k]) q.set(k, here[k]); });
   var next = '?' + q.toString(); if (next === ADDR.last) return;
   var first = ADDR.last === null; ADDR.last = next;
   try { history[replace || first ? 'replaceState' : 'pushState']({ osiris: 'conversations' }, '', next + location.hash); } catch (e) { /* a page that cannot change its address */ }
@@ -696,7 +698,13 @@ function talkApplyAddress(a) {
         else if (o.indexOf('agent:') === 0) talkOpen(o.slice(6), false, TALK.wantSub || undefined);
       } else if (o.indexOf('agent:') === 0 && (TALK.wantSub ? !TALK.sub || TALK.sub.id !== TALK.wantSub.id : !!TALK.sub)) { talkOpen(o.slice(6), false, TALK.wantSub || undefined); }   // Back and Forward between an agent and its helper
       else if (a.at && o.indexOf('agent:') === 0) { talkGoTo(a.at); } else detWant({ f: a.f, i: a.i });
-      if (o.indexOf('agent:') === 0 || o === 'global' || o.indexOf('project:') === 0) { DET.userOpen = a.v === 'details'; detLayout(); }
+      if (o === 'global' && typeof GM !== 'undefined') {   // the Map place (Map or Table look) is part of the address
+        if (a.m && !gmPlace()) { GM.place = true; GM.on = a.m === 'map'; if (GM.on) MP.dots = false; }
+        else if (a.m) GM.on = a.m === 'map';
+        else if (GM.place) { GM.place = false; GM.on = false; }
+        if (typeof globalmapSync === 'function') globalmapSync(); if (typeof overviewPaint === 'function') overviewPaint(); if (typeof mpAround === 'function') mpAround();
+      }
+      if (o.indexOf('agent:') === 0 || o === 'global' || o.indexOf('project:') === 0) { if (o !== 'global' || (typeof gmPlace === 'function' && gmPlace())) DET.userOpen = a.v === 'details'; detLayout(); }   // Global in Agents has no right side to wish open or shut
       if (typeof CONVOS !== 'undefined') { if (!a.c) convoClose(true); else if (CONVOS.open !== a.c) convoOpen(a.c); }
       if (typeof fileApply === 'function') fileApply(a);
     }
@@ -708,11 +716,13 @@ async function openDetails(open, f, i) { return openAddress({ open: open, v: 'de
 // Any place of the page by its address: {open, v: list|chat|details, f, i, at, sub}. `at` is an item of a
 // conversation (v=chat), `sub` a helper of that agent. The search opens every hit through this.
 async function openAddress(a) {
+  if (a && a.open === 'global' && !a.m && typeof gmPlace === 'function' && gmPlace() && a.v !== 'chat') a = Object.assign({}, a, { m: GM.on ? 'map' : 'table' });   // inside the Map place the address stays in it
+  if (a && a.open === 'global' && (a.v || 'details') === 'details' && !(typeof gmPlace === 'function' && gmPlace())) a = Object.assign({}, a, { v: 'chat', f: null, i: null });   // Global in Agents has no right side
   if (typeof closeOverlay === 'function') closeOverlay(true); // a page open over this one gives way
   var q = new URLSearchParams(); q.set('open', a.open); q.set('v', a.v || 'details');
-  ['f', 'i', 'at', 'sub', 'c', 'p', 'pm', 'pc', 'pt'].forEach(function(k) { if (a[k]) q.set(k, a[k]); });
+  ['m', 'f', 'i', 'at', 'sub', 'c', 'p', 'pm', 'pc', 'pt'].forEach(function(k) { if (a[k]) q.set(k, a[k]); });
   try { history.pushState({ osiris: 'conversations' }, '', '?' + q.toString() + location.hash); } catch (e) { /* a page that cannot change its address */ }
-  var here = { open: a.open, v: a.v || 'details', f: a.f || null, i: a.i || null, at: a.at || null, sub: a.sub || null, c: a.c || null, p: a.p || null, pm: a.pm || null, pc: a.pc || null, pt: a.pt || null };
+  var here = { m: a.m || null, open: a.open, v: a.v || 'details', f: a.f || null, i: a.i || null, at: a.at || null, sub: a.sub || null, c: a.c || null, p: a.p || null, pm: a.pm || null, pc: a.pc || null, pt: a.pt || null };
   if (talkOpenNow() && talkEl('talk-list')) { ADDR.applied = true; talkApplyAddress(here); return; }
   ADDR.applied = false; // Agents is drawn next, and reads the address
   await switchSurface('conversations');

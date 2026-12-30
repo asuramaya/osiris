@@ -179,10 +179,11 @@ def test_the_page_knows_from_its_address_what_will_stand_in_the_middle() -> None
     out = _js("""
 const at=(search,o={})=>{ global.location={search,hash:o.hash||'',pathname:'/ui/'}; global.window={innerWidth:o.wide||1440,localStorage:{getItem:k=>(o.local||{})[k]||null},sessionStorage:{getItem:k=>(o.session||{})[k]||null}}; return n.netMiddle(); };
 process.stdout.write(JSON.stringify([at('?open=agent:j1&v=details'), at('?open=project:a%20b'), at('?open=global'),
- at('?open=global',{local:{'osiris.global.view':'"map"'}}), at('?open=global',{wide:390,local:{'osiris.global.view':'"map"'}}),
+ at('?open=global&m=map'), at('?open=global&m=map',{wide:390}), at('?open=global&m=table'),
  at(''), at('',{wide:390}), at('',{session:{'osiris.conversation':'j7'}}), at('',{session:{'osiris.surface':'browse'}}), at('?page=map'), at('?open=who:Ada'), at('?open=agent:j1&sub=helper:h'), at('?open=global&v=list')]));""")
-    assert out == [{"job": "j1"}, {"project": "a b"}, {"table": True}, {"map": True}, {"table": True},
-                   {"table": True}, {}, {"job": "j7"}, {}, {}, {}, {}, {}]
+    # Global in Agents has no table: only the Map place (m=map, m=table in the address) asks for what it shows
+    assert out == [{"job": "j1"}, {"project": "a b"}, {}, {"map": True}, {}, {"table": True},
+                   {}, {}, {"job": "j7"}, {}, {}, {}, {}, {}]
 
 
 @needs_node
@@ -193,11 +194,11 @@ const run=async(search,answers)=>{ const asked=[]; global.location={search,hash:
   global.fetch=async(u,o)=>{ asked.push(u); const d=answers[u]; if(d===undefined) return ok({},404); return ok(d); };
   n.netEarlyStart(); await new Promise(x=>setTimeout(x,20)); return asked; };
 const project=await run('?open=project:shed',{});
-const plain=await run('',{}), global_=await run('?open=global',{});
+const plain=await run('',{}), global_=await run('?open=global&m=table',{});
 process.stdout.write(JSON.stringify({project,plain,global_,table:n.NET_EARLY.table.body===n.NET_TABLE}));})()""")
     project, plain, everything = out["project"], out["plain"], out["global_"]
     assert project[0] == "/projects/shed/conversation?look=1&said=1"  # type: ignore[index]
-    assert plain == everything and not [u for u in plain if "/sessions/" in u]  # type: ignore[union-attr]
+    assert "/compositions/run-spec" not in plain and not [u for u in plain if "/sessions/" in u]  # type: ignore[operator]
     assert everything[0] == "/compositions/run-spec" and out["table"] is True  # type: ignore[index]
 
 

@@ -410,7 +410,6 @@ function sideHtml(st, ctx, now) {
   if (tab === 'work' || tab === 'running') head = sidePartsHtml(tab, part, lists);
   else if (tab === 'mail' && sideConvos()) { var by = convosBy(st.scope); part = sideConvoPart(st); head = '<div class="sd-parts" role="group" aria-label="Which ones">' + CONVO_PARTS.filter(function(p) { return p[0] === 'open' || by[p[0]].length; }).map(function(p) { return '<button type="button" class="sd-part" data-side-part="' + p[0] + '" aria-pressed="' + (p[0] === part) + '"><b>' + by[p[0]].length + '</b> ' + p[1] + '</button>'; }).join('') + '</div>'; }
   else if (tab === 'mail') head = SIDE.person ? '<h2 class="sd-with"><button type="button" class="sd-act" data-side-person="">‹</button> ' + homeText(SIDE.person) + '</h2>' : sidePartsHtml(tab, part, null);
-  if (tab === 'work' && typeof homeitemsGroupExtra === 'function') extra = homeitemsGroupExtra('needs', st, now);
   if (tab === 'running' && ctx.unlisted && st.scope && st.scope.kind !== 'agent') extra = '<p class="home-quiet warn">The agents that are not running could not be listed.</p>';
   if (tab === 'history' && st.scope && st.scope.kind !== 'agent' && st.data.since && st.data.since.since) head = '<p class="sd-kind">Since you last looked, ' + homeText(homeAgo(st.data.since.since, now)) + '</p>';
   var total = tab === 'history' && st.scope && st.scope.kind === 'agent' && st.data.lineage ? st.data.lineage.total || list.length : list.length;

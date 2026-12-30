@@ -14,10 +14,14 @@
  *   globalmapSync()   called whenever the page's frame is painted: puts the switch and the map there, or takes them away
  *   gmPlaces()        where everything stands (pure, tried under node)
  */
-const GM = { on: null, days: null, refit: false, reading: false, data: null, live: null, at: null, kept: new Map(), asked: 0, timer: 0, wait: 0, nodes: [], lines: [], by: {}, group: '', kind: '', who: '', point: '', inside: false, into: '', hover: null, view: null, move: 0, places: null, marks: [], failed: '' };
+const GM = { on: null, place: false, days: null, refit: false, reading: false, data: null, live: null, at: null, kept: new Map(), asked: 0, timer: 0, wait: 0, nodes: [], lines: [], by: {}, group: '', kind: '', who: '', point: '', inside: false, into: '', hover: null, view: null, move: 0, places: null, marks: [], failed: '' };
 const GM_VIEW = 'osiris.global.view', GM_PLACES = 'osiris.global.places', GM_DAYS = 'osiris.global.days', GM_SPANS = [14, 30, 0], GM_KEPT = 200, GM_DAY = 864e5, GM_FLAT = 820, GM_YOU = 'operator';
 
 function gmTab() { return typeof MP !== 'undefined' && MP.open; }          // Global shows its Map, over the whole width (mappage.js)
+// The Map is a place of its own and the Table is its second look; Global in Agents has neither (For you, Now, Since you last looked).
+function gmPlace() { return GM.place === true && typeof TALK !== 'undefined' && TALK.project === '*' && !(typeof CREW !== 'undefined' && CREW.who) && !(typeof msgsPlaceOn === 'function' && msgsPlaceOn()); }
+// leaving the Map place for Agents: Global is its plain page again
+function gmLeave() { GM.place = false; GM.on = false; if (typeof globalmapSync === 'function') globalmapSync(); if (typeof mpAround === 'function') mpAround(); if (typeof overviewPaint === 'function') overviewPaint(); if (typeof talkPaintFrame === 'function') talkPaintFrame(); }
 function gmTied() { return typeof TIE !== 'undefined' && !!TIE.ref; }       // one thing and its ties are what is drawn
 // The words and the projects chosen, over the table or on the Map's page: one choice, wherever it was made.
 function gmWords() { return typeof MP !== 'undefined' && typeof TB !== 'undefined' ? TB.q || '' : ''; }
@@ -228,10 +232,11 @@ function gmHere() { return gmPage() === '*' || !!gmOwn(); }
 function gmWide() { return !(window.matchMedia && matchMedia('(max-width: 720px)').matches); }
 function gmShown() { return (gmTab() || GM.on === true || !!gmOwn()) && !!document.getElementById('gm-stage') && !document.hidden && gmHere() && (gmTab() || typeof ACTIVE_SURFACE === 'undefined' || ACTIVE_SURFACE === 'conversations'); }
 function globalmapSync() {
-  if (GM.on === null) GM.on = gmStore(GM_VIEW) === 'map';
+  if (GM.on === null) GM.on = false;   // Agents never starts on the picture: the Map place chooses it (mapGlobal)
   if (typeof mpSync === 'function') mpSync();
   var chat = document.querySelector('.talk.crew .talk-chat'); if (!chat) return;
   var page = gmPage(), bar = document.getElementById('gm-bar');
+  if (page === '*' && !gmPlace()) { if (bar) bar.remove(); gmOff(chat); return; }   // Global in Agents has no bar, no table switch and no picture
   if (!page) { if (bar) { bar.remove(); gmOff(chat); } return; }
   if (!bar) { bar = document.createElement('div'); bar.id = 'gm-bar'; bar.className = 'gm-bar'; var head = document.getElementById('mp-head'); if (head) head.after(bar); else chat.prepend(bar); GM.barred = ''; }
   var show = page === '*' ? (GM.on || gmTab()) : !!gmOwn(), stage = document.getElementById('gm-stage');

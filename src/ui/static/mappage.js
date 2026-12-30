@@ -29,7 +29,7 @@ function mpHeadHtml() {
     (MP.dots ? gmWays('map') : '<button type="button" class="gm-chip" data-det-toggle aria-controls="det-side" aria-pressed="' + !!MP.side + '">Details</button>');
 }
 function mpWanted() {
-  return typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'conversations' && TALK.project === '*' && !CREW.who && GM.on === true && !document.querySelector('.talk.crew.picking') && !(typeof msgsIs === 'function' && msgsIs());
+  return typeof ACTIVE_SURFACE !== 'undefined' && ACTIVE_SURFACE === 'conversations' && TALK.project === '*' && !CREW.who && GM.on === true && gmPlace() && !document.querySelector('.talk.crew.picking') && !(typeof msgsIs === 'function' && msgsIs());
 }
 // Called before Global's picture is made or taken away (globalmapSync).
 function mpSync() {
@@ -50,16 +50,17 @@ function mpShut() {
 }
 function mpDrop() { ['mp-head', 'mp'].forEach(function(id) { var el = document.getElementById(id); if (el) el.remove(); }); }
 // What stands around the page says that this is the Map, and offers the projects to choose from.
-function mpAround() { markSurface(MP.open ? 'browse' : ACTIVE_SURFACE); $('repo-pill').style.visibility = MP.open || ACTIVE_SURFACE === 'browse' ? '' : 'hidden'; if (MP.open && $('inspector-btn')) $('inspector-btn').hidden = true; }   // that button is the dots' own panel
+function mpAround() { markSurface(MP.open || gmPlace() ? 'browse' : ACTIVE_SURFACE); $('repo-pill').style.visibility = MP.open || ACTIVE_SURFACE === 'browse' ? '' : 'hidden'; if (MP.open && $('inspector-btn')) $('inspector-btn').hidden = true; }   // that button is the dots' own panel
 // A picture made anew opens where it was left.
 function mpPlace() { var was = MP.was; MP.was = null; if (was && MP.open && GM.by[was]) gmInto(was); }
 async function mapGlobal() {
   if (typeof msgsIs === 'function' && msgsIs()) msgsStop();
   MP.list = !!document.querySelector('.talk.crew.picking'); if (MP.list) talkPicking(false);   // the list of a narrow page gives way, and is there again after
-  GM.on = true; gmStore(GM_VIEW, 'map'); MP.dots = false; if (mpWanted()) { globalmapSync(); return; }
+  GM.on = true; GM.place = true; gmStore(GM_VIEW, 'map'); MP.dots = false; if (mpWanted()) { globalmapSync(); return; }
   var drawn = !!document.getElementById('talk-list') && TALK.ready;
   if (!drawn) { ADDR.applied = true; Object.assign(TALK, { job: null, sub: null, project: '*', system: false }); CREW.who = false; }
   if (ACTIVE_SURFACE !== 'conversations') await switchSurface('conversations');
+  GM.place = true; GM.on = true;   // opening Agents leaves the place, this opens it again
   if (drawn && (TALK.project !== '*' || CREW.who)) talkOpenProject('*', false);
   globalmapSync();
 }

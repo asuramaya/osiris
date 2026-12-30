@@ -103,3 +103,12 @@ def test_what_an_agent_says_is_shown_and_never_run() -> None:
     bad = "<img src=x onerror=alert(1)>"
     html = _run(f"g.gnHtml([{json.dumps(_row('j1', bad, 'works', '', bad))}], [], [], 0, false)")
     assert "<img" not in html
+
+
+def test_a_session_that_is_over_and_closed_is_not_a_row() -> None:
+    over = [{**_row(f"j{n}", f"Trial {n}", "last", "Last:", "Said ok"), "state": state, "open": up}
+            for n, (state, up) in enumerate([("finished", False), ("stopped", False),
+                                             ("finished", True)])]
+    got = _run(f"g.gnRows({json.dumps([*over, _row('j9', 'Ada', 'works', '', 'Writing')])}, [])"
+               ".run.map(r => r.name)")
+    assert got == ["Ada", "Trial 2"]        # one that is over but still there stands as idle

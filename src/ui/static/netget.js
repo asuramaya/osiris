@@ -75,7 +75,7 @@ function netMiddle() {
   if (q.get('page') === 'map' || q.get('v') === 'list' || q.get('sub')) return {};
   if ((m = /^agent:([\w-]+)$/.exec(open))) return { job: m[1] };
   if ((m = /^project:(.+)$/.exec(open))) return { project: m[1] };
-  var global = function() { return keep('localStorage', 'osiris.global.view') === '"map"' && wide > 820 ? { map: true } : { table: true }; };
+  var global = function() { var m = q.get('m'); return m === 'map' && wide > 820 ? { map: true } : m === 'table' ? { table: true } : {}; };   // only the Map place asks ahead: Global in Agents has no table
   if (open === 'global') return global();
   if (open || keep('sessionStorage', 'osiris.surface') === 'browse' || (location.hash || '').length > 1) return {};
   if ((m = /^[\w-]+$/.exec(keep('sessionStorage', 'osiris.conversation') || ''))) return { job: m[0] };

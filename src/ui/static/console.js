@@ -86,9 +86,10 @@ async function switchSurface(surface) {
   var page = target.page, was = ACTIVE_SURFACE;
   if (typeof MP !== 'undefined') {
     if (page === 'browse' && mpPicture()) return mapGlobal();   // the Map is Global's (mappage.js); only its dots have a page
-    if (page === 'conversations' && was === page && MP.open && !target.details) { if (MP.list) { talkPicking(true); return; } return gmPick(false); }   // back to the list it was opened from
+    if (page === 'conversations' && was === page && MP.open && !target.details) { if (MP.list) { GM.place = false; GM.on = false; talkPicking(true); return; } return gmLeave(); }   // back to the list it was opened from
     if (page !== 'browse' && was === 'browse') mpUndot();
   }
+  if (page === 'conversations' && typeof GM !== 'undefined' && GM.place && (typeof MP === 'undefined' || !MP.open)) { GM.place = false; GM.on = false; if (typeof overviewPaint === 'function') setTimeout(overviewPaint, 0); }   // Agents is not the Map's place (the Table look of the place is left too)
   if (page !== was && typeof storyClose === 'function') storyClose();   // a story belongs to the page it was opened on
   if (page !== 'conversations') talkClose();  // a live connection never outlives its page
   if (typeof athomeClearCode === 'function') athomeClearCode();  // a recovery code never outlives its screen

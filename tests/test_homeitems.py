@@ -88,7 +88,7 @@ def test_hostile_names_are_shown_never_run() -> None:
 
 def test_details_asks_for_the_strip_and_the_backup_request_has_its_button() -> None:
     details = (_STATIC / "side.js").read_text()
-    assert "homeitemsGroupExtra('needs', st, now)" in details
+    assert "homeitemsGroupExtra" not in details           # it stands on Global's own page, and only there
     assert "cron:at_home" in details and "data-hi-backups" in details
     assert "bk-sec-waiting" in (_STATIC / "homeitems.js").read_text()
     assert "homeitemsUnsureHtml" in (_STATIC / "conversation.js").read_text()

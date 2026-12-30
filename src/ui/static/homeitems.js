@@ -96,7 +96,7 @@ function homeitemsGroupExtra(key, st, now) {
 }
 
 // ── Acting ──────────────────────────────────────────────────────────────────
-function hiRepaint() { if (typeof detPaint === 'function') detPaint(true); }
+function hiRepaint() { if (typeof detPaint === 'function') detPaint(true); if (typeof TALK !== 'undefined' && TALK.project === '*' && typeof overviewPaint === 'function') overviewPaint(); }
 async function hiRun(key, path, body, names) {
   if (HI.busy[key]) return null;
   HI.busy[key] = true; delete HI.said[key]; hiRepaint();
@@ -116,7 +116,7 @@ async function hiRun(key, path, body, names) {
 }
 function hiClick(e) {
   if (e.target.closest && e.target.closest('[data-hi-backups]')) { if (typeof openBackupsAt === 'function') openBackupsAt('bk-sec-waiting'); return; }
-  var t = e.target.closest && e.target.closest('#det-host [data-hi]'); if (!t) return;
+  var t = e.target.closest && e.target.closest('#det-host [data-hi], #ov-hi [data-hi]'); if (!t) return;
   var what = t.dataset && t.dataset.hi;
   if (what === 'confirm-all') { HI.confirm = true; hiRepaint(); }
   else if (what === 'cancel-all') { HI.confirm = false; hiRepaint(); }
